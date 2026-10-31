@@ -1,0 +1,123 @@
+# Agent Orchestrator
+
+A web application built on TanStack Start, with PostgreSQL, email one-time-code sign-in, and Lingui internationalisation.
+
+## Packages
+
+| Package                                 | Description                 |
+| --------------------------------------- | --------------------------- |
+| [@agent-orchestrator/web](packages/web) | Web application — port 3000 |
+
+## Setup
+
+### Prerequisites
+
+- [Vite+](https://viteplus.dev/guide/) (`vp`), which manages the Node.js version in `.node-version` and the pnpm version in `package.json`
+- [Docker](https://www.docker.com/)
+- [Bearer](https://docs.bearer.com/guides/installation/) (optional, for local security scanning)
+
+### Getting started
+
+1. Clone the repository
+
+2. Install dependencies
+
+   ```sh
+   vp install
+   ```
+
+3. Optionally start the bundled development services (PostgreSQL, Mailpit)
+
+   ```sh
+   vp run dev-containers
+   ```
+
+   See the [Docker Compose reference file](development/docker-compose.yaml) for the full list of services and default ports. The default port bindings match the package `.env.development` file. You can run these bundled services or provide compatible local containers yourself.
+
+4. Push the database schema
+
+   ```sh
+   cd packages/web
+
+   # Load the local development environment
+   vpx @dotenvx/dotenvx run -f .env.development -- vp exec drizzle-kit push
+
+   # Or provide a database URL directly
+   DATABASE_URL=$(./get-some-database-url) vp exec drizzle-kit push
+   ```
+
+5. Start the application from `packages/web`
+
+   ```sh
+   vp dev
+   ```
+
+The application can be accessed on <http://localhost:3000/>. Emails are sent to the Mailpit web interface on <http://localhost:8025/> with the default docker compose setup.
+
+### Environment
+
+`packages/web/.env.development` is committed so a new checkout runs without reconstructing its environment. It contains local-only defaults and must never hold production values or credentials for shared infrastructure.
+
+The server validates its environment at startup (`packages/web/src/env.ts` and `packages/web/src/shared-env.ts`):
+
+| Variable               | Required      | Description                                                                         |
+| ---------------------- | ------------- | ----------------------------------------------------------------------------------- |
+| `VITE_ORIGIN`          | Yes           | Public origin of the application, read at build time                                |
+| `DATABASE_URL`         | Yes           | PostgreSQL connection URL                                                           |
+| `EMAIL_CONNECTION_URL` | Yes           | `smtp://` or `smtps://` URL, or `ses://<region>` for Amazon SES                     |
+| `SYSTEM_EMAIL_FROM`    | Yes           | Sender address, either `no-reply@example.com` or `Name <no-reply@example.com>`      |
+| `AUTH_SECRET`          | Yes           | Better Auth secret, at least 32 characters                                          |
+| `TRUSTED_PROXIES`      | In production | Comma-separated IPs or CIDRs of reverse proxies whose client IP headers are trusted |
+| `AUTH_RATE_LIMIT`      | No            | Set to `false` to turn off auth rate limiting. Only test suites should do this      |
+| `LOG_LEVEL`            | No            | Pino log level, `info` by default                                                   |
+
+## Development
+
+### Internationalization
+
+Every UI facing string must be internationalized using Lingui. Default locale message catalog is not committed. Application code must not use the global Lingui instance. Use `useLingui()` in components, and `getI18n()` or an injected instance elsewhere; this is enforced by lint.
+
+### Code quality and testing
+
+Formatting, linting, and type checking are enforced in CI. They run together with:
+
+```sh
+vp check
+```
+
+Formatting and lint issues can be fixed with:
+
+```sh
+vp check --fix
+```
+
+Formatter and linter settings are in the `fmt` and `lint` blocks of the root `vite.config.ts`.
+
+Security scanning can be run locally with:
+
+```sh
+bearer scan .
+```
+
+Run tests with:
+
+```sh
+vp test
+vp run -r test-e2e
+```
+
+Both require a running Docker daemon to provision Testcontainers.
+
+End-to-end tests run against a server started by Playwright through `packages/web/e2e/server.ts`. It starts PostgreSQL and Mailpit Testcontainers, pushes the schema, and then serves the app on port 3000. In CI, it serves a production build. Locally, it runs the development server. If a server already listens on port 3000 locally, Playwright reuses it instead, and the tests read emails from the Mailpit on port 8025. To iterate quickly, keep `vp dev` running in `packages/web`, and run single specs or `vp exec playwright test --ui` there. The reused server uses your own database and Mailpit services, so tests must not depend on existing data.
+
+### Git
+
+Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/) with no scopes.
+
+#### Branch conventions
+
+| Branch               | Use                                                         | Description                                                                                                                                                                     |
+| -------------------- | ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `dev`                | Trunk branch                                                | Pull requests targeting `dev` use squash merges and their titles become the resulting commit messages. Pull request titles must also follow the Conventional Commits convention |
+| `(feat\|fix\|...)/*` | Topic branches                                              | Prefixed by Conventional Commit types                                                                                                                                           |
+| `private/*`          | Personal/experimental branches (e.g. backups, scratch work) | Free-form use                                                                                                                                                                   |

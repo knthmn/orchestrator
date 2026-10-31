@@ -1,0 +1,38 @@
+# dependencies
+node_modules/
+/.venv/
+
+# testing
+coverage
+test-results/
+
+# cache
+playwright/.cache/
+
+# environment files (can opt-in for committing if needed)
+*.env.*
+*.env
+
+# report files
+playwright-report/
+test-results
+
+# generated files
+/packages/*/generated
+/packages/*/dist
+/packages/*/.output
+/packages/*/.tanstack
+/packages/*/src/routeTree.gen.ts
+/packages/*/locale/*/messages.js
+/packages/*/locale/*/messages.po
+
+# IDE and coding agents
+/.vscode
+/.idea
+/*.iml
+/CLAUDE.md
+/AGENTS.md
+
+# misc
+.DS_Store
+.vitest/

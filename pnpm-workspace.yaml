@@ -1,0 +1,22 @@
+packages:
+  - "packages/*"
+# Renovate pins dependency ranges
+saveExact: true
+allowBuilds:
+  "@parcel/watcher": true
+  cpu-features: true
+  esbuild: true
+  msw: true
+  protobufjs: true
+  sharp: true
+  ssh2: true
+overrides:
+  vite@*: npm:@voidzero-dev/vite-plus-core@1.1.0
+  vitest@*: 5.0.3
+peerDependencyRules:
+  allowAny:
+    - vite
+    - vitest
+  allowedVersions:
+    vite: "*"
+    vitest: "*"
