@@ -9,23 +9,31 @@ import { useEffect } from "react";
 
 import { authClient } from "@/lib/authClient";
 
+import { AppFrame } from "./_authenticated/-frame/AppFrame";
+
 export const Route = createFileRoute("/_authenticated")({
   component: AuthenticatedLayout,
 });
 
 function AuthenticatedLayout() {
   const navigate = useNavigate();
-  const location = useRouterState().location;
+  const location = useRouterState({
+    select: (state) => (state.status === "idle" ? state.location : undefined),
+  });
+  const pathname = location?.pathname;
+  const searchStr = location?.searchStr;
+  const hash = location?.hash;
   const { data: authState, isPending } = authClient.useSession();
 
   useEffect(() => {
     if (isPending) return;
     if (authState?.user) return;
+    if (pathname === undefined) return;
 
     const redirectUrl =
-      location.pathname === "/"
+      pathname === "/"
         ? undefined
-        : `${location.pathname}${location.searchStr}${location.hash ? `#${location.hash}` : ""}`.replace(
+        : `${pathname}${searchStr ?? ""}${hash ? `#${hash}` : ""}`.replace(
             /^\//,
             "",
           );
@@ -35,14 +43,7 @@ function AuthenticatedLayout() {
       search: redirectUrl ? { redirectUrl } : {},
       replace: true,
     });
-  }, [
-    authState?.user,
-    isPending,
-    location.hash,
-    location.pathname,
-    location.searchStr,
-    navigate,
-  ]);
+  }, [authState?.user, isPending, hash, pathname, searchStr, navigate]);
 
   if (isPending) {
     return (
@@ -54,5 +55,9 @@ function AuthenticatedLayout() {
 
   if (!authState?.user) return null;
 
-  return <Outlet />;
+  return (
+    <AppFrame user={authState.user}>
+      <Outlet />
+    </AppFrame>
+  );
 }

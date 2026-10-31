@@ -1,12 +1,11 @@
 import { msg } from "@lingui/core/macro";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { useQuery } from "@tanstack/react-query";
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute } from "@tanstack/react-router";
 import { ChevronDownIcon } from "lucide-react";
 import { type Ref, useRef, useState } from "react";
 
-import { BaseContainer } from "@/components/ui/base-container";
-import { Button, buttonVariants } from "@/components/ui/button";
+import { Button } from "@/components/ui/button";
 import {
   Card,
   CardContent,
@@ -57,20 +56,14 @@ function ModelSettingsPage() {
   );
 
   return (
-    <BaseContainer className="space-y-6 py-12">
-      <Link
-        to="/dashboard"
-        className={buttonVariants({ variant: "link", className: "px-0" })}
-      >
-        <Trans>Back to the dashboard</Trans>
-      </Link>
+    <div className="space-y-6">
       <Card>
         <CardHeader className="flex flex-wrap items-start justify-between gap-4">
           <div className="space-y-1">
             <CardTitle>
-              <h1>
+              <h2>
                 <Trans>Model providers</Trans>
-              </h1>
+              </h2>
             </CardTitle>
             <CardDescription>
               <Trans>
@@ -166,7 +159,7 @@ function ModelSettingsPage() {
           }}
         />
       )}
-    </BaseContainer>
+    </div>
   );
 }
 

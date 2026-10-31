@@ -1,6 +1,8 @@
-import test from "@playwright/test";
+import test, { type Page } from "@playwright/test";
 
 import { scanForA11yViolations, summarizeViolations } from "./helpers/a11y";
+import { sidebarTrigger } from "./helpers/appFrame";
+import { signIn, uniqueEmail } from "./helpers/signIn";
 import { waitForHydration } from "./helpers/waitForHydration";
 
 const expect = test.expect;
@@ -9,6 +11,12 @@ const publicRoutes = [
   { name: "home", path: "/" },
   { name: "sign in", path: "/signin" },
 ];
+
+async function expectNoViolations(page: Page) {
+  await page.waitForFunction(() => document.getAnimations().length === 0);
+  const violations = await scanForA11yViolations(page);
+  expect(summarizeViolations(violations)).toEqual([]);
+}
 
 test.describe("Accessibility", () => {
   for (const route of publicRoutes) {
@@ -19,4 +27,30 @@ test.describe("Accessibility", () => {
       expect(summarizeViolations(violations)).toEqual([]);
     });
   }
+
+  test("signed-in pages and the app frame have no WCAG AA violations", async ({
+    page,
+  }, testInfo) => {
+    const email = uniqueEmail("a11y", testInfo);
+    await signIn(page, email);
+    await expect(page.locator("[data-sonner-toast]")).toHaveCount(0, {
+      timeout: 10000,
+    });
+    await expectNoViolations(page);
+
+    await page.goto("/settings/models");
+    await expect(
+      page.getByRole("heading", { name: "Model providers" }),
+    ).toBeVisible();
+    await expectNoViolations(page);
+
+    await sidebarTrigger(page).click();
+    await expectNoViolations(page);
+
+    await page.getByRole("button", { name: email }).click();
+    await expect(
+      page.getByRole("menuitem", { name: "Sign out" }),
+    ).toBeVisible();
+    await expectNoViolations(page);
+  });
 });

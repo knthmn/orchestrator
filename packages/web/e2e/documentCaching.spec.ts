@@ -1,7 +1,6 @@
-import test, { type Page } from "@playwright/test";
+import test from "@playwright/test";
 
-import { getOtpFromEmail } from "./helpers/mailpit";
-import { waitForHydration } from "./helpers/waitForHydration";
+import { signIn, uniqueEmail } from "./helpers/signIn";
 
 const expect = test.expect;
 
@@ -54,13 +53,10 @@ test.describe("Document cacheability", () => {
   }, testInfo) => {
     test.setTimeout(30000);
 
-    const projectSlug = testInfo.project.name
-      .toLowerCase()
-      .replace(/\s+/g, "-");
-    const email = `document-${projectSlug}-${Date.now().toString()}@example.com`;
+    const email = uniqueEmail("document", testInfo);
 
     await signIn(page, email);
-    await expect(page.getByText(email)).toBeVisible();
+    await expect(page.getByRole("main").getByText(email)).toBeVisible();
 
     const response = await page.request.get("/dashboard");
     const document = await response.text();
@@ -72,16 +68,3 @@ test.describe("Document cacheability", () => {
     expect(document).not.toContain(email);
   });
 });
-
-async function signIn(page: Page, email: string) {
-  await page.goto("/signin");
-  await waitForHydration(page);
-  await page.getByRole("textbox", { name: /email/i }).fill(email);
-  await page.getByRole("textbox", { name: /email/i }).press("Enter");
-
-  const otp = await getOtpFromEmail(email);
-  await page.locator("input[data-slot='input-otp']").fill(otp);
-  await page.getByRole("button", { name: /verify and sign in/i }).click();
-
-  await expect(page).toHaveURL(/\/dashboard/);
-}

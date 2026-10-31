@@ -40,10 +40,12 @@ export default defineConfig({
     {
       name: "Desktop Chrome",
       use: { ...devices["Desktop Chrome"] },
+      grepInvert: /@mobile/,
     },
     {
       name: "Mobile Chrome",
       use: { ...devices["Pixel 5"] },
+      grepInvert: /@desktop/,
     },
   ],
 });
