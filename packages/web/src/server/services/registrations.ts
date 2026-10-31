@@ -2,6 +2,7 @@ import { asClass, type NameAndRegistrationPair } from "awilix";
 
 import type { Cradle } from "@/server/cradle";
 import { AgentSessionService } from "@/server/services/AgentSessionService";
+import { DeskService } from "@/server/services/DeskService";
 import { DurableStorageService } from "@/server/services/DurableStorageService";
 import { ModelProvidersService } from "@/server/services/ModelProvidersService";
 import { ModelTiersService } from "@/server/services/ModelTiersService";
@@ -13,4 +14,5 @@ export const serviceRegistrations: NameAndRegistrationPair<Cradle> = {
   subscriptionSignIn: asClass(SubscriptionSignInService).singleton(),
   durableStorage: asClass(DurableStorageService).singleton(),
   agentSessions: asClass(AgentSessionService).singleton(),
+  desks: asClass(DeskService).singleton(),
 };

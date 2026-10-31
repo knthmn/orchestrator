@@ -1,0 +1,374 @@
+import type { AssistantMessage } from "@earendil-works/pi-ai";
+import type { EntryRecord } from "@earendil-works/pi-durable";
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import type { ReactNode } from "react";
+import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+
+import { ComponentTestingProvider } from "@/components/testUtils";
+import type { DeskEvent } from "@/definitions/desk.defn";
+
+const fake = vi.hoisted(() => ({
+  client: { desks: { events: vi.fn(), send: vi.fn(), stop: vi.fn() } },
+}));
+
+vi.mock("@/lib/orpc", () => ({ client: fake.client }));
+
+vi.mock("@tanstack/react-router", () => ({
+  Link: ({ to, children }: { to: string; children: ReactNode }) => (
+    <a href={to}>{children}</a>
+  ),
+}));
+
+const { AgentChat } = await import("./AgentChat");
+
+const api = fake.client.desks;
+
+/** An event stream the test pushes batches into. */
+function eventStream() {
+  const batches: DeskEvent[][] = [];
+  let wake = () => {};
+  async function* iterate() {
+    for (;;) {
+      const batch = batches.shift();
+      if (batch !== undefined) {
+        yield batch;
+        continue;
+      }
+      await new Promise<void>((resolve) => {
+        wake = resolve;
+      });
+    }
+  }
+  return {
+    iterator: iterate(),
+    push(batch: DeskEvent[]) {
+      batches.push(batch);
+      wake();
+    },
+  };
+}
+
+const snapshot = (entries: EntryRecord[] = [], running = false): DeskEvent => ({
+  type: "snapshot",
+  entries,
+  ...(running ? { run: { inputs: [] } } : {}),
+  tools: [],
+  nestedTools: [],
+  compactions: [],
+  inbox: [],
+  agent: {},
+  usage: { models: {}, tools: {} },
+});
+
+const usage = {
+  input: 0,
+  output: 0,
+  cacheRead: 0,
+  cacheWrite: 0,
+  totalTokens: 0,
+  cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+};
+
+const answer = (text: string): AssistantMessage => ({
+  role: "assistant",
+  content: [{ type: "text", text }],
+  api: "openai-completions",
+  provider: "conn-test",
+  model: "echo",
+  usage,
+  stopReason: "pending",
+  timestamp: 0,
+});
+
+const deskMessage = (id: number, text: string): EntryRecord => ({
+  id: id as EntryRecord["id"],
+  conversationId: 1 as EntryRecord["conversationId"],
+  kind: "desk.message",
+  data: {
+    from: { type: "user", userId: "user-1", name: "Ann" },
+    sentAt: "2026-10-31T10:00:00.000Z",
+  },
+  model: [{ role: "user", content: text, timestamp: 0 }],
+});
+
+function renderChat() {
+  return render(
+    <ComponentTestingProvider>
+      <AgentChat agent="lead" userId="user-1" />
+    </ComponentTestingProvider>,
+  );
+}
+
+describe("AgentChat", () => {
+  let stream: ReturnType<typeof eventStream>;
+
+  beforeEach(() => {
+    vi.resetAllMocks();
+    stream = eventStream();
+    api.events.mockResolvedValue(stream.iterator);
+    api.stop.mockResolvedValue({ withdrawn: [] });
+    vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+  });
+
+  it("sends a message and shows it once the desk has it", async () => {
+    const user = userEvent.setup();
+    api.send.mockResolvedValue({ submissionId: 8 });
+    renderChat();
+    stream.push([snapshot(), { type: "queue", items: [] }]);
+    await screen.findByText(/No messages yet/);
+
+    await user.type(screen.getByLabelText("Your message"), "hello{Enter}");
+
+    expect(api.send).toHaveBeenCalledWith({
+      agent: "lead",
+      content: "hello",
+      requestId: expect.any(String) as string,
+    });
+    expect(screen.getByLabelText("Your message")).toHaveValue("");
+    const conversation = screen.getByRole("list", { name: "Conversation" });
+    expect(await within(conversation).findByText("Sending")).toBeVisible();
+
+    stream.push([
+      {
+        type: "message_start",
+        message: { role: "user", content: "hello", timestamp: 0 },
+      },
+      { type: "message_end", entry: deskMessage(7, "hello") },
+      {
+        type: "submission",
+        record: {
+          id: 8 as never,
+          conversationId: 1 as never,
+          type: "input",
+          status: "placed",
+          entry: 7 as never,
+        },
+      },
+      { type: "run_start", inputs: [8 as never] },
+      { type: "message_start", message: answer("**Hi** there") },
+    ]);
+
+    expect(await within(conversation).findByText("Hi")).toHaveProperty(
+      "tagName",
+      "STRONG",
+    );
+    expect(within(conversation).queryByText("Sending")).toBeNull();
+    expect(within(conversation).getAllByText("hello")).toHaveLength(1);
+    expect(within(conversation).getByText(/^Ann · /)).toBeVisible();
+  });
+
+  it("adds a new line with Shift+Enter", async () => {
+    const user = userEvent.setup();
+    renderChat();
+    stream.push([snapshot()]);
+
+    await user.type(
+      screen.getByLabelText("Your message"),
+      "one{Shift>}{Enter}{/Shift}two",
+    );
+
+    expect(screen.getByLabelText("Your message")).toHaveValue("one\ntwo");
+    expect(api.send).not.toHaveBeenCalled();
+  });
+
+  it("stops the answer and puts the user's own queued messages back", async () => {
+    const user = userEvent.setup();
+    const sentBy = (userId: string) => ({
+      from: { type: "user" as const, userId, name: userId },
+      sentAt: "2026-10-31T10:00:00.000Z",
+    });
+    api.stop.mockResolvedValue({
+      withdrawn: [
+        { submissionId: 10, text: "two", data: sentBy("user-1") },
+        { submissionId: 11, text: "theirs", data: sentBy("user-2") },
+      ],
+    });
+    renderChat();
+    stream.push([
+      snapshot([deskMessage(7, "one")], true),
+      {
+        type: "queue",
+        items: [{ submissionId: 10, text: "two" }],
+      },
+    ]);
+    const conversation = screen.getByRole("list", { name: "Conversation" });
+    expect(
+      await within(conversation).findByText(
+        "Waiting for the current answer to finish",
+      ),
+    ).toBeVisible();
+    await user.type(screen.getByLabelText("Your message"), "draft");
+
+    await user.click(screen.getByRole("button", { name: "Stop answer" }));
+
+    expect(api.stop).toHaveBeenCalledWith({ agent: "lead" });
+    expect(screen.getByLabelText("Your message")).toHaveValue("draft\n\ntwo");
+    expect(screen.getByLabelText("Your message")).toHaveFocus();
+  });
+
+  it("shows a message sent during an answer once, as waiting", async () => {
+    const user = userEvent.setup();
+    api.send.mockResolvedValue({ submissionId: 10 });
+    renderChat();
+    stream.push([snapshot([deskMessage(7, "one")], true)]);
+    const conversation = screen.getByRole("list", { name: "Conversation" });
+    await within(conversation).findByText("one");
+
+    await user.type(screen.getByLabelText("Your message"), "two{Enter}");
+    await vi.waitFor(() => {
+      expect(api.send).toHaveBeenCalled();
+    });
+    stream.push([
+      { type: "queue", items: [{ submissionId: 10, text: "two" }] },
+    ]);
+
+    expect(
+      await within(conversation).findByText(
+        "Waiting for the current answer to finish",
+      ),
+    ).toBeVisible();
+    expect(within(conversation).getAllByText("two")).toHaveLength(1);
+    expect(within(conversation).queryByText("Sending")).toBeNull();
+  });
+
+  it("connects again after the stream ends and starts from the new snapshot", async () => {
+    const user = userEvent.setup();
+    api.send.mockResolvedValue({ submissionId: 8 });
+    const second = eventStream();
+    api.events
+      .mockResolvedValueOnce(
+        (async function* () {
+          yield [snapshot()];
+          await new Promise((resolve) => setTimeout(resolve, 50));
+        })(),
+      )
+      .mockResolvedValueOnce(second.iterator);
+    renderChat();
+    await user.type(screen.getByLabelText("Your message"), "hello{Enter}");
+
+    expect(
+      await screen.findByText("Connection lost. Reconnecting."),
+    ).toBeVisible();
+    second.push([snapshot([deskMessage(7, "hello")])]);
+
+    const conversation = screen.getByRole("list", { name: "Conversation" });
+    await vi.waitFor(() => {
+      expect(api.events).toHaveBeenCalledTimes(2);
+    });
+    expect(await within(conversation).findByText("hello")).toBeVisible();
+    expect(screen.queryByText("Connection lost. Reconnecting.")).toBeNull();
+    expect(within(conversation).queryByText("Sending")).toBeNull();
+  });
+
+  it("shows answer images as links and answer headings below the page", async () => {
+    renderChat();
+    stream.push([
+      snapshot(),
+      {
+        type: "message_start",
+        message: answer("# Title\n\n![logo](https://example.com/x.png)"),
+      },
+    ]);
+
+    const conversation = screen.getByRole("list", { name: "Conversation" });
+    const link = await within(conversation).findByRole("link", {
+      name: "logo",
+    });
+    expect(link).toHaveAttribute("href", "https://example.com/x.png");
+    expect(conversation.querySelector("img")).toBeNull();
+    expect(
+      within(conversation).getByRole("heading", { name: "Title" }).tagName,
+    ).toBe("H3");
+  });
+
+  it("says how the last answer ended", async () => {
+    renderChat();
+    const status = () => screen.getByRole("status");
+    const ended = (id: number, stopReason: "stop" | "aborted"): DeskEvent[] => [
+      { type: "run_start", inputs: [] },
+      {
+        type: "message_end",
+        entry: {
+          id: id as EntryRecord["id"],
+          conversationId: 1 as EntryRecord["conversationId"],
+          kind: "pi.assistant",
+          model: [{ ...answer("Done"), stopReason }],
+        },
+      },
+      { type: "run_end", inputs: [] },
+    ];
+    stream.push([snapshot([deskMessage(7, "one")])]);
+    await screen.findByText("one");
+    expect(status()).toHaveTextContent("");
+
+    stream.push(ended(8, "stop"));
+    await vi.waitFor(() => {
+      expect(status()).toHaveTextContent("Answer finished");
+    });
+
+    stream.push(ended(9, "aborted"));
+    await vi.waitFor(() => {
+      expect(status()).toHaveTextContent("Answer stopped");
+    });
+
+    stream.push([
+      { type: "run_start", inputs: [] },
+      {
+        type: "submission",
+        record: {
+          id: 10 as never,
+          conversationId: 1 as never,
+          type: "input",
+          status: "unanswered",
+          reason: "no_model",
+        },
+      },
+      { type: "run_end", inputs: [] },
+    ]);
+    await screen.findByRole("alert");
+    expect(status()).toHaveTextContent("");
+  });
+
+  it("explains a missing medium model", async () => {
+    renderChat();
+    stream.push([
+      snapshot(),
+      {
+        type: "submission",
+        record: {
+          id: 8 as never,
+          conversationId: 1 as never,
+          type: "input",
+          status: "unanswered",
+          reason: "no_model",
+        },
+      },
+    ]);
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("the medium model tier has no model");
+    expect(
+      within(alert).getByRole("link", { name: "Model providers" }),
+    ).toHaveAttribute("href", "/settings/models");
+  });
+
+  it("offers to send a failed message again", async () => {
+    const user = userEvent.setup();
+    api.send.mockRejectedValueOnce(new Error("offline"));
+    api.send.mockResolvedValueOnce({ submissionId: 8 });
+    renderChat();
+    stream.push([snapshot()]);
+
+    await user.type(screen.getByLabelText("Your message"), "hello{Enter}");
+    await user.click(await screen.findByRole("button", { name: "Send again" }));
+
+    expect(api.send).toHaveBeenCalledTimes(2);
+    const [first, second] = api.send.mock.calls as [
+      [{ requestId: string }],
+      [{ requestId: string }],
+    ];
+    expect(second[0].requestId).toBe(first[0].requestId);
+    expect(await screen.findByText("Sending")).toBeVisible();
+  });
+});

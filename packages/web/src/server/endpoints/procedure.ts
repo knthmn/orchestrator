@@ -56,3 +56,9 @@ export const authMiddleware = baseProcedure.middleware(
 
 export const commonProcedure = baseProcedure.use(loggingMiddleware);
 export const authenticatedProcedure = commonProcedure.use(authMiddleware);
+
+/** The oRPC errors of `AgentSessionError`, for procedures that use agent sessions. */
+export const sessionErrors = {
+  SESSION_NOT_FOUND: { status: 404 },
+  SESSION_LOCKED: { status: 409 },
+};

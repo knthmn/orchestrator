@@ -7,13 +7,11 @@ import {
   AgentSessionSendDto,
   AgentSessionSendInput,
 } from "@/definitions/agentSession.defn";
-import { authenticatedProcedure } from "@/server/endpoints/procedure";
+import {
+  authenticatedProcedure,
+  sessionErrors,
+} from "@/server/endpoints/procedure";
 import { unwrapOrThrowORPC } from "@/server/resultUtils";
-
-const sessionErrors = {
-  SESSION_NOT_FOUND: { status: 404 },
-  SESSION_LOCKED: { status: 409 },
-};
 
 export const agentSessionsRouter = {
   create: authenticatedProcedure

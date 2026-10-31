@@ -17,6 +17,7 @@ import {
   vi,
 } from "vite-plus/test";
 
+import type { AgentSessionEvent } from "@/definitions/agentSession.defn";
 import type { Cradle } from "@/server/cradle";
 import type { Drizzle } from "@/server/database/database";
 import {
@@ -214,6 +215,19 @@ describe("AgentSessionService", () => {
       expect(events._unsafeUnwrapErr()).toEqual({ type: "SESSION_NOT_FOUND" });
     });
 
+    it("opens a session with a known ID, creating it", async () => {
+      const service = newService();
+      const sessionId = randomUUID();
+
+      (await service.open(sessionId))._unsafeUnwrap();
+      const watch = await watchSession(service, sessionId);
+      const { submissionId } = (
+        await service.send(sessionId, { content: "hello" })
+      )._unsafeUnwrap();
+
+      expect((await watch.settled(submissionId)).status).toBe("done");
+    });
+
     it("continues a turn that a restart interrupted", async () => {
       const before = newService();
       const sessionId = await before.create();
@@ -396,7 +410,7 @@ type SessionWatch = {
 async function watchSession(
   service: AgentSessionService,
   sessionId: string,
-  onBatch?: (events: readonly AgentEvent[]) => Promise<void>,
+  onBatch?: (events: readonly AgentSessionEvent[]) => Promise<void>,
 ): Promise<SessionWatch> {
   const controller = new AbortController();
   const stream = (

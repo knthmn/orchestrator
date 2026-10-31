@@ -1,0 +1,272 @@
+import type { AssistantMessage, Message } from "@earendil-works/pi-ai";
+import type {
+  EntryRecord,
+  MessageChange,
+  SubmissionRecord,
+} from "@earendil-works/pi-durable";
+
+import { contentText } from "@/definitions/agentSession.defn";
+import {
+  DESK_MESSAGE_KIND,
+  type DeskEvent,
+  DeskMessageData,
+  type DeskMessageSender,
+  type DeskQueuedMessage,
+} from "@/definitions/desk.defn";
+
+/** What the chat knows about a desk, built from its event stream. */
+export type ChatState = {
+  /** False until the first snapshot. */
+  loaded: boolean;
+  entries: EntryRecord[];
+  /** The answer being written, as last committed. */
+  live: AssistantMessage | undefined;
+  /** Whether the agent works on a run. */
+  running: boolean;
+  queue: DeskQueuedMessage[];
+  /** The attempt the model is retrying after a failed request. */
+  retry: { attempt: number } | undefined;
+  /** Whether a run ended since the page connected, so the status can say how. */
+  runEnded: boolean;
+  /** Inputs that ended without an answer, other than by Stop, since the last run started. */
+  failures: Extract<SubmissionRecord, { status: "unanswered" }>[];
+  /** Submissions the stream has shown, to tell when a sent message arrived. */
+  seenSubmissions: number[];
+};
+
+export const initialChatState: ChatState = {
+  loaded: false,
+  entries: [],
+  live: undefined,
+  running: false,
+  queue: [],
+  retry: undefined,
+  runEnded: false,
+  failures: [],
+  seenSubmissions: [],
+};
+
+export function applyBatch(
+  state: ChatState,
+  batch: readonly DeskEvent[],
+): ChatState {
+  return batch.reduce(applyEvent, state);
+}
+
+export function applyEvent(state: ChatState, event: DeskEvent): ChatState {
+  switch (event.type) {
+    case "snapshot": {
+      const message = event.generation?.message;
+      return {
+        ...initialChatState,
+        loaded: true,
+        entries: [...event.entries],
+        live: message,
+        running: event.run !== undefined,
+        retry:
+          event.generation?.retry === undefined
+            ? undefined
+            : { attempt: event.generation.attempt },
+        queue: state.queue,
+      };
+    }
+    case "run_start":
+      return { ...state, running: true, failures: [], runEnded: false };
+    case "run_end":
+      return {
+        ...state,
+        running: false,
+        live: undefined,
+        retry: undefined,
+        runEnded: true,
+      };
+    case "message_start":
+      return event.message.role === "assistant"
+        ? { ...state, live: event.message, retry: undefined }
+        : state;
+    case "message_update":
+      return state.live === undefined
+        ? state
+        : { ...state, live: applyChanges(state.live, event.changes) };
+    case "message_end":
+      return {
+        ...state,
+        entries: [...state.entries, event.entry],
+        live: event.entry.kind === "pi.assistant" ? undefined : state.live,
+      };
+    case "entry_appended":
+      return { ...state, entries: [...state.entries, event.entry] };
+    case "auto_retry_start":
+      return {
+        ...state,
+        retry: { attempt: event.attempt },
+      };
+    case "auto_retry_end":
+      return { ...state, retry: undefined };
+    case "queue":
+      return { ...state, queue: event.items };
+    case "submission": {
+      const { record } = event;
+      const seenSubmissions = state.seenSubmissions.includes(record.id)
+        ? state.seenSubmissions
+        : [...state.seenSubmissions, record.id];
+      const failed =
+        record.type === "input" &&
+        record.status === "unanswered" &&
+        record.reason !== "aborted";
+      return {
+        ...state,
+        seenSubmissions,
+        failures: failed ? [...state.failures, record] : state.failures,
+      };
+    }
+    default:
+      return state;
+  }
+}
+
+function applyChanges(
+  message: AssistantMessage,
+  changes: readonly MessageChange[],
+): AssistantMessage {
+  let next = message;
+  for (const change of changes) {
+    if (change.type === "message") {
+      next = change.message;
+      continue;
+    }
+    const content = [...next.content];
+    switch (change.type) {
+      case "text_start":
+      case "thinking_start":
+      case "toolcall_start":
+      case "block":
+        content[change.contentIndex] = change.block;
+        break;
+      case "text_delta": {
+        const block = content[change.contentIndex];
+        if (block?.type === "text") {
+          content[change.contentIndex] = {
+            ...block,
+            text: block.text + change.delta,
+          };
+        }
+        break;
+      }
+      case "thinking_delta": {
+        const block = content[change.contentIndex];
+        if (block?.type === "thinking") {
+          content[change.contentIndex] = {
+            ...block,
+            thinking: block.thinking + change.delta,
+          };
+        }
+        break;
+      }
+      case "toolcall_delta":
+        break;
+    }
+    next = { ...next, content };
+  }
+  return next;
+}
+
+/** One message as the chat shows it. */
+export type ChatMessage =
+  | {
+      role: "user";
+      key: string;
+      text: string;
+      from: DeskMessageSender | undefined;
+      sentAt: string | undefined;
+    }
+  | {
+      role: "assistant";
+      key: string;
+      text: string;
+      thinking: string;
+      /** `interrupted`: a restart cut the answer off, and the next one starts it again. */
+      status: "writing" | "done" | "stopped" | "interrupted" | "error";
+    };
+
+/** The conversation's messages, oldest first, with the answer being written last. */
+export function chatMessages(state: ChatState): ChatMessage[] {
+  const messages = state.entries.flatMap((entry): ChatMessage[] => {
+    const model = entry.model?.[0];
+    if (model === undefined) return [];
+    const key = `entry-${String(entry.id)}`;
+    if (entry.kind === DESK_MESSAGE_KIND || entry.kind === "pi.user") {
+      const data =
+        entry.kind === DESK_MESSAGE_KIND
+          ? DeskMessageData.safeParse(entry.data).data
+          : undefined;
+      return [
+        {
+          role: "user",
+          key,
+          text: messageText(model),
+          from: data?.from,
+          sentAt: data?.sentAt,
+        },
+      ];
+    }
+    if (entry.kind === "pi.assistant" && model.role === "assistant") {
+      return [assistantMessage(key, model)];
+    }
+    return [];
+  });
+  if (state.live !== undefined) {
+    messages.push(assistantMessage("live", state.live));
+  }
+  return messages.flatMap((message, index): ChatMessage[] => {
+    if (message.role !== "assistant") return [message];
+    const next = messages[index + 1];
+    const continued =
+      next?.role === "assistant" || (next === undefined && state.running);
+    // A failed attempt that the model retried is not the answer.
+    if (message.status === "error" && continued) return [];
+    if (message.status === "stopped" && continued) {
+      return [{ ...message, status: "interrupted" }];
+    }
+    return [message];
+  });
+}
+
+function assistantMessage(
+  key: string,
+  message: AssistantMessage,
+): Extract<ChatMessage, { role: "assistant" }> {
+  return {
+    role: "assistant",
+    key,
+    text: messageText(message),
+    thinking: message.content
+      .flatMap((block) =>
+        block.type === "thinking" && block.redacted !== true
+          ? [block.thinking]
+          : [],
+      )
+      .join("\n\n"),
+    status: assistantStatus(message.stopReason),
+  };
+}
+
+function assistantStatus(
+  stopReason: AssistantMessage["stopReason"],
+): Extract<ChatMessage, { role: "assistant" }>["status"] {
+  switch (stopReason) {
+    case "pending":
+    case "deferred":
+      return "writing";
+    case "aborted":
+      return "stopped";
+    case "error":
+      return "error";
+    default:
+      return "done";
+  }
+}
+
+function messageText(message: Message): string {
+  return contentText(message.content);
+}

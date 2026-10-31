@@ -1,5 +1,6 @@
 import { defineRelations } from "drizzle-orm";
 
+import { agentTable } from "./agent.schema";
 import {
   accountTable,
   rateLimitTable,
@@ -40,6 +41,7 @@ export const schema = {
   durableSubmission: durableSubmissionTable,
   durableDocument: durableDocumentTable,
   durableDocumentRevision: durableDocumentRevisionTable,
+  agent: agentTable,
 };
 
 export const relations = defineRelations(schema, () => ({}));

@@ -1,4 +1,4 @@
-import type { AgentEvent } from "@earendil-works/pi-durable";
+import type { AgentEvent, InputEntry } from "@earendil-works/pi-durable";
 import * as z from "zod";
 
 export const AGENT_MESSAGE_MAX_LENGTH = 100_000;
@@ -22,5 +22,33 @@ export type AgentSessionSendInput = z.infer<typeof AgentSessionSendInput>;
 export const AgentSessionSendDto = z.object({ submissionId: z.number() });
 export type AgentSessionSendDto = z.infer<typeof AgentSessionSendDto>;
 
-export const AgentSessionEventBatch = z.array(z.custom<AgentEvent>());
+/** The text parts of a message's content, joined. */
+export function contentText(
+  content: string | readonly { type: string; text?: string }[],
+): string {
+  if (typeof content === "string") return content;
+  return content
+    .flatMap((part) =>
+      part.type === "text" && part.text !== undefined ? [part.text] : [],
+    )
+    .join("");
+}
+
+/** An input that waits for the session's next run, with its text. */
+export type QueuedInput = {
+  submissionId: number;
+  text: string;
+  entry?: InputEntry;
+};
+
+/** The inputs waiting in the inbox, sent after each change of the inbox. */
+type QueueEvent = { type: "queue"; items: QueuedInput[] };
+
+export type AgentSessionEvent = AgentEvent | QueueEvent;
+
+/**
+ * One commit's agent events, as pi-durable's `watchEvents` reports them, then
+ * a `queue` event when the batch has a snapshot or an inbox change.
+ */
+export const AgentSessionEventBatch = z.array(z.custom<AgentSessionEvent>());
 export type AgentSessionEventBatch = z.infer<typeof AgentSessionEventBatch>;

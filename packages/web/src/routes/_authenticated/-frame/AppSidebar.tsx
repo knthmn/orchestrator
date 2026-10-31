@@ -6,6 +6,7 @@ import {
   BotIcon,
   LayoutDashboardIcon,
   type LucideIcon,
+  MessageSquareIcon,
   SettingsIcon,
 } from "lucide-react";
 
@@ -39,6 +40,12 @@ const pages: FramePage[] = [
     activeFor: "/dashboard",
     label: msg`Dashboard`,
     icon: LayoutDashboardIcon,
+  },
+  {
+    to: "/agents/lead",
+    activeFor: "/agents/lead",
+    label: msg`Lead`,
+    icon: MessageSquareIcon,
   },
   {
     to: "/settings/models",

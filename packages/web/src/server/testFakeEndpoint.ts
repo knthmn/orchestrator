@@ -10,7 +10,16 @@ export type FakeEndpointRequest = {
   authorization: string | undefined;
 };
 
-export type FakeEndpointAnswer = (body: unknown) => string | Promise<string>;
+/** An HTTP error status that the fake endpoint answers with instead of text. */
+export type FakeEndpointFailure = { status: number };
+
+/**
+ * The text of a chat completion answer, from the request's JSON body. An
+ * async iterable streams each of its parts as one chunk.
+ */
+export type FakeEndpointAnswer = (
+  body: unknown,
+) => string | Promise<string | FakeEndpointFailure> | AsyncIterable<string>;
 
 export type FakeEndpoint = {
   baseUrl: string;
@@ -110,10 +119,25 @@ async function answerChat(
   response: ServerResponse,
 ) {
   const text =
-    answer === undefined ? "OK" : await answer(JSON.parse(body) as unknown);
-  if (response.destroyed) return;
-  response.writeHead(200, { "content-type": "text/event-stream" });
-  response.write(chunk({ role: "assistant", content: text }, null));
+    answer === undefined ? "OK" : answer(JSON.parse(body) as unknown);
+  if (typeof text === "string" || text instanceof Promise) {
+    const whole = await text;
+    if (response.destroyed) return;
+    if (typeof whole === "object") {
+      response.writeHead(whole.status, { "content-type": "application/json" });
+      response.end(JSON.stringify({ error: { message: "Fake failure" } }));
+      return;
+    }
+    response.writeHead(200, { "content-type": "text/event-stream" });
+    response.write(chunk({ role: "assistant", content: whole }, null));
+  } else {
+    response.writeHead(200, { "content-type": "text/event-stream" });
+    for await (const part of text) {
+      if (response.destroyed) return;
+      response.write(chunk({ role: "assistant", content: part }, null));
+    }
+    if (response.destroyed) return;
+  }
   response.write(chunk({}, "stop"));
   response.end("data: [DONE]\n\n");
 }

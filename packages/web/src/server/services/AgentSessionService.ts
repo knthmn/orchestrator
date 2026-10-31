@@ -6,12 +6,19 @@ import {
   type Conversation,
   createRegistry,
   Harness,
+  InboxDoc,
+  type InputEntry,
   type SubmissionId,
   watchEvents,
 } from "@earendil-works/pi-durable";
 import { eq, ne } from "drizzle-orm";
 import { err, ok, type Result } from "neverthrow";
 
+import {
+  type AgentSessionEvent,
+  contentText,
+  type QueuedInput,
+} from "@/definitions/agentSession.defn";
 import type { Cradle } from "@/server/cradle";
 import {
   durableSessionTable,
@@ -32,6 +39,8 @@ export type AgentSessionError =
 export type AgentSessionInput = {
   content: string;
   requestId?: string | undefined;
+  /** Place the input as this entry instead of `pi.user`. The model still sees `content`. */
+  entry?: InputEntry | undefined;
 };
 
 type OpenSession = {
@@ -56,13 +65,20 @@ export class AgentSessionService {
 
   async create(): Promise<string> {
     const sessionId = randomUUID();
-    const opened = await this.#open(sessionId);
+    const opened = await this.open(sessionId);
     if (opened.isErr()) {
       throw new Error(`New agent session ${sessionId} is locked`);
     }
     return sessionId;
   }
 
+  /** Open the session with this ID, and create it when it does not exist. */
+  async open(sessionId: string): Promise<Result<void, AgentSessionError>> {
+    const opened = await this.#open(sessionId);
+    return opened.map(() => undefined);
+  }
+
+  /** Submit a message. A message sent while the session answers waits for the next run. */
   async send(
     sessionId: string,
     input: AgentSessionInput,
@@ -76,21 +92,59 @@ export class AgentSessionService {
         ...(input.requestId === undefined
           ? {}
           : { requestId: input.requestId }),
+        ...(input.entry === undefined ? {} : { entry: input.entry }),
       },
       context,
     );
     return ok({ submissionId: submission.id });
   }
 
+  /**
+   * Stop the current answer. The answer keeps what it wrote so far, and the
+   * queued inputs are withdrawn and returned.
+   */
+  async stop(
+    sessionId: string,
+  ): Promise<Result<QueuedInput[], AgentSessionError>> {
+    const opened = await this.#existing(sessionId);
+    if (opened.isErr()) return err(opened.error);
+    const { harness, root } = opened.value;
+    const queued = await queuedInputs(harness, root);
+    await root.abort(context);
+    // A run that started between the read and the abort may have placed some.
+    const withdrawn = await Promise.all(
+      queued.map(async (item) => {
+        const submission = await harness.submission(
+          item.submissionId as SubmissionId,
+          context,
+        );
+        const record = await submission?.status(context);
+        return record?.status === "unanswered" && record.entry === undefined
+          ? [item]
+          : [];
+      }),
+    );
+    return ok(withdrawn.flat());
+  }
+
+  /**
+   * Stream the session's agent events: a batch with the snapshot, then one
+   * batch per commit. A batch with a snapshot or an inbox change ends with a
+   * `queue` event. Ends when `signal` aborts or the session's Harness closes.
+   */
   async events(
     sessionId: string,
     signal: AbortSignal | undefined,
-  ): Promise<Result<AsyncGenerator<AgentEvent[]>, AgentSessionError>> {
+  ): Promise<Result<AsyncGenerator<AgentSessionEvent[]>, AgentSessionError>> {
     const opened = await this.#existing(sessionId);
     if (opened.isErr()) return err(opened.error);
     const { harness, root } = opened.value;
     const stream = await watchEvents(harness, root.id, context);
-    return ok(eventBatches(stream, signal));
+    return ok(
+      withQueue(eventBatches(stream, signal), () =>
+        queuedInputs(harness, root),
+      ),
+    );
   }
 
   resumeInterruptedIfDue(): Promise<void> {
@@ -211,6 +265,9 @@ export class AgentSessionService {
           models: await this.deps.modelTiers.models(),
           registry: this.#registry,
           identity: { attribution: null },
+          // Answer the messages queued behind a failed answer, as after a
+          // good one, instead of waiting for the next message.
+          settings: { afterFailedRun: "continue" },
         },
         context,
       );
@@ -250,10 +307,47 @@ export class AgentSessionService {
 
 type PendingBatch = { events: AgentEvent[]; delivered: () => void };
 
+async function* withQueue(
+  batches: AsyncGenerator<AgentSessionEvent[]>,
+  queue: () => Promise<QueuedInput[]>,
+): AsyncGenerator<AgentSessionEvent[]> {
+  try {
+    for await (const batch of batches) {
+      const changed = batch.some(
+        (event) => event.type === "snapshot" || event.type === "inbox_update",
+      );
+      yield changed
+        ? [...batch, { type: "queue", items: await queue() }]
+        : batch;
+    }
+  } finally {
+    await batches.return(undefined);
+  }
+}
+
+/** The queued inputs, read from the newest `pi.inbox` document. */
+async function queuedInputs(
+  harness: Harness,
+  root: Conversation,
+): Promise<QueuedInput[]> {
+  const inbox = await harness.snapshot(InboxDoc, root.id, context);
+  return (inbox?.items ?? []).flatMap((item) =>
+    item.mode === "write"
+      ? []
+      : [
+          {
+            submissionId: item.id,
+            text: contentText(item.content),
+            ...(item.entry === undefined ? {} : { entry: item.entry }),
+          },
+        ],
+  );
+}
+
 async function* eventBatches(
   stream: Awaited<ReturnType<typeof watchEvents>>,
   signal: AbortSignal | undefined,
-): AsyncGenerator<AgentEvent[]> {
+): AsyncGenerator<AgentSessionEvent[]> {
   const queue: PendingBatch[] = [
     { events: [stream.snapshot], delivered: () => undefined },
   ];

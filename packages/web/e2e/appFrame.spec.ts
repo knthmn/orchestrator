@@ -28,9 +28,16 @@ test.describe("App frame", () => {
 
     await openSidebar(page, isMobile);
     const dashboard = mainNav(page).getByRole("link", { name: "Dashboard" });
+    const lead = mainNav(page).getByRole("link", { name: "Lead" });
     const settings = mainNav(page).getByRole("link", { name: "Settings" });
     await expect(dashboard).toHaveAttribute("aria-current", "page");
     await expect(settings).not.toHaveAttribute("aria-current", "page");
+
+    await lead.click();
+    await expect(page).toHaveURL(/\/agents\/lead$/);
+    await expect(page.getByRole("heading", { name: "Lead" })).toBeVisible();
+    await openSidebar(page, isMobile);
+    await expect(lead).toHaveAttribute("aria-current", "page");
 
     await settings.click();
     await expect(page).toHaveURL(/\/settings\/models$/);
@@ -70,6 +77,7 @@ test.describe("App frame", () => {
       await expect(settings).toBeVisible();
       await mainNav(page).getByRole("link", { name: "Dashboard" }).focus();
       await page.keyboard.press("Tab");
+      await page.keyboard.press("Tab");
       await expect(settings).toBeFocused();
       await expect(
         page.locator("[data-slot=tooltip-content]", { hasText: "Settings" }),
@@ -107,6 +115,8 @@ test.describe("App frame", () => {
     await expect(sheet).toBeVisible();
     await expect(sheet.getByRole("link", { name: "Dashboard" })).toBeFocused();
     await page.keyboard.press("Tab");
+    await expect(sheet.getByRole("link", { name: "Lead" })).toBeFocused();
+    await page.keyboard.press("Tab");
     await expect(sheet.getByRole("link", { name: "Settings" })).toBeFocused();
     await page.keyboard.press("Escape");
     await expect(sheet).toBeHidden();
@@ -124,10 +134,13 @@ test.describe("App frame", () => {
       await signIn(page, uniqueEmail("frame-keyboard", testInfo));
 
       const dashboard = mainNav(page).getByRole("link", { name: "Dashboard" });
+      const lead = mainNav(page).getByRole("link", { name: "Lead" });
       const settings = mainNav(page).getByRole("link", { name: "Settings" });
       const userMenu = page.getByRole("button", { name: /frame-keyboard/ });
 
       await dashboard.focus();
+      await page.keyboard.press("Tab");
+      await expect(lead).toBeFocused();
       await page.keyboard.press("Tab");
       await expect(settings).toBeFocused();
       await page.keyboard.press("Tab");

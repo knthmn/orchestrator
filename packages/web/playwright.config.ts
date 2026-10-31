@@ -45,6 +45,8 @@ export default defineConfig({
     {
       name: "Mobile Chrome",
       use: { ...devices["Pixel 5"] },
+      // The lead's desk is shared, so its chat runs in one project.
+      testIgnore: /leadChat\.spec\.ts/,
       grepInvert: /@desktop/,
     },
   ],

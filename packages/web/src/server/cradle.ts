@@ -2,6 +2,7 @@ import type { Logger } from "pino";
 
 import type { PostgresCredentialStore } from "@/server/models/PostgresCredentialStore";
 import type { AgentSessionService } from "@/server/services/AgentSessionService";
+import type { DeskService } from "@/server/services/DeskService";
 import type { DurableStorageService } from "@/server/services/DurableStorageService";
 import { EmailAdapter } from "@/server/services/EmailAdapter";
 import type { ModelProvidersService } from "@/server/services/ModelProvidersService";
@@ -24,4 +25,5 @@ export type Cradle = {
   subscriptionSignIn: SubscriptionSignInService;
   durableStorage: DurableStorageService;
   agentSessions: AgentSessionService;
+  desks: DeskService;
 };
