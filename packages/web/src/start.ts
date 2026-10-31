@@ -66,12 +66,10 @@ function getContainerFromEnv() {
 }
 
 const container = getContainerFromEnv();
-
-const containerInjectionMiddleware = createMiddleware().server(({ next }) =>
-  next({
-    context: { container },
-  }),
-);
+const containerInjectionMiddleware = createMiddleware().server(({ next }) => {
+  void container.cradle.agentSessions.resumeInterruptedIfDue();
+  return next({ context: { container } });
+});
 
 const localeMiddleware = createMiddleware().server(async ({ next }) => {
   const locale = handleRequestLocaleCookies();

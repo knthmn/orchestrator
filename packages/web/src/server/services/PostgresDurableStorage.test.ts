@@ -202,6 +202,17 @@ describe("PostgresDurableStorage", () => {
     await second.close(context);
   });
 
+  it("reports the first failure and refuses later calls", async () => {
+    const storage = await openStorage(randomUUID());
+    const first = new Error("first");
+
+    storage.fail(first);
+    storage.fail(new Error("second"));
+
+    expect(await storage.failed).toBe(first);
+    await expect(storage.commit([], context)).rejects.toBe(first);
+  });
+
   it("has every committed entry after a reopen on a new connection", async () => {
     const sessionId = randomUUID();
     const first = await openStorage(sessionId);

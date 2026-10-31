@@ -1,0 +1,445 @@
+import { randomUUID } from "node:crypto";
+
+import type {
+  AgentEvent,
+  EntryRecord,
+  SubmissionId,
+  SubmissionRecord,
+} from "@earendil-works/pi-durable";
+import { and, eq, sql } from "drizzle-orm";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vite-plus/test";
+
+import type { Cradle } from "@/server/cradle";
+import type { Drizzle } from "@/server/database/database";
+import {
+  durableEntryTable,
+  durableSessionTable,
+} from "@/server/database/durable.schema";
+import { AgentSessionService } from "@/server/services/AgentSessionService";
+import {
+  DURABLE_SESSION_LOCK_NAMESPACE,
+  DurableStorageService,
+} from "@/server/services/DurableStorageService";
+import {
+  type FakeEndpoint,
+  lastUserText,
+  startFakeEndpoint,
+  useEndpointAsMediumTier,
+} from "@/server/testFakeEndpoint";
+import { useTestDependencies } from "@/server/testUtils";
+
+describe("AgentSessionService", () => {
+  const { getContainer } = useTestDependencies();
+  let endpoint: FakeEndpoint;
+  const held: { release: () => void; requests: number } = {
+    release: () => {},
+    requests: 0,
+  };
+  let holdNext = false;
+  const services: AgentSessionService[] = [];
+  const storages: DurableStorageService[] = [];
+
+  beforeAll(async () => {
+    endpoint = await startFakeEndpoint({
+      answer: async (body) => {
+        const text = `Echo: ${lastUserText(body)}`;
+        if (!holdNext) return text;
+        holdNext = false;
+        held.requests++;
+        await new Promise<void>((resolve) => {
+          held.release = resolve;
+        });
+        return text;
+      },
+    });
+  });
+
+  afterAll(async () => {
+    await endpoint.close();
+  });
+
+  afterEach(async () => {
+    held.release();
+    held.requests = 0;
+    holdNext = false;
+    await Promise.all(services.splice(0).map((service) => service.close()));
+    await Promise.all(storages.splice(0).map((storage) => storage.close()));
+  });
+
+  function newService() {
+    const cradle = getContainer().cradle;
+    const durableStorage = new DurableStorageService({
+      database: cradle.database,
+      logger: cradle.logger,
+    });
+    const service = new AgentSessionService({
+      database: cradle.database,
+      logger: cradle.logger,
+      modelTiers: cradle.modelTiers,
+      durableStorage,
+    } satisfies Partial<Cradle>);
+    services.push(service);
+    storages.push(durableStorage);
+    return service;
+  }
+
+  describe("without a medium model", () => {
+    it("leaves the input unanswered", async () => {
+      const service = newService();
+      const sessionId = await service.create();
+      const watch = await watchSession(service, sessionId);
+
+      const { submissionId } = (
+        await service.send(sessionId, { content: "hello" })
+      )._unsafeUnwrap();
+      const settled = await watch.settled(submissionId);
+
+      expect(settled).toMatchObject({
+        status: "unanswered",
+        reason: "no_model",
+      });
+    });
+  });
+
+  describe("with a medium model", () => {
+    beforeAll(() => useEndpointAsMediumTier(getContainer().cradle, endpoint));
+
+    it("streams the answer of a full turn", async () => {
+      const service = newService();
+      const sessionId = await service.create();
+      const watch = await watchSession(service, sessionId);
+
+      const { submissionId } = (
+        await service.send(sessionId, { content: "hello" })
+      )._unsafeUnwrap();
+      const settled = await watch.settled(submissionId);
+
+      expect(settled.status).toBe("done");
+      expect(watch.answers()).toEqual(["Echo: hello"]);
+      expect(watch.snapshot().agent.model).toEqual({
+        provider: "tier",
+        modelId: "medium",
+      });
+    });
+
+    it("stores each entry before its event is shown", async () => {
+      const { database } = getContainer().cradle;
+      const service = newService();
+      const sessionId = await service.create();
+      const stored: boolean[] = [];
+      const watch = await watchSession(service, sessionId, async (events) => {
+        for (const event of events) {
+          if (event.type !== "message_end") continue;
+          const rows = await database
+            .select({ id: durableEntryTable.id })
+            .from(durableEntryTable)
+            .innerJoin(
+              durableSessionTable,
+              eq(durableSessionTable.key, durableEntryTable.sessionKey),
+            )
+            .where(
+              and(
+                eq(durableSessionTable.id, sessionId),
+                eq(durableEntryTable.id, event.entry.id),
+              ),
+            );
+          stored.push(rows.length === 1);
+        }
+      });
+
+      const { submissionId } = (
+        await service.send(sessionId, { content: "hello" })
+      )._unsafeUnwrap();
+      await watch.settled(submissionId);
+
+      expect(stored.length).toBeGreaterThan(0);
+      expect(stored.every(Boolean)).toBe(true);
+    });
+
+    it("answers two sessions at the same time", async () => {
+      const service = newService();
+      const [first, second] = await Promise.all([
+        service.create(),
+        service.create(),
+      ]);
+      const [firstWatch, secondWatch] = await Promise.all([
+        watchSession(service, first),
+        watchSession(service, second),
+      ]);
+
+      holdNext = true;
+      const firstSent = await service.send(first, { content: "one" });
+      await expect.poll(() => held.requests).toBe(1);
+      const secondSent = await service.send(second, { content: "two" });
+      await secondWatch.settled(secondSent._unsafeUnwrap().submissionId);
+      expect(firstWatch.answers()).toEqual([]);
+      held.release();
+      await firstWatch.settled(firstSent._unsafeUnwrap().submissionId);
+
+      expect(firstWatch.answers()).toEqual(["Echo: one"]);
+      expect(secondWatch.answers()).toEqual(["Echo: two"]);
+    });
+
+    it("returns the first submission for a repeated request ID", async () => {
+      const service = newService();
+      const sessionId = await service.create();
+
+      const first = await service.send(sessionId, {
+        content: "hello",
+        requestId: "request-1",
+      });
+      const again = await service.send(sessionId, {
+        content: "hello",
+        requestId: "request-1",
+      });
+
+      expect(again._unsafeUnwrap()).toEqual(first._unsafeUnwrap());
+    });
+
+    it("refuses an unknown session", async () => {
+      const service = newService();
+
+      const sent = await service.send(randomUUID(), { content: "hello" });
+      const events = await service.events(randomUUID(), undefined);
+
+      expect(sent._unsafeUnwrapErr()).toEqual({ type: "SESSION_NOT_FOUND" });
+      expect(events._unsafeUnwrapErr()).toEqual({ type: "SESSION_NOT_FOUND" });
+    });
+
+    it("continues a turn that a restart interrupted", async () => {
+      const before = newService();
+      const sessionId = await before.create();
+      holdNext = true;
+      (await before.send(sessionId, { content: "hello" }))._unsafeUnwrap();
+      await expect.poll(() => held.requests).toBe(1);
+
+      await before.close();
+      const completions = () =>
+        endpoint.requests.filter((request) =>
+          request.path.endsWith("/chat/completions"),
+        ).length;
+      const requestsBefore = completions();
+      const after = newService();
+      expect(await after.resumeInterrupted()).toBe(true);
+      await expect.poll(completions).toBeGreaterThan(requestsBefore);
+      await expect
+        .poll(async () => {
+          const entries = await snapshotEntries(after, sessionId);
+          return {
+            users: entries.filter((entry) => entry.kind === "pi.user").length,
+            answers: answerTexts(entries),
+          };
+        })
+        .toEqual({ users: 1, answers: ["Echo: hello"] });
+    });
+
+    it("continues a turn after the session loses its lock", async () => {
+      const { database } = getContainer().cradle;
+      const service = newService();
+      const sessionId = await service.create();
+      const before = await watchSession(service, sessionId);
+      holdNext = true;
+      const { submissionId } = (
+        await service.send(sessionId, { content: "again" })
+      )._unsafeUnwrap();
+      await expect.poll(() => held.requests).toBe(1);
+
+      const lost = await lockHolder(database, sessionId);
+      await database.execute(sql`SELECT pg_terminate_backend(${lost})`);
+      await before.ended;
+      held.release();
+      const after = await watchSession(service, sessionId);
+      const settled = await after.settled(submissionId);
+
+      expect(settled.status).toBe("done");
+      expect(after.answers()).toEqual(["Echo: again"]);
+      const holder = await lockHolder(database, sessionId);
+      expect(holder).toBeDefined();
+      expect(holder).not.toBe(lost);
+    });
+
+    it("ends the event stream when its signal aborts", async () => {
+      const service = newService();
+      const sessionId = await service.create();
+      const watch = await watchSession(service, sessionId);
+      await expect.poll(() => watch.snapshot()).toBeDefined();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+
+      watch.stop();
+
+      await expect(watch.ended).resolves.toBeUndefined();
+    });
+
+    it("resumes only sessions with unfinished work", async () => {
+      const finished = newService();
+      const sessionId = await finished.create();
+      const watch = await watchSession(finished, sessionId);
+      const sent = await finished.send(sessionId, { content: "hello" });
+      await watch.settled(sent._unsafeUnwrap().submissionId);
+      await finished.close();
+
+      await newService().resumeInterrupted();
+
+      expect(
+        (await newService().send(sessionId, { content: "x" })).isOk(),
+      ).toBe(true);
+    });
+
+    it("retries resuming later after a failed or incomplete attempt", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      try {
+        const service = newService();
+        const resume = vi
+          .spyOn(service, "resumeInterrupted")
+          .mockRejectedValueOnce(new Error("database down"))
+          .mockResolvedValueOnce(false)
+          .mockResolvedValue(true);
+
+        await service.resumeInterruptedIfDue();
+        await service.resumeInterruptedIfDue();
+        expect(resume).toHaveBeenCalledTimes(1);
+
+        vi.advanceTimersByTime(31_000);
+        await service.resumeInterruptedIfDue();
+        vi.advanceTimersByTime(31_000);
+        await service.resumeInterruptedIfDue();
+        vi.advanceTimersByTime(31_000);
+        await service.resumeInterruptedIfDue();
+
+        expect(resume).toHaveBeenCalledTimes(3);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("reports an incomplete resume while another process holds a session", async () => {
+      const owner = newService();
+      const sessionId = await owner.create();
+      holdNext = true;
+      (await owner.send(sessionId, { content: "hello" }))._unsafeUnwrap();
+      await expect.poll(() => held.requests).toBe(1);
+
+      const blocked = newService();
+      expect(await blocked.resumeInterrupted()).toBe(false);
+      await blocked.close();
+      held.release();
+      await owner.close();
+      expect(await newService().resumeInterrupted()).toBe(true);
+    });
+
+    it("refuses a session another process holds", async () => {
+      const sessionId = await newService().create();
+
+      const sent = await newService().send(sessionId, { content: "hello" });
+
+      expect(sent._unsafeUnwrapErr()).toEqual({ type: "SESSION_LOCKED" });
+    });
+  });
+});
+
+async function lockHolder(database: Drizzle, sessionId: string) {
+  const result = await database.execute<{ pid: number }>(sql`
+    SELECT l.pid FROM pg_locks l
+    JOIN durable_session s ON s.key = l.objid::integer
+    WHERE l.locktype = 'advisory'
+      AND l.classid = ${DURABLE_SESSION_LOCK_NAMESPACE}
+      AND l.objsubid = 2
+      AND l.granted
+      AND s.id = ${sessionId}
+  `);
+  return result.rows[0]?.pid;
+}
+
+async function snapshotOf(service: AgentSessionService, sessionId: string) {
+  const stream = (await service.events(sessionId, undefined))._unsafeUnwrap();
+  const first = await stream.next();
+  await stream.return(undefined);
+  const snapshot = first.done === true ? undefined : first.value[0];
+  return snapshot?.type === "snapshot" ? snapshot : undefined;
+}
+
+async function snapshotEntries(
+  service: AgentSessionService,
+  sessionId: string,
+): Promise<readonly EntryRecord[]> {
+  return (await snapshotOf(service, sessionId))?.entries ?? [];
+}
+
+function answerTexts(entries: readonly EntryRecord[]): string[] {
+  return entries.flatMap((entry) =>
+    (entry.model ?? []).flatMap((message) =>
+      message.role === "assistant"
+        ? message.content.flatMap((block) =>
+            block.type === "text" ? [block.text] : [],
+          )
+        : [],
+    ),
+  );
+}
+
+type SessionWatch = {
+  ended: Promise<void>;
+  stop: () => void;
+  settled: (id: SubmissionId) => Promise<SubmissionRecord>;
+  answers: () => string[];
+  snapshot: () => Extract<AgentEvent, { type: "snapshot" }>;
+};
+
+async function watchSession(
+  service: AgentSessionService,
+  sessionId: string,
+  onBatch?: (events: readonly AgentEvent[]) => Promise<void>,
+): Promise<SessionWatch> {
+  const controller = new AbortController();
+  const stream = (
+    await service.events(sessionId, controller.signal)
+  )._unsafeUnwrap();
+  const submissions = new Map<SubmissionId, SubmissionRecord>();
+  const entries: EntryRecord[] = [];
+  let snapshot: Extract<AgentEvent, { type: "snapshot" }> | undefined;
+  let changed = () => {};
+  const ended = (async () => {
+    for await (const batch of stream) {
+      await onBatch?.(batch);
+      for (const event of batch) {
+        if (event.type === "snapshot") snapshot = event;
+        if (event.type === "submission") {
+          submissions.set(event.record.id, event.record);
+        }
+        if (event.type === "message_end") entries.push(event.entry);
+      }
+      changed();
+    }
+  })();
+  return {
+    ended,
+    stop: () => {
+      controller.abort();
+    },
+    async settled(id) {
+      for (;;) {
+        const record = submissions.get(id);
+        if (record?.status === "done" || record?.status === "unanswered") {
+          controller.abort();
+          return record;
+        }
+        await new Promise<void>((resolve) => {
+          changed = resolve;
+        });
+      }
+    },
+    answers: () => answerTexts(entries),
+    snapshot: () => {
+      if (snapshot === undefined) throw new Error("No snapshot yet");
+      return snapshot;
+    },
+  };
+}

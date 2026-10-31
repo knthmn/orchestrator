@@ -1,5 +1,6 @@
 import * as z from "zod";
 
+import { agentSessionsRouter } from "@/server/endpoints/agentSessions.router";
 import { modelConnectionsRouter } from "@/server/endpoints/modelConnections.router";
 import { modelTiersRouter } from "@/server/endpoints/modelTiers.router";
 import {
@@ -20,4 +21,5 @@ export const appRouter = {
     .handler(({ context }) => context.user),
   modelConnections: modelConnectionsRouter,
   modelTiers: modelTiersRouter,
+  agentSessions: agentSessionsRouter,
 };

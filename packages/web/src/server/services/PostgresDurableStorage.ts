@@ -107,6 +107,8 @@ const ID_BLOCK_SIZE = 1000;
 export class PostgresDurableStorage implements Storage {
   private closed = false;
   private failure: Error | undefined;
+  readonly #failed = Promise.withResolvers<Error>();
+  readonly failed = this.#failed.promise;
   private closing: Promise<void> | undefined;
   private admitted = 0;
   private drained: (() => void) | undefined;
@@ -475,7 +477,9 @@ export class PostgresDurableStorage implements Storage {
   }
 
   fail(error: Error): void {
-    this.failure ??= error;
+    if (this.failure !== undefined) return;
+    this.failure = error;
+    this.#failed.resolve(error);
   }
 
   private async drain(): Promise<void> {

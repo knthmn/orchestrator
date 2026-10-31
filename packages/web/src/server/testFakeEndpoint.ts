@@ -1,11 +1,16 @@
-import { createServer, type Server } from "node:http";
+import { randomUUID } from "node:crypto";
+import { createServer, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
+
+import type { Cradle } from "@/server/cradle";
 
 export type FakeEndpointRequest = {
   method: string;
   path: string;
   authorization: string | undefined;
 };
+
+export type FakeEndpointAnswer = (body: unknown) => string | Promise<string>;
 
 export type FakeEndpoint = {
   baseUrl: string;
@@ -27,6 +32,7 @@ export async function startFakeEndpoint(
     modelIds?: string[];
     redirectModels?: boolean;
     echoAuthorization?: boolean;
+    answer?: FakeEndpointAnswer;
   } = {},
 ): Promise<FakeEndpoint> {
   const requests: FakeEndpointRequest[] = [];
@@ -37,7 +43,8 @@ export async function startFakeEndpoint(
       path,
       authorization: request.headers.authorization,
     });
-    request.resume();
+    const body: Buffer[] = [];
+    request.on("data", (data: Buffer) => body.push(data));
     request.on("end", () => {
       if (options.echoAuthorization === true) {
         response.writeHead(401, { "content-type": "application/json" });
@@ -69,10 +76,11 @@ export async function startFakeEndpoint(
         return;
       }
       if (path === "/v1/chat/completions") {
-        response.writeHead(200, { "content-type": "text/event-stream" });
-        response.write(chunk({ role: "assistant", content: "OK" }, null));
-        response.write(chunk({}, "stop"));
-        response.end("data: [DONE]\n\n");
+        void answerChat(
+          options.answer,
+          Buffer.concat(body).toString("utf8"),
+          response,
+        );
         return;
       }
       response.writeHead(404).end();
@@ -87,10 +95,73 @@ export async function startFakeEndpoint(
     requests,
     close: () =>
       new Promise<void>((resolve, reject) => {
+        server.closeAllConnections();
         server.close((error) => {
           if (error) reject(error);
           else resolve();
         });
       }),
   };
+}
+
+async function answerChat(
+  answer: FakeEndpointAnswer | undefined,
+  body: string,
+  response: ServerResponse,
+) {
+  const text =
+    answer === undefined ? "OK" : await answer(JSON.parse(body) as unknown);
+  if (response.destroyed) return;
+  response.writeHead(200, { "content-type": "text/event-stream" });
+  response.write(chunk({ role: "assistant", content: text }, null));
+  response.write(chunk({}, "stop"));
+  response.end("data: [DONE]\n\n");
+}
+
+export function lastUserText(body: unknown): string {
+  const messages = (body as { messages?: { role: string; content: unknown }[] })
+    .messages;
+  const content = messages?.findLast(
+    (message) => message.role === "user",
+  )?.content;
+  if (typeof content === "string") return content;
+  if (Array.isArray(content)) {
+    return content.map((part: { text?: string }) => part.text ?? "").join("");
+  }
+  return "";
+}
+
+export async function useEndpointAsMediumTier(
+  cradle: Pick<Cradle, "modelProviders" | "modelTiers">,
+  endpoint: FakeEndpoint,
+) {
+  const name = `Fake ${randomUUID()}`;
+  const saved = (
+    await cradle.modelProviders.saveEndpoint({
+      name,
+      baseUrl: endpoint.baseUrl,
+      models: [
+        {
+          id: "echo",
+          name: "Echo",
+          contextWindow: 32_768,
+          maxTokens: 1024,
+          images: false,
+          reasoning: false,
+        },
+      ],
+    })
+  )._unsafeUnwrap();
+  const connection = saved.connections.find((item) => item.name === name);
+  if (connection === undefined) throw new Error("No connection was saved");
+  (
+    await cradle.modelTiers.set({
+      tier: "medium",
+      model: {
+        connectionId: connection.id,
+        modelId: "echo",
+        thinkingLevel: "off",
+      },
+    })
+  )._unsafeUnwrap();
 }
