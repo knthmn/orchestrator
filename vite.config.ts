@@ -19,7 +19,7 @@ export default defineConfig({
     sortImports: true,
     sortPackageJson: true,
     sortTailwindcss: {},
-    ignorePatterns: ["/pnpm-lock.yaml"],
+    ignorePatterns: ["/pnpm-lock.yaml", "packages/*/src/server/vendor/**"],
     overrides: [
       {
         files: ["packages/web/**"],
@@ -32,6 +32,7 @@ export default defineConfig({
     ],
   },
   lint: {
+    ignorePatterns: ["packages/*/src/server/vendor/**"],
     plugins: ["typescript", "import", "unicorn", "react", "jsx-a11y"],
     jsPlugins: [
       { name: "vite-plus", specifier: "vite-plus/oxlint-plugin" },
@@ -171,6 +172,12 @@ export default defineConfig({
               ],
             },
           ],
+        },
+      },
+      {
+        files: ["packages/*/src/definitions/*.defn.ts"],
+        rules: {
+          "no-redeclare": "off",
         },
       },
       {

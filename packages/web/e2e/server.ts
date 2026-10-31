@@ -1,7 +1,8 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdir, writeFile } from "node:fs/promises";
-import { dirname } from "node:path";
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 
@@ -59,6 +60,7 @@ try {
     NITRO_PORT: String(SERVER_PORT),
     VITE_ORIGIN: SERVER_URL,
     DATABASE_URL: databaseUrl,
+    DATA_DIR: await mkdtemp(join(tmpdir(), "agent-orchestrator-e2e-")),
     EMAIL_CONNECTION_URL: mailpitUrl.smtp,
     SYSTEM_EMAIL_FROM: "test@example.com",
     AUTH_SECRET: nanoid(32),

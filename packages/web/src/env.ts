@@ -14,6 +14,8 @@ const envSchema = z.object({
     .enum(["trace", "debug", "info", "warn", "error", "fatal"])
     .optional(),
   DATABASE_URL: z.url({ protocol: /^postgres/ }),
+  DATA_DIR: z.string().trim().min(1),
+  CLAUDE_PATH: z.string().trim().min(1).optional(),
   EMAIL_CONNECTION_URL: z.union([
     z.url({ protocol: /^smtps?$/ }),
     z

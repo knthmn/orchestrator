@@ -1,3 +1,5 @@
+import { resolve } from "node:path";
+
 import {
   createMiddleware,
   createStart,
@@ -13,6 +15,8 @@ import { handleRequestLocaleCookies } from "@/lib/lingui.server";
 import { getAuth } from "@/server/auth";
 import type { Cradle } from "@/server/cradle";
 import { getDatabase } from "@/server/database/database";
+import { CredentialCipher } from "@/server/models/CredentialCipher";
+import { PostgresCredentialStore } from "@/server/models/PostgresCredentialStore";
 import { EmailAdapter } from "@/server/services/EmailAdapter";
 import { serviceRegistrations } from "@/server/services/registrations";
 
@@ -32,11 +36,20 @@ function getContainerFromEnv() {
     ...serviceRegistrations,
     logger: asValue(logger),
     database: asValue(getDatabase({ logger }, env.DATABASE_URL)),
+    dataDir: asValue(resolve(env.DATA_DIR)),
+    claudeCommand: asValue(env.CLAUDE_PATH ?? "claude"),
     email: asFunction(
       () =>
         new EmailAdapter({
           connectionUrl: env.EMAIL_CONNECTION_URL,
         }),
+    ).singleton(),
+    modelCredentials: asFunction(
+      (deps: Cradle) =>
+        new PostgresCredentialStore(
+          deps.database,
+          new CredentialCipher(env.AUTH_SECRET),
+        ),
     ).singleton(),
     auth: asFunction((deps: Cradle) =>
       getAuth(deps, {

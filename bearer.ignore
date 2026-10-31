@@ -1,0 +1,8 @@
+{
+  "ec7dc3d9af5d839e3b895d9992ed9a7c_0": {
+    "author": "impl-models",
+    "comment": "Loopback-only relay that Claude Code calls as ANTHROPIC_BASE_URL; upstream calls use HTTPS.",
+    "false_positive": true,
+    "ignored_at": "2026-10-31T14:41:37Z"
+  }
+}

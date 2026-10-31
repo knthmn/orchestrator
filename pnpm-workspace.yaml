@@ -3,6 +3,7 @@ packages:
 # Renovate pins dependency ranges
 saveExact: true
 allowBuilds:
+  "@google/genai": false
   "@parcel/watcher": true
   cpu-features: true
   esbuild: true

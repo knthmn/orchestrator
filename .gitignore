@@ -17,6 +17,9 @@ playwright/.cache/
 playwright-report/
 test-results
 
+# server data
+/packages/*/data/
+
 # generated files
 /packages/*/generated
 /packages/*/dist

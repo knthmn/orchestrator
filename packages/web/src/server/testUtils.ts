@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import { mkdirSync, mkdtempSync } from "node:fs";
+import { join } from "node:path";
 
 import type { AwilixContainer } from "awilix";
 import { asFunction, asValue, createContainer, InjectionMode } from "awilix";
@@ -12,6 +14,8 @@ import { getAuth } from "@/server/auth";
 import type { Cradle } from "@/server/cradle";
 import { getDatabase } from "@/server/database/database";
 import { schema } from "@/server/database/schema";
+import { CredentialCipher } from "@/server/models/CredentialCipher";
+import { PostgresCredentialStore } from "@/server/models/PostgresCredentialStore";
 import { EmailAdapter } from "@/server/services/EmailAdapter";
 import { serviceRegistrations } from "@/server/services/registrations";
 import { ADMIN_DATABASE, TEMPLATE_DATABASE } from "@/server/testGlobalSetup";
@@ -40,11 +44,20 @@ export function useTestDependencies() {
       ...serviceRegistrations,
       logger: asValue(logger),
       database: asValue(database),
+      dataDir: asValue(testDataDir()),
+      claudeCommand: asValue("claude"),
       email: asFunction(
         () =>
           new EmailAdapter({
             connectionUrl: emailConnectionUrl,
           }),
+      ).singleton(),
+      modelCredentials: asFunction(
+        (deps: Cradle) =>
+          new PostgresCredentialStore(
+            deps.database,
+            new CredentialCipher("test-auth-secret"),
+          ),
       ).singleton(),
       auth: asFunction((deps: Cradle) =>
         getAuth(deps, {
@@ -114,6 +127,12 @@ function databaseUrl(databaseName: string): string {
   url.pathname = `/${databaseName}`;
 
   return url.toString();
+}
+
+function testDataDir(): string {
+  const root = join(process.cwd(), "test-results", "data");
+  mkdirSync(root, { recursive: true });
+  return mkdtempSync(join(root, "data-"));
 }
 
 const SETUP_TIMEOUT_MS = 60_000;

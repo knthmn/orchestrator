@@ -1,9 +1,9 @@
 import { Trans } from "@lingui/react/macro";
 import { useQuery } from "@tanstack/react-query";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 
 import { BaseContainer } from "@/components/ui/base-container";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { authClient } from "@/lib/authClient";
 import { orpc } from "@/lib/orpc";
@@ -36,6 +36,12 @@ function DashboardPage() {
               Signed in as: <span className="font-medium">{email}</span>
             </Trans>
           </p>
+          <Link
+            to="/settings/models"
+            className={buttonVariants({ variant: "link", className: "px-0" })}
+          >
+            <Trans>Model providers</Trans>
+          </Link>
           <Button
             className="w-fit"
             variant="outline"

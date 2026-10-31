@@ -64,12 +64,26 @@ The server validates its environment at startup (`packages/web/src/env.ts` and `
 | ---------------------- | ------------- | ----------------------------------------------------------------------------------- |
 | `VITE_ORIGIN`          | Yes           | Public origin of the application, read at build time                                |
 | `DATABASE_URL`         | Yes           | PostgreSQL connection URL                                                           |
+| `DATA_DIR`             | Yes           | Folder for server data, such as Claude Code config folders. `data` in development   |
+| `CLAUDE_PATH`          | No            | Path of the Claude Code `claude` program. `claude` from `PATH` by default           |
 | `EMAIL_CONNECTION_URL` | Yes           | `smtp://` or `smtps://` URL, or `ses://<region>` for Amazon SES                     |
 | `SYSTEM_EMAIL_FROM`    | Yes           | Sender address, either `no-reply@example.com` or `Name <no-reply@example.com>`      |
-| `AUTH_SECRET`          | Yes           | Better Auth secret, at least 32 characters                                          |
+| `AUTH_SECRET`          | Yes           | Better Auth secret, at least 32 characters. Also encrypts stored model credentials  |
 | `TRUSTED_PROXIES`      | In production | Comma-separated IPs or CIDRs of reverse proxies whose client IP headers are trusted |
 | `AUTH_RATE_LIMIT`      | No            | Set to `false` to turn off auth rate limiting. Only test suites should do this      |
 | `LOG_LEVEL`            | No            | Pino log level, `info` by default                                                   |
+
+### Model providers
+
+Agents use the model providers connected in Settings > Model providers (`/settings/models`): Anthropic subscriptions and OpenAI-compatible endpoints. Credentials are stored encrypted in PostgreSQL with a key derived from `AUTH_SECRET`. After `AUTH_SECRET` changes, sign in to each subscription again and enter each endpoint key again. Provider environment variables such as `ANTHROPIC_API_KEY` are ignored.
+
+Anthropic subscriptions send their requests through the Claude Code CLI (`claude -p`), using code adapted from [pi-claude-code](https://github.com/earendil-works/pi-claude-code) (see `packages/web/src/server/vendor/pi-claude-code/UPSTREAM.md`). Install Claude Code on the server, for example with `brew install --cask claude-code` or `npm install -g @anthropic-ai/claude-code`, or set `CLAUDE_PATH`. Settings warns when the server cannot find it.
+
+- The sign-in stays in Settings. Each request runs `claude` with the access token of its connection in `CLAUDE_CODE_OAUTH_TOKEN` and the connection's own config folder, `$DATA_DIR/claude/<connection id>`. `claude auth login` and `~/.claude` are not used.
+- `claude` gets only `PATH`, `HOME`, the temporary folder and locale variables from the server environment, so server secrets do not reach it.
+- Claude Code runs no tools. The agent's tools are listed to the model, and each tool call returns to the agent.
+- `claude` runs in an empty folder, `$DATA_DIR/claude/<connection id>/workspace`. Claude Code adds an environment description (working directory, git state, platform, shell) to each request; the server removes it before the request reaches Anthropic. Claude Code still adds its billing header, an identity line, the model name and the date.
+- A turn that Claude Code bills to usage credits instead of the plan fails with an error.
 
 ## Development
 

@@ -1,6 +1,9 @@
 import type { Logger } from "pino";
 
+import type { PostgresCredentialStore } from "@/server/models/PostgresCredentialStore";
 import { EmailAdapter } from "@/server/services/EmailAdapter";
+import type { ModelProvidersService } from "@/server/services/ModelProvidersService";
+import type { SubscriptionSignInService } from "@/server/services/SubscriptionSignInService";
 
 import type { Auth } from "./auth";
 import type { Drizzle } from "./database/database";
@@ -10,4 +13,9 @@ export type Cradle = {
   database: Drizzle;
   email: EmailAdapter;
   auth: Auth;
+  modelCredentials: PostgresCredentialStore;
+  dataDir: string;
+  claudeCommand: string;
+  modelProviders: ModelProvidersService;
+  subscriptionSignIn: SubscriptionSignInService;
 };
