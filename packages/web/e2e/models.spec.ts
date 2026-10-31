@@ -10,6 +10,11 @@ import { waitForHydration } from "./helpers/waitForHydration";
 
 const expect = test.expect;
 
+const TIER_BY_PROJECT: Partial<Record<string, string>> = {
+  "Desktop Chrome": "Small",
+  "Mobile Chrome": "Large",
+};
+
 async function signIn(page: Page, slug: string) {
   const email = `models-${slug}-${Date.now().toString()}@example.com`;
   await page.goto("/signin?redirectUrl=settings/models");
@@ -74,6 +79,44 @@ test.describe("Model providers", () => {
     await page.getByRole("menuitem", { name: "Remove" }).click();
     await page.getByRole("button", { name: "Remove connection" }).click();
     await expect(row).toHaveCount(0);
+  });
+
+  test("sets a tier to an endpoint model", async ({ page }, testInfo) => {
+    const slug = testInfo.project.name.toLowerCase().replace(/\s+/g, "-");
+    const tier = TIER_BY_PROJECT[testInfo.project.name];
+    const name = `Tier ${slug} ${Date.now().toString()}`;
+    await signIn(page, `tier-${slug}`);
+
+    await page.getByRole("button", { name: "Add connection" }).click();
+    await page
+      .getByRole("menuitem", { name: "OpenAI-compatible endpoint" })
+      .click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByLabel("Name").fill(name);
+    await dialog.getByLabel("Base URL").fill(endpoint.baseUrl);
+    await dialog.getByRole("button", { name: "Load models" }).click();
+    await dialog.getByRole("button", { name: "qwen" }).click();
+    await dialog.getByRole("button", { name: "Save endpoint" }).click();
+    await expect(dialog).toBeHidden();
+
+    expect(tier).toBeDefined();
+    const tierButton = page.getByRole("button", {
+      name: `Change the ${String(tier)} tier`,
+    });
+    await tierButton.click();
+    await dialog.getByLabel("Connection").selectOption({ label: name });
+    await dialog.getByLabel("Model").selectOption("qwen");
+    await dialog.getByRole("button", { name: "Save tier" }).click();
+    await expect(dialog).toBeHidden();
+    await expect(tierButton).toHaveAccessibleDescription(
+      `${name} · qwen · No thinking`,
+    );
+
+    const row = page.getByRole("listitem").filter({ hasText: name }).first();
+    await row.getByRole("button", { name: `Actions for ${name}` }).click();
+    await page.getByRole("menuitem", { name: "Remove" }).click();
+    await page.getByRole("button", { name: "Remove connection" }).click();
+    await expect(tierButton).toHaveAccessibleDescription("Not set");
   });
 
   test("settings page has no WCAG AA violations", async ({

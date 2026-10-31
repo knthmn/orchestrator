@@ -85,6 +85,17 @@ Anthropic subscriptions send their requests through the Claude Code CLI (`claude
 - `claude` runs in an empty folder, `$DATA_DIR/claude/<connection id>/workspace`. Claude Code adds an environment description (working directory, git state, platform, shell) to each request; the server removes it before the request reaches Anthropic. Claude Code still adds its billing header, an identity line, the model name and the date.
 - A turn that Claude Code bills to usage credits instead of the plan fails with an error.
 
+### Model tiers
+
+Agents ask for a tier, not a model. Under Model tiers on the same Settings page, choose the model of the `small`, `medium` and `large` tier: a connection, one of its models, and a thinking level.
+
+- `medium` is required: once set, it cannot be cleared. `small` and `large` can be cleared.
+- A tier without a model, or with a model that its endpoint no longer lists, cannot answer: its requests end in an error. An empty `small` or `large` tier does not use `medium`, and no tier has a fallback model.
+- Removing a connection removes it from every tier that uses it.
+- A change applies from the next model request, also in running sessions.
+
+Server code gets the models from `cradle.modelTiers.models()` and asks for a tier with `tierModel("medium")`, which is the model reference `{ provider: "tier", modelId: "medium" }`. Assistant messages record the real connection and model that answered.
+
 ## Development
 
 ### Internationalization

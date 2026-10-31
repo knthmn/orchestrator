@@ -7,7 +7,11 @@ import {
   userTable,
   verificationTable,
 } from "./auth.schema";
-import { modelConnectionTable, modelCredentialTable } from "./models.schema";
+import {
+  modelConnectionTable,
+  modelCredentialTable,
+  modelTierTable,
+} from "./models.schema";
 
 export const schema = {
   user: userTable,
@@ -17,6 +21,7 @@ export const schema = {
   rateLimit: rateLimitTable,
   modelConnection: modelConnectionTable,
   modelCredential: modelCredentialTable,
+  modelTier: modelTierTable,
 };
 
 export const relations = defineRelations(schema, () => ({}));

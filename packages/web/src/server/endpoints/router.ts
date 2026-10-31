@@ -1,6 +1,7 @@
 import * as z from "zod";
 
 import { modelConnectionsRouter } from "@/server/endpoints/modelConnections.router";
+import { modelTiersRouter } from "@/server/endpoints/modelTiers.router";
 import {
   authenticatedProcedure,
   commonProcedure,
@@ -18,4 +19,5 @@ export const appRouter = {
     )
     .handler(({ context }) => context.user),
   modelConnections: modelConnectionsRouter,
+  modelTiers: modelTiersRouter,
 };

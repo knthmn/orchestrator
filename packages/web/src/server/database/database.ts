@@ -27,3 +27,10 @@ class PinoDrizzleLogger implements DrizzleLogger {
 
 export type Drizzle = ReturnType<typeof getDatabase>;
 export type Transaction = Parameters<Parameters<Drizzle["transaction"]>[0]>[0];
+
+export function hasPostgresErrorCode(error: unknown, code: string): boolean {
+  for (let current = error; current instanceof Error; current = current.cause) {
+    if ("code" in current && current.code === code) return true;
+  }
+  return false;
+}

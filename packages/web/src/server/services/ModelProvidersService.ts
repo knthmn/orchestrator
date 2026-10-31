@@ -29,7 +29,10 @@ import {
   type ModelConnectionTestDto,
 } from "@/definitions/modelConnection.defn";
 import type { Cradle } from "@/server/cradle";
-import type { Transaction } from "@/server/database/database";
+import {
+  hasPostgresErrorCode,
+  type Transaction,
+} from "@/server/database/database";
 import { modelConnectionTable } from "@/server/database/models.schema";
 import {
   type ClaudeCodeRuntime,
@@ -65,6 +68,7 @@ export class ModelProvidersService {
   #claudeStatus:
     | { expires: number; status: Promise<ClaudeCodeStatusDto> }
     | undefined;
+  readonly #reloadListeners: (() => Promise<void>)[] = [];
 
   constructor(private deps: Cradle) {
     this.#models = createModels({
@@ -85,6 +89,11 @@ export class ModelProvidersService {
   async reload(): Promise<void> {
     const rows = await this.deps.database.select().from(modelConnectionTable);
     syncProviders(this.#models, rows.map(toSpec), this.#runtime());
+    for (const listener of this.#reloadListeners) await listener();
+  }
+
+  onReload(listener: () => Promise<void>) {
+    this.#reloadListeners.push(listener);
   }
 
   async #claudeCodeStatus(): Promise<ClaudeCodeStatusDto> {
@@ -392,10 +401,7 @@ export async function countKind(
 }
 
 export function isUniqueViolation(error: unknown): boolean {
-  for (let current = error; current instanceof Error; current = current.cause) {
-    if ("code" in current && current.code === "23505") return true;
-  }
-  return false;
+  return hasPostgresErrorCode(error, "23505");
 }
 
 function testModel(models: Models, row: ConnectionRow): Model<Api> | undefined {

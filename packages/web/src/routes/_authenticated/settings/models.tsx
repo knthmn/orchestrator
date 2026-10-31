@@ -30,6 +30,7 @@ import { orpc } from "@/lib/orpc";
 import { ClaudeCodeMissing } from "./-models/ClaudeCodeMissing";
 import { ConnectionRow } from "./-models/ConnectionRow";
 import { EndpointDialog } from "./-models/EndpointDialog";
+import { ModelTiersCard } from "./-models/ModelTiersCard";
 import { RemoveConnectionDialog } from "./-models/RemoveConnectionDialog";
 import { SubscriptionDialog } from "./-models/SubscriptionDialog";
 
@@ -129,6 +130,7 @@ function ModelSettingsPage() {
           )}
         </CardContent>
       </Card>
+      <ModelTiersCard />
 
       {dialog?.kind === "anthropic" ? (
         <SubscriptionDialog

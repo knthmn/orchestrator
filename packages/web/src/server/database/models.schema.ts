@@ -11,7 +11,9 @@ import type {
   EndpointModel,
   ModelConnectionId,
   ModelConnectionKind,
+  ThinkingLevel,
 } from "@/definitions/modelConnection.defn";
+import type { ModelTierName } from "@/definitions/modelTier.defn";
 
 export const modelConnectionTable = snakeCase.table(
   "model_connection",
@@ -38,5 +40,16 @@ export const modelCredentialTable = snakeCase.table("model_credential", {
     .references(() => modelConnectionTable.id, { onDelete: "cascade" }),
   type: text().$type<"api_key" | "oauth">().notNull(),
   secret: text().notNull(),
+  updatedAt: timestamp().notNull().defaultNow(),
+});
+
+export const modelTierTable = snakeCase.table("model_tier", {
+  tier: text().$type<ModelTierName>().primaryKey(),
+  connectionId: text()
+    .$type<ModelConnectionId>()
+    .notNull()
+    .references(() => modelConnectionTable.id, { onDelete: "cascade" }),
+  modelId: text().notNull(),
+  thinkingLevel: text().$type<ThinkingLevel>().notNull(),
   updatedAt: timestamp().notNull().defaultNow(),
 });
