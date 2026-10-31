@@ -8,6 +8,16 @@ import {
   verificationTable,
 } from "./auth.schema";
 import {
+  durableConversationTable,
+  durableDocumentRevisionTable,
+  durableDocumentTable,
+  durableEntryTable,
+  durableRecordIdTable,
+  durableSessionTable,
+  durableSubmissionTable,
+  durableTaskTable,
+} from "./durable.schema";
+import {
   modelConnectionTable,
   modelCredentialTable,
   modelTierTable,
@@ -22,6 +32,14 @@ export const schema = {
   modelConnection: modelConnectionTable,
   modelCredential: modelCredentialTable,
   modelTier: modelTierTable,
+  durableSession: durableSessionTable,
+  durableRecordId: durableRecordIdTable,
+  durableConversation: durableConversationTable,
+  durableEntry: durableEntryTable,
+  durableTask: durableTaskTable,
+  durableSubmission: durableSubmissionTable,
+  durableDocument: durableDocumentTable,
+  durableDocumentRevision: durableDocumentRevisionTable,
 };
 
 export const relations = defineRelations(schema, () => ({}));

@@ -84,6 +84,16 @@ export function useTestDependencies() {
     return container;
   }
 
+  function openDatabase() {
+    if (databaseName === undefined) {
+      throw new Error("The test database is not set up yet");
+    }
+    return getDatabase(
+      { logger: container.resolve("logger") },
+      databaseUrl(databaseName),
+    );
+  }
+
   async function nukeAppState() {
     const database = getContainer().resolve("database");
     const tables = Object.values(schema).map((table) => getTableName(table));
@@ -93,7 +103,7 @@ export function useTestDependencies() {
     }
   }
 
-  return { getContainer, nukeAppState };
+  return { getContainer, nukeAppState, openDatabase };
 }
 
 async function cloneTemplateDatabase(databaseName: string): Promise<void> {

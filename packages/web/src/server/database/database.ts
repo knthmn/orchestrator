@@ -10,12 +10,20 @@ import { relations } from "./schema";
 export const getDatabase = (
   deps: Pick<Cradle, "logger">,
   client: string | Pool,
-) =>
-  drizzle({
+) => {
+  const database = drizzle({
     ...(typeof client === "string" ? { connection: client } : { client }),
     relations,
     logger: new PinoDrizzleLogger(deps.logger),
   });
+  database.$client.on("connect", (connection) => {
+    connection.on("error", (error) => {
+      deps.logger.warn({ err: error }, "A database connection failed");
+    });
+  });
+  database.$client.on("error", () => undefined);
+  return database;
+};
 
 class PinoDrizzleLogger implements DrizzleLogger {
   constructor(private logger: Logger) {}
