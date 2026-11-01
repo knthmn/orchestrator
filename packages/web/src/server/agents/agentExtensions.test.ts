@@ -17,6 +17,7 @@ import {
   chatMessages,
   type FakeToolCall,
   lastToolResult,
+  lastUserMessage,
   lastUserText,
   startFakeEndpoint,
   systemText,
@@ -213,5 +214,113 @@ describe("agent tools", () => {
 
     await ask(cradle, lead.id, "retire yourself");
     expect(toolResults.at(-1)).toBe("The lead cannot be archived.");
+  });
+  async function newAgent(cradle: Cradle, name: string, role = "") {
+    return (
+      await cradle.agents.create({
+        name,
+        role,
+        instructions: "",
+        tier: "medium",
+      })
+    )._unsafeUnwrap();
+  }
+
+  const userMessages = () => endpoint.bodies.map(lastUserMessage);
+
+  it("lets agents message each other and reply", async () => {
+    const cradle = newProcess();
+    const alice = await newAgent(cradle, "Alice", "Plans work");
+    await newAgent(cradle, "Bob", "Reviews code");
+    script.set("ask bob", [
+      { name: "send_message", arguments: { to: "bob", text: "please review" } },
+    ]);
+    script.set("please review", [
+      { name: "send_message", arguments: { to: "alice", text: "looks good" } },
+    ]);
+
+    await ask(cradle, alice.id, "ask bob");
+
+    await expect
+      .poll(userMessages)
+      .toContain("[message from Bob (@bob), Reviews code]\n\nlooks good");
+    expect(userMessages()).toContain(
+      "[message from Alice (@alice), Plans work]\n\nplease review",
+    );
+    expect(toolResults).toContain(
+      "Sent to Bob (@bob). A reply, if any, arrives on your desk as a new message.",
+    );
+    const log = await cradle.messageLog.list({ agentId: alice.id, limit: 50 });
+    expect(
+      log.entries
+        .filter(
+          (entry) => entry.from.type === "agent" && entry.to.type === "agent",
+        )
+        .map((entry) => [entry.from.name, entry.to.name, entry.text]),
+    ).toEqual(
+      expect.arrayContaining([
+        ["Bob", "Alice", "looks good"],
+        ["Alice", "Bob", "please review"],
+      ]),
+    );
+  });
+
+  it("refuses messages to unknown or archived agents and to yourself", async () => {
+    const cradle = newProcess();
+    const alice = await newAgent(cradle, "Alice");
+    const bob = await newAgent(cradle, "Bob");
+    (await cradle.agents.archive(bob.id))._unsafeUnwrap();
+    script.set("to nobody", [
+      { name: "send_message", arguments: { to: "nobody", text: "hi" } },
+    ]);
+    script.set("to bob", [
+      { name: "send_message", arguments: { to: "bob", text: "hi" } },
+    ]);
+    script.set("to me", [
+      { name: "send_message", arguments: { to: "alice", text: "hi" } },
+    ]);
+    script.set("blank", [
+      { name: "send_message", arguments: { to: "lead", text: "   " } },
+    ]);
+
+    await ask(cradle, alice.id, "to nobody");
+    await ask(cradle, alice.id, "to bob");
+    await ask(cradle, alice.id, "to me");
+    await ask(cradle, alice.id, "blank");
+
+    expect(toolResults).toEqual([
+      "No agent has that slug. Use list_agents to see the slugs.",
+      "That agent is archived and cannot get messages. The lead can revive it.",
+      "You cannot send a message to yourself.",
+      "The message is empty.",
+    ]);
+    const log = await cradle.messageLog.list({ agentId: bob.id, limit: 50 });
+    expect(log.entries).toEqual([]);
+  });
+
+  it("lets every agent list the agents it can message", async () => {
+    const cradle = newProcess();
+    await cradle.agents.lead();
+    const alice = await newAgent(cradle, "Alice", "Plans work");
+    script.set("who", [{ name: "list_agents", arguments: {} }]);
+
+    await ask(cradle, alice.id, "who");
+
+    const listed = JSON.parse(toolResults[0] ?? "[]") as Record<
+      string,
+      unknown
+    >[];
+    expect(listed).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ slug: "lead", lead: true }),
+        expect.objectContaining({
+          slug: "alice",
+          name: "Alice",
+          role: "Plans work",
+          you: true,
+        }),
+      ]),
+    );
+    expect(systemText(endpoint.bodies.at(-1))).toContain("send_message");
   });
 });

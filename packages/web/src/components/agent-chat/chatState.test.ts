@@ -22,11 +22,21 @@ const replay = (batches: DeskEvent[][], state = initialChatState) =>
   batches.reduce(applyBatch, state);
 
 const summary = (state: ChatState) =>
-  chatMessages(state).map((message) =>
-    message.role === "user"
-      ? { role: "user", text: message.text }
-      : { role: "assistant", text: message.text, status: message.status },
-  );
+  chatMessages(state).map((message) => {
+    switch (message.role) {
+      case "user":
+      case "agent":
+        return { role: message.role, text: message.text };
+      case "sent":
+        return { role: "sent", to: message.to, text: message.text };
+      case "assistant":
+        return {
+          role: "assistant",
+          text: message.text,
+          status: message.status,
+        };
+    }
+  });
 
 /** A snapshot of `state`, as the server sends it to a client that connects. */
 function snapshotOf(state: ChatState): DeskEvent {
@@ -332,6 +342,137 @@ describe("chat state", () => {
         status: "failed",
         text: "",
       },
+    ]);
+  });
+
+  it("shows messages from agents and the messages the agent sent", () => {
+    const deskMessage = (
+      id: number,
+      text: string,
+      data: unknown,
+    ): EntryRecord => ({
+      id: id as EntryRecord["id"],
+      conversationId: 1 as EntryRecord["conversationId"],
+      kind: "desk.message",
+      data: data as never,
+      model: [{ role: "user", content: text, timestamp: 0 }],
+    });
+    const bob = {
+      type: "agent",
+      agentId: "6f9619ff-8b86-4011-b42d-00c04fc964ff",
+      slug: "bob",
+      name: "Bob",
+    };
+    const state = applyBatch(loaded, [
+      {
+        type: "message_end",
+        entry: deskMessage(1, "[message from Ann]\n\nask bob", {
+          from: { type: "user", userId: "user-1", name: "Ann" },
+          sentAt: "2026-11-01T00:00:00.000Z",
+          prefix: "[message from Ann]",
+        }),
+      },
+      {
+        type: "message_end",
+        entry: assistantEntry(
+          2,
+          assistant(
+            [
+              {
+                type: "toolCall",
+                id: "call-1",
+                name: "send_message",
+                arguments: { to: "bob", text: "please review" },
+              },
+              {
+                type: "toolCall",
+                id: "call-2",
+                name: "send_message",
+                arguments: { to: "nobody", text: "hi" },
+              },
+            ],
+            "toolUse",
+          ),
+        ),
+      },
+      {
+        type: "message_end",
+        entry: {
+          id: 3 as EntryRecord["id"],
+          conversationId: 1 as EntryRecord["conversationId"],
+          kind: "pi.tool-result",
+          model: [
+            {
+              role: "toolResult",
+              toolCallId: "call-2",
+              toolName: "send_message",
+              content: [{ type: "text", text: "No agent has that slug." }],
+              isError: true,
+              timestamp: 0,
+            },
+          ],
+        },
+      },
+      {
+        type: "message_end",
+        entry: assistantEntry(
+          5,
+          assistant(
+            [
+              {
+                type: "toolCall",
+                id: "call-3",
+                name: "send_message",
+                arguments: { to: "bob", text: "cut off" },
+              },
+            ],
+            "aborted",
+          ),
+        ),
+      },
+      {
+        type: "message_end",
+        entry: {
+          id: 6 as EntryRecord["id"],
+          conversationId: 1 as EntryRecord["conversationId"],
+          kind: "pi.tool-result",
+          model: [
+            {
+              role: "toolResult",
+              toolCallId: "call-1",
+              toolName: "send_message",
+              content: [{ type: "text", text: "Sent to Bob (@bob)." }],
+              isError: false,
+              timestamp: 0,
+            },
+          ],
+        },
+      },
+      {
+        type: "message_end",
+        entry: deskMessage(4, "[message from Bob (@bob)]\n\nlooks good", {
+          from: bob,
+          sentAt: "2026-11-01T00:00:00.000Z",
+          prefix: "[message from Bob (@bob)]",
+        }),
+      },
+    ]);
+
+    expect(summary(state)).toEqual([
+      { role: "user", text: "ask bob" },
+      { role: "assistant", text: "", status: "done" },
+      { role: "sent", to: "bob", text: "please review" },
+      { role: "sent", to: "nobody", text: "hi" },
+      { role: "assistant", text: "", status: "stopped" },
+      { role: "agent", text: "looks good" },
+    ]);
+    expect(chatMessages(state)).toMatchObject([
+      {},
+      {},
+      { status: "sent", error: undefined },
+      { status: "failed", error: "No agent has that slug." },
+      {},
+      { from: bob },
     ]);
   });
 });

@@ -90,8 +90,6 @@ export function scheduleRunKey(scheduledFor: Date): string {
   return `schedule:${scheduledFor.toISOString()}`;
 }
 
-export const TRIGGER_SENDER_PREFIX = (name: string) => `[trigger ${name}]`;
-
 export class TriggerService {
   fetch: HandlerOptions["fetch"] = undefined;
 
@@ -621,7 +619,7 @@ export class TriggerService {
         continue;
       }
       const sent = await this.deps.desks.send(agent.id, {
-        content: `${TRIGGER_SENDER_PREFIX(trigger.name)}\n\n${message.text}`,
+        content: message.text,
         requestId: `trigger:${run.id}:${String(index)}`,
         from: { type: "trigger", triggerId: trigger.id, name: trigger.name },
       });
@@ -678,7 +676,7 @@ export class TriggerService {
     for (const agent of trigger.targets) {
       if (agent.archivedAt !== null) continue;
       const sent = await this.deps.desks.send(agent.id, {
-        content: `${TRIGGER_SENDER_PREFIX(trigger.name)}\n\n${text}`,
+        content: text,
         requestId: `trigger:${run.id}:failure`,
         from: { type: "trigger", triggerId: trigger.id, name: trigger.name },
       });

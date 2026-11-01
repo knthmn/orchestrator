@@ -190,6 +190,13 @@ function contentText(content: unknown): string | undefined {
 }
 
 export function lastUserText(body: unknown): string {
+  return lastUserMessage(body).replace(
+    /^\[(?:message from|trigger) [^\n]*\]\n\n/,
+    "",
+  );
+}
+
+export function lastUserMessage(body: unknown): string {
   const content = chatMessages(body).findLast(
     (message) => message.role === "user",
   )?.content;

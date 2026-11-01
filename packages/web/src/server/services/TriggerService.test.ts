@@ -195,7 +195,7 @@ describe("TriggerService", () => {
       expect(fake.sent).toEqual([
         expect.objectContaining({
           agentId: dev.id,
-          content: "[trigger remind]\n\nCheck CI",
+          content: "Check CI",
           from: { type: "trigger", triggerId: created.id, name: "remind" },
         }),
       ]);
@@ -623,9 +623,9 @@ describe("TriggerService", () => {
 
       await scheduler(triggers).tick(at("2026-01-01T09:00:10Z"));
       expect(fake.sent.map((item) => [item.agentId, item.content])).toEqual([
-        [ops.id, "[trigger daily]\n\nonly ops [secret notion]"],
-        [dev.id, "[trigger daily]\n\ncount 2"],
-        [ops.id, "[trigger daily]\n\ncount 2"],
+        [ops.id, "only ops [secret notion]"],
+        [dev.id, "count 2"],
+        [ops.id, "count 2"],
       ]);
       expect((await triggers.get(created.id))._unsafeUnwrap().state).toEqual({
         count: 2,

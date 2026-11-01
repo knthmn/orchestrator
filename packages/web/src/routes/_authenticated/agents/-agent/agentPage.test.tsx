@@ -16,6 +16,7 @@ const fake = vi.hoisted(() => ({
       update: vi.fn(),
       archive: vi.fn(),
       revive: vi.fn(),
+      list: vi.fn(() => Promise.resolve({ agents: [] })),
     },
     desks: {
       events: vi.fn(),

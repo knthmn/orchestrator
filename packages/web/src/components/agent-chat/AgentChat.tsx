@@ -10,6 +10,7 @@ import {
 } from "react";
 
 import {
+  AgentMessage,
   ChatMessageView,
   OwnMessage,
 } from "@/components/agent-chat/ChatMessageView";
@@ -210,8 +211,12 @@ export function AgentChat({
 
 function QueuedMessage({ item }: { item: DeskQueuedMessage }) {
   const { t } = useLingui();
-  const sender = item.data?.from.name;
+  const from = item.data?.from;
   const waiting = t`Waiting for the current answer to finish`;
+  if (from?.type === "agent") {
+    return <AgentMessage from={from} text={item.text} note={waiting} />;
+  }
+  const sender = from?.name;
   return (
     <OwnMessage
       text={item.text}

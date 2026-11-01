@@ -180,9 +180,11 @@ Agents are named members of the team, managed under Agents (`/agents`). Each age
 
 The model sees the agent's name, slug, role and instructions in its system prompt. Changes apply from its next model request.
 
-- **The lead** (`/agents/lead`) always exists. It cannot be archived, and its slug stays `lead`. It also has tools to list, create, update, archive and revive agents.
+- **The lead** (`/agents/lead`) always exists. It cannot be archived, and its slug stays `lead`. It also has tools to create, update, archive and revive agents.
+- **Messages between agents**: every agent can list the agents (`list_agents`) and send a message to another agent's desk (`send_message`, by slug). The recipient handles it at its next turn and replies with the same tool. Its final answer stays on its own desk. Sending to an unknown or archived agent, or to yourself, fails. In the recipient's chat, an agent's message is a collapsed bubble on the left. In the sender's chat, each sent message is a short "To …" line.
+- **Sender line**: the model text of every desk message starts with a line that names its sender, for example `[message from Ann]` or `[message from Web Dev (@web-dev), Builds the web app]`. The chat and the message log show the text without it.
 - **Archiving** stops the agent's answer, drops its waiting messages, closes its desk and stops its machine. Its history and files stay; its chat is read-only and messages to it are refused. **Reviving** continues on the same desk. Agents cannot be deleted.
-- **Messages** (`/messages`) lists every message to or from an agent, newest first, with a filter by agent: each message that landed on a desk, and each final answer. It is read from the desk transcripts, so it has no table of its own.
+- **Messages** (`/messages`) lists every message to or from an agent, newest first, with a filter by agent: each message that landed on a desk, also from another agent, and each final answer. The filter also matches the messages an agent sent. It is read from the desk transcripts, so it has no table of its own.
 
 The `agent` table changed in this version: in an existing local database, run `TRUNCATE agent` before `drizzle-kit push`. The lead then starts with a new, empty desk.
 

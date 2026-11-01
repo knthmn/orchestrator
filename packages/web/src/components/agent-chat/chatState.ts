@@ -1,4 +1,8 @@
-import type { AssistantMessage, Message } from "@earendil-works/pi-ai";
+import type {
+  AssistantMessage,
+  Message,
+  ToolResultMessage,
+} from "@earendil-works/pi-ai";
 import type {
   EntryRecord,
   MessageChange,
@@ -12,6 +16,8 @@ import {
   DeskMessageData,
   type DeskMessageSender,
   type DeskQueuedMessage,
+  SEND_MESSAGE_TOOL,
+  withoutPrefix,
 } from "@/definitions/desk.defn";
 import {
   SUBAGENT_REPORT_KIND,
@@ -181,8 +187,23 @@ export type ChatMessage =
       role: "user";
       key: string;
       text: string;
-      from: DeskMessageSender | undefined;
+      from: Exclude<DeskMessageSender, { type: "agent" }> | undefined;
       sentAt: string | undefined;
+    }
+  | {
+      role: "agent";
+      key: string;
+      text: string;
+      from: Extract<DeskMessageSender, { type: "agent" }>;
+      sentAt: string | undefined;
+    }
+  | {
+      role: "sent";
+      key: string;
+      to: string;
+      text: string;
+      status: "sending" | "sent" | "failed";
+      error: string | undefined;
     }
   | {
       role: "assistant";
@@ -202,6 +223,14 @@ export type ChatMessage =
 
 /** The conversation's messages, oldest first, with the answer being written last. */
 export function chatMessages(state: ChatState): ChatMessage[] {
+  const toolResults = new Map(
+    state.entries.flatMap((entry) => {
+      const model = entry.model?.[0];
+      return model?.role === "toolResult"
+        ? [[model.toolCallId, model] as const]
+        : [];
+    }),
+  );
   const messages = state.entries.flatMap((entry): ChatMessage[] => {
     const model = entry.model?.[0];
     if (model === undefined) return [];
@@ -211,14 +240,14 @@ export function chatMessages(state: ChatState): ChatMessage[] {
         entry.kind === DESK_MESSAGE_KIND
           ? DeskMessageData.safeParse(entry.data).data
           : undefined;
+      const text = withoutPrefix(messageText(model), data?.prefix);
+      if (data?.from.type === "agent") {
+        return [
+          { role: "agent", key, text, from: data.from, sentAt: data.sentAt },
+        ];
+      }
       return [
-        {
-          role: "user",
-          key,
-          text: messageText(model),
-          from: data?.from,
-          sentAt: data?.sentAt,
-        },
+        { role: "user", key, text, from: data?.from, sentAt: data?.sentAt },
       ];
     }
     if (entry.kind === SUBAGENT_REPORT_KIND) {
@@ -234,7 +263,10 @@ export function chatMessages(state: ChatState): ChatMessage[] {
       ];
     }
     if (entry.kind === "pi.assistant" && model.role === "assistant") {
-      return [assistantMessage(key, model)];
+      return [
+        assistantMessage(key, model),
+        ...sentMessages(key, model, toolResults),
+      ];
     }
     return [];
   });
@@ -243,7 +275,9 @@ export function chatMessages(state: ChatState): ChatMessage[] {
   }
   return messages.flatMap((message, index): ChatMessage[] => {
     if (message.role !== "assistant") return [message];
-    const next = messages[index + 1];
+    let nextIndex = index + 1;
+    while (messages[nextIndex]?.role === "sent") nextIndex++;
+    const next = messages[nextIndex];
     const continued =
       next?.role === "assistant" || (next === undefined && state.running);
     // A failed attempt that the model retried is not the answer.
@@ -272,6 +306,34 @@ function assistantMessage(
       .join("\n\n"),
     status: assistantStatus(message.stopReason),
   };
+}
+
+function sentMessages(
+  key: string,
+  message: AssistantMessage,
+  toolResults: ReadonlyMap<string, ToolResultMessage>,
+): Extract<ChatMessage, { role: "sent" }>[] {
+  if (message.stopReason !== "toolUse") return [];
+  return message.content.flatMap((block) => {
+    if (block.type !== "toolCall" || block.name !== SEND_MESSAGE_TOOL) {
+      return [];
+    }
+    const { to, text } = block.arguments;
+    if (typeof to !== "string" || typeof text !== "string") return [];
+    const trimmed = text.trim();
+    const result = toolResults.get(block.id);
+    return [
+      {
+        role: "sent",
+        key: `${key}-${block.id}`,
+        to,
+        text: trimmed,
+        status:
+          result === undefined ? "sending" : result.isError ? "failed" : "sent",
+        error: result?.isError === true ? messageText(result) : undefined,
+      },
+    ];
+  });
 }
 
 function assistantStatus(

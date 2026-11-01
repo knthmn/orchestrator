@@ -275,4 +275,66 @@ describe("MessageLogService", () => {
       "Ann",
     ]);
   });
+  it("logs messages between agents and filters them by either agent", async () => {
+    const cradle = newProcess();
+    const { web, reviewer } = await twoAgents(cradle);
+    await ask(cradle, web.id, "start");
+    const fromReviewer = {
+      type: "agent",
+      agentId: reviewer.id,
+      slug: reviewer.slug,
+      name: reviewer.name,
+    } as const;
+    const controller = new AbortController();
+    const stream = (
+      await cradle.desks.events(web.id, controller.signal)
+    )._unsafeUnwrap();
+    const sent = (
+      await cradle.desks.send(web.id, {
+        content: "please fix",
+        requestId: "agent-message",
+        from: fromReviewer,
+      })
+    )._unsafeUnwrap();
+    for await (const batch of stream) {
+      if (
+        batch.some(
+          (event) =>
+            event.type === "submission" &&
+            event.record.id === sent.submissionId &&
+            event.record.status === "done",
+        )
+      ) {
+        controller.abort();
+      }
+    }
+
+    const rows = async (agentId: string) =>
+      (await cradle.messageLog.list({ agentId, limit: 50 })).entries.map(
+        (entry) => [entry.from.name, entry.to.name, entry.text],
+      );
+
+    expect(await rows(reviewer.id)).toEqual([
+      ["Web Dev", "Reviewer", "Re: please fix"],
+      ["Reviewer", "Web Dev", "please fix"],
+    ]);
+    expect(await rows(web.id)).toEqual([
+      ["Web Dev", "Reviewer", "Re: please fix"],
+      ["Reviewer", "Web Dev", "please fix"],
+      ["Web Dev", "Ann", "Re: start"],
+      ["Ann", "Web Dev", "start"],
+    ]);
+    const firstPage = await cradle.messageLog.list({
+      agentId: reviewer.id,
+      limit: 1,
+    });
+    const secondPage = await cradle.messageLog.list({
+      agentId: reviewer.id,
+      limit: 1,
+      before: firstPage.next ?? undefined,
+    });
+    expect(secondPage.entries.map((entry) => entry.text)).toEqual([
+      "please fix",
+    ]);
+  });
 });

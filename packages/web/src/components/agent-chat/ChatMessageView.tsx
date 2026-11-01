@@ -1,8 +1,12 @@
 import { Trans, useLingui } from "@lingui/react/macro";
+import { useQuery } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { cn } from "cn";
-import { memo } from "react";
+import { memo, type ReactNode } from "react";
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
+
+import { orpc } from "@/lib/orpc";
 
 import type { ChatMessage } from "./chatState";
 
@@ -28,7 +32,140 @@ export function ChatMessageView({
       );
     case "subagent":
       return <SubagentReport message={message} />;
+    case "agent":
+      return (
+        <AgentMessage
+          from={message.from}
+          text={message.text}
+          note={<SentAt sentAt={message.sentAt} />}
+        />
+      );
+    case "sent":
+      return <SentMessage message={message} />;
   }
+}
+
+function useSentAt(sentAt: string | undefined): string | undefined {
+  const { i18n } = useLingui();
+  return sentAt === undefined
+    ? undefined
+    : new Intl.DateTimeFormat(i18n.locale, {
+        dateStyle: "medium",
+        timeStyle: "short",
+      }).format(new Date(sentAt));
+}
+
+function SentAt({ sentAt }: { sentAt: string | undefined }) {
+  return <>{useSentAt(sentAt)}</>;
+}
+
+export function AgentMessage({
+  from,
+  text,
+  note,
+}: {
+  from: Extract<ChatMessage, { role: "agent" }>["from"];
+  text: string;
+  note: ReactNode;
+}) {
+  const { t } = useLingui();
+  const name = from.name;
+  const slug = from.slug;
+  return (
+    <article
+      aria-label={t`Message from ${name}`}
+      className="mr-auto flex max-w-[85%] flex-col gap-1 rounded-lg border border-dashed px-3 py-2 text-sm text-muted-foreground"
+    >
+      <p>
+        <span className="font-medium text-foreground">
+          <Trans>
+            Message from{" "}
+            <Link
+              to="/agents/$agentId"
+              params={{ agentId: from.agentId }}
+              className="underline"
+            >
+              {name} (@{slug})
+            </Link>
+          </Trans>
+        </span>{" "}
+        <span className="text-xs">{note}</span>
+      </p>
+      <CollapsedText text={text} className="text-foreground" />
+    </article>
+  );
+}
+
+function CollapsedText({
+  text,
+  className,
+}: {
+  text: string;
+  className?: string;
+}) {
+  const firstLine = text.trim().split("\n", 1)[0] ?? "";
+  return (
+    <details className="group">
+      <summary className="cursor-pointer">
+        <span className="group-open:hidden">
+          {firstLine === "" ? <Trans>Show message</Trans> : firstLine}
+        </span>
+        <span className="hidden group-open:inline">
+          <Trans>Hide message</Trans>
+        </span>
+      </summary>
+      <p className={cn("mt-1 break-words whitespace-pre-wrap", className)}>
+        {text}
+      </p>
+    </details>
+  );
+}
+
+function SentMessage({
+  message,
+}: {
+  message: Extract<ChatMessage, { role: "sent" }>;
+}) {
+  const agents = useQuery(orpc.agents.list.queryOptions());
+  const recipient = agents.data?.agents.find(
+    (agent) => agent.slug === message.to,
+  );
+  const name = recipient?.name ?? `@${message.to}`;
+  const error = message.error;
+  const to =
+    recipient === undefined ? (
+      name
+    ) : (
+      <Link
+        to="/agents/$agentId"
+        params={{ agentId: recipient.id }}
+        className="underline"
+      >
+        {name}
+      </Link>
+    );
+  return (
+    <div className="flex flex-col gap-1 text-sm text-muted-foreground">
+      <p>
+        <Trans>To {to}</Trans>
+        {message.status === "sending" ? (
+          <span className="ml-2">
+            <Trans>Sending</Trans>
+          </span>
+        ) : null}
+        {message.status === "failed" ? (
+          <span className="ml-2 text-destructive">
+            {error === undefined || error === "" ? (
+              <Trans>Not sent</Trans>
+            ) : (
+              <Trans>Not sent: {error}</Trans>
+            )}
+          </span>
+        ) : null}
+      </p>
+      <CollapsedText text={message.text} />
+    </div>
+  );
 }
 
 function SubagentReport({
@@ -70,14 +207,7 @@ function UserMessage({
 }: {
   message: Extract<ChatMessage, { role: "user" }>;
 }) {
-  const { i18n } = useLingui();
-  const sentAt =
-    message.sentAt === undefined
-      ? undefined
-      : new Intl.DateTimeFormat(i18n.locale, {
-          dateStyle: "medium",
-          timeStyle: "short",
-        }).format(new Date(message.sentAt));
+  const sentAt = useSentAt(message.sentAt);
   const note = [message.from?.name, sentAt].filter(Boolean).join(" · ");
   return <OwnMessage text={message.text} note={note} />;
 }

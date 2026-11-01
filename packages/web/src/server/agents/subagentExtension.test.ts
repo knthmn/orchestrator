@@ -482,6 +482,7 @@ describe("subagent tool", () => {
     for (const tool of [
       ...MEMORY_WRITE_TOOLS,
       "list_agents",
+      "send_message",
       "create_agent",
       "update_agent",
       "archive_agent",

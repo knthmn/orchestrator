@@ -13,6 +13,7 @@ import {
   type DeskEvent,
   type DeskMessageSender,
   type DeskQueuedMessage,
+  withoutPrefix,
 } from "@/definitions/desk.defn";
 import {
   SUBAGENT_REPORT_KIND,
@@ -64,12 +65,14 @@ export class DeskService {
     const agent = await this.session(agentId);
     if (agent.isErr()) return err(agent.error);
     if (agent.value.archivedAt !== null) return err({ type: "AGENT_ARCHIVED" });
-    const data: DeskMessageData = {
+    const prefix = await this.#senderLine(message.from);
+    const data = {
       from: message.from,
       sentAt: new Date().toISOString(),
-    };
+      prefix,
+    } satisfies DeskMessageData;
     const sent = await this.deps.agentSessions.send(agent.value.deskSessionId, {
-      content: message.content,
+      content: `${prefix}\n\n${message.content}`,
       requestId: message.requestId,
       entry: { kind: DESK_MESSAGE_KIND, data },
     });
@@ -193,6 +196,20 @@ export class DeskService {
     await this.deps.runner.stop(agent.id);
   }
 
+  async #senderLine(from: DeskMessageSender): Promise<string> {
+    switch (from.type) {
+      case "user":
+        return `[message from ${personName(from.name)}]`;
+      case "agent": {
+        const sender = await this.deps.agents.get(from.agentId);
+        const role = sender.isOk() ? sender.value.role : "";
+        return `[message from ${from.name} (@${from.slug})${role === "" ? "" : `, ${role}`}]`;
+      }
+      case "trigger":
+        return `[trigger ${from.name}]`;
+    }
+  }
+
   async #open(agent: AgentRow): Promise<Result<void, AgentSessionError>> {
     const sessionId = agent.deskSessionId;
     const opened = await this.deps.agentSessions.open(sessionId, {
@@ -246,7 +263,7 @@ function toQueuedMessage(item: QueuedInput): DeskQueuedMessage {
       : undefined;
   return {
     submissionId: item.submissionId,
-    text: item.text,
+    text: withoutPrefix(item.text, data?.prefix),
     ...(data === undefined ? {} : { data }),
   };
 }
@@ -268,4 +285,12 @@ async function* deskEvents(
   } finally {
     await batches.return(undefined);
   }
+}
+
+function personName(name: string): string {
+  const cleaned = name
+    .replace(/[[\]\p{Cc}\p{Zl}\p{Zp}]/gu, " ")
+    .replaceAll("(@", "(")
+    .trim();
+  return cleaned === "" ? "a user" : cleaned;
 }

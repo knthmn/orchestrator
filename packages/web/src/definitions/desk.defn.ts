@@ -10,8 +10,16 @@ import {
 /** Entry kind of a message placed on a desk. */
 export const DESK_MESSAGE_KIND = "desk.message";
 
+export const SEND_MESSAGE_TOOL = "send_message";
+
 export const DeskMessageSender = z.discriminatedUnion("type", [
   z.object({ type: z.literal("user"), userId: z.string(), name: z.string() }),
+  z.object({
+    type: z.literal("agent"),
+    agentId: AgentId,
+    slug: z.string(),
+    name: z.string(),
+  }),
   z.object({
     type: z.literal("trigger"),
     triggerId: z.string(),
@@ -20,12 +28,22 @@ export const DeskMessageSender = z.discriminatedUnion("type", [
 ]);
 export type DeskMessageSender = z.infer<typeof DeskMessageSender>;
 
-/** Data of a `desk.message` entry. The model sees only the message text. */
+/** Data of a `desk.message` entry. The model sees `prefix`, a blank line, and the message text. */
 export const DeskMessageData = z.object({
   from: DeskMessageSender,
   sentAt: z.iso.datetime(),
+  prefix: z.string().optional(),
 });
 export type DeskMessageData = z.infer<typeof DeskMessageData>;
+
+export function withoutPrefix(
+  text: string,
+  prefix: string | undefined,
+): string {
+  if (prefix === undefined) return text;
+  const head = `${prefix}\n\n`;
+  return text.startsWith(head) ? text.slice(head.length) : text;
+}
 
 export const DeskRef = z.object({ agentId: AgentId });
 export type DeskRef = z.infer<typeof DeskRef>;

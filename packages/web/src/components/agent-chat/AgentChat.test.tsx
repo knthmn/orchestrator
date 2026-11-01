@@ -105,8 +105,11 @@ const deskMessage = (id: number, text: string): EntryRecord => ({
 });
 
 function renderChat() {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
   return render(
-    <QueryClientProvider client={new QueryClient()}>
+    <QueryClientProvider client={queryClient}>
       <ComponentTestingProvider>
         <AgentChat agentId={LEAD_ID} agentName="Lead" userId="user-1" />
       </ComponentTestingProvider>
@@ -122,6 +125,7 @@ describe("AgentChat", () => {
     stream = eventStream();
     api.events.mockResolvedValue(stream.iterator);
     api.stop.mockResolvedValue({ withdrawn: [] });
+    fake.client.agents.list.mockResolvedValue({ agents: [] });
     vi.spyOn(window, "scrollTo").mockImplementation(() => {});
   });
 
@@ -404,5 +408,90 @@ describe("AgentChat", () => {
     ];
     expect(second[0].requestId).toBe(first[0].requestId);
     expect(await screen.findByText("Sending")).toBeVisible();
+  });
+  it("shows messages from agents collapsed and the messages it sent", async () => {
+    const user = userEvent.setup();
+    const bobId = "0b0b0b0b-8b86-4011-b42d-00c04fc964ff";
+    fake.client.agents.list.mockResolvedValue({
+      agents: [{ id: bobId, slug: "bob", name: "Bob" }],
+    });
+    renderChat();
+    const toolCall: AssistantMessage = {
+      ...answer(""),
+      content: [
+        {
+          type: "toolCall",
+          id: "call-1",
+          name: "send_message",
+          arguments: { to: "bob", text: "please review" },
+        },
+      ],
+      stopReason: "toolUse",
+    };
+    stream.push([
+      snapshot([
+        {
+          id: 1 as EntryRecord["id"],
+          conversationId: 1 as EntryRecord["conversationId"],
+          kind: "pi.assistant",
+          model: [toolCall],
+        },
+        {
+          id: 2 as EntryRecord["id"],
+          conversationId: 1 as EntryRecord["conversationId"],
+          kind: "desk.message",
+          data: {
+            from: { type: "agent", agentId: bobId, slug: "bob", name: "Bob" },
+            sentAt: "2026-10-31T10:00:00.000Z",
+            prefix: "[message from Bob (@bob)]",
+          },
+          model: [
+            {
+              role: "user",
+              content: "[message from Bob (@bob)]\n\nlooks good\nsecond line",
+              timestamp: 0,
+            },
+          ],
+        },
+      ]),
+      {
+        type: "queue",
+        items: [
+          {
+            submissionId: 9,
+            text: "one more thing",
+            data: {
+              from: { type: "agent", agentId: bobId, slug: "bob", name: "Bob" },
+              sentAt: "2026-10-31T10:01:00.000Z",
+              prefix: "[message from Bob (@bob)]",
+            },
+          },
+        ],
+      },
+    ]);
+
+    expect(await screen.findByRole("link", { name: "Bob" })).toHaveAttribute(
+      "href",
+      "/agents/$agentId",
+    );
+    const sentLine = screen
+      .getByText("please review", { selector: "span" })
+      .closest("div");
+    expect(sentLine).not.toBeNull();
+    expect(within(sentLine as HTMLElement).getByText("Sending")).toBeVisible();
+    const messages = screen.getAllByRole("article", {
+      name: "Message from Bob",
+    });
+    expect(messages).toHaveLength(2);
+    const [received, waiting] = messages as [HTMLElement, HTMLElement];
+    expect(
+      within(received).getByRole("link", { name: "Bob (@bob)" }),
+    ).toBeVisible();
+    expect(within(received).getByText(/second line/)).not.toBeVisible();
+    await user.click(within(received).getByText("looks good"));
+    expect(within(received).getByText(/second line/)).toBeVisible();
+    expect(
+      within(waiting).getByText("Waiting for the current answer to finish"),
+    ).toBeVisible();
   });
 });

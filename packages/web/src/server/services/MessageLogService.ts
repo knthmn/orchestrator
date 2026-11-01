@@ -1,7 +1,11 @@
 import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import { type SQL, sql } from "drizzle-orm";
 
-import { DESK_MESSAGE_KIND, DeskMessageSender } from "@/definitions/desk.defn";
+import {
+  DESK_MESSAGE_KIND,
+  DeskMessageSender,
+  withoutPrefix,
+} from "@/definitions/desk.defn";
 import type {
   MessageLogDto,
   MessageLogEntryDto,
@@ -20,6 +24,7 @@ type Row = {
   time: Date | string;
   sender: unknown;
   previous_sender: unknown;
+  prefix: string | null;
   message: unknown;
 };
 
@@ -33,6 +38,25 @@ export class MessageLogService {
   }): Promise<MessageLogDto> {
     const cursor = parseCursor(query.before);
     const root = ROOT_CONVERSATION_ID as number;
+    const deskMessage = `%"kind":"${DESK_MESSAGE_KIND}"%`;
+    const agentId = query.agentId;
+    const after =
+      cursor === undefined
+        ? sql``
+        : sql`AND (m.time, m.session_key, m.entry_id) < (${cursor.time}::timestamptz, ${cursor.sessionKey}, ${cursor.entryId})`;
+    const order = sql`ORDER BY m.time DESC, m.session_key DESC, m.entry_id DESC`;
+    const previous = sql`
+      LEFT JOIN LATERAL (
+        SELECT ${parsed(sql`p.record`)}->'data'->'from' AS sender
+        FROM durable_entry p
+        WHERE m.kind = 'pi.assistant'
+          AND p.session_key = m.session_key
+          AND p.conversation_id = ${root}
+          AND p.id < m.entry_id
+          AND p.record LIKE ${deskMessage}
+        ORDER BY p.id DESC
+        LIMIT 1
+      ) previous ON true`;
     const result = await this.deps.database.execute<Row>(sql`
       WITH entries AS (
         SELECT a.id AS agent_id, a.name AS agent_name, e.session_key, e.id AS entry_id,
@@ -41,8 +65,17 @@ export class MessageLogService {
         JOIN durable_session s ON s.key = e.session_key
         JOIN agent a ON a.desk_session_id = s.id
         WHERE e.conversation_id = ${root}
-          AND (e.record LIKE ${`%"kind":"${DESK_MESSAGE_KIND}"%`} OR e.record LIKE '%"kind":"pi.assistant"%')
-          ${query.agentId === undefined ? sql`` : sql`AND a.id = ${query.agentId}`}
+          AND (e.record LIKE ${deskMessage} OR e.record LIKE '%"kind":"pi.assistant"%')
+          ${
+            agentId === undefined
+              ? sql``
+              : sql`AND (a.id = ${agentId} OR e.session_key IN (
+                  SELECT d.session_key FROM durable_entry d
+                  WHERE d.conversation_id = ${root}
+                    AND d.record LIKE ${deskMessage}
+                    AND d.record LIKE ${`%"agentId":"${agentId}"%`}
+                ))`
+          }
       ),
       messages AS (
         SELECT agent_id, agent_name, session_key, entry_id, r->>'kind' AS kind,
@@ -51,6 +84,7 @@ export class MessageLogService {
             ELSE to_timestamp((r->'model'->0->>'timestamp')::double precision / 1000)
           END AS time,
           r->'data'->'from' AS sender,
+          r->'data'->>'prefix' AS prefix,
           r->'model'->0 AS message
         FROM entries
         WHERE r->>'kind' = ${DESK_MESSAGE_KIND}
@@ -58,30 +92,28 @@ export class MessageLogService {
             AND r->'model'->0->>'stopReason' = 'stop'
             AND jsonb_path_exists(r->'model'->0, '$.content[*] ? (@.type == "text")'))
       ),
-      page AS (
-        SELECT * FROM messages m
-        ${
-          cursor === undefined
-            ? sql``
-            : sql`WHERE (m.time, m.session_key, m.entry_id) < (${cursor.time}::timestamptz, ${cursor.sessionKey}, ${cursor.entryId})`
-        }
-        ORDER BY m.time DESC, m.session_key DESC, m.entry_id DESC
-        LIMIT ${query.limit + 1}
-      )
-      SELECT m.*, previous.sender AS previous_sender
-      FROM page m
-      LEFT JOIN LATERAL (
-        SELECT ${parsed(sql`p.record`)}->'data'->'from' AS sender
-        FROM durable_entry p
-        WHERE m.kind = 'pi.assistant'
-          AND p.session_key = m.session_key
-          AND p.conversation_id = ${root}
-          AND p.id < m.entry_id
-          AND p.record LIKE ${`%"kind":"${DESK_MESSAGE_KIND}"%`}
-        ORDER BY p.id DESC
-        LIMIT 1
-      ) previous ON true
-      ORDER BY m.time DESC, m.session_key DESC, m.entry_id DESC
+      ${
+        agentId === undefined
+          ? sql`
+            page AS (
+              SELECT * FROM messages m WHERE true ${after} ${order} LIMIT ${query.limit + 1}
+            )
+            SELECT m.*, previous.sender AS previous_sender
+            FROM page m ${previous}
+            ${order}`
+          : sql`
+            linked AS (
+              SELECT m.*, previous.sender AS previous_sender
+              FROM messages m ${previous}
+            )
+            SELECT m.* FROM linked m
+            WHERE (m.agent_id = ${agentId}
+              OR m.sender->>'agentId' = ${agentId}
+              OR m.previous_sender->>'agentId' = ${agentId})
+              ${after}
+            ${order}
+            LIMIT ${query.limit + 1}`
+      }
     `);
     const rows = result.rows.slice(0, query.limit);
     const entries = rows.flatMap((row) => {
@@ -111,7 +143,10 @@ function toEntry(row: Row): MessageLogEntryDto | undefined {
     id: row.agent_id,
     name: row.agent_name,
   };
-  const text = messageText(row.message);
+  const text =
+    row.kind === DESK_MESSAGE_KIND
+      ? withoutPrefix(messageText(row.message), row.prefix ?? undefined)
+      : messageText(row.message);
   const time = new Date(row.time);
   const id = cursorOf(row);
   if (row.kind === DESK_MESSAGE_KIND) {
@@ -130,9 +165,18 @@ function toEntry(row: Row): MessageLogEntryDto | undefined {
 function party(value: unknown): MessageParty | undefined {
   const sender = DeskMessageSender.safeParse(value);
   if (!sender.success) return undefined;
-  return sender.data.type === "user"
-    ? { type: "user", id: sender.data.userId, name: sender.data.name }
-    : { type: "trigger", id: sender.data.triggerId, name: sender.data.name };
+  switch (sender.data.type) {
+    case "user":
+      return { type: "user", id: sender.data.userId, name: sender.data.name };
+    case "agent":
+      return { type: "agent", id: sender.data.agentId, name: sender.data.name };
+    case "trigger":
+      return {
+        type: "trigger",
+        id: sender.data.triggerId,
+        name: sender.data.name,
+      };
+  }
 }
 
 function messageText(message: unknown): string {
