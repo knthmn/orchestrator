@@ -23,6 +23,8 @@ vi.mock("@/lib/orpc", () => ({
   orpc: createTanstackQueryUtils(fake.client as never),
 }));
 
+vi.mock("./SubagentsPanel", () => ({ SubagentsPanel: () => null }));
+
 vi.mock("@tanstack/react-router", () => ({
   Link: ({ to, children }: { to: string; children: ReactNode }) => (
     <a href={to}>{children}</a>
@@ -268,9 +270,11 @@ describe("AgentChat", () => {
     await vi.waitFor(() => {
       expect(api.events).toHaveBeenCalledTimes(2);
     });
-    expect(await within(conversation).findByText("hello")).toBeVisible();
+    await vi.waitFor(() => {
+      expect(within(conversation).queryByText("Sending")).toBeNull();
+      expect(within(conversation).getByText("hello")).toBeVisible();
+    });
     expect(screen.queryByText("Connection lost. Reconnecting.")).toBeNull();
-    expect(within(conversation).queryByText("Sending")).toBeNull();
   });
 
   it("shows answer images as links and answer headings below the page", async () => {

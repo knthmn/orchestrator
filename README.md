@@ -183,6 +183,18 @@ The model sees the agent's name, slug, role and instructions in its system promp
 
 The `agent` table changed in this version: in an existing local database, run `TRUNCATE agent` before `drizzle-kit push`. The lead then starts with a new, empty desk.
 
+#### Subagents
+
+Every agent has a `subagent` tool to hand a piece of work to an anonymous helper:
+
+- **spawn** starts a subagent with a name, a task, a model tier (default: the agent's own) and the tools it may use, chosen from the agent's own tools (default: all of them). Subagents never get the lead's agent tools or the memory write tools (they keep `memory_search`), but they can get `subagent` and spawn their own.
+- The subagent works in the background in its own conversation of the agent's desk session. It uses the agent's machine, files and mounts.
+- Its final answer arrives as a message on the desk of whoever spawned it: the agent, or for a subagent's own subagent, that subagent, whose next answer then goes up to its own spawner. Reports are not message log entries, and the desk's Stop button neither stops subagents nor drops their waiting reports.
+- Only the spawner can reach a subagent: **send** messages it (steering it while it works, or resuming it when idle or stopped), **stop** stops its current work and its own subagents, **list** shows its subagents and **transcript** reads one's latest messages.
+- Subagents and their reports continue after a server restart. Archiving an agent stops its subagents. There is no limit on how many an agent runs; they share its files and processes.
+
+The agent's chat shows each report as a message from the subagent, and a **Subagents** button opens the list of its subagents, with their tier, status and a live transcript, and a Stop button for a working one.
+
 ### Memory
 
 Memory is a list of entries that all agents share, managed under Memory (`/memory`). Each entry is free-form text with a category: `preference` (about the user), `convention` (about a project or the team), `lesson` (from a failure) or `fact`. It records who wrote it and who changed it last, an agent or a user.

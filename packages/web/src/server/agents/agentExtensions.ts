@@ -21,6 +21,7 @@ import {
   LEAD_SLUG,
 } from "@/definitions/agent.defn";
 import { ModelTierName } from "@/definitions/modelTier.defn";
+import { createSubagentExtension } from "@/server/agents/subagentExtension";
 import type { Cradle } from "@/server/cradle";
 import type {
   AgentError,
@@ -28,7 +29,7 @@ import type {
   AgentService,
 } from "@/server/services/AgentService";
 
-import { createMemoryExtension } from "./memoryExtension";
+import { createMemoryExtension, MEMORY_WRITE_TOOLS } from "./memoryExtension";
 import { sessionAgent } from "./sessionAgent";
 import { failure, json } from "./toolResults";
 
@@ -36,6 +37,7 @@ export type AgentExtensions = {
   agent: Extension;
   memory: Extension;
   lead: Extension;
+  subagents: Extension;
 };
 
 type Deps = Pick<Cradle, "agents" | "memory">;
@@ -162,15 +164,22 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
     },
   });
 
+  const agentExtension = defineExtension({
+    name: "agent",
+    sections: [identity],
+  });
+  const memoryExtension = createMemoryExtension(deps);
+  const leadExtension = defineExtension({
+    name: "agent-lead",
+    tools: [listAgents, createAgent, updateAgent, archiveAgent, reviveAgent],
+  });
   return {
-    agent: defineExtension({
-      name: "agent",
-      sections: [identity],
-    }),
-    memory: createMemoryExtension(deps),
-    lead: defineExtension({
-      name: "agent-lead",
-      tools: [listAgents, createAgent, updateAgent, archiveAgent, reviveAgent],
+    agent: agentExtension,
+    memory: memoryExtension,
+    lead: leadExtension,
+    subagents: createSubagentExtension({
+      withheld: () => [agentExtension, leadExtension],
+      withheldTools: () => MEMORY_WRITE_TOOLS,
     }),
   };
 }

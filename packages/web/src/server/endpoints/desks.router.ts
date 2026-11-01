@@ -7,6 +7,7 @@ import {
   DeskSendInput,
   DeskStopDto,
 } from "@/definitions/desk.defn";
+import { SubagentListDto, SubagentRef } from "@/definitions/subagent.defn";
 import {
   authenticatedProcedure,
   sessionErrors,
@@ -17,6 +18,11 @@ const deskErrors = {
   ...sessionErrors,
   AGENT_NOT_FOUND: { status: 404 },
   AGENT_ARCHIVED: { status: 409 },
+};
+
+const subagentErrors = {
+  ...deskErrors,
+  SUBAGENT_NOT_FOUND: { status: 404 },
 };
 
 export const desksRouter = {
@@ -45,6 +51,42 @@ export const desksRouter = {
     .handler(async function* ({ context, input, errors, signal }) {
       yield* unwrapOrThrowORPC(
         await context.cradle.desks.events(input.agentId, signal),
+        errors,
+      );
+    }),
+  subagents: authenticatedProcedure
+    .errors(deskErrors)
+    .input(DeskRef)
+    .output(SubagentListDto)
+    .handler(async ({ context, input, errors }) => ({
+      subagents: unwrapOrThrowORPC(
+        await context.cradle.desks.subagents(input.agentId),
+        errors,
+      ),
+    })),
+  subagentEvents: authenticatedProcedure
+    .errors(subagentErrors)
+    .input(SubagentRef)
+    .output(eventIterator(DeskEventBatch))
+    .handler(async function* ({ context, input, errors, signal }) {
+      yield* unwrapOrThrowORPC(
+        await context.cradle.desks.subagentEvents(
+          input.agentId,
+          input.conversationId,
+          signal,
+        ),
+        errors,
+      );
+    }),
+  stopSubagent: authenticatedProcedure
+    .errors(subagentErrors)
+    .input(SubagentRef)
+    .handler(async ({ context, input, errors }) => {
+      unwrapOrThrowORPC(
+        await context.cradle.desks.stopSubagent(
+          input.agentId,
+          input.conversationId,
+        ),
         errors,
       );
     }),

@@ -4,6 +4,7 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import {
   type AgentChange,
   type AgentEvent,
+  type ConversationId,
   type Conversation,
   createRegistry,
   defineDoc,
@@ -24,6 +25,8 @@ import {
   contentText,
   type QueuedInput,
 } from "@/definitions/agentSession.defn";
+import type { SubagentDto } from "@/definitions/subagent.defn";
+import { listSubagents } from "@/server/agents/subagentExtension";
 import type { Cradle } from "@/server/cradle";
 import {
   durableSessionTable,
@@ -91,6 +94,7 @@ export class AgentSessionService {
     this.#registry.install(deps.agentExtensions.agent);
     this.#registry.install(deps.agentExtensions.memory);
     this.#registry.install(deps.agentExtensions.lead);
+    this.#registry.install(deps.agentExtensions.subagents);
   }
 
   async create(options: AgentSessionOptions = {}): Promise<string> {
@@ -167,12 +171,16 @@ export class AgentSessionService {
    */
   async stop(
     sessionId: string,
+    options: { background?: boolean } = {},
   ): Promise<Result<QueuedInput[], AgentSessionError>> {
     const opened = await this.#existing(sessionId);
     if (opened.isErr()) return err(opened.error);
     const { harness, root } = opened.value;
     const queued = await queuedInputs(harness, root);
-    await root.abort(context);
+    await root.abort(
+      context,
+      options.background === true ? { background: true } : undefined,
+    );
     // A run that started between the read and the abort may have placed some.
     const withdrawn = await Promise.all(
       queued.map(async (item) => {
@@ -189,6 +197,29 @@ export class AgentSessionService {
     return ok(withdrawn.flat());
   }
 
+  async subagents(
+    sessionId: string,
+  ): Promise<Result<SubagentDto[], AgentSessionError>> {
+    const opened = await this.#existing(sessionId);
+    if (opened.isErr()) return err(opened.error);
+    const { harness, root } = opened.value;
+    return ok(await listSubagents(harness, root.id, context));
+  }
+
+  async stopConversation(
+    sessionId: string,
+    conversationId: ConversationId,
+  ): Promise<Result<void, AgentSessionError>> {
+    const opened = await this.#existing(sessionId);
+    if (opened.isErr()) return err(opened.error);
+    const conversation = await opened.value.harness.conversation(
+      conversationId,
+      context,
+    );
+    await conversation?.abort(context, { background: true });
+    return ok(undefined);
+  }
+
   /**
    * Stream the session's agent events: a batch with the snapshot, then one
    * batch per commit. A batch with a snapshot or an inbox change ends with a
@@ -197,14 +228,20 @@ export class AgentSessionService {
   async events(
     sessionId: string,
     signal: AbortSignal | undefined,
+    conversationId?: ConversationId,
   ): Promise<Result<AsyncGenerator<AgentSessionEvent[]>, AgentSessionError>> {
     const opened = await this.#existing(sessionId);
     if (opened.isErr()) return err(opened.error);
     const { harness, root } = opened.value;
-    const stream = await watchEvents(harness, root.id, context);
+    const conversation =
+      conversationId === undefined
+        ? root
+        : await harness.conversation(conversationId, context);
+    if (conversation === undefined) return err({ type: "SESSION_NOT_FOUND" });
+    const stream = await watchEvents(harness, conversation.id, context);
     return ok(
       withQueue(eventBatches(stream, signal), () =>
-        queuedInputs(harness, root),
+        queuedInputs(harness, conversation),
       ),
     );
   }

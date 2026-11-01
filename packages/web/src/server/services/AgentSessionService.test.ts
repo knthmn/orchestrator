@@ -491,6 +491,7 @@ async function lockHolder(database: Drizzle, sessionId: string) {
     SELECT l.pid FROM pg_locks l
     JOIN durable_session s ON s.key = l.objid::integer
     WHERE l.locktype = 'advisory'
+      AND l.database = (SELECT oid FROM pg_database WHERE datname = current_database())
       AND l.classid = ${DURABLE_SESSION_LOCK_NAMESPACE}
       AND l.objsubid = 2
       AND l.granted

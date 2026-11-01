@@ -266,6 +266,7 @@ async function advisoryLockPid(database: Drizzle, sessionKey: number) {
   const result = await database.execute<{ pid: number }>(sql`
     SELECT pid FROM pg_locks
     WHERE locktype = 'advisory'
+      AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
       AND classid = ${DURABLE_SESSION_LOCK_NAMESPACE}
       AND objid = ${sessionKey}
       AND objsubid = 2

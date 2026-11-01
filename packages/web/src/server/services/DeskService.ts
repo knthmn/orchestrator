@@ -1,5 +1,6 @@
+import type { ConversationId } from "@earendil-works/pi-durable";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
-import { err, type Result } from "neverthrow";
+import { err, ok, type Result } from "neverthrow";
 
 import { LEAD_SLUG } from "@/definitions/agent.defn";
 import type {
@@ -13,6 +14,10 @@ import {
   type DeskMessageSender,
   type DeskQueuedMessage,
 } from "@/definitions/desk.defn";
+import {
+  SUBAGENT_REPORT_KIND,
+  type SubagentDto,
+} from "@/definitions/subagent.defn";
 import type { Cradle } from "@/server/cradle";
 import { tierModel } from "@/server/models/tiers";
 import type { AgentError, AgentRow } from "@/server/services/AgentService";
@@ -26,6 +31,8 @@ type Deps = Pick<
 export type DeskError =
   | AgentSessionError
   | Extract<AgentError, { type: "AGENT_NOT_FOUND" | "AGENT_ARCHIVED" }>;
+
+export type SubagentError = DeskError | { type: "SUBAGENT_NOT_FOUND" };
 
 export type DeskMessage = {
   content: string;
@@ -94,7 +101,58 @@ export class DeskService {
     const stopped = await this.deps.agentSessions.stop(
       agent.value.deskSessionId,
     );
-    return stopped.map((withdrawn) => withdrawn.map(toQueuedMessage));
+    return stopped.map((withdrawn) =>
+      withdrawn.filter(isFromDesk).map(toQueuedMessage),
+    );
+  }
+
+  async subagents(agentId: string): Promise<Result<SubagentDto[], DeskError>> {
+    const agent = await this.session(agentId);
+    if (agent.isErr()) return err(agent.error);
+    return this.deps.agentSessions.subagents(agent.value.deskSessionId);
+  }
+
+  async subagentEvents(
+    agentId: string,
+    conversationId: number,
+    signal: AbortSignal | undefined,
+  ): Promise<Result<AsyncGenerator<DeskEvent[]>, SubagentError>> {
+    const subagent = await this.#subagent(agentId, conversationId);
+    if (subagent.isErr()) return err(subagent.error);
+    const events = await this.deps.agentSessions.events(
+      subagent.value,
+      signal,
+      conversationId as ConversationId,
+    );
+    return events.map(deskEvents);
+  }
+
+  async stopSubagent(
+    agentId: string,
+    conversationId: number,
+  ): Promise<Result<void, SubagentError>> {
+    const subagent = await this.#subagent(agentId, conversationId);
+    if (subagent.isErr()) return err(subagent.error);
+    return this.deps.agentSessions.stopConversation(
+      subagent.value,
+      conversationId as ConversationId,
+    );
+  }
+
+  async #subagent(
+    agentId: string,
+    conversationId: number,
+  ): Promise<Result<string, SubagentError>> {
+    const agent = await this.session(agentId);
+    if (agent.isErr()) return err(agent.error);
+    const sessionId = agent.value.deskSessionId;
+    const subagents = await this.deps.agentSessions.subagents(sessionId);
+    if (subagents.isErr()) return err(subagents.error);
+    return subagents.value.some(
+      (subagent) => subagent.conversationId === conversationId,
+    )
+      ? ok(sessionId)
+      : err({ type: "SUBAGENT_NOT_FOUND" });
   }
 
   async applySettings(agent: AgentRow): Promise<void> {
@@ -110,7 +168,9 @@ export class DeskService {
 
   async stopDesk(agent: AgentRow): Promise<void> {
     const sessionId = agent.deskSessionId;
-    const stopped = await this.deps.agentSessions.stop(sessionId);
+    const stopped = await this.deps.agentSessions.stop(sessionId, {
+      background: true,
+    });
     if (stopped.isErr() && stopped.error.type === "SESSION_LOCKED") {
       this.deps.logger.warn(
         { agentId: agent.id },
@@ -134,17 +194,26 @@ export class DeskService {
     ) {
       return opened;
     }
-    const { agent: agentTools, memory, lead } = this.deps.agentExtensions;
+    const {
+      agent: agentTools,
+      memory,
+      lead,
+      subagents,
+    } = this.deps.agentExtensions;
     const configured = await this.deps.agentSessions.configure(sessionId, {
       model: tierModel(agent.tier),
       extensions:
         agent.slug === LEAD_SLUG
-          ? [CodingTools, agentTools, memory, lead]
-          : [CodingTools, agentTools, memory],
+          ? [CodingTools, agentTools, memory, lead, subagents]
+          : [CodingTools, agentTools, memory, subagents],
     });
     if (configured.isOk()) this.#configured.add(sessionId);
     return configured;
   }
+}
+
+function isFromDesk(item: QueuedInput): boolean {
+  return item.entry?.kind !== SUBAGENT_REPORT_KIND;
 }
 
 function toQueuedMessage(item: QueuedInput): DeskQueuedMessage {
@@ -168,7 +237,7 @@ async function* deskEvents(
         event.type === "queue"
           ? {
               type: "queue",
-              items: event.items.map(toQueuedMessage),
+              items: event.items.filter(isFromDesk).map(toQueuedMessage),
             }
           : event,
       );

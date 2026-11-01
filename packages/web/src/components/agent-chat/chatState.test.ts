@@ -1,5 +1,5 @@
 import type { AssistantMessage } from "@earendil-works/pi-ai";
-import type { EntryRecord } from "@earendil-works/pi-durable";
+import type { EntryRecord, JsonObject } from "@earendil-works/pi-durable";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { DeskEvent } from "@/definitions/desk.defn";
@@ -282,5 +282,56 @@ describe("chat state", () => {
       { type: "message_start", message: assistant([], "pending") },
     ]);
     expect(writing.retry).toBeUndefined();
+  });
+
+  const reportEntry = (id: number, data: JsonObject) =>
+    ({
+      id,
+      conversationId: 1,
+      kind: "subagent.report",
+      data,
+      model: [
+        { role: "user", content: "[subagent reviewer ...] ...", timestamp: 0 },
+      ],
+    }) as unknown as EntryRecord;
+
+  it("shows subagent reports as messages from the subagent", () => {
+    const state = applyBatch(initialChatState, [
+      snapshotOf({
+        ...initialChatState,
+        entries: [
+          reportEntry(7, {
+            name: "reviewer",
+            conversationId: 9,
+            status: "answered",
+            text: "All good.",
+          }),
+          reportEntry(8, {
+            name: "reviewer",
+            conversationId: 9,
+            status: "failed",
+            reason: "run_failed",
+            text: "",
+          }),
+        ],
+      }),
+    ]);
+
+    expect(chatMessages(state)).toEqual([
+      {
+        role: "subagent",
+        key: "entry-7",
+        name: "reviewer",
+        status: "answered",
+        text: "All good.",
+      },
+      {
+        role: "subagent",
+        key: "entry-8",
+        name: "reviewer",
+        status: "failed",
+        text: "",
+      },
+    ]);
   });
 });

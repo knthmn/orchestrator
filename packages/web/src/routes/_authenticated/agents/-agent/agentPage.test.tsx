@@ -17,7 +17,12 @@ const fake = vi.hoisted(() => ({
       archive: vi.fn(),
       revive: vi.fn(),
     },
-    desks: { events: vi.fn(), send: vi.fn(), stop: vi.fn() },
+    desks: {
+      events: vi.fn(),
+      send: vi.fn(),
+      stop: vi.fn(),
+      subagents: vi.fn(() => Promise.resolve({ subagents: [] })),
+    },
   },
 }));
 

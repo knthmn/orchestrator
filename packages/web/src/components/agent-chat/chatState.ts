@@ -13,6 +13,10 @@ import {
   type DeskMessageSender,
   type DeskQueuedMessage,
 } from "@/definitions/desk.defn";
+import {
+  SUBAGENT_REPORT_KIND,
+  SubagentReportData,
+} from "@/definitions/subagent.defn";
 
 /** What the chat knows about a desk, built from its event stream. */
 export type ChatState = {
@@ -187,6 +191,13 @@ export type ChatMessage =
       thinking: string;
       /** `interrupted`: a restart cut the answer off, and the next one starts it again. */
       status: "writing" | "done" | "stopped" | "interrupted" | "error";
+    }
+  | {
+      role: "subagent";
+      key: string;
+      name: string;
+      status: "answered" | "failed";
+      text: string;
     };
 
 /** The conversation's messages, oldest first, with the answer being written last. */
@@ -207,6 +218,18 @@ export function chatMessages(state: ChatState): ChatMessage[] {
           text: messageText(model),
           from: data?.from,
           sentAt: data?.sentAt,
+        },
+      ];
+    }
+    if (entry.kind === SUBAGENT_REPORT_KIND) {
+      const data = SubagentReportData.safeParse(entry.data).data;
+      return [
+        {
+          role: "subagent",
+          key,
+          name: data?.name ?? "",
+          status: data?.status ?? "answered",
+          text: data?.text ?? "",
         },
       ];
     }

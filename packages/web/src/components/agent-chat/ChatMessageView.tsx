@@ -1,0 +1,194 @@
+import { Trans, useLingui } from "@lingui/react/macro";
+import { cn } from "cn";
+import { memo } from "react";
+import Markdown, { type Components } from "react-markdown";
+import remarkGfm from "remark-gfm";
+
+import type { ChatMessage } from "./chatState";
+
+export function ChatMessageView({
+  message,
+  agentLabel,
+  transcript = false,
+}: {
+  message: ChatMessage;
+  agentLabel: string;
+  transcript?: boolean;
+}) {
+  switch (message.role) {
+    case "user":
+      return <UserMessage message={message} />;
+    case "assistant":
+      return (
+        <AssistantMessage
+          message={message}
+          agentLabel={agentLabel}
+          transcript={transcript}
+        />
+      );
+    case "subagent":
+      return <SubagentReport message={message} />;
+  }
+}
+
+function SubagentReport({
+  message,
+}: {
+  message: Extract<ChatMessage, { role: "subagent" }>;
+}) {
+  const { t } = useLingui();
+  const name = message.name;
+  return (
+    <article
+      aria-label={t`Report from subagent ${name}`}
+      className="flex max-w-[85%] flex-col gap-1 rounded-lg border border-dashed px-3 py-2"
+    >
+      <p className="text-xs font-medium text-muted-foreground">
+        {message.status === "failed" ? (
+          <Trans>Subagent {name} failed</Trans>
+        ) : (
+          <Trans>Subagent {name} reports</Trans>
+        )}
+      </p>
+      {message.status === "failed" ? (
+        <p className="text-sm">
+          <Trans>The subagent stopped without an answer.</Trans>
+        </p>
+      ) : message.text === "" ? null : (
+        <div className={markdownClassName}>
+          <Markdown remarkPlugins={[remarkGfm]} components={markdownComponents}>
+            {message.text}
+          </Markdown>
+        </div>
+      )}
+    </article>
+  );
+}
+
+function UserMessage({
+  message,
+}: {
+  message: Extract<ChatMessage, { role: "user" }>;
+}) {
+  const { i18n } = useLingui();
+  const sentAt =
+    message.sentAt === undefined
+      ? undefined
+      : new Intl.DateTimeFormat(i18n.locale, {
+          dateStyle: "medium",
+          timeStyle: "short",
+        }).format(new Date(message.sentAt));
+  const note = [message.from?.name, sentAt].filter(Boolean).join(" · ");
+  return <OwnMessage text={message.text} note={note} />;
+}
+
+export function OwnMessage({ text, note }: { text: string; note: string }) {
+  return (
+    <div className="ml-auto flex max-w-[85%] flex-col items-end gap-1">
+      <p className="rounded-lg bg-muted px-3 py-2 break-words whitespace-pre-wrap">
+        {text}
+      </p>
+      {note === "" ? null : (
+        <p className="text-xs text-muted-foreground">{note}</p>
+      )}
+    </div>
+  );
+}
+
+type AssistantChatMessage = Extract<ChatMessage, { role: "assistant" }>;
+
+/** Rendered again only when its own content changes, so streaming re-parses only the live answer. */
+const AssistantMessage = memo(
+  AssistantMessageView,
+  (before, after) =>
+    before.agentLabel === after.agentLabel &&
+    before.transcript === after.transcript &&
+    before.message.text === after.message.text &&
+    before.message.thinking === after.message.thinking &&
+    before.message.status === after.message.status,
+);
+
+function AssistantMessageView({
+  message,
+  agentLabel,
+  transcript,
+}: {
+  message: AssistantChatMessage;
+  agentLabel: string;
+  transcript: boolean;
+}) {
+  return (
+    <article
+      aria-label={agentLabel}
+      aria-busy={message.status === "writing"}
+      className="flex flex-col gap-2"
+    >
+      {message.thinking === "" ? null : (
+        <details className="text-sm text-muted-foreground">
+          <summary className="cursor-pointer">
+            <Trans>Thinking</Trans>
+          </summary>
+          <p className="mt-1 break-words whitespace-pre-wrap">
+            {message.thinking}
+          </p>
+        </details>
+      )}
+      {message.text === "" ? null : (
+        <div className={markdownClassName}>
+          <Markdown remarkPlugins={[remarkGfm]} components={markdownComponents}>
+            {message.text}
+          </Markdown>
+        </div>
+      )}
+      {message.status === "stopped" ? (
+        <p className="text-xs text-muted-foreground">
+          <Trans>Stopped</Trans>
+        </p>
+      ) : null}
+      {message.status === "interrupted" ? (
+        <p className="text-xs text-muted-foreground">
+          <Trans>
+            Interrupted by a server restart. The answer starts again below.
+          </Trans>
+        </p>
+      ) : null}
+      {message.status === "error" ? (
+        <p className="text-sm text-destructive">
+          {transcript ? (
+            <Trans>The answer failed.</Trans>
+          ) : (
+            <Trans>The answer failed. Send the message again.</Trans>
+          )}
+        </p>
+      ) : null}
+    </article>
+  );
+}
+
+/**
+ * Answer headings sit below the page heading, and images show as links, so
+ * an answer cannot make every viewer load a remote image.
+ */
+const markdownComponents: Components = {
+  h1: ({ children }) => <h3>{children}</h3>,
+  h2: ({ children }) => <h4>{children}</h4>,
+  h3: ({ children }) => <h5>{children}</h5>,
+  h4: ({ children }) => <h6>{children}</h6>,
+  img: ({ src, alt }) =>
+    typeof src === "string" ? (
+      <a href={src} rel="noreferrer noopener" target="_blank">
+        {alt === undefined || alt === "" ? src : alt}
+      </a>
+    ) : null,
+};
+
+const markdownClassName = cn(
+  "max-w-none break-words",
+  "[&_p]:my-2 [&_p:first-child]:mt-0 [&_p:last-child]:mb-0",
+  "[&_ul]:my-2 [&_ul]:list-disc [&_ul]:pl-6 [&_ol]:my-2 [&_ol]:list-decimal [&_ol]:pl-6",
+  "[&_h3]:mt-4 [&_h3]:mb-2 [&_h3]:text-base [&_h3]:font-semibold [&_h4]:mt-3 [&_h4]:mb-1 [&_h4]:font-semibold [&_h5]:font-semibold [&_h6]:font-semibold",
+  "[&_a]:underline [&_blockquote]:border-l-2 [&_blockquote]:pl-3 [&_blockquote]:text-muted-foreground",
+  "[&_code]:rounded [&_code]:bg-muted [&_code]:px-1 [&_code]:font-mono [&_code]:text-sm",
+  "[&_pre]:my-2 [&_pre]:overflow-x-auto [&_pre]:rounded-md [&_pre]:bg-muted [&_pre]:p-3 [&_pre_code]:bg-transparent [&_pre_code]:p-0",
+  "[&_table]:my-2 [&_table]:border-collapse [&_td]:border [&_td]:px-2 [&_td]:py-1 [&_th]:border [&_th]:px-2 [&_th]:py-1",
+);
