@@ -16,11 +16,13 @@ import {
 import type { DeskQueuedMessage } from "@/definitions/desk.defn";
 import { agentTable } from "@/server/database/agent.schema";
 import { durableSessionTable } from "@/server/database/durable.schema";
+import type { TestLocalRunner } from "@/server/machines/testLocalRunner";
 import { AgentSessionService } from "@/server/services/AgentSessionService";
 import { DeskService } from "@/server/services/DeskService";
 import { DurableStorageService } from "@/server/services/DurableStorageService";
 import {
   type FakeEndpoint,
+  lastToolResult,
   lastUserText,
   startFakeEndpoint,
   useEndpointAsMediumTier,
@@ -40,6 +42,14 @@ describe("DeskService", () => {
   beforeAll(async () => {
     endpoint = await startFakeEndpoint({
       answer: (body) => {
+        if (
+          lastUserText(body).includes("run pwd") &&
+          lastToolResult(body) === undefined
+        ) {
+          return {
+            toolCalls: [{ name: "bash", arguments: { command: "pwd" } }],
+          };
+        }
         const text = `Echo: ${lastUserText(body)}`;
         if (failNext) {
           failNext = false;
@@ -84,13 +94,14 @@ describe("DeskService", () => {
 
   /** Desks with their own sessions and lock connection, as in a new process. */
   function newDesks() {
-    const { database, logger, modelTiers } = getContainer().cradle;
+    const { database, logger, modelTiers, runner } = getContainer().cradle;
     const durableStorage = new DurableStorageService({ database, logger });
     const agentSessions = new AgentSessionService({
       database,
       logger,
       modelTiers,
       durableStorage,
+      runner,
     });
     services.push(agentSessions);
     storages.push(durableStorage);
@@ -119,6 +130,30 @@ describe("DeskService", () => {
       .from(durableSessionTable)
       .where(eq(durableSessionTable.id, sessionId));
     expect(sessions).toHaveLength(1);
+  });
+
+  it("runs the desk's tools on its agent's machine", async () => {
+    const { database, runner } = getContainer().cradle;
+    const desks = newDesks();
+    const watch = await watchDesk(desks);
+
+    const { submissionId } = (
+      await desks.send("lead", {
+        content: "run pwd",
+        requestId: nextRequestId(),
+        from,
+      })
+    )._unsafeUnwrap();
+    await watch.settled(submissionId);
+
+    const [agent] = await database
+      .select()
+      .from(agentTable)
+      .where(eq(agentTable.name, "lead"));
+    expect((runner as TestLocalRunner).calls).toContainEqual({
+      owner: agent?.id,
+      cwd: "/work",
+    });
   });
 
   it("places a message with its sender and answers it", async () => {

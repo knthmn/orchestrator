@@ -1,0 +1,121 @@
+// @vitest-environment node
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
+
+import { readMachineSettings } from "@/server/machines/settings";
+
+describe("readMachineSettings", () => {
+  let dir: string;
+  let host: string;
+  let file: string;
+
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), "machine-settings-"));
+    host = join(dir, "host");
+    await mkdir(host);
+    await mkdir(join(dir, "data", "claude"), { recursive: true });
+    file = join(dir, "data", "machines.json");
+  });
+
+  afterEach(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  async function read(settings: unknown) {
+    await writeFile(file, JSON.stringify(settings));
+    return readMachineSettings(file);
+  }
+
+  it("gives the defaults without a file", () => {
+    expect(readMachineSettings(file)._unsafeUnwrap()).toEqual({
+      memory: "2G",
+      cpus: 2,
+      diskSize: "16G",
+      idleStopMinutes: 5,
+      allowSoftwareEmulation: false,
+      mounts: [],
+    });
+  });
+
+  it("reads mounts, read-write by default", async () => {
+    const settings = await read({
+      memory: "4G",
+      mounts: [
+        { hostPath: host, guestPath: "/repos/app" },
+        { hostPath: host, guestPath: "/docs", readOnly: true },
+      ],
+    });
+
+    expect(settings._unsafeUnwrap()).toMatchObject({
+      memory: "4G",
+      mounts: [
+        { hostPath: host, guestPath: "/repos/app", readOnly: false },
+        { hostPath: host, guestPath: "/docs", readOnly: true },
+      ],
+    });
+  });
+
+  it.each([
+    "/",
+    "/work",
+    "/work/sub",
+    "/etc",
+    "/tmp/x",
+    "/root",
+    "relative",
+    "/repos/../etc",
+  ])("rejects the guest path %s", async (guestPath) => {
+    const settings = await read({ mounts: [{ hostPath: host, guestPath }] });
+
+    expect(settings._unsafeUnwrapErr()).toContain("is invalid");
+  });
+
+  it("rejects a host path that is not a folder", async () => {
+    const settings = await read({
+      mounts: [{ hostPath: join(host, "missing"), guestPath: "/repos/app" }],
+    });
+
+    expect(settings._unsafeUnwrapErr()).toContain("is not a folder");
+  });
+
+  it.each(["data", "data/claude", "."])(
+    "rejects the host path %s, which overlaps the data folder",
+    async (path) => {
+      const settings = await read({
+        mounts: [{ hostPath: join(dir, path), guestPath: "/repos/app" }],
+      });
+
+      expect(settings._unsafeUnwrapErr()).toContain("overlaps the data folder");
+    },
+  );
+
+  it("rejects a guest path mounted twice", async () => {
+    const settings = await read({
+      mounts: [
+        { hostPath: host, guestPath: "/repos/app" },
+        { hostPath: host, guestPath: "/repos/app" },
+      ],
+    });
+
+    expect(settings._unsafeUnwrapErr()).toContain("mounted once");
+  });
+
+  it("rejects an idle time that a timer cannot hold", async () => {
+    const settings = await read({ idleStopMinutes: 100_000 });
+
+    expect(settings._unsafeUnwrapErr()).toContain("is invalid");
+  });
+
+  it("rejects unknown fields and invalid JSON", async () => {
+    expect((await read({ memroy: "2G" }))._unsafeUnwrapErr()).toContain(
+      "is invalid",
+    );
+    await writeFile(file, "{");
+    expect(readMachineSettings(file)._unsafeUnwrapErr()).toContain(
+      "not valid JSON",
+    );
+  });
+});

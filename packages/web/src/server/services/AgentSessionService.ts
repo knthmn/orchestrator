@@ -5,12 +5,16 @@ import {
   type AgentEvent,
   type Conversation,
   createRegistry,
+  defineDoc,
+  type EnvTarget,
   Harness,
   InboxDoc,
   type InputEntry,
   type SubmissionId,
   watchEvents,
 } from "@earendil-works/pi-durable";
+import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
+import { CodingTools } from "@earendil-works/pi-durable/tools";
 import { eq, ne } from "drizzle-orm";
 import { err, ok, type Result } from "neverthrow";
 
@@ -24,12 +28,14 @@ import {
   durableSessionTable,
   durableTaskTable,
 } from "@/server/database/durable.schema";
+import { assertValidOwner } from "@/server/machines/paths";
+import { AGENT_WORK_PATH } from "@/server/machines/Runner";
 import { tierModel } from "@/server/models/tiers";
 import type { DurableStorageOpenError } from "@/server/services/DurableStorageService";
 
 type Deps = Pick<
   Cradle,
-  "database" | "logger" | "durableStorage" | "modelTiers"
+  "database" | "logger" | "durableStorage" | "modelTiers" | "runner"
 >;
 
 export type AgentSessionError =
@@ -43,6 +49,10 @@ export type AgentSessionInput = {
   entry?: InputEntry | undefined;
 };
 
+export type AgentSessionOptions = {
+  owner?: string | undefined;
+};
+
 type OpenSession = {
   harness: Harness;
   root: Conversation;
@@ -52,6 +62,14 @@ type OpenSession = {
 const context = BACKGROUND_CONTEXT;
 const RESUME_RETRY_MS = 30_000;
 
+const MachineDoc = defineDoc<{ owner: string }>({
+  kind: "app.machine",
+  version: 1,
+  scope: "session",
+  initial: () => ({ owner: "" }),
+  checkpointWhen: () => true,
+});
+
 export class AgentSessionService {
   readonly #sessions = new Map<
     string,
@@ -60,12 +78,16 @@ export class AgentSessionService {
   readonly #registry = createRegistry();
   #resuming: Promise<void> | undefined;
   #retryResumeAt = 0;
+  readonly #ownerChecked = new Set<string>();
 
-  constructor(private readonly deps: Deps) {}
+  constructor(private readonly deps: Deps) {
+    this.#registry.install(CodingTools);
+  }
 
-  async create(): Promise<string> {
+  async create(options: AgentSessionOptions = {}): Promise<string> {
+    validateOptions(options);
     const sessionId = randomUUID();
-    const opened = await this.open(sessionId);
+    const opened = await this.#open(sessionId, options.owner);
     if (opened.isErr()) {
       throw new Error(`New agent session ${sessionId} is locked`);
     }
@@ -73,9 +95,22 @@ export class AgentSessionService {
   }
 
   /** Open the session with this ID, and create it when it does not exist. */
-  async open(sessionId: string): Promise<Result<void, AgentSessionError>> {
-    const opened = await this.#open(sessionId);
-    return opened.map(() => undefined);
+  async open(
+    sessionId: string,
+    options: AgentSessionOptions = {},
+  ): Promise<Result<void, AgentSessionError>> {
+    validateOptions(options);
+    const opened = await this.#open(sessionId, options.owner);
+    if (opened.isErr()) return err(opened.error);
+    const { owner } = options;
+    if (owner !== undefined && !this.#ownerChecked.has(sessionId)) {
+      await opened.value.root.commit(async (tx) => {
+        const machine = await tx.doc(MachineDoc);
+        if (machine.owner === "") machine.owner = owner;
+      }, context);
+      this.#ownerChecked.add(sessionId);
+    }
+    return ok(undefined);
   }
 
   /** Submit a message. A message sent while the session answers waits for the next run. */
@@ -235,10 +270,13 @@ export class AgentSessionService {
     return this.#open(sessionId);
   }
 
-  #open(sessionId: string): Promise<Result<OpenSession, AgentSessionError>> {
+  #open(
+    sessionId: string,
+    owner?: string,
+  ): Promise<Result<OpenSession, AgentSessionError>> {
     const existing = this.#sessions.get(sessionId);
     if (existing !== undefined) return existing;
-    const opening = this.#openHarness(sessionId);
+    const opening = this.#openHarness(sessionId, owner);
     this.#sessions.set(sessionId, opening);
     const forget = () => {
       if (this.#sessions.get(sessionId) === opening) {
@@ -254,6 +292,7 @@ export class AgentSessionService {
 
   async #openHarness(
     sessionId: string,
+    owner: string | undefined,
   ): Promise<Result<OpenSession, AgentSessionError>> {
     const storage = await this.deps.durableStorage.open(sessionId);
     if (storage.isErr()) return err(storage.error);
@@ -268,6 +307,7 @@ export class AgentSessionService {
           // Answer the messages queued behind a failed answer, as after a
           // good one, instead of waiting for the next message.
           settings: { afterFailedRun: "continue" },
+          env: (target) => this.#env(sessionId, target),
         },
         context,
       );
@@ -278,8 +318,23 @@ export class AgentSessionService {
     let root: Conversation;
     try {
       root = await harness.root(context, {
-        agent: { model: tierModel("medium") },
+        agent: {
+          model: tierModel("medium"),
+          extensions: [CodingTools],
+          cwd: AGENT_WORK_PATH,
+        },
+        init: async (tx) => {
+          const machine = await tx.doc(MachineDoc);
+          machine.owner = owner ?? sessionId;
+        },
       });
+      const agent = await root.agent(context);
+      if (!agent.extensions.some(({ name }) => name === CodingTools.name)) {
+        await root.configure(
+          { extensions: { add: [CodingTools] }, cwd: AGENT_WORK_PATH },
+          context,
+        );
+      }
     } catch (error) {
       await harness.close(context).catch(() => undefined);
       throw error;
@@ -303,9 +358,20 @@ export class AgentSessionService {
     const closing = Promise.race([storage.value.failed, harness.closed]);
     return ok({ harness, root, closing });
   }
+
+  async #env(sessionId: string, target: EnvTarget): Promise<ExecutionEnv> {
+    const machine = await target.read.snapshot(MachineDoc, context);
+    const owner =
+      machine === undefined || machine.owner === "" ? sessionId : machine.owner;
+    return this.deps.runner.env(owner, target.cwd ?? AGENT_WORK_PATH);
+  }
 }
 
 type PendingBatch = { events: AgentEvent[]; delivered: () => void };
+
+function validateOptions(options: AgentSessionOptions) {
+  if (options.owner !== undefined) assertValidOwner(options.owner);
+}
 
 async function* withQueue(
   batches: AsyncGenerator<AgentSessionEvent[]>,

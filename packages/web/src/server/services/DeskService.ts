@@ -23,6 +23,8 @@ type Deps = Pick<Cradle, "database" | "agentSessions">;
 
 export type DeskError = AgentSessionError;
 
+type Desk = { agentId: string; sessionId: string };
+
 export type DeskMessage = {
   content: string;
   /** Sending the same request ID again returns the first submission. */
@@ -35,16 +37,18 @@ export type DeskMessage = {
  * its desk and wait for its next turn.
  */
 export class DeskService {
-  readonly #sessionIds = new Map<AgentName, string>();
+  readonly #desks = new Map<AgentName, Desk>();
 
   constructor(private readonly deps: Deps) {}
 
   /** The agent's desk session ID. The first call creates the desk. */
   async session(agent: AgentName): Promise<Result<string, DeskError>> {
-    const sessionId = await this.#sessionId(agent);
-    const opened = await this.deps.agentSessions.open(sessionId);
+    const desk = await this.#desk(agent);
+    const opened = await this.deps.agentSessions.open(desk.sessionId, {
+      owner: desk.agentId,
+    });
     if (opened.isErr()) return err(opened.error);
-    return ok(sessionId);
+    return ok(desk.sessionId);
   }
 
   async send(
@@ -88,20 +92,21 @@ export class DeskService {
     return stopped.map((withdrawn) => withdrawn.map(toQueuedMessage));
   }
 
-  async #sessionId(agent: AgentName): Promise<string> {
-    const known = this.#sessionIds.get(agent);
+  async #desk(agent: AgentName): Promise<Desk> {
+    const known = this.#desks.get(agent);
     if (known !== undefined) return known;
     await this.deps.database
       .insert(agentTable)
       .values({ name: agent, deskSessionId: randomUUID() })
       .onConflictDoNothing({ target: agentTable.name });
     const [row] = await this.deps.database
-      .select({ deskSessionId: agentTable.deskSessionId })
+      .select({ id: agentTable.id, deskSessionId: agentTable.deskSessionId })
       .from(agentTable)
       .where(eq(agentTable.name, agent));
     if (row === undefined) throw new Error(`The agent ${agent} is missing`);
-    this.#sessionIds.set(agent, row.deskSessionId);
-    return row.deskSessionId;
+    const desk = { agentId: row.id, sessionId: row.deskSessionId };
+    this.#desks.set(agent, desk);
+    return desk;
   }
 }
 

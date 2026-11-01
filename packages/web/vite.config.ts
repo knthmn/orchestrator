@@ -70,6 +70,7 @@ export default defineConfig({
     ]) ?? [],
   nitro: {
     preset: process.env["NITRO_PRESET"] ?? "node-server",
+    traceDeps: ["@earendil-works/gondolin", "@earendil-works/pi-env*"],
   },
   resolve: { tsconfigPaths: true },
 });

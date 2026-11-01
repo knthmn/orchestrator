@@ -1,0 +1,424 @@
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  statSync,
+} from "node:fs";
+import { dirname } from "node:path";
+
+import type { Logger } from "pino";
+
+import type {
+  Accelerator,
+  MachineBootSource,
+  MachineDriver,
+  MachineMounts,
+  MachineVm,
+  SshEndpoint,
+} from "./driver.ts";
+import {
+  imageDirectory,
+  imageExists,
+  readCurrentImage,
+  readSpecialModes,
+} from "./images.ts";
+import type { MachinePaths, OwnerPaths } from "./paths.ts";
+import { AGENT_WORK_PATH } from "./Runner.ts";
+import { type MachineSettings, readMachineSettings } from "./settings.ts";
+
+export const MACHINE_DAEMON_PATH = "/usr/local/lib/agent-orchestrator/pi-env";
+const MACHINE_HOSTNAME = "machine";
+const CLOSE_TIMEOUT_MS = 30_000;
+const LONGEST_SOCKET_NAME = "gondolin-virtio-ingress-00000000.sock";
+const MAX_SOCKET_PATH_BYTES = 107;
+
+export class MachineUnavailableError extends Error {
+  constructor(message: string, options?: ErrorOptions) {
+    super(`The machine is unavailable: ${message}`, options);
+    this.name = "MachineUnavailableError";
+  }
+}
+
+export type MachineDeps = {
+  owner: string;
+  driver: MachineDriver;
+  paths: MachinePaths;
+  ownerPaths: OwnerPaths;
+  logger: Logger;
+  accelerator: () => Accelerator;
+  daemonFile: string;
+  settings?: () => ReturnType<typeof readMachineSettings>;
+  beforeBoot?: () => void;
+  closeTimeoutMs?: number;
+  platform?: NodeJS.Platform;
+};
+
+type Running = {
+  vm: MachineVm;
+  ssh: SshEndpoint;
+  idleStopMs: number;
+};
+
+type State =
+  | { kind: "stopped" }
+  | { kind: "booting"; promise: Promise<Running> }
+  | { kind: "running"; running: Running }
+  | { kind: "stopping"; promise: Promise<void> }
+  | { kind: "closed" };
+
+export class Machine {
+  #state: State = { kind: "stopped" };
+  #active = 0;
+  #idleTimer: ReturnType<typeof setTimeout> | undefined;
+  #closing: Promise<void> | undefined;
+  #activityChanged: (() => void) | undefined;
+  readonly #stopListeners = new Set<() => void>();
+
+  constructor(private readonly deps: MachineDeps) {}
+
+  public get state(): State["kind"] {
+    return this.#state.kind;
+  }
+
+  public async ensureRunning(): Promise<SshEndpoint> {
+    for (;;) {
+      this.#forgetExitedVm();
+      const state = this.#state;
+      switch (state.kind) {
+        case "closed":
+          throw new MachineUnavailableError("the server is shutting down");
+        case "running":
+          return state.running.ssh;
+        case "booting":
+          if (this.#closing !== undefined) {
+            throw new MachineUnavailableError("the server is shutting down");
+          }
+          return (await state.promise).ssh;
+        case "stopping":
+          await state.promise;
+          continue;
+        case "stopped": {
+          if (this.#closing !== undefined) {
+            throw new MachineUnavailableError("the server is shutting down");
+          }
+          const promise = this.#boot();
+          this.#state = { kind: "booting", promise };
+          promise.then(
+            (running) => {
+              if (this.#state.kind === "booting") {
+                this.#state = { kind: "running", running };
+                this.#scheduleIdleStop();
+              }
+            },
+            () => {
+              if (this.#state.kind === "booting") {
+                this.#state = { kind: "stopped" };
+              }
+            },
+          );
+          return (await promise).ssh;
+        }
+      }
+    }
+  }
+
+  public onStop(listener: () => void): () => void {
+    this.#stopListeners.add(listener);
+    return () => this.#stopListeners.delete(listener);
+  }
+
+  public hold(): () => void {
+    this.#forgetExitedVm();
+    this.#active++;
+    this.#cancelIdleStop();
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      this.#active--;
+      this.#activityChanged?.();
+      this.#scheduleIdleStop();
+    };
+  }
+
+  public close(): Promise<void> {
+    this.#closing ??= this.#close();
+    return this.#closing;
+  }
+
+  async #close() {
+    this.#cancelIdleStop();
+    await this.#waitForIdle(this.deps.closeTimeoutMs ?? CLOSE_TIMEOUT_MS);
+    for (;;) {
+      const state = this.#state;
+      if (state.kind === "booting") {
+        await state.promise.catch(() => undefined);
+      } else if (state.kind === "stopping") {
+        await state.promise;
+      } else if (state.kind === "running") {
+        await this.#stop();
+      } else {
+        break;
+      }
+    }
+    this.#state = { kind: "closed" };
+  }
+
+  async #waitForIdle(timeoutMs: number) {
+    if (this.#active === 0) return;
+    await new Promise<void>((resolve) => {
+      const timer = setTimeout(() => {
+        this.deps.logger.warn(
+          { owner: this.deps.owner, active: this.#active },
+          "Saving a machine with calls still running",
+        );
+        finish();
+      }, timeoutMs);
+      const finish = () => {
+        clearTimeout(timer);
+        this.#activityChanged = undefined;
+        resolve();
+      };
+      this.#activityChanged = () => {
+        if (this.#active === 0) finish();
+      };
+    });
+  }
+
+  #scheduleIdleStop() {
+    this.#cancelIdleStop();
+    const state = this.#state;
+    if (
+      this.#active > 0 ||
+      state.kind !== "running" ||
+      this.#closing !== undefined
+    ) {
+      return;
+    }
+    this.#idleTimer = setTimeout(() => {
+      this.#idleTimer = undefined;
+      if (this.#active === 0 && this.#state.kind === "running") {
+        void this.#stop();
+      }
+    }, state.running.idleStopMs);
+  }
+
+  #cancelIdleStop() {
+    if (this.#idleTimer !== undefined) {
+      clearTimeout(this.#idleTimer);
+      this.#idleTimer = undefined;
+    }
+  }
+
+  #forgetExitedVm() {
+    const state = this.#state;
+    if (state.kind !== "running" || state.running.vm.isRunning()) return;
+    const { owner } = this.deps;
+    this.deps.logger.error(
+      { owner },
+      "A machine exited unexpectedly; changes since its last save are lost",
+    );
+    this.#cancelIdleStop();
+    this.#notifyStop();
+    void state.running.vm.close().catch(() => undefined);
+    this.#state = { kind: "stopped" };
+  }
+
+  #notifyStop() {
+    for (const listener of this.#stopListeners) {
+      try {
+        listener();
+      } catch (error) {
+        this.deps.logger.warn(
+          { err: error, owner: this.deps.owner },
+          "A machine stop listener failed",
+        );
+      }
+    }
+  }
+
+  #stop(): Promise<void> {
+    const state = this.#state;
+    if (state.kind !== "running") return Promise.resolve();
+    const { vm } = state.running;
+    const { owner, ownerPaths } = this.deps;
+    this.#notifyStop();
+    const started = Date.now();
+    const stopping = vm.checkpoint(ownerPaths.rootDisk).then(
+      () => {
+        this.deps.logger.info(
+          {
+            owner,
+            durationMs: Date.now() - started,
+            bytes: statSync(ownerPaths.rootDisk).size,
+          },
+          "Saved and stopped a machine",
+        );
+      },
+      async (error: unknown) => {
+        this.deps.logger.error(
+          { err: error, owner },
+          "Could not save a machine; changes since its last save are lost",
+        );
+        await vm.close().catch(() => undefined);
+      },
+    );
+    const promise = stopping.finally(() => {
+      if (this.#state.kind === "stopping" && this.#state.promise === promise) {
+        this.#state = { kind: "stopped" };
+      }
+    });
+    this.#state = { kind: "stopping", promise };
+    return promise;
+  }
+
+  async #boot(): Promise<Running> {
+    try {
+      return await this.#start();
+    } catch (error) {
+      if (error instanceof MachineUnavailableError) throw error;
+      this.deps.logger.error(
+        { err: error, owner: this.deps.owner },
+        "Could not start a machine",
+      );
+      throw new MachineUnavailableError(
+        "it failed to start. The server log has the details.",
+        { cause: error },
+      );
+    }
+  }
+
+  async #start(): Promise<Running> {
+    const { owner, ownerPaths } = this.deps;
+    const settings = (
+      this.deps.settings ??
+      (() => readMachineSettings(this.deps.paths.settingsFile))
+    )();
+    if (settings.isErr()) throw new MachineUnavailableError(settings.error);
+    const accelerator = this.deps.accelerator();
+    if (!accelerator.available && !settings.value.allowSoftwareEmulation) {
+      throw new MachineUnavailableError(
+        `${accelerator.reason}. Set allowSoftwareEmulation in machines.json to run it about ten times slower without hardware acceleration.`,
+      );
+    }
+    this.#checkSocketPaths();
+    this.deps.beforeBoot?.();
+    mkdirSync(ownerPaths.work, { recursive: true });
+    const source = await this.#bootSource();
+    const started = Date.now();
+    const vm = await this.deps.driver.boot(source, {
+      memory: settings.value.memory,
+      cpus: settings.value.cpus,
+      diskSize: settings.value.diskSize,
+      accel: accelerator.available ? accelerator.accel : undefined,
+      mounts: guestMounts(settings.value, ownerPaths),
+    });
+    try {
+      await this.#prepare(vm, source);
+      const ssh = await vm.enableSsh();
+      this.deps.logger.info(
+        { owner, source: source.kind, durationMs: Date.now() - started },
+        "Started a machine",
+      );
+      return {
+        vm,
+        ssh,
+        idleStopMs: settings.value.idleStopMinutes * 60_000,
+      };
+    } catch (error) {
+      await vm.close().catch(() => undefined);
+      throw error;
+    }
+  }
+
+  #checkSocketPaths() {
+    if ((this.deps.platform ?? process.platform) === "darwin") return;
+    const longest = `${this.deps.paths.temp}/${LONGEST_SOCKET_NAME}`;
+    const bytes = Buffer.byteLength(longest);
+    if (bytes > MAX_SOCKET_PATH_BYTES) {
+      const limit =
+        MAX_SOCKET_PATH_BYTES -
+        (bytes - Buffer.byteLength(this.deps.paths.dataDir));
+      throw new MachineUnavailableError(
+        `the data folder path is too long for the VM sockets. Use a DATA_DIR of at most ${String(limit)} bytes.`,
+      );
+    }
+  }
+
+  async #bootSource(): Promise<MachineBootSource> {
+    const { driver, owner, ownerPaths, paths } = this.deps;
+    if (existsSync(ownerPaths.rootDisk)) {
+      let buildId: string | undefined;
+      try {
+        buildId = await driver.checkpointImage(ownerPaths.rootDisk);
+      } catch (error) {
+        this.deps.logger.warn(
+          { err: error, owner },
+          "Could not read a saved machine",
+        );
+      }
+      if (buildId !== undefined && imageExists(paths, buildId)) {
+        return {
+          kind: "checkpoint",
+          path: ownerPaths.rootDisk,
+          imageDir: imageDirectory(paths, buildId),
+        };
+      }
+      renameSync(ownerPaths.rootDisk, ownerPaths.orphanedRootDisk);
+      this.deps.logger.warn(
+        { owner, buildId, movedTo: ownerPaths.orphanedRootDisk },
+        "The image of a saved machine is missing; starting it fresh",
+      );
+    }
+    const current = readCurrentImage(paths);
+    if (current === undefined || !imageExists(paths, current)) {
+      throw new MachineUnavailableError(
+        "no machine image is built. Run `vp run machine:build` in packages/web.",
+      );
+    }
+    return { kind: "image", imageDir: imageDirectory(paths, current) };
+  }
+
+  async #prepare(vm: MachineVm, source: MachineBootSource) {
+    const modes =
+      source.kind === "image" ? readSpecialModes(source.imageDir) : [];
+    const script = [
+      "set -eu",
+      ...modes.map(
+        ({ mode, path }) => `if [ -e ${path} ]; then chmod ${mode} ${path}; fi`,
+      ),
+      `hostname ${MACHINE_HOSTNAME}`,
+      `echo ${MACHINE_HOSTNAME} > /etc/hostname`,
+      `grep -q ' ${MACHINE_HOSTNAME}$' /etc/hosts || echo '127.0.1.1 ${MACHINE_HOSTNAME}' >> /etc/hosts`,
+      `mkdir -p ${dirname(MACHINE_DAEMON_PATH)}`,
+    ].join("\n");
+    await checkedExec(vm, ["/bin/sh", "-c", script]);
+    await vm.writeFile(MACHINE_DAEMON_PATH, readFileSync(this.deps.daemonFile));
+    await checkedExec(vm, ["chmod", "755", MACHINE_DAEMON_PATH]);
+  }
+}
+
+function guestMounts(
+  settings: MachineSettings,
+  owner: Pick<OwnerPaths, "work">,
+): MachineMounts {
+  return {
+    [AGENT_WORK_PATH]: { hostPath: owner.work, readOnly: false },
+    ...Object.fromEntries(
+      settings.mounts.map((mount) => [
+        mount.guestPath,
+        { hostPath: mount.hostPath, readOnly: mount.readOnly },
+      ]),
+    ),
+  };
+}
+
+async function checkedExec(vm: MachineVm, command: readonly string[]) {
+  const result = await vm.exec(command);
+  if (result.exitCode !== 0) {
+    throw new Error(
+      `Machine setup failed (exit ${String(result.exitCode)}): ${result.stderr.trim()}`,
+    );
+  }
+}

@@ -1,0 +1,45 @@
+export type MachineBootSource =
+  | { kind: "image"; imageDir: string }
+  | { kind: "checkpoint"; path: string; imageDir: string };
+
+export type MachineMounts = Readonly<
+  Record<string, { hostPath: string; readOnly: boolean }>
+>;
+
+export type MachineVmSettings = {
+  memory: string;
+  cpus: number;
+  diskSize: string;
+  accel: string | undefined;
+  mounts: MachineMounts;
+};
+
+export type ExecResult = { exitCode: number; stdout: string; stderr: string };
+
+export type SshEndpoint = {
+  host: string;
+  port: number;
+  user: string;
+  identityFile: string;
+};
+
+export interface MachineVm {
+  exec(command: readonly string[]): Promise<ExecResult>;
+  writeFile(path: string, data: Uint8Array): Promise<void>;
+  enableSsh(): Promise<SshEndpoint>;
+  isRunning(): boolean;
+  checkpoint(path: string): Promise<void>;
+  close(): Promise<void>;
+}
+
+export interface MachineDriver {
+  checkpointImage(path: string): Promise<string>;
+  boot(
+    source: MachineBootSource,
+    settings: MachineVmSettings,
+  ): Promise<MachineVm>;
+}
+
+export type Accelerator =
+  | { available: true; accel: string }
+  | { available: false; reason: string };

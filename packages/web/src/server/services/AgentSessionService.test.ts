@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 
 import type {
   AgentEvent,
@@ -24,13 +26,16 @@ import {
   durableEntryTable,
   durableSessionTable,
 } from "@/server/database/durable.schema";
+import type { TestLocalRunner } from "@/server/machines/testLocalRunner";
 import { AgentSessionService } from "@/server/services/AgentSessionService";
 import {
   DURABLE_SESSION_LOCK_NAMESPACE,
   DurableStorageService,
 } from "@/server/services/DurableStorageService";
 import {
+  chatMessages,
   type FakeEndpoint,
+  lastToolResult,
   lastUserText,
   startFakeEndpoint,
   useEndpointAsMediumTier,
@@ -45,19 +50,43 @@ describe("AgentSessionService", () => {
     requests: 0,
   };
   let holdNext = false;
+  let holdOnToolResult = false;
   const services: AgentSessionService[] = [];
   const storages: DurableStorageService[] = [];
+
+  async function hold() {
+    held.requests++;
+    await new Promise<void>((resolve) => {
+      held.release = resolve;
+    });
+  }
 
   beforeAll(async () => {
     endpoint = await startFakeEndpoint({
       answer: async (body) => {
+        const commands = bashCommands(lastUserText(body));
+        if (commands.length > 0) {
+          const messages = chatMessages(body);
+          const lastUser = messages.findLastIndex(
+            (message) => message.role === "user",
+          );
+          const results = messages
+            .slice(lastUser)
+            .filter((message) => message.role === "tool").length;
+          if (results > 0 && holdOnToolResult) {
+            holdOnToolResult = false;
+            await hold();
+          }
+          const command = commands[results];
+          if (command !== undefined) {
+            return { toolCalls: [{ name: "bash", arguments: { command } }] };
+          }
+          return `Tool: ${lastToolResult(body) ?? ""}`;
+        }
         const text = `Echo: ${lastUserText(body)}`;
         if (!holdNext) return text;
         holdNext = false;
-        held.requests++;
-        await new Promise<void>((resolve) => {
-          held.release = resolve;
-        });
+        await hold();
         return text;
       },
     });
@@ -71,6 +100,7 @@ describe("AgentSessionService", () => {
     held.release();
     held.requests = 0;
     holdNext = false;
+    holdOnToolResult = false;
     await Promise.all(services.splice(0).map((service) => service.close()));
     await Promise.all(storages.splice(0).map((storage) => storage.close()));
   });
@@ -85,6 +115,7 @@ describe("AgentSessionService", () => {
       database: cradle.database,
       logger: cradle.logger,
       modelTiers: cradle.modelTiers,
+      runner: cradle.runner,
       durableStorage,
     } satisfies Partial<Cradle>);
     services.push(service);
@@ -349,6 +380,96 @@ describe("AgentSessionService", () => {
       expect(await newService().resumeInterrupted()).toBe(true);
     });
 
+    describe("tools", () => {
+      const runner = () => getContainer().cradle.runner as TestLocalRunner;
+
+      it("runs bash in the owner's work folder", async () => {
+        const service = newService();
+        const sessionId = await service.create({ owner: "agent-a" });
+        const watch = await watchSession(service, sessionId);
+
+        const { submissionId } = (
+          await service.send(sessionId, {
+            content: "bash: echo hello > note.txt && pwd",
+          })
+        )._unsafeUnwrap();
+        const settled = await watch.settled(submissionId);
+
+        expect(settled.status).toBe("done");
+        const work = runner().workFolder("agent-a");
+        expect(watch.answers()).toEqual([`Tool: ${work}\n`]);
+        expect(readFileSync(join(work, "note.txt"), "utf8")).toBe("hello\n");
+        expect(
+          runner().calls.filter((call) => call.owner === "agent-a"),
+        ).toContainEqual({ owner: "agent-a", cwd: "/work" });
+      });
+
+      it("uses the session ID as the owner by default", async () => {
+        const service = newService();
+        const sessionId = await service.create();
+        const watch = await watchSession(service, sessionId);
+
+        const { submissionId } = (
+          await service.send(sessionId, { content: "bash: true" })
+        )._unsafeUnwrap();
+        await watch.settled(submissionId);
+
+        expect(runner().calls.map((call) => call.owner)).toContain(sessionId);
+      });
+
+      it("shares the work folder between sessions of one owner only", async () => {
+        const service = newService();
+        const [first, second, other] = await Promise.all([
+          service.create({ owner: "agent-b" }),
+          service.create({ owner: "agent-b" }),
+          service.create({ owner: "agent-c" }),
+        ]);
+        const ask = async (sessionId: string, content: string) => {
+          const watch = await watchSession(service, sessionId);
+          const sent = await service.send(sessionId, { content });
+          await watch.settled(sent._unsafeUnwrap().submissionId);
+          return watch.answers();
+        };
+
+        await ask(first, "bash: echo shared > shared.txt");
+
+        expect(await ask(second, "bash: cat shared.txt")).toEqual([
+          "Tool: shared\n",
+        ]);
+        const answer = (await ask(other, "bash: cat shared.txt")).join("");
+        expect(answer).toContain("No such file");
+      });
+
+      it("refuses an owner that is not a safe folder name", async () => {
+        await expect(newService().create({ owner: "../x" })).rejects.toThrow(
+          "Invalid machine owner",
+        );
+      });
+
+      it("reaches the same machine after a restart", async () => {
+        const before = newService();
+        const sessionId = await before.create({ owner: "agent-d" });
+        holdOnToolResult = true;
+        const { submissionId } = (
+          await before.send(sessionId, {
+            content: "bash: echo one >> log.txt ;; bash: echo two >> log.txt",
+          })
+        )._unsafeUnwrap();
+        await expect.poll(() => held.requests).toBe(1);
+
+        await before.close();
+        const after = newService();
+        const watch = await watchSession(after, sessionId);
+        await after.resumeInterrupted();
+        const settled = await watch.settled(submissionId);
+
+        expect(settled.status).toBe("done");
+        expect(
+          readFileSync(join(runner().workFolder("agent-d"), "log.txt"), "utf8"),
+        ).toBe("one\ntwo\n");
+      });
+    });
+
     it("refuses a session another process holds", async () => {
       const sessionId = await newService().create();
 
@@ -358,6 +479,11 @@ describe("AgentSessionService", () => {
     });
   });
 });
+
+function bashCommands(text: string): string[] {
+  if (!text.startsWith("bash:")) return [];
+  return text.split(";;").map((part) => part.trim().replace(/^bash:\s*/, ""));
+}
 
 async function lockHolder(database: Drizzle, sessionId: string) {
   const result = await database.execute<{ pid: number }>(sql`

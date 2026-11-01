@@ -15,10 +15,12 @@ import { handleRequestLocaleCookies } from "@/lib/lingui.server";
 import { getAuth } from "@/server/auth";
 import type { Cradle } from "@/server/cradle";
 import { getDatabase } from "@/server/database/database";
+import { getSharedRunner } from "@/server/machines/sharedRunner";
 import { CredentialCipher } from "@/server/models/CredentialCipher";
 import { PostgresCredentialStore } from "@/server/models/PostgresCredentialStore";
 import { EmailAdapter } from "@/server/services/EmailAdapter";
 import { serviceRegistrations } from "@/server/services/registrations";
+import { onShutdown } from "@/server/shutdown";
 
 function getContainerFromEnv() {
   const container = createContainer<Cradle>({
@@ -38,6 +40,7 @@ function getContainerFromEnv() {
     database: asValue(getDatabase({ logger }, env.DATABASE_URL)),
     dataDir: asValue(resolve(env.DATA_DIR)),
     claudeCommand: asValue(env.CLAUDE_PATH ?? "claude"),
+    runner: asValue(getSharedRunner(logger, env.DATA_DIR)),
     email: asFunction(
       () =>
         new EmailAdapter({
@@ -66,7 +69,19 @@ function getContainerFromEnv() {
 }
 
 const container = getContainerFromEnv();
+let shutdownHookAdded = false;
+
 const containerInjectionMiddleware = createMiddleware().server(({ next }) => {
+  if (!shutdownHookAdded) {
+    shutdownHookAdded = true;
+    onShutdown(container.cradle.logger, async () => {
+      try {
+        await container.cradle.agentSessions.close();
+      } finally {
+        await container.cradle.runner.close();
+      }
+    });
+  }
   void container.cradle.agentSessions.resumeInterruptedIfDue();
   return next({ context: { container } });
 });

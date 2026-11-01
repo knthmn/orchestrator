@@ -60,18 +60,18 @@ The application can be accessed on <http://localhost:3000/>. Emails are sent to 
 
 The server validates its environment at startup (`packages/web/src/env.ts` and `packages/web/src/shared-env.ts`):
 
-| Variable               | Required      | Description                                                                         |
-| ---------------------- | ------------- | ----------------------------------------------------------------------------------- |
-| `VITE_ORIGIN`          | Yes           | Public origin of the application, read at build time                                |
-| `DATABASE_URL`         | Yes           | PostgreSQL connection URL                                                           |
-| `DATA_DIR`             | Yes           | Folder for server data, such as Claude Code config folders. `data` in development   |
-| `CLAUDE_PATH`          | No            | Path of the Claude Code `claude` program. `claude` from `PATH` by default           |
-| `EMAIL_CONNECTION_URL` | Yes           | `smtp://` or `smtps://` URL, or `ses://<region>` for Amazon SES                     |
-| `SYSTEM_EMAIL_FROM`    | Yes           | Sender address, either `no-reply@example.com` or `Name <no-reply@example.com>`      |
-| `AUTH_SECRET`          | Yes           | Better Auth secret, at least 32 characters. Also encrypts stored model credentials  |
-| `TRUSTED_PROXIES`      | In production | Comma-separated IPs or CIDRs of reverse proxies whose client IP headers are trusted |
-| `AUTH_RATE_LIMIT`      | No            | Set to `false` to turn off auth rate limiting. Only test suites should do this      |
-| `LOG_LEVEL`            | No            | Pino log level, `info` by default                                                   |
+| Variable               | Required      | Description                                                                                          |
+| ---------------------- | ------------- | ---------------------------------------------------------------------------------------------------- |
+| `VITE_ORIGIN`          | Yes           | Public origin of the application, read at build time                                                 |
+| `DATABASE_URL`         | Yes           | PostgreSQL connection URL                                                                            |
+| `DATA_DIR`             | Yes           | Folder for server data, such as Claude Code config folders and agent machines. `data` in development |
+| `CLAUDE_PATH`          | No            | Path of the Claude Code `claude` program. `claude` from `PATH` by default                            |
+| `EMAIL_CONNECTION_URL` | Yes           | `smtp://` or `smtps://` URL, or `ses://<region>` for Amazon SES                                      |
+| `SYSTEM_EMAIL_FROM`    | Yes           | Sender address, either `no-reply@example.com` or `Name <no-reply@example.com>`                       |
+| `AUTH_SECRET`          | Yes           | Better Auth secret, at least 32 characters. Also encrypts stored model credentials                   |
+| `TRUSTED_PROXIES`      | In production | Comma-separated IPs or CIDRs of reverse proxies whose client IP headers are trusted                  |
+| `AUTH_RATE_LIMIT`      | No            | Set to `false` to turn off auth rate limiting. Only test suites should do this                       |
+| `LOG_LEVEL`            | No            | Pino log level, `info` by default                                                                    |
 
 ### Model providers
 
@@ -95,6 +95,61 @@ Agents ask for a tier, not a model. Under Model tiers on the same Settings page,
 - A change applies from the next model request, also in running sessions.
 
 Server code gets the models from `cradle.modelTiers.models()` and asks for a tier with `tierModel("medium")`, which is the model reference `{ provider: "tier", modelId: "medium" }`. Assistant messages record the real connection and model that answered.
+
+### Agent machines
+
+Each agent runs its `read`, `write`, `edit` and `bash` tools in its own Debian 13 machine: a [Gondolin](https://github.com/earendil-works/gondolin) micro-VM that the server starts. The agent loop and model credentials stay in the server.
+
+Prerequisites, in addition to the ones above:
+
+- QEMU (`brew install qemu` on macOS, `qemu-system` and `qemu-utils` on Linux).
+- Hardware acceleration: HVF on macOS, `/dev/kvm` on Linux.
+- Perl, which starts QEMU in its own process group. macOS and most Linux systems have it.
+- Docker, to build the image.
+
+Build the image once, and again after the Dockerfile in `packages/web/machine` changes:
+
+```sh
+cd packages/web
+vp run machine:build
+```
+
+What the agent sees:
+
+| Path in the VM | On the host                                    | Notes                                                                          |
+| -------------- | ---------------------------------------------- | ------------------------------------------------------------------------------ |
+| `/`            | `$DATA_DIR/machines/owners/<agent>/root.qcow2` | The agent's own copy-on-write disk. The agent is root and can install software |
+| `/work`        | `$DATA_DIR/machines/owners/<agent>/work/`      | The agent's work folder and working directory                                  |
+| mounts         | Folders listed in `machines.json`              | Read-only or read-write                                                        |
+
+Files anywhere in the VM, including `/tmp` and `/root`, survive stops and restarts. Running processes end when the machine stops.
+
+- **Lifecycle:** a machine starts on the first tool call. It saves its disk and stops after `idleStopMinutes` without a tool call, and when the server stops on `SIGINT`, `SIGTERM` or `SIGHUP`. The disk is saved only then: if the server or the VM crashes, changes to `/` since the last stop are lost. `/work` and mounts are host folders and keep every change. One server process at a time can run the machines of a `DATA_DIR`.
+- **Network:** the VM reaches HTTP and HTTPS on public addresses. Gondolin blocks loopback, private and link-local addresses, so the VM cannot reach the host's services. Other TCP protocols, such as SSH, and UDP other than DNS do not work. The agent can clone public repositories over HTTPS, but has no git credentials.
+- **Images:** a saved disk keeps the image it was made from. To move an agent to a new image, stop the server and delete the agent's `root.qcow2`. This removes everything the agent installed outside `/work`. If the image folder of a saved disk was deleted, the server moves the disk to `root.qcow2.orphaned` and starts the machine from the current image.
+- **Socket paths:** on Linux, the VM sockets go to `$DATA_DIR/machines/tmp`, so `DATA_DIR` can be at most 56 bytes long. The server sets `TMPDIR` to that folder.
+
+Optional settings go in `$DATA_DIR/machines.json`, read at each machine start. The defaults:
+
+```json
+{
+  "memory": "2G",
+  "cpus": 2,
+  "diskSize": "16G",
+  "idleStopMinutes": 5,
+  "allowSoftwareEmulation": false,
+  "mounts": []
+}
+```
+
+- `mounts` lists host folders to mount in every agent's machine: `{ "hostPath": "/home/me/app", "guestPath": "/repos/app", "readOnly": false }`. `readOnly` is `false` by default.
+- To let an agent work on a private repository, mount a checkout read-write. The agent edits and commits in it; you fetch and push on the host, so no git credential enters the VM. The agent can change any file in it, including `.git` hooks and config, `.envrc` and build scripts, which tools on the host run. Do not open, build or run git in a read-write mount on the host: fetch from it into a clone of your own (`git fetch /path/to/checkout <branch>`), and work and push there.
+- `guestPath` is an absolute path. It cannot be `/`, `/work`, or a system folder such as `/etc`, `/root`, `/tmp` or `/usr`. `hostPath` must be an existing folder outside `DATA_DIR`, and must not contain it.
+- Each running machine uses up to `memory` of the host's memory.
+- `allowSoftwareEmulation: true` runs without hardware acceleration, about ten times slower.
+- An invalid file, such as unknown keys or a missing host folder, stops machines from starting. Tool calls then fail with the reason; running machines keep running.
+
+Tests never boot a VM, except the opt-in integration test. After `vp run machine:build`, run it in `packages/web` with `MACHINE_IT=1 vp test run src/server/machines/machine.integration.test.ts`.
 
 ## Development
 

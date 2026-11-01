@@ -1,0 +1,211 @@
+// @vitest-environment node
+import { existsSync } from "node:fs";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
+import { registerEnvConformance } from "@earendil-works/pi-durable/testing";
+import { ok } from "neverthrow";
+import { pino } from "pino";
+import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
+
+import { GondolinRunner } from "@/server/machines/GondolinRunner";
+import { machinePaths, type MachinePaths } from "@/server/machines/paths";
+import type { MachineSettings } from "@/server/machines/settings";
+
+const enabled = process.env["MACHINE_IT"] === "1";
+const sourceDataDir = resolve(process.env["MACHINE_IT_DATA_DIR"] ?? "data");
+const context = BACKGROUND_CONTEXT;
+const timeout = 300_000;
+
+async function run(env: ExecutionEnv, command: string) {
+  let output = "";
+  const result = await env.exec(
+    command,
+    { onOutput: (text) => (output += text) },
+    context,
+  );
+  if (!result.ok) throw result.error;
+  return { exitCode: result.value.exitCode, output };
+}
+
+describe.skipIf(!enabled)("machines on real VMs", () => {
+  let dataDir: string;
+  let paths: MachinePaths;
+  let readOnlyDir: string;
+  let readWriteDir: string;
+  let settings: MachineSettings;
+  let runner: GondolinRunner;
+
+  function newRunner() {
+    return new GondolinRunner({
+      logger: pino({ level: process.env["MACHINE_IT_LOG"] ?? "silent" }),
+      paths,
+      settings: () => ok(settings),
+    });
+  }
+
+  beforeAll(async () => {
+    dataDir = await realpath(await mkdtemp(join(tmpdir(), "machine-it-")));
+    paths = machinePaths(dataDir);
+    await mkdir(paths.root, { recursive: true });
+    await symlink(machinePaths(sourceDataDir).images, paths.images);
+    readOnlyDir = join(dataDir, "host-ro");
+    readWriteDir = join(dataDir, "host-rw");
+    await mkdir(readOnlyDir);
+    await mkdir(readWriteDir);
+    await writeFile(join(readOnlyDir, "hello.txt"), "from the host\n");
+    settings = {
+      memory: "1G",
+      cpus: 2,
+      diskSize: "8G",
+      idleStopMinutes: 10,
+      allowSoftwareEmulation: false,
+      mounts: [
+        { hostPath: readOnlyDir, guestPath: "/mnt/ro", readOnly: true },
+        { hostPath: readWriteDir, guestPath: "/mnt/rw", readOnly: false },
+      ],
+    };
+    runner = newRunner();
+  }, timeout);
+
+  afterAll(async () => {
+    await runner.close();
+    await rm(dataDir, { recursive: true, force: true });
+  }, timeout);
+
+  registerEnvConformance(
+    { describe, expect, it },
+    "machine env",
+    async (use) => {
+      const scratch = `/tmp/conformance-${String(Date.now())}`;
+      const env = runner.env("conformance", "/work");
+      await run(env, `mkdir -p ${scratch}`);
+      env.cwd = scratch;
+      await use(env);
+    },
+    { listFiles: true },
+  );
+
+  it(
+    "runs commands in /work with the image's tools",
+    async () => {
+      const env = runner.env("agent-a", "/work");
+
+      const { output } = await run(
+        env,
+        "pwd && node --version && git --version && echo hi > note.txt",
+      );
+
+      expect(output).toMatch(/^\/work\nv\d+/);
+      expect(
+        await readFile(
+          join(paths.owners, "agent-a", "work", "note.txt"),
+          "utf8",
+        ),
+      ).toBe("hi\n");
+    },
+    timeout,
+  );
+
+  it(
+    "mounts only the work folder and the configured mounts",
+    async () => {
+      const env = runner.env("agent-a", "/work");
+
+      const ro = await run(env, "cat /mnt/ro/hello.txt; touch /mnt/ro/x");
+      const rw = await run(env, "echo written > /mnt/rw/out.txt");
+      const mounts = await run(
+        env,
+        "awk '$3 == \"fuse.sandboxfs\" { print $2 }' /proc/mounts | sort",
+      );
+      const host = await run(
+        env,
+        `ls ${dataDir} /Users /home/${process.env["USER"] ?? "nobody"} 2>&1; true`,
+      );
+
+      expect(ro.output).toContain("from the host");
+      expect(ro.output).toContain("Read-only file system");
+      expect(rw.exitCode).toBe(0);
+      expect(await readFile(join(readWriteDir, "out.txt"), "utf8")).toBe(
+        "written\n",
+      );
+      expect(mounts.output.trim().split("\n")).toEqual([
+        "/data",
+        "/etc/gondolin",
+        "/etc/gondolin/mitm",
+        "/mnt/ro",
+        "/mnt/rw",
+        "/work",
+      ]);
+      expect(host.output).not.toContain("host-ro");
+      expect(host.output.match(/No such file or directory/g)).toHaveLength(3);
+    },
+    timeout,
+  );
+
+  it(
+    "reaches public HTTPS but not the host's private addresses",
+    async () => {
+      const env = runner.env("agent-a", "/work");
+
+      const result = await run(
+        env,
+        [
+          "curl -sS -m 20 -o /dev/null -w '%{http_code}\\n' https://example.com",
+          "curl -sS -m 5 http://10.0.2.2:5432 2>&1 | head -1",
+          "curl -sS -m 5 http://192.168.1.1 2>&1 | head -1",
+        ].join("; "),
+      );
+
+      const lines = result.output.trim().split("\n");
+      expect(lines[0]).toBe("200");
+      expect(lines[1]).toContain("blocked by policy");
+      expect(lines[2]).toContain("blocked by policy");
+    },
+    timeout,
+  );
+
+  it(
+    "keeps each owner's disk apart and saves it across a restart",
+    async () => {
+      const a = runner.env("agent-a", "/work");
+      const b = runner.env("agent-b", "/work");
+      const install = await run(
+        a,
+        "apt-get update -qq && apt-get install -y -qq sl && echo kept > /tmp/marker",
+      );
+      expect(install, install.output).toMatchObject({ exitCode: 0 });
+
+      expect((await run(b, "test -e /usr/games/sl; echo $?")).output).toBe(
+        "1\n",
+      );
+      expect((await run(b, "cat /tmp/marker 2>&1")).output).toContain(
+        "No such file",
+      );
+
+      await runner.close();
+      expect(existsSync(join(paths.owners, "agent-a", "root.qcow2"))).toBe(
+        true,
+      );
+      runner = newRunner();
+      const again = runner.env("agent-a", "/work");
+
+      expect(
+        (await run(again, "test -e /usr/games/sl; echo $?; cat /tmp/marker"))
+          .output,
+      ).toBe("0\nkept\n");
+    },
+    timeout,
+  );
+});

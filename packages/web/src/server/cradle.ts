@@ -1,5 +1,6 @@
 import type { Logger } from "pino";
 
+import type { Runner } from "@/server/machines/Runner";
 import type { PostgresCredentialStore } from "@/server/models/PostgresCredentialStore";
 import type { AgentSessionService } from "@/server/services/AgentSessionService";
 import type { DeskService } from "@/server/services/DeskService";
@@ -26,4 +27,5 @@ export type Cradle = {
   durableStorage: DurableStorageService;
   agentSessions: AgentSessionService;
   desks: DeskService;
+  runner: Runner;
 };

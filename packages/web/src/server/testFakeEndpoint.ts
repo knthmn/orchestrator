@@ -13,13 +13,19 @@ export type FakeEndpointRequest = {
 /** An HTTP error status that the fake endpoint answers with instead of text. */
 export type FakeEndpointFailure = { status: number };
 
+type FakeToolCall = { name: string; arguments: object };
+
 /**
- * The text of a chat completion answer, from the request's JSON body. An
- * async iterable streams each of its parts as one chunk.
+ * A chat completion answer, from the request's JSON body: text, tool calls or
+ * a failure. An async iterable streams each of its text parts as one chunk.
  */
 export type FakeEndpointAnswer = (
   body: unknown,
-) => string | Promise<string | FakeEndpointFailure> | AsyncIterable<string>;
+) =>
+  | string
+  | { toolCalls: FakeToolCall[] }
+  | Promise<string | { toolCalls: FakeToolCall[] } | FakeEndpointFailure>
+  | AsyncIterable<string>;
 
 export type FakeEndpoint = {
   baseUrl: string;
@@ -118,41 +124,82 @@ async function answerChat(
   body: string,
   response: ServerResponse,
 ) {
-  const text =
+  const answered =
     answer === undefined ? "OK" : answer(JSON.parse(body) as unknown);
-  if (typeof text === "string" || text instanceof Promise) {
-    const whole = await text;
-    if (response.destroyed) return;
-    if (typeof whole === "object") {
-      response.writeHead(whole.status, { "content-type": "application/json" });
-      response.end(JSON.stringify({ error: { message: "Fake failure" } }));
-      return;
-    }
+  if (isAsyncIterable(answered)) {
     response.writeHead(200, { "content-type": "text/event-stream" });
-    response.write(chunk({ role: "assistant", content: whole }, null));
-  } else {
-    response.writeHead(200, { "content-type": "text/event-stream" });
-    for await (const part of text) {
+    for await (const part of answered) {
       if (response.destroyed) return;
       response.write(chunk({ role: "assistant", content: part }, null));
     }
     if (response.destroyed) return;
+    response.write(chunk({}, "stop"));
+    response.end("data: [DONE]\n\n");
+    return;
   }
-  response.write(chunk({}, "stop"));
+  const result = await answered;
+  if (response.destroyed) return;
+  if (typeof result === "object" && "status" in result) {
+    response.writeHead(result.status, { "content-type": "application/json" });
+    response.end(JSON.stringify({ error: { message: "Fake failure" } }));
+    return;
+  }
+  response.writeHead(200, { "content-type": "text/event-stream" });
+  if (typeof result === "string") {
+    response.write(chunk({ role: "assistant", content: result }, null));
+    response.write(chunk({}, "stop"));
+  } else {
+    response.write(
+      chunk(
+        {
+          role: "assistant",
+          tool_calls: result.toolCalls.map((call, index) => ({
+            index,
+            id: `call_${String(index)}_${randomUUID()}`,
+            type: "function",
+            function: {
+              name: call.name,
+              arguments: JSON.stringify(call.arguments),
+            },
+          })),
+        },
+        null,
+      ),
+    );
+    response.write(chunk({}, "tool_calls"));
+  }
   response.end("data: [DONE]\n\n");
 }
 
-export function lastUserText(body: unknown): string {
-  const messages = (body as { messages?: { role: string; content: unknown }[] })
-    .messages;
-  const content = messages?.findLast(
-    (message) => message.role === "user",
-  )?.content;
+export function chatMessages(
+  body: unknown,
+): { role: string; content: unknown }[] {
+  return (
+    (body as { messages?: { role: string; content: unknown }[] }).messages ?? []
+  );
+}
+
+function contentText(content: unknown): string | undefined {
   if (typeof content === "string") return content;
   if (Array.isArray(content)) {
     return content.map((part: { text?: string }) => part.text ?? "").join("");
   }
-  return "";
+  return undefined;
+}
+
+export function lastUserText(body: unknown): string {
+  const content = chatMessages(body).findLast(
+    (message) => message.role === "user",
+  )?.content;
+  return contentText(content) ?? "";
+}
+
+export function lastToolResult(body: unknown): string | undefined {
+  const content = chatMessages(body).findLast(
+    (message) => message.role === "tool",
+  )?.content;
+  if (content === undefined) return undefined;
+  return contentText(content) ?? JSON.stringify(content);
 }
 
 export async function useEndpointAsMediumTier(
@@ -188,4 +235,10 @@ export async function useEndpointAsMediumTier(
       },
     })
   )._unsafeUnwrap();
+}
+
+function isAsyncIterable(value: unknown): value is AsyncIterable<string> {
+  return (
+    typeof value === "object" && value !== null && Symbol.asyncIterator in value
+  );
 }

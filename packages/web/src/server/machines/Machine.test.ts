@@ -1,0 +1,438 @@
+// @vitest-environment node
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+
+import { err, ok } from "neverthrow";
+import { pino } from "pino";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vite-plus/test";
+
+import type { Accelerator } from "@/server/machines/driver";
+import {
+  Machine,
+  MACHINE_DAEMON_PATH,
+  MachineUnavailableError,
+} from "@/server/machines/Machine";
+import {
+  type MachinePaths,
+  machinePaths,
+  type OwnerPaths,
+  ownerPaths,
+} from "@/server/machines/paths";
+import type { MachineSettings } from "@/server/machines/settings";
+import { FakeDriver } from "@/server/machines/testFakeDriver";
+
+const DEFAULT_SETTINGS: MachineSettings = {
+  memory: "2G",
+  cpus: 2,
+  diskSize: "16G",
+  idleStopMinutes: 1,
+  allowSoftwareEmulation: false,
+  mounts: [],
+};
+
+describe("Machine", () => {
+  let dataDir: string;
+  let paths: MachinePaths;
+  let owner: OwnerPaths;
+  let driver: FakeDriver;
+  let accelerator: Accelerator;
+  let settings: MachineSettings;
+  let invalidSettings: string | undefined;
+  const created: Machine[] = [];
+
+  async function addImage(buildId: string, current = true) {
+    const dir = join(paths.images, buildId);
+    await mkdir(dir, { recursive: true });
+    await writeFile(join(dir, "manifest.json"), "{}");
+    await writeFile(
+      join(dir, "special-modes.txt"),
+      "4755 /usr/bin/su\n2755 /usr/bin/chage\n",
+    );
+    if (current) await writeFile(paths.currentImageFile, `${buildId}\n`);
+  }
+
+  function createMachine(
+    options: {
+      closeTimeoutMs?: number;
+      platform?: NodeJS.Platform;
+      paths?: MachinePaths;
+      beforeBoot?: () => void;
+    } = {},
+  ) {
+    const machine = new Machine({
+      owner: "agent-1",
+      driver,
+      paths: options.paths ?? paths,
+      ownerPaths: owner,
+      logger: pino({ level: "silent" }),
+      accelerator: () => accelerator,
+      daemonFile: join(dataDir, "daemon"),
+      settings: () =>
+        invalidSettings === undefined ? ok(settings) : err(invalidSettings),
+      ...(options.beforeBoot === undefined
+        ? {}
+        : { beforeBoot: options.beforeBoot }),
+      ...(options.closeTimeoutMs === undefined
+        ? {}
+        : { closeTimeoutMs: options.closeTimeoutMs }),
+      ...(options.platform === undefined ? {} : { platform: options.platform }),
+    });
+    created.push(machine);
+    return machine;
+  }
+
+  beforeEach(async () => {
+    dataDir = await mkdtemp(join(tmpdir(), "machine-"));
+    paths = machinePaths(dataDir);
+    owner = ownerPaths(paths, "agent-1");
+    await writeFile(join(dataDir, "daemon"), "daemon-binary");
+    driver = new FakeDriver();
+    accelerator = { available: true, accel: "kvm" };
+    settings = DEFAULT_SETTINGS;
+    invalidSettings = undefined;
+  });
+
+  afterEach(async () => {
+    vi.useRealTimers();
+    await Promise.all(created.splice(0).map((machine) => machine.close()));
+    await rm(dataDir, { recursive: true, force: true });
+  });
+
+  it("is unavailable until an image is built", async () => {
+    const machine = createMachine();
+
+    await expect(machine.ensureRunning()).rejects.toThrow(
+      MachineUnavailableError,
+    );
+    await expect(machine.ensureRunning()).rejects.toThrow("machine:build");
+    expect(driver.boots).toHaveLength(0);
+  });
+
+  it("is unavailable with invalid settings", async () => {
+    await addImage("image-a");
+    invalidSettings = "machines.json is invalid: bad mount";
+
+    await expect(createMachine().ensureRunning()).rejects.toThrow(
+      "The machine is unavailable: machines.json is invalid: bad mount",
+    );
+    expect(driver.boots).toHaveLength(0);
+  });
+
+  it("is unavailable without hardware acceleration unless allowed", async () => {
+    await addImage("image-a");
+    accelerator = { available: false, reason: "/dev/kvm is missing" };
+
+    await expect(createMachine().ensureRunning()).rejects.toThrow(
+      "/dev/kvm is missing",
+    );
+
+    settings = { ...settings, allowSoftwareEmulation: true };
+    await createMachine().ensureRunning();
+    expect(driver.boots[0]?.settings.accel).toBeUndefined();
+  });
+
+  it("is unavailable on Linux when the socket paths would be too long", async () => {
+    await addImage("image-a");
+    const longPaths = machinePaths(`/${"d".repeat(60)}`);
+
+    await expect(
+      createMachine({
+        platform: "linux",
+        paths: { ...paths, dataDir: longPaths.dataDir, temp: longPaths.temp },
+      }).ensureRunning(),
+    ).rejects.toThrow("Use a DATA_DIR of at most 56 bytes");
+    expect(driver.boots).toHaveLength(0);
+  });
+
+  it("boots once for concurrent callers and prepares the machine", async () => {
+    await addImage("image-a");
+    settings = {
+      ...settings,
+      mounts: [
+        { hostPath: "/src/app", guestPath: "/repos/app", readOnly: true },
+      ],
+    };
+    const machine = createMachine();
+
+    const [first, second] = await Promise.all([
+      machine.ensureRunning(),
+      machine.ensureRunning(),
+    ]);
+
+    expect(first).toEqual(second);
+    expect(driver.boots).toHaveLength(1);
+    expect(driver.boots[0]?.source).toEqual({
+      kind: "image",
+      imageDir: join(paths.images, "image-a"),
+    });
+    expect(driver.boots[0]?.settings).toEqual({
+      accel: "kvm",
+      memory: "2G",
+      cpus: 2,
+      diskSize: "16G",
+      mounts: {
+        "/work": { hostPath: owner.work, readOnly: false },
+        "/repos/app": { hostPath: "/src/app", readOnly: true },
+      },
+    });
+    expect(existsSync(owner.work)).toBe(true);
+    const vm = driver.vms[0];
+    const setup = vm?.commands[0]?.join(" ") ?? "";
+    expect(setup).toContain(
+      "if [ -e /usr/bin/su ]; then chmod 4755 /usr/bin/su; fi",
+    );
+    expect(setup).toContain(
+      "if [ -e /usr/bin/chage ]; then chmod 2755 /usr/bin/chage; fi",
+    );
+    expect(setup).toContain("hostname machine");
+    expect(new TextDecoder().decode(vm?.files.get(MACHINE_DAEMON_PATH))).toBe(
+      "daemon-binary",
+    );
+    expect(machine.state).toBe("running");
+  });
+
+  it("runs beforeBoot before each boot", async () => {
+    vi.useFakeTimers();
+    await addImage("image-a");
+    const beforeBoot = vi.fn();
+    const boot = vi.spyOn(driver, "boot");
+    const machine = createMachine({ beforeBoot });
+
+    await machine.ensureRunning();
+    await vi.advanceTimersByTimeAsync(60_000);
+    await machine.ensureRunning();
+
+    expect(beforeBoot).toHaveBeenCalledTimes(2);
+    expect(beforeBoot.mock.invocationCallOrder[0]).toBeLessThan(
+      boot.mock.invocationCallOrder[0] ?? 0,
+    );
+  });
+
+  it("tries again after a failed boot", async () => {
+    await addImage("image-a");
+    const machine = createMachine();
+    driver.failBoot = new Error("qemu failed");
+
+    await expect(machine.ensureRunning()).rejects.toThrow(
+      "The machine is unavailable: it failed to start",
+    );
+    expect(machine.state).toBe("stopped");
+
+    driver.failBoot = undefined;
+    await machine.ensureRunning();
+    expect(driver.boots).toHaveLength(2);
+  });
+
+  it("closes the VM when the setup fails", async () => {
+    await addImage("image-a");
+    driver.failSetup = true;
+
+    await expect(createMachine().ensureRunning()).rejects.toThrow(
+      "failed to start",
+    );
+    expect(driver.vms[0]?.closed).toBe(1);
+  });
+
+  it("saves and stops after the idle time, but not while held", async () => {
+    vi.useFakeTimers();
+    await addImage("image-a");
+    const machine = createMachine();
+    const onStop = vi.fn();
+    machine.onStop(onStop);
+    const release = machine.hold();
+    await machine.ensureRunning();
+
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(machine.state).toBe("running");
+
+    release();
+    await vi.advanceTimersByTimeAsync(59_000);
+    expect(machine.state).toBe("running");
+
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(machine.state).toBe("stopped");
+    expect(driver.vms[0]?.checkpoints).toBe(1);
+    expect(onStop).toHaveBeenCalledTimes(1);
+    expect(existsSync(owner.rootDisk)).toBe(true);
+  });
+
+  it("uses the idle time from the settings", async () => {
+    vi.useFakeTimers();
+    await addImage("image-a");
+    settings = { ...settings, idleStopMinutes: 5 };
+    const machine = createMachine();
+    await machine.ensureRunning();
+
+    await vi.advanceTimersByTimeAsync(299_000);
+    expect(machine.state).toBe("running");
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(machine.state).toBe("stopped");
+  });
+
+  it("boots again when the VM exited on its own", async () => {
+    await addImage("image-a");
+    const machine = createMachine();
+    const stopped = vi.fn();
+    machine.onStop(stopped);
+    await machine.ensureRunning();
+    const first = driver.vms[0];
+    if (first === undefined) throw new Error("No VM");
+    first.running = false;
+
+    machine.hold()();
+    await machine.ensureRunning();
+
+    expect(stopped).toHaveBeenCalledTimes(1);
+    expect(first.closed).toBe(1);
+    expect(first.checkpoints).toBe(0);
+    expect(driver.boots).toHaveLength(2);
+    expect(machine.state).toBe("running");
+  });
+
+  it("resumes from the saved disk on the next use", async () => {
+    vi.useFakeTimers();
+    await addImage("image-a");
+    const machine = createMachine();
+    await machine.ensureRunning();
+    await vi.advanceTimersByTimeAsync(60_000);
+    await addImage("image-b");
+
+    await machine.ensureRunning();
+
+    expect(driver.boots[1]?.source).toEqual({
+      kind: "checkpoint",
+      path: owner.rootDisk,
+      imageDir: join(paths.images, "image-a"),
+    });
+    const setup = driver.vms[1]?.commands[0]?.join(" ") ?? "";
+    expect(setup).not.toContain("chmod 4755");
+    expect(setup).toContain("hostname machine");
+  });
+
+  it("starts fresh when the image of the saved disk is missing", async () => {
+    await addImage("image-b");
+    await mkdir(dirname(owner.rootDisk), { recursive: true });
+    await writeFile(owner.rootDisk, "image-a");
+
+    await createMachine().ensureRunning();
+
+    expect(driver.boots[0]?.source).toEqual({
+      kind: "image",
+      imageDir: join(paths.images, "image-b"),
+    });
+    expect(existsSync(owner.rootDisk)).toBe(false);
+    expect(await readFile(owner.orphanedRootDisk, "utf8")).toBe("image-a");
+  });
+
+  it("saves once on close and refuses to start afterwards", async () => {
+    await addImage("image-a");
+    const machine = createMachine();
+    await machine.ensureRunning();
+
+    await Promise.all([machine.close(), machine.close()]);
+
+    expect(driver.vms[0]?.checkpoints).toBe(1);
+    expect(machine.state).toBe("closed");
+    await expect(machine.ensureRunning()).rejects.toThrow("shutting down");
+  });
+
+  it("waits for calls in flight before saving on close", async () => {
+    await addImage("image-a");
+    const machine = createMachine();
+    await machine.ensureRunning();
+    const release = machine.hold();
+
+    const closing = machine.close();
+    await Promise.resolve();
+    expect(driver.vms[0]?.checkpoints).toBe(0);
+
+    release();
+    await closing;
+    expect(driver.vms[0]?.checkpoints).toBe(1);
+  });
+
+  it("saves on close after a timeout when a call never ends", async () => {
+    vi.useFakeTimers();
+    await addImage("image-a");
+    const machine = createMachine({ closeTimeoutMs: 1_000 });
+    await machine.ensureRunning();
+    machine.hold();
+
+    const closing = machine.close();
+    await vi.advanceTimersByTimeAsync(1_000);
+    await closing;
+
+    expect(driver.vms[0]?.checkpoints).toBe(1);
+    expect(machine.state).toBe("closed");
+  });
+
+  it("does not boot again once closing has started", async () => {
+    vi.useFakeTimers();
+    await addImage("image-a");
+    const machine = createMachine();
+    await machine.ensureRunning();
+    const vm = driver.vms[0];
+    if (vm === undefined) throw new Error("no VM");
+    let finishSave: () => void = () => undefined;
+    const save = vm.checkpoint.bind(vm);
+    vm.checkpoint = (path) =>
+      new Promise<void>((resolve) => {
+        finishSave = () => {
+          void save(path).then(resolve);
+        };
+      });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(machine.state).toBe("stopping");
+
+    const waiting = machine.ensureRunning();
+    const closing = machine.close();
+    finishSave();
+
+    await expect(waiting).rejects.toThrow("shutting down");
+    await closing;
+    expect(driver.boots).toHaveLength(1);
+    expect(machine.state).toBe("closed");
+  });
+
+  it("refuses to join a boot once closing has started", async () => {
+    await addImage("image-a");
+    let openGate: () => void = () => undefined;
+    driver.gate = new Promise((resolve) => {
+      openGate = resolve;
+    });
+    const machine = createMachine();
+    const first = machine.ensureRunning();
+
+    const closing = machine.close();
+    await expect(machine.ensureRunning()).rejects.toThrow("shutting down");
+    openGate();
+    await first;
+    await closing;
+
+    expect(driver.boots).toHaveLength(1);
+    expect(driver.vms[0]?.checkpoints).toBe(1);
+    expect(machine.state).toBe("closed");
+  });
+
+  it("closes the VM when saving fails", async () => {
+    await addImage("image-a");
+    const machine = createMachine();
+    await machine.ensureRunning();
+    const vm = driver.vms[0];
+    if (vm === undefined) throw new Error("no VM");
+    vm.checkpoint = () => Promise.reject(new Error("disk full"));
+
+    await machine.close();
+
+    expect(vm.closed).toBe(1);
+  });
+});

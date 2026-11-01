@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { mkdirSync, mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import type { AwilixContainer } from "awilix";
@@ -14,6 +15,7 @@ import { getAuth } from "@/server/auth";
 import type { Cradle } from "@/server/cradle";
 import { getDatabase } from "@/server/database/database";
 import { schema } from "@/server/database/schema";
+import { TestLocalRunner } from "@/server/machines/testLocalRunner";
 import { CredentialCipher } from "@/server/models/CredentialCipher";
 import { PostgresCredentialStore } from "@/server/models/PostgresCredentialStore";
 import { EmailAdapter } from "@/server/services/EmailAdapter";
@@ -24,6 +26,7 @@ export function useTestDependencies() {
   let databaseName: string | undefined;
   let database: ReturnType<typeof getDatabase> | undefined;
   let container: AwilixContainer<Cradle>;
+  let runnerDir: string | undefined;
   const emailConnectionUrl = "smtp://localhost:1025";
   const systemEmailFrom = "test@localhost";
 
@@ -34,6 +37,7 @@ export function useTestDependencies() {
     await cloneTemplateDatabase(databaseName);
 
     database = getDatabase({ logger }, databaseUrl(databaseName));
+    runnerDir = realpathSync(mkdtempSync(join(tmpdir(), "test-runner-")));
     container = createContainer<Cradle>({
       injectionMode: InjectionMode.PROXY,
       strict: true,
@@ -46,6 +50,7 @@ export function useTestDependencies() {
       database: asValue(database),
       dataDir: asValue(testDataDir()),
       claudeCommand: asValue("claude"),
+      runner: asValue(new TestLocalRunner(runnerDir)),
       email: asFunction(
         () =>
           new EmailAdapter({
@@ -71,6 +76,9 @@ export function useTestDependencies() {
   }, SETUP_TIMEOUT_MS);
 
   afterAll(async () => {
+    if (runnerDir !== undefined) {
+      rmSync(runnerDir, { recursive: true, force: true });
+    }
     try {
       await database?.$client.end();
     } finally {

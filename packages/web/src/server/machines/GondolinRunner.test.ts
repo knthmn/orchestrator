@@ -1,0 +1,153 @@
+// @vitest-environment node
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
+import { localDaemon } from "@earendil-works/pi-env";
+import { ok } from "neverthrow";
+import { pino } from "pino";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vite-plus/test";
+
+import {
+  GondolinRunner,
+  type Leftovers,
+} from "@/server/machines/GondolinRunner";
+import { machinePaths, type MachinePaths } from "@/server/machines/paths";
+import { FakeDriver } from "@/server/machines/testFakeDriver";
+
+const context = BACKGROUND_CONTEXT;
+
+async function run(env: ExecutionEnv, command: string) {
+  let output = "";
+  const result = await env.exec(
+    command,
+    { onOutput: (text) => (output += text) },
+    context,
+  );
+  if (!result.ok) throw result.error;
+  return output.trim();
+}
+
+describe("GondolinRunner", () => {
+  let dataDir: string;
+  let paths: MachinePaths;
+  let driver: FakeDriver;
+  let leftovers: Leftovers;
+  let runner: GondolinRunner;
+
+  beforeEach(async () => {
+    dataDir = await realpath(await mkdtemp(join(tmpdir(), "runner-")));
+    paths = machinePaths(dataDir);
+    const image = join(paths.images, "image-a");
+    await mkdir(image, { recursive: true });
+    await writeFile(join(image, "manifest.json"), "{}");
+    await writeFile(paths.currentImageFile, "image-a\n");
+    await writeFile(join(dataDir, "daemon"), "daemon-binary");
+    driver = new FakeDriver();
+    leftovers = {
+      claim: vi.fn(() => undefined),
+      release: vi.fn(),
+      stopVms: vi.fn(() => []),
+      removeFiles: vi.fn(() => []),
+      onExit: vi.fn(),
+    };
+    runner = new GondolinRunner({
+      logger: pino({ level: "silent" }),
+      paths,
+      driver,
+      accelerator: () => ({ available: true, accel: "kvm" }),
+      daemonFile: join(dataDir, "daemon"),
+      daemonCommand: () => [localDaemon()],
+      leftovers,
+      settings: () =>
+        ok({
+          memory: "2G",
+          cpus: 2,
+          diskSize: "16G",
+          idleStopMinutes: 5,
+          allowSoftwareEmulation: false,
+          mounts: [],
+        }),
+    });
+  });
+
+  afterEach(async () => {
+    await runner.close();
+    await rm(dataDir, { recursive: true, force: true });
+  });
+
+  it("gives each owner its own machine and work folder", async () => {
+    const first = runner.env("agent-1", dataDir);
+    const again = runner.env("agent-1", dataDir);
+    const second = runner.env("agent-2", dataDir);
+    expect(driver.boots).toHaveLength(0);
+
+    await run(first, "true");
+    await run(again, "true");
+    await run(second, "true");
+
+    expect(first.id).toBe("machine:agent-1");
+    expect(second.id).toBe("machine:agent-2");
+    expect(driver.boots.map((boot) => boot.settings.mounts["/work"])).toEqual([
+      { hostPath: join(paths.owners, "agent-1", "work"), readOnly: false },
+      { hostPath: join(paths.owners, "agent-2", "work"), readOnly: false },
+    ]);
+  });
+
+  it("cleans up after an earlier crash once, before the first boot", async () => {
+    await run(runner.env("agent-1", dataDir), "true");
+    await run(runner.env("agent-2", dataDir), "true");
+
+    expect(leftovers.stopVms).toHaveBeenCalledTimes(1);
+    expect(leftovers.removeFiles).toHaveBeenCalledTimes(1);
+    expect(leftovers.onExit).toHaveBeenCalledTimes(1);
+  });
+
+  it("saves every machine on close", async () => {
+    await run(runner.env("agent-1", dataDir), "true");
+    await run(runner.env("agent-2", dataDir), "true");
+
+    await Promise.all([runner.close(), runner.close()]);
+
+    expect(driver.vms.map((vm) => vm.checkpoints)).toEqual([1, 1]);
+    const result = await runner
+      .env("agent-1", dataDir)
+      .exec("true", undefined, context);
+    expect(result.ok ? "" : result.error.message).toContain("shutting down");
+    const fresh = await runner
+      .env("agent-3", dataDir)
+      .exec("true", undefined, context);
+    expect(fresh.ok ? "" : fresh.error.message).toContain("shutting down");
+    expect(driver.boots).toHaveLength(2);
+  });
+
+  it("refuses to boot while another process uses the data folder", async () => {
+    vi.mocked(leftovers.claim).mockReturnValueOnce(4242);
+
+    const refused = await runner
+      .env("agent-1", dataDir)
+      .exec("true", undefined, context);
+    await run(runner.env("agent-1", dataDir), "true");
+
+    expect(refused.ok ? "" : refused.error.message).toContain(
+      "another server process (4242)",
+    );
+    expect(driver.boots).toHaveLength(1);
+    expect(leftovers.stopVms).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects an owner that is not a safe folder name", () => {
+    expect(() => runner.env("../etc", dataDir)).toThrow(
+      "Invalid machine owner",
+    );
+  });
+});

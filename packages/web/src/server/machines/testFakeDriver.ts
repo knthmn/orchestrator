@@ -1,0 +1,81 @@
+import { writeFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
+
+import type {
+  MachineBootSource,
+  MachineDriver,
+  MachineVm,
+  MachineVmSettings,
+} from "./driver.ts";
+
+export class FakeVm implements MachineVm {
+  readonly commands: string[][] = [];
+  readonly files = new Map<string, Uint8Array>();
+  checkpoints = 0;
+  closed = 0;
+  failExec = false;
+  running = true;
+
+  constructor(readonly buildId: string) {}
+
+  exec(command: readonly string[]) {
+    this.commands.push([...command]);
+    return Promise.resolve(
+      this.failExec
+        ? { exitCode: 1, stdout: "", stderr: "broken" }
+        : { exitCode: 0, stdout: "", stderr: "" },
+    );
+  }
+
+  writeFile(path: string, data: Uint8Array) {
+    this.files.set(path, data);
+    return Promise.resolve();
+  }
+
+  enableSsh() {
+    return Promise.resolve({
+      host: "127.0.0.1",
+      port: 2222,
+      user: "root",
+      identityFile: "/tmp/key",
+    });
+  }
+
+  isRunning() {
+    return this.running;
+  }
+
+  checkpoint(path: string) {
+    this.checkpoints++;
+    writeFileSync(path, this.buildId);
+    return Promise.resolve();
+  }
+
+  close() {
+    this.closed++;
+    return Promise.resolve();
+  }
+}
+
+export class FakeDriver implements MachineDriver {
+  readonly boots: { source: MachineBootSource; settings: MachineVmSettings }[] =
+    [];
+  readonly vms: FakeVm[] = [];
+  failBoot: Error | undefined;
+  failSetup = false;
+  gate: Promise<void> | undefined;
+
+  async checkpointImage(path: string) {
+    return (await readFile(path, "utf8")).trim();
+  }
+
+  async boot(source: MachineBootSource, settings: MachineVmSettings) {
+    this.boots.push({ source, settings });
+    await (this.gate ?? Promise.resolve());
+    if (this.failBoot !== undefined) throw this.failBoot;
+    const vm = new FakeVm(source.imageDir.split("/").at(-1) ?? "");
+    vm.failExec = this.failSetup;
+    this.vms.push(vm);
+    return vm;
+  }
+}
