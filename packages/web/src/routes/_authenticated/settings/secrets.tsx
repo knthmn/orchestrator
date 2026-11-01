@@ -1,0 +1,279 @@
+import { msg } from "@lingui/core/macro";
+import { Trans, useLingui } from "@lingui/react/macro";
+import { useQuery } from "@tanstack/react-query";
+import { createFileRoute } from "@tanstack/react-router";
+import { EllipsisIcon, PlusIcon } from "lucide-react";
+import { useRef, useState } from "react";
+
+import { Button } from "@/components/ui/button";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import type { AgentDto } from "@/definitions/agent.defn";
+import type { SecretDto } from "@/definitions/secret.defn";
+import { getI18n } from "@/lib/lingui";
+import { orpc } from "@/lib/orpc";
+
+import { DeleteSecretDialog } from "./-secrets/DeleteSecretDialog";
+import { SecretDialog } from "./-secrets/SecretDialog";
+import { ValueDialog } from "./-secrets/ValueDialog";
+
+export const Route = createFileRoute("/_authenticated/settings/secrets")({
+  component: SecretsPage,
+  head: () => ({ meta: [{ title: getI18n()._(msg`Secrets`) }] }),
+});
+
+type OpenDialog =
+  | { kind: "new" }
+  | { kind: "edit" | "value" | "deleteValue" | "delete"; secret: SecretDto }
+  | undefined;
+
+function SecretsPage() {
+  const { t } = useLingui();
+  const secrets = useQuery(orpc.secrets.list.queryOptions());
+  const agents = useQuery(orpc.agents.list.queryOptions());
+  const [dialog, setDialog] = useState<OpenDialog>();
+  const [notice, setNotice] = useState("");
+  const newButtonRef = useRef<HTMLButtonElement>(null);
+  const agentList = agents.data?.agents ?? [];
+  const list = secrets.data?.secrets ?? [];
+
+  const close = () => {
+    setDialog(undefined);
+  };
+
+  return (
+    <Card>
+      <CardHeader className="flex flex-wrap items-start justify-between gap-4">
+        <div className="space-y-1">
+          <CardTitle>
+            <h2>
+              <Trans>Secrets</Trans>
+            </h2>
+          </CardTitle>
+          <CardDescription>
+            <Trans>
+              Credentials, such as API tokens, that agents use in their
+              commands. Values are stored encrypted and never shown again.
+              Commands in the machines of agents get the real value and can copy
+              it.
+            </Trans>
+          </CardDescription>
+        </div>
+        <Button
+          ref={newButtonRef}
+          disabled={!agents.isSuccess}
+          onClick={() => {
+            setNotice("");
+            setDialog({ kind: "new" });
+          }}
+        >
+          <PlusIcon aria-hidden />
+          <Trans>New secret</Trans>
+        </Button>
+      </CardHeader>
+      <CardContent>
+        <p role="status" className="sr-only">
+          {notice}
+        </p>
+        {secrets.isPending || agents.isPending ? (
+          <p role="status" className="text-sm text-muted-foreground">
+            <Trans>Loading secrets…</Trans>
+          </p>
+        ) : secrets.isError || agents.isError ? (
+          <p role="alert" className="text-sm text-destructive">
+            <Trans>The secrets could not be loaded. Reload the page.</Trans>
+          </p>
+        ) : list.length === 0 ? (
+          <p className="text-sm text-muted-foreground">
+            <Trans>
+              No secrets yet. Create one, or ask the lead to declare the secrets
+              your agents need.
+            </Trans>
+          </p>
+        ) : (
+          <ul className="divide-y">
+            {list.map((secret) => (
+              <SecretRow
+                key={secret.id}
+                secret={secret}
+                agents={agentList}
+                onAction={(kind) => {
+                  setNotice("");
+                  setDialog({ kind, secret });
+                }}
+              />
+            ))}
+          </ul>
+        )}
+      </CardContent>
+
+      {dialog?.kind === "new" ? (
+        <SecretDialog
+          agents={agentList}
+          onSaved={(key) => {
+            setNotice(t`Saved the secret ${key}.`);
+          }}
+          onClose={close}
+        />
+      ) : null}
+      {dialog?.kind === "edit" ? (
+        <SecretDialog
+          key={dialog.secret.id}
+          secret={dialog.secret}
+          agents={agentList}
+          onSaved={(key) => {
+            setNotice(t`Saved the secret ${key}.`);
+          }}
+          onClose={close}
+        />
+      ) : null}
+      {dialog?.kind === "value" ? (
+        <ValueDialog
+          key={dialog.secret.id}
+          secret={dialog.secret}
+          onClose={close}
+          onSaved={(key) => {
+            close();
+            setNotice(t`Saved the value of ${key}.`);
+          }}
+        />
+      ) : null}
+      {dialog?.kind === "delete" || dialog?.kind === "deleteValue" ? (
+        <DeleteSecretDialog
+          key={dialog.secret.id}
+          secret={dialog.secret}
+          what={dialog.kind === "delete" ? "secret" : "value"}
+          onClose={close}
+          onDeleted={(key) => {
+            const deletedSecret = dialog.kind === "delete";
+            close();
+            setNotice(
+              deletedSecret
+                ? t`Deleted the secret ${key}.`
+                : t`Deleted the value of ${key}.`,
+            );
+            if (deletedSecret) {
+              requestAnimationFrame(() => {
+                newButtonRef.current?.focus();
+              });
+            }
+          }}
+        />
+      ) : null}
+    </Card>
+  );
+}
+
+function SecretRow({
+  secret,
+  agents,
+  onAction,
+}: {
+  secret: SecretDto;
+  agents: AgentDto[];
+  onAction: (kind: "edit" | "value" | "deleteValue" | "delete") => void;
+}) {
+  const { t, i18n } = useLingui();
+  const key = secret.key;
+  const names = agents
+    .filter((agent) => secret.agentIds.includes(agent.id))
+    .map((agent) => agent.name)
+    .join(", ");
+  const setAt =
+    secret.valueSetAt === null
+      ? undefined
+      : new Intl.DateTimeFormat(i18n.locale, {
+          dateStyle: "medium",
+          timeStyle: "short",
+        }).format(secret.valueSetAt);
+
+  return (
+    <li className="flex items-start justify-between gap-4 py-3">
+      <div className="min-w-0 space-y-0.5">
+        <p className="font-mono font-medium break-words">{key}</p>
+        {secret.description === "" ? null : (
+          <p className="text-sm break-words">{secret.description}</p>
+        )}
+        <p className="text-sm text-muted-foreground">
+          {setAt === undefined ? (
+            <Trans>No value</Trans>
+          ) : (
+            <Trans>Value set on {setAt}</Trans>
+          )}
+          {" · "}
+          {names === "" ? (
+            <Trans>No agent can use it</Trans>
+          ) : (
+            <Trans>Used by {names}</Trans>
+          )}
+        </p>
+      </div>
+      <div className="flex shrink-0 items-center gap-1">
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => {
+            onAction("value");
+          }}
+        >
+          {setAt === undefined ? (
+            <Trans>Set value</Trans>
+          ) : (
+            <Trans>Replace value</Trans>
+          )}
+        </Button>
+        <DropdownMenu>
+          <DropdownMenuTrigger
+            render={
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label={t`Actions for ${key}`}
+              />
+            }
+          >
+            <EllipsisIcon aria-hidden />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuItem
+              onClick={() => {
+                onAction("edit");
+              }}
+            >
+              <Trans>Edit</Trans>
+            </DropdownMenuItem>
+            {setAt === undefined ? null : (
+              <DropdownMenuItem
+                variant="destructive"
+                onClick={() => {
+                  onAction("deleteValue");
+                }}
+              >
+                <Trans>Delete value</Trans>
+              </DropdownMenuItem>
+            )}
+            <DropdownMenuItem
+              variant="destructive"
+              onClick={() => {
+                onAction("delete");
+              }}
+            >
+              <Trans>Delete secret</Trans>
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+    </li>
+  );
+}

@@ -20,6 +20,7 @@ import { CredentialCipher } from "@/server/models/CredentialCipher";
 import { PostgresCredentialStore } from "@/server/models/PostgresCredentialStore";
 import { EmailAdapter } from "@/server/services/EmailAdapter";
 import { serviceRegistrations } from "@/server/services/registrations";
+import { SecretKeyError } from "@/server/services/SecretService";
 import { onShutdown } from "@/server/shutdown";
 
 function getContainerFromEnv() {
@@ -47,6 +48,9 @@ function getContainerFromEnv() {
           connectionUrl: env.EMAIL_CONNECTION_URL,
         }),
     ).singleton(),
+    secretCipher: asValue(
+      new CredentialCipher(env.SECRETS_ENCRYPTION_KEY, "agent-secrets"),
+    ),
     modelCredentials: asFunction(
       (deps: Cradle) =>
         new PostgresCredentialStore(
@@ -70,21 +74,38 @@ function getContainerFromEnv() {
 
 const container = getContainerFromEnv();
 let shutdownHookAdded = false;
+let secretsChecked: Promise<void> | undefined;
 
-const containerInjectionMiddleware = createMiddleware().server(({ next }) => {
-  if (!shutdownHookAdded) {
-    shutdownHookAdded = true;
-    onShutdown(container.cradle.logger, async () => {
-      try {
-        await container.cradle.agentSessions.close();
-      } finally {
-        await container.cradle.runner.close();
-      }
-    });
-  }
-  void container.cradle.agentSessions.resumeInterruptedIfDue();
-  return next({ context: { container } });
-});
+const containerInjectionMiddleware = createMiddleware().server(
+  async ({ next }) => {
+    if (!shutdownHookAdded) {
+      shutdownHookAdded = true;
+      onShutdown(container.cradle.logger, async () => {
+        try {
+          await container.cradle.agentSessions.close();
+        } finally {
+          await container.cradle.runner.close();
+        }
+      });
+    }
+    secretsChecked ??= container.cradle.secrets
+      .loadRedactions()
+      .catch((error: unknown) => {
+        if (error instanceof SecretKeyError) {
+          container.cradle.logger.fatal(
+            error,
+            "The stored secrets cannot be read. Check SECRETS_ENCRYPTION_KEY",
+          );
+          process.exit(1);
+        }
+        secretsChecked = undefined;
+        throw error;
+      });
+    await secretsChecked;
+    void container.cradle.agentSessions.resumeInterruptedIfDue();
+    return next({ context: { container } });
+  },
+);
 
 const localeMiddleware = createMiddleware().server(async ({ next }) => {
   const locale = handleRequestLocaleCookies();

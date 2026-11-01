@@ -44,6 +44,14 @@ test.describe("Accessibility", () => {
     ).toBeVisible();
     await expectNoViolations(page);
 
+    await page.goto("/settings/secrets");
+    await page.getByRole("button", { name: "New secret" }).click();
+    await expect(
+      page.getByRole("dialog", { name: "New secret" }),
+    ).toBeVisible();
+    await expectNoViolations(page);
+    await page.keyboard.press("Escape");
+
     await sidebarTrigger(page).click();
     await expectNoViolations(page);
 

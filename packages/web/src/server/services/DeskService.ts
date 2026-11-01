@@ -199,13 +199,23 @@ export class DeskService {
       memory,
       lead,
       subagents,
+      secrets,
+      secretsLead,
     } = this.deps.agentExtensions;
     const configured = await this.deps.agentSessions.configure(sessionId, {
       model: tierModel(agent.tier),
       extensions:
         agent.slug === LEAD_SLUG
-          ? [CodingTools, agentTools, memory, lead, subagents]
-          : [CodingTools, agentTools, memory, subagents],
+          ? [
+              CodingTools,
+              agentTools,
+              memory,
+              lead,
+              secrets,
+              secretsLead,
+              subagents,
+            ]
+          : [CodingTools, agentTools, memory, secrets, subagents],
     });
     if (configured.isOk()) this.#configured.add(sessionId);
     return configured;

@@ -7,7 +7,6 @@ import {
 
 const VERSION = "v1";
 const ALGORITHM = "aes-256-gcm";
-const KEY_INFO = "model-credentials";
 const IV_BYTES = 12;
 
 export class CredentialUnreadableError extends Error {
@@ -20,9 +19,9 @@ export class CredentialUnreadableError extends Error {
 export class CredentialCipher {
   readonly #key: Buffer;
 
-  constructor(secret: string) {
+  constructor(secret: string | Buffer, info = "model-credentials") {
     this.#key = Buffer.from(
-      hkdfSync("sha256", secret, Buffer.alloc(0), KEY_INFO, 32),
+      hkdfSync("sha256", secret, Buffer.alloc(0), info, 32),
     );
   }
 

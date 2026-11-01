@@ -10,6 +10,7 @@ import {
   type ToolExecutionApi,
   type ToolExecutionResult,
 } from "@earendil-works/pi-durable";
+import { CodingTools } from "@earendil-works/pi-durable/tools";
 import type * as z from "zod";
 
 import {
@@ -30,6 +31,7 @@ import type {
 } from "@/server/services/AgentService";
 
 import { createMemoryExtension, MEMORY_WRITE_TOOLS } from "./memoryExtension";
+import { createSecretsExtensions } from "./secretsExtension";
 import { sessionAgent } from "./sessionAgent";
 import { failure, json } from "./toolResults";
 
@@ -38,9 +40,11 @@ export type AgentExtensions = {
   memory: Extension;
   lead: Extension;
   subagents: Extension;
+  secrets: Extension;
+  secretsLead: Extension;
 };
 
-type Deps = Pick<Cradle, "agents" | "memory">;
+type Deps = Pick<Cradle, "agents" | "memory" | "secrets">;
 
 const TierSchema = Type.Union(
   ModelTierName.options.map((tier) => Type.Literal(tier)),
@@ -173,14 +177,24 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
     name: "agent-lead",
     tools: [listAgents, createAgent, updateAgent, archiveAgent, reviveAgent],
   });
+  const subagentExtension = createSubagentExtension({
+    withheld: () => [agentExtension, leadExtension, secrets.secretsLead],
+    withheldTools: () => MEMORY_WRITE_TOOLS,
+  });
+  const toolNames = [
+    CodingTools,
+    agentExtension,
+    memoryExtension,
+    leadExtension,
+    subagentExtension,
+  ].flatMap((extension) => (extension.tools ?? []).map((tool) => tool.name));
+  const secrets = createSecretsExtensions(deps, toolNames);
   return {
     agent: agentExtension,
     memory: memoryExtension,
     lead: leadExtension,
-    subagents: createSubagentExtension({
-      withheld: () => [agentExtension, leadExtension],
-      withheldTools: () => MEMORY_WRITE_TOOLS,
-    }),
+    subagents: subagentExtension,
+    ...secrets,
   };
 }
 

@@ -37,6 +37,20 @@ const envSchema = z.object({
     { message: "Must be an email or 'Name <email>' address" },
   ),
   AUTH_SECRET: z.string().min(32),
+  SECRETS_ENCRYPTION_KEY: z
+    .string({ error: "SECRETS_ENCRYPTION_KEY must be set" })
+    .transform((value, context) => {
+      const key = Buffer.from(value.trim(), "base64");
+      if (!/^[A-Za-z0-9+/]+={0,2}$/.test(value.trim()) || key.length !== 32) {
+        context.addIssue({
+          code: "custom",
+          message: "SECRETS_ENCRYPTION_KEY must be the base64 of 32 bytes",
+          input: "",
+        });
+        return z.NEVER;
+      }
+      return key;
+    }),
   // Only test suites should ever turn this off.
   AUTH_RATE_LIMIT: z
     .enum(["true", "false"])

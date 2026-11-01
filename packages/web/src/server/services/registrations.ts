@@ -10,6 +10,7 @@ import { MemoryService } from "@/server/services/MemoryService";
 import { MessageLogService } from "@/server/services/MessageLogService";
 import { ModelProvidersService } from "@/server/services/ModelProvidersService";
 import { ModelTiersService } from "@/server/services/ModelTiersService";
+import { SecretService } from "@/server/services/SecretService";
 import { SubscriptionSignInService } from "@/server/services/SubscriptionSignInService";
 
 export const serviceRegistrations: NameAndRegistrationPair<Cradle> = {
@@ -23,4 +24,5 @@ export const serviceRegistrations: NameAndRegistrationPair<Cradle> = {
   agentExtensions: asFunction(createAgentExtensions).singleton(),
   messageLog: asClass(MessageLogService).singleton(),
   memory: asClass(MemoryService).singleton(),
+  secrets: asClass(SecretService).singleton(),
 };

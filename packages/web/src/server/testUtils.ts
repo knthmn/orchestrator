@@ -64,6 +64,9 @@ export function useTestDependencies() {
             connectionUrl: emailConnectionUrl,
           }),
       ).singleton(),
+      secretCipher: asValue(
+        new CredentialCipher(Buffer.alloc(32, 1), "agent-secrets"),
+      ),
       modelCredentials: asFunction(
         (deps: Cradle) =>
           new PostgresCredentialStore(

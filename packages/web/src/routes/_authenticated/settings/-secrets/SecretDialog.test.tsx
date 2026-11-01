@@ -1,0 +1,104 @@
+import { createTanstackQueryUtils } from "@orpc/tanstack-query";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import type { ReactNode } from "react";
+import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+
+import { ComponentTestingProvider } from "@/components/testUtils";
+import type { AgentDto } from "@/definitions/agent.defn";
+import type { SecretDto } from "@/definitions/secret.defn";
+
+const fake = vi.hoisted(() => ({
+  client: {
+    secrets: { list: vi.fn(), create: vi.fn(), update: vi.fn() },
+  },
+}));
+
+vi.mock("@/lib/orpc", () => ({
+  client: fake.client,
+  orpc: createTanstackQueryUtils(fake.client as never),
+}));
+
+const { SecretDialog } = await import("./SecretDialog");
+
+const ann = agent("00000000-0000-4000-8000-0000000000a1", "Ann");
+const bob = agent("00000000-0000-4000-8000-0000000000b2", "Bob");
+
+function agent(id: string, name: string): AgentDto {
+  return {
+    id,
+    name,
+    slug: name.toLowerCase(),
+    role: "",
+    instructions: "",
+    tier: "medium",
+    isLead: false,
+    archivedAt: null,
+    createdAt: new Date(),
+  };
+}
+
+const secret: SecretDto = {
+  id: "00000000-0000-4000-8000-000000000001",
+  key: "github",
+  description: "GitHub token",
+  valueSetAt: null,
+  agentIds: [ann.id],
+  createdAt: new Date(),
+};
+
+function renderWithProviders(node: ReactNode) {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <ComponentTestingProvider>{node}</ComponentTestingProvider>
+    </QueryClientProvider>,
+  );
+}
+
+beforeEach(() => {
+  fake.client.secrets.update.mockReset();
+  fake.client.secrets.update.mockResolvedValue(secret);
+});
+
+describe("SecretDialog", () => {
+  it("sends only the grants the user changed", async () => {
+    const user = userEvent.setup();
+    const onSaved = vi.fn();
+    renderWithProviders(
+      <SecretDialog
+        secret={secret}
+        agents={[ann, bob]}
+        onSaved={onSaved}
+        onClose={vi.fn()}
+      />,
+    );
+
+    await user.clear(screen.getByLabelText("Description"));
+    await user.type(screen.getByLabelText("Description"), "Token");
+    await user.click(screen.getByRole("button", { name: "Save secret" }));
+    await waitFor(() => {
+      expect(onSaved).toHaveBeenCalledWith("github");
+    });
+    expect(fake.client.secrets.update.mock.calls[0]?.[0]).toEqual({
+      secretId: secret.id,
+      description: "Token",
+      grant: [],
+      revoke: [],
+    });
+
+    await user.click(screen.getByRole("checkbox", { name: "Bob" }));
+    await user.click(screen.getByRole("checkbox", { name: "Ann" }));
+    await user.click(screen.getByRole("button", { name: "Save secret" }));
+    await waitFor(() => {
+      expect(fake.client.secrets.update).toHaveBeenCalledTimes(2);
+    });
+    expect(fake.client.secrets.update.mock.calls[1]?.[0]).toMatchObject({
+      grant: [bob.id],
+      revoke: [ann.id],
+    });
+  });
+});

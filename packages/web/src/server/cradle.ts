@@ -2,6 +2,7 @@ import type { Logger } from "pino";
 
 import type { AgentExtensions } from "@/server/agents/agentExtensions";
 import type { Runner } from "@/server/machines/Runner";
+import type { CredentialCipher } from "@/server/models/CredentialCipher";
 import type { PostgresCredentialStore } from "@/server/models/PostgresCredentialStore";
 import type { AgentService } from "@/server/services/AgentService";
 import type { AgentSessionService } from "@/server/services/AgentSessionService";
@@ -12,6 +13,7 @@ import type { MemoryService } from "@/server/services/MemoryService";
 import type { MessageLogService } from "@/server/services/MessageLogService";
 import type { ModelProvidersService } from "@/server/services/ModelProvidersService";
 import type { ModelTiersService } from "@/server/services/ModelTiersService";
+import type { SecretService } from "@/server/services/SecretService";
 import type { SubscriptionSignInService } from "@/server/services/SubscriptionSignInService";
 
 import type { Auth } from "./auth";
@@ -36,4 +38,6 @@ export type Cradle = {
   messageLog: MessageLogService;
   memory: MemoryService;
   runner: Runner;
+  secretCipher: CredentialCipher;
+  secrets: SecretService;
 };

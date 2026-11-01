@@ -1,0 +1,264 @@
+import type { SubmissionRecord } from "@earendil-works/pi-durable";
+import { isNotNull, sql } from "drizzle-orm";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  it,
+} from "vite-plus/test";
+
+import type { Cradle } from "@/server/cradle";
+import { agentTable } from "@/server/database/agent.schema";
+import { secretTable } from "@/server/database/secret.schema";
+import { newAgentProcess } from "@/server/testAgents";
+import {
+  chatMessages,
+  type FakeEndpoint,
+  type FakeToolCall,
+  lastToolResult,
+  lastUserText,
+  startFakeEndpoint,
+  systemText,
+  useEndpointAsMediumTier,
+} from "@/server/testFakeEndpoint";
+import { useTestDependencies } from "@/server/testUtils";
+
+const from = { type: "user", userId: "user-1", name: "Ann" } as const;
+const VALUE = "ghp_very_secret_value";
+
+const script = new Map<string, FakeToolCall[]>();
+
+describe("secrets extension", () => {
+  const { getContainer } = useTestDependencies();
+  const processes: ReturnType<typeof newAgentProcess>[] = [];
+  let endpoint: FakeEndpoint;
+  const toolResults: string[] = [];
+
+  beforeAll(async () => {
+    endpoint = await startFakeEndpoint({
+      answer: (body) => {
+        const answersTool = chatMessages(body).at(-1)?.role === "tool";
+        const result = answersTool ? lastToolResult(body) : undefined;
+        const asked = lastUserText(body);
+        const calls = script.get(asked);
+        if (calls !== undefined && result === undefined) {
+          return { toolCalls: calls };
+        }
+        if (result !== undefined) toolResults.push(result);
+        return `Done: ${asked}`;
+      },
+    });
+    await useEndpointAsMediumTier(getContainer().cradle, endpoint);
+  });
+
+  afterEach(async () => {
+    script.clear();
+    toolResults.length = 0;
+    await Promise.all(processes.splice(0).map((process) => process.close()));
+    const { database } = getContainer().cradle;
+    await database.delete(secretTable).where(isNotNull(secretTable.id));
+    await database.delete(agentTable).where(isNotNull(agentTable.id));
+  });
+
+  afterAll(async () => {
+    await endpoint.close();
+  });
+
+  function newProcess(): Cradle {
+    const process = newAgentProcess(getContainer().cradle);
+    processes.push(process);
+    return process.cradle;
+  }
+
+  async function ask(cradle: Cradle, agentId: string, content: string) {
+    const controller = new AbortController();
+    const stream = (
+      await cradle.desks.events(agentId, controller.signal)
+    )._unsafeUnwrap();
+    const sent = (
+      await cradle.desks.send(agentId, {
+        content,
+        requestId: `${agentId}-${content}`,
+        from,
+      })
+    )._unsafeUnwrap();
+    for await (const batch of stream) {
+      const settled = batch.find(
+        (event): event is { type: "submission"; record: SubmissionRecord } =>
+          event.type === "submission" &&
+          event.record.id === sent.submissionId &&
+          (event.record.status === "done" ||
+            event.record.status === "unanswered"),
+      );
+      if (settled !== undefined) {
+        controller.abort();
+        return settled.record;
+      }
+    }
+    throw new Error("The event stream ended");
+  }
+
+  const offeredTools = (body: unknown) =>
+    ((body as { tools?: { function: { name: string } }[] }).tools ?? []).map(
+      (tool) => tool.function.name,
+    );
+
+  async function storedText(cradle: Cradle): Promise<string> {
+    const tables = [
+      "durable_entry",
+      "durable_task",
+      "durable_document",
+      "durable_document_revision",
+    ];
+    const rows = await Promise.all(
+      tables.map((table) =>
+        cradle.database.execute(
+          sql.raw(`SELECT row_to_json(t)::text AS row FROM "${table}" t`),
+        ),
+      ),
+    );
+    return JSON.stringify(rows.map((result) => result.rows));
+  }
+
+  async function devWithSecret(cradle: Cradle) {
+    const dev = (
+      await cradle.agents.create({
+        name: "Dev",
+        role: "",
+        instructions: "",
+        tier: "medium",
+      })
+    )._unsafeUnwrap();
+    const secret = (
+      await cradle.secrets.create({
+        key: "github",
+        description: "GitHub token",
+        agentIds: [dev.id],
+      })
+    )._unsafeUnwrap();
+    await cradle.secrets.setValue(secret.id, VALUE);
+    return { dev, secret };
+  }
+
+  it("gives a command a granted secret and keeps the value out of storage and the model", async () => {
+    const cradle = newProcess();
+    const { dev } = await devWithSecret(cradle);
+    script.set("use it", [
+      {
+        name: "bash",
+        arguments: {
+          command: 'echo "token=$GH_TOKEN" && echo "$GH_TOKEN" > token.txt',
+          secrets: { GH_TOKEN: "github" },
+        },
+      },
+    ]);
+    script.set("read it", [{ name: "read", arguments: { path: "token.txt" } }]);
+    script.set("list", [{ name: "list_secrets", arguments: {} }]);
+    await cradle.secrets.create({
+      key: "npm",
+      description: "npm token",
+      agentIds: [],
+    });
+
+    await ask(cradle, dev.id, "use it");
+    await ask(cradle, dev.id, "read it");
+    await ask(cradle, dev.id, "list");
+    await ask(cradle, dev.id, "next");
+
+    expect(toolResults[0]).toContain("token=[secret github]");
+    expect(toolResults[1]).toContain("[secret github]");
+    expect(toolResults[2]).toContain("Key: github");
+    expect(toolResults[2]).not.toContain("npm");
+    expect(JSON.stringify(endpoint.bodies)).not.toContain(VALUE);
+    expect(await storedText(cradle)).not.toContain(VALUE);
+    expect(systemText(endpoint.bodies.at(-1))).toContain("Settings > Secrets");
+    expect(offeredTools(endpoint.bodies.at(-1))).toContain("list_secrets");
+    expect(offeredTools(endpoint.bodies.at(-1))).not.toContain(
+      "declare_secret",
+    );
+    expect(offeredTools(endpoint.bodies.at(-1))).not.toContain(
+      "list_all_secrets",
+    );
+  });
+
+  it("refuses a secret that is not granted, revoked or without a value", async () => {
+    const cradle = newProcess();
+    const { dev, secret } = await devWithSecret(cradle);
+    const run = [
+      {
+        name: "bash",
+        arguments: {
+          command: "echo ran > ran.txt",
+          secrets: { GH_TOKEN: "github" },
+        },
+      },
+    ];
+    script.set("revoked", run);
+    script.set("deleted", run);
+    script.set("unknown", [
+      {
+        name: "bash",
+        arguments: { command: "echo ran", secrets: { X: "npm" } },
+      },
+    ]);
+
+    await cradle.secrets.revoke(secret.id, dev.id);
+    await ask(cradle, dev.id, "revoked");
+    await cradle.secrets.grant(secret.id, dev.id);
+    await cradle.secrets.deleteValue(secret.id);
+    await ask(cradle, dev.id, "deleted");
+    await ask(cradle, dev.id, "unknown");
+    script.set("check", [{ name: "read", arguments: { path: "ran.txt" } }]);
+    await ask(cradle, dev.id, "check");
+
+    expect(toolResults[3]).toMatch(/ENOENT|not found|no such file/i);
+    expect(toolResults[0]).toContain("not granted to you");
+    expect(toolResults[1]).toContain("has no value yet");
+    expect(toolResults[2]).toContain("No secret has the key npm");
+    expect(
+      toolResults.slice(0, 3).every((result) => result.includes("did not run")),
+    ).toBe(true);
+  });
+
+  it("lets the lead declare, grant and revoke secrets", async () => {
+    const cradle = newProcess();
+    const lead = await cradle.agents.lead();
+    const dev = (
+      await cradle.agents.create({
+        name: "Dev",
+        role: "",
+        instructions: "",
+        tier: "medium",
+      })
+    )._unsafeUnwrap();
+    script.set("declare", [
+      {
+        name: "declare_secret",
+        arguments: { key: "npm", description: "npm publish token" },
+      },
+    ]);
+    script.set("grant", [
+      { name: "grant_secret", arguments: { key: "npm", agent: "dev" } },
+    ]);
+    script.set("revoke", [
+      { name: "revoke_secret", arguments: { key: "npm", agent: "lead" } },
+    ]);
+    script.set("list", [{ name: "list_all_secrets", arguments: {} }]);
+
+    await ask(cradle, lead.id, "declare");
+    await ask(cradle, lead.id, "grant");
+    await ask(cradle, lead.id, "revoke");
+    await ask(cradle, lead.id, "list");
+
+    const npm = (await cradle.secrets.getByKey("npm"))._unsafeUnwrap();
+    expect(npm.description).toBe("npm publish token");
+    expect(npm.agentIds).toEqual([dev.id]);
+    expect(toolResults[0]).toContain("Settings > Secrets");
+    expect(toolResults.at(-1)).toContain("Granted to: dev");
+    expect(
+      cradle.agentExtensions.secretsLead.tools?.map((tool) => tool.name),
+    ).not.toContain("list_secrets");
+  });
+});

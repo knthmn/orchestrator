@@ -22,6 +22,7 @@ interface SettingsPage {
 
 const settingsPages: SettingsPage[] = [
   { to: "/settings/models", label: msg`Model providers` },
+  { to: "/settings/secrets", label: msg`Secrets` },
 ];
 
 function SettingsLayout() {

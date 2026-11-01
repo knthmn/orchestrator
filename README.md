@@ -60,18 +60,19 @@ The application can be accessed on <http://localhost:3000/>. Emails are sent to 
 
 The server validates its environment at startup (`packages/web/src/env.ts` and `packages/web/src/shared-env.ts`):
 
-| Variable               | Required      | Description                                                                                          |
-| ---------------------- | ------------- | ---------------------------------------------------------------------------------------------------- |
-| `VITE_ORIGIN`          | Yes           | Public origin of the application, read at build time                                                 |
-| `DATABASE_URL`         | Yes           | PostgreSQL connection URL                                                                            |
-| `DATA_DIR`             | Yes           | Folder for server data, such as Claude Code config folders and agent machines. `data` in development |
-| `CLAUDE_PATH`          | No            | Path of the Claude Code `claude` program. `claude` from `PATH` by default                            |
-| `EMAIL_CONNECTION_URL` | Yes           | `smtp://` or `smtps://` URL, or `ses://<region>` for Amazon SES                                      |
-| `SYSTEM_EMAIL_FROM`    | Yes           | Sender address, either `no-reply@example.com` or `Name <no-reply@example.com>`                       |
-| `AUTH_SECRET`          | Yes           | Better Auth secret, at least 32 characters. Also encrypts stored model credentials                   |
-| `TRUSTED_PROXIES`      | In production | Comma-separated IPs or CIDRs of reverse proxies whose client IP headers are trusted                  |
-| `AUTH_RATE_LIMIT`      | No            | Set to `false` to turn off auth rate limiting. Only test suites should do this                       |
-| `LOG_LEVEL`            | No            | Pino log level, `info` by default                                                                    |
+| Variable                 | Required      | Description                                                                                                                         |
+| ------------------------ | ------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `VITE_ORIGIN`            | Yes           | Public origin of the application, read at build time                                                                                |
+| `DATABASE_URL`           | Yes           | PostgreSQL connection URL                                                                                                           |
+| `DATA_DIR`               | Yes           | Folder for server data, such as Claude Code config folders and agent machines. `data` in development                                |
+| `CLAUDE_PATH`            | No            | Path of the Claude Code `claude` program. `claude` from `PATH` by default                                                           |
+| `EMAIL_CONNECTION_URL`   | Yes           | `smtp://` or `smtps://` URL, or `ses://<region>` for Amazon SES                                                                     |
+| `SYSTEM_EMAIL_FROM`      | Yes           | Sender address, either `no-reply@example.com` or `Name <no-reply@example.com>`                                                      |
+| `AUTH_SECRET`            | Yes           | Better Auth secret, at least 32 characters. Also encrypts stored model credentials                                                  |
+| `SECRETS_ENCRYPTION_KEY` | Yes           | Base64 of 32 random bytes, for example `openssl rand -base64 32`. Encrypts agent secrets. If it is lost, the stored values are lost |
+| `TRUSTED_PROXIES`        | In production | Comma-separated IPs or CIDRs of reverse proxies whose client IP headers are trusted                                                 |
+| `AUTH_RATE_LIMIT`        | No            | Set to `false` to turn off auth rate limiting. Only test suites should do this                                                      |
+| `LOG_LEVEL`              | No            | Pino log level, `info` by default                                                                                                   |
 
 ### Model providers
 
@@ -140,7 +141,7 @@ What the agent sees:
 Files anywhere in the VM, including `/tmp` and `/root`, survive stops and restarts. Running processes end when the machine stops.
 
 - **Lifecycle:** a machine starts on the first tool call. It saves its disk and stops after `idleStopMinutes` without a tool call, and when the server stops on `SIGINT`, `SIGTERM` or `SIGHUP`. The disk is saved only then: if the server or the VM crashes, changes to `/` since the last stop are lost. `/work` and mounts are host folders and keep every change. One server process at a time can run the machines of a `DATA_DIR`.
-- **Network:** the VM reaches HTTP and HTTPS on public addresses. Gondolin blocks loopback, private and link-local addresses, so the VM cannot reach the host's services, except the ones listed in `services`. Other TCP protocols, such as SSH, and UDP other than DNS do not work. The agent can clone public repositories over HTTPS, but has no git credentials.
+- **Network:** the VM reaches HTTP and HTTPS on public addresses. Gondolin blocks loopback, private and link-local addresses, so the VM cannot reach the host's services, except the ones listed in `services`. Other TCP protocols, such as SSH, and UDP other than DNS do not work. The agent can clone public repositories over HTTPS. For private repositories, it needs a token granted as a secret (see Agent secrets).
 - **Images:** a saved disk keeps the image it was made from. To move an agent to a new image, stop the server and delete the agent's `root.qcow2`. This removes everything the agent installed outside `/work`. If the image folder of a saved disk was deleted, the server moves the disk to `root.qcow2.orphaned` and starts the machine from the current image.
 - **Socket paths:** on Linux, the VM sockets go to `$DATA_DIR/machines/tmp`, so `DATA_DIR` can be at most 56 bytes long. The server sets `TMPDIR` to that folder.
 
@@ -204,6 +205,18 @@ Memory is a list of entries that all agents share, managed under Memory (`/memor
 - Agents search memory with the `memory_search` tool, which uses PostgreSQL full-text search (English). Memory is not in the system prompt.
 - Agents add, update and remove entries with `memory_add`, `memory_update` and `memory_remove`. Any agent can change any entry; the last write wins.
 - In the dashboard you search, add, edit and delete entries.
+
+### Agent secrets
+
+Secrets are credentials, such as API tokens, that agents use in their commands. Manage them under Settings > Secrets (`/settings/secrets`).
+
+- A secret has a **key** that never changes, such as `github`, a description, an optional value, and the agents that may use it. The value is stored encrypted with `SECRETS_ENCRYPTION_KEY` and is never shown again after it is saved.
+- **The lead** lists all secrets with `list_all_secrets`, and can declare secrets and grant or revoke them for agents with its `declare_secret`, `grant_secret` and `revoke_secret` tools, without your approval. Only you enter values, in Settings.
+- **Every agent** lists the secrets granted to it with `list_secrets`, and gives a command secrets with the `secrets` parameter of `bash`: `{"GH_TOKEN": "github"}` sets `GH_TOKEN` for that command only. A key that is not granted or has no value fails the call before the command runs. Git and `gh` credentials are secrets like any other.
+- Grants and values are read on each command, so a change applies to the next command, without restarting the machine.
+- **Redaction:** the output of every tool replaces each stored value with `[secret KEY]` before it is stored or sent to the model. Values that were replaced or deleted stay redacted until the server restarts. Redaction matches exact text only: encoded or changed values pass through, and copies that a command writes in the machine stay there.
+- Before it answers its first request, the server checks that it can decrypt the stored values, and exits if `SECRETS_ENCRYPTION_KEY` is wrong. With no stored values, a wrong key cannot be noticed. A missing or malformed key stops it at startup.
+- Because redaction covers the values of all secrets, an agent can find a short or guessable value it is not granted by printing candidates and watching for `[secret KEY]`. Store random tokens, not PINs or reused passwords. Leading and trailing spaces of a value are removed.
 
 ## Development
 

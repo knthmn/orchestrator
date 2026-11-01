@@ -17,6 +17,7 @@ export function newAgentProcess(base: Cradle) {
     runner: asValue(base.runner),
     modelProviders: asValue(base.modelProviders),
     modelTiers: asValue(base.modelTiers),
+    secretCipher: asValue(base.secretCipher),
   });
   const { cradle } = container;
   return {

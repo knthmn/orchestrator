@@ -1,4 +1,5 @@
 import { type ChildProcess, spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -67,6 +68,7 @@ try {
     EMAIL_CONNECTION_URL: mailpitUrl.smtp,
     SYSTEM_EMAIL_FROM: "test@example.com",
     AUTH_SECRET: nanoid(32),
+    SECRETS_ENCRYPTION_KEY: randomBytes(32).toString("base64"),
     AUTH_RATE_LIMIT: "false",
     TRUSTED_PROXIES: "127.0.0.1",
   };

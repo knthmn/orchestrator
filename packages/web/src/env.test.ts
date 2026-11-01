@@ -8,7 +8,14 @@ const required = {
   EMAIL_CONNECTION_URL: "smtp://localhost:1025",
   SYSTEM_EMAIL_FROM: "test@example.com",
   AUTH_SECRET: "a-test-secret-that-is-long-enough-0123",
+  SECRETS_ENCRYPTION_KEY: Buffer.alloc(32, 7).toString("base64"),
 };
+
+function stub(overrides: Record<string, string | undefined>) {
+  for (const [name, value] of Object.entries({ ...required, ...overrides })) {
+    vi.stubEnv(name, value);
+  }
+}
 
 describe("getServerEnv", () => {
   afterEach(() => {
@@ -29,5 +36,22 @@ describe("getServerEnv", () => {
     }
 
     expect(() => getServerEnv()).toThrow(/DATA_DIR/);
+  });
+
+  it("reads SECRETS_ENCRYPTION_KEY as 32 bytes", () => {
+    stub({});
+
+    expect(getServerEnv().SECRETS_ENCRYPTION_KEY).toEqual(Buffer.alloc(32, 7));
+  });
+
+  it.each([
+    ["missing", undefined],
+    ["not base64", "not base64!"],
+    ["too short", Buffer.alloc(16).toString("base64")],
+    ["too long", Buffer.alloc(33).toString("base64")],
+  ])("rejects a %s SECRETS_ENCRYPTION_KEY", (_case, value) => {
+    stub({ SECRETS_ENCRYPTION_KEY: value });
+
+    expect(() => getServerEnv()).toThrow(/SECRETS_ENCRYPTION_KEY/);
   });
 });

@@ -95,6 +95,8 @@ export class AgentSessionService {
     this.#registry.install(deps.agentExtensions.memory);
     this.#registry.install(deps.agentExtensions.lead);
     this.#registry.install(deps.agentExtensions.subagents);
+    this.#registry.install(deps.agentExtensions.secrets);
+    this.#registry.install(deps.agentExtensions.secretsLead);
   }
 
   async create(options: AgentSessionOptions = {}): Promise<string> {
