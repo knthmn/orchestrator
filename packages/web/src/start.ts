@@ -88,6 +88,7 @@ const startTriggerScheduler = createServerOnlyFn(() => {
 if (typeof window === "undefined") startTriggerScheduler();
 let shutdownHookAdded = false;
 let secretsChecked: Promise<void> | undefined;
+let skillsStarted: Promise<void> | undefined;
 
 const containerInjectionMiddleware = createMiddleware().server(
   async ({ next }) => {
@@ -98,7 +99,11 @@ const containerInjectionMiddleware = createMiddleware().server(
         try {
           await container.cradle.agentSessions.close();
         } finally {
-          await container.cradle.runner.close();
+          try {
+            await container.cradle.skills.flush();
+          } finally {
+            await container.cradle.runner.close();
+          }
         }
       });
     }
@@ -116,7 +121,15 @@ const containerInjectionMiddleware = createMiddleware().server(
         throw error;
       });
     await secretsChecked;
-    void container.cradle.agentSessions.resumeInterruptedIfDue();
+    skillsStarted ??= container.cradle.skills
+      .start()
+      .catch((error: unknown) => {
+        skillsStarted = undefined;
+        container.cradle.logger.error(error, "The skills did not load");
+      });
+    void skillsStarted.then(() =>
+      container.cradle.agentSessions.resumeInterruptedIfDue(),
+    );
     return next({ context: { container } });
   },
 );

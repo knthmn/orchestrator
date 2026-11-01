@@ -11,6 +11,7 @@ import { MessageLogService } from "@/server/services/MessageLogService";
 import { ModelProvidersService } from "@/server/services/ModelProvidersService";
 import { ModelTiersService } from "@/server/services/ModelTiersService";
 import { SecretService } from "@/server/services/SecretService";
+import { SkillService } from "@/server/services/SkillService";
 import { SubscriptionSignInService } from "@/server/services/SubscriptionSignInService";
 import { TriggerScheduler } from "@/server/services/TriggerScheduler";
 import { TriggerService } from "@/server/services/TriggerService";
@@ -29,4 +30,5 @@ export const serviceRegistrations: NameAndRegistrationPair<Cradle> = {
   secrets: asClass(SecretService).singleton(),
   triggers: asClass(TriggerService).singleton(),
   triggerScheduler: asClass(TriggerScheduler).singleton(),
+  skills: asClass(SkillService).singleton(),
 };

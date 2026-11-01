@@ -24,7 +24,7 @@ import {
   machineEnv,
 } from "./machineEnv.ts";
 import { type MachinePaths, ownerPaths } from "./paths.ts";
-import type { Runner } from "./Runner.ts";
+import type { Runner, SharedMount } from "./Runner.ts";
 
 export type Leftovers = {
   claim: () => number | undefined;
@@ -49,6 +49,7 @@ type OwnedMachine = { machine: Machine; connection: MachineConnection };
 
 export class GondolinRunner implements Runner {
   readonly #machines = new Map<string, OwnedMachine>();
+  readonly #sharedMounts = new Map<string, SharedMount>();
   #driver: MachineDriver | undefined;
   #claimed = false;
   #closing: Promise<void> | undefined;
@@ -58,6 +59,10 @@ export class GondolinRunner implements Runner {
   public env(owner: string, cwd: string): ExecutionEnv {
     const { machine, connection } = this.#machine(owner);
     return machineEnv(machine, connection, `machine:${owner}`, cwd);
+  }
+
+  public setSharedMount(guestPath: string, mount: SharedMount): void {
+    this.#sharedMounts.set(guestPath, mount);
   }
 
   public async stop(owner: string): Promise<void> {
@@ -96,6 +101,7 @@ export class GondolinRunner implements Runner {
           platform: "linux",
           arch: machineArch(),
         }),
+      sharedMounts: () => this.#sharedMounts,
       beforeBoot: () => {
         this.#claimDataDir();
       },

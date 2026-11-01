@@ -234,6 +234,17 @@ Triggers wake agents with a message on their desk. Manage them under Triggers (`
 - **Agents** manage the triggers that target them with `create_trigger`, `update_trigger`, `list_triggers`, `delete_trigger`, `test_trigger` (a dry run that delivers nothing), `list_trigger_runs` and `get_trigger_run`. A trigger that an agent creates targets only that agent. Any agent can set the allowed hosts and grant any secret to its triggers, without your approval.
 - The scheduler starts with the server. In development, Vite loads the server code on the first request, so schedules start after the first page load.
 
+### Skills
+
+Skills are procedures that every agent can use, managed under Skills (`/skills`). A skill is a folder with a `SKILL.md` in the [Agent Skills](https://agentskills.io) format, front matter with `name` (equal to the folder name) and `description`, then the steps, and any other files, such as scripts.
+
+- **Storage:** each skill is one row of the `skill` table. At start, the server writes every skill to `$DATA_DIR/skills/<name>/` and removes other folders there. Run `drizzle-kit push` once to create the table.
+- **In the machines:** every machine mounts `$DATA_DIR/skills` at `/skills`, read-write. Agents read and write skills with their normal file tools. About 500 ms after the last write in a skill folder, the server reads the whole folder and saves it: a new or changed skill, or a delete when the folder is gone. The last save wins. Writes in a folder that the server has not saved yet are lost if the server crashes; on `SIGINT` or `SIGTERM` they are saved. Symbolic links cannot be created in `/skills`, and the server never follows one when it reads a skill.
+- **Limits:** a folder name has lowercase letters, digits and single hyphens, at most 64 characters, and a skill is at most 1 MiB and 1000 files and folders. Only folders are kept: a loose file in `/skills` is reported and removed at the next start. A folder that breaks these rules is not saved; agents see why in their prompt, and the Skills page lists it under "Folders not saved". Files that are not UTF-8 text are stored as base64. `machines.json` mounts cannot use `/skills`.
+- **Prompt:** each desk's system prompt has a `skills` section with the name, description and `SKILL.md` path of every skill, and how to save a new one. A skill with a missing or invalid front matter is still saved and listed with its problem. Changes apply from the next model request.
+- **Dashboard:** the Skills page lists the skills, creates one from a template, edits its text files, and deletes it. Other files are listed only. A save replaces only the files you edited. Changes reach running machines at once. The server prepares folder changes in `$DATA_DIR/skills-staging`, outside the mount.
+- Files changed in `$DATA_DIR/skills` on the host, outside a machine and the dashboard, are overwritten at the next start. Skills have no versions.
+
 ## Development
 
 ### Internationalization

@@ -90,6 +90,7 @@ describe("readMachineSettings", () => {
     "/",
     "/work",
     "/work/sub",
+    "/skills",
     "/etc",
     "/tmp/x",
     "/root",

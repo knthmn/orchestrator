@@ -170,6 +170,50 @@ describe.skipIf(!enabled)("machines on real VMs", () => {
   );
 
   it(
+    "reports writes in a shared mount and shows host changes",
+    async () => {
+      const skillsDir = join(dataDir, "skills");
+      await mkdir(skillsDir);
+      const writes: [string, string][] = [];
+      const shared = newRunner();
+      shared.setSharedMount("/skills", {
+        hostPath: skillsDir,
+        onWrite: (owner, path) => {
+          writes.push([owner, path]);
+        },
+      });
+      try {
+        const env = shared.env("agent-s", "/work");
+        await run(
+          env,
+          "mkdir -p /skills/deploy && echo steps > /skills/deploy/SKILL.md",
+        );
+        expect(
+          await readFile(join(skillsDir, "deploy", "SKILL.md"), "utf8"),
+        ).toBe("steps\n");
+        expect(writes).toContainEqual(["agent-s", "/deploy/SKILL.md"]);
+        const link = await run(
+          env,
+          "ln -s /etc/passwd /skills/deploy/link 2>&1; echo $?",
+        );
+        expect(link.output).not.toMatch(/^0$/m);
+        expect(existsSync(join(skillsDir, "deploy", "link"))).toBe(false);
+
+        await writeFile(
+          join(skillsDir, "deploy", "SKILL.md"),
+          "from the host\n",
+        );
+        await mkdir(join(skillsDir, "other"));
+        const seen = await run(env, "cat /skills/deploy/SKILL.md; ls /skills");
+        expect(seen.output).toBe("from the host\ndeploy\nother\n");
+      } finally {
+        await shared.close();
+      }
+    },
+    timeout,
+  );
+
+  it(
     "reaches public HTTPS but not the host's private addresses",
     async () => {
       const env = runner.env("agent-a", "/work");

@@ -2,9 +2,13 @@ export type MachineBootSource =
   | { kind: "image"; imageDir: string }
   | { kind: "checkpoint"; path: string; imageDir: string };
 
-export type MachineMounts = Readonly<
-  Record<string, { hostPath: string; readOnly: boolean }>
->;
+export type MachineMount = {
+  hostPath: string;
+  readOnly: boolean;
+  onWrite?: (path: string) => void;
+};
+
+export type MachineMounts = Readonly<Record<string, MachineMount>>;
 
 export type MachineVmSettings = {
   memory: string;

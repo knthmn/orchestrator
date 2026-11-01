@@ -344,6 +344,9 @@ importers:
       undici:
         specifier: 8.12.3
         version: 8.12.3
+      yaml:
+        specifier: 2.9.1
+        version: 2.9.1
       zod:
         specifier: 4.5.4
         version: 4.5.4

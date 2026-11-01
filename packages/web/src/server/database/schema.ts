@@ -29,6 +29,7 @@ import {
   secretTable,
   secretTriggerTable,
 } from "./secret.schema";
+import { skillTable } from "./skill.schema";
 import {
   triggerRunTable,
   triggerTable,
@@ -60,6 +61,7 @@ export const schema = {
   trigger: triggerTable,
   triggerTarget: triggerTargetTable,
   triggerRun: triggerRunTable,
+  skill: skillTable,
 };
 
 export const relations = defineRelations(schema, () => ({}));

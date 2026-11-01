@@ -225,6 +225,7 @@ export class DeskService {
     const {
       agent: agentTools,
       memory,
+      skills,
       lead,
       subagents,
       secrets,
@@ -239,13 +240,22 @@ export class DeskService {
               CodingTools,
               agentTools,
               memory,
+              skills,
               lead,
               secrets,
               secretsLead,
               subagents,
               triggers,
             ]
-          : [CodingTools, agentTools, memory, secrets, subagents, triggers],
+          : [
+              CodingTools,
+              agentTools,
+              memory,
+              skills,
+              secrets,
+              subagents,
+              triggers,
+            ],
     });
     if (configured.isOk()) this.#configured.add(sessionId);
     return configured;

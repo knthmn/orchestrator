@@ -12,6 +12,7 @@ import {
   commonProcedure,
 } from "@/server/endpoints/procedure";
 import { secretsRouter } from "@/server/endpoints/secrets.router";
+import { skillsRouter } from "@/server/endpoints/skills.router";
 import { triggersRouter } from "@/server/endpoints/triggers.router";
 
 export const appRouter = {
@@ -32,6 +33,7 @@ export const appRouter = {
   agents: agentsRouter,
   messages: messagesRouter,
   memory: memoryRouter,
+  skills: skillsRouter,
   secrets: secretsRouter,
   triggers: triggersRouter,
 };

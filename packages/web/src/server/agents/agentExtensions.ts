@@ -36,12 +36,14 @@ import type { DeskError, DeskService } from "@/server/services/DeskService";
 import { createMemoryExtension, MEMORY_WRITE_TOOLS } from "./memoryExtension";
 import { createSecretsExtensions } from "./secretsExtension";
 import { sessionAgent } from "./sessionAgent";
+import { createSkillsExtension } from "./skillsExtension";
 import { failure, json, text } from "./toolResults";
 import { createTriggersExtension } from "./triggersExtension";
 
 export type AgentExtensions = {
   agent: Extension;
   memory: Extension;
+  skills: Extension;
   lead: Extension;
   subagents: Extension;
   secrets: Extension;
@@ -51,7 +53,7 @@ export type AgentExtensions = {
 
 type Deps = Pick<
   Cradle,
-  "agents" | "memory" | "secrets" | "triggers" | "desks"
+  "agents" | "memory" | "secrets" | "triggers" | "desks" | "skills"
 >;
 
 const TierSchema = Type.Union(
@@ -257,6 +259,7 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
   return {
     agent: agentExtension,
     memory: memoryExtension,
+    skills: createSkillsExtension(deps),
     lead: leadExtension,
     subagents: subagentExtension,
     triggers,

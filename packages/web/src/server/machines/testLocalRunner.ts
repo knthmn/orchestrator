@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 
-import { AGENT_WORK_PATH, type Runner } from "./Runner.ts";
+import { AGENT_WORK_PATH, type Runner, type SharedMount } from "./Runner.ts";
 
 export class TestLocalRunner implements Runner {
   readonly calls: { owner: string; cwd: string }[] = [];
@@ -22,6 +22,12 @@ export class TestLocalRunner implements Runner {
     return new NodeExecutionEnv({
       cwd: cwd === AGENT_WORK_PATH ? work : cwd,
     });
+  }
+
+  readonly sharedMounts = new Map<string, SharedMount>();
+
+  public setSharedMount(guestPath: string, mount: SharedMount): void {
+    this.sharedMounts.set(guestPath, mount);
   }
 
   readonly stopped: string[] = [];

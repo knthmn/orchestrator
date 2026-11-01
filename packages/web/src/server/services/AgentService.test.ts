@@ -11,6 +11,7 @@ import {
 
 import type { Cradle } from "@/server/cradle";
 import { agentTable } from "@/server/database/agent.schema";
+import { skillTable } from "@/server/database/skill.schema";
 import type { TestLocalRunner } from "@/server/machines/testLocalRunner";
 import { slugify } from "@/server/services/AgentService";
 import { newAgentProcess } from "@/server/testAgents";
@@ -237,6 +238,38 @@ describe("AgentService", () => {
         "You are Web Dev (@web-dev), Implementer for the web app.",
       );
       expect(prompt).toContain("Always run the tests.");
+    });
+
+    it("lists the skills in the prompt from the next request", async () => {
+      const cradle = newProcess();
+      const agent = (await cradle.agents.create(agentInput))._unsafeUnwrap();
+      await ask(cradle, agent.id, "first");
+      expect(systemText(medium.bodies.at(-1))).toContain("(no skills yet)");
+
+      await cradle.database.insert(skillTable).values({
+        name: "deploy",
+        files: {
+          "SKILL.md": {
+            encoding: "utf8",
+            content: "---\nname: deploy\ndescription: Deploy the app.\n---\n",
+          },
+        },
+        updatedByAgentId: null,
+        updatedByUserId: null,
+      });
+      await ask(cradle, agent.id, "second");
+
+      expect(systemText(medium.bodies.at(-1))).toContain(
+        "- deploy: Deploy the app. (/skills/deploy/SKILL.md)",
+      );
+      const lead = await cradle.agents.lead();
+      await ask(cradle, lead.id, "hello");
+      expect(systemText(medium.bodies.at(-1))).toContain(
+        "- deploy: Deploy the app. (/skills/deploy/SKILL.md)",
+      );
+      await cradle.database
+        .delete(skillTable)
+        .where(isNotNull(skillTable.name));
     });
 
     it("uses new settings from the next request", async () => {

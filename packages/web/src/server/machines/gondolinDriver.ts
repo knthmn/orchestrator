@@ -6,6 +6,7 @@ import {
   renameSync,
   writeFileSync,
 } from "node:fs";
+import { constants as osConstants } from "node:os";
 import { join } from "node:path";
 
 import type {
@@ -20,6 +21,13 @@ import type { MachinePaths } from "./paths.ts";
 
 type Gondolin = typeof import("@earendil-works/gondolin");
 type Vm = InstanceType<Gondolin["VM"]>;
+type MountEntry = [
+  string,
+  (
+    | InstanceType<Gondolin["RealFSProvider"]>
+    | InstanceType<Gondolin["ReadonlyProvider"]>
+  ),
+];
 
 export function createGondolinDriver(paths: MachinePaths): MachineDriver {
   configureGondolinState(paths);
@@ -33,8 +41,13 @@ export function createGondolinDriver(paths: MachinePaths): MachineDriver {
       return VmCheckpoint.load(path).guestAssetBuildId;
     },
     async boot(source, settings) {
-      const { VM, VmCheckpoint, RealFSProvider, ReadonlyProvider } =
-        await loadSdk();
+      const {
+        VM,
+        VmCheckpoint,
+        RealFSProvider,
+        ReadonlyProvider,
+        SandboxVfsProvider,
+      } = await loadSdk();
       const options = {
         sandbox: {
           imagePath: source.imageDir,
@@ -48,12 +61,21 @@ export function createGondolinDriver(paths: MachinePaths): MachineDriver {
         cpus: settings.cpus,
         vfs: {
           mounts: Object.fromEntries(
-            Object.entries(settings.mounts).map(([path, mount]) => {
+            Object.entries(settings.mounts).map(([path, mount]): MountEntry => {
               const provider = new RealFSProvider(mount.hostPath);
-              return [
-                path,
-                mount.readOnly ? new ReadonlyProvider(provider) : provider,
-              ];
+              const { onWrite } = mount;
+              if (mount.readOnly) return [path, new ReadonlyProvider(provider)];
+              if (onWrite === undefined) return [path, provider];
+              provider.symlink = () => Promise.reject(symlinkDenied());
+              provider.symlinkSync = () => {
+                throw symlinkDenied();
+              };
+              const hooked = new SandboxVfsProvider(provider, {
+                after: (context) => {
+                  for (const changed of writtenPaths(context)) onWrite(changed);
+                },
+              }) as unknown as MountEntry[1];
+              return [path, hooked];
             }),
           ),
         },
@@ -170,4 +192,54 @@ export function detectAccelerator(): Accelerator {
     available: false,
     reason: `Hardware acceleration is not supported on ${process.platform}`,
   };
+}
+
+const WRITE_OPS = new Set([
+  "write",
+  "writeFile",
+  "truncate",
+  "rename",
+  "link",
+  "unlink",
+  "mkdir",
+  "rmdir",
+  "chmod",
+]);
+
+export function writtenPaths(context: {
+  op: string;
+  flags?: string | number | undefined;
+  path?: string | undefined;
+  oldPath?: string | undefined;
+  newPath?: string | undefined;
+}): string[] {
+  if (!WRITE_OPS.has(context.op) && !opensForWrite(context)) return [];
+  return [context.path, context.oldPath, context.newPath].filter(
+    (path): path is string => path !== undefined,
+  );
+}
+
+const WRITE_FLAGS =
+  constants.O_WRONLY |
+  constants.O_RDWR |
+  constants.O_CREAT |
+  constants.O_TRUNC |
+  constants.O_APPEND;
+
+function opensForWrite(context: {
+  op: string;
+  flags?: string | number | undefined;
+}): boolean {
+  if (context.op !== "open") return false;
+  const { flags } = context;
+  if (typeof flags === "string") return /[wa+]/.test(flags);
+  return typeof flags === "number" && (flags & WRITE_FLAGS) !== 0;
+}
+
+function symlinkDenied(): Error {
+  return Object.assign(new Error("EPERM: symbolic links are not allowed"), {
+    code: "EPERM",
+    errno: osConstants.errno.EPERM,
+    syscall: "symlink",
+  });
 }

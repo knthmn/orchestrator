@@ -4,6 +4,7 @@ import { dirname, isAbsolute, posix, relative, resolve } from "node:path";
 import { err, ok, type Result } from "neverthrow";
 import * as z from "zod";
 
+import { SKILLS_GUEST_PATH } from "../../definitions/skill.defn.ts";
 import { AGENT_WORK_PATH } from "./Runner.ts";
 
 const RESERVED_GUEST_PATHS = [
@@ -22,6 +23,7 @@ const RESERVED_GUEST_PATHS = [
   "/tmp",
   "/usr",
   "/var",
+  SKILLS_GUEST_PATH,
   AGENT_WORK_PATH,
 ];
 

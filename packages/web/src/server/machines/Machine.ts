@@ -24,7 +24,7 @@ import {
   readSpecialModes,
 } from "./images.ts";
 import type { MachinePaths, OwnerPaths } from "./paths.ts";
-import { AGENT_WORK_PATH } from "./Runner.ts";
+import { AGENT_WORK_PATH, type SharedMount } from "./Runner.ts";
 import { type MachineSettings, readMachineSettings } from "./settings.ts";
 
 export const MACHINE_DAEMON_PATH = "/usr/local/lib/agent-orchestrator/pi-env";
@@ -49,6 +49,7 @@ export type MachineDeps = {
   accelerator: () => Accelerator;
   daemonFile: string;
   settings?: () => ReturnType<typeof readMachineSettings>;
+  sharedMounts?: () => ReadonlyMap<string, SharedMount>;
   beforeBoot?: () => void;
   closeTimeoutMs?: number;
   platform?: NodeJS.Platform;
@@ -312,7 +313,12 @@ export class Machine {
       cpus: settings.value.cpus,
       diskSize: settings.value.diskSize,
       accel: accelerator.available ? accelerator.accel : undefined,
-      mounts: guestMounts(settings.value, ownerPaths),
+      mounts: guestMounts(
+        settings.value,
+        ownerPaths,
+        owner,
+        this.deps.sharedMounts?.() ?? new Map(),
+      ),
       services: settings.value.services,
     });
     try {
@@ -402,10 +408,24 @@ export class Machine {
 
 function guestMounts(
   settings: MachineSettings,
-  owner: Pick<OwnerPaths, "work">,
+  ownerPaths: Pick<OwnerPaths, "work">,
+  owner: string,
+  shared: ReadonlyMap<string, SharedMount>,
 ): MachineMounts {
   return {
-    [AGENT_WORK_PATH]: { hostPath: owner.work, readOnly: false },
+    [AGENT_WORK_PATH]: { hostPath: ownerPaths.work, readOnly: false },
+    ...Object.fromEntries(
+      [...shared].map(([guestPath, mount]) => [
+        guestPath,
+        {
+          hostPath: mount.hostPath,
+          readOnly: false,
+          onWrite: (path: string) => {
+            mount.onWrite(owner, path);
+          },
+        },
+      ]),
+    ),
     ...Object.fromEntries(
       settings.mounts.map((mount) => [
         mount.guestPath,

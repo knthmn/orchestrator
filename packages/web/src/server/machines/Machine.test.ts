@@ -19,6 +19,7 @@ import type { Accelerator } from "@/server/machines/driver";
 import {
   Machine,
   MACHINE_DAEMON_PATH,
+  type MachineDeps,
   MachineUnavailableError,
 } from "@/server/machines/Machine";
 import {
@@ -68,6 +69,7 @@ describe("Machine", () => {
       paths?: MachinePaths;
       beforeBoot?: () => void;
       owner?: string;
+      sharedMounts?: MachineDeps["sharedMounts"];
     } = {},
   ) {
     const machine = new Machine({
@@ -83,6 +85,9 @@ describe("Machine", () => {
       daemonFile: join(dataDir, "daemon"),
       settings: () =>
         invalidSettings === undefined ? ok(settings) : err(invalidSettings),
+      ...(options.sharedMounts === undefined
+        ? {}
+        : { sharedMounts: options.sharedMounts }),
       ...(options.beforeBoot === undefined
         ? {}
         : { beforeBoot: options.beforeBoot }),
@@ -156,6 +161,32 @@ describe("Machine", () => {
       }).ensureRunning(),
     ).rejects.toThrow("Use a DATA_DIR of at most 56 bytes");
     expect(driver.boots).toHaveLength(0);
+  });
+
+  it("mounts the shared mounts and reports their writes with the owner", async () => {
+    await addImage("image-a");
+    const writes: [string, string][] = [];
+    const machine = createMachine({
+      sharedMounts: () =>
+        new Map([
+          [
+            "/skills",
+            {
+              hostPath: "/data/skills",
+              onWrite: (owner: string, path: string) => {
+                writes.push([owner, path]);
+              },
+            },
+          ],
+        ]),
+    });
+
+    await machine.ensureRunning();
+
+    const mount = driver.boots[0]?.settings.mounts["/skills"];
+    expect(mount).toMatchObject({ hostPath: "/data/skills", readOnly: false });
+    mount?.onWrite?.("/deploy/SKILL.md");
+    expect(writes).toEqual([["agent-1", "/deploy/SKILL.md"]]);
   });
 
   it("boots once for concurrent callers and prepares the machine", async () => {

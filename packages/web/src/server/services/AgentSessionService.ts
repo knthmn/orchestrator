@@ -93,6 +93,7 @@ export class AgentSessionService {
     this.#registry.install(CodingTools);
     this.#registry.install(deps.agentExtensions.agent);
     this.#registry.install(deps.agentExtensions.memory);
+    this.#registry.install(deps.agentExtensions.skills);
     this.#registry.install(deps.agentExtensions.lead);
     this.#registry.install(deps.agentExtensions.subagents);
     this.#registry.install(deps.agentExtensions.secrets);

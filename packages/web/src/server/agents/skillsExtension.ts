@@ -1,0 +1,100 @@
+import {
+  defineExtension,
+  type Extension,
+  section,
+} from "@earendil-works/pi-durable";
+
+import {
+  SKILL_DESCRIPTION_MAX_LENGTH,
+  SKILL_FILE,
+  SKILLS_GUEST_PATH,
+  SKILL_MAX_ENTRIES,
+  SKILL_MAX_MIB,
+  SKILL_NAME_MAX_LENGTH,
+  type SkillProblem,
+  type SkillSummaryDto,
+  type UnsavedSkillDto,
+  type UnsavedSkillProblem,
+} from "@/definitions/skill.defn";
+import type { Cradle } from "@/server/cradle";
+
+type Deps = Pick<Cradle, "skills">;
+
+const UNSAVED_SHOWN = 20;
+
+const PROBLEM_TEXT: Record<SkillProblem, string> = {
+  SKILL_FILE_MISSING: `${SKILL_FILE} is missing`,
+  SKILL_FILE_NOT_TEXT: `${SKILL_FILE} is not text`,
+  NO_FRONT_MATTER: `${SKILL_FILE} has no front matter`,
+  INVALID_FRONT_MATTER: "the front matter is not valid YAML",
+  NAME_MISMATCH: "the name does not match the folder",
+  DESCRIPTION_MISSING: "the description is missing",
+  DESCRIPTION_TOO_LONG: `the description is longer than ${String(SKILL_DESCRIPTION_MAX_LENGTH)} characters`,
+};
+
+const UNSAVED_TEXT: Record<UnsavedSkillProblem, string> = {
+  INVALID_FOLDER_NAME: `a skill folder name has only lowercase letters, digits and single hyphens, at most ${String(SKILL_NAME_MAX_LENGTH)} characters`,
+  TOO_LARGE: `the folder is larger than ${String(SKILL_MAX_MIB)} MiB`,
+  TOO_MANY_FILES: `the folder has more than ${String(SKILL_MAX_ENTRIES)} files and folders`,
+  NOT_A_FOLDER: `only folders are kept in ${SKILLS_GUEST_PATH}; this file is removed at the next server start`,
+  INVALID_FILE_PATH: "a file or folder name in it is not allowed",
+  NOT_SAVED: "the server could not save it",
+};
+
+export function createSkillsExtension(deps: Deps): Extension {
+  return defineExtension({
+    name: "skills",
+    sections: [
+      section("skills", async () => {
+        const skills = deps.skills;
+        return skillsSection(await skills.list(), skills.unsaved());
+      }),
+    ],
+  });
+}
+
+export function skillsSection(
+  skills: readonly SkillSummaryDto[],
+  unsaved: readonly UnsavedSkillDto[],
+): string {
+  const path = (name: string) => `${SKILLS_GUEST_PATH}/${name}/${SKILL_FILE}`;
+  const lines = [
+    `Skills are procedures shared by all agents, stored as folders in ${SKILLS_GUEST_PATH}.`,
+    `Before a task that matches a skill's description, read its ${SKILL_FILE}.`,
+    `When you work out a procedure worth repeating, save it as ${SKILLS_GUEST_PATH}/<name>/${SKILL_FILE}: front matter with name (lowercase letters, digits and hyphens, equal to the folder name) and description (when to use it), then the steps. You can add other files, such as scripts, next to it. Symbolic links are not allowed. Saves apply at once and every agent sees them; deleting the folder deletes the skill. A skill is at most ${String(SKILL_MAX_MIB)} MiB and ${String(SKILL_MAX_ENTRIES)} files and folders. Only folders are kept in ${SKILLS_GUEST_PATH}.`,
+    "",
+    ...(skills.length === 0 && unsaved.length === 0 ? ["(no skills yet)"] : []),
+    ...skills.map((skill) => {
+      const description = oneLine(
+        skill.description,
+        SKILL_DESCRIPTION_MAX_LENGTH,
+      );
+      const problems = skill.problems.map((problem) => PROBLEM_TEXT[problem]);
+      return [
+        `- ${skill.name}:`,
+        description,
+        problems.length === 0 ? "" : `(problem: ${problems.join(", ")})`,
+        `(${path(skill.name)})`,
+      ]
+        .filter((part) => part !== "")
+        .join(" ");
+    }),
+    ...unsaved
+      .slice(0, UNSAVED_SHOWN)
+      .map(
+        (folder) =>
+          `- ${SKILLS_GUEST_PATH}/${JSON.stringify(oneLine(folder.name, SKILL_NAME_MAX_LENGTH))}: (not saved: ${UNSAVED_TEXT[folder.problem]})`,
+      ),
+    ...(unsaved.length > UNSAVED_SHOWN
+      ? [
+          `- ${String(unsaved.length - UNSAVED_SHOWN)} more folders are not saved`,
+        ]
+      : []),
+  ];
+  return lines.join("\n");
+}
+
+function oneLine(text: string, maxLength: number): string {
+  const flat = text.replace(/\s+/g, " ").trim();
+  return flat.length > maxLength ? `${flat.slice(0, maxLength)}…` : flat;
+}
