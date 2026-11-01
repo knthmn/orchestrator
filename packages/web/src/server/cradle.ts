@@ -8,6 +8,7 @@ import type { AgentSessionService } from "@/server/services/AgentSessionService"
 import type { DeskService } from "@/server/services/DeskService";
 import type { DurableStorageService } from "@/server/services/DurableStorageService";
 import { EmailAdapter } from "@/server/services/EmailAdapter";
+import type { MemoryService } from "@/server/services/MemoryService";
 import type { MessageLogService } from "@/server/services/MessageLogService";
 import type { ModelProvidersService } from "@/server/services/ModelProvidersService";
 import type { ModelTiersService } from "@/server/services/ModelTiersService";
@@ -33,5 +34,6 @@ export type Cradle = {
   agents: AgentService;
   agentExtensions: AgentExtensions;
   messageLog: MessageLogService;
+  memory: MemoryService;
   runner: Runner;
 };

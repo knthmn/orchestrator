@@ -4,6 +4,7 @@ import { Trans, useLingui } from "@lingui/react/macro";
 import { Link, type LinkProps, useMatchRoute } from "@tanstack/react-router";
 import {
   BotIcon,
+  BrainIcon,
   InboxIcon,
   LayoutDashboardIcon,
   type LucideIcon,
@@ -60,6 +61,12 @@ const pages: FramePage[] = [
     activeFor: "/messages",
     label: msg`Messages`,
     icon: InboxIcon,
+  },
+  {
+    to: "/memory",
+    activeFor: "/memory",
+    label: msg`Memory`,
+    icon: BrainIcon,
   },
   {
     to: "/settings/models",

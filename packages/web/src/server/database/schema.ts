@@ -18,6 +18,7 @@ import {
   durableSubmissionTable,
   durableTaskTable,
 } from "./durable.schema";
+import { memoryEntryTable } from "./memory.schema";
 import {
   modelConnectionTable,
   modelCredentialTable,
@@ -42,6 +43,7 @@ export const schema = {
   durableDocument: durableDocumentTable,
   durableDocumentRevision: durableDocumentRevisionTable,
   agent: agentTable,
+  memoryEntry: memoryEntryTable,
 };
 
 export const relations = defineRelations(schema, () => ({}));

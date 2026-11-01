@@ -183,6 +183,14 @@ The model sees the agent's name, slug, role and instructions in its system promp
 
 The `agent` table changed in this version: in an existing local database, run `TRUNCATE agent` before `drizzle-kit push`. The lead then starts with a new, empty desk.
 
+### Memory
+
+Memory is a list of entries that all agents share, managed under Memory (`/memory`). Each entry is free-form text with a category: `preference` (about the user), `convention` (about a project or the team), `lesson` (from a failure) or `fact`. It records who wrote it and who changed it last, an agent or a user.
+
+- Agents search memory with the `memory_search` tool, which uses PostgreSQL full-text search (English). Memory is not in the system prompt.
+- Agents add, update and remove entries with `memory_add`, `memory_update` and `memory_remove`. Any agent can change any entry; the last write wins.
+- In the dashboard you search, add, edit and delete entries.
+
 ## Development
 
 ### Internationalization

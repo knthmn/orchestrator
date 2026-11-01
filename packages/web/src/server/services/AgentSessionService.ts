@@ -89,6 +89,7 @@ export class AgentSessionService {
   constructor(private readonly deps: Deps) {
     this.#registry.install(CodingTools);
     this.#registry.install(deps.agentExtensions.agent);
+    this.#registry.install(deps.agentExtensions.memory);
     this.#registry.install(deps.agentExtensions.lead);
   }
 

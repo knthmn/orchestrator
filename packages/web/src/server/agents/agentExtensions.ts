@@ -27,14 +27,18 @@ import type {
   AgentRow,
   AgentService,
 } from "@/server/services/AgentService";
-import { MachineDoc } from "@/server/services/AgentSessionService";
+
+import { createMemoryExtension } from "./memoryExtension";
+import { sessionAgent } from "./sessionAgent";
+import { failure, json } from "./toolResults";
 
 export type AgentExtensions = {
   agent: Extension;
+  memory: Extension;
   lead: Extension;
 };
 
-type Deps = Pick<Cradle, "agents">;
+type Deps = Pick<Cradle, "agents" | "memory">;
 
 const TierSchema = Type.Union(
   ModelTierName.options.map((tier) => Type.Literal(tier)),
@@ -43,15 +47,10 @@ const TierSchema = Type.Union(
 export function createAgentExtensions(deps: Deps): AgentExtensions {
   const agents = (): AgentService => deps.agents;
 
-  const self = async (
+  const self = (
     read: Pick<ToolExecutionApi, "snapshot">,
     context: Context,
-  ): Promise<AgentRow | undefined> => {
-    const machine = await read.snapshot(MachineDoc, context);
-    if (machine === undefined || machine.owner === "") return undefined;
-    const agent = await agents().get(machine.owner);
-    return agent.isOk() ? agent.value : undefined;
-  };
+  ): Promise<AgentRow | undefined> => sessionAgent(agents(), read, context);
 
   const identity = section("agent", async (input, context) => {
     const agent = await self(input.read, context);
@@ -168,6 +167,7 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
       name: "agent",
       sections: [identity],
     }),
+    memory: createMemoryExtension(deps),
     lead: defineExtension({
       name: "agent-lead",
       tools: [listAgents, createAgent, updateAgent, archiveAgent, reviveAgent],
@@ -184,18 +184,6 @@ function summary(agent: AgentRow) {
     state: agent.archivedAt === null ? "active" : "archived",
     ...(agent.slug === LEAD_SLUG ? { lead: true } : {}),
   };
-}
-
-function text(value: string): ToolExecutionResult {
-  return { output: [{ type: "text", text: value }] };
-}
-
-function json(value: unknown): ToolExecutionResult {
-  return text(JSON.stringify(value, null, 2));
-}
-
-function failure(message: string): ToolExecutionResult {
-  return { output: [{ type: "text", text: message }], isError: true };
 }
 
 function invalidInput(error: z.ZodError): ToolExecutionResult {

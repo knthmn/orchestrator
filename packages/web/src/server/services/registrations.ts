@@ -6,6 +6,7 @@ import { AgentService } from "@/server/services/AgentService";
 import { AgentSessionService } from "@/server/services/AgentSessionService";
 import { DeskService } from "@/server/services/DeskService";
 import { DurableStorageService } from "@/server/services/DurableStorageService";
+import { MemoryService } from "@/server/services/MemoryService";
 import { MessageLogService } from "@/server/services/MessageLogService";
 import { ModelProvidersService } from "@/server/services/ModelProvidersService";
 import { ModelTiersService } from "@/server/services/ModelTiersService";
@@ -21,4 +22,5 @@ export const serviceRegistrations: NameAndRegistrationPair<Cradle> = {
   agents: asClass(AgentService).singleton(),
   agentExtensions: asFunction(createAgentExtensions).singleton(),
   messageLog: asClass(MessageLogService).singleton(),
+  memory: asClass(MemoryService).singleton(),
 };
