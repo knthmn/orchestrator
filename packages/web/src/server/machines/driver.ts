@@ -12,6 +12,7 @@ export type MachineVmSettings = {
   diskSize: string;
   accel: string | undefined;
   mounts: MachineMounts;
+  services: Readonly<Record<string, string>>;
 };
 
 export type ExecResult = { exitCode: number; stdout: string; stderr: string };

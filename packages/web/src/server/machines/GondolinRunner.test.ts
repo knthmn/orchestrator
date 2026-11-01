@@ -76,6 +76,7 @@ describe("GondolinRunner", () => {
           idleStopMinutes: 5,
           allowSoftwareEmulation: false,
           mounts: [],
+          services: {},
         }),
     });
   });

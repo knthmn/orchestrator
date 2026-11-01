@@ -47,6 +47,27 @@ const MachineMount = z.object({
   readOnly: z.boolean().default(false),
 });
 
+const PORT =
+  "([1-9]\\d{0,3}|[1-5]\\d{4}|6[0-4]\\d{3}|65[0-4]\\d{2}|655[0-2]\\d|6553[0-5])";
+const LABEL = "[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?";
+
+const guestService = z
+  .string()
+  .regex(
+    new RegExp(`^${LABEL}(\\.${LABEL})*:${PORT}$`),
+    "Use a lowercase guest host name and a port, such as postgres:5432",
+  )
+  .refine((key) => !/^[\d.]+:/.test(key), {
+    message: "Use a host name, not an IP address",
+  });
+
+const hostAddress = z
+  .string()
+  .regex(
+    new RegExp(`^([A-Za-z0-9.-]+|\\[[0-9A-Fa-f:.]+\\]):${PORT}$`),
+    "Use a host address and a port, such as 127.0.0.1:5432",
+  );
+
 const MachineSettingsSchema = z
   .object({
     memory: size.default("2G"),
@@ -63,6 +84,7 @@ const MachineSettingsSchema = z
           mounts.length,
         { message: "Each guest path can be mounted once" },
       ),
+    services: z.record(guestService, hostAddress).default({}),
   })
   .strict();
 export type MachineSettings = z.infer<typeof MachineSettingsSchema>;

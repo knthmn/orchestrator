@@ -313,6 +313,7 @@ export class Machine {
       diskSize: settings.value.diskSize,
       accel: accelerator.available ? accelerator.accel : undefined,
       mounts: guestMounts(settings.value, ownerPaths),
+      services: settings.value.services,
     });
     try {
       await this.#prepare(vm, source);

@@ -37,6 +37,7 @@ const DEFAULT_SETTINGS: MachineSettings = {
   idleStopMinutes: 1,
   allowSoftwareEmulation: false,
   mounts: [],
+  services: {},
 };
 
 describe("Machine", () => {
@@ -164,6 +165,7 @@ describe("Machine", () => {
       mounts: [
         { hostPath: "/src/app", guestPath: "/repos/app", readOnly: true },
       ],
+      services: { "postgres:5432": "127.0.0.1:5432" },
     };
     const machine = createMachine();
 
@@ -187,6 +189,7 @@ describe("Machine", () => {
         "/work": { hostPath: owner.work, readOnly: false },
         "/repos/app": { hostPath: "/src/app", readOnly: true },
       },
+      services: { "postgres:5432": "127.0.0.1:5432" },
     });
     expect(existsSync(owner.work)).toBe(true);
     const vm = driver.vms[0];
@@ -333,6 +336,25 @@ describe("Machine", () => {
       { kind: "image", imageDir: join(paths.images, "image-a") },
       { kind: "image", imageDir: join(paths.images, "image-b") },
     ]);
+  });
+
+  it("uses the services from the settings at each boot", async () => {
+    vi.useFakeTimers();
+    await addImage("image-a");
+    const machine = createMachine();
+    await machine.ensureRunning();
+    await vi.advanceTimersByTimeAsync(60_000);
+    settings = {
+      ...settings,
+      services: { "postgres:5432": "127.0.0.1:5432" },
+    };
+
+    await machine.ensureRunning();
+
+    expect(driver.boots[0]?.settings.services).toEqual({});
+    expect(driver.boots[1]?.settings.services).toEqual({
+      "postgres:5432": "127.0.0.1:5432",
+    });
   });
 
   it("starts fresh when the image of the saved disk is missing", async () => {

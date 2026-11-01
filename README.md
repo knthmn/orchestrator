@@ -140,7 +140,7 @@ What the agent sees:
 Files anywhere in the VM, including `/tmp` and `/root`, survive stops and restarts. Running processes end when the machine stops.
 
 - **Lifecycle:** a machine starts on the first tool call. It saves its disk and stops after `idleStopMinutes` without a tool call, and when the server stops on `SIGINT`, `SIGTERM` or `SIGHUP`. The disk is saved only then: if the server or the VM crashes, changes to `/` since the last stop are lost. `/work` and mounts are host folders and keep every change. One server process at a time can run the machines of a `DATA_DIR`.
-- **Network:** the VM reaches HTTP and HTTPS on public addresses. Gondolin blocks loopback, private and link-local addresses, so the VM cannot reach the host's services. Other TCP protocols, such as SSH, and UDP other than DNS do not work. The agent can clone public repositories over HTTPS, but has no git credentials.
+- **Network:** the VM reaches HTTP and HTTPS on public addresses. Gondolin blocks loopback, private and link-local addresses, so the VM cannot reach the host's services, except the ones listed in `services`. Other TCP protocols, such as SSH, and UDP other than DNS do not work. The agent can clone public repositories over HTTPS, but has no git credentials.
 - **Images:** a saved disk keeps the image it was made from. To move an agent to a new image, stop the server and delete the agent's `root.qcow2`. This removes everything the agent installed outside `/work`. If the image folder of a saved disk was deleted, the server moves the disk to `root.qcow2.orphaned` and starts the machine from the current image.
 - **Socket paths:** on Linux, the VM sockets go to `$DATA_DIR/machines/tmp`, so `DATA_DIR` can be at most 56 bytes long. The server sets `TMPDIR` to that folder.
 
@@ -153,13 +153,15 @@ Optional settings go in `$DATA_DIR/machines.json`, read at each machine start. T
   "diskSize": "16G",
   "idleStopMinutes": 5,
   "allowSoftwareEmulation": false,
-  "mounts": []
+  "mounts": [],
+  "services": {}
 }
 ```
 
 - `mounts` lists host folders to mount in every agent's machine: `{ "hostPath": "/home/me/app", "guestPath": "/repos/app", "readOnly": false }`. `readOnly` is `false` by default.
 - To let an agent work on a private repository, mount a checkout read-write. The agent edits and commits in it; you fetch and push on the host, so no git credential enters the VM. The agent can change any file in it, including `.git` hooks and config, `.envrc` and build scripts, which tools on the host run. Do not open, build or run git in a read-write mount on the host: fetch from it into a clone of your own (`git fetch /path/to/checkout <branch>`), and work and push there.
 - `guestPath` is an absolute path. It cannot be `/`, `/work`, or a system folder such as `/etc`, `/root`, `/tmp` or `/usr`. `hostPath` must be an existing folder outside `DATA_DIR`, and must not contain it.
+- `services` maps a guest host name and port to a host address and port, so commands in every agent's machine reach services that run on the host. For example, this maps the Postgres and Mailpit from the [development services](development/docker-compose.yaml): `{ "postgres:5432": "127.0.0.1:5432", "mailpit:8025": "127.0.0.1:8025", "mailpit:1025": "127.0.0.1:1025" }`. To run this repository's tests in the VM against them, set `TEST_DATABASE_URL` to the `DATABASE_URL` of `packages/web/.env.development` with the host `postgres` and a database name of each agent's own, such as `alice_test` (lowercase letters, digits and underscores), and `TEST_MAILPIT_URL=http://mailpit:8025`. Every machine reaches every mapped service, so use them only for development data, and let each agent work in its own databases. The VM reaches only the listed name and port pairs, over any TCP protocol. A running machine gets changes on its next start.
 - Each running machine uses up to `memory` of the host's memory.
 - `allowSoftwareEmulation: true` runs without hardware acceleration, about ten times slower.
 - An invalid file, such as unknown keys or a missing host folder, stops machines from starting. Tool calls then fail with the reason; running machines keep running.

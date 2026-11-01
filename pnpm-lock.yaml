@@ -166,6 +166,9 @@ overrides:
   vite@*: npm:@voidzero-dev/vite-plus-core@1.1.0
   vitest@*: 5.0.3
 
+patchedDependencies:
+  '@earendil-works/gondolin@0.14.0': 31922de01615bd05679d1f5d565f000bdef623357f25eb3e9348f236da8552ef
+
 importers:
 
   .:
@@ -208,7 +211,7 @@ importers:
         version: 1.4.0
       '@earendil-works/gondolin':
         specifier: 0.14.0
-        version: 0.14.0
+        version: 0.14.0(patch_hash=31922de01615bd05679d1f5d565f000bdef623357f25eb3e9348f236da8552ef)
       '@earendil-works/pi-ai':
         specifier: 1.4.0
         version: 1.4.0(@aws-sdk/credential-provider-node@3.972.84)(@modelcontextprotocol/sdk@1.30.1(supports-color@7.2.0)(zod@4.5.4))(@smithy/signature-v4@5.7.5)(supports-color@7.2.0)(undici@8.11.2)(ws@8.21.3)(zod@4.5.4)
@@ -8153,7 +8156,7 @@ snapshots:
   '@earendil-works/gondolin-krun-runner-linux-x64@0.14.0':
     optional: true
 
-  '@earendil-works/gondolin@0.14.0':
+  '@earendil-works/gondolin@0.14.0(patch_hash=31922de01615bd05679d1f5d565f000bdef623357f25eb3e9348f236da8552ef)':
     dependencies:
       cbor2: 2.4.1
       ssh2: 1.17.0

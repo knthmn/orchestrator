@@ -57,6 +57,9 @@ export function createGondolinDriver(paths: MachinePaths): MachineDriver {
             }),
           ),
         },
+        ...(Object.keys(settings.services).length === 0
+          ? {}
+          : { tcp: { hosts: { ...settings.services } } }),
         sessionLabel: "agent-orchestrator",
       };
       const vm: Vm =

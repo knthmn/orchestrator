@@ -9,6 +9,7 @@ import {
   symlink,
   writeFile,
 } from "node:fs/promises";
+import { createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -46,6 +47,7 @@ describe.skipIf(!enabled)("machines on real VMs", () => {
   let readWriteDir: string;
   let settings: MachineSettings;
   let runner: GondolinRunner;
+  let echoServer: Server;
 
   function newRunner() {
     return new GondolinRunner({
@@ -65,6 +67,17 @@ describe.skipIf(!enabled)("machines on real VMs", () => {
     await mkdir(readOnlyDir);
     await mkdir(readWriteDir);
     await writeFile(join(readOnlyDir, "hello.txt"), "from the host\n");
+    echoServer = createServer((socket) => {
+      socket.write("ready\n");
+      socket.pipe(socket);
+    });
+    await new Promise<void>((done) => {
+      echoServer.listen(0, "127.0.0.1", done);
+    });
+    const address = echoServer.address();
+    if (address === null || typeof address === "string") {
+      throw new Error("The echo server has no port");
+    }
     settings = {
       memory: "1G",
       cpus: 2,
@@ -75,12 +88,14 @@ describe.skipIf(!enabled)("machines on real VMs", () => {
         { hostPath: readOnlyDir, guestPath: "/mnt/ro", readOnly: true },
         { hostPath: readWriteDir, guestPath: "/mnt/rw", readOnly: false },
       ],
+      services: { "echo.test:7000": `127.0.0.1:${String(address.port)}` },
     };
     runner = newRunner();
   }, timeout);
 
   afterAll(async () => {
     await runner.close();
+    echoServer.close();
     await rm(dataDir, { recursive: true, force: true });
   }, timeout);
 
@@ -172,6 +187,21 @@ describe.skipIf(!enabled)("machines on real VMs", () => {
       expect(lines[0]).toBe("200");
       expect(lines[1]).toContain("blocked by policy");
       expect(lines[2]).toContain("blocked by policy");
+    },
+    timeout,
+  );
+
+  it(
+    "reaches a mapped host service by its guest name",
+    async () => {
+      const env = runner.env("agent-a", "/work");
+
+      const result = await run(
+        env,
+        "exec 3<>/dev/tcp/echo.test/7000; timeout 10 head -1 <&3; echo ping >&3; timeout 10 head -1 <&3",
+      );
+
+      expect(result).toEqual({ exitCode: 0, output: "ready\nping\n" });
     },
     timeout,
   );

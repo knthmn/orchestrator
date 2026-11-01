@@ -37,7 +37,35 @@ describe("readMachineSettings", () => {
       idleStopMinutes: 5,
       allowSoftwareEmulation: false,
       mounts: [],
+      services: {},
     });
+  });
+
+  it("reads services", async () => {
+    const settings = await read({
+      services: {
+        "postgres:5432": "127.0.0.1:5432",
+        "cache.local:6379": "[::1]:6379",
+      },
+    });
+
+    expect(settings._unsafeUnwrap().services).toEqual({
+      "postgres:5432": "127.0.0.1:5432",
+      "cache.local:6379": "[::1]:6379",
+    });
+  });
+
+  it.each([
+    ["postgres", "127.0.0.1:5432"],
+    ["Postgres:5432", "127.0.0.1:5432"],
+    ["10.0.0.1:5432", "127.0.0.1:5432"],
+    ["postgres:0", "127.0.0.1:5432"],
+    ["postgres:5432", "127.0.0.1"],
+    ["postgres:5432", "127.0.0.1:65536"],
+  ])("rejects the service %s -> %s", async (guest, host) => {
+    const settings = await read({ services: { [guest]: host } });
+
+    expect(settings._unsafeUnwrapErr()).toContain("is invalid");
   });
 
   it("reads mounts, read-write by default", async () => {
