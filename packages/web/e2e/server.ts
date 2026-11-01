@@ -7,13 +7,14 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 
 import { nanoid } from "nanoid";
-import type { StartedTestContainer } from "testcontainers";
 
 import {
-  mailpitUrls,
   pushSchema,
-  startMailpit,
-  startPostgres,
+  startTestMailpit,
+  startTestPostgres,
+  testDatabaseBaseName,
+  type TestMailpit,
+  type TestPostgres,
 } from "../src/server/testContainers.ts";
 import { SERVER_ENV_FILE, SERVER_PORT, SERVER_URL } from "./serverEnv.ts";
 
@@ -25,7 +26,7 @@ if (mode !== "dev" && mode !== "prod") {
 const packageDir = fileURLToPath(new URL("..", import.meta.url));
 const vp = `${packageDir}node_modules/.bin/vp`;
 
-const containerStarts: Promise<StartedTestContainer>[] = [];
+const serviceStarts: Promise<TestPostgres | TestMailpit>[] = [];
 let server: ChildProcess | undefined;
 let stopping = false;
 
@@ -44,15 +45,17 @@ try {
     });
   }
 
-  const postgresStart = startPostgres("postgres");
-  const mailpitStart = startMailpit();
-  containerStarts.push(postgresStart, mailpitStart);
-  const [postgres, mailpit] = await Promise.all([postgresStart, mailpitStart]);
+  const postgresStart = startTestPostgres(`${testDatabaseBaseName()}_e2e`);
+  const mailpitStart = startTestMailpit();
+  serviceStarts.push(postgresStart, mailpitStart);
+  const [postgres, mailpitUrl] = await Promise.all([
+    postgresStart,
+    mailpitStart,
+  ]);
 
-  const databaseUrl = postgres.getConnectionUri();
+  const databaseUrl = postgres.databaseUrl;
   await pushSchema(databaseUrl);
 
-  const mailpitUrl = mailpitUrls(mailpit);
   const env = {
     ...process.env,
     NODE_ENV: nodeEnv,
@@ -85,7 +88,7 @@ try {
   }
 } catch (error) {
   if (!stopping) {
-    await stopContainers();
+    await stopServices();
     throw error;
   }
 }
@@ -102,12 +105,12 @@ async function stop(exitCode: number) {
     server.kill("SIGTERM");
     await exited;
   }
-  await stopContainers();
+  await stopServices();
   process.exit(exitCode);
 }
 
-async function stopContainers() {
-  const started = await Promise.allSettled(containerStarts);
+async function stopServices() {
+  const started = await Promise.allSettled(serviceStarts);
   await Promise.allSettled(
     started
       .filter((result) => result.status === "fulfilled")

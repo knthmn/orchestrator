@@ -1,12 +1,13 @@
 import test, { type Browser, type Page } from "@playwright/test";
 
 import { getOtpFromEmail } from "./mailpit";
+import { uniqueSuffix } from "./uniqueSuffix";
 import { waitForHydration } from "./waitForHydration";
 
 const expect = test.expect;
 
 export async function signIn(page: Page, slug: string, redirectUrl: string) {
-  const email = `chat-${slug}-${Date.now().toString()}@example.com`;
+  const email = `chat-${slug}-${uniqueSuffix()}@example.com`;
   await page.goto(`/signin?redirectUrl=${redirectUrl}`);
   await waitForHydration(page);
   await page.getByRole("textbox", { name: /email/i }).fill(email);

@@ -238,9 +238,21 @@ vp test
 vp run -r test-e2e
 ```
 
-Both require a running Docker daemon to provision Testcontainers.
+Both start PostgreSQL and Mailpit with Testcontainers, which requires a running Docker daemon. To use existing services instead, for example in an agent VM or without Docker, set these variables:
 
-End-to-end tests run against a server started by Playwright through `packages/web/e2e/server.ts`. It starts PostgreSQL and Mailpit Testcontainers, pushes the schema, and then serves the app on port 3000. In CI, it serves a production build. Locally, it runs the development server. If a server already listens on port 3000 locally, Playwright reuses it instead, and the tests read emails from the Mailpit on port 8025. To iterate quickly, keep `vp dev` running in `packages/web`, and run single specs or `vp exec playwright test --ui` there. The reused server uses your own database and Mailpit services, so tests must not depend on existing data.
+| Variable            | Description                                                                                                                                                           |
+| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `TEST_DATABASE_URL` | PostgreSQL URL, with the user and password of a role that may create databases, for example `postgres://localhost:5432/my_test`. Tests start no PostgreSQL container. |
+| `TEST_MAILPIT_URL`  | Mailpit web URL, for example `http://localhost:8025`. End-to-end tests send email over SMTP to port 1025 on the same host and start no Mailpit container.             |
+
+The database name in `TEST_DATABASE_URL` (default `test`) is the base name of the run. It may contain only lowercase letters, digits and underscores, up to 40 characters, and must not be `postgres`, `template0` or `template1`. Unit tests create `<name>` as a template and `<name>_<random>` for each test file. End-to-end tests create `<name>_e2e`. The tests drop existing databases with these names at start, and drop their databases at the end. Runs at the same time on one server must use different base names, for example one per agent. The server also needs a `postgres` database for administration. A killed run can leave databases behind. Drop them by hand, with `my_test` as the base name:
+
+```sh
+ADMIN_URL="${TEST_DATABASE_URL%/*}/postgres"
+psql "$ADMIN_URL" -Atc "select format('drop database %I with (force);', datname) from pg_database where datname ~ '^my_test(_e2e|_[0-9a-f]{16})?$'" | psql "$ADMIN_URL"
+```
+
+End-to-end tests run against a server started by Playwright through `packages/web/e2e/server.ts`. It starts PostgreSQL and Mailpit (or uses the services given by the variables above), pushes the schema, and then serves the app on port 3000. In CI, it serves a production build. Locally, it runs the development server. If a server already listens on port 3000 locally, Playwright reuses it instead, and the tests read emails from the Mailpit on port 8025. To iterate quickly, keep `vp dev` running in `packages/web`, and run single specs or `vp exec playwright test --ui` there. The reused server uses your own database and Mailpit services, so tests must not depend on existing data.
 
 ### Git
 

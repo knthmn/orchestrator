@@ -1,32 +1,32 @@
 import type { TestProject } from "vite-plus/test/node";
 
-import { pushSchema, startPostgres } from "@/server/testContainers";
+import {
+  pushSchema,
+  startTestPostgres,
+  testDatabaseBaseName,
+} from "@/server/testContainers";
 
 export default async function setup(project: TestProject) {
-  const postgresContainer = await startPostgres(TEMPLATE_DATABASE);
+  const postgres = await startTestPostgres(testDatabaseBaseName());
 
   try {
-    await pushSchema(postgresContainer.getConnectionUri());
+    await pushSchema(postgres.databaseUrl);
   } catch (error) {
-    await postgresContainer.stop().catch(() => undefined);
+    await postgres.stop().catch(() => undefined);
     throw error;
   }
 
-  const postgresUrl = new URL(postgresContainer.getConnectionUri());
-  postgresUrl.pathname = `/${ADMIN_DATABASE}`;
-
-  project.provide("postgresUrl", postgresUrl.toString());
+  project.provide("postgresAdminUrl", postgres.adminUrl);
+  project.provide("templateDatabase", postgres.databaseName);
 
   return async () => {
-    await postgresContainer.stop();
+    await postgres.stop();
   };
 }
 
-export const TEMPLATE_DATABASE = "test_template";
-export const ADMIN_DATABASE = "postgres";
-
 declare module "vitest" {
   export interface ProvidedContext {
-    postgresUrl: string;
+    postgresAdminUrl: string;
+    templateDatabase: string;
   }
 }

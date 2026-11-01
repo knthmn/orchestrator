@@ -1,13 +1,14 @@
 import test, { type Page, type TestInfo } from "@playwright/test";
 
 import { getOtpFromEmail } from "./mailpit";
+import { uniqueSuffix } from "./uniqueSuffix";
 import { waitForHydration } from "./waitForHydration";
 
 const expect = test.expect;
 
 export function uniqueEmail(prefix: string, testInfo: TestInfo) {
   const projectSlug = testInfo.project.name.toLowerCase().replace(/\s+/g, "-");
-  return `${prefix}-${projectSlug}-${Date.now().toString()}@example.com`;
+  return `${prefix}-${projectSlug}-${uniqueSuffix()}@example.com`;
 }
 
 export async function signIn(page: Page, email: string) {

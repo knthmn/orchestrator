@@ -1,6 +1,7 @@
 import test from "@playwright/test";
 
 import { getOtpFromEmail } from "./helpers/mailpit";
+import { uniqueSuffix } from "./helpers/uniqueSuffix";
 import { waitForHydration } from "./helpers/waitForHydration";
 
 const expect = test.expect;
@@ -10,7 +11,7 @@ test.describe("User Sign In Flow", () => {
     const projectSlug = testInfo.project.name
       .toLowerCase()
       .replace(/\s+/g, "-");
-    const email = `test-${projectSlug}-${Date.now().toString()}@example.com`;
+    const email = `test-${projectSlug}-${uniqueSuffix()}@example.com`;
 
     await page.goto("/signin");
     await waitForHydration(page);

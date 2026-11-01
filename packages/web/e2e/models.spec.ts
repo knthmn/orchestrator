@@ -6,6 +6,7 @@ import {
 } from "../src/server/testFakeEndpoint";
 import { scanForA11yViolations, summarizeViolations } from "./helpers/a11y";
 import { getOtpFromEmail } from "./helpers/mailpit";
+import { uniqueSuffix } from "./helpers/uniqueSuffix";
 import { waitForHydration } from "./helpers/waitForHydration";
 
 const expect = test.expect;
@@ -16,7 +17,7 @@ const TIER_BY_PROJECT: Partial<Record<string, string>> = {
 };
 
 async function signIn(page: Page, slug: string) {
-  const email = `models-${slug}-${Date.now().toString()}@example.com`;
+  const email = `models-${slug}-${uniqueSuffix()}@example.com`;
   await page.goto("/signin?redirectUrl=settings/models");
   await waitForHydration(page);
   await page.getByRole("textbox", { name: /email/i }).fill(email);
