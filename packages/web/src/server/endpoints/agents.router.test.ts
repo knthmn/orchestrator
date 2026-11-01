@@ -1,0 +1,93 @@
+import { call } from "@orpc/server";
+import { describe, expect, it } from "vite-plus/test";
+
+import type { Cradle } from "@/server/cradle";
+import { agentsRouter as router } from "@/server/endpoints/agents.router";
+import { useTestDependencies } from "@/server/testUtils";
+
+describe("agents router", () => {
+  const { getContainer } = useTestDependencies();
+
+  const context = (signedIn = true) => {
+    const container = getContainer();
+    const cradle = new Proxy({} as Cradle, {
+      get: (_target, name: keyof Cradle) =>
+        name === "auth"
+          ? {
+              api: {
+                getSession: () =>
+                  Promise.resolve(
+                    signedIn
+                      ? {
+                          user: { id: "user-1", name: "Ann", email: "a@x.y" },
+                          session: { id: "session-1" },
+                        }
+                      : null,
+                  ),
+              },
+            }
+          : container.resolve(name),
+    });
+    return { context: { headers: new Headers(), cradle } };
+  };
+
+  it("creates, lists, updates, archives and revives agents", async () => {
+    const created = await call(
+      router.create,
+      { name: "Web Dev", role: "Builds", instructions: "", tier: "small" },
+      context(),
+    );
+    const updated = await call(
+      router.update,
+      { agentId: created.id, role: "Builds the web app" },
+      context(),
+    );
+    const archived = await call(
+      router.archive,
+      { agentId: created.id },
+      context(),
+    );
+    const list = await call(router.list, undefined, context());
+    const revived = await call(
+      router.revive,
+      { agentId: created.id },
+      context(),
+    );
+
+    expect(created).toMatchObject({ slug: "web-dev", isLead: false });
+    expect(updated.role).toBe("Builds the web app");
+    expect(archived.archivedAt).toBeInstanceOf(Date);
+    expect(list.agents.map((agent) => agent.slug)).toEqual(["lead", "web-dev"]);
+    expect(revived.archivedAt).toBeNull();
+    await getContainer().cradle.agentSessions.close();
+    await getContainer().cradle.durableStorage.close();
+  });
+
+  it("reports a taken name and a permanent lead", async () => {
+    await call(
+      router.create,
+      { name: "Twin", role: "", instructions: "", tier: "medium" },
+      context(),
+    );
+    const lead = await call(router.lead, undefined, context());
+
+    await expect(
+      call(
+        router.create,
+        { name: "twin", role: "", instructions: "", tier: "medium" },
+        context(),
+      ),
+    ).rejects.toMatchObject({ code: "NAME_TAKEN" });
+    await expect(
+      call(router.archive, { agentId: lead.id }, context()),
+    ).rejects.toMatchObject({ code: "LEAD_IS_PERMANENT" });
+    await getContainer().cradle.agentSessions.close();
+    await getContainer().cradle.durableStorage.close();
+  });
+
+  it("refuses a caller who is not signed in", async () => {
+    await expect(
+      call(router.list, undefined, context(false)),
+    ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+  });
+});

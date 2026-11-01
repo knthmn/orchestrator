@@ -12,10 +12,10 @@ import {
 } from "@/components/ui/card";
 import type { ModelConnectionDto } from "@/definitions/modelConnection.defn";
 import type { ModelTierDto, ModelTierName } from "@/definitions/modelTier.defn";
+import { useTierLabels } from "@/hooks/useTierLabels";
 import { orpc } from "@/lib/orpc";
 
 import { TierDialog } from "./TierDialog";
-import { useTierLabels } from "./tierLabels";
 
 export function ModelTiersCard() {
   const tiers = useQuery(orpc.modelTiers.list.queryOptions());

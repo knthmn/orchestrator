@@ -166,6 +166,23 @@ Optional settings go in `$DATA_DIR/machines.json`, read at each machine start. T
 
 Tests never boot a VM, except the opt-in integration test. After `vp run machine:build`, run it in `packages/web` with `MACHINE_IT=1 vp test run src/server/machines/machine.integration.test.ts`.
 
+### Agents
+
+Agents are named members of the team, managed under Agents (`/agents`). Each agent has:
+
+- a **name**, shown in the dashboard and changeable, and a **slug** made from the name at creation (`Web Dev` → `web-dev`), which never changes. Agents address each other by slug;
+- a one-line **role**, **instructions**, and a **model tier** (`small`, `medium` or `large`);
+- a **desk**: its one main session. Messages to the agent land there and wait for its next turn. Every signed-in user shares each desk;
+- its own **machine** (see Agent machines), stored by agent ID.
+
+The model sees the agent's name, slug, role and instructions in its system prompt. Changes apply from its next model request.
+
+- **The lead** (`/agents/lead`) always exists. It cannot be archived, and its slug stays `lead`. It also has tools to list, create, update, archive and revive agents.
+- **Archiving** stops the agent's answer, drops its waiting messages, closes its desk and stops its machine. Its history and files stay; its chat is read-only and messages to it are refused. **Reviving** continues on the same desk. Agents cannot be deleted.
+- **Messages** (`/messages`) lists every message to or from an agent, newest first, with a filter by agent: each message that landed on a desk, and each final answer. It is read from the desk transcripts, so it has no table of its own.
+
+The `agent` table changed in this version: in an existing local database, run `TRUNCATE agent` before `drizzle-kit push`. The lead then starts with a new, empty desk.
+
 ## Development
 
 ### Internationalization

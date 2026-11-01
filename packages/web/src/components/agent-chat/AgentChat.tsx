@@ -1,5 +1,3 @@
-import type { MessageDescriptor } from "@lingui/core";
-import { msg } from "@lingui/core/macro";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { Link } from "@tanstack/react-router";
 import { cn } from "cn";
@@ -17,28 +15,27 @@ import remarkGfm from "remark-gfm";
 
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
-import type { AgentName, DeskQueuedMessage } from "@/definitions/desk.defn";
+import { Textarea } from "@/components/ui/textarea";
+import type { DeskQueuedMessage } from "@/definitions/desk.defn";
 import { type PendingMessage, useDeskChat } from "@/hooks/useDeskChat";
 
 import { type ChatMessage, type ChatState, chatMessages } from "./chatState";
 
-const agentLabels: Record<AgentName, MessageDescriptor> = {
-  lead: msg`Lead`,
-};
-
-/** The chat with one agent. It fills the height of its container. */
 export function AgentChat({
-  agent,
+  agentId,
+  agentName,
   userId,
+  archived = false,
 }: {
-  agent: AgentName;
+  agentId: string;
+  agentName: string;
   /** The signed-in user, whose own withdrawn messages Stop puts back. */
   userId: string;
+  archived?: boolean;
 }) {
   const { t } = useLingui();
-  const chat = useDeskChat(agent, userId);
+  const chat = useDeskChat(agentId, userId);
   const composer = useRef<HTMLTextAreaElement>(null);
-  const agentLabel = t(agentLabels[agent]);
   const messages = chatMessages(chat.state);
   const [draft, setDraft] = useState("");
   const [stopping, setStopping] = useState(false);
@@ -102,13 +99,16 @@ export function AgentChat({
   return (
     <div className="flex flex-1 flex-col">
       <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-4 px-4 py-6">
-        <h1 className="text-lg font-semibold">{agentLabel}</h1>
         {empty ? (
           <p className="text-muted-foreground">
-            <Trans>
-              No messages yet. Write the first message below. Everyone who signs
-              in to this dashboard shares this conversation.
-            </Trans>
+            {archived ? (
+              <Trans>No messages.</Trans>
+            ) : (
+              <Trans>
+                No messages yet. Write the first message below. Everyone who
+                signs in to this dashboard shares this conversation.
+              </Trans>
+            )}
           </p>
         ) : null}
         <ol aria-label={t`Conversation`} className="flex flex-col gap-4">
@@ -117,7 +117,7 @@ export function AgentChat({
               {message.role === "user" ? (
                 <UserMessage message={message} />
               ) : (
-                <AssistantMessage message={message} agentLabel={agentLabel} />
+                <AssistantMessage message={message} agentLabel={agentName} />
               )}
             </li>
           ))}
@@ -144,56 +144,62 @@ export function AgentChat({
           lastMessage={messages.at(-1)}
         />
       </div>
-      <form
-        onSubmit={submit}
-        className="sticky bottom-0 border-t bg-background"
-        aria-label={t`Write a message`}
-      >
-        <div className="mx-auto flex w-full max-w-3xl flex-col gap-2 px-4 py-3">
-          <Label htmlFor="agent-chat-message">
-            <Trans>Your message</Trans>
-          </Label>
-          <textarea
-            id="agent-chat-message"
-            ref={composer}
-            value={draft}
-            onChange={(event) => {
-              setDraft(event.target.value);
-            }}
-            onKeyDown={onKeyDown}
-            rows={3}
-            className="w-full resize-y rounded-md border border-input bg-transparent px-2.5 py-2 text-base shadow-xs outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 md:text-sm dark:bg-input/30"
-            aria-describedby="agent-chat-hint"
-          />
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <p id="agent-chat-hint" className="text-xs text-muted-foreground">
-              <Trans>Enter sends. Shift+Enter adds a new line.</Trans>
-            </p>
-            <div className="flex gap-2">
-              {chat.state.running ? (
-                <Button
-                  type="button"
-                  variant="outline"
-                  isPending={stopping}
-                  onClick={stop}
-                >
-                  <Trans>Stop answer</Trans>
+      {archived ? (
+        <p className="sticky bottom-0 border-t bg-background px-4 py-3 text-center text-sm text-muted-foreground">
+          <Trans>This agent is archived. Revive it to send it messages.</Trans>
+        </p>
+      ) : (
+        <form
+          onSubmit={submit}
+          className="sticky bottom-0 border-t bg-background"
+          aria-label={t`Write a message`}
+        >
+          <div className="mx-auto flex w-full max-w-3xl flex-col gap-2 px-4 py-3">
+            <Label htmlFor="agent-chat-message">
+              <Trans>Your message</Trans>
+            </Label>
+            <Textarea
+              id="agent-chat-message"
+              ref={composer}
+              value={draft}
+              onChange={(event) => {
+                setDraft(event.target.value);
+              }}
+              onKeyDown={onKeyDown}
+              rows={3}
+              className="resize-y"
+              aria-describedby="agent-chat-hint"
+            />
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p id="agent-chat-hint" className="text-xs text-muted-foreground">
+                <Trans>Enter sends. Shift+Enter adds a new line.</Trans>
+              </p>
+              <div className="flex gap-2">
+                {chat.state.running ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    isPending={stopping}
+                    onClick={stop}
+                  >
+                    <Trans>Stop answer</Trans>
+                  </Button>
+                ) : null}
+                <Button type="submit">
+                  <Trans>Send</Trans>
                 </Button>
-              ) : null}
-              <Button type="submit">
-                <Trans>Send</Trans>
-              </Button>
+              </div>
             </div>
+            {stopFailed ? (
+              <p role="alert" className="text-sm text-destructive">
+                <Trans>
+                  The answer did not stop. Check your connection and try again.
+                </Trans>
+              </p>
+            ) : null}
           </div>
-          {stopFailed ? (
-            <p role="alert" className="text-sm text-destructive">
-              <Trans>
-                The answer did not stop. Check your connection and try again.
-              </Trans>
-            </p>
-          ) : null}
-        </div>
-      </form>
+        </form>
+      )}
     </div>
   );
 }
@@ -254,12 +260,18 @@ function PendingBubble({
   return (
     <div className="flex flex-col items-end gap-1">
       <OwnMessage text={message.text} note="" />
-      <p role="alert" className="text-xs text-destructive">
-        <Trans>Not sent. Check your connection and send it again.</Trans>{" "}
-        <Button variant="link" size="xs" onClick={onRetry}>
-          <Trans>Send again</Trans>
-        </Button>
-      </p>
+      {message.archived ? (
+        <p role="alert" className="text-xs text-destructive">
+          <Trans>Not sent: this agent is archived. Revive it first.</Trans>
+        </p>
+      ) : (
+        <p role="alert" className="text-xs text-destructive">
+          <Trans>Not sent. Check your connection and send it again.</Trans>{" "}
+          <Button variant="link" size="xs" onClick={onRetry}>
+            <Trans>Send again</Trans>
+          </Button>
+        </p>
+      )}
     </div>
   );
 }

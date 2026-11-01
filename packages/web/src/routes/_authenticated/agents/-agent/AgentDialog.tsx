@@ -1,0 +1,316 @@
+import { Trans, useLingui } from "@lingui/react/macro";
+import { isDefinedError } from "@orpc/client";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useId, useRef, useState } from "react";
+
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import {
+  Field,
+  FieldDescription,
+  FieldError,
+  FieldLabel,
+} from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
+import { NativeSelect } from "@/components/ui/native-select";
+import { Textarea } from "@/components/ui/textarea";
+import {
+  AGENT_INSTRUCTIONS_MAX_LENGTH,
+  AGENT_NAME_MAX_LENGTH,
+  AGENT_ROLE_MAX_LENGTH,
+  type AgentDto,
+} from "@/definitions/agent.defn";
+import { ModelTierName } from "@/definitions/modelTier.defn";
+import { useTierLabels } from "@/hooks/useTierLabels";
+import { orpc } from "@/lib/orpc";
+
+type Draft = {
+  name: string;
+  role: string;
+  instructions: string;
+  tier: ModelTierName;
+};
+
+type FieldErrors = {
+  [field in "name" | "role" | "instructions"]?: string | undefined;
+};
+
+export function AgentDialog({
+  agent,
+  onClose,
+  onSaved,
+}: {
+  agent?: AgentDto | undefined;
+  onClose: () => void;
+  onSaved?: (agent: AgentDto) => void;
+}) {
+  const { t, i18n } = useLingui();
+  const { tierName } = useTierLabels();
+  const queryClient = useQueryClient();
+  const [draft, setDraft] = useState<Draft>(() => ({
+    name: agent?.name ?? "",
+    role: agent?.role ?? "",
+    instructions: agent?.instructions ?? "",
+    tier: agent?.tier ?? "medium",
+  }));
+  const [errors, setErrors] = useState<FieldErrors>({});
+  const nameInput = useRef<HTMLInputElement>(null);
+  const roleInput = useRef<HTMLInputElement>(null);
+  const instructionsInput = useRef<HTMLTextAreaElement>(null);
+  const ids = {
+    name: useId(),
+    nameError: useId(),
+    role: useId(),
+    roleError: useId(),
+    roleHint: useId(),
+    tier: useId(),
+    instructions: useId(),
+    instructionsError: useId(),
+    instructionsHint: useId(),
+  };
+
+  const onSuccess = async (saved: AgentDto) => {
+    await queryClient.invalidateQueries({ queryKey: orpc.agents.key() });
+    onSaved?.(saved);
+    onClose();
+  };
+  const create = useMutation(orpc.agents.create.mutationOptions({ onSuccess }));
+  const update = useMutation(orpc.agents.update.mutationOptions({ onSuccess }));
+  const save = agent === undefined ? create : update;
+
+  const nameTaken =
+    save.isError &&
+    isDefinedError(save.error) &&
+    save.error.code === "NAME_TAKEN";
+  const nameError =
+    errors.name ??
+    (nameTaken
+      ? t`Another agent already has this name. Choose another name.`
+      : undefined);
+  const otherError =
+    save.isError && !nameTaken
+      ? t`The agent could not be saved. Try again.`
+      : undefined;
+
+  useEffect(() => {
+    if (nameTaken) nameInput.current?.focus();
+  }, [nameTaken]);
+
+  const agentName = agent?.name ?? "";
+  const formatNumber = (value: number) =>
+    new Intl.NumberFormat(i18n.locale).format(value);
+  const instructionsLength = formatNumber(draft.instructions.length);
+  const nameLimit = formatNumber(AGENT_NAME_MAX_LENGTH);
+  const roleLimit = formatNumber(AGENT_ROLE_MAX_LENGTH);
+  const instructionsLimit = formatNumber(AGENT_INSTRUCTIONS_MAX_LENGTH);
+
+  const submit = () => {
+    const name = draft.name.trim();
+    const role = draft.role.trim();
+    const found: FieldErrors = {
+      name:
+        name === ""
+          ? t`Enter a name for the agent.`
+          : name.length > AGENT_NAME_MAX_LENGTH
+            ? t`Shorten the name to ${nameLimit} characters or fewer.`
+            : undefined,
+      role:
+        role.length > AGENT_ROLE_MAX_LENGTH
+          ? t`Shorten the role to ${roleLimit} characters or fewer.`
+          : undefined,
+      instructions:
+        draft.instructions.length > AGENT_INSTRUCTIONS_MAX_LENGTH
+          ? t`Shorten the instructions to ${instructionsLimit} characters or fewer.`
+          : undefined,
+    };
+    setErrors(found);
+    const first =
+      found.name !== undefined
+        ? nameInput
+        : found.role !== undefined
+          ? roleInput
+          : found.instructions !== undefined
+            ? instructionsInput
+            : undefined;
+    if (first !== undefined) {
+      first.current?.focus();
+      return;
+    }
+    const values = { ...draft, name, role };
+    if (agent === undefined) create.mutate(values);
+    else update.mutate({ agentId: agent.id, ...values });
+  };
+
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+    >
+      <DialogContent className="sm:max-w-xl">
+        <DialogHeader>
+          <DialogTitle>
+            {agent === undefined ? t`Create agent` : t`Edit ${agentName}`}
+          </DialogTitle>
+          <DialogDescription>
+            {agent === undefined ? (
+              <Trans>
+                The agent gets its own desk, where messages to it land, and its
+                own machine.
+              </Trans>
+            ) : (
+              <Trans>
+                Changes apply from the next model request of the agent.
+              </Trans>
+            )}
+          </DialogDescription>
+        </DialogHeader>
+        <form
+          id="agent-form"
+          className="space-y-4"
+          noValidate
+          onSubmit={(event) => {
+            event.preventDefault();
+            submit();
+          }}
+        >
+          <Field data-invalid={nameError !== undefined}>
+            <FieldLabel htmlFor={ids.name}>
+              <Trans>Name</Trans>
+            </FieldLabel>
+            <Input
+              id={ids.name}
+              ref={nameInput}
+              value={draft.name}
+              autoComplete="off"
+              aria-invalid={nameError !== undefined}
+              aria-describedby={
+                nameError === undefined ? undefined : ids.nameError
+              }
+              onChange={(event) => {
+                setDraft({ ...draft, name: event.target.value });
+                if (nameTaken) save.reset();
+              }}
+            />
+            {agent === undefined ? (
+              <FieldDescription>
+                <Trans>
+                  Other agents address it by a short name made from this one.
+                </Trans>
+              </FieldDescription>
+            ) : null}
+            {nameError === undefined ? null : (
+              <FieldError id={ids.nameError}>{nameError}</FieldError>
+            )}
+          </Field>
+          <Field data-invalid={errors.role !== undefined}>
+            <FieldLabel htmlFor={ids.role}>
+              <Trans>Role</Trans>
+            </FieldLabel>
+            <Input
+              id={ids.role}
+              ref={roleInput}
+              value={draft.role}
+              autoComplete="off"
+              aria-invalid={errors.role !== undefined}
+              aria-describedby={
+                errors.role === undefined
+                  ? ids.roleHint
+                  : `${ids.roleHint} ${ids.roleError}`
+              }
+              onChange={(event) => {
+                setDraft({ ...draft, role: event.target.value });
+              }}
+            />
+            <FieldDescription id={ids.roleHint}>
+              <Trans>
+                One line of up to {roleLimit} characters, for example:
+                Implementer for the web app.
+              </Trans>
+            </FieldDescription>
+            {errors.role === undefined ? null : (
+              <FieldError id={ids.roleError}>{errors.role}</FieldError>
+            )}
+          </Field>
+          <Field>
+            <FieldLabel htmlFor={ids.tier}>
+              <Trans>Model tier</Trans>
+            </FieldLabel>
+            <NativeSelect
+              id={ids.tier}
+              value={draft.tier}
+              onChange={(event) => {
+                setDraft({
+                  ...draft,
+                  tier: ModelTierName.parse(event.target.value),
+                });
+              }}
+            >
+              {ModelTierName.options.map((tier) => (
+                <option key={tier} value={tier}>
+                  {tierName(tier)}
+                </option>
+              ))}
+            </NativeSelect>
+          </Field>
+          <Field data-invalid={errors.instructions !== undefined}>
+            <FieldLabel htmlFor={ids.instructions}>
+              <Trans>Instructions</Trans>
+            </FieldLabel>
+            <Textarea
+              id={ids.instructions}
+              ref={instructionsInput}
+              value={draft.instructions}
+              rows={6}
+              className="max-h-80"
+              aria-invalid={errors.instructions !== undefined}
+              aria-describedby={
+                errors.instructions === undefined
+                  ? ids.instructionsHint
+                  : `${ids.instructionsHint} ${ids.instructionsError}`
+              }
+              onChange={(event) => {
+                setDraft({ ...draft, instructions: event.target.value });
+              }}
+            />
+            <FieldDescription id={ids.instructionsHint}>
+              <Trans>
+                {instructionsLength} of {instructionsLimit} characters
+              </Trans>
+            </FieldDescription>
+            {errors.instructions === undefined ? null : (
+              <FieldError id={ids.instructionsError}>
+                {errors.instructions}
+              </FieldError>
+            )}
+          </Field>
+          {otherError === undefined ? null : (
+            <p role="alert" className="text-sm text-destructive">
+              {otherError}
+            </p>
+          )}
+        </form>
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose}>
+            <Trans>Cancel</Trans>
+          </Button>
+          <Button type="submit" form="agent-form" isPending={save.isPending}>
+            {agent === undefined ? (
+              <Trans>Create agent</Trans>
+            ) : (
+              <Trans>Save agent</Trans>
+            )}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}

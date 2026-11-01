@@ -112,6 +112,17 @@ describe("GondolinRunner", () => {
     expect(leftovers.onExit).toHaveBeenCalledTimes(1);
   });
 
+  it("stops one owner's machine and starts it again on the next call", async () => {
+    await run(runner.env("agent-1", dataDir), "true");
+    await run(runner.env("agent-2", dataDir), "true");
+
+    await runner.stop("agent-1");
+    await run(runner.env("agent-1", dataDir), "true");
+
+    expect(driver.vms.map((vm) => vm.checkpoints)).toEqual([1, 0, 0]);
+    expect(driver.boots).toHaveLength(3);
+  });
+
   it("saves every machine on close", async () => {
     await run(runner.env("agent-1", dataDir), "true");
     await run(runner.env("agent-2", dataDir), "true");

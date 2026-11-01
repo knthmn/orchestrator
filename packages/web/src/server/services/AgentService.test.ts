@@ -1,0 +1,333 @@
+import type { SubmissionRecord } from "@earendil-works/pi-durable";
+import { isNotNull } from "drizzle-orm";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  it,
+} from "vite-plus/test";
+
+import type { Cradle } from "@/server/cradle";
+import { agentTable } from "@/server/database/agent.schema";
+import type { TestLocalRunner } from "@/server/machines/testLocalRunner";
+import { slugify } from "@/server/services/AgentService";
+import { newAgentProcess } from "@/server/testAgents";
+import {
+  type FakeEndpoint,
+  lastUserText,
+  startFakeEndpoint,
+  systemText,
+  useEndpointAsMediumTier,
+} from "@/server/testFakeEndpoint";
+import { useTestDependencies } from "@/server/testUtils";
+
+const from = { type: "user", userId: "user-1", name: "Ann" } as const;
+const agentInput = {
+  name: "Web Dev",
+  role: "Implementer for the web app",
+  instructions: "Always run the tests.",
+  tier: "medium",
+} as const;
+
+describe("slugify", () => {
+  it("makes a slug from a name", () => {
+    expect(slugify("Web Dev")).toBe("web-dev");
+    expect(slugify("  Zoë's  Reviewer! ")).toBe("zoe-s-reviewer");
+    expect(slugify("!!!")).toBe("agent");
+  });
+});
+
+describe("AgentService", () => {
+  const { getContainer } = useTestDependencies();
+  const processes: ReturnType<typeof newAgentProcess>[] = [];
+  let medium: FakeEndpoint;
+  let small: FakeEndpoint;
+  let holdNext = false;
+  let release = () => {};
+
+  const answer = (tier: string) => (body: unknown) => {
+    const text = `${tier}: ${lastUserText(body)}`;
+    if (!holdNext) return text;
+    holdNext = false;
+    return (async function* () {
+      yield "Partial ";
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      yield text;
+    })();
+  };
+
+  beforeAll(async () => {
+    medium = await startFakeEndpoint({ answer: answer("medium") });
+    small = await startFakeEndpoint({ answer: answer("small") });
+    const { cradle } = getContainer();
+    await useEndpointAsMediumTier(cradle, medium);
+    await useEndpointAsMediumTier(cradle, small, "small");
+  });
+
+  afterEach(async () => {
+    release();
+    await Promise.all(processes.splice(0).map((process) => process.close()));
+    await getContainer()
+      .cradle.database.delete(agentTable)
+      .where(isNotNull(agentTable.id));
+  });
+
+  afterAll(async () => {
+    await medium.close();
+    await small.close();
+  });
+
+  function newProcess(): Cradle {
+    const process = newAgentProcess(getContainer().cradle);
+    processes.push(process);
+    return process.cradle;
+  }
+
+  async function ask(cradle: Cradle, agentId: string, content: string) {
+    const controller = new AbortController();
+    const stream = (
+      await cradle.desks.events(agentId, controller.signal)
+    )._unsafeUnwrap();
+    const sent = (
+      await cradle.desks.send(agentId, {
+        content,
+        requestId: `${agentId}-${content}`,
+        from,
+      })
+    )._unsafeUnwrap();
+    for await (const batch of stream) {
+      const settled = batch.find(
+        (event): event is { type: "submission"; record: SubmissionRecord } =>
+          event.type === "submission" &&
+          event.record.id === sent.submissionId &&
+          (event.record.status === "done" ||
+            event.record.status === "unanswered"),
+      );
+      if (settled !== undefined) {
+        controller.abort();
+        return settled.record;
+      }
+    }
+    throw new Error("The event stream ended");
+  }
+
+  async function watchSubmissions(cradle: Cradle, agentId: string) {
+    const statuses = new Map<number, string>();
+    const stream = (
+      await cradle.desks.events(agentId, undefined)
+    )._unsafeUnwrap();
+    void (async () => {
+      for await (const batch of stream) {
+        for (const event of batch) {
+          if (event.type === "submission") {
+            statuses.set(event.record.id, event.record.status);
+          }
+        }
+      }
+    })();
+    return statuses;
+  }
+
+  async function snapshotOf(cradle: Cradle, agentId: string) {
+    const controller = new AbortController();
+    const stream = (
+      await cradle.desks.events(agentId, controller.signal)
+    )._unsafeUnwrap();
+    for await (const batch of stream) {
+      const snapshot = batch.find((event) => event.type === "snapshot");
+      if (snapshot !== undefined) {
+        controller.abort();
+        return snapshot;
+      }
+    }
+    throw new Error("The event stream ended");
+  }
+
+  describe("registry", () => {
+    it("creates the lead once, with its defaults", async () => {
+      const { agents } = newProcess();
+
+      const [first, second] = await Promise.all([agents.lead(), agents.lead()]);
+
+      expect(second.id).toBe(first.id);
+      expect(first).toMatchObject({
+        slug: "lead",
+        name: "Lead",
+        tier: "medium",
+        archivedAt: null,
+      });
+      expect(first.instructions).not.toBe("");
+    });
+
+    it("gives each agent a slug that stays when it is renamed", async () => {
+      const { agents } = newProcess();
+
+      const first = (await agents.create(agentInput))._unsafeUnwrap();
+      const second = (
+        await agents.create({ ...agentInput, name: "web-dev" })
+      )._unsafeUnwrap();
+      const renamed = (
+        await agents.update(first.id, { name: "Frontend" })
+      )._unsafeUnwrap();
+      const lead = (
+        await agents.create({ ...agentInput, name: "Lead!" })
+      )._unsafeUnwrap();
+
+      expect(first.slug).toBe("web-dev");
+      expect(second.slug).toBe("web-dev-2");
+      expect(renamed).toMatchObject({ name: "Frontend", slug: "web-dev" });
+      expect(lead.slug).toBe("lead-2");
+    });
+
+    it("refuses a name another agent has, ignoring case", async () => {
+      const { agents } = newProcess();
+      const first = (await agents.create(agentInput))._unsafeUnwrap();
+      const other = (
+        await agents.create({ ...agentInput, name: "Reviewer" })
+      )._unsafeUnwrap();
+
+      const duplicate = await agents.create({ ...agentInput, name: "WEB DEV" });
+      const rename = await agents.update(other.id, { name: "web dev" });
+
+      expect(duplicate._unsafeUnwrapErr()).toEqual({ type: "NAME_TAKEN" });
+      expect(rename._unsafeUnwrapErr()).toEqual({ type: "NAME_TAKEN" });
+      expect((await agents.get(first.id))._unsafeUnwrap().name).toBe("Web Dev");
+    });
+
+    it("creates an agent with a given ID once", async () => {
+      const { agents } = newProcess();
+      const id = "6f9619ff-8b86-4011-b42d-00c04fc964ff";
+
+      const first = (await agents.create(agentInput, { id }))._unsafeUnwrap();
+      const again = (await agents.create(agentInput, { id }))._unsafeUnwrap();
+
+      expect(again.id).toBe(first.id);
+      const active = await agents.list({ archived: false });
+      expect(active.filter((agent) => agent.slug !== "lead")).toHaveLength(1);
+    });
+
+    it("never archives the lead", async () => {
+      const { agents } = newProcess();
+      const lead = await agents.lead();
+
+      const archived = await agents.archive(lead.id);
+
+      expect(archived._unsafeUnwrapErr()).toEqual({
+        type: "LEAD_IS_PERMANENT",
+      });
+    });
+  });
+
+  describe("desks", () => {
+    it("answers with the agent's identity, instructions and tier", async () => {
+      const cradle = newProcess();
+      const agent = (await cradle.agents.create(agentInput))._unsafeUnwrap();
+      const before = medium.bodies.length;
+
+      const settled = await ask(cradle, agent.id, "hello");
+
+      expect(settled.status).toBe("done");
+      const prompt = systemText(medium.bodies.at(-1));
+      expect(medium.bodies.length).toBeGreaterThan(before);
+      expect(prompt).toContain(
+        "You are Web Dev (@web-dev), Implementer for the web app.",
+      );
+      expect(prompt).toContain("Always run the tests.");
+    });
+
+    it("uses new settings from the next request", async () => {
+      const cradle = newProcess();
+      const agent = (await cradle.agents.create(agentInput))._unsafeUnwrap();
+      await ask(cradle, agent.id, "first");
+
+      (
+        await cradle.agents.update(agent.id, {
+          instructions: "Answer in French.",
+          tier: "small",
+        })
+      )._unsafeUnwrap();
+      const smallBefore = small.bodies.length;
+      await ask(cradle, agent.id, "second");
+
+      expect(small.bodies.length).toBeGreaterThan(smallBefore);
+      expect(systemText(small.bodies.at(-1))).toContain("Answer in French.");
+    });
+
+    it("keeps the desks of two agents apart", async () => {
+      const cradle = newProcess();
+      const one = (await cradle.agents.create(agentInput))._unsafeUnwrap();
+      const two = (
+        await cradle.agents.create({ ...agentInput, name: "Reviewer" })
+      )._unsafeUnwrap();
+
+      await Promise.all([
+        ask(cradle, one.id, "one"),
+        ask(cradle, two.id, "two"),
+      ]);
+
+      expect(one.deskSessionId).not.toBe(two.deskSessionId);
+      const prompts = medium.bodies.slice(-2).map(systemText);
+      expect(prompts.some((prompt) => prompt.includes("@web-dev"))).toBe(true);
+      expect(prompts.some((prompt) => prompt.includes("@reviewer"))).toBe(true);
+    });
+
+    it("archives an agent and revives it on the same desk", async () => {
+      const cradle = newProcess();
+      const runner = cradle.runner as TestLocalRunner;
+      const agent = (await cradle.agents.create(agentInput))._unsafeUnwrap();
+      await ask(cradle, agent.id, "before");
+      holdNext = true;
+      const statuses = await watchSubmissions(cradle, agent.id);
+      void ask(cradle, agent.id, "held").catch(() => undefined);
+      await expect.poll(() => holdNext).toBe(false);
+      const queued = (
+        await cradle.desks.send(agent.id, {
+          content: "queued",
+          requestId: "queued",
+          from,
+        })
+      )._unsafeUnwrap();
+
+      (await cradle.agents.archive(agent.id))._unsafeUnwrap();
+
+      const refused = await cradle.desks.send(agent.id, {
+        content: "while archived",
+        requestId: "archived",
+        from,
+      });
+      expect(refused._unsafeUnwrapErr()).toEqual({ type: "AGENT_ARCHIVED" });
+      expect(
+        (
+          await cradle.agents.update(agent.id, { role: "Another role" })
+        )._unsafeUnwrapErr(),
+      ).toEqual({ type: "AGENT_ARCHIVED" });
+      expect(runner.stopped).toContain(agent.id);
+      const history = await snapshotOf(cradle, agent.id);
+      expect(JSON.stringify(history.entries)).toContain("before");
+      await expect
+        .poll(() => statuses.get(queued.submissionId))
+        .toBe("unanswered");
+      await expect
+        .poll(
+          () =>
+            [...statuses.values()].filter((status) => status === "unanswered")
+              .length,
+        )
+        .toBe(2);
+
+      (await cradle.agents.revive(agent.id))._unsafeUnwrap();
+      const after = await ask(cradle, agent.id, "after");
+
+      expect(after.status).toBe("done");
+      const revived = (await cradle.agents.get(agent.id))._unsafeUnwrap();
+      expect(revived.deskSessionId).toBe(agent.deskSessionId);
+      const lastRequest = JSON.stringify(medium.bodies.at(-1));
+      expect(lastRequest).toContain("before");
+      expect(lastRequest).not.toContain("queued");
+    });
+  });
+});

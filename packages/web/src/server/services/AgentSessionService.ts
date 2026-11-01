@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import {
+  type AgentChange,
   type AgentEvent,
   type Conversation,
   createRegistry,
@@ -35,7 +36,12 @@ import type { DurableStorageOpenError } from "@/server/services/DurableStorageSe
 
 type Deps = Pick<
   Cradle,
-  "database" | "logger" | "durableStorage" | "modelTiers" | "runner"
+  | "database"
+  | "logger"
+  | "durableStorage"
+  | "modelTiers"
+  | "runner"
+  | "agentExtensions"
 >;
 
 export type AgentSessionError =
@@ -62,7 +68,7 @@ type OpenSession = {
 const context = BACKGROUND_CONTEXT;
 const RESUME_RETRY_MS = 30_000;
 
-const MachineDoc = defineDoc<{ owner: string }>({
+export const MachineDoc = defineDoc<{ owner: string }>({
   kind: "app.machine",
   version: 1,
   scope: "session",
@@ -82,6 +88,8 @@ export class AgentSessionService {
 
   constructor(private readonly deps: Deps) {
     this.#registry.install(CodingTools);
+    this.#registry.install(deps.agentExtensions.agent);
+    this.#registry.install(deps.agentExtensions.lead);
   }
 
   async create(options: AgentSessionOptions = {}): Promise<string> {
@@ -111,6 +119,24 @@ export class AgentSessionService {
       this.#ownerChecked.add(sessionId);
     }
     return ok(undefined);
+  }
+
+  async configure(
+    sessionId: string,
+    change: AgentChange,
+  ): Promise<Result<void, AgentSessionError>> {
+    const opened = await this.#existing(sessionId);
+    if (opened.isErr()) return err(opened.error);
+    await opened.value.root.configure(change, context);
+    return ok(undefined);
+  }
+
+  async closeSession(sessionId: string): Promise<void> {
+    const session = this.#sessions.get(sessionId);
+    if (session === undefined) return;
+    this.#sessions.delete(sessionId);
+    const opened = await session.catch(() => undefined);
+    if (opened?.isOk() === true) await opened.value.harness.close(context);
   }
 
   /** Submit a message. A message sent while the session answers waits for the next run. */

@@ -3,7 +3,7 @@ import type {
   SubmissionId,
   SubmissionRecord,
 } from "@earendil-works/pi-durable";
-import { eq } from "drizzle-orm";
+import { isNotNull } from "drizzle-orm";
 import {
   afterAll,
   afterEach,
@@ -15,11 +15,9 @@ import {
 
 import type { DeskQueuedMessage } from "@/definitions/desk.defn";
 import { agentTable } from "@/server/database/agent.schema";
-import { durableSessionTable } from "@/server/database/durable.schema";
 import type { TestLocalRunner } from "@/server/machines/testLocalRunner";
-import { AgentSessionService } from "@/server/services/AgentSessionService";
-import { DeskService } from "@/server/services/DeskService";
-import { DurableStorageService } from "@/server/services/DurableStorageService";
+import type { DeskService } from "@/server/services/DeskService";
+import { newAgentProcess } from "@/server/testAgents";
 import {
   type FakeEndpoint,
   lastToolResult,
@@ -78,67 +76,36 @@ describe("DeskService", () => {
   afterEach(async () => {
     held.release();
     held.requests = 0;
-    await Promise.all(services.splice(0).map((service) => service.close()));
-    await Promise.all(storages.splice(0).map((storage) => storage.close()));
+    await Promise.all(processes.splice(0).map((process) => process.close()));
     await getContainer()
       .cradle.database.delete(agentTable)
-      .where(eq(agentTable.name, "lead"));
+      .where(isNotNull(agentTable.id));
   });
 
   afterAll(async () => {
     await endpoint.close();
   });
 
-  const services: AgentSessionService[] = [];
-  const storages: DurableStorageService[] = [];
+  const processes: ReturnType<typeof newAgentProcess>[] = [];
+  let leadId = "";
 
   /** Desks with their own sessions and lock connection, as in a new process. */
-  function newDesks() {
-    const { database, logger, modelTiers, runner } = getContainer().cradle;
-    const durableStorage = new DurableStorageService({ database, logger });
-    const agentSessions = new AgentSessionService({
-      database,
-      logger,
-      modelTiers,
-      durableStorage,
-      runner,
-    });
-    services.push(agentSessions);
-    storages.push(durableStorage);
-    return new DeskService({ database, agentSessions });
+  async function newDesks() {
+    const process = newAgentProcess(getContainer().cradle);
+    processes.push(process);
+    leadId = (await process.cradle.agents.lead()).id;
+    return process.cradle.desks;
   }
 
   const nextRequestId = () => `request-${String(++requestCount)}`;
 
-  it("creates the lead's desk once", async () => {
-    const { database } = getContainer().cradle;
-    const desks = newDesks();
-
-    const [first, second] = await Promise.all([
-      desks.session("lead"),
-      desks.session("lead"),
-    ]);
-    const again = await desks.session("lead");
-
-    const sessionId = first._unsafeUnwrap();
-    expect(second._unsafeUnwrap()).toBe(sessionId);
-    expect(again._unsafeUnwrap()).toBe(sessionId);
-    const agents = await database.select().from(agentTable);
-    expect(agents).toMatchObject([{ name: "lead", deskSessionId: sessionId }]);
-    const sessions = await database
-      .select()
-      .from(durableSessionTable)
-      .where(eq(durableSessionTable.id, sessionId));
-    expect(sessions).toHaveLength(1);
-  });
-
   it("runs the desk's tools on its agent's machine", async () => {
-    const { database, runner } = getContainer().cradle;
-    const desks = newDesks();
-    const watch = await watchDesk(desks);
+    const { runner } = getContainer().cradle;
+    const desks = await newDesks();
+    const watch = await watchDesk(desks, leadId);
 
     const { submissionId } = (
-      await desks.send("lead", {
+      await desks.send(leadId, {
         content: "run pwd",
         requestId: nextRequestId(),
         from,
@@ -146,22 +113,18 @@ describe("DeskService", () => {
     )._unsafeUnwrap();
     await watch.settled(submissionId);
 
-    const [agent] = await database
-      .select()
-      .from(agentTable)
-      .where(eq(agentTable.name, "lead"));
     expect((runner as TestLocalRunner).calls).toContainEqual({
-      owner: agent?.id,
+      owner: leadId,
       cwd: "/work",
     });
   });
 
   it("places a message with its sender and answers it", async () => {
-    const desks = newDesks();
-    const watch = await watchDesk(desks);
+    const desks = await newDesks();
+    const watch = await watchDesk(desks, leadId);
 
     const { submissionId } = (
-      await desks.send("lead", {
+      await desks.send(leadId, {
         content: "hello",
         requestId: nextRequestId(),
         from,
@@ -178,11 +141,11 @@ describe("DeskService", () => {
   });
 
   it("queues a message sent during an answer and answers it next", async () => {
-    const desks = newDesks();
-    const watch = await watchDesk(desks);
+    const desks = await newDesks();
+    const watch = await watchDesk(desks, leadId);
     holdNext = true;
     const first = (
-      await desks.send("lead", {
+      await desks.send(leadId, {
         content: "one",
         requestId: nextRequestId(),
         from,
@@ -191,7 +154,7 @@ describe("DeskService", () => {
     await expect.poll(() => held.requests).toBe(1);
 
     const second = (
-      await desks.send("lead", {
+      await desks.send(leadId, {
         content: "two",
         requestId: nextRequestId(),
         from,
@@ -211,11 +174,11 @@ describe("DeskService", () => {
   });
 
   it("continues an answer that a restart interrupted", async () => {
-    const before = newDesks();
-    const watchBefore = await watchDesk(before);
+    const before = await newDesks();
+    const watchBefore = await watchDesk(before, leadId);
     holdNext = true;
     const { submissionId } = (
-      await before.send("lead", {
+      await before.send(leadId, {
         content: "one",
         requestId: nextRequestId(),
         from,
@@ -223,11 +186,10 @@ describe("DeskService", () => {
     )._unsafeUnwrap();
     await expect.poll(() => watchBefore.streamed()).toBe("Partial ");
 
-    await Promise.all(services.splice(0).map((service) => service.close()));
-    await Promise.all(storages.splice(0).map((storage) => storage.close()));
-    const after = newDesks();
-    await services[0]?.resumeInterrupted();
-    const watch = await watchDesk(after);
+    await processes.splice(0).at(0)?.close();
+    const after = await newDesks();
+    await processes.at(-1)?.cradle.agentSessions.resumeInterrupted();
+    const watch = await watchDesk(after, leadId);
 
     expect((await watch.settled(submissionId)).status).toBe("done");
     expect(
@@ -240,11 +202,11 @@ describe("DeskService", () => {
   });
 
   it("answers a queued message after a failed answer", async () => {
-    const desks = newDesks();
-    const watch = await watchDesk(desks);
+    const desks = await newDesks();
+    const watch = await watchDesk(desks, leadId);
     failNext = true;
     const first = (
-      await desks.send("lead", {
+      await desks.send(leadId, {
         content: "one",
         requestId: nextRequestId(),
         from,
@@ -252,7 +214,7 @@ describe("DeskService", () => {
     )._unsafeUnwrap();
     await expect.poll(() => held.requests).toBe(1);
     const second = (
-      await desks.send("lead", {
+      await desks.send(leadId, {
         content: "two",
         requestId: nextRequestId(),
         from,
@@ -268,12 +230,12 @@ describe("DeskService", () => {
   });
 
   it("returns the first submission for a repeated request ID", async () => {
-    const desks = newDesks();
-    const watch = await watchDesk(desks);
+    const desks = await newDesks();
+    const watch = await watchDesk(desks, leadId);
     const message = { content: "once", requestId: nextRequestId(), from };
 
-    const first = (await desks.send("lead", message))._unsafeUnwrap();
-    const again = (await desks.send("lead", message))._unsafeUnwrap();
+    const first = (await desks.send(leadId, message))._unsafeUnwrap();
+    const again = (await desks.send(leadId, message))._unsafeUnwrap();
     await watch.settled(first.submissionId);
 
     expect(again).toEqual(first);
@@ -283,11 +245,11 @@ describe("DeskService", () => {
   });
 
   it("stops an answer and withdraws the queued messages", async () => {
-    const desks = newDesks();
-    const watch = await watchDesk(desks);
+    const desks = await newDesks();
+    const watch = await watchDesk(desks, leadId);
     holdNext = true;
     const first = (
-      await desks.send("lead", {
+      await desks.send(leadId, {
         content: "one",
         requestId: nextRequestId(),
         from,
@@ -295,7 +257,7 @@ describe("DeskService", () => {
     )._unsafeUnwrap();
     await expect.poll(() => held.requests).toBe(1);
     const second = (
-      await desks.send("lead", {
+      await desks.send(leadId, {
         content: "two",
         requestId: nextRequestId(),
         from,
@@ -304,7 +266,7 @@ describe("DeskService", () => {
     await expect.poll(() => watch.queue()).toHaveLength(1);
     await expect.poll(() => watch.streamed()).toBe("Partial ");
 
-    const withdrawn = (await desks.stop("lead"))._unsafeUnwrap();
+    const withdrawn = (await desks.stop(leadId))._unsafeUnwrap();
     expect(withdrawn).toMatchObject([
       { submissionId: second.submissionId, text: "two", data: { from } },
     ]);
@@ -320,7 +282,7 @@ describe("DeskService", () => {
     expect(stopped?.text).toBe("Partial ");
 
     const third = (
-      await desks.send("lead", {
+      await desks.send(leadId, {
         content: "three",
         requestId: nextRequestId(),
         from,
@@ -341,10 +303,13 @@ type DeskWatch = {
   streamed: () => string;
 };
 
-async function watchDesk(desks: DeskService): Promise<DeskWatch> {
+async function watchDesk(
+  desks: DeskService,
+  agentId: string,
+): Promise<DeskWatch> {
   const controller = new AbortController();
   const stream = (
-    await desks.events("lead", controller.signal)
+    await desks.events(agentId, controller.signal)
   )._unsafeUnwrap();
   const submissions = new Map<number, SubmissionRecord>();
   const entries: EntryRecord[] = [];

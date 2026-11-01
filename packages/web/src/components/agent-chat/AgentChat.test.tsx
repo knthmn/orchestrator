@@ -1,5 +1,8 @@
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import type { EntryRecord } from "@earendil-works/pi-durable";
+import { ORPCError } from "@orpc/client";
+import { createTanstackQueryUtils } from "@orpc/tanstack-query";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
@@ -9,10 +12,16 @@ import { ComponentTestingProvider } from "@/components/testUtils";
 import type { DeskEvent } from "@/definitions/desk.defn";
 
 const fake = vi.hoisted(() => ({
-  client: { desks: { events: vi.fn(), send: vi.fn(), stop: vi.fn() } },
+  client: {
+    desks: { events: vi.fn(), send: vi.fn(), stop: vi.fn() },
+    agents: { get: vi.fn(), list: vi.fn() },
+  },
 }));
 
-vi.mock("@/lib/orpc", () => ({ client: fake.client }));
+vi.mock("@/lib/orpc", () => ({
+  client: fake.client,
+  orpc: createTanstackQueryUtils(fake.client as never),
+}));
 
 vi.mock("@tanstack/react-router", () => ({
   Link: ({ to, children }: { to: string; children: ReactNode }) => (
@@ -23,6 +32,7 @@ vi.mock("@tanstack/react-router", () => ({
 const { AgentChat } = await import("./AgentChat");
 
 const api = fake.client.desks;
+const LEAD_ID = "6f9619ff-8b86-4011-b42d-00c04fc964ff";
 
 /** An event stream the test pushes batches into. */
 function eventStream() {
@@ -94,9 +104,11 @@ const deskMessage = (id: number, text: string): EntryRecord => ({
 
 function renderChat() {
   return render(
-    <ComponentTestingProvider>
-      <AgentChat agent="lead" userId="user-1" />
-    </ComponentTestingProvider>,
+    <QueryClientProvider client={new QueryClient()}>
+      <ComponentTestingProvider>
+        <AgentChat agentId={LEAD_ID} agentName="Lead" userId="user-1" />
+      </ComponentTestingProvider>
+    </QueryClientProvider>,
   );
 }
 
@@ -121,7 +133,7 @@ describe("AgentChat", () => {
     await user.type(screen.getByLabelText("Your message"), "hello{Enter}");
 
     expect(api.send).toHaveBeenCalledWith({
-      agent: "lead",
+      agentId: LEAD_ID,
       content: "hello",
       requestId: expect.any(String) as string,
     });
@@ -202,7 +214,7 @@ describe("AgentChat", () => {
 
     await user.click(screen.getByRole("button", { name: "Stop answer" }));
 
-    expect(api.stop).toHaveBeenCalledWith({ agent: "lead" });
+    expect(api.stop).toHaveBeenCalledWith({ agentId: LEAD_ID });
     expect(screen.getByLabelText("Your message")).toHaveValue("draft\n\ntwo");
     expect(screen.getByLabelText("Your message")).toHaveFocus();
   });
@@ -351,6 +363,24 @@ describe("AgentChat", () => {
     expect(
       within(alert).getByRole("link", { name: "Model providers" }),
     ).toHaveAttribute("href", "/settings/models");
+  });
+
+  it("says when a message is not sent because the agent is archived", async () => {
+    const user = userEvent.setup();
+    api.send.mockRejectedValue(
+      new ORPCError("AGENT_ARCHIVED", { defined: true }),
+    );
+    renderChat();
+    stream.push([snapshot()]);
+
+    await user.type(screen.getByLabelText("Your message"), "hello{Enter}");
+
+    expect(
+      await screen.findByText(
+        "Not sent: this agent is archived. Revive it first.",
+      ),
+    ).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Send again" })).toBeNull();
   });
 
   it("offers to send a failed message again", async () => {

@@ -1,14 +1,11 @@
 import type { AgentEvent } from "@earendil-works/pi-durable";
 import * as z from "zod";
 
+import { AgentId } from "@/definitions/agent.defn";
 import {
   AGENT_MESSAGE_MAX_LENGTH,
   AgentSessionSendDto,
 } from "@/definitions/agentSession.defn";
-
-/** The agents that have a desk. Only the lead for now. */
-export const AgentName = z.literal("lead");
-export type AgentName = z.infer<typeof AgentName>;
 
 /** Entry kind of a message placed on a desk. */
 export const DESK_MESSAGE_KIND = "desk.message";
@@ -27,7 +24,7 @@ export const DeskMessageData = z.object({
 });
 export type DeskMessageData = z.infer<typeof DeskMessageData>;
 
-export const DeskRef = z.object({ agent: AgentName });
+export const DeskRef = z.object({ agentId: AgentId });
 export type DeskRef = z.infer<typeof DeskRef>;
 
 export const DeskSendInput = DeskRef.extend({

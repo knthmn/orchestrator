@@ -1,0 +1,61 @@
+import * as z from "zod";
+
+import { ModelTierName } from "@/definitions/modelTier.defn";
+
+export const AGENT_NAME_MAX_LENGTH = 60;
+export const AGENT_ROLE_MAX_LENGTH = 100;
+export const AGENT_INSTRUCTIONS_MAX_LENGTH = 20_000;
+
+export const LEAD_SLUG = "lead";
+
+export const AgentId = z.uuid();
+export type AgentId = z.infer<typeof AgentId>;
+
+const oneLine = /^[^\r\n]*$/;
+
+const AgentName = z
+  .string()
+  .trim()
+  .min(1)
+  .max(AGENT_NAME_MAX_LENGTH)
+  .regex(oneLine);
+const AgentRole = z.string().trim().max(AGENT_ROLE_MAX_LENGTH).regex(oneLine);
+const AgentInstructions = z.string().max(AGENT_INSTRUCTIONS_MAX_LENGTH);
+
+export const AgentDto = z.object({
+  id: AgentId,
+  slug: z.string(),
+  name: z.string(),
+  role: z.string(),
+  instructions: z.string(),
+  tier: ModelTierName,
+  isLead: z.boolean(),
+  archivedAt: z.date().nullable(),
+  createdAt: z.date(),
+});
+export type AgentDto = z.infer<typeof AgentDto>;
+
+export const AgentListDto = z.object({ agents: z.array(AgentDto) });
+export type AgentListDto = z.infer<typeof AgentListDto>;
+
+export const AgentRef = z.object({ agentId: AgentId });
+export type AgentRef = z.infer<typeof AgentRef>;
+
+export const AgentCreateInput = z.object({
+  name: AgentName,
+  role: AgentRole,
+  instructions: AgentInstructions,
+  tier: ModelTierName,
+});
+export type AgentCreateInput = z.infer<typeof AgentCreateInput>;
+
+export const AgentUpdateInput = AgentRef.extend({
+  name: AgentName.optional(),
+  role: AgentRole.optional(),
+  instructions: AgentInstructions.optional(),
+  tier: ModelTierName.optional(),
+});
+export type AgentUpdateInput = z.infer<typeof AgentUpdateInput>;
+
+export const AgentChanges = AgentUpdateInput.omit({ agentId: true });
+export type AgentChanges = z.infer<typeof AgentChanges>;

@@ -1,0 +1,51 @@
+import test, { type Browser, type Page } from "@playwright/test";
+
+import { getOtpFromEmail } from "./mailpit";
+import { waitForHydration } from "./waitForHydration";
+
+const expect = test.expect;
+
+export async function signIn(page: Page, slug: string, redirectUrl: string) {
+  const email = `chat-${slug}-${Date.now().toString()}@example.com`;
+  await page.goto(`/signin?redirectUrl=${redirectUrl}`);
+  await waitForHydration(page);
+  await page.getByRole("textbox", { name: /email/i }).fill(email);
+  await page.getByRole("textbox", { name: /email/i }).press("Enter");
+  await expect(
+    page.getByRole("button", { name: /verify and sign in/i }),
+  ).toBeVisible();
+  const otp = await getOtpFromEmail(email);
+  await page.locator("input[data-slot='input-otp']").fill(otp);
+  await page.getByRole("button", { name: /verify and sign in/i }).click();
+}
+
+export async function useEndpointAsMediumTier(
+  browser: Browser,
+  baseUrl: string,
+) {
+  const page = await browser.newPage();
+  const name = `Fake endpoint ${Date.now().toString()}`;
+  await signIn(page, "setup", "settings/models");
+  await page.getByRole("button", { name: "Add connection" }).click();
+  await page
+    .getByRole("menuitem", { name: "OpenAI-compatible endpoint" })
+    .click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Name").fill(name);
+  await dialog.getByLabel("Base URL").fill(baseUrl);
+  await dialog.getByRole("button", { name: "Load models" }).click();
+  await dialog.getByRole("button", { name: "echo" }).click();
+  await dialog.getByRole("button", { name: "Save endpoint" }).click();
+  await expect(dialog).toBeHidden();
+  await page.getByRole("button", { name: "Change the Medium tier" }).click();
+  await dialog.getByLabel("Connection").selectOption({ label: name });
+  await dialog.getByLabel("Model").selectOption("echo");
+  await dialog.getByRole("button", { name: "Save tier" }).click();
+  await expect(dialog).toBeHidden();
+  await page.close();
+}
+
+export async function send(page: Page, text: string) {
+  await page.getByLabel("Your message").fill(text);
+  await page.getByLabel("Your message").press("Enter");
+}

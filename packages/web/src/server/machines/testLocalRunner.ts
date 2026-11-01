@@ -24,6 +24,13 @@ export class TestLocalRunner implements Runner {
     });
   }
 
+  readonly stopped: string[] = [];
+
+  public stop(owner: string): Promise<void> {
+    this.stopped.push(owner);
+    return Promise.resolve();
+  }
+
   public close(): Promise<void> {
     return Promise.resolve();
   }

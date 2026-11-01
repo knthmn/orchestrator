@@ -4,10 +4,12 @@ import { Trans, useLingui } from "@lingui/react/macro";
 import { Link, type LinkProps, useMatchRoute } from "@tanstack/react-router";
 import {
   BotIcon,
+  InboxIcon,
   LayoutDashboardIcon,
   type LucideIcon,
   MessageSquareIcon,
   SettingsIcon,
+  UsersIcon,
 } from "lucide-react";
 
 import {
@@ -48,6 +50,18 @@ const pages: FramePage[] = [
     icon: MessageSquareIcon,
   },
   {
+    to: "/agents",
+    activeFor: "/agents",
+    label: msg`Agents`,
+    icon: UsersIcon,
+  },
+  {
+    to: "/messages",
+    activeFor: "/messages",
+    label: msg`Messages`,
+    icon: InboxIcon,
+  },
+  {
     to: "/settings/models",
     activeFor: "/settings",
     label: msg`Settings`,
@@ -78,9 +92,12 @@ export function AppSidebar({ user }: { user: FrameUser }) {
               <SidebarMenu>
                 {pages.map((page) => {
                   const label = t(page.label);
-                  const isActive = Boolean(
-                    matchRoute({ to: page.activeFor, fuzzy: true }),
-                  );
+                  const isActive =
+                    matchRoute({ to: page.activeFor, fuzzy: true }) !== false &&
+                    !(
+                      page.activeFor === "/agents" &&
+                      matchRoute({ to: "/agents/lead" }) !== false
+                    );
                   return (
                     <SidebarMenuItem key={page.to}>
                       <SidebarMenuButton

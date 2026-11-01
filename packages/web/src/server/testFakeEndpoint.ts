@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { createServer, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 
+import type { ModelTierName } from "@/definitions/modelTier.defn";
 import type { Cradle } from "@/server/cradle";
 
 export type FakeEndpointRequest = {
@@ -13,7 +14,7 @@ export type FakeEndpointRequest = {
 /** An HTTP error status that the fake endpoint answers with instead of text. */
 export type FakeEndpointFailure = { status: number };
 
-type FakeToolCall = { name: string; arguments: object };
+export type FakeToolCall = { name: string; arguments: object };
 
 /**
  * A chat completion answer, from the request's JSON body: text, tool calls or
@@ -30,6 +31,7 @@ export type FakeEndpointAnswer = (
 export type FakeEndpoint = {
   baseUrl: string;
   requests: FakeEndpointRequest[];
+  bodies: unknown[];
   close: () => Promise<void>;
 };
 
@@ -51,6 +53,7 @@ export async function startFakeEndpoint(
   } = {},
 ): Promise<FakeEndpoint> {
   const requests: FakeEndpointRequest[] = [];
+  const bodies: unknown[] = [];
   const server: Server = createServer((request, response) => {
     const path = request.url ?? "";
     requests.push({
@@ -91,11 +94,9 @@ export async function startFakeEndpoint(
         return;
       }
       if (path === "/v1/chat/completions") {
-        void answerChat(
-          options.answer,
-          Buffer.concat(body).toString("utf8"),
-          response,
-        );
+        const text = Buffer.concat(body).toString("utf8");
+        bodies.push(JSON.parse(text) as unknown);
+        void answerChat(options.answer, text, response);
         return;
       }
       response.writeHead(404).end();
@@ -107,6 +108,7 @@ export async function startFakeEndpoint(
   const { port } = server.address() as AddressInfo;
   return {
     baseUrl: `http://127.0.0.1:${String(port)}/v1`,
+    bodies,
     requests,
     close: () =>
       new Promise<void>((resolve, reject) => {
@@ -202,9 +204,27 @@ export function lastToolResult(body: unknown): string | undefined {
   return contentText(content) ?? JSON.stringify(content);
 }
 
+export function systemText(body: unknown): string {
+  return chatMessages(body)
+    .filter(
+      (message) => message.role === "system" || message.role === "developer",
+    )
+    .map((message) =>
+      typeof message.content === "string"
+        ? message.content
+        : Array.isArray(message.content)
+          ? message.content
+              .map((part: { text?: string }) => part.text ?? "")
+              .join("")
+          : "",
+    )
+    .join("\n");
+}
+
 export async function useEndpointAsMediumTier(
   cradle: Pick<Cradle, "modelProviders" | "modelTiers">,
   endpoint: FakeEndpoint,
+  tier: ModelTierName = "medium",
 ) {
   const name = `Fake ${randomUUID()}`;
   const saved = (
@@ -227,7 +247,7 @@ export async function useEndpointAsMediumTier(
   if (connection === undefined) throw new Error("No connection was saved");
   (
     await cradle.modelTiers.set({
-      tier: "medium",
+      tier,
       model: {
         connectionId: connection.id,
         modelId: "echo",

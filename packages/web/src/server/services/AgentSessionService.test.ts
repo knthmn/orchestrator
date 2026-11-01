@@ -116,6 +116,7 @@ describe("AgentSessionService", () => {
       logger: cradle.logger,
       modelTiers: cradle.modelTiers,
       runner: cradle.runner,
+      agentExtensions: cradle.agentExtensions,
       durableStorage,
     } satisfies Partial<Cradle>);
     services.push(service);

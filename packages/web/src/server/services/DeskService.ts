@@ -1,14 +1,12 @@
-import { randomUUID } from "node:crypto";
+import { CodingTools } from "@earendil-works/pi-durable/tools";
+import { err, type Result } from "neverthrow";
 
-import { eq } from "drizzle-orm";
-import { err, ok, type Result } from "neverthrow";
-
+import { LEAD_SLUG } from "@/definitions/agent.defn";
 import type {
   AgentSessionEvent,
   QueuedInput,
 } from "@/definitions/agentSession.defn";
 import {
-  type AgentName,
   DESK_MESSAGE_KIND,
   DeskMessageData,
   type DeskEvent,
@@ -16,14 +14,18 @@ import {
   type DeskQueuedMessage,
 } from "@/definitions/desk.defn";
 import type { Cradle } from "@/server/cradle";
-import { agentTable } from "@/server/database/agent.schema";
+import { tierModel } from "@/server/models/tiers";
+import type { AgentError, AgentRow } from "@/server/services/AgentService";
 import type { AgentSessionError } from "@/server/services/AgentSessionService";
 
-type Deps = Pick<Cradle, "database" | "agentSessions">;
+type Deps = Pick<
+  Cradle,
+  "agentSessions" | "agents" | "agentExtensions" | "runner" | "logger"
+>;
 
-export type DeskError = AgentSessionError;
-
-type Desk = { agentId: string; sessionId: string };
+export type DeskError =
+  | AgentSessionError
+  | Extract<AgentError, { type: "AGENT_NOT_FOUND" | "AGENT_ARCHIVED" }>;
 
 export type DeskMessage = {
   content: string;
@@ -37,76 +39,111 @@ export type DeskMessage = {
  * its desk and wait for its next turn.
  */
 export class DeskService {
-  readonly #desks = new Map<AgentName, Desk>();
+  readonly #configured = new Set<string>();
 
   constructor(private readonly deps: Deps) {}
 
-  /** The agent's desk session ID. The first call creates the desk. */
-  async session(agent: AgentName): Promise<Result<string, DeskError>> {
-    const desk = await this.#desk(agent);
-    const opened = await this.deps.agentSessions.open(desk.sessionId, {
-      owner: desk.agentId,
-    });
-    if (opened.isErr()) return err(opened.error);
-    return ok(desk.sessionId);
+  async session(agentId: string): Promise<Result<AgentRow, DeskError>> {
+    const agent = await this.deps.agents.get(agentId);
+    if (agent.isErr()) return err({ type: "AGENT_NOT_FOUND" });
+    const opened = await this.#open(agent.value);
+    return opened.map(() => agent.value);
   }
 
   async send(
-    agent: AgentName,
+    agentId: string,
     message: DeskMessage,
   ): Promise<Result<{ submissionId: number }, DeskError>> {
-    const sessionId = await this.session(agent);
-    if (sessionId.isErr()) return err(sessionId.error);
+    const agent = await this.session(agentId);
+    if (agent.isErr()) return err(agent.error);
+    if (agent.value.archivedAt !== null) return err({ type: "AGENT_ARCHIVED" });
     const data: DeskMessageData = {
       from: message.from,
       sentAt: new Date().toISOString(),
     };
-    return this.deps.agentSessions.send(sessionId.value, {
+    const sent = await this.deps.agentSessions.send(agent.value.deskSessionId, {
       content: message.content,
       requestId: message.requestId,
       entry: { kind: DESK_MESSAGE_KIND, data },
     });
+    const after = await this.deps.agents.get(agentId);
+    if (after.isOk() && after.value.archivedAt !== null) {
+      await this.stopDesk(after.value);
+      return err({ type: "AGENT_ARCHIVED" });
+    }
+    return sent;
   }
 
-  /** Stream the desk's events, as `AgentSessionService.events`. */
   async events(
-    agent: AgentName,
+    agentId: string,
     signal: AbortSignal | undefined,
   ): Promise<Result<AsyncGenerator<DeskEvent[]>, DeskError>> {
-    const sessionId = await this.session(agent);
-    if (sessionId.isErr()) return err(sessionId.error);
+    const agent = await this.session(agentId);
+    if (agent.isErr()) return err(agent.error);
     const events = await this.deps.agentSessions.events(
-      sessionId.value,
+      agent.value.deskSessionId,
       signal,
     );
     return events.map(deskEvents);
   }
 
   /** Stop the agent's current answer and withdraw its queued messages. */
-  async stop(
-    agent: AgentName,
-  ): Promise<Result<DeskQueuedMessage[], DeskError>> {
-    const sessionId = await this.session(agent);
-    if (sessionId.isErr()) return err(sessionId.error);
-    const stopped = await this.deps.agentSessions.stop(sessionId.value);
+  async stop(agentId: string): Promise<Result<DeskQueuedMessage[], DeskError>> {
+    const agent = await this.session(agentId);
+    if (agent.isErr()) return err(agent.error);
+    const stopped = await this.deps.agentSessions.stop(
+      agent.value.deskSessionId,
+    );
     return stopped.map((withdrawn) => withdrawn.map(toQueuedMessage));
   }
 
-  async #desk(agent: AgentName): Promise<Desk> {
-    const known = this.#desks.get(agent);
-    if (known !== undefined) return known;
-    await this.deps.database
-      .insert(agentTable)
-      .values({ name: agent, deskSessionId: randomUUID() })
-      .onConflictDoNothing({ target: agentTable.name });
-    const [row] = await this.deps.database
-      .select({ id: agentTable.id, deskSessionId: agentTable.deskSessionId })
-      .from(agentTable)
-      .where(eq(agentTable.name, agent));
-    if (row === undefined) throw new Error(`The agent ${agent} is missing`);
-    const desk = { agentId: row.id, sessionId: row.deskSessionId };
-    this.#desks.set(agent, desk);
-    return desk;
+  async applySettings(agent: AgentRow): Promise<void> {
+    this.#configured.delete(agent.deskSessionId);
+    const opened = await this.#open(agent);
+    if (opened.isErr()) {
+      this.deps.logger.warn(
+        { agentId: agent.id, error: opened.error },
+        "Could not apply the settings of an agent's desk",
+      );
+    }
+  }
+
+  async stopDesk(agent: AgentRow): Promise<void> {
+    const sessionId = agent.deskSessionId;
+    const stopped = await this.deps.agentSessions.stop(sessionId);
+    if (stopped.isErr() && stopped.error.type === "SESSION_LOCKED") {
+      this.deps.logger.warn(
+        { agentId: agent.id },
+        "Could not stop the desk of an archived agent another process holds",
+      );
+    }
+    await this.deps.agentSessions.closeSession(sessionId);
+    this.#configured.delete(sessionId);
+    await this.deps.runner.stop(agent.id);
+  }
+
+  async #open(agent: AgentRow): Promise<Result<void, AgentSessionError>> {
+    const sessionId = agent.deskSessionId;
+    const opened = await this.deps.agentSessions.open(sessionId, {
+      owner: agent.id,
+    });
+    if (
+      opened.isErr() ||
+      this.#configured.has(sessionId) ||
+      agent.archivedAt !== null
+    ) {
+      return opened;
+    }
+    const { agent: agentTools, lead } = this.deps.agentExtensions;
+    const configured = await this.deps.agentSessions.configure(sessionId, {
+      model: tierModel(agent.tier),
+      extensions:
+        agent.slug === LEAD_SLUG
+          ? [CodingTools, agentTools, lead]
+          : [CodingTools, agentTools],
+    });
+    if (configured.isOk()) this.#configured.add(sessionId);
+    return configured;
   }
 }
 

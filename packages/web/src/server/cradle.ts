@@ -1,11 +1,14 @@
 import type { Logger } from "pino";
 
+import type { AgentExtensions } from "@/server/agents/agentExtensions";
 import type { Runner } from "@/server/machines/Runner";
 import type { PostgresCredentialStore } from "@/server/models/PostgresCredentialStore";
+import type { AgentService } from "@/server/services/AgentService";
 import type { AgentSessionService } from "@/server/services/AgentSessionService";
 import type { DeskService } from "@/server/services/DeskService";
 import type { DurableStorageService } from "@/server/services/DurableStorageService";
 import { EmailAdapter } from "@/server/services/EmailAdapter";
+import type { MessageLogService } from "@/server/services/MessageLogService";
 import type { ModelProvidersService } from "@/server/services/ModelProvidersService";
 import type { ModelTiersService } from "@/server/services/ModelTiersService";
 import type { SubscriptionSignInService } from "@/server/services/SubscriptionSignInService";
@@ -27,5 +30,8 @@ export type Cradle = {
   durableStorage: DurableStorageService;
   agentSessions: AgentSessionService;
   desks: DeskService;
+  agents: AgentService;
+  agentExtensions: AgentExtensions;
+  messageLog: MessageLogService;
   runner: Runner;
 };

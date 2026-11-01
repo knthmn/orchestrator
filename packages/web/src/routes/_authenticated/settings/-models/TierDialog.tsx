@@ -20,9 +20,8 @@ import type {
   ThinkingLevel,
 } from "@/definitions/modelConnection.defn";
 import type { ModelTierDto, TierModel } from "@/definitions/modelTier.defn";
+import { useTierLabels } from "@/hooks/useTierLabels";
 import { orpc } from "@/lib/orpc";
-
-import { useTierLabels } from "./tierLabels";
 
 type FieldName = "model" | "thinkingLevel";
 

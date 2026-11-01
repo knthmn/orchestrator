@@ -60,6 +60,14 @@ export class GondolinRunner implements Runner {
     return machineEnv(machine, connection, `machine:${owner}`, cwd);
   }
 
+  public async stop(owner: string): Promise<void> {
+    const owned = this.#machines.get(owner);
+    if (owned === undefined) return;
+    await owned.machine.close();
+    owned.connection.close();
+    if (this.#machines.get(owner) === owned) this.#machines.delete(owner);
+  }
+
   public close(): Promise<void> {
     this.#closing ??= Promise.all(
       [...this.#machines.values()].map(async ({ machine, connection }) => {

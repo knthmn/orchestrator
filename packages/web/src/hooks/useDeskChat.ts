@@ -1,3 +1,5 @@
+import { ORPCError } from "@orpc/client";
+import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useState } from "react";
 
 import {
@@ -5,8 +7,7 @@ import {
   type ChatState,
   initialChatState,
 } from "@/components/agent-chat/chatState";
-import type { AgentName } from "@/definitions/desk.defn";
-import { client } from "@/lib/orpc";
+import { client, orpc } from "@/lib/orpc";
 
 /** A message this page sent that the desk has not shown yet. */
 export type PendingMessage = {
@@ -14,6 +15,7 @@ export type PendingMessage = {
   text: string;
   submissionId: number | undefined;
   failed: boolean;
+  archived: boolean;
 };
 
 export type DeskChat = {
@@ -31,10 +33,11 @@ export type DeskChat = {
 const RECONNECT_DELAYS_MS = [500, 1000, 2000, 5000, 10_000];
 
 /** Follow an agent's desk: its conversation, the answer being written and its queue. */
-export function useDeskChat(agent: AgentName, userId: string): DeskChat {
+export function useDeskChat(agentId: string, userId: string): DeskChat {
   const [state, setState] = useState(initialChatState);
   const [connected, setConnected] = useState(true);
   const [pending, setPending] = useState<PendingMessage[]>([]);
+  const queryClient = useQueryClient();
 
   useEffect(() => {
     const controller = new AbortController();
@@ -43,7 +46,7 @@ export function useDeskChat(agent: AgentName, userId: string): DeskChat {
       let failures = 0;
       while (!signal.aborted) {
         try {
-          const batches = await client.desks.events({ agent }, { signal });
+          const batches = await client.desks.events({ agentId }, { signal });
           for await (const batch of batches) {
             if (batch.some((event) => event.type === "snapshot")) {
               failures = 0;
@@ -72,18 +75,18 @@ export function useDeskChat(agent: AgentName, userId: string): DeskChat {
     return () => {
       controller.abort();
     };
-  }, [agent]);
+  }, [agentId]);
 
   const deliver = useCallback(
     (requestId: string, text: string) => {
       setPending((messages) =>
         messages.map((message) =>
           message.requestId === requestId
-            ? { ...message, failed: false }
+            ? { ...message, failed: false, archived: false }
             : message,
         ),
       );
-      client.desks.send({ agent, content: text, requestId }).then(
+      client.desks.send({ agentId, content: text, requestId }).then(
         ({ submissionId }) => {
           setPending((messages) =>
             messages.map((message) =>
@@ -93,18 +96,23 @@ export function useDeskChat(agent: AgentName, userId: string): DeskChat {
             ),
           );
         },
-        () => {
+        (error: unknown) => {
+          const archived =
+            error instanceof ORPCError && error.code === "AGENT_ARCHIVED";
           setPending((messages) =>
             messages.map((message) =>
               message.requestId === requestId
-                ? { ...message, failed: true }
+                ? { ...message, failed: true, archived }
                 : message,
             ),
           );
+          if (archived) {
+            void queryClient.invalidateQueries({ queryKey: orpc.agents.key() });
+          }
         },
       );
     },
-    [agent],
+    [agentId, queryClient],
   );
 
   const send = useCallback(
@@ -112,7 +120,13 @@ export function useDeskChat(agent: AgentName, userId: string): DeskChat {
       const requestId = crypto.randomUUID();
       setPending((messages) => [
         ...messages,
-        { requestId, text, submissionId: undefined, failed: false },
+        {
+          requestId,
+          text,
+          submissionId: undefined,
+          failed: false,
+          archived: false,
+        },
       ]);
       deliver(requestId, text);
     },
@@ -128,11 +142,11 @@ export function useDeskChat(agent: AgentName, userId: string): DeskChat {
   );
 
   const stop = useCallback(async () => {
-    const { withdrawn } = await client.desks.stop({ agent });
+    const { withdrawn } = await client.desks.stop({ agentId });
     return withdrawn
       .filter((item) => item.data?.from.userId === userId)
       .map((item) => item.text);
-  }, [agent, userId]);
+  }, [agentId, userId]);
 
   const shown = new Set([
     ...state.seenSubmissions,

@@ -15,6 +15,7 @@ import { useTestDependencies } from "@/server/testUtils";
 describe("desks router", () => {
   const { getContainer } = useTestDependencies();
   let endpoint: FakeEndpoint;
+  let leadId = "";
   let holdNext = false;
   let release = () => {};
 
@@ -61,6 +62,7 @@ describe("desks router", () => {
       },
     });
     await useEndpointAsMediumTier(getContainer().cradle, endpoint);
+    leadId = (await getContainer().cradle.agents.lead()).id;
   });
 
   afterAll(async () => {
@@ -74,7 +76,7 @@ describe("desks router", () => {
   async function* watch(signal: AbortSignal) {
     const batches = await call(
       router.events,
-      { agent: "lead" },
+      { agentId: leadId },
       { ...context(), signal },
     );
     for await (const batch of batches) yield* batch;
@@ -105,7 +107,7 @@ describe("desks router", () => {
 
     const { submissionId } = await call(
       router.send,
-      { agent: "lead", content: "hello", requestId: "request-1" },
+      { agentId: leadId, content: "hello", requestId: "request-1" },
       context(),
     );
     const seen = await until(events, settled(submissionId));
@@ -136,7 +138,7 @@ describe("desks router", () => {
 
     const { submissionId } = await call(
       router.send,
-      { agent: "lead", content: "wait", requestId: "request-2" },
+      { agentId: leadId, content: "wait", requestId: "request-2" },
       context(),
     );
     await until(
@@ -144,7 +146,7 @@ describe("desks router", () => {
       (event) =>
         event.type === "message_start" && event.message.role === "assistant",
     );
-    await call(router.stop, { agent: "lead" }, context());
+    await call(router.stop, { agentId: leadId }, context());
     const seen = await until(events, settled(submissionId));
     controller.abort();
 
@@ -157,25 +159,25 @@ describe("desks router", () => {
     await expect(
       call(
         router.send,
-        { agent: "lead", content: "hello", requestId: "request-3" },
+        { agentId: leadId, content: "hello", requestId: "request-3" },
         context(false),
       ),
     ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
     await expect(
-      call(router.events, { agent: "lead" }, context(false)),
+      call(router.events, { agentId: leadId }, context(false)),
     ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
     await expect(
-      call(router.stop, { agent: "lead" }, context(false)),
+      call(router.stop, { agentId: leadId }, context(false)),
     ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
   });
 
-  it("refuses an agent other than the lead", async () => {
+  it("refuses an unknown agent", async () => {
     await expect(
       call(
         router.stop,
-        { agent: "other" } as unknown as { agent: "lead" },
+        { agentId: "00000000-0000-4000-8000-000000000000" },
         context(),
       ),
-    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    ).rejects.toMatchObject({ code: "AGENT_NOT_FOUND" });
   });
 });

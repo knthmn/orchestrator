@@ -76,8 +76,7 @@ test.describe("App frame", () => {
       const settings = mainNav(page).getByRole("link", { name: "Settings" });
       await expect(settings).toBeVisible();
       await mainNav(page).getByRole("link", { name: "Dashboard" }).focus();
-      await page.keyboard.press("Tab");
-      await page.keyboard.press("Tab");
+      for (let link = 0; link < 4; link++) await page.keyboard.press("Tab");
       await expect(settings).toBeFocused();
       await expect(
         page.locator("[data-slot=tooltip-content]", { hasText: "Settings" }),
@@ -117,6 +116,10 @@ test.describe("App frame", () => {
     await page.keyboard.press("Tab");
     await expect(sheet.getByRole("link", { name: "Lead" })).toBeFocused();
     await page.keyboard.press("Tab");
+    await expect(sheet.getByRole("link", { name: "Agents" })).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(sheet.getByRole("link", { name: "Messages" })).toBeFocused();
+    await page.keyboard.press("Tab");
     await expect(sheet.getByRole("link", { name: "Settings" })).toBeFocused();
     await page.keyboard.press("Escape");
     await expect(sheet).toBeHidden();
@@ -141,6 +144,14 @@ test.describe("App frame", () => {
       await dashboard.focus();
       await page.keyboard.press("Tab");
       await expect(lead).toBeFocused();
+      await page.keyboard.press("Tab");
+      await expect(
+        mainNav(page).getByRole("link", { name: "Agents" }),
+      ).toBeFocused();
+      await page.keyboard.press("Tab");
+      await expect(
+        mainNav(page).getByRole("link", { name: "Messages" }),
+      ).toBeFocused();
       await page.keyboard.press("Tab");
       await expect(settings).toBeFocused();
       await page.keyboard.press("Tab");

@@ -1,9 +1,12 @@
-import { asClass, type NameAndRegistrationPair } from "awilix";
+import { asClass, asFunction, type NameAndRegistrationPair } from "awilix";
 
+import { createAgentExtensions } from "@/server/agents/agentExtensions";
 import type { Cradle } from "@/server/cradle";
+import { AgentService } from "@/server/services/AgentService";
 import { AgentSessionService } from "@/server/services/AgentSessionService";
 import { DeskService } from "@/server/services/DeskService";
 import { DurableStorageService } from "@/server/services/DurableStorageService";
+import { MessageLogService } from "@/server/services/MessageLogService";
 import { ModelProvidersService } from "@/server/services/ModelProvidersService";
 import { ModelTiersService } from "@/server/services/ModelTiersService";
 import { SubscriptionSignInService } from "@/server/services/SubscriptionSignInService";
@@ -15,4 +18,7 @@ export const serviceRegistrations: NameAndRegistrationPair<Cradle> = {
   durableStorage: asClass(DurableStorageService).singleton(),
   agentSessions: asClass(AgentSessionService).singleton(),
   desks: asClass(DeskService).singleton(),
+  agents: asClass(AgentService).singleton(),
+  agentExtensions: asFunction(createAgentExtensions).singleton(),
+  messageLog: asClass(MessageLogService).singleton(),
 };

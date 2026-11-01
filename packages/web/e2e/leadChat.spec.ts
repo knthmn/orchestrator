@@ -1,4 +1,4 @@
-import test, { type Browser, type Page } from "@playwright/test";
+import test from "@playwright/test";
 
 import {
   type FakeEndpoint,
@@ -6,54 +6,11 @@ import {
   startFakeEndpoint,
 } from "../src/server/testFakeEndpoint";
 import { scanForA11yViolations, summarizeViolations } from "./helpers/a11y";
-import { getOtpFromEmail } from "./helpers/mailpit";
-import { waitForHydration } from "./helpers/waitForHydration";
+import { send, signIn, useEndpointAsMediumTier } from "./helpers/chat";
 
 const expect = test.expect;
 
 const HOLD = "[hold]";
-
-async function signIn(page: Page, slug: string, redirectUrl: string) {
-  const email = `chat-${slug}-${Date.now().toString()}@example.com`;
-  await page.goto(`/signin?redirectUrl=${redirectUrl}`);
-  await waitForHydration(page);
-  await page.getByRole("textbox", { name: /email/i }).fill(email);
-  await page.getByRole("textbox", { name: /email/i }).press("Enter");
-  await expect(
-    page.getByRole("button", { name: /verify and sign in/i }),
-  ).toBeVisible();
-  const otp = await getOtpFromEmail(email);
-  await page.locator("input[data-slot='input-otp']").fill(otp);
-  await page.getByRole("button", { name: /verify and sign in/i }).click();
-}
-
-async function useEndpointAsMediumTier(browser: Browser, baseUrl: string) {
-  const page = await browser.newPage();
-  const name = `Lead chat ${Date.now().toString()}`;
-  await signIn(page, "setup", "settings/models");
-  await page.getByRole("button", { name: "Add connection" }).click();
-  await page
-    .getByRole("menuitem", { name: "OpenAI-compatible endpoint" })
-    .click();
-  const dialog = page.getByRole("dialog");
-  await dialog.getByLabel("Name").fill(name);
-  await dialog.getByLabel("Base URL").fill(baseUrl);
-  await dialog.getByRole("button", { name: "Load models" }).click();
-  await dialog.getByRole("button", { name: "echo" }).click();
-  await dialog.getByRole("button", { name: "Save endpoint" }).click();
-  await expect(dialog).toBeHidden();
-  await page.getByRole("button", { name: "Change the Medium tier" }).click();
-  await dialog.getByLabel("Connection").selectOption({ label: name });
-  await dialog.getByLabel("Model").selectOption("echo");
-  await dialog.getByRole("button", { name: "Save tier" }).click();
-  await expect(dialog).toBeHidden();
-  await page.close();
-}
-
-async function send(page: Page, text: string) {
-  await page.getByLabel("Your message").fill(text);
-  await page.getByLabel("Your message").press("Enter");
-}
 
 // Every signed-in user shares the lead's one desk, so the tests take turns and
 // run in one project only (see playwright.config.ts).
