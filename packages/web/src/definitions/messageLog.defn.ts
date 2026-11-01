@@ -3,7 +3,7 @@ import * as z from "zod";
 import { AgentId } from "@/definitions/agent.defn";
 
 export const MessageParty = z.object({
-  type: z.enum(["user", "agent"]),
+  type: z.enum(["user", "agent", "trigger"]),
   id: z.string(),
   name: z.string(),
 });

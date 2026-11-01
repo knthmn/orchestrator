@@ -218,6 +218,20 @@ Secrets are credentials, such as API tokens, that agents use in their commands. 
 - Before it answers its first request, the server checks that it can decrypt the stored values, and exits if `SECRETS_ENCRYPTION_KEY` is wrong. With no stored values, a wrong key cannot be noticed. A missing or malformed key stops it at startup.
 - Because redaction covers the values of all secrets, an agent can find a short or guessable value it is not granted by printing candidates and watching for `[secret KEY]`. Store random tokens, not PINs or reused passwords. Leading and trailing spaces of a value are removed.
 
+### Triggers
+
+Triggers wake agents with a message on their desk. Manage them under Triggers (`/triggers`). The only kind for now is `schedule`.
+
+- A trigger has a unique **name** (lowercase with dashes), one or more **target** agents, a **schedule** and either a **fixed message** or a **handler**. A schedule is a one-off time or a 5-field cron expression with an IANA time zone.
+- A message from a trigger lands on the desk like any other message. The model sees it after a `[trigger NAME]` line, and the chat and the message log show the trigger as the sender. Each message of a run is sent once, also after a crash.
+- **Deleting** a trigger is a soft delete: it stops, leaves the lists and frees its name, but its record and runs stay in the database. A one-off trigger is deleted this way after it delivers.
+- A missed run fires once when the server is back. A recurring trigger skips a run while its last message still waits on a target desk. Messages to archived agents are dropped and noted in the run.
+- **Handlers** are JavaScript: `async function handle(event, trigger)` gets `event` (`{ type: "schedule", time, scheduledFor }`) and `trigger` (`{ name, targets, state, secrets }`), and returns `{ messages: [{ to?, text }], state? }`. `to` is a target's slug; without it, the message goes to every target. An empty list wakes nobody. The state is saved only when the run succeeds.
+- A handler runs in a QuickJS WebAssembly sandbox in the server, with 1 second of CPU, 30 seconds in total and 64 MB of memory. It has `fetch` (HTTPS to the trigger's allowed hosts only, at most 20 requests of up to 5 MB, redirects checked). Allowed hosts are public host names: IP addresses, `localhost` and internal names are refused, and a request to a name that resolves to a private, loopback or link-local address fails. A handler returns at most 100 messages. It also has `crypto.subtle`, `TextEncoder`, `TextDecoder`, `URL`, `URLSearchParams`, `Headers` and `console.log`. It has no files and no timers. It reads the values of the secrets granted to the trigger; these values are redacted from its messages, errors and logs.
+- Each run is stored with its messages, new state, error and log of fetches and console lines. Runs are kept without a limit for now. When a handler fails, the targets get one message on the first failure after a success.
+- **Agents** manage the triggers that target them with `create_trigger`, `update_trigger`, `list_triggers`, `delete_trigger`, `test_trigger` (a dry run that delivers nothing), `list_trigger_runs` and `get_trigger_run`. A trigger that an agent creates targets only that agent. Any agent can set the allowed hosts and grant any secret to its triggers, without your approval.
+- The scheduler starts with the server. In development, Vite loads the server code on the first request, so schedules start after the first page load.
+
 ## Development
 
 ### Internationalization

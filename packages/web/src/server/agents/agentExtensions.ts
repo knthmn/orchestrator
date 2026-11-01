@@ -34,6 +34,7 @@ import { createMemoryExtension, MEMORY_WRITE_TOOLS } from "./memoryExtension";
 import { createSecretsExtensions } from "./secretsExtension";
 import { sessionAgent } from "./sessionAgent";
 import { failure, json } from "./toolResults";
+import { createTriggersExtension } from "./triggersExtension";
 
 export type AgentExtensions = {
   agent: Extension;
@@ -42,9 +43,10 @@ export type AgentExtensions = {
   subagents: Extension;
   secrets: Extension;
   secretsLead: Extension;
+  triggers: Extension;
 };
 
-type Deps = Pick<Cradle, "agents" | "memory" | "secrets">;
+type Deps = Pick<Cradle, "agents" | "memory" | "secrets" | "triggers">;
 
 const TierSchema = Type.Union(
   ModelTierName.options.map((tier) => Type.Literal(tier)),
@@ -177,8 +179,14 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
     name: "agent-lead",
     tools: [listAgents, createAgent, updateAgent, archiveAgent, reviveAgent],
   });
+  const triggers = createTriggersExtension(deps);
   const subagentExtension = createSubagentExtension({
-    withheld: () => [agentExtension, leadExtension, secrets.secretsLead],
+    withheld: () => [
+      agentExtension,
+      leadExtension,
+      secrets.secretsLead,
+      triggers,
+    ],
     withheldTools: () => MEMORY_WRITE_TOOLS,
   });
   const toolNames = [
@@ -187,6 +195,7 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
     memoryExtension,
     leadExtension,
     subagentExtension,
+    triggers,
   ].flatMap((extension) => (extension.tools ?? []).map((tool) => tool.name));
   const secrets = createSecretsExtensions(deps, toolNames);
   return {
@@ -194,6 +203,7 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
     memory: memoryExtension,
     lead: leadExtension,
     subagents: subagentExtension,
+    triggers,
     ...secrets,
   };
 }

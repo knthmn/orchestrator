@@ -12,6 +12,8 @@ import { ModelProvidersService } from "@/server/services/ModelProvidersService";
 import { ModelTiersService } from "@/server/services/ModelTiersService";
 import { SecretService } from "@/server/services/SecretService";
 import { SubscriptionSignInService } from "@/server/services/SubscriptionSignInService";
+import { TriggerScheduler } from "@/server/services/TriggerScheduler";
+import { TriggerService } from "@/server/services/TriggerService";
 
 export const serviceRegistrations: NameAndRegistrationPair<Cradle> = {
   modelProviders: asClass(ModelProvidersService).singleton(),
@@ -25,4 +27,6 @@ export const serviceRegistrations: NameAndRegistrationPair<Cradle> = {
   messageLog: asClass(MessageLogService).singleton(),
   memory: asClass(MemoryService).singleton(),
   secrets: asClass(SecretService).singleton(),
+  triggers: asClass(TriggerService).singleton(),
+  triggerScheduler: asClass(TriggerScheduler).singleton(),
 };

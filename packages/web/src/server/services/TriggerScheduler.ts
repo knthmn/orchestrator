@@ -1,0 +1,99 @@
+import type { Cradle } from "@/server/cradle";
+import { scheduleRunKey, type Trigger } from "@/server/services/TriggerService";
+
+type Deps = Pick<Cradle, "triggers" | "logger">;
+
+const TICK_MS = 15_000;
+const CONCURRENCY = 4;
+
+export class TriggerScheduler {
+  #timer: NodeJS.Timeout | undefined;
+  #running: Promise<void> | undefined;
+  #started = false;
+
+  constructor(private readonly deps: Deps) {}
+
+  start(): void {
+    if (this.#started) return;
+    this.#started = true;
+    this.#schedule(0);
+  }
+
+  async stop(): Promise<void> {
+    this.#started = false;
+    clearTimeout(this.#timer);
+    this.#timer = undefined;
+    await this.#running;
+  }
+
+  async tick(now = new Date()): Promise<void> {
+    const started = Date.now();
+    const queue = await this.deps.triggers.due(now);
+    const worker = async () => {
+      for (;;) {
+        const trigger = queue.shift();
+        if (trigger === undefined) return;
+        await this.#fire(trigger, now, started);
+      }
+    };
+    await Promise.all(
+      Array.from({ length: Math.min(CONCURRENCY, queue.length) }, worker),
+    );
+  }
+
+  async #fire(trigger: Trigger, now: Date, started: number): Promise<void> {
+    const { triggers, logger } = this.deps;
+    const scheduledFor = trigger.nextRunAt;
+    if (scheduledFor === null) return;
+    try {
+      const run = await triggers.fire(
+        trigger,
+        {
+          type: "schedule",
+          time: now.toISOString(),
+          scheduledFor: scheduledFor.toISOString(),
+        },
+        scheduleRunKey(scheduledFor),
+        { skipWhenBusy: trigger.schedule.type === "cron" },
+      );
+      if (run.status === "pending") return;
+      const finished = new Date(now.getTime() + (Date.now() - started));
+      await triggers.advance(trigger, scheduledFor, run.status, finished);
+    } catch (error) {
+      logger.error(
+        { err: error, triggerId: trigger.id },
+        "A trigger run failed",
+      );
+    }
+  }
+
+  #schedule(delay: number) {
+    if (!this.#started) return;
+    clearTimeout(this.#timer);
+    this.#timer = setTimeout(() => {
+      this.#running = this.#pass().finally(() => {
+        this.#running = undefined;
+      });
+    }, delay);
+    this.#timer.unref();
+  }
+
+  async #pass(): Promise<void> {
+    try {
+      await this.tick();
+    } catch (error) {
+      this.deps.logger.error({ err: error }, "The trigger scheduler failed");
+    }
+    let wait = TICK_MS;
+    try {
+      const nearest = await this.deps.triggers.nearestRun();
+      if (nearest !== undefined) {
+        const until = nearest.getTime() - Date.now();
+        wait = until <= 0 ? TICK_MS : Math.min(TICK_MS, until + 50);
+      }
+    } catch {
+      wait = TICK_MS;
+    }
+    this.#schedule(wait);
+  }
+}

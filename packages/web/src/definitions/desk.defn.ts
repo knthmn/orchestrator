@@ -10,11 +10,14 @@ import {
 /** Entry kind of a message placed on a desk. */
 export const DESK_MESSAGE_KIND = "desk.message";
 
-export const DeskMessageSender = z.object({
-  type: z.literal("user"),
-  userId: z.string(),
-  name: z.string(),
-});
+export const DeskMessageSender = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("user"), userId: z.string(), name: z.string() }),
+  z.object({
+    type: z.literal("trigger"),
+    triggerId: z.string(),
+    name: z.string(),
+  }),
+]);
 export type DeskMessageSender = z.infer<typeof DeskMessageSender>;
 
 /** Data of a `desk.message` entry. The model sees only the message text. */

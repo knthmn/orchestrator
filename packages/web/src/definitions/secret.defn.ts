@@ -31,6 +31,7 @@ export const SecretDto = z.object({
   description: z.string(),
   valueSetAt: z.date().nullable(),
   agentIds: z.array(AgentId),
+  triggerNames: z.array(z.string()),
   createdAt: z.date(),
 });
 export type SecretDto = z.infer<typeof SecretDto>;

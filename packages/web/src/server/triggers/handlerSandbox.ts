@@ -1,0 +1,625 @@
+import { readFile } from "node:fs/promises";
+import { createRequire } from "node:module";
+
+import { type JSValueHandle, QuickJS } from "quickjs-wasi";
+
+import {
+  HANDLER_CPU_LIMIT_MS,
+  HANDLER_FETCH_BODY_MAX_BYTES,
+  HANDLER_FETCH_MAX,
+  HANDLER_MEMORY_LIMIT_BYTES,
+  HANDLER_MESSAGES_MAX,
+  HANDLER_WALL_LIMIT_MS,
+  TRIGGER_MESSAGE_MAX_LENGTH,
+  TRIGGER_STATE_MAX_BYTES,
+  type TriggerLogEntry,
+} from "@/definitions/trigger.defn";
+import { publicFetch } from "@/server/triggers/hosts";
+
+const HANDLER_REDIRECT_MAX = 5;
+const LOG_MAX = 200;
+const LOG_LINE_MAX = 1000;
+const LOG_URL_MAX = 2000;
+const ERROR_MAX_LENGTH = 1000;
+const RESULT_MAX_CHARS = 16 * 1024 * 1024;
+const EXTENSIONS = ["crypto", "encoding", "url", "headers"] as const;
+const CPU_MESSAGE = `The handler used more than ${String(HANDLER_CPU_LIMIT_MS)} ms of CPU time.`;
+const WALL_MESSAGE = `The handler ran longer than ${String(HANDLER_WALL_LIMIT_MS / 1000)} seconds.`;
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+
+const PRELUDE = `
+(() => {
+  const hostFetch = globalThis.__hostFetch;
+  const hostLog = globalThis.__hostLog;
+  delete globalThis.__hostFetch;
+  delete globalThis.__hostLog;
+  const show = (value) => {
+    if (typeof value === "string") return value;
+    if (value instanceof Error) return value.name + ": " + value.message;
+    try { return JSON.stringify(value) ?? String(value); } catch { return String(value); }
+  };
+  const log = (...values) => hostLog(values.map(show).join(" "));
+  globalThis.console = Object.freeze({ log, info: log, warn: log, error: log, debug: log });
+  globalThis.fetch = async (input, init = {}) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : String(input?.url ?? input);
+    const headers = [...new Headers(init.headers ?? {})];
+    let body = init.body ?? null;
+    if (typeof body === "string") body = new TextEncoder().encode(body);
+    else if (body instanceof ArrayBuffer) body = new Uint8Array(body);
+    else if (body instanceof URLSearchParams) body = new TextEncoder().encode(body.toString());
+    else if (body !== null && !(body instanceof Uint8Array)) {
+      throw new TypeError("fetch body must be a string, URLSearchParams, Uint8Array or ArrayBuffer.");
+    }
+    const method = String(init.method ?? "GET").toUpperCase();
+    const response = await hostFetch({ url, method, headers }, body);
+    const bytes = response.body;
+    const text = () => new TextDecoder().decode(bytes);
+    return Object.freeze({
+      ok: response.status >= 200 && response.status < 300,
+      status: response.status,
+      statusText: response.statusText,
+      url: response.url,
+      redirected: response.redirected,
+      headers: new Headers(response.headers),
+      text: async () => text(),
+      json: async () => JSON.parse(text()),
+      arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
+      bytes: async () => bytes,
+    });
+  };
+})();
+globalThis.__triggerCall = (handle, event, trigger) =>
+  Promise.resolve().then(() => handle(event, trigger));
+globalThis.__triggerResult = (() => {
+  const stringify = JSON.stringify;
+  return (value) => (value === undefined ? "null" : stringify(value) ?? "null");
+})();
+`;
+
+export type HandlerEvent = {
+  type: "schedule";
+  time: string;
+  scheduledFor: string;
+};
+
+export type HandlerTrigger = {
+  name: string;
+  targets: string[];
+  state: unknown;
+  secrets: Record<string, string>;
+};
+
+export type HandlerMessage = { to?: string; text: string };
+
+export type HandlerOutcome =
+  | {
+      type: "ok";
+      messages: HandlerMessage[];
+      state: { value: unknown } | undefined;
+      log: TriggerLogEntry[];
+    }
+  | { type: "error"; message: string; log: TriggerLogEntry[] };
+
+export type HandlerOptions = {
+  allowedHosts: readonly string[];
+  fetch?: typeof globalThis.fetch | undefined;
+  redact?: ((text: string) => string) | undefined;
+};
+
+type Modules = {
+  wasm: WebAssembly.Module;
+  extensions: { name: string; wasm: WebAssembly.Module }[];
+};
+
+let modules: Promise<Modules> | undefined;
+
+function loadModules(): Promise<Modules> {
+  modules ??= (async () => {
+    const require = createRequire(import.meta.url);
+    const compile = async (specifier: string) =>
+      WebAssembly.compile(await readFile(require.resolve(specifier)));
+    const [wasm, ...extensions] = await Promise.all([
+      compile("quickjs-wasi/quickjs.wasm"),
+      ...EXTENSIONS.map((name) => compile(`quickjs-wasi/${name}.so`)),
+    ]);
+    return {
+      wasm: wasm,
+      extensions: EXTENSIONS.map((name, index) => ({
+        name,
+        wasm: extensions[index] as WebAssembly.Module,
+      })),
+    };
+  })().catch((error: unknown) => {
+    modules = undefined;
+    throw error;
+  });
+  return modules;
+}
+
+class HandlerError extends Error {}
+
+class Budget {
+  readonly wallDeadline = Date.now() + HANDLER_WALL_LIMIT_MS;
+  #cpuUsed = 0;
+  #sliceStart: number | undefined;
+  reason: "cpu" | "wall" | undefined;
+
+  interrupted = (): boolean => {
+    const now = Date.now();
+    if (now > this.wallDeadline) {
+      this.reason = "wall";
+      return true;
+    }
+    if (
+      this.#sliceStart !== undefined &&
+      this.#cpuUsed + (now - this.#sliceStart) > HANDLER_CPU_LIMIT_MS
+    ) {
+      this.reason = "cpu";
+      return true;
+    }
+    return false;
+  };
+
+  run<T>(work: () => T): T {
+    if (this.#sliceStart !== undefined) return work();
+    this.#sliceStart = Date.now();
+    try {
+      return work();
+    } finally {
+      this.#cpuUsed += Date.now() - this.#sliceStart;
+      this.#sliceStart = undefined;
+    }
+  }
+}
+
+export async function checkHandler(
+  source: string,
+): Promise<string | undefined> {
+  const outcome = await withVm({ allowedHosts: [] }, (vm, budget) => {
+    budget.run(() => loadHandler(vm, source)).dispose();
+    return Promise.resolve({ messages: [], state: undefined });
+  });
+  return outcome.type === "error" ? outcome.message : undefined;
+}
+
+export function runHandler(
+  source: string,
+  event: HandlerEvent,
+  trigger: HandlerTrigger,
+  options: HandlerOptions,
+): Promise<HandlerOutcome> {
+  return withVm(options, async (vm, budget, context) => {
+    const handles: JSValueHandle[] = [];
+    const keep = (handle: JSValueHandle) => {
+      handles.push(handle);
+      return handle;
+    };
+    try {
+      const serialize = keep(vm.global.getProp("__triggerResult"));
+      const handle = keep(budget.run(() => loadHandler(vm, source)));
+      const call = keep(vm.global.getProp("__triggerCall"));
+      const guestEvent = keep(vm.hostToHandle(event));
+      const guestTrigger = keep(
+        vm.hostToHandle({
+          name: trigger.name,
+          targets: trigger.targets,
+          state: trigger.state ?? null,
+          secrets: trigger.secrets,
+        }),
+      );
+      const promise = keep(
+        budget.run(() =>
+          vm.callFunction(call, vm.undefined, handle, guestEvent, guestTrigger),
+        ),
+      );
+      const result = keep(await settle(vm, budget, promise, context.pending));
+      const json = keep(
+        budget.run(() => vm.callFunction(serialize, vm.undefined, result)),
+      );
+      if (vm.typeof(json) !== "string") {
+        throw new HandlerError("The result of handle cannot be read.");
+      }
+      const text = budget.run(() => json.toString());
+      if (text.length > RESULT_MAX_CHARS) {
+        throw new HandlerError(
+          `The result of handle is larger than ${String(RESULT_MAX_CHARS / 1024 / 1024)} MB.`,
+        );
+      }
+      return parseResult(JSON.parse(text) as unknown);
+    } finally {
+      for (const handle of handles) handle.dispose();
+    }
+  });
+}
+
+type Pending = { done: Promise<void> };
+
+type VmContext = {
+  log: TriggerLogEntry[];
+  pending: Set<Pending>;
+  abort: AbortController;
+};
+
+async function withVm(
+  options: HandlerOptions,
+  run: (
+    vm: QuickJS,
+    budget: Budget,
+    context: VmContext,
+  ) => Promise<{
+    messages: HandlerMessage[];
+    state: { value: unknown } | undefined;
+  }>,
+): Promise<HandlerOutcome> {
+  const context: VmContext = {
+    log: [],
+    pending: new Set(),
+    abort: new AbortController(),
+  };
+  let budget: Budget | undefined;
+  let vm: QuickJS | undefined;
+  const redact = options.redact ?? ((text: string) => text);
+  try {
+    const { wasm, extensions } = await loadModules();
+    budget = new Budget();
+    const current = budget;
+    vm = await QuickJS.create({
+      wasm,
+      extensions,
+      memoryLimit: HANDLER_MEMORY_LIMIT_BYTES,
+      interruptHandler: current.interrupted,
+    });
+    installHost(vm, current, options, context);
+    current.run(() => vm?.evalCode(PRELUDE, "prelude.js").dispose());
+    const result = await run(vm, current, context);
+    return { type: "ok", ...result, log: context.log };
+  } catch (error) {
+    return {
+      type: "error",
+      message: cut(redact(describeError(error, budget)), ERROR_MAX_LENGTH),
+      log: context.log,
+    };
+  } finally {
+    context.abort.abort();
+    vm?.dispose();
+  }
+}
+
+function installHost(
+  vm: QuickJS,
+  budget: Budget,
+  options: HandlerOptions,
+  context: VmContext,
+) {
+  const redact = options.redact ?? ((text: string) => text);
+  const allowed = new Set(
+    options.allowedHosts.map((host) => host.toLowerCase()),
+  );
+  const doFetch = options.fetch ?? publicFetch;
+  let fetches = 0;
+  let refused = false;
+  const push = (entry: TriggerLogEntry) => {
+    if (context.log.length < LOG_MAX) context.log.push(entry);
+  };
+
+  {
+    const hostLog = vm.newFunction("__hostLog", (...args) => {
+      push({
+        type: "console",
+        text: cut(redact(args[0]?.toString() ?? ""), LOG_LINE_MAX),
+      });
+      return vm.undefined;
+    });
+    vm.setProp(vm.global, "__hostLog", hostLog);
+    hostLog.dispose();
+  }
+
+  const hostFetch = vm.newFunction("__hostFetch", (...args) => {
+    if (fetches >= HANDLER_FETCH_MAX) {
+      const limited = vm.newPromise();
+      const message = `A run can fetch at most ${String(HANDLER_FETCH_MAX)} times.`;
+      if (!refused) {
+        refused = true;
+        push({
+          type: "fetch",
+          method: "",
+          url: "",
+          durationMs: 0,
+          error: message,
+        });
+      }
+      const error = vm.newError(message);
+      limited.reject(error);
+      error.dispose();
+      return limited.handle;
+    }
+    fetches += 1;
+    const meta = vm.dump(args[0] as JSValueHandle) as {
+      url: string;
+      method: string;
+      headers: [string, string][];
+    };
+    const rawBody = args[1] === undefined ? null : vm.dump(args[1]);
+    const body = rawBody instanceof Uint8Array ? rawBody : null;
+    const deferred = vm.newPromise();
+    const started = Date.now();
+    const entry: Extract<TriggerLogEntry, { type: "fetch" }> = {
+      type: "fetch",
+      method: cut(redact(meta.method), LOG_LINE_MAX),
+      url: cut(redact(meta.url), LOG_URL_MAX),
+      durationMs: 0,
+    };
+    push(entry);
+    const work = fetchAllowed(
+      doFetch,
+      allowed,
+      meta,
+      body,
+      context.abort.signal,
+    );
+    const pending: Pending = {
+      done: work.then(
+        (response) => {
+          entry.status = response.status;
+          entry.durationMs = Date.now() - started;
+          if (context.abort.signal.aborted) return;
+          const value = vm.hostToHandle(response);
+          budget.run(() => {
+            deferred.resolve(value);
+          });
+          value.dispose();
+        },
+        (error: unknown) => {
+          entry.error = cut(redact(errorText(error)), LOG_LINE_MAX);
+          entry.durationMs = Date.now() - started;
+          if (context.abort.signal.aborted) return;
+          const value = vm.newError(entry.error);
+          budget.run(() => {
+            deferred.reject(value);
+          });
+          value.dispose();
+        },
+      ),
+    };
+    context.pending.add(pending);
+    void pending.done.finally(() => context.pending.delete(pending));
+    return deferred.handle;
+  });
+  vm.setProp(vm.global, "__hostFetch", hostFetch);
+  hostFetch.dispose();
+}
+
+async function fetchAllowed(
+  doFetch: typeof globalThis.fetch,
+  allowed: Set<string>,
+  meta: { url: string; method: string; headers: [string, string][] },
+  body: Uint8Array | null,
+  signal: AbortSignal,
+) {
+  let url = checkUrl(meta.url, allowed);
+  let method = meta.method;
+  let requestBody: Uint8Array | null = body;
+  for (let redirects = 0; ; redirects++) {
+    const response = await doFetch(url, {
+      method,
+      headers: meta.headers,
+      body: requestBody as BodyInit | null,
+      redirect: "manual",
+      signal,
+    });
+    const location = response.headers.get("location");
+    if (REDIRECT_STATUSES.has(response.status) && location !== null) {
+      await response.body?.cancel();
+      if (redirects >= HANDLER_REDIRECT_MAX) {
+        throw new HandlerError(
+          `fetch followed more than ${String(HANDLER_REDIRECT_MAX)} redirects.`,
+        );
+      }
+      url = checkUrl(new URL(location, url).href, allowed);
+      if (
+        response.status === 303 ||
+        ((response.status === 301 || response.status === 302) &&
+          method === "POST")
+      ) {
+        method = "GET";
+        requestBody = null;
+      }
+      continue;
+    }
+    return {
+      status: response.status,
+      statusText: response.statusText,
+      url: url.href,
+      redirected: redirects > 0,
+      headers: [...response.headers],
+      body: await readLimited(response),
+    };
+  }
+}
+
+function checkUrl(value: string, allowed: Set<string>): URL {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new HandlerError(`fetch got an invalid URL: ${value}`);
+  }
+  if (url.protocol !== "https:") {
+    throw new HandlerError(`fetch allows only https URLs, not ${url.protocol}`);
+  }
+  if (!allowed.has(url.hostname.toLowerCase())) {
+    throw new HandlerError(
+      `fetch to ${url.hostname} is not allowed. Add the host to the trigger's approved hosts.`,
+    );
+  }
+  return url;
+}
+
+async function readLimited(response: Response): Promise<Uint8Array> {
+  if (response.body === null) return new Uint8Array();
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > HANDLER_FETCH_BODY_MAX_BYTES) {
+      await reader.cancel();
+      throw new HandlerError(
+        `The response body is larger than ${String(HANDLER_FETCH_BODY_MAX_BYTES / 1024 / 1024)} MB.`,
+      );
+    }
+    chunks.push(value);
+  }
+  const bytes = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return bytes;
+}
+
+function loadHandler(vm: QuickJS, source: string): JSValueHandle {
+  vm.evalCode(source, "handler.js").dispose();
+  const handle = vm.global.getProp("handle");
+  if (vm.typeof(handle) !== "function") {
+    handle.dispose();
+    throw new HandlerError(
+      "The handler must define a function named handle(event, trigger).",
+    );
+  }
+  return handle;
+}
+
+async function settle(
+  vm: QuickJS,
+  budget: Budget,
+  promise: JSValueHandle,
+  context: Set<Pending>,
+): Promise<JSValueHandle> {
+  for (;;) {
+    const ran = budget.run(() => vm.executePendingJobs());
+    if (promise.promiseState !== 0) break;
+    if (ran > 0) continue;
+    if (context.size === 0) break;
+    const remaining = budget.wallDeadline - Date.now();
+    if (remaining <= 0) {
+      budget.reason = "wall";
+      throw new HandlerError(WALL_MESSAGE);
+    }
+    let timer: NodeJS.Timeout | undefined;
+    await Promise.race([
+      Promise.race([...context].map((item) => item.done)),
+      new Promise((resolve) => {
+        timer = setTimeout(resolve, remaining);
+      }),
+    ]);
+    clearTimeout(timer);
+  }
+  if (promise.promiseState === 0) {
+    throw new HandlerError(
+      "handle did not finish: it waits for something that never happens.",
+    );
+  }
+  const result = await vm.resolvePromise(promise);
+  if ("error" in result) {
+    const message = formatGuestError(
+      budget.run(() => vm.dump(result.error)),
+      budget,
+    );
+    result.error.dispose();
+    throw new HandlerError(message);
+  }
+  return result.value;
+}
+
+function parseResult(value: unknown): {
+  messages: HandlerMessage[];
+  state: { value: unknown } | undefined;
+} {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new HandlerError(
+      "handle must return an object like { messages: [{ text: '…' }], state: {…} }.",
+    );
+  }
+  const raw = "messages" in value ? value.messages : [];
+  if (!Array.isArray(raw)) {
+    throw new HandlerError("messages must be an array.");
+  }
+  if (raw.length > HANDLER_MESSAGES_MAX) {
+    throw new HandlerError(
+      `handle can return at most ${String(HANDLER_MESSAGES_MAX)} messages.`,
+    );
+  }
+  const messages = raw.map((item: unknown, index): HandlerMessage => {
+    if (typeof item !== "object" || item === null) {
+      throw new HandlerError(`messages[${String(index)}] must be an object.`);
+    }
+    const text = "text" in item ? item.text : undefined;
+    const to = "to" in item ? item.to : undefined;
+    if (typeof text !== "string" || text.trim() === "") {
+      throw new HandlerError(
+        `messages[${String(index)}].text must be a non-empty string.`,
+      );
+    }
+    if (text.length > TRIGGER_MESSAGE_MAX_LENGTH) {
+      throw new HandlerError(
+        `messages[${String(index)}].text must be at most ${String(TRIGGER_MESSAGE_MAX_LENGTH)} characters.`,
+      );
+    }
+    if (to !== undefined && to !== null && typeof to !== "string") {
+      throw new HandlerError(
+        `messages[${String(index)}].to must be an agent slug.`,
+      );
+    }
+    return typeof to === "string" ? { to, text } : { text };
+  });
+  if (!("state" in value) || value.state === undefined) {
+    return { messages, state: undefined };
+  }
+  const encoded = JSON.stringify(value.state);
+  if (new TextEncoder().encode(encoded).byteLength > TRIGGER_STATE_MAX_BYTES) {
+    throw new HandlerError(
+      `state must be at most ${String(TRIGGER_STATE_MAX_BYTES / 1024)} KB as JSON.`,
+    );
+  }
+  return { messages, state: { value: JSON.parse(encoded) as unknown } };
+}
+
+function describeError(error: unknown, budget: Budget | undefined): string {
+  let message: string;
+  if (budget?.reason === "cpu") message = CPU_MESSAGE;
+  else if (budget?.reason === "wall") message = WALL_MESSAGE;
+  else if (error instanceof HandlerError) message = error.message;
+  else message = errorText(error);
+  return message;
+}
+
+function cut(text: string, max: number): string {
+  return text.length > max ? text.slice(0, max) : text;
+}
+
+function errorText(error: unknown): string {
+  if (error instanceof HandlerError) return error.message;
+  if (error instanceof Error) {
+    if (error.name === "AbortError") return "The request was stopped.";
+    const cause =
+      error.cause instanceof Error ? `: ${error.cause.message}` : "";
+    return `${error.name}: ${error.message}${cause}`;
+  }
+  return String(error);
+}
+
+function formatGuestError(value: unknown, budget: Budget): string {
+  if (budget.reason === "cpu") return CPU_MESSAGE;
+  if (budget.reason === "wall") return WALL_MESSAGE;
+  if (typeof value === "object" && value !== null) {
+    const name = "name" in value ? String(value.name) : "Error";
+    const message = "message" in value ? String(value.message) : "";
+    if (message === "interrupted") return CPU_MESSAGE;
+    return `${name}: ${message}`;
+  }
+  return String(value);
+}

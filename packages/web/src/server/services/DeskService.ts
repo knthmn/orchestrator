@@ -94,6 +94,17 @@ export class DeskService {
     return events.map(deskEvents);
   }
 
+  async queued(
+    agentId: string,
+  ): Promise<Result<DeskQueuedMessage[], DeskError>> {
+    const agent = await this.session(agentId);
+    if (agent.isErr()) return err(agent.error);
+    const queued = await this.deps.agentSessions.queued(
+      agent.value.deskSessionId,
+    );
+    return queued.map((items) => items.map(toQueuedMessage));
+  }
+
   /** Stop the agent's current answer and withdraw its queued messages. */
   async stop(agentId: string): Promise<Result<DeskQueuedMessage[], DeskError>> {
     const agent = await this.session(agentId);
@@ -201,6 +212,7 @@ export class DeskService {
       subagents,
       secrets,
       secretsLead,
+      triggers,
     } = this.deps.agentExtensions;
     const configured = await this.deps.agentSessions.configure(sessionId, {
       model: tierModel(agent.tier),
@@ -214,8 +226,9 @@ export class DeskService {
               secrets,
               secretsLead,
               subagents,
+              triggers,
             ]
-          : [CodingTools, agentTools, memory, secrets, subagents],
+          : [CodingTools, agentTools, memory, secrets, subagents, triggers],
     });
     if (configured.isOk()) this.#configured.add(sessionId);
     return configured;

@@ -130,7 +130,9 @@ function toEntry(row: Row): MessageLogEntryDto | undefined {
 function party(value: unknown): MessageParty | undefined {
   const sender = DeskMessageSender.safeParse(value);
   if (!sender.success) return undefined;
-  return { type: "user", id: sender.data.userId, name: sender.data.name };
+  return sender.data.type === "user"
+    ? { type: "user", id: sender.data.userId, name: sender.data.name }
+    : { type: "trigger", id: sender.data.triggerId, name: sender.data.name };
 }
 
 function messageText(message: unknown): string {

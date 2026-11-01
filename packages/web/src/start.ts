@@ -2,6 +2,7 @@ import { resolve } from "node:path";
 
 import {
   createMiddleware,
+  createServerOnlyFn,
   createStart,
   getGlobalStartContext,
 } from "@tanstack/react-start";
@@ -72,7 +73,19 @@ function getContainerFromEnv() {
   return container;
 }
 
+declare global {
+  var stopTriggerScheduler: (() => Promise<void>) | undefined;
+}
+
 const container = getContainerFromEnv();
+
+const startTriggerScheduler = createServerOnlyFn(() => {
+  void globalThis.stopTriggerScheduler?.();
+  container.cradle.triggerScheduler.start();
+  globalThis.stopTriggerScheduler = () =>
+    container.cradle.triggerScheduler.stop();
+});
+if (typeof window === "undefined") startTriggerScheduler();
 let shutdownHookAdded = false;
 let secretsChecked: Promise<void> | undefined;
 
@@ -81,6 +94,7 @@ const containerInjectionMiddleware = createMiddleware().server(
     if (!shutdownHookAdded) {
       shutdownHookAdded = true;
       onShutdown(container.cradle.logger, async () => {
+        await container.cradle.triggerScheduler.stop();
         try {
           await container.cradle.agentSessions.close();
         } finally {

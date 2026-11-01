@@ -144,7 +144,10 @@ export function useDeskChat(agentId: string, userId: string): DeskChat {
   const stop = useCallback(async () => {
     const { withdrawn } = await client.desks.stop({ agentId });
     return withdrawn
-      .filter((item) => item.data?.from.userId === userId)
+      .filter(
+        (item) =>
+          item.data?.from.type === "user" && item.data.from.userId === userId,
+      )
       .map((item) => item.text);
   }, [agentId, userId]);
 

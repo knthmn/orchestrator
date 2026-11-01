@@ -97,6 +97,7 @@ export class AgentSessionService {
     this.#registry.install(deps.agentExtensions.subagents);
     this.#registry.install(deps.agentExtensions.secrets);
     this.#registry.install(deps.agentExtensions.secretsLead);
+    this.#registry.install(deps.agentExtensions.triggers);
   }
 
   async create(options: AgentSessionOptions = {}): Promise<string> {
@@ -165,6 +166,14 @@ export class AgentSessionService {
       context,
     );
     return ok({ submissionId: submission.id });
+  }
+
+  async queued(
+    sessionId: string,
+  ): Promise<Result<QueuedInput[], AgentSessionError>> {
+    const opened = await this.#existing(sessionId);
+    if (opened.isErr()) return err(opened.error);
+    return ok(await queuedInputs(opened.value.harness, opened.value.root));
   }
 
   /**

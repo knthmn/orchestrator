@@ -7,6 +7,7 @@ import {
 } from "drizzle-orm/pg-core";
 
 import { agentTable } from "./agent.schema";
+import { triggerTable } from "./trigger.schema";
 
 export const secretTable = snakeCase.table("secret", {
   id: uuid().primaryKey(),
@@ -29,4 +30,17 @@ export const secretAgentTable = snakeCase.table(
       .references(() => agentTable.id, { onDelete: "cascade" }),
   },
   (table) => [primaryKey({ columns: [table.secretId, table.agentId] })],
+);
+
+export const secretTriggerTable = snakeCase.table(
+  "secret_trigger",
+  {
+    secretId: uuid()
+      .notNull()
+      .references(() => secretTable.id, { onDelete: "cascade" }),
+    triggerId: uuid()
+      .notNull()
+      .references(() => triggerTable.id, { onDelete: "cascade" }),
+  },
+  (table) => [primaryKey({ columns: [table.secretId, table.triggerId] })],
 );

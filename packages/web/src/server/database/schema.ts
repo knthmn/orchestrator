@@ -24,7 +24,16 @@ import {
   modelCredentialTable,
   modelTierTable,
 } from "./models.schema";
-import { secretAgentTable, secretTable } from "./secret.schema";
+import {
+  secretAgentTable,
+  secretTable,
+  secretTriggerTable,
+} from "./secret.schema";
+import {
+  triggerRunTable,
+  triggerTable,
+  triggerTargetTable,
+} from "./trigger.schema";
 
 export const schema = {
   user: userTable,
@@ -47,6 +56,10 @@ export const schema = {
   memoryEntry: memoryEntryTable,
   secret: secretTable,
   secretAgent: secretAgentTable,
+  secretTrigger: secretTriggerTable,
+  trigger: triggerTable,
+  triggerTarget: triggerTargetTable,
+  triggerRun: triggerRunTable,
 };
 
 export const relations = defineRelations(schema, () => ({}));

@@ -4,5 +4,17 @@
     "comment": "Loopback-only relay that Claude Code calls as ANTHROPIC_BASE_URL; upstream calls use HTTPS.",
     "false_positive": true,
     "ignored_at": "2026-10-31T14:41:37Z"
+  },
+  "1d7c4369f532997c8c063489d1c611da_0": {
+    "author": "impl-sched",
+    "comment": "Compares two booleans for input validation, not a secret.",
+    "false_positive": true,
+    "ignored_at": "2026-11-01T14:10:00Z"
+  },
+  "5c905a2bdb847df11e6e041c75cf2374_0": {
+    "author": "impl-sched",
+    "comment": "Logs a trigger ID and the error of a run; handler errors are redacted before they are stored.",
+    "false_positive": true,
+    "ignored_at": "2026-11-01T14:10:00Z"
   }
 }

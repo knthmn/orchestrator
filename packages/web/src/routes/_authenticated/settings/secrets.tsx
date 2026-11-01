@@ -190,6 +190,7 @@ function SecretRow({
     .filter((agent) => secret.agentIds.includes(agent.id))
     .map((agent) => agent.name)
     .join(", ");
+  const triggers = secret.triggerNames.join(", ");
   const setAt =
     secret.valueSetAt === null
       ? undefined
@@ -216,6 +217,12 @@ function SecretRow({
             <Trans>No agent can use it</Trans>
           ) : (
             <Trans>Used by {names}</Trans>
+          )}
+          {triggers === "" ? null : (
+            <>
+              {" · "}
+              <Trans>Triggers: {triggers}</Trans>
+            </>
           )}
         </p>
       </div>

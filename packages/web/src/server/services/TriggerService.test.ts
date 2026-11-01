@@ -1,0 +1,784 @@
+import { randomUUID } from "node:crypto";
+
+import { eq } from "drizzle-orm";
+import { err, ok } from "neverthrow";
+import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+
+import type { DeskQueuedMessage } from "@/definitions/desk.defn";
+import { agentTable } from "@/server/database/agent.schema";
+import { triggerTable } from "@/server/database/trigger.schema";
+import type { DeskMessage, DeskService } from "@/server/services/DeskService";
+import { TriggerScheduler } from "@/server/services/TriggerScheduler";
+import {
+  toTriggerDto,
+  toTriggerRunDto,
+  type TriggerInput,
+  TriggerService,
+} from "@/server/services/TriggerService";
+import { useTestDependencies } from "@/server/testUtils";
+
+const user = { type: "user", userId: "u1", name: "Ann" } as const;
+
+type Sent = { agentId: string } & DeskMessage;
+
+function fakeDesks() {
+  const sent: Sent[] = [];
+  const seen = new Set<string>();
+  const queues = new Map<string, DeskQueuedMessage[]>();
+  const desks = {
+    send: vi.fn((agentId: string, message: DeskMessage) => {
+      if (!seen.has(message.requestId)) {
+        seen.add(message.requestId);
+        sent.push({ agentId, ...message });
+      }
+      return Promise.resolve(ok({ submissionId: sent.length }));
+    }),
+    queued: vi.fn((agentId: string) =>
+      Promise.resolve(ok(queues.get(agentId) ?? [])),
+    ),
+  };
+  return {
+    desks: desks as unknown as DeskService,
+    send: desks.send,
+    sent,
+    queues,
+  };
+}
+
+describe("TriggerService", () => {
+  const { getContainer, nukeAppState } = useTestDependencies();
+  let fake: ReturnType<typeof fakeDesks>;
+
+  beforeEach(async () => {
+    await nukeAppState();
+    fake = fakeDesks();
+  });
+
+  function service() {
+    const { database, secrets, logger } = getContainer().cradle;
+    return new TriggerService({ database, secrets, logger, desks: fake.desks });
+  }
+
+  function scheduler(triggers: TriggerService) {
+    return new TriggerScheduler({
+      triggers,
+      logger: getContainer().cradle.logger,
+    });
+  }
+
+  async function newAgent(slug: string, archived = false) {
+    const [row] = await getContainer()
+      .cradle.database.insert(agentTable)
+      .values({
+        id: randomUUID(),
+        slug,
+        name: slug,
+        role: "",
+        instructions: "",
+        tier: "medium",
+        deskSessionId: randomUUID(),
+        archivedAt: archived ? new Date() : null,
+      })
+      .returning();
+    if (row === undefined) throw new Error("No agent");
+    return row;
+  }
+
+  function input(overrides: Partial<TriggerInput>): TriggerInput {
+    return {
+      name: "daily",
+      schedule: { type: "cron", cron: "0 9 * * *", timeZone: "UTC" },
+      targetIds: [],
+      message: "Check CI",
+      handler: null,
+      allowedHosts: [],
+      secretKeys: [],
+      ...overrides,
+    };
+  }
+
+  const at = (iso: string) => new Date(iso);
+
+  describe("rules", () => {
+    it("validates the trigger", async () => {
+      const triggers = service();
+      const dev = await newAgent("dev");
+      const now = at("2026-01-01T00:00:00Z");
+      const create = (overrides: Partial<TriggerInput>) =>
+        triggers.create(input({ targetIds: [dev.id], ...overrides }), user, {
+          now,
+        });
+      expect(
+        (await create({ handler: "function handle() {}" }))._unsafeUnwrapErr(),
+      ).toEqual({ type: "MESSAGE_OR_HANDLER" });
+      expect(
+        (await create({ message: null, handler: "nope(" }))._unsafeUnwrapErr()
+          .type,
+      ).toBe("INVALID_HANDLER");
+      expect(
+        (
+          await create({
+            schedule: { type: "cron", cron: "* * * * * *", timeZone: "UTC" },
+          })
+        )._unsafeUnwrapErr().type,
+      ).toBe("INVALID_SCHEDULE");
+      expect(
+        (
+          await create({
+            schedule: {
+              type: "cron",
+              cron: "0 9 * * *",
+              timeZone: "Mars/Base",
+            },
+          })
+        )._unsafeUnwrapErr().type,
+      ).toBe("INVALID_TIME_ZONE");
+      expect(
+        (
+          await create({
+            schedule: { type: "once", runAt: "2025-01-01T00:00:00.000Z" },
+          })
+        )._unsafeUnwrapErr().type,
+      ).toBe("RUN_AT_IN_PAST");
+      expect(
+        (await create({ targetIds: [randomUUID()] }))._unsafeUnwrapErr().type,
+      ).toBe("AGENT_NOT_FOUND");
+      expect(
+        (await create({ secretKeys: ["missing"] }))._unsafeUnwrapErr(),
+      ).toEqual({ type: "SECRET_NOT_FOUND", data: { key: "missing" } });
+      const created = (await create({}))._unsafeUnwrap();
+      expect(created.nextRunAt).toEqual(at("2026-01-01T09:00:00Z"));
+      expect((await create({}))._unsafeUnwrapErr().type).toBe("NAME_TAKEN");
+    });
+
+    it("computes the next run in the schedule's time zone", async () => {
+      const triggers = service();
+      const dev = await newAgent("dev");
+      const created = (
+        await triggers.create(
+          input({
+            targetIds: [dev.id],
+            schedule: {
+              type: "cron",
+              cron: "0 9 * * *",
+              timeZone: "Australia/Sydney",
+            },
+          }),
+          user,
+          { now: at("2026-01-01T00:00:00Z") },
+        )
+      )._unsafeUnwrap();
+      expect(created.nextRunAt).toEqual(at("2026-01-01T22:00:00Z"));
+    });
+  });
+
+  describe("runs", () => {
+    it("delivers the fixed message with the trigger sender, and deletes a one-off trigger after it", async () => {
+      const triggers = service();
+      const dev = await newAgent("dev");
+      const created = (
+        await triggers.create(
+          input({
+            name: "remind",
+            targetIds: [dev.id],
+            schedule: { type: "once", runAt: "2026-01-01T10:00:00.000Z" },
+          }),
+          { type: "agent", agentId: dev.id },
+          { now: at("2026-01-01T00:00:00Z") },
+        )
+      )._unsafeUnwrap();
+
+      await scheduler(triggers).tick(at("2026-01-01T09:59:00Z"));
+      expect(fake.sent).toEqual([]);
+
+      await scheduler(triggers).tick(at("2026-01-01T10:00:01Z"));
+      expect(fake.sent).toEqual([
+        expect.objectContaining({
+          agentId: dev.id,
+          content: "[trigger remind]\n\nCheck CI",
+          from: { type: "trigger", triggerId: created.id, name: "remind" },
+        }),
+      ]);
+      expect((await triggers.get(created.id)).isErr()).toBe(true);
+      const [row] = await getContainer()
+        .cradle.database.select()
+        .from(triggerTable)
+        .where(eq(triggerTable.id, created.id));
+      expect(row?.deletedAt).not.toBeNull();
+      expect(await triggers.runs(created.id, 5)).toHaveLength(1);
+    });
+
+    it("soft-deletes a trigger, keeps its runs and frees its name", async () => {
+      const triggers = service();
+      const dev = await newAgent("dev");
+      const created = (
+        await triggers.create(input({ targetIds: [dev.id] }), user, {
+          now: at("2026-01-01T00:00:00Z"),
+        })
+      )._unsafeUnwrap();
+      await scheduler(triggers).tick(at("2026-01-01T09:00:10Z"));
+      (await triggers.delete(created.id))._unsafeUnwrap();
+      expect((await triggers.get(created.id)).isErr()).toBe(true);
+      expect(await triggers.list()).toEqual([]);
+      expect(await triggers.runs(created.id, 5)).toHaveLength(1);
+      await scheduler(triggers).tick(at("2026-01-02T09:00:10Z"));
+      expect(fake.sent).toHaveLength(1);
+      expect((await triggers.delete(created.id)).isErr()).toBe(true);
+      const again = await triggers.create(
+        input({ targetIds: [dev.id] }),
+        user,
+        { now: at("2026-01-03T00:00:00Z") },
+      );
+      expect(again.isOk()).toBe(true);
+    });
+
+    it("gives missed cron runs once, and ticks the same run once", async () => {
+      const triggers = service();
+      const dev = await newAgent("dev");
+      const created = (
+        await triggers.create(
+          input({
+            targetIds: [dev.id],
+            schedule: { type: "cron", cron: "0 * * * *", timeZone: "UTC" },
+          }),
+          user,
+          { now: at("2026-01-01T00:30:00Z") },
+        )
+      )._unsafeUnwrap();
+      const later = at("2026-01-01T03:10:00Z");
+      await scheduler(triggers).tick(later);
+      await scheduler(triggers).tick(later);
+      expect(fake.sent).toHaveLength(1);
+      const after = (await triggers.get(created.id))._unsafeUnwrap();
+      expect(after.nextRunAt).toEqual(at("2026-01-01T04:00:00Z"));
+      expect(after.lastRunStatus).toBe("delivered");
+    });
+
+    it("fires a due run once after a restart, in a new process", async () => {
+      const dev = await newAgent("dev");
+      const first = service();
+      (
+        await first.create(
+          input({
+            targetIds: [dev.id],
+            schedule: { type: "cron", cron: "0 9 * * *", timeZone: "UTC" },
+          }),
+          user,
+          { now: at("2026-01-01T00:00:00Z") },
+        )
+      )._unsafeUnwrap();
+      const second = service();
+      await Promise.all([
+        scheduler(second).tick(at("2026-01-03T12:00:00Z")),
+        scheduler(service()).tick(at("2026-01-03T12:00:00Z")),
+      ]);
+      expect(fake.sent).toHaveLength(1);
+    });
+
+    it("delivers a pending run again with the same request IDs", async () => {
+      const triggers = service();
+      const dev = await newAgent("dev");
+      const ops = await newAgent("ops");
+      const created = (
+        await triggers.create(input({ targetIds: [dev.id, ops.id] }), user, {
+          now: at("2026-01-01T00:00:00Z"),
+        })
+      )._unsafeUnwrap();
+      const deliver = fake.send.getMockImplementation();
+      fake.send
+        .mockImplementationOnce(
+          deliver ?? (() => Promise.resolve(ok({ submissionId: 0 }))),
+        )
+        .mockResolvedValueOnce(err({ type: "SESSION_LOCKED" }) as never);
+      await scheduler(triggers).tick(at("2026-01-01T09:00:10Z"));
+      const firstIds = fake.send.mock.calls.map(
+        ([, message]) => message.requestId,
+      );
+      const [pending] = await triggers.runs(created.id, 5);
+      expect(pending?.status).toBe("pending");
+      await scheduler(triggers).tick(at("2026-01-01T09:00:20Z"));
+      const secondIds = fake.send.mock.calls
+        .slice(firstIds.length)
+        .map(([, message]) => message.requestId);
+      expect(secondIds).toEqual(firstIds);
+      expect(fake.sent.map((item) => item.agentId).sort()).toEqual(
+        [dev.id, ops.id].sort(),
+      );
+      const [done] = await triggers.runs(created.id, 5);
+      expect(done?.status).toBe("delivered");
+    });
+
+    it("keeps a run that waits for delivery when the trigger is resumed", async () => {
+      const triggers = service();
+      const dev = await newAgent("dev");
+      const created = (
+        await triggers.create(input({ targetIds: [dev.id] }), user, {
+          now: at("2026-01-01T00:00:00Z"),
+        })
+      )._unsafeUnwrap();
+      fake.send.mockResolvedValueOnce(err({ type: "SESSION_LOCKED" }) as never);
+      await scheduler(triggers).tick(at("2026-01-01T09:00:10Z"));
+      await triggers.pause(created.id);
+      const resumed = (
+        await triggers.resume(created.id, at("2026-01-01T12:00:00Z"))
+      )._unsafeUnwrap();
+      expect(resumed.nextRunAt).toEqual(at("2026-01-01T09:00:00Z"));
+      await scheduler(triggers).tick(at("2026-01-01T12:00:05Z"));
+      const [run] = await triggers.runs(created.id, 1);
+      expect(run?.status).toBe("delivered");
+    });
+
+    it("finds the nearest run as the stored time", async () => {
+      const triggers = service();
+      const dev = await newAgent("dev");
+      (
+        await triggers.create(
+          input({
+            targetIds: [dev.id],
+            schedule: { type: "once", runAt: "2026-06-01T10:00:00.000Z" },
+          }),
+          user,
+          { now: at("2026-01-01T00:00:00Z") },
+        )
+      )._unsafeUnwrap();
+      expect(await triggers.nearestRun()).toEqual(at("2026-06-01T10:00:00Z"));
+    });
+
+    it("delivers a one-off trigger even when its last message still waits", async () => {
+      const triggers = service();
+      const dev = await newAgent("dev");
+      const created = (
+        await triggers.create(
+          input({
+            targetIds: [dev.id],
+            schedule: { type: "once", runAt: "2026-01-01T10:00:00.000Z" },
+          }),
+          user,
+          { now: at("2026-01-01T00:00:00Z") },
+        )
+      )._unsafeUnwrap();
+      fake.queues.set(dev.id, [
+        {
+          submissionId: 1,
+          text: "waiting",
+          data: {
+            from: { type: "trigger", triggerId: created.id, name: "daily" },
+            sentAt: new Date().toISOString(),
+          },
+        },
+      ]);
+      await scheduler(triggers).tick(at("2026-01-01T10:00:10Z"));
+      expect(fake.sent).toHaveLength(1);
+    });
+
+    it("runs a failed one-off trigger again after it is resumed", async () => {
+      const triggers = service();
+      const dev = await newAgent("dev");
+      const created = (
+        await triggers.create(
+          input({
+            targetIds: [dev.id],
+            message: null,
+            handler: "function handle() { throw new Error('first'); }",
+            schedule: { type: "once", runAt: "2026-01-01T10:00:00.000Z" },
+          }),
+          user,
+          { now: at("2026-01-01T00:00:00Z") },
+        )
+      )._unsafeUnwrap();
+      await scheduler(triggers).tick(at("2026-01-01T10:00:10Z"));
+      expect(
+        (await triggers.get(created.id))._unsafeUnwrap().nextRunAt,
+      ).toBeNull();
+      (
+        await triggers.update(created.id, {
+          handler:
+            "function handle() { return { messages: [{ text: 'fixed' }] }; }",
+        })
+      )._unsafeUnwrap();
+      (
+        await triggers.resume(created.id, at("2026-01-01T11:00:00Z"))
+      )._unsafeUnwrap();
+      await scheduler(triggers).tick(at("2026-01-01T11:00:05Z"));
+      expect(fake.sent.at(-1)?.content).toContain("fixed");
+    });
+
+    it("keeps a past one-off schedule on unrelated edits, and switches between message and handler", async () => {
+      const triggers = service();
+      const dev = await newAgent("dev");
+      const created = (
+        await triggers.create(
+          input({
+            targetIds: [dev.id],
+            schedule: { type: "once", runAt: "2026-01-01T10:00:00.000Z" },
+          }),
+          user,
+          { now: at("2026-01-01T00:00:00Z") },
+        )
+      )._unsafeUnwrap();
+      const handlerTrigger = (
+        await triggers.update(
+          created.id,
+          {
+            schedule: created.schedule,
+            handler: "function handle() { return { messages: [] }; }",
+          },
+          { now: at("2026-01-02T00:00:00Z") },
+        )
+      )._unsafeUnwrap();
+      expect(handlerTrigger.message).toBeNull();
+      const messageTrigger = (
+        await triggers.update(created.id, { message: "again" })
+      )._unsafeUnwrap();
+      expect(messageTrigger.handler).toBeNull();
+      expect(messageTrigger.message).toBe("again");
+    });
+
+    it("keeps the next run when a cron trigger is saved with the same schedule", async () => {
+      const triggers = service();
+      const dev = await newAgent("dev");
+      const created = (
+        await triggers.create(input({ targetIds: [dev.id] }), user, {
+          now: at("2026-01-01T00:00:00Z"),
+        })
+      )._unsafeUnwrap();
+      const updated = (
+        await triggers.update(
+          created.id,
+          {
+            schedule: { type: "cron", cron: "0 9 * * *", timeZone: "UTC" },
+            message: "renamed message",
+          },
+          { now: at("2026-01-05T00:00:00Z") },
+        )
+      )._unsafeUnwrap();
+      expect(updated.nextRunAt).toEqual(created.nextRunAt);
+    });
+
+    it("records a failed run and reports it when the server cannot run the trigger", async () => {
+      const triggers = service();
+      const dev = await newAgent("dev");
+      const created = (
+        await triggers.create(
+          input({
+            targetIds: [dev.id],
+            message: null,
+            handler:
+              "function handle() { return { messages: [{ text: 'x' }] }; }",
+          }),
+          user,
+          { now: at("2026-01-01T00:00:00Z") },
+        )
+      )._unsafeUnwrap();
+      vi.spyOn(
+        getContainer().cradle.secrets,
+        "resolveForTrigger",
+      ).mockRejectedValueOnce(new Error("cannot decrypt"));
+      await scheduler(triggers).tick(at("2026-01-01T09:00:10Z"));
+      const [run] = await triggers.runs(created.id, 1);
+      expect(run?.status).toBe("failed");
+      expect(fake.sent[0]?.content).toContain("could not run the trigger");
+      expect(
+        (await triggers.get(created.id))._unsafeUnwrap().nextRunAt,
+      ).toEqual(at("2026-01-02T09:00:00Z"));
+    });
+
+    it("refuses hosts that are not public host names", async () => {
+      const triggers = service();
+      const dev = await newAgent("dev");
+      for (const host of [
+        "https://api.github.com",
+        "localhost",
+        "10.0.0.5",
+        "169.254.169.254",
+        "intranet",
+        "db.internal",
+      ]) {
+        const created = await triggers.create(
+          input({
+            name: "hosts",
+            targetIds: [dev.id],
+            message: null,
+            handler: "function handle() { return {}; }",
+            allowedHosts: [host],
+          }),
+          user,
+          { now: at("2026-01-01T00:00:00Z") },
+        );
+        expect(created._unsafeUnwrapErr().type).toBe("INVALID_HOST");
+      }
+      const created = (
+        await triggers.create(
+          input({
+            name: "hosts",
+            targetIds: [dev.id],
+            message: null,
+            handler: "function handle() { return {}; }",
+            allowedHosts: [" API.GitHub.com "],
+          }),
+          user,
+          { now: at("2026-01-01T00:00:00Z") },
+        )
+      )._unsafeUnwrap();
+      expect(created.allowedHosts).toEqual(["api.github.com"]);
+    });
+
+    it("skips a cron run while its last message still waits on the desk", async () => {
+      const triggers = service();
+      const dev = await newAgent("dev");
+      const created = (
+        await triggers.create(input({ targetIds: [dev.id] }), user, {
+          now: at("2026-01-01T00:00:00Z"),
+        })
+      )._unsafeUnwrap();
+      fake.queues.set(dev.id, [
+        {
+          submissionId: 1,
+          text: "waiting",
+          data: {
+            from: { type: "trigger", triggerId: created.id, name: "daily" },
+            sentAt: new Date().toISOString(),
+          },
+        },
+      ]);
+      await scheduler(triggers).tick(at("2026-01-01T09:00:10Z"));
+      expect(fake.sent).toEqual([]);
+      const [run] = await triggers.runs(created.id, 5);
+      expect(run?.status).toBe("skipped");
+      expect(
+        (await triggers.get(created.id))._unsafeUnwrap().nextRunAt,
+      ).toEqual(at("2026-01-02T09:00:00Z"));
+    });
+
+    it("drops messages to archived targets and does not fire paused triggers", async () => {
+      const triggers = service();
+      const dev = await newAgent("dev");
+      const ops = await newAgent("ops");
+      const created = (
+        await triggers.create(input({ targetIds: [dev.id, ops.id] }), user, {
+          now: at("2026-01-01T00:00:00Z"),
+        })
+      )._unsafeUnwrap();
+      await getContainer().cradle.agents.archive(ops.id);
+      await scheduler(triggers).tick(at("2026-01-01T09:00:10Z"));
+      expect(fake.sent.map((item) => item.agentId)).toEqual([dev.id]);
+      const [run] = await triggers.runs(created.id, 5);
+      expect(run?.log).toContainEqual({
+        type: "dropped",
+        to: "ops",
+        reason: "archived",
+      });
+
+      await triggers.pause(created.id);
+      await scheduler(triggers).tick(at("2026-01-05T09:00:10Z"));
+      expect(fake.sent).toHaveLength(1);
+      const resumed = (
+        await triggers.resume(created.id, at("2026-01-05T10:00:00Z"))
+      )._unsafeUnwrap();
+      expect(resumed.nextRunAt).toEqual(at("2026-01-06T09:00:00Z"));
+    });
+  });
+
+  describe("handlers", () => {
+    it("sends handler messages, keeps state and redacts granted secrets", async () => {
+      const { secrets } = getContainer().cradle;
+      const triggers = service();
+      const dev = await newAgent("dev");
+      const ops = await newAgent("ops");
+      const secret = (
+        await secrets.create({
+          key: "notion",
+          description: "",
+          agentIds: [],
+        })
+      )._unsafeUnwrap();
+      await secrets.setValue(secret.id, "ntn_secret_value");
+      triggers.fetch = vi.fn(() =>
+        Promise.resolve(new Response(JSON.stringify({ n: 2 }))),
+      );
+      const handler = `
+        async function handle(event, trigger) {
+          const res = await fetch("https://api.notion.com/v1/x");
+          const { n } = await res.json();
+          const count = (trigger.state?.count ?? 0) + n;
+          return {
+            messages: [{ to: "ops", text: "only ops " + trigger.secrets.notion }, { text: "count " + count }],
+            state: { count },
+          };
+        }`;
+      const created = (
+        await triggers.create(
+          input({
+            targetIds: [dev.id, ops.id],
+            message: null,
+            handler,
+            allowedHosts: ["api.notion.com"],
+            secretKeys: ["notion"],
+          }),
+          user,
+          { now: at("2026-01-01T00:00:00Z") },
+        )
+      )._unsafeUnwrap();
+      expect(created.secretKeys).toEqual(["notion"]);
+
+      await scheduler(triggers).tick(at("2026-01-01T09:00:10Z"));
+      expect(fake.sent.map((item) => [item.agentId, item.content])).toEqual([
+        [ops.id, "[trigger daily]\n\nonly ops [secret notion]"],
+        [dev.id, "[trigger daily]\n\ncount 2"],
+        [ops.id, "[trigger daily]\n\ncount 2"],
+      ]);
+      expect((await triggers.get(created.id))._unsafeUnwrap().state).toEqual({
+        count: 2,
+      });
+
+      await scheduler(triggers).tick(at("2026-01-02T09:00:10Z"));
+      expect(fake.sent.at(-1)?.content).toContain("count 4");
+    });
+
+    it("gives the handler only granted secrets and redacts them in errors, logs and state", async () => {
+      const { secrets } = getContainer().cradle;
+      const triggers = service();
+      const dev = await newAgent("dev");
+      for (const [key, value] of [
+        ["granted", "granted-secret-value"],
+        ["other", "other-secret-value"],
+      ] as const) {
+        const secret = (
+          await secrets.create({ key, description: "", agentIds: [] })
+        )._unsafeUnwrap();
+        await secrets.setValue(secret.id, value);
+      }
+      const created = (
+        await triggers.create(
+          input({
+            targetIds: [dev.id],
+            message: null,
+            handler: `function handle(e, t) {
+              console.log("log " + t.secrets.granted);
+              if (t.state?.fail) throw new Error("err " + t.secrets.granted);
+              return { messages: [{ text: Object.keys(t.secrets).join(",") }], state: { fail: true, copy: t.secrets.granted } };
+            }`,
+            secretKeys: ["granted"],
+          }),
+          user,
+          { now: at("2026-01-01T00:00:00Z") },
+        )
+      )._unsafeUnwrap();
+      const dry = await triggers.dryRun(created);
+      expect(JSON.stringify(dry)).not.toContain("granted-secret-value");
+      expect(dry.messages[0]?.text).toBe("granted");
+
+      await scheduler(triggers).tick(at("2026-01-01T09:00:10Z"));
+      expect(fake.sent[0]?.content).toContain("granted");
+      expect(fake.sent[0]?.content).not.toContain("other");
+      const saved = (await triggers.get(created.id))._unsafeUnwrap();
+      const redact = (text: string) => triggers.redact(text);
+      expect(JSON.stringify(toTriggerDto(saved, redact).state)).toContain(
+        "[secret granted]",
+      );
+
+      await scheduler(triggers).tick(at("2026-01-02T09:00:10Z"));
+      const [failed] = await triggers.runs(created.id, 1);
+      expect(failed?.status).toBe("failed");
+      const runText = JSON.stringify(toTriggerRunDto(failed as never, redact));
+      expect(runText).not.toContain("granted-secret-value");
+      expect(runText).toContain("[secret granted]");
+      expect(fake.sent.at(-1)?.content).not.toContain("granted-secret-value");
+
+      (await triggers.update(created.id, { secretKeys: [] }))._unsafeUnwrap();
+      const none = await triggers.dryRun(
+        (await triggers.get(created.id))._unsafeUnwrap(),
+        {
+          handler:
+            "function handle(e, t) { return { messages: [{ text: 'keys:' + Object.keys(t.secrets).length }] }; }",
+        },
+      );
+      expect(none.messages[0]?.text).toBe("keys:0");
+    });
+
+    it("wakes nobody on an empty list", async () => {
+      const triggers = service();
+      const dev = await newAgent("dev");
+      const created = (
+        await triggers.create(
+          input({
+            targetIds: [dev.id],
+            message: null,
+            handler: "function handle() { return { messages: [] }; }",
+          }),
+          user,
+          { now: at("2026-01-01T00:00:00Z") },
+        )
+      )._unsafeUnwrap();
+      await scheduler(triggers).tick(at("2026-01-01T09:00:10Z"));
+      expect(fake.sent).toEqual([]);
+      const [run] = await triggers.runs(created.id, 5);
+      expect(run?.status).toBe("empty");
+    });
+
+    it("reports the first failure in a row once, keeps the state, and resets after a success", async () => {
+      const triggers = service();
+      const dev = await newAgent("dev");
+      const created = (
+        await triggers.create(
+          input({
+            targetIds: [dev.id],
+            message: null,
+            handler:
+              "function handle(e, t) { return { messages: [{ to: 'someone', text: 'x' }], state: { n: 1 } }; }",
+          }),
+          user,
+          { now: at("2026-01-01T00:00:00Z") },
+        )
+      )._unsafeUnwrap();
+      await scheduler(triggers).tick(at("2026-01-01T09:00:10Z"));
+      await scheduler(triggers).tick(at("2026-01-02T09:00:10Z"));
+      expect(fake.sent).toHaveLength(1);
+      expect(fake.sent[0]?.content).toContain("not a target");
+      const failed = (await triggers.get(created.id))._unsafeUnwrap();
+      expect(failed.failing).toBe(true);
+      expect(failed.state).toBeNull();
+      const runs = await triggers.runs(created.id, 5);
+      expect(runs.map((run) => run.status)).toEqual(["failed", "failed"]);
+
+      await triggers.update(created.id, {
+        handler: "function handle() { return { messages: [{ text: 'ok' }] }; }",
+      });
+      await scheduler(triggers).tick(at("2026-01-03T09:00:10Z"));
+      expect((await triggers.get(created.id))._unsafeUnwrap().failing).toBe(
+        false,
+      );
+      expect(fake.sent.at(-1)?.content).toContain("ok");
+    });
+
+    it("dry-runs a handler without delivering or saving state", async () => {
+      const triggers = service();
+      const dev = await newAgent("dev");
+      const created = (
+        await triggers.create(
+          input({
+            targetIds: [dev.id],
+            message: null,
+            handler:
+              "function handle() { console.log('hi'); return { messages: [{ text: 'a' }], state: { n: 1 } }; }",
+          }),
+          user,
+          { now: at("2026-01-01T00:00:00Z") },
+        )
+      )._unsafeUnwrap();
+      const result = await triggers.dryRun(created);
+      expect(result).toEqual({
+        messages: [{ to: "dev", text: "a" }],
+        newState: { n: 1 },
+        error: null,
+        log: [{ type: "console", text: "hi" }],
+      });
+      const other = await triggers.dryRun(created, {
+        handler: "function handle() { throw new Error('no'); }",
+      });
+      expect(other.error).toBe("Error: no");
+      expect(fake.sent).toEqual([]);
+      expect((await triggers.get(created.id))._unsafeUnwrap().state).toBeNull();
+    });
+  });
+});

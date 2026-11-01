@@ -5,6 +5,7 @@ import { Link, type LinkProps, useMatchRoute } from "@tanstack/react-router";
 import {
   BotIcon,
   BrainIcon,
+  CalendarClockIcon,
   InboxIcon,
   LayoutDashboardIcon,
   type LucideIcon,
@@ -67,6 +68,12 @@ const pages: FramePage[] = [
     activeFor: "/memory",
     label: msg`Memory`,
     icon: BrainIcon,
+  },
+  {
+    to: "/triggers",
+    activeFor: "/triggers",
+    label: msg`Triggers`,
+    icon: CalendarClockIcon,
   },
   {
     to: "/settings/models",

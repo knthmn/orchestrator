@@ -12,6 +12,7 @@ import {
   commonProcedure,
 } from "@/server/endpoints/procedure";
 import { secretsRouter } from "@/server/endpoints/secrets.router";
+import { triggersRouter } from "@/server/endpoints/triggers.router";
 
 export const appRouter = {
   ping: commonProcedure.handler(() => "pong"),
@@ -32,4 +33,5 @@ export const appRouter = {
   messages: messagesRouter,
   memory: memoryRouter,
   secrets: secretsRouter,
+  triggers: triggersRouter,
 };

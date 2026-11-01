@@ -15,6 +15,8 @@ import type { ModelProvidersService } from "@/server/services/ModelProvidersServ
 import type { ModelTiersService } from "@/server/services/ModelTiersService";
 import type { SecretService } from "@/server/services/SecretService";
 import type { SubscriptionSignInService } from "@/server/services/SubscriptionSignInService";
+import type { TriggerScheduler } from "@/server/services/TriggerScheduler";
+import type { TriggerService } from "@/server/services/TriggerService";
 
 import type { Auth } from "./auth";
 import type { Drizzle } from "./database/database";
@@ -38,6 +40,8 @@ export type Cradle = {
   messageLog: MessageLogService;
   memory: MemoryService;
   runner: Runner;
+  triggers: TriggerService;
+  triggerScheduler: TriggerScheduler;
   secretCipher: CredentialCipher;
   secrets: SecretService;
 };

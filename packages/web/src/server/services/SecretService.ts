@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 
-import { and, asc, eq, inArray, isNotNull } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, isNull } from "drizzle-orm";
 import { err, ok, type Result } from "neverthrow";
 
 import {
@@ -11,7 +11,12 @@ import {
 } from "@/definitions/secret.defn";
 import type { Cradle } from "@/server/cradle";
 import { agentTable } from "@/server/database/agent.schema";
-import { secretAgentTable, secretTable } from "@/server/database/secret.schema";
+import {
+  secretAgentTable,
+  secretTable,
+  secretTriggerTable,
+} from "@/server/database/secret.schema";
+import { triggerTable } from "@/server/database/trigger.schema";
 import { Redactor } from "@/server/secrets/Redactor";
 
 type Deps = Pick<Cradle, "database" | "secretCipher">;
@@ -322,6 +327,44 @@ export class SecretService {
     );
   }
 
+  async triggerGrants(triggerIds: string[]): Promise<Map<string, string[]>> {
+    const grants = new Map<string, string[]>();
+    if (triggerIds.length === 0) return grants;
+    const rows = await this.deps.database
+      .select({ triggerId: secretTriggerTable.triggerId, key: secretTable.key })
+      .from(secretTriggerTable)
+      .innerJoin(secretTable, eq(secretTable.id, secretTriggerTable.secretId))
+      .where(inArray(secretTriggerTable.triggerId, triggerIds))
+      .orderBy(asc(secretTable.key));
+    for (const row of rows) {
+      grants.set(row.triggerId, [
+        ...(grants.get(row.triggerId) ?? []),
+        row.key,
+      ]);
+    }
+    return grants;
+  }
+
+  async resolveForTrigger(triggerId: string): Promise<Record<string, string>> {
+    const rows = await this.deps.database
+      .select({
+        id: secretTable.id,
+        key: secretTable.key,
+        value: secretTable.value,
+      })
+      .from(secretTriggerTable)
+      .innerJoin(secretTable, eq(secretTable.id, secretTriggerTable.secretId))
+      .where(eq(secretTriggerTable.triggerId, triggerId));
+    const values: Record<string, string> = {};
+    for (const row of rows) {
+      if (row.value === null) continue;
+      const value = this.deps.secretCipher.decrypt(row.value, row.id);
+      this.redactor.add(row.key, value);
+      values[row.key] = value;
+    }
+    return values;
+  }
+
   async loadRedactions(): Promise<void> {
     const rows = await this.deps.database
       .select({
@@ -361,6 +404,26 @@ export class SecretService {
             .innerJoin(agentTable, eq(agentTable.id, secretAgentTable.agentId))
             .where(inArray(secretAgentTable.secretId, ids))
             .orderBy(asc(agentTable.slug));
+    const triggerGrants =
+      ids.length === 0
+        ? []
+        : await this.deps.database
+            .select({
+              secretId: secretTriggerTable.secretId,
+              name: triggerTable.name,
+            })
+            .from(secretTriggerTable)
+            .innerJoin(
+              triggerTable,
+              eq(triggerTable.id, secretTriggerTable.triggerId),
+            )
+            .where(
+              and(
+                inArray(secretTriggerTable.secretId, ids),
+                isNull(triggerTable.deletedAt),
+              ),
+            )
+            .orderBy(asc(triggerTable.name));
     return rows.map((row) => {
       const own = grants.filter((grant) => grant.secretId === row.id);
       return {
@@ -370,6 +433,9 @@ export class SecretService {
         valueSetAt: row.valueSetAt,
         agentIds: own.map((grant) => grant.agentId),
         agentSlugs: own.map((grant) => grant.slug),
+        triggerNames: triggerGrants
+          .filter((grant) => grant.secretId === row.id)
+          .map((grant) => grant.name),
         createdAt: row.createdAt,
       };
     });
@@ -393,6 +459,7 @@ export function toSecretDto(secret: SecretWithAgents): SecretDto {
     description: secret.description,
     valueSetAt: secret.valueSetAt,
     agentIds: secret.agentIds,
+    triggerNames: secret.triggerNames,
     createdAt: secret.createdAt,
   };
 }

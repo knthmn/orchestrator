@@ -23,6 +23,12 @@ import { useTestDependencies } from "@/server/testUtils";
 const ann = { type: "user", userId: "user-ann", name: "Ann" } as const;
 const bob = { type: "user", userId: "user-bob", name: "Bob" } as const;
 
+const trigger = {
+  type: "trigger",
+  triggerId: "00000000-0000-4000-8000-0000000000aa",
+  name: "daily-ci",
+} as const;
+
 describe("MessageLogService", () => {
   const { getContainer } = useTestDependencies();
   const processes: ReturnType<typeof newAgentProcess>[] = [];
@@ -78,7 +84,7 @@ describe("MessageLogService", () => {
     cradle: Cradle,
     agentId: string,
     content: string,
-    sender: typeof ann | typeof bob = ann,
+    sender: typeof ann | typeof bob | typeof trigger = ann,
   ) {
     const controller = new AbortController();
     const stream = (
@@ -151,6 +157,19 @@ describe("MessageLogService", () => {
       agentId: reviewer.id,
     });
     expect(log.next).toBeNull();
+  });
+
+  it("shows a trigger as the sender of its messages", async () => {
+    const cradle = newProcess();
+    const { web } = await twoAgents(cradle);
+    await ask(cradle, web.id, "check CI", trigger);
+
+    const log = await cradle.messageLog.list({ limit: 50 });
+    expect(log.entries[1]).toMatchObject({
+      from: { type: "trigger", id: trigger.triggerId, name: "daily-ci" },
+      to: { type: "agent", id: web.id },
+    });
+    expect(log.entries[0]?.to).toMatchObject({ type: "trigger" });
   });
 
   it("leaves out steps that only call tools", async () => {
