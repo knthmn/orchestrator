@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 
 import type { MachinePaths } from "./paths.ts";
@@ -14,6 +14,29 @@ export function machineArch(): MachineArch {
 export type SpecialMode = { mode: string; path: string };
 
 type ImagePaths = Pick<MachinePaths, "images" | "currentImageFile">;
+
+type BuildContext = { dir: string; dockerfile: string; custom: boolean };
+
+export function machineBuildContext(
+  paths: Pick<MachinePaths, "customImageDir">,
+  repositoryContext: string,
+): BuildContext {
+  const customDockerfile = join(paths.customImageDir, "Dockerfile");
+  if (
+    statSync(customDockerfile, { throwIfNoEntry: false })?.isFile() === true
+  ) {
+    return {
+      dir: paths.customImageDir,
+      dockerfile: customDockerfile,
+      custom: true,
+    };
+  }
+  return {
+    dir: repositoryContext,
+    dockerfile: join(repositoryContext, "Dockerfile"),
+    custom: false,
+  };
+}
 
 export function imageDirectory(paths: ImagePaths, buildId: string): string {
   return join(paths.images, buildId);

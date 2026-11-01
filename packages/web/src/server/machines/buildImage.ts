@@ -14,6 +14,7 @@ import { fileURLToPath } from "node:url";
 import { configureGondolinState } from "./gondolinState.ts";
 import {
   imageDirectory,
+  machineBuildContext,
   parseSpecialModes,
   readCurrentImage,
   SPECIAL_MODES_FILE,
@@ -21,7 +22,7 @@ import {
 import { machinePaths } from "./paths.ts";
 
 const IMAGE_TAG = "agent-orchestrator-machine:latest";
-const dockerContext = fileURLToPath(
+const repositoryContext = fileURLToPath(
   new URL("../../../machine", import.meta.url),
 );
 
@@ -31,6 +32,7 @@ if (dataDir === undefined || dataDir.trim() === "") {
 }
 
 const paths = machinePaths(dataDir);
+const context = machineBuildContext(paths, repositoryContext);
 configureGondolinState(paths);
 mkdirSync(paths.gondolin.buildCache, { recursive: true });
 process.env["XDG_CACHE_HOME"] = paths.gondolin.buildCache;
@@ -49,10 +51,21 @@ function print(line: string) {
 const arch = getDefaultArch();
 const platform = arch === "aarch64" ? "linux/arm64" : "linux/amd64";
 
-print(`Building ${IMAGE_TAG} for ${platform}`);
+print(
+  `Building ${IMAGE_TAG} for ${platform} from ${context.custom ? context.dockerfile : "the repository's Dockerfile"}`,
+);
 execFileSync(
   "docker",
-  ["build", "--platform", platform, "-t", IMAGE_TAG, dockerContext],
+  [
+    "build",
+    "--platform",
+    platform,
+    "-t",
+    IMAGE_TAG,
+    "-f",
+    context.dockerfile,
+    context.dir,
+  ],
   { stdio: "inherit" },
 );
 

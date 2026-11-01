@@ -107,12 +107,27 @@ Prerequisites, in addition to the ones above:
 - Perl, which starts QEMU in its own process group. macOS and most Linux systems have it.
 - Docker, to build the image.
 
-Build the image once, and again after the Dockerfile in `packages/web/machine` changes:
+Build the image once, and again after its Dockerfile changes:
 
 ```sh
 cd packages/web
 vp run machine:build
 ```
+
+The build uses `$DATA_DIR/machine/Dockerfile` when that file exists, with `$DATA_DIR/machine/` as the Docker build context. Otherwise it uses the repository's Dockerfile in `packages/web/machine`. The first line of its output names the Dockerfile it uses. A relative `DATA_DIR`, such as `data` in development, is relative to `packages/web`. To change what agents have installed, for example to add `gh`, start from a copy of the repository's Dockerfile. In development, from `packages/web`:
+
+```sh
+mkdir -p data/machine
+cp machine/Dockerfile data/machine/
+```
+
+Edit the copy, then build again.
+
+- Keep the Debian base and the shell tools of the repository's Dockerfile. The server sets up each machine with `/bin/sh`, `chmod`, `grep`, `hostname` and `mkdir`, and the agents' tools need them too.
+- Every file in `$DATA_DIR/machine/` is in the build context and can end up in the image. Keep credentials out of that folder.
+- The copy does not follow changes to the repository's Dockerfile. Compare and merge them by hand.
+- To return to the repository's image, delete or rename `$DATA_DIR/machine/Dockerfile` and build again.
+- The server does not read `$DATA_DIR/machine/`. A change takes effect only after the next build, and only for machines without a saved disk (see Images below).
 
 What the agent sees:
 

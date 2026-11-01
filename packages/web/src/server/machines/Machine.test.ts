@@ -66,13 +66,17 @@ describe("Machine", () => {
       platform?: NodeJS.Platform;
       paths?: MachinePaths;
       beforeBoot?: () => void;
+      owner?: string;
     } = {},
   ) {
     const machine = new Machine({
-      owner: "agent-1",
+      owner: options.owner ?? "agent-1",
       driver,
       paths: options.paths ?? paths,
-      ownerPaths: owner,
+      ownerPaths:
+        options.owner === undefined
+          ? owner
+          : ownerPaths(options.paths ?? paths, options.owner),
       logger: pino({ level: "silent" }),
       accelerator: () => accelerator,
       daemonFile: join(dataDir, "daemon"),
@@ -316,6 +320,19 @@ describe("Machine", () => {
     const setup = driver.vms[1]?.commands[0]?.join(" ") ?? "";
     expect(setup).not.toContain("chmod 4755");
     expect(setup).toContain("hostname machine");
+  });
+
+  it("starts a machine without a saved disk from the newest build", async () => {
+    await addImage("image-a");
+    await createMachine().ensureRunning();
+    await addImage("image-b");
+
+    await createMachine({ owner: "agent-2" }).ensureRunning();
+
+    expect(driver.boots.map((boot) => boot.source)).toEqual([
+      { kind: "image", imageDir: join(paths.images, "image-a") },
+      { kind: "image", imageDir: join(paths.images, "image-b") },
+    ]);
   });
 
   it("starts fresh when the image of the saved disk is missing", async () => {

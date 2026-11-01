@@ -3,6 +3,7 @@ import { join, resolve } from "node:path";
 export type MachinePaths = {
   dataDir: string;
   settingsFile: string;
+  customImageDir: string;
   root: string;
   images: string;
   currentImageFile: string;
@@ -34,6 +35,7 @@ export function machinePaths(dataDir: string): MachinePaths {
   return {
     dataDir: absolute,
     settingsFile: join(absolute, "machines.json"),
+    customImageDir: join(absolute, "machine"),
     root,
     images: join(root, "images"),
     currentImageFile: join(root, "images", "current"),
