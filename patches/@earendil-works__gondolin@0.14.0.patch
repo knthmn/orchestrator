@@ -1,8 +1,17 @@
 diff --git a/dist/src/qemu/net.js b/dist/src/qemu/net.js
-index 7bf9e9549778bcb74da9e00a47b063d7fd5915cd..77469f48734f0ab58111fb9ab9c6eac6a056817c 100644
+index 7bf9e9549778bcb74da9e00a47b063d7fd5915cd..de38a40c97c8cd0a440eea6629c22cc0014e9727 100644
 --- a/dist/src/qemu/net.js
 +++ b/dist/src/qemu/net.js
-@@ -615,6 +615,9 @@ export class QemuNetworkBackend extends EventEmitter {
+@@ -42,6 +42,8 @@ const DEFAULT_UDP_SESSION_IDLE_TIMEOUT_MS = 10_000;
+ // Hard cap on concurrently open upstream UDP sockets per backend.
+ const DEFAULT_MAX_UDP_SESSIONS = 128;
+ import { NetworkStack, } from "./network-stack.js";
++const TLS_TICKET_KEYS = crypto.randomBytes(48);
++let tlsSniBaseContext;
+ class GuestTlsStream extends Duplex {
+     onEncryptedWrite;
+     constructor(onEncryptedWrite) {
+@@ -615,6 +617,9 @@ export class QemuNetworkBackend extends EventEmitter {
              pendingWriteBytes: 0,
          };
          this.tcpSessions.set(message.key, session);
@@ -12,3 +21,21 @@ index 7bf9e9549778bcb74da9e00a47b063d7fd5915cd..77469f48734f0ab58111fb9ab9c6eac6
          this.stack?.handleTcpConnected({ key: message.key });
          this.flush();
          return { allowRawTcp: Boolean(mappedTcp) };
+@@ -841,6 +846,9 @@ export class QemuNetworkBackend extends EventEmitter {
+             : {
+                 isServer: true,
+                 ALPNProtocols: ["http/1.1"],
++                secureContext: (tlsSniBaseContext ??= tls.createSecureContext({
++                    ticketKeys: TLS_TICKET_KEYS,
++                })),
+                 SNICallback: (servername, callback) => {
+                     const sni = servername || session.dstIP;
+                     this.getTlsContextAsync(sni)
+@@ -1065,6 +1073,7 @@ export class QemuNetworkBackend extends EventEmitter {
+         return tls.createSecureContext({
+             key: keyPem,
+             cert: `${certPem}\n${ca.certPem}`,
++            ticketKeys: TLS_TICKET_KEYS,
+         });
+     }
+     async ensureLeafCertificateAsync(servername, ca) {
