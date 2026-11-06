@@ -5,6 +5,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { EllipsisIcon, PlusIcon } from "lucide-react";
 import { useRef, useState } from "react";
 
+import { Page, PageHeader } from "@/components/page/Page";
 import { Button, buttonVariants } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -38,25 +39,27 @@ function TriggersPage() {
   const triggers = list.data?.triggers ?? [];
 
   return (
-    <div className="mx-auto w-full max-w-4xl space-y-6 px-4 py-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="space-y-1">
-          <h1 className="text-lg font-semibold">
-            <Trans>Triggers</Trans>
-          </h1>
-          <p className="text-sm text-muted-foreground">
-            <Trans>
-              Triggers wake agents with a message on their desk, once or on a
-              schedule. A handler can check a service first and decide whom to
-              wake.
-            </Trans>
-          </p>
-        </div>
-        <Link ref={newLinkRef} to="/triggers/new" className={buttonVariants()}>
-          <PlusIcon aria-hidden />
-          <Trans>New trigger</Trans>
-        </Link>
-      </div>
+    <Page>
+      <PageHeader
+        title={<Trans>Triggers</Trans>}
+        description={
+          <Trans>
+            Triggers wake agents with a message on their desk, once or on a
+            schedule. A handler can check a service first and decide whom to
+            wake.
+          </Trans>
+        }
+        actions={
+          <Link
+            ref={newLinkRef}
+            to="/triggers/new"
+            className={buttonVariants()}
+          >
+            <PlusIcon aria-hidden />
+            <Trans>New trigger</Trans>
+          </Link>
+        }
+      />
       <p role="status" className="sr-only">
         {notice}
       </p>
@@ -106,7 +109,7 @@ function TriggersPage() {
           }}
         />
       )}
-    </div>
+    </Page>
   );
 }
 

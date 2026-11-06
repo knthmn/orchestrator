@@ -5,9 +5,10 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useState } from "react";
 import * as z from "zod";
 
+import { Page, PageHeader } from "@/components/page/Page";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
-import { NativeSelect } from "@/components/ui/native-select";
+import { FilterSelect } from "@/components/ui/option-select";
 import {
   MESSAGE_LOG_PAGE_SIZE,
   type MessageLogEntryDto,
@@ -42,36 +43,35 @@ function MessagesPage() {
   const entries = log.data?.pages.flatMap((page) => page.entries) ?? [];
 
   return (
-    <div className="mx-auto w-full max-w-3xl space-y-4 px-4 py-6">
-      <h1 className="text-lg font-semibold">
-        <Trans>Messages</Trans>
-      </h1>
-      <p className="text-sm text-muted-foreground">
-        <Trans>
-          Every message to or from an agent, newest first. Open an agent to see
-          its whole conversation.
-        </Trans>
-      </p>
+    <Page>
+      <PageHeader
+        title={<Trans>Messages</Trans>}
+        description={
+          <Trans>
+            Every message to or from an agent, newest first. Open an agent to
+            see its whole conversation.
+          </Trans>
+        }
+      />
       <div className="flex flex-wrap items-center gap-2">
         <Label htmlFor="messages-agent">
           <Trans>Agent</Trans>
         </Label>
-        <NativeSelect
+        <FilterSelect
           id="messages-agent"
-          className="w-auto"
-          value={agent ?? ""}
-          onChange={(event) => {
-            const value = event.target.value;
-            void navigate({ search: value === "" ? {} : { agent: value } });
+          className="w-auto min-w-40"
+          value={agent}
+          allLabel={t`All agents`}
+          options={(agents.data?.agents ?? []).map((item) => ({
+            value: item.id,
+            label: item.name,
+          }))}
+          onValueChange={(value) => {
+            void navigate({
+              search: value === undefined ? {} : { agent: value },
+            });
           }}
-        >
-          <option value="">{t`All agents`}</option>
-          {(agents.data?.agents ?? []).map((item) => (
-            <option key={item.id} value={item.id}>
-              {item.name}
-            </option>
-          ))}
-        </NativeSelect>
+        />
       </div>
       {log.isError ? (
         <p role="alert" className="text-sm text-destructive">
@@ -127,7 +127,7 @@ function MessagesPage() {
           <Trans>Load older messages</Trans>
         </Button>
       ) : null}
-    </div>
+    </Page>
   );
 }
 

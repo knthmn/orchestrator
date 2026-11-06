@@ -1,9 +1,10 @@
 import { msg, plural } from "@lingui/core/macro";
 import { Plural, Trans, useLingui } from "@lingui/react/macro";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useRef, useState } from "react";
 
+import { Page, PageBackLink, PageHeader } from "@/components/page/Page";
 import { Button } from "@/components/ui/button";
 import type { TriggerDto, TriggerRunDto } from "@/definitions/trigger.defn";
 import { getI18n } from "@/lib/lingui";
@@ -33,27 +34,35 @@ function TriggerPage() {
   });
 
   return (
-    <div className="mx-auto w-full max-w-3xl space-y-6 px-4 py-6">
-      <Link
-        to="/triggers"
-        className="text-sm text-muted-foreground underline-offset-4 hover:underline"
-      >
-        <Trans>Back to triggers</Trans>
-      </Link>
+    <Page>
       {query.isError ? (
-        <p role="alert" className="text-sm text-destructive">
-          <Trans>
-            The trigger could not be loaded. It may have been deleted.
-          </Trans>
-        </p>
+        <>
+          <BackToTriggers />
+          <p role="alert" className="text-sm text-destructive">
+            <Trans>
+              The trigger could not be loaded. It may have been deleted.
+            </Trans>
+          </p>
+        </>
       ) : query.isPending ? (
-        <p role="status" className="text-sm text-muted-foreground">
-          <Trans>Loading the trigger</Trans>
-        </p>
+        <>
+          <BackToTriggers />
+          <p role="status" className="text-sm text-muted-foreground">
+            <Trans>Loading the trigger</Trans>
+          </p>
+        </>
       ) : (
         <TriggerDetails key={query.data.id} trigger={query.data} />
       )}
-    </div>
+    </Page>
+  );
+}
+
+function BackToTriggers() {
+  return (
+    <PageBackLink to="/triggers">
+      <Trans>Back to triggers</Trans>
+    </PageBackLink>
   );
 }
 
@@ -101,40 +110,44 @@ function TriggerDetails({ trigger }: { trigger: TriggerDto }) {
 
   return (
     <>
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="font-mono text-lg font-semibold">{name}</h1>
-        <div className="flex gap-2">
-          {trigger.paused ? (
+      <PageHeader
+        above={<BackToTriggers />}
+        title={name}
+        headingProps={{ className: "font-mono" }}
+        actions={
+          <>
+            {trigger.paused ? (
+              <Button
+                variant="outline"
+                isPending={resume.isPending}
+                onClick={() => {
+                  resume.mutate({ triggerId: trigger.id });
+                }}
+              >
+                <Trans>Resume</Trans>
+              </Button>
+            ) : (
+              <Button
+                variant="outline"
+                isPending={pause.isPending}
+                onClick={() => {
+                  pause.mutate({ triggerId: trigger.id });
+                }}
+              >
+                <Trans>Pause</Trans>
+              </Button>
+            )}
             <Button
-              variant="outline"
-              isPending={resume.isPending}
+              variant="destructive"
               onClick={() => {
-                resume.mutate({ triggerId: trigger.id });
+                setDeleting(true);
               }}
             >
-              <Trans>Resume</Trans>
+              <Trans>Delete trigger</Trans>
             </Button>
-          ) : (
-            <Button
-              variant="outline"
-              isPending={pause.isPending}
-              onClick={() => {
-                pause.mutate({ triggerId: trigger.id });
-              }}
-            >
-              <Trans>Pause</Trans>
-            </Button>
-          )}
-          <Button
-            variant="destructive"
-            onClick={() => {
-              setDeleting(true);
-            }}
-          >
-            <Trans>Delete trigger</Trans>
-          </Button>
-        </div>
-      </div>
+          </>
+        }
+      />
       <p role="status" className="sr-only">
         {notice}
       </p>

@@ -2,8 +2,8 @@ import { Trans } from "@lingui/react/macro";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 
-import { BaseContainer } from "@/components/ui/base-container";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Page, PageHeader } from "@/components/page/Page";
+import { Card, CardContent } from "@/components/ui/card";
 import { authClient } from "@/lib/authClient";
 import { orpc } from "@/lib/orpc";
 
@@ -17,13 +17,9 @@ function DashboardPage() {
   const email = selfQuery.data?.email ?? data?.user.email;
 
   return (
-    <BaseContainer as="div" className="py-12">
-      <Card className="border shadow-sm">
-        <CardHeader>
-          <CardTitle>
-            <Trans>Dashboard</Trans>
-          </CardTitle>
-        </CardHeader>
+    <Page>
+      <PageHeader title={<Trans>Dashboard</Trans>} />
+      <Card>
         <CardContent className="space-y-2">
           <p className="text-muted-foreground">
             <Trans>You are signed in successfully.</Trans>
@@ -35,6 +31,6 @@ function DashboardPage() {
           </p>
         </CardContent>
       </Card>
-    </BaseContainer>
+    </Page>
   );
 }

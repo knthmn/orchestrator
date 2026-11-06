@@ -1,5 +1,6 @@
 import { Trans, useLingui } from "@lingui/react/macro";
 import { Link } from "@tanstack/react-router";
+import { cn } from "cn";
 import {
   type KeyboardEvent,
   type SubmitEvent,
@@ -15,6 +16,7 @@ import {
   OwnMessage,
 } from "@/components/agent-chat/ChatMessageView";
 import { SubagentsPanel } from "@/components/agent-chat/SubagentsPanel";
+import { pageWidth } from "@/components/page/Page";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -100,7 +102,7 @@ export function AgentChat({
 
   return (
     <div className="flex flex-1 flex-col">
-      <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-4 px-4 py-6">
+      <div className={cn(pageWidth, "flex flex-1 flex-col gap-4 py-6")}>
         {empty ? (
           <p className="text-muted-foreground">
             {archived ? (
@@ -159,7 +161,7 @@ export function AgentChat({
           className="sticky bottom-0 border-t bg-background"
           aria-label={t`Write a message`}
         >
-          <div className="mx-auto flex w-full max-w-3xl flex-col gap-2 px-4 py-3">
+          <div className={cn(pageWidth, "flex flex-col gap-2 py-3")}>
             <Label htmlFor="agent-chat-message">
               <Trans>Your message</Trans>
             </Label>

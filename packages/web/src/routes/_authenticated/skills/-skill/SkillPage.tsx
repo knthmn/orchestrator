@@ -1,9 +1,10 @@
 import { Trans, useLingui } from "@lingui/react/macro";
 import { isDefinedError } from "@orpc/client";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Link, useBlocker, useNavigate } from "@tanstack/react-router";
+import { useBlocker, useNavigate } from "@tanstack/react-router";
 import { useId, useState } from "react";
 
+import { Page, PageBackLink, PageHeader } from "@/components/page/Page";
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -26,26 +27,30 @@ import { orpc } from "@/lib/orpc";
 import { SkillUpdated } from "./SkillUpdated";
 import { useSkillProblemText } from "./useSkillProblemText";
 
+function BackToSkills() {
+  return (
+    <PageBackLink to="/skills">
+      <Trans>Back to skills</Trans>
+    </PageBackLink>
+  );
+}
+
 export function SkillPageStatus({ failed }: { failed: boolean }) {
   return (
-    <div className="mx-auto w-full max-w-3xl space-y-2 px-4 py-6">
+    <Page>
+      <BackToSkills />
       {failed ? (
-        <>
-          <p role="alert" className="text-sm text-destructive">
-            <Trans>
-              The skill could not be loaded. It may have been deleted.
-            </Trans>
-          </p>
-          <Link to="/skills" className="text-sm underline">
-            <Trans>Back to the skills</Trans>
-          </Link>
-        </>
+        <p role="alert" className="text-sm text-destructive">
+          <Trans>
+            The skill could not be loaded. It may have been deleted.
+          </Trans>
+        </p>
       ) : (
         <p role="status" className="text-sm text-muted-foreground">
           <Trans>Loading the skill</Trans>
         </p>
       )}
-    </div>
+    </Page>
   );
 }
 
@@ -106,25 +111,25 @@ export function SkillPage({ skill }: { skill: SkillDto }) {
         : t`The skill could not be saved. Try again.`;
 
   return (
-    <div className="mx-auto w-full max-w-3xl space-y-6 px-4 py-6">
-      <header className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0 space-y-1">
-          <h1 className="text-lg font-semibold break-words">{skill.name}</h1>
-          {skill.description === "" ? null : (
-            <p className="text-sm break-words">{skill.description}</p>
-          )}
-          <SkillUpdated skill={skill} />
-        </div>
-        <Button
-          variant="outline"
-          onClick={() => {
-            remove.reset();
-            setDeleting(true);
-          }}
-        >
-          <Trans>Delete skill</Trans>
-        </Button>
-      </header>
+    <Page>
+      <PageHeader
+        above={<BackToSkills />}
+        title={skill.name}
+        description={skill.description === "" ? undefined : skill.description}
+        actions={
+          <Button
+            variant="outline"
+            onClick={() => {
+              remove.reset();
+              setDeleting(true);
+            }}
+          >
+            <Trans>Delete skill</Trans>
+          </Button>
+        }
+      >
+        <SkillUpdated skill={skill} />
+      </PageHeader>
       {skill.problems.length === 0 ? null : (
         <div className="space-y-1 rounded-md border border-destructive p-3 text-sm text-destructive">
           {skill.problems.map((code) => (
@@ -262,7 +267,7 @@ export function SkillPage({ skill }: { skill: SkillDto }) {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </div>
+    </Page>
   );
 }
 

@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 
+import { Page, PageHeader } from "@/components/page/Page";
 import { Button } from "@/components/ui/button";
 import type { AgentDto } from "@/definitions/agent.defn";
 import { useTierLabels } from "@/hooks/useTierLabels";
@@ -26,19 +27,19 @@ function AgentsPage() {
   const archived = agents.filter((agent) => agent.archivedAt !== null);
 
   return (
-    <div className="mx-auto w-full max-w-3xl space-y-6 px-4 py-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-lg font-semibold">
-          <Trans>Agents</Trans>
-        </h1>
-        <Button
-          onClick={() => {
-            setCreating(true);
-          }}
-        >
-          <Trans>Create agent</Trans>
-        </Button>
-      </div>
+    <Page>
+      <PageHeader
+        title={<Trans>Agents</Trans>}
+        actions={
+          <Button
+            onClick={() => {
+              setCreating(true);
+            }}
+          >
+            <Trans>Create agent</Trans>
+          </Button>
+        }
+      />
       {list.isError ? (
         <p role="alert" className="text-sm text-destructive">
           <Trans>The agents could not be loaded. Reload the page.</Trans>
@@ -81,7 +82,7 @@ function AgentsPage() {
           }}
         />
       ) : null}
-    </div>
+    </Page>
   );
 }
 

@@ -6,7 +6,7 @@ import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { ComponentTestingProvider } from "@/components/testUtils";
+import { chooseOption, ComponentTestingProvider } from "@/components/testUtils";
 import type { AgentDto } from "@/definitions/agent.defn";
 
 const fake = vi.hoisted(() => ({
@@ -91,7 +91,7 @@ describe("AgentDialog", () => {
 
     await user.type(screen.getByLabelText("Name"), " Web Dev ");
     await user.type(screen.getByLabelText("Role"), "Builds the web app");
-    await user.selectOptions(screen.getByLabelText("Model tier"), "large");
+    await chooseOption(user, screen.getByLabelText("Model tier"), "Large");
     await user.type(screen.getByLabelText("Instructions"), "Run the tests.");
     await user.click(screen.getByRole("button", { name: "Create agent" }));
 

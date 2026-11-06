@@ -11,7 +11,7 @@ function renderMenu(user: FrameUser, onSignOut = vi.fn()) {
   render(
     <ComponentTestingProvider>
       <SidebarProvider>
-        <UserMenu user={user} onSignOut={onSignOut} />
+        <UserMenu variant="sidebar" user={user} onSignOut={onSignOut} />
       </SidebarProvider>
     </ComponentTestingProvider>,
   );

@@ -13,7 +13,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Field, FieldError, FieldLabel } from "@/components/ui/field";
-import { NativeSelect } from "@/components/ui/native-select";
+import { OptionSelect } from "@/components/ui/option-select";
 import type {
   ModelConnectionDto,
   ModelDto,
@@ -94,8 +94,8 @@ export function TierDialog({
   const levelFieldId = useId();
   const modelErrorId = useId();
   const levelErrorId = useId();
-  const modelRef = useRef<HTMLSelectElement>(null);
-  const levelRef = useRef<HTMLSelectElement>(null);
+  const modelRef = useRef<HTMLButtonElement>(null);
+  const levelRef = useRef<HTMLButtonElement>(null);
 
   const set = useMutation(orpc.modelTiers.set.mutationOptions());
 
@@ -205,13 +205,15 @@ export function TierDialog({
               <FieldLabel htmlFor={connectionFieldId}>
                 <Trans>Connection</Trans>
               </FieldLabel>
-              <NativeSelect
+              <OptionSelect
                 id={connectionFieldId}
                 value={selection.connectionId}
-                onChange={(event) => {
-                  const next = usable.find(
-                    (item) => item.id === event.target.value,
-                  );
+                options={usable.map((item) => ({
+                  value: item.id,
+                  label: item.name,
+                }))}
+                onValueChange={(value) => {
+                  const next = usable.find((item) => item.id === value);
                   const nextModel = next?.models[0];
                   if (next === undefined || nextModel === undefined) return;
                   choose({
@@ -220,29 +222,27 @@ export function TierDialog({
                     thinkingLevel: firstLevel(nextModel),
                   });
                 }}
-              >
-                {usable.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.name}
-                  </option>
-                ))}
-              </NativeSelect>
+              />
             </Field>
             <Field data-invalid={modelError !== undefined}>
               <FieldLabel htmlFor={modelFieldId}>
                 <Trans>Model</Trans>
               </FieldLabel>
-              <NativeSelect
-                ref={modelRef}
+              <OptionSelect
+                triggerRef={modelRef}
                 id={modelFieldId}
                 value={selection.modelId}
                 aria-invalid={modelError !== undefined}
                 aria-describedby={
                   modelError === undefined ? undefined : modelErrorId
                 }
-                onChange={(event) => {
+                options={(connection?.models ?? []).map((item) => ({
+                  value: item.id,
+                  label: item.name,
+                }))}
+                onValueChange={(value) => {
                   const nextModel = connection?.models.find(
-                    (item) => item.id === event.target.value,
+                    (item) => item.id === value,
                   );
                   if (nextModel === undefined) return;
                   choose({
@@ -255,13 +255,7 @@ export function TierDialog({
                       : firstLevel(nextModel),
                   });
                 }}
-              >
-                {connection?.models.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.name}
-                  </option>
-                ))}
-              </NativeSelect>
+              />
               {modelError === undefined ? null : (
                 <FieldError id={modelErrorId}>{modelError}</FieldError>
               )}
@@ -270,28 +264,26 @@ export function TierDialog({
               <FieldLabel htmlFor={levelFieldId}>
                 <Trans>Thinking level</Trans>
               </FieldLabel>
-              <NativeSelect
-                ref={levelRef}
+              <OptionSelect
+                triggerRef={levelRef}
                 id={levelFieldId}
                 value={selection.thinkingLevel}
                 aria-invalid={levelError !== undefined}
                 aria-describedby={
                   levelError === undefined ? undefined : levelErrorId
                 }
-                onChange={(event) => {
+                options={(model?.thinkingLevels ?? []).map((level) => ({
+                  value: level,
+                  label: thinkingLevelName(level),
+                }))}
+                onValueChange={(value) => {
                   const level = model?.thinkingLevels.find(
-                    (item) => item === event.target.value,
+                    (item) => item === value,
                   );
                   if (level === undefined) return;
                   choose({ ...selection, thinkingLevel: level });
                 }}
-              >
-                {model?.thinkingLevels.map((level) => (
-                  <option key={level} value={level}>
-                    {thinkingLevelName(level)}
-                  </option>
-                ))}
-              </NativeSelect>
+              />
               {levelError === undefined ? null : (
                 <FieldError id={levelErrorId}>{levelError}</FieldError>
               )}

@@ -1,9 +1,11 @@
 import { Trans } from "@lingui/react/macro";
 import { Link } from "@tanstack/react-router";
 
+import { Page } from "@/components/page/Page";
+
 export function AgentPageStatus({ failed }: { failed: boolean }) {
   return (
-    <div className="mx-auto w-full max-w-3xl px-4 py-6 text-sm text-muted-foreground">
+    <Page className="text-sm text-muted-foreground">
       {failed ? (
         <p role="alert">
           <Trans>
@@ -18,6 +20,6 @@ export function AgentPageStatus({ failed }: { failed: boolean }) {
           <Trans>Loading the agent</Trans>
         </p>
       )}
-    </div>
+    </Page>
   );
 }

@@ -14,7 +14,7 @@ import {
   FieldSet,
 } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { NativeSelect } from "@/components/ui/native-select";
+import { OptionSelect } from "@/components/ui/option-select";
 import { Textarea } from "@/components/ui/textarea";
 import {
   HANDLER_CPU_LIMIT_MS,
@@ -577,28 +577,34 @@ export function TriggerForm({
             <FieldLabel htmlFor={ids.signing}>
               <Trans>Signing secret</Trans>
             </FieldLabel>
-            <NativeSelect
+            <OptionSelect<SigningChoice>
               id={ids.signing}
               value={signing}
-              onChange={(event) => {
-                setSigning(event.target.value as SigningChoice);
-              }}
-            >
-              {trigger === undefined ? null : (
-                <option value="keep">{t`Keep the current setting`}</option>
-              )}
-              <option value="generate">{t`Generate a new secret`}</option>
-              <option value="user">{t`I will enter it in Settings, Secrets`}</option>
-              <option value="none">{t`No signing secret`}</option>
-              {(secrets.data?.secrets ?? []).map((secret) => {
-                const secretKey = secret.key;
-                return (
-                  <option key={secret.id} value={`existing:${secretKey}`}>
-                    {t`Use the secret ${secretKey}`}
-                  </option>
-                );
-              })}
-            </NativeSelect>
+              options={[
+                ...(trigger === undefined
+                  ? []
+                  : [
+                      {
+                        value: "keep" as const,
+                        label: t`Keep the current setting`,
+                      },
+                    ]),
+                { value: "generate", label: t`Generate a new secret` },
+                {
+                  value: "user",
+                  label: t`I will enter it in Settings, Secrets`,
+                },
+                { value: "none", label: t`No signing secret` },
+                ...(secrets.data?.secrets ?? []).map((secret) => {
+                  const secretKey = secret.key;
+                  return {
+                    value: `existing:${secretKey}` as const,
+                    label: t`Use the secret ${secretKey}`,
+                  };
+                }),
+              ]}
+              onValueChange={setSigning}
+            />
             <FieldDescription>
               <Trans>
                 The handler reads it as trigger.signingSecret to check
@@ -613,16 +619,15 @@ export function TriggerForm({
             <FieldLabel htmlFor={ids.kind}>
               <Trans>Schedule</Trans>
             </FieldLabel>
-            <NativeSelect
+            <OptionSelect
               id={ids.kind}
               value={kind}
-              onChange={(event) => {
-                setKind(event.target.value as "once" | "cron");
-              }}
-            >
-              <option value="cron">{t`Repeat on a cron schedule`}</option>
-              <option value="once">{t`Run once`}</option>
-            </NativeSelect>
+              options={[
+                { value: "cron", label: t`Repeat on a cron schedule` },
+                { value: "once", label: t`Run once` },
+              ]}
+              onValueChange={setKind}
+            />
           </Field>
 
           {kind === "once" ? (
@@ -713,16 +718,15 @@ export function TriggerForm({
             <FieldLabel htmlFor={ids.content}>
               <Trans>What it sends</Trans>
             </FieldLabel>
-            <NativeSelect
+            <OptionSelect
               id={ids.content}
               value={content}
-              onChange={(event) => {
-                setContent(event.target.value as "message" | "handler");
-              }}
-            >
-              <option value="message">{t`A fixed message`}</option>
-              <option value="handler">{t`The messages of a handler`}</option>
-            </NativeSelect>
+              options={[
+                { value: "message", label: t`A fixed message` },
+                { value: "handler", label: t`The messages of a handler` },
+              ]}
+              onValueChange={setContent}
+            />
           </Field>
         </>
       )}

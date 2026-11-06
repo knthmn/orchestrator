@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 
+import { Page, PageHeader } from "@/components/page/Page";
 import { Button } from "@/components/ui/button";
 import {
   SKILLS_GUEST_PATH,
@@ -31,26 +32,26 @@ function SkillsPage() {
   const unsaved = list.data?.unsaved ?? [];
 
   return (
-    <div className="mx-auto w-full max-w-3xl space-y-6 px-4 py-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-lg font-semibold">
-          <Trans>Skills</Trans>
-        </h1>
-        <Button
-          onClick={() => {
-            setCreating(true);
-          }}
-        >
-          <Trans>Create skill</Trans>
-        </Button>
-      </div>
-      <p className="text-sm text-muted-foreground">
-        <Trans>
-          Procedures that every agent sees in its prompt and reads from {mount}
-          when a task matches. Agents create and change skills themselves; you
-          can edit and delete them here.
-        </Trans>
-      </p>
+    <Page>
+      <PageHeader
+        title={<Trans>Skills</Trans>}
+        description={
+          <Trans>
+            Procedures that every agent sees in its prompt and reads from{" "}
+            {mount} when a task matches. Agents create and change skills
+            themselves; you can edit and delete them here.
+          </Trans>
+        }
+        actions={
+          <Button
+            onClick={() => {
+              setCreating(true);
+            }}
+          >
+            <Trans>Create skill</Trans>
+          </Button>
+        }
+      />
       {list.isError ? (
         <p role="alert" className="text-sm text-destructive">
           <Trans>The skills could not be loaded. Reload the page.</Trans>
@@ -88,7 +89,7 @@ function SkillsPage() {
           }}
         />
       ) : null}
-    </div>
+    </Page>
   );
 }
 

@@ -1,5 +1,6 @@
+import { cn } from "cn";
 import { parse } from "cookie-es";
-import { type ReactNode, useState } from "react";
+import { type CSSProperties, type ReactNode, useState } from "react";
 
 import {
   SIDEBAR_COOKIE_NAME,
@@ -8,8 +9,10 @@ import {
   SidebarTrigger,
 } from "@/components/ui/sidebar";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { useIsMobile } from "@/hooks/useIsMobile";
 
 import { AppSidebar } from "./AppSidebar";
+import { useCurrentSection } from "./navigation";
 import type { FrameUser } from "./UserMenu";
 
 function readSidebarOpen() {
@@ -24,13 +27,31 @@ export function AppFrame({
   children: ReactNode;
 }) {
   const [defaultOpen] = useState(readSidebarOpen);
+  const hasPanel = useCurrentSection() !== undefined;
+  const isMobile = useIsMobile();
 
   return (
     <TooltipProvider>
-      <SidebarProvider defaultOpen={defaultOpen}>
+      <SidebarProvider
+        defaultOpen={defaultOpen}
+        keyboardShortcut={hasPanel || isMobile}
+        style={
+          {
+            "--section-panel-width": "15rem",
+            "--sidebar-width": hasPanel
+              ? "calc(var(--sidebar-width-icon) + var(--section-panel-width))"
+              : "var(--sidebar-width-icon)",
+          } as CSSProperties
+        }
+      >
         <AppSidebar user={user} />
         <SidebarInset>
-          <header className="flex h-12 shrink-0 items-center border-b px-2">
+          <header
+            className={cn(
+              "flex h-12 shrink-0 items-center border-b px-2",
+              !hasPanel && "md:hidden",
+            )}
+          >
             <SidebarTrigger className="pointer-coarse:size-11" />
           </header>
           <div className="flex flex-1 flex-col">{children}</div>

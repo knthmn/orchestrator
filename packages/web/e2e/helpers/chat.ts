@@ -1,6 +1,7 @@
 import test, { type Browser, type Page } from "@playwright/test";
 
 import { getOtpFromEmail } from "./mailpit";
+import { chooseOption } from "./select";
 import { uniqueSuffix } from "./uniqueSuffix";
 import { waitForHydration } from "./waitForHydration";
 
@@ -39,8 +40,8 @@ export async function useEndpointAsMediumTier(
   await dialog.getByRole("button", { name: "Save endpoint" }).click();
   await expect(dialog).toBeHidden();
   await page.getByRole("button", { name: "Change the Medium tier" }).click();
-  await dialog.getByLabel("Connection").selectOption({ label: name });
-  await dialog.getByLabel("Model").selectOption("echo");
+  await chooseOption(page, dialog.getByLabel("Connection"), name);
+  await chooseOption(page, dialog.getByLabel("Model"), "echo");
   await dialog.getByRole("button", { name: "Save tier" }).click();
   await expect(dialog).toBeHidden();
   await page.close();

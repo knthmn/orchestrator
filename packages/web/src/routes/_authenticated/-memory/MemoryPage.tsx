@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useId, useRef, useState } from "react";
 
+import { Page, PageHeader } from "@/components/page/Page";
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -16,7 +17,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { NativeSelect } from "@/components/ui/native-select";
+import { FilterSelect } from "@/components/ui/option-select";
 import {
   MemoryCategory,
   type MemoryEntryDto,
@@ -65,26 +66,27 @@ export function MemoryPage({
     .filter((group) => group.entries.length > 0);
 
   return (
-    <div className="mx-auto w-full max-w-3xl space-y-4 px-4 py-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-lg font-semibold">
-          <Trans>Memory</Trans>
-        </h1>
-        <Button
-          ref={addButtonRef}
-          onClick={() => {
-            setEditing("new");
-          }}
-        >
-          <Trans>Add entry</Trans>
-        </Button>
-      </div>
-      <p className="text-sm text-muted-foreground">
-        <Trans>
-          What all agents remember: your preferences, conventions, lessons from
-          failures and other facts. Agents search it with their memory tools.
-        </Trans>
-      </p>
+    <Page>
+      <PageHeader
+        title={<Trans>Memory</Trans>}
+        description={
+          <Trans>
+            What all agents remember: your preferences, conventions, lessons
+            from failures and other facts. Agents search it with their memory
+            tools.
+          </Trans>
+        }
+        actions={
+          <Button
+            ref={addButtonRef}
+            onClick={() => {
+              setEditing("new");
+            }}
+          >
+            <Trans>Add entry</Trans>
+          </Button>
+        }
+      />
       <form
         role="search"
         className="flex flex-wrap items-end gap-2"
@@ -110,26 +112,19 @@ export function MemoryPage({
           <Label htmlFor={ids.category}>
             <Trans>Category</Trans>
           </Label>
-          <NativeSelect
+          <FilterSelect
             id={ids.category}
-            className="w-auto"
-            value={category ?? ""}
-            onChange={(event) => {
-              const value = event.target.value;
-              onSearch({
-                query: draftQuery.trim(),
-                category:
-                  value === "" ? undefined : MemoryCategory.parse(value),
-              });
+            className="w-auto min-w-40"
+            value={category}
+            allLabel={t`All categories`}
+            options={MemoryCategory.options.map((item) => ({
+              value: item,
+              label: categoryName(item),
+            }))}
+            onValueChange={(value) => {
+              onSearch({ query: draftQuery.trim(), category: value });
             }}
-          >
-            <option value="">{t`All categories`}</option>
-            {MemoryCategory.options.map((item) => (
-              <option key={item} value={item}>
-                {categoryName(item)}
-              </option>
-            ))}
-          </NativeSelect>
+          />
         </div>
         <Button type="submit" variant="outline">
           <Trans>Search memory</Trans>
@@ -243,7 +238,7 @@ export function MemoryPage({
           }}
         />
       )}
-    </div>
+    </Page>
   );
 }
 

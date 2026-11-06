@@ -19,7 +19,7 @@ import {
   FieldLabel,
 } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { NativeSelect } from "@/components/ui/native-select";
+import { OptionSelect } from "@/components/ui/option-select";
 import { Textarea } from "@/components/ui/textarea";
 import {
   AGENT_INSTRUCTIONS_MAX_LENGTH,
@@ -244,22 +244,17 @@ export function AgentDialog({
             <FieldLabel htmlFor={ids.tier}>
               <Trans>Model tier</Trans>
             </FieldLabel>
-            <NativeSelect
+            <OptionSelect
               id={ids.tier}
               value={draft.tier}
-              onChange={(event) => {
-                setDraft({
-                  ...draft,
-                  tier: ModelTierName.parse(event.target.value),
-                });
+              options={ModelTierName.options.map((tier) => ({
+                value: tier,
+                label: tierName(tier),
+              }))}
+              onValueChange={(tier) => {
+                setDraft({ ...draft, tier });
               }}
-            >
-              {ModelTierName.options.map((tier) => (
-                <option key={tier} value={tier}>
-                  {tierName(tier)}
-                </option>
-              ))}
-            </NativeSelect>
+            />
           </Field>
           <Field data-invalid={errors.instructions !== undefined}>
             <FieldLabel htmlFor={ids.instructions}>

@@ -6,7 +6,7 @@ import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { ComponentTestingProvider } from "@/components/testUtils";
+import { chooseOption, ComponentTestingProvider } from "@/components/testUtils";
 import type { MemoryEntryDto } from "@/definitions/memory.defn";
 
 const fake = vi.hoisted(() => ({
@@ -161,6 +161,38 @@ describe("MemoryPage", () => {
     expect(onSearch).toHaveBeenCalledWith({ query: "hvf", category: "lesson" });
   });
 
+  it("filters by category", async () => {
+    const user = userEvent.setup();
+    const onSearch = vi.fn();
+    fake.client.memory.list.mockResolvedValue({ entries: [], hasMore: false });
+    renderPage({ onSearch });
+
+    const category = screen.getByLabelText("Category");
+    expect(category).toHaveTextContent("All categories");
+    await chooseOption(user, category, "Lesson");
+    expect(onSearch).toHaveBeenLastCalledWith({
+      query: "",
+      category: "lesson",
+    });
+  });
+
+  it("clears the category filter", async () => {
+    const user = userEvent.setup();
+    const onSearch = vi.fn();
+    fake.client.memory.list.mockResolvedValue({ entries: [], hasMore: false });
+    renderPage({ category: "lesson", onSearch });
+
+    await chooseOption(
+      user,
+      screen.getByLabelText("Category"),
+      "All categories",
+    );
+    expect(onSearch).toHaveBeenLastCalledWith({
+      query: "",
+      category: undefined,
+    });
+  });
+
   it("shows the query of the URL after Back", () => {
     fake.client.memory.list.mockResolvedValue({ entries: [], hasMore: false });
     const queryClient = new QueryClient({
@@ -194,9 +226,10 @@ describe("MemoryPage", () => {
     ).toBeVisible();
     expect(fake.client.memory.create).not.toHaveBeenCalled();
 
-    await user.selectOptions(
+    await chooseOption(
+      user,
       within(dialog).getByLabelText("Category"),
-      "preference",
+      "Preference",
     );
     await user.type(
       within(dialog).getByLabelText("Text"),

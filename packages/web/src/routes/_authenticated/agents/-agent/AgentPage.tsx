@@ -3,6 +3,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 
 import { AgentChat } from "@/components/agent-chat/AgentChat";
+import { Page, PageHeader } from "@/components/page/Page";
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -55,72 +56,68 @@ export function AgentPage({ agent }: { agent: AgentDto }) {
 
   return (
     <div className="flex flex-1 flex-col">
-      <header className="mx-auto flex w-full max-w-3xl flex-wrap items-start justify-between gap-3 px-4 pt-6">
-        <div className="min-w-0 space-y-1">
-          <h1
-            ref={heading}
-            tabIndex={-1}
-            className="text-lg font-semibold break-words outline-none"
-          >
-            {agent.name}
-          </h1>
-          <p className="text-sm text-muted-foreground">
-            {[
-              agent.role,
-              `@${agent.slug}`,
-              t`${tier} tier`,
-              archived ? t`Archived` : undefined,
-            ]
-              .filter((part) => part !== undefined && part !== "")
-              .join(" · ")}
+      <Page className="pb-0 md:pb-0">
+        <PageHeader
+          title={agent.name}
+          headingProps={{ ref: heading, tabIndex: -1 }}
+          description={[
+            agent.role,
+            `@${agent.slug}`,
+            t`${tier} tier`,
+            archived ? t`Archived` : undefined,
+          ]
+            .filter((part) => part !== undefined && part !== "")
+            .join(" · ")}
+          actions={
+            <>
+              {archived ? (
+                <Button
+                  variant="outline"
+                  isPending={revive.isPending}
+                  onClick={() => {
+                    revive.mutate({ agentId: agent.id });
+                  }}
+                >
+                  <Trans>Revive agent</Trans>
+                </Button>
+              ) : (
+                <Button
+                  variant="outline"
+                  onClick={() => {
+                    setEditing(true);
+                  }}
+                >
+                  <Trans>Edit agent</Trans>
+                </Button>
+              )}
+              {archived || agent.isLead ? null : (
+                <Button
+                  variant="outline"
+                  onClick={() => {
+                    archive.reset();
+                    setArchiving(true);
+                  }}
+                >
+                  <Trans>Archive agent</Trans>
+                </Button>
+              )}
+            </>
+          }
+        >
+          <p role="status" className="sr-only">
+            {changed?.state === "archived" ? (
+              <Trans>Agent archived</Trans>
+            ) : changed?.state === "revived" ? (
+              <Trans>Agent revived</Trans>
+            ) : null}
           </p>
-        </div>
-        <p role="status" className="sr-only">
-          {changed?.state === "archived" ? (
-            <Trans>Agent archived</Trans>
-          ) : changed?.state === "revived" ? (
-            <Trans>Agent revived</Trans>
+          {revive.isError ? (
+            <p role="alert" className="text-sm text-destructive">
+              <Trans>The agent could not be revived. Try again.</Trans>
+            </p>
           ) : null}
-        </p>
-        <div className="flex gap-2">
-          {archived ? (
-            <Button
-              variant="outline"
-              isPending={revive.isPending}
-              onClick={() => {
-                revive.mutate({ agentId: agent.id });
-              }}
-            >
-              <Trans>Revive agent</Trans>
-            </Button>
-          ) : (
-            <Button
-              variant="outline"
-              onClick={() => {
-                setEditing(true);
-              }}
-            >
-              <Trans>Edit agent</Trans>
-            </Button>
-          )}
-          {archived || agent.isLead ? null : (
-            <Button
-              variant="outline"
-              onClick={() => {
-                archive.reset();
-                setArchiving(true);
-              }}
-            >
-              <Trans>Archive agent</Trans>
-            </Button>
-          )}
-        </div>
-        {revive.isError ? (
-          <p role="alert" className="w-full text-sm text-destructive">
-            <Trans>The agent could not be revived. Try again.</Trans>
-          </p>
-        ) : null}
-      </header>
+        </PageHeader>
+      </Page>
       <AgentChat
         key={agent.id}
         agentId={agent.id}

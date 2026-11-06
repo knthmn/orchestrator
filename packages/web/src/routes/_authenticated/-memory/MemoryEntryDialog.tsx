@@ -18,7 +18,7 @@ import {
   FieldError,
   FieldLabel,
 } from "@/components/ui/field";
-import { NativeSelect } from "@/components/ui/native-select";
+import { OptionSelect } from "@/components/ui/option-select";
 import { Textarea } from "@/components/ui/textarea";
 import {
   MEMORY_CONTENT_MAX_LENGTH,
@@ -140,22 +140,17 @@ export function MemoryEntryDialog({
             <FieldLabel htmlFor={ids.category}>
               <Trans>Category</Trans>
             </FieldLabel>
-            <NativeSelect
+            <OptionSelect
               id={ids.category}
               value={draft.category}
-              onChange={(event) => {
-                edit({
-                  ...draft,
-                  category: MemoryCategory.parse(event.target.value),
-                });
+              options={MemoryCategory.options.map((category) => ({
+                value: category,
+                label: categoryName(category),
+              }))}
+              onValueChange={(category) => {
+                edit({ ...draft, category });
               }}
-            >
-              {MemoryCategory.options.map((category) => (
-                <option key={category} value={category}>
-                  {categoryName(category)}
-                </option>
-              ))}
-            </NativeSelect>
+            />
           </Field>
           <Field data-invalid={contentError !== undefined}>
             <FieldLabel htmlFor={ids.content}>

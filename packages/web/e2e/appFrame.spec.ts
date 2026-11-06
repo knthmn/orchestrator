@@ -55,6 +55,8 @@ test.describe("App frame", () => {
     { tag: "@desktop" },
     async ({ page }, testInfo) => {
       await signIn(page, uniqueEmail("frame-collapse", testInfo));
+      await page.goto("/settings/models");
+      await waitForHydration(page);
 
       await expect(desktopSidebar(page)).toHaveAttribute(
         "data-state",
@@ -73,6 +75,8 @@ test.describe("App frame", () => {
         "aria-expanded",
         "false",
       );
+      const settingsNav = page.getByRole("navigation", { name: "Settings" });
+      await expect(settingsNav).toHaveCount(0);
       const settings = mainNav(page).getByRole("link", { name: "Settings" });
       await expect(settings).toBeVisible();
       await mainNav(page).getByRole("link", { name: "Dashboard" }).focus();
@@ -94,6 +98,12 @@ test.describe("App frame", () => {
         "data-state",
         "expanded",
       );
+      await expect(settingsNav).toBeVisible();
+
+      await settingsNav.getByRole("link", { name: "Model providers" }).focus();
+      await page.keyboard.press("ControlOrMeta+b");
+      await expect(settingsNav).toHaveCount(0);
+      await expect(settings).toBeFocused();
     },
   );
 
@@ -113,20 +123,18 @@ test.describe("App frame", () => {
     await page.keyboard.press("Enter");
     await expect(sheet).toBeVisible();
     await expect(sheet.getByRole("link", { name: "Dashboard" })).toBeFocused();
-    await page.keyboard.press("Tab");
-    await expect(sheet.getByRole("link", { name: "Lead" })).toBeFocused();
-    await page.keyboard.press("Tab");
-    await expect(sheet.getByRole("link", { name: "Agents" })).toBeFocused();
-    await page.keyboard.press("Tab");
-    await expect(sheet.getByRole("link", { name: "Messages" })).toBeFocused();
-    await page.keyboard.press("Tab");
-    await expect(sheet.getByRole("link", { name: "Skills" })).toBeFocused();
-    await page.keyboard.press("Tab");
-    await expect(sheet.getByRole("link", { name: "Memory" })).toBeFocused();
-    await page.keyboard.press("Tab");
-    await expect(sheet.getByRole("link", { name: "Triggers" })).toBeFocused();
-    await page.keyboard.press("Tab");
-    await expect(sheet.getByRole("link", { name: "Settings" })).toBeFocused();
+    for (const name of [
+      "Lead",
+      "Agents",
+      "Messages",
+      "Skills",
+      "Memory",
+      "Triggers",
+      "Settings",
+    ]) {
+      await page.keyboard.press("Tab");
+      await expect(sheet.getByRole("link", { name })).toBeFocused();
+    }
     await page.keyboard.press("Escape");
     await expect(sheet).toBeHidden();
     await expect(sidebarTrigger(page)).toBeFocused();
@@ -150,34 +158,21 @@ test.describe("App frame", () => {
       await dashboard.focus();
       await page.keyboard.press("Tab");
       await expect(lead).toBeFocused();
-      await page.keyboard.press("Tab");
-      await expect(
-        mainNav(page).getByRole("link", { name: "Agents" }),
-      ).toBeFocused();
-      await page.keyboard.press("Tab");
-      await expect(
-        mainNav(page).getByRole("link", { name: "Messages" }),
-      ).toBeFocused();
-      await page.keyboard.press("Tab");
-      await expect(
-        mainNav(page).getByRole("link", { name: "Skills" }),
-      ).toBeFocused();
-      await page.keyboard.press("Tab");
-      await expect(
-        mainNav(page).getByRole("link", { name: "Memory" }),
-      ).toBeFocused();
-      await page.keyboard.press("Tab");
-      await expect(
-        mainNav(page).getByRole("link", { name: "Triggers" }),
-      ).toBeFocused();
+      for (const name of [
+        "Agents",
+        "Messages",
+        "Skills",
+        "Memory",
+        "Triggers",
+      ]) {
+        await page.keyboard.press("Tab");
+        await expect(mainNav(page).getByRole("link", { name })).toBeFocused();
+      }
       await page.keyboard.press("Tab");
       await expect(settings).toBeFocused();
       await page.keyboard.press("Tab");
       await expect(userMenu).toBeFocused();
-      await page.keyboard.press("Tab");
-      await expect(sidebarTrigger(page)).toBeFocused();
 
-      await page.keyboard.press("Shift+Tab");
       await page.keyboard.press("Shift+Tab");
       await expect(settings).toBeFocused();
       await page.keyboard.press("Enter");
@@ -214,22 +209,75 @@ test.describe("App frame", () => {
     await expect(page).toHaveURL(/\/signin\?redirectUrl=dashboard$/);
   });
 
-  test("opens the settings layout from /settings", async ({
-    page,
-  }, testInfo) => {
-    await signIn(page, uniqueEmail("frame-settings", testInfo));
+  test(
+    "opens the settings layout from /settings",
+    { tag: "@desktop" },
+    async ({ page }, testInfo) => {
+      await signIn(page, uniqueEmail("frame-settings", testInfo));
 
-    await page.goto("/settings");
-    await expect(page).toHaveURL(/\/settings\/models$/);
-    await expect(
-      page.getByRole("heading", { level: 1, name: "Settings" }),
-    ).toBeVisible();
-    await expect(
-      page
-        .getByRole("navigation", { name: "Settings" })
-        .getByRole("link", { name: "Model providers" }),
-    ).toHaveAttribute("aria-current", "page");
-  });
+      await page.goto("/settings");
+      await expect(page).toHaveURL(/\/settings\/models$/);
+      await expect(
+        page.getByRole("heading", { level: 1, name: "Settings" }),
+      ).toBeVisible();
+      const settingsNav = page.getByRole("navigation", { name: "Settings" });
+      const models = settingsNav.getByRole("link", { name: "Model providers" });
+      const secrets = settingsNav.getByRole("link", { name: "Secrets" });
+      await expect(models).toHaveAttribute("aria-current", "page");
+
+      await secrets.click();
+      await expect(page).toHaveURL(/\/settings\/secrets$/);
+      await expect(secrets).toHaveAttribute("aria-current", "page");
+      await expect(models).not.toHaveAttribute("aria-current", "page");
+      await expect(
+        mainNav(page).getByRole("link", { name: "Settings" }),
+      ).toHaveAttribute("aria-current", "page");
+    },
+  );
+
+  test(
+    "shows the settings pages in the sheet",
+    { tag: "@mobile" },
+    async ({ page }, testInfo) => {
+      await signIn(page, uniqueEmail("frame-settings-sheet", testInfo));
+
+      await page.goto("/settings/models");
+      await waitForHydration(page);
+      await sidebarTrigger(page).click();
+      const sheet = page.getByRole("dialog", { name: "Navigation" });
+      await expect(
+        sheet.getByRole("link", { name: "Model providers" }),
+      ).toHaveAttribute("aria-current", "page");
+
+      await sheet.getByRole("link", { name: "Secrets" }).click();
+      await expect(page).toHaveURL(/\/settings\/secrets$/);
+      await expect(sheet).toBeHidden();
+      await expect(
+        page.getByRole("heading", { name: "Secrets" }),
+      ).toBeVisible();
+    },
+  );
+
+  test(
+    "has no section sidebar on pages without sub-pages",
+    { tag: "@desktop" },
+    async ({ page }, testInfo) => {
+      await signIn(page, uniqueEmail("frame-flat", testInfo));
+
+      await expect(mainNav(page)).toBeVisible();
+      await expect(
+        page.getByRole("navigation", { name: "Settings" }),
+      ).toHaveCount(0);
+      await expect(sidebarTrigger(page)).toBeHidden();
+
+      await page.keyboard.press("ControlOrMeta+b");
+      await mainNav(page).getByRole("link", { name: "Settings" }).click();
+      await expect(desktopSidebar(page)).toHaveAttribute(
+        "data-state",
+        "expanded",
+      );
+    },
+  );
 
   test("sends a signed-out visitor to sign in", async ({ page }) => {
     await page.goto("/settings");

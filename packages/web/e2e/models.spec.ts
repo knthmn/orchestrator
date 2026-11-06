@@ -6,6 +6,7 @@ import {
 } from "../src/server/testFakeEndpoint";
 import { scanForA11yViolations, summarizeViolations } from "./helpers/a11y";
 import { getOtpFromEmail } from "./helpers/mailpit";
+import { chooseOption } from "./helpers/select";
 import { uniqueSuffix } from "./helpers/uniqueSuffix";
 import { waitForHydration } from "./helpers/waitForHydration";
 
@@ -105,8 +106,8 @@ test.describe("Model providers", () => {
       name: `Change the ${String(tier)} tier`,
     });
     await tierButton.click();
-    await dialog.getByLabel("Connection").selectOption({ label: name });
-    await dialog.getByLabel("Model").selectOption("qwen");
+    await chooseOption(page, dialog.getByLabel("Connection"), name);
+    await chooseOption(page, dialog.getByLabel("Model"), "qwen");
     await dialog.getByRole("button", { name: "Save tier" }).click();
     await expect(dialog).toBeHidden();
     await expect(tierButton).toHaveAccessibleDescription(

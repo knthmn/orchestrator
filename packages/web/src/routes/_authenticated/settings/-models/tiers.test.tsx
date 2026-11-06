@@ -5,7 +5,7 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { ComponentTestingProvider } from "@/components/testUtils";
+import { chooseOption, ComponentTestingProvider } from "@/components/testUtils";
 import type { ModelConnectionDto } from "@/definitions/modelConnection.defn";
 import type {
   ModelTierDto,
@@ -165,10 +165,15 @@ describe("ModelTiersCard", () => {
     expect(
       within(dialog).queryByRole("button", { name: "Clear tier" }),
     ).not.toBeInTheDocument();
-    await user.selectOptions(within(dialog).getByLabelText("Model"), "sonnet");
-    await user.selectOptions(
+    await chooseOption(
+      user,
+      within(dialog).getByLabelText("Model"),
+      "Claude Sonnet",
+    );
+    await chooseOption(
+      user,
       within(dialog).getByLabelText("Thinking level"),
-      "high",
+      "High thinking",
     );
     await user.click(within(dialog).getByRole("button", { name: "Save tier" }));
 
@@ -194,20 +199,29 @@ describe("ModelTiersCard", () => {
     await user.click(await tierButton("Large"));
     const dialog = screen.getByRole("dialog");
     const level = within(dialog).getByLabelText("Thinking level");
-    expect(level).toHaveValue("high");
-    await user.selectOptions(within(dialog).getByLabelText("Model"), "haiku");
-    expect(level).toHaveValue("off");
-
-    await user.selectOptions(level, "low");
-    await user.selectOptions(within(dialog).getByLabelText("Model"), "sonnet");
-    expect(level).toHaveValue("low");
-
-    await user.selectOptions(
-      within(dialog).getByLabelText("Connection"),
-      "conn-local0000000",
+    expect(level).toHaveTextContent("High thinking");
+    await chooseOption(
+      user,
+      within(dialog).getByLabelText("Model"),
+      "Claude Haiku",
     );
-    expect(within(dialog).getByLabelText("Model")).toHaveValue("llama");
-    expect(level).toHaveValue("off");
+    expect(level).toHaveTextContent("No thinking");
+
+    await chooseOption(user, level, "Low thinking");
+    await chooseOption(
+      user,
+      within(dialog).getByLabelText("Model"),
+      "Claude Sonnet",
+    );
+    expect(level).toHaveTextContent("Low thinking");
+
+    await chooseOption(
+      user,
+      within(dialog).getByLabelText("Connection"),
+      "Local",
+    );
+    expect(within(dialog).getByLabelText("Model")).toHaveTextContent("Llama");
+    expect(level).toHaveTextContent("No thinking");
   });
 
   it("says when the current model is not available", async () => {
@@ -226,6 +240,7 @@ describe("ModelTiersCard", () => {
         "The current model gone is not available. Choose another model.",
       ),
     ).toBeInTheDocument();
+    expect(screen.getByLabelText("Model")).not.toHaveTextContent("gone");
   });
 
   it("clears the small tier", async () => {
@@ -268,7 +283,7 @@ describe("ModelTiersCard", () => {
     expect(model).toHaveFocus();
     expect(screen.getByRole("dialog")).toBeInTheDocument();
 
-    await user.selectOptions(model, "sonnet");
+    await chooseOption(user, model, "Claude Sonnet");
     expect(model).not.toHaveAttribute("aria-invalid", "true");
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
@@ -298,7 +313,7 @@ describe("ModelTiersCard", () => {
     await user.click(screen.getByRole("button", { name: "Save tier" }));
 
     await waitFor(() => {
-      expect(screen.getByLabelText("Model")).toHaveValue("sonnet");
+      expect(screen.getByLabelText("Model")).toHaveTextContent("Claude Sonnet");
     });
     expect(connectionsList.mock.calls.length).toBeGreaterThan(callsBefore);
     await user.click(screen.getByRole("button", { name: "Save tier" }));
@@ -375,7 +390,9 @@ describe("ModelTiersCard", () => {
     await user.click(screen.getByRole("button", { name: "Save tier" }));
 
     await waitFor(() => {
-      expect(screen.getByLabelText("Thinking level")).toHaveValue("off");
+      expect(screen.getByLabelText("Thinking level")).toHaveTextContent(
+        "No thinking",
+      );
     });
     await user.click(screen.getByRole("button", { name: "Save tier" }));
 
