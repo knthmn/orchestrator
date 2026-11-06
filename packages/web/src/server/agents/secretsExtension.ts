@@ -15,6 +15,8 @@ import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import {
   SECRET_DESCRIPTION_MAX_LENGTH,
   SECRET_KEY_PATTERN,
+  SECRET_VALUE_MAX_LENGTH,
+  SECRET_VALUE_MIN_LENGTH,
 } from "@/definitions/secret.defn";
 import type { Cradle } from "@/server/cradle";
 import type { AgentService } from "@/server/services/AgentService";
@@ -186,6 +188,7 @@ export function createSecretsExtensions(
       "Use list_secrets to see the secrets granted to you. Git and gh credentials are secrets too, for example GH_TOKEN for gh and git over HTTPS.",
       "Never print, echo or write values to files that you later read. Output that contains a value shows [secret KEY] instead.",
       "When a secret has no value, ask the user to enter it in Settings > Secrets and to tell you when it is done. Never ask for a value in chat.",
+      "When a service gives you a token or signing secret, store it with set_secret_value instead of keeping it in the conversation.",
     ].join("\n"),
   );
 
@@ -242,6 +245,35 @@ export function createSecretsExtensions(
     };
   };
 
+  const setValue = defineTool({
+    name: "set_secret_value",
+    description:
+      "Set the value of a secret, and create the secret if it does not exist. Use it to store a token or signing secret that a service gave you. The value is never shown again.",
+    parameters: Type.Object({
+      key: keyParameter,
+      value: Type.String({
+        minLength: SECRET_VALUE_MIN_LENGTH,
+        maxLength: SECRET_VALUE_MAX_LENGTH,
+      }),
+      description: Type.Optional(
+        Type.String({ maxLength: SECRET_DESCRIPTION_MAX_LENGTH }),
+      ),
+    }),
+    replay: "safe",
+    execute: async (args) => {
+      const declared = await secrets().declare({
+        key: args.key,
+        description: args.description?.trim(),
+        agentIds: [],
+      });
+      if (declared.isErr()) return secretFailure(declared.error);
+      const set = await secrets().setValue(declared.value.id, args.value);
+      return set.isOk()
+        ? text(`Set the value of ${args.key}.`)
+        : secretFailure(set.error);
+    },
+  });
+
   const redact = (tool: ToolRegistration): ToolRegistration =>
     secrets().redactor.tool(tool, () => secrets().loadRedactions());
 
@@ -253,6 +285,7 @@ export function createSecretsExtensions(
       "declare_secret",
       "grant_secret",
       "revoke_secret",
+      "set_secret_value",
     ]),
   ];
 
@@ -260,7 +293,7 @@ export function createSecretsExtensions(
     secrets: defineExtension({
       name: "secrets",
       sections: [usage],
-      tools: [listOwn],
+      tools: [listOwn, setValue],
       wraps: [
         wrapTool({ name: "bash" } as ToolRegistration, bashWrap),
         ...names.map((name) =>

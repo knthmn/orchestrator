@@ -15,6 +15,7 @@ import { SkillService } from "@/server/services/SkillService";
 import { SubscriptionSignInService } from "@/server/services/SubscriptionSignInService";
 import { TriggerScheduler } from "@/server/services/TriggerScheduler";
 import { TriggerService } from "@/server/services/TriggerService";
+import { WebhookService } from "@/server/services/WebhookService";
 
 export const serviceRegistrations: NameAndRegistrationPair<Cradle> = {
   modelProviders: asClass(ModelProvidersService).singleton(),
@@ -31,4 +32,5 @@ export const serviceRegistrations: NameAndRegistrationPair<Cradle> = {
   triggers: asClass(TriggerService).singleton(),
   triggerScheduler: asClass(TriggerScheduler).singleton(),
   skills: asClass(SkillService).singleton(),
+  webhooks: asClass(WebhookService).singleton(),
 };

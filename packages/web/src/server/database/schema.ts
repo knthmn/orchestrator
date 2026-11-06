@@ -35,6 +35,7 @@ import {
   triggerTable,
   triggerTargetTable,
 } from "./trigger.schema";
+import { webhookRequestTable, webhookTable } from "./webhook.schema";
 
 export const schema = {
   user: userTable,
@@ -62,6 +63,8 @@ export const schema = {
   triggerTarget: triggerTargetTable,
   triggerRun: triggerRunTable,
   skill: skillTable,
+  webhook: webhookTable,
+  webhookRequest: webhookRequestTable,
 };
 
 export const relations = defineRelations(schema, () => ({}));

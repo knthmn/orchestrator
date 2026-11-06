@@ -49,6 +49,8 @@ describe("triggers router", () => {
       router.create,
       {
         name: "poll",
+        kind: "schedule",
+        webhook: null,
         schedule: { type: "cron", cron: "*/5 * * * *", timeZone: "UTC" },
         targetIds: [agent.id],
         message: null,
@@ -61,6 +63,8 @@ describe("triggers router", () => {
     );
     expect(created).toMatchObject({
       name: "poll",
+      kind: "schedule",
+      webhook: null,
       allowedHosts: ["api.example.com"],
       createdBy: { type: "user", userId: "user-1", name: "Ann" },
       targets: [{ slug: "dev", archived: false }],
@@ -72,6 +76,8 @@ describe("triggers router", () => {
         router.create,
         {
           name: "bad",
+          kind: "schedule",
+          webhook: null,
           schedule: { type: "cron", cron: "*/5 * * * *", timeZone: "UTC" },
           targetIds: [agent.id],
           message: null,

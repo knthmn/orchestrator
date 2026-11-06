@@ -19,6 +19,63 @@ export const HANDLER_FETCH_MAX = 20;
 export const HANDLER_FETCH_BODY_MAX_BYTES = 5 * 1024 * 1024;
 export const HANDLER_MESSAGES_MAX = 100;
 
+export const WEBHOOKS_MAX = 100;
+export const WEBHOOK_PURPOSE_MAX_LENGTH = 500;
+export const WEBHOOK_BODY_DEFAULT_BYTES = 1024 * 1024;
+export const WEBHOOK_BODY_MIN_BYTES = 1024;
+export const WEBHOOK_BODY_MAX_BYTES = 10 * 1024 * 1024;
+export const WEBHOOK_RATE_DEFAULT_PER_HOUR = 60;
+export const WEBHOOK_RATE_MAX_PER_HOUR = 3600;
+export const WEBHOOK_RESPONSE_BODY_MAX_BYTES = 1024 * 1024;
+export const WEBHOOK_INPUT_BODY_MAX_CHARS = 20_000;
+
+export const TriggerKind = z.enum(["schedule", "webhook"]);
+export type TriggerKind = z.infer<typeof TriggerKind>;
+
+export const TriggerResponse = z.object({
+  status: z.number(),
+  headers: z.array(z.tuple([z.string(), z.string()])),
+  body: z.string(),
+});
+export type TriggerResponse = z.infer<typeof TriggerResponse>;
+
+export const SigningSecretChoice = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("none") }),
+  z.object({ type: z.literal("generate"), key: z.string().optional() }),
+  z.object({ type: z.literal("user"), key: z.string().optional() }),
+  z.object({
+    type: z.literal("record"),
+    key: z.string().optional(),
+    value: z.string().min(1).max(8192),
+  }),
+  z.object({ type: z.literal("existing"), key: z.string().min(1) }),
+]);
+export type SigningSecretChoice = z.infer<typeof SigningSecretChoice>;
+
+export const WebhookSettings = z.object({
+  purpose: z.string().trim().max(WEBHOOK_PURPOSE_MAX_LENGTH),
+  maxBodyBytes: z
+    .number()
+    .int()
+    .min(WEBHOOK_BODY_MIN_BYTES)
+    .max(WEBHOOK_BODY_MAX_BYTES),
+  maxRequestsPerHour: z.number().int().min(1).max(WEBHOOK_RATE_MAX_PER_HOUR),
+  signingSecret: SigningSecretChoice.optional(),
+});
+export type WebhookSettings = z.infer<typeof WebhookSettings>;
+
+export const WebhookDto = z.object({
+  url: z.string(),
+  purpose: z.string(),
+  signingSecretKey: z.string().nullable(),
+  signingSecretSet: z.boolean(),
+  maxBodyBytes: z.number(),
+  maxRequestsPerHour: z.number(),
+  requestCount: z.number(),
+  lastRequestAt: z.date().nullable(),
+});
+export type WebhookDto = z.infer<typeof WebhookDto>;
+
 export const TriggerId = z.uuid();
 export type TriggerId = z.infer<typeof TriggerId>;
 
@@ -96,8 +153,9 @@ export type TriggerTargetDto = z.infer<typeof TriggerTargetDto>;
 export const TriggerDto = z.object({
   id: TriggerId,
   name: z.string(),
-  kind: z.literal("schedule"),
-  schedule: TriggerSchedule,
+  kind: TriggerKind,
+  schedule: TriggerSchedule.nullable(),
+  webhook: WebhookDto.nullable(),
   targets: z.array(TriggerTargetDto),
   message: z.string().nullable(),
   handler: z.string().nullable(),
@@ -122,7 +180,9 @@ export type TriggerRef = z.infer<typeof TriggerRef>;
 
 const TriggerFields = z.object({
   name: TriggerName,
-  schedule: TriggerSchedule,
+  kind: TriggerKind,
+  schedule: TriggerSchedule.nullable(),
+  webhook: WebhookSettings.nullable(),
   targetIds: z.array(AgentId).min(1).max(TRIGGER_TARGETS_MAX),
   message: z.string().trim().max(TRIGGER_MESSAGE_MAX_LENGTH).nullable(),
   handler: z.string().max(TRIGGER_HANDLER_MAX_LENGTH).nullable(),
@@ -134,12 +194,13 @@ export const TriggerCreateInput = TriggerFields;
 export type TriggerCreateInput = z.infer<typeof TriggerCreateInput>;
 
 export const TriggerUpdateInput = TriggerRef.extend(
-  TriggerFields.partial().shape,
+  TriggerFields.omit({ kind: true }).partial().shape,
 );
 export type TriggerUpdateInput = z.infer<typeof TriggerUpdateInput>;
 
 export const TriggerTestInput = TriggerRef.extend({
   handler: z.string().max(TRIGGER_HANDLER_MAX_LENGTH).optional(),
+  requestId: z.uuid().optional(),
 });
 export type TriggerTestInput = z.infer<typeof TriggerTestInput>;
 
@@ -151,6 +212,7 @@ export const TriggerRunDto = z.object({
   newState: z.unknown(),
   error: z.string().nullable(),
   log: z.array(TriggerLogEntry),
+  response: TriggerResponse.nullable(),
   startedAt: z.date(),
   finishedAt: z.date().nullable(),
 });
@@ -169,8 +231,33 @@ export type TriggerRunsQuery = z.input<typeof TriggerRunsQuery>;
 
 export const TriggerTestDto = z.object({
   messages: z.array(TriggerMessage),
+  response: TriggerResponse.nullable(),
   newState: z.unknown(),
   error: z.string().nullable(),
   log: z.array(TriggerLogEntry),
 });
 export type TriggerTestDto = z.infer<typeof TriggerTestDto>;
+
+export const WebhookRequestDto = z.object({
+  id: z.string(),
+  receivedAt: z.date(),
+  method: z.string(),
+  query: z.string(),
+  headers: z.array(z.tuple([z.string(), z.string()])),
+  bodySize: z.number(),
+  bodyText: z.string(),
+  bodyCut: z.boolean(),
+  runStatus: TriggerRunStatus.nullable(),
+  runId: z.string().nullable(),
+});
+export type WebhookRequestDto = z.infer<typeof WebhookRequestDto>;
+
+export const WebhookRequestListDto = z.object({
+  requests: z.array(WebhookRequestDto),
+});
+export type WebhookRequestListDto = z.infer<typeof WebhookRequestListDto>;
+
+export const WebhookRequestsQuery = TriggerRef.extend({
+  limit: z.number().int().min(1).max(100).default(20),
+});
+export type WebhookRequestsQuery = z.input<typeof WebhookRequestsQuery>;

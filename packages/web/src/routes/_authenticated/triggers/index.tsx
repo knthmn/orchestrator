@@ -146,10 +146,14 @@ function TriggerRow({
     dateStyle: "medium",
     timeStyle: "short",
   });
-  const rule = describeSchedule(trigger.schedule, {
-    locale: i18n.locale,
-    timeZone: browserTimeZone(),
-  });
+  const url = trigger.webhook?.url ?? "";
+  const rule =
+    trigger.schedule === null
+      ? t`Webhook: ${url}`
+      : describeSchedule(trigger.schedule, {
+          locale: i18n.locale,
+          timeZone: browserTimeZone(),
+        });
   const targets = trigger.targets.map((target) => target.name).join(", ");
   const next =
     trigger.nextRunAt === null || trigger.paused
@@ -193,7 +197,9 @@ function TriggerRow({
         <p
           className="text-sm break-words"
           title={
-            trigger.schedule.type === "cron" ? trigger.schedule.cron : undefined
+            trigger.schedule?.type === "cron"
+              ? trigger.schedule.cron
+              : undefined
           }
         >
           {rule}

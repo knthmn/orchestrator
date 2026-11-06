@@ -1,4 +1,6 @@
 // @vitest-environment node
+import { createHmac } from "node:crypto";
+
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
@@ -52,6 +54,7 @@ describe("runHandler", () => {
         { text: "all" },
       ],
       state: { value: { cursor: 2 } },
+      response: null,
       log: [],
     });
   });
@@ -352,5 +355,86 @@ describe("checkHandler", () => {
       /SyntaxError/,
     );
     await expect(checkHandler("const x = 1;")).resolves.toMatch(/named handle/);
+  });
+});
+
+describe("runHandler for webhooks", () => {
+  const body = new TextEncoder().encode('{"ref":"refs/heads/main"}');
+  const secret = "s3cret-value";
+  const signature = `sha256=${createHmac("sha256", secret).update(body).digest("hex")}`;
+  const webhookEvent = (headers: [string, string][]) => ({
+    type: "webhook" as const,
+    time: "2026-01-01T09:00:00.000Z",
+    request: {
+      id: "r1",
+      method: "POST",
+      query: "?a=1",
+      headers,
+      body,
+    },
+  });
+  const webhookTrigger = { ...trigger, signingSecret: secret };
+
+  it("gives the request and checks an HMAC signature with crypto.subtle", async () => {
+    const source = `
+      async function handle(event, trigger) {
+        const request = event.request;
+        const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(trigger.signingSecret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+        const mac = new Uint8Array(await crypto.subtle.sign("HMAC", key, request.body));
+        const hex = [...mac].map((b) => b.toString(16).padStart(2, "0")).join("");
+        if (request.headers.get("x-hub-signature-256") !== "sha256=" + hex) return { messages: [] };
+        return { messages: [{ text: [request.id, request.method, request.query.get("a"), request.json().ref].join(" ") }] };
+      }`;
+    await expect(
+      runHandler(
+        source,
+        webhookEvent([["x-hub-signature-256", signature]]),
+        webhookTrigger,
+        { allowedHosts: [] },
+      ),
+    ).resolves.toMatchObject({
+      type: "ok",
+      messages: [{ text: "r1 POST 1 refs/heads/main" }],
+    });
+    await expect(
+      runHandler(
+        source,
+        webhookEvent([["x-hub-signature-256", "sha256=bad"]]),
+        webhookTrigger,
+        { allowedHosts: [] },
+      ),
+    ).resolves.toMatchObject({ type: "ok", messages: [] });
+  });
+
+  it("returns a response and refuses reserved headers", async () => {
+    const run = (response: string) =>
+      runHandler(
+        `function handle(event) { return { messages: [], response: ${response} }; }`,
+        webhookEvent([]),
+        webhookTrigger,
+        { allowedHosts: [] },
+      );
+    await expect(
+      run(
+        `{ status: 202, headers: { "content-type": "text/plain" }, body: event.request.query.get("a") }`,
+      ),
+    ).resolves.toMatchObject({
+      type: "ok",
+      response: {
+        status: 202,
+        headers: [["content-type", "text/plain"]],
+        body: "1",
+      },
+    });
+    await expect(
+      run(`{ headers: { "set-cookie": "a=b" } }`),
+    ).resolves.toMatchObject({
+      type: "error",
+      message: expect.stringContaining("set-cookie") as string,
+    });
+    await expect(run(`{ status: 100 }`)).resolves.toMatchObject({
+      type: "error",
+      message: expect.stringContaining("200 to 599") as string,
+    });
   });
 });

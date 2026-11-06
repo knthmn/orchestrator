@@ -13,7 +13,12 @@ import { ClearStateDialog } from "./-trigger/ClearStateDialog";
 import { DeleteTriggerDialog } from "./-trigger/DeleteTriggerDialog";
 import { REFRESH_MS } from "./-trigger/refresh";
 import { RunDetails, useRunStatusLabel } from "./-trigger/RunDetails";
-import { STARTER_HANDLER, TriggerForm } from "./-trigger/TriggerForm";
+import {
+  STARTER_HANDLER,
+  TriggerForm,
+  WEBHOOK_STARTER_HANDLER,
+} from "./-trigger/TriggerForm";
+import { WebhookPanel } from "./-trigger/WebhookPanel";
 
 export const Route = createFileRoute("/_authenticated/triggers/$triggerId")({
   component: TriggerPage,
@@ -56,7 +61,10 @@ function TriggerDetails({ trigger }: { trigger: TriggerDto }) {
   const { t } = useLingui();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const [handler, setHandler] = useState(trigger.handler ?? STARTER_HANDLER);
+  const [handler, setHandler] = useState(
+    trigger.handler ??
+      (trigger.kind === "webhook" ? WEBHOOK_STARTER_HANDLER : STARTER_HANDLER),
+  );
   const [deleting, setDeleting] = useState(false);
   const [clearing, setClearing] = useState(false);
   const testButtonRef = useRef<HTMLButtonElement>(null);
@@ -147,8 +155,19 @@ function TriggerDetails({ trigger }: { trigger: TriggerDto }) {
         </p>
       ) : null}
 
+      {trigger.webhook === null ? null : (
+        <WebhookPanel
+          triggerId={trigger.id}
+          webhook={trigger.webhook}
+          onTest={(requestId) => {
+            test.mutate({ triggerId: trigger.id, handler, requestId });
+          }}
+        />
+      )}
+
       <TriggerForm
         trigger={trigger}
+        triggerKind={trigger.kind}
         handler={handler}
         onHandlerChange={setHandler}
         onSaved={(saved) => {
@@ -311,6 +330,7 @@ function RunItem({ run }: { run: TriggerRunDto }) {
             newState={run.newState}
             error={run.error}
             log={run.log}
+            response={run.response}
           />
         </div>
       </details>

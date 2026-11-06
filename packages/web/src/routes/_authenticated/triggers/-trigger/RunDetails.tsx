@@ -3,6 +3,7 @@ import { Trans, useLingui } from "@lingui/react/macro";
 import type {
   TriggerLogEntry,
   TriggerMessage,
+  TriggerResponse,
   TriggerRunStatus,
 } from "@/definitions/trigger.defn";
 
@@ -31,14 +32,31 @@ export function RunDetails({
   newState,
   error,
   log,
+  response,
 }: {
   messages: TriggerMessage[];
   newState: unknown;
   error: string | null;
   log: TriggerLogEntry[];
+  response?: TriggerResponse | null | undefined;
 }) {
+  const status = response?.status ?? 0;
   return (
     <div className="space-y-3 text-sm">
+      {response === null || response === undefined ? null : (
+        <section className="space-y-1">
+          <h4 className="font-medium">
+            <Trans>Response {status}</Trans>
+          </h4>
+          <pre className="overflow-x-auto rounded-md bg-muted p-2 text-xs whitespace-pre-wrap">
+            {[
+              ...response.headers.map(([name, value]) => `${name}: ${value}`),
+              "",
+              response.body,
+            ].join("\n")}
+          </pre>
+        </section>
+      )}
       {error === null ? null : (
         <p className="break-words whitespace-pre-wrap text-destructive">
           {error}

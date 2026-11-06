@@ -14,6 +14,8 @@ import {
 
 import type {
   TriggerCreator,
+  TriggerKind,
+  TriggerResponse,
   TriggerLogEntry,
   TriggerMessage,
   TriggerRunStatus,
@@ -27,7 +29,7 @@ export const triggerTable = snakeCase.table(
   {
     id: uuid().primaryKey(),
     name: text().notNull(),
-    kind: text().$type<"schedule">().notNull(),
+    kind: text().$type<TriggerKind>().notNull(),
     message: text(),
     handler: text(),
     allowedHosts: text().array().notNull(),
@@ -35,7 +37,7 @@ export const triggerTable = snakeCase.table(
     createdBy: jsonb().$type<TriggerCreator>().notNull(),
     pausedAt: timestamp(),
     failing: boolean().notNull(),
-    schedule: jsonb().$type<TriggerSchedule>().notNull(),
+    schedule: jsonb().$type<TriggerSchedule>(),
     nextRunAt: timestamp(),
     lastRunAt: timestamp(),
     lastRunStatus: text().$type<TriggerRunStatus>(),
@@ -78,6 +80,7 @@ export const triggerRunTable = snakeCase.table(
     newState: jsonb().$type<unknown>(),
     error: text(),
     log: jsonb().$type<TriggerLogEntry[]>().notNull(),
+    response: jsonb().$type<TriggerResponse>(),
     startedAt: timestamp().notNull().defaultNow(),
     finishedAt: timestamp(),
   },

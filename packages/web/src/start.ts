@@ -134,11 +134,14 @@ const containerInjectionMiddleware = createMiddleware().server(
   },
 );
 
-const localeMiddleware = createMiddleware().server(async ({ next }) => {
-  const locale = handleRequestLocaleCookies();
-  const i18n = await createI18n(locale);
-  return await next({ context: { locale, i18n } });
-});
+const localeMiddleware = createMiddleware().server(
+  async ({ next, request }) => {
+    const webhook = new URL(request.url).pathname.startsWith("/api/webhooks/");
+    const locale = webhook ? "en" : handleRequestLocaleCookies();
+    const i18n = await createI18n(locale);
+    return await next({ context: { locale, i18n } });
+  },
+);
 
 export type AppStartContext = NonNullable<
   ReturnType<typeof getGlobalStartContext>

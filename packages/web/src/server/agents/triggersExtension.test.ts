@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+
 import type { SubmissionRecord } from "@earendil-works/pi-durable";
 import { isNotNull } from "drizzle-orm";
 import {
@@ -12,6 +14,7 @@ import {
 import type { Cradle } from "@/server/cradle";
 import { agentTable } from "@/server/database/agent.schema";
 import { triggerTable } from "@/server/database/trigger.schema";
+import { webhookRequestTable } from "@/server/database/webhook.schema";
 import { newAgentProcess } from "@/server/testAgents";
 import {
   chatMessages,
@@ -187,6 +190,8 @@ describe("trigger tools", () => {
       await cradle.triggers.create(
         {
           name: "ops-only",
+          kind: "schedule",
+          webhook: null,
           schedule: { type: "cron", cron: "0 9 * * *", timeZone: "UTC" },
           targetIds: [ops.id],
           message: "hi",
@@ -222,5 +227,94 @@ describe("trigger tools", () => {
     script.set("mine", [{ name: "list_triggers", arguments: {} }]);
     await ask(cradle, dev.id, "mine");
     expect(toolResults.at(-1)).toContain("No triggers target you.");
+  });
+
+  it("lets an agent create a webhook with a generated signing secret and read its requests", async () => {
+    const cradle = newProcess();
+    const agent = (
+      await cradle.agents.create({
+        name: "Dev",
+        role: "",
+        instructions: "",
+        tier: "medium",
+      })
+    )._unsafeUnwrap();
+    script.set("hook", [
+      {
+        name: "create_trigger",
+        arguments: {
+          name: "github",
+          kind: "webhook",
+          purpose: "Pushes",
+          handler: "function handle() { return { messages: [] }; }",
+          signing_secret: "generate",
+        },
+      },
+    ]);
+    await ask(cradle, agent.id, "hook");
+    expect(toolResults.at(-1)).toContain("/api/webhooks/");
+    const created = (await cradle.triggers.getByName("github"))._unsafeUnwrap();
+    expect(created.kind).toBe("webhook");
+    expect(created.secretKeys).toEqual(["webhook-github"]);
+
+    const requestId = randomUUID();
+    await cradle.database.insert(webhookRequestTable).values({
+      id: requestId,
+      triggerId: created.id,
+      receivedAt: new Date(),
+      method: "POST",
+      query: "?a=1",
+      headers: [["x-event", "push"]],
+      body: Buffer.from('{"ref":"main"}'),
+      bodySize: 14,
+    });
+    script.set("requests", [
+      { name: "list_webhook_requests", arguments: { name: "github" } },
+    ]);
+    await ask(cradle, agent.id, "requests");
+    expect(toolResults.at(-1)).toContain(requestId);
+    script.set("read", [
+      { name: "get_webhook_request", arguments: { id: requestId } },
+    ]);
+    await ask(cradle, agent.id, "read");
+    expect(toolResults.at(-1)).toContain(`<<<untrusted ${requestId}`);
+    expect(toolResults.at(-1)).toContain('{"ref":"main"}');
+    script.set("retry", [
+      {
+        name: "test_trigger",
+        arguments: {
+          name: "github",
+          request_id: requestId,
+          handler:
+            "function handle(e) { return { messages: [{ text: e.request.json().ref }] }; }",
+        },
+      },
+    ]);
+    await ask(cradle, agent.id, "retry");
+    expect(toolResults.at(-1)).toContain('"text": "main"');
+  });
+
+  it("lets any agent set a secret value without seeing it again", async () => {
+    const cradle = newProcess();
+    const agent = (
+      await cradle.agents.create({
+        name: "Dev",
+        role: "",
+        instructions: "",
+        tier: "medium",
+      })
+    )._unsafeUnwrap();
+    script.set("store", [
+      {
+        name: "set_secret_value",
+        arguments: { key: "slack-signing", value: "abc-secret-123" },
+      },
+    ]);
+    await ask(cradle, agent.id, "store");
+    expect(toolResults.at(-1)).toBe("Set the value of slack-signing.");
+    const secret = (
+      await cradle.secrets.getByKey("slack-signing")
+    )._unsafeUnwrap();
+    expect(secret.valueSetAt).not.toBeNull();
   });
 });

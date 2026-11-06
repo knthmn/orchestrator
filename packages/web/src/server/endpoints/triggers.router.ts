@@ -12,6 +12,9 @@ import {
   TriggerTestDto,
   TriggerTestInput,
   TriggerUpdateInput,
+  WebhookRequestDto,
+  WebhookRequestListDto,
+  WebhookRequestsQuery,
 } from "@/definitions/trigger.defn";
 import type { Cradle } from "@/server/cradle";
 import { authenticatedProcedure } from "@/server/endpoints/procedure";
@@ -21,6 +24,13 @@ import {
   toTriggerDto,
   toTriggerRunDto,
 } from "@/server/services/TriggerService";
+import {
+  toHandlerRequest,
+  type WebhookRequestWithRun,
+} from "@/server/services/WebhookService";
+import type { HandlerRequest } from "@/server/triggers/handlerSandbox";
+import { requestBodyText } from "@/server/triggers/webhookFormat";
+import { sharedEnv } from "@/shared-env";
 
 const message = z.object({ message: z.string() });
 
@@ -37,10 +47,41 @@ const triggerErrors = {
   AGENT_ARCHIVED: { status: 409 },
   SECRET_NOT_FOUND: { status: 404, data: z.object({ key: z.string() }) },
   INVALID_HOST: { status: 400, data: z.object({ host: z.string() }) },
+  HANDLER_REQUIRED: { status: 400 },
+  INVALID_WEBHOOK: { status: 400, data: message },
+  TOO_MANY_WEBHOOKS: { status: 409 },
+  INVALID_SECRET_VALUE: { status: 400 },
+  REQUEST_NOT_FOUND: { status: 404 },
 };
 
 const dto = (cradle: Cradle, trigger: Trigger) =>
-  toTriggerDto(trigger, (text) => cradle.triggers.redact(text));
+  toTriggerDto(
+    trigger,
+    (text) => cradle.triggers.redact(text),
+    sharedEnv.ORIGIN,
+  );
+
+const requestDto = (
+  cradle: Cradle,
+  request: WebhookRequestWithRun,
+): WebhookRequestDto => {
+  const body = requestBodyText(new Uint8Array(request.body));
+  return {
+    id: request.id,
+    receivedAt: request.receivedAt,
+    method: request.method,
+    query: request.query,
+    headers: request.headers.map(([name, value]) => [
+      name,
+      cradle.triggers.redact(value),
+    ]),
+    bodySize: request.bodySize,
+    bodyText: cradle.triggers.redact(body.text),
+    bodyCut: body.cut,
+    runStatus: request.runStatus,
+    runId: request.runId,
+  };
+};
 
 export const triggersRouter = {
   list: authenticatedProcedure
@@ -151,8 +192,17 @@ export const triggersRouter = {
         await context.cradle.triggers.get(input.triggerId),
         errors,
       );
+      let request: HandlerRequest | undefined;
+      if (input.requestId !== undefined) {
+        const stored = unwrapOrThrowORPC(
+          await context.cradle.webhooks.request(input.requestId),
+          errors,
+        );
+        request = toHandlerRequest(stored);
+      }
       return context.cradle.triggers.dryRun(trigger, {
         handler: input.handler,
+        request,
       });
     }),
   runs: authenticatedProcedure
@@ -178,4 +228,12 @@ export const triggersRouter = {
         (text) => context.cradle.triggers.redact(text),
       ),
     ),
+  webhookRequests: authenticatedProcedure
+    .input(WebhookRequestsQuery)
+    .output(WebhookRequestListDto)
+    .handler(async ({ context, input }) => ({
+      requests: (
+        await context.cradle.webhooks.requests(input.triggerId, input.limit)
+      ).map((request) => requestDto(context.cradle, request)),
+    })),
 };

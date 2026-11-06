@@ -213,7 +213,7 @@ Memory is a list of entries that all agents share, managed under Memory (`/memor
 Secrets are credentials, such as API tokens, that agents use in their commands. Manage them under Settings > Secrets (`/settings/secrets`).
 
 - A secret has a **key** that never changes, such as `github`, a description, an optional value, and the agents that may use it. The value is stored encrypted with `SECRETS_ENCRYPTION_KEY` and is never shown again after it is saved.
-- **The lead** lists all secrets with `list_all_secrets`, and can declare secrets and grant or revoke them for agents with its `declare_secret`, `grant_secret` and `revoke_secret` tools, without your approval. Only you enter values, in Settings.
+- **The lead** lists all secrets with `list_all_secrets`, and can declare secrets and grant or revoke them for agents with its `declare_secret`, `grant_secret` and `revoke_secret` tools, without your approval. You enter values in Settings, and **every agent** can set any secret's value with `set_secret_value`, for example a token or signing secret that a service gave it. Agents never see values again after they are set.
 - **Every agent** lists the secrets granted to it with `list_secrets`, and gives a command secrets with the `secrets` parameter of `bash`: `{"GH_TOKEN": "github"}` sets `GH_TOKEN` for that command only. A key that is not granted or has no value fails the call before the command runs. Git and `gh` credentials are secrets like any other.
 - Grants and values are read on each command, so a change applies to the next command, without restarting the machine.
 - **Redaction:** the output of every tool replaces each stored value with `[secret KEY]` before it is stored or sent to the model. Values that were replaced or deleted stay redacted until the server restarts. Redaction matches exact text only: encoded or changed values pass through, and copies that a command writes in the machine stay there.
@@ -222,7 +222,7 @@ Secrets are credentials, such as API tokens, that agents use in their commands. 
 
 ### Triggers
 
-Triggers wake agents with a message on their desk. Manage them under Triggers (`/triggers`). The only kind for now is `schedule`.
+Triggers wake agents with a message on their desk. Manage them under Triggers (`/triggers`). A trigger is a `schedule` or a `webhook`.
 
 - A trigger has a unique **name** (lowercase with dashes), one or more **target** agents, a **schedule** and either a **fixed message** or a **handler**. A schedule is a one-off time or a 5-field cron expression with an IANA time zone.
 - A message from a trigger lands on the desk like any other message. The model sees it after a `[trigger NAME]` line, and the chat and the message log show the trigger as the sender. Each message of a run is sent once, also after a crash.
@@ -244,6 +244,17 @@ Skills are procedures that every agent can use, managed under Skills (`/skills`)
 - **Prompt:** each desk's system prompt has a `skills` section with the name, description and `SKILL.md` path of every skill, and how to save a new one. A skill with a missing or invalid front matter is still saved and listed with its problem. Changes apply from the next model request.
 - **Dashboard:** the Skills page lists the skills, creates one from a template, edits its text files, and deletes it. Other files are listed only. A save replaces only the files you edited. Changes reach running machines at once. The server prepares folder changes in `$DATA_DIR/skills-staging`, outside the mount.
 - Files changed in `$DATA_DIR/skills` on the host, outside a machine and the dashboard, are overwritten at the next start. Skills have no versions.
+
+#### Webhooks
+
+- A webhook has a public address, `ORIGIN/api/webhooks/<token>`, with a random 32-byte token. It works without a session, for `GET`, `HEAD`, `POST`, `PUT`, `PATCH` and `DELETE`. Unknown or deleted addresses return 404, and a paused webhook returns 503.
+- Each webhook has a body limit (1 MB by default, 1 KB to 10 MB) and a rate limit (60 accepted requests per rolling hour by default, at most 3,600). Requests over them get 413 or 429, are not stored and wake no one. There are at most 100 webhooks.
+- The server stores each request (without its `Cookie` header), runs the handler and waits for it, up to 30 seconds. A webhook must have a handler. Its event is `{ type: "webhook", time, request }`, where `request` has `id`, `method`, `query` (`URLSearchParams`), `headers` (`Headers`), `body` (`Uint8Array`), `text()` and `json()`. The handler can return `response: { status, headers, body }` to answer the sender, for example a verification challenge; otherwise the sender gets `200 ok`. A handler cannot set cookies, redirects or security headers, and every response is sandboxed.
+- Messages from a webhook reach agents in a block marked as untrusted data from an outside sender, with the webhook's purpose and the request ID. When a handler fails, the first failure notice carries the request in the same block.
+- The **signing secret** is a normal secret granted to the webhook, `webhook-NAME` by default. It can be generated by the server, recorded by an agent, or entered by you in Settings > Secrets. The handler reads it as `trigger.signingSecret`; agents use a generated one in commands through the bash `secrets` parameter, for example to register the webhook with a service's API.
+- Requests that have no finished run are delivered by the scheduler after a restart. Requests are kept without a limit for now. A deleted webhook's address returns 404, and its requests and runs stay.
+- Agents create webhooks with `create_trigger` (`kind: "webhook"`), read requests with `list_webhook_requests` and `get_webhook_request`, and rerun the handler on a stored request with `test_trigger` and `request_id`.
+- If an authenticating proxy protects the app, bypass it on `/api/webhooks/`. Exposing the app on a public address is part of the deployment, such as a tunnel.
 
 ## Development
 

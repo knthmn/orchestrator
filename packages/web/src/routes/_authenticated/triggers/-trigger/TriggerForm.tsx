@@ -20,11 +20,18 @@ import {
   HANDLER_CPU_LIMIT_MS,
   HANDLER_MEMORY_LIMIT_BYTES,
   HANDLER_WALL_LIMIT_MS,
+  type SigningSecretChoice,
   TRIGGER_NAME_MAX_LENGTH,
   TRIGGER_NAME_PATTERN,
   type TriggerDto,
   TriggerHost,
+  type TriggerKind,
   type TriggerSchedule,
+  WEBHOOK_BODY_DEFAULT_BYTES,
+  WEBHOOK_BODY_MAX_BYTES,
+  WEBHOOK_BODY_MIN_BYTES,
+  WEBHOOK_RATE_DEFAULT_PER_HOUR,
+  WEBHOOK_RATE_MAX_PER_HOUR,
 } from "@/definitions/trigger.defn";
 import { orpc } from "@/lib/orpc";
 import {
@@ -47,15 +54,36 @@ export const STARTER_HANDLER = `async function handle(event, trigger) {
 }
 `;
 
+export const WEBHOOK_STARTER_HANDLER = `async function handle(event, trigger) {
+  // event: { type: "webhook", time, request }
+  // request: { id, method, query, headers, body, text(), json() }
+  // trigger: { name, targets, state, secrets, signingSecret }
+  const request = event.request;
+  const lines = [request.method + " " + request.query];
+  for (const [name, value] of request.headers) lines.push(name + ": " + value);
+  lines.push("", request.text().slice(0, 20000));
+  return { messages: [{ text: lines.join("\\n") }] };
+}
+`;
+
 const FIELD_ORDER = [
   "name",
   "targets",
   "runAt",
   "cron",
   "timeZone",
+  "maxBody",
+  "maxRate",
   "content",
   "hosts",
 ] as const;
+
+type SigningChoice =
+  | "keep"
+  | "none"
+  | "generate"
+  | "user"
+  | `existing:${string}`;
 
 type FieldKey = (typeof FIELD_ORDER)[number];
 
@@ -69,11 +97,13 @@ function toLocalInput(iso: string): string {
 
 export function TriggerForm({
   trigger,
+  triggerKind,
   onSaved,
   handler,
   onHandlerChange,
 }: {
   trigger?: TriggerDto | undefined;
+  triggerKind: TriggerKind;
   onSaved: (trigger: TriggerDto) => void;
   handler: string;
   onHandlerChange: (handler: string) => void;
@@ -95,8 +125,20 @@ export function TriggerForm({
   const [timeZone, setTimeZone] = useState(
     schedule?.type === "cron" ? schedule.timeZone : browserTimeZone(),
   );
-  const [content, setContent] = useState<"message" | "handler">(
+  const [chosenContent, setContent] = useState<"message" | "handler">(
     trigger?.handler == null ? "message" : "handler",
+  );
+  const content = triggerKind === "webhook" ? "handler" : chosenContent;
+  const webhook = trigger?.webhook ?? null;
+  const [purpose, setPurpose] = useState(webhook?.purpose ?? "");
+  const [maxBodyKb, setMaxBodyKb] = useState(
+    String((webhook?.maxBodyBytes ?? WEBHOOK_BODY_DEFAULT_BYTES) / 1024),
+  );
+  const [maxRate, setMaxRate] = useState(
+    String(webhook?.maxRequestsPerHour ?? WEBHOOK_RATE_DEFAULT_PER_HOUR),
+  );
+  const [signing, setSigning] = useState<SigningChoice>(
+    trigger === undefined ? "generate" : "keep",
   );
   const [message, setMessage] = useState(trigger?.message ?? "");
   const [hosts, setHosts] = useState(trigger?.allowedHosts.join("\n") ?? "");
@@ -110,6 +152,8 @@ export function TriggerForm({
     runAt: useId(),
     cron: useId(),
     timeZone: useId(),
+    maxBody: useId(),
+    maxRate: useId(),
     content: useId(),
     hosts: useId(),
   };
@@ -129,6 +173,10 @@ export function TriggerForm({
     handlerHint: useId(),
     hosts: useId(),
     hostsHint: useId(),
+    purpose: useId(),
+    maxBody: useId(),
+    maxRate: useId(),
+    signing: useId(),
   };
 
   const initialRunAt = runAtInitial(trigger);
@@ -250,7 +298,7 @@ export function TriggerForm({
   const currentSchedule = (): TriggerSchedule | undefined => {
     if (
       kind === "once" &&
-      trigger?.schedule.type === "once" &&
+      trigger?.schedule?.type === "once" &&
       runAt === initialRunAt
     ) {
       return trigger.schedule;
@@ -304,11 +352,30 @@ export function TriggerForm({
       next.name = t`Enter a name of at most ${max} lowercase letters, digits and dashes, such as notion-comments.`;
     }
     if (targetIds.length === 0) next.targets = t`Choose at least one agent.`;
-    const value = currentSchedule();
-    if (kind === "once" && value === undefined) {
+    const isSchedule = triggerKind === "schedule";
+    const value = isSchedule ? currentSchedule() : undefined;
+    if (isSchedule && kind === "once" && value === undefined) {
       next.runAt = t`Enter the date and time of the run.`;
     }
-    if (kind === "cron") {
+    const bodyBytes = Math.round(Number(maxBodyKb) * 1024);
+    const rate = Number(maxRate);
+    if (!isSchedule) {
+      if (
+        !Number.isFinite(bodyBytes) ||
+        bodyBytes < WEBHOOK_BODY_MIN_BYTES ||
+        bodyBytes > WEBHOOK_BODY_MAX_BYTES
+      ) {
+        next.maxBody = t`Enter a size from 1 to 10240 KB.`;
+      }
+      if (
+        !Number.isInteger(rate) ||
+        rate < 1 ||
+        rate > WEBHOOK_RATE_MAX_PER_HOUR
+      ) {
+        next.maxRate = t`Enter a whole number from 1 to 3600.`;
+      }
+    }
+    if (isSchedule && kind === "cron") {
       if (!isTimeZone(timeZone.trim())) {
         next.timeZone = t`Enter a time zone such as Australia/Sydney or UTC.`;
       } else if (value !== undefined) {
@@ -343,20 +410,34 @@ export function TriggerForm({
       next.hosts = t`${badHost} is not a host name. Enter names such as api.github.com, one per line.`;
     }
     setErrors(next);
-    if (Object.keys(next).length > 0 || value === undefined) {
+    if (Object.keys(next).length > 0 || (isSchedule && value === undefined)) {
       focusFirst(next);
       return;
     }
+    const signingSecret: SigningSecretChoice | undefined =
+      signing === "keep"
+        ? undefined
+        : signing.startsWith("existing:")
+          ? { type: "existing", key: signing.slice("existing:".length) }
+          : { type: signing as "none" | "generate" | "user" };
     const fields = {
       name: trimmedName,
-      schedule: value,
+      schedule: value ?? null,
+      webhook: isSchedule
+        ? null
+        : {
+            purpose: purpose.trim(),
+            maxBodyBytes: bodyBytes,
+            maxRequestsPerHour: rate,
+            ...(signingSecret === undefined ? {} : { signingSecret }),
+          },
       targetIds,
       message: content === "message" ? message.trim() : null,
       handler: content === "handler" ? handler : null,
       allowedHosts: hostList,
       secretKeys: content === "handler" ? secretKeys : [],
     };
-    if (trigger === undefined) create.mutate(fields);
+    if (trigger === undefined) create.mutate({ kind: triggerKind, ...fields });
     else update.mutate({ triggerId: trigger.id, ...fields });
   };
 
@@ -435,119 +516,216 @@ export function TriggerForm({
         )}
       </FieldSet>
 
-      <Field>
-        <FieldLabel htmlFor={ids.kind}>
-          <Trans>Schedule</Trans>
-        </FieldLabel>
-        <NativeSelect
-          id={ids.kind}
-          value={kind}
-          onChange={(event) => {
-            setKind(event.target.value as "once" | "cron");
-          }}
-        >
-          <option value="cron">{t`Repeat on a cron schedule`}</option>
-          <option value="once">{t`Run once`}</option>
-        </NativeSelect>
-      </Field>
-
-      {kind === "once" ? (
-        <Field data-invalid={shown.runAt !== undefined}>
-          <FieldLabel htmlFor={ids.runAt}>
-            <Trans>Date and time</Trans>
-          </FieldLabel>
-          <Input
-            id={ids.runAt}
-            type="datetime-local"
-            value={runAt}
-            aria-invalid={shown.runAt !== undefined}
-            aria-describedby={describedBy("runAt", ids.runAtHint)}
-            onChange={(event) => {
-              setRunAt(event.target.value);
-            }}
-          />
-          <FieldDescription id={ids.runAtHint}>
-            <Trans>In your time zone, {localZone}.</Trans>
-          </FieldDescription>
-          {shown.runAt === undefined ? null : (
-            <FieldError id={errorIds.runAt}>{shown.runAt}</FieldError>
-          )}
-        </Field>
-      ) : (
+      {triggerKind === "webhook" ? (
         <>
-          <Field data-invalid={shown.cron !== undefined}>
-            <FieldLabel htmlFor={ids.cron}>
-              <Trans>Cron expression</Trans>
+          <Field>
+            <FieldLabel htmlFor={ids.purpose}>
+              <Trans>Purpose</Trans>
             </FieldLabel>
             <Input
-              id={ids.cron}
-              value={cron}
-              className="font-mono"
+              id={ids.purpose}
+              value={purpose}
               autoComplete="off"
-              spellCheck={false}
-              aria-invalid={shown.cron !== undefined}
-              aria-describedby={describedBy("cron", ids.cronHint)}
               onChange={(event) => {
-                setCron(event.target.value);
+                setPurpose(event.target.value);
               }}
             />
-            <FieldDescription id={ids.cronHint}>
+            <FieldDescription>
               <Trans>
-                Minute, hour, day of month, month and day of week. For example 0
-                9 * * 1-5 runs at 09:00 on weekdays.
+                What the webhook is for, such as pushes to the web repository.
+                Agents see it with each request.
               </Trans>
             </FieldDescription>
-            {shown.cron === undefined ? null : (
-              <FieldError id={errorIds.cron}>{shown.cron}</FieldError>
-            )}
           </Field>
-          <Field data-invalid={shown.timeZone !== undefined}>
-            <FieldLabel htmlFor={ids.timeZone}>
-              <Trans>Time zone</Trans>
+          <Field data-invalid={shown.maxBody !== undefined}>
+            <FieldLabel htmlFor={ids.maxBody}>
+              <Trans>Largest body in KB</Trans>
             </FieldLabel>
             <Input
-              id={ids.timeZone}
-              value={timeZone}
-              autoComplete="off"
-              spellCheck={false}
-              aria-invalid={shown.timeZone !== undefined}
-              aria-describedby={describedBy("timeZone")}
+              id={ids.maxBody}
+              value={maxBodyKb}
+              inputMode="numeric"
+              aria-invalid={shown.maxBody !== undefined}
+              aria-describedby={describedBy("maxBody")}
               onChange={(event) => {
-                setTimeZone(event.target.value);
+                setMaxBodyKb(event.target.value);
               }}
             />
-            {shown.timeZone === undefined ? null : (
-              <FieldError id={errorIds.timeZone}>{shown.timeZone}</FieldError>
+            {shown.maxBody === undefined ? null : (
+              <FieldError id={errorIds.maxBody}>{shown.maxBody}</FieldError>
             )}
+          </Field>
+          <Field data-invalid={shown.maxRate !== undefined}>
+            <FieldLabel htmlFor={ids.maxRate}>
+              <Trans>Requests per hour</Trans>
+            </FieldLabel>
+            <Input
+              id={ids.maxRate}
+              value={maxRate}
+              inputMode="numeric"
+              aria-invalid={shown.maxRate !== undefined}
+              aria-describedby={describedBy("maxRate")}
+              onChange={(event) => {
+                setMaxRate(event.target.value);
+              }}
+            />
+            {shown.maxRate === undefined ? null : (
+              <FieldError id={errorIds.maxRate}>{shown.maxRate}</FieldError>
+            )}
+          </Field>
+          <Field>
+            <FieldLabel htmlFor={ids.signing}>
+              <Trans>Signing secret</Trans>
+            </FieldLabel>
+            <NativeSelect
+              id={ids.signing}
+              value={signing}
+              onChange={(event) => {
+                setSigning(event.target.value as SigningChoice);
+              }}
+            >
+              {trigger === undefined ? null : (
+                <option value="keep">{t`Keep the current setting`}</option>
+              )}
+              <option value="generate">{t`Generate a new secret`}</option>
+              <option value="user">{t`I will enter it in Settings, Secrets`}</option>
+              <option value="none">{t`No signing secret`}</option>
+              {(secrets.data?.secrets ?? []).map((secret) => {
+                const secretKey = secret.key;
+                return (
+                  <option key={secret.id} value={`existing:${secretKey}`}>
+                    {t`Use the secret ${secretKey}`}
+                  </option>
+                );
+              })}
+            </NativeSelect>
+            <FieldDescription>
+              <Trans>
+                The handler reads it as trigger.signingSecret to check
+                signatures. Its value is managed in Settings, Secrets.
+              </Trans>
+            </FieldDescription>
+          </Field>
+        </>
+      ) : (
+        <>
+          <Field>
+            <FieldLabel htmlFor={ids.kind}>
+              <Trans>Schedule</Trans>
+            </FieldLabel>
+            <NativeSelect
+              id={ids.kind}
+              value={kind}
+              onChange={(event) => {
+                setKind(event.target.value as "once" | "cron");
+              }}
+            >
+              <option value="cron">{t`Repeat on a cron schedule`}</option>
+              <option value="once">{t`Run once`}</option>
+            </NativeSelect>
+          </Field>
+
+          {kind === "once" ? (
+            <Field data-invalid={shown.runAt !== undefined}>
+              <FieldLabel htmlFor={ids.runAt}>
+                <Trans>Date and time</Trans>
+              </FieldLabel>
+              <Input
+                id={ids.runAt}
+                type="datetime-local"
+                value={runAt}
+                aria-invalid={shown.runAt !== undefined}
+                aria-describedby={describedBy("runAt", ids.runAtHint)}
+                onChange={(event) => {
+                  setRunAt(event.target.value);
+                }}
+              />
+              <FieldDescription id={ids.runAtHint}>
+                <Trans>In your time zone, {localZone}.</Trans>
+              </FieldDescription>
+              {shown.runAt === undefined ? null : (
+                <FieldError id={errorIds.runAt}>{shown.runAt}</FieldError>
+              )}
+            </Field>
+          ) : (
+            <>
+              <Field data-invalid={shown.cron !== undefined}>
+                <FieldLabel htmlFor={ids.cron}>
+                  <Trans>Cron expression</Trans>
+                </FieldLabel>
+                <Input
+                  id={ids.cron}
+                  value={cron}
+                  className="font-mono"
+                  autoComplete="off"
+                  spellCheck={false}
+                  aria-invalid={shown.cron !== undefined}
+                  aria-describedby={describedBy("cron", ids.cronHint)}
+                  onChange={(event) => {
+                    setCron(event.target.value);
+                  }}
+                />
+                <FieldDescription id={ids.cronHint}>
+                  <Trans>
+                    Minute, hour, day of month, month and day of week. For
+                    example 0 9 * * 1-5 runs at 09:00 on weekdays.
+                  </Trans>
+                </FieldDescription>
+                {shown.cron === undefined ? null : (
+                  <FieldError id={errorIds.cron}>{shown.cron}</FieldError>
+                )}
+              </Field>
+              <Field data-invalid={shown.timeZone !== undefined}>
+                <FieldLabel htmlFor={ids.timeZone}>
+                  <Trans>Time zone</Trans>
+                </FieldLabel>
+                <Input
+                  id={ids.timeZone}
+                  value={timeZone}
+                  autoComplete="off"
+                  spellCheck={false}
+                  aria-invalid={shown.timeZone !== undefined}
+                  aria-describedby={describedBy("timeZone")}
+                  onChange={(event) => {
+                    setTimeZone(event.target.value);
+                  }}
+                />
+                {shown.timeZone === undefined ? null : (
+                  <FieldError id={errorIds.timeZone}>
+                    {shown.timeZone}
+                  </FieldError>
+                )}
+              </Field>
+            </>
+          )}
+          {preview === undefined ? null : (
+            <div className="rounded-md border bg-muted/50 px-3 py-2 text-sm">
+              <p>{preview.text}</p>
+              {preview.next.length === 0 ? null : (
+                <p className="text-muted-foreground">
+                  <Trans>Next runs: {nextList}</Trans>
+                </p>
+              )}
+            </div>
+          )}
+
+          <Field>
+            <FieldLabel htmlFor={ids.content}>
+              <Trans>What it sends</Trans>
+            </FieldLabel>
+            <NativeSelect
+              id={ids.content}
+              value={content}
+              onChange={(event) => {
+                setContent(event.target.value as "message" | "handler");
+              }}
+            >
+              <option value="message">{t`A fixed message`}</option>
+              <option value="handler">{t`The messages of a handler`}</option>
+            </NativeSelect>
           </Field>
         </>
       )}
-      {preview === undefined ? null : (
-        <div className="rounded-md border bg-muted/50 px-3 py-2 text-sm">
-          <p>{preview.text}</p>
-          {preview.next.length === 0 ? null : (
-            <p className="text-muted-foreground">
-              <Trans>Next runs: {nextList}</Trans>
-            </p>
-          )}
-        </div>
-      )}
-
-      <Field>
-        <FieldLabel htmlFor={ids.content}>
-          <Trans>What it sends</Trans>
-        </FieldLabel>
-        <NativeSelect
-          id={ids.content}
-          value={content}
-          onChange={(event) => {
-            setContent(event.target.value as "message" | "handler");
-          }}
-        >
-          <option value="message">{t`A fixed message`}</option>
-          <option value="handler">{t`The messages of a handler`}</option>
-        </NativeSelect>
-      </Field>
 
       {content === "message" ? (
         <Field data-invalid={shown.content !== undefined}>
@@ -699,7 +877,7 @@ type SaveError = Parameters<
 >[0];
 
 function runAtInitial(trigger: TriggerDto | undefined): string {
-  return trigger?.schedule.type === "once"
+  return trigger?.schedule?.type === "once"
     ? toLocalInput(trigger.schedule.runAt)
     : "";
 }

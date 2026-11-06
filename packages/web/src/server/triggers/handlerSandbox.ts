@@ -13,6 +13,8 @@ import {
   TRIGGER_MESSAGE_MAX_LENGTH,
   TRIGGER_STATE_MAX_BYTES,
   type TriggerLogEntry,
+  type TriggerResponse,
+  WEBHOOK_RESPONSE_BODY_MAX_BYTES,
 } from "@/definitions/trigger.defn";
 import { publicFetch } from "@/server/triggers/hosts";
 
@@ -68,26 +70,68 @@ const PRELUDE = `
     });
   };
 })();
-globalThis.__triggerCall = (handle, event, trigger) =>
-  Promise.resolve().then(() => handle(event, trigger));
+globalThis.__triggerCall = (handle, event, body, trigger) => {
+  if (event.type === "webhook") {
+    const meta = event.request;
+    const decode = () => new TextDecoder().decode(body);
+    event = Object.freeze({
+      ...event,
+      request: Object.freeze({
+        id: meta.id,
+        method: meta.method,
+        query: new URLSearchParams(meta.query),
+        headers: new Headers(meta.headers),
+        body,
+        text: decode,
+        json: () => JSON.parse(decode()),
+      }),
+    });
+  }
+  return Promise.resolve().then(() => handle(event, trigger));
+};
 globalThis.__triggerResult = (() => {
   const stringify = JSON.stringify;
   return (value) => (value === undefined ? "null" : stringify(value) ?? "null");
 })();
 `;
 
-export type HandlerEvent = {
-  type: "schedule";
-  time: string;
-  scheduledFor: string;
+export type HandlerRequest = {
+  id: string;
+  method: string;
+  query: string;
+  headers: [string, string][];
+  body: Uint8Array;
 };
+
+export type HandlerEvent =
+  | { type: "schedule"; time: string; scheduledFor: string }
+  | { type: "webhook"; time: string; request: HandlerRequest };
 
 export type HandlerTrigger = {
   name: string;
   targets: string[];
   state: unknown;
   secrets: Record<string, string>;
+  signingSecret?: string | undefined;
 };
+
+export type HandlerResponse = TriggerResponse;
+
+export const RESERVED_RESPONSE_HEADERS = [
+  "set-cookie",
+  "clear-site-data",
+  "location",
+  "refresh",
+  "content-security-policy",
+  "x-content-type-options",
+  "content-length",
+  "transfer-encoding",
+  "connection",
+  "keep-alive",
+  "upgrade",
+  "trailer",
+  "te",
+] as const;
 
 export type HandlerMessage = { to?: string; text: string };
 
@@ -96,6 +140,7 @@ export type HandlerOutcome =
       type: "ok";
       messages: HandlerMessage[];
       state: { value: unknown } | undefined;
+      response: HandlerResponse | null;
       log: TriggerLogEntry[];
     }
   | { type: "error"; message: string; log: TriggerLogEntry[] };
@@ -177,7 +222,7 @@ export async function checkHandler(
 ): Promise<string | undefined> {
   const outcome = await withVm({ allowedHosts: [] }, (vm, budget) => {
     budget.run(() => loadHandler(vm, source)).dispose();
-    return Promise.resolve({ messages: [], state: undefined });
+    return Promise.resolve({ messages: [], state: undefined, response: null });
   });
   return outcome.type === "error" ? outcome.message : undefined;
 }
@@ -198,18 +243,47 @@ export function runHandler(
       const serialize = keep(vm.global.getProp("__triggerResult"));
       const handle = keep(budget.run(() => loadHandler(vm, source)));
       const call = keep(vm.global.getProp("__triggerCall"));
-      const guestEvent = keep(vm.hostToHandle(event));
+      const guestEvent = keep(
+        vm.hostToHandle(
+          event.type === "webhook"
+            ? {
+                ...event,
+                request: {
+                  id: event.request.id,
+                  method: event.request.method,
+                  query: event.request.query,
+                  headers: event.request.headers,
+                },
+              }
+            : event,
+        ),
+      );
+      const guestBody = keep(
+        event.type === "webhook"
+          ? vm.newUint8Array(event.request.body)
+          : vm.undefined,
+      );
       const guestTrigger = keep(
         vm.hostToHandle({
           name: trigger.name,
           targets: trigger.targets,
           state: trigger.state ?? null,
           secrets: trigger.secrets,
+          ...(trigger.signingSecret === undefined
+            ? {}
+            : { signingSecret: trigger.signingSecret }),
         }),
       );
       const promise = keep(
         budget.run(() =>
-          vm.callFunction(call, vm.undefined, handle, guestEvent, guestTrigger),
+          vm.callFunction(
+            call,
+            vm.undefined,
+            handle,
+            guestEvent,
+            guestBody,
+            guestTrigger,
+          ),
         ),
       );
       const result = keep(await settle(vm, budget, promise, context.pending));
@@ -249,6 +323,7 @@ async function withVm(
   ) => Promise<{
     messages: HandlerMessage[];
     state: { value: unknown } | undefined;
+    response: HandlerResponse | null;
   }>,
 ): Promise<HandlerOutcome> {
   const context: VmContext = {
@@ -538,6 +613,7 @@ async function settle(
 function parseResult(value: unknown): {
   messages: HandlerMessage[];
   state: { value: unknown } | undefined;
+  response: HandlerResponse | null;
 } {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     throw new HandlerError(
@@ -576,8 +652,11 @@ function parseResult(value: unknown): {
     }
     return typeof to === "string" ? { to, text } : { text };
   });
+  const response = parseResponse(
+    "response" in value ? value.response : undefined,
+  );
   if (!("state" in value) || value.state === undefined) {
-    return { messages, state: undefined };
+    return { messages, state: undefined, response };
   }
   const encoded = JSON.stringify(value.state);
   if (new TextEncoder().encode(encoded).byteLength > TRIGGER_STATE_MAX_BYTES) {
@@ -585,7 +664,86 @@ function parseResult(value: unknown): {
       `state must be at most ${String(TRIGGER_STATE_MAX_BYTES / 1024)} KB as JSON.`,
     );
   }
-  return { messages, state: { value: JSON.parse(encoded) as unknown } };
+  return {
+    messages,
+    state: { value: JSON.parse(encoded) as unknown },
+    response,
+  };
+}
+function parseResponse(value: unknown): HandlerResponse | null {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== "object") {
+    throw new HandlerError(
+      "response must be an object like { status: 200, headers: { 'content-type': 'text/plain' }, body: '…' }.",
+    );
+  }
+  const status = "status" in value ? value.status : 200;
+  if (
+    typeof status !== "number" ||
+    !Number.isInteger(status) ||
+    status < 200 ||
+    status > 599
+  ) {
+    throw new HandlerError(
+      "response.status must be an integer from 200 to 599.",
+    );
+  }
+  const body = "body" in value ? value.body : "";
+  if (typeof body !== "string") {
+    throw new HandlerError("response.body must be a string.");
+  }
+  if (
+    new TextEncoder().encode(body).byteLength > WEBHOOK_RESPONSE_BODY_MAX_BYTES
+  ) {
+    throw new HandlerError(
+      `response.body must be at most ${String(WEBHOOK_RESPONSE_BODY_MAX_BYTES / 1024 / 1024)} MB.`,
+    );
+  }
+  return {
+    status,
+    headers: parseResponseHeaders(
+      "headers" in value ? value.headers : undefined,
+    ),
+    body,
+  };
+}
+
+function parseResponseHeaders(value: unknown): [string, string][] {
+  if (value === undefined || value === null) return [];
+  const entries = Array.isArray(value)
+    ? value
+    : typeof value === "object"
+      ? Object.entries(value)
+      : undefined;
+  if (
+    entries === undefined ||
+    !entries.every(
+      (entry): entry is [string, string] =>
+        Array.isArray(entry) &&
+        entry.length === 2 &&
+        typeof entry[0] === "string" &&
+        typeof entry[1] === "string",
+    )
+  ) {
+    throw new HandlerError(
+      "response.headers must be an object of strings or an array of [name, value] pairs.",
+    );
+  }
+  let headers: Headers;
+  try {
+    headers = new Headers(entries);
+  } catch {
+    throw new HandlerError("response.headers has an invalid name or value.");
+  }
+  const reserved = [...headers.keys()].find((name) =>
+    (RESERVED_RESPONSE_HEADERS as readonly string[]).includes(name),
+  );
+  if (reserved !== undefined) {
+    throw new HandlerError(
+      `response.headers cannot set ${reserved}: the server sets it.`,
+    );
+  }
+  return [...headers];
 }
 
 function describeError(error: unknown, budget: Budget | undefined): string {

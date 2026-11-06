@@ -60,7 +60,12 @@ describe("TriggerForm", () => {
   it("shows what is missing before it creates a trigger", async () => {
     const user = userEvent.setup();
     renderWithClient(
-      <TriggerForm handler="" onHandlerChange={() => {}} onSaved={() => {}} />,
+      <TriggerForm
+        triggerKind="schedule"
+        handler=""
+        onHandlerChange={() => {}}
+        onSaved={() => {}}
+      />,
     );
     await screen.findByRole("checkbox", { name: "Lead" });
     await user.clear(screen.getByLabelText("Cron expression"));
@@ -98,7 +103,12 @@ describe("TriggerForm", () => {
     const onSaved = vi.fn();
     fake.client.triggers.create.mockResolvedValue({ id: "t1" });
     renderWithClient(
-      <TriggerForm handler="" onHandlerChange={() => {}} onSaved={onSaved} />,
+      <TriggerForm
+        triggerKind="schedule"
+        handler=""
+        onHandlerChange={() => {}}
+        onSaved={onSaved}
+      />,
     );
     await user.type(screen.getByLabelText("Name"), "daily-ci");
     await user.click(await screen.findByRole("checkbox", { name: "Lead" }));
@@ -112,6 +122,8 @@ describe("TriggerForm", () => {
 
     expect(fake.client.triggers.create).toHaveBeenCalledWith(
       {
+        kind: "schedule",
+        webhook: null,
         name: "daily-ci",
         schedule: { type: "cron", cron: "0 9 * * 1-5", timeZone: "UTC" },
         targetIds: [lead.id],
@@ -123,5 +135,51 @@ describe("TriggerForm", () => {
       expect.anything(),
     );
     expect(onSaved).toHaveBeenCalled();
+  });
+
+  it("creates a webhook with a generated signing secret", async () => {
+    const user = userEvent.setup();
+    fake.client.triggers.create.mockResolvedValue({ id: "t2" });
+    renderWithClient(
+      <TriggerForm
+        triggerKind="webhook"
+        handler="function handle() { return { messages: [] }; }"
+        onHandlerChange={() => {}}
+        onSaved={() => {}}
+      />,
+    );
+    expect(screen.queryByLabelText("Cron expression")).toBeNull();
+    await user.type(screen.getByLabelText("Name"), "github");
+    await user.click(await screen.findByRole("checkbox", { name: "Lead" }));
+    await user.type(screen.getByLabelText("Purpose"), "Pushes");
+    await user.clear(screen.getByLabelText("Requests per hour"));
+    await user.type(screen.getByLabelText("Requests per hour"), "5000");
+    await user.click(screen.getByRole("button", { name: "Create trigger" }));
+    expect(
+      screen.getByText("Enter a whole number from 1 to 3600."),
+    ).toBeVisible();
+    await user.clear(screen.getByLabelText("Requests per hour"));
+    await user.type(screen.getByLabelText("Requests per hour"), "30");
+    await user.click(screen.getByRole("button", { name: "Create trigger" }));
+
+    expect(fake.client.triggers.create).toHaveBeenCalledWith(
+      {
+        kind: "webhook",
+        name: "github",
+        schedule: null,
+        webhook: {
+          purpose: "Pushes",
+          maxBodyBytes: 1024 * 1024,
+          maxRequestsPerHour: 30,
+          signingSecret: { type: "generate" },
+        },
+        targetIds: [lead.id],
+        message: null,
+        handler: "function handle() { return { messages: [] }; }",
+        allowedHosts: [],
+        secretKeys: [],
+      },
+      expect.anything(),
+    );
   });
 });

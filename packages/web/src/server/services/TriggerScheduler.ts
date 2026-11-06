@@ -1,7 +1,7 @@
 import type { Cradle } from "@/server/cradle";
 import { scheduleRunKey, type Trigger } from "@/server/services/TriggerService";
 
-type Deps = Pick<Cradle, "triggers" | "logger">;
+type Deps = Pick<Cradle, "triggers" | "webhooks" | "logger">;
 
 const TICK_MS = 15_000;
 const CONCURRENCY = 4;
@@ -39,12 +39,13 @@ export class TriggerScheduler {
     await Promise.all(
       Array.from({ length: Math.min(CONCURRENCY, queue.length) }, worker),
     );
+    await this.deps.webhooks.recover(now);
   }
 
   async #fire(trigger: Trigger, now: Date, started: number): Promise<void> {
     const { triggers, logger } = this.deps;
     const scheduledFor = trigger.nextRunAt;
-    if (scheduledFor === null) return;
+    if (scheduledFor === null || trigger.schedule === null) return;
     try {
       const run = await triggers.fire(
         trigger,

@@ -18,6 +18,7 @@ import type { SkillService } from "@/server/services/SkillService";
 import type { SubscriptionSignInService } from "@/server/services/SubscriptionSignInService";
 import type { TriggerScheduler } from "@/server/services/TriggerScheduler";
 import type { TriggerService } from "@/server/services/TriggerService";
+import type { WebhookService } from "@/server/services/WebhookService";
 
 import type { Auth } from "./auth";
 import type { Drizzle } from "./database/database";
@@ -44,6 +45,7 @@ export type Cradle = {
   runner: Runner;
   triggers: TriggerService;
   triggerScheduler: TriggerScheduler;
+  webhooks: WebhookService;
   secretCipher: CredentialCipher;
   secrets: SecretService;
 };

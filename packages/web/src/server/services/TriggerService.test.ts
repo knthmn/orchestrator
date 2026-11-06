@@ -62,6 +62,7 @@ describe("TriggerService", () => {
   function scheduler(triggers: TriggerService) {
     return new TriggerScheduler({
       triggers,
+      webhooks: { recover: () => Promise.resolve() } as never,
       logger: getContainer().cradle.logger,
     });
   }
@@ -87,6 +88,8 @@ describe("TriggerService", () => {
   function input(overrides: Partial<TriggerInput>): TriggerInput {
     return {
       name: "daily",
+      kind: "schedule",
+      webhook: null,
       schedule: { type: "cron", cron: "0 9 * * *", timeZone: "UTC" },
       targetIds: [],
       message: "Check CI",
@@ -673,9 +676,9 @@ describe("TriggerService", () => {
       expect(fake.sent[0]?.content).not.toContain("other");
       const saved = (await triggers.get(created.id))._unsafeUnwrap();
       const redact = (text: string) => triggers.redact(text);
-      expect(JSON.stringify(toTriggerDto(saved, redact).state)).toContain(
-        "[secret granted]",
-      );
+      expect(
+        JSON.stringify(toTriggerDto(saved, redact, "https://app.test").state),
+      ).toContain("[secret granted]");
 
       await scheduler(triggers).tick(at("2026-01-02T09:00:10Z"));
       const [failed] = await triggers.runs(created.id, 1);
@@ -769,6 +772,7 @@ describe("TriggerService", () => {
       const result = await triggers.dryRun(created);
       expect(result).toEqual({
         messages: [{ to: "dev", text: "a" }],
+        response: null,
         newState: { n: 1 },
         error: null,
         log: [{ type: "console", text: "hi" }],

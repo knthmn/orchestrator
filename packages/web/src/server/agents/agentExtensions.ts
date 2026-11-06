@@ -53,7 +53,7 @@ export type AgentExtensions = {
 
 type Deps = Pick<
   Cradle,
-  "agents" | "memory" | "secrets" | "triggers" | "desks" | "skills"
+  "agents" | "memory" | "secrets" | "triggers" | "desks" | "skills" | "webhooks"
 >;
 
 const TierSchema = Type.Union(

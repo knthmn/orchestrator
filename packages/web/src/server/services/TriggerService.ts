@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 
 import {
   and,
@@ -9,18 +9,25 @@ import {
   isNotNull,
   isNull,
   lte,
+  sql,
 } from "drizzle-orm";
 import { err, ok, type Result } from "neverthrow";
 
-import type {
-  TriggerCreator,
-  TriggerDto,
-  TriggerLogEntry,
-  TriggerMessage,
-  TriggerRunDto,
-  TriggerRunStatus,
-  TriggerSchedule,
-  TriggerTestDto,
+import {
+  type SigningSecretChoice,
+  type TriggerCreator,
+  type TriggerDto,
+  type TriggerKind,
+  type TriggerResponse,
+  WEBHOOKS_MAX,
+  type WebhookDto,
+  type WebhookSettings,
+  type TriggerLogEntry,
+  type TriggerMessage,
+  type TriggerRunDto,
+  type TriggerRunStatus,
+  type TriggerSchedule,
+  type TriggerTestDto,
 } from "@/definitions/trigger.defn";
 import {
   checkSchedule,
@@ -39,28 +46,39 @@ import {
   triggerTable,
   triggerTargetTable,
 } from "@/server/database/trigger.schema";
+import { webhookTable } from "@/server/database/webhook.schema";
 import type { AgentRow } from "@/server/services/AgentService";
 import {
   checkHandler,
   type HandlerEvent,
   type HandlerOptions,
+  type HandlerRequest,
   runHandler,
 } from "@/server/triggers/handlerSandbox";
 import { checkHost } from "@/server/triggers/hosts";
+import {
+  formatRequest,
+  untrustedMessage,
+} from "@/server/triggers/webhookFormat";
 
 type Deps = Pick<Cradle, "database" | "desks" | "secrets" | "logger">;
 
 export type TriggerRow = typeof triggerTable.$inferSelect;
 export type TriggerRunRow = typeof triggerRunTable.$inferSelect;
 
+export type WebhookRow = typeof webhookTable.$inferSelect;
+
 export type Trigger = TriggerRow & {
   targets: AgentRow[];
   secretKeys: string[];
+  webhook: (WebhookRow & { signingSecretSet: boolean }) | null;
 };
 
 export type TriggerInput = {
   name: string;
-  schedule: TriggerSchedule;
+  kind: TriggerKind;
+  schedule: TriggerSchedule | null;
+  webhook: WebhookSettings | null;
   targetIds: string[];
   message: string | null;
   handler: string | null;
@@ -69,7 +87,7 @@ export type TriggerInput = {
 };
 
 export type TriggerChanges = {
-  [K in keyof TriggerInput]?: TriggerInput[K] | undefined;
+  [K in Exclude<keyof TriggerInput, "kind">]?: TriggerInput[K] | undefined;
 };
 
 export type TriggerError =
@@ -84,7 +102,13 @@ export type TriggerError =
   | { type: "AGENT_ARCHIVED" }
   | { type: "SECRET_NOT_FOUND"; data: { key: string } }
   | { type: "RUN_NOT_FOUND" }
-  | { type: "INVALID_HOST"; data: { host: string } };
+  | { type: "INVALID_HOST"; data: { host: string } }
+  | { type: "HANDLER_REQUIRED" }
+  | { type: "INVALID_WEBHOOK"; data: { message: string } }
+  | { type: "TOO_MANY_WEBHOOKS" }
+  | { type: "INVALID_SECRET_VALUE" };
+
+export const WEBHOOK_TOKEN_BYTES = 32;
 
 export function scheduleRunKey(scheduledFor: Date): string {
   return `schedule:${scheduledFor.toISOString()}`;
@@ -149,14 +173,36 @@ export class TriggerService {
       if (existing.isOk()) return existing;
     }
     const now = options.now ?? new Date();
-    const checked = await this.#check(input, now, true);
+    if (input.kind === "webhook") {
+      const [row] = await this.deps.database
+        .select({ total: sql<number>`count(*)::int` })
+        .from(webhookTable)
+        .innerJoin(triggerTable, eq(triggerTable.id, webhookTable.triggerId))
+        .where(isNull(triggerTable.deletedAt));
+      if ((row?.total ?? 0) >= WEBHOOKS_MAX) {
+        return err({ type: "TOO_MANY_WEBHOOKS" });
+      }
+    }
+    const signingKey = await this.#signingSecret(
+      input.name,
+      input.webhook?.signingSecret,
+    );
+    if (signingKey.isErr()) return err(signingKey.error);
+    const checked = await this.#check(
+      {
+        ...input,
+        secretKeys: withKey(input.secretKeys, signingKey.value),
+      },
+      now,
+      true,
+    );
     if (checked.isErr()) return err(checked.error);
     try {
       await this.deps.database.transaction(async (tx) => {
         await tx.insert(triggerTable).values({
           id,
           name: input.name,
-          kind: "schedule",
+          kind: input.kind,
           message: input.message,
           handler: input.handler,
           allowedHosts: checked.value.hosts,
@@ -166,6 +212,17 @@ export class TriggerService {
           schedule: input.schedule,
           nextRunAt: checked.value.nextRunAt,
         });
+        if (input.kind === "webhook" && input.webhook !== null) {
+          await tx.insert(webhookTable).values({
+            triggerId: id,
+            token: randomBytes(WEBHOOK_TOKEN_BYTES).toString("base64url"),
+            purpose: input.webhook.purpose,
+            signingSecretKey: signingKey.value ?? null,
+            maxBodyBytes: input.webhook.maxBodyBytes,
+            maxRequestsPerHour: input.webhook.maxRequestsPerHour,
+            requestCount: 0,
+          });
+        }
         await setTargets(tx, id, input.targetIds);
         await setGrants(tx, id, checked.value.secretIds);
       });
@@ -189,7 +246,18 @@ export class TriggerService {
     const current = existing.value;
     const merged: TriggerInput = {
       name: changes.name ?? current.name,
-      schedule: changes.schedule ?? current.schedule,
+      kind: current.kind,
+      schedule:
+        changes.schedule !== undefined ? changes.schedule : current.schedule,
+      webhook:
+        changes.webhook ??
+        (current.webhook === null
+          ? null
+          : {
+              purpose: current.webhook.purpose,
+              maxBodyBytes: current.webhook.maxBodyBytes,
+              maxRequestsPerHour: current.webhook.maxRequestsPerHour,
+            }),
       targetIds: changes.targetIds ?? current.targets.map((agent) => agent.id),
       message:
         changes.message !== undefined ? changes.message : current.message,
@@ -210,9 +278,18 @@ export class TriggerService {
         ? undefined
         : await this.#runByKey(current.id, scheduleRunKey(current.nextRunAt));
     const scheduleChanged =
-      changes.schedule !== undefined &&
-      !sameRuns(changes.schedule, current.schedule) &&
+      changes.schedule != null &&
+      (current.schedule === null ||
+        !sameRuns(changes.schedule, current.schedule)) &&
       waiting?.status !== "pending";
+    const signingKey = await this.#signingSecret(
+      merged.name,
+      changes.webhook?.signingSecret,
+    );
+    if (signingKey.isErr()) return err(signingKey.error);
+    const grantsChanged =
+      changes.secretKeys !== undefined || signingKey.value !== undefined;
+    merged.secretKeys = withKey(merged.secretKeys, signingKey.value);
     const checked = await this.#check(merged, now, scheduleChanged, {
       targetsChanged: changes.targetIds !== undefined,
     });
@@ -231,10 +308,23 @@ export class TriggerService {
             updatedAt: now,
           })
           .where(and(eq(triggerTable.id, id), isNull(triggerTable.deletedAt)));
+        if (changes.webhook != null && current.webhook !== null) {
+          await tx
+            .update(webhookTable)
+            .set({
+              purpose: changes.webhook.purpose,
+              maxBodyBytes: changes.webhook.maxBodyBytes,
+              maxRequestsPerHour: changes.webhook.maxRequestsPerHour,
+              ...(changes.webhook.signingSecret === undefined
+                ? {}
+                : { signingSecretKey: signingKey.value ?? null }),
+            })
+            .where(eq(webhookTable.triggerId, id));
+        }
         if (changes.targetIds !== undefined) {
           await setTargets(tx, id, changes.targetIds);
         }
-        if (changes.secretKeys !== undefined) {
+        if (grantsChanged) {
           await setGrants(tx, id, checked.value.secretIds);
         }
       });
@@ -275,11 +365,13 @@ export class TriggerService {
     const nextRunAt =
       waiting?.status === "pending"
         ? trigger.nextRunAt
-        : trigger.schedule.type === "once"
-          ? new Date(
-              Math.max(Date.parse(trigger.schedule.runAt), now.getTime()),
-            )
-          : nextRunAfter(trigger.schedule, now);
+        : trigger.schedule === null
+          ? null
+          : trigger.schedule.type === "once"
+            ? new Date(
+                Math.max(Date.parse(trigger.schedule.runAt), now.getTime()),
+              )
+            : nextRunAfter(trigger.schedule, now);
     await this.deps.database
       .update(triggerTable)
       .set({ pausedAt: null, nextRunAt, updatedAt: now })
@@ -361,6 +453,7 @@ export class TriggerService {
     now: Date,
   ): Promise<boolean> {
     const at = eq(triggerTable.nextRunAt, scheduledFor);
+    if (trigger.schedule === null) return false;
     if (trigger.schedule.type === "once") {
       if (status === "delivered" || status === "empty") {
         const deleted = await this.deps.database
@@ -397,10 +490,11 @@ export class TriggerService {
         ? this.#deliver(trigger, existing)
         : existing;
     }
+    const storedEvent = eventForStorage(event);
     if (options.skipWhenBusy === true && (await this.#busy(trigger))) {
       return this.#record(trigger, {
         runKey,
-        event,
+        event: storedEvent,
         status: "skipped",
         messages: [],
         newState: null,
@@ -424,12 +518,13 @@ export class TriggerService {
         newState: undefined,
         error: "The server could not run the trigger. Try again later.",
         log: [],
+        response: null,
       };
     }
     if (computed.error !== null) {
       const run = await this.#record(trigger, {
         runKey,
-        event,
+        event: storedEvent,
         status: "failed",
         messages: [],
         newState: null,
@@ -437,14 +532,14 @@ export class TriggerService {
         log: computed.log,
         finishedAt: new Date(),
       });
-      await this.#reportFailure(trigger, run);
+      await this.#reportFailure(trigger, run, event);
       return run;
     }
     let run: TriggerRunRow;
     try {
       run = await this.#record(trigger, {
         runKey,
-        event,
+        event: storedEvent,
         status: "pending",
         messages: computed.messages,
         newState:
@@ -453,6 +548,7 @@ export class TriggerService {
             : { value: computed.newState.value },
         error: null,
         log: computed.log,
+        response: computed.response,
         finishedAt: null,
       });
     } catch (error) {
@@ -462,7 +558,7 @@ export class TriggerService {
       );
       const failed = await this.#record(trigger, {
         runKey,
-        event,
+        event: storedEvent,
         status: "failed",
         messages: [],
         newState: null,
@@ -471,7 +567,7 @@ export class TriggerService {
         log: [],
         finishedAt: new Date(),
       });
-      await this.#reportFailure(trigger, failed);
+      await this.#reportFailure(trigger, failed, event);
       return failed;
     }
     return this.#deliver(trigger, run);
@@ -479,19 +575,36 @@ export class TriggerService {
 
   async dryRun(
     trigger: Trigger,
-    options: { handler?: string | undefined } = {},
+    options: {
+      handler?: string | undefined;
+      request?: HandlerRequest | undefined;
+    } = {},
     now = new Date(),
   ): Promise<TriggerTestDto> {
-    const event: HandlerEvent = {
-      type: "schedule",
-      time: now.toISOString(),
-      scheduledFor: now.toISOString(),
-    };
+    const event: HandlerEvent =
+      trigger.kind === "webhook"
+        ? {
+            type: "webhook",
+            time: now.toISOString(),
+            request: options.request ?? {
+              id: "test",
+              method: "POST",
+              query: "",
+              headers: [["content-type", "application/json"]],
+              body: new TextEncoder().encode("{}"),
+            },
+          }
+        : {
+            type: "schedule",
+            time: now.toISOString(),
+            scheduledFor: now.toISOString(),
+          };
     const computed = await this.#compute(trigger, event, {
       handler: options.handler ?? trigger.handler,
     });
     return {
       messages: computed.messages,
+      response: computed.response,
       newState: redactJson(computed.newState?.value ?? null, (text) =>
         this.redact(text),
       ),
@@ -508,12 +621,7 @@ export class TriggerService {
     trigger: Trigger,
     event: HandlerEvent,
     options: { handler: string | null },
-  ): Promise<{
-    messages: TriggerMessage[];
-    newState: { value: unknown } | undefined;
-    error: string | null;
-    log: TriggerLogEntry[];
-  }> {
+  ): Promise<Computed> {
     const slugs = trigger.targets.map((agent) => agent.slug);
     if (options.handler === null) {
       const log: TriggerLogEntry[] = [];
@@ -522,13 +630,28 @@ export class TriggerService {
         slugs.map((to) => ({ to, text: trigger.message ?? "" })),
         log,
       );
-      return { messages, newState: undefined, error: null, log };
+      return {
+        messages,
+        newState: undefined,
+        response: null,
+        error: null,
+        log,
+      };
     }
     const secrets = await this.deps.secrets.resolveForTrigger(trigger.id);
     const outcome = await runHandler(
       options.handler,
       event,
-      { name: trigger.name, targets: slugs, state: trigger.state, secrets },
+      {
+        name: trigger.name,
+        targets: slugs,
+        state: trigger.state,
+        secrets,
+        signingSecret:
+          trigger.webhook?.signingSecretKey == null
+            ? undefined
+            : secrets[trigger.webhook.signingSecretKey],
+      },
       {
         allowedHosts: trigger.allowedHosts,
         redact: (text) => this.redact(text),
@@ -540,6 +663,7 @@ export class TriggerService {
       return {
         messages: [],
         newState: undefined,
+        response: null,
         error: outcome.message,
         log,
       };
@@ -554,6 +678,7 @@ export class TriggerService {
         return {
           messages: [],
           newState: undefined,
+          response: null,
           error: this.redact(
             `The handler sent a message to "${message.to.slice(0, 200)}", which is not a target of this trigger. Targets: ${slugs.join(", ")}.`,
           ),
@@ -568,6 +693,7 @@ export class TriggerService {
     return {
       messages: this.#dropArchived(trigger, redacted, log),
       newState: outcome.state,
+      response: outcome.response,
       error: null,
       log,
     };
@@ -619,7 +745,7 @@ export class TriggerService {
         continue;
       }
       const sent = await this.deps.desks.send(agent.id, {
-        content: message.text,
+        content: this.#content(trigger, run, message.text),
         requestId: `trigger:${run.id}:${String(index)}`,
         from: { type: "trigger", triggerId: trigger.id, name: trigger.name },
       });
@@ -660,7 +786,21 @@ export class TriggerService {
     return updated ?? run;
   }
 
-  async #reportFailure(trigger: Trigger, run: TriggerRunRow): Promise<void> {
+  #content(trigger: Trigger, run: TriggerRunRow, text: string): string {
+    const requestId = webhookRequestId(run.event);
+    if (trigger.kind !== "webhook" || requestId === undefined) return text;
+    return untrustedMessage({
+      purpose: trigger.webhook?.purpose ?? "",
+      requestId,
+      text,
+    });
+  }
+
+  async #reportFailure(
+    trigger: Trigger,
+    run: TriggerRunRow,
+    event: HandlerEvent,
+  ): Promise<void> {
     const [claimed] = await this.deps.database
       .update(triggerTable)
       .set({ failing: true })
@@ -671,12 +811,20 @@ export class TriggerService {
     if (claimed === undefined) return;
     const text = [
       `The handler of trigger ${trigger.name} failed: ${run.error ?? ""}`,
-      `Run ID: ${run.id}. Later failures in a row are not reported. Read the run with get_trigger_run, try a fix with test_trigger and save it with update_trigger.${trigger.schedule.type === "once" ? " A one-off trigger runs again when you resume it with update_trigger (paused: false)." : ""}`,
+      `Run ID: ${run.id}. Later failures in a row are not reported. Read the run with get_trigger_run, try a fix with test_trigger and save it with update_trigger.${trigger.schedule?.type === "once" ? " A one-off trigger runs again when you resume it with update_trigger (paused: false)." : ""}`,
     ].join("\n");
+    const content =
+      event.type === "webhook"
+        ? `${text}\n\n${untrustedMessage({
+            purpose: "",
+            requestId: event.request.id,
+            text: this.redact(formatRequest(event.request)),
+          })}`
+        : text;
     for (const agent of trigger.targets) {
       if (agent.archivedAt !== null) continue;
       const sent = await this.deps.desks.send(agent.id, {
-        content: text,
+        content,
         requestId: `trigger:${run.id}:failure`,
         from: { type: "trigger", triggerId: trigger.id, name: trigger.name },
       });
@@ -727,6 +875,36 @@ export class TriggerService {
     return row;
   }
 
+  async #signingSecret(
+    name: string,
+    choice: SigningSecretChoice | undefined,
+  ): Promise<Result<string | undefined, TriggerError>> {
+    if (choice === undefined || choice.type === "none") return ok(undefined);
+    const { secrets } = this.deps;
+    if (choice.type === "existing") {
+      const found = await secrets.getByKey(choice.key);
+      return found.isOk()
+        ? ok(choice.key)
+        : err({ type: "SECRET_NOT_FOUND", data: { key: choice.key } });
+    }
+    const key = choice.key ?? `webhook-${name}`;
+    const declared = await secrets.declare({
+      key,
+      description: `Signing secret of the webhook ${name}`,
+      agentIds: [],
+    });
+    if (declared.isErr()) {
+      return err({ type: "SECRET_NOT_FOUND", data: { key } });
+    }
+    if (choice.type === "user") return ok(key);
+    const value =
+      choice.type === "generate"
+        ? randomBytes(32).toString("base64url")
+        : choice.value;
+    const set = await secrets.setValue(declared.value.id, value);
+    return set.isOk() ? ok(key) : err({ type: "INVALID_SECRET_VALUE" });
+  }
+
   async #check(
     input: TriggerInput,
     now: Date,
@@ -740,6 +918,9 @@ export class TriggerService {
   > {
     const hasMessage = input.message !== null && input.message.trim() !== "";
     const hasHandler = input.handler !== null && input.handler.trim() !== "";
+    if (input.kind === "webhook" && !hasHandler) {
+      return err({ type: "HANDLER_REQUIRED" });
+    }
     if (hasMessage === hasHandler) return err({ type: "MESSAGE_OR_HANDLER" });
     if (hasHandler && input.handler !== null) {
       const problem = await checkHandler(input.handler);
@@ -747,17 +928,33 @@ export class TriggerService {
         return err({ type: "INVALID_HANDLER", data: { message: problem } });
       }
     }
-    const schedule = checkSchedule(input.schedule);
-    if (schedule.type === "INVALID_TIME_ZONE") return err(schedule);
-    if (schedule.type === "INVALID_SCHEDULE") {
-      return err({
-        type: "INVALID_SCHEDULE",
-        data: { message: schedule.message },
-      });
-    }
-    const nextRunAt = nextRunAfter(input.schedule, now);
-    if (scheduleChanged && nextRunAt === null) {
-      return err({ type: "RUN_AT_IN_PAST" });
+    let nextRunAt: Date | null = null;
+    if (input.kind === "webhook") {
+      if (input.webhook === null) {
+        return err({
+          type: "INVALID_WEBHOOK",
+          data: { message: "A webhook needs its settings." },
+        });
+      }
+    } else {
+      if (input.schedule === null) {
+        return err({
+          type: "INVALID_SCHEDULE",
+          data: { message: "A schedule trigger needs a schedule." },
+        });
+      }
+      const schedule = checkSchedule(input.schedule);
+      if (schedule.type === "INVALID_TIME_ZONE") return err(schedule);
+      if (schedule.type === "INVALID_SCHEDULE") {
+        return err({
+          type: "INVALID_SCHEDULE",
+          data: { message: schedule.message },
+        });
+      }
+      nextRunAt = nextRunAfter(input.schedule, now);
+      if (scheduleChanged && nextRunAt === null) {
+        return err({ type: "RUN_AT_IN_PAST" });
+      }
     }
     if (options.targetsChanged !== false) {
       const ids = unique(input.targetIds);
@@ -820,8 +1017,21 @@ export class TriggerService {
       .where(inArray(triggerTargetTable.triggerId, ids))
       .orderBy(asc(agentTable.slug));
     const grants = await this.deps.secrets.triggerGrants(ids);
+    const webhooks = await this.deps.database
+      .select({ webhook: webhookTable, valueSetAt: secretTable.valueSetAt })
+      .from(webhookTable)
+      .leftJoin(secretTable, eq(secretTable.key, webhookTable.signingSecretKey))
+      .where(inArray(webhookTable.triggerId, ids));
     return rows.map((row) => ({
       ...row,
+      webhook: (() => {
+        const found = webhooks.find(
+          (item) => item.webhook.triggerId === row.id,
+        );
+        return found === undefined
+          ? null
+          : { ...found.webhook, signingSecretSet: found.valueSetAt !== null };
+      })(),
       targets: targets
         .filter((target) => target.triggerId === row.id)
         .map((target) => target.agent),
@@ -830,15 +1040,38 @@ export class TriggerService {
   }
 }
 
+export function webhookUrl(origin: string, token: string): string {
+  return `${origin.replace(/\/$/, "")}/api/webhooks/${token}`;
+}
+
+export function toWebhookDto(
+  webhook: NonNullable<Trigger["webhook"]>,
+  origin: string,
+): WebhookDto {
+  return {
+    url: webhookUrl(origin, webhook.token),
+    purpose: webhook.purpose,
+    signingSecretKey: webhook.signingSecretKey,
+    signingSecretSet: webhook.signingSecretSet,
+    maxBodyBytes: webhook.maxBodyBytes,
+    maxRequestsPerHour: webhook.maxRequestsPerHour,
+    requestCount: webhook.requestCount,
+    lastRequestAt: webhook.lastRequestAt,
+  };
+}
+
 export function toTriggerDto(
   trigger: Trigger,
   redact: (text: string) => string,
+  origin: string,
 ): TriggerDto {
   return {
     id: trigger.id,
     name: trigger.name,
     kind: trigger.kind,
     schedule: trigger.schedule,
+    webhook:
+      trigger.webhook === null ? null : toWebhookDto(trigger.webhook, origin),
     targets: trigger.targets.map((agent) => ({
       agentId: agent.id,
       slug: agent.slug,
@@ -873,18 +1106,30 @@ export function toTriggerRunDto(
     newState: redactJson(newState?.value ?? null, redact),
     error: run.error,
     log: run.log,
+    response: run.response,
     startedAt: run.startedAt,
     finishedAt: run.finishedAt,
   };
 }
 
-export function triggerSummary(trigger: Trigger) {
+export function triggerSummary(trigger: Trigger, origin: string) {
   return {
     id: trigger.id,
     name: trigger.name,
-    rule: describeSchedule(trigger.schedule),
+    kind: trigger.kind,
+    ...(trigger.schedule === null
+      ? {}
+      : { rule: describeSchedule(trigger.schedule) }),
+    ...(trigger.webhook === null
+      ? {}
+      : {
+          webhook: {
+            ...toWebhookDto(trigger.webhook, origin),
+            lastRequestAt: trigger.webhook.lastRequestAt?.toISOString() ?? null,
+          },
+        }),
     targets: trigger.targets.map((agent) => agent.slug),
-    kind: trigger.handler === null ? "message" : "handler",
+    sends: trigger.handler === null ? "message" : "handler",
     paused: trigger.pausedAt !== null,
     failing: trigger.failing,
     nextRunAt: trigger.nextRunAt?.toISOString() ?? null,
@@ -949,6 +1194,27 @@ async function setGrants(
 type Computed = {
   messages: TriggerMessage[];
   newState: { value: unknown } | undefined;
+  response: TriggerResponse | null;
   error: string | null;
   log: TriggerLogEntry[];
 };
+
+function withKey(keys: string[], key: string | undefined): string[] {
+  return key === undefined || keys.includes(key) ? keys : [...keys, key];
+}
+
+function eventForStorage(event: HandlerEvent): unknown {
+  if (event.type !== "webhook") return event;
+  return {
+    type: "webhook",
+    time: event.time,
+    requestId: event.request.id,
+    method: event.request.method,
+  };
+}
+
+function webhookRequestId(event: unknown): string | undefined {
+  if (typeof event !== "object" || event === null) return undefined;
+  const value = (event as { requestId?: unknown }).requestId;
+  return typeof value === "string" ? value : undefined;
+}
