@@ -1,4 +1,3 @@
-// @ts-nocheck
 import {
   calculateCost,
   collapseSystemMessages,
@@ -17,7 +16,8 @@ import {
   type TranscriptContext,
 } from "@earendil-works/pi-ai";
 import { describeUsageCreditsRejection } from "./billing.ts";
-import { runClaudeRequest } from "./claude-cli.ts";
+import { runClaudeRequest, type ClaudeCodeHints } from "./claude-cli.ts";
+import type { RequestFilter } from "./request-filters.ts";
 import { nativeModel, supportsNativeToolChanges } from "./model-catalog.ts";
 import type { AnthropicStreamEvent, NativeContentBlock, NativeMessage, NativeUsage } from "./native-types.ts";
 import {
@@ -62,7 +62,7 @@ function emptyUsage(): AssistantMessage["usage"] {
 
 function mapStopReason(reason: string | null | undefined): {
   stopReason: StopReason;
-  errorMessage?: string;
+  errorMessage?: string | undefined;
 } {
   switch (reason) {
     case "end_turn":
@@ -132,7 +132,7 @@ function nativeContent(content: NativeContentBlock[], toolNames: Set<string>): A
       converted.push({
         type: "thinking",
         thinking: block.thinking,
-        thinkingSignature: block.signature,
+        ...(block.signature !== undefined ? { thinkingSignature: block.signature } : {}),
       });
     } else if (block.type === "redacted_thinking") {
       converted.push({
@@ -182,7 +182,8 @@ class EventTranslator {
           this.output.rawStopReason = event.delta.stop_reason;
           const mapped = mapStopReason(event.delta.stop_reason);
           this.output.stopReason = mapped.stopReason;
-          this.output.errorMessage = mapped.errorMessage;
+          if (mapped.errorMessage === undefined) delete this.output.errorMessage;
+          else this.output.errorMessage = mapped.errorMessage;
         }
         updateUsage(this.output, this.model, event.usage);
         break;
@@ -205,10 +206,12 @@ class EventTranslator {
 
     if (message.id) this.output.responseId = message.id;
     updateUsage(this.output, this.model, usage);
-    this.output.rawStopReason = message.stop_reason ?? undefined;
+    if (message.stop_reason == null) delete this.output.rawStopReason;
+    else this.output.rawStopReason = message.stop_reason;
     const mapped = mapStopReason(message.stop_reason);
     this.output.stopReason = mapped.stopReason;
-    this.output.errorMessage = mapped.errorMessage;
+    if (mapped.errorMessage === undefined) delete this.output.errorMessage;
+    else this.output.errorMessage = mapped.errorMessage;
     this.output.diagnostics = [
       ...(this.output.diagnostics ?? []),
       makeReplayDiagnostic(message, this.output, initialUserPrefix, initialSystemMessages) as never,
@@ -329,10 +332,26 @@ export function normalizeError(error: unknown): string {
   return message;
 }
 
+/** How a request runs Claude Code. The Pi extension uses the defaults; apps set them through the provider factory. */
+export interface ClaudeCodeTransport {
+  /** Working directory of the Claude Code process, which Claude Code reports to the model. Defaults to process.cwd(). */
+  cwd?: string | undefined;
+  /** Environment that Claude Code inherits. Defaults to the whole process environment. */
+  baseEnv?: Record<string, string | undefined> | undefined;
+  /** Variables added on top of `baseEnv` and the request's own `env`. */
+  env?: Record<string, string | undefined> | undefined;
+  /** Rewrites of each raw request before it is recorded or forwarded. Defaults to removing the userEmail section. */
+  requestFilters?: readonly RequestFilter[] | undefined;
+  /** Whether a turn billed to usage credits may succeed. Defaults to the PI_CLAUDE_CODE_ALLOW_USAGE_CREDITS switch. */
+  allowUsageCredits?: boolean | undefined;
+  hints?: ClaudeCodeHints | undefined;
+}
+
 export function streamClaudeCode(
   model: Model<any>,
   context: TranscriptContext,
   options?: SimpleStreamOptions,
+  transport: ClaudeCodeTransport = {},
 ): AssistantMessageEventStream {
   const stream = createAssistantMessageEventStream();
   const output: AssistantMessage = {
@@ -365,7 +384,7 @@ export function streamClaudeCode(
       const initialSystemMessages = getInitialSystemMessages(transcript.messages);
       const preparedTools = prepareTools(tools);
       const extraBody = buildExtraBody(
-        model.id,
+        model,
         nativeTranscript?.requestTools ?? preparedTools.nativeTools,
         options,
       );
@@ -374,7 +393,7 @@ export function streamClaudeCode(
       stream.push({ type: "start", partial: output });
       const response = await runClaudeRequest({
         model: nativeModel(model.id),
-        cwd: options?.env?.PI_CLAUDE_CODE_CWD ?? process.cwd(),
+        cwd: transport.cwd ?? process.cwd(),
         frames,
         systemPrompt,
         manifest: preparedTools.manifest,
@@ -382,7 +401,11 @@ export function streamClaudeCode(
         toolNames: preparedTools.names,
         signal: options?.signal,
         timeoutMs: options?.timeoutMs,
-        env: options?.env,
+        env: transport.env ? { ...options?.env, ...transport.env } : options?.env,
+        baseEnv: transport.baseEnv,
+        requestFilters: transport.requestFilters,
+        allowUsageCredits: transport.allowUsageCredits,
+        hints: transport.hints,
         initialUserPrefix,
         initialSystemMessages,
         nativeSystemInjections: nativeTranscript?.systemInjections,
@@ -396,7 +419,7 @@ export function streamClaudeCode(
         response.initialUserPrefix,
         response.initialSystemMessages,
       );
-      output.providerThinkingLevel = options?.reasoning;
+      if (options?.reasoning !== undefined) output.providerThinkingLevel = options.reasoning;
       output.diagnostics = [
         ...(output.diagnostics ?? []),
         {

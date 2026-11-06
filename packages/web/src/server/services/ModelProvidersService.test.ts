@@ -91,9 +91,7 @@ describe("ModelProvidersService", () => {
       expect.arrayContaining([WORK, HOME, LOCAL]),
     );
     expect(models.getProviders()).toHaveLength(3);
-    expect(models.getModel(WORK, "claude-haiku-4-5-20251001")?.provider).toBe(
-      WORK,
-    );
+    expect(models.getModel(WORK, "claude-haiku-5-5")?.provider).toBe(WORK);
     expect(models.getModel(LOCAL, "llama")?.provider).toBe(LOCAL);
   });
 
@@ -175,15 +173,25 @@ describe("ModelProvidersService", () => {
     expect(claude.calls().at(-1)?.systemPrompt).toBe("You are a test agent.");
   });
 
-  it("sends between_tools when thinking is off on an adaptive model", async () => {
+  it("sends no thinking field when thinking is off on a model that cannot turn it off", async () => {
     const models = await service().models();
-    const sonnet = models.getModel(WORK, "claude-sonnet-5");
+    const sonnet = models.getModel(WORK, "claude-sonnet-5-5");
     if (sonnet === undefined) throw new Error("no Sonnet");
 
     await ask(models, sonnet, "Hi");
 
+    expect(claude.calls().at(-1)?.extraBody).not.toHaveProperty("thinking");
+  });
+
+  it("turns thinking off on a model that can", async () => {
+    const models = await service().models();
+    const haiku = models.getModel(WORK, "claude-haiku-5-5");
+    if (haiku === undefined) throw new Error("no Haiku");
+
+    await ask(models, haiku, "Hi");
+
     expect(claude.calls().at(-1)?.extraBody["thinking"]).toEqual({
-      type: "between_tools",
+      type: "disabled",
     });
   });
 

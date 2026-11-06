@@ -31,7 +31,7 @@ const qwen: EndpointModel = { ...llama, id: "qwen", name: "Qwen" };
 
 const sonnet: TierModel = {
   connectionId: WORK,
-  modelId: "claude-sonnet-5",
+  modelId: "claude-sonnet-5-5",
   thinkingLevel: "high",
 };
 const local: TierModel = {

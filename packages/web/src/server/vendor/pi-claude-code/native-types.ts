@@ -1,4 +1,3 @@
-// @ts-nocheck
 import type { RateLimitInfo } from "./billing.ts";
 
 export type JsonRecord = Record<string, unknown>;
@@ -22,7 +21,7 @@ export interface NativeMessage extends JsonRecord {
   id?: string;
   role: "assistant";
   content: NativeContentBlock[];
-  usage?: NativeUsage;
+  usage?: NativeUsage | undefined;
   stop_reason?: string | null;
   stop_sequence?: string | null;
 }

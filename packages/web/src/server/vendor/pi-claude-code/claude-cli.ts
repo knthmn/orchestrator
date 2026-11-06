@@ -1,5 +1,4 @@
-// @ts-nocheck
-import { createHash } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
 import { constants as fsConstants } from "node:fs";
 import { access, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -7,8 +6,10 @@ import { delimiter, dirname, extname, isAbsolute, join, resolve } from "node:pat
 import { createInterface } from "node:readline";
 import { spawn, type ChildProcess } from "node:child_process";
 import { registerSessionResourceCleanup } from "@earendil-works/pi-ai";
+import { INERT_MCP_SOURCE } from "./inert-mcp.ts";
+import { applyRequestFilters, DEFAULT_REQUEST_FILTERS, type RequestFilter } from "./request-filters.ts";
 import { TurnRelay } from "./turn-relay.ts";
-import { usageCreditsChargeError, type RateLimitInfo } from "./billing.ts";
+import { usageCreditsAllowed, usageCreditsChargeError, type RateLimitInfo } from "./billing.ts";
 import { envFlagEnabled } from "./env.ts";
 import type { DiscoveredClaudeModel } from "./model-catalog.ts";
 import type {
@@ -22,66 +23,17 @@ import type {
 import { TOOL_PREFIX, type NativeSystemInjection, type ToolManifestEntry } from "./transcript.ts";
 
 export const INSTALL_HINT =
-  "Claude Code is not installed on the server. Install it, or set CLAUDE_PATH to the claude program.";
-export const LOGIN_HINT = "The connection has no usable sign-in. Sign in again in Settings.";
+  "Claude Code is not installed. Install it with `npm install -g @anthropic-ai/claude-code` " +
+  "or set PI_CLAUDE_CODE_COMMAND to the executable.";
+export const LOGIN_HINT = "Claude Code is installed but not logged in. Run `claude auth login` and try again.";
 
-export interface ClaudeStatus {
-  available: boolean;
-  loggedIn: boolean;
-  /** True when Claude Code reports a Claude Pro/Max-style subscription login. */
-  subscription: boolean;
-  authMethod?: string;
-  plan?: string;
-  detail?: string;
-  command?: string;
+/** Texts that replace INSTALL_HINT and LOGIN_HINT in errors, for apps that install or sign in differently. */
+export interface ClaudeCodeHints {
+  install?: string | undefined;
+  login?: string | undefined;
 }
 
-export interface RunClaudeInput {
-  model: string;
-  /** Working directory exposed to Claude and used for Pi tool paths. */
-  cwd?: string;
-  frames: NativeFrame[];
-  systemPrompt: string;
-  manifest: ToolManifestEntry[];
-  extraBody: Record<string, unknown>;
-  toolNames: Set<string>;
-  signal?: AbortSignal;
-  timeoutMs?: number;
-  env?: Record<string, string | undefined>;
-  upstreamUrl?: string;
-  /** Native blocks Claude Code injected ahead of the first canonical user message. */
-  initialUserPrefix?: unknown[];
-  /** Native system messages Claude Code injected immediately after that user message. */
-  initialSystemMessages?: unknown[];
-  /** Pi system/tool deltas to restore at their historical assistant boundaries. */
-  nativeSystemInjections?: NativeSystemInjection[];
-  /** Beta features appended to Claude Code's own request header by the turn relay. */
-  betas?: string[];
-  onEvent?: (event: AnthropicStreamEvent) => void;
-  /** Pi session whose linear continuation may reuse a warm Claude process. */
-  sessionId?: string;
-}
-
-export interface RunClaudeOutput {
-  message: NativeMessage;
-  result: NativeResult;
-  usage: NativeUsage;
-  exitCode: number;
-  relay: {
-    upstreamRequests: number;
-    blockedRequests: number;
-    requestId?: string;
-  };
-  initialUserPrefix?: unknown[];
-  initialSystemMessages?: unknown[];
-  /** Latest plan-limit status Claude Code reported for this turn. */
-  rateLimit?: RateLimitInfo;
-}
-
-/** The inert MCP tool inventory, written next to each request's tool manifest. */
-const INERT_MCP_SOURCE = "import { readFile } from \"node:fs/promises\";\nimport { createInterface } from \"node:readline\";\n\nconst manifestPath = process.argv[2];\nif (!manifestPath) process.exit(2);\nconst tools = JSON.parse(await readFile(manifestPath, \"utf8\"));\nconst lines = createInterface({ input: process.stdin, crlfDelay: Infinity });\n\nfor await (const line of lines) {\n  let request;\n  try {\n    request = JSON.parse(line);\n  } catch {\n    continue;\n  }\n\n  let result = {};\n  if (request.method === \"initialize\") {\n    result = {\n      protocolVersion: \"2024-11-05\",\n      capabilities: { tools: {} },\n      serverInfo: { name: \"pi-inert-tool-inventory\", version: \"1\" },\n    };\n  } else if (request.method === \"tools/list\") {\n    result = { tools };\n  } else if (request.method === \"tools/call\") {\n    result = {\n      isError: true,\n      content: [{ type: \"text\", text: \"Denied: Claude Code tools are inert; only Pi executes tools.\" }],\n    };\n  }\n\n  if (request.id !== undefined) {\n    process.stdout.write(`${JSON.stringify({ jsonrpc: \"2.0\", id: request.id, result })}\\n`);\n  }\n}\n";
-
-const INHERITED_ENV = [
+const INHERITED_ENVIRONMENT = [
   "PATH",
   "HOME",
   "TMPDIR",
@@ -94,15 +46,75 @@ const INHERITED_ENV = [
   "COMSPEC",
   "PATHEXT",
   "USERPROFILE",
-];
+] as const;
 
-/** The only server variables Claude Code inherits; everything else comes from the caller. */
-export function baseEnvironment(): Record<string, string | undefined> {
-  return Object.fromEntries(INHERITED_ENV.map((name) => [name, process.env[name]]));
+/** The part of the process environment that Claude Code needs to run, without any other variable such as server secrets. */
+export function inheritedEnvironment(): Record<string, string | undefined> {
+  return Object.fromEntries(INHERITED_ENVIRONMENT.map((name) => [name, process.env[name]]));
+}
+
+export interface ClaudeStatus {
+  available: boolean;
+  loggedIn: boolean;
+  /** True when Claude Code reports a Claude Pro/Max-style subscription login. */
+  subscription: boolean;
+  authMethod?: string | undefined;
+  plan?: string | undefined;
+  detail?: string | undefined;
+  command?: string;
+}
+
+export interface RunClaudeInput {
+  model: string;
+  /** Working directory exposed to Claude and used for Pi tool paths. */
+  cwd?: string;
+  frames: NativeFrame[];
+  systemPrompt: string;
+  manifest: ToolManifestEntry[];
+  extraBody: Record<string, unknown>;
+  toolNames: Set<string>;
+  signal?: AbortSignal | undefined;
+  timeoutMs?: number | undefined;
+  env?: Record<string, string | undefined> | undefined;
+  upstreamUrl?: string | undefined;
+  /** Native blocks Claude Code injected ahead of the first canonical user message. */
+  initialUserPrefix?: unknown[] | undefined;
+  /** Native system messages Claude Code injected immediately after that user message. */
+  initialSystemMessages?: unknown[] | undefined;
+  /** Pi system/tool deltas to restore at their historical assistant boundaries. */
+  nativeSystemInjections?: NativeSystemInjection[] | undefined;
+  /** Beta features appended to Claude Code's own request header by the turn relay. */
+  betas?: string[] | undefined;
+  onEvent?: (event: AnthropicStreamEvent) => void;
+  /** Pi session whose linear continuation may reuse a warm Claude process. */
+  sessionId?: string | undefined;
+  /** Environment that `env` is added to. Defaults to the whole process environment. */
+  baseEnv?: Record<string, string | undefined> | undefined;
+  /** Rewrites of each raw request before it is recorded or forwarded. Defaults to removing the userEmail section. */
+  requestFilters?: readonly RequestFilter[] | undefined;
+  /** Whether a turn billed to usage credits may succeed. Defaults to the PI_CLAUDE_CODE_ALLOW_USAGE_CREDITS switch. */
+  allowUsageCredits?: boolean | undefined;
+  hints?: ClaudeCodeHints | undefined;
+}
+
+export interface RunClaudeOutput {
+  message: NativeMessage;
+  result: NativeResult;
+  usage: NativeUsage;
+  exitCode: number;
+  relay: {
+    upstreamRequests: number;
+    blockedRequests: number;
+    requestId?: string | undefined;
+  };
+  initialUserPrefix?: unknown[] | undefined;
+  initialSystemMessages?: unknown[] | undefined;
+  /** Latest plan-limit status Claude Code reported for this turn. */
+  rateLimit?: RateLimitInfo | undefined;
 }
 
 function configuredCommand(env: Record<string, string | undefined>): string {
-  return env.PI_CLAUDE_CODE_COMMAND || "claude";
+  return env["PI_CLAUDE_CODE_COMMAND"] || "claude";
 }
 
 async function executable(path: string): Promise<boolean> {
@@ -115,7 +127,7 @@ async function executable(path: string): Promise<boolean> {
 }
 
 export async function resolveClaudeExecutable(
-  env: Record<string, string | undefined> = baseEnvironment(),
+  env: Record<string, string | undefined> = process.env,
 ): Promise<string | undefined> {
   const command = configuredCommand(env);
   if (isAbsolute(command) || command.includes("/") || command.includes("\\")) {
@@ -125,9 +137,9 @@ export async function resolveClaudeExecutable(
 
   const extensions =
     process.platform === "win32"
-      ? (env.PATHEXT || ".COM;.EXE;.BAT;.CMD").split(";").flatMap((suffix) => [suffix, suffix.toLowerCase()])
+      ? (env["PATHEXT"] || ".COM;.EXE;.BAT;.CMD").split(";").flatMap((suffix) => [suffix, suffix.toLowerCase()])
       : [""];
-  for (const directory of (env.PATH || "").split(delimiter)) {
+  for (const directory of (env["PATH"] || "").split(delimiter)) {
     if (!directory) continue;
     for (const suffix of extensions) {
       const candidate = join(directory, process.platform === "win32" && extname(command) ? command : command + suffix);
@@ -140,7 +152,7 @@ export async function resolveClaudeExecutable(
 function withConfigDirectory(env: Record<string, string | undefined>): Record<string, string> {
   const output: Record<string, string> = {};
   for (const [key, value] of Object.entries(env)) if (value !== undefined) output[key] = value;
-  if (output.PI_CLAUDE_CODE_CONFIG_DIR) output.CLAUDE_CONFIG_DIR = output.PI_CLAUDE_CODE_CONFIG_DIR;
+  if (output["PI_CLAUDE_CODE_CONFIG_DIR"]) output["CLAUDE_CONFIG_DIR"] = output["PI_CLAUDE_CODE_CONFIG_DIR"];
   return output;
 }
 
@@ -150,9 +162,10 @@ async function captureProcess(
   env: Record<string, string>,
   signal?: AbortSignal,
   timeoutMs = 20_000,
+  cwd?: string,
 ): Promise<{ code: number; stdout: string; stderr: string }> {
   signal?.throwIfAborted();
-  const child = spawnCommand(command, args, { env, stdio: ["ignore", "pipe", "pipe"] });
+  const child = spawnCommand(command, args, { env, stdio: ["ignore", "pipe", "pipe"], ...(cwd ? { cwd } : {}) });
   let stdout = "";
   let stderr = "";
   child.stdout?.setEncoding("utf8");
@@ -174,7 +187,7 @@ async function captureProcess(
 }
 
 export async function getClaudeStatus(
-  envInput: Record<string, string | undefined> = baseEnvironment(),
+  envInput: Record<string, string | undefined> = process.env,
   signal?: AbortSignal,
 ): Promise<ClaudeStatus> {
   const env = withConfigDirectory(envInput);
@@ -202,6 +215,57 @@ export async function getClaudeStatus(
   }
 }
 
+/** Plan usage as Claude Code's `/usage` command reports it. It runs locally and uses no quota. */
+export async function getClaudeUsage(
+  envInput: Record<string, string | undefined> = process.env,
+  signal?: AbortSignal,
+): Promise<string> {
+  const env = withConfigDirectory(envInput);
+  const conflicts = conflictingEnvironment(env);
+  if (conflicts.length) {
+    throw new Error(`Claude Code usage refuses conflicting auth/backend overrides: ${conflicts.join(", ")}`);
+  }
+  const command = await resolveClaudeExecutable(env);
+  if (!command) throw new Error(INSTALL_HINT);
+  // An empty folder and no setting sources, so project settings, hooks and
+  // MCP servers of the current folder do not run.
+  const cwd = await mkdtemp(join(tmpdir(), "pi-claude-code-usage-"));
+  let result: { code: number; stdout: string; stderr: string };
+  try {
+    result = await captureProcess(
+      command,
+      [
+        "-p",
+        "/usage",
+        "--output-format",
+        "json",
+        "--no-session-persistence",
+        "--setting-sources",
+        "",
+        "--strict-mcp-config",
+        "--mcp-config",
+        JSON.stringify({ mcpServers: {} }),
+      ],
+      env,
+      signal,
+      undefined,
+      cwd,
+    );
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+  let payload: { result?: unknown; is_error?: unknown } = {};
+  try {
+    payload = JSON.parse(result.stdout) as typeof payload;
+  } catch {
+    throw new Error(`Claude Code returned no usage report${result.stderr ? `: ${result.stderr.trim().slice(-300)}` : ""}`);
+  }
+  if (payload.is_error === true || typeof payload.result !== "string" || !payload.result.trim()) {
+    throw new Error("Claude Code returned no usage report");
+  }
+  return payload.result.trim();
+}
+
 const READY_STATUS_TTL_MS = 60_000;
 const readyStatusCache = new Map<string, { command: string; expires: number }>();
 
@@ -213,17 +277,18 @@ const readyStatusCache = new Map<string, { command: string; expires: number }>()
 async function readyClaudeCommand(
   envInput: Record<string, string | undefined>,
   signal?: AbortSignal,
+  hints?: ClaudeCodeHints,
 ): Promise<string> {
   const env = withConfigDirectory(envInput);
-  const key = JSON.stringify([configuredCommand(env), env.PATH, env.HOME, env.CLAUDE_CONFIG_DIR]);
+  const key = JSON.stringify([configuredCommand(env), env["PATH"], env["HOME"], env["CLAUDE_CONFIG_DIR"]]);
   const cached = readyStatusCache.get(key);
   if (cached && cached.expires > Date.now()) return cached.command;
 
   const status = await getClaudeStatus(env, signal);
-  if (!status.available || !status.command) throw new Error(INSTALL_HINT);
+  if (!status.available || !status.command) throw new Error(hints?.install ?? INSTALL_HINT);
   if (!status.loggedIn) {
     readyStatusCache.delete(key);
-    throw new Error(LOGIN_HINT);
+    throw new Error(hints?.login ?? LOGIN_HINT);
   }
   readyStatusCache.set(key, { command: status.command, expires: Date.now() + READY_STATUS_TTL_MS });
   return status.command;
@@ -242,7 +307,7 @@ function isDiscoveredModel(value: unknown): value is DiscoveredClaudeModel {
 
 /** Ask the installed Claude Code process for the account's selectable model catalog. */
 export async function discoverClaudeModels(
-  envInput: Record<string, string | undefined> = baseEnvironment(),
+  envInput: Record<string, string | undefined> = process.env,
   signal?: AbortSignal,
   timeoutMs = 20_000,
 ): Promise<DiscoveredClaudeModel[]> {
@@ -316,11 +381,11 @@ export async function discoverClaudeModels(
       } catch {
         continue;
       }
-      if (event.type !== "control_response") continue;
-      const envelope = event.response as Record<string, unknown> | undefined;
-      if (envelope?.request_id !== requestId || envelope.subtype !== "success") continue;
-      const response = envelope.response as Record<string, unknown> | undefined;
-      if (Array.isArray(response?.models)) models = response.models.filter(isDiscoveredModel);
+      if (event["type"] !== "control_response") continue;
+      const envelope = event["response"] as Record<string, unknown> | undefined;
+      if (envelope?.["request_id"] !== requestId || envelope["subtype"] !== "success") continue;
+      const response = envelope["response"] as Record<string, unknown> | undefined;
+      if (Array.isArray(response?.["models"])) models = response["models"].filter(isDiscoveredModel);
     }
     const exitCode = await childExit(child);
     signal?.throwIfAborted();
@@ -344,7 +409,7 @@ function spawnCommand(
   options: Parameters<typeof spawn>[2],
 ): ChildProcess {
   if (process.platform === "win32" && /\.(?:cmd|bat)$/iu.test(command)) {
-    const comspec = options?.env?.COMSPEC || process.env.COMSPEC || "cmd.exe";
+    const comspec = options?.env?.["COMSPEC"] || process.env["COMSPEC"] || "cmd.exe";
     const quote = (value: string) => `"${value.replace(/"/gu, '""')}"`;
     return spawn(comspec, ["/d", "/s", "/c", [quote(command), ...args.map(quote)].join(" ")], options);
   }
@@ -386,7 +451,7 @@ class AsyncQueue<T> {
   private readonly values: T[] = [];
   private readonly waiters: Array<(value: IteratorResult<T>) => void> = [];
   private ended = false;
-  private failure?: Error;
+  private failure?: Error | undefined;
 
   push(value: T): void {
     const waiter = this.waiters.shift();
@@ -445,13 +510,14 @@ function conflictingEnvironment(env: Record<string, string>): string[] {
 function processEnvironment(
   input: Record<string, string | undefined> | undefined,
   extraBody: Record<string, unknown>,
+  base: Record<string, string | undefined> = process.env,
 ): Record<string, string> {
-  const env = withConfigDirectory({ ...baseEnvironment(), ...input });
+  const env = withConfigDirectory({ ...base, ...input });
   const conflicts = conflictingEnvironment(env);
   if (conflicts.length) {
     throw new Error(`Claude Code subscription provider refuses conflicting auth/backend overrides: ${conflicts.join(", ")}`);
   }
-  delete env.CLAUDE_CODE_EXTRA_BODY;
+  delete env["CLAUDE_CODE_EXTRA_BODY"];
   Object.assign(env, {
     ENABLE_TOOL_SEARCH: "false",
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
@@ -462,7 +528,7 @@ function processEnvironment(
     DISABLE_TELEMETRY: "1",
     DISABLE_ERROR_REPORTING: "1",
   });
-  if (typeof extraBody.max_tokens === "number") env.CLAUDE_CODE_MAX_OUTPUT_TOKENS = String(extraBody.max_tokens);
+  if (typeof extraBody["max_tokens"] === "number") env["CLAUDE_CODE_MAX_OUTPUT_TOKENS"] = String(extraBody["max_tokens"]);
   return env;
 }
 
@@ -477,7 +543,7 @@ async function writeFrame(child: ChildProcess, frame: NativeFrame): Promise<void
 }
 
 function nativeErrorText(event: Extract<NativeOutputEvent, { type: "assistant" }>): string | undefined {
-  const messageError = (event.message as Record<string, unknown>).error;
+  const messageError = (event.message as Record<string, unknown>)["error"];
   if (!event.error && !messageError) return undefined;
   return event.message.content
     .filter((block): block is Extract<(typeof event.message.content)[number], { type: "text" }> => block.type === "text")
@@ -537,13 +603,34 @@ function deriveInitialSystemMessages(body: Buffer | undefined): unknown[] | unde
   return systems.length ? structuredClone(systems) : undefined;
 }
 
+// A transcript recorded before a filter existed still holds the text it now
+// removes. Each turn copies the stored values into the new assistant message,
+// so filter them before they are stored again.
+const STORED_SENTINEL = { type: "text", text: "pi-claude-code-stored-sentinel" };
+
+function filterStoredPrefix(prefix: unknown[], filters: readonly RequestFilter[]): unknown[] | undefined {
+  const body = Buffer.from(JSON.stringify({ messages: [{ role: "user", content: [...prefix, STORED_SENTINEL] }] }));
+  const filtered = requestMessages(applyRequestFilters(body, filters))?.[0]?.content;
+  if (!Array.isArray(filtered)) return prefix;
+  const kept = filtered.slice(0, -1);
+  return kept.length ? kept : undefined;
+}
+
+function filterStoredSystemMessages(systems: unknown[], filters: readonly RequestFilter[]): unknown[] | undefined {
+  const body = Buffer.from(JSON.stringify({ messages: [{ role: "user", content: [STORED_SENTINEL] }, ...systems] }));
+  const filtered = requestMessages(applyRequestFilters(body, filters));
+  if (!filtered) return systems;
+  const kept = filtered.slice(1);
+  return kept.length ? kept : undefined;
+}
+
 function contentText(content: unknown): string {
   if (typeof content === "string") return content;
   if (!Array.isArray(content)) return "";
   return content
     .map((block) =>
-      block && typeof block === "object" && typeof (block as Record<string, unknown>).text === "string"
-        ? ((block as Record<string, unknown>).text as string)
+      block && typeof block === "object" && typeof (block as Record<string, unknown>)["text"] === "string"
+        ? ((block as Record<string, unknown>)["text"] as string)
         : "",
     )
     .join("");
@@ -559,7 +646,7 @@ function setCacheBreakpoint(message: NativeRequestMessage): void {
   if (!Array.isArray(message.content) || message.content.length === 0) return;
   const last = message.content.at(-1);
   if (!last || typeof last !== "object") return;
-  (last as Record<string, unknown>).cache_control = { type: "ephemeral", ttl: "1h" };
+  (last as Record<string, unknown>)["cache_control"] = { type: "ephemeral", ttl: "1h" };
 }
 
 function setReplayCacheBreakpoints(messages: NativeRequestMessage[]): void {
@@ -592,18 +679,18 @@ function removeRepeatedUserReminders(messages: NativeRequestMessage[], prefix: u
     if (JSON.stringify(leading) === normalizedPrefix) message.content.splice(0, prefix.length);
 
     const toolResult = message.content.findLast(
-      (block) => block && typeof block === "object" && (block as Record<string, unknown>).type === "tool_result",
+      (block) => block && typeof block === "object" && (block as Record<string, unknown>)["type"] === "tool_result",
     ) as Record<string, unknown> | undefined;
     if (!toolResult) continue;
 
     const suffix = `\n${reminder}`;
-    if (typeof toolResult.content === "string" && toolResult.content.endsWith(suffix)) {
-      toolResult.content = toolResult.content.slice(0, -suffix.length);
-    } else if (Array.isArray(toolResult.content)) {
-      const final = toolResult.content.at(-1) as Record<string, unknown> | undefined;
-      if (final?.type === "text" && typeof final.text === "string") {
-        if (final.text === reminder) toolResult.content.pop();
-        else if (final.text.endsWith(suffix)) final.text = final.text.slice(0, -suffix.length);
+    if (typeof toolResult["content"] === "string" && toolResult["content"].endsWith(suffix)) {
+      toolResult["content"] = toolResult["content"].slice(0, -suffix.length);
+    } else if (Array.isArray(toolResult["content"])) {
+      const final = toolResult["content"].at(-1) as Record<string, unknown> | undefined;
+      if (final?.["type"] === "text" && typeof final["text"] === "string") {
+        if (final["text"] === reminder) toolResult["content"].pop();
+        else if (final["text"].endsWith(suffix)) final["text"] = final["text"].slice(0, -suffix.length);
       }
     }
   }
@@ -643,11 +730,11 @@ function injectNativeSystemMessages(
 function normalizeLeadingSystemCache(system: unknown): void {
   if (!Array.isArray(system)) return;
   for (const block of system) {
-    if (block && typeof block === "object") delete (block as Record<string, unknown>).cache_control;
+    if (block && typeof block === "object") delete (block as Record<string, unknown>)["cache_control"];
   }
   const last = system.at(-1);
   if (last && typeof last === "object") {
-    (last as Record<string, unknown>).cache_control = { type: "ephemeral", ttl: "1h" };
+    (last as Record<string, unknown>)["cache_control"] = { type: "ephemeral", ttl: "1h" };
   }
 }
 
@@ -719,6 +806,12 @@ function digest(value: unknown): string {
   return createHash("sha256").update(canonicalJson(value)).digest("hex");
 }
 
+function sameDigest(left: string, right: string): boolean {
+  const a = Buffer.from(left, "hex");
+  const b = Buffer.from(right, "hex");
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
 function frameHistoryHash(frames: NativeFrame[]): string {
   return digest(
     frames.map((frame) => ({
@@ -730,7 +823,7 @@ function frameHistoryHash(frames: NativeFrame[]): string {
 
 function launchPlan(input: RunClaudeInput): ClaudeLaunchPlan {
   const timeoutMs = input.timeoutMs ?? 180_000;
-  const env = processEnvironment(input.env, input.extraBody);
+  const env = processEnvironment(input.env, input.extraBody, input.baseEnv);
   return {
     env,
     timeoutMs,
@@ -744,6 +837,7 @@ function launchPlan(input: RunClaudeInput): ClaudeLaunchPlan {
       systemPrompt: input.systemPrompt,
       timeoutMs,
       upstreamUrl: input.upstreamUrl ?? "https://api.anthropic.com",
+      requestFilters: input.requestFilters?.map((filter) => filter.name) ?? null,
     }),
   };
 }
@@ -753,8 +847,8 @@ class ClaudeProcess {
   readonly createdAt = Date.now();
   lastUsed = this.createdAt;
 
-  private tipHash?: string;
-  private expiryTimer?: NodeJS.Timeout;
+  private tipHash?: string | undefined;
+  private expiryTimer?: NodeJS.Timeout | undefined;
   private closed = false;
   private stderr = "";
 
@@ -774,7 +868,7 @@ class ClaudeProcess {
 
   static async create(input: RunClaudeInput, plan: ClaudeLaunchPlan): Promise<ClaudeProcess> {
     input.signal?.throwIfAborted();
-    const command = await readyClaudeCommand({ ...baseEnvironment(), ...input.env }, input.signal);
+    const command = await readyClaudeCommand({ ...(input.baseEnv ?? process.env), ...input.env }, input.signal, input.hints);
 
     const root = await mkdtemp(join(tmpdir(), "pi-claude-code-"));
     const toolsPath = join(root, "tools.json");
@@ -792,7 +886,14 @@ class ClaudeProcess {
         writeFile(inertMcpPath, INERT_MCP_SOURCE, "utf8"),
       ]);
 
-      relay = new TurnRelay(input.upstreamUrl ?? "https://api.anthropic.com", plan.timeoutMs);
+      relay = new TurnRelay(
+        input.upstreamUrl ?? "https://api.anthropic.com",
+        plan.timeoutMs,
+        undefined,
+        undefined,
+        [],
+        input.requestFilters,
+      );
       const env = { ...plan.env, ANTHROPIC_BASE_URL: await relay.start() };
       const mcp = {
         mcpServers: {
@@ -830,7 +931,7 @@ class ClaudeProcess {
 
       child = spawnCommand(command, args, {
         // Claude Code tells the model its process cwd. Keep transport files
-        // private while exposing Pi's real working directory to the model.
+        // private and run in the folder the caller chose.
         cwd: input.cwd ?? process.cwd(),
         env,
         detached: process.platform !== "win32",
@@ -878,8 +979,7 @@ class ClaudeProcess {
 
   canContinue(input: RunClaudeInput): boolean {
     if (!this.tipHash || input.frames.length === 0) return false;
-    // bearer:disable javascript_lang_observable_timing
-    return frameHistoryHash(input.frames.slice(0, -1)) === this.tipHash;
+    return sameDigest(frameHistoryHash(input.frames.slice(0, -1)), this.tipHash);
   }
 
   clearExpiryTimer(): void {
@@ -1017,7 +1117,7 @@ class ClaudeProcess {
       for (const block of message.content) {
         if (block.type !== "tool_use") continue;
         if (!block.name.startsWith(TOOL_PREFIX) || !input.toolNames.has(block.name.slice(TOOL_PREFIX.length))) {
-          throw new Error("Claude Code returned a tool outside Pi's current tool inventory");
+          throw new Error("Claude Code returned a tool outside the current tool inventory");
         }
       }
 
@@ -1029,7 +1129,9 @@ class ClaudeProcess {
       // The response is already charged at this point, but stopping here keeps
       // Pi's agent loop from issuing more requests against usage credits.
       if (rateLimit?.isUsingOverage === true) {
-        throw usageCreditsChargeError(rateLimit);
+        const allowed =
+          input.allowUsageCredits ?? usageCreditsAllowed({ ...(input.baseEnv ?? process.env), ...input.env });
+        if (!allowed) throw usageCreditsChargeError(rateLimit, input.allowUsageCredits === undefined);
       }
 
       return {
@@ -1042,10 +1144,12 @@ class ClaudeProcess {
           blockedRequests: this.relay.denied,
           requestId: this.relay.requestId,
         },
-        initialUserPrefix:
-          input.initialUserPrefix ?? deriveInitialUserPrefix(this.relay.originalRequestBody, canonicalInitialUser),
-        initialSystemMessages:
-          input.initialSystemMessages ?? deriveInitialSystemMessages(this.relay.originalRequestBody),
+        initialUserPrefix: input.initialUserPrefix
+          ? filterStoredPrefix(input.initialUserPrefix, input.requestFilters ?? DEFAULT_REQUEST_FILTERS)
+          : deriveInitialUserPrefix(this.relay.originalRequestBody, canonicalInitialUser),
+        initialSystemMessages: input.initialSystemMessages
+          ? filterStoredSystemMessages(input.initialSystemMessages, input.requestFilters ?? DEFAULT_REQUEST_FILTERS)
+          : deriveInitialSystemMessages(this.relay.originalRequestBody),
         rateLimit,
       };
     } finally {
@@ -1080,7 +1184,7 @@ interface AcquiredProcess {
   worker: ClaudeProcess;
   retained: boolean;
   continuation: boolean;
-  sessionId?: string;
+  sessionId?: string | undefined;
 }
 
 const processCache = new Map<string, ClaudeProcess>();

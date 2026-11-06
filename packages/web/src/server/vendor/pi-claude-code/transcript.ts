@@ -1,4 +1,3 @@
-// @ts-nocheck
 import {
   getDeclaredTools,
   getInitialSystemMessage,
@@ -7,6 +6,7 @@ import {
   type AssistantMessage,
   type ImageContent,
   type Message,
+  type Model,
   type SimpleStreamOptions,
   type SystemMessage,
   type TextContent,
@@ -79,7 +79,7 @@ function isReplayCarrier(value: unknown): value is ReplayCarrier {
 
 function replayCarrier(message: AssistantMessage): ReplayCarrier | undefined {
   const diagnostic = message.diagnostics?.find((item) => item.type === NATIVE_REPLAY_DIAGNOSTIC);
-  const candidate = diagnostic?.details?.carrier;
+  const candidate = diagnostic?.details?.["carrier"];
   return isReplayCarrier(candidate) ? candidate : undefined;
 }
 
@@ -234,18 +234,18 @@ function withoutNullVariant(schema: unknown): unknown {
   const output: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(input)) output[key] = withoutNullVariant(value);
 
-  if (Array.isArray(output.type) && output.type.includes("null")) {
-    const remaining = output.type.filter((value) => value !== "null");
-    output.type = remaining.length === 1 ? remaining[0] : remaining;
+  if (Array.isArray(output["type"]) && output["type"].includes("null")) {
+    const remaining = output["type"].filter((value) => value !== "null");
+    output["type"] = remaining.length === 1 ? remaining[0] : remaining;
   }
 
-  if (Array.isArray(output.anyOf)) {
-    const nonNull = output.anyOf.filter(
-      (branch) => !(branch && typeof branch === "object" && (branch as Record<string, unknown>).type === "null"),
+  if (Array.isArray(output["anyOf"])) {
+    const nonNull = output["anyOf"].filter(
+      (branch) => !(branch && typeof branch === "object" && (branch as Record<string, unknown>)["type"] === "null"),
     );
-    if (nonNull.length === 1 && nonNull.length !== output.anyOf.length) {
+    if (nonNull.length === 1 && nonNull.length !== output["anyOf"].length) {
       const replacement = nonNull[0];
-      delete output.anyOf;
+      delete output["anyOf"];
       if (replacement && typeof replacement === "object") Object.assign(output, replacement);
     }
   }
@@ -255,9 +255,9 @@ function withoutNullVariant(schema: unknown): unknown {
 export function normalizeInputSchema(schema: unknown): Record<string, unknown> {
   const normalized = withoutNullVariant(schema) as Record<string, unknown>;
   for (const key of ["oneOf", "allOf", "anyOf"]) delete normalized[key];
-  if (!normalized.type) normalized.type = "object";
-  if (normalized.type === "object" && (!normalized.properties || typeof normalized.properties !== "object")) {
-    normalized.properties = {};
+  if (!normalized["type"]) normalized["type"] = "object";
+  if (normalized["type"] === "object" && (!normalized["properties"] || typeof normalized["properties"] !== "object")) {
+    normalized["properties"] = {};
   }
   return normalized;
 }
@@ -327,11 +327,11 @@ export function prepareNativeTranscript(
   const declared = getDeclaredTools(messages);
   const prepared = prepareTools(declared);
   const nativeByName = new Map(
-    prepared.nativeTools.map((tool) => [String(tool.name).slice(TOOL_PREFIX.length), tool]),
+    prepared.nativeTools.map((tool) => [String(tool["name"]).slice(TOOL_PREFIX.length), tool]),
   );
   const initialNames = new Set(initialTools.map((tool) => tool.name));
   const initialNative = initialTools.map((tool) => structuredClone(nativeByName.get(tool.name)!));
-  initialNative.at(-1)!.cache_control = { type: "ephemeral", ttl: "1h" };
+  initialNative.at(-1)!["cache_control"] = { type: "ephemeral", ttl: "1h" };
   const laterNative = declared
     .filter((tool) => !initialNames.has(tool.name))
     .map((tool) => ({ ...structuredClone(nativeByName.get(tool.name)!), defer_loading: true }));
@@ -363,26 +363,24 @@ export function prepareNativeTranscript(
 }
 
 export function buildExtraBody(
-  modelId: string,
+  model: Pick<Model<any>, "id" | "thinkingLevelMap">,
   nativeTools: Array<Record<string, unknown>>,
   options?: SimpleStreamOptions,
 ): Record<string, unknown> {
   const body: Record<string, unknown> = { tools: nativeTools };
-  if (options?.maxTokens !== undefined) body.max_tokens = options.maxTokens;
+  if (options?.maxTokens !== undefined) body["max_tokens"] = options.maxTokens;
 
   if (options?.reasoning) {
-    if (supportsAdaptiveThinking(modelId)) body.thinking = { type: "adaptive" };
-    body.output_config = {
+    if (supportsAdaptiveThinking(model.id)) body["thinking"] = { type: "adaptive" };
+    body["output_config"] = {
       effort: options.reasoning === "minimal" ? "low" : options.reasoning,
     };
-  } else if (supportsAdaptiveThinking(modelId)) {
-    // Adaptive-thinking models reject `disabled`; `between_tools` is their "off".
-    body.thinking = { type: "between_tools" };
-    body.context_management = { edits: [] };
   } else {
-    body.thinking = { type: "disabled" };
+    // Models that cannot turn thinking off reject "disabled" with a 400. They
+    // get no thinking field, so the model's default applies.
+    if (model.thinkingLevelMap?.off !== null) body["thinking"] = { type: "disabled" };
     // Native clear-thinking edits are invalid when thinking is disabled.
-    body.context_management = { edits: [] };
+    body["context_management"] = { edits: [] };
   }
   return body;
 }

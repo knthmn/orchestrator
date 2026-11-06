@@ -1,9 +1,9 @@
-// @ts-nocheck
 import * as http from "node:http";
 import * as https from "node:https";
 import { randomBytes } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import type { AnthropicStreamEvent, NativeContentBlock, NativeMessage } from "./native-types.ts";
+import { applyRequestFilters, DEFAULT_REQUEST_FILTERS, type RequestFilter } from "./request-filters.ts";
 
 function copy<T>(value: T): T {
   return structuredClone(value);
@@ -116,12 +116,12 @@ export class TurnRelay {
   capture: AnthropicCapture;
   used = false;
   denied = 0;
-  status?: number;
-  requestId?: string;
-  failure?: string;
+  status?: number | undefined;
+  requestId?: string | undefined;
+  failure?: string | undefined;
   errorBody = Buffer.alloc(0);
-  originalRequestBody?: Buffer;
-  requestBody?: Buffer;
+  originalRequestBody?: Buffer | undefined;
+  requestBody?: Buffer | undefined;
 
   private readonly upstream: URL;
   private readonly prefix = `/turn/${randomBytes(32).toString("base64url")}`;
@@ -131,7 +131,7 @@ export class TurnRelay {
   private cancelled = false;
   private closed = false;
   private baseUrl?: string;
-  private transformRequest?: (body: Buffer) => Buffer;
+  private transformRequest?: ((body: Buffer) => Buffer) | undefined;
   private requestBetas: string[] = [];
 
   constructor(
@@ -140,6 +140,7 @@ export class TurnRelay {
     onEvent?: (event: AnthropicStreamEvent) => void,
     transformRequest?: (body: Buffer) => Buffer,
     requestBetas: string[] = [],
+    private readonly requestFilters: readonly RequestFilter[] = DEFAULT_REQUEST_FILTERS,
   ) {
     this.upstream = new URL(upstream);
     const loopback = ["127.0.0.1", "::1", "localhost"].includes(this.upstream.hostname);
@@ -259,10 +260,9 @@ export class TurnRelay {
 
     let upstreamRequest: http.ClientRequest | undefined;
     try {
-      let body = await this.readBody(request);
+      let body = applyRequestFilters(await this.readBody(request), this.requestFilters);
       this.originalRequestBody = Buffer.from(body);
-      if (this.transformRequest) body = this.transformRequest(body);
-      body = withoutEnvironmentSections(body);
+      if (this.transformRequest) body = applyRequestFilters(this.transformRequest(body), this.requestFilters);
       this.requestBody = Buffer.from(body);
       if (this.cancelled) return;
 
@@ -366,127 +366,4 @@ export class TurnRelay {
     for await (const rawChunk of request) chunks.push(Buffer.isBuffer(rawChunk) ? rawChunk : Buffer.from(rawChunk));
     return Buffer.concat(chunks);
   }
-}
-
-// Claude Code's own environment sections, as it sends them: a "# Environment"
-// block that starts with its fixed sentence, or a "# Environment update" block.
-// They come as a system-role message or inside a <system-reminder> in the
-// first user message, depending on the Claude Code version and request path.
-const ENVIRONMENT_SECTION =
-  /# Environment(?:\nYou have been invoked in the following environment:| update\n)[\s\S]*?(?=\n\n|\n?<\/system-reminder>|$)/gu;
-const EMPTY_REMINDER = /<system-reminder>\s*<\/system-reminder>\n?/gu;
-
-function stripEnvironment(text: string): string {
-  if (!ENVIRONMENT_SECTION.test(text)) return text;
-  ENVIRONMENT_SECTION.lastIndex = 0;
-  return text
-    .replace(ENVIRONMENT_SECTION, "")
-    .replace(/<system-reminder>\n+/gu, "<system-reminder>\n")
-    .replace(EMPTY_REMINDER, "")
-    .replace(/^\n+/u, "");
-}
-
-// Stands in for a non-system message that held nothing but the environment,
-// so the conversation keeps its user and assistant turns.
-const REMOVED_ENVIRONMENT = "[Environment details removed]";
-
-/** Strips environment sections from a string or an array of content blocks. `content` is undefined when nothing is left. */
-function stripContent(content: unknown): { changed: boolean; content: unknown; breakpoint?: unknown } {
-  if (typeof content === "string") {
-    const text = stripEnvironment(content);
-    return { changed: text !== content, content: text.trim() === "" ? undefined : text };
-  }
-  if (!Array.isArray(content)) return { changed: false, content };
-  let changed = false;
-  let breakpoint: unknown;
-  const blocks: unknown[] = [];
-  for (const block of content) {
-    const record = block as Record<string, unknown>;
-    if (record?.type !== "text" || typeof record.text !== "string") {
-      blocks.push(block);
-      continue;
-    }
-    const text = stripEnvironment(record.text);
-    if (text === record.text) {
-      blocks.push(block);
-      continue;
-    }
-    changed = true;
-    if (text.trim() === "") {
-      breakpoint ??= record.cache_control;
-      continue;
-    }
-    blocks.push({ ...record, text });
-  }
-  if (blocks.length === 0) return { changed, content: undefined, breakpoint };
-  if (breakpoint !== undefined) {
-    const last = blocks.at(-1) as Record<string, unknown>;
-    if (last.cache_control === undefined) blocks[blocks.length - 1] = { ...last, cache_control: breakpoint };
-  }
-  return { changed, content: blocks };
-}
-
-/**
- * Removes Claude Code's "# Environment" sections (working directory, git state,
- * platform, shell, OS) from the system prompt and every message. A block left
- * empty is dropped; a system message left empty is dropped with its cache
- * breakpoint moved to the previous message, so the request keeps the same
- * number of breakpoints. Another message left empty gets a short placeholder.
- */
-export function withoutEnvironmentSections(body: Buffer): Buffer {
-  let payload: { system?: unknown; messages?: Array<{ role: string; content: unknown }> };
-  try {
-    payload = JSON.parse(body.toString("utf8"));
-  } catch {
-    return body;
-  }
-  let changed = false;
-  if (payload.system !== undefined) {
-    const system = stripContent(payload.system);
-    if (system.changed) {
-      changed = true;
-      payload.system = system.content ?? [];
-    }
-  }
-  if (Array.isArray(payload.messages)) {
-    const messages: Array<{ role: string; content: unknown }> = [];
-    for (const message of payload.messages) {
-      const stripped = stripContent(message.content);
-      if (!stripped.changed) {
-        messages.push(message);
-        continue;
-      }
-      if (stripped.content !== undefined) {
-        changed = true;
-        messages.push({ ...message, content: stripped.content });
-        continue;
-      }
-      changed = true;
-      if (message.role !== "system") {
-        messages.push({
-          ...message,
-          content:
-            typeof message.content === "string"
-              ? REMOVED_ENVIRONMENT
-              : [
-                  {
-                    type: "text",
-                    text: REMOVED_ENVIRONMENT,
-                    ...(stripped.breakpoint === undefined ? {} : { cache_control: stripped.breakpoint }),
-                  },
-                ],
-        });
-        continue;
-      }
-      const previous = messages.at(-1) as { content?: unknown } | undefined;
-      const last = Array.isArray(previous?.content)
-        ? (previous.content.at(-1) as Record<string, unknown> | undefined)
-        : undefined;
-      if (stripped.breakpoint !== undefined && last && typeof last === "object" && last.cache_control === undefined) {
-        last.cache_control = stripped.breakpoint;
-      }
-    }
-    payload.messages = messages;
-  }
-  return changed ? Buffer.from(JSON.stringify(payload)) : body;
 }

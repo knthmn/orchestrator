@@ -18,7 +18,6 @@ import {
 } from "@/definitions/modelConnection.defn";
 import type { Cradle } from "@/server/cradle";
 import { modelConnectionTable } from "@/server/database/models.schema";
-import { anthropicOAuth } from "@/server/models/anthropicSubscription";
 import { newConnectionId } from "@/server/models/connectionProviders";
 import { errorText, redact } from "@/server/models/errorText";
 import {
@@ -26,6 +25,7 @@ import {
   isUniqueViolation,
   nameTaken,
 } from "@/server/services/ModelProvidersService";
+import { anthropicSubscriptionOAuth } from "@/server/vendor/pi-claude-code/factory";
 
 const AGENT_NAME = "Agent Orchestrator";
 const COPY_CODE_METHOD = "copy_code";
@@ -46,7 +46,7 @@ class SignInFailure extends Error {
 
 export class SubscriptionSignInService {
   readonly #flows = new Map<string, Flow>();
-  oauthFor: () => OAuthAuth = anthropicOAuth;
+  oauthFor: () => OAuthAuth = anthropicSubscriptionOAuth;
 
   constructor(private deps: Cradle) {}
 

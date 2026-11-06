@@ -58,7 +58,7 @@ export type ConnectionWriteError =
 
 const DRAFT_ID: ModelConnectionId = "conn-draft0000000";
 const CLAUDE_STATUS_TTL_MS = 60_000;
-const SUBSCRIPTION_TEST_MODEL = "claude-haiku-4-5-20251001";
+const SUBSCRIPTION_TEST_MODEL = "claude-haiku-5-5";
 
 type ConnectionRow = typeof modelConnectionTable.$inferSelect;
 
