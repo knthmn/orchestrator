@@ -73,6 +73,7 @@ export default defineConfig({
     plugins: ["./src/server/boot.nitro.ts"],
     traceDeps: [
       "@earendil-works/gondolin",
+      "@earendil-works/pi-ai*",
       "@earendil-works/pi-env*",
       "quickjs-wasi*",
     ],
