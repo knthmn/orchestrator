@@ -30,6 +30,8 @@ export const integrationTable = snakeCase.table(
     signingSecretId: uuid().references(() => secretTable.id, {
       onDelete: "set null",
     }),
+    signingSecretIgnoredAt: timestamp(),
+    signingSecretRecordedAt: timestamp(),
     allowUnknownSenders: boolean().notNull().default(false),
     createdAt: timestamp().notNull().defaultNow(),
     updatedAt: timestamp().notNull().defaultNow(),

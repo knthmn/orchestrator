@@ -4,18 +4,37 @@ import {
   ExternalIdentityDto,
   ExternalIdentityInput,
   ExternalIdentityRef,
+  IntegrationCreateInput,
   IntegrationDto,
+  IntegrationKindDto,
+  IntegrationRef,
+  IntegrationUpdateInput,
   IntegrationUnknownSendersInput,
 } from "@/definitions/integration.defn";
 import { authenticatedProcedure } from "@/server/endpoints/procedure";
 import { unwrapOrThrowORPC } from "@/server/resultUtils";
 import { sharedEnv } from "@/shared-env";
 
+const editErrors = {
+  INTEGRATION_NOT_FOUND: { status: 404 },
+  UNKNOWN_KIND: { status: 404 },
+  SCOPE_NOT_FOUND: { status: 404 },
+  INTEGRATION_EXISTS: { status: 409 },
+  SECRET_NOT_FOUND: { status: 400, data: z.object({ key: z.string() }) },
+  AGENT_NOT_FOUND: { status: 404 },
+  AGENT_OUTSIDE_SCOPE: { status: 400 },
+};
+
 const integrationErrors = {
   INTEGRATION_NOT_FOUND: { status: 404 },
   UNKNOWN_KIND: { status: 404 },
   IDENTITY_EXISTS: { status: 409 },
   IDENTITY_NOT_FOUND: { status: 404 },
+  SIGNING_SECRET_NOT_SET: { status: 404 },
+  SIGNING_SECRET_SHARED: {
+    status: 409,
+    data: z.object({ kind: z.string() }),
+  },
 };
 
 export const integrationsRouter = {
@@ -24,6 +43,44 @@ export const integrationsRouter = {
     .handler(async ({ context }) => ({
       integrations: await context.cradle.integrations.list(sharedEnv.ORIGIN),
     })),
+  kinds: authenticatedProcedure
+    .output(z.object({ kinds: z.array(IntegrationKindDto) }))
+    .handler(({ context }) => ({
+      kinds: context.cradle.integrationKinds.map((kind) => ({
+        kind: kind.kind,
+        name: kind.name,
+        credentialDescription: kind.credential.description,
+        signingSecretDescription: kind.signingSecret?.description ?? null,
+      })),
+    })),
+  create: authenticatedProcedure
+    .errors(editErrors)
+    .input(IntegrationCreateInput)
+    .output(IntegrationRef)
+    .handler(async ({ context, input, errors }) => ({
+      integrationId: unwrapOrThrowORPC(
+        await context.cradle.integrations.create(input),
+        errors,
+      ).id,
+    })),
+  update: authenticatedProcedure
+    .errors(editErrors)
+    .input(IntegrationUpdateInput)
+    .handler(async ({ context, input, errors }) => {
+      unwrapOrThrowORPC(
+        await context.cradle.integrations.update(input.integrationId, input),
+        errors,
+      );
+    }),
+  delete: authenticatedProcedure
+    .errors(editErrors)
+    .input(IntegrationRef)
+    .handler(async ({ context, input, errors }) => {
+      unwrapOrThrowORPC(
+        await context.cradle.integrations.delete(input.integrationId),
+        errors,
+      );
+    }),
   setAllowUnknownSenders: authenticatedProcedure
     .errors(integrationErrors)
     .input(IntegrationUnknownSendersInput)
@@ -32,6 +89,29 @@ export const integrationsRouter = {
         await context.cradle.integrations.setAllowUnknownSenders(
           input.integrationId,
           input.allow,
+        ),
+        errors,
+      );
+    }),
+  revealSigningSecret: authenticatedProcedure
+    .errors(integrationErrors)
+    .input(z.object({ integrationId: z.string() }))
+    .output(z.object({ key: z.string(), value: z.string() }))
+    .handler(async ({ context, input, errors }) =>
+      unwrapOrThrowORPC(
+        await context.cradle.integrations.revealSigningSecret(
+          input.integrationId,
+        ),
+        errors,
+      ),
+    ),
+  resetSigningSecret: authenticatedProcedure
+    .errors(integrationErrors)
+    .input(IntegrationRef)
+    .handler(async ({ context, input, errors }) => {
+      unwrapOrThrowORPC(
+        await context.cradle.integrations.resetSigningSecret(
+          input.integrationId,
         ),
         errors,
       );

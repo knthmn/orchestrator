@@ -11,6 +11,7 @@ export type RouteInput = {
   };
   known: boolean;
   mention: boolean;
+  ownedOnly: boolean;
   owner: RoutedAgent | undefined;
   scopes: Pick<ScopeRow, "id" | "parentId" | "defaultAgentId">[];
   agents: ReadonlyMap<string, RoutedAgent>;
@@ -19,6 +20,7 @@ export type RouteInput = {
 export type Route =
   | { type: "agent"; agentId: string }
   | { type: "unknown sender" }
+  | { type: "not owned" }
   | { type: "no receiver" };
 
 export function routeEvent(input: RouteInput): Route {
@@ -32,6 +34,13 @@ export function routeEvent(input: RouteInput): Route {
   };
   if (!input.known && !input.integration.allowUnknownSenders) {
     return { type: "unknown sender" };
+  }
+  if (
+    input.ownedOnly &&
+    !input.mention &&
+    (!input.known || input.owner === undefined)
+  ) {
+    return { type: "not owned" };
   }
   if (!input.known || input.mention || input.owner === undefined) {
     return fallback();

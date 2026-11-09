@@ -116,6 +116,33 @@ function LogLine({ entry }: { entry: TriggerLogEntry }) {
         </Trans>
       );
     }
+    case "signing secret": {
+      const key = entry.key ?? "";
+      if (entry.outcome === "not recorded in a test") {
+        return (
+          <Trans>
+            A test does not record the signing secret sent by the service.
+          </Trans>
+        );
+      }
+      return entry.outcome === "recorded" ? (
+        <Trans>Recorded the signing secret sent by the service as {key}.</Trans>
+      ) : (
+        <Trans>
+          Ignored a signing secret sent by the service: {key} already has a
+          value.
+        </Trans>
+      );
+    }
+    case "not owned": {
+      const objectRef = entry.objectRef;
+      return (
+        <Trans>
+          Dropped the event on {objectRef}: no agent owns it, and the event
+          wakes only an owner.
+        </Trans>
+      );
+    }
     case "dropped": {
       const to = entry.to;
       switch (entry.reason) {

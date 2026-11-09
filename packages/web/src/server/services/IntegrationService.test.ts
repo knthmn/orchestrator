@@ -347,7 +347,9 @@ describe("IntegrationService", () => {
     await receive({ secret: "org-token", events: [] });
     expect(await state()).toEqual({ seen: 0, signingSecret: null });
 
-    await cradle.integrations.setSigningSecret(integration.id, "fake-signing");
+    await cradle.integrations.update(integration.id, {
+      signingSecretKey: "fake-signing",
+    });
     await receive({ secret: "org-token", events: [] });
     expect(await state()).toEqual({ seen: 0, signingSecret: "sign-me" });
 
@@ -356,6 +358,7 @@ describe("IntegrationService", () => {
       key: "fake-signing",
       scopeId: root.id,
       valueSet: true,
+      recorded: false,
     });
     expect(dto?.signingSecretDescription).toBe(
       "Signing secret of the fake service",
@@ -363,6 +366,104 @@ describe("IntegrationService", () => {
     expect(
       (await cradle.secrets.move(signing.id, team.id))._unsafeUnwrapErr(),
     ).toEqual({ type: "USED_BY_INTEGRATION", data: { kind: "fake" } });
+  });
+
+  it("records a signing secret sent by the service once", async () => {
+    const cradle = newProcess();
+    const { root, team } = await setup(cradle);
+    await secret(cradle, "fake-org", "org-token");
+    await secret(cradle, "fake-signing", "taken");
+    const integration = (
+      await cradle.integrations.create({
+        scopeId: root.id,
+        kind: "fake",
+        credentialKey: "fake-org",
+      })
+    )._unsafeUnwrap();
+    const { triggerId, receive } = await webhook(cradle);
+    const reveal = async () =>
+      cradle.integrations.revealSigningSecret(integration.id);
+    expect((await reveal())._unsafeUnwrapErr()).toEqual({
+      type: "SIGNING_SECRET_NOT_SET",
+    });
+
+    const trigger = (
+      await cradle.triggers.get(triggerId ?? "")
+    )._unsafeUnwrap();
+    const dry = await cradle.triggers.dryRun(trigger, {
+      request: {
+        id: "dry",
+        method: "POST",
+        query: "",
+        headers: [["content-type", "application/json"]],
+        body: new TextEncoder().encode(
+          JSON.stringify({
+            secret: "org-token",
+            events: [],
+            signingSecret: "dry",
+          }),
+        ),
+      },
+    });
+    expect(dry.log).toContainEqual({
+      type: "signing secret",
+      outcome: "not recorded in a test",
+    });
+    expect((await reveal())._unsafeUnwrapErr()).toEqual({
+      type: "SIGNING_SECRET_NOT_SET",
+    });
+
+    await receive({ secret: "org-token", events: [], signingSecret: "first" });
+    expect((await reveal())._unsafeUnwrap()).toEqual({
+      key: "fake-signing-2",
+      value: "first",
+    });
+    await receive({ secret: "org-token", events: [], signingSecret: "second" });
+    expect((await reveal())._unsafeUnwrap().value).toBe("first");
+    const recorded = (
+      await cradle.secrets.find(root.id, "fake-signing-2")
+    )._unsafeUnwrap();
+    (await cradle.secrets.setValue(recorded.id, "user-set")).isOk();
+    expect((await reveal())._unsafeUnwrapErr()).toEqual({
+      type: "SIGNING_SECRET_NOT_SET",
+    });
+    const [later] = await cradle.integrations.list("https://app.test");
+    expect(later?.signingSecret?.recorded).toBe(false);
+    const [run] = await cradle.triggers.runs(triggerId ?? "", 1);
+    expect(run?.log).toContainEqual({
+      type: "signing secret",
+      outcome: "already set",
+      key: "fake-signing-2",
+    });
+
+    const unset = (
+      await cradle.secrets.create({
+        scopeId: root.id,
+        key: "fake-hook",
+        description: "",
+        agentIds: [],
+      })
+    )._unsafeUnwrap();
+    await cradle.integrations.update(integration.id, {
+      signingSecretKey: "fake-hook",
+    });
+    await receive({ secret: "org-token", events: [], signingSecret: "third" });
+    expect((await reveal())._unsafeUnwrap()).toEqual({
+      key: "fake-hook",
+      value: "third",
+    });
+    expect((await cradle.secrets.valueOf(unset.id))?.value).toBe("third");
+
+    await cradle.integrations.create({
+      scopeId: team.id,
+      kind: "fake",
+      signingSecretKey: "fake-hook",
+    });
+    expect(
+      (
+        await cradle.integrations.resetSigningSecret(integration.id)
+      )._unsafeUnwrapErr(),
+    ).toEqual({ type: "SIGNING_SECRET_SHARED", data: { kind: "fake" } });
   });
 
   it("wakes the default agent with external events marked as external data", async () => {
@@ -541,9 +642,12 @@ describe("IntegrationService", () => {
         event("page-9"),
         event("post-1", { mention: true }),
         event("post-1", { externalUser: { id: "u2" } }),
+        event("thread-1", { parentRef: "post-1" }),
+        event("page-10", { ownedOnly: true }),
+        event("post-1", { ownedOnly: true }),
       ],
     });
-    expect(await received(dev.id)).toEqual(["post-1"]);
+    expect(await received(dev.id)).toEqual(["post-1", "thread-1", "post-1"]);
     expect(await received(lead.id)).toEqual(["page-9", "post-1"]);
     expect(await received(helper.id)).toEqual([]);
     const [run] = await cradle.triggers.runs(
@@ -554,6 +658,10 @@ describe("IntegrationService", () => {
       type: "unknown sender",
       externalUserId: "u2",
       objectRef: "post-1",
+    });
+    expect(run?.log).toContainEqual({
+      type: "not owned",
+      objectRef: "page-10",
     });
 
     await cradle.scopes.setDefaultAgent(team.id, helper.id);
@@ -571,7 +679,12 @@ describe("IntegrationService", () => {
 
     await cradle.agents.revive(dev.id);
     await receive({ secret: "org-token", events: [event("post-1")] });
-    expect(await received(dev.id)).toEqual(["post-1", "post-1"]);
+    expect(await received(dev.id)).toEqual([
+      "post-1",
+      "thread-1",
+      "post-1",
+      "post-1",
+    ]);
   });
 
   it("routes GitHub events to the agent that opened the PR, or the default agent", async () => {

@@ -1,5 +1,8 @@
 import * as z from "zod";
 
+import { ScopeId } from "@/definitions/scope.defn";
+import { SecretKey } from "@/definitions/secret.defn";
+
 export const INTEGRATION_FIELD_MAX_LENGTH = 200;
 export const INTEGRATION_EVENTS_MAX = 100;
 
@@ -15,6 +18,7 @@ export type ExternalUser = z.infer<typeof ExternalUser>;
 export const ExternalEvent = z.object({
   externalUser: ExternalUser,
   objectRef: Field,
+  parentRef: Field.exactOptional(),
   kind: Field,
   mention: z.boolean().exactOptional(),
   human: z.object({ userId: z.string(), name: z.string() }).exactOptional(),
@@ -46,9 +50,15 @@ export const IntegrationDto = z.object({
     .nullable(),
   credentialDescription: z.string(),
   signingSecret: z
-    .object({ key: z.string(), scopeId: z.string(), valueSet: z.boolean() })
+    .object({
+      key: z.string(),
+      scopeId: z.string(),
+      valueSet: z.boolean(),
+      recorded: z.boolean(),
+    })
     .nullable(),
   signingSecretDescription: z.string().nullable(),
+  signingSecretIgnoredAt: z.date().nullable(),
   allowUnknownSenders: z.boolean(),
   handlers: z.array(IntegrationHandlerDto),
   tools: z.array(z.object({ name: z.string(), description: z.string() })),
@@ -79,3 +89,30 @@ export const ExternalIdentityDto = z.object({
   user: z.object({ id: z.string(), name: z.string() }),
 });
 export type ExternalIdentityDto = z.infer<typeof ExternalIdentityDto>;
+
+export const IntegrationKindDto = z.object({
+  kind: z.string(),
+  name: z.string(),
+  credentialDescription: z.string(),
+  signingSecretDescription: z.string().nullable(),
+});
+export type IntegrationKindDto = z.infer<typeof IntegrationKindDto>;
+
+export const IntegrationRef = z.object({ integrationId: z.uuid() });
+
+const SecretKeyChoice = SecretKey.nullable();
+
+export const IntegrationCreateInput = z.object({
+  scopeId: ScopeId,
+  kind: z.string(),
+  credentialKey: SecretKeyChoice,
+  signingSecretKey: SecretKeyChoice,
+});
+export type IntegrationCreateInput = z.infer<typeof IntegrationCreateInput>;
+
+export const IntegrationUpdateInput = z.object({
+  integrationId: z.uuid(),
+  credentialKey: SecretKeyChoice.optional(),
+  signingSecretKey: SecretKeyChoice.optional(),
+});
+export type IntegrationUpdateInput = z.infer<typeof IntegrationUpdateInput>;

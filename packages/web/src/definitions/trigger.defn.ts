@@ -153,6 +153,12 @@ export const TriggerLogEntry = z.discriminatedUnion("type", [
     handle: z.string().optional(),
     objectRef: z.string(),
   }),
+  z.object({ type: z.literal("not owned"), objectRef: z.string() }),
+  z.object({
+    type: z.literal("signing secret"),
+    outcome: z.enum(["recorded", "already set", "not recorded in a test"]),
+    key: z.string().exactOptional(),
+  }),
 ]);
 export type TriggerLogEntry = z.infer<typeof TriggerLogEntry>;
 

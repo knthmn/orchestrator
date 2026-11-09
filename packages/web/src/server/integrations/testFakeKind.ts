@@ -22,6 +22,7 @@ export const fakeKind: IntegrationKind = {
           }
           return {
             events: body.events,
+            ...(body.signingSecret === undefined ? {} : { signingSecret: body.signingSecret }),
             state: {
               seen: (integration.state?.seen ?? 0) + body.events.length,
               signingSecret: integration.signingSecret ?? null,

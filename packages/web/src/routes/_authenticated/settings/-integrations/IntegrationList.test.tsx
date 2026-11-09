@@ -21,6 +21,8 @@ const fake = vi.hoisted(() => ({
       setAllowUnknownSenders: vi.fn(),
       addIdentity: vi.fn(),
       removeIdentity: vi.fn(),
+      revealSigningSecret: vi.fn(),
+      resetSigningSecret: vi.fn(),
     },
   },
 }));
@@ -79,6 +81,7 @@ const integration: IntegrationDto = {
   credentialDescription: "Token of the fake service",
   signingSecret: null,
   signingSecretDescription: null,
+  signingSecretIgnoredAt: null,
   allowUnknownSenders: false,
   handlers: [
     {
@@ -103,6 +106,7 @@ describe("IntegrationList", () => {
         integrations={[integration]}
         scopes={scopes}
         identities={[]}
+        onAction={vi.fn()}
       />,
     );
     const team = screen.getByRole("region", { name: "Team" });
@@ -113,11 +117,126 @@ describe("IntegrationList", () => {
     expect(screen.queryByRole("region", { name: "Organization" })).toBeNull();
   });
 
+  it("offers edit and delete, and shows the signing secret on request", async () => {
+    const user = userEvent.setup();
+    const onAction = vi.fn();
+    fake.client.integrations.revealSigningSecret.mockResolvedValue({
+      key: "fake-signing",
+      value: "secret_abc",
+    });
+    renderWithProviders(
+      <IntegrationList
+        integrations={[
+          {
+            ...integration,
+            signingSecret: {
+              key: "fake-signing",
+              scopeId: ROOT_ID,
+              valueSet: true,
+              recorded: true,
+            },
+            signingSecretDescription: "Signing secret of the fake service",
+          },
+        ]}
+        scopes={scopes}
+        identities={[]}
+        onAction={onAction}
+      />,
+    );
+    const team = screen.getByRole("region", { name: "Team" });
+    expect(team).toHaveTextContent("Signing secret fake-signing");
+    expect(team).not.toHaveTextContent("secret_abc");
+    await user.click(
+      within(team).getByRole("button", {
+        name: "Show the signing secret of Fake",
+      }),
+    );
+    expect(await within(team).findByText("secret_abc")).toBeVisible();
+    await user.click(
+      within(team).getByRole("button", {
+        name: "Hide the signing secret of Fake",
+      }),
+    );
+    expect(team).not.toHaveTextContent("secret_abc");
+    expect(
+      fake.client.integrations.revealSigningSecret.mock.calls[0]?.[0],
+    ).toEqual({ integrationId: "i1" });
+
+    await user.click(
+      screen.getByRole("button", { name: "Edit the Fake integration" }),
+    );
+    await user.click(
+      screen.getByRole("button", { name: "Delete the Fake integration" }),
+    );
+    expect(onAction.mock.calls.map(([action]) => action as string)).toEqual([
+      "edit",
+      "delete",
+    ]);
+  });
+
+  it("says when a new signing secret was ignored, and resets it", async () => {
+    const user = userEvent.setup();
+    fake.client.integrations.resetSigningSecret
+      .mockRejectedValueOnce(
+        new ORPCError("SIGNING_SECRET_SHARED", {
+          defined: true,
+          status: 409,
+          data: { kind: "other" },
+        }),
+      )
+      .mockResolvedValueOnce(undefined);
+    renderWithProviders(
+      <IntegrationList
+        integrations={[
+          {
+            ...integration,
+            signingSecret: {
+              key: "fake-signing",
+              scopeId: ROOT_ID,
+              valueSet: true,
+              recorded: false,
+            },
+            signingSecretDescription: "Signing secret of the fake service",
+            signingSecretIgnoredAt: new Date("2026-11-07T10:00:00Z"),
+          },
+        ]}
+        scopes={scopes}
+        identities={[]}
+        onAction={vi.fn()}
+      />,
+    );
+    expect(
+      screen.getByText(/The service sent a new signing secret on/),
+    ).toBeVisible();
+    expect(screen.queryByRole("button", { name: /^Show/ })).toBeNull();
+    await user.click(
+      screen.getByRole("button", { name: "Reset signing secret of Fake" }),
+    );
+    await user.click(screen.getByRole("button", { name: "Reset" }));
+    expect(
+      await screen.findByText(/Another integration uses this secret/),
+    ).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Reset" }));
+    await waitFor(() => {
+      expect(fake.client.integrations.resetSigningSecret).toHaveBeenCalledTimes(
+        2,
+      );
+    });
+    expect(
+      fake.client.integrations.resetSigningSecret.mock.calls[1]?.[0],
+    ).toEqual({ integrationId: "i1" });
+  });
+
   it("says when there are none", () => {
     renderWithProviders(
-      <IntegrationList integrations={[]} scopes={scopes} identities={[]} />,
+      <IntegrationList
+        integrations={[]}
+        scopes={scopes}
+        identities={[]}
+        onAction={vi.fn()}
+      />,
     );
-    expect(screen.getByText("No integrations yet.")).toBeInTheDocument();
+    expect(screen.getByText(/No integrations yet\./)).toBeInTheDocument();
   });
 
   it("toggles unknown senders and manages people per kind", async () => {
@@ -142,6 +261,7 @@ describe("IntegrationList", () => {
         integrations={[integration]}
         scopes={scopes}
         identities={[alex]}
+        onAction={vi.fn()}
       />,
     );
 

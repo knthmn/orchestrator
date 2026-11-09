@@ -1,13 +1,18 @@
 import type { TSchema } from "@earendil-works/pi-ai";
 
-import type { TriggerSchedule } from "@/definitions/trigger.defn";
+import {
+  type TriggerSchedule,
+  WEBHOOK_RATE_MAX_PER_HOUR,
+} from "@/definitions/trigger.defn";
 import { githubKind } from "@/server/integrations/github";
+import { notionKind } from "@/server/integrations/notionKind";
 
 export type InboundHandlerSpec = {
   name: string;
   type: "webhook" | "schedule";
   schedule?: TriggerSchedule | undefined;
   purpose: string;
+  maxRequestsPerHour?: number | undefined;
   source: string;
 };
 
@@ -32,7 +37,7 @@ export type IntegrationKind = {
 const NAME = /^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$/;
 const HANDLER_NAME = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
 
-export const builtInKinds: IntegrationKind[] = [githubKind];
+export const builtInKinds: IntegrationKind[] = [notionKind, githubKind];
 
 export function checkKinds(kinds: IntegrationKind[]): IntegrationKind[] {
   const seen = new Set<string>();
@@ -46,6 +51,15 @@ export function checkKinds(kinds: IntegrationKind[]): IntegrationKind[] {
       if (!HANDLER_NAME.test(handler.name) || handlers.has(handler.name)) {
         throw new Error(
           `Invalid or repeated handler ${handler.name} of integration kind ${kind.kind}`,
+        );
+      }
+      if (
+        handler.maxRequestsPerHour !== undefined &&
+        (handler.maxRequestsPerHour < 1 ||
+          handler.maxRequestsPerHour > WEBHOOK_RATE_MAX_PER_HOUR)
+      ) {
+        throw new Error(
+          `The handler ${handler.name} of ${kind.kind} has an invalid request limit`,
         );
       }
       if (handler.type === "schedule" && handler.schedule === undefined) {

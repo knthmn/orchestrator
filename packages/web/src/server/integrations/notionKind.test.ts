@@ -1,0 +1,457 @@
+import { createHmac } from "node:crypto";
+
+import { asValue } from "awilix";
+import { and, asc, eq, isNotNull } from "drizzle-orm";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+
+import type { Cradle } from "@/server/cradle";
+import { agentTable } from "@/server/database/agent.schema";
+import { userTable } from "@/server/database/auth.schema";
+import {
+  externalIdentityTable,
+  integrationObjectTable,
+  integrationTable,
+} from "@/server/database/integration.schema";
+import { deskMessageTable } from "@/server/database/message.schema";
+import { scopeTable } from "@/server/database/scope.schema";
+import { secretTable } from "@/server/database/secret.schema";
+import { triggerTable } from "@/server/database/trigger.schema";
+import { newAgentProcess } from "@/server/testAgents";
+import { useTestDependencies } from "@/server/testUtils";
+
+import { NOTION_PAGE_MARKDOWN_MAX, notionKind } from "./notionKind";
+
+const BOT = "bbbbbbbb-0000-0000-0000-000000000000";
+const ANN = "aaaaaaaa-0000-0000-0000-000000000000";
+const PAGE = "11111111-2222-3333-4444-555555555555";
+const OTHER_PAGE = "99999999-2222-3333-4444-555555555555";
+const DISCUSSION = "dddddddd-0000-0000-0000-000000000001";
+const NEW_DISCUSSION = "dddddddd-0000-0000-0000-000000000002";
+const SIGNING = "secret_verification";
+
+type Call = { method: string; path: string; body: unknown };
+
+describe("notion integration", () => {
+  const { getContainer } = useTestDependencies();
+  const processes: ReturnType<typeof newAgentProcess>[] = [];
+  const calls: Call[] = [];
+  let comments: Record<string, unknown> = {};
+  let markdown = "# Plan";
+
+  afterEach(async () => {
+    calls.length = 0;
+    comments = {};
+    markdown = "# Plan";
+    await Promise.all(processes.splice(0).map((process) => process.close()));
+    const { database } = getContainer().cradle;
+    await database.delete(triggerTable).where(isNotNull(triggerTable.id));
+    await database
+      .delete(integrationTable)
+      .where(isNotNull(integrationTable.id));
+    await database.delete(secretTable).where(isNotNull(secretTable.id));
+    await database
+      .update(scopeTable)
+      .set({ defaultAgentId: null })
+      .where(isNotNull(scopeTable.id));
+    await database.delete(agentTable).where(isNotNull(agentTable.id));
+    await database.delete(scopeTable).where(isNotNull(scopeTable.parentId));
+    await database
+      .delete(externalIdentityTable)
+      .where(isNotNull(externalIdentityTable.kind));
+    await database.delete(userTable).where(eq(userTable.id, "user-1"));
+  });
+
+  function notion(input: string | URL | Request, init?: RequestInit) {
+    const url = new URL(input instanceof Request ? input.url : input);
+    const method = init?.method ?? "GET";
+    const path = url.pathname.replace(/^\/v1/, "") + url.search;
+    const body =
+      init?.body == null
+        ? undefined
+        : (JSON.parse(
+            typeof init.body === "string"
+              ? init.body
+              : new TextDecoder().decode(init.body as Uint8Array),
+          ) as unknown);
+    calls.push({ method, path, body });
+    const json = (value: unknown, status = 200) =>
+      Promise.resolve(Response.json(value, { status }));
+    if (path === "/users/me") return json({ id: BOT });
+    if (path === `/users/${ANN}`) return json({ id: ANN, name: "Ann" });
+    if (path.startsWith("/comments/")) {
+      const comment = comments[path.slice("/comments/".length)];
+      return comment === undefined
+        ? json({ message: "not found" }, 404)
+        : json(comment);
+    }
+    if (method === "POST" && path === "/comments") {
+      const request = body as { discussion_id?: string };
+      return json({
+        id: "c-new",
+        discussion_id: request.discussion_id ?? NEW_DISCUSSION,
+        parent: { type: "page_id", page_id: PAGE },
+      });
+    }
+    if (method === "POST" && path === "/pages") {
+      return json({ id: PAGE, url: "https://www.notion.so/plan" });
+    }
+    if (path === `/pages/${PAGE}/markdown?markdown_version=v2`) {
+      return json({ markdown, truncated: false });
+    }
+    if (path.startsWith("/pages/") && method === "GET") {
+      return json({
+        id: path.slice(7),
+        url: "https://www.notion.so/plan",
+        properties: {
+          Name: { type: "title", title: [{ plain_text: "Plan" }] },
+          Status: { type: "status", status: { name: "Doing" } },
+        },
+      });
+    }
+    if (method === "PATCH") return json({ object: "page_markdown" });
+    return json({ message: `unexpected ${method} ${path}` }, 500);
+  }
+
+  function newProcess(): Cradle {
+    const process = newAgentProcess(getContainer().cradle, {
+      integrationKinds: asValue([notionKind]),
+    });
+    processes.push(process);
+    const fetch = vi.fn(notion) as unknown as typeof globalThis.fetch;
+    process.cradle.integrations.fetch = fetch;
+    process.cradle.triggers.fetch = fetch;
+    return process.cradle;
+  }
+
+  async function setup(cradle: Cradle) {
+    const lead = (await cradle.agents.rootDefault())._unsafeUnwrap();
+    const root = await cradle.scopes.root();
+    const team = (
+      await cradle.scopes.create({ parentId: root.id, name: "Team" })
+    )._unsafeUnwrap();
+    const dev = (
+      await cradle.agents.create({
+        name: "Dev",
+        role: "",
+        instructions: "",
+        tier: "medium",
+        scopeId: team.id,
+      })
+    )._unsafeUnwrap();
+    const token = (
+      await cradle.secrets.create({
+        key: "notion",
+        description: "",
+        agentIds: [],
+      })
+    )._unsafeUnwrap();
+    await cradle.secrets.setValue(token.id, "ntn_token");
+    const integration = (
+      await cradle.integrations.create({
+        scopeId: root.id,
+        kind: "notion",
+        credentialKey: "notion",
+      })
+    )._unsafeUnwrap();
+    const [dto] = await cradle.integrations.list("https://app.test");
+    const hook = dto?.handlers[0]?.webhookUrl?.split("/").at(-1) ?? "";
+    const receive = async (payload: unknown, signature?: string) => {
+      const text = JSON.stringify(payload);
+      const body = new TextEncoder().encode(text);
+      const sign =
+        signature ??
+        `sha256=${createHmac("sha256", SIGNING).update(text).digest("hex")}`;
+      return (
+        await cradle.webhooks.receive({
+          token: hook,
+          method: "POST",
+          query: "",
+          headers: [
+            ["content-type", "application/json"],
+            ["x-notion-signature", sign],
+          ],
+          contentLength: body.byteLength,
+          body: new Response(body).body,
+        })
+      )._unsafeUnwrap();
+    };
+    return { lead, dev, root, integration, receive };
+  }
+
+  async function identifyAnn(cradle: Cradle) {
+    const now = new Date();
+    await cradle.database.insert(userTable).values({
+      id: "user-1",
+      name: "Ann",
+      email: "ann@example.com",
+      emailVerified: true,
+      createdAt: now,
+      updatedAt: now,
+    });
+    await cradle.integrations.addIdentity("user-1", {
+      kind: "notion",
+      externalUserId: ANN,
+    });
+  }
+
+  const received = async (cradle: Cradle, agentId: string) =>
+    (
+      await cradle.database
+        .select()
+        .from(deskMessageTable)
+        .where(eq(deskMessageTable.recipientAgentId, agentId))
+        .orderBy(asc(deskMessageTable.id))
+    ).flatMap((row) =>
+      row.sender.type === "external"
+        ? [
+            {
+              objectRef: row.sender.objectRef,
+              kind: row.sender.eventKind,
+              content: row.text,
+            },
+          ]
+        : [],
+    );
+
+  const commentEvent = (id: string, authorType = "person") => ({
+    type: "comment.created",
+    entity: { id, type: "comment" },
+    authors: [{ id: authorType === "bot" ? BOT : ANN, type: authorType }],
+    data: { page_id: PAGE, parent: { id: PAGE, type: "page" } },
+  });
+
+  it("accepts only page and discussion references as objects", () => {
+    const pattern = notionKind.objectRef?.pattern;
+    expect(pattern?.test("page:11111111-2222-4333-8444-555555555555")).toBe(
+      true,
+    );
+    expect(pattern?.test("11111111222243338444555555555555")).toBe(false);
+    expect(
+      pattern?.test(
+        "https://app.notion.com/p/11111111222243338444555555555555",
+      ),
+    ).toBe(false);
+  });
+
+  it("records the verification token and refuses unsigned events", async () => {
+    const cradle = newProcess();
+    const { integration, receive, lead } = await setup(cradle);
+
+    const [trigger] = await cradle.triggers.forIntegrations([integration.id]);
+    expect(trigger?.webhook?.maxRequestsPerHour).toBe(3600);
+    await receive({ verification_token: SIGNING }, "");
+    expect(
+      (await cradle.integrations.revealSigningSecret(integration.id)).isOk(),
+    ).toBe(true);
+    await receive({ verification_token: "secret_other" }, "");
+    expect(
+      (
+        await cradle.integrations.revealSigningSecret(integration.id)
+      )._unsafeUnwrap(),
+    ).toEqual({ key: "notion-signing", value: SIGNING });
+    const ignored = async () =>
+      (await cradle.integrations.list("https://app.test"))[0]
+        ?.signingSecretIgnoredAt;
+    expect(await ignored()).toBeInstanceOf(Date);
+    expect(
+      (await cradle.integrations.resetSigningSecret(integration.id)).isOk(),
+    ).toBe(true);
+    expect(await ignored()).toBeNull();
+    await receive({ verification_token: "secret_other" }, "");
+    expect(
+      (
+        await cradle.integrations.revealSigningSecret(integration.id)
+      )._unsafeUnwrap(),
+    ).toEqual({ key: "notion-signing", value: "secret_other" });
+    await cradle.integrations.resetSigningSecret(integration.id);
+    await receive({ verification_token: SIGNING }, "");
+
+    comments = {
+      c1: {
+        id: "c1",
+        discussion_id: DISCUSSION,
+        created_by: { id: ANN },
+        rich_text: [{ type: "text", plain_text: "hello" }],
+      },
+    };
+    expect(await receive(commentEvent("c1"), "sha256=bad")).toMatchObject({
+      status: 401,
+    });
+    const forged = createHmac("sha256", "another secret")
+      .update(JSON.stringify(commentEvent("c1")))
+      .digest("hex");
+    expect(await receive(commentEvent("c1"), `sha256=${forged}`)).toMatchObject(
+      { status: 401 },
+    );
+    expect(await received(cradle, lead.id)).toEqual([]);
+  });
+
+  it("wakes the agent that created a page or thread, and ignores its own posts", async () => {
+    const cradle = newProcess();
+    const { lead, dev, integration, receive } = await setup(cradle);
+    await identifyAnn(cradle);
+    await receive({ verification_token: SIGNING }, "");
+
+    const created = await cradle.integrations.callTool(
+      dev,
+      "notion",
+      "create_page",
+      {
+        parent: "https://www.notion.so/Team-0123456789abcdef0123456789abcdef",
+        title: "Plan",
+        markdown: "# Plan",
+      },
+    );
+    expect(created._unsafeUnwrap().owned).toEqual([`page:${PAGE}`]);
+    expect(calls.at(-1)).toEqual({
+      method: "POST",
+      path: "/pages",
+      body: {
+        parent: { page_id: "01234567-89ab-cdef-0123-456789abcdef" },
+        properties: { title: { title: [{ text: { content: "Plan" } }] } },
+        markdown: "# Plan",
+        markdown_version: "v2",
+      },
+    });
+
+    comments = {
+      c1: {
+        id: "c1",
+        discussion_id: DISCUSSION,
+        created_by: { id: ANN },
+        rich_text: [{ type: "text", plain_text: "Looks good" }],
+      },
+      c2: {
+        id: "c2",
+        discussion_id: DISCUSSION,
+        created_by: { id: ANN },
+        rich_text: [
+          {
+            type: "mention",
+            plain_text: "@Bot",
+            mention: { type: "user", user: { id: BOT } },
+          },
+          { type: "text", plain_text: " help" },
+        ],
+      },
+    };
+    await receive(commentEvent("c1"));
+    await receive(commentEvent("c-bot", "bot"));
+    await receive({
+      type: "page.content_updated",
+      entity: { id: PAGE, type: "page" },
+      authors: [{ id: ANN, type: "person" }],
+    });
+    await receive({
+      type: "page.content_updated",
+      entity: { id: OTHER_PAGE, type: "page" },
+      authors: [{ id: ANN, type: "person" }],
+    });
+    await receive({
+      type: "page.content_updated",
+      entity: { id: PAGE, type: "page" },
+      authors: [{ id: BOT, type: "bot" }],
+    });
+    await receive(commentEvent("c2"));
+
+    const devMessages = await received(cradle, dev.id);
+    expect(devMessages.map(({ objectRef, kind }) => [objectRef, kind])).toEqual(
+      [
+        [`discussion:${DISCUSSION}`, "comment"],
+        [`page:${PAGE}`, "page.content_updated"],
+      ],
+    );
+    expect(devMessages[0]?.content).toContain("Looks good");
+    expect(devMessages[0]?.content).toContain("On page Plan");
+    expect(devMessages[1]?.content).toBe(
+      "Ann edited page Plan https://www.notion.so/plan",
+    );
+    expect(await received(cradle, lead.id)).toEqual([
+      expect.objectContaining({
+        objectRef: `discussion:${DISCUSSION}`,
+        content: expect.stringContaining("@Bot help") as unknown,
+      }),
+    ]);
+
+    await cradle.integrations.callTool(dev, "notion", "comment", {
+      page: PAGE,
+      body: "[dev] [dev] Thanks",
+    });
+    expect(calls.at(-1)?.body).toEqual({
+      parent: { page_id: PAGE },
+      markdown: "[dev] Thanks",
+      markdown_version: "v2",
+    });
+    await cradle.integrations.callTool(lead, "notion", "comment", {
+      discussion: `discussion:${NEW_DISCUSSION}`,
+      body: "Agreed",
+    });
+    expect(calls.at(-1)?.body).toEqual({
+      discussion_id: NEW_DISCUSSION,
+      markdown: "[lead] Agreed",
+      markdown_version: "v2",
+    });
+    expect(
+      await cradle.database
+        .select({ agentId: integrationObjectTable.agentId })
+        .from(integrationObjectTable)
+        .where(
+          and(
+            eq(integrationObjectTable.integrationId, integration.id),
+            eq(
+              integrationObjectTable.objectRef,
+              `discussion:${NEW_DISCUSSION}`,
+            ),
+          ),
+        ),
+    ).toEqual([{ agentId: dev.id }]);
+  });
+
+  it("reads and edits pages", async () => {
+    const cradle = newProcess();
+    const { dev } = await setup(cradle);
+    markdown = "x".repeat(NOTION_PAGE_MARKDOWN_MAX + 5);
+    const read = (
+      await cradle.integrations.callTool(dev, "notion", "read_page", {
+        page: `page:${PAGE}`,
+      })
+    )._unsafeUnwrap().result as { markdown: string; note?: string };
+    expect(read).toMatchObject({
+      page: `page:${PAGE}`,
+      title: "Plan",
+      properties: { Status: "Doing" },
+    });
+    expect(read.markdown.length).toBe(NOTION_PAGE_MARKDOWN_MAX);
+    expect(read.note).toBeDefined();
+
+    await cradle.integrations.callTool(dev, "notion", "update_page", {
+      page: PAGE,
+      edits: [{ old: "a", new: "b" }],
+    });
+    expect(calls.at(-1)).toEqual({
+      method: "PATCH",
+      path: `/pages/${PAGE}/markdown`,
+      body: {
+        type: "update_content",
+        update_content: { content_updates: [{ old_str: "a", new_str: "b" }] },
+        markdown_version: "v2",
+      },
+    });
+    await cradle.integrations.callTool(dev, "notion", "set_properties", {
+      page: PAGE,
+      properties: { Status: { status: { name: "Review" } } },
+    });
+    expect(calls.at(-1)).toEqual({
+      method: "PATCH",
+      path: `/pages/${PAGE}`,
+      body: { properties: { Status: { status: { name: "Review" } } } },
+    });
+    expect(
+      (
+        await cradle.integrations.callTool(dev, "notion", "update_page", {
+          page: PAGE,
+        })
+      )._unsafeUnwrapErr(),
+    ).toContain("Give exactly one of edits or replace.");
+  });
+});

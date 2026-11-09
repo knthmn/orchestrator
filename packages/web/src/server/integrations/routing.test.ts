@@ -27,6 +27,7 @@ function route(input: Partial<RouteInput>) {
     integration: { agentId: null, scopeId: "root", allowUnknownSenders: false },
     known: true,
     mention: false,
+    ownedOnly: false,
     owner: undefined,
     scopes,
     agents,
@@ -93,5 +94,29 @@ describe("routeEvent", () => {
         scopes: scopes.map((scope) => ({ ...scope, defaultAgentId: null })),
       }),
     ).toEqual({ type: "no receiver" });
+  });
+
+  it("drops owned-only events that no agent owns", () => {
+    expect(route({ ownedOnly: true })).toEqual({ type: "not owned" });
+    expect(route({ ownedOnly: true, owner: agents.get("dev") })).toEqual({
+      type: "agent",
+      agentId: "dev",
+    });
+    expect(route({ ownedOnly: true, mention: true })).toEqual({
+      type: "agent",
+      agentId: "lead",
+    });
+    expect(
+      route({
+        ownedOnly: true,
+        known: false,
+        owner: agents.get("dev"),
+        integration: {
+          agentId: null,
+          scopeId: "root",
+          allowUnknownSenders: true,
+        },
+      }),
+    ).toEqual({ type: "not owned" });
   });
 });

@@ -16,5 +16,29 @@
     "comment": "Logs a trigger ID and the error of a run; handler errors are redacted before they are stored.",
     "false_positive": true,
     "ignored_at": "2026-11-01T14:10:00Z"
+  },
+  "b235393c89e7e7f86a846d09718f6baf_0": {
+    "author": "coordinator",
+    "comment": "NO_SECRET is the select value for 'no secret chosen', not a secret.",
+    "false_positive": true,
+    "ignored_at": "2026-11-09T05:00:00Z"
+  },
+  "885880856004f0beec7d2c465bbb00d7_0": {
+    "author": "coordinator",
+    "comment": "Compares a select value with the NO_SECRET placeholder, not a secret.",
+    "false_positive": true,
+    "ignored_at": "2026-11-09T05:00:00Z"
+  },
+  "885880856004f0beec7d2c465bbb00d7_1": {
+    "author": "coordinator",
+    "comment": "Compares a select value with the NO_SECRET placeholder, not a secret.",
+    "false_positive": true,
+    "ignored_at": "2026-11-09T05:00:00Z"
+  },
+  "75e449052754f79e29c1fef970d61f60_0": {
+    "author": "coordinator",
+    "comment": "Validates the type and length of a signing secret that a handler returns; it is not compared with a stored secret.",
+    "false_positive": true,
+    "ignored_at": "2026-11-09T05:00:00Z"
   }
 }

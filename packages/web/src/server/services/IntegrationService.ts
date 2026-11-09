@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 
-import { and, asc, desc, eq, inArray, isNull } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, ne, or } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { err, ok, type Result } from "neverthrow";
 
@@ -181,38 +181,36 @@ export class IntegrationService {
     return this.get(id);
   }
 
-  async setCredential(
+  async update(
     id: string,
-    credentialKey: string | null,
+    changes: {
+      credentialKey?: string | null | undefined;
+      signingSecretKey?: string | null | undefined;
+    },
   ): Promise<Result<IntegrationRow, IntegrationError>> {
     const existing = await this.get(id);
     if (existing.isErr()) return existing;
-    const credential = await this.#credentialId(
-      existing.value.scopeId,
-      credentialKey,
-    );
+    const { scopeId } = existing.value;
+    const credential =
+      changes.credentialKey === undefined
+        ? ok(existing.value.credentialSecretId)
+        : await this.#credentialId(scopeId, changes.credentialKey);
     if (credential.isErr()) return err(credential.error);
+    const signing =
+      changes.signingSecretKey === undefined
+        ? ok(existing.value.signingSecretId)
+        : await this.#credentialId(scopeId, changes.signingSecretKey);
+    if (signing.isErr()) return err(signing.error);
     await this.deps.database
       .update(integrationTable)
-      .set({ credentialSecretId: credential.value, updatedAt: new Date() })
-      .where(eq(integrationTable.id, id));
-    return this.get(id);
-  }
-
-  async setSigningSecret(
-    id: string,
-    signingSecretKey: string | null,
-  ): Promise<Result<IntegrationRow, IntegrationError>> {
-    const existing = await this.get(id);
-    if (existing.isErr()) return existing;
-    const signingSecret = await this.#credentialId(
-      existing.value.scopeId,
-      signingSecretKey,
-    );
-    if (signingSecret.isErr()) return err(signingSecret.error);
-    await this.deps.database
-      .update(integrationTable)
-      .set({ signingSecretId: signingSecret.value, updatedAt: new Date() })
+      .set({
+        credentialSecretId: credential.value,
+        signingSecretId: signing.value,
+        ...(signing.value === existing.value.signingSecretId
+          ? {}
+          : { signingSecretIgnoredAt: null, signingSecretRecordedAt: null }),
+        updatedAt: new Date(),
+      })
       .where(eq(integrationTable.id, id));
     return this.get(id);
   }
@@ -339,6 +337,139 @@ export class IntegrationService {
     if (integration.signingSecretId === null) return undefined;
     const secret = await this.deps.secrets.valueOf(integration.signingSecretId);
     return secret?.value ?? undefined;
+  }
+
+  async recordSigningSecret(
+    integration: Pick<
+      TriggerIntegration,
+      "id" | "kind" | "scopeId" | "signingSecretId"
+    >,
+    value: string,
+  ): Promise<
+    Result<{ outcome: "recorded" | "already set"; key: string }, string>
+  > {
+    const { secrets } = this.deps;
+    if (integration.signingSecretId !== null) {
+      const current = await secrets.valueOf(integration.signingSecretId);
+      if (current !== undefined) {
+        if (current.value !== null) {
+          await this.deps.database
+            .update(integrationTable)
+            .set({ signingSecretIgnoredAt: new Date() })
+            .where(eq(integrationTable.id, integration.id));
+          return ok({ outcome: "already set", key: current.key });
+        }
+        const set = await secrets.setValue(integration.signingSecretId, value);
+        if (set.isErr()) {
+          return err(
+            "The signing secret sent by the service is not a valid value.",
+          );
+        }
+        await this.deps.database
+          .update(integrationTable)
+          .set({
+            signingSecretIgnoredAt: null,
+            signingSecretRecordedAt: set.value.valueSetAt,
+          })
+          .where(eq(integrationTable.id, integration.id));
+        return ok({ outcome: "recorded", key: current.key });
+      }
+    }
+    let key = `${integration.kind}-signing`;
+    for (
+      let n = 2;
+      (await secrets.find(integration.scopeId, key)).isOk();
+      n++
+    ) {
+      key = `${integration.kind}-signing-${String(n)}`;
+    }
+    const created = await secrets.create({
+      scopeId: integration.scopeId,
+      key,
+      description: `Signing secret of the ${this.kind(integration.kind)?.name ?? integration.kind} integration, sent by the service`,
+      agentIds: [],
+    });
+    if (created.isErr()) return err("The signing secret could not be stored.");
+    const set = await secrets.setValue(created.value.id, value);
+    if (set.isErr()) {
+      await secrets.delete(created.value.id);
+      return err(
+        "The signing secret sent by the service is not a valid value.",
+      );
+    }
+    await this.deps.database
+      .update(integrationTable)
+      .set({
+        signingSecretId: created.value.id,
+        signingSecretIgnoredAt: null,
+        signingSecretRecordedAt: set.value.valueSetAt,
+        updatedAt: new Date(),
+      })
+      .where(eq(integrationTable.id, integration.id));
+    return ok({ outcome: "recorded", key });
+  }
+
+  async resetSigningSecret(
+    id: string,
+  ): Promise<
+    Result<
+      void,
+      | { type: "INTEGRATION_NOT_FOUND" }
+      | { type: "SIGNING_SECRET_NOT_SET" }
+      | { type: "SIGNING_SECRET_SHARED"; data: { kind: string } }
+    >
+  > {
+    const existing = await this.get(id);
+    if (existing.isErr()) return err({ type: "INTEGRATION_NOT_FOUND" });
+    const secretId = existing.value.signingSecretId;
+    if (secretId === null) return err({ type: "SIGNING_SECRET_NOT_SET" });
+    const [other] = await this.deps.database
+      .select({ kind: integrationTable.kind })
+      .from(integrationTable)
+      .where(
+        and(
+          ne(integrationTable.id, id),
+          or(
+            eq(integrationTable.signingSecretId, secretId),
+            eq(integrationTable.credentialSecretId, secretId),
+          ),
+        ),
+      );
+    if (other !== undefined) {
+      return err({ type: "SIGNING_SECRET_SHARED", data: { kind: other.kind } });
+    }
+    await this.deps.secrets.deleteValue(secretId);
+    await this.deps.database
+      .update(integrationTable)
+      .set({ signingSecretIgnoredAt: null, signingSecretRecordedAt: null })
+      .where(eq(integrationTable.id, id));
+    return ok(undefined);
+  }
+
+  async revealSigningSecret(
+    id: string,
+  ): Promise<
+    Result<
+      { key: string; value: string },
+      { type: "INTEGRATION_NOT_FOUND" } | { type: "SIGNING_SECRET_NOT_SET" }
+    >
+  > {
+    const existing = await this.get(id);
+    if (existing.isErr()) return err({ type: "INTEGRATION_NOT_FOUND" });
+    const { signingSecretId: secretId, signingSecretRecordedAt } =
+      existing.value;
+    if (secretId === null) return err({ type: "SIGNING_SECRET_NOT_SET" });
+    const [row] = await this.deps.database
+      .select({ valueSetAt: secretTable.valueSetAt })
+      .from(secretTable)
+      .where(eq(secretTable.id, secretId));
+    if (!recordedByServer(signingSecretRecordedAt, row?.valueSetAt ?? null)) {
+      return err({ type: "SIGNING_SECRET_NOT_SET" });
+    }
+    const secret = await this.deps.secrets.valueOf(secretId);
+    return secret?.value == null
+      ? err({ type: "SIGNING_SECRET_NOT_SET" })
+      : ok({ key: secret.key, value: secret.value });
   }
 
   async callTool(
@@ -506,7 +637,13 @@ export class IntegrationService {
   ): Promise<RoutedEvent[]> {
     if (events.length === 0) return [];
     const userIds = unique(events.map((event) => event.externalUser.id));
-    const refs = unique(events.map((event) => event.objectRef));
+    const refs = unique(
+      events.flatMap((event) =>
+        event.parentRef === undefined
+          ? [event.objectRef]
+          : [event.objectRef, event.parentRef],
+      ),
+    );
     const [identities, owners, scopes] = await Promise.all([
       this.deps.database
         .select({
@@ -546,13 +683,18 @@ export class IntegrationService {
       const identity = identities.find(
         (row) => row.externalUserId === event.externalUser.id,
       );
-      const ownerId = owners.find(
-        (row) => row.objectRef === event.objectRef,
+      const ownerId = (
+        owners.find((row) => row.objectRef === event.objectRef) ??
+        owners.find(
+          (row) =>
+            event.parentRef !== undefined && row.objectRef === event.parentRef,
+        )
       )?.agentId;
       const route = routeEvent({
         integration,
         known: identity !== undefined,
         mention: event.mention === true,
+        ownedOnly: event.ownedOnly === true,
         owner: ownerId === undefined ? undefined : agents.get(ownerId),
         scopes,
         agents,
@@ -627,8 +769,13 @@ export class IntegrationService {
                 key: signing.key,
                 scopeId: signing.scopeId,
                 valueSet: signing.valueSetAt !== null,
+                recorded: recordedByServer(
+                  integration.signingSecretRecordedAt,
+                  signing.valueSetAt,
+                ),
               },
         signingSecretDescription: kind?.signingSecret?.description ?? null,
+        signingSecretIgnoredAt: integration.signingSecretIgnoredAt,
         allowUnknownSenders: integration.allowUnknownSenders,
         handlers: (kind?.handlers ?? []).map((spec) => {
           const trigger = triggers.find(
@@ -769,4 +916,15 @@ export class IntegrationService {
 
 function unique<T>(values: T[]): T[] {
   return [...new Set(values)];
+}
+
+function recordedByServer(
+  recordedAt: Date | null,
+  valueSetAt: Date | null,
+): boolean {
+  return (
+    recordedAt !== null &&
+    valueSetAt !== null &&
+    valueSetAt.getTime() === recordedAt.getTime()
+  );
 }

@@ -5,6 +5,7 @@ import {
   INTEGRATION_EVENTS_MAX,
   INTEGRATION_FIELD_MAX_LENGTH,
 } from "@/definitions/integration.defn";
+import { SECRET_VALUE_MAX_LENGTH } from "@/definitions/secret.defn";
 import { TRIGGER_MESSAGE_MAX_LENGTH } from "@/definitions/trigger.defn";
 import {
   HandlerError,
@@ -17,14 +18,17 @@ const Field = z.string().trim().min(1).max(INTEGRATION_FIELD_MAX_LENGTH);
 const InboundEventSchema = z.strictObject({
   externalUser: z.strictObject(ExternalUser.shape),
   objectRef: Field,
+  parentRef: Field.exactOptional(),
   kind: Field,
   text: z.string().trim().min(1).max(TRIGGER_MESSAGE_MAX_LENGTH),
   mention: z.boolean().exactOptional(),
+  ownedOnly: z.boolean().exactOptional(),
 });
 export type InboundEvent = z.infer<typeof InboundEventSchema>;
 
 export type InboundResult = {
   events: InboundEvent[];
+  signingSecret: string | undefined;
   state: { value: unknown } | undefined;
   response: HandlerResponse | null;
 };
@@ -48,10 +52,22 @@ export function parseInboundResult(value: unknown): InboundResult {
       const issue = parsed.error.issues[0];
       const path = issue?.path.map(String).join(".") ?? "";
       throw new HandlerError(
-        `events[${String(index)}]${path === "" ? "" : `.${path}`}: ${issue?.message ?? "invalid"}. An event has only externalUser { id, handle?, displayName? }, objectRef, kind, text and mention?; the server chooses who receives it.`,
+        `events[${String(index)}]${path === "" ? "" : `.${path}`}: ${issue?.message ?? "invalid"}. An event has only externalUser { id, handle?, displayName? }, objectRef, parentRef?, kind, text, mention? and ownedOnly?; the server chooses who receives it.`,
       );
     }
     return parsed.data;
   });
-  return { events, ...parseStateAndResponse(value) };
+  const signingSecret =
+    "signingSecret" in value ? value.signingSecret : undefined;
+  if (
+    signingSecret !== undefined &&
+    (typeof signingSecret !== "string" ||
+      signingSecret.trim() === "" ||
+      signingSecret.length > SECRET_VALUE_MAX_LENGTH)
+  ) {
+    throw new HandlerError(
+      `signingSecret must be a string of 1 to ${String(SECRET_VALUE_MAX_LENGTH)} characters.`,
+    );
+  }
+  return { events, signingSecret, ...parseStateAndResponse(value) };
 }

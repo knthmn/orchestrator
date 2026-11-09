@@ -526,7 +526,8 @@ export class TriggerService {
               purpose: input.spec.purpose,
               signingSecretKey: null,
               maxBodyBytes: WEBHOOK_BODY_DEFAULT_BYTES,
-              maxRequestsPerHour: WEBHOOK_RATE_DEFAULT_PER_HOUR,
+              maxRequestsPerHour:
+                input.spec.maxRequestsPerHour ?? WEBHOOK_RATE_DEFAULT_PER_HOUR,
               requestCount: 0,
             });
           }
@@ -705,6 +706,7 @@ export class TriggerService {
     try {
       computed = await this.#compute(trigger, event, {
         handler: trigger.handler,
+        dryRun: false,
       });
     } catch (error) {
       this.deps.logger.error(
@@ -799,6 +801,7 @@ export class TriggerService {
           };
     const computed = await this.#compute(trigger, event, {
       handler: options.handler ?? trigger.handler,
+      dryRun: true,
     });
     return {
       messages: computed.messages,
@@ -818,10 +821,15 @@ export class TriggerService {
   async #compute(
     trigger: Trigger,
     event: HandlerEvent,
-    options: { handler: string | null },
+    options: { handler: string | null; dryRun: boolean },
   ): Promise<Computed> {
     if (trigger.integration !== null) {
-      return this.#computeInbound(trigger, trigger.integration, event);
+      return this.#computeInbound(
+        trigger,
+        trigger.integration,
+        event,
+        options.dryRun,
+      );
     }
     const slugs = trigger.targets.map((agent) => agent.slug);
     if (options.handler === null) {
@@ -904,6 +912,7 @@ export class TriggerService {
     trigger: Trigger,
     integration: TriggerIntegration,
     event: HandlerEvent,
+    dryRun: boolean,
   ): Promise<Computed> {
     const failed = (error: string, log: TriggerLogEntry[] = []): Computed => ({
       messages: [],
@@ -966,6 +975,13 @@ export class TriggerService {
         });
         continue;
       }
+      if (route.type === "not owned") {
+        log.push({
+          type: "not owned",
+          objectRef: this.redact(event.objectRef),
+        });
+        continue;
+      }
       if (route.type === "no receiver" || agent === undefined) {
         return failed(
           "No agent receives this integration's events: its scope and the scopes above it have no default agent.",
@@ -976,7 +992,7 @@ export class TriggerService {
         log.push({ type: "dropped", to: agent.slug, reason: "archived" });
         continue;
       }
-      const { text, ...external } = event;
+      const { text, ownedOnly: _ownedOnly, ...external } = event;
       messages.push({
         to: agent.slug,
         agentId: agent.id,
@@ -986,6 +1002,16 @@ export class TriggerService {
           ...(human === undefined ? {} : { human }),
         },
       });
+    }
+    if (outcome.value.signingSecret !== undefined && dryRun) {
+      log.push({ type: "signing secret", outcome: "not recorded in a test" });
+    } else if (outcome.value.signingSecret !== undefined) {
+      const recorded = await this.deps.integrations.recordSigningSecret(
+        integration,
+        outcome.value.signingSecret,
+      );
+      if (recorded.isErr()) return failed(recorded.error, log);
+      log.push({ type: "signing secret", ...recorded.value });
     }
     return {
       messages,

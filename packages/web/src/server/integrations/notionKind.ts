@@ -1,0 +1,444 @@
+import { Type } from "@earendil-works/pi-ai";
+
+import { WEBHOOK_RATE_MAX_PER_HOUR } from "@/definitions/trigger.defn";
+import type { IntegrationKind } from "@/server/integrations/kinds";
+
+const NOTION_VERSION = "2026-03-11";
+export const NOTION_PAGE_MARKDOWN_MAX = 100_000;
+
+const HELPERS = String.raw`
+const NOTION_VERSION = "${NOTION_VERSION}";
+
+function notionId(value, label) {
+  const text = String(value ?? "").trim().replace(/^[a-z_]+:/, "").split(/[?#]/)[0];
+  const match = text.replace(/-/g, "").match(/([0-9a-fA-F]{32})$/);
+  if (match === null) {
+    throw new Error("The " + label + " is not a Notion ID, reference or URL: " + String(value).slice(0, 200));
+  }
+  const hex = match[1].toLowerCase();
+  return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join("-");
+}
+
+async function api(token, method, path, body) {
+  const response = await fetch("https://api.notion.com/v1" + path, {
+    method,
+    headers: {
+      authorization: "Bearer " + token,
+      "notion-version": NOTION_VERSION,
+      ...(body === undefined ? {} : { "content-type": "application/json" }),
+    },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+  const text = await response.text();
+  let data = null;
+  try { data = text === "" ? null : JSON.parse(text); } catch { data = null; }
+  if (!response.ok) {
+    const error = new Error("Notion answered " + response.status + " to " + method + " " + path + ": " + (data?.message ?? text.slice(0, 500)));
+    error.status = response.status;
+    throw error;
+  }
+  return data;
+}
+
+function plainText(richText) {
+  return (richText ?? []).map((item) => item.plain_text ?? "").join("");
+}
+
+function titleOf(page) {
+  if (Array.isArray(page?.title)) return plainText(page.title);
+  for (const property of Object.values(page?.properties ?? {})) {
+    if (property?.type === "title") return plainText(property.title);
+  }
+  return "";
+}
+
+function propertyText(property) {
+  switch (property?.type) {
+    case "title": return plainText(property.title);
+    case "rich_text": return plainText(property.rich_text);
+    case "status": return property.status?.name ?? "";
+    case "select": return property.select?.name ?? "";
+    case "multi_select": return (property.multi_select ?? []).map((item) => item.name).join(", ");
+    case "date": return property.date === null ? "" : property.date.start + (property.date.end ? " to " + property.date.end : "");
+    case "people": return (property.people ?? []).map((person) => person.name ?? person.id).join(", ");
+    case "relation": return (property.relation ?? []).map((item) => "page:" + item.id).join(", ");
+    case "number": return property.number === null ? "" : String(property.number);
+    case "checkbox": return property.checkbox ? "yes" : "no";
+    case "url": return property.url ?? "";
+    case "email": return property.email ?? "";
+    case "phone_number": return property.phone_number ?? "";
+    case "unique_id": return property.unique_id?.number === undefined ? "" : (property.unique_id.prefix ? property.unique_id.prefix + "-" : "") + property.unique_id.number;
+    case "created_time": return property.created_time ?? "";
+    case "last_edited_time": return property.last_edited_time ?? "";
+    case "formula": {
+      const value = property.formula?.[property.formula?.type];
+      return value === null || value === undefined ? "" : typeof value === "object" ? JSON.stringify(value) : String(value);
+    }
+    default: return "";
+  }
+}
+`;
+
+const HANDLER = String.raw`${HELPERS}
+const PAGE_VERBS = {
+  "page.created": "created",
+  "page.content_updated": "edited",
+  "page.properties_updated": "changed the properties of",
+  "page.moved": "moved",
+  "page.deleted": "deleted",
+  "page.undeleted": "restored",
+  "page.locked": "locked",
+  "page.unlocked": "unlocked",
+};
+
+function hex(bytes) {
+  return Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function same(a, b) {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+async function handle(event, integration) {
+  const ok = { status: 200, body: "ok" };
+  const state = { botId: integration.state?.botId ?? null, users: { ...(integration.state?.users ?? {}) } };
+  let body;
+  try { body = event.request.json(); } catch { return { events: [], response: { status: 400, body: "invalid JSON" } }; }
+  if (typeof body?.verification_token === "string") {
+    return { events: [], signingSecret: body.verification_token, response: ok };
+  }
+  if (!integration.signingSecret) {
+    return { events: [], response: { status: 401, body: "no signing secret yet" } };
+  }
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(integration.signingSecret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const expected = "sha256=" + hex(await crypto.subtle.sign("HMAC", key, event.request.body));
+  if (!same(event.request.headers.get("x-notion-signature") ?? "", expected)) {
+    return { events: [], response: { status: 401, body: "bad signature" } };
+  }
+  const token = integration.credential;
+  if (state.botId === null) state.botId = (await api(token, "GET", "/users/me")).id;
+  const person = (body.authors ?? []).find((author) => author.type === "person" && author.id !== state.botId);
+  if (person === undefined) return { events: [], state, response: ok };
+  const userName = async (id) => {
+    if (state.users[id] !== undefined) return state.users[id];
+    let name = "";
+    try { name = (await api(token, "GET", "/users/" + id)).name ?? ""; } catch { name = ""; }
+    const ids = Object.keys(state.users);
+    if (ids.length >= 100) delete state.users[ids[0]];
+    state.users[id] = name;
+    return name;
+  };
+  const page = async (id) => {
+    try { return await api(token, "GET", "/pages/" + id); } catch (error) {
+      if (error.status === 404) return null;
+      throw error;
+    }
+  };
+  const displayName = await userName(person.id);
+  const externalUser = { id: person.id, ...(displayName === "" ? {} : { displayName }) };
+  const who = displayName === "" ? "Someone" : displayName;
+  if (body.type === "comment.created") {
+    let comment;
+    try { comment = await api(token, "GET", "/comments/" + body.entity.id); } catch (error) {
+      if (error.status === 404) return { events: [], state, response: ok };
+      throw error;
+    }
+    if (comment.created_by?.id === state.botId) return { events: [], state, response: ok };
+    const pageId = body.data?.page_id ?? comment.parent?.page_id;
+    const parent = pageId ? await page(pageId) : null;
+    const mention = (comment.rich_text ?? []).some((item) => item.type === "mention" && item.mention?.type === "user" && item.mention.user?.id === state.botId);
+    const where = parent === null ? "" : "\n\nOn page " + (titleOf(parent) || "(untitled)") + " " + parent.url;
+    return {
+      events: [{
+        externalUser,
+        objectRef: "discussion:" + comment.discussion_id,
+        ...(pageId ? { parentRef: "page:" + pageId } : {}),
+        kind: "comment",
+        text: (plainText(comment.rich_text) || "(empty comment)") + where,
+        ...(mention ? { mention: true } : {}),
+      }],
+      state,
+      response: ok,
+    };
+  }
+  const verb = PAGE_VERBS[body.type];
+  if (verb !== undefined && body.entity?.type === "page") {
+    const found = body.type === "page.deleted" ? null : await page(body.entity.id);
+    const title = found === null ? body.entity.id : (titleOf(found) || "(untitled)") + " " + found.url;
+    return {
+      events: [{
+        externalUser,
+        objectRef: "page:" + body.entity.id,
+        kind: body.type,
+        text: who + " " + verb + " page " + title,
+        ownedOnly: true,
+      }],
+      state,
+      response: ok,
+    };
+  }
+  return { events: [], state, response: ok };
+}
+`;
+
+const PAGE_PARAM = Type.String({
+  description:
+    "The page: a page reference such as page:11111111-2222-4333-8444-555555555555, a page ID or a Notion URL.",
+});
+
+function tool(source: string): string {
+  return `${HELPERS}\n${source}`;
+}
+
+export const notionKind: IntegrationKind = {
+  kind: "notion",
+  name: "Notion",
+  credential: {
+    description:
+      "Token of an internal Notion connection, with read content, update content, insert content, read comments and insert comments capabilities",
+  },
+  signingSecret: {
+    description:
+      "Verification token of the Notion webhook subscription. The server records it from Notion's first request.",
+  },
+  allowedHosts: ["api.notion.com"],
+  objectRef: {
+    pattern:
+      /^(?:page|discussion):[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/,
+    example: "page:11111111-2222-4333-8444-555555555555",
+  },
+  handlers: [
+    {
+      name: "events",
+      type: "webhook",
+      purpose: "Comment and page events from Notion",
+      maxRequestsPerHour: WEBHOOK_RATE_MAX_PER_HOUR,
+      source: HANDLER,
+    },
+  ],
+  tools: [
+    {
+      name: "comment",
+      description:
+        "Comment on a Notion page, or reply in a discussion. A comment on a page starts a discussion that you own, so replies to it wake you. Give exactly one of page or discussion.",
+      parameters: Type.Object({
+        page: Type.Optional(PAGE_PARAM),
+        discussion: Type.Optional(
+          Type.String({
+            description:
+              "The discussion to reply in, such as discussion:1a2b…, from a message or from notion_list_comments.",
+          }),
+        ),
+        body: Type.String({
+          description:
+            "The comment. Markdown with inline formatting and links only.",
+        }),
+      }),
+      source: tool(String.raw`
+async function call(args, ctx) {
+  const onPage = args.page !== undefined;
+  if (onPage === (args.discussion !== undefined)) throw new Error("Give exactly one of page or discussion.");
+  const own = "[" + ctx.sender.slug + "]";
+  let text = String(args.body).trim();
+  while (text.startsWith(own)) text = text.slice(own.length).trimStart();
+  if (text === "") throw new Error("The comment is empty.");
+  const markdown = ctx.sender.actingFor ? text + "\n\n(via assistant)" : own + " " + text;
+  const target = onPage ? { parent: { page_id: notionId(args.page, "page") } } : { discussion_id: notionId(args.discussion, "discussion") };
+  const comment = await api(ctx.credential, "POST", "/comments", { ...target, markdown, markdown_version: "v2" });
+  const discussion = "discussion:" + notionId(comment.discussion_id, "discussion");
+  if (onPage) ctx.own(discussion);
+  return {
+    comment: comment.id,
+    discussion,
+    ...(comment.parent?.page_id ? { page: "page:" + comment.parent.page_id } : {}),
+  };
+}`),
+    },
+    {
+      name: "create_page",
+      description:
+        "Create a Notion page under a page or in a data source (database). You own the new page, so comments on it wake you.",
+      parameters: Type.Object({
+        parent: Type.String({
+          description:
+            "The parent page or data source: a reference, an ID or a Notion URL.",
+        }),
+        parentType: Type.Optional(
+          Type.Union([Type.Literal("page"), Type.Literal("data_source")], {
+            description: "page (the default) or data_source.",
+          }),
+        ),
+        title: Type.String(),
+        markdown: Type.Optional(
+          Type.String({
+            description: "The page content in Notion-flavored Markdown.",
+          }),
+        ),
+        properties: Type.Optional(
+          Type.Record(Type.String(), Type.Unknown(), {
+            description:
+              "Other property values in the Notion API format, for a page in a data source.",
+          }),
+        ),
+      }),
+      source: tool(String.raw`
+async function call(args, ctx) {
+  const inSource = args.parentType === "data_source";
+  const parentId = notionId(args.parent, "parent");
+  let titleProperty = "title";
+  if (inSource) {
+    const source = await api(ctx.credential, "GET", "/data_sources/" + parentId);
+    titleProperty = Object.entries(source.properties ?? {}).find(([, value]) => value?.type === "title")?.[0] ?? "Name";
+  }
+  const page = await api(ctx.credential, "POST", "/pages", {
+    parent: inSource ? { data_source_id: parentId } : { page_id: parentId },
+    properties: { ...(args.properties ?? {}), [titleProperty]: { title: [{ text: { content: args.title } }] } },
+    ...(args.markdown === undefined ? {} : { markdown: args.markdown, markdown_version: "v2" }),
+  });
+  const ref = "page:" + notionId(page.id, "page");
+  ctx.own(ref);
+  return { page: ref, url: page.url };
+}`),
+    },
+    {
+      name: "update_page",
+      description:
+        "Edit the content of a Notion page as Markdown: search-and-replace edits, or replace the whole content. Give exactly one of edits or replace. Read the page with notion_read_page first.",
+      parameters: Type.Object({
+        page: PAGE_PARAM,
+        edits: Type.Optional(
+          Type.Array(
+            Type.Object({
+              old: Type.String({
+                description: "Text that matches the page content exactly.",
+              }),
+              new: Type.String(),
+              all: Type.Optional(
+                Type.Boolean({ description: "Replace every match." }),
+              ),
+            }),
+          ),
+        ),
+        replace: Type.Optional(
+          Type.String({
+            description: "The new full content in Notion-flavored Markdown.",
+          }),
+        ),
+      }),
+      source: tool(String.raw`
+async function call(args, ctx) {
+  if ((args.edits === undefined) === (args.replace === undefined)) throw new Error("Give exactly one of edits or replace.");
+  const id = notionId(args.page, "page");
+  const command = args.replace !== undefined
+    ? { type: "replace_content", replace_content: { new_str: args.replace } }
+    : { type: "update_content", update_content: { content_updates: args.edits.map((edit) => ({ old_str: edit.old, new_str: edit.new, ...(edit.all ? { replace_all_matches: true } : {}) })) } };
+  const result = await api(ctx.credential, "PATCH", "/pages/" + id + "/markdown", { ...command, markdown_version: "v2" });
+  return { page: "page:" + id, ...(result?.warnings?.length ? { warnings: result.warnings } : {}) };
+}`),
+    },
+    {
+      name: "set_properties",
+      description:
+        'Set property values of a Notion page, such as Status, in the Notion API format, for example { "Status": { "status": { "name": "Review" } } }.',
+      parameters: Type.Object({
+        page: PAGE_PARAM,
+        properties: Type.Record(Type.String(), Type.Unknown()),
+      }),
+      source: tool(String.raw`
+async function call(args, ctx) {
+  const id = notionId(args.page, "page");
+  await api(ctx.credential, "PATCH", "/pages/" + id, { properties: args.properties });
+  return { page: "page:" + id, updated: Object.keys(args.properties) };
+}`),
+    },
+    {
+      name: "read_page",
+      description:
+        "Read a Notion page: title, URL, property values and content as Notion-flavored Markdown.",
+      parameters: Type.Object({ page: PAGE_PARAM }),
+      source: tool(String.raw`
+async function call(args, ctx) {
+  const id = notionId(args.page, "page");
+  const page = await api(ctx.credential, "GET", "/pages/" + id);
+  const content = await api(ctx.credential, "GET", "/pages/" + id + "/markdown?markdown_version=v2");
+  const properties = {};
+  for (const [name, property] of Object.entries(page.properties ?? {})) {
+    if (property?.type !== "title") properties[name] = propertyText(property);
+  }
+  const markdown = content?.markdown ?? "";
+  const cut = markdown.length > ${NOTION_PAGE_MARKDOWN_MAX};
+  return {
+    page: "page:" + id,
+    url: page.url,
+    title: titleOf(page),
+    properties,
+    markdown: cut ? markdown.slice(0, ${NOTION_PAGE_MARKDOWN_MAX}) : markdown,
+    ...(cut ? { note: "The content is cut at ${NOTION_PAGE_MARKDOWN_MAX} characters." } : {}),
+    ...(content?.truncated ? { truncated: true, unknownBlockIds: content.unknown_block_ids ?? [] } : {}),
+  };
+}`),
+    },
+    {
+      name: "list_comments",
+      description:
+        "List the open comments on a Notion page, grouped by discussion.",
+      parameters: Type.Object({ page: PAGE_PARAM }),
+      source: tool(String.raw`
+async function call(args, ctx) {
+  const id = notionId(args.page, "page");
+  const comments = [];
+  let cursor;
+  for (let i = 0; i < 5; i++) {
+    const list = await api(ctx.credential, "GET", "/comments?block_id=" + id + "&page_size=100" + (cursor ? "&start_cursor=" + encodeURIComponent(cursor) : ""));
+    comments.push(...(list.results ?? []));
+    if (!list.has_more) break;
+    cursor = list.next_cursor;
+  }
+  const discussions = [];
+  for (const comment of comments) {
+    const ref = "discussion:" + comment.discussion_id;
+    let discussion = discussions.find((item) => item.discussion === ref);
+    if (discussion === undefined) {
+      discussion = { discussion: ref, comments: [] };
+      discussions.push(discussion);
+    }
+    discussion.comments.push({
+      author: comment.display_name?.resolved_name ?? comment.created_by?.id ?? "",
+      text: plainText(comment.rich_text),
+      createdTime: comment.created_time,
+    });
+  }
+  return { page: "page:" + id, discussions };
+}`),
+    },
+    {
+      name: "search",
+      description: "Search Notion pages and data sources by title.",
+      parameters: Type.Object({
+        query: Type.String(),
+        type: Type.Optional(
+          Type.Union([Type.Literal("page"), Type.Literal("data_source")]),
+        ),
+      }),
+      source: tool(String.raw`
+async function call(args, ctx) {
+  const found = await api(ctx.credential, "POST", "/search", {
+    query: args.query,
+    page_size: 20,
+    ...(args.type === undefined ? {} : { filter: { property: "object", value: args.type } }),
+  });
+  return {
+    results: (found.results ?? []).map((item) => ({
+      ref: item.object + ":" + item.id,
+      type: item.object,
+      title: titleOf(item),
+      url: item.url,
+    })),
+  };
+}`),
+    },
+  ],
+};
