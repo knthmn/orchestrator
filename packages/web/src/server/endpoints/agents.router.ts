@@ -20,6 +20,7 @@ const agentErrors = {
   SCOPE_NOT_FOUND: { status: 404 },
   AGENT_IS_DEFAULT: { status: 409, data: z.object({ scope: z.string() }) },
   NO_DEFAULT_AGENT: { status: 404 },
+  HAS_AGENT_INTEGRATION: { status: 409, data: z.object({ kind: z.string() }) },
 };
 
 export const agentsRouter = {

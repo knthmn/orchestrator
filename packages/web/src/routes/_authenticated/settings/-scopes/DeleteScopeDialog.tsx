@@ -54,7 +54,8 @@ export function DeleteScopeDialog({
           <AlertDialogDescription>
             <Trans>
               Only an empty scope can be deleted: without scopes below it,
-              agents (archived ones included), secrets or triggers.
+              agents (archived ones included), secrets, triggers or
+              integrations.
             </Trans>
           </AlertDialogDescription>
         </AlertDialogHeader>
@@ -63,7 +64,7 @@ export function DeleteScopeDialog({
             {notEmpty ? (
               <Trans>
                 The scope is not empty. Move its agents and secrets, delete its
-                triggers and delete the scopes below it first.
+                triggers and integrations, and delete the scopes below it first.
               </Trans>
             ) : (
               <Trans>It could not be deleted. Try again.</Trans>

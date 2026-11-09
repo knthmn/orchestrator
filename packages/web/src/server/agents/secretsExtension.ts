@@ -577,5 +577,9 @@ function secretFailure(error: SecretError): ToolExecutionResult {
       );
     case "INVALID_VALUE":
       return failure("The value is not valid.");
+    case "USED_BY_INTEGRATION":
+      return failure(
+        `The ${error.data.kind} integration uses this secret as its credential.`,
+      );
   }
 }

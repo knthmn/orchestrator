@@ -7,13 +7,14 @@ import { useRef, useState } from "react";
 import { Page, PageBackLink, PageHeader } from "@/components/page/Page";
 import { Button } from "@/components/ui/button";
 import type { TriggerDto, TriggerRunDto } from "@/definitions/trigger.defn";
+import { useRunStatusLabel } from "@/hooks/useRunStatusLabel";
 import { getI18n } from "@/lib/lingui";
 import { orpc } from "@/lib/orpc";
 
 import { ClearStateDialog } from "./-trigger/ClearStateDialog";
 import { DeleteTriggerDialog } from "./-trigger/DeleteTriggerDialog";
 import { REFRESH_MS } from "./-trigger/refresh";
-import { RunDetails, useRunStatusLabel } from "./-trigger/RunDetails";
+import { RunDetails } from "./-trigger/RunDetails";
 import {
   STARTER_HANDLER,
   TriggerForm,

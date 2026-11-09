@@ -1,11 +1,18 @@
-import { asClass, asFunction, type NameAndRegistrationPair } from "awilix";
+import {
+  asClass,
+  asFunction,
+  asValue,
+  type NameAndRegistrationPair,
+} from "awilix";
 
 import { createAgentExtensions } from "@/server/agents/agentExtensions";
 import type { Cradle } from "@/server/cradle";
+import { builtInKinds, checkKinds } from "@/server/integrations/kinds";
 import { AgentService } from "@/server/services/AgentService";
 import { AgentSessionService } from "@/server/services/AgentSessionService";
 import { DeskService } from "@/server/services/DeskService";
 import { DurableStorageService } from "@/server/services/DurableStorageService";
+import { IntegrationService } from "@/server/services/IntegrationService";
 import { MemoryService } from "@/server/services/MemoryService";
 import { MessageLogService } from "@/server/services/MessageLogService";
 import { ModelProvidersService } from "@/server/services/ModelProvidersService";
@@ -35,4 +42,6 @@ export const serviceRegistrations: NameAndRegistrationPair<Cradle> = {
   triggerScheduler: asClass(TriggerScheduler).singleton(),
   skills: asClass(SkillService).singleton(),
   webhooks: asClass(WebhookService).singleton(),
+  integrationKinds: asValue(checkKinds(builtInKinds)),
+  integrations: asClass(IntegrationService).singleton(),
 };

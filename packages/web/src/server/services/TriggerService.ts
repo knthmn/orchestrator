@@ -21,6 +21,8 @@ import {
   type TriggerDto,
   type TriggerKind,
   type TriggerResponse,
+  WEBHOOK_BODY_DEFAULT_BYTES,
+  WEBHOOK_RATE_DEFAULT_PER_HOUR,
   WEBHOOKS_MAX,
   type WebhookDto,
   type WebhookSettings,
@@ -31,7 +33,7 @@ import {
   type TriggerSchedule,
   type TriggerTestDto,
 } from "@/definitions/trigger.defn";
-import { isWithin } from "@/lib/scopeTree";
+import { isWithin, effectiveDefault } from "@/lib/scopeTree";
 import {
   checkSchedule,
   describeSchedule,
@@ -40,6 +42,7 @@ import {
 } from "@/lib/triggerSchedule";
 import type { Cradle } from "@/server/cradle";
 import { agentTable } from "@/server/database/agent.schema";
+import { integrationTable } from "@/server/database/integration.schema";
 import {
   secretTable,
   secretTriggerTable,
@@ -50,8 +53,12 @@ import {
   triggerTargetTable,
 } from "@/server/database/trigger.schema";
 import { webhookTable } from "@/server/database/webhook.schema";
+import { parseInboundResult } from "@/server/integrations/inbound";
+import type { InboundHandlerSpec } from "@/server/integrations/kinds";
 import type { AgentRow } from "@/server/services/AgentService";
+import type { IntegrationRow } from "@/server/services/IntegrationService";
 import {
+  callHandle,
   checkHandler,
   type HandlerEvent,
   type HandlerOptions,
@@ -66,7 +73,13 @@ import {
 
 type Deps = Pick<
   Cradle,
-  "database" | "desks" | "secrets" | "scopes" | "logger"
+  | "database"
+  | "desks"
+  | "secrets"
+  | "scopes"
+  | "logger"
+  | "integrations"
+  | "integrationKinds"
 >;
 
 export type TriggerRow = typeof triggerTable.$inferSelect;
@@ -74,7 +87,13 @@ export type TriggerRunRow = typeof triggerRunTable.$inferSelect;
 
 export type WebhookRow = typeof webhookTable.$inferSelect;
 
+export type TriggerIntegration = Pick<
+  IntegrationRow,
+  "id" | "kind" | "scopeId" | "agentId" | "credentialSecretId"
+>;
+
 export type Trigger = TriggerRow & {
+  integration: TriggerIntegration | null;
   targets: AgentRow[];
   secretKeys: string[];
   webhook: (WebhookRow & { signingSecretSet: boolean }) | null;
@@ -138,7 +157,12 @@ export class TriggerService {
         ? await this.deps.database
             .select()
             .from(triggerTable)
-            .where(isNull(triggerTable.deletedAt))
+            .where(
+              and(
+                isNull(triggerTable.deletedAt),
+                isNull(triggerTable.integrationId),
+              ),
+            )
             .orderBy(asc(triggerTable.name))
         : (
             await this.deps.database
@@ -262,6 +286,9 @@ export class TriggerService {
     const existing = await this.get(id);
     if (existing.isErr()) return existing;
     const current = existing.value;
+    if (current.integrationId !== null) {
+      return err({ type: "TRIGGER_NOT_FOUND" });
+    }
     const merged: TriggerInput = {
       name: changes.name ?? current.name,
       kind: current.kind,
@@ -443,11 +470,112 @@ export class TriggerService {
     return this.get(id);
   }
 
+  async createForIntegration(input: {
+    integrationId: string;
+    scopeId: string;
+    name: string;
+    allowedHosts: string[];
+    spec: InboundHandlerSpec;
+  }): Promise<Result<Trigger, TriggerError>> {
+    const id = randomUUID();
+    const now = new Date();
+    const nextRunAt =
+      input.spec.schedule === undefined
+        ? null
+        : nextRunAfter(input.spec.schedule, now);
+    const [scope] = (await this.deps.scopes.list()).filter(
+      (row) => row.id === input.scopeId,
+    );
+    if (scope === undefined) return err({ type: "SCOPE_NOT_FOUND" });
+    for (let attempt = 1; ; attempt++) {
+      const name =
+        attempt === 1
+          ? input.name
+          : `${input.name}-${id.slice(0, 4 + attempt)}`;
+      try {
+        await this.deps.database.transaction(async (tx) => {
+          await tx.insert(triggerTable).values({
+            id,
+            scopeId: input.scopeId,
+            name,
+            kind: input.spec.type,
+            integrationId: input.integrationId,
+            integrationHandler: input.spec.name,
+            message: null,
+            handler: null,
+            allowedHosts: input.allowedHosts,
+            state: null,
+            createdBy: {
+              type: "integration",
+              integrationId: input.integrationId,
+            },
+            failing: false,
+            schedule: input.spec.schedule ?? null,
+            nextRunAt,
+          });
+          if (input.spec.type === "webhook") {
+            await tx.insert(webhookTable).values({
+              triggerId: id,
+              token: randomBytes(WEBHOOK_TOKEN_BYTES).toString("base64url"),
+              purpose: input.spec.purpose,
+              signingSecretKey: null,
+              maxBodyBytes: WEBHOOK_BODY_DEFAULT_BYTES,
+              maxRequestsPerHour: WEBHOOK_RATE_DEFAULT_PER_HOUR,
+              requestCount: 0,
+            });
+          }
+        });
+        return await this.get(id);
+      } catch (error) {
+        if (
+          uniqueViolation(error) === "trigger_name_live_index" &&
+          attempt < 5
+        ) {
+          continue;
+        }
+        throw error;
+      }
+    }
+  }
+
+  async deleteForIntegration(integrationId: string): Promise<void> {
+    await this.deps.database
+      .update(triggerTable)
+      .set({ deletedAt: new Date(), nextRunAt: null, updatedAt: new Date() })
+      .where(
+        and(
+          eq(triggerTable.integrationId, integrationId),
+          isNull(triggerTable.deletedAt),
+        ),
+      );
+  }
+
+  async forIntegrations(integrationIds: string[]): Promise<Trigger[]> {
+    if (integrationIds.length === 0) return [];
+    const rows = await this.deps.database
+      .select()
+      .from(triggerTable)
+      .where(
+        and(
+          inArray(triggerTable.integrationId, integrationIds),
+          isNull(triggerTable.deletedAt),
+        ),
+      )
+      .orderBy(asc(triggerTable.name));
+    return this.#withDetails(rows);
+  }
+
   async delete(id: string): Promise<Result<void, TriggerError>> {
     const deleted = await this.deps.database
       .update(triggerTable)
       .set({ deletedAt: new Date(), nextRunAt: null, updatedAt: new Date() })
-      .where(and(eq(triggerTable.id, id), isNull(triggerTable.deletedAt)))
+      .where(
+        and(
+          eq(triggerTable.id, id),
+          isNull(triggerTable.deletedAt),
+          isNull(triggerTable.integrationId),
+        ),
+      )
       .returning({ id: triggerTable.id });
     return deleted.length === 0
       ? err({ type: "TRIGGER_NOT_FOUND" })
@@ -686,6 +814,9 @@ export class TriggerService {
     event: HandlerEvent,
     options: { handler: string | null },
   ): Promise<Computed> {
+    if (trigger.integration !== null) {
+      return this.#computeInbound(trigger, trigger.integration, event);
+    }
     const slugs = trigger.targets.map((agent) => agent.slug);
     if (options.handler === null) {
       const log: TriggerLogEntry[] = [];
@@ -763,6 +894,76 @@ export class TriggerService {
     };
   }
 
+  async #computeInbound(
+    trigger: Trigger,
+    integration: TriggerIntegration,
+    event: HandlerEvent,
+  ): Promise<Computed> {
+    const failed = (error: string, log: TriggerLogEntry[] = []): Computed => ({
+      messages: [],
+      newState: undefined,
+      response: null,
+      error,
+      log,
+    });
+    const kind = this.deps.integrationKinds.find(
+      (item) => item.kind === integration.kind,
+    );
+    const spec = kind?.handlers.find(
+      (item) => item.name === trigger.integrationHandler,
+    );
+    if (kind === undefined || spec === undefined) {
+      return failed(
+        `The server has no ${integration.kind} integration handler named ${trigger.integrationHandler ?? ""}.`,
+      );
+    }
+    const credential =
+      await this.deps.integrations.credentialValue(integration);
+    if (credential.isErr()) return failed(credential.error);
+    const outcome = await callHandle(
+      spec.source,
+      event,
+      {
+        kind: integration.kind,
+        credential: credential.value,
+        state: trigger.state ?? null,
+      },
+      "handle(event, integration)",
+      {
+        allowedHosts: kind.allowedHosts,
+        redact: (text) => this.redact(text),
+        ...(this.fetch === undefined ? {} : { fetch: this.fetch }),
+      },
+      parseInboundResult,
+    );
+    if (outcome.type === "error") return failed(outcome.message, outcome.log);
+    const log = outcome.log;
+    const target = trigger.targets[0];
+    if (outcome.value.events.length > 0 && target === undefined) {
+      return failed(
+        "No agent receives this integration's events: its scope and the scopes above it have no default agent.",
+        log,
+      );
+    }
+    const redactJsonValue = <T>(value: T): T =>
+      JSON.parse(this.redact(JSON.stringify(value))) as T;
+    const messages: TriggerMessage[] =
+      target === undefined
+        ? []
+        : outcome.value.events.map(({ text, ...external }) => ({
+            to: target.slug,
+            text: this.redact(text),
+            external: redactJsonValue(external),
+          }));
+    return {
+      messages: this.#dropArchived(trigger, messages, log),
+      newState: outcome.value.state,
+      response: outcome.value.response,
+      error: null,
+      log,
+    };
+  }
+
   #dropArchived(
     trigger: Trigger,
     messages: TriggerMessage[],
@@ -811,7 +1012,18 @@ export class TriggerService {
       const sent = await this.deps.desks.send(agent.id, {
         content: this.#content(trigger, run, message.text),
         requestId: `trigger:${run.id}:${String(index)}`,
-        from: { type: "trigger", triggerId: trigger.id, name: trigger.name },
+        from:
+          message.external === undefined || trigger.integration === null
+            ? { type: "trigger", triggerId: trigger.id, name: trigger.name }
+            : {
+                type: "external",
+                integrationId: trigger.integration.id,
+                triggerId: trigger.id,
+                kind: trigger.integration.kind,
+                externalUser: message.external.externalUser,
+                objectRef: message.external.objectRef,
+                eventKind: message.external.kind,
+              },
       });
       if (sent.isErr()) {
         if (sent.error.type === "AGENT_ARCHIVED") {
@@ -852,7 +1064,13 @@ export class TriggerService {
 
   #content(trigger: Trigger, run: TriggerRunRow, text: string): string {
     const requestId = webhookRequestId(run.event);
-    if (trigger.kind !== "webhook" || requestId === undefined) return text;
+    if (
+      trigger.kind !== "webhook" ||
+      trigger.integrationId !== null ||
+      requestId === undefined
+    ) {
+      return text;
+    }
     return untrustedMessage({
       purpose: trigger.webhook?.purpose ?? "",
       requestId,
@@ -873,10 +1091,16 @@ export class TriggerService {
       )
       .returning({ id: triggerTable.id });
     if (claimed === undefined) return;
-    const text = [
-      `The handler of trigger ${trigger.name} failed: ${run.error ?? ""}`,
-      `Run ID: ${run.id}. Later failures in a row are not reported. Read the run with get_trigger_run, try a fix with test_trigger and save it with update_trigger.${trigger.schedule?.type === "once" ? " A one-off trigger runs again when you resume it with update_trigger (paused: false)." : ""}`,
-    ].join("\n");
+    const text =
+      trigger.integration !== null
+        ? [
+            `The ${trigger.integration.kind} integration handler ${trigger.integrationHandler ?? ""} failed: ${run.error ?? ""}`,
+            `Run ID: ${run.id}. Later failures in a row are not reported. The handler is part of the server; tell the user if this keeps failing.`,
+          ].join("\n")
+        : [
+            `The handler of trigger ${trigger.name} failed: ${run.error ?? ""}`,
+            `Run ID: ${run.id}. Later failures in a row are not reported. Read the run with get_trigger_run, try a fix with test_trigger and save it with update_trigger.${trigger.schedule?.type === "once" ? " A one-off trigger runs again when you resume it with update_trigger (paused: false)." : ""}`,
+          ].join("\n");
     const content =
       event.type === "webhook"
         ? `${text}\n\n${untrustedMessage({
@@ -1097,8 +1321,51 @@ export class TriggerService {
               eq(secretTable.id, secretTriggerTable.secretId),
             )
             .where(inArray(secretTriggerTable.triggerId, ids));
+    const integrationIds = unique(
+      rows.flatMap((row) =>
+        row.integrationId === null ? [] : [row.integrationId],
+      ),
+    );
+    const integrations =
+      integrationIds.length === 0
+        ? []
+        : await this.deps.database
+            .select({
+              id: integrationTable.id,
+              kind: integrationTable.kind,
+              scopeId: integrationTable.scopeId,
+              agentId: integrationTable.agentId,
+              credentialSecretId: integrationTable.credentialSecretId,
+            })
+            .from(integrationTable)
+            .where(inArray(integrationTable.id, integrationIds));
+    const scopeRows =
+      integrations.length === 0 ? [] : await this.deps.scopes.list();
+    const receiverIds = unique(
+      integrations.flatMap((integration) => {
+        const id =
+          integration.agentId ??
+          effectiveDefault(scopeRows, integration.scopeId)?.agentId;
+        return id === undefined ? [] : [id];
+      }),
+    );
+    const receivers =
+      receiverIds.length === 0
+        ? []
+        : await this.deps.database
+            .select()
+            .from(agentTable)
+            .where(inArray(agentTable.id, receiverIds));
+    const receiverOf = (integration: TriggerIntegration): AgentRow[] => {
+      const id =
+        integration.agentId ??
+        effectiveDefault(scopeRows, integration.scopeId)?.agentId;
+      return receivers.filter((agent) => agent.id === id);
+    };
     return rows.map((row) => ({
       ...row,
+      integration:
+        integrations.find((item) => item.id === row.integrationId) ?? null,
       webhook: (() => {
         const found = webhooks.find(
           (item) => item.webhook.triggerId === row.id,
@@ -1115,9 +1382,16 @@ export class TriggerService {
               ),
             };
       })(),
-      targets: targets
-        .filter((target) => target.triggerId === row.id)
-        .map((target) => target.agent),
+      targets: (() => {
+        const integration = integrations.find(
+          (item) => item.id === row.integrationId,
+        );
+        return integration === undefined
+          ? targets
+              .filter((target) => target.triggerId === row.id)
+              .map((target) => target.agent)
+          : receiverOf(integration);
+      })(),
       secretKeys: grants.get(row.id) ?? [],
     }));
   }

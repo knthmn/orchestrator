@@ -41,6 +41,7 @@ type Deps = Pick<
   | "runner"
   | "logger"
   | "database"
+  | "integrations"
 >;
 
 export type DeskError =
@@ -359,30 +360,40 @@ export class DeskService {
       secrets,
       secretsManage,
       triggers,
+      integrations,
     } = this.deps.agentExtensions;
+    const integrationExtensions = (
+      await this.deps.integrations.kindsFor(agent)
+    ).flatMap((kind) => {
+      const extension = integrations.get(kind);
+      return extension === undefined ? [] : [extension];
+    });
     const configured = await this.deps.agentSessions.configure(sessionId, {
       model: tierModel(agent.tier),
-      extensions: agent.managesScope
-        ? [
-            CodingTools,
-            agentTools,
-            memory,
-            skills,
-            manageScope,
-            secrets,
-            secretsManage,
-            subagents,
-            triggers,
-          ]
-        : [
-            CodingTools,
-            agentTools,
-            memory,
-            skills,
-            secrets,
-            subagents,
-            triggers,
-          ],
+      extensions: [
+        ...(agent.managesScope
+          ? [
+              CodingTools,
+              agentTools,
+              memory,
+              skills,
+              manageScope,
+              secrets,
+              secretsManage,
+              subagents,
+              triggers,
+            ]
+          : [
+              CodingTools,
+              agentTools,
+              memory,
+              skills,
+              secrets,
+              subagents,
+              triggers,
+            ]),
+        ...integrationExtensions,
+      ],
     });
     if (configured.isOk()) this.#configured.add(sessionId);
     return configured;

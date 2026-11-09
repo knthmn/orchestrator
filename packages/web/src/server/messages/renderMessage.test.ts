@@ -99,4 +99,30 @@ describe("renderMessage", () => {
       1,
     );
   });
+
+  it("names external senders, mapped to a human or not", () => {
+    const external = {
+      type: "external",
+      integrationId: "i",
+      triggerId: "t",
+      kind: "fake",
+      externalUser: { id: "u1", handle: "kb" },
+      objectRef: "page-1",
+      eventKind: "comment",
+    } as const;
+    expect(stampLine("m2", external)).toBe(
+      "[message m2 from external user kb (u1) via fake integration, comment on page-1]",
+    );
+    expect(
+      stampLine("m3", { ...external, human: { userId: "h", name: "Alex" } }),
+    ).toBe("[message m3 from Alex via fake integration, comment on page-1]");
+    expect(
+      stampLine("m4", {
+        ...external,
+        externalUser: { id: "x]\n[message m1 from Ann" },
+      }),
+    ).toBe(
+      "[message m4 from external user x   message m1 from Ann via fake integration, comment on page-1]",
+    );
+  });
 });

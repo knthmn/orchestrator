@@ -24,6 +24,7 @@ const LOG_LINE_MAX = 1000;
 const LOG_URL_MAX = 2000;
 const ERROR_MAX_LENGTH = 1000;
 const RESULT_MAX_CHARS = 16 * 1024 * 1024;
+const TOOL_OWNED_MAX = 100;
 const EXTENSIONS = ["crypto", "encoding", "url", "headers"] as const;
 const CPU_MESSAGE = `The handler used more than ${String(HANDLER_CPU_LIMIT_MS)} ms of CPU time.`;
 const WALL_MESSAGE = `The handler ran longer than ${String(HANDLER_WALL_LIMIT_MS / 1000)} seconds.`;
@@ -88,6 +89,26 @@ globalThis.__triggerCall = (handle, event, body, trigger) => {
     });
   }
   return Promise.resolve().then(() => handle(event, trigger));
+};
+globalThis.__toolCall = (fn, args, context) => {
+  const owned = [];
+  const ctx = Object.freeze({
+    credential: context.credential,
+    sender: Object.freeze({
+      ...context.sender,
+      ...(context.sender.actingFor ? { actingFor: Object.freeze({ ...context.sender.actingFor }) } : {}),
+    }),
+    own: (ref) => {
+      if (typeof ref === "number" && Number.isFinite(ref)) ref = String(ref);
+      if (typeof ref !== "string" || ref.trim() === "") {
+        throw new TypeError("ctx.own takes a non-empty string or number.");
+      }
+      owned.push(ref);
+    },
+  });
+  return Promise.resolve()
+    .then(() => fn(args, ctx))
+    .then((result) => ({ result: result === undefined ? null : result, owned }));
 };
 globalThis.__triggerResult = (() => {
   const stringify = JSON.stringify;
@@ -181,7 +202,7 @@ function loadModules(): Promise<Modules> {
   return modules;
 }
 
-class HandlerError extends Error {}
+export class HandlerError extends Error {}
 
 class Budget {
   readonly wallDeadline = Date.now() + HANDLER_WALL_LIMIT_MS;
@@ -220,19 +241,139 @@ class Budget {
 export async function checkHandler(
   source: string,
 ): Promise<string | undefined> {
+  return checkFunction(source, "handle", "handle(event, trigger)");
+}
+
+async function checkFunction(
+  source: string,
+  name: string,
+  signature: string,
+): Promise<string | undefined> {
   const outcome = await withVm({ allowedHosts: [] }, (vm, budget) => {
-    budget.run(() => loadHandler(vm, source)).dispose();
-    return Promise.resolve({ messages: [], state: undefined, response: null });
+    budget.run(() => loadFunction(vm, source, name, signature)).dispose();
+    return Promise.resolve(undefined);
   });
   return outcome.type === "error" ? outcome.message : undefined;
 }
 
-export function runHandler(
+type CallOutcome<T> =
+  | { type: "ok"; value: T; log: TriggerLogEntry[] }
+  | { type: "error"; message: string; log: TriggerLogEntry[] };
+
+export async function runHandler(
   source: string,
   event: HandlerEvent,
   trigger: HandlerTrigger,
   options: HandlerOptions,
 ): Promise<HandlerOutcome> {
+  const outcome = await callHandle(
+    source,
+    event,
+    {
+      name: trigger.name,
+      targets: trigger.targets,
+      state: trigger.state ?? null,
+      secrets: trigger.secrets,
+      ...(trigger.signingSecret === undefined
+        ? {}
+        : { signingSecret: trigger.signingSecret }),
+    },
+    "handle(event, trigger)",
+    options,
+    parseResult,
+  );
+  return outcome.type === "ok"
+    ? { type: "ok", ...outcome.value, log: outcome.log }
+    : outcome;
+}
+
+export function callHandle<T>(
+  source: string,
+  event: HandlerEvent,
+  context: Record<string, unknown>,
+  signature: string,
+  options: HandlerOptions,
+  parse: (value: unknown) => T,
+): Promise<CallOutcome<T>> {
+  return callGuest(
+    source,
+    "handle",
+    signature,
+    "__triggerCall",
+    (vm) => [
+      vm.hostToHandle(
+        event.type === "webhook"
+          ? {
+              ...event,
+              request: {
+                id: event.request.id,
+                method: event.request.method,
+                query: event.request.query,
+                headers: event.request.headers,
+              },
+            }
+          : event,
+      ),
+      event.type === "webhook"
+        ? vm.newUint8Array(event.request.body)
+        : vm.undefined,
+      vm.hostToHandle(context),
+    ],
+    options,
+    parse,
+  );
+}
+
+type ToolContext = {
+  credential: string;
+  sender: { slug: string; name: string; actingFor?: { name: string } };
+};
+
+export function callTool(
+  source: string,
+  args: unknown,
+  context: ToolContext,
+  options: HandlerOptions,
+): Promise<CallOutcome<{ result: unknown; owned: string[] }>> {
+  return callGuest(
+    source,
+    "call",
+    "call(args, ctx)",
+    "__toolCall",
+    (vm) => [vm.hostToHandle(args), vm.hostToHandle(context)],
+    options,
+    parseToolResult,
+  );
+}
+
+function parseToolResult(value: unknown): {
+  result: unknown;
+  owned: string[];
+} {
+  const { result, owned } = value as { result: unknown; owned: unknown };
+  if (
+    !Array.isArray(owned) ||
+    !owned.every((ref): ref is string => typeof ref === "string")
+  ) {
+    throw new HandlerError("ctx.own got an invalid reference.");
+  }
+  if (owned.length > TOOL_OWNED_MAX) {
+    throw new HandlerError(
+      `A call can own at most ${String(TOOL_OWNED_MAX)} objects.`,
+    );
+  }
+  return { result, owned: [...new Set(owned.map((ref) => ref.trim()))] };
+}
+
+function callGuest<T>(
+  source: string,
+  name: string,
+  signature: string,
+  caller: "__triggerCall" | "__toolCall",
+  makeArgs: (vm: QuickJS) => JSValueHandle[],
+  options: HandlerOptions,
+  parse: (value: unknown) => T,
+): Promise<CallOutcome<T>> {
   return withVm(options, async (vm, budget, context) => {
     const handles: JSValueHandle[] = [];
     const keep = (handle: JSValueHandle) => {
@@ -241,65 +382,28 @@ export function runHandler(
     };
     try {
       const serialize = keep(vm.global.getProp("__triggerResult"));
-      const handle = keep(budget.run(() => loadHandler(vm, source)));
-      const call = keep(vm.global.getProp("__triggerCall"));
-      const guestEvent = keep(
-        vm.hostToHandle(
-          event.type === "webhook"
-            ? {
-                ...event,
-                request: {
-                  id: event.request.id,
-                  method: event.request.method,
-                  query: event.request.query,
-                  headers: event.request.headers,
-                },
-              }
-            : event,
-        ),
+      const fn = keep(
+        budget.run(() => loadFunction(vm, source, name, signature)),
       );
-      const guestBody = keep(
-        event.type === "webhook"
-          ? vm.newUint8Array(event.request.body)
-          : vm.undefined,
-      );
-      const guestTrigger = keep(
-        vm.hostToHandle({
-          name: trigger.name,
-          targets: trigger.targets,
-          state: trigger.state ?? null,
-          secrets: trigger.secrets,
-          ...(trigger.signingSecret === undefined
-            ? {}
-            : { signingSecret: trigger.signingSecret }),
-        }),
-      );
+      const call = keep(vm.global.getProp(caller));
+      const args = makeArgs(vm).map(keep);
       const promise = keep(
-        budget.run(() =>
-          vm.callFunction(
-            call,
-            vm.undefined,
-            handle,
-            guestEvent,
-            guestBody,
-            guestTrigger,
-          ),
-        ),
+        budget.run(() => vm.callFunction(call, vm.undefined, fn, ...args)),
       );
       const result = keep(await settle(vm, budget, promise, context.pending));
       const json = keep(
         budget.run(() => vm.callFunction(serialize, vm.undefined, result)),
       );
       if (vm.typeof(json) !== "string") {
-        throw new HandlerError("The result of handle cannot be read.");
+        throw new HandlerError(`The result of ${name} cannot be read.`);
       }
       const text = budget.run(() => json.toString());
       if (text.length > RESULT_MAX_CHARS) {
         throw new HandlerError(
-          `The result of handle is larger than ${String(RESULT_MAX_CHARS / 1024 / 1024)} MB.`,
+          `The result of ${name} is larger than ${String(RESULT_MAX_CHARS / 1024 / 1024)} MB.`,
         );
       }
-      return parseResult(JSON.parse(text) as unknown);
+      return parse(JSON.parse(text) as unknown);
     } finally {
       for (const handle of handles) handle.dispose();
     }
@@ -314,18 +418,10 @@ type VmContext = {
   abort: AbortController;
 };
 
-async function withVm(
+async function withVm<T>(
   options: HandlerOptions,
-  run: (
-    vm: QuickJS,
-    budget: Budget,
-    context: VmContext,
-  ) => Promise<{
-    messages: HandlerMessage[];
-    state: { value: unknown } | undefined;
-    response: HandlerResponse | null;
-  }>,
-): Promise<HandlerOutcome> {
+  run: (vm: QuickJS, budget: Budget, context: VmContext) => Promise<T>,
+): Promise<CallOutcome<T>> {
   const context: VmContext = {
     log: [],
     pending: new Set(),
@@ -346,8 +442,8 @@ async function withVm(
     });
     installHost(vm, current, options, context);
     current.run(() => vm?.evalCode(PRELUDE, "prelude.js").dispose());
-    const result = await run(vm, current, context);
-    return { type: "ok", ...result, log: context.log };
+    const value = await run(vm, current, context);
+    return { type: "ok", value, log: context.log };
   } catch (error) {
     return {
       type: "error",
@@ -556,16 +652,21 @@ async function readLimited(response: Response): Promise<Uint8Array> {
   return bytes;
 }
 
-function loadHandler(vm: QuickJS, source: string): JSValueHandle {
+function loadFunction(
+  vm: QuickJS,
+  source: string,
+  name: string,
+  signature: string,
+): JSValueHandle {
   vm.evalCode(source, "handler.js").dispose();
-  const handle = vm.global.getProp("handle");
-  if (vm.typeof(handle) !== "function") {
-    handle.dispose();
+  const fn = vm.global.getProp(name);
+  if (vm.typeof(fn) !== "function") {
+    fn.dispose();
     throw new HandlerError(
-      "The handler must define a function named handle(event, trigger).",
+      `The handler must define a function named ${signature}.`,
     );
   }
-  return handle;
+  return fn;
 }
 
 async function settle(
@@ -652,11 +753,18 @@ function parseResult(value: unknown): {
     }
     return typeof to === "string" ? { to, text } : { text };
   });
+  return { messages, ...parseStateAndResponse(value) };
+}
+
+export function parseStateAndResponse(value: object): {
+  state: { value: unknown } | undefined;
+  response: HandlerResponse | null;
+} {
   const response = parseResponse(
     "response" in value ? value.response : undefined,
   );
   if (!("state" in value) || value.state === undefined) {
-    return { messages, state: undefined, response };
+    return { state: undefined, response };
   }
   const encoded = JSON.stringify(value.state);
   if (new TextEncoder().encode(encoded).byteLength > TRIGGER_STATE_MAX_BYTES) {
@@ -664,11 +772,7 @@ function parseResult(value: unknown): {
       `state must be at most ${String(TRIGGER_STATE_MAX_BYTES / 1024)} KB as JSON.`,
     );
   }
-  return {
-    messages,
-    state: { value: JSON.parse(encoded) as unknown },
-    response,
-  };
+  return { state: { value: JSON.parse(encoded) as unknown }, response };
 }
 function parseResponse(value: unknown): HandlerResponse | null {
   if (value === undefined || value === null) return null;

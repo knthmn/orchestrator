@@ -58,6 +58,8 @@ describe("WebhookService", () => {
       scopes,
       logger,
       desks: fake.desks,
+      integrations: getContainer().cradle.integrations,
+      integrationKinds: [],
     });
     const webhooks = new WebhookService({ database, triggers, logger });
     return { triggers, webhooks };

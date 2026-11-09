@@ -3,6 +3,7 @@ import * as z from "zod";
 import { agentsRouter } from "@/server/endpoints/agents.router";
 import { agentSessionsRouter } from "@/server/endpoints/agentSessions.router";
 import { desksRouter } from "@/server/endpoints/desks.router";
+import { integrationsRouter } from "@/server/endpoints/integrations.router";
 import { memoryRouter } from "@/server/endpoints/memory.router";
 import { messagesRouter } from "@/server/endpoints/messages.router";
 import { modelConnectionsRouter } from "@/server/endpoints/modelConnections.router";
@@ -38,4 +39,5 @@ export const appRouter = {
   skills: skillsRouter,
   secrets: secretsRouter,
   triggers: triggersRouter,
+  integrations: integrationsRouter,
 };

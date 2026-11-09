@@ -21,6 +21,7 @@ import { isWithin } from "@/lib/scopeTree";
 import type { Cradle } from "@/server/cradle";
 import { agentTable } from "@/server/database/agent.schema";
 import type { Transaction } from "@/server/database/database";
+import { integrationTable } from "@/server/database/integration.schema";
 import {
   secretAgentTable,
   secretTable,
@@ -39,7 +40,8 @@ export type SecretError =
   | { type: "AGENT_NOT_FOUND" }
   | { type: "AGENT_OUTSIDE_SCOPE" }
   | { type: "SCOPE_NOT_FOUND" }
-  | { type: "INVALID_VALUE" };
+  | { type: "INVALID_VALUE" }
+  | { type: "USED_BY_INTEGRATION"; data: { kind: string } };
 
 export type SecretResolveError =
   | { type: "SECRET_NOT_FOUND"; data: { key: string } }
@@ -313,6 +315,19 @@ export class SecretService {
     const inside = scopes
       .filter((scope) => isWithin(scopes, scope.id, scopeId))
       .map((scope) => scope.id);
+    const [stranded] = await this.deps.database
+      .select({ kind: integrationTable.kind })
+      .from(integrationTable)
+      .where(
+        and(
+          eq(integrationTable.credentialSecretId, id),
+          notInArray(integrationTable.scopeId, inside),
+        ),
+      )
+      .limit(1);
+    if (stranded !== undefined) {
+      return err({ type: "USED_BY_INTEGRATION", data: stranded });
+    }
     try {
       await this.deps.database.transaction(async (tx) => {
         await tx
@@ -496,6 +511,24 @@ export class SecretService {
       ]);
     }
     return grants;
+  }
+
+  async valueOf(
+    secretId: string,
+  ): Promise<{ key: string; value: string | null } | undefined> {
+    const [row] = await this.deps.database
+      .select({
+        id: secretTable.id,
+        key: secretTable.key,
+        value: secretTable.value,
+      })
+      .from(secretTable)
+      .where(eq(secretTable.id, secretId));
+    if (row === undefined) return undefined;
+    if (row.value === null) return { key: row.key, value: null };
+    const value = this.deps.secretCipher.decrypt(row.value, row.id);
+    this.redactor.add(row.key, value);
+    return { key: row.key, value };
   }
 
   async resolveForTrigger(triggerId: string): Promise<Record<string, string>> {

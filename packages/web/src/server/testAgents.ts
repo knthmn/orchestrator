@@ -1,9 +1,17 @@
-import { asValue, createContainer, InjectionMode } from "awilix";
+import {
+  asValue,
+  createContainer,
+  InjectionMode,
+  type NameAndRegistrationPair,
+} from "awilix";
 
 import type { Cradle } from "@/server/cradle";
 import { serviceRegistrations } from "@/server/services/registrations";
 
-export function newAgentProcess(base: Cradle) {
+export function newAgentProcess(
+  base: Cradle,
+  overrides: NameAndRegistrationPair<Cradle> = {},
+) {
   const container = createContainer<Cradle>({
     injectionMode: InjectionMode.PROXY,
     strict: true,
@@ -18,6 +26,7 @@ export function newAgentProcess(base: Cradle) {
     modelProviders: asValue(base.modelProviders),
     modelTiers: asValue(base.modelTiers),
     secretCipher: asValue(base.secretCipher),
+    ...overrides,
   });
   const { cradle } = container;
   return {

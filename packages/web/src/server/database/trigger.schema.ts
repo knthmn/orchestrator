@@ -23,6 +23,7 @@ import type {
 } from "@/definitions/trigger.defn";
 
 import { agentTable } from "./agent.schema";
+import { integrationTable } from "./integration.schema";
 import { scopeTable } from "./scope.schema";
 
 export const triggerTable = snakeCase.table(
@@ -34,6 +35,10 @@ export const triggerTable = snakeCase.table(
       .references(() => scopeTable.id, { onDelete: "restrict" }),
     name: text().notNull(),
     kind: text().$type<TriggerKind>().notNull(),
+    integrationId: uuid().references(() => integrationTable.id, {
+      onDelete: "set null",
+    }),
+    integrationHandler: text(),
     message: text(),
     handler: text(),
     allowedHosts: text().array().notNull(),
@@ -52,6 +57,7 @@ export const triggerTable = snakeCase.table(
   (table) => [
     index("trigger_next_run_at_index").on(table.nextRunAt),
     index("trigger_scope_id_index").on(table.scopeId),
+    index("trigger_integration_id_index").on(table.integrationId),
     uniqueIndex("trigger_name_live_index")
       .on(table.name)
       .where(sql`${table.deletedAt} is null`),

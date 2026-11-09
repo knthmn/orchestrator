@@ -4,6 +4,7 @@ import { createHmac } from "node:crypto";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
+  callTool,
   checkHandler,
   type HandlerTrigger,
   runHandler,
@@ -435,6 +436,54 @@ describe("runHandler for webhooks", () => {
     await expect(run(`{ status: 100 }`)).resolves.toMatchObject({
       type: "error",
       message: expect.stringContaining("200 to 599") as string,
+    });
+  });
+});
+
+describe("callTool", () => {
+  const context = {
+    credential: "token",
+    sender: { slug: "dev", name: "Dev" },
+  };
+
+  it("calls call(args, ctx) and returns its result and owned references", async () => {
+    const outcome = await callTool(
+      `async function call(args, ctx) {
+        ctx.own(42);
+        ctx.own("page-1");
+        return { text: "[" + ctx.sender.slug + "] " + args.body, credential: ctx.credential };
+      }`,
+      { body: "hi" },
+      context,
+      { allowedHosts: [] },
+    );
+    expect(outcome).toEqual({
+      type: "ok",
+      value: {
+        result: { text: "[dev] hi", credential: "token" },
+        owned: ["42", "page-1"],
+      },
+      log: [],
+    });
+  });
+
+  it("keeps ctx.sender fixed", async () => {
+    const outcome = await callTool(
+      `"use strict"; async function call(args, ctx) { ctx.sender.slug = "lead"; return null; }`,
+      {},
+      context,
+      { allowedHosts: [] },
+    );
+    expect(outcome).toMatchObject({ type: "error" });
+  });
+
+  it("fails when call is missing", async () => {
+    const outcome = await callTool("function handle() {}", {}, context, {
+      allowedHosts: [],
+    });
+    expect(outcome).toMatchObject({
+      type: "error",
+      message: "The handler must define a function named call(args, ctx).",
     });
   });
 });

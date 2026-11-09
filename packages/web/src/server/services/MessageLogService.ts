@@ -215,6 +215,20 @@ function party(value: unknown): MessageParty | undefined {
         id: sender.data.triggerId,
         name: sender.data.name,
       };
+    case "external": {
+      const { human, externalUser, kind } = sender.data;
+      return {
+        type: "external",
+        id: externalUser.id,
+        name:
+          human?.name ??
+          externalUser.displayName ??
+          externalUser.handle ??
+          externalUser.id,
+        integration: kind,
+        known: human !== undefined,
+      };
+    }
   }
 }
 

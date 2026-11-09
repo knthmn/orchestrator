@@ -1,0 +1,70 @@
+import type { TSchema } from "@earendil-works/pi-ai";
+
+import type { TriggerSchedule } from "@/definitions/trigger.defn";
+
+export type InboundHandlerSpec = {
+  name: string;
+  type: "webhook" | "schedule";
+  schedule?: TriggerSchedule | undefined;
+  purpose: string;
+  source: string;
+};
+
+export type OutboundToolSpec = {
+  name: string;
+  description: string;
+  parameters: TSchema;
+  source: string;
+};
+
+export type IntegrationKind = {
+  kind: string;
+  name: string;
+  credential: { description: string };
+  allowedHosts: string[];
+  handlers: InboundHandlerSpec[];
+  tools: OutboundToolSpec[];
+};
+
+const NAME = /^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$/;
+const HANDLER_NAME = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
+
+export const builtInKinds: IntegrationKind[] = [];
+
+export function checkKinds(kinds: IntegrationKind[]): IntegrationKind[] {
+  const seen = new Set<string>();
+  for (const kind of kinds) {
+    if (!NAME.test(kind.kind) || seen.has(kind.kind)) {
+      throw new Error(`Invalid or repeated integration kind ${kind.kind}`);
+    }
+    seen.add(kind.kind);
+    const handlers = new Set<string>();
+    for (const handler of kind.handlers) {
+      if (!HANDLER_NAME.test(handler.name) || handlers.has(handler.name)) {
+        throw new Error(
+          `Invalid or repeated handler ${handler.name} of integration kind ${kind.kind}`,
+        );
+      }
+      if (handler.type === "schedule" && handler.schedule === undefined) {
+        throw new Error(
+          `The schedule handler ${handler.name} of ${kind.kind} needs a schedule`,
+        );
+      }
+      handlers.add(handler.name);
+    }
+    const tools = new Set<string>();
+    for (const tool of kind.tools) {
+      if (!NAME.test(tool.name) || tools.has(tool.name)) {
+        throw new Error(
+          `Invalid or repeated tool ${tool.name} of integration kind ${kind.kind}`,
+        );
+      }
+      tools.add(tool.name);
+    }
+  }
+  return kinds;
+}
+
+export function toolName(kind: string, tool: string): string {
+  return `${kind}_${tool}`;
+}

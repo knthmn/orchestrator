@@ -4,10 +4,12 @@ import { AgentId } from "@/definitions/agent.defn";
 import { MessageId } from "@/definitions/desk.defn";
 
 export const MessageParty = z.object({
-  type: z.enum(["user", "agent", "trigger"]),
+  type: z.enum(["user", "agent", "trigger", "external"]),
   id: z.string(),
   name: z.string(),
   actingFor: z.string().optional(),
+  integration: z.string().optional(),
+  known: z.boolean().optional(),
 });
 export type MessageParty = z.infer<typeof MessageParty>;
 

@@ -35,7 +35,20 @@ function senderText(from: DeskMessageSender, role = ""): string {
     }
     case "trigger":
       return `trigger ${oneLine(from.name)}`;
+    case "external":
+      return `${externalPerson(from)} via ${oneLine(from.kind)} integration, ${oneLine(from.eventKind)} on ${oneLine(from.objectRef)}`;
   }
+}
+
+function externalPerson(
+  from: Extract<DeskMessageSender, { type: "external" }>,
+): string {
+  if (from.human !== undefined) return personName(from.human.name);
+  const { id, handle, displayName } = from.externalUser;
+  const shown = displayName ?? handle ?? id;
+  const label =
+    shown === id ? oneLine(id) : `${oneLine(shown)} (${oneLine(id)})`;
+  return `external user ${label.replaceAll("(@", "(")}`;
 }
 
 export function stampLine(

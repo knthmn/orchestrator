@@ -5,9 +5,8 @@ import { useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import type { WebhookDto, WebhookRequestDto } from "@/definitions/trigger.defn";
+import { useRunStatusLabel } from "@/hooks/useRunStatusLabel";
 import { orpc } from "@/lib/orpc";
-
-import { useRunStatusLabel } from "./RunDetails";
 
 const REFRESH_MS = 15_000;
 

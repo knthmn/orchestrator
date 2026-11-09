@@ -1,0 +1,56 @@
+import * as z from "zod";
+
+import {
+  ExternalUser,
+  INTEGRATION_EVENTS_MAX,
+  INTEGRATION_FIELD_MAX_LENGTH,
+} from "@/definitions/integration.defn";
+import { TRIGGER_MESSAGE_MAX_LENGTH } from "@/definitions/trigger.defn";
+import {
+  HandlerError,
+  type HandlerResponse,
+  parseStateAndResponse,
+} from "@/server/triggers/handlerSandbox";
+
+const Field = z.string().trim().min(1).max(INTEGRATION_FIELD_MAX_LENGTH);
+
+const InboundEventSchema = z.strictObject({
+  externalUser: z.strictObject(ExternalUser.shape),
+  objectRef: Field,
+  kind: Field,
+  text: z.string().trim().min(1).max(TRIGGER_MESSAGE_MAX_LENGTH),
+});
+export type InboundEvent = z.infer<typeof InboundEventSchema>;
+
+export type InboundResult = {
+  events: InboundEvent[];
+  state: { value: unknown } | undefined;
+  response: HandlerResponse | null;
+};
+
+export function parseInboundResult(value: unknown): InboundResult {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new HandlerError(
+      "handle must return an object like { events: [{ externalUser: { id }, objectRef, kind, text }], state: {…} }.",
+    );
+  }
+  const raw = "events" in value ? value.events : [];
+  if (!Array.isArray(raw)) throw new HandlerError("events must be an array.");
+  if (raw.length > INTEGRATION_EVENTS_MAX) {
+    throw new HandlerError(
+      `handle can return at most ${String(INTEGRATION_EVENTS_MAX)} events.`,
+    );
+  }
+  const events = raw.map((item: unknown, index) => {
+    const parsed = InboundEventSchema.safeParse(item);
+    if (!parsed.success) {
+      const issue = parsed.error.issues[0];
+      const path = issue?.path.map(String).join(".") ?? "";
+      throw new HandlerError(
+        `events[${String(index)}]${path === "" ? "" : `.${path}`}: ${issue?.message ?? "invalid"}. An event has only externalUser { id, handle?, displayName? }, objectRef, kind and text; the server chooses who receives it.`,
+      );
+    }
+    return parsed.data;
+  });
+  return { events, ...parseStateAndResponse(value) };
+}

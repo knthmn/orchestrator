@@ -13,6 +13,7 @@ import {
 import {
   AgentMessage,
   ChatMessageView,
+  ExternalMessage,
   OwnMessage,
 } from "@/components/agent-chat/ChatMessageView";
 import { SubagentsPanel } from "@/components/agent-chat/SubagentsPanel";
@@ -24,6 +25,7 @@ import type { DeskQueuedMessage } from "@/definitions/desk.defn";
 import { type PendingMessage, useDeskChat } from "@/hooks/useDeskChat";
 
 import { type ChatMessage, type ChatState, chatMessages } from "./chatState";
+import { useSenderName } from "./QuotedMessages";
 
 export function AgentChat({
   agentId,
@@ -213,6 +215,7 @@ export function AgentChat({
 
 function QueuedMessage({ item }: { item: DeskQueuedMessage }) {
   const { t } = useLingui();
+  const senderName = useSenderName();
   const from = item.data?.from;
   const waiting = t`Waiting for the current answer to finish`;
   if (from?.type === "agent") {
@@ -225,7 +228,16 @@ function QueuedMessage({ item }: { item: DeskQueuedMessage }) {
       />
     );
   }
-  const sender = from?.name;
+  if (from?.type === "external") {
+    return (
+      <ExternalMessage
+        sender={senderName(from)}
+        text={item.text}
+        note={waiting}
+      />
+    );
+  }
+  const sender = from === undefined ? undefined : senderName(from);
   return (
     <OwnMessage
       text={item.text}

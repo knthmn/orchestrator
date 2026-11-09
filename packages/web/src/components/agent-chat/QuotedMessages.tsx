@@ -58,9 +58,9 @@ export function QuotedMessages({ quotes }: { quotes: QuoteView[] }) {
   );
 }
 
-export function QuotedDeskMessages({ quotes }: { quotes: QuotedMessage[] }) {
+export function useSenderName(): (from: DeskMessageSender) => string {
   const { t } = useLingui();
-  const senderName = (from: DeskMessageSender): string => {
+  return (from) => {
     switch (from.type) {
       case "user":
         return from.name;
@@ -73,8 +73,25 @@ export function QuotedDeskMessages({ quotes }: { quotes: QuotedMessage[] }) {
         const human = from.actingFor?.name;
         return human === undefined ? agent : t`${agent} for ${human}`;
       }
+      case "external": {
+        const kind = from.kind;
+        if (from.human !== undefined) {
+          const person = from.human.name;
+          return t`${person} via ${kind}`;
+        }
+        const id = from.externalUser.id;
+        const person =
+          from.externalUser.displayName ?? from.externalUser.handle ?? id;
+        return person === id
+          ? t`external user ${person} via ${kind}`
+          : t`external user ${person} (${id}) via ${kind}`;
+      }
     }
   };
+}
+
+export function QuotedDeskMessages({ quotes }: { quotes: QuotedMessage[] }) {
+  const senderName = useSenderName();
   return (
     <QuotedMessages
       quotes={quotes.map((quote) => ({

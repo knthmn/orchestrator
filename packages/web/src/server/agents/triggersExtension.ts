@@ -272,6 +272,7 @@ export function createTriggersExtension(deps: Deps): Extension {
     const trigger = await triggers().getByName(name);
     if (
       trigger.isErr() ||
+      trigger.value.integrationId !== null ||
       !trigger.value.targets.some((target) => target.id === agent.id)
     ) {
       return failure(
@@ -551,6 +552,7 @@ export function createTriggersExtension(deps: Deps): Extension {
       const trigger = await triggers().get(run.value.triggerId);
       if (
         trigger.isErr() ||
+        trigger.value.integrationId !== null ||
         !trigger.value.targets.some((target) => target.id === agent.id)
       ) {
         return failure("No run has that ID.");
@@ -606,6 +608,7 @@ export function createTriggersExtension(deps: Deps): Extension {
       const trigger = await triggers().get(stored.value.triggerId);
       if (
         trigger.isErr() ||
+        trigger.value.integrationId !== null ||
         !trigger.value.targets.some((target) => target.id === agent.id)
       ) {
         return failure("No request has that ID.");

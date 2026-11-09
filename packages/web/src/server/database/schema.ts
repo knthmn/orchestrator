@@ -18,6 +18,7 @@ import {
   durableSubmissionTable,
   durableTaskTable,
 } from "./durable.schema";
+import { integrationObjectTable, integrationTable } from "./integration.schema";
 import { memoryEntryTable } from "./memory.schema";
 import { deskMessageTable } from "./message.schema";
 import {
@@ -67,6 +68,8 @@ export const schema = {
   triggerTarget: triggerTargetTable,
   triggerRun: triggerRunTable,
   skill: skillTable,
+  integration: integrationTable,
+  integrationObject: integrationObjectTable,
   webhook: webhookTable,
   webhookRequest: webhookRequestTable,
 };

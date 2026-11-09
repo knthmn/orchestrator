@@ -84,6 +84,7 @@ export const settingsPage: FramePage = {
   icon: SettingsIcon,
   subpages: [
     { to: "/settings/models", label: msg`Model providers` },
+    { to: "/settings/integrations", label: msg`Integrations` },
     { to: "/settings/scopes", label: msg`Scopes` },
     { to: "/settings/secrets", label: msg`Secrets` },
   ],

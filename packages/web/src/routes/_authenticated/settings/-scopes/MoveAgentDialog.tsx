@@ -166,6 +166,9 @@ export function MoveAgentDialog({
               {isDefinedError(move.error) &&
               move.error.code === "AGENT_IS_DEFAULT" ? (
                 <DefaultAgentError scope={move.error.data.scope} />
+              ) : isDefinedError(move.error) &&
+                move.error.code === "HAS_AGENT_INTEGRATION" ? (
+                <AgentIntegrationError kind={move.error.data.kind} />
               ) : (
                 <Trans>The agent could not be moved. Try again.</Trans>
               )}
@@ -187,5 +190,14 @@ export function MoveAgentDialog({
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  );
+}
+
+function AgentIntegrationError({ kind }: { kind: string }) {
+  return (
+    <Trans>
+      The agent has its own {kind} integration in its current scope, so it
+      cannot move.
+    </Trans>
   );
 }

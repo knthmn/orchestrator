@@ -1,6 +1,7 @@
 import type { Logger } from "pino";
 
 import type { AgentExtensions } from "@/server/agents/agentExtensions";
+import type { IntegrationKind } from "@/server/integrations/kinds";
 import type { Runner } from "@/server/machines/Runner";
 import type { CredentialCipher } from "@/server/models/CredentialCipher";
 import type { PostgresCredentialStore } from "@/server/models/PostgresCredentialStore";
@@ -9,6 +10,7 @@ import type { AgentSessionService } from "@/server/services/AgentSessionService"
 import type { DeskService } from "@/server/services/DeskService";
 import type { DurableStorageService } from "@/server/services/DurableStorageService";
 import { EmailAdapter } from "@/server/services/EmailAdapter";
+import type { IntegrationService } from "@/server/services/IntegrationService";
 import type { MemoryService } from "@/server/services/MemoryService";
 import type { MessageLogService } from "@/server/services/MessageLogService";
 import type { ModelProvidersService } from "@/server/services/ModelProvidersService";
@@ -50,4 +52,6 @@ export type Cradle = {
   webhooks: WebhookService;
   secretCipher: CredentialCipher;
   secrets: SecretService;
+  integrationKinds: IntegrationKind[];
+  integrations: IntegrationService;
 };

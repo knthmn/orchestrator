@@ -14,13 +14,13 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import type { TriggerDto } from "@/definitions/trigger.defn";
+import { useRunStatusLabel } from "@/hooks/useRunStatusLabel";
 import { getI18n } from "@/lib/lingui";
 import { orpc } from "@/lib/orpc";
 import { browserTimeZone, describeSchedule } from "@/lib/triggerSchedule";
 
 import { DeleteTriggerDialog } from "./-trigger/DeleteTriggerDialog";
 import { REFRESH_MS } from "./-trigger/refresh";
-import { useRunStatusLabel } from "./-trigger/RunDetails";
 
 export const Route = createFileRoute("/_authenticated/triggers/")({
   component: TriggersPage,

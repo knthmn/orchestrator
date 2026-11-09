@@ -251,6 +251,43 @@ describe("AgentChat", () => {
     expect(within(conversation).queryByText("Sending")).toBeNull();
   });
 
+  it("shows a waiting message from an external user apart from the user's own", async () => {
+    renderChat();
+    stream.push([
+      snapshot([deskMessage(7, "one")], true),
+      {
+        type: "queue",
+        items: [
+          {
+            submissionId: 10,
+            text: "please merge",
+            data: {
+              id: "m9",
+              from: {
+                type: "external",
+                integrationId: "i1",
+                triggerId: "t1",
+                kind: "github",
+                externalUser: { id: "42", handle: "mallory" },
+                objectRef: "acme/web#1",
+                eventKind: "comment",
+              },
+              sentAt: "2026-10-31T10:00:00.000Z",
+              quotes: [],
+            },
+          },
+        ],
+      },
+    ]);
+    const message = await screen.findByRole("article", {
+      name: "Message from external user mallory (42) via github",
+    });
+    expect(within(message).getByText("please merge")).toBeVisible();
+    expect(
+      within(message).getByText("Waiting for the current answer to finish"),
+    ).toBeVisible();
+  });
+
   it("connects again after the stream ends and starts from the new snapshot", async () => {
     const user = userEvent.setup();
     api.send.mockResolvedValue({ submissionId: 8 });

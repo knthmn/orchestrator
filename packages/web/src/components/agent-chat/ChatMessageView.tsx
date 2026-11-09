@@ -10,7 +10,7 @@ import type { QuotedMessage } from "@/definitions/desk.defn";
 import { orpc } from "@/lib/orpc";
 
 import type { ChatMessage } from "./chatState";
-import { QuotedDeskMessages } from "./QuotedMessages";
+import { QuotedDeskMessages, useSenderName } from "./QuotedMessages";
 
 export function ChatMessageView({
   message,
@@ -238,8 +238,51 @@ function UserMessage({
   message: Extract<ChatMessage, { role: "user" }>;
 }) {
   const sentAt = useSentAt(message.sentAt);
-  const note = [message.from?.name, sentAt].filter(Boolean).join(" · ");
+  const senderName = useSenderName();
+  if (message.from?.type === "external") {
+    return (
+      <ExternalMessage
+        sender={senderName(message.from)}
+        text={message.text}
+        note={sentAt ?? ""}
+      />
+    );
+  }
+  const note = [
+    message.from === undefined ? undefined : senderName(message.from),
+    sentAt,
+  ]
+    .filter(Boolean)
+    .join(" · ");
   return <OwnMessage text={message.text} note={note} />;
+}
+
+export function ExternalMessage({
+  sender,
+  text,
+  note,
+}: {
+  sender: string;
+  text: string;
+  note: string;
+}) {
+  const { t } = useLingui();
+  return (
+    <article
+      aria-label={t`Message from ${sender}`}
+      className="mr-auto flex max-w-[85%] flex-col gap-1"
+    >
+      <p className="text-xs text-muted-foreground">
+        <Trans>External · {sender}</Trans>
+      </p>
+      <p className="rounded-lg border border-dashed px-3 py-2 break-words whitespace-pre-wrap">
+        {text}
+      </p>
+      {note === "" ? null : (
+        <p className="text-xs text-muted-foreground">{note}</p>
+      )}
+    </article>
+  );
 }
 
 export function OwnMessage({ text, note }: { text: string; note: string }) {

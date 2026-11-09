@@ -2,6 +2,7 @@ import * as z from "zod";
 
 import { AgentId } from "@/definitions/agent.defn";
 import { AGENT_MESSAGE_MAX_LENGTH } from "@/definitions/agentSession.defn";
+import { ExternalEvent } from "@/definitions/integration.defn";
 import { ScopeId } from "@/definitions/scope.defn";
 import { SecretKey } from "@/definitions/secret.defn";
 
@@ -110,6 +111,7 @@ export type TriggerSchedule = z.infer<typeof TriggerSchedule>;
 export const TriggerCreator = z.discriminatedUnion("type", [
   z.object({ type: z.literal("user"), userId: z.string(), name: z.string() }),
   z.object({ type: z.literal("agent"), agentId: z.string() }),
+  z.object({ type: z.literal("integration"), integrationId: z.string() }),
 ]);
 export type TriggerCreator = z.infer<typeof TriggerCreator>;
 
@@ -122,7 +124,11 @@ export const TriggerRunStatus = z.enum([
 ]);
 export type TriggerRunStatus = z.infer<typeof TriggerRunStatus>;
 
-export const TriggerMessage = z.object({ to: z.string(), text: z.string() });
+export const TriggerMessage = z.object({
+  to: z.string(),
+  text: z.string(),
+  external: ExternalEvent.optional(),
+});
 export type TriggerMessage = z.infer<typeof TriggerMessage>;
 
 export const TriggerLogEntry = z.discriminatedUnion("type", [

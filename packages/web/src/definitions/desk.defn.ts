@@ -6,6 +6,7 @@ import {
   AGENT_MESSAGE_MAX_LENGTH,
   AgentSessionSendDto,
 } from "@/definitions/agentSession.defn";
+import { ExternalUser } from "@/definitions/integration.defn";
 
 /** Entry kind of a message placed on a desk. */
 export const DESK_MESSAGE_KIND = "desk.message";
@@ -27,6 +28,16 @@ export const DeskMessageSender = z.discriminatedUnion("type", [
     type: z.literal("trigger"),
     triggerId: z.string(),
     name: z.string(),
+  }),
+  z.object({
+    type: z.literal("external"),
+    integrationId: z.string(),
+    triggerId: z.string(),
+    kind: z.string(),
+    externalUser: ExternalUser,
+    human: z.object({ userId: z.string(), name: z.string() }).exactOptional(),
+    objectRef: z.string(),
+    eventKind: z.string(),
   }),
 ]);
 export type DeskMessageSender = z.infer<typeof DeskMessageSender>;

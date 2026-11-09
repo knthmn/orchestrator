@@ -62,6 +62,8 @@ describe("TriggerService", () => {
       scopes,
       logger,
       desks: fake.desks,
+      integrations: getContainer().cradle.integrations,
+      integrationKinds: [],
     });
   }
 

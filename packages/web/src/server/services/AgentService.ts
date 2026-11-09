@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 
-import { and, asc, eq, isNotNull, isNull } from "drizzle-orm";
+import { and, asc, eq, isNotNull, isNull, notInArray } from "drizzle-orm";
 import { err, ok, type Result } from "neverthrow";
 
 import {
@@ -11,6 +11,10 @@ import {
 import type { Cradle } from "@/server/cradle";
 import { agentTable } from "@/server/database/agent.schema";
 import { violatedConstraint } from "@/server/database/database";
+import {
+  integrationObjectTable,
+  integrationTable,
+} from "@/server/database/integration.schema";
 import { scopeTable } from "@/server/database/scope.schema";
 import { slugify } from "@/server/slugify";
 
@@ -27,7 +31,8 @@ export type AgentError =
   | { type: "AGENT_ARCHIVED" }
   | { type: "SCOPE_NOT_FOUND" }
   | { type: "AGENT_IS_DEFAULT"; data: { scope: string } }
-  | { type: "NO_DEFAULT_AGENT" };
+  | { type: "NO_DEFAULT_AGENT" }
+  | { type: "HAS_AGENT_INTEGRATION"; data: { kind: string } };
 
 const SEED_AGENT = {
   slug: "lead",
@@ -210,6 +215,19 @@ export class AgentService {
     const scope = await this.deps.scopes.get(scopeId);
     if (scope.isErr()) return err({ type: "SCOPE_NOT_FOUND" });
     const visible = await this.deps.scopes.ancestorIds(scopeId);
+    const [stranded] = await this.deps.database
+      .select({ kind: integrationTable.kind })
+      .from(integrationTable)
+      .where(
+        and(
+          eq(integrationTable.agentId, id),
+          notInArray(integrationTable.scopeId, visible),
+        ),
+      )
+      .limit(1);
+    if (stranded !== undefined) {
+      return err({ type: "HAS_AGENT_INTEGRATION", data: stranded });
+    }
     const row = await this.deps.database.transaction(async (tx) => {
       const [updated] = await tx
         .update(agentTable)
@@ -219,6 +237,9 @@ export class AgentService {
       if (updated === undefined) return undefined;
       await this.deps.secrets.pruneAgentGrants(tx, id, visible);
       await this.deps.triggers.pruneAgentTargets(tx, id, visible);
+      await tx
+        .delete(integrationObjectTable)
+        .where(eq(integrationObjectTable.agentId, id));
       return updated;
     });
     if (row === undefined) return err({ type: "AGENT_NOT_FOUND" });

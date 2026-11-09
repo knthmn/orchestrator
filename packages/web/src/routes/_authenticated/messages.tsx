@@ -168,6 +168,14 @@ function LogEntry({ entry }: { entry: MessageLogEntryDto }) {
   const partyName = (party: MessageParty): string => {
     const name = party.name;
     const human = party.actingFor;
+    const kind = party.integration ?? "";
+    if (party.type === "external") {
+      const id = party.id;
+      if (party.known === true) return t`${name} via ${kind}`;
+      return name === id
+        ? t`external user ${name} via ${kind}`
+        : t`external user ${name} (${id}) via ${kind}`;
+    }
     return human === undefined ? name : t`${name} for ${human}`;
   };
   const fromName = partyName(entry.from);
