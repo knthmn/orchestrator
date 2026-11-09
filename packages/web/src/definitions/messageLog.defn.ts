@@ -1,21 +1,34 @@
 import * as z from "zod";
 
 import { AgentId } from "@/definitions/agent.defn";
+import { MessageId } from "@/definitions/desk.defn";
 
 export const MessageParty = z.object({
   type: z.enum(["user", "agent", "trigger"]),
   id: z.string(),
   name: z.string(),
+  actingFor: z.string().optional(),
 });
 export type MessageParty = z.infer<typeof MessageParty>;
 
+export const MessageLogQuoteDto = z.object({
+  id: MessageId,
+  from: MessageParty,
+  sentAt: z.date(),
+  text: z.string(),
+  quotedIn: MessageId.optional(),
+});
+export type MessageLogQuoteDto = z.infer<typeof MessageLogQuoteDto>;
+
 export const MessageLogEntryDto = z.object({
   id: z.string(),
+  messageId: MessageId.optional(),
   time: z.date(),
   from: MessageParty,
   to: MessageParty,
   agentId: AgentId,
   text: z.string(),
+  quotes: z.array(MessageLogQuoteDto),
 });
 export type MessageLogEntryDto = z.infer<typeof MessageLogEntryDto>;
 

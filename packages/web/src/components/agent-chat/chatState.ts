@@ -17,7 +17,8 @@ import {
   type DeskMessageSender,
   type DeskQueuedMessage,
   SEND_MESSAGE_TOOL,
-  withoutPrefix,
+  messageBody,
+  type QuotedMessage,
 } from "@/definitions/desk.defn";
 import {
   SUBAGENT_REPORT_KIND,
@@ -189,6 +190,7 @@ export type ChatMessage =
       text: string;
       from: Exclude<DeskMessageSender, { type: "agent" }> | undefined;
       sentAt: string | undefined;
+      quotes: QuotedMessage[];
     }
   | {
       role: "agent";
@@ -196,12 +198,14 @@ export type ChatMessage =
       text: string;
       from: Extract<DeskMessageSender, { type: "agent" }>;
       sentAt: string | undefined;
+      quotes: QuotedMessage[];
     }
   | {
       role: "sent";
       key: string;
       to: string;
       text: string;
+      quotes: string[];
       status: "sending" | "sent" | "failed";
       error: string | undefined;
     }
@@ -240,14 +244,29 @@ export function chatMessages(state: ChatState): ChatMessage[] {
         entry.kind === DESK_MESSAGE_KIND
           ? DeskMessageData.safeParse(entry.data).data
           : undefined;
-      const text = withoutPrefix(messageText(model), data?.prefix);
+      const text = messageBody(messageText(model), data);
+      const quotes = data?.quotes ?? [];
       if (data?.from.type === "agent") {
         return [
-          { role: "agent", key, text, from: data.from, sentAt: data.sentAt },
+          {
+            role: "agent",
+            key,
+            text,
+            from: data.from,
+            sentAt: data.sentAt,
+            quotes,
+          },
         ];
       }
       return [
-        { role: "user", key, text, from: data?.from, sentAt: data?.sentAt },
+        {
+          role: "user",
+          key,
+          text,
+          from: data?.from,
+          sentAt: data?.sentAt,
+          quotes,
+        },
       ];
     }
     if (entry.kind === SUBAGENT_REPORT_KIND) {
@@ -318,8 +337,11 @@ function sentMessages(
     if (block.type !== "toolCall" || block.name !== SEND_MESSAGE_TOOL) {
       return [];
     }
-    const { to, text } = block.arguments;
+    const { to, text, quote } = block.arguments;
     if (typeof to !== "string" || typeof text !== "string") return [];
+    const quotes = Array.isArray(quote)
+      ? quote.filter((id): id is string => typeof id === "string")
+      : [];
     const trimmed = text.trim();
     const result = toolResults.get(block.id);
     return [
@@ -328,6 +350,7 @@ function sentMessages(
         key: `${key}-${block.id}`,
         to,
         text: trimmed,
+        quotes,
         status:
           result === undefined ? "sending" : result.isError ? "failed" : "sent",
         error: result?.isError === true ? messageText(result) : undefined,

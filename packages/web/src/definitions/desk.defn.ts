@@ -19,6 +19,9 @@ export const DeskMessageSender = z.discriminatedUnion("type", [
     agentId: AgentId,
     slug: z.string(),
     name: z.string(),
+    actingFor: z
+      .object({ userId: z.string(), name: z.string() })
+      .exactOptional(),
   }),
   z.object({
     type: z.literal("trigger"),
@@ -28,18 +31,44 @@ export const DeskMessageSender = z.discriminatedUnion("type", [
 ]);
 export type DeskMessageSender = z.infer<typeof DeskMessageSender>;
 
-/** Data of a `desk.message` entry. The model sees `prefix`, a blank line, and the message text. */
-export const DeskMessageData = z.object({
+export const MessageId = z.string().regex(/^m[1-9]\d{0,15}$/);
+export type MessageId = z.infer<typeof MessageId>;
+
+export function formatMessageId(id: number): MessageId {
+  return `m${String(id)}`;
+}
+
+export function parseMessageId(id: string): number | undefined {
+  return MessageId.safeParse(id).success ? Number(id.slice(1)) : undefined;
+}
+
+export const QuotedMessage = z.object({
+  id: MessageId,
   from: DeskMessageSender,
   sentAt: z.iso.datetime(),
+  text: z.string(),
+  quotedIn: MessageId.exactOptional(),
+});
+export type QuotedMessage = z.infer<typeof QuotedMessage>;
+
+export const DeskMessageData = z.object({
+  id: MessageId.optional(),
+  from: DeskMessageSender,
+  sentAt: z.iso.datetime(),
+  text: z.string().optional(),
+  quotes: z.array(QuotedMessage).optional(),
   prefix: z.string().optional(),
 });
 export type DeskMessageData = z.infer<typeof DeskMessageData>;
 
-export function withoutPrefix(
+export function messageBody(
   text: string,
-  prefix: string | undefined,
+  data: DeskMessageData | undefined,
 ): string {
+  return data?.text ?? withoutPrefix(text, data?.prefix);
+}
+
+function withoutPrefix(text: string, prefix: string | undefined): string {
   if (prefix === undefined) return text;
   const head = `${prefix}\n\n`;
   return text.startsWith(head) ? text.slice(head.length) : text;

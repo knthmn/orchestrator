@@ -216,7 +216,14 @@ function QueuedMessage({ item }: { item: DeskQueuedMessage }) {
   const from = item.data?.from;
   const waiting = t`Waiting for the current answer to finish`;
   if (from?.type === "agent") {
-    return <AgentMessage from={from} text={item.text} note={waiting} />;
+    return (
+      <AgentMessage
+        from={from}
+        text={item.text}
+        quotes={item.data?.quotes ?? []}
+        note={waiting}
+      />
+    );
   }
   const sender = from?.name;
   return (

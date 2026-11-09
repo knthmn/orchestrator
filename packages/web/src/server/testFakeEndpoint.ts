@@ -190,10 +190,19 @@ function contentText(content: unknown): string | undefined {
 }
 
 export function lastUserText(body: unknown): string {
-  return lastUserMessage(body).replace(
-    /^\[(?:message from|trigger) [^\n]*\]\n\n/,
-    "",
-  );
+  const message = lastUserMessage(body);
+  const fenced =
+    /^\[message m\d+ from [^\n]*\]\n<<<(m\d+) (\w+)\n([\s\S]*?)\n\1 \2>>>/.exec(
+      message,
+    );
+  return fenced?.[3] ?? message;
+}
+
+export function maskMessage(text: string): string {
+  return text
+    .replace(/^(<<<m\d+ )[a-z0-9]{6}$/gm, "$1TAG")
+    .replace(/^(m\d+ )[a-z0-9]{6}>>>$/gm, "$1TAG>>>")
+    .replace(/\bm\d+\b/g, "mN");
 }
 
 export function lastUserMessage(body: unknown): string {

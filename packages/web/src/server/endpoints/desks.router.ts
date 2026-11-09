@@ -27,7 +27,7 @@ const subagentErrors = {
 
 export const desksRouter = {
   send: authenticatedProcedure
-    .errors(deskErrors)
+    .errors({ ...deskErrors, QUOTE_NOT_READABLE: { status: 403 } })
     .input(DeskSendInput)
     .output(DeskSendDto)
     .handler(async ({ context, input, errors }) =>

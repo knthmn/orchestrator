@@ -5,6 +5,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useState } from "react";
 import * as z from "zod";
 
+import { QuotedMessages } from "@/components/agent-chat/QuotedMessages";
 import { Page, PageHeader } from "@/components/page/Page";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -12,6 +13,7 @@ import { FilterSelect } from "@/components/ui/option-select";
 import {
   MESSAGE_LOG_PAGE_SIZE,
   type MessageLogEntryDto,
+  type MessageParty,
 } from "@/definitions/messageLog.defn";
 import { getI18n } from "@/lib/lingui";
 import { orpc } from "@/lib/orpc";
@@ -158,12 +160,17 @@ function LongText({ text }: { text: string }) {
 }
 
 function LogEntry({ entry }: { entry: MessageLogEntryDto }) {
-  const { i18n } = useLingui();
+  const { t, i18n } = useLingui();
   const time = new Intl.DateTimeFormat(i18n.locale, {
     dateStyle: "medium",
     timeStyle: "short",
   }).format(entry.time);
-  const fromName = entry.from.name;
+  const partyName = (party: MessageParty): string => {
+    const name = party.name;
+    const human = party.actingFor;
+    return human === undefined ? name : t`${name} for ${human}`;
+  };
+  const fromName = partyName(entry.from);
   const toName = entry.to.name;
   const long = entry.text.length > LONG_TEXT;
   return (
@@ -190,6 +197,15 @@ function LogEntry({ entry }: { entry: MessageLogEntryDto }) {
       ) : (
         <p className="text-sm break-words whitespace-pre-wrap">{entry.text}</p>
       )}
+      <QuotedMessages
+        quotes={entry.quotes.map((quote) => ({
+          id: quote.id,
+          sender: partyName(quote.from),
+          sentAt: quote.sentAt,
+          text: quote.text,
+          quotedIn: quote.quotedIn,
+        }))}
+      />
     </article>
   );
 }

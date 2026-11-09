@@ -494,4 +494,64 @@ describe("AgentChat", () => {
       within(waiting).getByText("Waiting for the current answer to finish"),
     ).toBeVisible();
   });
+  it("shows the messages an agent quoted, with their senders", async () => {
+    const user = userEvent.setup();
+    const bobId = "0b0b0b0b-8b86-4011-b42d-00c04fc964ff";
+    renderChat();
+    stream.push([
+      snapshot([
+        {
+          id: 1 as EntryRecord["id"],
+          conversationId: 1 as EntryRecord["conversationId"],
+          kind: "desk.message",
+          data: {
+            id: "m9",
+            from: {
+              type: "agent",
+              agentId: bobId,
+              slug: "bob",
+              name: "Bob",
+              actingFor: { userId: "user-1", name: "Alex" },
+            },
+            sentAt: "2026-10-31T10:00:00.000Z",
+            text: "see below",
+            quotes: [
+              {
+                id: "m4",
+                from: { type: "user", userId: "user-2", name: "Ann" },
+                sentAt: "2026-10-30T10:00:00.000Z",
+                text: "the spec",
+              },
+              {
+                id: "m2",
+                from: { type: "trigger", triggerId: "t", name: "Nightly" },
+                sentAt: "2026-10-29T10:00:00.000Z",
+                text: "build failed",
+                quotedIn: "m4",
+              },
+            ],
+          },
+          model: [
+            {
+              role: "user",
+              content: "[message m9 from Bob (@bob) for Alex]\n<<<m9 x\n...",
+              timestamp: 0,
+            },
+          ],
+        },
+      ]),
+    ]);
+
+    const message = await screen.findByRole("article", {
+      name: "Message from Bob",
+    });
+    expect(message.textContent).toMatch(/Bob \(@bob\) for Alex/);
+    expect(within(message).getAllByText("see below").length).toBeGreaterThan(0);
+    await user.click(within(message).getByText("Quotes 2 messages"));
+    expect(within(message).getByText("the spec")).toBeVisible();
+    expect(within(message).getByText(/m4 from Ann/)).toBeVisible();
+    expect(
+      within(message).getByText(/m2 from trigger Nightly, quoted in m4/),
+    ).toBeVisible();
+  });
 });

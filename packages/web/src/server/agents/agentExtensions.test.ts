@@ -1,5 +1,5 @@
 import type { SubmissionRecord } from "@earendil-works/pi-durable";
-import { isNotNull } from "drizzle-orm";
+import { eq, isNotNull } from "drizzle-orm";
 import {
   afterAll,
   afterEach,
@@ -9,8 +9,10 @@ import {
   it,
 } from "vite-plus/test";
 
+import { formatMessageId } from "@/definitions/desk.defn";
 import type { Cradle } from "@/server/cradle";
 import { agentTable } from "@/server/database/agent.schema";
+import { deskMessageTable } from "@/server/database/message.schema";
 import { newAgentProcess } from "@/server/testAgents";
 import {
   type FakeEndpoint,
@@ -18,6 +20,7 @@ import {
   type FakeToolCall,
   lastToolResult,
   lastUserMessage,
+  maskMessage,
   lastUserText,
   startFakeEndpoint,
   systemText,
@@ -242,13 +245,15 @@ describe("agent tools", () => {
     await ask(cradle, alice.id, "ask bob");
 
     await expect
-      .poll(userMessages)
-      .toContain("[message from Bob (@bob), Reviews code]\n\nlooks good");
-    expect(userMessages()).toContain(
-      "[message from Alice (@alice), Plans work]\n\nplease review",
+      .poll(() => userMessages().map(maskMessage))
+      .toContain(
+        "[message mN from Bob (@bob), Reviews code]\n<<<mN TAG\nlooks good\nmN TAG>>>",
+      );
+    expect(userMessages().map(maskMessage)).toContain(
+      "[message mN from Alice (@alice), Plans work]\n<<<mN TAG\nplease review\nmN TAG>>>",
     );
-    expect(toolResults).toContain(
-      "Sent to Bob (@bob). A reply, if any, arrives on your desk as a new message.",
+    expect(toolResults.map(maskMessage)).toContain(
+      "Sent mN to Bob (@bob). A reply, if any, arrives on your desk as a new message.",
     );
     const log = await cradle.messageLog.list({ agentId: alice.id, limit: 50 });
     expect(
@@ -262,6 +267,59 @@ describe("agent tools", () => {
         ["Bob", "Alice", "looks good"],
         ["Alice", "Bob", "please review"],
       ]),
+    );
+  });
+
+  it("forwards quoted messages and refuses quotes the sender cannot read", async () => {
+    const cradle = newProcess();
+    const alice = await newAgent(cradle, "Alice");
+    const bob = await newAgent(cradle, "Bob");
+    await ask(cradle, bob.id, "secret plan");
+    await ask(cradle, alice.id, "the spec");
+    const idOf = async (agentId: string, content: string) => {
+      const [row] = await cradle.database
+        .select({ id: deskMessageTable.id })
+        .from(deskMessageTable)
+        .where(eq(deskMessageTable.requestId, `${agentId}-${content}`));
+      return formatMessageId(row?.id ?? 0);
+    };
+    const spec = await idOf(alice.id, "the spec");
+    const plan = await idOf(bob.id, "secret plan");
+    script.set("forward", [
+      {
+        name: "send_message",
+        arguments: { to: "bob", text: "see the spec", quote: [spec] },
+      },
+    ]);
+    script.set("peek", [
+      {
+        name: "send_message",
+        arguments: { to: "bob", text: "hi", quote: [plan] },
+      },
+    ]);
+
+    await ask(cradle, alice.id, "forward");
+    await ask(cradle, alice.id, "peek");
+
+    await expect
+      .poll(() =>
+        userMessages()
+          .map(maskMessage)
+          .find((text) => text.includes("see the spec")),
+      )
+      .toMatch(
+        /^\[message mN from Alice \(@alice\)\]\n<<<mN TAG\nsee the spec\nmN TAG>>>\n\[quoted message mN from Ann, \S+\]\n<<<mN TAG\nthe spec\nmN TAG>>>$/,
+      );
+    const log = await cradle.messageLog.list({ agentId: bob.id, limit: 50 });
+    expect(
+      log.entries.find((entry) => entry.text === "see the spec"),
+    ).toMatchObject({
+      quotes: [
+        { id: spec, from: { type: "user", name: "Ann" }, text: "the spec" },
+      ],
+    });
+    expect(toolResults.at(-1)).toBe(
+      `${plan}: no such message, or you cannot read it. You can quote messages you sent or received and the messages quoted in them.`,
     );
   });
 

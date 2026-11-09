@@ -3,8 +3,9 @@ import { type SQL, sql } from "drizzle-orm";
 
 import {
   DESK_MESSAGE_KIND,
+  DeskMessageData,
   DeskMessageSender,
-  withoutPrefix,
+  messageBody,
 } from "@/definitions/desk.defn";
 import type {
   MessageLogDto,
@@ -24,7 +25,7 @@ type Row = {
   time: Date | string;
   sender: unknown;
   previous_sender: unknown;
-  prefix: string | null;
+  data: unknown;
   message: unknown;
 };
 
@@ -84,7 +85,7 @@ export class MessageLogService {
             ELSE to_timestamp((r->'model'->0->>'timestamp')::double precision / 1000)
           END AS time,
           r->'data'->'from' AS sender,
-          r->'data'->>'prefix' AS prefix,
+          r->'data' AS data,
           r->'model'->0 AS message
         FROM entries
         WHERE r->>'kind' = ${DESK_MESSAGE_KIND}
@@ -143,23 +144,54 @@ function toEntry(row: Row): MessageLogEntryDto | undefined {
     id: row.agent_id,
     name: row.agent_name,
   };
-  const text =
-    row.kind === DESK_MESSAGE_KIND
-      ? withoutPrefix(messageText(row.message), row.prefix ?? undefined)
-      : messageText(row.message);
   const time = new Date(row.time);
   const id = cursorOf(row);
   if (row.kind === DESK_MESSAGE_KIND) {
     const sender = party(row.sender);
     if (sender === undefined) return undefined;
-    return { id, time, from: sender, to: agent, agentId: row.agent_id, text };
+    const data = DeskMessageData.safeParse(row.data).data;
+    const quotes = (data?.quotes ?? []).flatMap((quote) => {
+      const from = party(quote.from);
+      return from === undefined
+        ? []
+        : [
+            {
+              id: quote.id,
+              from,
+              sentAt: new Date(quote.sentAt),
+              text: quote.text,
+              ...(quote.quotedIn === undefined
+                ? {}
+                : { quotedIn: quote.quotedIn }),
+            },
+          ];
+    });
+    return {
+      id,
+      ...(data?.id === undefined ? {} : { messageId: data.id }),
+      time,
+      from: sender,
+      to: agent,
+      agentId: row.agent_id,
+      text: messageBody(messageText(row.message), data),
+      quotes,
+    };
   }
+  const text = messageText(row.message);
   const recipient = party(row.previous_sender) ?? {
     type: "user",
     id: "",
     name: "",
   };
-  return { id, time, from: agent, to: recipient, agentId: row.agent_id, text };
+  return {
+    id,
+    time,
+    from: agent,
+    to: recipient,
+    agentId: row.agent_id,
+    text,
+    quotes: [],
+  };
 }
 
 function party(value: unknown): MessageParty | undefined {
@@ -169,7 +201,14 @@ function party(value: unknown): MessageParty | undefined {
     case "user":
       return { type: "user", id: sender.data.userId, name: sender.data.name };
     case "agent":
-      return { type: "agent", id: sender.data.agentId, name: sender.data.name };
+      return {
+        type: "agent",
+        id: sender.data.agentId,
+        name: sender.data.name,
+        ...(sender.data.actingFor === undefined
+          ? {}
+          : { actingFor: sender.data.actingFor.name }),
+      };
     case "trigger":
       return {
         type: "trigger",

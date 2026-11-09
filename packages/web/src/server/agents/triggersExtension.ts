@@ -57,7 +57,7 @@ import { failure, json, text } from "./toolResults";
 type Deps = Pick<Cradle, "agents" | "triggers" | "webhooks">;
 
 const GUIDE = `## Triggers
-Triggers wake you later with a message on your desk. Messages from a trigger start with "[trigger NAME]". You manage the triggers that target you with create_trigger, update_trigger, list_triggers, delete_trigger, test_trigger, list_trigger_runs and get_trigger_run.
+Triggers wake you later with a message on your desk. Messages from a trigger start with "[message mN from trigger NAME]". You manage the triggers that target you with create_trigger, update_trigger, list_triggers, delete_trigger, test_trigger, list_trigger_runs and get_trigger_run.
 A trigger runs on a schedule: a one-off time (at, or in_minutes) or a 5-field cron expression with a time zone (UTC by default). It sends either a fixed message, or the messages that its handler returns.
 You may not remember why you set a trigger, so write its message as a complete instruction.
 A handler is JavaScript that defines \`async function handle(event, trigger)\`:

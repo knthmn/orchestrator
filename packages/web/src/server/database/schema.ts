@@ -19,6 +19,7 @@ import {
   durableTaskTable,
 } from "./durable.schema";
 import { memoryEntryTable } from "./memory.schema";
+import { deskMessageTable } from "./message.schema";
 import {
   modelConnectionTable,
   modelCredentialTable,
@@ -55,6 +56,7 @@ export const schema = {
   durableDocument: durableDocumentTable,
   durableDocumentRevision: durableDocumentRevisionTable,
   agent: agentTable,
+  deskMessage: deskMessageTable,
   memoryEntry: memoryEntryTable,
   secret: secretTable,
   secretAgent: secretAgentTable,

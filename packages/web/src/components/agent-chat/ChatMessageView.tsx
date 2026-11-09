@@ -6,9 +6,11 @@ import { memo, type ReactNode } from "react";
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 
+import type { QuotedMessage } from "@/definitions/desk.defn";
 import { orpc } from "@/lib/orpc";
 
 import type { ChatMessage } from "./chatState";
+import { QuotedDeskMessages } from "./QuotedMessages";
 
 export function ChatMessageView({
   message,
@@ -37,6 +39,7 @@ export function ChatMessageView({
         <AgentMessage
           from={message.from}
           text={message.text}
+          quotes={message.quotes}
           note={<SentAt sentAt={message.sentAt} />}
         />
       );
@@ -62,15 +65,18 @@ function SentAt({ sentAt }: { sentAt: string | undefined }) {
 export function AgentMessage({
   from,
   text,
+  quotes,
   note,
 }: {
   from: Extract<ChatMessage, { role: "agent" }>["from"];
   text: string;
+  quotes: QuotedMessage[];
   note: ReactNode;
 }) {
   const { t } = useLingui();
   const name = from.name;
   const slug = from.slug;
+  const human = from.actingFor?.name;
   return (
     <article
       aria-label={t`Message from ${name}`}
@@ -88,10 +94,17 @@ export function AgentMessage({
               {name} (@{slug})
             </Link>
           </Trans>
+          {human === undefined ? null : (
+            <>
+              {" "}
+              <Trans>for {human}</Trans>
+            </>
+          )}
         </span>{" "}
         <span className="text-xs">{note}</span>
       </p>
       <CollapsedText text={text} className="text-foreground" />
+      <QuotedDeskMessages quotes={quotes} />
     </article>
   );
 }
@@ -132,6 +145,7 @@ function SentMessage({
   );
   const name = recipient?.name ?? `@${message.to}`;
   const error = message.error;
+  const quoting = message.quotes.join(", ");
   const to =
     recipient === undefined ? (
       name
@@ -164,6 +178,11 @@ function SentMessage({
         ) : null}
       </p>
       <CollapsedText text={message.text} />
+      {message.quotes.length === 0 ? null : (
+        <p className="text-xs">
+          <Trans>Quoting {quoting}</Trans>
+        </p>
+      )}
     </div>
   );
 }

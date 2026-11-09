@@ -1,5 +1,6 @@
 import type { ConversationId } from "@earendil-works/pi-durable";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { err, ok, type Result } from "neverthrow";
 
 import { LEAD_SLUG } from "@/definitions/agent.defn";
@@ -13,25 +14,43 @@ import {
   type DeskEvent,
   type DeskMessageSender,
   type DeskQueuedMessage,
-  withoutPrefix,
+  formatMessageId,
+  type MessageId,
+  messageBody,
+  type QuotedMessage,
 } from "@/definitions/desk.defn";
 import {
   SUBAGENT_REPORT_KIND,
   type SubagentDto,
 } from "@/definitions/subagent.defn";
 import type { Cradle } from "@/server/cradle";
+import { deskMessageTable } from "@/server/database/message.schema";
+import {
+  fenceTag,
+  renderMessage,
+  stampLine,
+} from "@/server/messages/renderMessage";
 import { tierModel } from "@/server/models/tiers";
 import type { AgentError, AgentRow } from "@/server/services/AgentService";
 import type { AgentSessionError } from "@/server/services/AgentSessionService";
 
 type Deps = Pick<
   Cradle,
-  "agentSessions" | "agents" | "agentExtensions" | "runner" | "logger"
+  | "agentSessions"
+  | "agents"
+  | "agentExtensions"
+  | "runner"
+  | "logger"
+  | "database"
 >;
 
 export type DeskError =
   | AgentSessionError
   | Extract<AgentError, { type: "AGENT_NOT_FOUND" | "AGENT_ARCHIVED" }>;
+
+export type DeskSendError =
+  | DeskError
+  | { type: "QUOTE_NOT_READABLE"; ids: MessageId[] };
 
 export type SubagentError = DeskError | { type: "SUBAGENT_NOT_FOUND" };
 
@@ -40,7 +59,11 @@ export type DeskMessage = {
   /** Sending the same request ID again returns the first submission. */
   requestId: string;
   from: DeskMessageSender;
+  quotes?: number[] | undefined;
 };
+
+const MAX_QUOTE_DEPTH = 10;
+const MAX_QUOTE_BLOCKS = 50;
 
 /**
  * The desk of each agent: its one main session. Messages to the agent land on
@@ -61,18 +84,40 @@ export class DeskService {
   async send(
     agentId: string,
     message: DeskMessage,
-  ): Promise<Result<{ submissionId: number }, DeskError>> {
+  ): Promise<
+    Result<{ submissionId: number; messageId: MessageId }, DeskSendError>
+  > {
     const agent = await this.session(agentId);
     if (agent.isErr()) return err(agent.error);
     if (agent.value.archivedAt !== null) return err({ type: "AGENT_ARCHIVED" });
-    const prefix = await this.#senderLine(message.from);
+    const quoteIds = [...new Set(message.quotes ?? [])];
+    if (message.from.type === "agent" && quoteIds.length > 0) {
+      const unreadable = await this.#unreadable(message.from.agentId, quoteIds);
+      if (unreadable.length > 0) {
+        return err({
+          type: "QUOTE_NOT_READABLE",
+          ids: unreadable.map(formatMessageId),
+        });
+      }
+    }
+    const row = await this.#record(agentId, message, quoteIds);
+    const id = formatMessageId(row.id);
+    const quotes = await this.#quotes(row.quoteIds);
     const data = {
-      from: message.from,
-      sentAt: new Date().toISOString(),
-      prefix,
+      id,
+      from: row.sender,
+      sentAt: row.sentAt.toISOString(),
+      text: row.text,
+      quotes,
     } satisfies DeskMessageData;
     const sent = await this.deps.agentSessions.send(agent.value.deskSessionId, {
-      content: `${prefix}\n\n${message.content}`,
+      content: renderMessage({
+        id,
+        stamp: await this.#stampLine(id, row.sender),
+        text: row.text,
+        quotes,
+        tag: fenceTag(),
+      }),
       requestId: message.requestId,
       entry: { kind: DESK_MESSAGE_KIND, data },
     });
@@ -81,7 +126,99 @@ export class DeskService {
       await this.stopDesk(after.value);
       return err({ type: "AGENT_ARCHIVED" });
     }
-    return sent;
+    return sent.map(({ submissionId }) => ({ submissionId, messageId: id }));
+  }
+
+  async #record(
+    agentId: string,
+    message: DeskMessage,
+    quoteIds: number[],
+  ): Promise<typeof deskMessageTable.$inferSelect> {
+    const [inserted] = await this.deps.database
+      .insert(deskMessageTable)
+      .values({
+        recipientAgentId: agentId,
+        senderAgentId:
+          message.from.type === "agent" ? message.from.agentId : null,
+        sender: message.from,
+        text: message.content,
+        quoteIds,
+        requestId: message.requestId,
+        sentAt: new Date(),
+      })
+      .onConflictDoNothing({
+        target: [deskMessageTable.recipientAgentId, deskMessageTable.requestId],
+      })
+      .returning();
+    if (inserted !== undefined) return inserted;
+    const [existing] = await this.deps.database
+      .select()
+      .from(deskMessageTable)
+      .where(
+        and(
+          eq(deskMessageTable.recipientAgentId, agentId),
+          eq(deskMessageTable.requestId, message.requestId),
+        ),
+      );
+    if (existing === undefined) {
+      throw new Error("A desk message vanished after a conflicting insert");
+    }
+    return existing;
+  }
+
+  async #unreadable(agentId: string, ids: number[]): Promise<number[]> {
+    const result = await this.deps.database.execute<{ id: string | number }>(
+      sql`
+        WITH RECURSIVE seen(id, quote_ids) AS (
+          SELECT id, quote_ids FROM desk_message
+          WHERE recipient_agent_id = ${agentId} OR sender_agent_id = ${agentId}
+          UNION
+          SELECT m.id, m.quote_ids FROM desk_message m
+          JOIN seen s ON m.id = ANY(s.quote_ids)
+        )
+        SELECT id FROM seen WHERE id = ANY(${bigintArray(ids)})
+      `,
+    );
+    const readable = new Set(result.rows.map((row) => Number(row.id)));
+    return ids.filter((id) => !readable.has(id));
+  }
+
+  async #quotes(ids: number[]): Promise<QuotedMessage[]> {
+    const rows = new Map<number, typeof deskMessageTable.$inferSelect>();
+    const quotes: QuotedMessage[] = [];
+    const seen = new Set<number>();
+    const visit = async (
+      level: number[],
+      quotedIn: number | null,
+      depth: number,
+    ): Promise<void> => {
+      const missing = level.filter((id) => !rows.has(id) && !seen.has(id));
+      if (missing.length > 0) {
+        const loaded = await this.deps.database
+          .select()
+          .from(deskMessageTable)
+          .where(inArray(deskMessageTable.id, missing));
+        for (const row of loaded) rows.set(row.id, row);
+      }
+      for (const id of level) {
+        if (quotes.length >= MAX_QUOTE_BLOCKS) return;
+        const row = rows.get(id);
+        if (row === undefined || seen.has(id)) continue;
+        seen.add(id);
+        quotes.push({
+          id: formatMessageId(id),
+          from: row.sender,
+          sentAt: row.sentAt.toISOString(),
+          text: row.text,
+          ...(quotedIn === null ? {} : { quotedIn: formatMessageId(quotedIn) }),
+        });
+        if (depth < MAX_QUOTE_DEPTH && row.quoteIds.length > 0) {
+          await visit(row.quoteIds, id, depth + 1);
+        }
+      }
+    };
+    await visit(ids, null, 1);
+    return quotes;
   }
 
   async events(
@@ -196,18 +333,10 @@ export class DeskService {
     await this.deps.runner.stop(agent.id);
   }
 
-  async #senderLine(from: DeskMessageSender): Promise<string> {
-    switch (from.type) {
-      case "user":
-        return `[message from ${personName(from.name)}]`;
-      case "agent": {
-        const sender = await this.deps.agents.get(from.agentId);
-        const role = sender.isOk() ? sender.value.role : "";
-        return `[message from ${from.name} (@${from.slug})${role === "" ? "" : `, ${role}`}]`;
-      }
-      case "trigger":
-        return `[trigger ${from.name}]`;
-    }
+  async #stampLine(id: MessageId, from: DeskMessageSender): Promise<string> {
+    if (from.type !== "agent") return stampLine(id, from);
+    const sender = await this.deps.agents.get(from.agentId);
+    return stampLine(id, from, sender.isOk() ? sender.value.role : "");
   }
 
   async #open(agent: AgentRow): Promise<Result<void, AgentSessionError>> {
@@ -273,7 +402,7 @@ function toQueuedMessage(item: QueuedInput): DeskQueuedMessage {
       : undefined;
   return {
     submissionId: item.submissionId,
-    text: withoutPrefix(item.text, data?.prefix),
+    text: messageBody(item.text, data),
     ...(data === undefined ? {} : { data }),
   };
 }
@@ -297,10 +426,6 @@ async function* deskEvents(
   }
 }
 
-function personName(name: string): string {
-  const cleaned = name
-    .replace(/[[\]\p{Cc}\p{Zl}\p{Zp}]/gu, " ")
-    .replaceAll("(@", "(")
-    .trim();
-  return cleaned === "" ? "a user" : cleaned;
+function bigintArray(ids: number[]) {
+  return sql`${`{${ids.map(String).join(",")}}`}::bigint[]`;
 }
