@@ -33,6 +33,7 @@ import {
   useCurrentSection,
   useIsPageActive,
   useIsSubpageActive,
+  usePageLabel,
 } from "./navigation";
 import { type FrameUser, UserMenu } from "./UserMenu";
 
@@ -117,9 +118,9 @@ function Rail({
 }
 
 function RailLink({ page }: { page: FramePage }) {
-  const { t } = useLingui();
+  const pageLabel = usePageLabel();
   const isPageActive = useIsPageActive();
-  const label = t(page.label);
+  const label = pageLabel(page);
   const isActive = isPageActive(page);
 
   return (
@@ -210,6 +211,7 @@ function MobileNav({
   onSignOut: () => void;
 }) {
   const { t } = useLingui();
+  const pageLabel = usePageLabel();
   const { setOpenMobile } = useSidebar();
   const isPageActive = useIsPageActive();
   const isSubpageActive = useIsSubpageActive();
@@ -233,7 +235,7 @@ function MobileNav({
             <SidebarGroupContent>
               <SidebarMenu>
                 {allPages.map((page) => {
-                  const label = t(page.label);
+                  const label = pageLabel(page);
                   const isActive = isPageActive(page);
                   return (
                     <SidebarMenuItem key={page.to}>

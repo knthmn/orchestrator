@@ -36,6 +36,7 @@ const scopes: ScopeDto[] = [
     parentId: null,
     slug: "organization",
     name: "Organization",
+    defaultAgentId: null,
     createdAt: new Date(0),
   },
   {
@@ -43,6 +44,7 @@ const scopes: ScopeDto[] = [
     parentId: ROOT_ID,
     slug: "web",
     name: "Web",
+    defaultAgentId: null,
     createdAt: new Date(0),
   },
   {
@@ -50,6 +52,7 @@ const scopes: ScopeDto[] = [
     parentId: ROOT_ID,
     slug: "api",
     name: "Api",
+    defaultAgentId: null,
     createdAt: new Date(0),
   },
 ];
@@ -62,7 +65,7 @@ const wes: AgentDto = {
   instructions: "",
   tier: "medium",
   scopeId: WEB_ID,
-  isLead: false,
+  managesScope: false,
   archivedAt: null,
   createdAt: new Date(0),
 };

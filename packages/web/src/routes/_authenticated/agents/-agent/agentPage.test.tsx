@@ -71,7 +71,7 @@ const agent: AgentDto = {
   instructions: "Run the tests.",
   tier: "medium",
   scopeId: "00000000-0000-4000-8000-000000000001",
-  isLead: false,
+  managesScope: false,
   archivedAt: null,
   createdAt: new Date(0),
 };
@@ -219,13 +219,28 @@ describe("AgentPage", () => {
     expect(screen.queryByRole("button", { name: "Edit agent" })).toBeNull();
   });
 
-  it("never offers to archive the lead", () => {
+  it("explains why a default agent cannot be archived", async () => {
+    const user = userEvent.setup();
+    fake.client.agents.archive.mockRejectedValue(
+      new ORPCError("AGENT_IS_DEFAULT", {
+        defined: true,
+        data: { scope: "Organization" },
+      }),
+    );
     renderWithClient(
       <AgentPage
-        agent={{ ...agent, slug: "lead", name: "Lead", isLead: true }}
+        agent={{ ...agent, slug: "lead", name: "Lead", managesScope: true }}
       />,
     );
 
-    expect(screen.queryByRole("button", { name: "Archive agent" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Archive agent" }));
+    const dialog = screen.getByRole("alertdialog");
+    await user.click(
+      within(dialog).getByRole("button", { name: "Archive agent" }),
+    );
+
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      "The agent is the default agent of Organization. Set another default agent in Settings > Scopes first.",
+    );
   });
 });

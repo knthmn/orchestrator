@@ -99,7 +99,7 @@ describe("DeskService", () => {
   async function newProcess() {
     const process = newAgentProcess(getContainer().cradle);
     processes.push(process);
-    leadId = (await process.cradle.agents.lead()).id;
+    leadId = (await process.cradle.agents.rootDefault())._unsafeUnwrap().id;
     return process.cradle;
   }
 
@@ -293,7 +293,7 @@ describe("DeskService", () => {
     };
     const alice = await agent("Alice");
     const bob = await agent("Bob");
-    const lead = (await cradle.agents.lead()).id;
+    const lead = (await cradle.agents.rootDefault())._unsafeUnwrap().id;
     const leadFrom = {
       type: "agent" as const,
       agentId: lead,

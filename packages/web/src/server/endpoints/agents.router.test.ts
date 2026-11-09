@@ -54,7 +54,7 @@ describe("agents router", () => {
       context(),
     );
 
-    expect(created).toMatchObject({ slug: "web-dev", isLead: false });
+    expect(created).toMatchObject({ slug: "web-dev", managesScope: false });
     expect(updated.role).toBe("Builds the web app");
     expect(archived.archivedAt).toBeInstanceOf(Date);
     expect(list.agents.map((agent) => agent.slug)).toEqual(["lead", "web-dev"]);
@@ -63,13 +63,13 @@ describe("agents router", () => {
     await getContainer().cradle.durableStorage.close();
   });
 
-  it("reports a taken name and a permanent lead", async () => {
+  it("reports a taken name and refuses to archive a default agent", async () => {
     await call(
       router.create,
       { name: "Twin", role: "", instructions: "", tier: "medium" },
       context(),
     );
-    const lead = await call(router.lead, undefined, context());
+    const lead = await call(router.rootDefault, undefined, context());
 
     await expect(
       call(
@@ -80,7 +80,10 @@ describe("agents router", () => {
     ).rejects.toMatchObject({ code: "NAME_TAKEN" });
     await expect(
       call(router.archive, { agentId: lead.id }, context()),
-    ).rejects.toMatchObject({ code: "LEAD_IS_PERMANENT" });
+    ).rejects.toMatchObject({
+      code: "AGENT_IS_DEFAULT",
+      data: { scope: "Organization" },
+    });
     await getContainer().cradle.agentSessions.close();
     await getContainer().cradle.durableStorage.close();
   });

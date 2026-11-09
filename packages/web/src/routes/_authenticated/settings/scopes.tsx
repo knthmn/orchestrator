@@ -1,6 +1,6 @@
 import { msg } from "@lingui/core/macro";
 import { Trans, useLingui } from "@lingui/react/macro";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { EllipsisIcon, PlusIcon } from "lucide-react";
 import { useState } from "react";
@@ -23,7 +23,9 @@ import type { AgentDto } from "@/definitions/agent.defn";
 import type { ScopeDto } from "@/definitions/scope.defn";
 import { getI18n } from "@/lib/lingui";
 import { orpc } from "@/lib/orpc";
+import { effectiveDefault } from "@/lib/scopeTree";
 
+import { DefaultAgentDialog } from "./-scopes/DefaultAgentDialog";
 import { DeleteScopeDialog } from "./-scopes/DeleteScopeDialog";
 import { MoveAgentDialog } from "./-scopes/MoveAgentDialog";
 import { ScopeDialog } from "./-scopes/ScopeDialog";
@@ -35,13 +37,17 @@ export const Route = createFileRoute("/_authenticated/settings/scopes")({
 
 type OpenDialog =
   | { kind: "new"; parent: ScopeDto }
-  | { kind: "rename" | "delete"; scope: ScopeDto }
+  | { kind: "rename" | "delete" | "default"; scope: ScopeDto }
   | { kind: "move"; agent: AgentDto }
   | undefined;
 
 type Actions = {
-  onScope: (kind: "new" | "rename" | "delete", scope: ScopeDto) => void;
+  onScope: (
+    kind: "new" | "rename" | "delete" | "default",
+    scope: ScopeDto,
+  ) => void;
   onMove: (agent: AgentDto) => void;
+  onNotice: (notice: string) => void;
 };
 
 function ScopesPage() {
@@ -71,6 +77,7 @@ function ScopesPage() {
       setNotice("");
       setDialog({ kind: "move", agent });
     },
+    onNotice: setNotice,
   };
 
   return (
@@ -84,8 +91,10 @@ function ScopesPage() {
         <CardDescription>
           <Trans>
             Scopes form a tree, such as teams and projects in an organization.
-            Every agent belongs to one scope. The lead creates agents only in
-            its own scope or below.
+            Every agent belongs to one scope. An agent that manages its scope
+            creates agents and grants secrets in it and below. Messages
+            addressed to a scope reach its default agent, or the one of the
+            scope above.
           </Trans>
         </CardDescription>
       </CardHeader>
@@ -147,6 +156,22 @@ function ScopesPage() {
           }}
         />
       ) : null}
+      {dialog?.kind === "default" ? (
+        <DefaultAgentDialog
+          key={dialog.scope.id}
+          scope={dialog.scope}
+          agents={agentList}
+          onClose={close}
+          onSaved={(agentName) => {
+            const scopeName = dialog.scope.name;
+            setNotice(
+              agentName === undefined
+                ? t`Removed the default agent of ${scopeName}.`
+                : t`${agentName} is now the default agent of ${scopeName}.`,
+            );
+          }}
+        />
+      ) : null}
       {dialog?.kind === "move" ? (
         <MoveAgentDialog
           key={dialog.agent.id}
@@ -180,6 +205,10 @@ function ScopeItem({
     .filter((child) => child.parentId === scope.id)
     .toSorted((a, b) => a.name.localeCompare(b.name));
   const members = agents.filter((agent) => agent.scopeId === scope.id);
+  const inherited = effectiveDefault(scopes, scope.id);
+  const defaultAgent = agents.find((agent) => agent.id === inherited?.agentId);
+  const defaultName = defaultAgent?.name ?? "";
+  const fromName = inherited?.from.name ?? "";
 
   return (
     <li className="space-y-2 py-2">
@@ -187,6 +216,17 @@ function ScopeItem({
         <div className="min-w-0">
           <span className="font-medium break-words">{name}</span>{" "}
           <span className="text-sm text-muted-foreground">@{scope.slug}</span>
+          <p className="text-sm text-muted-foreground">
+            {defaultAgent === undefined ? (
+              <Trans>No default agent</Trans>
+            ) : inherited?.from.id === scope.id ? (
+              <Trans>Default agent: {defaultName}</Trans>
+            ) : (
+              <Trans>
+                Default agent: {defaultName}, from {fromName}
+              </Trans>
+            )}
+          </p>
         </div>
         <div className="flex shrink-0 items-center gap-1">
           <Button
@@ -220,6 +260,13 @@ function ScopeItem({
               >
                 <Trans>Rename</Trans>
               </DropdownMenuItem>
+              <DropdownMenuItem
+                onClick={() => {
+                  actions.onScope("default", scope);
+                }}
+              >
+                <Trans>Set default agent</Trans>
+              </DropdownMenuItem>
               {scope.parentId === null ? null : (
                 <DropdownMenuItem
                   variant="destructive"
@@ -240,7 +287,12 @@ function ScopeItem({
           className="divide-y rounded-md border"
         >
           {members.map((agent) => (
-            <AgentItem key={agent.id} agent={agent} actions={actions} />
+            <AgentItem
+              key={agent.id}
+              agent={agent}
+              isDefault={scope.defaultAgentId === agent.id}
+              actions={actions}
+            />
           ))}
         </ul>
       )}
@@ -261,11 +313,32 @@ function ScopeItem({
   );
 }
 
-function AgentItem({ agent, actions }: { agent: AgentDto; actions: Actions }) {
+function AgentItem({
+  agent,
+  isDefault,
+  actions,
+}: {
+  agent: AgentDto;
+  isDefault: boolean;
+  actions: Actions;
+}) {
   const { t } = useLingui();
+  const queryClient = useQueryClient();
   const name = agent.name;
+  const toggle = useMutation(
+    orpc.agents.setManagesScope.mutationOptions({
+      onSuccess: async (saved) => {
+        await queryClient.invalidateQueries({ queryKey: orpc.agents.key() });
+        actions.onNotice(
+          saved.managesScope
+            ? t`${name} now manages its scope.`
+            : t`${name} no longer manages its scope.`,
+        );
+      },
+    }),
+  );
   return (
-    <li className="flex items-center justify-between gap-4 px-3 py-2">
+    <li className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-3 py-2">
       <div className="min-w-0 text-sm">
         <span className="break-words">{name}</span>{" "}
         <span className="text-muted-foreground">
@@ -276,9 +349,48 @@ function AgentItem({ agent, actions }: { agent: AgentDto; actions: Actions }) {
               <Trans>Archived</Trans>
             </>
           )}
+          {agent.managesScope ? (
+            <>
+              {" · "}
+              <Trans>Manages scope</Trans>
+            </>
+          ) : null}
+          {isDefault ? (
+            <>
+              {" · "}
+              <Trans>Default agent</Trans>
+            </>
+          ) : null}
         </span>
+        {toggle.isError ? (
+          <p role="alert" className="text-destructive">
+            <Trans>The change could not be saved. Try again.</Trans>
+          </p>
+        ) : null}
       </div>
-      {agent.isLead ? null : (
+      <div className="flex shrink-0 items-center gap-1">
+        <Button
+          variant="ghost"
+          size="sm"
+          isPending={toggle.isPending}
+          aria-label={
+            agent.managesScope
+              ? t`Stop managing scope for ${name}`
+              : t`Allow managing scope for ${name}`
+          }
+          onClick={() => {
+            toggle.mutate({
+              agentId: agent.id,
+              managesScope: !agent.managesScope,
+            });
+          }}
+        >
+          {agent.managesScope ? (
+            <Trans>Stop managing scope</Trans>
+          ) : (
+            <Trans>Allow managing scope</Trans>
+          )}
+        </Button>
         <Button
           variant="ghost"
           size="sm"
@@ -290,7 +402,7 @@ function AgentItem({ agent, actions }: { agent: AgentDto; actions: Actions }) {
         >
           <Trans>Move</Trans>
         </Button>
-      )}
+      </div>
     </li>
   );
 }

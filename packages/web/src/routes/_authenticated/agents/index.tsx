@@ -58,8 +58,9 @@ function AgentsPage() {
           {active.length === 1 ? (
             <p className="text-sm text-muted-foreground">
               <Trans>
-                Only the lead is here yet. Create an agent for each role your
-                team needs, or ask the lead to create them.
+                Only one agent is here yet. Create an agent for each role your
+                team needs, or ask an agent that manages its scope to create
+                them.
               </Trans>
             </p>
           ) : null}

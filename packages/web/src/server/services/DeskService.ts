@@ -3,7 +3,6 @@ import { CodingTools } from "@earendil-works/pi-durable/tools";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { err, ok, type Result } from "neverthrow";
 
-import { LEAD_SLUG } from "@/definitions/agent.defn";
 import type {
   AgentSessionEvent,
   QueuedInput,
@@ -355,36 +354,35 @@ export class DeskService {
       agent: agentTools,
       memory,
       skills,
-      lead,
+      manageScope,
       subagents,
       secrets,
-      secretsLead,
+      secretsManage,
       triggers,
     } = this.deps.agentExtensions;
     const configured = await this.deps.agentSessions.configure(sessionId, {
       model: tierModel(agent.tier),
-      extensions:
-        agent.slug === LEAD_SLUG
-          ? [
-              CodingTools,
-              agentTools,
-              memory,
-              skills,
-              lead,
-              secrets,
-              secretsLead,
-              subagents,
-              triggers,
-            ]
-          : [
-              CodingTools,
-              agentTools,
-              memory,
-              skills,
-              secrets,
-              subagents,
-              triggers,
-            ],
+      extensions: agent.managesScope
+        ? [
+            CodingTools,
+            agentTools,
+            memory,
+            skills,
+            manageScope,
+            secrets,
+            secretsManage,
+            subagents,
+            triggers,
+          ]
+        : [
+            CodingTools,
+            agentTools,
+            memory,
+            skills,
+            secrets,
+            subagents,
+            triggers,
+          ],
     });
     if (configured.isOk()) this.#configured.add(sessionId);
     return configured;

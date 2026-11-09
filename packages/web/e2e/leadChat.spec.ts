@@ -50,7 +50,7 @@ test.describe("Chat with the lead", () => {
     page,
   }) => {
     const text = `hello ${Date.now().toString()}`;
-    await signIn(page, "answer", "agents/lead");
+    await signIn(page, "answer", "agents/default");
     await expect(page.getByRole("heading", { name: "Lead" })).toBeVisible();
 
     await send(page, text);
@@ -65,7 +65,7 @@ test.describe("Chat with the lead", () => {
   test("answers a message sent during an answer next", async ({ page }) => {
     const first = `${HOLD} first ${Date.now().toString()}`;
     const second = `second ${Date.now().toString()}`;
-    await signIn(page, "queue", "agents/lead");
+    await signIn(page, "queue", "agents/default");
     const conversation = page.getByRole("list", { name: "Conversation" });
 
     await send(page, first);
@@ -91,7 +91,7 @@ test.describe("Chat with the lead", () => {
   test("stops an answer and puts a waiting message back", async ({ page }) => {
     const text = `${HOLD} stop ${Date.now().toString()}`;
     const waiting = `waiting ${Date.now().toString()}`;
-    await signIn(page, "stop", "agents/lead");
+    await signIn(page, "stop", "agents/default");
     const conversation = page.getByRole("list", { name: "Conversation" });
 
     await send(page, text);
@@ -117,7 +117,7 @@ test.describe("Chat with the lead", () => {
   });
 
   test("chat page has no WCAG AA violations", async ({ page }) => {
-    await signIn(page, "a11y", "agents/lead");
+    await signIn(page, "a11y", "agents/default");
     await expect(
       page.getByRole("list", { name: "Conversation" }).getByRole("listitem"),
     ).not.toHaveCount(0);

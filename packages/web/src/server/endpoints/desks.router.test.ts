@@ -62,7 +62,8 @@ describe("desks router", () => {
       },
     });
     await useEndpointAsMediumTier(getContainer().cradle, endpoint);
-    leadId = (await getContainer().cradle.agents.lead()).id;
+    leadId = (await getContainer().cradle.agents.rootDefault())._unsafeUnwrap()
+      .id;
   });
 
   afterAll(async () => {

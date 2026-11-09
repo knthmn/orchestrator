@@ -204,6 +204,7 @@ export type ChatMessage =
       role: "sent";
       key: string;
       to: string;
+      toScope: boolean;
       text: string;
       quotes: string[];
       status: "sending" | "sent" | "failed";
@@ -337,8 +338,9 @@ function sentMessages(
     if (block.type !== "toolCall" || block.name !== SEND_MESSAGE_TOOL) {
       return [];
     }
-    const { to, text, quote } = block.arguments;
-    if (typeof to !== "string" || typeof text !== "string") return [];
+    const { to, scope, text, quote } = block.arguments;
+    const recipient = typeof to === "string" ? to : scope;
+    if (typeof recipient !== "string" || typeof text !== "string") return [];
     const quotes = Array.isArray(quote)
       ? quote.filter((id): id is string => typeof id === "string")
       : [];
@@ -348,7 +350,8 @@ function sentMessages(
       {
         role: "sent",
         key: `${key}-${block.id}`,
-        to,
+        to: recipient,
+        toScope: typeof to !== "string",
         text: trimmed,
         quotes,
         status:

@@ -1,7 +1,10 @@
+import * as z from "zod";
+
 import {
   AgentCreateInput,
   AgentDto,
   AgentListDto,
+  AgentManagesScopeInput,
   AgentMoveInput,
   AgentRef,
   AgentUpdateInput,
@@ -13,10 +16,10 @@ import { toAgentDto } from "@/server/services/AgentService";
 const agentErrors = {
   AGENT_NOT_FOUND: { status: 404 },
   NAME_TAKEN: { status: 409 },
-  LEAD_IS_PERMANENT: { status: 409 },
   AGENT_ARCHIVED: { status: 409 },
   SCOPE_NOT_FOUND: { status: 404 },
-  LEAD_STAYS_IN_ROOT: { status: 409 },
+  AGENT_IS_DEFAULT: { status: 409, data: z.object({ scope: z.string() }) },
+  NO_DEFAULT_AGENT: { status: 404 },
 };
 
 export const agentsRouter = {
@@ -24,7 +27,7 @@ export const agentsRouter = {
     .output(AgentListDto)
     .handler(async ({ context }) => {
       const { agents } = context.cradle;
-      await agents.lead();
+      await agents.seed();
       return { agents: (await agents.listAll()).map(toAgentDto) };
     }),
   get: authenticatedProcedure
@@ -39,10 +42,28 @@ export const agentsRouter = {
         ),
       ),
     ),
-  lead: authenticatedProcedure
+  rootDefault: authenticatedProcedure
+    .errors(agentErrors)
     .output(AgentDto)
-    .handler(async ({ context }) =>
-      toAgentDto(await context.cradle.agents.lead()),
+    .handler(async ({ context, errors }) =>
+      toAgentDto(
+        unwrapOrThrowORPC(await context.cradle.agents.rootDefault(), errors),
+      ),
+    ),
+  setManagesScope: authenticatedProcedure
+    .errors(agentErrors)
+    .input(AgentManagesScopeInput)
+    .output(AgentDto)
+    .handler(async ({ context, input, errors }) =>
+      toAgentDto(
+        unwrapOrThrowORPC(
+          await context.cradle.agents.setManagesScope(
+            input.agentId,
+            input.managesScope,
+          ),
+          errors,
+        ),
+      ),
     ),
   create: authenticatedProcedure
     .errors(agentErrors)

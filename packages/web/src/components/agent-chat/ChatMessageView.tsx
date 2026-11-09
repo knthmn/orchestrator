@@ -139,25 +139,36 @@ function SentMessage({
 }: {
   message: Extract<ChatMessage, { role: "sent" }>;
 }) {
-  const agents = useQuery(orpc.agents.list.queryOptions());
-  const recipient = agents.data?.agents.find(
-    (agent) => agent.slug === message.to,
-  );
+  const agents = useQuery({
+    ...orpc.agents.list.queryOptions(),
+    enabled: !message.toScope,
+  });
+  const scopes = useQuery({
+    ...orpc.scopes.list.queryOptions(),
+    enabled: message.toScope,
+  });
+  const recipient = message.toScope
+    ? undefined
+    : agents.data?.agents.find((agent) => agent.slug === message.to);
+  const scopeName =
+    scopes.data?.scopes.find((scope) => scope.slug === message.to)?.name ??
+    `@${message.to}`;
   const name = recipient?.name ?? `@${message.to}`;
   const error = message.error;
   const quoting = message.quotes.join(", ");
-  const to =
-    recipient === undefined ? (
-      name
-    ) : (
-      <Link
-        to="/agents/$agentId"
-        params={{ agentId: recipient.id }}
-        className="underline"
-      >
-        {name}
-      </Link>
-    );
+  const to = message.toScope ? (
+    <Trans>the scope {scopeName}</Trans>
+  ) : recipient === undefined ? (
+    name
+  ) : (
+    <Link
+      to="/agents/$agentId"
+      params={{ agentId: recipient.id }}
+      className="underline"
+    >
+      {name}
+    </Link>
+  );
   return (
     <div className="flex flex-col gap-1 text-sm text-muted-foreground">
       <p>

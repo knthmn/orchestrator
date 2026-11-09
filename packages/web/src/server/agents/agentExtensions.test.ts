@@ -128,7 +128,7 @@ describe("agent tools", () => {
 
   it("refuses a blank name and a role of more than one line", async () => {
     const cradle = newProcess();
-    const lead = await cradle.agents.lead();
+    const lead = (await cradle.agents.rootDefault())._unsafeUnwrap();
     script.set("blank", [
       {
         name: "create_agent",
@@ -149,12 +149,14 @@ describe("agent tools", () => {
     expect((await cradle.agents.listAll()).map((agent) => agent.slug)).toEqual([
       "lead",
     ]);
-    expect((await cradle.agents.lead()).role).toBe(lead.role);
+    expect((await cradle.agents.rootDefault())._unsafeUnwrap().role).toBe(
+      lead.role,
+    );
   });
 
   it("lets the lead create, update, archive and revive agents", async () => {
     const cradle = newProcess();
-    const lead = await cradle.agents.lead();
+    const lead = (await cradle.agents.rootDefault())._unsafeUnwrap();
     script.set("hire", [
       {
         name: "create_agent",
@@ -216,11 +218,21 @@ describe("agent tools", () => {
     ).toBeNull();
 
     await ask(cradle, lead.id, "retire yourself");
-    expect(toolResults.at(-1)).toBe("The lead cannot be archived.");
+    expect(toolResults.at(-1)).toBe("You cannot archive yourself.");
+
+    (await cradle.agents.setManagesScope(created.id, true))._unsafeUnwrap();
+    script.set("step down", [
+      { name: "archive_agent", arguments: { agent: "reviewer" } },
+    ]);
+    await ask(cradle, created.id, "step down");
+    expect(toolResults.at(-1)).toBe("You cannot archive yourself.");
+    expect(
+      (await cradle.agents.get(created.id))._unsafeUnwrap().archivedAt,
+    ).toBeNull();
   });
   it("keeps the lead to its scope and the scopes below", async () => {
     const cradle = newProcess();
-    const lead = await cradle.agents.lead();
+    const lead = (await cradle.agents.rootDefault())._unsafeUnwrap();
     const root = await cradle.scopes.root();
     const team = (
       await cradle.scopes.create({ parentId: root.id, name: "Team A" })
@@ -253,8 +265,20 @@ describe("agent tools", () => {
     await ask(cradle, lead.id, "scopes");
     expect(JSON.parse(toolResults.at(-1) ?? "[]")).toEqual(
       expect.arrayContaining([
-        { slug: "organization", name: "Organization", yours: true },
-        { slug: "team-a", name: "Team A", parent: "organization" },
+        {
+          slug: "organization",
+          name: "Organization",
+          default_agent: "lead",
+          yours: true,
+          manages: true,
+        },
+        {
+          slug: "team-a",
+          name: "Team A",
+          parent: "organization",
+          default_agent: "lead",
+          manages: true,
+        },
       ]),
     );
     await ask(cradle, lead.id, "hire in team");
@@ -274,7 +298,7 @@ describe("agent tools", () => {
       .set({ scopeId: team.id })
       .where(eq(agentTable.id, lead.id));
     const outside =
-      "You can manage agents only in your scope or below. Use list_scopes to see them.";
+      "You can manage agents only in the scopes you manage. Use list_scopes to see them.";
 
     await ask(cradle, lead.id, "hire in root");
     expect(toolResults.at(-1)).toBe(outside);
@@ -423,7 +447,7 @@ describe("agent tools", () => {
 
     expect(toolResults).toEqual([
       "No agent has that slug. Use list_agents to see the slugs.",
-      "That agent is archived and cannot get messages. The lead can revive it.",
+      "That agent is archived and cannot get messages. An agent that manages its scope can revive it.",
       "You cannot send a message to yourself.",
       "The message is empty.",
     ]);
@@ -433,7 +457,7 @@ describe("agent tools", () => {
 
   it("lets every agent list the agents it can message", async () => {
     const cradle = newProcess();
-    await cradle.agents.lead();
+    (await cradle.agents.rootDefault())._unsafeUnwrap();
     const alice = await newAgent(cradle, "Alice", "Plans work");
     script.set("who", [{ name: "list_agents", arguments: {} }]);
 
@@ -445,7 +469,7 @@ describe("agent tools", () => {
     >[];
     expect(listed).toEqual(
       expect.arrayContaining([
-        expect.objectContaining({ slug: "lead", lead: true }),
+        expect.objectContaining({ slug: "lead", manages_scope: true }),
         expect.objectContaining({
           slug: "alice",
           name: "Alice",
@@ -456,5 +480,147 @@ describe("agent tools", () => {
       ]),
     );
     expect(systemText(endpoint.bodies.at(-1))).toContain("send_message");
+  });
+
+  it("offers the managing tools only while an agent has the capability", async () => {
+    const cradle = newProcess();
+    const lead = (await cradle.agents.rootDefault())._unsafeUnwrap();
+    const alice = await newAgent(cradle, "Alice");
+    const hire = [
+      {
+        name: "create_agent",
+        arguments: {
+          name: "Helper",
+          role: "",
+          instructions: "",
+          tier: "small",
+        },
+      },
+    ];
+    script.set("hire", hire);
+    script.set("hire again", hire);
+
+    (await cradle.agents.setManagesScope(alice.id, true))._unsafeUnwrap();
+    await ask(cradle, alice.id, "hire");
+    expect(offeredTools(endpoint.bodies.at(-1))).toEqual(
+      expect.arrayContaining([
+        "create_agent",
+        "declare_secret",
+        "grant_secret",
+      ]),
+    );
+    expect(systemText(endpoint.bodies.at(-1))).toContain(
+      "You manage the scope Organization",
+    );
+    expect(
+      (await cradle.agents.getBySlug("helper"))._unsafeUnwrap().scopeId,
+    ).toBe(lead.scopeId);
+
+    (await cradle.agents.setManagesScope(alice.id, false))._unsafeUnwrap();
+    await ask(cradle, alice.id, "hello");
+    const offered = offeredTools(endpoint.bodies.at(-1));
+    expect(offered).toContain("list_scopes");
+    expect(offered).not.toContain("create_agent");
+    expect(offered).not.toContain("declare_secret");
+    expect(systemText(endpoint.bodies.at(-1))).not.toContain(
+      "You manage the scope",
+    );
+  });
+
+  it("refuses managing tools when the capability goes during a turn", async () => {
+    const cradle = newProcess();
+    const lead = (await cradle.agents.rootDefault())._unsafeUnwrap();
+    await ask(cradle, lead.id, "hello");
+    await cradle.database
+      .update(agentTable)
+      .set({ managesScope: false })
+      .where(eq(agentTable.id, lead.id));
+    script.set("hire", [
+      {
+        name: "create_agent",
+        arguments: {
+          name: "Helper",
+          role: "",
+          instructions: "",
+          tier: "small",
+        },
+      },
+    ]);
+
+    await ask(cradle, lead.id, "hire");
+
+    expect(toolResults.at(-1)).toBe(
+      "You can manage agents only in the scopes you manage. Use list_scopes to see them.",
+    );
+    expect((await cradle.agents.getBySlug("helper")).isErr()).toBe(true);
+  });
+
+  it("delivers a message to a scope to its default agent, or the one above", async () => {
+    const cradle = newProcess();
+    const lead = (await cradle.agents.rootDefault())._unsafeUnwrap();
+    const root = await cradle.scopes.root();
+    const team = (
+      await cradle.scopes.create({ parentId: root.id, name: "Team B" })
+    )._unsafeUnwrap();
+    const alice = await newAgent(cradle, "Alice", "Plans work");
+    const bob = (
+      await cradle.agents.create({
+        name: "Bob",
+        role: "",
+        instructions: "",
+        tier: "medium",
+        scopeId: team.id,
+      })
+    )._unsafeUnwrap();
+    script.set("to team", [
+      { name: "send_message", arguments: { scope: "team-b", text: "news" } },
+    ]);
+    script.set("to team again", [
+      { name: "send_message", arguments: { scope: "team-b", text: "more" } },
+    ]);
+    script.set("to nowhere", [
+      { name: "send_message", arguments: { scope: "nowhere", text: "hi" } },
+    ]);
+    script.set("to both", [
+      {
+        name: "send_message",
+        arguments: { to: "lead", scope: "team-b", text: "hi" },
+      },
+    ]);
+
+    await ask(cradle, alice.id, "to team");
+    await expect
+      .poll(async () =>
+        (
+          await cradle.messageLog.list({ agentId: lead.id, limit: 50 })
+        ).entries.map((entry) => entry.text),
+      )
+      .toContain("news");
+
+    (await cradle.scopes.setDefaultAgent(team.id, bob.id))._unsafeUnwrap();
+    await ask(cradle, alice.id, "to team again");
+    await expect
+      .poll(async () =>
+        (
+          await cradle.messageLog.list({ agentId: bob.id, limit: 50 })
+        ).entries.map((entry) => entry.text),
+      )
+      .toContain("more");
+    await expect
+      .poll(() =>
+        endpoint.bodies.some((body) =>
+          systemText(body).includes(
+            "You are the default agent of Team B (@team-b)",
+          ),
+        ),
+      )
+      .toBe(true);
+
+    await ask(cradle, alice.id, "to nowhere");
+    await ask(cradle, alice.id, "to both");
+    expect(toolResults.slice(-2)).toEqual([
+      "No scope has that slug. Use list_scopes to see the slugs.",
+      "Give either to or scope, not both.",
+    ]);
   });
 });

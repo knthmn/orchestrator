@@ -1,7 +1,9 @@
 import { Trans, useLingui } from "@lingui/react/macro";
+import { isDefinedError } from "@orpc/client";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useId, useState } from "react";
 
+import { DefaultAgentError } from "@/components/DefaultAgentError";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -161,7 +163,12 @@ export function MoveAgentDialog({
           </div>
           {move.isError ? (
             <p role="alert" className="mt-4 text-sm text-destructive">
-              <Trans>The agent could not be moved. Try again.</Trans>
+              {isDefinedError(move.error) &&
+              move.error.code === "AGENT_IS_DEFAULT" ? (
+                <DefaultAgentError scope={move.error.data.scope} />
+              ) : (
+                <Trans>The agent could not be moved. Try again.</Trans>
+              )}
             </p>
           ) : null}
         </form>

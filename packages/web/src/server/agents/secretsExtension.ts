@@ -37,7 +37,7 @@ type Deps = Pick<Cradle, "agents" | "secrets" | "scopes">;
 
 type SecretsExtensions = {
   secrets: Extension;
-  secretsLead: Extension;
+  secretsManage: Extension;
 };
 
 const BINDINGS_MAX = 20;
@@ -202,7 +202,21 @@ export function createSecretsExtensions(
     },
   });
 
+  const manager = async (
+    read: Pick<ToolExecutionApi, "snapshot">,
+    context: Context,
+  ): Promise<AgentRow | ToolExecutionResult> => {
+    const agent = await caller(read, context);
+    if (agent === undefined) return notDesk;
+    if (!agent.managesScope)
+      return failure(
+        "You do not manage a scope, so you cannot declare, grant or revoke secrets.",
+      );
+    return agent;
+  };
+
   const agentIds = async (
+    caller: AgentRow,
     slugs: readonly string[],
   ): Promise<string[] | ToolExecutionResult> => {
     const ids: string[] = [];
@@ -211,6 +225,11 @@ export function createSecretsExtensions(
       if (agent.isErr()) {
         return failure(
           `No agent has the slug ${slug}. Use list_agents to see the slugs.`,
+        );
+      }
+      if (!(await scopes().isWithin(agent.value.scopeId, caller.scopeId))) {
+        return failure(
+          `The agent ${slug} is outside the scopes you manage. Use list_scopes to see them.`,
         );
       }
       ids.push(agent.value.id);
@@ -242,11 +261,11 @@ export function createSecretsExtensions(
     }),
     replay: "safe",
     execute: async (args, api, context) => {
-      const agent = await caller(api, context);
-      if (agent === undefined) return notDesk;
+      const agent = await manager(api, context);
+      if (!("managesScope" in agent)) return agent;
       const scopeId = await scopeIdOf(agent, args.scope);
       if (typeof scopeId !== "string") return scopeId;
-      const ids = await agentIds(args.agents ?? [agent.slug]);
+      const ids = await agentIds(agent, args.agents ?? [agent.slug]);
       if (!Array.isArray(ids)) return ids;
       const note = await shadowNote(scopeId, args.key);
       const declared = await secrets().declare({
@@ -282,8 +301,8 @@ export function createSecretsExtensions(
       }),
       replay: "safe",
       execute: async (args, api, context) => {
-        const agent = await caller(api, context);
-        if (agent === undefined) return notDesk;
+        const agent = await manager(api, context);
+        if (!("managesScope" in agent)) return agent;
         const target = await agents().getBySlug(args.agent);
         if (target.isErr()) {
           return failure(
@@ -320,6 +339,11 @@ export function createSecretsExtensions(
         if (!isWithin(all, secret.value.scopeId, agent.scopeId)) {
           return outsideScope;
         }
+        if (!isWithin(all, target.value.scopeId, agent.scopeId)) {
+          return failure(
+            `The agent ${args.agent} is outside the scopes you manage. Use list_scopes to see them.`,
+          );
+        }
         const changed =
           name === "grant_secret"
             ? await secrets().grant(secret.value.id, target.value.id)
@@ -342,10 +366,10 @@ export function createSecretsExtensions(
     ].join("\n"),
   );
 
-  const leadUsage = section(
-    "secrets-lead",
+  const manageUsage = section(
+    "secrets-manage",
     () =>
-      "As the lead, you manage the secrets of your scope and the scopes below it: list them with list_all_secrets, declare them with declare_secret, and grant or revoke them for agents with grant_secret and revoke_secret. A secret can be granted only to agents in its scope or below. Grant a secret only to the agents that need it.",
+      "As an agent that manages a scope, you manage the secrets of your scope and the scopes below it: list them with list_all_secrets, declare them with declare_secret, and grant or revoke them for agents with grant_secret and revoke_secret. A secret can be granted only to agents in its scope or below. Grant a secret only to the agents that need it.",
   );
 
   const bashWrap = (tool: ToolRegistration): ToolRegistration => {
@@ -413,8 +437,13 @@ export function createSecretsExtensions(
     execute: async (args, api, context) => {
       const agent = await caller(api, context);
       if (agent === undefined) return notDesk;
-      const refusal = await shadowRefusal(agent.scopeId, args.key);
-      if (refusal !== undefined) return failure(refusal);
+      let note = "";
+      if (agent.managesScope) {
+        note = await shadowNote(agent.scopeId, args.key);
+      } else {
+        const refusal = await shadowRefusal(agent.scopeId, args.key);
+        if (refusal !== undefined) return failure(refusal);
+      }
       const declared = await secrets().declare({
         scopeId: agent.scopeId,
         key: args.key,
@@ -424,7 +453,7 @@ export function createSecretsExtensions(
       if (declared.isErr()) return secretFailure(declared.error);
       const set = await secrets().setValue(declared.value.id, args.value);
       return set.isOk()
-        ? text(`Set the value of ${args.key}.`)
+        ? text(`Set the value of ${args.key}.${note}`)
         : secretFailure(set.error);
     },
   });
@@ -456,9 +485,9 @@ export function createSecretsExtensions(
         ),
       ],
     }),
-    secretsLead: defineExtension({
-      name: "secrets-lead",
-      sections: [leadUsage],
+    secretsManage: defineExtension({
+      name: "secrets-manage",
+      sections: [manageUsage],
       tools: [
         listAll,
         declare,
@@ -520,7 +549,7 @@ function resolveText(error: SecretResolveError): string {
     case "SECRET_NOT_FOUND":
       return `No secret with the key ${error.data.key} belongs to your scope or a scope above it. Use list_secrets to see your secrets.`;
     case "NOT_GRANTED":
-      return `The secret ${error.data.key} is not granted to you. Ask the lead to grant it.`;
+      return `The secret ${error.data.key} is not granted to you. Ask an agent that manages your scope, or the user, to grant it.`;
     case "NO_VALUE":
       return `The secret ${error.data.key} has no value yet. Ask the user to enter it in Settings > Secrets and to tell you when it is done.`;
   }

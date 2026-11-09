@@ -182,4 +182,41 @@ describe("ScopeService", () => {
       .where(eq(triggerTable.id, created.id));
     expect(row?.scopeId).toBe(root.id);
   });
+
+  it("sets a default agent from the scope itself, and keeps one on the root", async () => {
+    const root = await scopes().root();
+    const team = await newScope(root.id, "Team");
+    const project = await newScope(team.id, "Project");
+    const rootAgent = await newAgent(root.id);
+    const teamAgent = await newAgent(team.id);
+    const retired = await newAgent(team.id, true);
+
+    expect(
+      (await scopes().setDefaultAgent(root.id, rootAgent))._unsafeUnwrap()
+        .defaultAgentId,
+    ).toBe(rootAgent);
+    expect(await scopes().defaultAgentId(project.id)).toBe(rootAgent);
+    (await scopes().setDefaultAgent(team.id, teamAgent))._unsafeUnwrap();
+    expect(await scopes().defaultAgentId(project.id)).toBe(teamAgent);
+    expect((await scopes().defaultFor(teamAgent)).map((row) => row.id)).toEqual(
+      [team.id],
+    );
+
+    expect(
+      (await scopes().setDefaultAgent(team.id, rootAgent))._unsafeUnwrapErr(),
+    ).toEqual({ type: "AGENT_NOT_IN_SCOPE" });
+    expect(
+      (await scopes().setDefaultAgent(team.id, retired))._unsafeUnwrapErr(),
+    ).toEqual({ type: "AGENT_ARCHIVED" });
+    expect(
+      (
+        await scopes().setDefaultAgent(team.id, randomUUID())
+      )._unsafeUnwrapErr(),
+    ).toEqual({ type: "AGENT_NOT_FOUND" });
+    expect(
+      (await scopes().setDefaultAgent(root.id, null))._unsafeUnwrapErr(),
+    ).toEqual({ type: "ROOT_NEEDS_DEFAULT" });
+    (await scopes().setDefaultAgent(team.id, null))._unsafeUnwrap();
+    expect(await scopes().defaultAgentId(project.id)).toBe(rootAgent);
+  });
 });

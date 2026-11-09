@@ -151,19 +151,24 @@ describe("AgentService", () => {
   }
 
   describe("registry", () => {
-    it("creates the lead once, with its defaults", async () => {
-      const { agents } = newProcess();
+    it("seeds one agent that manages the root and is its default agent", async () => {
+      const { agents, scopes } = newProcess();
 
-      const [first, second] = await Promise.all([agents.lead(), agents.lead()]);
+      const [first, second] = await Promise.all([
+        agents.rootDefault().then((result) => result._unsafeUnwrap()),
+        agents.rootDefault().then((result) => result._unsafeUnwrap()),
+      ]);
 
       expect(second.id).toBe(first.id);
       expect(first).toMatchObject({
         slug: "lead",
         name: "Lead",
         tier: "medium",
+        managesScope: true,
         archivedAt: null,
       });
       expect(first.instructions).not.toBe("");
+      expect((await scopes.root()).defaultAgentId).toBe(first.id);
     });
 
     it("gives each agent a slug that stays when it is renamed", async () => {
@@ -213,24 +218,82 @@ describe("AgentService", () => {
       expect(active.filter((agent) => agent.slug !== "lead")).toHaveLength(1);
     });
 
-    it("never archives the lead", async () => {
-      const { agents } = newProcess();
-      const lead = await agents.lead();
+    it("archives a default agent only after another agent is the default", async () => {
+      const { agents, scopes } = newProcess();
+      const lead = await agents
+        .rootDefault()
+        .then((result) => result._unsafeUnwrap());
+      const root = await scopes.root();
+      const other = (await agents.create(agentInput))._unsafeUnwrap();
 
+      const refused = await agents.archive(lead.id);
+      (await scopes.setDefaultAgent(root.id, other.id))._unsafeUnwrap();
       const archived = await agents.archive(lead.id);
 
-      expect(archived._unsafeUnwrapErr()).toEqual({
-        type: "LEAD_IS_PERMANENT",
+      expect(refused._unsafeUnwrapErr()).toEqual({
+        type: "AGENT_IS_DEFAULT",
+        data: { scope: root.name },
       });
+      expect(archived._unsafeUnwrap().archivedAt).toBeInstanceOf(Date);
+      expect((await agents.rootDefault())._unsafeUnwrap().id).toBe(other.id);
     });
 
-    it("creates agents in a scope and moves them, but not the lead", async () => {
+    it("gives and takes the manage scope capability", async () => {
+      const { agents } = newProcess();
+      const agent = (await agents.create(agentInput))._unsafeUnwrap();
+
+      const given = (
+        await agents.setManagesScope(agent.id, true)
+      )._unsafeUnwrap();
+      const taken = (
+        await agents.setManagesScope(agent.id, false)
+      )._unsafeUnwrap();
+
+      expect(agent.managesScope).toBe(false);
+      expect(given.managesScope).toBe(true);
+      expect(taken.managesScope).toBe(false);
+      expect(
+        (await agents.setManagesScope(randomUUID(), true))._unsafeUnwrapErr(),
+      ).toEqual({ type: "AGENT_NOT_FOUND" });
+    });
+
+    it("finds the default agent of a scope or the nearest scope above", async () => {
+      const { agents, scopes } = newProcess();
+      const lead = await agents
+        .rootDefault()
+        .then((result) => result._unsafeUnwrap());
+      const root = await scopes.root();
+      const team = (
+        await scopes.create({ parentId: root.id, name: `Team ${randomUUID()}` })
+      )._unsafeUnwrap();
+      const project = (
+        await scopes.create({ parentId: team.id, name: "Project" })
+      )._unsafeUnwrap();
+      const teamLead = (
+        await agents.create({ ...agentInput, scopeId: team.id })
+      )._unsafeUnwrap();
+
+      expect((await agents.defaultAgent(project.id))._unsafeUnwrap().id).toBe(
+        lead.id,
+      );
+      (await scopes.setDefaultAgent(team.id, teamLead.id))._unsafeUnwrap();
+      expect((await agents.defaultAgent(project.id))._unsafeUnwrap().id).toBe(
+        teamLead.id,
+      );
+      expect((await agents.defaultAgent(root.id))._unsafeUnwrap().id).toBe(
+        lead.id,
+      );
+    });
+
+    it("creates agents in a scope and moves them, but not a default agent", async () => {
       const { agents, scopes } = newProcess();
       const root = await scopes.root();
       const team = (
         await scopes.create({ parentId: root.id, name: `Team ${randomUUID()}` })
       )._unsafeUnwrap();
-      const lead = await agents.lead();
+      const lead = await agents
+        .rootDefault()
+        .then((result) => result._unsafeUnwrap());
 
       const inRoot = (await agents.create(agentInput))._unsafeUnwrap();
       const inTeam = (
@@ -256,7 +319,8 @@ describe("AgentService", () => {
         (await agents.move(inRoot.id, randomUUID()))._unsafeUnwrapErr(),
       ).toEqual({ type: "SCOPE_NOT_FOUND" });
       expect((await agents.move(lead.id, team.id))._unsafeUnwrapErr()).toEqual({
-        type: "LEAD_STAYS_IN_ROOT",
+        type: "AGENT_IS_DEFAULT",
+        data: { scope: root.name },
       });
     });
 
@@ -377,7 +441,7 @@ describe("AgentService", () => {
       expect(systemText(medium.bodies.at(-1))).toContain(
         "- deploy: Deploy the app. (/skills/deploy/SKILL.md)",
       );
-      const lead = await cradle.agents.lead();
+      const lead = (await cradle.agents.rootDefault())._unsafeUnwrap();
       await ask(cradle, lead.id, "hello");
       expect(systemText(medium.bodies.at(-1))).toContain(
         "- deploy: Deploy the app. (/skills/deploy/SKILL.md)",

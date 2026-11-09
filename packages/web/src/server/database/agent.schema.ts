@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import {
+  boolean,
   index,
   snakeCase,
   text,
@@ -24,6 +25,7 @@ export const agentTable = snakeCase.table(
       .notNull()
       .references(() => scopeTable.id, { onDelete: "restrict" }),
     tier: text().$type<ModelTierName>().notNull(),
+    managesScope: boolean().notNull().default(false),
     deskSessionId: text().notNull().unique(),
     archivedAt: timestamp(),
     createdAt: timestamp().notNull().defaultNow(),

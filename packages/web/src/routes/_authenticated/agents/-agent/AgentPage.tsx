@@ -1,8 +1,10 @@
 import { Trans, useLingui } from "@lingui/react/macro";
+import { isDefinedError } from "@orpc/client";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 
 import { AgentChat } from "@/components/agent-chat/AgentChat";
+import { DefaultAgentError } from "@/components/DefaultAgentError";
 import { Page, PageHeader } from "@/components/page/Page";
 import {
   AlertDialog,
@@ -90,7 +92,7 @@ export function AgentPage({ agent }: { agent: AgentDto }) {
                   <Trans>Edit agent</Trans>
                 </Button>
               )}
-              {archived || agent.isLead ? null : (
+              {archived ? null : (
                 <Button
                   variant="outline"
                   onClick={() => {
@@ -154,7 +156,12 @@ export function AgentPage({ agent }: { agent: AgentDto }) {
           </AlertDialogHeader>
           {archive.isError ? (
             <p role="alert" className="text-sm text-destructive">
-              <Trans>The agent could not be archived. Try again.</Trans>
+              {isDefinedError(archive.error) &&
+              archive.error.code === "AGENT_IS_DEFAULT" ? (
+                <DefaultAgentError scope={archive.error.data.scope} />
+              ) : (
+                <Trans>The agent could not be archived. Try again.</Trans>
+              )}
             </p>
           ) : null}
           <AlertDialogFooter>

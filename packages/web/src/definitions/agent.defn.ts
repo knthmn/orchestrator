@@ -7,8 +7,6 @@ export const AGENT_NAME_MAX_LENGTH = 60;
 export const AGENT_ROLE_MAX_LENGTH = 100;
 export const AGENT_INSTRUCTIONS_MAX_LENGTH = 20_000;
 
-export const LEAD_SLUG = "lead";
-
 export const AgentId = z.uuid();
 export type AgentId = z.infer<typeof AgentId>;
 
@@ -31,7 +29,7 @@ export const AgentDto = z.object({
   instructions: z.string(),
   tier: ModelTierName,
   scopeId: ScopeId,
-  isLead: z.boolean(),
+  managesScope: z.boolean(),
   archivedAt: z.date().nullable(),
   createdAt: z.date(),
 });
@@ -65,3 +63,8 @@ export type AgentMoveInput = z.infer<typeof AgentMoveInput>;
 
 export const AgentChanges = AgentUpdateInput.omit({ agentId: true });
 export type AgentChanges = z.infer<typeof AgentChanges>;
+
+export const AgentManagesScopeInput = AgentRef.extend({
+  managesScope: z.boolean(),
+});
+export type AgentManagesScopeInput = z.infer<typeof AgentManagesScopeInput>;

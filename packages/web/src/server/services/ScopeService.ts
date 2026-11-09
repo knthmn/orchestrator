@@ -4,8 +4,9 @@ import { and, asc, eq, isNotNull, isNull } from "drizzle-orm";
 import { err, ok, type Result } from "neverthrow";
 
 import type { ScopeCreateInput, ScopeDto } from "@/definitions/scope.defn";
-import { ancestorIds } from "@/lib/scopeTree";
+import { ancestorIds, effectiveDefault } from "@/lib/scopeTree";
 import type { Cradle } from "@/server/cradle";
+import { agentTable } from "@/server/database/agent.schema";
 import { violatedConstraint } from "@/server/database/database";
 import { scopeTable } from "@/server/database/scope.schema";
 import { triggerTable } from "@/server/database/trigger.schema";
@@ -19,7 +20,11 @@ export type ScopeError =
   | { type: "SCOPE_NOT_FOUND" }
   | { type: "NAME_TAKEN" }
   | { type: "ROOT_IS_PERMANENT" }
-  | { type: "SCOPE_NOT_EMPTY" };
+  | { type: "SCOPE_NOT_EMPTY" }
+  | { type: "AGENT_NOT_FOUND" }
+  | { type: "AGENT_NOT_IN_SCOPE" }
+  | { type: "AGENT_ARCHIVED" }
+  | { type: "ROOT_NEEDS_DEFAULT" };
 
 const ROOT_DEFAULTS = { slug: "organization", name: "Organization" } as const;
 
@@ -144,6 +149,43 @@ export class ScopeService {
     }
   }
 
+  async setDefaultAgent(
+    scopeId: string,
+    agentId: string | null,
+  ): Promise<Result<ScopeRow, ScopeError>> {
+    const scope = await this.get(scopeId);
+    if (scope.isErr()) return scope;
+    if (agentId === null) {
+      if (scope.value.parentId === null)
+        return err({ type: "ROOT_NEEDS_DEFAULT" });
+    } else {
+      const [agent] = await this.deps.database
+        .select()
+        .from(agentTable)
+        .where(eq(agentTable.id, agentId));
+      if (agent === undefined) return err({ type: "AGENT_NOT_FOUND" });
+      if (agent.scopeId !== scopeId) return err({ type: "AGENT_NOT_IN_SCOPE" });
+      if (agent.archivedAt !== null) return err({ type: "AGENT_ARCHIVED" });
+    }
+    const [row] = await this.deps.database
+      .update(scopeTable)
+      .set({ defaultAgentId: agentId, updatedAt: new Date() })
+      .where(eq(scopeTable.id, scopeId))
+      .returning();
+    return row === undefined ? err({ type: "SCOPE_NOT_FOUND" }) : ok(row);
+  }
+
+  async defaultAgentId(scopeId: string): Promise<string | undefined> {
+    return effectiveDefault(await this.list(), scopeId)?.agentId;
+  }
+
+  async defaultFor(agentId: string): Promise<ScopeRow[]> {
+    return this.deps.database
+      .select()
+      .from(scopeTable)
+      .where(eq(scopeTable.defaultAgentId, agentId));
+  }
+
   async ancestorIds(scopeId: string): Promise<string[]> {
     return ancestorIds(await this.list(), scopeId);
   }
@@ -166,6 +208,7 @@ export function toScopeDto(row: ScopeRow): ScopeDto {
     parentId: row.parentId,
     slug: row.slug,
     name: row.name,
+    defaultAgentId: row.defaultAgentId,
     createdAt: row.createdAt,
   };
 }

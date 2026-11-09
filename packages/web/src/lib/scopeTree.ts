@@ -58,3 +58,24 @@ export function scopeSlugs(
 ): Map<string, string> {
   return new Map(scopes.map((scope) => [scope.id, scope.slug]));
 }
+
+export function effectiveDefault<
+  T extends Pick<ScopeDto, "id" | "parentId" | "defaultAgentId">,
+>(scopes: T[], scopeId: string): { agentId: string; from: T } | undefined {
+  const byId = new Map(scopes.map((scope) => [scope.id, scope]));
+  for (const id of ancestorIds(scopes, scopeId)) {
+    const scope = byId.get(id);
+    if (scope !== undefined && scope.defaultAgentId !== null) {
+      return { agentId: scope.defaultAgentId, from: scope };
+    }
+  }
+  return undefined;
+}
+
+export function managesScope(
+  agent: { managesScope: boolean; scopeId: string },
+  scopes: Pick<ScopeDto, "id" | "parentId">[],
+  scopeId: string,
+): boolean {
+  return agent.managesScope && isWithin(scopes, scopeId, agent.scopeId);
+}

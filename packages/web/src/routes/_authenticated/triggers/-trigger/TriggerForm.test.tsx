@@ -39,6 +39,7 @@ const scopes: ScopeDto[] = [
     parentId: null,
     slug: "organization",
     name: "Organization",
+    defaultAgentId: null,
     createdAt: new Date(0),
   },
   {
@@ -46,6 +47,7 @@ const scopes: ScopeDto[] = [
     parentId: ROOT_ID,
     slug: "web",
     name: "Web",
+    defaultAgentId: null,
     createdAt: new Date(0),
   },
 ];
@@ -71,7 +73,7 @@ const lead: AgentDto = {
   instructions: "",
   tier: "medium",
   scopeId: ROOT_ID,
-  isLead: true,
+  managesScope: true,
   archivedAt: null,
   createdAt: new Date(0),
 };
@@ -231,7 +233,7 @@ describe("TriggerForm", () => {
       slug: "wes",
       name: "Wes",
       scopeId: WEB_ID,
-      isLead: false,
+      managesScope: false,
     };
     fake.client.agents.list.mockResolvedValue({ agents: [lead, wes] });
     fake.client.secrets.list.mockResolvedValue({

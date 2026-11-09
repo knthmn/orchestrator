@@ -34,7 +34,7 @@ test.describe("App frame", () => {
     await expect(settings).not.toHaveAttribute("aria-current", "page");
 
     await lead.click();
-    await expect(page).toHaveURL(/\/agents\/lead$/);
+    await expect(page).toHaveURL(/\/agents\/default$/);
     await expect(page.getByRole("heading", { name: "Lead" })).toBeVisible();
     await openSidebar(page, isMobile);
     await expect(lead).toHaveAttribute("aria-current", "page");

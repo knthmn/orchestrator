@@ -15,6 +15,7 @@ const fake = vi.hoisted(() => ({
   client: {
     desks: { events: vi.fn(), send: vi.fn(), stop: vi.fn() },
     agents: { get: vi.fn(), list: vi.fn() },
+    scopes: { list: vi.fn() },
   },
 }));
 
@@ -415,6 +416,9 @@ describe("AgentChat", () => {
     fake.client.agents.list.mockResolvedValue({
       agents: [{ id: bobId, slug: "bob", name: "Bob" }],
     });
+    fake.client.scopes.list.mockResolvedValue({
+      scopes: [{ id: "scope-web", slug: "web", name: "Web team" }],
+    });
     renderChat();
     const toolCall: AssistantMessage = {
       ...answer(""),
@@ -424,6 +428,12 @@ describe("AgentChat", () => {
           id: "call-1",
           name: "send_message",
           arguments: { to: "bob", text: "please review" },
+        },
+        {
+          type: "toolCall",
+          id: "call-2",
+          name: "send_message",
+          arguments: { scope: "web", text: "for the web team" },
         },
       ],
       stopReason: "toolUse",
@@ -479,6 +489,7 @@ describe("AgentChat", () => {
       .closest("div");
     expect(sentLine).not.toBeNull();
     expect(within(sentLine as HTMLElement).getByText("Sending")).toBeVisible();
+    expect(await screen.findByText("To the scope Web team")).toBeVisible();
     const messages = screen.getAllByRole("article", {
       name: "Message from Bob",
     });

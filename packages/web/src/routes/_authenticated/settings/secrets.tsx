@@ -112,8 +112,8 @@ function SecretsPage() {
         ) : list.length === 0 ? (
           <p className="text-sm text-muted-foreground">
             <Trans>
-              No secrets yet. Create one, or ask the lead to declare the secrets
-              your agents need.
+              No secrets yet. Create one, or ask an agent that manages its scope
+              to declare the secrets your agents need.
             </Trans>
           </p>
         ) : (

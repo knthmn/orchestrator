@@ -1,5 +1,6 @@
 import {
   ScopeCreateInput,
+  ScopeDefaultAgentInput,
   ScopeDto,
   ScopeListDto,
   ScopeRef,
@@ -14,6 +15,10 @@ const scopeErrors = {
   NAME_TAKEN: { status: 409 },
   ROOT_IS_PERMANENT: { status: 409 },
   SCOPE_NOT_EMPTY: { status: 409 },
+  AGENT_NOT_FOUND: { status: 404 },
+  AGENT_NOT_IN_SCOPE: { status: 409 },
+  AGENT_ARCHIVED: { status: 409 },
+  ROOT_NEEDS_DEFAULT: { status: 409 },
 };
 
 export const scopesRouter = {
@@ -39,6 +44,21 @@ export const scopesRouter = {
       toScopeDto(
         unwrapOrThrowORPC(
           await context.cradle.scopes.rename(input.scopeId, input.name),
+          errors,
+        ),
+      ),
+    ),
+  setDefaultAgent: authenticatedProcedure
+    .errors(scopeErrors)
+    .input(ScopeDefaultAgentInput)
+    .output(ScopeDto)
+    .handler(async ({ context, input, errors }) =>
+      toScopeDto(
+        unwrapOrThrowORPC(
+          await context.cradle.scopes.setDefaultAgent(
+            input.scopeId,
+            input.agentId,
+          ),
           errors,
         ),
       ),

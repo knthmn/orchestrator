@@ -27,6 +27,7 @@ const root: ScopeDto = {
   parentId: null,
   slug: "organization",
   name: "Organization",
+  defaultAgentId: null,
   createdAt: new Date(0),
 };
 

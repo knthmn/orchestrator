@@ -218,7 +218,7 @@ describe("memory tools", () => {
 
   it("gives the lead the memory tools", async () => {
     const cradle = newProcess();
-    const lead = await cradle.agents.lead();
+    const lead = (await cradle.agents.rootDefault())._unsafeUnwrap();
     script.set("look", [{ name: "memory_search", arguments: {} }]);
     await ask(cradle, lead.id, "look");
     expect(toolResults.at(-1)).toBe("No memory entries match.");

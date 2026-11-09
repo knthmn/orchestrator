@@ -7,11 +7,11 @@ import {
   type AgentCreateInput,
   type AgentChanges,
   type AgentDto,
-  LEAD_SLUG,
 } from "@/definitions/agent.defn";
 import type { Cradle } from "@/server/cradle";
 import { agentTable } from "@/server/database/agent.schema";
 import { violatedConstraint } from "@/server/database/database";
+import { scopeTable } from "@/server/database/scope.schema";
 import { slugify } from "@/server/slugify";
 
 type Deps = Pick<
@@ -24,12 +24,13 @@ export type AgentRow = typeof agentTable.$inferSelect;
 export type AgentError =
   | { type: "AGENT_NOT_FOUND" }
   | { type: "NAME_TAKEN" }
-  | { type: "LEAD_IS_PERMANENT" }
   | { type: "AGENT_ARCHIVED" }
   | { type: "SCOPE_NOT_FOUND" }
-  | { type: "LEAD_STAYS_IN_ROOT" };
+  | { type: "AGENT_IS_DEFAULT"; data: { scope: string } }
+  | { type: "NO_DEFAULT_AGENT" };
 
-const LEAD_DEFAULTS = {
+const SEED_AGENT = {
+  slug: "lead",
   name: "Lead",
   role: "Team lead",
   tier: "medium",
@@ -73,35 +74,61 @@ export class AgentService {
   }
 
   async getBySlug(slug: string): Promise<Result<AgentRow, AgentError>> {
-    if (slug === LEAD_SLUG) return ok(await this.lead());
     const [row] = await this.#bySlug(slug);
     return row === undefined ? err({ type: "AGENT_NOT_FOUND" }) : ok(row);
   }
 
-  async lead(): Promise<AgentRow> {
-    const [existing] = await this.#bySlug(LEAD_SLUG);
-    if (existing !== undefined) return existing;
+  async seed(): Promise<void> {
+    const [existing] = await this.deps.database
+      .select({ id: agentTable.id })
+      .from(agentTable)
+      .limit(1);
+    if (existing !== undefined) return;
     const root = await this.deps.scopes.root();
-    await this.deps.database
-      .insert(agentTable)
-      .values({
-        id: randomUUID(),
-        slug: LEAD_SLUG,
-        ...LEAD_DEFAULTS,
+    await this.deps.database.transaction(async (tx) => {
+      await tx
+        .select({ id: scopeTable.id })
+        .from(scopeTable)
+        .where(eq(scopeTable.id, root.id))
+        .for("update");
+      const [any] = await tx
+        .select({ id: agentTable.id })
+        .from(agentTable)
+        .limit(1);
+      if (any !== undefined) return;
+      const id = randomUUID();
+      await tx.insert(agentTable).values({
+        id,
+        ...SEED_AGENT,
+        managesScope: true,
         scopeId: root.id,
         deskSessionId: randomUUID(),
-      })
-      .onConflictDoNothing({ target: agentTable.slug });
-    const [lead] = await this.#bySlug(LEAD_SLUG);
-    if (lead === undefined) throw new Error("The lead is missing");
-    return lead;
+      });
+      await tx
+        .update(scopeTable)
+        .set({ defaultAgentId: id, updatedAt: new Date() })
+        .where(eq(scopeTable.id, root.id));
+    });
+  }
+
+  async rootDefault(): Promise<Result<AgentRow, AgentError>> {
+    await this.seed();
+    const root = await this.deps.scopes.root();
+    return this.defaultAgent(root.id);
+  }
+
+  async defaultAgent(scopeId: string): Promise<Result<AgentRow, AgentError>> {
+    const agentId = await this.deps.scopes.defaultAgentId(scopeId);
+    if (agentId === undefined) return err({ type: "NO_DEFAULT_AGENT" });
+    const agent = await this.get(agentId);
+    return agent.isErr() ? err({ type: "NO_DEFAULT_AGENT" }) : agent;
   }
 
   async create(
     input: AgentCreateInput,
     options: { id?: string } = {},
   ): Promise<Result<AgentRow, AgentError>> {
-    await this.lead();
+    await this.seed();
     const id = options.id ?? randomUUID();
     if (options.id !== undefined) {
       const existing = await this.get(id);
@@ -113,7 +140,6 @@ export class AgentService {
     const base = slugify(input.name, "agent");
     for (let attempt = 1; ; attempt++) {
       const slug = attempt === 1 ? base : `${base}-${String(attempt)}`;
-      if (slug === LEAD_SLUG) continue;
       try {
         const [row] = await this.deps.database
           .insert(agentTable)
@@ -178,8 +204,9 @@ export class AgentService {
   ): Promise<Result<AgentRow, AgentError>> {
     const agent = await this.get(id);
     if (agent.isErr()) return agent;
-    if (agent.value.slug === LEAD_SLUG)
-      return err({ type: "LEAD_STAYS_IN_ROOT" });
+    if (agent.value.scopeId === scopeId) return ok(agent.value);
+    const isDefault = await this.#isDefault(id);
+    if (isDefault.isErr()) return err(isDefault.error);
     const scope = await this.deps.scopes.get(scopeId);
     if (scope.isErr()) return err({ type: "SCOPE_NOT_FOUND" });
     const visible = await this.deps.scopes.ancestorIds(scopeId);
@@ -202,8 +229,8 @@ export class AgentService {
   async archive(id: string): Promise<Result<AgentRow, AgentError>> {
     const agent = await this.get(id);
     if (agent.isErr()) return agent;
-    if (agent.value.slug === LEAD_SLUG)
-      return err({ type: "LEAD_IS_PERMANENT" });
+    const isDefault = await this.#isDefault(id);
+    if (isDefault.isErr()) return err(isDefault.error);
     const [row] = await this.deps.database
       .update(agentTable)
       .set({ archivedAt: new Date(), updatedAt: new Date() })
@@ -225,6 +252,27 @@ export class AgentService {
     return row === undefined ? err({ type: "AGENT_NOT_FOUND" }) : ok(row);
   }
 
+  async setManagesScope(
+    id: string,
+    managesScope: boolean,
+  ): Promise<Result<AgentRow, AgentError>> {
+    const [row] = await this.deps.database
+      .update(agentTable)
+      .set({ managesScope, updatedAt: new Date() })
+      .where(eq(agentTable.id, id))
+      .returning();
+    if (row === undefined) return err({ type: "AGENT_NOT_FOUND" });
+    await this.deps.desks.applySettings(row);
+    return ok(row);
+  }
+
+  async #isDefault(id: string): Promise<Result<void, AgentError>> {
+    const [scope] = await this.deps.scopes.defaultFor(id);
+    return scope === undefined
+      ? ok(undefined)
+      : err({ type: "AGENT_IS_DEFAULT", data: { scope: scope.name } });
+  }
+
   #bySlug(slug: string) {
     return this.deps.database
       .select()
@@ -242,7 +290,7 @@ export function toAgentDto(row: AgentRow): AgentDto {
     instructions: row.instructions,
     tier: row.tier,
     scopeId: row.scopeId,
-    isLead: row.slug === LEAD_SLUG,
+    managesScope: row.managesScope,
     archivedAt: row.archivedAt,
     createdAt: row.createdAt,
   };

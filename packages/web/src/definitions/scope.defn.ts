@@ -17,6 +17,7 @@ export const ScopeDto = z.object({
   parentId: ScopeId.nullable(),
   slug: z.string(),
   name: z.string(),
+  defaultAgentId: z.uuid().nullable(),
   createdAt: z.date(),
 });
 export type ScopeDto = z.infer<typeof ScopeDto>;
@@ -35,3 +36,8 @@ export type ScopeCreateInput = z.infer<typeof ScopeCreateInput>;
 
 export const ScopeRenameInput = ScopeRef.extend({ name: ScopeName });
 export type ScopeRenameInput = z.infer<typeof ScopeRenameInput>;
+
+export const ScopeDefaultAgentInput = ScopeRef.extend({
+  agentId: z.uuid().nullable(),
+});
+export type ScopeDefaultAgentInput = z.infer<typeof ScopeDefaultAgentInput>;
