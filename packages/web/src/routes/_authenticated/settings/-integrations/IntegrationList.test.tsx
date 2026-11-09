@@ -77,6 +77,8 @@ const integration: IntegrationDto = {
   agent: null,
   credential: { key: "fake-token", scopeId: ROOT_ID, valueSet: true },
   credentialDescription: "Token of the fake service",
+  signingSecret: null,
+  signingSecretDescription: null,
   allowUnknownSenders: false,
   handlers: [
     {

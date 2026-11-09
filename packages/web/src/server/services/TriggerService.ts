@@ -94,6 +94,7 @@ export type TriggerIntegration = Pick<
   | "scopeId"
   | "agentId"
   | "credentialSecretId"
+  | "signingSecretId"
   | "allowUnknownSenders"
 >;
 
@@ -925,12 +926,15 @@ export class TriggerService {
     const credential =
       await this.deps.integrations.credentialValue(integration);
     if (credential.isErr()) return failed(credential.error);
+    const signingSecret =
+      await this.deps.integrations.signingSecretValue(integration);
     const outcome = await callHandle(
       spec.source,
       event,
       {
         kind: integration.kind,
         credential: credential.value,
+        ...(signingSecret === undefined ? {} : { signingSecret }),
         state: trigger.state ?? null,
       },
       "handle(event, integration)",
@@ -1368,6 +1372,7 @@ export class TriggerService {
               scopeId: integrationTable.scopeId,
               agentId: integrationTable.agentId,
               credentialSecretId: integrationTable.credentialSecretId,
+              signingSecretId: integrationTable.signingSecretId,
               allowUnknownSenders: integrationTable.allowUnknownSenders,
             })
             .from(integrationTable)

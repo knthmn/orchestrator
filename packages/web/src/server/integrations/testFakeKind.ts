@@ -6,6 +6,7 @@ export const fakeKind: IntegrationKind = {
   kind: "fake",
   name: "Fake",
   credential: { description: "Token of the fake service" },
+  signingSecret: { description: "Signing secret of the fake service" },
   allowedHosts: ["fake.example"],
   objectRef: { pattern: /^[a-z]+-[0-9]+$/, example: "post-1" },
   handlers: [
@@ -21,7 +22,10 @@ export const fakeKind: IntegrationKind = {
           }
           return {
             events: body.events,
-            state: { seen: (integration.state?.seen ?? 0) + body.events.length },
+            state: {
+              seen: (integration.state?.seen ?? 0) + body.events.length,
+              signingSecret: integration.signingSecret ?? null,
+            },
             response: { status: 200, body: "ok" },
           };
         }`,

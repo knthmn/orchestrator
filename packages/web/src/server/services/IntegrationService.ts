@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 import { and, asc, desc, eq, inArray, isNull } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import { err, ok, type Result } from "neverthrow";
 
 import type {
@@ -34,6 +35,8 @@ import {
   type HandlerOptions,
 } from "@/server/triggers/handlerSandbox";
 
+const signingSecretTable = alias(secretTable, "signing_secret");
+
 type Deps = Pick<
   Cradle,
   | "database"
@@ -51,6 +54,7 @@ export type IntegrationInput = {
   scopeId: string;
   kind: string;
   credentialKey?: string | null | undefined;
+  signingSecretKey?: string | null | undefined;
   agentId?: string | null | undefined;
 };
 
@@ -134,6 +138,11 @@ export class IntegrationService {
       input.credentialKey ?? null,
     );
     if (credential.isErr()) return err(credential.error);
+    const signingSecret = await this.#credentialId(
+      scope.id,
+      input.signingSecretKey ?? null,
+    );
+    if (signingSecret.isErr()) return err(signingSecret.error);
     const id = randomUUID();
     try {
       await this.deps.database.insert(integrationTable).values({
@@ -142,6 +151,7 @@ export class IntegrationService {
         agentId,
         kind: kind.kind,
         credentialSecretId: credential.value,
+        signingSecretId: signingSecret.value,
       });
     } catch (error) {
       if (violatedConstraint(error, "23505") !== undefined) {
@@ -185,6 +195,24 @@ export class IntegrationService {
     await this.deps.database
       .update(integrationTable)
       .set({ credentialSecretId: credential.value, updatedAt: new Date() })
+      .where(eq(integrationTable.id, id));
+    return this.get(id);
+  }
+
+  async setSigningSecret(
+    id: string,
+    signingSecretKey: string | null,
+  ): Promise<Result<IntegrationRow, IntegrationError>> {
+    const existing = await this.get(id);
+    if (existing.isErr()) return existing;
+    const signingSecret = await this.#credentialId(
+      existing.value.scopeId,
+      signingSecretKey,
+    );
+    if (signingSecret.isErr()) return err(signingSecret.error);
+    await this.deps.database
+      .update(integrationTable)
+      .set({ signingSecretId: signingSecret.value, updatedAt: new Date() })
       .where(eq(integrationTable.id, id));
     return this.get(id);
   }
@@ -303,6 +331,14 @@ export class IntegrationService {
       );
     }
     return ok(secret.value);
+  }
+
+  async signingSecretValue(
+    integration: Pick<TriggerIntegration, "signingSecretId">,
+  ): Promise<string | undefined> {
+    if (integration.signingSecretId === null) return undefined;
+    const secret = await this.deps.secrets.valueOf(integration.signingSecretId);
+    return secret?.value ?? undefined;
   }
 
   async callTool(
@@ -547,6 +583,11 @@ export class IntegrationService {
           scopeId: secretTable.scopeId,
           valueSetAt: secretTable.valueSetAt,
         },
+        signing: {
+          key: signingSecretTable.key,
+          scopeId: signingSecretTable.scopeId,
+          valueSetAt: signingSecretTable.valueSetAt,
+        },
       })
       .from(integrationTable)
       .leftJoin(agentTable, eq(agentTable.id, integrationTable.agentId))
@@ -554,11 +595,15 @@ export class IntegrationService {
         secretTable,
         eq(secretTable.id, integrationTable.credentialSecretId),
       )
+      .leftJoin(
+        signingSecretTable,
+        eq(signingSecretTable.id, integrationTable.signingSecretId),
+      )
       .orderBy(asc(integrationTable.kind), asc(integrationTable.createdAt));
     const triggers = await this.deps.triggers.forIntegrations(
       rows.map((row) => row.integration.id),
     );
-    return rows.map(({ integration, agent, secret }) => {
+    return rows.map(({ integration, agent, secret, signing }) => {
       const kind = this.kind(integration.kind);
       return {
         id: integration.id,
@@ -575,6 +620,15 @@ export class IntegrationService {
                 valueSet: secret.valueSetAt !== null,
               },
         credentialDescription: kind?.credential.description ?? "",
+        signingSecret:
+          signing === null
+            ? null
+            : {
+                key: signing.key,
+                scopeId: signing.scopeId,
+                valueSet: signing.valueSetAt !== null,
+              },
+        signingSecretDescription: kind?.signingSecret?.description ?? null,
         allowUnknownSenders: integration.allowUnknownSenders,
         handlers: (kind?.handlers ?? []).map((spec) => {
           const trigger = triggers.find(

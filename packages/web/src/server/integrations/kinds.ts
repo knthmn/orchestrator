@@ -1,6 +1,7 @@
 import type { TSchema } from "@earendil-works/pi-ai";
 
 import type { TriggerSchedule } from "@/definitions/trigger.defn";
+import { githubKind } from "@/server/integrations/github";
 
 export type InboundHandlerSpec = {
   name: string;
@@ -21,6 +22,7 @@ export type IntegrationKind = {
   kind: string;
   name: string;
   credential: { description: string };
+  signingSecret?: { description: string } | undefined;
   allowedHosts: string[];
   handlers: InboundHandlerSpec[];
   tools: OutboundToolSpec[];
@@ -30,7 +32,7 @@ export type IntegrationKind = {
 const NAME = /^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$/;
 const HANDLER_NAME = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
 
-export const builtInKinds: IntegrationKind[] = [];
+export const builtInKinds: IntegrationKind[] = [githubKind];
 
 export function checkKinds(kinds: IntegrationKind[]): IntegrationKind[] {
   const seen = new Set<string>();

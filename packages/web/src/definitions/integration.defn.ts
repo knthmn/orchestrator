@@ -45,6 +45,10 @@ export const IntegrationDto = z.object({
     .object({ key: z.string(), scopeId: z.string(), valueSet: z.boolean() })
     .nullable(),
   credentialDescription: z.string(),
+  signingSecret: z
+    .object({ key: z.string(), scopeId: z.string(), valueSet: z.boolean() })
+    .nullable(),
+  signingSecretDescription: z.string().nullable(),
   allowUnknownSenders: z.boolean(),
   handlers: z.array(IntegrationHandlerDto),
   tools: z.array(z.object({ name: z.string(), description: z.string() })),

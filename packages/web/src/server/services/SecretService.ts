@@ -8,6 +8,7 @@ import {
   isNotNull,
   isNull,
   notInArray,
+  or,
 } from "drizzle-orm";
 import { err, ok, type Result } from "neverthrow";
 
@@ -320,7 +321,10 @@ export class SecretService {
       .from(integrationTable)
       .where(
         and(
-          eq(integrationTable.credentialSecretId, id),
+          or(
+            eq(integrationTable.credentialSecretId, id),
+            eq(integrationTable.signingSecretId, id),
+          ),
           notInArray(integrationTable.scopeId, inside),
         ),
       )

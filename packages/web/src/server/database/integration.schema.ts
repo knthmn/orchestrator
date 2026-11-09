@@ -27,6 +27,9 @@ export const integrationTable = snakeCase.table(
     credentialSecretId: uuid().references(() => secretTable.id, {
       onDelete: "set null",
     }),
+    signingSecretId: uuid().references(() => secretTable.id, {
+      onDelete: "set null",
+    }),
     allowUnknownSenders: boolean().notNull().default(false),
     createdAt: timestamp().notNull().defaultNow(),
     updatedAt: timestamp().notNull().defaultNow(),
@@ -39,6 +42,7 @@ export const integrationTable = snakeCase.table(
       .on(table.agentId, table.kind)
       .where(isNotNull(table.agentId)),
     index("integration_credential_index").on(table.credentialSecretId),
+    index("integration_signing_secret_index").on(table.signingSecretId),
   ],
 );
 
