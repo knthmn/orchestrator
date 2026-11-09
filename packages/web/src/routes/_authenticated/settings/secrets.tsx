@@ -20,11 +20,13 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import type { AgentDto } from "@/definitions/agent.defn";
+import type { ScopeDto } from "@/definitions/scope.defn";
 import type { SecretDto } from "@/definitions/secret.defn";
 import { getI18n } from "@/lib/lingui";
 import { orpc } from "@/lib/orpc";
 
 import { DeleteSecretDialog } from "./-secrets/DeleteSecretDialog";
+import { MoveSecretDialog } from "./-secrets/MoveSecretDialog";
 import { SecretDialog } from "./-secrets/SecretDialog";
 import { ValueDialog } from "./-secrets/ValueDialog";
 
@@ -35,17 +37,24 @@ export const Route = createFileRoute("/_authenticated/settings/secrets")({
 
 type OpenDialog =
   | { kind: "new" }
-  | { kind: "edit" | "value" | "deleteValue" | "delete"; secret: SecretDto }
+  | {
+      kind: "edit" | "value" | "move" | "deleteValue" | "delete";
+      secret: SecretDto;
+    }
   | undefined;
 
 function SecretsPage() {
   const { t } = useLingui();
   const secrets = useQuery(orpc.secrets.list.queryOptions());
   const agents = useQuery(orpc.agents.list.queryOptions());
+  const scopes = useQuery(orpc.scopes.list.queryOptions());
+  const triggers = useQuery(orpc.triggers.list.queryOptions());
   const [dialog, setDialog] = useState<OpenDialog>();
   const [notice, setNotice] = useState("");
   const newButtonRef = useRef<HTMLButtonElement>(null);
   const agentList = agents.data?.agents ?? [];
+  const scopeList = scopes.data?.scopes ?? [];
+  const triggerList = triggers.data?.triggers ?? [];
   const list = secrets.data?.secrets ?? [];
 
   const close = () => {
@@ -72,7 +81,7 @@ function SecretsPage() {
         </div>
         <Button
           ref={newButtonRef}
-          disabled={!agents.isSuccess}
+          disabled={!agents.isSuccess || !scopes.isSuccess}
           onClick={() => {
             setNotice("");
             setDialog({ kind: "new" });
@@ -86,11 +95,17 @@ function SecretsPage() {
         <p role="status" className="sr-only">
           {notice}
         </p>
-        {secrets.isPending || agents.isPending ? (
+        {secrets.isPending ||
+        agents.isPending ||
+        scopes.isPending ||
+        triggers.isPending ? (
           <p role="status" className="text-sm text-muted-foreground">
             <Trans>Loading secrets…</Trans>
           </p>
-        ) : secrets.isError || agents.isError ? (
+        ) : secrets.isError ||
+          agents.isError ||
+          scopes.isError ||
+          triggers.isError ? (
           <p role="alert" className="text-sm text-destructive">
             <Trans>The secrets could not be loaded. Reload the page.</Trans>
           </p>
@@ -108,6 +123,7 @@ function SecretsPage() {
                 key={secret.id}
                 secret={secret}
                 agents={agentList}
+                scopes={scopeList}
                 onAction={(kind) => {
                   setNotice("");
                   setDialog({ kind, secret });
@@ -121,6 +137,7 @@ function SecretsPage() {
       {dialog?.kind === "new" ? (
         <SecretDialog
           agents={agentList}
+          scopes={scopeList}
           onSaved={(key) => {
             setNotice(t`Saved the secret ${key}.`);
           }}
@@ -132,6 +149,7 @@ function SecretsPage() {
           key={dialog.secret.id}
           secret={dialog.secret}
           agents={agentList}
+          scopes={scopeList}
           onSaved={(key) => {
             setNotice(t`Saved the secret ${key}.`);
           }}
@@ -146,6 +164,19 @@ function SecretsPage() {
           onSaved={(key) => {
             close();
             setNotice(t`Saved the value of ${key}.`);
+          }}
+        />
+      ) : null}
+      {dialog?.kind === "move" ? (
+        <MoveSecretDialog
+          key={dialog.secret.id}
+          secret={dialog.secret}
+          scopes={scopeList}
+          agents={agentList}
+          triggers={triggerList}
+          onClose={close}
+          onMoved={(key, scopeName) => {
+            setNotice(t`Moved the secret ${key} to ${scopeName}.`);
           }}
         />
       ) : null}
@@ -178,11 +209,15 @@ function SecretsPage() {
 function SecretRow({
   secret,
   agents,
+  scopes,
   onAction,
 }: {
   secret: SecretDto;
   agents: AgentDto[];
-  onAction: (kind: "edit" | "value" | "deleteValue" | "delete") => void;
+  scopes: ScopeDto[];
+  onAction: (
+    kind: "edit" | "value" | "move" | "deleteValue" | "delete",
+  ) => void;
 }) {
   const { t, i18n } = useLingui();
   const key = secret.key;
@@ -191,6 +226,8 @@ function SecretRow({
     .map((agent) => agent.name)
     .join(", ");
   const triggers = secret.triggerNames.join(", ");
+  const scopeName =
+    scopes.find((scope) => scope.id === secret.scopeId)?.name ?? "";
   const setAt =
     secret.valueSetAt === null
       ? undefined
@@ -202,7 +239,13 @@ function SecretRow({
   return (
     <li className="flex items-start justify-between gap-4 py-3">
       <div className="min-w-0 space-y-0.5">
-        <p className="font-mono font-medium break-words">{key}</p>
+        <p className="break-words">
+          <span className="font-mono font-medium">{key}</span>
+          <span className="text-sm text-muted-foreground">
+            {" · "}
+            <Trans>Scope {scopeName}</Trans>
+          </span>
+        </p>
         {secret.description === "" ? null : (
           <p className="text-sm break-words">{secret.description}</p>
         )}
@@ -259,6 +302,13 @@ function SecretRow({
               }}
             >
               <Trans>Edit</Trans>
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              onClick={() => {
+                onAction("move");
+              }}
+            >
+              <Trans>Move to scope</Trans>
             </DropdownMenuItem>
             {setAt === undefined ? null : (
               <DropdownMenuItem

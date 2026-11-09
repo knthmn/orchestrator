@@ -35,6 +35,12 @@ import {
 } from "@/definitions/trigger.defn";
 import { orpc } from "@/lib/orpc";
 import {
+  ancestorIds,
+  isWithin,
+  scopeOptionLabel,
+  scopeTree,
+} from "@/lib/scopeTree";
+import {
   browserTimeZone,
   checkSchedule,
   describeSchedule,
@@ -112,6 +118,27 @@ export function TriggerForm({
   const queryClient = useQueryClient();
   const agents = useQuery(orpc.agents.list.queryOptions());
   const secrets = useQuery(orpc.secrets.list.queryOptions());
+  const scopes = useQuery(orpc.scopes.list.queryOptions());
+  const scopeList = scopes.data?.scopes ?? [];
+  const [chosenScopeId, setScopeId] = useState<string>();
+  const scopeId =
+    trigger?.scopeId ??
+    chosenScopeId ??
+    scopeList.find((scope) => scope.parentId === null)?.id ??
+    "";
+  const visibleScopeIds = ancestorIds(scopeList, scopeId);
+  const scopeName = scopeList.find((scope) => scope.id === scopeId)?.name ?? "";
+  const visibleSecrets = (secrets.data?.secrets ?? [])
+    .filter((secret) => visibleScopeIds.includes(secret.scopeId))
+    .toSorted(
+      (a, b) =>
+        visibleScopeIds.indexOf(a.scopeId) - visibleScopeIds.indexOf(b.scopeId),
+    )
+    .filter(
+      (secret, index, all) =>
+        all.findIndex((other) => other.key === secret.key) === index,
+    )
+    .toSorted((a, b) => a.key.localeCompare(b.key));
   const schedule = trigger?.schedule;
   const [name, setName] = useState(trigger?.name ?? "");
   const [targetIds, setTargetIds] = useState<string[]>(
@@ -159,6 +186,7 @@ export function TriggerForm({
   };
   const ids = {
     targets: useId(),
+    scope: useId(),
     name: useId(),
     nameHint: useId(),
     kind: useId(),
@@ -181,6 +209,7 @@ export function TriggerForm({
 
   const initialRunAt = runAtInitial(trigger);
   const snapshot = JSON.stringify([
+    scopeId,
     name,
     targetIds,
     kind,
@@ -220,6 +249,12 @@ export function TriggerForm({
         return ids[key];
     }
   };
+
+  const activeAgents = (agents.data?.agents ?? []).filter(
+    (agent) =>
+      (agent.archivedAt === null || targetIds.includes(agent.id)) &&
+      isWithin(scopeList, agent.scopeId, scopeId),
+  );
 
   const describedBy = (key: FieldKey, hint?: string) => {
     const parts = [
@@ -276,6 +311,9 @@ export function TriggerForm({
           break;
         case "AGENT_ARCHIVED":
           serverErrors.targets = t`An archived agent cannot be a target. Revive it or remove it.`;
+          break;
+        case "AGENT_OUTSIDE_SCOPE":
+          serverErrors.targets = t`Choose agents in the trigger's scope or below it.`;
           break;
         case "SECRET_NOT_FOUND": {
           const key = error.data.key;
@@ -341,6 +379,10 @@ export function TriggerForm({
   const memoryMb = HANDLER_MEMORY_LIMIT_BYTES / 1024 / 1024;
   const nextList = preview?.next.join(" · ") ?? "";
 
+  const allowedTargetIds = targetIds.filter((id) =>
+    activeAgents.some((agent) => agent.id === id),
+  );
+
   const submit = () => {
     const next: Errors = {};
     const trimmedName = name.trim();
@@ -351,7 +393,9 @@ export function TriggerForm({
       const max = TRIGGER_NAME_MAX_LENGTH;
       next.name = t`Enter a name of at most ${max} lowercase letters, digits and dashes, such as notion-comments.`;
     }
-    if (targetIds.length === 0) next.targets = t`Choose at least one agent.`;
+    if (allowedTargetIds.length === 0) {
+      next.targets = t`Choose at least one agent.`;
+    }
     const isSchedule = triggerKind === "schedule";
     const value = isSchedule ? currentSchedule() : undefined;
     if (isSchedule && kind === "once" && value === undefined) {
@@ -431,19 +475,23 @@ export function TriggerForm({
             maxRequestsPerHour: rate,
             ...(signingSecret === undefined ? {} : { signingSecret }),
           },
-      targetIds,
+      targetIds: allowedTargetIds,
       message: content === "message" ? message.trim() : null,
       handler: content === "handler" ? handler : null,
       allowedHosts: hostList,
-      secretKeys: content === "handler" ? secretKeys : [],
+      secretKeys:
+        content === "handler"
+          ? secretKeys.filter((key) =>
+              visibleSecrets.some((secret) => secret.key === key),
+            )
+          : [],
     };
-    if (trigger === undefined) create.mutate({ kind: triggerKind, ...fields });
-    else update.mutate({ triggerId: trigger.id, ...fields });
+    if (trigger === undefined) {
+      create.mutate({ kind: triggerKind, scopeId, ...fields });
+    } else {
+      update.mutate({ triggerId: trigger.id, ...fields });
+    }
   };
-
-  const activeAgents = (agents.data?.agents ?? []).filter(
-    (agent) => agent.archivedAt === null || targetIds.includes(agent.id),
-  );
 
   return (
     <form
@@ -454,6 +502,63 @@ export function TriggerForm({
         submit();
       }}
     >
+      {trigger === undefined ? (
+        <Field>
+          <FieldLabel htmlFor={ids.scope}>
+            <Trans>Scope</Trans>
+          </FieldLabel>
+          <OptionSelect
+            id={ids.scope}
+            value={scopeId}
+            options={scopeTree(scopeList).map((node) => ({
+              value: node.scope.id,
+              label: scopeOptionLabel(node),
+            }))}
+            onValueChange={(value) => {
+              const next = value;
+              const nextVisible = ancestorIds(scopeList, next);
+              const keys = new Set(
+                (secrets.data?.secrets ?? [])
+                  .filter((secret) => nextVisible.includes(secret.scopeId))
+                  .map((secret) => secret.key),
+              );
+              setScopeId(next);
+              setTargetIds((current) =>
+                current.filter((id) => {
+                  const agent = agents.data?.agents.find(
+                    (candidate) => candidate.id === id,
+                  );
+                  return (
+                    agent !== undefined &&
+                    isWithin(scopeList, agent.scopeId, next)
+                  );
+                }),
+              );
+              setSecretKeys((current) =>
+                current.filter((key) => keys.has(key)),
+              );
+              setSigning((current) =>
+                current.startsWith("existing:") &&
+                !keys.has(current.slice("existing:".length))
+                  ? "generate"
+                  : current,
+              );
+            }}
+          />
+          <FieldDescription>
+            <Trans>
+              The trigger can wake agents in this scope and below it, and use
+              the secrets of this scope and the scopes above it. It cannot move
+              later.
+            </Trans>
+          </FieldDescription>
+        </Field>
+      ) : (
+        <p className="text-sm text-muted-foreground">
+          <Trans>Scope {scopeName}</Trans>
+        </p>
+      )}
+
       <Field data-invalid={shown.name !== undefined}>
         <FieldLabel htmlFor={ids.name}>
           <Trans>Name</Trans>
@@ -489,6 +594,11 @@ export function TriggerForm({
           <Trans>Agents to wake</Trans>
         </FieldLegend>
         <ul className="space-y-2">
+          {activeAgents.length === 0 ? (
+            <li className="text-sm text-muted-foreground">
+              <Trans>No agents are in this scope or below it.</Trans>
+            </li>
+          ) : null}
           {activeAgents.map((agent) => {
             const agentName = agent.name;
             return (
@@ -595,7 +705,7 @@ export function TriggerForm({
                   label: t`I will enter it in Settings, Secrets`,
                 },
                 { value: "none", label: t`No signing secret` },
-                ...(secrets.data?.secrets ?? []).map((secret) => {
+                ...visibleSecrets.map((secret) => {
                   const secretKey = secret.key;
                   return {
                     value: `existing:${secretKey}` as const,
@@ -809,13 +919,13 @@ export function TriggerForm({
             <FieldLegend variant="label">
               <Trans>Secrets the handler can read</Trans>
             </FieldLegend>
-            {(secrets.data?.secrets ?? []).length === 0 ? (
+            {visibleSecrets.length === 0 ? (
               <p className="text-sm text-muted-foreground">
                 <Trans>No secrets yet. Add them in Settings, Secrets.</Trans>
               </p>
             ) : (
               <ul className="space-y-2">
-                {(secrets.data?.secrets ?? []).map((secret) => (
+                {visibleSecrets.map((secret) => (
                   <CheckboxItem
                     key={secret.id}
                     label={secret.key}

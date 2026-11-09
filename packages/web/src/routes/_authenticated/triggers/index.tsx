@@ -37,6 +37,10 @@ function TriggersPage() {
   const [notice, setNotice] = useState("");
   const newLinkRef = useRef<HTMLAnchorElement>(null);
   const triggers = list.data?.triggers ?? [];
+  const scopes = useQuery(orpc.scopes.list.queryOptions());
+  const scopeNames = new Map(
+    (scopes.data?.scopes ?? []).map((scope) => [scope.id, scope.name]),
+  );
 
   return (
     <Page>
@@ -84,6 +88,7 @@ function TriggersPage() {
             <TriggerRow
               key={trigger.id}
               trigger={trigger}
+              scopeName={scopeNames.get(trigger.scopeId) ?? ""}
               onDelete={() => {
                 setNotice("");
                 setDeleting(trigger);
@@ -115,10 +120,12 @@ function TriggersPage() {
 
 function TriggerRow({
   trigger,
+  scopeName,
   onDelete,
   onNotice,
 }: {
   trigger: TriggerDto;
+  scopeName: string;
   onDelete: () => void;
   onNotice: (notice: string) => void;
 }) {
@@ -208,6 +215,8 @@ function TriggerRow({
           {rule}
         </p>
         <p className="text-sm text-muted-foreground">
+          <Trans>Scope {scopeName}</Trans>
+          {" · "}
           <Trans>Wakes {targets}</Trans>
           {" · "}
           {next === undefined ? (

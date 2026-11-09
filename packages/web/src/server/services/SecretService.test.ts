@@ -4,7 +4,7 @@ import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 
 import { agentTable } from "@/server/database/agent.schema";
-import { secretTable } from "@/server/database/secret.schema";
+import { secretAgentTable, secretTable } from "@/server/database/secret.schema";
 import { CredentialCipher } from "@/server/models/CredentialCipher";
 import { SecretService } from "@/server/services/SecretService";
 import { useTestDependencies } from "@/server/testUtils";
@@ -22,7 +22,17 @@ describe("SecretService", () => {
     await nukeAppState();
   });
 
-  async function newAgent(name: string) {
+  async function newScope(name: string, parentId?: string) {
+    const { scopes } = getContainer().cradle;
+    return (
+      await scopes.create({
+        parentId: parentId ?? (await scopes.root()).id,
+        name,
+      })
+    )._unsafeUnwrap();
+  }
+
+  async function newAgent(name: string, scopeId?: string) {
     const [row] = await getContainer()
       .cradle.database.insert(agentTable)
       .values({
@@ -30,7 +40,7 @@ describe("SecretService", () => {
         slug: name.toLowerCase(),
         name,
         deskSessionId: randomUUID(),
-        scopeId: (await getContainer().cradle.scopes.root()).id,
+        scopeId: scopeId ?? (await getContainer().cradle.scopes.root()).id,
         ...agentInput,
       })
       .returning();
@@ -175,6 +185,7 @@ describe("SecretService", () => {
     const fresh = new SecretService({
       database,
       secretCipher: getContainer().cradle.secretCipher,
+      scopes: getContainer().cradle.scopes,
     });
     await fresh.loadRedactions();
     expect(fresh.redactor.redact("ghp_secret")).toBe("[secret github]");
@@ -182,9 +193,162 @@ describe("SecretService", () => {
     const wrongKey = new SecretService({
       database,
       secretCipher: new CredentialCipher(Buffer.alloc(32, 9), "agent-secrets"),
+      scopes: getContainer().cradle.scopes,
     });
     await expect(wrongKey.loadRedactions()).rejects.toThrow(
       /SECRETS_ENCRYPTION_KEY/,
     );
+  });
+
+  describe("scopes", () => {
+    it("uses the nearest secret with a key and does not fall back to a shadowed one", async () => {
+      const { secrets, scopes } = getContainer().cradle;
+      const root = await scopes.root();
+      const web = await newScope("Web");
+      const dev = await newAgent("Dev", web.id);
+      const outer = (
+        await secrets.create({
+          key: "github",
+          description: "",
+          agentIds: [dev.id],
+        })
+      )._unsafeUnwrap();
+      await secrets.setValue(outer.id, "root-token");
+      expect(outer.scopeId).toBe(root.id);
+      const inner = (
+        await secrets.create({
+          scopeId: web.id,
+          key: "github",
+          description: "",
+          agentIds: [dev.id],
+        })
+      )._unsafeUnwrap();
+      await secrets.setValue(inner.id, "web-token");
+
+      expect(
+        (
+          await secrets.create({
+            scopeId: web.id,
+            key: "github",
+            description: "",
+            agentIds: [],
+          })
+        )._unsafeUnwrapErr().type,
+      ).toBe("KEY_TAKEN");
+      expect(
+        (await secrets.resolve(dev.id, { T: "github" }))._unsafeUnwrap(),
+      ).toEqual({ T: "web-token" });
+      expect(
+        (await secrets.listForAgent(dev.id)).map((secret) => [
+          secret.id,
+          secret.shadowed,
+        ]),
+      ).toEqual(
+        expect.arrayContaining([
+          [outer.id, true],
+          [inner.id, false],
+        ]),
+      );
+      expect((await secrets.nearest(web.id, "github"))._unsafeUnwrap().id).toBe(
+        inner.id,
+      );
+      expect(
+        (await secrets.nearest(root.id, "github"))._unsafeUnwrap().id,
+      ).toBe(outer.id);
+
+      await secrets.revoke(inner.id, dev.id);
+      expect(
+        (await secrets.resolve(dev.id, { T: "github" }))._unsafeUnwrapErr(),
+      ).toEqual({ type: "NOT_GRANTED", data: { key: "github" } });
+    });
+
+    it("grants only to agents in the secret's scope or below, and ignores grants it cannot see", async () => {
+      const { secrets, database } = getContainer().cradle;
+      const web = await newScope("Web");
+      const api = await newScope("Api");
+      const webDev = await newAgent("WebDev", web.id);
+      const apiDev = await newAgent("ApiDev", api.id);
+      expect(
+        (
+          await secrets.create({
+            scopeId: web.id,
+            key: "npm",
+            description: "",
+            agentIds: [apiDev.id],
+          })
+        )._unsafeUnwrapErr().type,
+      ).toBe("AGENT_OUTSIDE_SCOPE");
+      const npm = (
+        await secrets.create({
+          scopeId: web.id,
+          key: "npm",
+          description: "",
+          agentIds: [webDev.id],
+        })
+      )._unsafeUnwrap();
+      await secrets.setValue(npm.id, "npm-token");
+      expect(
+        (await secrets.grant(npm.id, apiDev.id))._unsafeUnwrapErr().type,
+      ).toBe("AGENT_OUTSIDE_SCOPE");
+      expect(
+        (
+          await secrets.update(npm.id, { grant: [apiDev.id] })
+        )._unsafeUnwrapErr().type,
+      ).toBe("AGENT_OUTSIDE_SCOPE");
+
+      await database
+        .insert(secretAgentTable)
+        .values({ secretId: npm.id, agentId: apiDev.id });
+      expect(
+        (await secrets.resolve(apiDev.id, { T: "npm" }))._unsafeUnwrapErr(),
+      ).toEqual({ type: "SECRET_NOT_FOUND", data: { key: "npm" } });
+      expect(await secrets.listForAgent(apiDev.id)).toEqual([]);
+    });
+
+    it("moves a secret and removes the grants outside the new scope", async () => {
+      const { secrets, triggers } = getContainer().cradle;
+      const web = await newScope("Web");
+      const api = await newScope("Api");
+      const webDev = await newAgent("WebDev", web.id);
+      const apiDev = await newAgent("ApiDev", api.id);
+      const github = (
+        await secrets.create({
+          key: "github",
+          description: "",
+          agentIds: [webDev.id, apiDev.id],
+        })
+      )._unsafeUnwrap();
+      (
+        await triggers.create(
+          {
+            scopeId: api.id,
+            name: "api-check",
+            kind: "schedule",
+            schedule: { type: "cron", cron: "0 9 * * *", timeZone: "UTC" },
+            webhook: null,
+            targetIds: [apiDev.id],
+            message: null,
+            handler: "function handle() { return { messages: [] }; }",
+            allowedHosts: [],
+            secretKeys: ["github"],
+          },
+          { type: "user", userId: "user-1", name: "Ann" },
+        )
+      )._unsafeUnwrap();
+      await secrets.create({
+        scopeId: api.id,
+        key: "github",
+        description: "",
+        agentIds: [],
+      });
+
+      expect(
+        (await secrets.move(github.id, api.id))._unsafeUnwrapErr().type,
+      ).toBe("KEY_TAKEN");
+      const moved = (await secrets.move(github.id, web.id))._unsafeUnwrap();
+      expect(moved.scopeId).toBe(web.id);
+      expect(moved.agentIds).toEqual([webDev.id]);
+      expect(moved.triggerNames).toEqual([]);
+    });
   });
 });

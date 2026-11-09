@@ -5,13 +5,16 @@ import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { ComponentTestingProvider } from "@/components/testUtils";
+import { chooseOption, ComponentTestingProvider } from "@/components/testUtils";
 import type { AgentDto } from "@/definitions/agent.defn";
+import type { ScopeDto } from "@/definitions/scope.defn";
+import type { SecretDto } from "@/definitions/secret.defn";
 
 const fake = vi.hoisted(() => ({
   client: {
     agents: { list: vi.fn() },
     secrets: { list: vi.fn() },
+    scopes: { list: vi.fn() },
     triggers: { create: vi.fn(), update: vi.fn() },
   },
 }));
@@ -27,6 +30,39 @@ vi.mock("@tanstack/react-router", () => ({
 
 const { TriggerForm } = await import("./TriggerForm");
 
+const ROOT_ID = "00000000-0000-4000-8000-000000000001";
+const WEB_ID = "00000000-0000-4000-8000-000000000002";
+
+const scopes: ScopeDto[] = [
+  {
+    id: ROOT_ID,
+    parentId: null,
+    slug: "organization",
+    name: "Organization",
+    createdAt: new Date(0),
+  },
+  {
+    id: WEB_ID,
+    parentId: ROOT_ID,
+    slug: "web",
+    name: "Web",
+    createdAt: new Date(0),
+  },
+];
+
+function secret(id: string, key: string, scopeId: string): SecretDto {
+  return {
+    id,
+    scopeId,
+    key,
+    description: "",
+    valueSetAt: null,
+    agentIds: [],
+    triggerNames: [],
+    createdAt: new Date(0),
+  };
+}
+
 const lead: AgentDto = {
   id: "6f9619ff-8b86-4011-b42d-00c04fc964ff",
   slug: "lead",
@@ -34,7 +70,7 @@ const lead: AgentDto = {
   role: "",
   instructions: "",
   tier: "medium",
-  scopeId: "00000000-0000-4000-8000-000000000001",
+  scopeId: ROOT_ID,
   isLead: true,
   archivedAt: null,
   createdAt: new Date(0),
@@ -56,6 +92,7 @@ describe("TriggerForm", () => {
     vi.resetAllMocks();
     fake.client.agents.list.mockResolvedValue({ agents: [lead] });
     fake.client.secrets.list.mockResolvedValue({ secrets: [] });
+    fake.client.scopes.list.mockResolvedValue({ scopes });
   });
 
   it("shows what is missing before it creates a trigger", async () => {
@@ -124,6 +161,7 @@ describe("TriggerForm", () => {
     expect(fake.client.triggers.create).toHaveBeenCalledWith(
       {
         kind: "schedule",
+        scopeId: ROOT_ID,
         webhook: null,
         name: "daily-ci",
         schedule: { type: "cron", cron: "0 9 * * 1-5", timeZone: "UTC" },
@@ -166,6 +204,7 @@ describe("TriggerForm", () => {
     expect(fake.client.triggers.create).toHaveBeenCalledWith(
       {
         kind: "webhook",
+        scopeId: ROOT_ID,
         name: "github",
         schedule: null,
         webhook: {
@@ -180,6 +219,59 @@ describe("TriggerForm", () => {
         allowedHosts: [],
         secretKeys: [],
       },
+      expect.anything(),
+    );
+  });
+
+  it("offers the agents and nearest secrets of the chosen scope", async () => {
+    const user = userEvent.setup();
+    const wes: AgentDto = {
+      ...lead,
+      id: "6f9619ff-8b86-4011-b42d-00c04fc96400",
+      slug: "wes",
+      name: "Wes",
+      scopeId: WEB_ID,
+      isLead: false,
+    };
+    fake.client.agents.list.mockResolvedValue({ agents: [lead, wes] });
+    fake.client.secrets.list.mockResolvedValue({
+      secrets: [
+        secret("00000000-0000-4000-8000-0000000000c1", "github", ROOT_ID),
+        secret("00000000-0000-4000-8000-0000000000c2", "github", WEB_ID),
+        secret("00000000-0000-4000-8000-0000000000c3", "npm", WEB_ID),
+      ],
+    });
+    fake.client.triggers.create.mockResolvedValue({ id: "t3" });
+    renderWithClient(
+      <TriggerForm
+        triggerKind="webhook"
+        handler="function handle() { return { messages: [] }; }"
+        onHandlerChange={() => {}}
+        onSaved={() => {}}
+      />,
+    );
+    await screen.findByRole("checkbox", { name: "Lead" });
+    await waitFor(() => {
+      expect(screen.getAllByRole("checkbox", { name: "github" })).toHaveLength(
+        1,
+      );
+    });
+    expect(screen.queryByRole("checkbox", { name: "npm" })).toBeNull();
+
+    await chooseOption(user, screen.getByLabelText("Scope"), "Web");
+    expect(screen.queryByRole("checkbox", { name: "Lead" })).toBeNull();
+    expect(screen.getAllByRole("checkbox", { name: "github" })).toHaveLength(1);
+    await user.click(screen.getByRole("checkbox", { name: "Wes" }));
+    await user.click(screen.getByRole("checkbox", { name: "npm" }));
+    await user.type(screen.getByLabelText("Name"), "web-hook");
+    await user.click(screen.getByRole("button", { name: "Create trigger" }));
+
+    expect(fake.client.triggers.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        scopeId: WEB_ID,
+        targetIds: [wes.id],
+        secretKeys: ["npm"],
+      }),
       expect.anything(),
     );
   });

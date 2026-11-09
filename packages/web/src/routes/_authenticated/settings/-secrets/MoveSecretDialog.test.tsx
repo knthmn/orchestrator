@@ -1,0 +1,141 @@
+import { createTanstackQueryUtils } from "@orpc/tanstack-query";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import type { ReactNode } from "react";
+import { describe, expect, it, vi } from "vite-plus/test";
+
+import { chooseOption, ComponentTestingProvider } from "@/components/testUtils";
+import type { AgentDto } from "@/definitions/agent.defn";
+import type { ScopeDto } from "@/definitions/scope.defn";
+import type { SecretDto } from "@/definitions/secret.defn";
+import type { TriggerDto } from "@/definitions/trigger.defn";
+
+const fake = vi.hoisted(() => ({
+  client: {
+    secrets: { list: vi.fn(), move: vi.fn() },
+    triggers: { list: vi.fn() },
+  },
+}));
+
+vi.mock("@/lib/orpc", () => ({
+  client: fake.client,
+  orpc: createTanstackQueryUtils(fake.client as never),
+}));
+
+const { MoveSecretDialog } = await import("./MoveSecretDialog");
+
+const ROOT_ID = "00000000-0000-4000-8000-000000000001";
+const WEB_ID = "00000000-0000-4000-8000-000000000002";
+const API_ID = "00000000-0000-4000-8000-000000000003";
+
+const scopes: ScopeDto[] = [
+  {
+    id: ROOT_ID,
+    parentId: null,
+    slug: "organization",
+    name: "Organization",
+    createdAt: new Date(),
+  },
+  {
+    id: WEB_ID,
+    parentId: ROOT_ID,
+    slug: "web",
+    name: "Web",
+    createdAt: new Date(),
+  },
+  {
+    id: API_ID,
+    parentId: ROOT_ID,
+    slug: "api",
+    name: "Api",
+    createdAt: new Date(),
+  },
+];
+
+function agent(id: string, name: string, scopeId: string): AgentDto {
+  return {
+    id,
+    name,
+    slug: name.toLowerCase(),
+    role: "",
+    instructions: "",
+    tier: "medium",
+    scopeId,
+    isLead: false,
+    archivedAt: null,
+    createdAt: new Date(),
+  };
+}
+
+const wes = agent("00000000-0000-4000-8000-0000000000a1", "Wes", WEB_ID);
+const amy = agent("00000000-0000-4000-8000-0000000000a2", "Amy", API_ID);
+
+const triggers = [
+  {
+    id: "00000000-0000-4000-8000-0000000000b1",
+    name: "api-check",
+    scopeId: API_ID,
+  },
+  {
+    id: "00000000-0000-4000-8000-0000000000b2",
+    name: "web-check",
+    scopeId: WEB_ID,
+  },
+] as TriggerDto[];
+
+const secret: SecretDto = {
+  id: "00000000-0000-4000-8000-0000000000c1",
+  scopeId: ROOT_ID,
+  key: "github",
+  description: "",
+  valueSetAt: null,
+  agentIds: [wes.id, amy.id],
+  triggerNames: ["api-check", "web-check"],
+  createdAt: new Date(),
+};
+
+function renderWithProviders(node: ReactNode) {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <ComponentTestingProvider>{node}</ComponentTestingProvider>
+    </QueryClientProvider>,
+  );
+}
+
+describe("MoveSecretDialog", () => {
+  it("lists the grants the move removes and moves the secret", async () => {
+    const user = userEvent.setup();
+    const onMoved = vi.fn();
+    fake.client.secrets.move.mockResolvedValue({ ...secret, scopeId: WEB_ID });
+    renderWithProviders(
+      <MoveSecretDialog
+        secret={secret}
+        scopes={scopes}
+        agents={[wes, amy]}
+        triggers={triggers}
+        onClose={vi.fn()}
+        onMoved={onMoved}
+      />,
+    );
+
+    expect(screen.queryByText(/removes these grants/)).toBeNull();
+    await chooseOption(user, screen.getByLabelText("Scope"), "Web");
+    expect(screen.getByText("Agent Amy")).toBeVisible();
+    expect(screen.getByText("Trigger api-check")).toBeVisible();
+    expect(screen.queryByText("Agent Wes")).toBeNull();
+    expect(screen.queryByText("Trigger web-check")).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Move secret" }));
+    await waitFor(() => {
+      expect(onMoved).toHaveBeenCalledWith("github", "Web");
+    });
+    expect(fake.client.secrets.move.mock.calls[0]?.[0]).toEqual({
+      secretId: secret.id,
+      scopeId: WEB_ID,
+    });
+  });
+});

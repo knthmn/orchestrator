@@ -2,6 +2,7 @@ import {
   SecretCreateInput,
   SecretDto,
   SecretListDto,
+  SecretMoveInput,
   SecretRef,
   SecretSetValueInput,
   SecretUpdateInput,
@@ -14,6 +15,8 @@ const secretErrors = {
   SECRET_NOT_FOUND: { status: 404 },
   KEY_TAKEN: { status: 409 },
   AGENT_NOT_FOUND: { status: 404 },
+  AGENT_OUTSIDE_SCOPE: { status: 400 },
+  SCOPE_NOT_FOUND: { status: 404 },
   INVALID_VALUE: { status: 400 },
 };
 
@@ -45,6 +48,18 @@ export const secretsRouter = {
         ),
       );
     }),
+  move: authenticatedProcedure
+    .errors(secretErrors)
+    .input(SecretMoveInput)
+    .output(SecretDto)
+    .handler(async ({ context, input, errors }) =>
+      toSecretDto(
+        unwrapOrThrowORPC(
+          await context.cradle.secrets.move(input.secretId, input.scopeId),
+          errors,
+        ),
+      ),
+    ),
   setValue: authenticatedProcedure
     .errors(secretErrors)
     .input(SecretSetValueInput)

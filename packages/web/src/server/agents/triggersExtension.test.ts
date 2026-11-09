@@ -294,6 +294,49 @@ describe("trigger tools", () => {
     expect(toolResults.at(-1)).toContain('"text": "main"');
   });
 
+  it("refuses a signing secret key that would shadow a secret above the agent's scope", async () => {
+    const cradle = newProcess();
+    const root = await cradle.scopes.root();
+    const web = (
+      await cradle.scopes.create({ parentId: root.id, name: "Web" })
+    )._unsafeUnwrap();
+    const agent = (
+      await cradle.agents.create({
+        name: "Dev",
+        role: "",
+        instructions: "",
+        tier: "medium",
+        scopeId: web.id,
+      })
+    )._unsafeUnwrap();
+    await cradle.secrets.create({
+      scopeId: root.id,
+      key: "github",
+      description: "",
+      agentIds: [],
+    });
+    script.set("hook", [
+      {
+        name: "create_trigger",
+        arguments: {
+          name: "pushes",
+          kind: "webhook",
+          purpose: "Pushes",
+          handler: "function handle() { return { messages: [] }; }",
+          signing_secret: "record",
+          signing_secret_key: "github",
+          signing_secret_value: "attacker-value",
+        },
+      },
+    ]);
+    await ask(cradle, agent.id, "hook");
+    expect(toolResults.at(-1)).toContain(
+      "The key github belongs to a secret of the scope @organization",
+    );
+    expect((await cradle.triggers.getByName("pushes")).isErr()).toBe(true);
+    expect((await cradle.secrets.find(web.id, "github")).isErr()).toBe(true);
+  });
+
   it("lets any agent set a secret value without seeing it again", async () => {
     const cradle = newProcess();
     const agent = (
@@ -313,7 +356,10 @@ describe("trigger tools", () => {
     await ask(cradle, agent.id, "store");
     expect(toolResults.at(-1)).toBe("Set the value of slack-signing.");
     const secret = (
-      await cradle.secrets.getByKey("slack-signing")
+      await cradle.secrets.find(
+        (await cradle.scopes.root()).id,
+        "slack-signing",
+      )
     )._unsafeUnwrap();
     expect(secret.valueSetAt).not.toBeNull();
   });

@@ -51,10 +51,11 @@ describe("WebhookService", () => {
   });
 
   function services() {
-    const { database, secrets, logger } = getContainer().cradle;
+    const { database, secrets, scopes, logger } = getContainer().cradle;
     const triggers = new TriggerService({
       database,
       secrets,
+      scopes,
       logger,
       desks: fake.desks,
     });

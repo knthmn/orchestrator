@@ -54,7 +54,10 @@ import { sharedEnv } from "@/shared-env";
 import { sessionAgent } from "./sessionAgent";
 import { failure, json, text } from "./toolResults";
 
-type Deps = Pick<Cradle, "agents" | "triggers" | "webhooks">;
+type Deps = Pick<
+  Cradle,
+  "agents" | "scopes" | "secrets" | "triggers" | "webhooks"
+>;
 
 const GUIDE = `## Triggers
 Triggers wake you later with a message on your desk. Messages from a trigger start with "[message mN from trigger NAME]". You manage the triggers that target you with create_trigger, update_trigger, list_triggers, delete_trigger, test_trigger, list_trigger_runs and get_trigger_run.
@@ -224,6 +227,26 @@ export function createTriggersExtension(deps: Deps): Extension {
   const agents = (): AgentService => deps.agents;
   const triggers = (): TriggerService => deps.triggers;
 
+  const signingRefusal = async (
+    scopeId: string,
+    name: string,
+    signing: SigningSecretChoice | undefined,
+  ): Promise<string | undefined> => {
+    if (
+      signing === undefined ||
+      signing.type === "none" ||
+      signing.type === "existing"
+    ) {
+      return undefined;
+    }
+    const key = signing.key ?? `webhook-${name}`;
+    const inherited = await deps.secrets.wouldShadow(scopeId, key);
+    if (inherited === undefined) return undefined;
+    const owner = await deps.scopes.get(inherited.scopeId);
+    const slug = owner.isOk() ? owner.value.slug : inherited.scopeId;
+    return `The key ${key} belongs to a secret of the scope @${slug} above yours. Only an agent that manages your scope can create a secret with the same key in it. Choose another signing_secret_key, or use that secret with signing_secret "existing".`;
+  };
+
   const self = async (
     read: Pick<ToolExecutionApi, "snapshot">,
     context: Context,
@@ -289,8 +312,15 @@ export function createTriggersExtension(deps: Deps): Extension {
       }
       const signing = signingChoice(args);
       if (typeof signing === "string") return failure(signing);
+      const refusal = await signingRefusal(
+        agent.scopeId,
+        args.name ?? defaultName,
+        signing,
+      );
+      if (refusal !== undefined) return failure(refusal);
       const created = await triggers().create(
         {
+          scopeId: agent.scopeId,
           name: args.name ?? defaultName,
           kind,
           schedule: schedule ?? null,
@@ -351,6 +381,12 @@ export function createTriggersExtension(deps: Deps): Extension {
       if (typeof schedule === "string") return failure(schedule);
       const signing = signingChoice(args);
       if (typeof signing === "string") return failure(signing);
+      const refusal = await signingRefusal(
+        found.trigger.scopeId,
+        args.new_name ?? found.trigger.name,
+        signing,
+      );
+      if (refusal !== undefined) return failure(refusal);
       const current = found.trigger.webhook;
       const webhookChanged =
         current !== null &&
@@ -654,9 +690,15 @@ function triggerFailure(error: TriggerError): ToolExecutionResult {
       return failure("A target agent does not exist.");
     case "AGENT_ARCHIVED":
       return failure("A target agent is archived.");
+    case "AGENT_OUTSIDE_SCOPE":
+      return failure(
+        "A trigger can target only agents in its scope or a scope below it.",
+      );
+    case "SCOPE_NOT_FOUND":
+      return failure("The scope of the trigger does not exist.");
     case "SECRET_NOT_FOUND":
       return failure(
-        `No secret has the key ${error.data.key}. Check the key with the user or the lead.`,
+        `No secret with the key ${error.data.key} belongs to the trigger's scope or a scope above it. Check the key with the user or the lead.`,
       );
     case "RUN_NOT_FOUND":
       return failure("No run has that ID.");

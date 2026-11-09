@@ -259,6 +259,80 @@ describe("AgentService", () => {
         type: "LEAD_STAYS_IN_ROOT",
       });
     });
+
+    it("removes the grants and trigger targets a move leaves outside", async () => {
+      const { agents, scopes, secrets, triggers } = newProcess();
+      const root = await scopes.root();
+      const web = (
+        await scopes.create({ parentId: root.id, name: `Web ${randomUUID()}` })
+      )._unsafeUnwrap();
+      const api = (
+        await scopes.create({ parentId: root.id, name: `Api ${randomUUID()}` })
+      )._unsafeUnwrap();
+      const dev = (
+        await agents.create({ ...agentInput, scopeId: web.id })
+      )._unsafeUnwrap();
+      const other = (
+        await agents.create({ ...agentInput, name: "Other", scopeId: web.id })
+      )._unsafeUnwrap();
+      const shared = (
+        await secrets.create({
+          key: `shared-${randomUUID()}`,
+          description: "",
+          agentIds: [dev.id],
+        })
+      )._unsafeUnwrap();
+      const local = (
+        await secrets.create({
+          scopeId: web.id,
+          key: `local-${randomUUID()}`,
+          description: "",
+          agentIds: [dev.id],
+        })
+      )._unsafeUnwrap();
+      const trigger = (name: string, targetIds: string[]) =>
+        triggers.create(
+          {
+            scopeId: web.id,
+            name,
+            kind: "schedule",
+            schedule: { type: "cron", cron: "0 9 * * *", timeZone: "UTC" },
+            webhook: null,
+            targetIds,
+            message: "Check",
+            handler: null,
+            allowedHosts: [],
+            secretKeys: [],
+          },
+          { type: "user", userId: "user-1", name: "Ann" },
+        );
+      const alone = (
+        await trigger(`alone-${randomUUID().slice(0, 8)}`, [dev.id])
+      )._unsafeUnwrap();
+      const together = (
+        await trigger(`together-${randomUUID().slice(0, 8)}`, [
+          dev.id,
+          other.id,
+        ])
+      )._unsafeUnwrap();
+
+      (await agents.move(dev.id, api.id))._unsafeUnwrap();
+
+      expect((await secrets.get(shared.id))._unsafeUnwrap().agentIds).toEqual([
+        dev.id,
+      ]);
+      expect((await secrets.get(local.id))._unsafeUnwrap().agentIds).toEqual(
+        [],
+      );
+      const aloneAfter = (await triggers.get(alone.id))._unsafeUnwrap();
+      expect(aloneAfter.targets).toEqual([]);
+      expect(aloneAfter.pausedAt).not.toBeNull();
+      const togetherAfter = (await triggers.get(together.id))._unsafeUnwrap();
+      expect(togetherAfter.targets.map((agent) => agent.id)).toEqual([
+        other.id,
+      ]);
+      expect(togetherAfter.pausedAt).toBeNull();
+    });
   });
 
   describe("desks", () => {

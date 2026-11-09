@@ -1,9 +1,11 @@
 import { randomUUID } from "node:crypto";
 
+import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 
+import { ancestorIds } from "@/lib/scopeTree";
 import { agentTable } from "@/server/database/agent.schema";
-import { ancestorIds } from "@/server/services/ScopeService";
+import { triggerTable } from "@/server/database/trigger.schema";
 import { useTestDependencies } from "@/server/testUtils";
 
 describe("ancestorIds", () => {
@@ -34,10 +36,11 @@ describe("ScopeService", () => {
   }
 
   async function newAgent(scopeId: string, archived = false) {
+    const id = randomUUID();
     await getContainer()
       .cradle.database.insert(agentTable)
       .values({
-        id: randomUUID(),
+        id,
         slug: `agent-${randomUUID()}`,
         name: randomUUID(),
         role: "",
@@ -47,6 +50,7 @@ describe("ScopeService", () => {
         deskSessionId: randomUUID(),
         archivedAt: archived ? new Date() : null,
       });
+    return id;
   }
 
   it("creates one root and reuses it", async () => {
@@ -131,5 +135,51 @@ describe("ScopeService", () => {
     expect((await scopes().get(team.id))._unsafeUnwrapErr()).toEqual({
       type: "SCOPE_NOT_FOUND",
     });
+  });
+
+  it("refuses to delete a scope with secrets or live triggers, and moves deleted triggers up", async () => {
+    const { secrets, triggers, database } = getContainer().cradle;
+    const root = await scopes().root();
+    const team = await newScope(root.id, "Team");
+    const withSecret = await newScope(root.id, "Keys");
+    await secrets.create({
+      scopeId: withSecret.id,
+      key: "github",
+      description: "",
+      agentIds: [],
+    });
+    const dev = await newAgent(team.id);
+    const created = (
+      await triggers.create(
+        {
+          scopeId: team.id,
+          name: "daily",
+          kind: "schedule",
+          schedule: { type: "cron", cron: "0 9 * * *", timeZone: "UTC" },
+          webhook: null,
+          targetIds: [dev],
+          message: "Check",
+          handler: null,
+          allowedHosts: [],
+          secretKeys: [],
+        },
+        { type: "user", userId: "user-1", name: "Ann" },
+      )
+    )._unsafeUnwrap();
+
+    expect((await scopes().delete(withSecret.id))._unsafeUnwrapErr()).toEqual({
+      type: "SCOPE_NOT_EMPTY",
+    });
+    expect((await scopes().delete(team.id))._unsafeUnwrapErr()).toEqual({
+      type: "SCOPE_NOT_EMPTY",
+    });
+    (await triggers.delete(created.id))._unsafeUnwrap();
+    await database.delete(agentTable).where(eq(agentTable.id, dev));
+    expect((await scopes().delete(team.id)).isOk()).toBe(true);
+    const [row] = await database
+      .select({ scopeId: triggerTable.scopeId })
+      .from(triggerTable)
+      .where(eq(triggerTable.id, created.id));
+    expect(row?.scopeId).toBe(root.id);
   });
 });

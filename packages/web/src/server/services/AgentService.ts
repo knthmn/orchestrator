@@ -14,7 +14,10 @@ import { agentTable } from "@/server/database/agent.schema";
 import { violatedConstraint } from "@/server/database/database";
 import { slugify } from "@/server/slugify";
 
-type Deps = Pick<Cradle, "database" | "desks" | "scopes">;
+type Deps = Pick<
+  Cradle,
+  "database" | "desks" | "scopes" | "secrets" | "triggers"
+>;
 
 export type AgentRow = typeof agentTable.$inferSelect;
 
@@ -179,11 +182,18 @@ export class AgentService {
       return err({ type: "LEAD_STAYS_IN_ROOT" });
     const scope = await this.deps.scopes.get(scopeId);
     if (scope.isErr()) return err({ type: "SCOPE_NOT_FOUND" });
-    const [row] = await this.deps.database
-      .update(agentTable)
-      .set({ scopeId, updatedAt: new Date() })
-      .where(eq(agentTable.id, id))
-      .returning();
+    const visible = await this.deps.scopes.ancestorIds(scopeId);
+    const row = await this.deps.database.transaction(async (tx) => {
+      const [updated] = await tx
+        .update(agentTable)
+        .set({ scopeId, updatedAt: new Date() })
+        .where(eq(agentTable.id, id))
+        .returning();
+      if (updated === undefined) return undefined;
+      await this.deps.secrets.pruneAgentGrants(tx, id, visible);
+      await this.deps.triggers.pruneAgentTargets(tx, id, visible);
+      return updated;
+    });
     if (row === undefined) return err({ type: "AGENT_NOT_FOUND" });
     await this.deps.desks.applySettings(row);
     return ok(row);

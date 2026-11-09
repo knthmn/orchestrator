@@ -9,6 +9,8 @@ import {
   isNotNull,
   isNull,
   lte,
+  notExists,
+  notInArray,
   sql,
 } from "drizzle-orm";
 import { err, ok, type Result } from "neverthrow";
@@ -29,6 +31,7 @@ import {
   type TriggerSchedule,
   type TriggerTestDto,
 } from "@/definitions/trigger.defn";
+import { isWithin } from "@/lib/scopeTree";
 import {
   checkSchedule,
   describeSchedule,
@@ -61,7 +64,10 @@ import {
   untrustedMessage,
 } from "@/server/triggers/webhookFormat";
 
-type Deps = Pick<Cradle, "database" | "desks" | "secrets" | "logger">;
+type Deps = Pick<
+  Cradle,
+  "database" | "desks" | "secrets" | "scopes" | "logger"
+>;
 
 export type TriggerRow = typeof triggerTable.$inferSelect;
 export type TriggerRunRow = typeof triggerRunTable.$inferSelect;
@@ -75,6 +81,7 @@ export type Trigger = TriggerRow & {
 };
 
 export type TriggerInput = {
+  scopeId?: string | undefined;
   name: string;
   kind: TriggerKind;
   schedule: TriggerSchedule | null;
@@ -87,7 +94,9 @@ export type TriggerInput = {
 };
 
 export type TriggerChanges = {
-  [K in Exclude<keyof TriggerInput, "kind">]?: TriggerInput[K] | undefined;
+  [K in Exclude<keyof TriggerInput, "kind" | "scopeId">]?:
+    | TriggerInput[K]
+    | undefined;
 };
 
 export type TriggerError =
@@ -100,6 +109,8 @@ export type TriggerError =
   | { type: "RUN_AT_IN_PAST" }
   | { type: "AGENT_NOT_FOUND" }
   | { type: "AGENT_ARCHIVED" }
+  | { type: "AGENT_OUTSIDE_SCOPE" }
+  | { type: "SCOPE_NOT_FOUND" }
   | { type: "SECRET_NOT_FOUND"; data: { key: string } }
   | { type: "RUN_NOT_FOUND" }
   | { type: "INVALID_HOST"; data: { host: string } }
@@ -173,6 +184,10 @@ export class TriggerService {
       if (existing.isOk()) return existing;
     }
     const now = options.now ?? new Date();
+    const scopeId = input.scopeId ?? (await this.deps.scopes.root()).id;
+    if ((await this.deps.scopes.get(scopeId)).isErr()) {
+      return err({ type: "SCOPE_NOT_FOUND" });
+    }
     if (input.kind === "webhook") {
       const [row] = await this.deps.database
         .select({ total: sql<number>`count(*)::int` })
@@ -184,11 +199,13 @@ export class TriggerService {
       }
     }
     const signingKey = await this.#signingSecret(
+      scopeId,
       input.name,
       input.webhook?.signingSecret,
     );
     if (signingKey.isErr()) return err(signingKey.error);
     const checked = await this.#check(
+      scopeId,
       {
         ...input,
         secretKeys: withKey(input.secretKeys, signingKey.value),
@@ -201,6 +218,7 @@ export class TriggerService {
       await this.deps.database.transaction(async (tx) => {
         await tx.insert(triggerTable).values({
           id,
+          scopeId,
           name: input.name,
           kind: input.kind,
           message: input.message,
@@ -283,6 +301,7 @@ export class TriggerService {
         !sameRuns(changes.schedule, current.schedule)) &&
       waiting?.status !== "pending";
     const signingKey = await this.#signingSecret(
+      current.scopeId,
       merged.name,
       changes.webhook?.signingSecret,
     );
@@ -290,9 +309,15 @@ export class TriggerService {
     const grantsChanged =
       changes.secretKeys !== undefined || signingKey.value !== undefined;
     merged.secretKeys = withKey(merged.secretKeys, signingKey.value);
-    const checked = await this.#check(merged, now, scheduleChanged, {
-      targetsChanged: changes.targetIds !== undefined,
-    });
+    const checked = await this.#check(
+      current.scopeId,
+      merged,
+      now,
+      scheduleChanged,
+      {
+        targetsChanged: changes.targetIds !== undefined,
+      },
+    );
     if (checked.isErr()) return err(checked.error);
     try {
       await this.deps.database.transaction(async (tx) => {
@@ -335,6 +360,45 @@ export class TriggerService {
       throw error;
     }
     return this.get(id);
+  }
+
+  async pruneAgentTargets(
+    tx: Transaction,
+    agentId: string,
+    visibleScopeIds: string[],
+  ): Promise<void> {
+    const removed = await tx
+      .delete(triggerTargetTable)
+      .where(
+        and(
+          eq(triggerTargetTable.agentId, agentId),
+          inArray(
+            triggerTargetTable.triggerId,
+            tx
+              .select({ id: triggerTable.id })
+              .from(triggerTable)
+              .where(notInArray(triggerTable.scopeId, visibleScopeIds)),
+          ),
+        ),
+      )
+      .returning({ triggerId: triggerTargetTable.triggerId });
+    const ids = removed.map((row) => row.triggerId);
+    if (ids.length === 0) return;
+    await tx
+      .update(triggerTable)
+      .set({ pausedAt: new Date(), updatedAt: new Date() })
+      .where(
+        and(
+          inArray(triggerTable.id, ids),
+          isNull(triggerTable.pausedAt),
+          notExists(
+            tx
+              .select({ agentId: triggerTargetTable.agentId })
+              .from(triggerTargetTable)
+              .where(eq(triggerTargetTable.triggerId, triggerTable.id)),
+          ),
+        ),
+      );
   }
 
   async pause(id: string): Promise<Result<Trigger, TriggerError>> {
@@ -876,19 +940,21 @@ export class TriggerService {
   }
 
   async #signingSecret(
+    scopeId: string,
     name: string,
     choice: SigningSecretChoice | undefined,
   ): Promise<Result<string | undefined, TriggerError>> {
     if (choice === undefined || choice.type === "none") return ok(undefined);
     const { secrets } = this.deps;
     if (choice.type === "existing") {
-      const found = await secrets.getByKey(choice.key);
+      const found = await secrets.nearest(scopeId, choice.key);
       return found.isOk()
         ? ok(choice.key)
         : err({ type: "SECRET_NOT_FOUND", data: { key: choice.key } });
     }
     const key = choice.key ?? `webhook-${name}`;
     const declared = await secrets.declare({
+      scopeId,
       key,
       description: `Signing secret of the webhook ${name}`,
       agentIds: [],
@@ -906,6 +972,7 @@ export class TriggerService {
   }
 
   async #check(
+    scopeId: string,
     input: TriggerInput,
     now: Date,
     scheduleChanged: boolean,
@@ -967,6 +1034,10 @@ export class TriggerService {
       if (agents.some((agent) => agent.archivedAt !== null)) {
         return err({ type: "AGENT_ARCHIVED" });
       }
+      const scopes = await this.deps.scopes.list();
+      if (!agents.every((agent) => isWithin(scopes, agent.scopeId, scopeId))) {
+        return err({ type: "AGENT_OUTSIDE_SCOPE" });
+      }
     }
     const hosts: string[] = [];
     for (const host of unique(input.allowedHosts)) {
@@ -976,25 +1047,15 @@ export class TriggerService {
       }
       hosts.push(checkedHost);
     }
-    const keys = unique(input.secretKeys);
-    const secrets =
-      keys.length === 0
-        ? []
-        : await this.deps.database
-            .select({ id: secretTable.id, key: secretTable.key })
-            .from(secretTable)
-            .where(inArray(secretTable.key, keys));
-    const missing = keys.find(
-      (key) => !secrets.some((secret) => secret.key === key),
-    );
-    if (missing !== undefined) {
-      return err({ type: "SECRET_NOT_FOUND", data: { key: missing } });
+    const secretIds: string[] = [];
+    for (const key of unique(input.secretKeys)) {
+      const secret = await this.deps.secrets.nearest(scopeId, key);
+      if (secret.isErr()) {
+        return err({ type: "SECRET_NOT_FOUND", data: { key } });
+      }
+      secretIds.push(secret.value.id);
     }
-    return ok({
-      nextRunAt,
-      hosts: unique(hosts),
-      secretIds: secrets.map((secret) => secret.id),
-    });
+    return ok({ nextRunAt, hosts: unique(hosts), secretIds });
   }
 
   async #one(
@@ -1018,10 +1079,24 @@ export class TriggerService {
       .orderBy(asc(agentTable.slug));
     const grants = await this.deps.secrets.triggerGrants(ids);
     const webhooks = await this.deps.database
-      .select({ webhook: webhookTable, valueSetAt: secretTable.valueSetAt })
+      .select({ webhook: webhookTable })
       .from(webhookTable)
-      .leftJoin(secretTable, eq(secretTable.key, webhookTable.signingSecretKey))
       .where(inArray(webhookTable.triggerId, ids));
+    const signing =
+      webhooks.length === 0
+        ? []
+        : await this.deps.database
+            .select({
+              triggerId: secretTriggerTable.triggerId,
+              key: secretTable.key,
+              valueSetAt: secretTable.valueSetAt,
+            })
+            .from(secretTriggerTable)
+            .innerJoin(
+              secretTable,
+              eq(secretTable.id, secretTriggerTable.secretId),
+            )
+            .where(inArray(secretTriggerTable.triggerId, ids));
     return rows.map((row) => ({
       ...row,
       webhook: (() => {
@@ -1030,7 +1105,15 @@ export class TriggerService {
         );
         return found === undefined
           ? null
-          : { ...found.webhook, signingSecretSet: found.valueSetAt !== null };
+          : {
+              ...found.webhook,
+              signingSecretSet: signing.some(
+                (grant) =>
+                  grant.triggerId === row.id &&
+                  grant.key === found.webhook.signingSecretKey &&
+                  grant.valueSetAt !== null,
+              ),
+            };
       })(),
       targets: targets
         .filter((target) => target.triggerId === row.id)
@@ -1067,6 +1150,7 @@ export function toTriggerDto(
 ): TriggerDto {
   return {
     id: trigger.id,
+    scopeId: trigger.scopeId,
     name: trigger.name,
     kind: trigger.kind,
     schedule: trigger.schedule,

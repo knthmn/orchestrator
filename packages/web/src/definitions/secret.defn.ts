@@ -1,6 +1,7 @@
 import * as z from "zod";
 
 import { AgentId } from "@/definitions/agent.defn";
+import { ScopeId } from "@/definitions/scope.defn";
 
 export const SECRET_KEY_PATTERN = /^[A-Za-z0-9._-]{1,64}$/;
 export const SECRET_DESCRIPTION_MAX_LENGTH = 500;
@@ -27,6 +28,7 @@ export const SecretValue = z
 
 export const SecretDto = z.object({
   id: SecretId,
+  scopeId: ScopeId,
   key: z.string(),
   description: z.string(),
   valueSetAt: z.date().nullable(),
@@ -43,6 +45,7 @@ export const SecretRef = z.object({ secretId: SecretId });
 export type SecretRef = z.infer<typeof SecretRef>;
 
 export const SecretCreateInput = z.object({
+  scopeId: ScopeId.optional(),
   key: SecretKey,
   description: SecretDescription,
   agentIds: z.array(AgentId).max(200),
@@ -55,6 +58,9 @@ export const SecretUpdateInput = SecretRef.extend({
   revoke: z.array(AgentId).max(200).optional(),
 });
 export type SecretUpdateInput = z.infer<typeof SecretUpdateInput>;
+
+export const SecretMoveInput = SecretRef.extend({ scopeId: ScopeId });
+export type SecretMoveInput = z.infer<typeof SecretMoveInput>;
 
 export const SecretSetValueInput = SecretRef.extend({ value: SecretValue });
 export type SecretSetValueInput = z.infer<typeof SecretSetValueInput>;

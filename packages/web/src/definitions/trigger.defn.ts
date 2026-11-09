@@ -2,6 +2,7 @@ import * as z from "zod";
 
 import { AgentId } from "@/definitions/agent.defn";
 import { AGENT_MESSAGE_MAX_LENGTH } from "@/definitions/agentSession.defn";
+import { ScopeId } from "@/definitions/scope.defn";
 import { SecretKey } from "@/definitions/secret.defn";
 
 export const TRIGGER_NAME_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -152,6 +153,7 @@ export type TriggerTargetDto = z.infer<typeof TriggerTargetDto>;
 
 export const TriggerDto = z.object({
   id: TriggerId,
+  scopeId: ScopeId,
   name: z.string(),
   kind: TriggerKind,
   schedule: TriggerSchedule.nullable(),
@@ -190,7 +192,9 @@ const TriggerFields = z.object({
   secretKeys: z.array(SecretKey).max(TRIGGER_SECRETS_MAX),
 });
 
-export const TriggerCreateInput = TriggerFields;
+export const TriggerCreateInput = TriggerFields.extend({
+  scopeId: ScopeId.optional(),
+});
 export type TriggerCreateInput = z.infer<typeof TriggerCreateInput>;
 
 export const TriggerUpdateInput = TriggerRef.extend(

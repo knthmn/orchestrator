@@ -24,6 +24,7 @@ import {
 import { AGENT_MESSAGE_MAX_LENGTH } from "@/definitions/agentSession.defn";
 import { parseMessageId, SEND_MESSAGE_TOOL } from "@/definitions/desk.defn";
 import { ModelTierName } from "@/definitions/modelTier.defn";
+import { ancestorIds, scopeSlugs } from "@/lib/scopeTree";
 import { createSubagentExtension } from "@/server/agents/subagentExtension";
 import type { Cradle } from "@/server/cradle";
 import type {
@@ -32,11 +33,7 @@ import type {
   AgentService,
 } from "@/server/services/AgentService";
 import type { DeskSendError, DeskService } from "@/server/services/DeskService";
-import {
-  ancestorIds,
-  type ScopeRow,
-  type ScopeService,
-} from "@/server/services/ScopeService";
+import type { ScopeService } from "@/server/services/ScopeService";
 
 import { createMemoryExtension, MEMORY_WRITE_TOOLS } from "./memoryExtension";
 import { createSecretsExtensions } from "./secretsExtension";
@@ -365,10 +362,6 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
     triggers,
     ...secrets,
   };
-}
-
-function scopeSlugs(scopes: ScopeRow[]): Map<string, string> {
-  return new Map(scopes.map((scope) => [scope.id, scope.slug]));
 }
 
 function summary(agent: AgentRow, slugs?: Map<string, string>) {

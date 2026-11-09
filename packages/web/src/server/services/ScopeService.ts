@@ -1,12 +1,14 @@
 import { randomUUID } from "node:crypto";
 
-import { asc, eq, isNull } from "drizzle-orm";
+import { and, asc, eq, isNotNull, isNull } from "drizzle-orm";
 import { err, ok, type Result } from "neverthrow";
 
 import type { ScopeCreateInput, ScopeDto } from "@/definitions/scope.defn";
+import { ancestorIds } from "@/lib/scopeTree";
 import type { Cradle } from "@/server/cradle";
 import { violatedConstraint } from "@/server/database/database";
 import { scopeTable } from "@/server/database/scope.schema";
+import { triggerTable } from "@/server/database/trigger.schema";
 import { slugify } from "@/server/slugify";
 
 type Deps = Pick<Cradle, "database">;
@@ -116,8 +118,20 @@ export class ScopeService {
     if (scope.isErr()) return scope;
     if (scope.value.parentId === null)
       return err({ type: "ROOT_IS_PERMANENT" });
+    const parentId = scope.value.parentId;
     try {
-      await this.deps.database.delete(scopeTable).where(eq(scopeTable.id, id));
+      await this.deps.database.transaction(async (tx) => {
+        await tx
+          .update(triggerTable)
+          .set({ scopeId: parentId })
+          .where(
+            and(
+              eq(triggerTable.scopeId, id),
+              isNotNull(triggerTable.deletedAt),
+            ),
+          );
+        await tx.delete(scopeTable).where(eq(scopeTable.id, id));
+      });
       return ok(scope.value);
     } catch (error) {
       if (
@@ -144,22 +158,6 @@ export class ScopeService {
       .from(scopeTable)
       .where(isNull(scopeTable.parentId));
   }
-}
-
-export function ancestorIds(
-  scopes: Pick<ScopeRow, "id" | "parentId">[],
-  scopeId: string,
-): string[] {
-  const parents = new Map(scopes.map((scope) => [scope.id, scope.parentId]));
-  const ids: string[] = [];
-  for (
-    let current: string | null | undefined = scopeId;
-    current != null && parents.has(current) && !ids.includes(current);
-    current = parents.get(current)
-  ) {
-    ids.push(current);
-  }
-  return ids;
 }
 
 export function toScopeDto(row: ScopeRow): ScopeDto {

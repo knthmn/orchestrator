@@ -45,6 +45,8 @@ const triggerErrors = {
   RUN_AT_IN_PAST: { status: 400 },
   AGENT_NOT_FOUND: { status: 404 },
   AGENT_ARCHIVED: { status: 409 },
+  AGENT_OUTSIDE_SCOPE: { status: 400 },
+  SCOPE_NOT_FOUND: { status: 404 },
   SECRET_NOT_FOUND: { status: 404, data: z.object({ key: z.string() }) },
   INVALID_HOST: { status: 400, data: z.object({ host: z.string() }) },
   HANDLER_REQUIRED: { status: 400 },

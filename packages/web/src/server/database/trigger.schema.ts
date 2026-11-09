@@ -23,11 +23,15 @@ import type {
 } from "@/definitions/trigger.defn";
 
 import { agentTable } from "./agent.schema";
+import { scopeTable } from "./scope.schema";
 
 export const triggerTable = snakeCase.table(
   "trigger",
   {
     id: uuid().primaryKey(),
+    scopeId: uuid()
+      .notNull()
+      .references(() => scopeTable.id, { onDelete: "restrict" }),
     name: text().notNull(),
     kind: text().$type<TriggerKind>().notNull(),
     message: text(),
@@ -47,6 +51,7 @@ export const triggerTable = snakeCase.table(
   },
   (table) => [
     index("trigger_next_run_at_index").on(table.nextRunAt),
+    index("trigger_scope_id_index").on(table.scopeId),
     uniqueIndex("trigger_name_live_index")
       .on(table.name)
       .where(sql`${table.deletedAt} is null`),

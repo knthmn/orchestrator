@@ -5,8 +5,9 @@ import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { ComponentTestingProvider } from "@/components/testUtils";
+import { chooseOption, ComponentTestingProvider } from "@/components/testUtils";
 import type { AgentDto } from "@/definitions/agent.defn";
+import type { ScopeDto } from "@/definitions/scope.defn";
 import type { SecretDto } from "@/definitions/secret.defn";
 
 const fake = vi.hoisted(() => ({
@@ -22,10 +23,30 @@ vi.mock("@/lib/orpc", () => ({
 
 const { SecretDialog } = await import("./SecretDialog");
 
+const ROOT_ID = "00000000-0000-4000-8000-000000000001";
+const WEB_ID = "00000000-0000-4000-8000-000000000002";
+const scopes: ScopeDto[] = [
+  {
+    id: ROOT_ID,
+    parentId: null,
+    slug: "organization",
+    name: "Organization",
+    createdAt: new Date(),
+  },
+  {
+    id: WEB_ID,
+    parentId: ROOT_ID,
+    slug: "web",
+    name: "Web",
+    createdAt: new Date(),
+  },
+];
+
 const ann = agent("00000000-0000-4000-8000-0000000000a1", "Ann");
 const bob = agent("00000000-0000-4000-8000-0000000000b2", "Bob");
+const wes = agent("00000000-0000-4000-8000-0000000000c3", "Wes", WEB_ID);
 
-function agent(id: string, name: string): AgentDto {
+function agent(id: string, name: string, scopeId = ROOT_ID): AgentDto {
   return {
     id,
     name,
@@ -33,7 +54,7 @@ function agent(id: string, name: string): AgentDto {
     role: "",
     instructions: "",
     tier: "medium",
-    scopeId: "00000000-0000-4000-8000-000000000001",
+    scopeId,
     isLead: false,
     archivedAt: null,
     createdAt: new Date(),
@@ -42,6 +63,7 @@ function agent(id: string, name: string): AgentDto {
 
 const secret: SecretDto = {
   id: "00000000-0000-4000-8000-000000000001",
+  scopeId: "00000000-0000-4000-8000-000000000001",
   key: "github",
   description: "GitHub token",
   valueSetAt: null,
@@ -64,6 +86,8 @@ function renderWithProviders(node: ReactNode) {
 beforeEach(() => {
   fake.client.secrets.update.mockReset();
   fake.client.secrets.update.mockResolvedValue(secret);
+  fake.client.secrets.create.mockReset();
+  fake.client.secrets.create.mockResolvedValue(secret);
 });
 
 describe("SecretDialog", () => {
@@ -74,6 +98,7 @@ describe("SecretDialog", () => {
       <SecretDialog
         secret={secret}
         agents={[ann, bob]}
+        scopes={scopes}
         onSaved={onSaved}
         onClose={vi.fn()}
       />,
@@ -101,6 +126,36 @@ describe("SecretDialog", () => {
     expect(fake.client.secrets.update.mock.calls[1]?.[0]).toMatchObject({
       grant: [bob.id],
       revoke: [ann.id],
+    });
+  });
+
+  it("creates a secret in a scope and offers only the agents in it", async () => {
+    const user = userEvent.setup();
+    const onSaved = vi.fn();
+    renderWithProviders(
+      <SecretDialog
+        agents={[ann, wes]}
+        scopes={scopes}
+        onSaved={onSaved}
+        onClose={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByRole("checkbox", { name: "Ann" })).toBeInTheDocument();
+    await user.click(screen.getByRole("checkbox", { name: "Ann" }));
+    await chooseOption(user, screen.getByLabelText("Scope"), "Web");
+    expect(screen.queryByRole("checkbox", { name: "Ann" })).toBeNull();
+    await user.click(screen.getByRole("checkbox", { name: "Wes" }));
+    await user.type(screen.getByLabelText("Key"), "github");
+    await user.click(screen.getByRole("button", { name: "Create secret" }));
+    await waitFor(() => {
+      expect(onSaved).toHaveBeenCalled();
+    });
+    expect(fake.client.secrets.create.mock.calls[0]?.[0]).toEqual({
+      scopeId: WEB_ID,
+      key: "github",
+      description: "",
+      agentIds: [wes.id],
     });
   });
 });

@@ -22,22 +22,27 @@ import {
   FieldSet,
 } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { OptionSelect } from "@/components/ui/option-select";
 import type { AgentDto } from "@/definitions/agent.defn";
+import type { ScopeDto } from "@/definitions/scope.defn";
 import {
   SECRET_DESCRIPTION_MAX_LENGTH,
   SECRET_KEY_PATTERN,
   type SecretDto,
 } from "@/definitions/secret.defn";
 import { orpc } from "@/lib/orpc";
+import { isWithin, scopeOptionLabel, scopeTree } from "@/lib/scopeTree";
 
 export function SecretDialog({
   secret,
   agents,
+  scopes,
   onSaved,
   onClose,
 }: {
   secret?: SecretDto | undefined;
   agents: AgentDto[];
+  scopes: ScopeDto[];
   onSaved: (key: string) => void;
   onClose: () => void;
 }) {
@@ -46,9 +51,18 @@ export function SecretDialog({
   const [key, setKey] = useState(secret?.key ?? "");
   const [description, setDescription] = useState(secret?.description ?? "");
   const [agentIds, setAgentIds] = useState<string[]>(secret?.agentIds ?? []);
+  const [scopeId, setScopeId] = useState(
+    secret?.scopeId ??
+      scopes.find((scope) => scope.parentId === null)?.id ??
+      "",
+  );
+  const allowedAgents = agents.filter((agent) =>
+    isWithin(scopes, agent.scopeId, scopeId),
+  );
   const [keyInvalid, setKeyInvalid] = useState(false);
   const [descriptionInvalid, setDescriptionInvalid] = useState(false);
   const ids = {
+    scope: useId(),
     key: useId(),
     keyHint: useId(),
     keyError: useId(),
@@ -76,7 +90,7 @@ export function SecretDialog({
   const keyError = keyInvalid
     ? t`Enter a key of 1 to 64 letters, digits, dots, dashes or underscores.`
     : keyTaken
-      ? t`Another secret already has this key. Choose another key.`
+      ? t`Another secret in this scope already has this key. Choose another key.`
       : undefined;
   const maxDescription = SECRET_DESCRIPTION_MAX_LENGTH;
   const descriptionError = descriptionInvalid
@@ -97,9 +111,12 @@ export function SecretDialog({
     if (badKey || badDescription) return;
     if (secret === undefined) {
       create.mutate({
+        scopeId,
         key: trimmedKey,
         description: trimmedDescription,
-        agentIds,
+        agentIds: agentIds.filter((id) =>
+          allowedAgents.some((agent) => agent.id === id),
+        ),
       });
     } else {
       update.mutate({
@@ -128,7 +145,7 @@ export function SecretDialog({
           <DialogDescription>
             <Trans>
               Agents use a secret by its key. Only the agents you choose can use
-              it.
+              it, and only agents in its scope or below can be chosen.
             </Trans>
           </DialogDescription>
         </DialogHeader>
@@ -141,6 +158,25 @@ export function SecretDialog({
             submit();
           }}
         >
+          {secret === undefined ? (
+            <Field>
+              <FieldLabel htmlFor={ids.scope}>
+                <Trans>Scope</Trans>
+              </FieldLabel>
+              <OptionSelect
+                id={ids.scope}
+                value={scopeId}
+                options={scopeTree(scopes).map((node) => ({
+                  value: node.scope.id,
+                  label: scopeOptionLabel(node),
+                }))}
+                onValueChange={(value) => {
+                  setScopeId(value);
+                  save.reset();
+                }}
+              />
+            </Field>
+          ) : null}
           {secret === undefined ? (
             <Field data-invalid={keyError !== undefined}>
               <FieldLabel htmlFor={ids.key}>
@@ -201,7 +237,12 @@ export function SecretDialog({
               <Trans>Agents that can use it</Trans>
             </FieldLegend>
             <ul className="space-y-2">
-              {agents.map((agent) => (
+              {allowedAgents.length === 0 ? (
+                <li className="text-sm text-muted-foreground">
+                  <Trans>No agents are in this scope or below it.</Trans>
+                </li>
+              ) : null}
+              {allowedAgents.map((agent) => (
                 <AgentCheckbox
                   key={agent.id}
                   agent={agent}

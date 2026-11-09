@@ -28,3 +28,33 @@ export function scopeOptionLabel({ scope, depth, path }: ScopeNode): string {
   const label = path.length === 0 ? scope.name : path.join(" / ");
   return `${"\u00a0\u00a0".repeat(depth)}${label}`;
 }
+
+export function ancestorIds(
+  scopes: Pick<ScopeDto, "id" | "parentId">[],
+  scopeId: string,
+): string[] {
+  const parents = new Map(scopes.map((scope) => [scope.id, scope.parentId]));
+  const ids: string[] = [];
+  for (
+    let current: string | null | undefined = scopeId;
+    current != null && parents.has(current) && !ids.includes(current);
+    current = parents.get(current)
+  ) {
+    ids.push(current);
+  }
+  return ids;
+}
+
+export function isWithin(
+  scopes: Pick<ScopeDto, "id" | "parentId">[],
+  scopeId: string,
+  ancestorId: string,
+): boolean {
+  return ancestorIds(scopes, scopeId).includes(ancestorId);
+}
+
+export function scopeSlugs(
+  scopes: { id: string; slug: string }[],
+): Map<string, string> {
+  return new Map(scopes.map((scope) => [scope.id, scope.slug]));
+}

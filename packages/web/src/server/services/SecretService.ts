@@ -1,6 +1,14 @@
 import { randomUUID } from "node:crypto";
 
-import { and, asc, eq, inArray, isNotNull, isNull } from "drizzle-orm";
+import {
+  and,
+  asc,
+  eq,
+  inArray,
+  isNotNull,
+  isNull,
+  notInArray,
+} from "drizzle-orm";
 import { err, ok, type Result } from "neverthrow";
 
 import {
@@ -9,8 +17,10 @@ import {
   SECRET_VALUE_MIN_LENGTH,
   type SecretDto,
 } from "@/definitions/secret.defn";
+import { isWithin } from "@/lib/scopeTree";
 import type { Cradle } from "@/server/cradle";
 import { agentTable } from "@/server/database/agent.schema";
+import type { Transaction } from "@/server/database/database";
 import {
   secretAgentTable,
   secretTable,
@@ -19,7 +29,7 @@ import {
 import { triggerTable } from "@/server/database/trigger.schema";
 import { Redactor } from "@/server/secrets/Redactor";
 
-type Deps = Pick<Cradle, "database" | "secretCipher">;
+type Deps = Pick<Cradle, "database" | "secretCipher" | "scopes">;
 
 type SecretRow = typeof secretTable.$inferSelect;
 
@@ -27,6 +37,8 @@ export type SecretError =
   | { type: "SECRET_NOT_FOUND" }
   | { type: "KEY_TAKEN" }
   | { type: "AGENT_NOT_FOUND" }
+  | { type: "AGENT_OUTSIDE_SCOPE" }
+  | { type: "SCOPE_NOT_FOUND" }
   | { type: "INVALID_VALUE" };
 
 export type SecretResolveError =
@@ -36,6 +48,8 @@ export type SecretResolveError =
   | { type: "INVALID_ENV_NAME"; data: { name: string } };
 
 export type SecretWithAgents = SecretDto & { agentSlugs: string[] };
+
+export type GrantedSecret = SecretWithAgents & { shadowed: boolean };
 
 export class SecretKeyError extends Error {
   constructor(options?: ErrorOptions) {
@@ -61,7 +75,9 @@ export class SecretService {
     return this.#withAgents(rows);
   }
 
-  async listForAgent(agentId: string): Promise<SecretWithAgents[]> {
+  async listForAgent(agentId: string): Promise<GrantedSecret[]> {
+    const visible = await this.#agentScopes(agentId);
+    if (visible.length === 0) return [];
     const rows = await this.deps.database
       .select({ secret: secretTable })
       .from(secretTable)
@@ -72,8 +88,19 @@ export class SecretService {
           eq(secretAgentTable.agentId, agentId),
         ),
       )
+      .where(inArray(secretTable.scopeId, visible))
       .orderBy(asc(secretTable.key));
-    return this.#withAgents(rows.map((row) => row.secret));
+    const granted = await this.#withAgents(rows.map((row) => row.secret));
+    const keys = [...new Set(granted.map((secret) => secret.key))];
+    const nearest = new Map<string, string>();
+    for (const key of keys) {
+      const found = await this.#nearestRow(visible, key);
+      if (found !== undefined) nearest.set(key, found.id);
+    }
+    return granted.map((secret) => ({
+      ...secret,
+      shadowed: nearest.get(secret.key) !== secret.id,
+    }));
   }
 
   async get(id: string): Promise<Result<SecretWithAgents, SecretError>> {
@@ -88,27 +115,71 @@ export class SecretService {
       : ok(secret);
   }
 
-  async getByKey(key: string): Promise<Result<SecretWithAgents, SecretError>> {
+  async find(
+    scopeId: string,
+    key: string,
+  ): Promise<Result<SecretWithAgents, SecretError>> {
     const [row] = await this.deps.database
-      .select()
+      .select({ id: secretTable.id })
       .from(secretTable)
-      .where(eq(secretTable.key, key));
+      .where(and(eq(secretTable.scopeId, scopeId), eq(secretTable.key, key)));
     if (row === undefined) return err({ type: "SECRET_NOT_FOUND" });
     return this.get(row.id);
   }
 
+  async nearest(
+    scopeId: string,
+    key: string,
+  ): Promise<Result<SecretWithAgents, SecretError>> {
+    const row = await this.#nearestRow(
+      await this.deps.scopes.ancestorIds(scopeId),
+      key,
+    );
+    if (row === undefined) return err({ type: "SECRET_NOT_FOUND" });
+    return this.get(row.id);
+  }
+
+  async wouldShadow(
+    scopeId: string,
+    key: string,
+  ): Promise<SecretWithAgents | undefined> {
+    if ((await this.find(scopeId, key)).isOk()) return undefined;
+    const [, ...above] = await this.deps.scopes.ancestorIds(scopeId);
+    const row = await this.#nearestRow(above, key);
+    if (row === undefined) return undefined;
+    const found = await this.get(row.id);
+    return found.isOk() ? found.value : undefined;
+  }
+
+  async visibleScopeIds(scopeId: string, key: string): Promise<string[]> {
+    const visible = await this.deps.scopes.ancestorIds(scopeId);
+    const rows = await this.deps.database
+      .select({ scopeId: secretTable.scopeId })
+      .from(secretTable)
+      .where(
+        and(eq(secretTable.key, key), inArray(secretTable.scopeId, visible)),
+      );
+    return visible.filter((id) => rows.some((row) => row.scopeId === id));
+  }
+
   async create(input: {
+    scopeId?: string | undefined;
     key: string;
     description: string;
     agentIds: string[];
   }): Promise<Result<SecretWithAgents, SecretError>> {
-    const missing = await this.#missingAgents(input.agentIds);
-    if (missing) return err({ type: "AGENT_NOT_FOUND" });
+    const scopeId = input.scopeId ?? (await this.deps.scopes.root()).id;
+    if ((await this.deps.scopes.get(scopeId)).isErr()) {
+      return err({ type: "SCOPE_NOT_FOUND" });
+    }
+    const outside = await this.#checkAgents(scopeId, input.agentIds);
+    if (outside !== undefined) return err(outside);
     const id = randomUUID();
     try {
       await this.deps.database.transaction(async (tx) => {
         await tx.insert(secretTable).values({
           id,
+          scopeId,
           key: input.key,
           description: input.description,
         });
@@ -122,7 +193,7 @@ export class SecretService {
         }
       });
     } catch (error) {
-      if (uniqueViolation(error) === "secret_key_key") {
+      if (uniqueViolation(error) === "secret_scope_key_index") {
         return err({ type: "KEY_TAKEN" });
       }
       throw error;
@@ -141,9 +212,8 @@ export class SecretService {
     const existing = await this.get(id);
     if (existing.isErr()) return existing;
     const { description, grant = [], revoke = [] } = changes;
-    if (grant.length > 0 && (await this.#missingAgents(grant))) {
-      return err({ type: "AGENT_NOT_FOUND" });
-    }
+    const outside = await this.#checkAgents(existing.value.scopeId, grant);
+    if (outside !== undefined) return err(outside);
     await this.deps.database.transaction(async (tx) => {
       await tx
         .update(secretTable)
@@ -173,19 +243,22 @@ export class SecretService {
   }
 
   async declare(input: {
+    scopeId?: string | undefined;
     key: string;
     description: string | undefined;
     agentIds: string[];
   }): Promise<Result<SecretWithAgents, SecretError>> {
-    const existing = await this.getByKey(input.key);
+    const scopeId = input.scopeId ?? (await this.deps.scopes.root()).id;
+    const existing = await this.find(scopeId, input.key);
     if (existing.isErr()) {
       const created = await this.create({
+        scopeId,
         key: input.key,
         description: input.description ?? "",
         agentIds: input.agentIds,
       });
       if (created.isErr() && created.error.type === "KEY_TAKEN") {
-        return this.declare(input);
+        return this.declare({ ...input, scopeId });
       }
       return created;
     }
@@ -201,9 +274,8 @@ export class SecretService {
   ): Promise<Result<SecretWithAgents, SecretError>> {
     const existing = await this.get(secretId);
     if (existing.isErr()) return existing;
-    if (await this.#missingAgents([agentId])) {
-      return err({ type: "AGENT_NOT_FOUND" });
-    }
+    const outside = await this.#checkAgents(existing.value.scopeId, [agentId]);
+    if (outside !== undefined) return err(outside);
     await this.deps.database
       .insert(secretAgentTable)
       .values({ secretId, agentId })
@@ -226,6 +298,78 @@ export class SecretService {
         ),
       );
     return this.get(secretId);
+  }
+
+  async move(
+    id: string,
+    scopeId: string,
+  ): Promise<Result<SecretWithAgents, SecretError>> {
+    const existing = await this.get(id);
+    if (existing.isErr()) return existing;
+    const scopes = await this.deps.scopes.list();
+    if (!scopes.some((scope) => scope.id === scopeId)) {
+      return err({ type: "SCOPE_NOT_FOUND" });
+    }
+    const inside = scopes
+      .filter((scope) => isWithin(scopes, scope.id, scopeId))
+      .map((scope) => scope.id);
+    try {
+      await this.deps.database.transaction(async (tx) => {
+        await tx
+          .update(secretTable)
+          .set({ scopeId, updatedAt: new Date() })
+          .where(eq(secretTable.id, id));
+        const agentsOutside = tx
+          .select({ id: agentTable.id })
+          .from(agentTable)
+          .where(notInArray(agentTable.scopeId, inside));
+        await tx
+          .delete(secretAgentTable)
+          .where(
+            and(
+              eq(secretAgentTable.secretId, id),
+              inArray(secretAgentTable.agentId, agentsOutside),
+            ),
+          );
+        const triggersOutside = tx
+          .select({ id: triggerTable.id })
+          .from(triggerTable)
+          .where(notInArray(triggerTable.scopeId, inside));
+        await tx
+          .delete(secretTriggerTable)
+          .where(
+            and(
+              eq(secretTriggerTable.secretId, id),
+              inArray(secretTriggerTable.triggerId, triggersOutside),
+            ),
+          );
+      });
+    } catch (error) {
+      if (uniqueViolation(error) === "secret_scope_key_index") {
+        return err({ type: "KEY_TAKEN" });
+      }
+      throw error;
+    }
+    return this.get(id);
+  }
+
+  async pruneAgentGrants(
+    tx: Transaction,
+    agentId: string,
+    visibleScopeIds: string[],
+  ): Promise<void> {
+    const hidden = tx
+      .select({ id: secretTable.id })
+      .from(secretTable)
+      .where(notInArray(secretTable.scopeId, visibleScopeIds));
+    await tx
+      .delete(secretAgentTable)
+      .where(
+        and(
+          eq(secretAgentTable.agentId, agentId),
+          inArray(secretAgentTable.secretId, hidden),
+        ),
+      );
   }
 
   async setValue(
@@ -286,9 +430,11 @@ export class SecretService {
     }
     const keys = [...new Set(Object.values(bindings))];
     if (keys.length === 0) return ok({});
+    const visible = await this.#agentScopes(agentId);
     const rows = await this.deps.database
       .select({
         id: secretTable.id,
+        scopeId: secretTable.scopeId,
         key: secretTable.key,
         value: secretTable.value,
         grantedTo: secretAgentTable.agentId,
@@ -301,11 +447,18 @@ export class SecretService {
           eq(secretAgentTable.agentId, agentId),
         ),
       )
-      .where(inArray(secretTable.key, keys));
-    const byKey = new Map(rows.map((row) => [row.key, row]));
+      .where(
+        and(
+          inArray(secretTable.key, keys),
+          inArray(secretTable.scopeId, visible),
+        ),
+      );
     const values = new Map<string, string>();
     for (const key of keys) {
-      const row = byKey.get(key);
+      const row = nearestOf(
+        visible,
+        rows.filter((candidate) => candidate.key === key),
+      );
       if (row === undefined) {
         return err({ type: "SECRET_NOT_FOUND", data: { key } });
       }
@@ -428,6 +581,7 @@ export class SecretService {
       const own = grants.filter((grant) => grant.secretId === row.id);
       return {
         id: row.id,
+        scopeId: row.scopeId,
         key: row.key,
         description: row.description,
         valueSetAt: row.valueSetAt,
@@ -441,20 +595,68 @@ export class SecretService {
     });
   }
 
-  async #missingAgents(agentIds: string[]): Promise<boolean> {
+  async #checkAgents(
+    scopeId: string,
+    agentIds: string[],
+  ): Promise<SecretError | undefined> {
     const unique = [...new Set(agentIds)];
-    if (unique.length === 0) return false;
+    if (unique.length === 0) return undefined;
     const rows = await this.deps.database
-      .select({ id: agentTable.id })
+      .select({ id: agentTable.id, scopeId: agentTable.scopeId })
       .from(agentTable)
       .where(inArray(agentTable.id, unique));
-    return rows.length !== unique.length;
+    if (rows.length !== unique.length) return { type: "AGENT_NOT_FOUND" };
+    const scopes = await this.deps.scopes.list();
+    return rows.every((row) => isWithin(scopes, row.scopeId, scopeId))
+      ? undefined
+      : { type: "AGENT_OUTSIDE_SCOPE" };
   }
+
+  async #agentScopes(agentId: string): Promise<string[]> {
+    const [agent] = await this.deps.database
+      .select({ scopeId: agentTable.scopeId })
+      .from(agentTable)
+      .where(eq(agentTable.id, agentId));
+    return agent === undefined
+      ? []
+      : this.deps.scopes.ancestorIds(agent.scopeId);
+  }
+
+  async #nearestRow(
+    visible: string[],
+    key: string,
+  ): Promise<SecretRow | undefined> {
+    if (visible.length === 0) return undefined;
+    const rows = await this.deps.database
+      .select()
+      .from(secretTable)
+      .where(
+        and(eq(secretTable.key, key), inArray(secretTable.scopeId, visible)),
+      );
+    return nearestOf(visible, rows);
+  }
+}
+
+function nearestOf<T extends { scopeId: string }>(
+  visible: string[],
+  rows: T[],
+): T | undefined {
+  let best: T | undefined;
+  let bestIndex = Infinity;
+  for (const row of rows) {
+    const index = visible.indexOf(row.scopeId);
+    if (index !== -1 && index < bestIndex) {
+      best = row;
+      bestIndex = index;
+    }
+  }
+  return best;
 }
 
 export function toSecretDto(secret: SecretWithAgents): SecretDto {
   return {
     id: secret.id,
+    scopeId: secret.scopeId,
     key: secret.key,
     description: secret.description,
     valueSetAt: secret.valueSetAt,

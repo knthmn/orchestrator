@@ -55,8 +55,14 @@ describe("TriggerService", () => {
   });
 
   function service() {
-    const { database, secrets, logger } = getContainer().cradle;
-    return new TriggerService({ database, secrets, logger, desks: fake.desks });
+    const { database, secrets, scopes, logger } = getContainer().cradle;
+    return new TriggerService({
+      database,
+      secrets,
+      scopes,
+      logger,
+      desks: fake.desks,
+    });
   }
 
   function scheduler(triggers: TriggerService) {
@@ -67,7 +73,14 @@ describe("TriggerService", () => {
     });
   }
 
-  async function newAgent(slug: string, archived = false) {
+  async function newScope(name: string) {
+    const { scopes } = getContainer().cradle;
+    return (
+      await scopes.create({ parentId: (await scopes.root()).id, name })
+    )._unsafeUnwrap();
+  }
+
+  async function newAgent(slug: string, archived = false, scopeId?: string) {
     const [row] = await getContainer()
       .cradle.database.insert(agentTable)
       .values({
@@ -78,7 +91,7 @@ describe("TriggerService", () => {
         instructions: "",
         tier: "medium",
         deskSessionId: randomUUID(),
-        scopeId: (await getContainer().cradle.scopes.root()).id,
+        scopeId: scopeId ?? (await getContainer().cradle.scopes.root()).id,
         archivedAt: archived ? new Date() : null,
       })
       .returning();
@@ -784,6 +797,131 @@ describe("TriggerService", () => {
       expect(other.error).toBe("Error: no");
       expect(fake.sent).toEqual([]);
       expect((await triggers.get(created.id))._unsafeUnwrap().state).toBeNull();
+    });
+  });
+
+  describe("scopes", () => {
+    it("targets only agents in its scope and uses the nearest secrets", async () => {
+      const { secrets } = getContainer().cradle;
+      const triggers = service();
+      const web = await newScope("Web");
+      const api = await newScope("Api");
+      const webDev = await newAgent("web-dev", false, web.id);
+      const apiDev = await newAgent("api-dev", false, api.id);
+      const now = at("2026-01-01T00:00:00Z");
+      const outer = (
+        await secrets.create({ key: "github", description: "", agentIds: [] })
+      )._unsafeUnwrap();
+      const inner = (
+        await secrets.create({
+          scopeId: web.id,
+          key: "github",
+          description: "",
+          agentIds: [],
+        })
+      )._unsafeUnwrap();
+      await secrets.create({
+        scopeId: api.id,
+        key: "npm",
+        description: "",
+        agentIds: [],
+      });
+
+      expect(
+        (
+          await triggers.create(
+            input({ scopeId: web.id, targetIds: [apiDev.id] }),
+            user,
+            { now },
+          )
+        )._unsafeUnwrapErr().type,
+      ).toBe("AGENT_OUTSIDE_SCOPE");
+      expect(
+        (
+          await triggers.create(
+            input({
+              scopeId: web.id,
+              targetIds: [webDev.id],
+              message: null,
+              handler: "function handle() { return { messages: [] }; }",
+              secretKeys: ["npm"],
+            }),
+            user,
+            { now },
+          )
+        )._unsafeUnwrapErr(),
+      ).toEqual({ type: "SECRET_NOT_FOUND", data: { key: "npm" } });
+
+      const created = (
+        await triggers.create(
+          input({
+            scopeId: web.id,
+            kind: "webhook",
+            schedule: null,
+            webhook: {
+              purpose: "",
+              maxBodyBytes: 1024 * 1024,
+              maxRequestsPerHour: 60,
+              signingSecret: { type: "generate" },
+            },
+            targetIds: [webDev.id],
+            message: null,
+            handler: "function handle() { return { messages: [] }; }",
+            secretKeys: ["github"],
+          }),
+          user,
+          { now },
+        )
+      )._unsafeUnwrap();
+      expect(created.scopeId).toBe(web.id);
+      expect(created.webhook?.signingSecretSet).toBe(true);
+      expect((await secrets.find(web.id, "webhook-daily")).isOk()).toBe(true);
+      const granted = (await secrets.get(inner.id))._unsafeUnwrap();
+      expect(granted.triggerNames).toEqual(["daily"]);
+      expect(
+        (await secrets.get(outer.id))._unsafeUnwrap().triggerNames,
+      ).toEqual([]);
+    });
+
+    it("does not give the next handler run a secret whose grant was removed", async () => {
+      const { secrets } = getContainer().cradle;
+      const triggers = service();
+      const web = await newScope("Web");
+      const dev = await newAgent("dev", false, web.id);
+      const token = (
+        await secrets.create({
+          scopeId: web.id,
+          key: "token",
+          description: "",
+          agentIds: [],
+        })
+      )._unsafeUnwrap();
+      await secrets.setValue(token.id, "token-secret-value");
+      const created = (
+        await triggers.create(
+          input({
+            scopeId: web.id,
+            targetIds: [dev.id],
+            message: null,
+            handler:
+              "function handle(e, t) { return { messages: [{ text: 'has:' + (t.secrets.token !== undefined) }] }; }",
+            secretKeys: ["token"],
+          }),
+          user,
+          { now: at("2026-01-01T00:00:00Z") },
+        )
+      )._unsafeUnwrap();
+
+      await scheduler(triggers).tick(at("2026-01-01T09:00:10Z"));
+      expect(fake.sent.at(-1)?.content).toContain("has:true");
+
+      const other = await newScope("Other");
+      (await secrets.move(token.id, other.id))._unsafeUnwrap();
+      await scheduler(triggers).tick(at("2026-01-02T09:00:10Z"));
+      expect(fake.sent.at(-1)?.content).toContain("has:false");
+      expect(
+        (await triggers.get(created.id))._unsafeUnwrap().secretKeys,
+      ).toEqual([]);
     });
   });
 });
