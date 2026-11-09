@@ -41,6 +41,7 @@ describe("triggers router", () => {
         instructions: "",
         tier: "medium",
         deskSessionId: randomUUID(),
+        scopeId: (await getContainer().cradle.scopes.root()).id,
       })
       .returning();
     if (agent === undefined) throw new Error("No agent");

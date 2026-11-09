@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import {
+  index,
   snakeCase,
   text,
   timestamp,
@@ -9,6 +10,8 @@ import {
 
 import type { ModelTierName } from "@/definitions/modelTier.defn";
 
+import { scopeTable } from "./scope.schema";
+
 export const agentTable = snakeCase.table(
   "agent",
   {
@@ -17,6 +20,9 @@ export const agentTable = snakeCase.table(
     name: text().notNull(),
     role: text().notNull(),
     instructions: text().notNull(),
+    scopeId: uuid()
+      .notNull()
+      .references(() => scopeTable.id, { onDelete: "restrict" }),
     tier: text().$type<ModelTierName>().notNull(),
     deskSessionId: text().notNull().unique(),
     archivedAt: timestamp(),
@@ -24,6 +30,7 @@ export const agentTable = snakeCase.table(
     updatedAt: timestamp().notNull().defaultNow(),
   },
   (table) => [
+    index("agent_scope_id_index").on(table.scopeId),
     uniqueIndex("agent_name_lower_index").on(sql`lower(${table.name})`),
   ],
 );

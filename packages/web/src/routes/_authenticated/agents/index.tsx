@@ -20,6 +20,10 @@ export const Route = createFileRoute("/_authenticated/agents/")({
 
 function AgentsPage() {
   const list = useQuery(orpc.agents.list.queryOptions());
+  const scopes = useQuery(orpc.scopes.list.queryOptions());
+  const scopeNames = new Map(
+    (scopes.data?.scopes ?? []).map((scope) => [scope.id, scope.name]),
+  );
   const navigate = useNavigate();
   const [creating, setCreating] = useState(false);
   const agents = list.data?.agents ?? [];
@@ -50,7 +54,7 @@ function AgentsPage() {
         </p>
       ) : (
         <>
-          <AgentList agents={active} />
+          <AgentList agents={active} scopeNames={scopeNames} />
           {active.length === 1 ? (
             <p className="text-sm text-muted-foreground">
               <Trans>
@@ -64,7 +68,7 @@ function AgentsPage() {
               <h2 className="text-sm font-medium text-muted-foreground">
                 <Trans>Archived</Trans>
               </h2>
-              <AgentList agents={archived} />
+              <AgentList agents={archived} scopeNames={scopeNames} />
             </section>
           )}
         </>
@@ -86,7 +90,13 @@ function AgentsPage() {
   );
 }
 
-function AgentList({ agents }: { agents: AgentDto[] }) {
+function AgentList({
+  agents,
+  scopeNames,
+}: {
+  agents: AgentDto[];
+  scopeNames: Map<string, string>;
+}) {
   const { t } = useLingui();
   const { tierName } = useTierLabels();
   return (
@@ -102,7 +112,12 @@ function AgentList({ agents }: { agents: AgentDto[] }) {
             >
               <span className="font-medium break-words">{agent.name}</span>
               <span className="block text-sm text-muted-foreground">
-                {[agent.role, `@${agent.slug}`, t`${tier} tier`]
+                {[
+                  agent.role,
+                  `@${agent.slug}`,
+                  scopeNames.get(agent.scopeId) ?? "",
+                  t`${tier} tier`,
+                ]
                   .filter((part) => part !== "")
                   .join(" · ")}
               </span>

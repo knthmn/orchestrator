@@ -42,3 +42,17 @@ export function hasPostgresErrorCode(error: unknown, code: string): boolean {
   }
   return false;
 }
+
+export function violatedConstraint(
+  error: unknown,
+  code: string,
+): string | undefined {
+  for (let current = error; current instanceof Error; current = current.cause) {
+    if ("code" in current && current.code === code) {
+      return "constraint" in current && typeof current.constraint === "string"
+        ? current.constraint
+        : undefined;
+    }
+  }
+  return undefined;
+}

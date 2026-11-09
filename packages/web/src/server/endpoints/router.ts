@@ -11,6 +11,7 @@ import {
   authenticatedProcedure,
   commonProcedure,
 } from "@/server/endpoints/procedure";
+import { scopesRouter } from "@/server/endpoints/scopes.router";
 import { secretsRouter } from "@/server/endpoints/secrets.router";
 import { skillsRouter } from "@/server/endpoints/skills.router";
 import { triggersRouter } from "@/server/endpoints/triggers.router";
@@ -30,6 +31,7 @@ export const appRouter = {
   modelTiers: modelTiersRouter,
   agentSessions: agentSessionsRouter,
   desks: desksRouter,
+  scopes: scopesRouter,
   agents: agentsRouter,
   messages: messagesRouter,
   memory: memoryRouter,

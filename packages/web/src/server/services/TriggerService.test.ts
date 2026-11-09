@@ -78,6 +78,7 @@ describe("TriggerService", () => {
         instructions: "",
         tier: "medium",
         deskSessionId: randomUUID(),
+        scopeId: (await getContainer().cradle.scopes.root()).id,
         archivedAt: archived ? new Date() : null,
       })
       .returning();

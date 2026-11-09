@@ -1,0 +1,91 @@
+import { ORPCError } from "@orpc/client";
+import { createTanstackQueryUtils } from "@orpc/tanstack-query";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import type { ReactNode } from "react";
+import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+
+import { ComponentTestingProvider } from "@/components/testUtils";
+import type { ScopeDto } from "@/definitions/scope.defn";
+
+const fake = vi.hoisted(() => ({
+  client: {
+    scopes: { list: vi.fn(), create: vi.fn(), rename: vi.fn() },
+  },
+}));
+
+vi.mock("@/lib/orpc", () => ({
+  client: fake.client,
+  orpc: createTanstackQueryUtils(fake.client as never),
+}));
+
+const { ScopeDialog } = await import("./ScopeDialog");
+
+const root: ScopeDto = {
+  id: "00000000-0000-4000-8000-000000000001",
+  parentId: null,
+  slug: "organization",
+  name: "Organization",
+  createdAt: new Date(0),
+};
+
+function renderWithProviders(node: ReactNode) {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <ComponentTestingProvider>{node}</ComponentTestingProvider>
+    </QueryClientProvider>,
+  );
+}
+
+beforeEach(() => {
+  fake.client.scopes.create.mockReset();
+});
+
+describe("ScopeDialog", () => {
+  it("creates a scope under its parent and shows a taken name", async () => {
+    const user = userEvent.setup();
+    const onSaved = vi.fn();
+    const team: ScopeDto = {
+      ...root,
+      id: "00000000-0000-4000-8000-000000000002",
+      parentId: root.id,
+      slug: "team-a",
+      name: "Team A",
+    };
+    fake.client.scopes.create
+      .mockRejectedValueOnce(
+        new ORPCError("NAME_TAKEN", { defined: true, status: 409 }),
+      )
+      .mockResolvedValueOnce(team);
+    renderWithProviders(
+      <ScopeDialog parent={root} onSaved={onSaved} onClose={vi.fn()} />,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Create scope" }));
+    expect(
+      await screen.findByText("Enter a name for the scope."),
+    ).toBeVisible();
+    expect(fake.client.scopes.create).not.toHaveBeenCalled();
+
+    await user.type(screen.getByLabelText("Name"), " Team A ");
+    await user.click(screen.getByRole("button", { name: "Create scope" }));
+    expect(
+      await screen.findByText(
+        "Another scope in the same place has this name. Choose another name.",
+      ),
+    ).toBeVisible();
+    expect(fake.client.scopes.create.mock.calls[0]?.[0]).toEqual({
+      parentId: root.id,
+      name: "Team A",
+    });
+
+    await user.click(screen.getByRole("button", { name: "Create scope" }));
+    await waitFor(() => {
+      expect(onSaved).toHaveBeenCalledWith(team);
+    });
+  });
+});

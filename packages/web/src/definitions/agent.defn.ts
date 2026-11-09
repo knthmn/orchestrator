@@ -1,6 +1,7 @@
 import * as z from "zod";
 
 import { ModelTierName } from "@/definitions/modelTier.defn";
+import { ScopeId } from "@/definitions/scope.defn";
 
 export const AGENT_NAME_MAX_LENGTH = 60;
 export const AGENT_ROLE_MAX_LENGTH = 100;
@@ -29,6 +30,7 @@ export const AgentDto = z.object({
   role: z.string(),
   instructions: z.string(),
   tier: ModelTierName,
+  scopeId: ScopeId,
   isLead: z.boolean(),
   archivedAt: z.date().nullable(),
   createdAt: z.date(),
@@ -46,6 +48,7 @@ export const AgentCreateInput = z.object({
   role: AgentRole,
   instructions: AgentInstructions,
   tier: ModelTierName,
+  scopeId: ScopeId.optional(),
 });
 export type AgentCreateInput = z.infer<typeof AgentCreateInput>;
 
@@ -56,6 +59,9 @@ export const AgentUpdateInput = AgentRef.extend({
   tier: ModelTierName.optional(),
 });
 export type AgentUpdateInput = z.infer<typeof AgentUpdateInput>;
+
+export const AgentMoveInput = AgentRef.extend({ scopeId: ScopeId });
+export type AgentMoveInput = z.infer<typeof AgentMoveInput>;
 
 export const AgentChanges = AgentUpdateInput.omit({ agentId: true });
 export type AgentChanges = z.infer<typeof AgentChanges>;

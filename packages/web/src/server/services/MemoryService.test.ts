@@ -23,6 +23,7 @@ describe("MemoryService", () => {
       instructions: "",
       tier: "medium",
       deskSessionId: randomUUID(),
+      scopeId: (await getContainer().cradle.scopes.root()).id,
     });
     await database.insert(userTable).values({
       id: userId,
@@ -156,6 +157,7 @@ describe("MemoryService", () => {
       instructions: "",
       tier: "small",
       deskSessionId: randomUUID(),
+      scopeId: (await getContainer().cradle.scopes.root()).id,
     });
     const added = await memory.add(
       { category: "fact", content: "Temporary" },

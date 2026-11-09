@@ -218,6 +218,81 @@ describe("agent tools", () => {
     await ask(cradle, lead.id, "retire yourself");
     expect(toolResults.at(-1)).toBe("The lead cannot be archived.");
   });
+  it("keeps the lead to its scope and the scopes below", async () => {
+    const cradle = newProcess();
+    const lead = await cradle.agents.lead();
+    const root = await cradle.scopes.root();
+    const team = (
+      await cradle.scopes.create({ parentId: root.id, name: "Team A" })
+    )._unsafeUnwrap();
+    const outsider = await newAgent(cradle, "Outsider");
+    const hire = (name: string, scope?: string) => [
+      {
+        name: "create_agent",
+        arguments: {
+          name,
+          role: "",
+          instructions: "",
+          tier: "medium",
+          ...(scope === undefined ? {} : { scope }),
+        },
+      },
+    ];
+    script.set("scopes", [{ name: "list_scopes", arguments: {} }]);
+    script.set("hire in team", hire("Team Dev", "team-a"));
+    script.set("hire nowhere", hire("Lost", "nowhere"));
+    script.set("hire in root", hire("Root Dev", "organization"));
+    script.set("hire here", hire("Local Dev"));
+    script.set("archive outsider", [
+      { name: "archive_agent", arguments: { agent: "outsider" } },
+    ]);
+    script.set("rename team dev", [
+      { name: "update_agent", arguments: { agent: "team-dev", role: "Web" } },
+    ]);
+
+    await ask(cradle, lead.id, "scopes");
+    expect(JSON.parse(toolResults.at(-1) ?? "[]")).toEqual(
+      expect.arrayContaining([
+        { slug: "organization", name: "Organization", yours: true },
+        { slug: "team-a", name: "Team A", parent: "organization" },
+      ]),
+    );
+    await ask(cradle, lead.id, "hire in team");
+    expect(
+      (await cradle.agents.getBySlug("team-dev"))._unsafeUnwrap().scopeId,
+    ).toBe(team.id);
+    expect(JSON.parse(toolResults.at(-1) ?? "{}")).toMatchObject({
+      scope: "team-a",
+    });
+    await ask(cradle, lead.id, "hire nowhere");
+    expect(toolResults.at(-1)).toBe(
+      "No scope has that slug. Use list_scopes to see the slugs.",
+    );
+
+    await cradle.database
+      .update(agentTable)
+      .set({ scopeId: team.id })
+      .where(eq(agentTable.id, lead.id));
+    const outside =
+      "You can manage agents only in your scope or below. Use list_scopes to see them.";
+
+    await ask(cradle, lead.id, "hire in root");
+    expect(toolResults.at(-1)).toBe(outside);
+    await ask(cradle, lead.id, "archive outsider");
+    expect(toolResults.at(-1)).toBe(outside);
+    expect(
+      (await cradle.agents.get(outsider.id))._unsafeUnwrap().archivedAt,
+    ).toBeNull();
+    await ask(cradle, lead.id, "rename team dev");
+    expect(
+      (await cradle.agents.getBySlug("team-dev"))._unsafeUnwrap().role,
+    ).toBe("Web");
+    await ask(cradle, lead.id, "hire here");
+    expect(
+      (await cradle.agents.getBySlug("local-dev"))._unsafeUnwrap().scopeId,
+    ).toBe(team.id);
+  });
+
   async function newAgent(cradle: Cradle, name: string, role = "") {
     return (
       await cradle.agents.create({
@@ -375,6 +450,7 @@ describe("agent tools", () => {
           slug: "alice",
           name: "Alice",
           role: "Plans work",
+          scope: "organization",
           you: true,
         }),
       ]),

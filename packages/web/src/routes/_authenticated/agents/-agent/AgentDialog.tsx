@@ -1,6 +1,6 @@
 import { Trans, useLingui } from "@lingui/react/macro";
 import { isDefinedError } from "@orpc/client";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -30,12 +30,14 @@ import {
 import { ModelTierName } from "@/definitions/modelTier.defn";
 import { useTierLabels } from "@/hooks/useTierLabels";
 import { orpc } from "@/lib/orpc";
+import { scopeOptionLabel, scopeTree } from "@/lib/scopeTree";
 
 type Draft = {
   name: string;
   role: string;
   instructions: string;
   tier: ModelTierName;
+  scopeId: string;
 };
 
 type FieldErrors = {
@@ -59,7 +61,15 @@ export function AgentDialog({
     role: agent?.role ?? "",
     instructions: agent?.instructions ?? "",
     tier: agent?.tier ?? "medium",
+    scopeId: agent?.scopeId ?? "",
   }));
+  const scopes = useQuery({
+    ...orpc.scopes.list.queryOptions(),
+    enabled: agent === undefined,
+  });
+  const scopeNodes = scopeTree(scopes.data?.scopes ?? []);
+  const scopeId =
+    draft.scopeId === "" ? scopeNodes[0]?.scope.id : draft.scopeId;
   const [errors, setErrors] = useState<FieldErrors>({});
   const nameInput = useRef<HTMLInputElement>(null);
   const roleInput = useRef<HTMLInputElement>(null);
@@ -71,6 +81,7 @@ export function AgentDialog({
     roleError: useId(),
     roleHint: useId(),
     tier: useId(),
+    scope: useId(),
     instructions: useId(),
     instructionsError: useId(),
     instructionsHint: useId(),
@@ -143,8 +154,13 @@ export function AgentDialog({
       first.current?.focus();
       return;
     }
-    const values = { ...draft, name, role };
-    if (agent === undefined) create.mutate(values);
+    const values = {
+      name,
+      role,
+      instructions: draft.instructions,
+      tier: draft.tier,
+    };
+    if (agent === undefined) create.mutate({ ...values, scopeId });
     else update.mutate({ agentId: agent.id, ...values });
   };
 
@@ -240,6 +256,37 @@ export function AgentDialog({
               <FieldError id={ids.roleError}>{errors.role}</FieldError>
             )}
           </Field>
+          {agent === undefined ? (
+            <Field>
+              <FieldLabel htmlFor={ids.scope}>
+                <Trans>Scope</Trans>
+              </FieldLabel>
+              <OptionSelect
+                id={ids.scope}
+                value={scopeId ?? ""}
+                disabled={!scopes.isSuccess}
+                options={scopeNodes.map((node) => ({
+                  value: node.scope.id,
+                  label: scopeOptionLabel(node),
+                }))}
+                onValueChange={(value) => {
+                  setDraft({ ...draft, scopeId: value });
+                }}
+              />
+              <FieldDescription>
+                {scopes.isError ? (
+                  <Trans>
+                    The scopes could not be loaded. The agent goes into the root
+                    scope.
+                  </Trans>
+                ) : (
+                  <Trans>
+                    The agent stays in this scope. Settings can move it.
+                  </Trans>
+                )}
+              </FieldDescription>
+            </Field>
+          ) : null}
           <Field>
             <FieldLabel htmlFor={ids.tier}>
               <Trans>Model tier</Trans>

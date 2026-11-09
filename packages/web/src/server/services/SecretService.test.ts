@@ -30,6 +30,7 @@ describe("SecretService", () => {
         slug: name.toLowerCase(),
         name,
         deskSessionId: randomUUID(),
+        scopeId: (await getContainer().cradle.scopes.root()).id,
         ...agentInput,
       })
       .returning();

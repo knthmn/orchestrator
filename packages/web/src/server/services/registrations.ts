@@ -10,6 +10,7 @@ import { MemoryService } from "@/server/services/MemoryService";
 import { MessageLogService } from "@/server/services/MessageLogService";
 import { ModelProvidersService } from "@/server/services/ModelProvidersService";
 import { ModelTiersService } from "@/server/services/ModelTiersService";
+import { ScopeService } from "@/server/services/ScopeService";
 import { SecretService } from "@/server/services/SecretService";
 import { SkillService } from "@/server/services/SkillService";
 import { SubscriptionSignInService } from "@/server/services/SubscriptionSignInService";
@@ -24,6 +25,7 @@ export const serviceRegistrations: NameAndRegistrationPair<Cradle> = {
   durableStorage: asClass(DurableStorageService).singleton(),
   agentSessions: asClass(AgentSessionService).singleton(),
   desks: asClass(DeskService).singleton(),
+  scopes: asClass(ScopeService).singleton(),
   agents: asClass(AgentService).singleton(),
   agentExtensions: asFunction(createAgentExtensions).singleton(),
   messageLog: asClass(MessageLogService).singleton(),

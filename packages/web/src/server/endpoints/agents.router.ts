@@ -2,6 +2,7 @@ import {
   AgentCreateInput,
   AgentDto,
   AgentListDto,
+  AgentMoveInput,
   AgentRef,
   AgentUpdateInput,
 } from "@/definitions/agent.defn";
@@ -14,6 +15,8 @@ const agentErrors = {
   NAME_TAKEN: { status: 409 },
   LEAD_IS_PERMANENT: { status: 409 },
   AGENT_ARCHIVED: { status: 409 },
+  SCOPE_NOT_FOUND: { status: 404 },
+  LEAD_STAYS_IN_ROOT: { status: 409 },
 };
 
 export const agentsRouter = {
@@ -63,6 +66,18 @@ export const agentsRouter = {
         ),
       );
     }),
+  move: authenticatedProcedure
+    .errors(agentErrors)
+    .input(AgentMoveInput)
+    .output(AgentDto)
+    .handler(async ({ context, input, errors }) =>
+      toAgentDto(
+        unwrapOrThrowORPC(
+          await context.cradle.agents.move(input.agentId, input.scopeId),
+          errors,
+        ),
+      ),
+    ),
   archive: authenticatedProcedure
     .errors(agentErrors)
     .input(AgentRef)

@@ -36,15 +36,18 @@ describe("secrets router", () => {
 
   it("creates, grants, sets and deletes values without returning them", async () => {
     const agentId = randomUUID();
-    await getContainer().cradle.database.insert(agentTable).values({
-      id: agentId,
-      slug: "dev",
-      name: "Dev",
-      role: "",
-      instructions: "",
-      tier: "medium",
-      deskSessionId: randomUUID(),
-    });
+    await getContainer()
+      .cradle.database.insert(agentTable)
+      .values({
+        id: agentId,
+        slug: "dev",
+        name: "Dev",
+        role: "",
+        instructions: "",
+        tier: "medium",
+        deskSessionId: randomUUID(),
+        scopeId: (await getContainer().cradle.scopes.root()).id,
+      });
 
     const created = await call(
       router.create,

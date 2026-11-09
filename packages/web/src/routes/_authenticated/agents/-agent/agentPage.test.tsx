@@ -18,6 +18,28 @@ const fake = vi.hoisted(() => ({
       revive: vi.fn(),
       list: vi.fn(() => Promise.resolve({ agents: [] })),
     },
+    scopes: {
+      list: vi.fn(() =>
+        Promise.resolve({
+          scopes: [
+            {
+              id: "00000000-0000-4000-8000-000000000001",
+              parentId: null,
+              slug: "organization",
+              name: "Organization",
+              createdAt: new Date(0),
+            },
+            {
+              id: "00000000-0000-4000-8000-000000000002",
+              parentId: "00000000-0000-4000-8000-000000000001",
+              slug: "team-a",
+              name: "Team A",
+              createdAt: new Date(0),
+            },
+          ],
+        }),
+      ),
+    },
     desks: {
       events: vi.fn(),
       send: vi.fn(),
@@ -48,6 +70,7 @@ const agent: AgentDto = {
   role: "Builds the web app",
   instructions: "Run the tests.",
   tier: "medium",
+  scopeId: "00000000-0000-4000-8000-000000000001",
   isLead: false,
   archivedAt: null,
   createdAt: new Date(0),
@@ -92,6 +115,10 @@ describe("AgentDialog", () => {
     await user.type(screen.getByLabelText("Name"), " Web Dev ");
     await user.type(screen.getByLabelText("Role"), "Builds the web app");
     await chooseOption(user, screen.getByLabelText("Model tier"), "Large");
+    await vi.waitFor(() => {
+      expect(screen.getByLabelText("Scope")).toBeEnabled();
+    });
+    await chooseOption(user, screen.getByLabelText("Scope"), "Team A");
     await user.type(screen.getByLabelText("Instructions"), "Run the tests.");
     await user.click(screen.getByRole("button", { name: "Create agent" }));
 
@@ -101,6 +128,7 @@ describe("AgentDialog", () => {
         role: "Builds the web app",
         instructions: "Run the tests.",
         tier: "large",
+        scopeId: "00000000-0000-4000-8000-000000000002",
       },
       expect.anything(),
     );

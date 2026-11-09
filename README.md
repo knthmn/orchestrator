@@ -189,6 +189,17 @@ The model sees the agent's name, slug, role and instructions in its system promp
 
 The `agent` table changed in this version: in an existing local database, run `TRUNCATE agent` before `drizzle-kit push`. The lead then starts with a new, empty desk.
 
+#### Scopes
+
+Scopes form a tree, such as teams and projects in an organization. Settings > Scopes (`/settings/scopes`) shows the tree with the agents of each scope.
+
+- There is one root scope, `Organization` (`@organization`) by default. It can be renamed but not deleted.
+- A scope has a name, unique among its siblings, and a slug made from the name at creation, which never changes.
+- Every agent belongs to exactly one scope, chosen when it is created (the root by default). Only Settings moves an agent to another scope. The lead stays in the root.
+- The lead's `list_scopes` tool lists its scope and the scopes below it. Its `create_agent` tool takes a scope slug (its own scope by default), and it creates, updates, archives and revives agents only in its scope or below. Agents cannot create or change scopes.
+- `list_agents` shows the scope of each agent, and an agent's system prompt names its scope.
+- Deleting a scope is refused while it has scopes below it or agents, archived ones included.
+
 #### Subagents
 
 Every agent has a `subagent` tool to hand a piece of work to an anonymous helper:

@@ -80,6 +80,7 @@ describe("SkillService", () => {
         instructions: "",
         tier: "medium",
         deskSessionId: randomUUID(),
+        scopeId: (await getContainer().cradle.scopes.root()).id,
       });
     expect(mount().hostPath).toBe(skills().hostDir);
 

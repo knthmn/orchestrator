@@ -13,6 +13,7 @@ import type { MemoryService } from "@/server/services/MemoryService";
 import type { MessageLogService } from "@/server/services/MessageLogService";
 import type { ModelProvidersService } from "@/server/services/ModelProvidersService";
 import type { ModelTiersService } from "@/server/services/ModelTiersService";
+import type { ScopeService } from "@/server/services/ScopeService";
 import type { SecretService } from "@/server/services/SecretService";
 import type { SkillService } from "@/server/services/SkillService";
 import type { SubscriptionSignInService } from "@/server/services/SubscriptionSignInService";
@@ -37,6 +38,7 @@ export type Cradle = {
   durableStorage: DurableStorageService;
   agentSessions: AgentSessionService;
   desks: DeskService;
+  scopes: ScopeService;
   agents: AgentService;
   agentExtensions: AgentExtensions;
   skills: SkillService;

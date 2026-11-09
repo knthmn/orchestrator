@@ -1,0 +1,173 @@
+import { randomUUID } from "node:crypto";
+
+import { asc, eq, isNull } from "drizzle-orm";
+import { err, ok, type Result } from "neverthrow";
+
+import type { ScopeCreateInput, ScopeDto } from "@/definitions/scope.defn";
+import type { Cradle } from "@/server/cradle";
+import { violatedConstraint } from "@/server/database/database";
+import { scopeTable } from "@/server/database/scope.schema";
+import { slugify } from "@/server/slugify";
+
+type Deps = Pick<Cradle, "database">;
+
+export type ScopeRow = typeof scopeTable.$inferSelect;
+
+export type ScopeError =
+  | { type: "SCOPE_NOT_FOUND" }
+  | { type: "NAME_TAKEN" }
+  | { type: "ROOT_IS_PERMANENT" }
+  | { type: "SCOPE_NOT_EMPTY" };
+
+const ROOT_DEFAULTS = { slug: "organization", name: "Organization" } as const;
+
+export class ScopeService {
+  constructor(private readonly deps: Deps) {}
+
+  async root(): Promise<ScopeRow> {
+    const [existing] = await this.#root();
+    if (existing !== undefined) return existing;
+    await this.deps.database
+      .insert(scopeTable)
+      .values({ id: randomUUID(), parentId: null, ...ROOT_DEFAULTS })
+      .onConflictDoNothing();
+    const [root] = await this.#root();
+    if (root === undefined) throw new Error("The root scope is missing");
+    return root;
+  }
+
+  async list(): Promise<ScopeRow[]> {
+    await this.root();
+    return this.deps.database
+      .select()
+      .from(scopeTable)
+      .orderBy(asc(scopeTable.name));
+  }
+
+  async get(id: string): Promise<Result<ScopeRow, ScopeError>> {
+    const [row] = await this.deps.database
+      .select()
+      .from(scopeTable)
+      .where(eq(scopeTable.id, id));
+    return row === undefined ? err({ type: "SCOPE_NOT_FOUND" }) : ok(row);
+  }
+
+  async getBySlug(slug: string): Promise<Result<ScopeRow, ScopeError>> {
+    const [row] = await this.deps.database
+      .select()
+      .from(scopeTable)
+      .where(eq(scopeTable.slug, slug));
+    return row === undefined ? err({ type: "SCOPE_NOT_FOUND" }) : ok(row);
+  }
+
+  async create(input: ScopeCreateInput): Promise<Result<ScopeRow, ScopeError>> {
+    const parent = await this.get(input.parentId);
+    if (parent.isErr()) return parent;
+    const base = slugify(input.name, "scope");
+    for (let attempt = 1; ; attempt++) {
+      const slug = attempt === 1 ? base : `${base}-${String(attempt)}`;
+      try {
+        const [row] = await this.deps.database
+          .insert(scopeTable)
+          .values({
+            id: randomUUID(),
+            parentId: input.parentId,
+            slug,
+            name: input.name,
+          })
+          .returning();
+        if (row === undefined) throw new Error("The scope was not created");
+        return ok(row);
+      } catch (error) {
+        const constraint = violatedConstraint(error, "23505");
+        if (constraint === "scope_name_lower_index") {
+          return err({ type: "NAME_TAKEN" });
+        }
+        if (constraint === "scope_slug_key") continue;
+        if (violatedConstraint(error, "23503") !== undefined) {
+          return err({ type: "SCOPE_NOT_FOUND" });
+        }
+        throw error;
+      }
+    }
+  }
+
+  async rename(
+    id: string,
+    name: string,
+  ): Promise<Result<ScopeRow, ScopeError>> {
+    try {
+      const [row] = await this.deps.database
+        .update(scopeTable)
+        .set({ name, updatedAt: new Date() })
+        .where(eq(scopeTable.id, id))
+        .returning();
+      return row === undefined ? err({ type: "SCOPE_NOT_FOUND" }) : ok(row);
+    } catch (error) {
+      if (violatedConstraint(error, "23505") === "scope_name_lower_index") {
+        return err({ type: "NAME_TAKEN" });
+      }
+      throw error;
+    }
+  }
+
+  async delete(id: string): Promise<Result<ScopeRow, ScopeError>> {
+    const scope = await this.get(id);
+    if (scope.isErr()) return scope;
+    if (scope.value.parentId === null)
+      return err({ type: "ROOT_IS_PERMANENT" });
+    try {
+      await this.deps.database.delete(scopeTable).where(eq(scopeTable.id, id));
+      return ok(scope.value);
+    } catch (error) {
+      if (
+        violatedConstraint(error, "23001") !== undefined ||
+        violatedConstraint(error, "23503") !== undefined
+      ) {
+        return err({ type: "SCOPE_NOT_EMPTY" });
+      }
+      throw error;
+    }
+  }
+
+  async ancestorIds(scopeId: string): Promise<string[]> {
+    return ancestorIds(await this.list(), scopeId);
+  }
+
+  async isWithin(scopeId: string, ancestorId: string): Promise<boolean> {
+    return (await this.ancestorIds(scopeId)).includes(ancestorId);
+  }
+
+  #root() {
+    return this.deps.database
+      .select()
+      .from(scopeTable)
+      .where(isNull(scopeTable.parentId));
+  }
+}
+
+export function ancestorIds(
+  scopes: Pick<ScopeRow, "id" | "parentId">[],
+  scopeId: string,
+): string[] {
+  const parents = new Map(scopes.map((scope) => [scope.id, scope.parentId]));
+  const ids: string[] = [];
+  for (
+    let current: string | null | undefined = scopeId;
+    current != null && parents.has(current) && !ids.includes(current);
+    current = parents.get(current)
+  ) {
+    ids.push(current);
+  }
+  return ids;
+}
+
+export function toScopeDto(row: ScopeRow): ScopeDto {
+  return {
+    id: row.id,
+    parentId: row.parentId,
+    slug: row.slug,
+    name: row.name,
+    createdAt: row.createdAt,
+  };
+}

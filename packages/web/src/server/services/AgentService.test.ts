@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+
 import type { SubmissionRecord } from "@earendil-works/pi-durable";
 import { isNotNull } from "drizzle-orm";
 import {
@@ -13,7 +15,7 @@ import type { Cradle } from "@/server/cradle";
 import { agentTable } from "@/server/database/agent.schema";
 import { skillTable } from "@/server/database/skill.schema";
 import type { TestLocalRunner } from "@/server/machines/testLocalRunner";
-import { slugify } from "@/server/services/AgentService";
+import { slugify } from "@/server/slugify";
 import { newAgentProcess } from "@/server/testAgents";
 import {
   type FakeEndpoint,
@@ -34,9 +36,9 @@ const agentInput = {
 
 describe("slugify", () => {
   it("makes a slug from a name", () => {
-    expect(slugify("Web Dev")).toBe("web-dev");
-    expect(slugify("  Zoë's  Reviewer! ")).toBe("zoe-s-reviewer");
-    expect(slugify("!!!")).toBe("agent");
+    expect(slugify("Web Dev", "agent")).toBe("web-dev");
+    expect(slugify("  Zoë's  Reviewer! ", "agent")).toBe("zoe-s-reviewer");
+    expect(slugify("!!!", "agent")).toBe("agent");
   });
 });
 
@@ -221,6 +223,42 @@ describe("AgentService", () => {
         type: "LEAD_IS_PERMANENT",
       });
     });
+
+    it("creates agents in a scope and moves them, but not the lead", async () => {
+      const { agents, scopes } = newProcess();
+      const root = await scopes.root();
+      const team = (
+        await scopes.create({ parentId: root.id, name: `Team ${randomUUID()}` })
+      )._unsafeUnwrap();
+      const lead = await agents.lead();
+
+      const inRoot = (await agents.create(agentInput))._unsafeUnwrap();
+      const inTeam = (
+        await agents.create({
+          ...agentInput,
+          name: "Reviewer",
+          scopeId: team.id,
+        })
+      )._unsafeUnwrap();
+      const lost = await agents.create({
+        ...agentInput,
+        name: "Lost",
+        scopeId: randomUUID(),
+      });
+      const moved = (await agents.move(inRoot.id, team.id))._unsafeUnwrap();
+
+      expect(lead.scopeId).toBe(root.id);
+      expect(inRoot.scopeId).toBe(root.id);
+      expect(inTeam.scopeId).toBe(team.id);
+      expect(lost._unsafeUnwrapErr()).toEqual({ type: "SCOPE_NOT_FOUND" });
+      expect(moved.scopeId).toBe(team.id);
+      expect(
+        (await agents.move(inRoot.id, randomUUID()))._unsafeUnwrapErr(),
+      ).toEqual({ type: "SCOPE_NOT_FOUND" });
+      expect((await agents.move(lead.id, team.id))._unsafeUnwrapErr()).toEqual({
+        type: "LEAD_STAYS_IN_ROOT",
+      });
+    });
   });
 
   describe("desks", () => {
@@ -238,6 +276,9 @@ describe("AgentService", () => {
         "You are Web Dev (@web-dev), Implementer for the web app.",
       );
       expect(prompt).toContain("Always run the tests.");
+      expect(prompt).toContain(
+        "You belong to the scope Organization (@organization).",
+      );
     });
 
     it("lists the skills in the prompt from the next request", async () => {

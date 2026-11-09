@@ -11,8 +11,10 @@ import {
 } from "@/definitions/agent.defn";
 import type { Cradle } from "@/server/cradle";
 import { agentTable } from "@/server/database/agent.schema";
+import { violatedConstraint } from "@/server/database/database";
+import { slugify } from "@/server/slugify";
 
-type Deps = Pick<Cradle, "database" | "desks">;
+type Deps = Pick<Cradle, "database" | "desks" | "scopes">;
 
 export type AgentRow = typeof agentTable.$inferSelect;
 
@@ -20,7 +22,9 @@ export type AgentError =
   | { type: "AGENT_NOT_FOUND" }
   | { type: "NAME_TAKEN" }
   | { type: "LEAD_IS_PERMANENT" }
-  | { type: "AGENT_ARCHIVED" };
+  | { type: "AGENT_ARCHIVED" }
+  | { type: "SCOPE_NOT_FOUND" }
+  | { type: "LEAD_STAYS_IN_ROOT" };
 
 const LEAD_DEFAULTS = {
   name: "Lead",
@@ -33,8 +37,6 @@ const LEAD_DEFAULTS = {
     "Keep the user informed, and ask the user when a decision is theirs to make.",
   ].join("\n"),
 } as const;
-
-const SLUG_MAX_LENGTH = 32;
 
 export class AgentService {
   constructor(private readonly deps: Deps) {}
@@ -76,12 +78,14 @@ export class AgentService {
   async lead(): Promise<AgentRow> {
     const [existing] = await this.#bySlug(LEAD_SLUG);
     if (existing !== undefined) return existing;
+    const root = await this.deps.scopes.root();
     await this.deps.database
       .insert(agentTable)
       .values({
         id: randomUUID(),
         slug: LEAD_SLUG,
         ...LEAD_DEFAULTS,
+        scopeId: root.id,
         deskSessionId: randomUUID(),
       })
       .onConflictDoNothing({ target: agentTable.slug });
@@ -100,7 +104,10 @@ export class AgentService {
       const existing = await this.get(id);
       if (existing.isOk()) return ok(existing.value);
     }
-    const base = slugify(input.name);
+    const scopeId = input.scopeId ?? (await this.deps.scopes.root()).id;
+    const scope = await this.deps.scopes.get(scopeId);
+    if (scope.isErr()) return err({ type: "SCOPE_NOT_FOUND" });
+    const base = slugify(input.name, "agent");
     for (let attempt = 1; ; attempt++) {
       const slug = attempt === 1 ? base : `${base}-${String(attempt)}`;
       if (slug === LEAD_SLUG) continue;
@@ -114,6 +121,7 @@ export class AgentService {
             role: input.role,
             instructions: input.instructions,
             tier: input.tier,
+            scopeId,
             deskSessionId: randomUUID(),
           })
           .returning();
@@ -161,6 +169,26 @@ export class AgentService {
     }
   }
 
+  async move(
+    id: string,
+    scopeId: string,
+  ): Promise<Result<AgentRow, AgentError>> {
+    const agent = await this.get(id);
+    if (agent.isErr()) return agent;
+    if (agent.value.slug === LEAD_SLUG)
+      return err({ type: "LEAD_STAYS_IN_ROOT" });
+    const scope = await this.deps.scopes.get(scopeId);
+    if (scope.isErr()) return err({ type: "SCOPE_NOT_FOUND" });
+    const [row] = await this.deps.database
+      .update(agentTable)
+      .set({ scopeId, updatedAt: new Date() })
+      .where(eq(agentTable.id, id))
+      .returning();
+    if (row === undefined) return err({ type: "AGENT_NOT_FOUND" });
+    await this.deps.desks.applySettings(row);
+    return ok(row);
+  }
+
   async archive(id: string): Promise<Result<AgentRow, AgentError>> {
     const agent = await this.get(id);
     if (agent.isErr()) return agent;
@@ -203,25 +231,13 @@ export function toAgentDto(row: AgentRow): AgentDto {
     role: row.role,
     instructions: row.instructions,
     tier: row.tier,
+    scopeId: row.scopeId,
     isLead: row.slug === LEAD_SLUG,
     archivedAt: row.archivedAt,
     createdAt: row.createdAt,
   };
 }
 
-export function slugify(name: string): string {
-  const slug = name
-    .normalize("NFKD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .slice(0, SLUG_MAX_LENGTH)
-    .replace(/^-+|-+$/g, "");
-  return slug === "" ? "agent" : slug;
-}
-
 function uniqueViolation(error: unknown): string | undefined {
-  const cause = (error as { cause?: unknown }).cause ?? error;
-  const { code, constraint } = cause as { code?: string; constraint?: string };
-  return code === "23505" ? constraint : undefined;
+  return violatedConstraint(error, "23505");
 }
