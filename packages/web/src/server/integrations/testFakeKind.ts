@@ -7,6 +7,7 @@ export const fakeKind: IntegrationKind = {
   name: "Fake",
   credential: { description: "Token of the fake service" },
   allowedHosts: ["fake.example"],
+  objectRef: { pattern: /^[a-z]+-[0-9]+$/, example: "post-1" },
   handlers: [
     {
       name: "events",

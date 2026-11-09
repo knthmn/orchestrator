@@ -18,7 +18,11 @@ import {
   durableSubmissionTable,
   durableTaskTable,
 } from "./durable.schema";
-import { integrationObjectTable, integrationTable } from "./integration.schema";
+import {
+  externalIdentityTable,
+  integrationObjectTable,
+  integrationTable,
+} from "./integration.schema";
 import { memoryEntryTable } from "./memory.schema";
 import { deskMessageTable } from "./message.schema";
 import {
@@ -70,6 +74,7 @@ export const schema = {
   skill: skillTable,
   integration: integrationTable,
   integrationObject: integrationObjectTable,
+  externalIdentity: externalIdentityTable,
   webhook: webhookTable,
   webhookRequest: webhookRequestTable,
 };

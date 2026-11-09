@@ -1,20 +1,30 @@
 import { Trans, useLingui } from "@lingui/react/macro";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useId } from "react";
 
+import { Checkbox } from "@/components/ui/checkbox";
+import { Field, FieldLabel } from "@/components/ui/field";
 import type {
+  ExternalIdentityDto,
   IntegrationDto,
   IntegrationHandlerDto,
 } from "@/definitions/integration.defn";
 import type { ScopeDto } from "@/definitions/scope.defn";
 import { TriggerRunStatus } from "@/definitions/trigger.defn";
 import { useRunStatusLabel } from "@/hooks/useRunStatusLabel";
+import { orpc } from "@/lib/orpc";
 import { scopeTree } from "@/lib/scopeTree";
+
+import { PeopleList } from "./PeopleList";
 
 export function IntegrationList({
   integrations,
   scopes,
+  identities,
 }: {
   integrations: IntegrationDto[];
   scopes: ScopeDto[];
+  identities: ExternalIdentityDto[];
 }) {
   if (integrations.length === 0) {
     return (
@@ -43,6 +53,7 @@ export function IntegrationList({
           </ul>
         </section>
       ))}
+      <PeopleList integrations={integrations} identities={identities} />
     </div>
   );
 }
@@ -81,6 +92,7 @@ function IntegrationRow({ integration }: { integration: IntegrationDto }) {
           </>
         )}
       </p>
+      <UnknownSenders integration={integration} />
       {integration.handlers.length === 0 ? null : (
         <div className="text-sm">
           <p className="font-medium">
@@ -165,5 +177,44 @@ function LastRun({ at, status }: { at: string; status: string }) {
     <Trans>
       Last run {at}: {status}
     </Trans>
+  );
+}
+
+function UnknownSenders({ integration }: { integration: IntegrationDto }) {
+  const id = useId();
+  const queryClient = useQueryClient();
+  const save = useMutation(
+    orpc.integrations.setAllowUnknownSenders.mutationOptions({
+      onSuccess: () =>
+        queryClient.invalidateQueries({ queryKey: orpc.integrations.key() }),
+    }),
+  );
+  return (
+    <div className="text-sm">
+      <Field orientation="horizontal" className="w-auto">
+        <Checkbox
+          id={id}
+          checked={
+            save.isPending
+              ? save.variables.allow
+              : integration.allowUnknownSenders
+          }
+          disabled={save.isPending}
+          onCheckedChange={(checked) => {
+            save.mutate({ integrationId: integration.id, allow: checked });
+          }}
+        />
+        <FieldLabel htmlFor={id}>
+          <Trans>
+            Wake the default agent for people not listed under People
+          </Trans>
+        </FieldLabel>
+      </Field>
+      {save.isError ? (
+        <p role="alert" className="text-destructive">
+          <Trans>The setting could not be saved. Try again.</Trans>
+        </p>
+      ) : null}
+    </div>
   );
 }

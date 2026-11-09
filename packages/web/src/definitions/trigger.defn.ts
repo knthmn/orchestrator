@@ -126,6 +126,7 @@ export type TriggerRunStatus = z.infer<typeof TriggerRunStatus>;
 
 export const TriggerMessage = z.object({
   to: z.string(),
+  agentId: z.string().optional(),
   text: z.string(),
   external: ExternalEvent.optional(),
 });
@@ -145,6 +146,12 @@ export const TriggerLogEntry = z.discriminatedUnion("type", [
     type: z.literal("dropped"),
     to: z.string(),
     reason: z.enum(["archived", "not a target", "not found"]),
+  }),
+  z.object({
+    type: z.literal("unknown sender"),
+    externalUserId: z.string(),
+    handle: z.string().optional(),
+    objectRef: z.string(),
   }),
 ]);
 export type TriggerLogEntry = z.infer<typeof TriggerLogEntry>;

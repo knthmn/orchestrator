@@ -106,6 +106,16 @@ function LogLine({ entry }: { entry: TriggerLogEntry }) {
         </>
       );
     }
+    case "unknown sender": {
+      const user = entry.externalUserId;
+      const objectRef = entry.objectRef;
+      return (
+        <Trans>
+          Dropped the event on {objectRef}: external user {user} maps to no
+          person. Add them under People in Settings &gt; Integrations.
+        </Trans>
+      );
+    }
     case "dropped": {
       const to = entry.to;
       switch (entry.reason) {

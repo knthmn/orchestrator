@@ -1,0 +1,122 @@
+import { Type } from "@earendil-works/pi-ai";
+import {
+  defineExtension,
+  defineTool,
+  type Extension,
+} from "@earendil-works/pi-durable";
+
+import { INTEGRATION_FIELD_MAX_LENGTH } from "@/definitions/integration.defn";
+import type { Cradle } from "@/server/cradle";
+import type { ObjectError } from "@/server/services/IntegrationService";
+
+import { sessionAgent } from "./sessionAgent";
+import { failure, json } from "./toolResults";
+
+type Deps = Pick<Cradle, "agents" | "integrations">;
+
+export const ObjectRefSchema = Type.Object({
+  kind: Type.String({
+    minLength: 1,
+    description: "The integration kind, for example github or notion.",
+  }),
+  object: Type.String({
+    minLength: 1,
+    maxLength: INTEGRATION_FIELD_MAX_LENGTH,
+    description:
+      "The object reference, in the same form as the objectRef of the integration's events.",
+  }),
+});
+
+export function objectErrorMessage(error: ObjectError): string {
+  switch (error.type) {
+    case "NO_INTEGRATION":
+      return `Your scope has no ${error.data.kind} integration.`;
+    case "OWNED_BY_OTHER":
+      return `@${error.data.slug} owns this object. Ask it to hand the object over to you with hand_over_object.`;
+    case "NOT_OWNED":
+      return "Nobody owns this object. Claim it first with claim_object.";
+    case "NOT_ALLOWED":
+      return `@${error.data.slug} owns this object. Only the owner, or an agent that manages the owner's scope, can hand it over.`;
+    case "AGENT_ARCHIVED":
+      return "The agent is archived.";
+    case "OTHER_SCOPE":
+      return "Objects can be handed over only to an agent in the owner's scope.";
+    case "OTHER_INTEGRATION":
+      return "The agent uses a different integration of this kind, so its events would not reach it.";
+    case "INVALID_REF":
+      return `That is not a ${error.data.kind} object reference, so events would never match it. Write it in the form ${error.data.example}.`;
+  }
+}
+
+export function createObjectsExtension(deps: Deps): Extension {
+  const claimObject = defineTool({
+    name: "claim_object",
+    description:
+      "Become the owner of an external object, such as a PR you opened with gh or a page you created another way. Events on an object you own wake you; events on other objects wake the scope's default agent. Integration tools record ownership themselves, so claim only what you created outside them. You cannot claim an object another active agent owns.",
+    parameters: ObjectRefSchema,
+    replay: "safe",
+    execute: async (args, api, context) => {
+      const agent = await sessionAgent(deps.agents, api, context);
+      if (agent === undefined) {
+        return failure("This session is not an agent's desk.");
+      }
+      const claimed = await deps.integrations.claim(
+        agent,
+        args.kind,
+        args.object,
+      );
+      return claimed.isOk()
+        ? json(claimed.value)
+        : failure(objectErrorMessage(claimed.error));
+    },
+  });
+
+  const handOverObject = defineTool({
+    name: "hand_over_object",
+    description:
+      "Hand an external object you own over to another agent in the same scope. Its later events wake that agent instead of you.",
+    parameters: Type.Object({
+      ...ObjectRefSchema.properties,
+      agent: Type.String({ description: "The slug of the new owner." }),
+    }),
+    replay: "safe",
+    execute: async (args, api, context) => {
+      const caller = await sessionAgent(deps.agents, api, context);
+      if (caller === undefined) {
+        return failure("This session is not an agent's desk.");
+      }
+      const target = await deps.agents.getBySlug(args.agent);
+      if (target.isErr()) {
+        return failure("No agent has that slug. Use list_agents.");
+      }
+      const handed = await deps.integrations.handOver(
+        caller,
+        args.kind,
+        args.object,
+        target.value,
+      );
+      return handed.isOk()
+        ? json({ ...handed.value, owner: target.value.slug })
+        : failure(objectErrorMessage(handed.error));
+    },
+  });
+
+  const listObjects = defineTool({
+    name: "list_objects",
+    description: "List the external objects you own, newest first.",
+    parameters: Type.Object({}),
+    replay: "safe",
+    execute: async (_args, api, context) => {
+      const agent = await sessionAgent(deps.agents, api, context);
+      if (agent === undefined) {
+        return failure("This session is not an agent's desk.");
+      }
+      return json(await deps.integrations.ownedBy(agent.id));
+    },
+  });
+
+  return defineExtension({
+    name: "integration-objects",
+    tools: [claimObject, handOverObject, listObjects],
+  });
+}

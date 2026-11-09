@@ -361,13 +361,14 @@ export class DeskService {
       secretsManage,
       triggers,
       integrations,
+      objects,
     } = this.deps.agentExtensions;
-    const integrationExtensions = (
-      await this.deps.integrations.kindsFor(agent)
-    ).flatMap((kind) => {
+    const kinds = await this.deps.integrations.kindsFor(agent);
+    const integrationExtensions = kinds.flatMap((kind) => {
       const extension = integrations.get(kind);
       return extension === undefined ? [] : [extension];
     });
+    if (integrationExtensions.length > 0) integrationExtensions.push(objects);
     const configured = await this.deps.agentSessions.configure(sessionId, {
       model: tierModel(agent.tier),
       extensions: [

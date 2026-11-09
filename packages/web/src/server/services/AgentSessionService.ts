@@ -102,6 +102,7 @@ export class AgentSessionService {
     for (const extension of deps.agentExtensions.integrations.values()) {
       this.#registry.install(extension);
     }
+    this.#registry.install(deps.agentExtensions.objects);
   }
 
   async create(options: AgentSessionOptions = {}): Promise<string> {

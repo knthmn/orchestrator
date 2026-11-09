@@ -37,6 +37,11 @@ import type { ScopeService } from "@/server/services/ScopeService";
 
 import { createIntegrationExtensions } from "./integrationsExtension";
 import { createMemoryExtension, MEMORY_WRITE_TOOLS } from "./memoryExtension";
+import {
+  createObjectsExtension,
+  ObjectRefSchema,
+  objectErrorMessage,
+} from "./objectsExtension";
 import { createSecretsExtensions } from "./secretsExtension";
 import { sessionAgent } from "./sessionAgent";
 import { createSkillsExtension } from "./skillsExtension";
@@ -53,6 +58,7 @@ export type AgentExtensions = {
   secretsManage: Extension;
   triggers: Extension;
   integrations: Map<string, Extension>;
+  objects: Extension;
 };
 
 type Deps = Pick<
@@ -273,10 +279,17 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
             "The slug of a scope you manage. Your own scope if left out.",
         }),
       ),
+      objects: Type.Optional(
+        Type.Array(ObjectRefSchema, {
+          maxItems: 50,
+          description:
+            "External objects to hand over to the new agent, so their events wake it. Each must be yours or in a scope you manage, and in the new agent's scope.",
+        }),
+      ),
     }),
     replay: "safe",
     execute: async (args, api, context) => {
-      const { scope: scopeSlug, ...fields } = args;
+      const { scope: scopeSlug, objects = [], ...fields } = args;
       const input = AgentCreateInput.safeParse(fields);
       if (!input.success) return invalidInput(input.error);
       const caller = await self(api, context);
@@ -294,9 +307,26 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
       if (!(await manages(caller, scopeId))) return outsideScope;
       const id = await api.memo("agentId", randomUUID(), context);
       const created = await agents().create({ ...input.data, scopeId }, { id });
-      return created.isOk()
-        ? json(summary(created.value, scopeSlugs(await scopes().list())))
-        : agentFailure(created.error);
+      if (created.isErr()) return agentFailure(created.error);
+      const handed = [];
+      for (const object of objects) {
+        const result = await deps.integrations.handOver(
+          caller,
+          object.kind,
+          object.object,
+          created.value,
+        );
+        handed.push({
+          ...object,
+          ...(result.isOk()
+            ? { handedOver: true }
+            : { handedOver: false, error: objectErrorMessage(result.error) }),
+        });
+      }
+      return json({
+        ...summary(created.value, scopeSlugs(await scopes().list())),
+        ...(handed.length === 0 ? {} : { objects: handed }),
+      });
     },
   });
 
@@ -380,12 +410,14 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
     tools: [createAgent, updateAgent, archiveAgent, reviveAgent],
   });
   const triggers = createTriggersExtension(deps);
+  const objects = createObjectsExtension(deps);
   const subagentExtension = createSubagentExtension({
     withheld: () => [
       agentExtension,
       manageScopeExtension,
       secrets.secretsManage,
       triggers,
+      objects,
     ],
     withheldTools: () => MEMORY_WRITE_TOOLS,
   });
@@ -406,6 +438,7 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
     subagents: subagentExtension,
     triggers,
     integrations: createIntegrationExtensions(deps),
+    objects,
     ...secrets,
   };
 }

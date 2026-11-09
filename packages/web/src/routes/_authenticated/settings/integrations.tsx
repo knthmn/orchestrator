@@ -23,6 +23,7 @@ export const Route = createFileRoute("/_authenticated/settings/integrations")({
 function IntegrationsPage() {
   const integrations = useQuery(orpc.integrations.list.queryOptions());
   const scopes = useQuery(orpc.scopes.list.queryOptions());
+  const identities = useQuery(orpc.integrations.identities.queryOptions());
 
   return (
     <Card>
@@ -36,17 +37,18 @@ function IntegrationsPage() {
           <Trans>
             An integration connects a scope to an outside service with one
             credential. Agents use the integration of their scope or the nearest
-            scope above. Events from the service reach the default agent of the
-            scope, and posts carry the slug of the sending agent.
+            scope above. An event from the service wakes the agent that owns its
+            object, or else the default agent of the scope, and posts carry the
+            slug of the sending agent.
           </Trans>
         </CardDescription>
       </CardHeader>
       <CardContent>
-        {integrations.isPending || scopes.isPending ? (
+        {integrations.isPending || scopes.isPending || identities.isPending ? (
           <p role="status" className="text-sm text-muted-foreground">
             <Trans>Loading integrations…</Trans>
           </p>
-        ) : integrations.isError || scopes.isError ? (
+        ) : integrations.isError || scopes.isError || identities.isError ? (
           <p role="alert" className="text-sm text-destructive">
             <Trans>
               The integrations could not be loaded. Reload the page.
@@ -56,6 +58,7 @@ function IntegrationsPage() {
           <IntegrationList
             integrations={integrations.data.integrations}
             scopes={scopes.data.scopes}
+            identities={identities.data.identities}
           />
         )}
       </CardContent>

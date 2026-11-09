@@ -1,20 +1,29 @@
 import { randomUUID } from "node:crypto";
 
-import { and, asc, eq, inArray, isNull } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull } from "drizzle-orm";
 import { err, ok, type Result } from "neverthrow";
 
-import type { IntegrationDto } from "@/definitions/integration.defn";
+import type {
+  ExternalIdentityDto,
+  ExternalIdentityInput,
+  ExternalIdentityRef,
+  IntegrationDto,
+} from "@/definitions/integration.defn";
 import { INTEGRATION_FIELD_MAX_LENGTH } from "@/definitions/integration.defn";
-import { ancestorIds, isWithin } from "@/lib/scopeTree";
+import { ancestorIds, isWithin, managesScope } from "@/lib/scopeTree";
 import type { Cradle } from "@/server/cradle";
 import { agentTable } from "@/server/database/agent.schema";
+import { userTable } from "@/server/database/auth.schema";
 import { violatedConstraint } from "@/server/database/database";
 import {
+  externalIdentityTable,
   integrationObjectTable,
   integrationTable,
 } from "@/server/database/integration.schema";
 import { secretTable } from "@/server/database/secret.schema";
+import type { InboundEvent } from "@/server/integrations/inbound";
 import { type IntegrationKind, toolName } from "@/server/integrations/kinds";
+import { type Route, routeEvent } from "@/server/integrations/routing";
 import type { AgentRow } from "@/server/services/AgentService";
 import {
   type TriggerIntegration,
@@ -54,7 +63,33 @@ export type IntegrationError =
   | { type: "AGENT_NOT_FOUND" }
   | { type: "AGENT_OUTSIDE_SCOPE" };
 
+export type IdentityError =
+  | { type: "UNKNOWN_KIND" }
+  | { type: "IDENTITY_EXISTS" }
+  | { type: "IDENTITY_NOT_FOUND" };
+
+export type ObjectError =
+  | { type: "NO_INTEGRATION"; data: { kind: string } }
+  | { type: "OWNED_BY_OTHER"; data: { slug: string } }
+  | { type: "NOT_OWNED" }
+  | { type: "NOT_ALLOWED"; data: { slug: string } }
+  | { type: "AGENT_ARCHIVED" }
+  | { type: "OTHER_SCOPE" }
+  | { type: "OTHER_INTEGRATION" }
+  | { type: "INVALID_REF"; data: { kind: string; example: string } };
+
+export type OwnedObject = { kind: string; objectRef: string; ownedAt: Date };
+
+const OWNED_OBJECTS_LIMIT = 100;
+
 export type ToolCallResult = { result: unknown; owned: string[] };
+
+export type RoutedEvent = {
+  event: InboundEvent;
+  route: Route;
+  agent: AgentRow | undefined;
+  human: { userId: string; name: string } | undefined;
+};
 
 export class IntegrationService {
   fetch: HandlerOptions["fetch"] = undefined;
@@ -154,6 +189,79 @@ export class IntegrationService {
     return this.get(id);
   }
 
+  async setAllowUnknownSenders(
+    id: string,
+    allow: boolean,
+  ): Promise<Result<IntegrationRow, { type: "INTEGRATION_NOT_FOUND" }>> {
+    const [row] = await this.deps.database
+      .update(integrationTable)
+      .set({ allowUnknownSenders: allow, updatedAt: new Date() })
+      .where(eq(integrationTable.id, id))
+      .returning();
+    return row === undefined ? err({ type: "INTEGRATION_NOT_FOUND" }) : ok(row);
+  }
+
+  async identities(): Promise<ExternalIdentityDto[]> {
+    const rows = await this.deps.database
+      .select({
+        kind: externalIdentityTable.kind,
+        externalUserId: externalIdentityTable.externalUserId,
+        handle: externalIdentityTable.handle,
+        user: { id: userTable.id, name: userTable.name },
+      })
+      .from(externalIdentityTable)
+      .innerJoin(userTable, eq(userTable.id, externalIdentityTable.userId))
+      .orderBy(
+        asc(externalIdentityTable.kind),
+        asc(externalIdentityTable.createdAt),
+      );
+    return rows;
+  }
+
+  async addIdentity(
+    userId: string,
+    input: ExternalIdentityInput,
+  ): Promise<Result<ExternalIdentityDto, IdentityError>> {
+    if (this.kind(input.kind) === undefined) {
+      return err({ type: "UNKNOWN_KIND" });
+    }
+    const [row] = await this.deps.database
+      .insert(externalIdentityTable)
+      .values({
+        kind: input.kind,
+        externalUserId: input.externalUserId,
+        userId,
+        handle: input.handle ?? null,
+      })
+      .onConflictDoNothing()
+      .returning();
+    if (row === undefined) return err({ type: "IDENTITY_EXISTS" });
+    const added = (await this.identities()).find(
+      (item) =>
+        item.kind === row.kind && item.externalUserId === row.externalUserId,
+    );
+    return added === undefined
+      ? err({ type: "IDENTITY_NOT_FOUND" })
+      : ok(added);
+  }
+
+  async removeIdentity(
+    ref: ExternalIdentityRef,
+  ): Promise<Result<void, { type: "IDENTITY_NOT_FOUND" }>> {
+    const deleted = await this.deps.database
+      .delete(externalIdentityTable)
+      .where(
+        and(
+          eq(externalIdentityTable.kind, ref.kind),
+          eq(externalIdentityTable.externalUserId, ref.externalUserId),
+        ),
+      )
+      .returning();
+    return deleted.length === 0
+      ? err({ type: "IDENTITY_NOT_FOUND" })
+      : ok(undefined);
+  }
+
   async delete(id: string): Promise<Result<void, IntegrationError>> {
     const existing = await this.get(id);
     if (existing.isErr()) return err(existing.error);
@@ -249,30 +357,89 @@ export class IntegrationService {
     const owned = outcome.value.owned.filter(
       (ref) => ref !== "" && ref.length <= INTEGRATION_FIELD_MAX_LENGTH,
     );
-    if (owned.length > 0) {
-      const now = new Date();
-      await this.deps.database
-        .insert(integrationObjectTable)
-        .values(
-          owned.map((objectRef) => ({
-            integrationId: integration.id,
-            objectRef,
-            agentId: agent.id,
-            ownedAt: now,
-          })),
-        )
-        .onConflictDoUpdate({
-          target: [
-            integrationObjectTable.integrationId,
-            integrationObjectTable.objectRef,
-          ],
-          set: { agentId: agent.id, ownedAt: now },
-        });
-    }
+    await this.#own(integration.id, owned, agent.id);
     const result = JSON.parse(
       redact(JSON.stringify(outcome.value.result ?? null)),
     ) as unknown;
     return ok({ result, owned });
+  }
+
+  async claim(
+    agent: AgentRow,
+    kind: string,
+    objectRef: string,
+  ): Promise<Result<OwnedObject, ObjectError>> {
+    const integration = await this.resolve(agent, kind);
+    if (integration === undefined) {
+      return err({ type: "NO_INTEGRATION", data: { kind } });
+    }
+    const invalid = this.#invalidRef(kind, objectRef);
+    if (invalid !== undefined) return err(invalid);
+    const owner = await this.#ownerAgent(integration.id, objectRef);
+    if (
+      owner !== undefined &&
+      owner.id !== agent.id &&
+      owner.archivedAt === null
+    ) {
+      return err({ type: "OWNED_BY_OTHER", data: { slug: owner.slug } });
+    }
+    const ownedAt = await this.#own(integration.id, [objectRef], agent.id);
+    return ok({ kind: integration.kind, objectRef, ownedAt });
+  }
+
+  async handOver(
+    caller: AgentRow,
+    kind: string,
+    objectRef: string,
+    target: AgentRow,
+  ): Promise<Result<OwnedObject, ObjectError>> {
+    const integration = await this.resolve(caller, kind);
+    if (integration === undefined) {
+      return err({ type: "NO_INTEGRATION", data: { kind } });
+    }
+    const invalid = this.#invalidRef(kind, objectRef);
+    if (invalid !== undefined) return err(invalid);
+    const owner = await this.#ownerAgent(integration.id, objectRef);
+    if (owner === undefined) return err({ type: "NOT_OWNED" });
+    const manages = managesScope(
+      caller,
+      await this.deps.scopes.list(),
+      owner.scopeId,
+    );
+    if (owner.id !== caller.id && !manages) {
+      return err({ type: "NOT_ALLOWED", data: { slug: owner.slug } });
+    }
+    if (target.archivedAt !== null) return err({ type: "AGENT_ARCHIVED" });
+    if (target.scopeId !== owner.scopeId) return err({ type: "OTHER_SCOPE" });
+    if ((await this.resolve(target, kind))?.id !== integration.id) {
+      return err({ type: "OTHER_INTEGRATION" });
+    }
+    const ownedAt = await this.#own(integration.id, [objectRef], target.id);
+    return ok({ kind: integration.kind, objectRef, ownedAt });
+  }
+
+  #invalidRef(kind: string, objectRef: string): ObjectError | undefined {
+    const format = this.kind(kind)?.objectRef;
+    if (format === undefined || format.pattern.test(objectRef))
+      return undefined;
+    return { type: "INVALID_REF", data: { kind, example: format.example } };
+  }
+
+  async ownedBy(agentId: string): Promise<OwnedObject[]> {
+    return this.deps.database
+      .select({
+        kind: integrationTable.kind,
+        objectRef: integrationObjectTable.objectRef,
+        ownedAt: integrationObjectTable.ownedAt,
+      })
+      .from(integrationObjectTable)
+      .innerJoin(
+        integrationTable,
+        eq(integrationTable.id, integrationObjectTable.integrationId),
+      )
+      .where(eq(integrationObjectTable.agentId, agentId))
+      .orderBy(desc(integrationObjectTable.ownedAt))
+      .limit(OWNED_OBJECTS_LIMIT);
   }
 
   async owner(
@@ -292,6 +459,78 @@ export class IntegrationService {
         ),
       );
     return row;
+  }
+
+  async route(
+    integration: Pick<
+      IntegrationRow,
+      "id" | "kind" | "scopeId" | "agentId" | "allowUnknownSenders"
+    >,
+    events: InboundEvent[],
+  ): Promise<RoutedEvent[]> {
+    if (events.length === 0) return [];
+    const userIds = unique(events.map((event) => event.externalUser.id));
+    const refs = unique(events.map((event) => event.objectRef));
+    const [identities, owners, scopes] = await Promise.all([
+      this.deps.database
+        .select({
+          externalUserId: externalIdentityTable.externalUserId,
+          userId: userTable.id,
+          name: userTable.name,
+        })
+        .from(externalIdentityTable)
+        .innerJoin(userTable, eq(userTable.id, externalIdentityTable.userId))
+        .where(
+          and(
+            eq(externalIdentityTable.kind, integration.kind),
+            inArray(externalIdentityTable.externalUserId, userIds),
+          ),
+        ),
+      this.deps.database
+        .select({
+          objectRef: integrationObjectTable.objectRef,
+          agentId: integrationObjectTable.agentId,
+        })
+        .from(integrationObjectTable)
+        .where(
+          and(
+            eq(integrationObjectTable.integrationId, integration.id),
+            inArray(integrationObjectTable.objectRef, refs),
+          ),
+        ),
+      this.deps.scopes.list(),
+    ]);
+    const agents = new Map(
+      (await this.deps.database.select().from(agentTable)).map((agent) => [
+        agent.id,
+        agent,
+      ]),
+    );
+    return events.map((event) => {
+      const identity = identities.find(
+        (row) => row.externalUserId === event.externalUser.id,
+      );
+      const ownerId = owners.find(
+        (row) => row.objectRef === event.objectRef,
+      )?.agentId;
+      const route = routeEvent({
+        integration,
+        known: identity !== undefined,
+        mention: event.mention === true,
+        owner: ownerId === undefined ? undefined : agents.get(ownerId),
+        scopes,
+        agents,
+      });
+      return {
+        event,
+        route,
+        agent: route.type === "agent" ? agents.get(route.agentId) : undefined,
+        human:
+          identity === undefined
+            ? undefined
+            : { userId: identity.userId, name: identity.name },
+      };
+    });
   }
 
   async list(origin: string): Promise<IntegrationDto[]> {
@@ -336,6 +575,7 @@ export class IntegrationService {
                 valueSet: secret.valueSetAt !== null,
               },
         credentialDescription: kind?.credential.description ?? "",
+        allowUnknownSenders: integration.allowUnknownSenders,
         handlers: (kind?.handlers ?? []).map((spec) => {
           const trigger = triggers.find(
             (item) =>
@@ -396,6 +636,50 @@ export class IntegrationService {
     return resolved;
   }
 
+  async #ownerAgent(
+    integrationId: string,
+    objectRef: string,
+  ): Promise<AgentRow | undefined> {
+    const [row] = await this.deps.database
+      .select({ agent: agentTable })
+      .from(integrationObjectTable)
+      .innerJoin(agentTable, eq(agentTable.id, integrationObjectTable.agentId))
+      .where(
+        and(
+          eq(integrationObjectTable.integrationId, integrationId),
+          eq(integrationObjectTable.objectRef, objectRef),
+        ),
+      );
+    return row?.agent;
+  }
+
+  async #own(
+    integrationId: string,
+    refs: string[],
+    agentId: string,
+  ): Promise<Date> {
+    const now = new Date();
+    if (refs.length === 0) return now;
+    await this.deps.database
+      .insert(integrationObjectTable)
+      .values(
+        refs.map((objectRef) => ({
+          integrationId,
+          objectRef,
+          agentId,
+          ownedAt: now,
+        })),
+      )
+      .onConflictDoUpdate({
+        target: [
+          integrationObjectTable.integrationId,
+          integrationObjectTable.objectRef,
+        ],
+        set: { agentId, ownedAt: now },
+      });
+    return now;
+  }
+
   async #credentialId(
     scopeId: string,
     key: string | null,
@@ -427,4 +711,8 @@ export class IntegrationService {
       await this.deps.desks.applySettings(agent);
     }
   }
+}
+
+function unique<T>(values: T[]): T[] {
+  return [...new Set(values)];
 }

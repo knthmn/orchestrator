@@ -1,5 +1,6 @@
 import { isNotNull, isNull } from "drizzle-orm";
 import {
+  boolean,
   index,
   primaryKey,
   snakeCase,
@@ -10,6 +11,7 @@ import {
 } from "drizzle-orm/pg-core";
 
 import { agentTable } from "./agent.schema";
+import { userTable } from "./auth.schema";
 import { scopeTable } from "./scope.schema";
 import { secretTable } from "./secret.schema";
 
@@ -25,6 +27,7 @@ export const integrationTable = snakeCase.table(
     credentialSecretId: uuid().references(() => secretTable.id, {
       onDelete: "set null",
     }),
+    allowUnknownSenders: boolean().notNull().default(false),
     createdAt: timestamp().notNull().defaultNow(),
     updatedAt: timestamp().notNull().defaultNow(),
   },
@@ -54,5 +57,22 @@ export const integrationObjectTable = snakeCase.table(
   (table) => [
     primaryKey({ columns: [table.integrationId, table.objectRef] }),
     index("integration_object_agent_index").on(table.agentId),
+  ],
+);
+
+export const externalIdentityTable = snakeCase.table(
+  "external_identity",
+  {
+    kind: text().notNull(),
+    externalUserId: text().notNull(),
+    userId: text()
+      .notNull()
+      .references(() => userTable.id, { onDelete: "cascade" }),
+    handle: text(),
+    createdAt: timestamp().notNull().defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.kind, table.externalUserId] }),
+    index("external_identity_user_index").on(table.userId),
   ],
 );

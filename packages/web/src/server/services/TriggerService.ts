@@ -89,7 +89,12 @@ export type WebhookRow = typeof webhookTable.$inferSelect;
 
 export type TriggerIntegration = Pick<
   IntegrationRow,
-  "id" | "kind" | "scopeId" | "agentId" | "credentialSecretId"
+  | "id"
+  | "kind"
+  | "scopeId"
+  | "agentId"
+  | "credentialSecretId"
+  | "allowUnknownSenders"
 >;
 
 export type Trigger = TriggerRow & {
@@ -938,25 +943,48 @@ export class TriggerService {
     );
     if (outcome.type === "error") return failed(outcome.message, outcome.log);
     const log = outcome.log;
-    const target = trigger.targets[0];
-    if (outcome.value.events.length > 0 && target === undefined) {
-      return failed(
-        "No agent receives this integration's events: its scope and the scopes above it have no default agent.",
-        log,
-      );
-    }
+    const routed = await this.deps.integrations.route(
+      integration,
+      outcome.value.events,
+    );
     const redactJsonValue = <T>(value: T): T =>
       JSON.parse(this.redact(JSON.stringify(value))) as T;
-    const messages: TriggerMessage[] =
-      target === undefined
-        ? []
-        : outcome.value.events.map(({ text, ...external }) => ({
-            to: target.slug,
-            text: this.redact(text),
-            external: redactJsonValue(external),
-          }));
+    const messages: TriggerMessage[] = [];
+    for (const { event, route, agent, human } of routed) {
+      if (route.type === "unknown sender") {
+        log.push({
+          type: "unknown sender",
+          externalUserId: this.redact(event.externalUser.id),
+          ...(event.externalUser.handle === undefined
+            ? {}
+            : { handle: this.redact(event.externalUser.handle) }),
+          objectRef: this.redact(event.objectRef),
+        });
+        continue;
+      }
+      if (route.type === "no receiver" || agent === undefined) {
+        return failed(
+          "No agent receives this integration's events: its scope and the scopes above it have no default agent.",
+          log,
+        );
+      }
+      if (agent.archivedAt !== null) {
+        log.push({ type: "dropped", to: agent.slug, reason: "archived" });
+        continue;
+      }
+      const { text, ...external } = event;
+      messages.push({
+        to: agent.slug,
+        agentId: agent.id,
+        text: this.redact(text),
+        external: {
+          ...redactJsonValue(external),
+          ...(human === undefined ? {} : { human }),
+        },
+      });
+    }
     return {
-      messages: this.#dropArchived(trigger, messages, log),
+      messages,
       newState: outcome.value.state,
       response: outcome.value.response,
       error: null,
@@ -1002,9 +1030,10 @@ export class TriggerService {
   async #deliver(trigger: Trigger, run: TriggerRunRow): Promise<TriggerRunRow> {
     const log = [...run.log];
     for (const [index, message] of run.messages.entries()) {
-      const agent = trigger.targets.find(
-        (target) => target.slug === message.to,
-      );
+      const agent =
+        message.agentId === undefined
+          ? trigger.targets.find((target) => target.slug === message.to)
+          : { id: message.agentId };
       if (agent === undefined) {
         log.push({ type: "dropped", to: message.to, reason: "not a target" });
         continue;
@@ -1023,6 +1052,9 @@ export class TriggerService {
                 externalUser: message.external.externalUser,
                 objectRef: message.external.objectRef,
                 eventKind: message.external.kind,
+                ...(message.external.human === undefined
+                  ? {}
+                  : { human: message.external.human }),
               },
       });
       if (sent.isErr()) {
@@ -1336,6 +1368,7 @@ export class TriggerService {
               scopeId: integrationTable.scopeId,
               agentId: integrationTable.agentId,
               credentialSecretId: integrationTable.credentialSecretId,
+              allowUnknownSenders: integrationTable.allowUnknownSenders,
             })
             .from(integrationTable)
             .where(inArray(integrationTable.id, integrationIds));

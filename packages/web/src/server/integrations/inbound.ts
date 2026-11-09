@@ -19,6 +19,7 @@ const InboundEventSchema = z.strictObject({
   objectRef: Field,
   kind: Field,
   text: z.string().trim().min(1).max(TRIGGER_MESSAGE_MAX_LENGTH),
+  mention: z.boolean().exactOptional(),
 });
 export type InboundEvent = z.infer<typeof InboundEventSchema>;
 
@@ -47,7 +48,7 @@ export function parseInboundResult(value: unknown): InboundResult {
       const issue = parsed.error.issues[0];
       const path = issue?.path.map(String).join(".") ?? "";
       throw new HandlerError(
-        `events[${String(index)}]${path === "" ? "" : `.${path}`}: ${issue?.message ?? "invalid"}. An event has only externalUser { id, handle?, displayName? }, objectRef, kind and text; the server chooses who receives it.`,
+        `events[${String(index)}]${path === "" ? "" : `.${path}`}: ${issue?.message ?? "invalid"}. An event has only externalUser { id, handle?, displayName? }, objectRef, kind, text and mention?; the server chooses who receives it.`,
       );
     }
     return parsed.data;

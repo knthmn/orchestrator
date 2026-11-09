@@ -16,6 +16,8 @@ export const ExternalEvent = z.object({
   externalUser: ExternalUser,
   objectRef: Field,
   kind: Field,
+  mention: z.boolean().exactOptional(),
+  human: z.object({ userId: z.string(), name: z.string() }).exactOptional(),
 });
 export type ExternalEvent = z.infer<typeof ExternalEvent>;
 
@@ -43,8 +45,33 @@ export const IntegrationDto = z.object({
     .object({ key: z.string(), scopeId: z.string(), valueSet: z.boolean() })
     .nullable(),
   credentialDescription: z.string(),
+  allowUnknownSenders: z.boolean(),
   handlers: z.array(IntegrationHandlerDto),
   tools: z.array(z.object({ name: z.string(), description: z.string() })),
   createdAt: z.date(),
 });
 export type IntegrationDto = z.infer<typeof IntegrationDto>;
+
+export const IntegrationUnknownSendersInput = z.object({
+  integrationId: z.uuid(),
+  allow: z.boolean(),
+});
+
+export const ExternalIdentityRef = z.object({
+  kind: z.string(),
+  externalUserId: Field,
+});
+export type ExternalIdentityRef = z.infer<typeof ExternalIdentityRef>;
+
+export const ExternalIdentityInput = ExternalIdentityRef.extend({
+  handle: Field.exactOptional(),
+});
+export type ExternalIdentityInput = z.infer<typeof ExternalIdentityInput>;
+
+export const ExternalIdentityDto = z.object({
+  kind: z.string(),
+  externalUserId: z.string(),
+  handle: z.string().nullable(),
+  user: z.object({ id: z.string(), name: z.string() }),
+});
+export type ExternalIdentityDto = z.infer<typeof ExternalIdentityDto>;

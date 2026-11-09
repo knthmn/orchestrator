@@ -24,6 +24,7 @@ export type IntegrationKind = {
   allowedHosts: string[];
   handlers: InboundHandlerSpec[];
   tools: OutboundToolSpec[];
+  objectRef?: { pattern: RegExp; example: string };
 };
 
 const NAME = /^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$/;
