@@ -415,16 +415,23 @@ function guestMounts(
   return {
     [AGENT_WORK_PATH]: { hostPath: ownerPaths.work, readOnly: false },
     ...Object.fromEntries(
-      [...shared].map(([guestPath, mount]) => [
-        guestPath,
-        {
-          hostPath: mount.hostPath,
-          readOnly: false,
-          onWrite: (path: string) => {
-            mount.onWrite(owner, path);
+      [...shared].map(([guestPath, mount]) => {
+        const { onWrite } = mount;
+        return [
+          guestPath,
+          {
+            hostPath: mount.hostPath,
+            readOnly: mount.readOnly ?? false,
+            ...(onWrite === undefined
+              ? {}
+              : {
+                  onWrite: (path: string) => {
+                    onWrite(owner, path);
+                  },
+                }),
           },
-        },
-      ]),
+        ];
+      }),
     ),
     ...Object.fromEntries(
       settings.mounts.map((mount) => [

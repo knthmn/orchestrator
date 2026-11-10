@@ -94,7 +94,9 @@ const containerInjectionMiddleware = createMiddleware().server(
   async ({ next }) => {
     if (!shutdownHookAdded) {
       shutdownHookAdded = true;
+      container.cradle.attachments.start();
       onShutdown(container.cradle.logger, async () => {
+        container.cradle.attachments.stop();
         await container.cradle.triggerScheduler.stop();
         try {
           await container.cradle.agentSessions.close();

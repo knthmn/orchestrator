@@ -6,6 +6,11 @@ import {
   AGENT_MESSAGE_MAX_LENGTH,
   AgentSessionSendDto,
 } from "@/definitions/agentSession.defn";
+import {
+  ATTACHMENTS_PER_MESSAGE,
+  AttachmentDto,
+  AttachmentId,
+} from "@/definitions/attachment.defn";
 import { ExternalUser } from "@/definitions/integration.defn";
 
 /** Entry kind of a message placed on a desk. */
@@ -58,6 +63,7 @@ export const QuotedMessage = z.object({
   from: DeskMessageSender,
   sentAt: z.iso.datetime(),
   text: z.string(),
+  attachments: z.array(AttachmentDto).exactOptional(),
   quotedIn: MessageId.exactOptional(),
 });
 export type QuotedMessage = z.infer<typeof QuotedMessage>;
@@ -68,6 +74,7 @@ export const DeskMessageData = z.object({
   sentAt: z.iso.datetime(),
   text: z.string().optional(),
   quotes: z.array(QuotedMessage).optional(),
+  attachments: z.array(AttachmentDto).optional(),
   prefix: z.string().optional(),
 });
 export type DeskMessageData = z.infer<typeof DeskMessageData>;
@@ -89,8 +96,18 @@ export const DeskRef = z.object({ agentId: AgentId });
 export type DeskRef = z.infer<typeof DeskRef>;
 
 export const DeskSendInput = DeskRef.extend({
-  content: z.string().trim().min(1).max(AGENT_MESSAGE_MAX_LENGTH),
+  content: z.string().trim().max(AGENT_MESSAGE_MAX_LENGTH),
   requestId: z.string().min(1).max(200),
+  attachmentIds: z
+    .array(AttachmentId)
+    .max(ATTACHMENTS_PER_MESSAGE)
+    .refine((ids) => new Set(ids).size === ids.length, {
+      message: "Attach each file once",
+    })
+    .default([]),
+}).refine((input) => input.content !== "" || input.attachmentIds.length > 0, {
+  message: "Write a message or attach a file",
+  path: ["content"],
 });
 export type DeskSendInput = z.infer<typeof DeskSendInput>;
 

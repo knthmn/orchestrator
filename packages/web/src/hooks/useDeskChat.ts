@@ -7,12 +7,14 @@ import {
   type ChatState,
   initialChatState,
 } from "@/components/agent-chat/chatState";
+import type { AttachmentDto } from "@/definitions/attachment.defn";
 import { client, orpc } from "@/lib/orpc";
 
 /** A message this page sent that the desk has not shown yet. */
 export type PendingMessage = {
   requestId: string;
   text: string;
+  attachments: AttachmentDto[];
   submissionId: number | undefined;
   failed: boolean;
   archived: boolean;
@@ -23,12 +25,14 @@ export type DeskChat = {
   /** False while the event stream is down and the hook connects again. */
   connected: boolean;
   pending: PendingMessage[];
-  send: (text: string) => void;
+  send: (text: string, attachments?: AttachmentDto[]) => void;
   /** Send a message that failed again, with the same request ID. */
   retry: (requestId: string) => void;
-  /** Stop the current answer. Resolves to the text of the user's own queued messages it withdrew. */
-  stop: () => Promise<string[]>;
+  /** Stop the current answer. Resolves to the user's own queued messages it withdrew. */
+  stop: () => Promise<WithdrawnMessage[]>;
 };
+
+export type WithdrawnMessage = { text: string; attachments: AttachmentDto[] };
 
 const RECONNECT_DELAYS_MS = [500, 1000, 2000, 5000, 10_000];
 
@@ -78,7 +82,7 @@ export function useDeskChat(agentId: string, userId: string): DeskChat {
   }, [agentId]);
 
   const deliver = useCallback(
-    (requestId: string, text: string) => {
+    (requestId: string, text: string, attachments: AttachmentDto[]) => {
       setPending((messages) =>
         messages.map((message) =>
           message.requestId === requestId
@@ -86,49 +90,59 @@ export function useDeskChat(agentId: string, userId: string): DeskChat {
             : message,
         ),
       );
-      client.desks.send({ agentId, content: text, requestId }).then(
-        ({ submissionId }) => {
-          setPending((messages) =>
-            messages.map((message) =>
-              message.requestId === requestId
-                ? { ...message, submissionId }
-                : message,
-            ),
-          );
-        },
-        (error: unknown) => {
-          const archived =
-            error instanceof ORPCError && error.code === "AGENT_ARCHIVED";
-          setPending((messages) =>
-            messages.map((message) =>
-              message.requestId === requestId
-                ? { ...message, failed: true, archived }
-                : message,
-            ),
-          );
-          if (archived) {
-            void queryClient.invalidateQueries({ queryKey: orpc.agents.key() });
-          }
-        },
-      );
+      client.desks
+        .send({
+          agentId,
+          content: text,
+          requestId,
+          attachmentIds: attachments.map((attachment) => attachment.id),
+        })
+        .then(
+          ({ submissionId }) => {
+            setPending((messages) =>
+              messages.map((message) =>
+                message.requestId === requestId
+                  ? { ...message, submissionId }
+                  : message,
+              ),
+            );
+          },
+          (error: unknown) => {
+            const archived =
+              error instanceof ORPCError && error.code === "AGENT_ARCHIVED";
+            setPending((messages) =>
+              messages.map((message) =>
+                message.requestId === requestId
+                  ? { ...message, failed: true, archived }
+                  : message,
+              ),
+            );
+            if (archived) {
+              void queryClient.invalidateQueries({
+                queryKey: orpc.agents.key(),
+              });
+            }
+          },
+        );
     },
     [agentId, queryClient],
   );
 
   const send = useCallback(
-    (text: string) => {
+    (text: string, attachments: AttachmentDto[] = []) => {
       const requestId = crypto.randomUUID();
       setPending((messages) => [
         ...messages,
         {
           requestId,
           text,
+          attachments,
           submissionId: undefined,
           failed: false,
           archived: false,
         },
       ]);
-      deliver(requestId, text);
+      deliver(requestId, text, attachments);
     },
     [deliver],
   );
@@ -136,7 +150,9 @@ export function useDeskChat(agentId: string, userId: string): DeskChat {
   const retry = useCallback(
     (requestId: string) => {
       const message = pending.find((item) => item.requestId === requestId);
-      if (message !== undefined) deliver(requestId, message.text);
+      if (message !== undefined) {
+        deliver(requestId, message.text, message.attachments);
+      }
     },
     [deliver, pending],
   );
@@ -148,7 +164,10 @@ export function useDeskChat(agentId: string, userId: string): DeskChat {
         (item) =>
           item.data?.from.type === "user" && item.data.from.userId === userId,
       )
-      .map((item) => item.text);
+      .map((item) => ({
+        text: item.text,
+        attachments: item.data?.attachments ?? [],
+      }));
   }, [agentId, userId]);
 
   const shown = new Set([

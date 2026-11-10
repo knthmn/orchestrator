@@ -5,6 +5,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useState } from "react";
 import * as z from "zod";
 
+import { MessageAttachments } from "@/components/agent-chat/Attachments";
 import { QuotedMessages } from "@/components/agent-chat/QuotedMessages";
 import { Page, PageHeader } from "@/components/page/Page";
 import { Button } from "@/components/ui/button";
@@ -205,12 +206,14 @@ function LogEntry({ entry }: { entry: MessageLogEntryDto }) {
       ) : (
         <p className="text-sm break-words whitespace-pre-wrap">{entry.text}</p>
       )}
+      <MessageAttachments attachments={entry.attachments} />
       <QuotedMessages
         quotes={entry.quotes.map((quote) => ({
           id: quote.id,
           sender: partyName(quote.from),
           sentAt: quote.sentAt,
           text: quote.text,
+          attachments: quote.attachments,
           quotedIn: quote.quotedIn,
         }))}
       />

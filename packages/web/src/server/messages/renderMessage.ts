@@ -1,5 +1,9 @@
 import { randomInt } from "node:crypto";
 
+import {
+  type AttachmentDto,
+  attachmentGuestPath,
+} from "@/definitions/attachment.defn";
 import type {
   DeskMessageSender,
   MessageId,
@@ -8,7 +12,7 @@ import type {
 
 const TAG_ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789";
 const STAMP_LINE =
-  /^([\p{Zs}\p{Cf}\t]*)([[\uFF3B])(?=(?:message|quoted message|trigger)\b)/gimu;
+  /^([\p{Zs}\p{Cf}\t]*)([[\uFF3B])(?=(?:message|quoted message|trigger|attachments)\b)/gimu;
 
 export function fenceTag(): string {
   return Array.from(
@@ -69,6 +73,7 @@ export function renderMessage(options: {
   id: MessageId;
   stamp: string;
   text: string;
+  attachments?: readonly AttachmentDto[] | undefined;
   quotes: QuotedMessage[];
   tag: string;
 }): string {
@@ -81,11 +86,40 @@ export function renderMessage(options: {
   return [
     options.stamp,
     fenced(options.id, options.text),
+    ...attachmentLines(options.id, options.attachments),
     ...options.quotes.flatMap((quote) => [
       quoteHeader(quote),
       fenced(quote.id, quote.text),
+      ...attachmentLines(quote.id, quote.attachments),
     ]),
   ].join("\n");
+}
+
+function attachmentLines(
+  id: MessageId,
+  attachments: readonly AttachmentDto[] | undefined,
+): string[] {
+  if (attachments === undefined || attachments.length === 0) return [];
+  return [
+    `[attachments of ${id}]`,
+    ...attachments.map(
+      (attachment) =>
+        `- ${oneLine(attachmentGuestPath(attachment))} (${oneLine(attachment.mimeType)}, ${formatSize(attachment.size)})`,
+    ),
+  ];
+}
+
+export function formatSize(bytes: number): string {
+  if (bytes < 1024) return `${String(bytes)} B`;
+  const units = ["KB", "MB", "GB"];
+  let value = bytes / 1024;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit++;
+  }
+  const shown = value < 10 ? value.toFixed(1) : String(Math.round(value));
+  return `${shown} ${units[unit] ?? "GB"}`;
 }
 
 function oneLine(text: string): string {

@@ -1,13 +1,17 @@
 import { plural } from "@lingui/core/macro";
 import { Trans, useLingui } from "@lingui/react/macro";
 
+import type { AttachmentDto } from "@/definitions/attachment.defn";
 import type { DeskMessageSender, QuotedMessage } from "@/definitions/desk.defn";
+
+import { MessageAttachments } from "./Attachments";
 
 export type QuoteView = {
   id: string;
   sender: string;
   sentAt: Date;
   text: string;
+  attachments?: readonly AttachmentDto[] | undefined;
   quotedIn: string | undefined;
 };
 
@@ -50,6 +54,10 @@ export function QuotedMessages({ quotes }: { quotes: QuoteView[] }) {
               <p className="break-words whitespace-pre-wrap text-foreground">
                 {quote.text}
               </p>
+              <MessageAttachments
+                attachments={quote.attachments}
+                className="mt-1"
+              />
             </li>
           );
         })}
@@ -99,6 +107,7 @@ export function QuotedDeskMessages({ quotes }: { quotes: QuotedMessage[] }) {
         sender: senderName(quote.from),
         sentAt: new Date(quote.sentAt),
         text: quote.text,
+        attachments: quote.attachments,
         quotedIn: quote.quotedIn,
       }))}
     />

@@ -214,6 +214,38 @@ describe.skipIf(!enabled)("machines on real VMs", () => {
   );
 
   it(
+    "shows files added after start in a read-only shared mount",
+    async () => {
+      const attachmentsDir = join(dataDir, "attachments");
+      await mkdir(attachmentsDir);
+      const shared = newRunner();
+      shared.setSharedMount("/attachments", {
+        hostPath: attachmentsDir,
+        readOnly: true,
+      });
+      try {
+        const env = shared.env("agent-u", "/work");
+        await run(env, "ls /attachments");
+        await mkdir(join(attachmentsDir, "a1"));
+        await writeFile(join(attachmentsDir, "a1", "notes.txt"), "hello\n");
+        const seen = await run(env, "cat /attachments/a1/notes.txt");
+        expect(seen.output).toBe("hello\n");
+        const write = await run(
+          env,
+          "echo x > /attachments/a1/notes.txt 2>&1; echo $?; rm /attachments/a1/notes.txt 2>&1; echo $?",
+        );
+        expect(write.output).not.toMatch(/^0$/m);
+        expect(
+          await readFile(join(attachmentsDir, "a1", "notes.txt"), "utf8"),
+        ).toBe("hello\n");
+      } finally {
+        await shared.close();
+      }
+    },
+    timeout,
+  );
+
+  it(
     "reaches public HTTPS but not the host's private addresses",
     async () => {
       const env = runner.env("agent-a", "/work");

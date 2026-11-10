@@ -189,6 +189,21 @@ describe("Machine", () => {
     expect(writes).toEqual([["agent-1", "/deploy/SKILL.md"]]);
   });
 
+  it("mounts a read-only shared mount without a write hook", async () => {
+    await addImage("image-a");
+    const machine = createMachine({
+      sharedMounts: () =>
+        new Map([
+          ["/attachments", { hostPath: "/data/attachments", readOnly: true }],
+        ]),
+    });
+
+    await machine.ensureRunning();
+
+    const mount = driver.boots[0]?.settings.mounts["/attachments"];
+    expect(mount).toEqual({ hostPath: "/data/attachments", readOnly: true });
+  });
+
   it("boots once for concurrent callers and prepares the machine", async () => {
     await addImage("image-a");
     settings = {

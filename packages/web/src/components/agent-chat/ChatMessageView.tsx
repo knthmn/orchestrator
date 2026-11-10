@@ -6,9 +6,11 @@ import { memo, type ReactNode } from "react";
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 
+import type { AttachmentDto } from "@/definitions/attachment.defn";
 import type { QuotedMessage } from "@/definitions/desk.defn";
 import { orpc } from "@/lib/orpc";
 
+import { MessageAttachments } from "./Attachments";
 import type { ChatMessage } from "./chatState";
 import { QuotedDeskMessages, useSenderName } from "./QuotedMessages";
 
@@ -40,6 +42,7 @@ export function ChatMessageView({
           from={message.from}
           text={message.text}
           quotes={message.quotes}
+          attachments={message.attachments}
           note={<SentAt sentAt={message.sentAt} />}
         />
       );
@@ -66,11 +69,13 @@ export function AgentMessage({
   from,
   text,
   quotes,
+  attachments,
   note,
 }: {
   from: Extract<ChatMessage, { role: "agent" }>["from"];
   text: string;
   quotes: QuotedMessage[];
+  attachments?: readonly AttachmentDto[] | undefined;
   note: ReactNode;
 }) {
   const { t } = useLingui();
@@ -104,6 +109,7 @@ export function AgentMessage({
         <span className="text-xs">{note}</span>
       </p>
       <CollapsedText text={text} className="text-foreground" />
+      <MessageAttachments attachments={attachments} />
       <QuotedDeskMessages quotes={quotes} />
     </article>
   );
@@ -245,6 +251,7 @@ function UserMessage({
         sender={senderName(message.from)}
         text={message.text}
         note={sentAt ?? ""}
+        attachments={message.attachments}
       />
     );
   }
@@ -254,17 +261,25 @@ function UserMessage({
   ]
     .filter(Boolean)
     .join(" · ");
-  return <OwnMessage text={message.text} note={note} />;
+  return (
+    <OwnMessage
+      text={message.text}
+      note={note}
+      attachments={message.attachments}
+    />
+  );
 }
 
 export function ExternalMessage({
   sender,
   text,
   note,
+  attachments,
 }: {
   sender: string;
   text: string;
   note: string;
+  attachments?: readonly AttachmentDto[] | undefined;
 }) {
   const { t } = useLingui();
   return (
@@ -278,6 +293,7 @@ export function ExternalMessage({
       <p className="rounded-lg border border-dashed px-3 py-2 break-words whitespace-pre-wrap">
         {text}
       </p>
+      <MessageAttachments attachments={attachments} />
       {note === "" ? null : (
         <p className="text-xs text-muted-foreground">{note}</p>
       )}
@@ -285,12 +301,23 @@ export function ExternalMessage({
   );
 }
 
-export function OwnMessage({ text, note }: { text: string; note: string }) {
+export function OwnMessage({
+  text,
+  note,
+  attachments,
+}: {
+  text: string;
+  note: string;
+  attachments?: readonly AttachmentDto[] | undefined;
+}) {
   return (
     <div className="ml-auto flex max-w-[85%] flex-col items-end gap-1">
-      <p className="rounded-lg bg-muted px-3 py-2 break-words whitespace-pre-wrap">
-        {text}
-      </p>
+      {text === "" ? null : (
+        <p className="rounded-lg bg-muted px-3 py-2 break-words whitespace-pre-wrap">
+          {text}
+        </p>
+      )}
+      <MessageAttachments attachments={attachments} className="items-end" />
       {note === "" ? null : (
         <p className="text-xs text-muted-foreground">{note}</p>
       )}

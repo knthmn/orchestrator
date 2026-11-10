@@ -4,7 +4,8 @@ export const AGENT_WORK_PATH = "/work";
 
 export type SharedMount = {
   hostPath: string;
-  onWrite: (owner: string, path: string) => void;
+  readOnly?: boolean;
+  onWrite?: (owner: string, path: string) => void;
 };
 
 export interface Runner {

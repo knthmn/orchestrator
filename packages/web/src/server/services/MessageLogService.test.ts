@@ -10,6 +10,7 @@ import {
 
 import type { Cradle } from "@/server/cradle";
 import { agentTable } from "@/server/database/agent.schema";
+import { userTable } from "@/server/database/auth.schema";
 import { newAgentProcess } from "@/server/testAgents";
 import {
   chatMessages,
@@ -85,6 +86,7 @@ describe("MessageLogService", () => {
     agentId: string,
     content: string,
     sender: typeof ann | typeof bob | typeof trigger = ann,
+    attachmentIds: string[] = [],
   ) {
     const controller = new AbortController();
     const stream = (
@@ -95,6 +97,7 @@ describe("MessageLogService", () => {
         content,
         requestId: `${agentId}-${content}`,
         from: sender,
+        attachmentIds,
       })
     )._unsafeUnwrap();
     for await (const batch of stream) {
@@ -170,6 +173,33 @@ describe("MessageLogService", () => {
       to: { type: "agent", id: web.id },
     });
     expect(log.entries[0]?.to).toMatchObject({ type: "trigger" });
+  });
+
+  it("lists the files attached to a message", async () => {
+    const cradle = newProcess();
+    await cradle.database
+      .insert(userTable)
+      .values({
+        id: ann.userId,
+        name: ann.name,
+        email: "ann@example.com",
+        emailVerified: true,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      })
+      .onConflictDoNothing();
+    const { web } = await twoAgents(cradle);
+    const file = (
+      await cradle.attachments.upload(ann.userId, new File(["x"], "log.txt"))
+    )._unsafeUnwrap();
+    await ask(cradle, web.id, "see the log", ann, [file.id]);
+
+    const log = await cradle.messageLog.list({ limit: 50 });
+    expect(log.entries[1]).toMatchObject({
+      text: "see the log",
+      attachments: [file],
+    });
+    expect(log.entries[0]?.attachments).toBeUndefined();
   });
 
   it("leaves out steps that only call tools", async () => {

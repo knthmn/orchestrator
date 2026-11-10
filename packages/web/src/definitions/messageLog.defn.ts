@@ -1,6 +1,7 @@
 import * as z from "zod";
 
 import { AgentId } from "@/definitions/agent.defn";
+import { AttachmentDto } from "@/definitions/attachment.defn";
 import { MessageId } from "@/definitions/desk.defn";
 
 export const MessageParty = z.object({
@@ -18,6 +19,7 @@ export const MessageLogQuoteDto = z.object({
   from: MessageParty,
   sentAt: z.date(),
   text: z.string(),
+  attachments: z.array(AttachmentDto).optional(),
   quotedIn: MessageId.optional(),
 });
 export type MessageLogQuoteDto = z.infer<typeof MessageLogQuoteDto>;
@@ -30,6 +32,7 @@ export const MessageLogEntryDto = z.object({
   to: MessageParty,
   agentId: AgentId,
   text: z.string(),
+  attachments: z.array(AttachmentDto).optional(),
   quotes: z.array(MessageLogQuoteDto),
 });
 export type MessageLogEntryDto = z.infer<typeof MessageLogEntryDto>;

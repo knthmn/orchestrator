@@ -160,6 +160,9 @@ function toEntry(row: Row): MessageLogEntryDto | undefined {
               from,
               sentAt: new Date(quote.sentAt),
               text: quote.text,
+              ...(quote.attachments === undefined
+                ? {}
+                : { attachments: quote.attachments }),
               ...(quote.quotedIn === undefined
                 ? {}
                 : { quotedIn: quote.quotedIn }),
@@ -174,6 +177,9 @@ function toEntry(row: Row): MessageLogEntryDto | undefined {
       to: agent,
       agentId: row.agent_id,
       text: messageBody(messageText(row.message), data),
+      ...(data?.attachments === undefined
+        ? {}
+        : { attachments: data.attachments }),
       quotes,
     };
   }

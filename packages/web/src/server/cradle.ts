@@ -7,6 +7,7 @@ import type { CredentialCipher } from "@/server/models/CredentialCipher";
 import type { PostgresCredentialStore } from "@/server/models/PostgresCredentialStore";
 import type { AgentService } from "@/server/services/AgentService";
 import type { AgentSessionService } from "@/server/services/AgentSessionService";
+import type { AttachmentService } from "@/server/services/AttachmentService";
 import type { DeskService } from "@/server/services/DeskService";
 import type { DurableStorageService } from "@/server/services/DurableStorageService";
 import { EmailAdapter } from "@/server/services/EmailAdapter";
@@ -40,6 +41,7 @@ export type Cradle = {
   durableStorage: DurableStorageService;
   agentSessions: AgentSessionService;
   desks: DeskService;
+  attachments: AttachmentService;
   scopes: ScopeService;
   agents: AgentService;
   agentExtensions: AgentExtensions;

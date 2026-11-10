@@ -27,7 +27,11 @@ const subagentErrors = {
 
 export const desksRouter = {
   send: authenticatedProcedure
-    .errors({ ...deskErrors, QUOTE_NOT_READABLE: { status: 403 } })
+    .errors({
+      ...deskErrors,
+      QUOTE_NOT_READABLE: { status: 403 },
+      ATTACHMENT_NOT_FOUND: { status: 400 },
+    })
     .input(DeskSendInput)
     .output(DeskSendDto)
     .handler(async ({ context, input, errors }) =>
@@ -35,6 +39,7 @@ export const desksRouter = {
         await context.cradle.desks.send(input.agentId, {
           content: input.content,
           requestId: input.requestId,
+          attachmentIds: input.attachmentIds,
           from: {
             type: "user",
             userId: context.user.id,

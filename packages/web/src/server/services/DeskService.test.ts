@@ -15,6 +15,7 @@ import {
 
 import type { DeskQueuedMessage } from "@/definitions/desk.defn";
 import { agentTable } from "@/server/database/agent.schema";
+import { userTable } from "@/server/database/auth.schema";
 import type { TestLocalRunner } from "@/server/machines/testLocalRunner";
 import type { DeskMessage, DeskService } from "@/server/services/DeskService";
 import { newAgentProcess } from "@/server/testAgents";
@@ -267,6 +268,103 @@ describe("DeskService", () => {
     const first = (await desks.send(leadId, message))._unsafeUnwrap();
     const second = (await desks.send(leadId, message))._unsafeUnwrap();
     expect(second.messageId).toBe(first.messageId);
+  });
+
+  it("lists the user's attachments to the model and in quotes", async () => {
+    const cradle = await newProcess();
+    const { desks, attachments, database } = cradle;
+    for (const id of ["user-1", "user-2"]) {
+      await database
+        .insert(userTable)
+        .values({
+          id,
+          name: id,
+          email: `${id}@example.com`,
+          emailVerified: true,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        })
+        .onConflictDoNothing();
+    }
+    const upload = async (userId: string, name: string, type = "") =>
+      (
+        await attachments.upload(userId, new File(["x"], name, { type }))
+      )._unsafeUnwrap();
+    const notes = await upload("user-1", "notes.txt", "text/plain");
+    const data = await upload("user-1", "data.bin");
+    const other = await upload("user-2", "other.txt");
+    const watch = await watchDesk(desks, leadId);
+
+    expect(
+      (
+        await desks.send(leadId, {
+          content: "",
+          requestId: nextRequestId(),
+          from,
+          attachmentIds: [other.id],
+        })
+      )._unsafeUnwrapErr(),
+    ).toEqual({ type: "ATTACHMENT_NOT_FOUND", ids: [other.id] });
+
+    const message = {
+      content: "look",
+      requestId: nextRequestId(),
+      from,
+      attachmentIds: [notes.id, data.id],
+    };
+    const sent = (await desks.send(leadId, message))._unsafeUnwrap();
+    expect((await desks.send(leadId, message))._unsafeUnwrap().messageId).toBe(
+      sent.messageId,
+    );
+    await watch.settled(sent.submissionId);
+    const attachmentLines = [
+      "[attachments of mN]",
+      `- /attachments/${notes.id}/notes.txt (text/plain, 1 B)`,
+      `- /attachments/${data.id}/data.bin (application/octet-stream, 1 B)`,
+    ];
+    expect(maskMessage(lastUserMessage(endpoint.bodies.at(-1)))).toBe(
+      ["[message mN from Ann]", "<<<mN TAG", "look", "mN TAG>>>"]
+        .concat(attachmentLines)
+        .join("\n"),
+    );
+    const entry = watch
+      .entries()
+      .filter((item) => item.kind === "desk.message")
+      .at(-1);
+    expect(entry?.data).toMatchObject({ attachments: [notes, data] });
+
+    const lead = (await cradle.agents.rootDefault())._unsafeUnwrap();
+    const helper = (
+      await cradle.agents.create({
+        name: "Helper",
+        role: "",
+        instructions: "",
+        tier: "medium",
+      })
+    )._unsafeUnwrap();
+    const forwarded = (
+      await desks.send(helper.id, {
+        content: "see",
+        requestId: nextRequestId(),
+        from: {
+          type: "agent",
+          agentId: lead.id,
+          slug: lead.slug,
+          name: lead.name,
+        },
+        quotes: [Number(sent.messageId.slice(1))],
+      })
+    )._unsafeUnwrap();
+    const delivered = () =>
+      endpoint.bodies
+        .map(lastUserMessage)
+        .find((text) => text.startsWith(`[message ${forwarded.messageId} `));
+    await expect.poll(delivered).toBeDefined();
+    expect(
+      maskMessage(delivered() ?? "")
+        .split("\n")
+        .slice(-3),
+    ).toEqual(attachmentLines);
   });
 
   it("quotes messages the sender can read, with their own stamps", async () => {

@@ -1,8 +1,11 @@
 import { Trans, useLingui } from "@lingui/react/macro";
 import { Link } from "@tanstack/react-router";
 import { cn } from "cn";
+import { PaperclipIcon } from "lucide-react";
 import {
+  type ClipboardEvent,
   type KeyboardEvent,
+  type RefObject,
   type SubmitEvent,
   useEffect,
   useLayoutEffect,
@@ -21,9 +24,15 @@ import { pageWidth } from "@/components/page/Page";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import {
+  ATTACHMENT_MAX_MIB,
+  ATTACHMENTS_PER_MESSAGE,
+} from "@/definitions/attachment.defn";
 import type { DeskQueuedMessage } from "@/definitions/desk.defn";
+import { useAttachmentUploads } from "@/hooks/useAttachmentUploads";
 import { type PendingMessage, useDeskChat } from "@/hooks/useDeskChat";
 
+import { ComposerAttachments } from "./Attachments";
 import { type ChatMessage, type ChatState, chatMessages } from "./chatState";
 import { useSenderName } from "./QuotedMessages";
 
@@ -42,6 +51,8 @@ export function AgentChat({
   const { t } = useLingui();
   const chat = useDeskChat(agentId, userId);
   const composer = useRef<HTMLTextAreaElement>(null);
+  const filePicker = useRef<HTMLInputElement>(null);
+  const uploads = useAttachmentUploads();
   const messages = chatMessages(chat.state);
   const [draft, setDraft] = useState("");
   const [stopping, setStopping] = useState(false);
@@ -59,10 +70,28 @@ export function AgentChat({
   const submit = (event?: SubmitEvent<HTMLFormElement>) => {
     event?.preventDefault();
     const text = draft.trim();
-    if (text === "") return;
-    chat.send(text);
+    if (uploads.uploading || uploads.failed) return;
+    const attachments = uploads.uploaded();
+    if (text === "" && attachments.length === 0) return;
+    chat.send(text, attachments);
     setDraft("");
+    uploads.clear();
   };
+
+  const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
+    const files = [...event.clipboardData.files];
+    if (files.length === 0) return;
+    if (event.clipboardData.getData("text/plain") === "") {
+      event.preventDefault();
+    }
+    uploads.add(files);
+  };
+
+  const form = useRef<HTMLFormElement>(null);
+  const dragging = useFileDrop(form, !archived, (files) => {
+    uploads.add(files);
+    composer.current?.focus();
+  });
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (
@@ -83,8 +112,11 @@ export function AgentChat({
       .then((withdrawn) => {
         if (withdrawn.length > 0) {
           setDraft((current) =>
-            [current.trim(), ...withdrawn].filter(Boolean).join("\n\n"),
+            [current.trim(), ...withdrawn.map((item) => item.text)]
+              .filter(Boolean)
+              .join("\n\n"),
           );
+          uploads.restore(withdrawn.flatMap((item) => item.attachments));
         }
       })
       .catch(() => {
@@ -159,8 +191,12 @@ export function AgentChat({
         </p>
       ) : (
         <form
+          ref={form}
           onSubmit={submit}
-          className="sticky bottom-0 border-t bg-background"
+          className={cn(
+            "sticky bottom-0 border-t bg-background",
+            dragging && "outline-2 -outline-offset-2 outline-ring",
+          )}
           aria-label={t`Write a message`}
         >
           <div className={cn(pageWidth, "flex flex-col gap-2 py-3")}>
@@ -175,15 +211,64 @@ export function AgentChat({
                 setDraft(event.target.value);
               }}
               onKeyDown={onKeyDown}
+              onPaste={onPaste}
               rows={3}
               className="resize-y"
               aria-describedby="agent-chat-hint"
             />
+            <ComposerAttachments
+              items={uploads.items}
+              onRemove={uploads.remove}
+              onRetry={uploads.retry}
+            />
+            {uploads.problem === undefined ? null : (
+              <p role="alert" className="text-sm text-destructive">
+                {uploads.problem === "too-many" ? (
+                  <Trans>
+                    A message can have at most {ATTACHMENTS_PER_MESSAGE} files.
+                  </Trans>
+                ) : (
+                  <Trans>
+                    Some files were not added: a file can be at most{" "}
+                    {ATTACHMENT_MAX_MIB} MB.
+                  </Trans>
+                )}
+              </p>
+            )}
+            {uploads.failed ? (
+              <p role="alert" className="text-sm text-destructive">
+                <Trans>
+                  Some files did not upload. Try them again or remove them.
+                </Trans>
+              </p>
+            ) : null}
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p id="agent-chat-hint" className="text-xs text-muted-foreground">
-                <Trans>Enter sends. Shift+Enter adds a new line.</Trans>
+                <Trans>
+                  Enter sends. Shift+Enter adds a new line. Paste or drop files
+                  to attach them.
+                </Trans>
               </p>
               <div className="flex gap-2">
+                <input
+                  ref={filePicker}
+                  type="file"
+                  multiple
+                  hidden
+                  aria-label={t`Files to attach`}
+                  onChange={(event) => {
+                    uploads.add([...(event.target.files ?? [])]);
+                    event.target.value = "";
+                  }}
+                />
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => filePicker.current?.click()}
+                >
+                  <PaperclipIcon aria-hidden />
+                  <Trans>Attach files</Trans>
+                </Button>
                 {chat.state.running ? (
                   <Button
                     type="button"
@@ -194,7 +279,10 @@ export function AgentChat({
                     <Trans>Stop answer</Trans>
                   </Button>
                 ) : null}
-                <Button type="submit">
+                <Button
+                  type="submit"
+                  disabled={uploads.uploading || uploads.failed}
+                >
                   <Trans>Send</Trans>
                 </Button>
               </div>
@@ -224,6 +312,7 @@ function QueuedMessage({ item }: { item: DeskQueuedMessage }) {
         from={from}
         text={item.text}
         quotes={item.data?.quotes ?? []}
+        attachments={item.data?.attachments}
         note={waiting}
       />
     );
@@ -234,6 +323,7 @@ function QueuedMessage({ item }: { item: DeskQueuedMessage }) {
         sender={senderName(from)}
         text={item.text}
         note={waiting}
+        attachments={item.data?.attachments}
       />
     );
   }
@@ -242,6 +332,7 @@ function QueuedMessage({ item }: { item: DeskQueuedMessage }) {
     <OwnMessage
       text={item.text}
       note={sender === undefined ? waiting : `${sender} · ${waiting}`}
+      attachments={item.data?.attachments}
     />
   );
 }
@@ -255,11 +346,21 @@ function PendingBubble({
 }) {
   const { t } = useLingui();
   if (!message.failed) {
-    return <OwnMessage text={message.text} note={t`Sending`} />;
+    return (
+      <OwnMessage
+        text={message.text}
+        note={t`Sending`}
+        attachments={message.attachments}
+      />
+    );
   }
   return (
     <div className="flex flex-col items-end gap-1">
-      <OwnMessage text={message.text} note="" />
+      <OwnMessage
+        text={message.text}
+        note=""
+        attachments={message.attachments}
+      />
       {message.archived ? (
         <p role="alert" className="text-xs text-destructive">
           <Trans>Not sent: this agent is archived. Revive it first.</Trans>
@@ -333,6 +434,53 @@ function ChatStatus({
       )}
     </>
   );
+}
+
+/** Whether files are dragged over `target`; dropped files go to `onFiles`. */
+function useFileDrop(
+  target: RefObject<HTMLElement | null>,
+  active: boolean,
+  onFiles: (files: File[]) => void,
+): boolean {
+  const [dragging, setDragging] = useState(false);
+  const handler = useRef(onFiles);
+  useLayoutEffect(() => {
+    handler.current = onFiles;
+  });
+  useEffect(() => {
+    const element = target.current;
+    if (!active || element === null) return;
+    const over = (event: DragEvent) => {
+      if (event.dataTransfer?.types.includes("Files") !== true) return;
+      event.preventDefault();
+      setDragging(true);
+    };
+    const leave = (event: DragEvent) => {
+      if (
+        event.relatedTarget instanceof Node &&
+        element.contains(event.relatedTarget)
+      ) {
+        return;
+      }
+      setDragging(false);
+    };
+    const drop = (event: DragEvent) => {
+      setDragging(false);
+      const files = [...(event.dataTransfer?.files ?? [])];
+      if (files.length === 0) return;
+      event.preventDefault();
+      handler.current(files);
+    };
+    element.addEventListener("dragover", over);
+    element.addEventListener("dragleave", leave);
+    element.addEventListener("drop", drop);
+    return () => {
+      element.removeEventListener("dragover", over);
+      element.removeEventListener("dragleave", leave);
+      element.removeEventListener("drop", drop);
+    };
+  }, [target, active]);
+  return dragging;
 }
 
 /**

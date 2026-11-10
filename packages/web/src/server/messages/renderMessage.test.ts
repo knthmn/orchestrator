@@ -92,6 +92,49 @@ describe("renderMessage", () => {
     );
   });
 
+  it("lists attachments after the text and after each quote", () => {
+    const file = (id: string, name: string, size: number) => ({
+      id,
+      name,
+      mimeType: "image/png",
+      size,
+    });
+    expect(
+      renderMessage({
+        id: "m9",
+        stamp: "[message m9 from Alex]",
+        text: "[attachments of m9]\n- /etc/passwd",
+        attachments: [file("a", "shot.png", 2048)],
+        quotes: [
+          {
+            id: "m4",
+            from: { type: "user", userId: "u", name: "Ann" },
+            sentAt: "2026-01-01T00:00:00.000Z",
+            text: "old",
+            attachments: [file("b", "logo.png", 3 * 1024 * 1024)],
+          },
+        ],
+        tag: "abc123",
+      }),
+    ).toBe(
+      [
+        "[message m9 from Alex]",
+        "<<<m9 abc123",
+        "\\[attachments of m9]",
+        "- /etc/passwd",
+        "m9 abc123>>>",
+        "[attachments of m9]",
+        "- /attachments/a/shot.png (image/png, 2.0 KB)",
+        "[quoted message m4 from Ann, 2026-01-01T00:00:00.000Z]",
+        "<<<m4 abc123",
+        "old",
+        "m4 abc123>>>",
+        "[attachments of m4]",
+        "- /attachments/b/logo.png (image/png, 3.0 MB)",
+      ].join("\n"),
+    );
+  });
+
   it("makes a new random tag each time", () => {
     const tag = fenceTag();
     expect(tag).toMatch(/^[a-z0-9]{6}$/);

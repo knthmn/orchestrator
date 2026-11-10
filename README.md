@@ -64,7 +64,7 @@ The server validates its environment at startup (`packages/web/src/env.ts` and `
 | ------------------------ | ------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
 | `VITE_ORIGIN`            | Yes           | Public origin of the application, read at build time                                                                                |
 | `DATABASE_URL`           | Yes           | PostgreSQL connection URL                                                                                                           |
-| `DATA_DIR`               | Yes           | Folder for server data, such as Claude Code config folders and agent machines. `data` in development                                |
+| `DATA_DIR`               | Yes           | Folder for server data, such as Claude Code config folders, agent machines and chat attachments. `data` in development              |
 | `CLAUDE_PATH`            | No            | Path of the Claude Code `claude` program. `claude` from `PATH` by default                                                           |
 | `EMAIL_CONNECTION_URL`   | Yes           | `smtp://` or `smtps://` URL, or `ses://<region>` for Amazon SES                                                                     |
 | `SYSTEM_EMAIL_FROM`      | Yes           | Sender address, either `no-reply@example.com` or `Name <no-reply@example.com>`                                                      |
@@ -136,6 +136,7 @@ What the agent sees:
 | -------------- | ---------------------------------------------- | ------------------------------------------------------------------------------ |
 | `/`            | `$DATA_DIR/machines/owners/<agent>/root.qcow2` | The agent's own copy-on-write disk. The agent is root and can install software |
 | `/work`        | `$DATA_DIR/machines/owners/<agent>/work/`      | The agent's work folder and working directory                                  |
+| `/attachments` | `$DATA_DIR/attachments/`                       | Files that users attached in the chat, read-only (see Attachments)             |
 | mounts         | Folders listed in `machines.json`              | Read-only or read-write                                                        |
 
 Files anywhere in the VM, including `/tmp` and `/root`, survive stops and restarts. Running processes end when the machine stops.
@@ -161,7 +162,7 @@ Optional settings go in `$DATA_DIR/machines.json`, read at each machine start. T
 
 - `mounts` lists host folders to mount in every agent's machine: `{ "hostPath": "/home/me/app", "guestPath": "/repos/app", "readOnly": false }`. `readOnly` is `false` by default.
 - To let an agent work on a private repository, mount a checkout read-write. The agent edits and commits in it; you fetch and push on the host, so no git credential enters the VM. The agent can change any file in it, including `.git` hooks and config, `.envrc` and build scripts, which tools on the host run. Do not open, build or run git in a read-write mount on the host: fetch from it into a clone of your own (`git fetch /path/to/checkout <branch>`), and work and push there.
-- `guestPath` is an absolute path. It cannot be `/`, `/work`, or a system folder such as `/etc`, `/root`, `/tmp` or `/usr`. `hostPath` must be an existing folder outside `DATA_DIR`, and must not contain it.
+- `guestPath` is an absolute path. It cannot be `/`, `/work`, `/attachments`, or a system folder such as `/etc`, `/root`, `/tmp` or `/usr`. `hostPath` must be an existing folder outside `DATA_DIR`, and must not contain it.
 - `services` maps a guest host name and port to a host address and port, so commands in every agent's machine reach services that run on the host. For example, this maps the Postgres and Mailpit from the [development services](development/docker-compose.yaml): `{ "postgres:5432": "127.0.0.1:5432", "mailpit:8025": "127.0.0.1:8025", "mailpit:1025": "127.0.0.1:1025" }`. To run this repository's tests in the VM against them, set `TEST_DATABASE_URL` to the `DATABASE_URL` of `packages/web/.env.development` with the host `postgres` and a database name of each agent's own, such as `alice_test` (lowercase letters, digits and underscores), and `TEST_MAILPIT_URL=http://mailpit:8025`. Every machine reaches every mapped service, so use them only for development data, and let each agent work in its own databases. The VM reaches only the listed name and port pairs, over any TCP protocol. A running machine gets changes on its next start.
 - Each running machine uses up to `memory` of the host's memory.
 - `allowSoftwareEmulation: true` runs without hardware acceleration, about ten times slower.
@@ -214,6 +215,17 @@ Every agent has a `subagent` tool to hand a piece of work to an anonymous helper
 - Subagents and their reports continue after a server restart. Archiving an agent stops its subagents. There is no limit on how many an agent runs; they share its files and processes.
 
 The agent's chat shows each report as a message from the subagent, and a **Subagents** button opens the list of its subagents, with their tier, status and a live transcript, and a Stop button for a working one.
+
+### Attachments
+
+Users attach files to their messages in an agent's chat: with **Attach files**, by pasting, or by dropping them on the message box.
+
+- **Limits:** any file type, at most 25 MB per file and 10 files per message. A message can have files and no text.
+- **Storage:** each file is in `$DATA_DIR/attachments/<id>/<name>`, outside the agents' machines, and listed in the `attachment` and `desk_message_attachment` tables. Back up this folder with the database. Resetting or deleting an agent's machine does not touch attachments, so the chat keeps showing them. Run `drizzle-kit push` once to create the tables.
+- **The agent** gets, after the message text, a system line `[attachments of m42]` and one line per file with its path in the machine, type and size, for example `- /attachments/<id>/screenshot.png (image/png, 182 KB)`. Images are not sent to the model inline: the agent opens them with `read`. Quoted messages list their files the same way.
+- **Sharing:** every machine mounts all of `$DATA_DIR/attachments` read-only at `/attachments`. Every agent, and every command it runs, can read every attachment, also ones sent to other agents. Do not attach files that only one agent may see. Secret redaction does not cover file content.
+- **The chat** shows PNG, JPEG, GIF and WebP files whose content matches their type as images; other files download. Only signed-in users can open attachments, and only after the message is sent, except their own uploads.
+- **Cleanup:** files that are uploaded but not sent are removed after 24 hours. Sent files are kept without a limit for now. Agents cannot attach files to their messages yet.
 
 ### Memory
 

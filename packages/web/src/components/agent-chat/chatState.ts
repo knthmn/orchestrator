@@ -10,6 +10,7 @@ import type {
 } from "@earendil-works/pi-durable";
 
 import { contentText } from "@/definitions/agentSession.defn";
+import type { AttachmentDto } from "@/definitions/attachment.defn";
 import {
   DESK_MESSAGE_KIND,
   type DeskEvent,
@@ -191,6 +192,7 @@ export type ChatMessage =
       from: Exclude<DeskMessageSender, { type: "agent" }> | undefined;
       sentAt: string | undefined;
       quotes: QuotedMessage[];
+      attachments: AttachmentDto[];
     }
   | {
       role: "agent";
@@ -199,6 +201,7 @@ export type ChatMessage =
       from: Extract<DeskMessageSender, { type: "agent" }>;
       sentAt: string | undefined;
       quotes: QuotedMessage[];
+      attachments: AttachmentDto[];
     }
   | {
       role: "sent";
@@ -247,6 +250,7 @@ export function chatMessages(state: ChatState): ChatMessage[] {
           : undefined;
       const text = messageBody(messageText(model), data);
       const quotes = data?.quotes ?? [];
+      const attachments = data?.attachments ?? [];
       if (data?.from.type === "agent") {
         return [
           {
@@ -256,6 +260,7 @@ export function chatMessages(state: ChatState): ChatMessage[] {
             from: data.from,
             sentAt: data.sentAt,
             quotes,
+            attachments,
           },
         ];
       }
@@ -267,6 +272,7 @@ export function chatMessages(state: ChatState): ChatMessage[] {
           from: data?.from,
           sentAt: data?.sentAt,
           quotes,
+          attachments,
         },
       ];
     }

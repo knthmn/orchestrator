@@ -10,6 +10,7 @@ import type { Cradle } from "@/server/cradle";
 import { builtInKinds, checkKinds } from "@/server/integrations/kinds";
 import { AgentService } from "@/server/services/AgentService";
 import { AgentSessionService } from "@/server/services/AgentSessionService";
+import { AttachmentService } from "@/server/services/AttachmentService";
 import { DeskService } from "@/server/services/DeskService";
 import { DurableStorageService } from "@/server/services/DurableStorageService";
 import { IntegrationService } from "@/server/services/IntegrationService";
@@ -32,6 +33,7 @@ export const serviceRegistrations: NameAndRegistrationPair<Cradle> = {
   durableStorage: asClass(DurableStorageService).singleton(),
   agentSessions: asClass(AgentSessionService).singleton(),
   desks: asClass(DeskService).singleton(),
+  attachments: asClass(AttachmentService).singleton(),
   scopes: asClass(ScopeService).singleton(),
   agents: asClass(AgentService).singleton(),
   agentExtensions: asFunction(createAgentExtensions).singleton(),

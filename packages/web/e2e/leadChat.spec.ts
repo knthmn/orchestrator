@@ -2,6 +2,7 @@ import test from "@playwright/test";
 
 import {
   type FakeEndpoint,
+  lastUserMessage,
   lastUserText,
   startFakeEndpoint,
 } from "../src/server/testFakeEndpoint";
@@ -11,6 +12,9 @@ import { send, signIn, useEndpointAsMediumTier } from "./helpers/chat";
 const expect = test.expect;
 
 const HOLD = "[hold]";
+const FILES = "[files]";
+const PNG =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
 
 // Every signed-in user shares the lead's one desk, so the tests take turns and
 // run in one project only (see playwright.config.ts).
@@ -34,7 +38,7 @@ test.describe("Chat with the lead", () => {
             return;
           }
           yield "Echo: ";
-          yield text;
+          yield text.startsWith(FILES) ? lastUserMessage(body) : text;
         })();
       },
     });
@@ -114,6 +118,65 @@ test.describe("Chat with the lead", () => {
     await expect(
       page.getByRole("button", { name: "Stop answer" }),
     ).toBeHidden();
+  });
+
+  test("sends attached files that the agent and the chat can open", async ({
+    page,
+  }) => {
+    const text = `${FILES} ${Date.now().toString()}`;
+    await signIn(page, "files", "agents/default");
+    const conversation = page.getByRole("list", { name: "Conversation" });
+
+    await page.getByLabel("Files to attach").setInputFiles([
+      {
+        name: "dot.png",
+        mimeType: "image/png",
+        buffer: Buffer.from(PNG, "base64"),
+      },
+      {
+        name: "big.log",
+        mimeType: "text/plain",
+        buffer: Buffer.alloc(24 * 1024 * 1024, "a"),
+      },
+    ]);
+    const files = page.getByRole("list", { name: "Files to send" });
+    await expect(files.getByText("dot.png")).toBeVisible();
+    await expect(files.getByText("Uploading")).toHaveCount(0, {
+      timeout: 30_000,
+    });
+    await send(page, text);
+
+    const answer = conversation
+      .getByRole("article", { name: "Lead" })
+      .filter({ hasText: `Echo: [message` })
+      .filter({ hasText: text });
+    await expect(answer).toContainText("big.log");
+    const echo = (await answer.textContent()) ?? "";
+    expect(echo).toMatch(/\/attachments\/[0-9a-f-]+\/dot\.png \(image\/png, /);
+    expect(echo).toMatch(
+      /\/attachments\/[0-9a-f-]+\/big\.log \(text\/plain, 24 MB\)/,
+    );
+
+    const image = conversation.getByRole("img", { name: "dot.png" });
+    await expect(image).toBeVisible();
+    await expect
+      .poll(() =>
+        image.evaluate((element: HTMLImageElement) => element.naturalWidth),
+      )
+      .toBe(1);
+    const link = conversation.getByRole("link", { name: /big\.log/ });
+    const response = await page.request.get(
+      (await link.getAttribute("href")) ?? "",
+    );
+    expect(response.status()).toBe(200);
+    expect(response.headers()["content-type"]).toBe("application/octet-stream");
+    expect(response.headers()["content-disposition"]).toMatch(/^attachment;/);
+    expect((await response.body()).byteLength).toBe(24 * 1024 * 1024);
+
+    await page.reload();
+    await expect(
+      conversation.getByRole("img", { name: "dot.png" }),
+    ).toBeVisible();
   });
 
   test("chat page has no WCAG AA violations", async ({ page }) => {

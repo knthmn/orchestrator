@@ -7,6 +7,7 @@ import type {
   AgentSessionEvent,
   QueuedInput,
 } from "@/definitions/agentSession.defn";
+import type { AttachmentDto } from "@/definitions/attachment.defn";
 import {
   DESK_MESSAGE_KIND,
   DeskMessageData,
@@ -32,6 +33,7 @@ import {
 import { tierModel } from "@/server/models/tiers";
 import type { AgentError, AgentRow } from "@/server/services/AgentService";
 import type { AgentSessionError } from "@/server/services/AgentSessionService";
+import type { AttachmentLinkError } from "@/server/services/AttachmentService";
 
 type Deps = Pick<
   Cradle,
@@ -42,6 +44,7 @@ type Deps = Pick<
   | "logger"
   | "database"
   | "integrations"
+  | "attachments"
 >;
 
 export type DeskError =
@@ -50,7 +53,8 @@ export type DeskError =
 
 export type DeskSendError =
   | DeskError
-  | { type: "QUOTE_NOT_READABLE"; ids: MessageId[] };
+  | { type: "QUOTE_NOT_READABLE"; ids: MessageId[] }
+  | AttachmentLinkError;
 
 export type SubagentError = DeskError | { type: "SUBAGENT_NOT_FOUND" };
 
@@ -60,6 +64,8 @@ export type DeskMessage = {
   requestId: string;
   from: DeskMessageSender;
   quotes?: number[] | undefined;
+  /** Uploads of the sending user. Only users attach files. */
+  attachmentIds?: string[] | undefined;
 };
 
 const MAX_QUOTE_DEPTH = 10;
@@ -100,21 +106,35 @@ export class DeskService {
         });
       }
     }
-    const row = await this.#record(agentId, message, quoteIds);
+    const uploads =
+      message.from.type === "user"
+        ? await this.deps.attachments.ownUploads(
+            message.from.userId,
+            message.attachmentIds ?? [],
+          )
+        : ok([]);
+    if (uploads.isErr()) return err(uploads.error);
+    const row = await this.#record(agentId, message, quoteIds, uploads.value);
     const id = formatMessageId(row.id);
-    const quotes = await this.#quotes(row.quoteIds);
+    const [quotes, attachments] = await Promise.all([
+      this.#quotes(row.quoteIds),
+      this.deps.attachments.forMessages([row.id]),
+    ]);
+    const files = attachments.get(row.id) ?? [];
     const data = {
       id,
       from: row.sender,
       sentAt: row.sentAt.toISOString(),
       text: row.text,
       quotes,
+      ...(files.length === 0 ? {} : { attachments: files }),
     } satisfies DeskMessageData;
     const sent = await this.deps.agentSessions.send(agent.value.deskSessionId, {
       content: renderMessage({
         id,
         stamp: await this.#stampLine(id, row.sender),
         text: row.text,
+        attachments: files,
         quotes,
         tag: fenceTag(),
       }),
@@ -133,23 +153,33 @@ export class DeskService {
     agentId: string,
     message: DeskMessage,
     quoteIds: number[],
+    attachments: readonly AttachmentDto[],
   ): Promise<typeof deskMessageTable.$inferSelect> {
-    const [inserted] = await this.deps.database
-      .insert(deskMessageTable)
-      .values({
-        recipientAgentId: agentId,
-        senderAgentId:
-          message.from.type === "agent" ? message.from.agentId : null,
-        sender: message.from,
-        text: message.content,
-        quoteIds,
-        requestId: message.requestId,
-        sentAt: new Date(),
-      })
-      .onConflictDoNothing({
-        target: [deskMessageTable.recipientAgentId, deskMessageTable.requestId],
-      })
-      .returning();
+    const inserted = await this.deps.database.transaction(async (tx) => {
+      const [row] = await tx
+        .insert(deskMessageTable)
+        .values({
+          recipientAgentId: agentId,
+          senderAgentId:
+            message.from.type === "agent" ? message.from.agentId : null,
+          sender: message.from,
+          text: message.content,
+          quoteIds,
+          requestId: message.requestId,
+          sentAt: new Date(),
+        })
+        .onConflictDoNothing({
+          target: [
+            deskMessageTable.recipientAgentId,
+            deskMessageTable.requestId,
+          ],
+        })
+        .returning();
+      if (row !== undefined) {
+        await this.deps.attachments.link(tx, row.id, attachments);
+      }
+      return row;
+    });
     if (inserted !== undefined) return inserted;
     const [existing] = await this.deps.database
       .select()
@@ -218,7 +248,11 @@ export class DeskService {
       }
     };
     await visit(ids, null, 1);
-    return quotes;
+    const attachments = await this.deps.attachments.forMessages([...seen]);
+    return quotes.map((quote) => {
+      const files = attachments.get(Number(quote.id.slice(1)));
+      return files === undefined ? quote : { ...quote, attachments: files };
+    });
   }
 
   async events(

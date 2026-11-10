@@ -2,6 +2,7 @@ import * as z from "zod";
 
 import { agentsRouter } from "@/server/endpoints/agents.router";
 import { agentSessionsRouter } from "@/server/endpoints/agentSessions.router";
+import { attachmentsRouter } from "@/server/endpoints/attachments.router";
 import { desksRouter } from "@/server/endpoints/desks.router";
 import { integrationsRouter } from "@/server/endpoints/integrations.router";
 import { memoryRouter } from "@/server/endpoints/memory.router";
@@ -32,6 +33,7 @@ export const appRouter = {
   modelTiers: modelTiersRouter,
   agentSessions: agentSessionsRouter,
   desks: desksRouter,
+  attachments: attachmentsRouter,
   scopes: scopesRouter,
   agents: agentsRouter,
   messages: messagesRouter,

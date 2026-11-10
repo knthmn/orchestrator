@@ -2,6 +2,10 @@ import { defineRelations } from "drizzle-orm";
 
 import { agentTable } from "./agent.schema";
 import {
+  attachmentTable,
+  deskMessageAttachmentTable,
+} from "./attachment.schema";
+import {
   accountTable,
   rateLimitTable,
   sessionTable,
@@ -64,6 +68,8 @@ export const schema = {
   scope: scopeTable,
   agent: agentTable,
   deskMessage: deskMessageTable,
+  attachment: attachmentTable,
+  deskMessageAttachment: deskMessageAttachmentTable,
   memoryEntry: memoryEntryTable,
   secret: secretTable,
   secretAgent: secretAgentTable,

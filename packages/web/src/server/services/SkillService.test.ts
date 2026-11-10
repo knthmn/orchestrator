@@ -40,8 +40,9 @@ describe("SkillService", () => {
   const mount = () => {
     const runner = getContainer().cradle.runner as TestLocalRunner;
     const shared = runner.sharedMounts.get("/skills");
-    if (shared === undefined) throw new Error("/skills is not mounted");
-    return shared;
+    const onWrite = shared?.onWrite;
+    if (onWrite === undefined) throw new Error("/skills is not mounted");
+    return { ...shared, onWrite };
   };
 
   beforeAll(async () => {

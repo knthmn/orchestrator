@@ -14,6 +14,7 @@ import type { DeskEvent } from "@/definitions/desk.defn";
 const fake = vi.hoisted(() => ({
   client: {
     desks: { events: vi.fn(), send: vi.fn(), stop: vi.fn() },
+    attachments: { upload: vi.fn() },
     agents: { get: vi.fn(), list: vi.fn() },
     scopes: { list: vi.fn() },
   },
@@ -143,6 +144,7 @@ describe("AgentChat", () => {
       agentId: LEAD_ID,
       content: "hello",
       requestId: expect.any(String) as string,
+      attachmentIds: [],
     });
     expect(screen.getByLabelText("Your message")).toHaveValue("");
     const conversation = screen.getByRole("list", { name: "Conversation" });
@@ -175,6 +177,107 @@ describe("AgentChat", () => {
     expect(within(conversation).queryByText("Sending")).toBeNull();
     expect(within(conversation).getAllByText("hello")).toHaveLength(1);
     expect(within(conversation).getByText(/^Ann · /)).toBeVisible();
+  });
+
+  it("attaches picked and pasted files and sends them", async () => {
+    const user = userEvent.setup();
+    let finish = () => {};
+    api.send.mockResolvedValue({ submissionId: 8 });
+    fake.client.attachments.upload
+      .mockImplementationOnce(
+        ({ file }: { file: File }) =>
+          new Promise((resolve) => {
+            finish = () => {
+              resolve({
+                id: "11111111-1111-4111-8111-111111111111",
+                name: file.name,
+                mimeType: "text/plain",
+                size: file.size,
+              });
+            };
+          }),
+      )
+      .mockImplementationOnce(({ file }: { file: File }) =>
+        Promise.resolve({
+          id: "22222222-2222-4222-8222-222222222222",
+          name: file.name,
+          mimeType: "image/png",
+          size: file.size,
+        }),
+      );
+    renderChat();
+    stream.push([snapshot()]);
+
+    await user.upload(
+      screen.getByLabelText("Files to attach"),
+      new File(["notes"], "notes.txt", { type: "text/plain" }),
+    );
+    const files = screen.getByRole("list", { name: "Files to send" });
+    expect(within(files).getByText("notes.txt")).toBeVisible();
+    expect(within(files).getByText("Uploading")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+
+    await user.click(screen.getByLabelText("Your message"));
+    await user.paste({
+      files: [new File(["png"], "shot.png", { type: "image/png" })],
+      getData: () => "",
+    } as unknown as DataTransfer);
+    expect(await within(files).findByText("shot.png")).toBeVisible();
+    finish();
+    await vi.waitFor(() => {
+      expect(screen.getByRole("button", { name: "Send" })).toBeEnabled();
+    });
+
+    await user.click(screen.getByRole("button", { name: "Send" }));
+
+    expect(api.send).toHaveBeenCalledWith({
+      agentId: LEAD_ID,
+      content: "",
+      requestId: expect.any(String) as string,
+      attachmentIds: [
+        "11111111-1111-4111-8111-111111111111",
+        "22222222-2222-4222-8222-222222222222",
+      ],
+    });
+    expect(screen.queryByRole("list", { name: "Files to send" })).toBeNull();
+    const conversation = screen.getByRole("list", { name: "Conversation" });
+    expect(
+      within(conversation).getByRole("img", { name: "shot.png" }),
+    ).toHaveAttribute(
+      "src",
+      "/api/attachments/22222222-2222-4222-8222-222222222222",
+    );
+    expect(
+      within(conversation).getByRole("link", { name: /notes\.txt/ }),
+    ).toHaveAttribute(
+      "href",
+      "/api/attachments/11111111-1111-4111-8111-111111111111",
+    );
+  });
+
+  it("refuses files over the size limit and lets a failed upload be removed", async () => {
+    const user = userEvent.setup();
+    fake.client.attachments.upload.mockRejectedValue(new Error("offline"));
+    renderChat();
+    stream.push([snapshot()]);
+    const big = new File(["x"], "big.bin");
+    Object.defineProperty(big, "size", { value: 26 * 1024 * 1024 });
+
+    await user.upload(screen.getByLabelText("Files to attach"), big);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "a file can be at most 25 MB",
+    );
+    expect(fake.client.attachments.upload).not.toHaveBeenCalled();
+
+    await user.upload(
+      screen.getByLabelText("Files to attach"),
+      new File(["x"], "small.txt"),
+    );
+    expect(await screen.findByText("Upload failed")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Remove small.txt" }));
+    expect(screen.getByRole("button", { name: "Send" })).toBeEnabled();
   });
 
   it("adds a new line with Shift+Enter", async () => {
