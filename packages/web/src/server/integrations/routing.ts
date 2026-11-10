@@ -23,6 +23,29 @@ export type Route =
   | { type: "not owned" }
   | { type: "no receiver" };
 
+export function ownerChain(event: {
+  objectRef: string;
+  parentRef?: string;
+  ancestorRefs?: string[];
+}): string[] {
+  return [
+    event.objectRef,
+    ...(event.parentRef === undefined ? [] : [event.parentRef]),
+    ...(event.ancestorRefs ?? []),
+  ];
+}
+
+export function nearestOwner(
+  chain: readonly string[],
+  owners: readonly { objectRef: string; agentId: string }[],
+): string | undefined {
+  for (const ref of chain) {
+    const owner = owners.find((row) => row.objectRef === ref);
+    if (owner !== undefined) return owner.agentId;
+  }
+  return undefined;
+}
+
 export function routeEvent(input: RouteInput): Route {
   const fallback = (): Route => {
     const agentId =

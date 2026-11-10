@@ -2,6 +2,7 @@ import * as z from "zod";
 
 import {
   ExternalUser,
+  INTEGRATION_ANCESTORS_MAX,
   INTEGRATION_EVENTS_MAX,
   INTEGRATION_FIELD_MAX_LENGTH,
 } from "@/definitions/integration.defn";
@@ -19,6 +20,7 @@ const InboundEventSchema = z.strictObject({
   externalUser: z.strictObject(ExternalUser.shape),
   objectRef: Field,
   parentRef: Field.exactOptional(),
+  ancestorRefs: z.array(Field).max(INTEGRATION_ANCESTORS_MAX).exactOptional(),
   kind: Field,
   text: z.string().trim().min(1).max(TRIGGER_MESSAGE_MAX_LENGTH),
   mention: z.boolean().exactOptional(),
@@ -52,7 +54,7 @@ export function parseInboundResult(value: unknown): InboundResult {
       const issue = parsed.error.issues[0];
       const path = issue?.path.map(String).join(".") ?? "";
       throw new HandlerError(
-        `events[${String(index)}]${path === "" ? "" : `.${path}`}: ${issue?.message ?? "invalid"}. An event has only externalUser { id, handle?, displayName? }, objectRef, parentRef?, kind, text, mention? and ownedOnly?; the server chooses who receives it.`,
+        `events[${String(index)}]${path === "" ? "" : `.${path}`}: ${issue?.message ?? "invalid"}. An event has only externalUser { id, handle?, displayName? }, objectRef, parentRef?, ancestorRefs?, kind, text, mention? and ownedOnly?; the server chooses who receives it.`,
       );
     }
     return parsed.data;

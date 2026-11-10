@@ -5,6 +5,7 @@ import { SecretKey } from "@/definitions/secret.defn";
 
 export const INTEGRATION_FIELD_MAX_LENGTH = 200;
 export const INTEGRATION_EVENTS_MAX = 100;
+export const INTEGRATION_ANCESTORS_MAX = 20;
 
 const Field = z.string().trim().min(1).max(INTEGRATION_FIELD_MAX_LENGTH);
 

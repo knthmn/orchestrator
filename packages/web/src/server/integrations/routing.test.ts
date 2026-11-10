@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { type RouteInput, routeEvent } from "./routing";
+import {
+  nearestOwner,
+  ownerChain,
+  type RouteInput,
+  routeEvent,
+} from "./routing";
 
 const scopes = [
   { id: "root", parentId: null, defaultAgentId: "lead" },
@@ -118,5 +123,39 @@ describe("routeEvent", () => {
         },
       }),
     ).toEqual({ type: "not owned" });
+  });
+});
+
+describe("nearestOwner", () => {
+  const owners = [
+    { objectRef: "page:top", agentId: "lead" },
+    { objectRef: "page:mid", agentId: "dev" },
+    { objectRef: "discussion:own", agentId: "helper" },
+  ];
+
+  it("takes the owner of the object, then of its parent and ancestors in order", () => {
+    const chain = (
+      objectRef: string,
+      parentRef?: string,
+      ancestorRefs?: string[],
+    ) =>
+      nearestOwner(
+        ownerChain({
+          objectRef,
+          ...(parentRef === undefined ? {} : { parentRef }),
+          ...(ancestorRefs === undefined ? {} : { ancestorRefs }),
+        }),
+        owners,
+      );
+    expect(chain("discussion:own", "page:mid", ["page:top"])).toBe("helper");
+    expect(chain("discussion:new", "page:mid", ["page:top"])).toBe("dev");
+    expect(chain("discussion:new", "page:sub", ["page:x", "page:top"])).toBe(
+      "lead",
+    );
+    expect(chain("discussion:new", "page:sub", ["page:mid", "page:top"])).toBe(
+      "dev",
+    );
+    expect(chain("discussion:new", "page:sub", ["page:x"])).toBeUndefined();
+    expect(chain("discussion:new")).toBeUndefined();
   });
 });

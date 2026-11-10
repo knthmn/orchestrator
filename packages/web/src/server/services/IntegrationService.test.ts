@@ -592,11 +592,19 @@ describe("IntegrationService", () => {
         scopeId: team.id,
       })
     )._unsafeUnwrap();
-    await cradle.database.insert(integrationObjectTable).values({
-      integrationId: integration.id,
-      objectRef: "post-1",
-      agentId: dev.id,
-    });
+    await cradle.database.insert(integrationObjectTable).values([
+      { integrationId: integration.id, objectRef: "post-1", agentId: dev.id },
+      {
+        integrationId: integration.id,
+        objectRef: "page-top",
+        agentId: helper.id,
+      },
+      {
+        integrationId: integration.id,
+        objectRef: "thread-3",
+        agentId: helper.id,
+      },
+    ]);
     expect((await identify(cradle, "u1"))._unsafeUnwrap()).toEqual({
       kind: "fake",
       externalUserId: "u1",
@@ -645,11 +653,31 @@ describe("IntegrationService", () => {
         event("thread-1", { parentRef: "post-1" }),
         event("page-10", { ownedOnly: true }),
         event("post-1", { ownedOnly: true }),
+        event("thread-2", {
+          parentRef: "page-sub",
+          ancestorRefs: ["page-mid", "post-1", "page-top"],
+        }),
+        event("thread-3", { parentRef: "post-1" }),
+        event("thread-4", {
+          parentRef: "page-x",
+          ancestorRefs: ["page-y", "page-z"],
+        }),
+        event("thread-5", { ancestorRefs: ["page-mid", "page-top"] }),
+        event("thread-6", {
+          parentRef: "page-sub",
+          ancestorRefs: ["post-1"],
+          externalUser: { id: "u2" },
+        }),
       ],
     });
-    expect(await received(dev.id)).toEqual(["post-1", "thread-1", "post-1"]);
-    expect(await received(lead.id)).toEqual(["page-9", "post-1"]);
-    expect(await received(helper.id)).toEqual([]);
+    expect(await received(dev.id)).toEqual([
+      "post-1",
+      "thread-1",
+      "post-1",
+      "thread-2",
+    ]);
+    expect(await received(lead.id)).toEqual(["page-9", "post-1", "thread-4"]);
+    expect(await received(helper.id)).toEqual(["thread-3", "thread-5"]);
     const [run] = await cradle.triggers.runs(
       (await webhook(cradle)).triggerId ?? "",
       1,
@@ -674,8 +702,17 @@ describe("IntegrationService", () => {
         event("post-1", { externalUser: { id: "u2" } }),
       ],
     });
-    expect(await received(helper.id)).toEqual(["post-1"]);
-    expect(await received(lead.id)).toEqual(["page-9", "post-1", "post-1"]);
+    expect(await received(helper.id)).toEqual([
+      "thread-3",
+      "thread-5",
+      "post-1",
+    ]);
+    expect(await received(lead.id)).toEqual([
+      "page-9",
+      "post-1",
+      "thread-4",
+      "post-1",
+    ]);
 
     await cradle.agents.revive(dev.id);
     await receive({ secret: "org-token", events: [event("post-1")] });
@@ -683,6 +720,7 @@ describe("IntegrationService", () => {
       "post-1",
       "thread-1",
       "post-1",
+      "thread-2",
       "post-1",
     ]);
   });

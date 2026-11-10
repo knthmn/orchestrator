@@ -27,6 +27,12 @@ const PAGE = "11111111-2222-3333-4444-555555555555";
 const OTHER_PAGE = "99999999-2222-3333-4444-555555555555";
 const DISCUSSION = "dddddddd-0000-0000-0000-000000000001";
 const NEW_DISCUSSION = "dddddddd-0000-0000-0000-000000000002";
+const OTHER_DISCUSSION = "dddddddd-0000-0000-0000-000000000003";
+const LAST_DISCUSSION = "dddddddd-0000-0000-0000-000000000004";
+const BLOCK = "b10c0000-0000-0000-0000-000000000001";
+const MID_PAGE = "22222222-2222-3333-4444-555555555555";
+const DATABASE = "dbdbdbdb-0000-0000-0000-000000000001";
+const TOP_PAGE = "33333333-2222-3333-4444-555555555555";
 const SIGNING = "secret_verification";
 
 type Call = { method: string; path: string; body: unknown };
@@ -37,10 +43,12 @@ describe("notion integration", () => {
   const calls: Call[] = [];
   let comments: Record<string, unknown> = {};
   let markdown = "# Plan";
+  let parents: Record<string, unknown> = {};
 
   afterEach(async () => {
     calls.length = 0;
     comments = {};
+    parents = {};
     markdown = "# Plan";
     await Promise.all(processes.splice(0).map((process) => process.close()));
     const { database } = getContainer().cradle;
@@ -98,9 +106,23 @@ describe("notion integration", () => {
     if (path === `/pages/${PAGE}/markdown?markdown_version=v2`) {
       return json({ markdown, truncated: false });
     }
+    if (
+      (path.startsWith("/blocks/") || path.startsWith("/databases/")) &&
+      method === "GET"
+    ) {
+      const id = path.split("/")[2] ?? "";
+      if (parents[id] === "error") return json({ message: "busy" }, 500);
+      return parents[id] === undefined
+        ? json({ message: "not found" }, 404)
+        : json({ id, parent: parents[id] });
+    }
     if (path.startsWith("/pages/") && method === "GET") {
       return json({
         id: path.slice(7),
+        parent: parents[path.slice(7)] ?? {
+          type: "workspace",
+          workspace: true,
+        },
         url: "https://www.notion.so/plan",
         properties: {
           Name: { type: "title", title: [{ plain_text: "Plan" }] },
@@ -213,11 +235,17 @@ describe("notion integration", () => {
         : [],
     );
 
-  const commentEvent = (id: string, authorType = "person") => ({
+  const commentEvent = (id: string, authorType = "person", page = PAGE) => ({
     type: "comment.created",
     entity: { id, type: "comment" },
     authors: [{ id: authorType === "bot" ? BOT : ANN, type: authorType }],
-    data: { page_id: PAGE, parent: { id: PAGE, type: "page" } },
+    data: { page_id: page, parent: { id: page, type: "page" } },
+  });
+
+  const annComment = (discussion: string, text: string) => ({
+    discussion_id: discussion,
+    created_by: { id: ANN },
+    rich_text: [{ type: "text", plain_text: text }],
   });
 
   it("accepts only page and discussion references as objects", () => {
@@ -405,6 +433,165 @@ describe("notion integration", () => {
           ),
         ),
     ).toEqual([{ agentId: dev.id }]);
+  });
+
+  it("wakes the owner of the nearest owned page above an unowned thread", async () => {
+    const cradle = newProcess();
+    const { lead, dev, integration, receive } = await setup(cradle);
+    await identifyAnn(cradle);
+    await receive({ verification_token: SIGNING }, "");
+    parents = {
+      [PAGE]: { type: "block_id", block_id: BLOCK },
+      [BLOCK]: { type: "page_id", page_id: MID_PAGE },
+      [MID_PAGE]: {
+        type: "data_source_id",
+        data_source_id: "dsdsdsds-0000-0000-0000-000000000001",
+        database_id: DATABASE,
+      },
+      [DATABASE]: { type: "page_id", page_id: TOP_PAGE },
+    };
+    comments = {
+      c1: annComment(DISCUSSION, "First"),
+      c2: annComment(DISCUSSION, "Second"),
+      c3: annComment(OTHER_DISCUSSION, "Elsewhere"),
+      c4: annComment(NEW_DISCUSSION, "Nearer"),
+      c5: annComment(LAST_DISCUSSION, "Despite errors"),
+    };
+    (
+      await cradle.integrations.claim(dev, "notion", `page:${TOP_PAGE}`)
+    )._unsafeUnwrap();
+
+    await receive(commentEvent("c1"));
+    expect(calls.map((call) => call.path)).toEqual(
+      expect.arrayContaining([
+        `/blocks/${BLOCK}`,
+        `/pages/${MID_PAGE}`,
+        `/databases/${DATABASE}`,
+        `/pages/${TOP_PAGE}`,
+      ]),
+    );
+    await receive(commentEvent("c3", "person", OTHER_PAGE));
+    expect(
+      (await received(cradle, dev.id)).map((message) => message.objectRef),
+    ).toEqual([`discussion:${DISCUSSION}`]);
+    expect(
+      (await received(cradle, lead.id)).map((message) => message.objectRef),
+    ).toEqual([`discussion:${OTHER_DISCUSSION}`]);
+
+    await cradle.integrations.callTool(lead, "notion", "comment", {
+      discussion: `discussion:${DISCUSSION}`,
+      body: "I take this",
+    });
+    await cradle.integrations.callTool(dev, "notion", "comment", {
+      discussion: `discussion:${DISCUSSION}`,
+      body: "Mine",
+    });
+    expect(
+      await cradle.integrations.owner(
+        integration.id,
+        `discussion:${DISCUSSION}`,
+      ),
+    ).toMatchObject({ agentId: lead.id });
+    await receive(commentEvent("c2"));
+    expect(
+      (await received(cradle, lead.id)).map((message) => message.content),
+    ).toEqual([
+      expect.stringContaining("Elsewhere"),
+      expect.stringContaining("Second"),
+    ]);
+    expect(await received(cradle, dev.id)).toHaveLength(1);
+
+    const writer = (
+      await cradle.agents.create({
+        name: "Writer",
+        role: "",
+        instructions: "",
+        tier: "medium",
+        scopeId: dev.scopeId,
+      })
+    )._unsafeUnwrap();
+    (
+      await cradle.integrations.claim(writer, "notion", `page:${MID_PAGE}`)
+    )._unsafeUnwrap();
+    await receive(commentEvent("c4"));
+    expect(
+      (await received(cradle, writer.id)).map((message) => message.objectRef),
+    ).toEqual([`discussion:${NEW_DISCUSSION}`]);
+    expect(await received(cradle, dev.id)).toHaveLength(1);
+
+    parents[DATABASE] = "error";
+    await receive(commentEvent("c5"));
+    expect(
+      (await received(cradle, writer.id)).map((message) => message.objectRef),
+    ).toEqual([
+      `discussion:${NEW_DISCUSSION}`,
+      `discussion:${LAST_DISCUSSION}`,
+    ]);
+  });
+
+  it("gives a thread to the agent that replies in it", async () => {
+    const cradle = newProcess();
+    const { lead, dev, integration, receive } = await setup(cradle);
+    await identifyAnn(cradle);
+    await receive({ verification_token: SIGNING }, "");
+    comments = { c1: annComment(DISCUSSION, "Later") };
+
+    const replied = await cradle.integrations.callTool(
+      dev,
+      "notion",
+      "comment",
+      {
+        discussion: DISCUSSION,
+        body: "On it",
+      },
+    );
+    expect(replied._unsafeUnwrap().owned).toEqual([`discussion:${DISCUSSION}`]);
+    await receive(commentEvent("c1"));
+    expect(
+      (await received(cradle, dev.id)).map((message) => message.objectRef),
+    ).toEqual([`discussion:${DISCUSSION}`]);
+    expect(await received(cradle, lead.id)).toEqual([]);
+
+    const taken = await cradle.integrations.callTool(
+      lead,
+      "notion",
+      "comment",
+      {
+        discussion: DISCUSSION,
+        body: "Me too",
+      },
+    );
+    expect(taken._unsafeUnwrap().owned).toEqual([]);
+    const before = await cradle.integrations.owner(
+      integration.id,
+      `discussion:${DISCUSSION}`,
+    );
+    expect(before).toMatchObject({ agentId: dev.id });
+
+    const again = await cradle.integrations.callTool(dev, "notion", "comment", {
+      discussion: DISCUSSION,
+      body: "Still on it",
+    });
+    expect(again._unsafeUnwrap().owned).toEqual([`discussion:${DISCUSSION}`]);
+    const renewed = await cradle.integrations.owner(
+      integration.id,
+      `discussion:${DISCUSSION}`,
+    );
+    expect(renewed?.ownedAt.getTime()).toBeGreaterThan(
+      before?.ownedAt.getTime() ?? Infinity,
+    );
+
+    await cradle.agents.archive(dev.id);
+    const after = await cradle.integrations.callTool(
+      lead,
+      "notion",
+      "comment",
+      {
+        discussion: DISCUSSION,
+        body: "Taking over",
+      },
+    );
+    expect(after._unsafeUnwrap().owned).toEqual([`discussion:${DISCUSSION}`]);
   });
 
   it("reads and edits pages", async () => {

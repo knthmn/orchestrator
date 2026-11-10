@@ -1,6 +1,17 @@
 import { randomUUID } from "node:crypto";
 
-import { and, asc, desc, eq, inArray, isNull, ne, or } from "drizzle-orm";
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  inArray,
+  isNull,
+  ne,
+  notExists,
+  or,
+  sql,
+} from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { err, ok, type Result } from "neverthrow";
 
@@ -24,7 +35,12 @@ import {
 import { secretTable } from "@/server/database/secret.schema";
 import type { InboundEvent } from "@/server/integrations/inbound";
 import { type IntegrationKind, toolName } from "@/server/integrations/kinds";
-import { type Route, routeEvent } from "@/server/integrations/routing";
+import {
+  nearestOwner,
+  ownerChain,
+  type Route,
+  routeEvent,
+} from "@/server/integrations/routing";
 import type { AgentRow } from "@/server/services/AgentService";
 import {
   type TriggerIntegration,
@@ -521,10 +537,13 @@ export class IntegrationService {
         ),
       );
     }
-    const owned = outcome.value.owned.filter(
-      (ref) => ref !== "" && ref.length <= INTEGRATION_FIELD_MAX_LENGTH,
+    const owned = await this.#ownUnlessActive(
+      integration.id,
+      outcome.value.owned.filter(
+        (ref) => ref !== "" && ref.length <= INTEGRATION_FIELD_MAX_LENGTH,
+      ),
+      agent.id,
     );
-    await this.#own(integration.id, owned, agent.id);
     const result = JSON.parse(
       redact(JSON.stringify(outcome.value.result ?? null)),
     ) as unknown;
@@ -637,13 +656,7 @@ export class IntegrationService {
   ): Promise<RoutedEvent[]> {
     if (events.length === 0) return [];
     const userIds = unique(events.map((event) => event.externalUser.id));
-    const refs = unique(
-      events.flatMap((event) =>
-        event.parentRef === undefined
-          ? [event.objectRef]
-          : [event.objectRef, event.parentRef],
-      ),
-    );
+    const refs = unique(events.flatMap(ownerChain));
     const [identities, owners, scopes] = await Promise.all([
       this.deps.database
         .select({
@@ -683,13 +696,7 @@ export class IntegrationService {
       const identity = identities.find(
         (row) => row.externalUserId === event.externalUser.id,
       );
-      const ownerId = (
-        owners.find((row) => row.objectRef === event.objectRef) ??
-        owners.find(
-          (row) =>
-            event.parentRef !== undefined && row.objectRef === event.parentRef,
-        )
-      )?.agentId;
+      const ownerId = nearestOwner(ownerChain(event), owners);
       const route = routeEvent({
         integration,
         known: identity !== undefined,
@@ -879,6 +886,45 @@ export class IntegrationService {
         set: { agentId, ownedAt: now },
       });
     return now;
+  }
+
+  async #ownUnlessActive(
+    integrationId: string,
+    refs: string[],
+    agentId: string,
+  ): Promise<string[]> {
+    if (refs.length === 0) return [];
+    const now = new Date();
+    const activeOwner = this.deps.database
+      .select({ id: agentTable.id })
+      .from(agentTable)
+      .where(
+        and(
+          eq(agentTable.id, integrationObjectTable.agentId),
+          isNull(agentTable.archivedAt),
+        ),
+      );
+    const rows = await this.deps.database
+      .insert(integrationObjectTable)
+      .values(
+        refs.map((objectRef) => ({
+          integrationId,
+          objectRef,
+          agentId,
+          ownedAt: now,
+        })),
+      )
+      .onConflictDoUpdate({
+        target: [
+          integrationObjectTable.integrationId,
+          integrationObjectTable.objectRef,
+        ],
+        set: { agentId, ownedAt: now },
+        setWhere: sql`${eq(integrationObjectTable.agentId, agentId)} or ${notExists(activeOwner)}`,
+      })
+      .returning({ objectRef: integrationObjectTable.objectRef });
+    const owned = new Set(rows.map((row) => row.objectRef));
+    return refs.filter((ref) => owned.has(ref));
   }
 
   async #credentialId(

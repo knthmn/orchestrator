@@ -80,6 +80,7 @@ function propertyText(property) {
 `;
 
 const HANDLER = String.raw`${HELPERS}
+const ANCESTOR_STEPS_MAX = 12;
 const PAGE_VERBS = {
   "page.created": "created",
   "page.content_updated": "edited",
@@ -137,6 +138,25 @@ async function handle(event, integration) {
       throw error;
     }
   };
+  const ancestors = async (start) => {
+    const refs = [];
+    let parent = start?.parent;
+    for (let step = 0; step < ANCESTOR_STEPS_MAX && parent; step++) {
+      let path;
+      if (parent.type === "page_id") {
+        refs.push("page:" + parent.page_id);
+        path = "/pages/" + parent.page_id;
+      } else if (parent.type === "block_id") {
+        path = "/blocks/" + parent.block_id;
+      } else if (parent.database_id) {
+        path = "/databases/" + parent.database_id;
+      } else {
+        break;
+      }
+      try { parent = (await api(token, "GET", path))?.parent; } catch { break; }
+    }
+    return refs;
+  };
   const displayName = await userName(person.id);
   const externalUser = { id: person.id, ...(displayName === "" ? {} : { displayName }) };
   const who = displayName === "" ? "Someone" : displayName;
@@ -151,11 +171,13 @@ async function handle(event, integration) {
     const parent = pageId ? await page(pageId) : null;
     const mention = (comment.rich_text ?? []).some((item) => item.type === "mention" && item.mention?.type === "user" && item.mention.user?.id === state.botId);
     const where = parent === null ? "" : "\n\nOn page " + (titleOf(parent) || "(untitled)") + " " + parent.url;
+    const ancestorRefs = await ancestors(parent);
     return {
       events: [{
         externalUser,
         objectRef: "discussion:" + comment.discussion_id,
         ...(pageId ? { parentRef: "page:" + pageId } : {}),
+        ...(ancestorRefs.length > 0 ? { ancestorRefs } : {}),
         kind: "comment",
         text: (plainText(comment.rich_text) || "(empty comment)") + where,
         ...(mention ? { mention: true } : {}),
@@ -223,7 +245,7 @@ export const notionKind: IntegrationKind = {
     {
       name: "comment",
       description:
-        "Comment on a Notion page, or reply in a discussion. A comment on a page starts a discussion that you own, so replies to it wake you. Give exactly one of page or discussion.",
+        "Comment on a Notion page, or reply in a discussion. You own the discussion afterwards, so replies to it wake you, unless another active agent owns it. Give exactly one of page or discussion.",
       parameters: Type.Object({
         page: Type.Optional(PAGE_PARAM),
         discussion: Type.Optional(
@@ -249,7 +271,7 @@ async function call(args, ctx) {
   const target = onPage ? { parent: { page_id: notionId(args.page, "page") } } : { discussion_id: notionId(args.discussion, "discussion") };
   const comment = await api(ctx.credential, "POST", "/comments", { ...target, markdown, markdown_version: "v2" });
   const discussion = "discussion:" + notionId(comment.discussion_id, "discussion");
-  if (onPage) ctx.own(discussion);
+  ctx.own(discussion);
   return {
     comment: comment.id,
     discussion,

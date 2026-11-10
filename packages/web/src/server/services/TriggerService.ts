@@ -992,7 +992,12 @@ export class TriggerService {
         log.push({ type: "dropped", to: agent.slug, reason: "archived" });
         continue;
       }
-      const { text, ownedOnly: _ownedOnly, ...external } = event;
+      const {
+        text,
+        ownedOnly: _ownedOnly,
+        ancestorRefs: _ancestorRefs,
+        ...external
+      } = event;
       messages.push({
         to: agent.slug,
         agentId: agent.id,
