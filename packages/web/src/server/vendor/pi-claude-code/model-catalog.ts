@@ -16,7 +16,6 @@ export interface DiscoveredClaudeModel {
   supportsAdaptiveThinking?: boolean;
   supportsFastMode?: boolean;
   supportsAutoMode?: boolean;
-  supportsThinkingOff?: boolean;
 }
 
 // Pi exposes providers/all to extensions, but not individual generated model files.
@@ -26,6 +25,7 @@ const BUILTIN_ANTHROPIC_MODELS: Record<string, Model<"anthropic-messages">> = Ob
 const NATIVE_ROUTE_BY_ID = new Map<string, string>();
 const NATIVE_TOOL_CHANGES_BY_ID = new Map<string, boolean>();
 const ADAPTIVE_THINKING_BY_ID = new Map<string, boolean>();
+const DISABLED_THINKING_BY_ID = new Map<string, boolean>();
 
 // Every model Claude Code 2.1.309 reports through discoverClaudeModels, in its
 // order. Used until discovery runs, and by apps that never run it, so model IDs
@@ -41,7 +41,6 @@ const FALLBACK_DISCOVERY: DiscoveredClaudeModel[] = [
     supportsAdaptiveThinking: true,
     supportsFastMode: true,
     supportsAutoMode: true,
-    supportsThinkingOff: false,
   },
   {
     value: "opus",
@@ -53,7 +52,6 @@ const FALLBACK_DISCOVERY: DiscoveredClaudeModel[] = [
     supportsAdaptiveThinking: true,
     supportsFastMode: true,
     supportsAutoMode: true,
-    supportsThinkingOff: false,
   },
   {
     value: "fable",
@@ -64,7 +62,6 @@ const FALLBACK_DISCOVERY: DiscoveredClaudeModel[] = [
     supportedEffortLevels: ["low", "medium", "high", "xhigh", "max"],
     supportsAdaptiveThinking: true,
     supportsAutoMode: true,
-    supportsThinkingOff: false,
   },
   {
     value: "sonnet",
@@ -75,7 +72,6 @@ const FALLBACK_DISCOVERY: DiscoveredClaudeModel[] = [
     supportedEffortLevels: ["low", "medium", "high", "xhigh", "max"],
     supportsAdaptiveThinking: true,
     supportsAutoMode: true,
-    supportsThinkingOff: false,
   },
   {
     value: "haiku",
@@ -86,14 +82,12 @@ const FALLBACK_DISCOVERY: DiscoveredClaudeModel[] = [
     supportedEffortLevels: ["low", "medium", "high", "xhigh", "max"],
     supportsAdaptiveThinking: true,
     supportsAutoMode: true,
-    supportsThinkingOff: false,
   },
   {
     value: "claude-haiku-4-5-20251001",
     resolvedModel: "claude-haiku-4-5-20251001",
     displayName: "Haiku 4.5",
     description: "Fastest for quick answers",
-    supportsThinkingOff: true,
   },
   {
     value: "claude-sonnet-5",
@@ -104,7 +98,6 @@ const FALLBACK_DISCOVERY: DiscoveredClaudeModel[] = [
     supportedEffortLevels: ["low", "medium", "high", "xhigh", "max"],
     supportsAdaptiveThinking: true,
     supportsAutoMode: true,
-    supportsThinkingOff: true,
   },
   {
     value: "claude-opus-5",
@@ -116,7 +109,6 @@ const FALLBACK_DISCOVERY: DiscoveredClaudeModel[] = [
     supportsAdaptiveThinking: true,
     supportsFastMode: true,
     supportsAutoMode: true,
-    supportsThinkingOff: true,
   },
   {
     value: "claude-fable-5",
@@ -127,7 +119,6 @@ const FALLBACK_DISCOVERY: DiscoveredClaudeModel[] = [
     supportedEffortLevels: ["low", "medium", "high", "xhigh", "max"],
     supportsAdaptiveThinking: true,
     supportsAutoMode: true,
-    supportsThinkingOff: false,
   },
   {
     value: "claude-opus-4-8",
@@ -139,7 +130,6 @@ const FALLBACK_DISCOVERY: DiscoveredClaudeModel[] = [
     supportsAdaptiveThinking: true,
     supportsFastMode: true,
     supportsAutoMode: true,
-    supportsThinkingOff: true,
   },
   {
     value: "claude-opus-4-7",
@@ -150,7 +140,6 @@ const FALLBACK_DISCOVERY: DiscoveredClaudeModel[] = [
     supportedEffortLevels: ["low", "medium", "high", "xhigh", "max"],
     supportsAdaptiveThinking: true,
     supportsAutoMode: true,
-    supportsThinkingOff: true,
   },
   {
     value: "claude-opus-4-6",
@@ -161,7 +150,6 @@ const FALLBACK_DISCOVERY: DiscoveredClaudeModel[] = [
     supportedEffortLevels: ["low", "medium", "high", "max"],
     supportsAdaptiveThinking: true,
     supportsAutoMode: true,
-    supportsThinkingOff: true,
   },
   {
     value: "claude-sonnet-4-6",
@@ -172,7 +160,6 @@ const FALLBACK_DISCOVERY: DiscoveredClaudeModel[] = [
     supportedEffortLevels: ["low", "medium", "high", "max"],
     supportsAdaptiveThinking: true,
     supportsAutoMode: true,
-    supportsThinkingOff: true,
   },
 ];
 
@@ -239,14 +226,13 @@ export function modelFromDiscovery(info: DiscoveredClaudeModel): ClaudeCodeModel
   NATIVE_ROUTE_BY_ID.set(id, info.value);
   NATIVE_TOOL_CHANGES_BY_ID.set(id, builtin?.compat?.supportsMidConvoToolChanges === true);
   ADAPTIVE_THINKING_BY_ID.set(id, info.supportsAdaptiveThinking === true);
-  const model = builtin ? fromBuiltin(info, id, builtin) : fallbackModel(info, id);
-  // pi-ai's built-in data says whether the API accepts thinking.type.disabled.
-  // Claude Code reports supportsThinkingOff false even for Haiku 5.5, which
-  // accepts it, so its flag only decides for models pi-ai does not know.
-  if (!builtin && info.supportsThinkingOff === false) {
-    model.thinkingLevelMap = { ...model.thinkingLevelMap, off: null };
-  }
-  return model;
+  DISABLED_THINKING_BY_ID.set(
+    id,
+    // Pi marks models that reject `thinking.type: disabled` with `off: null`. Unknown
+    // adaptive models are assumed to be newer and therefore unable to disable thinking.
+    builtin ? builtin.thinkingLevelMap?.off !== null : info.supportsAdaptiveThinking !== true,
+  );
+  return builtin ? fromBuiltin(info, id, builtin) : fallbackModel(info, id);
 }
 
 export const CLAUDE_CODE_MODELS: ClaudeCodeModel[] = FALLBACK_DISCOVERY.map(modelFromDiscovery);
@@ -268,6 +254,15 @@ function canonicalRoute(model: string): string {
 export function supportsAdaptiveThinking(model: string): boolean {
   const canonical = canonicalRoute(model);
   return ADAPTIVE_THINKING_BY_ID.get(model) ?? ADAPTIVE_THINKING_BY_ID.get(canonical) ?? true;
+}
+
+/** Whether the API accepts `thinking: { type: "disabled" }` for this model. */
+export function supportsDisabledThinking(model: string): boolean {
+  const canonical = canonicalRoute(model);
+  const known = DISABLED_THINKING_BY_ID.get(model) ?? DISABLED_THINKING_BY_ID.get(canonical);
+  if (known !== undefined) return known;
+  const builtin = BUILTIN_ANTHROPIC_MODELS[canonical];
+  return builtin ? builtin.thinkingLevelMap?.off !== null : !supportsAdaptiveThinking(model);
 }
 
 /** Whether Anthropic currently accepts native mid-conversation tool blocks for this route. */

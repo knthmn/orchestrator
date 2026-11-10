@@ -112,6 +112,7 @@ describe("ModelProvidersService", () => {
     const dataDir = getContainer().resolve("dataDir");
     expect(work?.env["CLAUDE_CODE_OAUTH_TOKEN"]).toBe("sk-ant-oat01-work");
     expect(work?.env["CLAUDE_CONFIG_DIR"]).toBe(join(dataDir, "claude", WORK));
+    expect(work?.env["CLAUDE_CODE_ENTRYPOINT"]).toBe("pi-agent");
     expect(home?.env["CLAUDE_CODE_OAUTH_TOKEN"]).toBe("sk-ant-oat01-home");
     expect(home?.env["CLAUDE_CONFIG_DIR"]).toMatch(
       /\/claude\/conn-home00000000$/,
@@ -178,14 +179,17 @@ describe("ModelProvidersService", () => {
     expect(claude.calls().at(-1)?.systemPrompt).toBe("You are a test agent.");
   });
 
-  it("sends no thinking field when thinking is off on a model that cannot turn it off", async () => {
+  it("uses the lowest adaptive effort when thinking is off on a model that cannot turn it off", async () => {
     const models = await service().models();
     const sonnet = models.getModel(WORK, "claude-sonnet-5-5");
     if (sonnet === undefined) throw new Error("no Sonnet");
 
     await ask(models, sonnet, "Hi");
 
-    expect(claude.calls().at(-1)?.extraBody).not.toHaveProperty("thinking");
+    expect(claude.calls().at(-1)?.extraBody).toMatchObject({
+      thinking: { type: "adaptive" },
+      output_config: { effort: "low" },
+    });
   });
 
   it("turns thinking off on a model that can", async () => {
