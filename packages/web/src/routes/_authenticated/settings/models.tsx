@@ -2,10 +2,8 @@ import { msg } from "@lingui/core/macro";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
-import { ChevronDownIcon } from "lucide-react";
-import { type Ref, useRef, useState } from "react";
+import { useRef, useState } from "react";
 
-import { Button } from "@/components/ui/button";
 import {
   Card,
   CardContent,
@@ -14,22 +12,22 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
-import type {
-  ModelConnectionDto,
-  ModelConnectionId,
+  isOAuthConnectionKind,
+  isProviderKeyConnectionKind,
+  MODEL_CONNECTION_KINDS,
+  type ModelConnectionDto,
+  type ModelConnectionId,
+  type ModelConnectionKind,
 } from "@/definitions/modelConnection.defn";
 import { getI18n } from "@/lib/lingui";
 import { orpc } from "@/lib/orpc";
 
+import { AddConnectionMenu } from "./-models/AddConnectionMenu";
 import { ClaudeCodeMissing } from "./-models/ClaudeCodeMissing";
 import { ConnectionRow } from "./-models/ConnectionRow";
 import { EndpointDialog } from "./-models/EndpointDialog";
 import { ModelTiersCard } from "./-models/ModelTiersCard";
+import { ProviderKeyDialog } from "./-models/ProviderKeyDialog";
 import { RemoveConnectionDialog } from "./-models/RemoveConnectionDialog";
 import { SubscriptionDialog } from "./-models/SubscriptionDialog";
 
@@ -39,8 +37,7 @@ export const Route = createFileRoute("/_authenticated/settings/models")({
 });
 
 type OpenDialog =
-  | { kind: "anthropic"; id: ModelConnectionId | undefined }
-  | { kind: "endpoint"; id: ModelConnectionId | undefined }
+  | { kind: ModelConnectionKind; id: ModelConnectionId | undefined }
   | undefined;
 
 function ModelSettingsPage() {
@@ -84,7 +81,9 @@ function ModelSettingsPage() {
           </p>
           {list.data !== undefined &&
           !list.data.claudeCode.found &&
-          connections.some((item) => item.kind === "anthropic") ? (
+          connections.some(
+            (item) => MODEL_CONNECTION_KINDS[item.kind].requiresClaudeCode,
+          ) ? (
             <ClaudeCodeMissing />
           ) : null}
           {list.isPending ? (
@@ -100,8 +99,9 @@ function ModelSettingsPage() {
           ) : connections.length === 0 ? (
             <p className="text-sm text-muted-foreground">
               <Trans>
-                No provider is connected. Add an Anthropic subscription or an
-                OpenAI-compatible endpoint so that agents can use models.
+                No provider is connected. Add a subscription, a coding plan, an
+                API key or an OpenAI-compatible endpoint so that agents can use
+                models.
               </Trans>
             </p>
           ) : (
@@ -125,24 +125,16 @@ function ModelSettingsPage() {
       </Card>
       <ModelTiersCard />
 
-      {dialog?.kind === "anthropic" ? (
-        <SubscriptionDialog
-          key={dialog.id ?? "new"}
-          connectionId={dialog.id}
-          onClose={() => {
-            setDialog(undefined);
-          }}
-        />
-      ) : null}
-      {dialog?.kind === "endpoint" ? (
-        <EndpointDialog
-          key={dialog.id ?? "new"}
+      {dialog === undefined ? null : (
+        <ConnectionDialog
+          key={`${dialog.kind}:${dialog.id ?? "new"}`}
+          dialog={dialog}
           connection={dialogConnection}
           onClose={() => {
             setDialog(undefined);
           }}
         />
-      ) : null}
+      )}
       {removing === undefined ? null : (
         <RemoveConnectionDialog
           key={removing.id}
@@ -163,35 +155,34 @@ function ModelSettingsPage() {
   );
 }
 
-function AddConnectionMenu({
-  triggerRef,
-  onAdd,
+function ConnectionDialog({
+  dialog,
+  connection,
+  onClose,
 }: {
-  triggerRef: Ref<HTMLButtonElement>;
-  onAdd: (kind: "anthropic" | "endpoint") => void;
+  dialog: { kind: ModelConnectionKind; id: ModelConnectionId | undefined };
+  connection: ModelConnectionDto | undefined;
+  onClose: () => void;
 }) {
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger render={<Button ref={triggerRef} />}>
-        <Trans>Add connection</Trans>
-        <ChevronDownIcon aria-hidden />
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end">
-        <DropdownMenuItem
-          onClick={() => {
-            onAdd("anthropic");
-          }}
-        >
-          <Trans>Anthropic subscription</Trans>
-        </DropdownMenuItem>
-        <DropdownMenuItem
-          onClick={() => {
-            onAdd("endpoint");
-          }}
-        >
-          <Trans>OpenAI-compatible endpoint</Trans>
-        </DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
-  );
+  const kind = dialog.kind;
+  switch (MODEL_CONNECTION_KINDS[kind].editor) {
+    case "subscription":
+      return isOAuthConnectionKind(kind) ? (
+        <SubscriptionDialog
+          kind={kind}
+          connectionId={dialog.id}
+          onClose={onClose}
+        />
+      ) : null;
+    case "providerKey":
+      return isProviderKeyConnectionKind(kind) ? (
+        <ProviderKeyDialog
+          kind={kind}
+          connection={connection}
+          onClose={onClose}
+        />
+      ) : null;
+    case "endpoint":
+      return <EndpointDialog connection={connection} onClose={onClose} />;
+  }
 }

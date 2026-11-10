@@ -1,43 +1,73 @@
-import type { OAuthAuth } from "@earendil-works/pi-ai";
-import { beforeEach, describe, expect, it } from "vite-plus/test";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 
 import type {
-  ModelConnectionId,
-  SubscriptionSignInEvent,
-  SubscriptionSignInInput,
+  LoginOptions,
+  OAuthAuth,
+  OAuthCredential,
+  ProviderAuthInteraction,
+} from "@earendil-works/pi-ai";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vite-plus/test";
+
+import {
+  type ModelConnectionId,
+  type OAuthConnectionKind,
+  SIGN_IN_TIMEOUT_MS,
+  type SubscriptionSignInEvent,
+  type SubscriptionSignInInput,
 } from "@/definitions/modelConnection.defn";
 import { modelConnectionTable } from "@/server/database/models.schema";
 import { useTestDependencies } from "@/server/testUtils";
 
-const fakeOAuth: OAuthAuth = {
-  name: "Fake",
-  async login(interaction) {
-    const method = await interaction.prompt({
-      type: "select",
-      message: "Method",
-      options: [
-        { id: "browser", label: "Browser" },
-        { id: "copy_code", label: "Copy code" },
-      ],
-    });
-    if (method !== "copy_code") throw new Error(`unexpected ${method}`);
-    interaction.notify({ type: "auth_url", url: "https://example.test/auth" });
-    const code = await interaction.prompt({
-      type: "manual_code",
-      message: "Code",
-    });
-    if (code === "bad") throw new Error("invalid_grant");
-    interaction.notify({ type: "progress", message: "Exchanging" });
-    return {
-      type: "oauth",
-      access: `sk-ant-oat01-${code}`,
-      refresh: "refresh",
-      expires: Date.now() + 3_600_000,
-    };
-  },
-  refresh: (credential) => Promise.resolve(credential),
-  toAuth: (credential) => Promise.resolve({ apiKey: credential.access }),
-};
+function oauth(
+  login: (
+    interaction: ProviderAuthInteraction,
+    options?: LoginOptions,
+  ) => Promise<OAuthCredential>,
+): OAuthAuth {
+  return {
+    name: "Fake",
+    login,
+    refresh: (credential) => Promise.resolve(credential),
+    toAuth: (credential) => Promise.resolve({ apiKey: credential.access }),
+  };
+}
+
+function token(access: string): OAuthCredential {
+  return {
+    type: "oauth",
+    access,
+    refresh: "refresh",
+    expires: Date.now() + 3_600_000,
+  };
+}
+
+const anthropicOAuth = oauth(async (interaction) => {
+  const method = await interaction.prompt({
+    type: "select",
+    message: "Method",
+    options: [
+      { id: "browser", label: "Browser" },
+      { id: "copy_code", label: "Copy code" },
+    ],
+  });
+  if (method !== "copy_code") throw new Error(`unexpected ${method}`);
+  interaction.notify({ type: "auth_url", url: "https://example.test/auth" });
+  const code = await interaction.prompt({
+    type: "manual_code",
+    message: "Code",
+  });
+  if (code === "bad") throw new Error("invalid_grant");
+  interaction.notify({ type: "progress", message: "Exchanging" });
+  return token(`sk-ant-oat01-${code}`);
+});
 
 type Run = {
   next: () => Promise<SubscriptionSignInEvent | undefined>;
@@ -48,6 +78,8 @@ describe("SubscriptionSignInService", () => {
   const { getContainer, nukeAppState } = useTestDependencies();
   const service = () => getContainer().resolve("subscriptionSignIn");
   const credentials = () => getContainer().resolve("modelCredentials");
+  const providers = () => getContainer().resolve("modelProviders");
+  let fakes: Partial<Record<OAuthConnectionKind, OAuthAuth>>;
 
   async function start(
     input: SubscriptionSignInInput,
@@ -69,19 +101,54 @@ describe("SubscriptionSignInService", () => {
     return { next, flowId: started.flowId };
   }
 
-  async function untilCode(run: Run) {
+  async function nextPrompt(run: Run) {
+    for (;;) {
+      const event = await run.next();
+      if (event === undefined || event.type === "prompt") return event;
+      if (event.type === "done" || event.type === "failed") {
+        throw new Error(JSON.stringify(event));
+      }
+    }
+  }
+
+  async function untilCode(run: Run): Promise<string> {
     expect(await run.next()).toEqual({
       type: "authUrl",
       url: "https://example.test/auth",
+      instructions: null,
     });
-    expect(await run.next()).toEqual({ type: "codeRequested" });
+    const prompt = await run.next();
+    expect(prompt).toMatchObject({
+      type: "prompt",
+      promptType: "manualCode",
+      message: "Code",
+      placeholder: null,
+      options: null,
+      allowEmpty: false,
+    });
+    if (prompt?.type !== "prompt") throw new Error("no prompt");
+    return prompt.promptId;
+  }
+
+  async function finish(run: Run) {
+    for (;;) {
+      const event = await run.next();
+      if (event === undefined) throw new Error("ended");
+      if (event.type === "done" || event.type === "failed") return event;
+    }
   }
 
   async function signInNew(name: string, code: string) {
-    const run = await start({ mode: "create", name });
-    await untilCode(run);
-    service().answer("user-1", run.flowId, code);
-    expect(await run.next()).toEqual({ type: "progress" });
+    const run = await start({ mode: "create", kind: "anthropic", name });
+    const promptId = await untilCode(run);
+    expect(service().answer("user-1", run.flowId, promptId, code)).toBe(
+      "accepted",
+    );
+    expect(await run.next()).toEqual({ type: "promptClosed", promptId });
+    expect(await run.next()).toEqual({
+      type: "progress",
+      message: "Exchanging",
+    });
     const done = await run.next();
     if (done?.type !== "done") throw new Error(JSON.stringify(done));
     return done.id;
@@ -92,23 +159,39 @@ describe("SubscriptionSignInService", () => {
     return credential?.type === "oauth" ? credential.access : undefined;
   }
 
+  async function rows() {
+    return getContainer()
+      .resolve("database")
+      .select()
+      .from(modelConnectionTable);
+  }
+
   beforeEach(async () => {
     await nukeAppState();
-    await getContainer().resolve("modelProviders").reload();
-    service().oauthFor = () => fakeOAuth;
+    await providers().reload();
+    fakes = { anthropic: anthropicOAuth };
+    service().oauthFor = (kind) => {
+      const fake = fakes[kind];
+      if (fake === undefined) throw new Error(`no fake for ${kind}`);
+      return fake;
+    };
   });
 
   it("creates a connection with the pasted code", async () => {
     const id = await signInNew("Work", "work");
 
-    const { connections: list } = await getContainer()
-      .resolve("modelProviders")
-      .list();
+    const { connections: list } = await providers().list();
     expect(list).toEqual([
-      expect.objectContaining({ id, name: "Work", status: "signedIn" }),
+      expect.objectContaining({
+        id,
+        kind: "anthropic",
+        name: "Work",
+        status: "signedIn",
+        credential: "oauth",
+      }),
     ]);
     expect(await storedAccess(id)).toBe("sk-ant-oat01-work");
-    const models = await getContainer().resolve("modelProviders").models();
+    const models = await providers().models();
     expect(models.getProvider(id)?.name).toBe("Work");
   });
 
@@ -123,49 +206,90 @@ describe("SubscriptionSignInService", () => {
   it("stores nothing when the sign-in is cancelled", async () => {
     const controller = new AbortController();
     const run = await start(
-      { mode: "create", name: "Work" },
+      { mode: "create", kind: "anthropic", name: "Work" },
       { signal: controller.signal },
     );
     await untilCode(run);
 
     controller.abort();
 
-    expect(await run.next()).toMatchObject({
+    expect(await finish(run)).toMatchObject({
       type: "failed",
       reason: "cancelled",
     });
-    expect(
-      await getContainer()
-        .resolve("database")
-        .select()
-        .from(modelConnectionTable),
-    ).toEqual([]);
+    expect(await rows()).toEqual([]);
+  });
+
+  it("expires a pending sign-in without storing credentials", async () => {
+    const controller = new AbortController();
+    const timeout = vi
+      .spyOn(AbortSignal, "timeout")
+      .mockReturnValue(controller.signal);
+    try {
+      const run = await start({
+        mode: "create",
+        kind: "anthropic",
+        name: "Expired",
+      });
+      const promptId = await untilCode(run);
+      expect(timeout).toHaveBeenCalledWith(SIGN_IN_TIMEOUT_MS);
+      controller.abort(new DOMException("Sign-in timed out", "TimeoutError"));
+      expect(await finish(run)).toMatchObject({
+        type: "failed",
+        reason: "cancelled",
+      });
+      expect(service().answer("user-1", run.flowId, promptId, "late")).toBe(
+        "notWaiting",
+      );
+      expect(await rows()).toEqual([]);
+      expect(await credentials().list()).toEqual([]);
+    } finally {
+      timeout.mockRestore();
+    }
   });
 
   it("cancels the first sign-in when the same user starts another", async () => {
-    const first = await start({ mode: "create", name: "A" });
-    await untilCode(first);
+    const first = await start({ mode: "create", kind: "anthropic", name: "A" });
+    const firstPrompt = await untilCode(first);
 
     const second = await start({
       mode: "create",
+      kind: "anthropic",
       name: "B",
     });
 
-    expect(await first.next()).toMatchObject({
+    expect(await finish(first)).toMatchObject({
       type: "failed",
       reason: "cancelled",
     });
-    expect(service().answer("user-1", first.flowId, "a")).toBe(false);
-    await untilCode(second);
-    expect(service().answer("user-1", second.flowId, "b")).toBe(true);
+    expect(service().answer("user-1", first.flowId, firstPrompt, "a")).toBe(
+      "notWaiting",
+    );
+    const secondPrompt = await untilCode(second);
+    expect(service().answer("user-1", second.flowId, secondPrompt, "b")).toBe(
+      "accepted",
+    );
+    expect(service().answer("user-1", second.flowId, secondPrompt, "b")).toBe(
+      "notWaiting",
+    );
   });
 
   it("does not let another user answer", async () => {
-    const run = await start({ mode: "create", name: "A" });
-    await untilCode(run);
+    const run = await start({ mode: "create", kind: "anthropic", name: "A" });
+    const promptId = await untilCode(run);
 
-    expect(service().answer("user-2", run.flowId, "a")).toBe(false);
-    expect(service().answer("user-1", run.flowId, "a")).toBe(true);
+    expect(service().answer("user-2", run.flowId, promptId, "a")).toBe(
+      "notWaiting",
+    );
+    expect(service().answer("user-1", run.flowId, "other", "a")).toBe(
+      "notWaiting",
+    );
+    expect(service().answer("user-1", run.flowId, promptId, "")).toBe(
+      "invalid",
+    );
+    expect(service().answer("user-1", run.flowId, promptId, "a")).toBe(
+      "accepted",
+    );
   });
 
   it("refuses a name that is taken", async () => {
@@ -173,7 +297,7 @@ describe("SubscriptionSignInService", () => {
 
     const generator = service().run(
       "user-1",
-      { mode: "create", name: "WORK" },
+      { mode: "create", kind: "openai", name: "WORK" },
       undefined,
     );
 
@@ -188,11 +312,10 @@ describe("SubscriptionSignInService", () => {
     const home = await signInNew("Home", "home");
 
     const run = await start({ mode: "replace", id: work });
-    await untilCode(run);
-    service().answer("user-1", run.flowId, "work2");
-    await run.next();
+    const promptId = await untilCode(run);
+    service().answer("user-1", run.flowId, promptId, "work2");
 
-    expect(await run.next()).toEqual({ type: "done", id: work });
+    expect(await finish(run)).toEqual({ type: "done", id: work });
     expect(await storedAccess(work)).toBe("sk-ant-oat01-work2");
     expect(await storedAccess(home)).toBe("sk-ant-oat01-home");
   });
@@ -201,10 +324,10 @@ describe("SubscriptionSignInService", () => {
     const work = await signInNew("Work", "work");
 
     const run = await start({ mode: "replace", id: work });
-    await untilCode(run);
-    service().answer("user-1", run.flowId, "bad");
+    const promptId = await untilCode(run);
+    service().answer("user-1", run.flowId, promptId, "bad");
 
-    expect(await run.next()).toEqual({
+    expect(await finish(run)).toEqual({
       type: "failed",
       reason: "failed",
       detail: "invalid_grant",
@@ -212,17 +335,470 @@ describe("SubscriptionSignInService", () => {
     expect(await storedAccess(work)).toBe("sk-ant-oat01-work");
   });
 
+  it("does not restore a connection removed while its sign-in finished", async () => {
+    const work = await signInNew("Work", "work");
+    const run = await start({ mode: "replace", id: work });
+    const promptId = await untilCode(run);
+
+    (await providers().remove(work))._unsafeUnwrap();
+    service().answer("user-1", run.flowId, promptId, "late");
+
+    expect(await finish(run)).toMatchObject({
+      type: "failed",
+      reason: "notFound",
+    });
+    expect(await rows()).toEqual([]);
+    expect(await credentials().read(work)).toBeUndefined();
+  });
+
+  describe("while the credential is stored", () => {
+    let entered: Promise<void>;
+    let release: () => void;
+
+    beforeEach(() => {
+      const store = credentials();
+      const put = store.put.bind(store);
+      let enter = () => {};
+      entered = new Promise((resolve) => {
+        enter = resolve;
+      });
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      vi.spyOn(store, "put").mockImplementation(async (...args) => {
+        enter();
+        await gate;
+        await put(...args);
+      });
+    });
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it("rolls back a new connection when the sign-in is cancelled", async () => {
+      const controller = new AbortController();
+      const run = await start(
+        { mode: "create", kind: "anthropic", name: "Work" },
+        { signal: controller.signal },
+      );
+      const promptId = await untilCode(run);
+      service().answer("user-1", run.flowId, promptId, "work");
+      await entered;
+
+      controller.abort();
+      release();
+
+      expect(await finish(run)).toMatchObject({ reason: "cancelled" });
+      expect(await rows()).toEqual([]);
+    });
+
+    it("keeps the newer credential when an older sign-in is superseded", async () => {
+      vi.restoreAllMocks();
+      const work = await signInNew("Work", "work");
+      const store = credentials();
+      const put = store.put.bind(store);
+      let enter = () => {};
+      entered = new Promise((resolve) => {
+        enter = resolve;
+      });
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      vi.spyOn(store, "put").mockImplementationOnce(async (...args) => {
+        enter();
+        await gate;
+        await put(...args);
+      });
+
+      const older = await start({ mode: "replace", id: work });
+      const olderPrompt = await untilCode(older);
+      service().answer("user-1", older.flowId, olderPrompt, "older");
+      await entered;
+
+      const newer = await start({ mode: "replace", id: work });
+      release();
+      expect(await finish(older)).toMatchObject({ reason: "cancelled" });
+      expect(await storedAccess(work)).toBe("sk-ant-oat01-work");
+
+      const newerPrompt = await untilCode(newer);
+      service().answer("user-1", newer.flowId, newerPrompt, "newer");
+      expect(await finish(newer)).toEqual({ type: "done", id: work });
+      expect(await storedAccess(work)).toBe("sk-ant-oat01-newer");
+    });
+  });
+
+  it("refuses to sign in again to an API-key connection", async () => {
+    const saved = await providers().saveProviderKey({
+      kind: "google",
+      name: "Gemini",
+      key: "gemini-key",
+    });
+    const [connection] = saved._unsafeUnwrap().connections;
+    if (connection === undefined) throw new Error("not saved");
+
+    const generator = service().run(
+      "user-1",
+      { mode: "replace", id: connection.id },
+      undefined,
+    );
+
+    expect((await generator.next()).value).toEqual({
+      type: "failed",
+      reason: "notFound",
+      detail: null,
+    });
+  });
+
   it("renames a subscription and keeps its id", async () => {
     const work = await signInNew("Work", "work");
 
-    const result = await getContainer()
-      .resolve("modelProviders")
-      .rename({ id: work, name: "Office" });
+    const result = await providers().rename({ id: work, name: "Office" });
 
     expect(result._unsafeUnwrap().connections).toEqual([
       expect.objectContaining({ id: work, name: "Office" }),
     ]);
-    const models = await getContainer().resolve("modelProviders").models();
+    const models = await providers().models();
     expect(models.getProvider(work)?.name).toBe("Office");
+  });
+
+  describe("GitHub Copilot", () => {
+    beforeEach(() => {
+      fakes["github-copilot"] = oauth(async (interaction) => {
+        const domain = await interaction.prompt({
+          type: "text",
+          message: "GitHub Enterprise URL/domain (blank for github.com)",
+          placeholder: "company.ghe.com",
+        });
+        interaction.notify({
+          type: "device_code",
+          userCode: "ABCD-1234",
+          verificationUri: `https://${domain || "github.com"}/login/device`,
+          intervalSeconds: 5,
+          expiresInSeconds: 900,
+        });
+        interaction.notify({ type: "progress", message: "Enabling models..." });
+        return {
+          ...token("copilot-access"),
+          availableModelIds: ["gpt-5.4-nano"],
+        };
+      });
+    });
+
+    it("accepts a blank domain and forwards the device code", async () => {
+      const run = await start({
+        mode: "create",
+        kind: "github-copilot",
+        name: "Copilot",
+      });
+      const prompt = await run.next();
+      expect(prompt).toMatchObject({
+        type: "prompt",
+        promptType: "text",
+        placeholder: "company.ghe.com",
+        options: null,
+        allowEmpty: true,
+      });
+      if (prompt?.type !== "prompt") throw new Error("no prompt");
+      expect(service().answer("user-1", run.flowId, prompt.promptId, "")).toBe(
+        "accepted",
+      );
+      expect(await run.next()).toEqual({
+        type: "promptClosed",
+        promptId: prompt.promptId,
+      });
+      expect(await run.next()).toEqual({
+        type: "deviceCode",
+        userCode: "ABCD-1234",
+        verificationUri: "https://github.com/login/device",
+        expiresInSeconds: 900,
+      });
+      expect(await run.next()).toEqual({
+        type: "progress",
+        message: "Enabling models...",
+      });
+      const done = await run.next();
+      if (done?.type !== "done") throw new Error(JSON.stringify(done));
+
+      const { connections } = await providers().list();
+      expect(connections).toEqual([
+        expect.objectContaining({
+          id: done.id,
+          kind: "github-copilot",
+          status: "signedIn",
+          models: [expect.objectContaining({ id: "gpt-5.4-nano" })],
+        }),
+      ]);
+    });
+  });
+
+  it("forwards the Kimi device code and stores the token", async () => {
+    fakes["kimi-coding"] = oauth((interaction) => {
+      interaction.notify({
+        type: "device_code",
+        userCode: "KIMI-0001",
+        verificationUri: "https://www.kimi.com/code/authorize?user_code=K",
+        expiresInSeconds: 600,
+      });
+      return Promise.resolve(token("kimi-access"));
+    });
+
+    const run = await start({
+      mode: "create",
+      kind: "kimi-coding",
+      name: "Kimi",
+    });
+
+    expect(await run.next()).toEqual({
+      type: "deviceCode",
+      userCode: "KIMI-0001",
+      verificationUri: "https://www.kimi.com/code/authorize?user_code=K",
+      expiresInSeconds: 600,
+    });
+    const done = await run.next();
+    if (done?.type !== "done") throw new Error(JSON.stringify(done));
+    expect(await storedAccess(done.id)).toBe("kimi-access");
+  });
+
+  it("relays select prompts of other suppliers and checks the option", async () => {
+    fakes["kimi-coding"] = oauth(async (interaction) => {
+      const choice = await interaction.prompt({
+        type: "select",
+        message: "Region",
+        options: [
+          { id: "global", label: "Global", description: "Default" },
+          { id: "cn", label: "China" },
+        ],
+      });
+      return token(`kimi-${choice}`);
+    });
+
+    const run = await start({
+      mode: "create",
+      kind: "kimi-coding",
+      name: "Kimi",
+    });
+    const prompt = await nextPrompt(run);
+    expect(prompt).toMatchObject({
+      promptType: "select",
+      placeholder: null,
+      allowEmpty: false,
+      options: [
+        { id: "global", label: "Global", description: "Default" },
+        { id: "cn", label: "China", description: null },
+      ],
+    });
+    if (prompt?.type !== "prompt") throw new Error("no prompt");
+    expect(
+      service().answer("user-1", run.flowId, prompt.promptId, "mars"),
+    ).toBe("invalid");
+    expect(service().answer("user-1", run.flowId, prompt.promptId, "cn")).toBe(
+      "accepted",
+    );
+    const done = await finish(run);
+    if (done.type !== "done") throw new Error(JSON.stringify(done));
+    expect(await storedAccess(done.id)).toBe("kimi-cn");
+  });
+
+  it("hides error text from failures of new suppliers", async () => {
+    fakes["kimi-coding"] = oauth(() =>
+      Promise.reject(new Error("token refused: opaque-secret-0123")),
+    );
+
+    const run = await start({
+      mode: "create",
+      kind: "kimi-coding",
+      name: "Kimi",
+    });
+
+    expect(await finish(run)).toEqual({
+      type: "failed",
+      reason: "failed",
+      detail: null,
+    });
+  });
+
+  describe("ChatGPT", () => {
+    let releases: (() => void)[];
+    let deviceIds: (string | undefined)[];
+
+    beforeEach(() => {
+      releases = [];
+      deviceIds = [];
+      fakes.openai = oauth(async (interaction, options) => {
+        deviceIds.push(options?.getDeviceId?.());
+        interaction.notify({
+          type: "auth_url",
+          url: "https://auth.openai.test/authorize",
+          instructions: "Paste the final redirect URL here.",
+        });
+        const callback = new Promise<string>((resolve) => {
+          releases.push(() => {
+            resolve("http://127.0.0.1:1455/auth/callback?code=loop");
+          });
+        });
+        const manual = new AbortController();
+        try {
+          const url = await Promise.race([
+            callback,
+            interaction.prompt({
+              type: "manual_code",
+              message: "Paste the final redirect URL here:",
+              placeholder: "http://127.0.0.1:1455/auth/callback",
+              signal: AbortSignal.any([manual.signal, interaction.signal]),
+            }),
+          ]);
+          const code = new URL(url).searchParams.get("code") ?? "none";
+          return token(`chatgpt-${code}`);
+        } finally {
+          manual.abort();
+        }
+      });
+    });
+
+    it("accepts a pasted redirect URL and sends a stable installation UUID", async () => {
+      const run = await start({
+        mode: "create",
+        kind: "openai",
+        name: "ChatGPT",
+      });
+      expect(await run.next()).toEqual({
+        type: "authUrl",
+        url: "https://auth.openai.test/authorize",
+        instructions: "Paste the final redirect URL here.",
+      });
+      const prompt = await run.next();
+      expect(prompt).toMatchObject({
+        promptType: "manualCode",
+        placeholder: "http://127.0.0.1:1455/auth/callback",
+      });
+      if (prompt?.type !== "prompt") throw new Error("no prompt");
+      for (const value of [
+        "pasted",
+        "https://example.com/auth/callback?code=c&state=s&client_id=id",
+        "http://127.0.0.1:1455/auth/callback?code=c&state=s",
+      ]) {
+        expect(
+          service().answer("user-1", run.flowId, prompt.promptId, value),
+        ).toBe("invalid");
+      }
+      expect(
+        service().answer(
+          "user-1",
+          run.flowId,
+          prompt.promptId,
+          "http://127.0.0.1:1455/auth/callback?code=pasted&state=s&client_id=id",
+        ),
+      ).toBe("accepted");
+      const done = await finish(run);
+      if (done.type !== "done") throw new Error(JSON.stringify(done));
+      expect(await storedAccess(done.id)).toBe("chatgpt-pasted");
+
+      const second = await start({
+        mode: "replace",
+        id: done.id,
+      });
+      await nextPrompt(second);
+      releases.at(-1)?.();
+      expect(await finish(second)).toEqual({ type: "done", id: done.id });
+
+      const stored = await readFile(
+        join(getContainer().resolve("dataDir"), "model-provider-device-id"),
+        "utf8",
+      );
+      expect(deviceIds).toEqual([stored.trim(), stored.trim()]);
+      expect(stored.trim()).toMatch(
+        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/,
+      );
+    });
+
+    it("closes the redirect prompt when the callback completes", async () => {
+      const run = await start({
+        mode: "create",
+        kind: "openai",
+        name: "ChatGPT",
+      });
+      const prompt = await nextPrompt(run);
+      if (prompt?.type !== "prompt") throw new Error("no prompt");
+
+      releases[0]?.();
+
+      expect(await run.next()).toEqual({
+        type: "promptClosed",
+        promptId: prompt.promptId,
+      });
+      expect(await finish(run)).toMatchObject({ type: "done" });
+      expect(service().answer("user-1", run.flowId, prompt.promptId, "x")).toBe(
+        "notWaiting",
+      );
+    });
+
+    it("lets only one user hold the callback port", async () => {
+      const first = await start({ mode: "create", kind: "openai", name: "A" });
+      await nextPrompt(first);
+
+      const busy = await start(
+        { mode: "create", kind: "openai", name: "B" },
+        { user: "user-2" },
+      );
+      expect(await busy.next()).toEqual({
+        type: "failed",
+        reason: "busy",
+        detail: null,
+      });
+
+      fakes["kimi-coding"] = oauth(() => Promise.resolve(token("kimi")));
+      const other = await start(
+        { mode: "create", kind: "kimi-coding", name: "K" },
+        { user: "user-2" },
+      );
+      expect(await finish(other)).toMatchObject({ type: "done" });
+
+      releases[0]?.();
+      expect(await finish(first)).toMatchObject({ type: "done" });
+
+      const controller = new AbortController();
+      const after = await start(
+        { mode: "create", kind: "openai", name: "C" },
+        { user: "user-2", signal: controller.signal },
+      );
+      expect(await nextPrompt(after)).toMatchObject({ type: "prompt" });
+      controller.abort();
+      expect(await finish(after)).toMatchObject({ reason: "cancelled" });
+    });
+
+    it("hands the port to the newer sign-in of the same user only", async () => {
+      const first = await start({ mode: "create", kind: "openai", name: "A" });
+      await nextPrompt(first);
+      const second = await start({ mode: "create", kind: "openai", name: "B" });
+      expect(await finish(first)).toMatchObject({ reason: "cancelled" });
+      await nextPrompt(second);
+
+      const busy = await start(
+        { mode: "create", kind: "openai", name: "C" },
+        { user: "user-2" },
+      );
+      expect(await busy.next()).toMatchObject({ reason: "busy" });
+      releases.at(-1)?.();
+      expect(await finish(second)).toMatchObject({ type: "done" });
+    });
+
+    it("reports a port held by another process as busy", async () => {
+      fakes.openai = oauth(() =>
+        Promise.reject(
+          new Error(
+            "Port 1455 is in use, probably by an unfinished login in another pi session or by the Codex CLI. Cancel that login and try again.",
+          ),
+        ),
+      );
+
+      const run = await start({ mode: "create", kind: "openai", name: "A" });
+
+      expect(await finish(run)).toEqual({
+        type: "failed",
+        reason: "busy",
+        detail: null,
+      });
+    });
   });
 });

@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import type {
   AuthEvent,
   AuthPrompt,
+  LoginOptions,
   OAuthAuth,
   OAuthCredential,
   ProviderAuthInteraction,
@@ -10,52 +11,94 @@ import type {
 import { eq } from "drizzle-orm";
 
 import {
+  ChatGptRedirectUrl,
   CONNECTIONS_PER_KIND_MAX,
-  SIGN_IN_TIMEOUT_MS,
+  isOAuthConnectionKind,
   type ModelConnectionId,
+  type OAuthConnectionKind,
+  SIGN_IN_TIMEOUT_MS,
+  type SignInFailureReason,
   type SubscriptionSignInEvent,
   type SubscriptionSignInInput,
 } from "@/definitions/modelConnection.defn";
 import type { Cradle } from "@/server/cradle";
 import { modelConnectionTable } from "@/server/database/models.schema";
+import { oauthFor } from "@/server/models/builtinSuppliers";
 import { newConnectionId } from "@/server/models/connectionProviders";
 import { errorText, redact } from "@/server/models/errorText";
+import { installationId } from "@/server/models/installationId";
 import {
   countKind,
   isUniqueViolation,
+  lockKind,
   nameTaken,
 } from "@/server/services/ModelProvidersService";
-import { anthropicSubscriptionOAuth } from "@/server/vendor/pi-claude-code/factory";
 
 const AGENT_NAME = "Agent Orchestrator";
 const COPY_CODE_METHOD = "copy_code";
+const CALLBACK_PORT_KIND: OAuthConnectionKind = "openai";
+const PORT_IN_USE = /\bport \d+ is in use\b/i;
 
 type FailedEvent = Extract<SubscriptionSignInEvent, { type: "failed" }>;
 
-type Flow = {
+export type SignInAnswerResult = "accepted" | "notWaiting" | "invalid";
+
+type PendingPrompt = {
   id: string;
-  controller: AbortController;
-  answer: ((code: string) => void) | undefined;
+  allowEmpty: boolean;
+  redirect: boolean;
+  options: ReadonlySet<string> | undefined;
+  resolve: (value: string) => void;
 };
 
+type Flow = {
+  id: string;
+  kind: OAuthConnectionKind;
+  controller: AbortController;
+  prompt: PendingPrompt | undefined;
+  push: (event: SubscriptionSignInEvent) => void;
+  settled: Promise<void>;
+};
+
+type Target =
+  | { mode: "create"; kind: OAuthConnectionKind; name: string }
+  | { mode: "replace"; kind: OAuthConnectionKind; id: ModelConnectionId };
+
 class SignInFailure extends Error {
-  constructor(readonly reason: FailedEvent["reason"]) {
+  constructor(readonly reason: SignInFailureReason) {
     super(reason);
   }
 }
 
+class Superseded extends Error {}
+
 export class SubscriptionSignInService {
   readonly #flows = new Map<string, Flow>();
-  oauthFor: () => OAuthAuth = anthropicSubscriptionOAuth;
+  #callbackOwner: Flow | undefined;
+  #deviceId: Promise<string> | undefined;
+  oauthFor: (kind: OAuthConnectionKind) => OAuthAuth = oauthFor;
 
   constructor(private deps: Cradle) {}
 
-  answer(userId: string, flowId: string, code: string): boolean {
+  answer(
+    userId: string,
+    flowId: string,
+    promptId: string,
+    value: string,
+  ): SignInAnswerResult {
     const flow = this.#flows.get(userId);
-    if (flow?.id !== flowId || flow.answer === undefined) return false;
-    flow.answer(code);
-    flow.answer = undefined;
-    return true;
+    const prompt = flow?.prompt;
+    if (flow?.id !== flowId || prompt?.id !== promptId) return "notWaiting";
+    if (value === "" && !prompt.allowEmpty) return "invalid";
+    if (prompt.redirect && !ChatGptRedirectUrl.safeParse(value).success)
+      return "invalid";
+    if (prompt.options !== undefined && !prompt.options.has(value)) {
+      return "invalid";
+    }
+    flow.prompt = undefined;
+    prompt.resolve(value);
+    flow.push({ type: "promptClosed", promptId });
+    return "accepted";
   }
 
   async *run(
@@ -64,16 +107,30 @@ export class SubscriptionSignInService {
     signal: AbortSignal | undefined,
   ): AsyncGenerator<SubscriptionSignInEvent> {
     const checked = await this.#check(input);
-    if (checked !== undefined) {
+    if (checked.type === "failed") {
       yield checked;
       return;
     }
+    const target = checked.target;
 
-    this.#flows.get(userId)?.controller.abort();
+    const previous = this.#flows.get(userId);
+    previous?.controller.abort();
+
+    let settle = () => {};
+    const queue: SubscriptionSignInEvent[] = [];
+    let wake: (() => void) | undefined;
     const flow: Flow = {
       id: randomUUID(),
+      kind: target.kind,
       controller: new AbortController(),
-      answer: undefined,
+      prompt: undefined,
+      push: (event) => {
+        queue.push(event);
+        wake?.();
+      },
+      settled: new Promise<void>((resolve) => {
+        settle = resolve;
+      }),
     };
     this.#flows.set(userId, flow);
     const abort = AbortSignal.any([
@@ -82,44 +139,25 @@ export class SubscriptionSignInService {
       ...(signal === undefined ? [] : [signal]),
     ]);
 
-    const queue: SubscriptionSignInEvent[] = [];
-    let wake: (() => void) | undefined;
-    const push = (event: SubscriptionSignInEvent) => {
-      queue.push(event);
-      wake?.();
-    };
-
-    const interaction: ProviderAuthInteraction = {
-      signal: abort,
-      notify: (event) => {
-        const mapped = toEvent(event);
-        if (mapped !== undefined) push(mapped);
-      },
-      prompt: (prompt) => this.#prompt(flow, prompt, abort, push),
-    };
-
     let finished = false;
-    void this.oauthFor()
-      .login(interaction, { agentName: AGENT_NAME })
-      .then((credential) => {
-        abort.throwIfAborted();
-        return this.#store(input, credential);
-      })
+    void this.#login(userId, flow, target, previous, abort)
       .then(
         (id) => {
-          push({ type: "done", id });
+          flow.push({ type: "done", id });
         },
         (error: unknown) => {
-          push(failure(error, abort));
+          flow.push(failure(error, abort, target.kind));
         },
       )
       .finally(() => {
+        if (this.#callbackOwner === flow) this.#callbackOwner = undefined;
+        settle();
         finished = true;
         wake?.();
       });
 
     try {
-      yield { type: "started", flowId: flow.id };
+      yield { type: "started", flowId: flow.id, kind: target.kind };
       for (;;) {
         const event = queue.shift();
         if (event !== undefined) {
@@ -139,61 +177,133 @@ export class SubscriptionSignInService {
     }
   }
 
+  async #login(
+    userId: string,
+    flow: Flow,
+    target: Target,
+    previous: Flow | undefined,
+    abort: AbortSignal,
+  ): Promise<ModelConnectionId> {
+    const options: LoginOptions = { agentName: AGENT_NAME };
+    if (target.kind === CALLBACK_PORT_KIND) {
+      if (
+        this.#callbackOwner !== undefined &&
+        this.#callbackOwner === previous
+      ) {
+        await Promise.race([previous.settled, aborted(abort)]);
+      }
+      abort.throwIfAborted();
+      if (this.#callbackOwner !== undefined) throw new SignInFailure("busy");
+      this.#callbackOwner = flow;
+      const deviceId = await this.#installationId();
+      options.getDeviceId = () => deviceId;
+    }
+
+    const interaction: ProviderAuthInteraction = {
+      signal: abort,
+      notify: (event) => {
+        flow.push(toEvent(event));
+      },
+      prompt: (prompt) => this.#prompt(flow, prompt, abort),
+    };
+    const credential = await this.oauthFor(target.kind).login(
+      interaction,
+      options,
+    );
+    abort.throwIfAborted();
+    return this.#store(
+      target,
+      credential,
+      () => !abort.aborted && this.#flows.get(userId) === flow,
+    );
+  }
+
+  #installationId(): Promise<string> {
+    this.#deviceId ??= installationId(this.deps.dataDir).catch(
+      (error: unknown) => {
+        this.#deviceId = undefined;
+        throw error;
+      },
+    );
+    return this.#deviceId;
+  }
+
   async #check(
     input: SubscriptionSignInInput,
-  ): Promise<FailedEvent | undefined> {
+  ): Promise<FailedEvent | { type: "checked"; target: Target }> {
     const { database } = this.deps;
     if (input.mode === "replace") {
       const [row] = await database
         .select({ kind: modelConnectionTable.kind })
         .from(modelConnectionTable)
         .where(eq(modelConnectionTable.id, input.id));
-      return row?.kind === "anthropic"
-        ? undefined
+      return row !== undefined && isOAuthConnectionKind(row.kind)
+        ? {
+            type: "checked",
+            target: { mode: "replace", kind: row.kind, id: input.id },
+          }
         : { type: "failed", reason: "notFound", detail: null };
     }
-    return database.transaction(async (tx) => {
-      if (await nameTaken(tx, input.name, undefined)) {
-        return { type: "failed", reason: "duplicateName", detail: null };
+    const failed = await database.transaction(
+      async (tx): Promise<FailedEvent | undefined> => {
+        if (await nameTaken(tx, input.name, undefined)) {
+          return { type: "failed", reason: "duplicateName", detail: null };
+        }
+        if ((await countKind(tx, input.kind)) >= CONNECTIONS_PER_KIND_MAX) {
+          return { type: "failed", reason: "tooMany", detail: null };
+        }
+        return undefined;
+      },
+    );
+    return (
+      failed ?? {
+        type: "checked",
+        target: { mode: "create", kind: input.kind, name: input.name },
       }
-      if ((await countKind(tx, "anthropic")) >= CONNECTIONS_PER_KIND_MAX) {
-        return { type: "failed", reason: "tooMany", detail: null };
-      }
-      return undefined;
-    });
+    );
   }
 
   async #store(
-    input: SubscriptionSignInInput,
+    target: Target,
     credential: OAuthCredential,
+    current: () => boolean,
   ): Promise<ModelConnectionId> {
     const { database, modelCredentials, modelProviders } = this.deps;
     let id: ModelConnectionId;
-    if (input.mode === "replace") {
-      id = input.id;
-      try {
-        await modelCredentials.modify(id, () => Promise.resolve(credential));
-      } catch {
-        throw new SignInFailure("notFound");
+    if (target.mode === "replace") {
+      id = target.id;
+      const stored = await modelCredentials.replaceExisting(
+        id,
+        credential,
+        current,
+      );
+      if (!stored) {
+        throw new SignInFailure(current() ? "notFound" : "cancelled");
       }
     } else {
       id = newConnectionId();
       const created = id;
       const failed = await database
         .transaction(async (tx) => {
-          if (await nameTaken(tx, input.name, undefined)) {
+          await lockKind(tx, target.kind);
+          if (!current()) return new SignInFailure("cancelled");
+          if (await nameTaken(tx, target.name, undefined)) {
             return new SignInFailure("duplicateName");
           }
-          if ((await countKind(tx, "anthropic")) >= CONNECTIONS_PER_KIND_MAX) {
+          if ((await countKind(tx, target.kind)) >= CONNECTIONS_PER_KIND_MAX) {
             return new SignInFailure("tooMany");
           }
           await tx
             .insert(modelConnectionTable)
-            .values({ id: created, kind: "anthropic", name: input.name });
+            .values({ id: created, kind: target.kind, name: target.name });
           await modelCredentials.put(tx, created, credential);
+          if (!current()) throw new Superseded();
           return undefined;
         })
         .catch((error: unknown) => {
+          if (error instanceof Superseded) {
+            return new SignInFailure("cancelled");
+          }
           if (isUniqueViolation(error)) {
             return new SignInFailure("duplicateName");
           }
@@ -205,13 +315,8 @@ export class SubscriptionSignInService {
     return id;
   }
 
-  #prompt(
-    flow: Flow,
-    prompt: AuthPrompt,
-    abort: AbortSignal,
-    push: (event: SubscriptionSignInEvent) => void,
-  ): Promise<string> {
-    if (prompt.type === "select") {
+  #prompt(flow: Flow, prompt: AuthPrompt, abort: AbortSignal): Promise<string> {
+    if (prompt.type === "select" && flow.kind === "anthropic") {
       const choice = prompt.options.find(
         (option) => option.id === COPY_CODE_METHOD,
       );
@@ -219,54 +324,126 @@ export class SubscriptionSignInService {
         ? Promise.reject(new Error("The copy-code sign-in is not available"))
         : Promise.resolve(choice.id);
     }
-    if (prompt.type !== "manual_code") {
-      return Promise.reject(new Error("This sign-in step is not supported"));
-    }
 
     const signals = AbortSignal.any(
       prompt.signal === undefined ? [abort] : [abort, prompt.signal],
     );
+    const promptId = randomUUID();
     return new Promise<string>((resolve, reject) => {
-      const answer = (code: string) => {
-        signals.removeEventListener("abort", cancel);
-        resolve(code);
+      const pending: PendingPrompt = {
+        id: promptId,
+        allowEmpty: prompt.type === "text",
+        redirect: flow.kind === "openai" && prompt.type === "manual_code",
+        options:
+          prompt.type === "select"
+            ? new Set(prompt.options.map((option) => option.id))
+            : undefined,
+        resolve: (value) => {
+          signals.removeEventListener("abort", cancel);
+          resolve(value);
+        },
       };
       function cancel() {
-        if (flow.answer === answer) flow.answer = undefined;
-        reject(new Error("The sign-in was cancelled"));
+        if (flow.prompt === pending) {
+          flow.prompt = undefined;
+          flow.push({ type: "promptClosed", promptId });
+        }
+        reject(new Error("The sign-in step was cancelled"));
       }
       if (signals.aborted) {
-        cancel();
+        reject(new Error("The sign-in step was cancelled"));
         return;
       }
       signals.addEventListener("abort", cancel, { once: true });
-      flow.answer = answer;
-      push({ type: "codeRequested" });
+      if (flow.prompt !== undefined) {
+        const replaced = flow.prompt;
+        flow.prompt = undefined;
+        flow.push({ type: "promptClosed", promptId: replaced.id });
+      }
+      flow.prompt = pending;
+      flow.push({
+        type: "prompt",
+        promptId,
+        promptType: prompt.type === "manual_code" ? "manualCode" : prompt.type,
+        message: prompt.message,
+        placeholder:
+          prompt.type === "select" ? null : (prompt.placeholder ?? null),
+        options:
+          prompt.type === "select"
+            ? prompt.options.map((option) => ({
+                id: option.id,
+                label: option.label,
+                description: option.description ?? null,
+              }))
+            : null,
+        allowEmpty: pending.allowEmpty,
+      });
     });
   }
 }
 
-function toEvent(event: AuthEvent): SubscriptionSignInEvent | undefined {
+function aborted(signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal.aborted) resolve();
+    else {
+      signal.addEventListener(
+        "abort",
+        () => {
+          resolve();
+        },
+        { once: true },
+      );
+    }
+  });
+}
+
+function toEvent(event: AuthEvent): SubscriptionSignInEvent {
   switch (event.type) {
     case "auth_url":
-      return { type: "authUrl", url: event.url };
-    case "progress":
-      return { type: "progress" };
+      return {
+        type: "authUrl",
+        url: event.url,
+        instructions: event.instructions ?? null,
+      };
     case "device_code":
+      return {
+        type: "deviceCode",
+        userCode: event.userCode,
+        verificationUri: event.verificationUri,
+        expiresInSeconds: event.expiresInSeconds ?? null,
+      };
     case "info":
-      return undefined;
+      return {
+        type: "info",
+        message: event.message,
+        links: (event.links ?? []).map((link) => ({
+          url: link.url,
+          label: link.label ?? null,
+        })),
+      };
+    case "progress":
+      return { type: "progress", message: event.message };
   }
 }
 
-function failure(error: unknown, abort: AbortSignal): FailedEvent {
+function failure(
+  error: unknown,
+  abort: AbortSignal,
+  kind: OAuthConnectionKind,
+): FailedEvent {
   if (error instanceof SignInFailure) {
     return { type: "failed", reason: error.reason, detail: null };
   }
-  if (abort.aborted)
+  if (abort.aborted) {
     return { type: "failed", reason: "cancelled", detail: null };
+  }
+  const text = errorText(error);
+  if (kind === CALLBACK_PORT_KIND && PORT_IN_USE.test(text)) {
+    return { type: "failed", reason: "busy", detail: null };
+  }
   return {
     type: "failed",
     reason: "failed",
-    detail: redact(errorText(error), []),
+    detail: kind === "anthropic" ? redact(text, []) : null,
   };
 }

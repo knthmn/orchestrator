@@ -76,15 +76,40 @@ The server validates its environment at startup (`packages/web/src/env.ts` and `
 
 ### Model providers
 
-Agents use the model providers connected in Settings > Model providers (`/settings/models`): Anthropic subscriptions and OpenAI-compatible endpoints. Credentials are stored encrypted in PostgreSQL with a key derived from `AUTH_SECRET`. After `AUTH_SECRET` changes, sign in to each subscription again and enter each endpoint key again. Provider environment variables such as `ANTHROPIC_API_KEY` are ignored.
+Agents use the connections in Settings > Model providers (`/settings/models`). Each connection has its own name, credentials, and model catalog. Multiple accounts of the same supplier can coexist.
 
-Anthropic subscriptions send their requests through the Claude Code CLI (`claude -p`), using code adapted from [pi-claude-code](https://github.com/earendil-works/pi-claude-code) (see `packages/web/src/server/vendor/pi-claude-code/UPSTREAM.md`). Install Claude Code on the server, for example with `brew install --cask claude-code` or `npm install -g @anthropic-ai/claude-code`, or set `CLAUDE_PATH`. Settings warns when the server cannot find it.
+| Supplier                   | Authentication                                                          |
+| -------------------------- | ----------------------------------------------------------------------- |
+| Anthropic subscription     | Claude subscription OAuth through Claude Code                           |
+| Anthropic API              | API key, billed separately from the Claude subscription                 |
+| Google Gemini API          | API key, billed separately from Gemini subscriptions                    |
+| OpenAI                     | Sign in with ChatGPT                                                    |
+| GitHub Copilot             | Device authorization                                                    |
+| Kimi Code                  | Device authorization or coding-plan API key                             |
+| MiniMax                    | Coding-plan API key; global and China variants                          |
+| Z.ai Coding                | Coding-plan API key; global and China variants                          |
+| Qwen Token Plan            | Plan API key; international individual/existing-plan and China variants |
+| OpenCode Go                | Plan API key                                                            |
+| Xiaomi MiMo Token Plan     | Plan API key; China, Amsterdam, and Singapore variants                  |
+| OpenAI-compatible endpoint | Optional API key, custom URL and model definitions                      |
+
+Named suppliers use pi-ai's model catalogs. Use the plan and region that match the key; a valid API key does not guarantee subscription billing or access to every listed model. Tests can consume provider quota or incur API charges. A replacement key for an existing Kimi connection is tested before it is saved; if the test fails, the existing credentials stay unchanged. Gemini subscriptions and legacy OpenAI Codex login are not supported.
+
+Credentials are stored encrypted in PostgreSQL with a key derived from `AUTH_SECRET`. After `AUTH_SECRET` changes, sign in again or re-enter each key. Provider environment variables such as `ANTHROPIC_API_KEY` and `GEMINI_API_KEY` are ignored. Credentials and model execution stay on the server, not in agent machines.
+
+ChatGPT sign-in uses a loopback callback on server port 1455. For a remote server or container, complete sign-in in your browser and paste the full final redirect URL into Settings, even if the browser cannot load that address. Do not paste only the authorization code. Only one ChatGPT sign-in can run at a time on a server; an occupied callback port must be freed before retrying. Its stable installation UUID is stored in `$DATA_DIR/model-provider-device-id`; preserve this file across restarts. Copilot and Kimi display a user code and verification link while the server waits for authorization. Copilot also accepts an optional GitHub Enterprise domain.
+
+#### Anthropic subscriptions
+
+Only Anthropic subscription connections send requests through the Claude Code CLI (`claude -p`), using code adapted from [pi-claude-code](https://github.com/earendil-works/pi-claude-code) (see `packages/web/src/server/vendor/pi-claude-code/UPSTREAM.md`). Native Anthropic API-key connections do not require Claude Code. Install Claude Code on the server, for example with `brew install --cask claude-code` or `npm install -g @anthropic-ai/claude-code`, or set `CLAUDE_PATH`. Settings warns when the server cannot find it.
 
 - The sign-in stays in Settings. Each request runs `claude` with the access token of its connection in `CLAUDE_CODE_OAUTH_TOKEN` and the connection's own config folder, `$DATA_DIR/claude/<connection id>`. `claude auth login` and `~/.claude` are not used.
 - `claude` gets only `PATH`, `HOME`, the temporary folder and locale variables from the server environment, so server secrets do not reach it.
 - Claude Code runs no tools. The agent's tools are listed to the model, and each tool call returns to the agent.
 - `claude` runs in an empty folder, `$DATA_DIR/claude/<connection id>/workspace`. Claude Code adds an environment description (working directory, git state, platform, shell) to each request; the server removes it before the request reaches Anthropic. Claude Code still adds its billing header, an identity line, the model name and the date.
 - A turn that Claude Code bills to usage credits instead of the plan fails with an error.
+
+General endpoint header, routing, payload, and model-discovery customization is separate planned work, not part of these supplier connections.
 
 ### Model tiers
 

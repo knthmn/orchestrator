@@ -1,9 +1,17 @@
 import { call } from "@orpc/server";
-import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vite-plus/test";
 
 import type {
   EndpointModel,
   EndpointSaveInput,
+  SubscriptionSignInEvent,
 } from "@/definitions/modelConnection.defn";
 import type { Cradle } from "@/server/cradle";
 import { modelConnectionsRouter as router } from "@/server/endpoints/modelConnections.router";
@@ -316,5 +324,164 @@ describe("modelConnections router, endpoints", () => {
     const models = await getContainer().resolve("modelProviders").models();
     expect(models.getProvider(id)).toBeUndefined();
     expect(await getContainer().resolve("modelCredentials").list()).toEqual([]);
+  });
+});
+
+describe("modelConnections router, suppliers", () => {
+  const { getContainer, nukeAppState } = useTestDependencies();
+
+  const context = (user = "user-1") => {
+    const container = getContainer();
+    const cradle = new Proxy({} as Cradle, {
+      get: (_target, name: keyof Cradle) =>
+        name === "auth"
+          ? {
+              api: {
+                getSession: () =>
+                  Promise.resolve({
+                    user: { id: user },
+                    session: { id: "session-1" },
+                  }),
+              },
+            }
+          : container.resolve(name),
+    });
+    return { context: { headers: new Headers(), cradle } };
+  };
+
+  beforeEach(async () => {
+    await nukeAppState();
+    await getContainer().resolve("modelProviders").reload();
+  });
+
+  it("saves a supplier key and never returns it", async () => {
+    const { connections } = await call(
+      router.saveProviderKey,
+      { kind: "opencode-go", name: "Go", key: " go-sentinel " },
+      context(),
+    );
+
+    expect(connections).toEqual([
+      expect.objectContaining({
+        kind: "opencode-go",
+        status: "keyStored",
+        credential: "apiKey",
+      }),
+    ]);
+    expect(JSON.stringify(connections)).not.toContain("go-sentinel");
+  });
+
+  it("reports a failed replacement-key test without returning the key", async () => {
+    const saved = await call(
+      router.saveProviderKey,
+      { kind: "kimi-coding", name: "Kimi", key: "working-key" },
+      context(),
+    );
+    const id = saved.connections[0]?.id;
+    if (id === undefined) throw new Error("not saved");
+    vi.stubGlobal("fetch", () =>
+      Promise.resolve(new Response("Unauthorized", { status: 401 })),
+    );
+    try {
+      await expect(
+        call(
+          router.saveProviderKey,
+          { id, kind: "kimi-coding", name: "Kimi", key: "invalid-key" },
+          context(),
+        ),
+      ).rejects.toMatchObject({ code: "KEY_TEST_FAILED", status: 400 });
+      expect(await getContainer().resolve("modelCredentials").read(id)).toEqual(
+        { type: "api_key", key: "working-key" },
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("validates supplier key input", async () => {
+    await expect(
+      call(router.saveProviderKey, { kind: "google", name: "G" }, context()),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(
+      call(
+        router.saveProviderKey,
+        { kind: "openai" as "google", name: "G", key: "k" },
+        context(),
+      ),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(
+      call(
+        router.saveProviderKey,
+        { kind: "endpoint" as "google", name: "G", key: "k" },
+        context(),
+      ),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  });
+
+  it("refuses sign-in for kinds without OAuth", async () => {
+    await expect(
+      call(
+        router.signIn,
+        { mode: "create", kind: "google" as "openai", name: "G" },
+        context(),
+      ),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  });
+
+  it("answers only the waiting prompt of the caller", async () => {
+    const signIn = getContainer().resolve("subscriptionSignIn");
+    signIn.oauthFor = () => ({
+      name: "Fake",
+      login: async (interaction) => {
+        await interaction.prompt({ type: "manual_code", message: "Code" });
+        return { type: "oauth", access: "a", refresh: "r", expires: 1 };
+      },
+      refresh: (credential) => Promise.resolve(credential),
+      toAuth: () => Promise.resolve({}),
+    });
+    const controller = new AbortController();
+    const events = signIn.run(
+      "user-1",
+      { mode: "create", kind: "anthropic", name: "A" },
+      controller.signal,
+    );
+    const next = async (): Promise<SubscriptionSignInEvent | undefined> => {
+      const result = await events.next();
+      return result.done === true ? undefined : result.value;
+    };
+    const started = await next();
+    const prompt = await next();
+    if (started?.type !== "started" || prompt?.type !== "prompt") {
+      throw new Error("no prompt");
+    }
+
+    await expect(
+      call(
+        router.answerSignIn,
+        { flowId: started.flowId, promptId: prompt.promptId, value: "  " },
+        context(),
+      ),
+    ).rejects.toMatchObject({ code: "SIGN_IN_ANSWER_INVALID" });
+    await expect(
+      call(
+        router.answerSignIn,
+        { flowId: started.flowId, promptId: prompt.promptId, value: "x" },
+        context("user-2"),
+      ),
+    ).rejects.toMatchObject({ code: "SIGN_IN_NOT_WAITING" });
+    await call(
+      router.answerSignIn,
+      { flowId: started.flowId, promptId: prompt.promptId, value: "x" },
+      context(),
+    );
+    await expect(
+      call(
+        router.answerSignIn,
+        { flowId: started.flowId, promptId: prompt.promptId, value: "x" },
+        context(),
+      ),
+    ).rejects.toMatchObject({ code: "SIGN_IN_NOT_WAITING" });
+    controller.abort();
+    await events.return(undefined);
   });
 });

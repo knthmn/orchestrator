@@ -16,6 +16,7 @@ const fake = vi.hoisted(() => ({
     modelConnections: {
       list: vi.fn(),
       saveEndpoint: vi.fn(),
+      saveProviderKey: vi.fn(),
       rename: vi.fn(),
       remove: vi.fn(),
       test: vi.fn(),
@@ -43,6 +44,7 @@ const endpoint: ModelConnectionDto = {
   kind: "endpoint",
   name: "Local",
   status: "keyStored",
+  credential: "apiKey",
   endpoint: {
     baseUrl: "http://127.0.0.1:11434/v1",
     models: [
@@ -219,16 +221,32 @@ describe("SubscriptionDialog", () => {
     });
     api.signIn.mockImplementation(
       async function* (): AsyncGenerator<SubscriptionSignInEvent> {
-        yield { type: "started", flowId: "flow-1" };
-        yield { type: "authUrl", url: "https://claude.ai/oauth/authorize?x=1" };
-        yield { type: "codeRequested" };
+        yield { type: "started", flowId: "flow-1", kind: "anthropic" };
+        yield {
+          type: "authUrl",
+          url: "https://claude.ai/oauth/authorize?x=1",
+          instructions: null,
+        };
+        yield {
+          type: "prompt",
+          promptId: "prompt-1",
+          promptType: "manualCode",
+          message: "Paste the authorization code:",
+          placeholder: null,
+          options: null,
+          allowEmpty: false,
+        };
         await answer;
-        yield { type: "progress" };
+        yield { type: "progress", message: null };
         yield { type: "done", id: "conn-work00000000" };
       },
     );
     renderWithProviders(
-      <SubscriptionDialog connectionId={undefined} onClose={vi.fn()} />,
+      <SubscriptionDialog
+        kind="anthropic"
+        connectionId={undefined}
+        onClose={vi.fn()}
+      />,
     );
 
     await user.type(screen.getByLabelText("Name"), "Work");
@@ -248,11 +266,13 @@ describe("SubscriptionDialog", () => {
     expect(await screen.findByText(/Signed in\./)).toBeInTheDocument();
     expect(api.signIn.mock.calls[0]?.[0]).toEqual({
       mode: "create",
+      kind: "anthropic",
       name: "Work",
     });
     expect(api.answerSignIn.mock.calls[0]?.[0]).toEqual({
       flowId: "flow-1",
-      code: "abc#def",
+      promptId: "prompt-1",
+      value: "abc#def",
     });
     expect(
       screen.getByRole("button", { name: "Test connection" }),
@@ -265,7 +285,11 @@ describe("SubscriptionDialog", () => {
       claudeCode: { found: false, version: null },
     });
     renderWithProviders(
-      <SubscriptionDialog connectionId={undefined} onClose={vi.fn()} />,
+      <SubscriptionDialog
+        kind="anthropic"
+        connectionId={undefined}
+        onClose={vi.fn()}
+      />,
     );
 
     expect(
@@ -276,7 +300,11 @@ describe("SubscriptionDialog", () => {
   it("asks for a name before it starts the sign-in", async () => {
     const user = userEvent.setup();
     renderWithProviders(
-      <SubscriptionDialog connectionId={undefined} onClose={vi.fn()} />,
+      <SubscriptionDialog
+        kind="anthropic"
+        connectionId={undefined}
+        onClose={vi.fn()}
+      />,
     );
 
     await user.click(screen.getByRole("button", { name: "Sign in" }));
@@ -291,12 +319,16 @@ describe("SubscriptionDialog", () => {
     const user = userEvent.setup();
     api.signIn.mockImplementation(
       function* (): Generator<SubscriptionSignInEvent> {
-        yield { type: "started", flowId: "flow-1" };
+        yield { type: "started", flowId: "flow-1", kind: "anthropic" };
         yield { type: "failed", reason: "duplicateName", detail: null };
       },
     );
     renderWithProviders(
-      <SubscriptionDialog connectionId={undefined} onClose={vi.fn()} />,
+      <SubscriptionDialog
+        kind="anthropic"
+        connectionId={undefined}
+        onClose={vi.fn()}
+      />,
     );
 
     await user.type(screen.getByLabelText("Name"), "Work");

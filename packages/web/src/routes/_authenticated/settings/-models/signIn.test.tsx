@@ -1,0 +1,499 @@
+import { ORPCError } from "@orpc/client";
+import { createTanstackQueryUtils } from "@orpc/tanstack-query";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import type { ReactNode } from "react";
+import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+
+import { ComponentTestingProvider } from "@/components/testUtils";
+import type {
+  ModelConnectionDto,
+  SubscriptionSignInEvent,
+} from "@/definitions/modelConnection.defn";
+
+const fake = vi.hoisted(() => ({
+  client: {
+    modelConnections: {
+      list: vi.fn(),
+      saveProviderKey: vi.fn(),
+      rename: vi.fn(),
+      test: vi.fn(),
+      signIn: vi.fn(),
+      answerSignIn: vi.fn(),
+    },
+    modelTiers: { list: vi.fn() },
+  },
+}));
+
+vi.mock("@/lib/orpc", () => ({
+  client: fake.client,
+  orpc: createTanstackQueryUtils(fake.client as never),
+}));
+
+const { SubscriptionDialog } = await import("./SubscriptionDialog");
+const { orpc } = await import("@/lib/orpc");
+
+const api = fake.client.modelConnections;
+
+function newQueryClient() {
+  return new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+}
+
+function renderWithProviders(
+  node: ReactNode,
+  queryClient: QueryClient = newQueryClient(),
+) {
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <ComponentTestingProvider>{node}</ComponentTestingProvider>
+    </QueryClientProvider>,
+  );
+}
+
+function answerGate() {
+  let release: (() => void) | undefined;
+  const answered = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  api.answerSignIn.mockImplementation(() => {
+    release?.();
+    return Promise.resolve();
+  });
+  return answered;
+}
+
+function list(connections: ModelConnectionDto[] = []) {
+  return { connections, claudeCode: { found: false, version: null } };
+}
+
+beforeEach(() => {
+  for (const mock of Object.values(api)) mock.mockReset();
+  api.list.mockResolvedValue(list());
+});
+
+describe("SubscriptionDialog for new suppliers", () => {
+  it("accepts a blank Copilot domain and shows the device code", async () => {
+    const user = userEvent.setup();
+    const writeText = vi
+      .spyOn(navigator.clipboard, "writeText")
+      .mockResolvedValue();
+    const answered = answerGate();
+    let finish: (() => void) | undefined;
+    const finished = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    api.signIn.mockImplementation(
+      async function* (): AsyncGenerator<SubscriptionSignInEvent> {
+        yield { type: "started", flowId: "flow-1", kind: "github-copilot" };
+        yield {
+          type: "prompt",
+          promptId: "domain",
+          promptType: "text",
+          message: "GitHub Enterprise URL/domain (blank for github.com)",
+          placeholder: "company.ghe.com",
+          options: null,
+          allowEmpty: true,
+        };
+        await answered;
+        yield {
+          type: "deviceCode",
+          userCode: "ABCD-1234",
+          verificationUri: "https://github.com/login/device",
+          expiresInSeconds: 900,
+        };
+        await finished;
+        yield { type: "done", id: "conn-copilot000000" };
+      },
+    );
+    renderWithProviders(
+      <SubscriptionDialog
+        kind="github-copilot"
+        connectionId={undefined}
+        onClose={vi.fn()}
+      />,
+    );
+
+    expect(
+      screen.getByRole("dialog", { name: "Connect GitHub Copilot" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Claude Code/)).not.toBeInTheDocument();
+    await user.type(screen.getByLabelText("Name"), "Copilot");
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
+    const domain = await screen.findByLabelText(
+      "GitHub Enterprise domain (optional)",
+    );
+    expect(domain).toHaveAttribute("placeholder", "company.ghe.com");
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+
+    expect(
+      await screen.findByRole("link", { name: /Open the verification page/ }),
+    ).toHaveAttribute("href", "https://github.com/login/device");
+    expect(screen.getByText("ABCD-1234")).toBeInTheDocument();
+    expect(screen.getByText(/The code expires at/)).toBeInTheDocument();
+    expect(
+      screen.getByText("Waiting for you to approve the sign-in…"),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Copy code" }));
+    expect(writeText).toHaveBeenCalledWith("ABCD-1234");
+    expect(await screen.findByText("Code copied.")).toBeInTheDocument();
+
+    finish?.();
+    expect(await screen.findByText(/Signed in\./)).toBeInTheDocument();
+    expect(screen.queryByText("ABCD-1234")).not.toBeInTheDocument();
+    expect(api.signIn.mock.calls[0]?.[0]).toEqual({
+      mode: "create",
+      kind: "github-copilot",
+      name: "Copilot",
+    });
+    expect(api.answerSignIn.mock.calls[0]?.[0]).toEqual({
+      flowId: "flow-1",
+      promptId: "domain",
+      value: "",
+    });
+    writeText.mockRestore();
+  });
+
+  it("sends the full ChatGPT redirect URL", async () => {
+    const user = userEvent.setup();
+    const answered = answerGate();
+    api.signIn.mockImplementation(
+      async function* (): AsyncGenerator<SubscriptionSignInEvent> {
+        yield { type: "started", flowId: "flow-2", kind: "openai" };
+        yield {
+          type: "authUrl",
+          url: "https://auth.openai.com/oauth/authorize?x=1",
+          instructions: null,
+        };
+        yield {
+          type: "prompt",
+          promptId: "redirect",
+          promptType: "manualCode",
+          message:
+            "Complete login in your browser, or paste the final redirect URL here:",
+          placeholder: "http://127.0.0.1:1455/auth/callback",
+          options: null,
+          allowEmpty: false,
+        };
+        await answered;
+        yield {
+          type: "progress",
+          message: "Exchanging authorization code for tokens...",
+        };
+        yield { type: "done", id: "conn-chatgpt00000" };
+      },
+    );
+    renderWithProviders(
+      <SubscriptionDialog
+        kind="openai"
+        connectionId={undefined}
+        onClose={vi.fn()}
+      />,
+    );
+
+    await user.type(screen.getByLabelText("Name"), "ChatGPT");
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
+    expect(
+      await screen.findByRole("link", {
+        name: /Open the ChatGPT sign-in page/,
+      }),
+    ).toHaveAttribute("href", "https://auth.openai.com/oauth/authorize?x=1");
+    await user.click(screen.getByRole("button", { name: "Submit" }));
+    expect(
+      screen.getByText(
+        "Enter the address from the address bar of the browser.",
+      ),
+    ).toBeInTheDocument();
+    expect(api.answerSignIn).not.toHaveBeenCalled();
+
+    const input = screen.getByLabelText("Redirect URL");
+    for (const invalid of [
+      "abc",
+      "https://example.com/auth/callback?code=abc&state=xyz&client_id=id",
+      "http://127.0.0.1:1455/auth/callback?code=abc&state=xyz",
+    ]) {
+      await user.clear(input);
+      await user.type(input, invalid);
+      await user.click(screen.getByRole("button", { name: "Submit" }));
+      expect(
+        screen.getByText(/Paste the full redirect URL starting with/),
+      ).toBeInTheDocument();
+      expect(input).toHaveFocus();
+      expect(api.answerSignIn).not.toHaveBeenCalled();
+    }
+    await user.clear(input);
+    const redirect =
+      "http://127.0.0.1:1455/auth/callback?code=abc&state=xyz&client_id=id";
+    await user.type(screen.getByLabelText("Redirect URL"), redirect);
+    await user.click(screen.getByRole("button", { name: "Submit" }));
+
+    expect(await screen.findByText(/Signed in\./)).toBeInTheDocument();
+    expect(api.answerSignIn.mock.calls[0]?.[0]).toEqual({
+      flowId: "flow-2",
+      promptId: "redirect",
+      value: redirect,
+    });
+  });
+
+  it("hides a prompt that the server closed", async () => {
+    const user = userEvent.setup();
+    api.signIn.mockImplementation(
+      async function* (): AsyncGenerator<SubscriptionSignInEvent> {
+        yield { type: "started", flowId: "flow-3", kind: "openai" };
+        yield {
+          type: "prompt",
+          promptId: "redirect",
+          promptType: "manualCode",
+          message: "Paste the final redirect URL",
+          placeholder: null,
+          options: null,
+          allowEmpty: false,
+        };
+        yield { type: "promptClosed", promptId: "redirect" };
+        await new Promise(() => undefined);
+      },
+    );
+    renderWithProviders(
+      <SubscriptionDialog
+        kind="openai"
+        connectionId={undefined}
+        onClose={vi.fn()}
+      />,
+    );
+
+    await user.type(screen.getByLabelText("Name"), "ChatGPT");
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
+
+    await waitFor(() => {
+      expect(screen.queryByLabelText("Redirect URL")).not.toBeInTheDocument();
+    });
+  });
+
+  it("explains a busy ChatGPT callback port", async () => {
+    const user = userEvent.setup();
+    api.signIn.mockImplementation(
+      function* (): Generator<SubscriptionSignInEvent> {
+        yield { type: "failed", reason: "busy", detail: null };
+      },
+    );
+    renderWithProviders(
+      <SubscriptionDialog
+        kind="openai"
+        connectionId={undefined}
+        onClose={vi.fn()}
+      />,
+    );
+
+    await user.type(screen.getByLabelText("Name"), "ChatGPT");
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Another ChatGPT sign-in is using the callback port",
+    );
+  });
+
+  it("answers a provider choice", async () => {
+    const user = userEvent.setup();
+    const answered = answerGate();
+    api.signIn.mockImplementation(
+      async function* (): AsyncGenerator<SubscriptionSignInEvent> {
+        yield { type: "started", flowId: "flow-4", kind: "kimi-coding" };
+        yield {
+          type: "prompt",
+          promptId: "choice",
+          promptType: "select",
+          message: "Choose a region",
+          placeholder: null,
+          options: [
+            { id: "global", label: "Global", description: null },
+            { id: "cn", label: "China", description: "Mainland" },
+          ],
+          allowEmpty: false,
+        };
+        await answered;
+        yield { type: "done", id: "conn-kimi00000000" };
+      },
+    );
+    renderWithProviders(
+      <SubscriptionDialog
+        kind="kimi-coding"
+        connectionId={undefined}
+        onClose={vi.fn()}
+      />,
+    );
+
+    await user.type(screen.getByLabelText("Name"), "Kimi");
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
+    await user.click(await screen.findByRole("button", { name: "Continue" }));
+    expect(screen.getByText("Choose an option.")).toBeInTheDocument();
+    await user.click(screen.getByRole("radio", { name: /China/ }));
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+
+    expect(await screen.findByText(/Signed in\./)).toBeInTheDocument();
+    expect(api.answerSignIn.mock.calls[0]?.[0]).toEqual({
+      flowId: "flow-4",
+      promptId: "choice",
+      value: "cn",
+    });
+  });
+
+  it("offers Kimi sign-in first and a coding-plan key instead", async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    api.saveProviderKey.mockResolvedValue(list());
+    renderWithProviders(
+      <SubscriptionDialog
+        kind="kimi-coding"
+        connectionId={undefined}
+        onClose={onClose}
+      />,
+    );
+
+    expect(
+      screen.getByRole("radio", { name: "Sign in with Kimi" }),
+    ).toBeChecked();
+    expect(screen.getByRole("button", { name: "Sign in" })).toBeInTheDocument();
+    await user.click(
+      screen.getByRole("radio", { name: "Enter a coding-plan API key" }),
+    );
+    await user.type(screen.getByLabelText("Name"), "Kimi plan");
+    await user.click(screen.getByRole("button", { name: "Save connection" }));
+    expect(screen.getByText("Enter the API key.")).toBeInTheDocument();
+
+    await user.type(screen.getByLabelText("API key"), "sk-kimi");
+    await user.click(screen.getByRole("button", { name: "Save connection" }));
+
+    await waitFor(() => {
+      expect(onClose).toHaveBeenCalled();
+    });
+    expect(api.signIn).not.toHaveBeenCalled();
+    expect(api.saveProviderKey.mock.calls[0]?.[0]).toEqual({
+      kind: "kimi-coding",
+      name: "Kimi plan",
+      key: "sk-kimi",
+    });
+  });
+
+  it("requires a replacement for an unreadable Kimi key", async () => {
+    const kimi: ModelConnectionDto = {
+      id: "conn-kimi00000000",
+      kind: "kimi-coding",
+      name: "Kimi",
+      status: "credentialUnreadable",
+      credential: "apiKey",
+      endpoint: null,
+      models: [],
+    };
+    const user = userEvent.setup();
+    const queryClient = newQueryClient();
+    api.list.mockResolvedValue(list([kimi]));
+    queryClient.setQueryData(
+      orpc.modelConnections.list.queryKey(),
+      list([kimi]),
+    );
+    renderWithProviders(
+      <SubscriptionDialog
+        kind="kimi-coding"
+        connectionId={kimi.id}
+        onClose={vi.fn()}
+      />,
+      queryClient,
+    );
+
+    expect(
+      screen.getByRole("radio", { name: "Enter a coding-plan API key" }),
+    ).toBeChecked();
+    await user.click(screen.getByRole("button", { name: "Save connection" }));
+    expect(screen.getByText("Enter the API key.")).toBeInTheDocument();
+    expect(api.saveProviderKey).not.toHaveBeenCalled();
+  });
+
+  it("keeps the Kimi sign-in dialog open when a replacement key fails verification", async () => {
+    const kimi: ModelConnectionDto = {
+      id: "conn-kimi00000000",
+      kind: "kimi-coding",
+      name: "Kimi",
+      status: "signedIn",
+      credential: "oauth",
+      endpoint: null,
+      models: [],
+    };
+    const user = userEvent.setup();
+    const queryClient = newQueryClient();
+    api.list.mockResolvedValue(list([kimi]));
+    queryClient.setQueryData(
+      orpc.modelConnections.list.queryKey(),
+      list([kimi]),
+    );
+    api.saveProviderKey.mockRejectedValue(
+      new ORPCError("KEY_TEST_FAILED", { defined: true, status: 400 }),
+    );
+    const onClose = vi.fn();
+    renderWithProviders(
+      <SubscriptionDialog
+        kind="kimi-coding"
+        connectionId={kimi.id}
+        onClose={onClose}
+      />,
+      queryClient,
+    );
+    await user.click(
+      screen.getByRole("radio", { name: "Enter a coding-plan API key" }),
+    );
+    await user.type(screen.getByLabelText("API key"), "invalid-key");
+    await user.click(screen.getByRole("button", { name: "Save connection" }));
+
+    expect(
+      await screen.findByText(
+        "The new key did not pass the connection test. The existing credentials were kept.",
+      ),
+    ).toBeInTheDocument();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("keeps the stored Kimi key when the key field stays empty", async () => {
+    const kimi: ModelConnectionDto = {
+      id: "conn-kimi00000000",
+      kind: "kimi-coding",
+      name: "Kimi",
+      status: "keyStored",
+      credential: "apiKey",
+      endpoint: null,
+      models: [],
+    };
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    api.list.mockResolvedValue(list([kimi]));
+    api.saveProviderKey.mockResolvedValue(list([kimi]));
+    const queryClient = newQueryClient();
+    queryClient.setQueryData(
+      orpc.modelConnections.list.queryKey(),
+      list([kimi]),
+    );
+    renderWithProviders(
+      <SubscriptionDialog
+        kind="kimi-coding"
+        connectionId={kimi.id}
+        onClose={onClose}
+      />,
+      queryClient,
+    );
+
+    expect(
+      screen.getByRole("radio", { name: "Enter a coding-plan API key" }),
+    ).toBeChecked();
+    expect(screen.getByText(/A key is stored/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Save connection" }));
+
+    await waitFor(() => {
+      expect(onClose).toHaveBeenCalled();
+    });
+    expect(api.saveProviderKey.mock.calls[0]?.[0]).toEqual({
+      id: kimi.id,
+      kind: "kimi-coding",
+      name: "Kimi",
+    });
+  });
+});

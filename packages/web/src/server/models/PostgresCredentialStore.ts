@@ -8,13 +8,18 @@ import { eq, sql } from "drizzle-orm";
 
 import type { ModelConnectionId } from "@/definitions/modelConnection.defn";
 import type { Drizzle, Transaction } from "@/server/database/database";
-import { modelCredentialTable } from "@/server/database/models.schema";
+import {
+  modelConnectionTable,
+  modelCredentialTable,
+} from "@/server/database/models.schema";
 import {
   type CredentialCipher,
   CredentialUnreadableError,
 } from "@/server/models/CredentialCipher";
 
 type Executor = Drizzle | Transaction;
+
+class NotAllowed extends Error {}
 
 export class PostgresCredentialStore implements CredentialStore {
   constructor(
@@ -74,6 +79,34 @@ export class PostgresCredentialStore implements CredentialStore {
   ): Promise<void> {
     options?.signal?.throwIfAborted();
     await this.database.transaction((tx) => this.remove(tx, providerId));
+  }
+
+  async replaceExisting(
+    providerId: ModelConnectionId,
+    credential: Credential,
+    allowed: () => boolean = () => true,
+  ): Promise<boolean> {
+    try {
+      return await this.database.transaction(async (tx) => {
+        await lock(tx, providerId);
+        const [connection] = await tx
+          .select({ id: modelConnectionTable.id })
+          .from(modelConnectionTable)
+          .where(eq(modelConnectionTable.id, providerId))
+          .for("key share");
+        if (connection === undefined || !allowed()) return false;
+        await this.put(tx, providerId, credential);
+        if (!allowed()) throw new NotAllowed();
+        return true;
+      });
+    } catch (error) {
+      if (error instanceof NotAllowed) return false;
+      throw error;
+    }
+  }
+
+  async lock(executor: Executor, providerId: string): Promise<void> {
+    await lock(executor, providerId);
   }
 
   async put(

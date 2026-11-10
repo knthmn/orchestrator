@@ -21,12 +21,16 @@ import {
   type EndpointModelListInput,
   type EndpointSaveInput,
   type EndpointTestInput,
+  MODEL_CONNECTION_KINDS,
+  type ModelConnectionAuthMethod,
+  type ModelConnectionDto,
   type ModelConnectionListDto,
   ModelConnectionId,
-  type ModelConnectionKind,
+  ModelConnectionKind,
   type ModelConnectionRenameInput,
   type ModelConnectionStatus,
   type ModelConnectionTestDto,
+  type ProviderKeySaveInput,
 } from "@/definitions/modelConnection.defn";
 import type { Cradle } from "@/server/cradle";
 import {
@@ -34,6 +38,7 @@ import {
   type Transaction,
 } from "@/server/database/database";
 import { modelConnectionTable } from "@/server/database/models.schema";
+import { pickTestModel, testModelIds } from "@/server/models/builtinSuppliers";
 import {
   type ClaudeCodeRuntime,
   claudeConfigDir,
@@ -54,11 +59,11 @@ export type ConnectionNotFound = { type: "CONNECTION_NOT_FOUND" };
 export type ConnectionWriteError =
   | ConnectionNotFound
   | { type: "DUPLICATE_NAME" }
-  | { type: "TOO_MANY_CONNECTIONS" };
+  | { type: "TOO_MANY_CONNECTIONS" }
+  | { type: "KEY_TEST_FAILED" };
 
 const DRAFT_ID: ModelConnectionId = "conn-draft0000000";
 const CLAUDE_STATUS_TTL_MS = 60_000;
-const SUBSCRIPTION_TEST_MODEL = "claude-haiku-5-5";
 
 type ConnectionRow = typeof modelConnectionTable.$inferSelect;
 
@@ -88,8 +93,24 @@ export class ModelProvidersService {
 
   async reload(): Promise<void> {
     const rows = await this.deps.database.select().from(modelConnectionTable);
-    syncProviders(this.#models, rows.map(toSpec), this.#runtime());
+    syncProviders(this.#models, this.#specs(rows), this.#runtime());
     for (const listener of this.#reloadListeners) await listener();
+  }
+
+  #specs(rows: readonly ConnectionRow[]): ConnectionSpec[] {
+    const specs: ConnectionSpec[] = [];
+    for (const row of rows) {
+      const spec = toSpec(row);
+      if (spec === undefined) {
+        this.deps.logger.warn(
+          { connection: row.id, kind: row.kind },
+          "A model connection has an unknown kind and is not loaded",
+        );
+      } else {
+        specs.push(spec);
+      }
+    }
+    return specs;
   }
 
   onReload(listener: () => Promise<void>) {
@@ -127,24 +148,33 @@ export class ModelProvidersService {
       ]),
     );
     const unreadable = await this.deps.modelCredentials.unreadable();
-    const connections = rows.map((row) => ({
-      id: row.id,
-      kind: row.kind,
-      name: row.name,
-      status: status(row, stored.get(row.id), unreadable.has(row.id)),
-      endpoint:
-        row.kind === "endpoint" && row.baseUrl !== null && row.models !== null
-          ? { baseUrl: row.baseUrl, models: row.models }
-          : null,
-      models: models
-        .getModels(row.id)
-        .map((model) => ({
-          id: model.id,
-          name: model.name,
-          thinkingLevels: getSupportedThinkingLevels(model),
-        }))
-        .sort((a, b) => a.name.localeCompare(b.name)),
-    }));
+    const connections: ModelConnectionDto[] = [];
+    for (const row of rows) {
+      const kind = ModelConnectionKind.safeParse(row.kind);
+      if (!kind.success) continue;
+      const type = stored.get(row.id);
+      const isUnreadable = unreadable.has(row.id);
+      connections.push({
+        id: row.id,
+        kind: kind.data,
+        name: row.name,
+        status: status(kind.data, type, isUnreadable),
+        credential: authMethod(type),
+        endpoint:
+          kind.data === "endpoint" &&
+          row.baseUrl !== null &&
+          row.models !== null
+            ? { baseUrl: row.baseUrl, models: row.models }
+            : null,
+        models: (await this.#catalog(models, row.id))
+          .map((model) => ({
+            id: model.id,
+            name: model.name,
+            thinkingLevels: getSupportedThinkingLevels(model),
+          }))
+          .sort((a, b) => a.name.localeCompare(b.name)),
+      });
+    }
     return {
       connections,
       claudeCode: await this.#claudeCodeStatus(),
@@ -163,6 +193,7 @@ export class ModelProvidersService {
     const credentials = this.deps.modelCredentials;
 
     const written = await this.#write(async (tx) => {
+      if (saved !== undefined) await credentials.lock(tx, id);
       const [current] =
         saved === undefined
           ? []
@@ -170,7 +201,7 @@ export class ModelProvidersService {
               .select({ baseUrl: modelConnectionTable.baseUrl })
               .from(modelConnectionTable)
               .where(eq(modelConnectionTable.id, id))
-              .for("update");
+              .for("no key update");
       if (saved !== undefined && current === undefined) {
         return err({ type: "CONNECTION_NOT_FOUND" });
       }
@@ -181,6 +212,7 @@ export class ModelProvidersService {
         return err({ type: "DUPLICATE_NAME" });
       }
       if (saved === undefined) {
+        await lockKind(tx, "endpoint");
         if ((await countKind(tx, "endpoint")) >= CONNECTIONS_PER_KIND_MAX) {
           return err({ type: "TOO_MANY_CONNECTIONS" });
         }
@@ -203,6 +235,65 @@ export class ModelProvidersService {
           .where(eq(modelConnectionTable.id, id));
       }
       if (input.clearKey === true || moved) await credentials.remove(tx, id);
+      if (input.key !== undefined) {
+        await credentials.put(tx, id, { type: "api_key", key: input.key });
+      }
+      return ok(undefined);
+    });
+    if (written.isErr()) return err(written.error);
+    await this.reload();
+    return ok(await this.list());
+  }
+
+  async saveProviderKey(
+    input: ProviderKeySaveInput,
+  ): Promise<Result<ModelConnectionListDto, ConnectionWriteError>> {
+    const credentials = this.deps.modelCredentials;
+    const editing = input.id;
+    const id = editing ?? newConnectionId();
+    if (
+      editing !== undefined &&
+      input.kind === "kimi-coding" &&
+      input.key !== undefined
+    ) {
+      const current = await this.#row(editing);
+      if (current?.kind !== input.kind) {
+        return err({ type: "CONNECTION_NOT_FOUND" });
+      }
+      if (!(await this.#testProviderKey(input.kind, input.key))) {
+        return err({ type: "KEY_TEST_FAILED" });
+      }
+    }
+    const written = await this.#write(async (tx) => {
+      if (editing === undefined) {
+        await lockKind(tx, input.kind);
+      } else {
+        await credentials.lock(tx, editing);
+        const [current] = await tx
+          .select({ kind: modelConnectionTable.kind })
+          .from(modelConnectionTable)
+          .where(eq(modelConnectionTable.id, editing))
+          .for("no key update");
+        if (current?.kind !== input.kind) {
+          return err({ type: "CONNECTION_NOT_FOUND" });
+        }
+      }
+      if (await nameTaken(tx, input.name, editing)) {
+        return err({ type: "DUPLICATE_NAME" });
+      }
+      if (editing === undefined) {
+        if ((await countKind(tx, input.kind)) >= CONNECTIONS_PER_KIND_MAX) {
+          return err({ type: "TOO_MANY_CONNECTIONS" });
+        }
+        await tx
+          .insert(modelConnectionTable)
+          .values({ id, kind: input.kind, name: input.name });
+      } else {
+        await tx
+          .update(modelConnectionTable)
+          .set({ name: input.name, updatedAt: new Date() })
+          .where(eq(modelConnectionTable.id, id));
+      }
       if (input.key !== undefined) {
         await credentials.put(tx, id, { type: "api_key", key: input.key });
       }
@@ -237,21 +328,28 @@ export class ModelProvidersService {
   async remove(
     id: ModelConnectionId,
   ): Promise<Result<ModelConnectionListDto, ConnectionNotFound>> {
-    const deleted = await this.deps.database
-      .delete(modelConnectionTable)
-      .where(eq(modelConnectionTable.id, id))
-      .returning({ id: modelConnectionTable.id });
-    if (deleted.length === 0) return err({ type: "CONNECTION_NOT_FOUND" });
-    await this.reload();
-    await rm(claudeConfigDir(this.#runtime(), id), {
-      recursive: true,
-      force: true,
-    }).catch((error: unknown) => {
-      this.deps.logger.warn(
-        { err: error, connection: id },
-        "The Claude Code folder of a removed connection could not be deleted",
-      );
+    const credentials = this.deps.modelCredentials;
+    const deleted = await this.deps.database.transaction(async (tx) => {
+      await credentials.remove(tx, id);
+      return tx
+        .delete(modelConnectionTable)
+        .where(eq(modelConnectionTable.id, id))
+        .returning({ kind: modelConnectionTable.kind });
     });
+    const [removed] = deleted;
+    if (removed === undefined) return err({ type: "CONNECTION_NOT_FOUND" });
+    await this.reload();
+    if (removed.kind === "anthropic") {
+      await rm(claudeConfigDir(this.#runtime(), id), {
+        recursive: true,
+        force: true,
+      }).catch((error: unknown) => {
+        this.deps.logger.warn(
+          { err: error, connection: id },
+          "The Claude Code folder of a removed connection could not be deleted",
+        );
+      });
+    }
     return ok(await this.list());
   }
 
@@ -313,14 +411,18 @@ export class ModelProvidersService {
     id: ModelConnectionId,
   ): Promise<Result<ModelConnectionTestDto, ConnectionNotFound>> {
     const row = await this.#row(id);
-    if (row === undefined) return err({ type: "CONNECTION_NOT_FOUND" });
+    const spec = row === undefined ? undefined : toSpec(row);
+    if (spec === undefined) return err({ type: "CONNECTION_NOT_FOUND" });
     const credentials = this.deps.modelCredentials;
     const models = createModels({
       credentials,
       authContext: storedCredentialsOnly,
     });
-    models.setProvider(connectionProvider(toSpec(row), this.#runtime()));
-    const model = testModel(models, row);
+    models.setProvider(connectionProvider(spec, this.#runtime()));
+    const model = pickTestModel(
+      await this.#catalog(models, id),
+      testModelIds(spec.kind),
+    );
     if (model === undefined) {
       return ok({ ok: false, model: null, reason: "noModel", detail: null });
     }
@@ -331,6 +433,40 @@ export class ModelProvidersService {
         ...secretsOf(await credentials.read(id)),
       ]),
     );
+  }
+
+  async #testProviderKey(kind: "kimi-coding", key: string): Promise<boolean> {
+    const credentials = new InMemoryCredentialStore();
+    await credentials.modify(DRAFT_ID, () =>
+      Promise.resolve({ type: "api_key", key }),
+    );
+    const models = createModels({
+      credentials,
+      authContext: storedCredentialsOnly,
+    });
+    models.setProvider(
+      connectionProvider(
+        { id: DRAFT_ID, kind, name: "Draft" },
+        this.#runtime(),
+      ),
+    );
+    const model = pickTestModel(models.getModels(DRAFT_ID), testModelIds(kind));
+    if (model === undefined) return false;
+    return (
+      await runConnectionTest(models, model, () => Promise.resolve([key]))
+    ).ok;
+  }
+
+  async #catalog(
+    models: Models,
+    id: ModelConnectionId,
+  ): Promise<readonly Model<Api>[]> {
+    const provider = models.getProvider(id);
+    if (provider === undefined) return [];
+    const all = models.getModels(id);
+    if (provider.filterModels === undefined) return all;
+    const credential = await this.deps.modelCredentials.read(id);
+    return provider.filterModels(all, credential);
   }
 
   async #row(id: ModelConnectionId): Promise<ConnectionRow | undefined> {
@@ -400,18 +536,17 @@ export async function countKind(
   return rows.length;
 }
 
-export function isUniqueViolation(error: unknown): boolean {
-  return hasPostgresErrorCode(error, "23505");
+export async function lockKind(
+  tx: Transaction,
+  kind: ModelConnectionKind,
+): Promise<void> {
+  await tx.execute(
+    sql`select pg_advisory_xact_lock(hashtextextended(${`model_connection_kind:${kind}`}, 0))`,
+  );
 }
 
-function testModel(models: Models, row: ConnectionRow): Model<Api> | undefined {
-  if (row.kind === "anthropic") {
-    return (
-      models.getModel(row.id, SUBSCRIPTION_TEST_MODEL) ??
-      models.getModels(row.id)[0]
-    );
-  }
-  return models.getModels(row.id)[0];
+export function isUniqueViolation(error: unknown): boolean {
+  return hasPostgresErrorCode(error, "23505");
 }
 
 function secretsOf(credential: Credential | undefined): string[] {
@@ -421,29 +556,46 @@ function secretsOf(credential: Credential | undefined): string[] {
   return credential.key === undefined ? [] : [credential.key];
 }
 
+function authMethod(
+  type: "api_key" | "oauth" | undefined,
+): ModelConnectionAuthMethod | null {
+  if (type === "oauth") return "oauth";
+  if (type === "api_key") return "apiKey";
+  return null;
+}
+
 function status(
-  row: ConnectionRow,
+  kind: ModelConnectionKind,
   type: "api_key" | "oauth" | undefined,
   unreadable: boolean,
 ): ModelConnectionStatus {
   if (unreadable) return "credentialUnreadable";
-  if (row.kind === "anthropic") {
-    return type === "oauth" ? "signedIn" : "credentialUnreadable";
-  }
-  return type === "api_key" ? "keyStored" : "noKey";
+  if (kind === "endpoint") return type === "api_key" ? "keyStored" : "noKey";
+  const method = authMethod(type);
+  if (method === null) return "authenticationRequired";
+  const allowed: readonly ModelConnectionAuthMethod[] =
+    MODEL_CONNECTION_KINDS[kind].authMethods;
+  if (!allowed.includes(method)) return "credentialUnreadable";
+  return method === "oauth" ? "signedIn" : "keyStored";
 }
 
-export function toSpec(row: ConnectionRow): ConnectionSpec {
-  if (row.kind === "anthropic") {
-    return { id: row.id, kind: "anthropic", name: row.name };
+export function toSpec(row: ConnectionRow): ConnectionSpec | undefined {
+  const kind = ModelConnectionKind.safeParse(row.kind);
+  if (!kind.success) return undefined;
+  switch (kind.data) {
+    case "anthropic":
+      return { id: row.id, kind: "anthropic", name: row.name };
+    case "endpoint":
+      return {
+        id: row.id,
+        kind: "endpoint",
+        name: row.name,
+        baseUrl: row.baseUrl ?? "",
+        models: row.models ?? [],
+      };
+    default:
+      return { id: row.id, kind: kind.data, name: row.name };
   }
-  return {
-    id: row.id,
-    kind: "endpoint",
-    name: row.name,
-    baseUrl: row.baseUrl ?? "",
-    models: row.models ?? [],
-  };
 }
 
 export function syncProviders(

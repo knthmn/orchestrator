@@ -34,6 +34,7 @@ const connections: ModelConnectionDto[] = [
     kind: "anthropic",
     name: "Work",
     status: "signedIn",
+    credential: "oauth",
     endpoint: null,
     models: [
       { id: "haiku", name: "Claude Haiku", thinkingLevels: ["off", "low"] },
@@ -49,8 +50,20 @@ const connections: ModelConnectionDto[] = [
     kind: "endpoint",
     name: "Local",
     status: "noKey",
+    credential: null,
     endpoint: null,
     models: [{ id: "llama", name: "Llama", thinkingLevels: ["off"] }],
+  },
+  {
+    id: "conn-plan00000000",
+    kind: "minimax-cn",
+    name: "Plan",
+    status: "keyStored",
+    credential: "apiKey",
+    endpoint: null,
+    models: [
+      { id: "MiniMax-M2", name: "MiniMax M2", thinkingLevels: ["off", "high"] },
+    ],
   },
 ];
 
@@ -421,5 +434,46 @@ describe("ModelTiersCard", () => {
     expect(
       screen.queryByRole("button", { name: "Save tier" }),
     ).not.toBeInTheDocument();
+  });
+
+  it("offers the models of a coding-plan connection", async () => {
+    const user = userEvent.setup();
+    const planHigh = {
+      connectionId: "conn-plan00000000",
+      modelId: "MiniMax-M2",
+      thinkingLevel: "high",
+    } as const;
+    api.list.mockResolvedValue(tiers());
+    api.set.mockResolvedValue(
+      tiers({ small: { model: planHigh, available: true } }),
+    );
+    renderCard();
+
+    await user.click(await tierButton("Small"));
+    const dialog = screen.getByRole("dialog", { name: "Small tier" });
+    await chooseOption(
+      user,
+      within(dialog).getByLabelText("Connection"),
+      "Plan",
+    );
+    expect(within(dialog).getByLabelText("Model")).toHaveTextContent(
+      "MiniMax M2",
+    );
+    await chooseOption(
+      user,
+      within(dialog).getByLabelText("Thinking level"),
+      "High thinking",
+    );
+    await user.click(within(dialog).getByRole("button", { name: "Save tier" }));
+
+    await waitFor(() => {
+      expect(api.set).toHaveBeenCalledWith(
+        { tier: "small", model: planHigh },
+        expect.anything(),
+      );
+    });
+    expect(await tierButton("Small")).toHaveAccessibleDescription(
+      "Plan · MiniMax M2 · High thinking",
+    );
   });
 });

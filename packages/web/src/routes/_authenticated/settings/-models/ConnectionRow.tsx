@@ -8,7 +8,13 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import type { ModelConnectionDto } from "@/definitions/modelConnection.defn";
+import {
+  MODEL_CONNECTION_KINDS,
+  type ModelConnectionAuthMethod,
+  type ModelConnectionDto,
+} from "@/definitions/modelConnection.defn";
+
+import { kindLabel } from "./connectionLabels";
 
 export function ConnectionRow({
   connection,
@@ -19,7 +25,7 @@ export function ConnectionRow({
   onEdit: () => void;
   onRemove: () => void;
 }) {
-  const { t } = useLingui();
+  const { t, i18n } = useLingui();
   const name = connection.name;
 
   return (
@@ -27,11 +33,7 @@ export function ConnectionRow({
       <div className="min-w-0 space-y-0.5">
         <p className="font-medium break-words">{name}</p>
         <p className="text-sm text-muted-foreground">
-          {connection.kind === "anthropic" ? (
-            <Trans>Anthropic subscription</Trans>
-          ) : (
-            <Trans>OpenAI-compatible endpoint</Trans>
-          )}
+          {kindLabel(i18n, connection.kind)}
           {" · "}
           <StatusText connection={connection} />
         </p>
@@ -62,6 +64,10 @@ export function ConnectionRow({
 }
 
 function StatusText({ connection }: { connection: ModelConnectionDto }) {
+  const methods: readonly ModelConnectionAuthMethod[] =
+    MODEL_CONNECTION_KINDS[connection.kind].authMethods;
+  const oauth = methods.includes("oauth");
+  const apiKey = methods.includes("apiKey");
   switch (connection.status) {
     case "signedIn":
       return <Trans>Signed in</Trans>;
@@ -69,11 +75,21 @@ function StatusText({ connection }: { connection: ModelConnectionDto }) {
       return <Trans>API key stored</Trans>;
     case "noKey":
       return <Trans>No API key</Trans>;
-    case "credentialUnreadable":
-      return connection.kind === "anthropic" ? (
-        <Trans>Sign in again</Trans>
+    case "authenticationRequired":
+      return oauth && apiKey ? (
+        <Trans>Sign in or enter an API key</Trans>
+      ) : oauth ? (
+        <Trans>Sign in</Trans>
       ) : (
+        <Trans>Enter an API key</Trans>
+      );
+    case "credentialUnreadable":
+      return oauth && (!apiKey || connection.credential === "oauth") ? (
+        <Trans>Sign in again</Trans>
+      ) : apiKey && (!oauth || connection.credential === "apiKey") ? (
         <Trans>Enter the API key again</Trans>
+      ) : (
+        <Trans>Sign in or enter an API key</Trans>
       );
   }
 }

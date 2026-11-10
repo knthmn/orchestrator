@@ -9,6 +9,7 @@ import {
   ModelConnectionRef,
   ModelConnectionRenameInput,
   ModelConnectionTestDto,
+  ProviderKeySaveInput,
   SubscriptionSignInAnswerInput,
   SubscriptionSignInEvent,
   SubscriptionSignInInput,
@@ -19,12 +20,15 @@ import { unwrapOrThrowORPC } from "@/server/resultUtils";
 const CONNECTION_NOT_FOUND = { status: 404 };
 const DUPLICATE_NAME = { status: 409 };
 const TOO_MANY_CONNECTIONS = { status: 400 };
+const KEY_TEST_FAILED = { status: 400 };
 const SIGN_IN_NOT_WAITING = { status: 409 };
+const SIGN_IN_ANSWER_INVALID = { status: 400 };
 
 const writeErrors = {
   CONNECTION_NOT_FOUND,
   DUPLICATE_NAME,
   TOO_MANY_CONNECTIONS,
+  KEY_TEST_FAILED,
 };
 
 export const modelConnectionsRouter = {
@@ -38,6 +42,16 @@ export const modelConnectionsRouter = {
     .handler(async ({ context, input, errors }) =>
       unwrapOrThrowORPC(
         await context.cradle.modelProviders.saveEndpoint(input),
+        errors,
+      ),
+    ),
+  saveProviderKey: authenticatedProcedure
+    .errors(writeErrors)
+    .input(ProviderKeySaveInput)
+    .output(ModelConnectionListDto)
+    .handler(async ({ context, input, errors }) =>
+      unwrapOrThrowORPC(
+        await context.cradle.modelProviders.saveProviderKey(input),
         errors,
       ),
     ),
@@ -102,17 +116,16 @@ export const modelConnectionsRouter = {
       );
     }),
   answerSignIn: authenticatedProcedure
-    .errors({ SIGN_IN_NOT_WAITING })
+    .errors({ SIGN_IN_NOT_WAITING, SIGN_IN_ANSWER_INVALID })
     .input(SubscriptionSignInAnswerInput)
     .handler(({ context, input, errors }) => {
-      if (
-        !context.cradle.subscriptionSignIn.answer(
-          context.user.id,
-          input.flowId,
-          input.code,
-        )
-      ) {
-        throw errors.SIGN_IN_NOT_WAITING();
-      }
+      const result = context.cradle.subscriptionSignIn.answer(
+        context.user.id,
+        input.flowId,
+        input.promptId,
+        input.value,
+      );
+      if (result === "notWaiting") throw errors.SIGN_IN_NOT_WAITING();
+      if (result === "invalid") throw errors.SIGN_IN_ANSWER_INVALID();
     }),
 };

@@ -1,8 +1,7 @@
 import { Trans, useLingui } from "@lingui/react/macro";
 import { isDefinedError } from "@orpc/client";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ExternalLinkIcon } from "lucide-react";
-import { type Ref, useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -18,65 +17,125 @@ import {
   FieldDescription,
   FieldError,
   FieldLabel,
+  FieldLegend,
+  FieldSet,
 } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import {
   CONNECTION_NAME_MAX_LENGTH,
+  MODEL_CONNECTION_KINDS,
+  type ModelConnectionAuthMethod,
   type ModelConnectionId,
   ModelConnectionName,
-  SIGN_IN_TIMEOUT_MS,
+  type OAuthConnectionKind,
+  ProviderKey,
   type SubscriptionSignInEvent,
 } from "@/definitions/modelConnection.defn";
 import { client, orpc } from "@/lib/orpc";
 
 import { ClaudeCodeMissing } from "./ClaudeCodeMissing";
+import { kindLabel } from "./connectionLabels";
+import { ProviderKeyDescription } from "./ProviderKeyDescription";
+import { type SignInState, SignInProgress } from "./SignInProgress";
 import { TestResult } from "./TestResult";
 
-type SignInState =
-  | { step: "idle" }
-  | {
-      step: "running";
-      flowId: string | undefined;
-      authUrl: string | undefined;
-      codeRequested: boolean;
-    }
-  | {
-      step: "failed";
-      reason: Extract<SubscriptionSignInEvent, { type: "failed" }>["reason"];
-      detail: string | null;
-    }
-  | { step: "done" };
+type RunningState = Extract<SignInState, { step: "running" }>;
+
+function applyEvent(
+  current: RunningState,
+  event: Exclude<SubscriptionSignInEvent, { type: "done" | "failed" }>,
+  now: number,
+): RunningState {
+  switch (event.type) {
+    case "started":
+      return { ...current, flowId: event.flowId };
+    case "authUrl":
+      return {
+        ...current,
+        authUrl: { url: event.url, instructions: event.instructions },
+      };
+    case "deviceCode":
+      return {
+        ...current,
+        deviceCode: {
+          userCode: event.userCode,
+          verificationUri: event.verificationUri,
+          expiresAt:
+            event.expiresInSeconds === null
+              ? null
+              : now + event.expiresInSeconds * 1000,
+        },
+        progress: null,
+      };
+    case "prompt":
+      return {
+        ...current,
+        prompt: event,
+        deviceCode: undefined,
+        answered: false,
+        progress: null,
+      };
+    case "promptClosed":
+      return current.prompt?.promptId === event.promptId
+        ? { ...current, prompt: undefined }
+        : current;
+    case "info":
+      return {
+        ...current,
+        info: { message: event.message, links: event.links },
+      };
+    case "progress":
+      return { ...current, progress: event.message, deviceCode: undefined };
+  }
+}
 
 export function SubscriptionDialog({
+  kind,
   connectionId,
   onClose,
 }: {
+  kind: OAuthConnectionKind;
   connectionId: ModelConnectionId | undefined;
   onClose: () => void;
 }) {
-  const { t } = useLingui();
+  const { t, i18n } = useLingui();
   const queryClient = useQueryClient();
   const [id, setId] = useState(connectionId);
   const list = useQuery(orpc.modelConnections.list.queryOptions());
   const connection = list.data?.connections.find((item) => item.id === id);
+  const info = MODEL_CONNECTION_KINDS[kind];
+  const label = kindLabel(i18n, kind);
+  const offersKey = info.authMethods.length > 1;
 
   const [name, setName] = useState(connection?.name ?? "");
   const [nameError, setNameError] = useState<string | undefined>();
+  const [method, setMethod] = useState<ModelConnectionAuthMethod>(
+    offersKey
+      ? (connection?.credential ?? info.defaultAuthMethod)
+      : info.defaultAuthMethod,
+  );
+  const [key, setKey] = useState("");
+  const [keyError, setKeyError] = useState<string | undefined>();
   const [signIn, setSignIn] = useState<SignInState>({ step: "idle" });
-  const [code, setCode] = useState("");
-  const [codeError, setCodeError] = useState<string | undefined>();
   const abortRef = useRef<AbortController | undefined>(undefined);
+  const expiryRef = useRef<ReturnType<typeof setTimeout> | undefined>(
+    undefined,
+  );
   const nameId = useId();
   const nameErrorId = useId();
-  const codeId = useId();
-  const codeErrorId = useId();
+  const keyId = useId();
+  const keyDescriptionId = useId();
+  const keyErrorId = useId();
+  const methodName = useId();
   const nameInputRef = useRef<HTMLInputElement>(null);
-  const codeInputRef = useRef<HTMLInputElement>(null);
+  const keyInputRef = useRef<HTMLInputElement>(null);
   const [notice, setNotice] = useState("");
+  const keyStored = connection?.status === "keyStored";
 
   useEffect(
     () => () => {
       abortRef.current?.abort();
+      clearTimeout(expiryRef.current);
     },
     [],
   );
@@ -103,15 +162,39 @@ export function SubscriptionDialog({
     }),
   );
 
-  const test = useMutation(orpc.modelConnections.test.mutationOptions());
-
-  const answer = useMutation(
-    orpc.modelConnections.answerSignIn.mutationOptions({
-      onError: () => {
-        setCodeError(t`The sign-in no longer waits for a code. Sign in again.`);
+  const saveKey = useMutation(
+    orpc.modelConnections.saveProviderKey.mutationOptions({
+      onSuccess: (data) => {
+        setKey("");
+        queryClient.setQueryData(orpc.modelConnections.list.queryKey(), data);
+        void queryClient.invalidateQueries({
+          queryKey: orpc.modelTiers.list.queryKey(),
+        });
+        onClose();
+      },
+      onError: (error) => {
+        if (isDefinedError(error) && error.code === "DUPLICATE_NAME") {
+          document.getElementById(nameId)?.focus();
+          setNameError(
+            t`Another connection has this name. Choose another name.`,
+          );
+          return;
+        }
+        document.getElementById(keyId)?.focus();
+        setKeyError(
+          isDefinedError(error) && error.code === "TOO_MANY_CONNECTIONS"
+            ? t`The server has the most ${label} connections it allows. Remove one first.`
+            : isDefinedError(error) && error.code === "CONNECTION_NOT_FOUND"
+              ? t`The connection no longer exists.`
+              : isDefinedError(error) && error.code === "KEY_TEST_FAILED"
+                ? t`The new key did not pass the connection test. The existing credentials were kept.`
+                : t`The key could not be saved. Try again.`,
+        );
       },
     }),
   );
+
+  const test = useMutation(orpc.modelConnections.test.mutationOptions());
 
   function validName(): string | undefined {
     const parsed = ModelConnectionName.safeParse(name);
@@ -129,6 +212,43 @@ export function SubscriptionDialog({
     return undefined;
   }
 
+  function submitKey() {
+    if (saveKey.isPending) return;
+    const checkedName = validName();
+    if (checkedName === undefined) return;
+    const trimmed = key.trim();
+    if (trimmed === "" && !keyStored) {
+      setKeyError(t`Enter the API key.`);
+      keyInputRef.current?.focus();
+      return;
+    }
+    if (trimmed !== "" && !ProviderKey.safeParse(trimmed).success) {
+      setKeyError(t`Enter a shorter API key.`);
+      keyInputRef.current?.focus();
+      return;
+    }
+    setKeyError(undefined);
+    if (kind !== "kimi-coding") return;
+    saveKey.mutate({
+      ...(id === undefined ? {} : { id }),
+      kind,
+      name: checkedName,
+      ...(trimmed === "" ? {} : { key: trimmed }),
+    });
+  }
+
+  function scheduleExpiry(expiresAt: number | null, userCode: string) {
+    clearTimeout(expiryRef.current);
+    if (expiresAt === null) return;
+    expiryRef.current = setTimeout(() => {
+      setSignIn((current) =>
+        current.step === "running" && current.deviceCode?.userCode === userCode
+          ? { ...current, deviceCode: undefined }
+          : current,
+      );
+    }, expiresAt - Date.now());
+  }
+
   async function startSignIn() {
     const input =
       id === undefined
@@ -136,21 +256,24 @@ export function SubscriptionDialog({
             const checked = validName();
             return checked === undefined
               ? undefined
-              : ({ mode: "create", name: checked } as const);
+              : ({ mode: "create", kind, name: checked } as const);
           })()
         : ({ mode: "replace", id } as const);
     if (input === undefined) return;
 
     abortRef.current?.abort();
+    clearTimeout(expiryRef.current);
     const controller = new AbortController();
     abortRef.current = controller;
-    setCode("");
-    setCodeError(undefined);
     setSignIn({
       step: "running",
       flowId: undefined,
       authUrl: undefined,
-      codeRequested: false,
+      deviceCode: undefined,
+      prompt: undefined,
+      answered: false,
+      info: undefined,
+      progress: null,
     });
 
     try {
@@ -158,21 +281,26 @@ export function SubscriptionDialog({
         signal: controller.signal,
       });
       for await (const event of events) {
+        if (controller.signal.aborted || abortRef.current !== controller) {
+          return;
+        }
         if (event.type === "done") {
+          clearTimeout(expiryRef.current);
           setId(event.id);
           setSignIn({ step: "done" });
           await refreshList();
           return;
         }
-        if (event.type === "failed" && event.reason === "duplicateName") {
-          setSignIn({ step: "idle" });
-          setNameError(
-            t`Another connection has this name. Choose another name.`,
-          );
-          nameInputRef.current?.focus();
-          return;
-        }
         if (event.type === "failed") {
+          clearTimeout(expiryRef.current);
+          if (event.reason === "duplicateName") {
+            setSignIn({ step: "idle" });
+            setNameError(
+              t`Another connection has this name. Choose another name.`,
+            );
+            nameInputRef.current?.focus();
+            return;
+          }
           setSignIn({
             step: "failed",
             reason: event.reason,
@@ -180,37 +308,30 @@ export function SubscriptionDialog({
           });
           return;
         }
-        setSignIn((current) => {
-          if (current.step !== "running") return current;
-          switch (event.type) {
-            case "started":
-              return { ...current, flowId: event.flowId };
-            case "authUrl":
-              return { ...current, authUrl: event.url };
-            case "codeRequested":
-              return { ...current, codeRequested: true };
-            case "progress":
-              return { ...current, codeRequested: false };
-          }
-        });
+        const now = Date.now();
+        if (event.type === "deviceCode") {
+          scheduleExpiry(
+            event.expiresInSeconds === null
+              ? null
+              : now + event.expiresInSeconds * 1000,
+            event.userCode,
+          );
+        }
+        if (event.type === "prompt" || event.type === "progress") {
+          clearTimeout(expiryRef.current);
+        }
+        setSignIn((current) =>
+          current.step === "running"
+            ? applyEvent(current, event, now)
+            : current,
+        );
       }
     } catch {
-      if (!controller.signal.aborted) {
+      if (!controller.signal.aborted && abortRef.current === controller) {
+        clearTimeout(expiryRef.current);
         setSignIn({ step: "failed", reason: "failed", detail: null });
       }
     }
-  }
-
-  function submitCode() {
-    if (signIn.step !== "running" || signIn.flowId === undefined) return;
-    if (answer.isPending) return;
-    if (code.trim() === "") {
-      setCodeError(t`Enter the code that Anthropic shows.`);
-      codeInputRef.current?.focus();
-      return;
-    }
-    setCodeError(undefined);
-    answer.mutate({ flowId: signIn.flowId, code });
   }
 
   return (
@@ -227,25 +348,20 @@ export function SubscriptionDialog({
         onClose();
       }}
     >
-      <DialogContent className="sm:max-w-lg">
+      <DialogContent className="max-h-[calc(100svh-2rem)] overflow-y-auto sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>
-            {id === undefined ? (
-              <Trans>Connect an Anthropic subscription</Trans>
-            ) : (
-              <Trans>Anthropic subscription</Trans>
-            )}
+            {id === undefined ? <Trans>Connect {label}</Trans> : label}
           </DialogTitle>
           <DialogDescription>
-            <Trans>
-              Sign in with a Claude Pro or Max account. Agents then use this
-              account when a tier picks this connection.
-            </Trans>
+            <SubscriptionDescription kind={kind} />
           </DialogDescription>
         </DialogHeader>
 
         <div className="space-y-6">
-          {list.data?.claudeCode.found === false ? <ClaudeCodeMissing /> : null}
+          {info.requiresClaudeCode && list.data?.claudeCode.found === false ? (
+            <ClaudeCodeMissing />
+          ) : null}
           <Field data-invalid={nameError !== undefined}>
             <FieldLabel htmlFor={nameId}>
               <Trans>Name</Trans>
@@ -289,17 +405,91 @@ export function SubscriptionDialog({
             </p>
           </Field>
 
-          <SignInSteps
-            signIn={signIn}
-            code={code}
-            codeId={codeId}
-            codeError={codeError}
-            codeErrorId={codeErrorId}
-            codeInputRef={codeInputRef}
-            answerPending={answer.isPending}
-            onCodeChange={setCode}
-            onSubmitCode={submitCode}
-          />
+          {offersKey ? (
+            <FieldSet>
+              <FieldLegend variant="label">
+                <Trans>Authentication</Trans>
+              </FieldLegend>
+              <div className="space-y-2">
+                <MethodOption
+                  name={methodName}
+                  value="oauth"
+                  checked={method === "oauth"}
+                  disabled={signIn.step === "running"}
+                  onSelect={setMethod}
+                >
+                  <Trans>Sign in with Kimi</Trans>
+                </MethodOption>
+                <MethodOption
+                  name={methodName}
+                  value="apiKey"
+                  checked={method === "apiKey"}
+                  disabled={signIn.step === "running"}
+                  onSelect={setMethod}
+                >
+                  <Trans>Enter a coding-plan API key</Trans>
+                </MethodOption>
+              </div>
+            </FieldSet>
+          ) : null}
+
+          {method === "apiKey" && kind === "kimi-coding" ? (
+            <Field data-invalid={keyError !== undefined}>
+              <FieldLabel htmlFor={keyId}>
+                <Trans>API key</Trans>
+              </FieldLabel>
+              <Input
+                ref={keyInputRef}
+                id={keyId}
+                type="password"
+                value={key}
+                autoComplete="new-password"
+                spellCheck={false}
+                aria-invalid={keyError !== undefined}
+                aria-describedby={
+                  [keyDescriptionId, keyError === undefined ? null : keyErrorId]
+                    .filter(Boolean)
+                    .join(" ") || undefined
+                }
+                onChange={(event) => {
+                  setKey(event.target.value);
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") submitKey();
+                }}
+              />
+              {keyError === undefined ? null : (
+                <FieldError id={keyErrorId}>{keyError}</FieldError>
+              )}
+              <FieldDescription id={keyDescriptionId}>
+                {keyStored ? (
+                  <Trans>A key is stored. Leave this empty to keep it.</Trans>
+                ) : (
+                  <ProviderKeyDescription kind={kind} />
+                )}
+                {id === undefined ? null : (
+                  <span className="block">
+                    <Trans>
+                      A replacement key is tested before it is saved. This can
+                      use plan quota.
+                    </Trans>
+                  </span>
+                )}
+              </FieldDescription>
+            </Field>
+          ) : (
+            <SignInProgress
+              kind={kind}
+              signIn={signIn}
+              onAnswered={() => {
+                setSignIn((current) =>
+                  current.step === "running"
+                    ? { ...current, prompt: undefined, answered: true }
+                    : current,
+                );
+              }}
+            />
+          )}
 
           {id === undefined ? null : <TestResult result={test.data} />}
         </div>
@@ -316,169 +506,93 @@ export function SubscriptionDialog({
               <Trans>Test connection</Trans>
             </Button>
           )}
-          <Button
-            isPending={signIn.step === "running"}
-            onClick={() => {
-              void startSignIn();
-            }}
-          >
-            {id === undefined ? (
-              <Trans>Sign in</Trans>
-            ) : (
-              <Trans>Sign in again</Trans>
-            )}
-          </Button>
+          {method === "apiKey" ? (
+            <Button isPending={saveKey.isPending} onClick={submitKey}>
+              <Trans>Save connection</Trans>
+            </Button>
+          ) : (
+            <Button
+              isPending={signIn.step === "running"}
+              onClick={() => {
+                void startSignIn();
+              }}
+            >
+              {id === undefined ? (
+                <Trans>Sign in</Trans>
+              ) : (
+                <Trans>Sign in again</Trans>
+              )}
+            </Button>
+          )}
         </DialogFooter>
       </DialogContent>
     </Dialog>
   );
 }
 
-function SignInSteps({
-  signIn,
-  code,
-  codeId,
-  codeError,
-  codeErrorId,
-  codeInputRef,
-  answerPending,
-  onCodeChange,
-  onSubmitCode,
+function MethodOption({
+  name,
+  value,
+  checked,
+  disabled,
+  onSelect,
+  children,
 }: {
-  signIn: SignInState;
-  code: string;
-  codeId: string;
-  codeError: string | undefined;
-  codeErrorId: string;
-  codeInputRef: Ref<HTMLInputElement>;
-  answerPending: boolean;
-  onCodeChange: (code: string) => void;
-  onSubmitCode: () => void;
+  name: string;
+  value: ModelConnectionAuthMethod;
+  checked: boolean;
+  disabled: boolean;
+  onSelect: (value: ModelConnectionAuthMethod) => void;
+  children: ReactNode;
 }) {
-  if (signIn.step === "idle") return null;
-  if (signIn.step === "done") {
-    return (
-      <p role="status" className="text-sm">
-        <Trans>Signed in. Test the connection to check that it answers.</Trans>
-      </p>
-    );
-  }
-  if (signIn.step === "failed") {
-    const detail = signIn.detail;
-    return (
-      <div role="alert" className="space-y-1 text-sm text-destructive">
-        <p>
-          <FailureText reason={signIn.reason} />
-        </p>
-        {detail === null ? null : (
-          <p className="break-words text-muted-foreground">{detail}</p>
-        )}
-      </div>
-    );
-  }
-
   return (
-    <div className="space-y-4">
-      {signIn.authUrl === undefined ? (
-        <p role="status" className="text-sm text-muted-foreground">
-          <Trans>Starting the sign-in…</Trans>
-        </p>
-      ) : (
-        <ol className="list-decimal space-y-2 ps-5 text-sm">
-          <li>
-            <a
-              href={signIn.authUrl}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex items-center gap-1 font-medium underline underline-offset-4"
-            >
-              <Trans>Open the Anthropic sign-in page</Trans>
-              <ExternalLinkIcon className="size-3.5" aria-hidden />
-            </a>
-          </li>
-          <li>
-            <Trans>
-              Sign in, then copy the code that Anthropic shows and paste it
-              here.
-            </Trans>
-          </li>
-        </ol>
-      )}
-      {signIn.codeRequested ? (
-        <Field data-invalid={codeError !== undefined}>
-          <FieldLabel htmlFor={codeId}>
-            <Trans>Code from Anthropic</Trans>
-          </FieldLabel>
-          <div className="flex gap-2">
-            <Input
-              ref={codeInputRef}
-              id={codeId}
-              value={code}
-              autoComplete="off"
-              spellCheck={false}
-              aria-invalid={codeError !== undefined}
-              aria-describedby={
-                codeError === undefined ? undefined : codeErrorId
-              }
-              onChange={(event) => {
-                onCodeChange(event.target.value);
-              }}
-              onKeyDown={(event) => {
-                if (event.key === "Enter") onSubmitCode();
-              }}
-            />
-            <Button
-              variant="outline"
-              isPending={answerPending}
-              onClick={onSubmitCode}
-            >
-              <Trans>Submit code</Trans>
-            </Button>
-          </div>
-          {codeError === undefined ? (
-            <FieldDescription>
-              <SignInTimeout />
-            </FieldDescription>
-          ) : (
-            <FieldError id={codeErrorId}>{codeError}</FieldError>
-          )}
-        </Field>
-      ) : signIn.authUrl === undefined ? null : (
-        <p role="status" className="text-sm text-muted-foreground">
-          <Trans>Checking the code…</Trans>
-        </p>
-      )}
-    </div>
+    <label className="flex items-center gap-2 text-sm">
+      <input
+        type="radio"
+        name={name}
+        value={value}
+        checked={checked}
+        disabled={disabled}
+        className="size-4"
+        onChange={() => {
+          onSelect(value);
+        }}
+      />
+      {children}
+    </label>
   );
 }
 
-function SignInTimeout() {
-  const minutes = SIGN_IN_TIMEOUT_MS / 60_000;
-  return <Trans>The sign-in stops after {minutes} minutes.</Trans>;
-}
-
-function FailureText({
-  reason,
-}: {
-  reason: Extract<SignInState, { step: "failed" }>["reason"];
-}) {
-  switch (reason) {
-    case "cancelled":
-      return <Trans>The sign-in was cancelled or took too long.</Trans>;
-    case "duplicateName":
-      return (
-        <Trans>Another connection has this name. Choose another name.</Trans>
-      );
-    case "tooMany":
+function SubscriptionDescription({ kind }: { kind: OAuthConnectionKind }) {
+  switch (kind) {
+    case "anthropic":
       return (
         <Trans>
-          The server has the most Anthropic connections it allows. Remove one
-          first.
+          Sign in with a Claude Pro or Max account. Agents then use this account
+          when a tier picks this connection.
         </Trans>
       );
-    case "notFound":
-      return <Trans>The connection no longer exists.</Trans>;
-    case "failed":
-      return <Trans>The sign-in failed. Sign in again.</Trans>;
+    case "openai":
+      return (
+        <Trans>
+          Sign in with a ChatGPT Plus or Pro account. Agents then use this
+          account when a tier picks this connection.
+        </Trans>
+      );
+    case "github-copilot":
+      return (
+        <Trans>
+          Sign in with a GitHub account that has a Copilot plan. Agents then use
+          this account when a tier picks this connection.
+        </Trans>
+      );
+    case "kimi-coding":
+      return (
+        <Trans>
+          Sign in with your Kimi Code account, or enter an API key of your
+          coding plan. Agents then use this account when a tier picks this
+          connection.
+        </Trans>
+      );
   }
 }

@@ -10,10 +10,12 @@ import {
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
 
 import {
+  type BuiltinConnectionKind,
   ENDPOINT_KEYLESS_API_KEY,
   type EndpointModel,
   type ModelConnectionId,
 } from "@/definitions/modelConnection.defn";
+import { builtinConnectionProvider } from "@/server/models/builtinConnectionProvider";
 import {
   type ClaudeCodeRuntime,
   claudeCodeProvider,
@@ -36,6 +38,7 @@ export function newConnectionId(): ModelConnectionId {
 
 export type ConnectionSpec =
   | { id: ModelConnectionId; kind: "anthropic"; name: string }
+  | { id: ModelConnectionId; kind: BuiltinConnectionKind; name: string }
   | {
       id: ModelConnectionId;
       kind: "endpoint";
@@ -48,9 +51,14 @@ export function connectionProvider(
   connection: ConnectionSpec,
   runtime: ClaudeCodeRuntime,
 ): Provider {
-  return connection.kind === "anthropic"
-    ? claudeCodeProvider(connection.id, connection.name, runtime)
-    : endpointConnectionProvider(connection);
+  switch (connection.kind) {
+    case "anthropic":
+      return claudeCodeProvider(connection.id, connection.name, runtime);
+    case "endpoint":
+      return endpointConnectionProvider(connection);
+    default:
+      return builtinConnectionProvider(connection);
+  }
 }
 
 const endpointAuth: ApiKeyAuth = {

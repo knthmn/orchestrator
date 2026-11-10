@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 
 import type { Api, Context, Model, Models } from "@earendil-works/pi-ai";
@@ -13,11 +13,16 @@ import {
   vi,
 } from "vite-plus/test";
 
-import type {
-  EndpointModel,
-  ModelConnectionId,
+import {
+  CONNECTIONS_PER_KIND_MAX,
+  type EndpointModel,
+  type ModelConnectionId,
+  type ProviderKeySaveInput,
 } from "@/definitions/modelConnection.defn";
-import { modelConnectionTable } from "@/server/database/models.schema";
+import {
+  modelConnectionTable,
+  modelCredentialTable,
+} from "@/server/database/models.schema";
 import { createFakeClaude } from "@/server/testFakeClaude";
 import { useTestDependencies } from "@/server/testUtils";
 
@@ -298,7 +303,7 @@ describe("ModelProvidersService", () => {
           id: HOME,
           kind: "anthropic",
           name: "Home",
-          status: "credentialUnreadable",
+          status: "authenticationRequired",
         },
         { id: LOCAL, kind: "endpoint", name: "Local", status: "noKey" },
       ]),
@@ -311,6 +316,376 @@ describe("ModelProvidersService", () => {
     expect(local?.models).toEqual([
       { id: "llama", name: "Llama", thinkingLevels: ["off"] },
     ]);
+  });
+});
+
+describe("ModelProvidersService with built-in suppliers", () => {
+  const { getContainer, nukeAppState } = useTestDependencies();
+  const service = () => getContainer().resolve("modelProviders");
+  const database = () => getContainer().resolve("database");
+  const credentials = () => getContainer().resolve("modelCredentials");
+
+  beforeEach(async () => {
+    await nukeAppState();
+    await service().reload();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  async function save(input: ProviderKeySaveInput) {
+    return (await service().saveProviderKey(input))._unsafeUnwrap();
+  }
+
+  function only(list: Awaited<ReturnType<typeof save>>) {
+    const [connection] = list.connections;
+    if (connection === undefined) throw new Error("no connection");
+    return connection;
+  }
+
+  it("saves a named key, lists its catalog and never returns the key", async () => {
+    const list = await save({
+      kind: "google",
+      name: "Gemini",
+      key: "gemini-sentinel-key",
+    });
+
+    const connection = only(list);
+    expect(connection).toMatchObject({
+      kind: "google",
+      name: "Gemini",
+      status: "keyStored",
+      credential: "apiKey",
+      endpoint: null,
+    });
+    expect(connection.models.map((model) => model.id)).toContain(
+      "gemini-2.5-flash-lite",
+    );
+    expect(JSON.stringify(list)).not.toContain("gemini-sentinel-key");
+    expect(await credentials().read(connection.id)).toEqual({
+      type: "api_key",
+      key: "gemini-sentinel-key",
+    });
+  });
+
+  it("keeps the key when an edit has none and refuses a change of kind", async () => {
+    const { id } = only(await save({ kind: "zai", name: "Z", key: "zai-key" }));
+
+    expect(only(await save({ id, kind: "zai", name: "Zed" })).name).toBe("Zed");
+    expect(await credentials().read(id)).toEqual({
+      type: "api_key",
+      key: "zai-key",
+    });
+
+    const moved = await service().saveProviderKey({
+      id,
+      kind: "zai-coding-cn",
+      name: "Zed",
+      key: "other",
+    });
+    expect(moved._unsafeUnwrapErr()).toEqual({ type: "CONNECTION_NOT_FOUND" });
+  });
+
+  it("refuses duplicate names across kinds", async () => {
+    await save({ kind: "minimax", name: "Plan", key: "a" });
+
+    const result = await service().saveProviderKey({
+      kind: "minimax-cn",
+      name: "PLAN",
+      key: "b",
+    });
+
+    expect(result._unsafeUnwrapErr()).toEqual({ type: "DUPLICATE_NAME" });
+  });
+
+  it("enforces the per-kind limit under concurrent creates", async () => {
+    const results = await Promise.all(
+      Array.from({ length: CONNECTIONS_PER_KIND_MAX + 5 }, (_, index) =>
+        service().saveProviderKey({
+          kind: "xiaomi-token-plan-sgp",
+          name: `Xiaomi ${index}`,
+          key: `key-${index}`,
+        }),
+      ),
+    );
+
+    expect(results.filter((result) => result.isOk())).toHaveLength(
+      CONNECTIONS_PER_KIND_MAX,
+    );
+    expect(
+      results
+        .filter((result) => result.isErr())
+        .map((result) => result._unsafeUnwrapErr()),
+    ).toEqual(Array(5).fill({ type: "TOO_MANY_CONNECTIONS" }));
+  });
+
+  it("replaces a Kimi sign-in with a coding-plan key", async () => {
+    const id: ModelConnectionId = "conn-kimi00000000";
+    await database()
+      .insert(modelConnectionTable)
+      .values({ id, kind: "kimi-coding", name: "Kimi" });
+    await credentials().put(database(), id, {
+      type: "oauth",
+      access: "kimi-access",
+      refresh: "kimi-refresh",
+      expires: Date.now() + 3_600_000,
+    });
+    await service().reload();
+    expect(only(await service().list())).toMatchObject({
+      status: "signedIn",
+      credential: "oauth",
+    });
+
+    const fetch = vi.fn(() =>
+      Promise.resolve(
+        new Response(
+          `data: ${JSON.stringify({ choices: [{ index: 0, delta: { role: "assistant", content: "OK" }, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`,
+          { headers: { "content-type": "text/event-stream" } },
+        ),
+      ),
+    );
+    vi.stubGlobal("fetch", fetch);
+    const saved = only(
+      await save({ id, kind: "kimi-coding", name: "Kimi", key: "kimi-key" }),
+    );
+    expect(fetch).toHaveBeenCalledOnce();
+
+    expect(saved).toMatchObject({ status: "keyStored", credential: "apiKey" });
+  });
+
+  it("keeps a working Kimi sign-in when the replacement key fails", async () => {
+    const id: ModelConnectionId = "conn-kimi00000000";
+    await database()
+      .insert(modelConnectionTable)
+      .values({ id, kind: "kimi-coding", name: "Kimi" });
+    const original = {
+      type: "oauth",
+      access: "kimi-access",
+      refresh: "kimi-refresh",
+      expires: Date.now() + 3_600_000,
+    } as const;
+    await credentials().put(database(), id, original);
+    await service().reload();
+    vi.stubGlobal("fetch", () =>
+      Promise.resolve(
+        new Response(
+          JSON.stringify({ error: { message: "invalid mistyped-key" } }),
+          { status: 401, headers: { "content-type": "application/json" } },
+        ),
+      ),
+    );
+
+    const result = await service().saveProviderKey({
+      id,
+      kind: "kimi-coding",
+      name: "Changed",
+      key: "mistyped-key",
+    });
+
+    expect(result._unsafeUnwrapErr()).toEqual({ type: "KEY_TEST_FAILED" });
+    expect(await credentials().read(id)).toEqual(original);
+    expect(only(await service().list())).toMatchObject({
+      name: "Kimi",
+      status: "signedIn",
+      credential: "oauth",
+    });
+    expect(JSON.stringify(result)).not.toContain("mistyped-key");
+  });
+
+  it("retains the auth method when stored credentials cannot be decrypted", async () => {
+    await database()
+      .insert(modelConnectionTable)
+      .values([
+        { id: "conn-kimioauth000", kind: "kimi-coding", name: "Kimi sign-in" },
+        { id: "conn-kimikey00000", kind: "kimi-coding", name: "Kimi key" },
+      ]);
+    await database()
+      .insert(modelCredentialTable)
+      .values([
+        {
+          connectionId: "conn-kimioauth000",
+          type: "oauth",
+          secret: "unreadable",
+        },
+        {
+          connectionId: "conn-kimikey00000",
+          type: "api_key",
+          secret: "unreadable",
+        },
+      ]);
+    await service().reload();
+
+    expect((await service().list()).connections).toEqual([
+      expect.objectContaining({
+        name: "Kimi sign-in",
+        status: "credentialUnreadable",
+        credential: "oauth",
+      }),
+      expect.objectContaining({
+        name: "Kimi key",
+        status: "credentialUnreadable",
+        credential: "apiKey",
+      }),
+    ]);
+  });
+
+  it("reports missing and incompatible credentials", async () => {
+    await database()
+      .insert(modelConnectionTable)
+      .values([
+        { id: "conn-copilot00000", kind: "github-copilot", name: "Copilot" },
+        { id: "conn-openai000000", kind: "openai", name: "ChatGPT" },
+      ]);
+    await credentials().put(database(), "conn-openai000000", {
+      type: "api_key",
+      key: "sk-not-allowed",
+    });
+    await service().reload();
+
+    const { connections } = await service().list();
+
+    expect(
+      connections.map(({ name, status, credential }) => ({
+        name,
+        status,
+        credential,
+      })),
+    ).toEqual([
+      {
+        name: "Copilot",
+        status: "authenticationRequired",
+        credential: null,
+      },
+      { name: "ChatGPT", status: "credentialUnreadable", credential: "apiKey" },
+    ]);
+  });
+
+  it("skips connections of unknown kinds", async () => {
+    await database()
+      .insert(modelConnectionTable)
+      .values({
+        id: "conn-future000000",
+        kind: "future" as "endpoint",
+        name: "Future",
+      });
+    await service().reload();
+
+    expect((await service().list()).connections).toEqual([]);
+    expect((await service().models()).getProviders()).toEqual([]);
+    expect(
+      (await service().test("conn-future000000"))._unsafeUnwrapErr(),
+    ).toEqual({ type: "CONNECTION_NOT_FOUND" });
+  });
+
+  it("keeps Anthropic subscription and API-key connections apart", async () => {
+    await database()
+      .insert(modelConnectionTable)
+      .values({ id: "conn-sub000000000", kind: "anthropic", name: "Sub" });
+    const api = (
+      await save({ kind: "anthropic-api", name: "API", key: "sk-ant-api-key" })
+    ).connections.find((connection) => connection.name === "API");
+    if (api === undefined) throw new Error("not saved");
+    const folder = join(getContainer().resolve("dataDir"), "claude", api.id);
+    mkdirSync(folder, { recursive: true });
+
+    const models = await service().models();
+    expect(models.getProvider(api.id)?.auth.oauth).toBeUndefined();
+    expect(
+      models.getProvider("conn-sub000000000")?.auth.apiKey,
+    ).toBeUndefined();
+    expect(models.getModel(api.id, "claude-haiku-5-5")?.api).toBe(
+      "anthropic-messages",
+    );
+
+    (await service().remove(api.id))._unsafeUnwrap();
+
+    expect(existsSync(folder)).toBe(true);
+    expect(await credentials().read(api.id)).toBeUndefined();
+  });
+
+  it("tests a key connection with a lightweight model and redacts the key", async () => {
+    const { id } = only(
+      await save({ kind: "google", name: "Gemini", key: "gemini-sentinel" }),
+    );
+    vi.stubGlobal("fetch", () =>
+      Promise.resolve(
+        new Response(
+          JSON.stringify({ error: { message: "bad key gemini-sentinel" } }),
+          { status: 400, headers: { "content-type": "application/json" } },
+        ),
+      ),
+    );
+
+    const result = (await service().test(id))._unsafeUnwrap();
+
+    expect(result).toMatchObject({ ok: false, reason: "failed" });
+    expect(result.model).toBe(
+      (await service().models()).getModel(id, "gemini-flash-lite-latest")?.name,
+    );
+    expect(JSON.stringify(result)).not.toContain("gemini-sentinel");
+  });
+
+  it("waits for a running refresh before it removes a connection", async () => {
+    const id: ModelConnectionId = "conn-copilot00000";
+    await database()
+      .insert(modelConnectionTable)
+      .values({ id, kind: "github-copilot", name: "Copilot" });
+    await credentials().put(database(), id, {
+      type: "oauth",
+      access: "old",
+      refresh: "old",
+      expires: 0,
+    });
+    let entered = () => {};
+    const inside = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const refresh = credentials().modify(id, async () => {
+      entered();
+      await gate;
+      return {
+        type: "oauth",
+        access: "rotated",
+        refresh: "rotated",
+        expires: Date.now() + 3_600_000,
+      };
+    });
+    await inside;
+
+    const removing = service().remove(id);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    release();
+
+    await refresh;
+    (await removing)._unsafeUnwrap();
+    expect(await credentials().read(id)).toBeUndefined();
+    expect(await database().select().from(modelConnectionTable)).toEqual([]);
+  });
+
+  it("does not write a refresh that finishes after removal", async () => {
+    const id: ModelConnectionId = "conn-copilot00000";
+    await database()
+      .insert(modelConnectionTable)
+      .values({ id, kind: "github-copilot", name: "Copilot" });
+    (await service().remove(id))._unsafeUnwrap();
+
+    await expect(
+      credentials().modify(id, () =>
+        Promise.resolve({
+          type: "oauth",
+          access: "late",
+          refresh: "late",
+          expires: Date.now() + 3_600_000,
+        }),
+      ),
+    ).rejects.toThrow();
+    expect(await credentials().read(id)).toBeUndefined();
   });
 });
 
