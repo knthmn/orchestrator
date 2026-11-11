@@ -1,5 +1,5 @@
 import type { SubmissionRecord } from "@earendil-works/pi-durable";
-import { isNotNull } from "drizzle-orm";
+import { eq, isNotNull } from "drizzle-orm";
 import {
   afterAll,
   afterEach,
@@ -12,6 +12,7 @@ import {
 import type { Cradle } from "@/server/cradle";
 import { agentTable } from "@/server/database/agent.schema";
 import { memoryEntryTable } from "@/server/database/memory.schema";
+import { scopeTable } from "@/server/database/scope.schema";
 import { newAgentProcess } from "@/server/testAgents";
 import {
   type FakeEndpoint,
@@ -61,6 +62,9 @@ describe("memory tools", () => {
     await getContainer()
       .cradle.database.delete(agentTable)
       .where(isNotNull(agentTable.id));
+    await getContainer()
+      .cradle.database.delete(scopeTable)
+      .where(isNotNull(scopeTable.parentId));
   });
 
   afterAll(async () => {
@@ -106,13 +110,14 @@ describe("memory tools", () => {
       (tool) => tool.function.name,
     );
 
-  async function newAgent(cradle: Cradle, name: string) {
+  async function newAgent(cradle: Cradle, name: string, scopeId?: string) {
     return (
       await cradle.agents.create({
         name,
         role: "",
         instructions: "",
         tier: "medium",
+        ...(scopeId === undefined ? {} : { scopeId }),
       })
     )._unsafeUnwrap();
   }
@@ -139,6 +144,7 @@ describe("memory tools", () => {
     );
     const [entry] = await cradle.memory.search({ limit: 10 });
     expect(entry).toMatchObject({
+      scopeId: writer.scopeId,
       category: "convention",
       content: "Run vp check first.",
       createdBy: { type: "agent", agentId: writer.id, name: "Web Dev" },
@@ -153,7 +159,7 @@ describe("memory tools", () => {
     await ask(restarted, reader.id, "recall");
     expect(toolResults.at(-1)).toContain("Run vp check first.");
     expect(JSON.parse(toolResults.at(-1) ?? "[]")).toMatchObject([
-      { writtenBy: { type: "agent", name: "Web Dev" } },
+      { scope: "organization", writtenBy: { type: "agent", name: "Web Dev" } },
     ]);
     expect(toolResults.at(-1)).toContain(entry.id);
 
@@ -189,10 +195,16 @@ describe("memory tools", () => {
   it("refuses empty text and empty changes", async () => {
     const cradle = newProcess();
     const agent = await newAgent(cradle, "Web Dev");
-    const entry = await cradle.memory.add(
-      { category: "fact", content: "Keep me." },
-      { agentId: agent.id },
-    );
+    const entry = (
+      await cradle.memory.add(
+        {
+          scopeId: agent.scopeId,
+          category: "fact",
+          content: "Keep me.",
+        },
+        { agentId: agent.id },
+      )
+    )._unsafeUnwrap();
     script.set("blank", [
       { name: "memory_add", arguments: { category: "fact", content: "   " } },
     ]);
@@ -225,5 +237,161 @@ describe("memory tools", () => {
     expect(offeredTools(endpoint.bodies.at(-1))).toEqual(
       expect.arrayContaining(["memory_search", "create_agent"]),
     );
+  });
+
+  it("keeps entries in scopes and limits writes to the agent's scope", async () => {
+    const cradle = newProcess();
+    const root = await cradle.scopes.root();
+    const team = (
+      await cradle.scopes.create({ name: "Web", parentId: root.id })
+    )._unsafeUnwrap();
+    const other = (
+      await cradle.scopes.create({ name: "Ops", parentId: root.id })
+    )._unsafeUnwrap();
+    const worker = await newAgent(cradle, "Worker", team.id);
+    const manager = await newAgent(cradle, "Manager", team.id);
+    await cradle.database
+      .update(agentTable)
+      .set({ managesScope: true })
+      .where(eq(agentTable.id, manager.id));
+    const lead = (await cradle.agents.rootDefault())._unsafeUnwrap();
+    const entry = async (scopeId: string, content: string) =>
+      (
+        await cradle.memory.add(
+          { scopeId, category: "fact", content },
+          { agentId: lead.id },
+        )
+      )._unsafeUnwrap();
+    const top = await entry(root.id, "Top fact.");
+    const own = await entry(team.id, "Team fact.");
+    const hidden = await entry(other.id, "Ops fact.");
+
+    const run = async (
+      agentId: string,
+      asked: string,
+      call: FakeToolCall,
+    ): Promise<string | undefined> => {
+      script.set(asked, [call]);
+      await ask(cradle, agentId, asked);
+      return toolResults.at(-1);
+    };
+
+    const found = JSON.parse(
+      (await run(worker.id, "look around", {
+        name: "memory_search",
+        arguments: {},
+      })) ?? "[]",
+    ) as { id: string; scope: string }[];
+    expect(
+      found
+        .map(({ id, scope }) => ({ id, scope }))
+        .sort((a, b) => a.scope.localeCompare(b.scope)),
+    ).toEqual([
+      { id: top.id, scope: "organization" },
+      { id: own.id, scope: "web" },
+    ]);
+
+    const added = JSON.parse(
+      (await run(worker.id, "note it", {
+        name: "memory_add",
+        arguments: { category: "fact", content: "Worker fact." },
+      })) ?? "{}",
+    ) as { id: string; scope: string };
+    expect(added.scope).toBe("web");
+    expect((await cradle.memory.get(added.id))._unsafeUnwrap().scopeId).toBe(
+      team.id,
+    );
+
+    const refusal =
+      "The scope Organization (@organization) is above yours, so you cannot";
+    for (const agent of [worker, manager]) {
+      expect(
+        await run(agent.id, `note it at the top ${agent.slug}`, {
+          name: "memory_add",
+          arguments: {
+            category: "fact",
+            content: "Up high.",
+            scope: "organization",
+          },
+        }),
+      ).toContain(`${refusal} add entries to it.`);
+    }
+    expect(
+      await run(worker.id, "fix the top", {
+        name: "memory_update",
+        arguments: { id: top.id, content: "Changed." },
+      }),
+    ).toContain(`${refusal} change its entries.`);
+    expect(
+      await run(worker.id, "drop the top", {
+        name: "memory_remove",
+        arguments: { id: top.id },
+      }),
+    ).toContain(`${refusal} remove its entries.`);
+    expect((await cradle.memory.get(top.id))._unsafeUnwrap().content).toBe(
+      "Top fact.",
+    );
+
+    const missing =
+      "No memory entry has that ID. Use memory_search to find its ID.";
+    expect(
+      await run(worker.id, "fix ops", {
+        name: "memory_update",
+        arguments: { id: hidden.id, content: "Changed." },
+      }),
+    ).toBe(missing);
+    expect(
+      await run(worker.id, "drop ops", {
+        name: "memory_remove",
+        arguments: { id: hidden.id },
+      }),
+    ).toBe(missing);
+    expect(
+      await run(worker.id, "note it in ops", {
+        name: "memory_add",
+        arguments: { category: "fact", content: "Ops.", scope: other.slug },
+      }),
+    ).toBe(
+      "No scope with that slug is yours or above yours. Use list_scopes to see the slugs.",
+    );
+
+    await run(worker.id, "fix own", {
+      name: "memory_update",
+      arguments: { id: own.id, content: "Team fact, fixed." },
+    });
+    expect((await cradle.memory.get(own.id))._unsafeUnwrap().content).toBe(
+      "Team fact, fixed.",
+    );
+    await run(worker.id, "drop own", {
+      name: "memory_remove",
+      arguments: { id: own.id },
+    });
+    expect((await cradle.memory.get(own.id)).isErr()).toBe(true);
+
+    await run(lead.id, "fix the top as lead", {
+      name: "memory_update",
+      arguments: { id: top.id, content: "Top fact, fixed." },
+    });
+    expect((await cradle.memory.get(top.id))._unsafeUnwrap().content).toBe(
+      "Top fact, fixed.",
+    );
+    const leadAdded = JSON.parse(
+      (await run(lead.id, "note it as lead", {
+        name: "memory_add",
+        arguments: {
+          category: "fact",
+          content: "Lead fact.",
+          scope: "organization",
+        },
+      })) ?? "{}",
+    ) as { scope: string };
+    expect(leadAdded.scope).toBe("organization");
+    const leadView = JSON.parse(
+      (await run(lead.id, "look as lead", {
+        name: "memory_search",
+        arguments: {},
+      })) ?? "[]",
+    ) as { scope: string }[];
+    expect(leadView.every((item) => item.scope === "organization")).toBe(true);
   });
 });

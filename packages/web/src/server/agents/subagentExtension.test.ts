@@ -17,6 +17,7 @@ import { SUBAGENT_REPORT_KIND } from "@/definitions/subagent.defn";
 import { MEMORY_WRITE_TOOLS } from "@/server/agents/memoryExtension";
 import type { Cradle } from "@/server/cradle";
 import { agentTable } from "@/server/database/agent.schema";
+import { memoryEntryTable } from "@/server/database/memory.schema";
 import { desksRouter } from "@/server/endpoints/desks.router";
 import { newAgentProcess } from "@/server/testAgents";
 import {
@@ -489,6 +490,32 @@ describe("subagent tool", () => {
       "revive_agent",
     ]) {
       expect(offered).not.toContain(tool);
+    }
+  });
+
+  it("lets a subagent search the memory of its agent's scope", async () => {
+    const cradle = newProcess();
+    const lead = (await cradle.agents.rootDefault())._unsafeUnwrap();
+    await cradle.memory.add(
+      { scopeId: lead.scopeId, category: "fact", content: "Root fact." },
+      { agentId: lead.id },
+    );
+    script.set("delegate recall", [
+      {
+        name: "subagent",
+        arguments: { action: "spawn", name: "recaller", task: "recall" },
+      },
+    ]);
+    childScript.set("recall", [{ name: "memory_search", arguments: {} }]);
+    try {
+      await ask(cradle, lead.id, "delegate recall");
+      await eventually(() =>
+        toolResults.some((result) => result.includes("Root fact.")),
+      ).toBe(true);
+    } finally {
+      await cradle.database
+        .delete(memoryEntryTable)
+        .where(isNotNull(memoryEntryTable.id));
     }
   });
 

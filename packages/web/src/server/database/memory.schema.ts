@@ -12,6 +12,7 @@ import type { MemoryCategory } from "@/definitions/memory.defn";
 
 import { agentTable } from "./agent.schema";
 import { userTable } from "./auth.schema";
+import { scopeTable } from "./scope.schema";
 
 const tsvector = customType<{ data: string }>({
   dataType: () => "tsvector",
@@ -21,6 +22,9 @@ export const memoryEntryTable = snakeCase.table(
   "memory_entry",
   {
     id: uuid().primaryKey(),
+    scopeId: uuid()
+      .notNull()
+      .references(() => scopeTable.id, { onDelete: "restrict" }),
     category: text().$type<MemoryCategory>().notNull(),
     content: text().notNull(),
     search: tsvector()
@@ -44,5 +48,6 @@ export const memoryEntryTable = snakeCase.table(
   (table) => [
     index("memory_entry_search_index").using("gin", table.search),
     index("memory_entry_updated_at_index").on(table.updatedAt),
+    index("memory_entry_scope_index").on(table.scopeId),
   ],
 );

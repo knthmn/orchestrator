@@ -102,11 +102,70 @@ describe("memory router", () => {
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
   });
 
+  it("puts new entries in the root, filters by scope and moves entries", async () => {
+    const { scopes, database } = getContainer().cradle;
+    const root = await scopes.root();
+    const team = (
+      await scopes.create({ name: "Router Team", parentId: root.id })
+    )._unsafeUnwrap();
+    await database
+      .delete(memoryEntryTable)
+      .where(isNotNull(memoryEntryTable.id));
+    try {
+      const top = await call(
+        router.create,
+        { category: "fact", content: "Top entry." },
+        context(),
+      );
+      expect(top.scopeId).toBe(root.id);
+      const low = await call(
+        router.create,
+        { category: "fact", content: "Team entry.", scopeId: team.id },
+        context(),
+      );
+      expect(low.scopeId).toBe(team.id);
+
+      const inTeam = await call(router.list, { scopeId: team.id }, context());
+      expect(inTeam.entries.map((entry) => entry.id)).toEqual([low.id]);
+
+      const moved = await call(
+        router.update,
+        { entryId: top.id, scopeId: team.id },
+        context(),
+      );
+      expect(moved).toMatchObject({ scopeId: team.id, content: "Top entry." });
+      const after = await call(router.list, { scopeId: root.id }, context());
+      expect(after.entries).toEqual([]);
+
+      await expect(
+        call(
+          router.create,
+          { category: "fact", content: "Lost.", scopeId: randomUUID() },
+          context(),
+        ),
+      ).rejects.toMatchObject({ code: "SCOPE_NOT_FOUND" });
+      await expect(
+        call(
+          router.update,
+          { entryId: top.id, scopeId: randomUUID() },
+          context(),
+        ),
+      ).rejects.toMatchObject({ code: "SCOPE_NOT_FOUND" });
+    } finally {
+      await database
+        .delete(memoryEntryTable)
+        .where(isNotNull(memoryEntryTable.id));
+      await scopes.delete(team.id);
+    }
+  });
+
   it("says when more entries exist than the list shows", async () => {
-    const { database } = getContainer().cradle;
+    const { database, scopes } = getContainer().cradle;
+    const scopeId = (await scopes.root()).id;
     await database.insert(memoryEntryTable).values(
       Array.from({ length: MEMORY_LIST_LIMIT + 1 }, (_, index) => ({
         id: randomUUID(),
+        scopeId,
         category: "fact" as const,
         content: `Fact ${String(index)}`,
       })),

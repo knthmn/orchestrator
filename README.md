@@ -235,13 +235,13 @@ Scopes form a tree, such as teams and projects in an organization. Settings > Sc
 - `list_scopes` marks the scopes that the calling agent manages. A managing agent's `create_agent` tool takes a scope slug (its own scope by default), and it creates, updates, archives and revives agents only in its scope or below. Agents cannot create or change scopes.
 - Each scope in Settings > Scopes shows its default agent, and each agent whether it manages its scope.
 - `list_agents` shows the scope of each agent, and an agent's system prompt names its scope.
-- Deleting a scope is refused while it has scopes below it, agents (archived ones included), secrets, triggers or integrations. Deleted triggers of the scope move to its parent.
+- Deleting a scope is refused while it has scopes below it, agents (archived ones included), secrets, triggers, integrations or memory entries. Deleted triggers of the scope move to its parent.
 
 #### Subagents
 
 Every agent has a `subagent` tool to hand a piece of work to an anonymous helper:
 
-- **spawn** starts a subagent with a name, a task, a model tier (default: the agent's own) and the tools it may use, chosen from the agent's own tools (default: all of them). Subagents never get the managing tools or the memory write tools (they keep `memory_search`), but they can get `subagent` and spawn their own.
+- **spawn** starts a subagent with a name, a task, a model tier (default: the agent's own) and the tools it may use, chosen from the agent's own tools (default: all of them). Subagents never get the managing tools or the memory write tools (they keep `memory_search`, which shows the memory of their agent's scope), but they can get `subagent` and spawn their own.
 - The subagent works in the background in its own conversation of the agent's desk session. It uses the agent's machine, files and mounts.
 - Its final answer arrives as a message on the desk of whoever spawned it: the agent, or for a subagent's own subagent, that subagent, whose next answer then goes up to its own spawner. Reports are not message log entries, and the desk's Stop button neither stops subagents nor drops their waiting reports.
 - Only the spawner can reach a subagent: **send** messages it (steering it while it works, or resuming it when idle or stopped), **stop** stops its current work and its own subagents, **list** shows its subagents and **transcript** reads one's latest messages.
@@ -262,11 +262,20 @@ Users attach files to their messages in an agent's chat: with **Attach files**, 
 
 ### Memory
 
-Memory is a list of entries that all agents share, managed under Memory (`/memory`). Each entry is free-form text with a category: `preference` (about the user), `convention` (about a project or the team), `lesson` (from a failure) or `fact`. It records who wrote it and who changed it last, an agent or a user.
+Memory is a list of entries that agents share, managed under Memory (`/memory`). Each entry is free-form text with a category: `preference` (about the user), `convention` (about a project or the team), `lesson` (from a failure) or `fact`. It records who wrote it and who changed it last, an agent or a user.
 
-- Agents search memory with the `memory_search` tool, which uses PostgreSQL full-text search (English). Memory is not in the system prompt.
-- Agents add, update and remove entries with `memory_add`, `memory_update` and `memory_remove`. Any agent can change any entry; the last write wins.
-- In the dashboard you search, add, edit and delete entries.
+- **Scopes:** every entry belongs to one scope. An agent sees the entries of its scope and the scopes above it, so an entry in the root reaches every agent.
+- Agents search memory with the `memory_search` tool, which uses PostgreSQL full-text search (English) and shows the scope slug of each entry. Memory is not in the system prompt.
+- Agents add, update and remove entries with `memory_add`, `memory_update` and `memory_remove`. `memory_add` writes into the agent's own scope. An agent adds, changes and removes only the entries of its own scope, also when it manages its scope. A write into a scope above, through `memory_add`'s optional `scope` slug or on an entry of that scope, is refused with a message that names the scope; only people change those entries, in the dashboard. An entry in a scope that the agent cannot see is reported as not found. Within a scope, the last write wins.
+- In the dashboard you search, add, edit and delete entries of every scope. Each entry shows its scope. The scope filter shows the entries of one scope only, without the scopes above or below it. A new entry goes into the scope you choose, by default the scope of the filter or the root. To move an entry to another scope, change its scope in **Edit entry**.
+- **Upgrade:** the `memory_entry` table gets a required `scope_id`. In an existing database, put the existing entries in the root scope before `drizzle-kit push`:
+
+  ```sql
+  ALTER TABLE memory_entry ADD COLUMN scope_id uuid;
+  UPDATE memory_entry SET scope_id = (SELECT id FROM scope WHERE parent_id IS NULL);
+  ```
+
+  The root scope must exist first: start the server once after the scopes upgrade.
 
 ### Agent secrets
 

@@ -1,5 +1,7 @@
 import * as z from "zod";
 
+import { ScopeId } from "./scope.defn";
+
 export const MEMORY_CONTENT_MAX_LENGTH = 4_000;
 export const MEMORY_SEARCH_MAX_LIMIT = 50;
 export const MEMORY_LIST_LIMIT = 500;
@@ -26,6 +28,7 @@ export type MemoryWriterDto = z.infer<typeof MemoryWriterDto>;
 
 export const MemoryEntryDto = z.object({
   id: MemoryEntryId,
+  scopeId: ScopeId,
   category: MemoryCategory,
   content: z.string(),
   createdBy: MemoryWriterDto.nullable(),
@@ -44,6 +47,7 @@ export type MemoryEntryListDto = z.infer<typeof MemoryEntryListDto>;
 export const MemoryEntryQuery = z.object({
   query: z.string().trim().max(MEMORY_QUERY_MAX_LENGTH).optional(),
   category: MemoryCategory.optional(),
+  scopeId: ScopeId.optional(),
 });
 export type MemoryEntryQuery = z.infer<typeof MemoryEntryQuery>;
 
@@ -52,16 +56,21 @@ export type MemoryEntryRef = z.infer<typeof MemoryEntryRef>;
 
 export const MemoryEntryCreateInput = z.object({
   id: MemoryEntryId.optional(),
+  scopeId: ScopeId.optional(),
   category: MemoryCategory,
   content: MemoryContent,
 });
 export type MemoryEntryCreateInput = z.infer<typeof MemoryEntryCreateInput>;
 
 export const MemoryEntryUpdateInput = MemoryEntryRef.extend({
+  scopeId: ScopeId.optional(),
   category: MemoryCategory.optional(),
   content: MemoryContent.optional(),
 }).refine(
-  (input) => input.category !== undefined || input.content !== undefined,
-  { message: "Change the category or the text" },
+  (input) =>
+    input.scopeId !== undefined ||
+    input.category !== undefined ||
+    input.content !== undefined,
+  { message: "Change the scope, the category or the text" },
 );
 export type MemoryEntryUpdateInput = z.infer<typeof MemoryEntryUpdateInput>;

@@ -24,20 +24,26 @@ import {
   type MemoryWriterDto,
 } from "@/definitions/memory.defn";
 import { orpc } from "@/lib/orpc";
+import { scopeOptionLabel, scopeTree } from "@/lib/scopeTree";
 
 import { MemoryEntryDialog } from "./MemoryEntryDialog";
 import { useCategoryLabels } from "./useCategoryLabels";
 
-type MemorySearch = { query: string; category: MemoryCategory | undefined };
+type MemorySearch = {
+  query: string;
+  category: MemoryCategory | undefined;
+  scope: string | undefined;
+};
 
 export function MemoryPage({
   query,
   category,
+  scope,
   onSearch,
 }: MemorySearch & { onSearch: (search: MemorySearch) => void }) {
   const { t } = useLingui();
   const { categoryName, categoryHeading } = useCategoryLabels();
-  const ids = { query: useId(), category: useId() };
+  const ids = { query: useId(), category: useId(), scope: useId() };
   const [draftQuery, setDraftQuery] = useState(query);
   const [shownQuery, setShownQuery] = useState(query);
   if (query !== shownQuery) {
@@ -47,17 +53,30 @@ export function MemoryPage({
   const [editing, setEditing] = useState<MemoryEntryDto | "new" | undefined>();
   const [deleting, setDeleting] = useState<MemoryEntryDto | undefined>();
   const addButtonRef = useRef<HTMLButtonElement>(null);
-  const list = useQuery(
-    orpc.memory.list.queryOptions({
+  const scopes = useQuery(orpc.scopes.list.queryOptions());
+  const scopeList = scopes.data?.scopes ?? [];
+  const scopeNodes = scopeTree(scopeList);
+  const scopeId =
+    scope === undefined
+      ? undefined
+      : scopeList.find((item) => item.slug === scope)?.id;
+  const unknownScope =
+    scope !== undefined && scopes.isSuccess && scopeId === undefined;
+  const listShown = scope === undefined || scopeId !== undefined;
+  const list = useQuery({
+    ...orpc.memory.list.queryOptions({
       input: {
         ...(query === "" ? {} : { query }),
         ...(category === undefined ? {} : { category }),
+        ...(scopeId === undefined ? {} : { scopeId }),
       },
     }),
-  );
+    enabled: listShown,
+  });
   const entries = list.data?.entries ?? [];
   const entryCount = entries.length;
-  const filtered = query !== "" || category !== undefined;
+  const filtered =
+    query !== "" || category !== undefined || scopeId !== undefined;
   const groups = MemoryCategory.options
     .map((item) => ({
       category: item,
@@ -71,14 +90,16 @@ export function MemoryPage({
         title={<Trans>Memory</Trans>}
         description={
           <Trans>
-            What all agents remember: your preferences, conventions, lessons
-            from failures and other facts. Agents search it with their memory
+            What agents remember: your preferences, conventions, lessons from
+            failures and other facts. Each entry belongs to a scope. The agents
+            of that scope and the scopes below it search it with their memory
             tools.
           </Trans>
         }
         actions={
           <Button
             ref={addButtonRef}
+            disabled={!scopes.isSuccess}
             onClick={() => {
               setEditing("new");
             }}
@@ -92,7 +113,7 @@ export function MemoryPage({
         className="flex flex-wrap items-end gap-2"
         onSubmit={(event) => {
           event.preventDefault();
-          onSearch({ query: draftQuery.trim(), category });
+          onSearch({ query: draftQuery.trim(), category, scope });
         }}
       >
         <div className="min-w-48 flex-1 space-y-1">
@@ -122,7 +143,30 @@ export function MemoryPage({
               label: categoryName(item),
             }))}
             onValueChange={(value) => {
-              onSearch({ query: draftQuery.trim(), category: value });
+              onSearch({ query: draftQuery.trim(), category: value, scope });
+            }}
+          />
+        </div>
+        <div className="space-y-1">
+          <Label htmlFor={ids.scope}>
+            <Trans>Scope</Trans>
+          </Label>
+          <FilterSelect
+            id={ids.scope}
+            className="w-auto min-w-40"
+            value={scopeId === undefined && !unknownScope ? undefined : scope}
+            allLabel={t`All scopes`}
+            options={[
+              ...scopeNodes.map((node) => ({
+                value: node.scope.slug,
+                label: scopeOptionLabel(node),
+              })),
+              ...(unknownScope && scope !== undefined
+                ? [{ value: scope, label: t`Unknown scope ${scope}` }]
+                : []),
+            ]}
+            onValueChange={(value) => {
+              onSearch({ query: draftQuery.trim(), category, scope: value });
             }}
           />
         </div>
@@ -131,7 +175,7 @@ export function MemoryPage({
         </Button>
       </form>
       <p role="status" className="sr-only">
-        {list.isSuccess ? (
+        {listShown && list.isSuccess ? (
           <Plural
             value={entryCount}
             _0="No entries"
@@ -140,7 +184,7 @@ export function MemoryPage({
           />
         ) : null}
       </p>
-      {list.data?.hasMore !== true ? null : query !== "" ? (
+      {!listShown || list.data?.hasMore !== true ? null : query !== "" ? (
         <p className="text-sm text-muted-foreground">
           <Trans>
             Only the {entryCount} best matches show. Use more specific words.
@@ -154,9 +198,28 @@ export function MemoryPage({
           </Trans>
         </p>
       )}
+      {scopes.isError ? (
+        <p role="alert" className="text-sm text-destructive">
+          <Trans>The scopes could not be loaded. Reload the page.</Trans>
+        </p>
+      ) : null}
       {list.isError ? (
         <p role="alert" className="text-sm text-destructive">
           <Trans>The memory could not be loaded. Reload the page.</Trans>
+        </p>
+      ) : scope !== undefined && scopes.isError ? null : unknownScope ? (
+        <p className="text-sm text-muted-foreground">
+          <Trans>No scope has the slug {scope}.</Trans>{" "}
+          <Button
+            variant="link"
+            className="h-auto p-0"
+            onClick={() => {
+              setDraftQuery("");
+              onSearch({ query: "", category: undefined, scope: undefined });
+            }}
+          >
+            <Trans>Show all entries</Trans>
+          </Button>
         </p>
       ) : list.isPending ? (
         <p role="status" className="text-sm text-muted-foreground">
@@ -171,7 +234,7 @@ export function MemoryPage({
               className="h-auto p-0"
               onClick={() => {
                 setDraftQuery("");
-                onSearch({ query: "", category: undefined });
+                onSearch({ query: "", category: undefined, scope: undefined });
               }}
             >
               <Trans>Show all entries</Trans>
@@ -181,7 +244,8 @@ export function MemoryPage({
           <p className="text-sm text-muted-foreground">
             <Trans>
               No memory yet. Agents save what they learn here as they work. Add
-              an entry to tell every agent something, such as a preference.
+              an entry to tell the agents of a scope something, such as a
+              preference.
             </Trans>
           </p>
         )
@@ -203,6 +267,10 @@ export function MemoryPage({
                 <li key={entry.id}>
                   <MemoryEntry
                     entry={entry}
+                    canEdit={scopes.isSuccess}
+                    scopeName={
+                      scopeList.find((item) => item.id === entry.scopeId)?.name
+                    }
                     onEdit={() => {
                       setEditing(entry);
                     }}
@@ -219,6 +287,8 @@ export function MemoryPage({
       {editing === undefined ? null : (
         <MemoryEntryDialog
           entry={editing === "new" ? undefined : editing}
+          scopes={scopeList}
+          defaultScopeId={scopeId}
           onClose={() => {
             setEditing(undefined);
           }}
@@ -244,10 +314,14 @@ export function MemoryPage({
 
 function MemoryEntry({
   entry,
+  canEdit,
+  scopeName,
   onEdit,
   onDelete,
 }: {
   entry: MemoryEntryDto;
+  canEdit: boolean;
+  scopeName: string | undefined;
   onEdit: () => void;
   onDelete: () => void;
 }) {
@@ -257,6 +331,14 @@ function MemoryEntry({
     dateStyle: "medium",
     timeStyle: "short",
   }).format(entry.updatedAt);
+  const updated =
+    entry.updatedBy === null ? (
+      <Trans>Updated {time}</Trans>
+    ) : (
+      <Trans>
+        Updated by <Writer writer={entry.updatedBy} />, {time}
+      </Trans>
+    );
   return (
     <article className="flex flex-wrap items-start justify-between gap-3 px-4 py-3">
       <div className="min-w-0 flex-1 space-y-1">
@@ -264,11 +346,11 @@ function MemoryEntry({
           {entry.content}
         </p>
         <p className="text-xs text-muted-foreground">
-          {entry.updatedBy === null ? (
-            <Trans>Updated {time}</Trans>
+          {scopeName === undefined ? (
+            updated
           ) : (
             <Trans>
-              Updated by <Writer writer={entry.updatedBy} />, {time}
+              Scope {scopeName} · {updated}
             </Trans>
           )}
         </p>
@@ -278,6 +360,7 @@ function MemoryEntry({
           variant="outline"
           size="sm"
           aria-describedby={contentId}
+          disabled={!canEdit}
           onClick={onEdit}
         >
           <Trans>Edit entry</Trans>

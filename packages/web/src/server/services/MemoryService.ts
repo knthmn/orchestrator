@@ -11,23 +11,28 @@ import type {
 import type { Cradle } from "@/server/cradle";
 import { agentTable } from "@/server/database/agent.schema";
 import { userTable } from "@/server/database/auth.schema";
+import { violatedConstraint } from "@/server/database/database";
 import { memoryEntryTable } from "@/server/database/memory.schema";
 
 type Deps = Pick<Cradle, "database">;
 
 export type MemoryEntryRow = typeof memoryEntryTable.$inferSelect;
 
-export type MemoryError = { type: "MEMORY_ENTRY_NOT_FOUND" };
+export type MemoryError =
+  | { type: "MEMORY_ENTRY_NOT_FOUND" }
+  | { type: "SCOPE_NOT_FOUND" };
 
 export type MemoryWriter = { agentId: string } | { userId: string };
 
 export type MemorySearch = {
   query?: string | undefined;
   category?: MemoryCategory | undefined;
+  scopeIds?: readonly string[] | undefined;
   limit: number;
 };
 
 export type MemoryChanges = {
+  scopeId?: string | undefined;
   category?: MemoryCategory | undefined;
   content?: string | undefined;
 };
@@ -45,6 +50,8 @@ export class MemoryService {
       conditions.push(sql`${memoryEntryTable.search} @@ ${query}`);
     if (search.category !== undefined)
       conditions.push(eq(memoryEntryTable.category, search.category));
+    if (search.scopeIds !== undefined)
+      conditions.push(inArray(memoryEntryTable.scopeId, [...search.scopeIds]));
     const rows = await this.deps.database
       .select()
       .from(memoryEntryTable)
@@ -59,7 +66,9 @@ export class MemoryService {
     return this.#toDtos(rows);
   }
 
-  async get(id: string): Promise<Result<MemoryEntryDto, MemoryError>> {
+  async get(
+    id: string,
+  ): Promise<Result<MemoryEntryDto, { type: "MEMORY_ENTRY_NOT_FOUND" }>> {
     const [row] = await this.deps.database
       .select()
       .from(memoryEntryTable)
@@ -72,49 +81,63 @@ export class MemoryService {
   }
 
   async add(
-    input: { category: MemoryCategory; content: string },
+    input: { scopeId: string; category: MemoryCategory; content: string },
     writer: MemoryWriter,
     options: { id?: string } = {},
-  ): Promise<MemoryEntryDto> {
+  ): Promise<Result<MemoryEntryDto, MemoryError>> {
     const id = options.id ?? randomUUID();
     const by = writerColumns(writer);
-    const [row] = await this.deps.database
-      .insert(memoryEntryTable)
-      .values({
-        id,
-        category: input.category,
-        content: input.content,
-        createdByAgentId: by.agentId,
-        createdByUserId: by.userId,
-        updatedByAgentId: by.agentId,
-        updatedByUserId: by.userId,
-      })
-      .onConflictDoNothing()
-      .returning();
-    const added = await this.get(row?.id ?? id);
+    const inserted = await missingScope(
+      this.deps.database
+        .insert(memoryEntryTable)
+        .values({
+          id,
+          scopeId: input.scopeId,
+          category: input.category,
+          content: input.content,
+          createdByAgentId: by.agentId,
+          createdByUserId: by.userId,
+          updatedByAgentId: by.agentId,
+          updatedByUserId: by.userId,
+        })
+        .onConflictDoNothing()
+        .returning(),
+    );
+    if (inserted.isErr()) return err(inserted.error);
+    const added = await this.get(id);
     if (added.isErr()) throw new Error(`The memory entry ${id} is missing`);
-    return added.value;
+    return ok(added.value);
   }
 
   async update(
     id: string,
     changes: MemoryChanges,
     writer: MemoryWriter,
+    options: { inScopeId?: string } = {},
   ): Promise<Result<MemoryEntryDto, MemoryError>> {
     const by = writerColumns(writer);
-    const [row] = await this.deps.database
-      .update(memoryEntryTable)
-      .set({
-        ...(changes.category === undefined
-          ? {}
-          : { category: changes.category }),
-        ...(changes.content === undefined ? {} : { content: changes.content }),
-        updatedByAgentId: by.agentId,
-        updatedByUserId: by.userId,
-        updatedAt: sql`now()`,
-      })
-      .where(eq(memoryEntryTable.id, id))
-      .returning();
+    const updated = await missingScope(
+      this.deps.database
+        .update(memoryEntryTable)
+        .set({
+          ...(changes.scopeId === undefined
+            ? {}
+            : { scopeId: changes.scopeId }),
+          ...(changes.category === undefined
+            ? {}
+            : { category: changes.category }),
+          ...(changes.content === undefined
+            ? {}
+            : { content: changes.content }),
+          updatedByAgentId: by.agentId,
+          updatedByUserId: by.userId,
+          updatedAt: sql`now()`,
+        })
+        .where(this.#match(id, options.inScopeId))
+        .returning(),
+    );
+    if (updated.isErr()) return err(updated.error);
+    const [row] = updated.value;
     if (row === undefined) return err({ type: "MEMORY_ENTRY_NOT_FOUND" });
     const [dto] = await this.#toDtos([row]);
     return dto === undefined
@@ -122,14 +145,24 @@ export class MemoryService {
       : ok(dto);
   }
 
-  async remove(id: string): Promise<Result<void, MemoryError>> {
+  async remove(
+    id: string,
+    options: { inScopeId?: string } = {},
+  ): Promise<Result<void, MemoryError>> {
     const [row] = await this.deps.database
       .delete(memoryEntryTable)
-      .where(eq(memoryEntryTable.id, id))
+      .where(this.#match(id, options.inScopeId))
       .returning({ id: memoryEntryTable.id });
     return row === undefined
       ? err({ type: "MEMORY_ENTRY_NOT_FOUND" })
       : ok(undefined);
+  }
+
+  #match(id: string, scopeId: string | undefined): SQL | undefined {
+    return and(
+      eq(memoryEntryTable.id, id),
+      scopeId === undefined ? undefined : eq(memoryEntryTable.scopeId, scopeId),
+    );
   }
 
   async #toDtos(rows: MemoryEntryRow[]): Promise<MemoryEntryDto[]> {
@@ -175,6 +208,7 @@ export class MemoryService {
     };
     return rows.map((row) => ({
       id: row.id,
+      scopeId: row.scopeId,
       category: row.category,
       content: row.content,
       createdBy: writer(row.createdByAgentId, row.createdByUserId),
@@ -182,6 +216,18 @@ export class MemoryService {
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,
     }));
+  }
+}
+
+async function missingScope<T>(
+  write: Promise<T>,
+): Promise<Result<T, { type: "SCOPE_NOT_FOUND" }>> {
+  try {
+    return ok(await write);
+  } catch (error) {
+    if (violatedConstraint(error, "23503")?.includes("scope_id") === true)
+      return err({ type: "SCOPE_NOT_FOUND" });
+    throw error;
   }
 }
 

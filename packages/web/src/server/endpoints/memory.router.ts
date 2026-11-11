@@ -10,7 +10,10 @@ import {
 import { authenticatedProcedure } from "@/server/endpoints/procedure";
 import { unwrapOrThrowORPC } from "@/server/resultUtils";
 
-const memoryErrors = { MEMORY_ENTRY_NOT_FOUND: { status: 404 } };
+const memoryErrors = {
+  MEMORY_ENTRY_NOT_FOUND: { status: 404 },
+  SCOPE_NOT_FOUND: { status: 404 },
+};
 
 export const memoryRouter = {
   list: authenticatedProcedure
@@ -20,6 +23,7 @@ export const memoryRouter = {
       const entries = await context.cradle.memory.search({
         query: input.query,
         category: input.category,
+        scopeIds: input.scopeId === undefined ? undefined : [input.scopeId],
         limit: MEMORY_LIST_LIMIT + 1,
       });
       return {
@@ -28,14 +32,21 @@ export const memoryRouter = {
       };
     }),
   create: authenticatedProcedure
+    .errors(memoryErrors)
     .input(MemoryEntryCreateInput)
     .output(MemoryEntryDto)
-    .handler(async ({ context, input }) => {
-      const { id, ...values } = input;
-      return context.cradle.memory.add(
-        values,
-        { userId: context.user.id },
-        id === undefined ? {} : { id },
+    .handler(async ({ context, input, errors }) => {
+      const { id, scopeId, ...values } = input;
+      return unwrapOrThrowORPC(
+        await context.cradle.memory.add(
+          {
+            ...values,
+            scopeId: scopeId ?? (await context.cradle.scopes.root()).id,
+          },
+          { userId: context.user.id },
+          id === undefined ? {} : { id },
+        ),
+        errors,
       );
     }),
   update: authenticatedProcedure

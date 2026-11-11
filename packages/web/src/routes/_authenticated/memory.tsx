@@ -12,6 +12,7 @@ export const Route = createFileRoute("/_authenticated/memory")({
   validateSearch: z.object({
     q: z.string().optional().catch(undefined),
     category: MemoryCategory.optional().catch(undefined),
+    scope: z.string().optional().catch(undefined),
   }),
   head: () => ({ meta: [{ title: getI18n()._(msg`Memory`) }] }),
 });
@@ -23,11 +24,13 @@ function MemoryRoute() {
     <MemoryPage
       query={search.q ?? ""}
       category={search.category}
+      scope={search.scope}
       onSearch={(next) => {
         void navigate({
           search: {
             ...(next.query === "" ? {} : { q: next.query }),
             ...(next.category === undefined ? {} : { category: next.category }),
+            ...(next.scope === undefined ? {} : { scope: next.scope }),
           },
         });
       }}

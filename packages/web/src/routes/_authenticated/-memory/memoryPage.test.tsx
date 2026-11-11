@@ -8,6 +8,7 @@ import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { chooseOption, ComponentTestingProvider } from "@/components/testUtils";
 import type { MemoryEntryDto } from "@/definitions/memory.defn";
+import type { ScopeDto } from "@/definitions/scope.defn";
 
 const fake = vi.hoisted(() => ({
   client: {
@@ -17,6 +18,7 @@ const fake = vi.hoisted(() => ({
       update: vi.fn(),
       remove: vi.fn(),
     },
+    scopes: { list: vi.fn() },
   },
 }));
 
@@ -33,8 +35,25 @@ vi.mock("@tanstack/react-router", () => ({
 
 const { MemoryPage } = await import("./MemoryPage");
 
+const root: ScopeDto = {
+  id: "1f9619ff-8b86-4011-b42d-00c04fc964ff",
+  parentId: null,
+  slug: "organization",
+  name: "Organization",
+  defaultAgentId: null,
+  createdAt: new Date(0),
+};
+const team: ScopeDto = {
+  ...root,
+  id: "2f9619ff-8b86-4011-b42d-00c04fc964ff",
+  parentId: root.id,
+  slug: "web",
+  name: "Web",
+};
+
 const preference: MemoryEntryDto = {
   id: "6f9619ff-8b86-4011-b42d-00c04fc964ff",
+  scopeId: root.id,
   category: "preference",
   content: "Ann likes short answers.",
   createdBy: { type: "user", userId: "user-1", name: "Ann" },
@@ -46,6 +65,7 @@ const lesson: MemoryEntryDto = {
   ...preference,
   id: "7f9619ff-8b86-4011-b42d-00c04fc964ff",
   category: "lesson",
+  scopeId: team.id,
   content: "The VM needs HVF.",
   updatedBy: {
     type: "agent",
@@ -66,6 +86,7 @@ function renderPage(
         <MemoryPage
           query=""
           category={undefined}
+          scope={undefined}
           onSearch={() => {}}
           {...props}
         />
@@ -77,6 +98,7 @@ function renderPage(
 describe("MemoryPage", () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    fake.client.scopes.list.mockResolvedValue({ scopes: [root, team] });
   });
 
   it("lists entries by category with their writer", async () => {
@@ -97,6 +119,154 @@ describe("MemoryPage", () => {
     expect(
       within(lessons).getByRole("link", { name: "Web Dev" }),
     ).toBeVisible();
+    expect(within(lessons).getByText(/Scope Web/)).toBeVisible();
+    expect(within(preferences).getByText(/Scope Organization/)).toBeVisible();
+  });
+
+  it("filters by scope", async () => {
+    const user = userEvent.setup();
+    const onSearch = vi.fn();
+    fake.client.memory.list.mockResolvedValue({ entries: [], hasMore: false });
+    renderPage({ scope: "web", onSearch });
+
+    await vi.waitFor(() => {
+      expect(fake.client.memory.list).toHaveBeenCalledWith(
+        { scopeId: team.id },
+        expect.anything(),
+      );
+    });
+    const scope = screen.getByLabelText("Scope");
+    expect(scope).toHaveTextContent("Web");
+    await chooseOption(user, scope, "All scopes");
+    expect(onSearch).toHaveBeenLastCalledWith({
+      query: "",
+      category: undefined,
+      scope: undefined,
+    });
+    await chooseOption(user, scope, "Organization");
+    expect(onSearch).toHaveBeenLastCalledWith({
+      query: "",
+      category: undefined,
+      scope: "organization",
+    });
+  });
+
+  it("says when the scope of the link does not exist", async () => {
+    const user = userEvent.setup();
+    const onSearch = vi.fn();
+    fake.client.memory.list.mockResolvedValue({ entries: [], hasMore: false });
+    renderPage({ scope: "gone", onSearch });
+
+    expect(
+      await screen.findByText("No scope has the slug gone."),
+    ).toBeVisible();
+    expect(fake.client.memory.list).not.toHaveBeenCalled();
+    const filter = screen.getByLabelText("Scope");
+    expect(filter).toHaveTextContent("Unknown scope gone");
+    await chooseOption(user, filter, "All scopes");
+    expect(onSearch).toHaveBeenLastCalledWith({
+      query: "",
+      category: undefined,
+      scope: undefined,
+    });
+    onSearch.mockClear();
+    await user.click(screen.getByRole("button", { name: "Show all entries" }));
+    expect(onSearch).toHaveBeenLastCalledWith({
+      query: "",
+      category: undefined,
+      scope: undefined,
+    });
+  });
+
+  it("reports scopes that could not be loaded", async () => {
+    fake.client.scopes.list.mockRejectedValue(new Error("offline"));
+    fake.client.memory.list.mockResolvedValue({
+      entries: [preference],
+      hasMore: false,
+    });
+    renderPage();
+
+    expect(
+      await screen.findByText(
+        "The scopes could not be loaded. Reload the page.",
+      ),
+    ).toBeVisible();
+    expect(await screen.findByText("Ann likes short answers.")).toBeVisible();
+    expect(screen.queryByText(/Scope/, { selector: "p" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Edit entry" })).toBeDisabled();
+  });
+
+  it("asks for another scope when the chosen one was deleted", async () => {
+    const user = userEvent.setup();
+    fake.client.memory.list.mockResolvedValue({ entries: [], hasMore: false });
+    fake.client.memory.create.mockRejectedValue(
+      new ORPCError("SCOPE_NOT_FOUND", { defined: true }),
+    );
+    renderPage({ scope: "web" });
+
+    await user.click(await screen.findByRole("button", { name: "Add entry" }));
+    const dialog = screen.getByRole("dialog");
+    await user.type(within(dialog).getByLabelText("Text"), "Use HVF.");
+    await user.click(within(dialog).getByRole("button", { name: "Add entry" }));
+
+    const scope = within(dialog).getByLabelText("Scope");
+    expect(
+      await within(dialog).findByText(
+        "Someone deleted this scope. Choose another.",
+      ),
+    ).toBeVisible();
+    expect(scope).toHaveAttribute("aria-invalid", "true");
+    expect(scope).toHaveAccessibleDescription(
+      "Someone deleted this scope. Choose another.",
+    );
+    expect(scope).toHaveFocus();
+    await chooseOption(user, scope, "Organization");
+    expect(
+      within(dialog).queryByText("Someone deleted this scope. Choose another."),
+    ).toBeNull();
+  });
+
+  it("adds an entry to the filtered scope", async () => {
+    const user = userEvent.setup();
+    fake.client.memory.list.mockResolvedValue({ entries: [], hasMore: false });
+    fake.client.memory.create.mockResolvedValue(lesson);
+    renderPage({ scope: "web" });
+
+    await user.click(await screen.findByRole("button", { name: "Add entry" }));
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByLabelText("Scope")).toHaveTextContent("Web");
+    await user.type(within(dialog).getByLabelText("Text"), "Use HVF.");
+    await user.click(within(dialog).getByRole("button", { name: "Add entry" }));
+    expect(fake.client.memory.create).toHaveBeenCalledWith(
+      expect.objectContaining({ scopeId: team.id, content: "Use HVF." }),
+      expect.anything(),
+    );
+  });
+
+  it("moves an entry to another scope", async () => {
+    const user = userEvent.setup();
+    fake.client.memory.list.mockResolvedValue({
+      entries: [preference],
+      hasMore: false,
+    });
+    fake.client.memory.update.mockResolvedValue({
+      ...preference,
+      scopeId: team.id,
+    });
+    renderPage();
+
+    await user.click(await screen.findByRole("button", { name: "Edit entry" }));
+    const dialog = screen.getByRole("dialog");
+    const scope = within(dialog).getByLabelText("Scope");
+    expect(scope).toHaveTextContent("Organization");
+    await chooseOption(user, scope, "Web");
+    await user.click(
+      within(dialog).getByRole("button", { name: "Save entry" }),
+    );
+    expect(fake.client.memory.update).toHaveBeenCalledWith(
+      expect.objectContaining({ entryId: preference.id, scopeId: team.id }),
+      expect.anything(),
+    );
   });
 
   it("says when only the newest entries show", async () => {
@@ -158,7 +328,11 @@ describe("MemoryPage", () => {
     await user.clear(screen.getByRole("searchbox", { name: "Search" }));
     await user.type(screen.getByRole("searchbox", { name: "Search" }), " hvf ");
     await user.click(screen.getByRole("button", { name: "Search memory" }));
-    expect(onSearch).toHaveBeenCalledWith({ query: "hvf", category: "lesson" });
+    expect(onSearch).toHaveBeenCalledWith({
+      query: "hvf",
+      category: "lesson",
+      scope: undefined,
+    });
   });
 
   it("filters by category", async () => {
@@ -173,6 +347,7 @@ describe("MemoryPage", () => {
     expect(onSearch).toHaveBeenLastCalledWith({
       query: "",
       category: "lesson",
+      scope: undefined,
     });
   });
 
@@ -190,6 +365,7 @@ describe("MemoryPage", () => {
     expect(onSearch).toHaveBeenLastCalledWith({
       query: "",
       category: undefined,
+      scope: undefined,
     });
   });
 
@@ -201,7 +377,12 @@ describe("MemoryPage", () => {
     const page = (query: string) => (
       <QueryClientProvider client={queryClient}>
         <ComponentTestingProvider>
-          <MemoryPage query={query} category={undefined} onSearch={() => {}} />
+          <MemoryPage
+            query={query}
+            category={undefined}
+            scope={undefined}
+            onSearch={() => {}}
+          />
         </ComponentTestingProvider>
       </QueryClientProvider>
     );
