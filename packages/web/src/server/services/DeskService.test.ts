@@ -37,6 +37,11 @@ describe("DeskService", () => {
   let endpoint: FakeEndpoint;
   let holdNext = false;
   let failNext = false;
+  const delayed = {
+    text: undefined as string | undefined,
+    requested: false,
+    release: () => {},
+  };
   const held = { release: () => {}, requests: 0 };
   let requestCount = 0;
 
@@ -61,6 +66,15 @@ describe("DeskService", () => {
             };
           });
         }
+        if (lastUserText(body) === delayed.text) {
+          delayed.text = undefined;
+          delayed.requested = true;
+          return new Promise((resolve) => {
+            delayed.release = () => {
+              resolve(text);
+            };
+          });
+        }
         if (!holdNext) return text;
         holdNext = false;
         return (async function* () {
@@ -79,6 +93,9 @@ describe("DeskService", () => {
   afterEach(async () => {
     held.release();
     held.requests = 0;
+    delayed.release();
+    delayed.text = undefined;
+    delayed.requested = false;
     await Promise.all(processes.splice(0).map((process) => process.close()));
     await getContainer()
       .cradle.database.delete(agentTable)
@@ -535,7 +552,7 @@ describe("DeskService", () => {
     holdNext = true;
     const { submissionId } = (
       await before.send(leadId, {
-        content: "one",
+        content: "interrupted",
         requestId: nextRequestId(),
         from,
       })
@@ -543,9 +560,13 @@ describe("DeskService", () => {
     await expect.poll(() => watchBefore.streamed()).toBe("Partial ");
 
     await processes.splice(0).at(0)?.close();
+    held.release();
+    delayed.text = "interrupted";
     const after = await newDesks();
     await processes.at(-1)?.cradle.agentSessions.resumeInterrupted();
+    await expect.poll(() => delayed.requested).toBe(true);
     const watch = await watchDesk(after, leadId);
+    delayed.release();
 
     expect((await watch.settled(submissionId)).status).toBe("done");
     expect(
@@ -553,7 +574,7 @@ describe("DeskService", () => {
     ).toHaveLength(1);
     expect(watch.assistantMessages()).toEqual([
       { text: "Partial ", stopReason: "aborted" },
-      { text: "Echo: one", stopReason: "stop" },
+      { text: "Echo: interrupted", stopReason: "stop" },
     ]);
   });
 

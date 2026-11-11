@@ -302,7 +302,10 @@ describe("AgentSessionService", () => {
       await database.execute(sql`SELECT pg_terminate_backend(${lost})`);
       await before.ended;
       held.release();
+      holdNext = true;
       const after = await watchSession(service, sessionId);
+      await expect.poll(() => held.requests).toBe(2);
+      held.release();
       const settled = await after.settled(submissionId);
 
       expect(settled.status).toBe("done");
