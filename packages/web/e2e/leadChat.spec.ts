@@ -79,7 +79,7 @@ test.describe("Chat with the lead", () => {
       conversation
         .getByRole("listitem")
         .filter({ hasText: second })
-        .getByText("Waiting for the current answer to finish"),
+        .getByText("Queued as a follow-up. It is sent when this answer ends."),
     ).toBeVisible();
     holds.shift()?.();
 
@@ -88,7 +88,9 @@ test.describe("Chat with the lead", () => {
     ).toBeVisible();
     await expect(conversation.getByText(`Echo: ${second}`)).toBeVisible();
     await expect(
-      page.getByText("Waiting for the current answer to finish"),
+      page.getByText(
+        "Queued as a follow-up. It is sent when this answer ends.",
+      ),
     ).toBeHidden();
   });
 
@@ -105,7 +107,7 @@ test.describe("Chat with the lead", () => {
       conversation
         .getByRole("listitem")
         .filter({ hasText: waiting })
-        .getByText("Waiting for the current answer to finish"),
+        .getByText("Queued as a follow-up. It is sent when this answer ends."),
     ).toBeVisible();
     await page.getByRole("button", { name: "Stop answer" }).click();
 

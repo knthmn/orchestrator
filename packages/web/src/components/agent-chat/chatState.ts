@@ -217,7 +217,7 @@ export type ChatMessage =
       role: "assistant";
       key: string;
       text: string;
-      thinking: string;
+      parts: AssistantPart[];
       /** `interrupted`: a restart cut the answer off, and the next one starts it again. */
       status: "writing" | "done" | "stopped" | "interrupted" | "error";
     }
@@ -227,6 +227,20 @@ export type ChatMessage =
       name: string;
       status: "answered" | "failed";
       text: string;
+    };
+
+export type ToolCallStatus = "running" | "done" | "failed" | "stopped";
+
+export type AssistantPart =
+  | { type: "thinking"; text: string }
+  | { type: "text"; text: string }
+  | {
+      type: "tool";
+      id: string;
+      name: string;
+      input: Record<string, unknown>;
+      status: ToolCallStatus;
+      output: string | undefined;
     };
 
 /** The conversation's messages, oldest first, with the answer being written last. */
@@ -290,14 +304,14 @@ export function chatMessages(state: ChatState): ChatMessage[] {
     }
     if (entry.kind === "pi.assistant" && model.role === "assistant") {
       return [
-        assistantMessage(key, model),
+        assistantMessage(key, model, toolResults),
         ...sentMessages(key, model, toolResults),
       ];
     }
     return [];
   });
   if (state.live !== undefined) {
-    messages.push(assistantMessage("live", state.live));
+    messages.push(assistantMessage("live", state.live, toolResults));
   }
   return messages.flatMap((message, index): ChatMessage[] => {
     if (message.role !== "assistant") return [message];
@@ -318,20 +332,66 @@ export function chatMessages(state: ChatState): ChatMessage[] {
 function assistantMessage(
   key: string,
   message: AssistantMessage,
+  toolResults: ReadonlyMap<string, ToolResultMessage>,
 ): Extract<ChatMessage, { role: "assistant" }> {
+  const parts = assistantParts(message, toolResults);
   return {
     role: "assistant",
     key,
-    text: messageText(message),
-    thinking: message.content
-      .flatMap((block) =>
-        block.type === "thinking" && block.redacted !== true
-          ? [block.thinking]
-          : [],
-      )
+    text: parts
+      .flatMap((part) => (part.type === "text" ? [part.text] : []))
       .join("\n\n"),
+    parts,
     status: assistantStatus(message.stopReason),
   };
+}
+
+function assistantParts(
+  message: AssistantMessage,
+  toolResults: ReadonlyMap<string, ToolResultMessage>,
+): AssistantPart[] {
+  const parts: AssistantPart[] = [];
+  const unresolved: ToolCallStatus = [
+    "pending",
+    "deferred",
+    "toolUse",
+  ].includes(message.stopReason)
+    ? "running"
+    : "stopped";
+  for (const block of message.content) {
+    const last = parts.at(-1);
+    if (block.type === "thinking") {
+      if (block.redacted === true || block.thinking === "") continue;
+      if (last?.type === "thinking") {
+        last.text = `${last.text}\n\n${block.thinking}`;
+      } else {
+        parts.push({ type: "thinking", text: block.thinking });
+      }
+    } else if (block.type === "text") {
+      if (block.text === "") continue;
+      if (last?.type === "text") {
+        last.text += block.text;
+      } else {
+        parts.push({ type: "text", text: block.text });
+      }
+    } else if (block.type === "toolCall" && block.name !== SEND_MESSAGE_TOOL) {
+      const result = toolResults.get(block.id);
+      parts.push({
+        type: "tool",
+        id: block.id,
+        name: block.name,
+        input: block.arguments,
+        status:
+          result === undefined
+            ? unresolved
+            : result.isError
+              ? "failed"
+              : "done",
+        output: result === undefined ? undefined : messageText(result),
+      });
+    }
+  }
+  return parts;
 }
 
 function sentMessages(

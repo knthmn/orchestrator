@@ -1,9 +1,15 @@
 import { Trans, useLingui } from "@lingui/react/macro";
 import { Link } from "@tanstack/react-router";
 import { cn } from "cn";
-import { PaperclipIcon } from "lucide-react";
+import {
+  ArrowUpIcon,
+  Clock3Icon,
+  PaperclipIcon,
+  SquareIcon,
+} from "lucide-react";
 import {
   type ClipboardEvent,
+  type ComponentProps,
   type KeyboardEvent,
   type RefObject,
   type SubmitEvent,
@@ -22,14 +28,27 @@ import {
 import { SubagentsPanel } from "@/components/agent-chat/SubagentsPanel";
 import { pageWidth } from "@/components/page/Page";
 import { Button } from "@/components/ui/button";
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupButton,
+  InputGroupTextarea,
+} from "@/components/ui/input-group";
 import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import {
   ATTACHMENT_MAX_MIB,
   ATTACHMENTS_PER_MESSAGE,
 } from "@/definitions/attachment.defn";
 import type { DeskQueuedMessage } from "@/definitions/desk.defn";
-import { useAttachmentUploads } from "@/hooks/useAttachmentUploads";
+import {
+  type AttachmentUploads,
+  useAttachmentUploads,
+} from "@/hooks/useAttachmentUploads";
 import { type PendingMessage, useDeskChat } from "@/hooks/useDeskChat";
 
 import { ComposerAttachments } from "./Attachments";
@@ -51,7 +70,6 @@ export function AgentChat({
   const { t } = useLingui();
   const chat = useDeskChat(agentId, userId);
   const composer = useRef<HTMLTextAreaElement>(null);
-  const filePicker = useRef<HTMLInputElement>(null);
   const uploads = useAttachmentUploads();
   const messages = chatMessages(chat.state);
   const [draft, setDraft] = useState("");
@@ -61,7 +79,15 @@ export function AgentChat({
   useStickToBottom(
     [
       messages.length,
-      last?.text.length,
+      last?.role === "assistant"
+        ? last.parts
+            .map((part) =>
+              part.type === "tool"
+                ? `${part.status}${String(part.output?.length ?? 0)}`
+                : String(part.text.length),
+            )
+            .join(",")
+        : last?.text.length,
       chat.pending.length,
       chat.state.queue.length,
     ].join(":"),
@@ -97,7 +123,8 @@ export function AgentChat({
     if (
       event.key === "Enter" &&
       !event.shiftKey &&
-      !event.nativeEvent.isComposing
+      !event.nativeEvent.isComposing &&
+      !prefersTouch()
     ) {
       event.preventDefault();
       submit();
@@ -186,126 +213,250 @@ export function AgentChat({
         />
       </div>
       {archived ? (
-        <p className="sticky bottom-0 border-t bg-background px-4 py-3 text-center text-sm text-muted-foreground">
+        <p className="sticky bottom-0 bg-linear-to-t from-background from-60% to-transparent px-4 pt-6 pb-4 text-center text-sm text-muted-foreground">
           <Trans>This agent is archived. Revive it to send it messages.</Trans>
         </p>
       ) : (
-        <form
-          ref={form}
+        <ChatComposer
+          formRef={form}
+          composerRef={composer}
+          agentName={agentName}
+          draft={draft}
+          onDraftChange={setDraft}
           onSubmit={submit}
-          className={cn(
-            "sticky bottom-0 border-t bg-background",
-            dragging && "outline-2 -outline-offset-2 outline-ring",
-          )}
-          aria-label={t`Write a message`}
-        >
-          <div className={cn(pageWidth, "flex flex-col gap-2 py-3")}>
-            <Label htmlFor="agent-chat-message">
-              <Trans>Your message</Trans>
-            </Label>
-            <Textarea
-              id="agent-chat-message"
-              ref={composer}
-              value={draft}
-              onChange={(event) => {
-                setDraft(event.target.value);
-              }}
-              onKeyDown={onKeyDown}
-              onPaste={onPaste}
-              rows={3}
-              className="resize-y"
-              aria-describedby="agent-chat-hint"
-            />
-            <ComposerAttachments
-              items={uploads.items}
-              onRemove={uploads.remove}
-              onRetry={uploads.retry}
-            />
-            {uploads.problem === undefined ? null : (
-              <p role="alert" className="text-sm text-destructive">
-                {uploads.problem === "too-many" ? (
-                  <Trans>
-                    A message can have at most {ATTACHMENTS_PER_MESSAGE} files.
-                  </Trans>
-                ) : (
-                  <Trans>
-                    Some files were not added: a file can be at most{" "}
-                    {ATTACHMENT_MAX_MIB} MB.
-                  </Trans>
-                )}
-              </p>
-            )}
-            {uploads.failed ? (
-              <p role="alert" className="text-sm text-destructive">
-                <Trans>
-                  Some files did not upload. Try them again or remove them.
-                </Trans>
-              </p>
-            ) : null}
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <p id="agent-chat-hint" className="text-xs text-muted-foreground">
-                <Trans>
-                  Enter sends. Shift+Enter adds a new line. Paste or drop files
-                  to attach them.
-                </Trans>
-              </p>
-              <div className="flex gap-2">
-                <input
-                  ref={filePicker}
-                  type="file"
-                  multiple
-                  hidden
-                  aria-label={t`Files to attach`}
-                  onChange={(event) => {
-                    uploads.add([...(event.target.files ?? [])]);
-                    event.target.value = "";
-                  }}
-                />
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => filePicker.current?.click()}
-                >
-                  <PaperclipIcon aria-hidden />
-                  <Trans>Attach files</Trans>
-                </Button>
-                {chat.state.running ? (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    isPending={stopping}
-                    onClick={stop}
-                  >
-                    <Trans>Stop answer</Trans>
-                  </Button>
-                ) : null}
-                <Button
-                  type="submit"
-                  disabled={uploads.uploading || uploads.failed}
-                >
-                  <Trans>Send</Trans>
-                </Button>
-              </div>
-            </div>
-            {stopFailed ? (
-              <p role="alert" className="text-sm text-destructive">
-                <Trans>
-                  The answer did not stop. Check your connection and try again.
-                </Trans>
-              </p>
-            ) : null}
-          </div>
-        </form>
+          onKeyDown={onKeyDown}
+          onPaste={onPaste}
+          uploads={uploads}
+          dragging={dragging}
+          running={chat.state.running}
+          sending={chat.pending.some((message) => !message.failed)}
+          stopping={stopping}
+          stopFailed={stopFailed}
+          onStop={stop}
+        />
       )}
     </div>
   );
 }
 
-function QueuedMessage({ item }: { item: DeskQueuedMessage }) {
+function ChatComposer({
+  formRef,
+  composerRef,
+  agentName,
+  draft,
+  onDraftChange,
+  onSubmit,
+  onKeyDown,
+  onPaste,
+  uploads,
+  dragging,
+  running,
+  sending,
+  stopping,
+  stopFailed,
+  onStop,
+}: {
+  formRef?: RefObject<HTMLFormElement | null>;
+  composerRef?: RefObject<HTMLTextAreaElement | null>;
+  agentName: string;
+  draft: string;
+  onDraftChange: (draft: string) => void;
+  onSubmit: (event?: SubmitEvent<HTMLFormElement>) => void;
+  onKeyDown?: (event: KeyboardEvent<HTMLTextAreaElement>) => void;
+  onPaste?: (event: ClipboardEvent<HTMLTextAreaElement>) => void;
+  uploads: AttachmentUploads;
+  dragging: boolean;
+  running: boolean;
+  sending: boolean;
+  stopping: boolean;
+  stopFailed: boolean;
+  onStop: () => void;
+}) {
   const { t } = useLingui();
+  const filePicker = useRef<HTMLInputElement>(null);
+  return (
+    <form
+      ref={formRef}
+      onSubmit={onSubmit}
+      className="pointer-events-none sticky bottom-0 bg-linear-to-t from-background from-60% to-transparent"
+      aria-label={t`Write a message`}
+    >
+      <div className={cn(pageWidth, "flex flex-col gap-2 pt-2 pb-4")}>
+        <InputGroup
+          className={cn(
+            "pointer-events-auto rounded-2xl bg-background shadow-lg",
+            dragging && "outline-2 outline-offset-2 outline-ring",
+          )}
+        >
+          <Label htmlFor="agent-chat-message" className="sr-only">
+            <Trans>Your message</Trans>
+          </Label>
+          {uploads.items.length === 0 ? null : (
+            <InputGroupAddon align="block-start">
+              <ComposerAttachments
+                items={uploads.items}
+                onRemove={uploads.remove}
+                onRetry={uploads.retry}
+              />
+            </InputGroupAddon>
+          )}
+          <InputGroupTextarea
+            id="agent-chat-message"
+            ref={composerRef}
+            value={draft}
+            onChange={(event) => {
+              onDraftChange(event.target.value);
+            }}
+            onKeyDown={onKeyDown}
+            onPaste={onPaste}
+            rows={2}
+            placeholder={
+              running ? t`Add a follow-up message` : t`Message ${agentName}`
+            }
+            enterKeyHint="enter"
+            className="max-h-64 min-h-14 px-4 pt-3"
+            aria-describedby="agent-chat-hint"
+          />
+          <InputGroupAddon align="block-end" className="gap-1">
+            <input
+              ref={filePicker}
+              type="file"
+              multiple
+              hidden
+              aria-label={t`Files to attach`}
+              onChange={(event) => {
+                uploads.add([...(event.target.files ?? [])]);
+                event.target.value = "";
+              }}
+            />
+            <ComposerButton
+              label={t`Attach files`}
+              onClick={() => filePicker.current?.click()}
+            >
+              <PaperclipIcon aria-hidden />
+            </ComposerButton>
+            <p id="agent-chat-hint" className="sr-only">
+              <Trans>
+                Enter sends, Shift+Enter adds a new line. On touch screens,
+                Enter adds a new line. Paste or drop files to attach them.
+              </Trans>
+            </p>
+            <span className="me-auto" />
+            {running ? (
+              <ComposerButton
+                label={t`Stop answer`}
+                variant="destructive"
+                isPending={stopping}
+                onClick={onStop}
+              >
+                {stopping ? null : (
+                  <SquareIcon aria-hidden className="size-3 fill-current" />
+                )}
+              </ComposerButton>
+            ) : null}
+            <ComposerButton
+              label={t`Send`}
+              type="submit"
+              variant="default"
+              isPending={sending || uploads.uploading}
+              disabled={uploads.uploading || uploads.failed}
+            >
+              {sending || uploads.uploading ? null : (
+                <ArrowUpIcon aria-hidden />
+              )}
+            </ComposerButton>
+          </InputGroupAddon>
+        </InputGroup>
+        {uploads.problem === undefined ? null : (
+          <p
+            role="alert"
+            className="pointer-events-auto text-sm text-destructive"
+          >
+            {uploads.problem === "too-many" ? (
+              <Trans>
+                A message can have at most {ATTACHMENTS_PER_MESSAGE} files.
+              </Trans>
+            ) : (
+              <Trans>
+                Some files were not added: a file can be at most{" "}
+                {ATTACHMENT_MAX_MIB} MB.
+              </Trans>
+            )}
+          </p>
+        )}
+        {uploads.failed ? (
+          <p
+            role="alert"
+            className="pointer-events-auto text-sm text-destructive"
+          >
+            <Trans>
+              Some files did not upload. Try them again or remove them.
+            </Trans>
+          </p>
+        ) : null}
+        {stopFailed ? (
+          <p
+            role="alert"
+            className="pointer-events-auto text-sm text-destructive"
+          >
+            <Trans>
+              The answer did not stop. Check your connection and try again.
+            </Trans>
+          </p>
+        ) : null}
+      </div>
+    </form>
+  );
+}
+
+function prefersTouch(): boolean {
+  return (
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(pointer: coarse)").matches
+  );
+}
+
+function ComposerButton({
+  label,
+  children,
+  variant = "ghost",
+  ...props
+}: Omit<ComponentProps<typeof InputGroupButton>, "size" | "aria-label"> & {
+  label: string;
+}) {
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <InputGroupButton
+            size="icon-sm"
+            variant={variant}
+            className="rounded-full"
+            aria-label={label}
+            {...props}
+          />
+        }
+      >
+        {children}
+      </TooltipTrigger>
+      <TooltipContent>{label}</TooltipContent>
+    </Tooltip>
+  );
+}
+
+function QueuedNote() {
+  return (
+    <span className="inline-flex items-center gap-1 font-medium text-foreground">
+      <Clock3Icon aria-hidden className="size-3" />
+      <Trans>Queued as a follow-up. It is sent when this answer ends.</Trans>
+    </span>
+  );
+}
+
+function QueuedMessage({ item }: { item: DeskQueuedMessage }) {
   const senderName = useSenderName();
   const from = item.data?.from;
-  const waiting = t`Waiting for the current answer to finish`;
+  const waiting = <QueuedNote />;
   if (from?.type === "agent") {
     return (
       <AgentMessage
@@ -331,7 +482,15 @@ function QueuedMessage({ item }: { item: DeskQueuedMessage }) {
   return (
     <OwnMessage
       text={item.text}
-      note={sender === undefined ? waiting : `${sender} · ${waiting}`}
+      note={
+        sender === undefined ? (
+          waiting
+        ) : (
+          <>
+            {sender} · {waiting}
+          </>
+        )
+      }
       attachments={item.data?.attachments}
     />
   );

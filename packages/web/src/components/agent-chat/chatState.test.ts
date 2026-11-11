@@ -245,7 +245,10 @@ describe("chat state", () => {
         role: "assistant",
         key: "live",
         text: "Hello",
-        thinking: "Let me think",
+        parts: [
+          { type: "thinking", text: "Let me think" },
+          { type: "text", text: "Hello" },
+        ],
         status: "writing",
       },
     ]);
@@ -473,6 +476,131 @@ describe("chat state", () => {
       { status: "failed", error: "No agent has that slug." },
       {},
       { from: bob },
+    ]);
+  });
+  it("shows tool calls in order with their running, done and failed states", () => {
+    const toolResult = (
+      id: number,
+      toolCallId: string,
+      text: string,
+      isError: boolean,
+    ): EntryRecord => ({
+      id: id as EntryRecord["id"],
+      conversationId: 1 as EntryRecord["conversationId"],
+      kind: "pi.tool-result",
+      model: [
+        {
+          role: "toolResult",
+          toolCallId,
+          toolName: "bash",
+          content: [{ type: "text", text }],
+          isError,
+          timestamp: 0,
+        },
+      ],
+    });
+    const state = applyBatch(loaded, [
+      {
+        type: "message_end",
+        entry: assistantEntry(
+          2,
+          assistant(
+            [
+              { type: "thinking", thinking: "Look first" },
+              { type: "text", text: "Checking." },
+              {
+                type: "toolCall",
+                id: "call-1",
+                name: "bash",
+                arguments: { command: "ls" },
+              },
+              {
+                type: "toolCall",
+                id: "call-2",
+                name: "bash",
+                arguments: { command: "nope" },
+              },
+              {
+                type: "toolCall",
+                id: "call-3",
+                name: "read",
+                arguments: { path: "a.txt" },
+              },
+              {
+                type: "toolCall",
+                id: "call-4",
+                name: "send_message",
+                arguments: { to: "bob", text: "hi" },
+              },
+            ],
+            "toolUse",
+          ),
+        ),
+      },
+      { type: "message_end", entry: toolResult(3, "call-1", "a.txt", false) },
+      {
+        type: "message_end",
+        entry: toolResult(4, "call-2", "command not found", true),
+      },
+    ]);
+
+    const [answer] = chatMessages(state);
+    expect(answer).toMatchObject({
+      role: "assistant",
+      parts: [
+        { type: "thinking", text: "Look first" },
+        { type: "text", text: "Checking." },
+        {
+          type: "tool",
+          name: "bash",
+          input: { command: "ls" },
+          status: "done",
+          output: "a.txt",
+        },
+        {
+          type: "tool",
+          name: "bash",
+          status: "failed",
+          output: "command not found",
+        },
+        { type: "tool", name: "read", status: "running", output: undefined },
+      ],
+    });
+  });
+  it("shows a tool call without a result as stopped when the answer stopped", () => {
+    const state = applyBatch(loaded, [
+      {
+        type: "message_end",
+        entry: assistantEntry(
+          2,
+          assistant(
+            [
+              { type: "text", text: "Before." },
+              {
+                type: "toolCall",
+                id: "call-1",
+                name: "bash",
+                arguments: { command: "sleep 100" },
+              },
+              { type: "text", text: "After." },
+            ],
+            "aborted",
+          ),
+        ),
+      },
+    ]);
+
+    expect(chatMessages(state)).toMatchObject([
+      {
+        role: "assistant",
+        text: "Before.\n\nAfter.",
+        status: "stopped",
+        parts: [
+          { type: "text" },
+          { type: "tool", status: "stopped" },
+          { type: "text" },
+        ],
+      },
     ]);
   });
 });

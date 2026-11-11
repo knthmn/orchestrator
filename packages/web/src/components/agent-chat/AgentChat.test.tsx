@@ -294,6 +294,37 @@ describe("AgentChat", () => {
     expect(api.send).not.toHaveBeenCalled();
   });
 
+  it("adds a new line with Enter on a touch screen", async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal(
+      "matchMedia",
+      vi.fn((query: string) => ({ matches: query === "(pointer: coarse)" })),
+    );
+    try {
+      renderChat();
+      stream.push([snapshot()]);
+
+      await user.type(screen.getByLabelText("Your message"), "one{Enter}two");
+
+      expect(screen.getByLabelText("Your message")).toHaveValue("one\ntwo");
+      expect(api.send).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("asks for a follow-up while an answer runs", async () => {
+    renderChat();
+    stream.push([snapshot()]);
+    expect(await screen.findByPlaceholderText("Message Lead")).toBeVisible();
+
+    stream.push([snapshot([deskMessage(7, "one")], true)]);
+
+    expect(
+      await screen.findByPlaceholderText("Add a follow-up message"),
+    ).toBeVisible();
+  });
+
   it("stops the answer and puts the user's own queued messages back", async () => {
     const user = userEvent.setup();
     const sentBy = (userId: string) => ({
@@ -317,7 +348,7 @@ describe("AgentChat", () => {
     const conversation = screen.getByRole("list", { name: "Conversation" });
     expect(
       await within(conversation).findByText(
-        "Waiting for the current answer to finish",
+        "Queued as a follow-up. It is sent when this answer ends.",
       ),
     ).toBeVisible();
     await user.type(screen.getByLabelText("Your message"), "draft");
@@ -347,7 +378,7 @@ describe("AgentChat", () => {
 
     expect(
       await within(conversation).findByText(
-        "Waiting for the current answer to finish",
+        "Queued as a follow-up. It is sent when this answer ends.",
       ),
     ).toBeVisible();
     expect(within(conversation).getAllByText("two")).toHaveLength(1);
@@ -387,7 +418,9 @@ describe("AgentChat", () => {
     });
     expect(within(message).getByText("please merge")).toBeVisible();
     expect(
-      within(message).getByText("Waiting for the current answer to finish"),
+      within(message).getByText(
+        "Queued as a follow-up. It is sent when this answer ends.",
+      ),
     ).toBeVisible();
   });
 
@@ -620,16 +653,16 @@ describe("AgentChat", () => {
       },
     ]);
 
-    expect(await screen.findByRole("link", { name: "Bob" })).toHaveAttribute(
-      "href",
-      "/agents/$agentId",
-    );
-    const sentLine = screen
-      .getByText("please review", { selector: "span" })
-      .closest("div");
-    expect(sentLine).not.toBeNull();
-    expect(within(sentLine as HTMLElement).getByText("Sending")).toBeVisible();
-    expect(await screen.findByText("To the scope Web team")).toBeVisible();
+    const toBob = await screen.findByRole("button", {
+      name: "Sending a message to Bob",
+    });
+    await user.click(toBob);
+    expect(await screen.findByText("please review")).toBeVisible();
+    expect(
+      await screen.findByRole("button", {
+        name: "Sending a message to the scope Web team",
+      }),
+    ).toBeVisible();
     const messages = screen.getAllByRole("article", {
       name: "Message from Bob",
     });
@@ -642,7 +675,9 @@ describe("AgentChat", () => {
     await user.click(within(received).getByText("looks good"));
     expect(within(received).getByText(/second line/)).toBeVisible();
     expect(
-      within(waiting).getByText("Waiting for the current answer to finish"),
+      within(waiting).getByText(
+        "Queued as a follow-up. It is sent when this answer ends.",
+      ),
     ).toBeVisible();
   });
   it("shows the messages an agent quoted, with their senders", async () => {
