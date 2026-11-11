@@ -13,7 +13,12 @@ import type { DeskEvent } from "@/definitions/desk.defn";
 
 const fake = vi.hoisted(() => ({
   client: {
-    desks: { events: vi.fn(), send: vi.fn(), stop: vi.fn() },
+    desks: {
+      events: vi.fn(),
+      send: vi.fn(),
+      stop: vi.fn(),
+      subagents: vi.fn(),
+    },
     attachments: { upload: vi.fn() },
     agents: { get: vi.fn(), list: vi.fn() },
     scopes: { list: vi.fn() },
@@ -24,8 +29,6 @@ vi.mock("@/lib/orpc", () => ({
   client: fake.client,
   orpc: createTanstackQueryUtils(fake.client as never),
 }));
-
-vi.mock("./SubagentsPanel", () => ({ SubagentsPanel: () => null }));
 
 vi.mock("@tanstack/react-router", () => ({
   Link: ({ to, children }: { to: string; children: ReactNode }) => (

@@ -247,7 +247,7 @@ Every agent has a `subagent` tool to hand a piece of work to an anonymous helper
 - Only the spawner can reach a subagent: **send** messages it (steering it while it works, or resuming it when idle or stopped), **stop** stops its current work and its own subagents, **list** shows its subagents and **transcript** reads one's latest messages.
 - Subagents and their reports continue after a server restart. Archiving an agent stops its subagents. There is no limit on how many an agent runs; they share its files and processes.
 
-The agent's chat shows each report as a message from the subagent, and a **Subagents** button opens the list of its subagents, with their tier, status and a live transcript, and a Stop button for a working one.
+The agent's chat shows each report as a message from the subagent. The agent page lists its subagents, with who started each, its task, tier and status: in a side panel on wide screens, or behind the **Subagents** button. Opening one shows its live, read-only transcript in place of the chat, with a Stop button for a working one. The page URL names the open subagent (`?subagent=<id>`).
 
 ### Attachments
 

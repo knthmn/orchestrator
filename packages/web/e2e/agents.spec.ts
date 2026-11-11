@@ -48,7 +48,8 @@ test.describe("Agents", () => {
     await expect(log.getByText(text, { exact: true })).toBeVisible();
 
     await page.goBack();
-    await page.getByRole("button", { name: "Archive agent" }).click();
+    await page.getByRole("button", { name: "Agent actions" }).click();
+    await page.getByRole("menuitem", { name: "Archive agent" }).click();
     await page
       .getByRole("alertdialog")
       .getByRole("button", { name: "Archive agent" })

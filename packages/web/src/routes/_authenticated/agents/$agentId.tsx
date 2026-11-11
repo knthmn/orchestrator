@@ -6,19 +6,22 @@ import { getI18n } from "@/lib/lingui";
 import { orpc } from "@/lib/orpc";
 
 import { AgentPage } from "./-agent/AgentPage";
+import { AgentPageSearch } from "./-agent/agentPageSearch";
 import { AgentPageStatus } from "./-agent/AgentPageStatus";
 
 export const Route = createFileRoute("/_authenticated/agents/$agentId")({
   component: AgentRoute,
+  validateSearch: AgentPageSearch,
   head: () => ({ meta: [{ title: getI18n()._(msg`Agent`) }] }),
 });
 
 function AgentRoute() {
   const { agentId } = Route.useParams();
+  const { subagent } = Route.useSearch();
   const agent = useQuery(orpc.agents.get.queryOptions({ input: { agentId } }));
   return agent.data === undefined ? (
     <AgentPageStatus failed={agent.isError} />
   ) : (
-    <AgentPage agent={agent.data} />
+    <AgentPage agent={agent.data} subagent={subagent} />
   );
 }

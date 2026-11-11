@@ -1,0 +1,358 @@
+import { Trans, useLingui } from "@lingui/react/macro";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
+import { cn } from "cn";
+import { ArrowLeftIcon, SquareIcon } from "lucide-react";
+import { useRef } from "react";
+
+import { ChatMessageView } from "@/components/agent-chat/ChatMessageView";
+import { ChatScroller } from "@/components/agent-chat/ChatScroller";
+import { chatMessages } from "@/components/agent-chat/chatState";
+import { ChatStatus } from "@/components/agent-chat/ChatStatus";
+import { pageWidth } from "@/components/page/Page";
+import { Button, buttonVariants } from "@/components/ui/button";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
+import type { SubagentDto } from "@/definitions/subagent.defn";
+import { useSubagentChat } from "@/hooks/useSubagentChat";
+import { useTierLabels } from "@/hooks/useTierLabels";
+import { orpc } from "@/lib/orpc";
+
+const REFRESH_WHILE_WORKING_MS = 5000;
+
+export function useSubagents(agentId: string) {
+  return useQuery({
+    ...orpc.desks.subagents.queryOptions({ input: { agentId } }),
+    refetchInterval: (current) =>
+      current.state.data?.subagents.some(
+        (subagent) => subagent.status === "working",
+      ) === true
+        ? REFRESH_WHILE_WORKING_MS
+        : false,
+  });
+}
+
+type SubagentRow = {
+  subagent: SubagentDto;
+  depth: number;
+  parent: string | undefined;
+};
+
+/** Subagents in tree order: each one follows the subagent that started it. */
+function subagentRows(subagents: SubagentDto[]): SubagentRow[] {
+  const byId = new Map(subagents.map((item) => [item.conversationId, item]));
+  const children = new Map<number, SubagentDto[]>();
+  const roots: SubagentDto[] = [];
+  for (const subagent of subagents) {
+    if (byId.has(subagent.parentConversationId)) {
+      const siblings = children.get(subagent.parentConversationId) ?? [];
+      siblings.push(subagent);
+      children.set(subagent.parentConversationId, siblings);
+    } else {
+      roots.push(subagent);
+    }
+  }
+  const rows: SubagentRow[] = [];
+  const visit = (
+    subagent: SubagentDto,
+    depth: number,
+    parent: string | undefined,
+  ) => {
+    rows.push({ subagent, depth, parent });
+    for (const child of children.get(subagent.conversationId) ?? []) {
+      visit(child, depth + 1, subagent.name);
+    }
+  };
+  for (const root of roots) visit(root, 0, undefined);
+  return rows;
+}
+
+function SubagentStatusBadge({ subagent }: { subagent: SubagentDto }) {
+  const working = subagent.status === "working";
+  return (
+    <span
+      className={cn(
+        "inline-flex shrink-0 items-center gap-1.5 rounded-full px-2 py-0.5 text-xs font-medium whitespace-nowrap",
+        working
+          ? "bg-primary/10 text-foreground"
+          : "bg-muted text-muted-foreground",
+      )}
+    >
+      <span
+        aria-hidden
+        className={cn(
+          "size-1.5 rounded-full",
+          working
+            ? "animate-pulse bg-emerald-500 motion-reduce:animate-none"
+            : "bg-muted-foreground/50",
+        )}
+      />
+      {working ? <Trans>Working</Trans> : <Trans>Idle</Trans>}
+    </span>
+  );
+}
+
+export function SubagentList({
+  agentName,
+  subagents,
+  selected,
+  onNavigate,
+}: {
+  agentName: string;
+  subagents: SubagentDto[];
+  selected: number | undefined;
+  onNavigate?: (() => void) | undefined;
+}) {
+  const { t } = useLingui();
+  const { tierName } = useTierLabels();
+  return (
+    <ul className="flex flex-col gap-1" aria-label={t`Subagents`}>
+      {subagentRows(subagents).map(({ subagent, depth, parent }) => {
+        const tier =
+          subagent.tier === null ? undefined : tierName(subagent.tier);
+        const starter = parent ?? agentName;
+        const current = subagent.conversationId === selected;
+        return (
+          <li
+            key={subagent.conversationId}
+            style={{ paddingInlineStart: `${String(depth * 1)}rem` }}
+          >
+            <Link
+              to="."
+              search={(previous) => ({
+                ...previous,
+                subagent: subagent.conversationId,
+              })}
+              aria-current={current ? "page" : undefined}
+              onClick={onNavigate}
+              className={cn(
+                "flex w-full flex-col gap-1 rounded-lg px-3 py-2 text-start transition-colors outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50",
+                current && "bg-muted",
+              )}
+            >
+              <span className="flex w-full items-center justify-between gap-2">
+                <span className="min-w-0 text-sm font-medium [overflow-wrap:anywhere]">
+                  {subagent.name}
+                </span>
+                <SubagentStatusBadge subagent={subagent} />
+              </span>
+              <span
+                className="line-clamp-2 text-xs text-muted-foreground"
+                title={subagent.task}
+              >
+                {subagent.task}
+              </span>
+              <span className="text-xs text-muted-foreground">
+                {[
+                  depth === 0
+                    ? t`Started by ${starter}`
+                    : t`Started by subagent ${starter}`,
+                  tier === undefined ? undefined : t`${tier} tier`,
+                ]
+                  .filter((part) => part !== undefined)
+                  .join(" · ")}
+              </span>
+            </Link>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+export function SubagentTranscript({
+  agentId,
+  agentName,
+  subagent,
+  starter,
+}: {
+  agentId: string;
+  agentName: string;
+  subagent: SubagentDto;
+  starter: string | undefined;
+}) {
+  const { t } = useLingui();
+  const { tierName } = useTierLabels();
+  const queryClient = useQueryClient();
+  const { state, connected, missing } = useSubagentChat(
+    agentId,
+    subagent.conversationId,
+  );
+  const messages = chatMessages(state);
+  const name = subagent.name;
+  const tier = subagent.tier === null ? undefined : tierName(subagent.tier);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const stop = useMutation(
+    orpc.desks.stopSubagent.mutationOptions({
+      onSuccess: () =>
+        queryClient.invalidateQueries({
+          queryKey: orpc.desks.subagents.queryKey({ input: { agentId } }),
+        }),
+    }),
+  );
+  const startedBy = starter ?? agentName;
+  return (
+    <section
+      aria-label={t`Subagent ${name}`}
+      className="flex min-h-0 flex-1 flex-col"
+    >
+      <div className="border-b">
+        <div
+          className={cn(
+            pageWidth,
+            "flex flex-wrap items-center gap-x-3 gap-y-2 py-2",
+          )}
+        >
+          <ReturnToMainAgent />
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
+            <h2
+              ref={heading}
+              tabIndex={-1}
+              className="font-semibold [overflow-wrap:anywhere] outline-none"
+            >
+              {name}
+            </h2>
+            <SubagentStatusBadge subagent={subagent} />
+            <span className="text-xs text-muted-foreground">
+              {[
+                starter === undefined
+                  ? t`Started by ${startedBy}`
+                  : t`Started by subagent ${startedBy}`,
+                tier === undefined ? undefined : t`${tier} tier`,
+              ]
+                .filter((part) => part !== undefined)
+                .join(" · ")}
+            </span>
+          </div>
+          {subagent.status === "working" ? (
+            <Button
+              variant="outline"
+              size="sm"
+              className="pointer-coarse:h-11"
+              isPending={stop.isPending}
+              onClick={() => {
+                stop.mutate(
+                  { agentId, conversationId: subagent.conversationId },
+                  {
+                    onSuccess: () => {
+                      heading.current?.focus();
+                    },
+                  },
+                );
+              }}
+            >
+              {stop.isPending ? null : (
+                <SquareIcon aria-hidden className="size-3 fill-current" />
+              )}
+              <Trans>Stop subagent</Trans>
+            </Button>
+          ) : null}
+        </div>
+      </div>
+      {!state.loaded && !missing ? (
+        <div className="min-h-0 flex-1" />
+      ) : (
+        <ChatScroller
+          key={subagent.conversationId}
+          label={t`Transcript of ${name}`}
+          rows={messages.map((message, index) => ({
+            key: `message-${String(index)}`,
+            content: (
+              <ChatMessageView
+                message={message}
+                agentLabel={subagent.name}
+                transcript
+              />
+            ),
+          }))}
+          empty={
+            <p className="text-muted-foreground">
+              {missing ? (
+                <Trans>This subagent no longer exists.</Trans>
+              ) : (
+                <Trans>No messages yet.</Trans>
+              )}
+            </p>
+          }
+        />
+      )}
+      <div className={cn(pageWidth, "flex flex-col gap-1 pb-4")}>
+        {missing ? (
+          <div role="status" />
+        ) : (
+          <ChatStatus
+            state={state}
+            connected={connected}
+            lastMessage={messages.at(-1)}
+            transcript
+          />
+        )}
+        {stop.isError ? (
+          <p role="alert" className="text-sm text-destructive">
+            <Trans>The subagent did not stop. Try again.</Trans>
+          </p>
+        ) : null}
+      </div>
+    </section>
+  );
+}
+
+function ReturnToMainAgent() {
+  const { t } = useLingui();
+  const label = t`Return to main agent`;
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <Link
+            to="."
+            search={(previous) => ({ ...previous, subagent: undefined })}
+            aria-label={label}
+            className={cn(
+              buttonVariants({ variant: "ghost", size: "icon-sm" }),
+              "-ms-2 pointer-coarse:size-11",
+            )}
+          />
+        }
+      >
+        <ArrowLeftIcon aria-hidden />
+      </TooltipTrigger>
+      <TooltipContent>{label}</TooltipContent>
+    </Tooltip>
+  );
+}
+
+/** Shown for a subagent link while the list loads, or when the subagent is gone. */
+export function SubagentUnavailable({
+  reason,
+}: {
+  reason: "loading" | "failed" | "missing";
+}) {
+  return (
+    <section className="flex min-h-0 flex-1 flex-col">
+      <div className="border-b">
+        <div className={cn(pageWidth, "flex items-center gap-3 py-2")}>
+          <ReturnToMainAgent />
+        </div>
+      </div>
+      <div className={cn(pageWidth, "py-6")}>
+        {reason === "loading" ? (
+          <p role="status" className="text-sm text-muted-foreground">
+            <Trans>Loading the transcript</Trans>
+          </p>
+        ) : reason === "failed" ? (
+          <p role="alert" className="text-sm text-destructive">
+            <Trans>The subagents could not be loaded.</Trans>
+          </p>
+        ) : (
+          <p className="text-muted-foreground">
+            <Trans>This subagent no longer exists.</Trans>
+          </p>
+        )}
+      </div>
+    </section>
+  );
+}

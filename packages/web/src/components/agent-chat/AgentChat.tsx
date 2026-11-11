@@ -1,5 +1,5 @@
 import { Trans, useLingui } from "@lingui/react/macro";
-import { Link } from "@tanstack/react-router";
+import { useQueryClient } from "@tanstack/react-query";
 import { cn } from "cn";
 import {
   ArrowUpIcon,
@@ -11,6 +11,7 @@ import {
   type ClipboardEvent,
   type ComponentProps,
   type KeyboardEvent,
+  type ReactNode,
   type RefObject,
   type SubmitEvent,
   useEffect,
@@ -25,7 +26,6 @@ import {
   ExternalMessage,
   OwnMessage,
 } from "@/components/agent-chat/ChatMessageView";
-import { SubagentsPanel } from "@/components/agent-chat/SubagentsPanel";
 import { pageWidth } from "@/components/page/Page";
 import { Button } from "@/components/ui/button";
 import {
@@ -50,9 +50,12 @@ import {
   useAttachmentUploads,
 } from "@/hooks/useAttachmentUploads";
 import { type PendingMessage, useDeskChat } from "@/hooks/useDeskChat";
+import { orpc } from "@/lib/orpc";
 
 import { ComposerAttachments } from "./Attachments";
-import { type ChatMessage, type ChatState, chatMessages } from "./chatState";
+import { ChatScroller, type ChatScrollerRow } from "./ChatScroller";
+import { chatMessages } from "./chatState";
+import { ChatStatus } from "./ChatStatus";
 import { useSenderName } from "./QuotedMessages";
 
 export function AgentChat({
@@ -60,12 +63,14 @@ export function AgentChat({
   agentName,
   userId,
   archived = false,
+  reviveAction,
 }: {
   agentId: string;
   agentName: string;
   /** The signed-in user, whose own withdrawn messages Stop puts back. */
   userId: string;
   archived?: boolean;
+  reviveAction?: ReactNode;
 }) {
   const { t } = useLingui();
   const chat = useDeskChat(agentId, userId);
@@ -75,23 +80,13 @@ export function AgentChat({
   const [draft, setDraft] = useState("");
   const [stopping, setStopping] = useState(false);
   const [stopFailed, setStopFailed] = useState(false);
-  const last = messages.at(-1);
-  useStickToBottom(
-    [
-      messages.length,
-      last?.role === "assistant"
-        ? last.parts
-            .map((part) =>
-              part.type === "tool"
-                ? `${part.status}${String(part.output?.length ?? 0)}`
-                : String(part.text.length),
-            )
-            .join(",")
-        : last?.text.length,
-      chat.pending.length,
-      chat.state.queue.length,
-    ].join(":"),
-  );
+  const queryClient = useQueryClient();
+  const entryCount = chat.state.entries.length;
+  useEffect(() => {
+    void queryClient.invalidateQueries({
+      queryKey: orpc.desks.subagents.queryKey({ input: { agentId } }),
+    });
+  }, [entryCount, agentId, queryClient]);
 
   const submit = (event?: SubmitEvent<HTMLFormElement>) => {
     event?.preventDefault();
@@ -161,51 +156,51 @@ export function AgentChat({
     chat.pending.length === 0 &&
     chat.state.queue.length === 0;
 
+  const rows: ChatScrollerRow[] = [
+    // Keyed by position, so the live answer keeps its row when it is saved.
+    ...messages.map((message, index) => ({
+      key: `message-${String(index)}`,
+      content: <ChatMessageView message={message} agentLabel={agentName} />,
+    })),
+    ...chat.state.queue.map((item) => ({
+      key: `queued-${String(item.submissionId)}`,
+      content: <QueuedMessage item={item} />,
+    })),
+    ...chat.pending.map((message) => ({
+      key: message.requestId,
+      content: (
+        <PendingBubble
+          message={message}
+          onRetry={() => {
+            chat.retry(message.requestId);
+            composer.current?.focus();
+          }}
+        />
+      ),
+    })),
+  ];
+
   return (
-    <div className="flex flex-1 flex-col">
-      <div className={cn(pageWidth, "flex flex-1 flex-col gap-4 py-6")}>
-        {empty ? (
-          <p className="text-muted-foreground">
-            {archived ? (
-              <Trans>No messages.</Trans>
-            ) : (
-              <Trans>
-                No messages yet. Write the first message below. Everyone who
-                signs in to this dashboard shares this conversation.
-              </Trans>
-            )}
-          </p>
-        ) : null}
-        <div className="flex justify-end">
-          <SubagentsPanel
-            agentId={agentId}
-            agentName={agentName}
-            changes={chat.state.entries.length}
-          />
-        </div>
-        <ol aria-label={t`Conversation`} className="flex flex-col gap-4">
-          {messages.map((message) => (
-            <li key={message.key}>
-              <ChatMessageView message={message} agentLabel={agentName} />
-            </li>
-          ))}
-          {chat.state.queue.map((item) => (
-            <li key={`queued-${String(item.submissionId)}`}>
-              <QueuedMessage item={item} />
-            </li>
-          ))}
-          {chat.pending.map((message) => (
-            <li key={message.requestId}>
-              <PendingBubble
-                message={message}
-                onRetry={() => {
-                  chat.retry(message.requestId);
-                  composer.current?.focus();
-                }}
-              />
-            </li>
-          ))}
-        </ol>
+    <div className="flex min-h-0 flex-1 flex-col">
+      <ChatScroller
+        label={t`Conversation`}
+        rows={rows}
+        empty={
+          empty ? (
+            <p className="text-muted-foreground">
+              {archived ? (
+                <Trans>No messages.</Trans>
+              ) : (
+                <Trans>
+                  No messages yet. Write the first message below. Everyone who
+                  signs in to this dashboard shares this conversation.
+                </Trans>
+              )}
+            </p>
+          ) : undefined
+        }
+      />
+      <div className={pageWidth}>
         <ChatStatus
           state={chat.state}
           connected={chat.connected}
@@ -213,9 +208,19 @@ export function AgentChat({
         />
       </div>
       {archived ? (
-        <p className="sticky bottom-0 bg-linear-to-t from-background from-60% to-transparent px-4 pt-6 pb-4 text-center text-sm text-muted-foreground">
-          <Trans>This agent is archived. Revive it to send it messages.</Trans>
-        </p>
+        <div
+          className={cn(
+            pageWidth,
+            "flex flex-wrap items-center justify-center gap-x-3 gap-y-2 pt-2 pb-4 text-center text-sm text-muted-foreground",
+          )}
+        >
+          <p>
+            <Trans>
+              This agent is archived. Revive it to send it messages.
+            </Trans>
+          </p>
+          {reviveAction}
+        </div>
       ) : (
         <ChatComposer
           formRef={form}
@@ -278,13 +283,13 @@ function ChatComposer({
     <form
       ref={formRef}
       onSubmit={onSubmit}
-      className="pointer-events-none sticky bottom-0 bg-linear-to-t from-background from-60% to-transparent"
+      className="shrink-0"
       aria-label={t`Write a message`}
     >
       <div className={cn(pageWidth, "flex flex-col gap-2 pt-2 pb-4")}>
         <InputGroup
           className={cn(
-            "pointer-events-auto rounded-2xl bg-background shadow-lg",
+            "rounded-2xl bg-background shadow-lg",
             dragging && "outline-2 outline-offset-2 outline-ring",
           )}
         >
@@ -368,10 +373,7 @@ function ChatComposer({
           </InputGroupAddon>
         </InputGroup>
         {uploads.problem === undefined ? null : (
-          <p
-            role="alert"
-            className="pointer-events-auto text-sm text-destructive"
-          >
+          <p role="alert" className="text-sm text-destructive">
             {uploads.problem === "too-many" ? (
               <Trans>
                 A message can have at most {ATTACHMENTS_PER_MESSAGE} files.
@@ -385,20 +387,14 @@ function ChatComposer({
           </p>
         )}
         {uploads.failed ? (
-          <p
-            role="alert"
-            className="pointer-events-auto text-sm text-destructive"
-          >
+          <p role="alert" className="text-sm text-destructive">
             <Trans>
               Some files did not upload. Try them again or remove them.
             </Trans>
           </p>
         ) : null}
         {stopFailed ? (
-          <p
-            role="alert"
-            className="pointer-events-auto text-sm text-destructive"
-          >
+          <p role="alert" className="text-sm text-destructive">
             <Trans>
               The answer did not stop. Check your connection and try again.
             </Trans>
@@ -536,65 +532,6 @@ function PendingBubble({
   );
 }
 
-function ChatStatus({
-  state,
-  connected,
-  lastMessage,
-}: {
-  state: ChatState;
-  connected: boolean;
-  lastMessage: ChatMessage | undefined;
-}) {
-  // How the run that just ended answered: its answer is the last message.
-  const ended =
-    state.runEnded &&
-    !state.running &&
-    state.failures.length === 0 &&
-    lastMessage?.role === "assistant"
-      ? lastMessage.status
-      : undefined;
-  const failure = state.failures.at(-1);
-  const retryAttempt = state.retry?.attempt;
-  return (
-    <>
-      <div role="status" className="text-sm text-muted-foreground">
-        {!connected ? (
-          <Trans>Connection lost. Reconnecting.</Trans>
-        ) : !state.loaded ? (
-          <Trans>Loading the conversation</Trans>
-        ) : state.retry !== undefined ? (
-          <Trans>
-            The model did not answer. Trying again, attempt {retryAttempt}.
-          </Trans>
-        ) : state.running ? (
-          <Trans>Working on an answer</Trans>
-        ) : ended === "done" ? (
-          <Trans>Answer finished</Trans>
-        ) : ended === "stopped" ? (
-          <Trans>Answer stopped</Trans>
-        ) : ended === "error" ? (
-          <Trans>The answer failed</Trans>
-        ) : null}
-      </div>
-      {failure === undefined ? null : (
-        <div role="alert" className="text-sm text-destructive">
-          {failure.reason === "no_model" ? (
-            <Trans>
-              No answer: the medium model tier has no model. Choose one in{" "}
-              <Link to="/settings/models" className="underline">
-                Model providers
-              </Link>
-              , then send the message again.
-            </Trans>
-          ) : (
-            <Trans>The message got no answer. Send it again.</Trans>
-          )}
-        </div>
-      )}
-    </>
-  );
-}
-
 /** Whether files are dragged over `target`; dropped files go to `onFiles`. */
 function useFileDrop(
   target: RefObject<HTMLElement | null>,
@@ -640,30 +577,4 @@ function useFileDrop(
     };
   }, [target, active]);
   return dragging;
-}
-
-/**
- * Keep the page scrolled to the end while new content arrives, unless the
- * user scrolled up. `content` changes when the content grows.
- */
-function useStickToBottom(content: string) {
-  const atBottom = useRef(true);
-
-  useEffect(() => {
-    const onScroll = () => {
-      const { scrollY, innerHeight } = window;
-      atBottom.current =
-        scrollY + innerHeight >= document.documentElement.scrollHeight - 80;
-    };
-    window.addEventListener("scroll", onScroll, { passive: true });
-    return () => {
-      window.removeEventListener("scroll", onScroll);
-    };
-  }, []);
-
-  useLayoutEffect(() => {
-    if (atBottom.current) {
-      window.scrollTo({ top: document.documentElement.scrollHeight });
-    }
-  }, [content]);
 }
