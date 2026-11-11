@@ -308,9 +308,13 @@ describe.skipIf(!enabled)("machines on real VMs", () => {
       const again = runner.env("agent-a", "/work");
 
       expect(
-        (await run(again, "test -e /usr/games/sl; echo $?; cat /tmp/marker"))
-          .output,
-      ).toBe("0\nkept\n");
+        (
+          await run(
+            again,
+            "test -e /usr/games/sl; echo $?; cat /tmp/marker /proc/sys/vm/overcommit_memory",
+          )
+        ).output,
+      ).toBe("0\nkept\n1\n");
     },
     timeout,
   );

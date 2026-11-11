@@ -399,6 +399,7 @@ export class Machine {
       `echo ${MACHINE_HOSTNAME} > /etc/hostname`,
       `grep -q ' ${MACHINE_HOSTNAME}$' /etc/hosts || echo '127.0.1.1 ${MACHINE_HOSTNAME}' >> /etc/hosts`,
       `mkdir -p ${dirname(MACHINE_DAEMON_PATH)}`,
+      "echo 1 > /proc/sys/vm/overcommit_memory",
     ].join("\n");
     await checkedExec(vm, ["/bin/sh", "-c", script]);
     await vm.writeFile(MACHINE_DAEMON_PATH, readFileSync(this.deps.daemonFile));

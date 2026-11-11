@@ -247,6 +247,7 @@ describe("Machine", () => {
       "if [ -e /usr/bin/chage ]; then chmod 2755 /usr/bin/chage; fi",
     );
     expect(setup).toContain("hostname machine");
+    expect(setup).toContain("echo 1 > /proc/sys/vm/overcommit_memory");
     expect(new TextDecoder().decode(vm?.files.get(MACHINE_DAEMON_PATH))).toBe(
       "daemon-binary",
     );
@@ -369,6 +370,7 @@ describe("Machine", () => {
     const setup = driver.vms[1]?.commands[0]?.join(" ") ?? "";
     expect(setup).not.toContain("chmod 4755");
     expect(setup).toContain("hostname machine");
+    expect(setup).toContain("echo 1 > /proc/sys/vm/overcommit_memory");
   });
 
   it("starts a machine without a saved disk from the newest build", async () => {
