@@ -51,6 +51,10 @@ const envSchema = z.object({
       }
       return key;
     }),
+  AUTH_DISABLE_SIGN_UP: z
+    .enum(["true", "false"])
+    .optional()
+    .transform((value) => value !== "false"),
   // Only test suites should ever turn this off.
   AUTH_RATE_LIMIT: z
     .enum(["true", "false"])

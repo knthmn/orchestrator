@@ -62,6 +62,7 @@ function getContainerFromEnv() {
     auth: asFunction((deps: Cradle) =>
       getAuth(deps, {
         authSecret: env.AUTH_SECRET,
+        disableSignUp: env.AUTH_DISABLE_SIGN_UP,
         origin: env.ORIGIN,
         rateLimit: env.AUTH_RATE_LIMIT,
         systemEmailFrom: env.SYSTEM_EMAIL_FROM,

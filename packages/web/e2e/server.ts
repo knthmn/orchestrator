@@ -70,6 +70,7 @@ try {
     AUTH_SECRET: nanoid(32),
     SECRETS_ENCRYPTION_KEY: randomBytes(32).toString("base64"),
     AUTH_RATE_LIMIT: "false",
+    AUTH_DISABLE_SIGN_UP: "false",
     TRUSTED_PROXIES: "127.0.0.1",
   };
 

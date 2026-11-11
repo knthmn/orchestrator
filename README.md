@@ -72,7 +72,14 @@ The server validates its environment at startup (`packages/web/src/env.ts` and `
 | `SECRETS_ENCRYPTION_KEY` | Yes           | Base64 of 32 random bytes, for example `openssl rand -base64 32`. Encrypts agent secrets. If it is lost, the stored values are lost |
 | `TRUSTED_PROXIES`        | In production | Comma-separated IPs or CIDRs of reverse proxies whose client IP headers are trusted                                                 |
 | `AUTH_RATE_LIMIT`        | No            | Set to `false` to turn off auth rate limiting. Only test suites should do this                                                      |
+| `AUTH_DISABLE_SIGN_UP`   | No            | `true` by default: only existing users can sign in. Set to `false` to let any email address create an account (see Sign-up)         |
 | `LOG_LEVEL`              | No            | Pino log level, `info` by default                                                                                                   |
+
+### Sign-up
+
+Every signed-in user has full access: agents, secrets, model connections, integrations and agent machines. For that reason sign-up is off by default. A sign-in code is sent only to the email address of an existing user; other addresses get the same response, but no email. `.env.development` and the test suites turn sign-up on.
+
+To add a user, such as the first one on a new server, start the server with `AUTH_DISABLE_SIGN_UP=false`, sign in with the new address, then restart it without the variable.
 
 ### Model providers
 

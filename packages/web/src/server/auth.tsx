@@ -15,6 +15,7 @@ export const getAuth = (
   deps: Cradle,
   options: {
     authSecret: string;
+    disableSignUp?: boolean | undefined;
     origin: string;
     rateLimit?: boolean;
     systemEmailFrom: string;
@@ -46,6 +47,7 @@ export const getAuth = (
     },
     plugins: [
       emailOTP({
+        disableSignUp: options.disableSignUp ?? true,
         expiresIn: 60 * 5,
         otpLength: 6,
         sendVerificationOTP: async ({ email, otp, type }) => {
