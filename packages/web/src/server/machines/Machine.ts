@@ -13,6 +13,7 @@ import type {
   Accelerator,
   MachineBootSource,
   MachineDriver,
+  MachineMount,
   MachineMounts,
   MachineVm,
   SshEndpoint,
@@ -24,7 +25,7 @@ import {
   readSpecialModes,
 } from "./images.ts";
 import type { MachinePaths, OwnerPaths } from "./paths.ts";
-import { AGENT_WORK_PATH, type SharedMount } from "./Runner.ts";
+import { AGENT_WORK_PATH, isOverlayMount, type SharedMount } from "./Runner.ts";
 import { type MachineSettings, readMachineSettings } from "./settings.ts";
 
 export const MACHINE_DAEMON_PATH = "/usr/local/lib/agent-orchestrator/pi-env";
@@ -307,18 +308,18 @@ export class Machine {
     this.deps.beforeBoot?.();
     mkdirSync(ownerPaths.work, { recursive: true });
     const source = await this.#bootSource();
+    const shared: ReadonlyMap<string, SharedMount> =
+      this.deps.sharedMounts?.() ?? new Map();
+    for (const mount of shared.values()) {
+      if (isOverlayMount(mount)) await mount.prepare(owner);
+    }
     const started = Date.now();
     const vm = await this.deps.driver.boot(source, {
       memory: settings.value.memory,
       cpus: settings.value.cpus,
       diskSize: settings.value.diskSize,
       accel: accelerator.available ? accelerator.accel : undefined,
-      mounts: guestMounts(
-        settings.value,
-        ownerPaths,
-        owner,
-        this.deps.sharedMounts?.() ?? new Map(),
-      ),
+      mounts: guestMounts(settings.value, ownerPaths, owner, shared),
       services: settings.value.services,
     });
     try {
@@ -416,21 +417,24 @@ function guestMounts(
   return {
     [AGENT_WORK_PATH]: { hostPath: ownerPaths.work, readOnly: false },
     ...Object.fromEntries(
-      [...shared].map(([guestPath, mount]) => {
-        const { onWrite } = mount;
+      [...shared].map(([guestPath, mount]): [string, MachineMount] => {
+        if (isOverlayMount(mount)) {
+          return [
+            guestPath,
+            {
+              layers: () => mount.layers(owner),
+              onWrite: (layerId: string, path: string) => {
+                mount.onWrite(owner, layerId, path);
+              },
+              ...(mount.rewriting === undefined
+                ? {}
+                : { rewriting: mount.rewriting }),
+            },
+          ];
+        }
         return [
           guestPath,
-          {
-            hostPath: mount.hostPath,
-            readOnly: mount.readOnly ?? false,
-            ...(onWrite === undefined
-              ? {}
-              : {
-                  onWrite: (path: string) => {
-                    onWrite(owner, path);
-                  },
-                }),
-          },
+          { hostPath: mount.hostPath, readOnly: mount.readOnly ?? false },
         ];
       }),
     ),

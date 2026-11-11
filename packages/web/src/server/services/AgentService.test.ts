@@ -14,6 +14,7 @@ import {
 import type { Cradle } from "@/server/cradle";
 import { agentTable } from "@/server/database/agent.schema";
 import { skillTable } from "@/server/database/skill.schema";
+import { isOverlayMount } from "@/server/machines/Runner";
 import type { TestLocalRunner } from "@/server/machines/testLocalRunner";
 import { slugify } from "@/server/slugify";
 import { newAgentProcess } from "@/server/testAgents";
@@ -425,26 +426,67 @@ describe("AgentService", () => {
       await ask(cradle, agent.id, "first");
       expect(systemText(medium.bodies.at(-1))).toContain("(no skills yet)");
 
-      await cradle.database.insert(skillTable).values({
-        name: "deploy",
+      const rootId = (await cradle.scopes.root()).id;
+      const project = (
+        await cradle.scopes.create({ parentId: rootId, name: "Skill Project" })
+      )._unsafeUnwrap();
+      const skill = (scopeId: string, name: string, description: string) => ({
+        id: randomUUID(),
+        scopeId,
+        name,
         files: {
           "SKILL.md": {
-            encoding: "utf8",
-            content: "---\nname: deploy\ndescription: Deploy the app.\n---\n",
+            encoding: "utf8" as const,
+            content: `---\nname: ${name}\ndescription: ${description}\n---\n`,
           },
         },
         updatedByAgentId: null,
         updatedByUserId: null,
       });
+      await cradle.database
+        .insert(skillTable)
+        .values([
+          skill(rootId, "deploy", "Deploy the app."),
+          skill(project.id, "notes", "Take notes."),
+        ]);
       await ask(cradle, agent.id, "second");
 
-      expect(systemText(medium.bodies.at(-1))).toContain(
+      const rootPrompt = systemText(medium.bodies.at(-1));
+      expect(rootPrompt).toContain(
         "- deploy: Deploy the app. (/skills/deploy/SKILL.md)",
       );
+      expect(rootPrompt).not.toContain("- notes:");
       const lead = (await cradle.agents.rootDefault())._unsafeUnwrap();
       await ask(cradle, lead.id, "hello");
       expect(systemText(medium.bodies.at(-1))).toContain(
         "- deploy: Deploy the app. (/skills/deploy/SKILL.md)",
+      );
+
+      await cradle.skills.start();
+      const shared = (cradle.runner as TestLocalRunner).sharedMounts.get(
+        "/skills",
+      );
+      if (shared === undefined || !isOverlayMount(shared)) {
+        throw new Error("/skills is not mounted");
+      }
+      await shared.prepare(agent.id);
+      expect(shared.layers(agent.id).map((layer) => layer.id)).toEqual([
+        rootId,
+      ]);
+      (await cradle.agents.move(agent.id, project.id))._unsafeUnwrap();
+      expect(
+        shared.layers(agent.id).map((layer) => [layer.id, layer.writable]),
+      ).toEqual([
+        [project.id, true],
+        [rootId, false],
+      ]);
+      await ask(cradle, agent.id, "third");
+      const projectPrompt = systemText(medium.bodies.at(-1));
+      expect(projectPrompt).toContain(
+        "- deploy: Deploy the app. (/skills/deploy/SKILL.md) (read-only, scope organization)",
+      );
+      expect(projectPrompt).toContain(
+        "- notes: Take notes. (/skills/notes/SKILL.md)",
       );
       await cradle.database
         .delete(skillTable)

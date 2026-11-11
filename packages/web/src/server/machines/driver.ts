@@ -1,12 +1,19 @@
+import type { OverlayLayer } from "./Runner.ts";
+
 export type MachineBootSource =
   | { kind: "image"; imageDir: string }
   | { kind: "checkpoint"; path: string; imageDir: string };
 
-export type MachineMount = {
-  hostPath: string;
-  readOnly: boolean;
-  onWrite?: (path: string) => void;
-};
+export type MachineMount =
+  | {
+      hostPath: string;
+      readOnly: boolean;
+    }
+  | {
+      layers: () => readonly OverlayLayer[];
+      onWrite: (layerId: string, path: string) => void;
+      rewriting?: (layerId: string, name: string) => boolean;
+    };
 
 export type MachineMounts = Readonly<Record<string, MachineMount>>;
 

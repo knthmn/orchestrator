@@ -5,9 +5,9 @@ import { createFileRoute } from "@tanstack/react-router";
 import { getI18n } from "@/lib/lingui";
 import { orpc } from "@/lib/orpc";
 
-import { SkillPage, SkillPageStatus } from "./-skill/SkillPage";
+import { SkillPage, SkillPageStatus } from "../-skill/SkillPage";
 
-export const Route = createFileRoute("/_authenticated/skills/$name")({
+export const Route = createFileRoute("/_authenticated/skills/$scope/$name")({
   component: SkillRoute,
   head: ({ params }) => {
     const name = params.name;
@@ -16,11 +16,13 @@ export const Route = createFileRoute("/_authenticated/skills/$name")({
 });
 
 function SkillRoute() {
-  const { name } = Route.useParams();
-  const skill = useQuery(orpc.skills.get.queryOptions({ input: { name } }));
+  const { scope, name } = Route.useParams();
+  const skill = useQuery(
+    orpc.skills.get.queryOptions({ input: { scope, name } }),
+  );
   return skill.data === undefined ? (
     <SkillPageStatus failed={skill.isError} />
   ) : (
-    <SkillPage key={skill.data.name} skill={skill.data} />
+    <SkillPage key={skill.data.id} skill={skill.data} />
   );
 }

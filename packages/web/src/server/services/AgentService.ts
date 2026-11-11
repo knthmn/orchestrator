@@ -20,7 +20,7 @@ import { slugify } from "@/server/slugify";
 
 type Deps = Pick<
   Cradle,
-  "database" | "desks" | "scopes" | "secrets" | "triggers"
+  "database" | "desks" | "scopes" | "secrets" | "skills" | "triggers"
 >;
 
 export type AgentRow = typeof agentTable.$inferSelect;
@@ -243,6 +243,7 @@ export class AgentService {
       return updated;
     });
     if (row === undefined) return err({ type: "AGENT_NOT_FOUND" });
+    await this.deps.skills.refreshAgent(id);
     await this.deps.desks.applySettings(row);
     return ok(row);
   }

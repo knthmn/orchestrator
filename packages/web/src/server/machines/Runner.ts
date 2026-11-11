@@ -2,11 +2,31 @@ import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 
 export const AGENT_WORK_PATH = "/work";
 
-export type SharedMount = {
+export type DirectMount = {
   hostPath: string;
   readOnly?: boolean;
-  onWrite?: (owner: string, path: string) => void;
 };
+
+/** A host folder of an overlay mount. Only the first layer can be writable. */
+export type OverlayLayer = { id: string; hostPath: string; writable: boolean };
+
+/**
+ * A mount that shows the top-level folders of several host folders, chosen
+ * per owner, as one folder. See `overlayProvider.ts`.
+ */
+export type OverlayMount = {
+  layers: (owner: string) => readonly OverlayLayer[];
+  prepare: (owner: string) => Promise<void>;
+  onWrite: (owner: string, layerId: string, path: string) => void;
+  /** Whether the server is replacing the folder `name` of a layer now. */
+  rewriting?: (layerId: string, name: string) => boolean;
+};
+
+export type SharedMount = DirectMount | OverlayMount;
+
+export function isOverlayMount(mount: SharedMount): mount is OverlayMount {
+  return "layers" in mount;
+}
 
 export interface Runner {
   env(owner: string, cwd: string): ExecutionEnv;

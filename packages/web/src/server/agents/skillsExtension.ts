@@ -12,13 +12,15 @@ import {
   SKILL_MAX_MIB,
   SKILL_NAME_MAX_LENGTH,
   type SkillProblem,
-  type SkillSummaryDto,
   type UnsavedSkillDto,
   type UnsavedSkillProblem,
 } from "@/definitions/skill.defn";
 import type { Cradle } from "@/server/cradle";
+import type { VisibleSkill } from "@/server/services/SkillService";
 
-type Deps = Pick<Cradle, "skills">;
+import { sessionAgent } from "./sessionAgent";
+
+type Deps = Pick<Cradle, "agents" | "scopes" | "skills">;
 
 const UNSAVED_SHOWN = 20;
 
@@ -39,29 +41,39 @@ const UNSAVED_TEXT: Record<UnsavedSkillProblem, string> = {
   NOT_A_FOLDER: `only folders are kept in ${SKILLS_GUEST_PATH}; this file is removed at the next server start`,
   INVALID_FILE_PATH: "a file or folder name in it is not allowed",
   NOT_SAVED: "the server could not save it",
+  OLD_LAYOUT: "the folder is from an older version of the server",
 };
 
 export function createSkillsExtension(deps: Deps): Extension {
   return defineExtension({
     name: "skills",
     sections: [
-      section("skills", async () => {
-        const skills = deps.skills;
-        return skillsSection(await skills.list(), skills.unsaved());
+      section("skills", async (input, context) => {
+        const agent = await sessionAgent(deps.agents, input.read, context);
+        const scopeId = agent?.scopeId ?? (await deps.scopes.root()).id;
+        const [skills, unsaved] = await Promise.all([
+          deps.skills.visibleFor(scopeId),
+          agent === undefined ? [] : deps.skills.unsaved(scopeId),
+        ]);
+        return skillsSection(skills, unsaved, agent !== undefined);
       }),
     ],
   });
 }
 
 export function skillsSection(
-  skills: readonly SkillSummaryDto[],
+  skills: readonly VisibleSkill[],
   unsaved: readonly UnsavedSkillDto[],
+  canWrite = true,
 ): string {
   const path = (name: string) => `${SKILLS_GUEST_PATH}/${name}/${SKILL_FILE}`;
   const lines = [
-    `Skills are procedures shared by all agents, stored as folders in ${SKILLS_GUEST_PATH}.`,
+    `Skills are procedures stored as folders in ${SKILLS_GUEST_PATH}. Each skill belongs to a scope: you see the skills of your scope and the scopes above it. When two of them have the same name, you see the one of the nearest scope.`,
     `Before a task that matches a skill's description, read its ${SKILL_FILE}.`,
-    `When you work out a procedure worth repeating, save it as ${SKILLS_GUEST_PATH}/<name>/${SKILL_FILE}: front matter with name (lowercase letters, digits and hyphens, equal to the folder name) and description (when to use it), then the steps. You can add other files, such as scripts, next to it. Symbolic links are not allowed. Saves apply at once and every agent sees them; deleting the folder deletes the skill. A skill is at most ${String(SKILL_MAX_MIB)} MiB and ${String(SKILL_MAX_ENTRIES)} files and folders. Only folders are kept in ${SKILLS_GUEST_PATH}.`,
+    canWrite
+      ? `When you work out a procedure worth repeating, save it as ${SKILLS_GUEST_PATH}/<name>/${SKILL_FILE}: front matter with name (lowercase letters, digits and hyphens, equal to the folder name) and description (when to use it), then the steps. You can add other files, such as scripts, next to it. Symbolic links are not allowed. A new skill belongs to your scope. Saves apply at once and every agent of your scope and the scopes below it sees them; deleting the folder deletes the skill. A skill is at most ${String(SKILL_MAX_MIB)} MiB and ${String(SKILL_MAX_ENTRIES)} files and folders. Only folders are kept in ${SKILLS_GUEST_PATH}.`
+      : `${SKILLS_GUEST_PATH} is read-only for you.`,
+    `Skills of a scope above yours are read-only: you cannot change, delete or rename them, or create a skill with the same name. To change one, ask the user, or send a message to an agent of the scope that owns it.`,
     "",
     ...(skills.length === 0 && unsaved.length === 0 ? ["(no skills yet)"] : []),
     ...skills.map((skill) => {
@@ -75,6 +87,11 @@ export function skillsSection(
         description,
         problems.length === 0 ? "" : `(problem: ${problems.join(", ")})`,
         `(${path(skill.name)})`,
+        skill.inherited
+          ? `(read-only, scope ${skill.scope.slug})`
+          : skill.overrides === null
+            ? ""
+            : `(overrides the skill of scope ${skill.overrides.slug})`,
       ]
         .filter((part) => part !== "")
         .join(" ");

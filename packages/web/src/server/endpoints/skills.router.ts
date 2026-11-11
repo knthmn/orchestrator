@@ -4,6 +4,7 @@ import {
   SkillCreateInput,
   SkillDto,
   SkillListDto,
+  SkillMoveInput,
   SkillRef,
   SkillSaveInput,
 } from "@/definitions/skill.defn";
@@ -15,6 +16,7 @@ const skillErrors = {
   SKILL_EXISTS: { status: 409 },
   SKILL_TOO_LARGE: { status: 413 },
   INVALID_FILE_PATH: { status: 400 },
+  SCOPE_NOT_FOUND: { status: 404 },
 };
 
 export const skillsRouter = {
@@ -22,14 +24,14 @@ export const skillsRouter = {
     .output(SkillListDto)
     .handler(async ({ context }) => ({
       skills: await context.cradle.skills.list(),
-      unsaved: context.cradle.skills.unsaved(),
+      unsaved: await context.cradle.skills.unsaved(),
     })),
   get: authenticatedProcedure
     .errors(skillErrors)
     .input(SkillRef)
     .output(SkillDto)
     .handler(async ({ context, input, errors }) =>
-      unwrapOrThrowORPC(await context.cradle.skills.get(input.name), errors),
+      unwrapOrThrowORPC(await context.cradle.skills.get(input), errors),
     ),
   create: authenticatedProcedure
     .errors(skillErrors)
@@ -51,11 +53,21 @@ export const skillsRouter = {
         errors,
       ),
     ),
+  move: authenticatedProcedure
+    .errors(skillErrors)
+    .input(SkillMoveInput)
+    .output(SkillDto)
+    .handler(async ({ context, input, errors }) =>
+      unwrapOrThrowORPC(
+        await context.cradle.skills.move(input, input.scopeId),
+        errors,
+      ),
+    ),
   delete: authenticatedProcedure
     .errors(skillErrors)
     .input(SkillRef)
     .output(z.void())
     .handler(async ({ context, input, errors }) => {
-      unwrapOrThrowORPC(await context.cradle.skills.delete(input.name), errors);
+      unwrapOrThrowORPC(await context.cradle.skills.delete(input), errors);
     }),
 };

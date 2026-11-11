@@ -1,5 +1,7 @@
 import * as z from "zod";
 
+import { ScopeId } from "@/definitions/scope.defn";
+
 export const SKILL_NAME_MAX_LENGTH = 64;
 export const SKILL_DESCRIPTION_MAX_LENGTH = 1024;
 export const SKILL_MAX_MIB = 1;
@@ -52,16 +54,27 @@ export const UnsavedSkillProblem = z.enum([
   "NOT_A_FOLDER",
   "INVALID_FILE_PATH",
   "NOT_SAVED",
+  "OLD_LAYOUT",
 ]);
 export type UnsavedSkillProblem = z.infer<typeof UnsavedSkillProblem>;
 
+export const SkillScope = z.object({
+  id: ScopeId,
+  slug: z.string(),
+  name: z.string(),
+});
+export type SkillScope = z.infer<typeof SkillScope>;
+
 export const UnsavedSkillDto = z.object({
+  scope: SkillScope.nullable(),
   name: z.string(),
   problem: UnsavedSkillProblem,
 });
 export type UnsavedSkillDto = z.infer<typeof UnsavedSkillDto>;
 
 export const SkillSummaryDto = z.object({
+  id: z.uuid(),
+  scope: SkillScope,
   name: z.string(),
   description: z.string(),
   problems: z.array(SkillProblem),
@@ -88,17 +101,20 @@ export const SkillDto = SkillSummaryDto.extend({
 });
 export type SkillDto = z.infer<typeof SkillDto>;
 
-export const SkillRef = z.object({ name: SkillName });
+export const SkillRef = z.object({ scope: z.string().min(1), name: SkillName });
 export type SkillRef = z.infer<typeof SkillRef>;
 
 export const SkillCreateInput = z.object({
+  scopeId: ScopeId,
   name: SkillName,
   description: z.string().trim().min(1).max(SKILL_DESCRIPTION_MAX_LENGTH),
 });
 export type SkillCreateInput = z.infer<typeof SkillCreateInput>;
 
-export const SkillSaveInput = z.object({
-  name: SkillName,
+export const SkillSaveInput = SkillRef.extend({
   textFiles: z.record(z.string().min(1).max(SKILL_PATH_MAX_LENGTH), z.string()),
 });
 export type SkillSaveInput = z.infer<typeof SkillSaveInput>;
+
+export const SkillMoveInput = SkillRef.extend({ scopeId: ScopeId });
+export type SkillMoveInput = z.infer<typeof SkillMoveInput>;

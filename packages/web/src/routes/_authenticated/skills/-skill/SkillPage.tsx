@@ -1,8 +1,8 @@
 import { Trans, useLingui } from "@lingui/react/macro";
 import { isDefinedError } from "@orpc/client";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useBlocker, useNavigate } from "@tanstack/react-router";
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 
 import { Page, PageBackLink, PageHeader } from "@/components/page/Page";
 import {
@@ -24,6 +24,7 @@ import {
 } from "@/definitions/skill.defn";
 import { orpc } from "@/lib/orpc";
 
+import { MoveSkillDialog } from "./MoveSkillDialog";
 import { SkillUpdated } from "./SkillUpdated";
 import { useSkillProblemText } from "./useSkillProblemText";
 
@@ -61,6 +62,11 @@ export function SkillPage({ skill }: { skill: SkillDto }) {
   const navigate = useNavigate();
   const [edits, setEdits] = useState<Record<string, string>>({});
   const [deleting, setDeleting] = useState(false);
+  const [moving, setMoving] = useState(false);
+  const moved = useRef(false);
+  const scopes = useQuery(orpc.scopes.list.queryOptions());
+  const ref = { scope: skill.scope.slug, name: skill.name };
+  const scopeName = skill.scope.name;
   const textFiles = skill.files.filter((file) => file.text !== null);
   const otherFiles = skill.files.filter((file) => file.text === null);
   const changed = Object.keys(edits).length > 0;
@@ -71,7 +77,9 @@ export function SkillPage({ skill }: { skill: SkillDto }) {
     orpc.skills.save.mutationOptions({
       onSuccess: async (saved, sent) => {
         queryClient.setQueryData(
-          orpc.skills.get.queryKey({ input: { name: saved.name } }),
+          orpc.skills.get.queryKey({
+            input: { scope: saved.scope.slug, name: saved.name },
+          }),
           saved,
         );
         setEdits((current) =>
@@ -97,7 +105,7 @@ export function SkillPage({ skill }: { skill: SkillDto }) {
     }),
   );
   const blocker = useBlocker({
-    shouldBlockFn: () => changed && !remove.isSuccess,
+    shouldBlockFn: () => changed && !remove.isSuccess && !moved.current,
     enableBeforeUnload: () => changed,
     withResolver: true,
   });
@@ -117,17 +125,34 @@ export function SkillPage({ skill }: { skill: SkillDto }) {
         title={skill.name}
         description={skill.description === "" ? undefined : skill.description}
         actions={
-          <Button
-            variant="outline"
-            onClick={() => {
-              remove.reset();
-              setDeleting(true);
-            }}
-          >
-            <Trans>Delete skill</Trans>
-          </Button>
+          <>
+            <Button
+              variant="outline"
+              disabled={scopes.data === undefined}
+              onClick={() => {
+                setMoving(true);
+              }}
+            >
+              <Trans>Move to scope</Trans>
+            </Button>
+            <Button
+              variant="outline"
+              onClick={() => {
+                remove.reset();
+                setDeleting(true);
+              }}
+            >
+              <Trans>Delete skill</Trans>
+            </Button>
+          </>
         }
       >
+        <p className="text-sm text-muted-foreground">
+          <Trans>
+            Scope {scopeName}. Agents of this scope and the scopes below it see
+            the skill; only agents of this scope can change it.
+          </Trans>
+        </p>
         <SkillUpdated skill={skill} />
       </PageHeader>
       {skill.problems.length === 0 ? null : (
@@ -144,7 +169,7 @@ export function SkillPage({ skill }: { skill: SkillDto }) {
         className="space-y-4"
         onSubmit={(event) => {
           event.preventDefault();
-          save.mutate({ name: skill.name, textFiles: edits });
+          save.mutate({ ...ref, textFiles: edits });
         }}
       >
         {textFiles.map((file) => (
@@ -211,8 +236,8 @@ export function SkillPage({ skill }: { skill: SkillDto }) {
             </AlertDialogTitle>
             <AlertDialogDescription>
               <Trans>
-                The skill and all its files are removed for every agent. This
-                cannot be undone.
+                The skill and all its files are removed for every agent of
+                {scopeName} and the scopes below it. This cannot be undone.
               </Trans>
             </AlertDialogDescription>
           </AlertDialogHeader>
@@ -229,7 +254,7 @@ export function SkillPage({ skill }: { skill: SkillDto }) {
               variant="destructive"
               isPending={remove.isPending}
               onClick={() => {
-                remove.mutate({ name: skill.name });
+                remove.mutate(ref);
               }}
             >
               <Trans>Delete skill</Trans>
@@ -237,6 +262,25 @@ export function SkillPage({ skill }: { skill: SkillDto }) {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+      {moving && scopes.data !== undefined ? (
+        <MoveSkillDialog
+          skill={skill}
+          scopes={scopes.data.scopes}
+          discardsEdits={changed}
+          onClose={() => {
+            setMoving(false);
+          }}
+          onMoved={(target) => {
+            moved.current = true;
+            setEdits({});
+            void navigate({
+              to: "/skills/$scope/$name",
+              params: { scope: target.scope.slug, name: target.name },
+              replace: true,
+            });
+          }}
+        />
+      ) : null}
       <AlertDialog
         open={blocker.status === "blocked"}
         onOpenChange={(open) => {

@@ -235,7 +235,7 @@ Scopes form a tree, such as teams and projects in an organization. Settings > Sc
 - `list_scopes` marks the scopes that the calling agent manages. A managing agent's `create_agent` tool takes a scope slug (its own scope by default), and it creates, updates, archives and revives agents only in its scope or below. Agents cannot create or change scopes.
 - Each scope in Settings > Scopes shows its default agent, and each agent whether it manages its scope.
 - `list_agents` shows the scope of each agent, and an agent's system prompt names its scope.
-- Deleting a scope is refused while it has scopes below it, agents (archived ones included), secrets, triggers, integrations or memory entries. Deleted triggers of the scope move to its parent.
+- Deleting a scope is refused while it has scopes below it, agents (archived ones included), secrets, skills, triggers, integrations or memory entries. Deleted triggers of the scope move to its parent.
 
 #### Subagents
 
@@ -307,13 +307,32 @@ Triggers wake agents with a message on their desk. Manage them under Triggers (`
 
 ### Skills
 
-Skills are procedures that every agent can use, managed under Skills (`/skills`). A skill is a folder with a `SKILL.md` in the [Agent Skills](https://agentskills.io) format, front matter with `name` (equal to the folder name) and `description`, then the steps, and any other files, such as scripts.
+Skills are procedures that agents use, managed under Skills (`/skills`). A skill is a folder with a `SKILL.md` in the [Agent Skills](https://agentskills.io) format, front matter with `name` (equal to the folder name) and `description`, then the steps, and any other files, such as scripts.
 
-- **Storage:** each skill is one row of the `skill` table. At start, the server writes every skill to `$DATA_DIR/skills/<name>/` and removes other folders there. Run `drizzle-kit push` once to create the table.
-- **In the machines:** every machine mounts `$DATA_DIR/skills` at `/skills`, read-write. Agents read and write skills with their normal file tools. About 500 ms after the last write in a skill folder, the server reads the whole folder and saves it: a new or changed skill, or a delete when the folder is gone. The last save wins. Writes in a folder that the server has not saved yet are lost if the server crashes; on `SIGINT` or `SIGTERM` they are saved. Symbolic links cannot be created in `/skills`, and the server never follows one when it reads a skill.
-- **Limits:** a folder name has lowercase letters, digits and single hyphens, at most 64 characters, and a skill is at most 1 MiB and 1000 files and folders. Only folders are kept: a loose file in `/skills` is reported and removed at the next start. A folder that breaks these rules is not saved; agents see why in their prompt, and the Skills page lists it under "Folders not saved". Files that are not UTF-8 text are stored as base64. `machines.json` mounts cannot use `/skills`.
-- **Prompt:** each desk's system prompt has a `skills` section with the name, description and `SKILL.md` path of every skill, and how to save a new one. A skill with a missing or invalid front matter is still saved and listed with its problem. Changes apply from the next model request.
-- **Dashboard:** the Skills page lists the skills, creates one from a template, edits its text files, and deletes it. Other files are listed only. A save replaces only the files you edited. Changes reach running machines at once. The server prepares folder changes in `$DATA_DIR/skills-staging`, outside the mount.
+- **Scopes:** every skill belongs to one scope. An agent sees the skills of its scope and the scopes above it, so organization-wide and project skills follow one rule. These are the rules:
+  - **The view:** each machine mounts one `/skills` folder that shows the skills of its agent's scope and the scopes above it. Paths are `/skills/<name>/`, also after a skill moves to another scope.
+  - **New skills:** a folder that an agent creates in `/skills` belongs to the agent's own scope.
+  - **Same names:** a name is unique in its scope, and two scopes can each have a skill with the same name. An agent sees the one of the nearest scope, in its machine and in its prompt; the prompt says when the skill overrides one above.
+  - **Inherited skills are read-only:** an agent changes only the skills of its own scope. In `/skills`, writes, deletes and renames of a skill of a scope above fail with "read-only file system", and so does creating or renaming a folder to the name of such a skill: only the dashboard creates an override. To change an inherited skill, the agent asks you or sends a message to an agent of the owning scope. "Manages scope" gives no exception, because it applies to the agent's scope and below.
+  - **Changes reach every machine at once:** every machine reads the same host folder of each scope, not a copy. A change to a root skill, from an agent or the dashboard, is seen at once by every running machine below the root, and each prompt is built from the database at each model request. When an agent moves to another scope in Settings, its `/skills` shows the new scope at the next file operation, without a restart.
+- **Storage:** each skill is one row of the `skill` table, with its scope. At start, the server writes every skill to `$DATA_DIR/skills/<scope-id>/<name>/` and removes other folders in the scope folders.
+- **Upgrade:** existing skills move to the root scope. Before `drizzle-kit push`, run this SQL once on a database that has the old `skill` table:
+
+  ```sql
+  ALTER TABLE skill DROP CONSTRAINT skill_pkey;
+  ALTER TABLE skill ADD COLUMN id uuid NOT NULL DEFAULT gen_random_uuid() PRIMARY KEY;
+  ALTER TABLE skill ALTER COLUMN id DROP DEFAULT;
+  ALTER TABLE skill ADD COLUMN scope_id uuid;
+  UPDATE skill SET scope_id = (SELECT id FROM scope WHERE parent_id IS NULL);
+  ALTER TABLE skill ALTER COLUMN scope_id SET NOT NULL;
+  ```
+
+  At the next start, the server removes the old `$DATA_DIR/skills/<name>/` folders of saved skills and writes them in the new layout. An old folder without a saved skill stays where it is, and the Skills page lists it under "Folders not saved". Copy what you need from it, then delete it.
+
+- **In the machines:** `/skills` is read-write for the agent's own scope. Agents read and write skills with their normal file tools. About 500 ms after the last write in a skill folder, the server reads the whole folder and saves it in the agent's scope: a new or changed skill, or a delete when the folder is gone. The last save wins. Writes in a folder that the server has not saved yet are lost if the server crashes; on `SIGINT` or `SIGTERM` they are saved. Symbolic links cannot be created in `/skills`, and the server never follows one when it reads a skill. A machine whose owner is not an agent sees the root skills read-only; today every machine belongs to an agent.
+- **Limits:** a folder name has lowercase letters, digits and single hyphens, at most 64 characters, and a skill is at most 1 MiB and 1000 files and folders. Only folders are kept: a loose file in `/skills` is reported and removed at the next start. A folder that breaks these rules is not saved; agents of its scope see why in their prompt, and the Skills page lists it under "Folders not saved". Files that are not UTF-8 text are stored as base64. `machines.json` mounts cannot use `/skills`.
+- **Prompt:** each desk's system prompt has a `skills` section with the name, description and `SKILL.md` path of every skill that the agent sees, marks the inherited ones as read-only with their scope, and says how to save a new one. A skill with a missing or invalid front matter is still saved and listed with its problem. Changes apply from the next model request.
+- **Dashboard:** the Skills page lists the skills per scope, in tree order, and marks a skill that overrides one of a scope above. **Create skill** asks for a scope (the root by default). A skill's page (`/skills/<scope-slug>/<name>`) edits its text files, deletes it, and moves it to another scope with **Move to scope**; a move is refused when the target scope has a skill with the same name. Other files are listed only. A save replaces only the files you edited. Changes reach running machines at once. The server prepares folder changes in `$DATA_DIR/skills-staging`, outside the mount.
 - Files changed in `$DATA_DIR/skills` on the host, outside a machine and the dashboard, are overwritten at the next start. Skills have no versions.
 
 #### Webhooks

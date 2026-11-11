@@ -19,29 +19,40 @@ import {
   FieldLabel,
 } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { OptionSelect } from "@/components/ui/option-select";
 import { Textarea } from "@/components/ui/textarea";
+import type { ScopeDto } from "@/definitions/scope.defn";
 import {
   SKILL_DESCRIPTION_MAX_LENGTH,
   SKILL_NAME_MAX_LENGTH,
   SKILLS_GUEST_PATH,
+  type SkillDto,
   SkillName,
 } from "@/definitions/skill.defn";
 import { orpc } from "@/lib/orpc";
+import { scopeOptionLabel, scopeTree } from "@/lib/scopeTree";
 
 export function CreateSkillDialog({
+  scopes,
   onClose,
   onCreated,
 }: {
+  scopes: ScopeDto[];
   onClose: () => void;
-  onCreated: (name: string) => void;
+  onCreated: (skill: SkillDto) => void;
 }) {
   const { t, i18n } = useLingui();
   const mount = SKILLS_GUEST_PATH;
   const queryClient = useQueryClient();
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
+  const [scopeId, setScopeId] = useState(
+    scopes.find((scope) => scope.parentId === null)?.id ?? "",
+  );
   const [checked, setChecked] = useState(false);
   const ids = {
+    scope: useId(),
+    scopeHint: useId(),
     name: useId(),
     nameHint: useId(),
     nameError: useId(),
@@ -56,7 +67,7 @@ export function CreateSkillDialog({
     orpc.skills.create.mutationOptions({
       onSuccess: async (skill) => {
         await queryClient.invalidateQueries({ queryKey: orpc.skills.key() });
-        onCreated(skill.name);
+        onCreated(skill);
         onClose();
       },
     }),
@@ -72,7 +83,7 @@ export function CreateSkillDialog({
     isDefinedError(create.error) &&
     create.error.code === "SKILL_EXISTS";
   const nameError = nameTaken
-    ? t`A skill with this name exists. Choose another name.`
+    ? t`This scope already has a skill with this name. Choose another name.`
     : !checked
       ? undefined
       : trimmedName === ""
@@ -111,7 +122,11 @@ export function CreateSkillDialog({
       descriptionRef.current?.focus();
       return;
     }
-    create.mutate({ name: trimmedName, description: trimmedDescription });
+    create.mutate({
+      scopeId,
+      name: trimmedName,
+      description: trimmedDescription,
+    });
   };
 
   return (
@@ -128,8 +143,9 @@ export function CreateSkillDialog({
           </DialogTitle>
           <DialogDescription>
             <Trans>
-              Every agent sees the skill in its prompt from its next model
-              request. You write the steps on the next page.
+              The agents of the scope and the scopes below it see the skill in
+              their prompt from their next model request. You write the steps on
+              the next page.
             </Trans>
           </DialogDescription>
         </DialogHeader>
@@ -142,6 +158,30 @@ export function CreateSkillDialog({
             submit();
           }}
         >
+          <Field>
+            <FieldLabel htmlFor={ids.scope}>
+              <Trans>Scope</Trans>
+            </FieldLabel>
+            <OptionSelect
+              id={ids.scope}
+              value={scopeId}
+              aria-describedby={ids.scopeHint}
+              options={scopeTree(scopes).map((node) => ({
+                value: node.scope.id,
+                label: scopeOptionLabel(node),
+              }))}
+              onValueChange={(value) => {
+                setScopeId(value);
+                if (create.isError) create.reset();
+              }}
+            />
+            <FieldDescription id={ids.scopeHint}>
+              <Trans>
+                Only agents of this scope can change the skill. A scope below it
+                can have its own skill with the same name.
+              </Trans>
+            </FieldDescription>
+          </Field>
           <Field data-invalid={nameError !== undefined}>
             <FieldLabel htmlFor={ids.name}>
               <Trans>Name</Trans>

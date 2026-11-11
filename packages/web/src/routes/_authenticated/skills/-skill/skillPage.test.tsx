@@ -1,16 +1,20 @@
 import { ORPCError } from "@orpc/client";
 import { createTanstackQueryUtils } from "@orpc/tanstack-query";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { ComponentTestingProvider } from "@/components/testUtils";
+import { chooseOption, ComponentTestingProvider } from "@/components/testUtils";
+import type { ScopeDto } from "@/definitions/scope.defn";
 import type { SkillDto } from "@/definitions/skill.defn";
 
 const fake = vi.hoisted(() => ({
-  client: { skills: { save: vi.fn(), delete: vi.fn(), create: vi.fn() } },
+  client: {
+    skills: { save: vi.fn(), delete: vi.fn(), create: vi.fn(), move: vi.fn() },
+    scopes: { list: vi.fn() },
+  },
   navigate: vi.fn(),
   blocker: {
     status: "idle",
@@ -39,7 +43,31 @@ vi.mock("@tanstack/react-router", () => ({
 const { SkillPage } = await import("./SkillPage");
 const { CreateSkillDialog } = await import("./CreateSkillDialog");
 
+const ROOT_ID = "00000000-0000-4000-8000-000000000001";
+const WEB_ID = "00000000-0000-4000-8000-000000000002";
+
+const scopes: ScopeDto[] = [
+  {
+    id: ROOT_ID,
+    parentId: null,
+    slug: "organization",
+    name: "Organization",
+    defaultAgentId: null,
+    createdAt: new Date(0),
+  },
+  {
+    id: WEB_ID,
+    parentId: ROOT_ID,
+    slug: "web",
+    name: "Web",
+    defaultAgentId: null,
+    createdAt: new Date(0),
+  },
+];
+
 const skill: SkillDto = {
+  id: "00000000-0000-4000-8000-0000000000d1",
+  scope: { id: ROOT_ID, slug: "organization", name: "Organization" },
   name: "deploy",
   description: "Deploy the web app.",
   problems: [],
@@ -72,6 +100,7 @@ describe("SkillPage", () => {
   beforeEach(() => {
     vi.resetAllMocks();
     fake.blocker.status = "idle";
+    fake.client.scopes.list.mockResolvedValue({ scopes });
   });
 
   it("blocks leaving the page only with unsaved edits", async () => {
@@ -108,7 +137,11 @@ describe("SkillPage", () => {
     await user.click(screen.getByRole("button", { name: "Save skill" }));
 
     expect(fake.client.skills.save).toHaveBeenCalledWith(
-      { name: "deploy", textFiles: { "SKILL.md": "New text" } },
+      {
+        scope: "organization",
+        name: "deploy",
+        textFiles: { "SKILL.md": "New text" },
+      },
       expect.anything(),
     );
   });
@@ -139,10 +172,84 @@ describe("SkillPage", () => {
     await user.click(buttons.at(-1) as HTMLElement);
 
     expect(fake.client.skills.delete).toHaveBeenCalledWith(
-      { name: "deploy" },
+      { scope: "organization", name: "deploy" },
       expect.anything(),
     );
     expect(fake.navigate).toHaveBeenCalledWith({ to: "/skills" });
+  });
+
+  it("moves the skill to another scope and opens it there", async () => {
+    const user = userEvent.setup();
+    const web = { id: WEB_ID, slug: "web", name: "Web" };
+    fake.client.skills.move.mockResolvedValue({ ...skill, scope: web });
+    renderWithClient(<SkillPage skill={skill} />);
+    expect(screen.getByText(/Scope Organization\./)).toBeVisible();
+
+    const open = screen.getByRole("button", { name: "Move to scope" });
+    await waitFor(() => {
+      expect(open).toBeEnabled();
+    });
+    await user.click(open);
+    await chooseOption(user, screen.getByLabelText("Scope"), "Web");
+    await user.click(screen.getByRole("button", { name: "Move skill" }));
+
+    await waitFor(() => {
+      expect(fake.navigate).toHaveBeenCalledWith({
+        to: "/skills/$scope/$name",
+        params: { scope: "web", name: "deploy" },
+        replace: true,
+      });
+    });
+    expect(fake.client.skills.move.mock.calls[0]?.[0]).toEqual({
+      scope: "organization",
+      name: "deploy",
+      scopeId: WEB_ID,
+    });
+  });
+
+  it("warns that a move discards unsaved edits and does not block after it", async () => {
+    const user = userEvent.setup();
+    const web = { id: WEB_ID, slug: "web", name: "Web" };
+    fake.client.skills.move.mockResolvedValue({ ...skill, scope: web });
+    renderWithClient(<SkillPage skill={skill} />);
+    await user.type(screen.getByLabelText("run.sh"), "x");
+
+    const open = screen.getByRole("button", { name: "Move to scope" });
+    await waitFor(() => {
+      expect(open).toBeEnabled();
+    });
+    await user.click(open);
+    expect(screen.getByText(/The move discards them/)).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: "Move skill" }),
+    ).toHaveAccessibleDescription(/The move discards them/);
+    await chooseOption(user, screen.getByLabelText("Scope"), "Web");
+    await user.click(screen.getByRole("button", { name: "Move skill" }));
+
+    await waitFor(() => {
+      expect(fake.navigate).toHaveBeenCalled();
+    });
+    expect(fake.blocker.shouldBlock()).toBe(false);
+  });
+
+  it("explains that the target scope has a skill with the same name", async () => {
+    const user = userEvent.setup();
+    fake.client.skills.move.mockRejectedValue(
+      new ORPCError("SKILL_EXISTS", { status: 409, defined: true }),
+    );
+    renderWithClient(<SkillPage skill={skill} />);
+
+    const open = screen.getByRole("button", { name: "Move to scope" });
+    await waitFor(() => {
+      expect(open).toBeEnabled();
+    });
+    await user.click(open);
+    await chooseOption(user, screen.getByLabelText("Scope"), "Web");
+    await user.click(screen.getByRole("button", { name: "Move skill" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "That scope already has a skill with this name.",
+    );
   });
 });
 
@@ -154,7 +261,11 @@ describe("CreateSkillDialog", () => {
   it("checks the name before it creates a skill", async () => {
     const user = userEvent.setup();
     renderWithClient(
-      <CreateSkillDialog onClose={() => {}} onCreated={() => {}} />,
+      <CreateSkillDialog
+        scopes={scopes}
+        onClose={() => {}}
+        onCreated={() => {}}
+      />,
     );
 
     await user.type(screen.getByLabelText("Name"), "Bad Name");
@@ -175,7 +286,11 @@ describe("CreateSkillDialog", () => {
       new ORPCError("SKILL_EXISTS", { status: 409, defined: true }),
     );
     renderWithClient(
-      <CreateSkillDialog onClose={() => {}} onCreated={() => {}} />,
+      <CreateSkillDialog
+        scopes={scopes}
+        onClose={() => {}}
+        onCreated={() => {}}
+      />,
     );
 
     await user.type(screen.getByLabelText("Name"), "deploy");
@@ -184,9 +299,37 @@ describe("CreateSkillDialog", () => {
 
     expect(
       await screen.findByText(
-        "A skill with this name exists. Choose another name.",
+        "This scope already has a skill with this name. Choose another name.",
       ),
     ).toBeVisible();
     expect(screen.getByLabelText("Name")).toHaveFocus();
+  });
+
+  it("creates the skill in the chosen scope, the root by default", async () => {
+    const user = userEvent.setup();
+    const onCreated = vi.fn();
+    fake.client.skills.create.mockResolvedValue(skill);
+    renderWithClient(
+      <CreateSkillDialog
+        scopes={scopes}
+        onClose={() => {}}
+        onCreated={onCreated}
+      />,
+    );
+
+    expect(screen.getByLabelText("Scope")).toHaveTextContent("Organization");
+    await chooseOption(user, screen.getByLabelText("Scope"), "Web");
+    await user.type(screen.getByLabelText("Name"), "deploy");
+    await user.type(screen.getByLabelText("Description"), "Use it.");
+    await user.click(screen.getByRole("button", { name: "Create skill" }));
+
+    await waitFor(() => {
+      expect(onCreated).toHaveBeenCalledWith(skill);
+    });
+    expect(fake.client.skills.create.mock.calls[0]?.[0]).toEqual({
+      scopeId: WEB_ID,
+      name: "deploy",
+      description: "Use it.",
+    });
   });
 });

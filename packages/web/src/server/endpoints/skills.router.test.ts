@@ -8,6 +8,8 @@ import { useTestDependencies } from "@/server/testUtils";
 
 describe("skills router", () => {
   const { getContainer } = useTestDependencies();
+  let rootId = "";
+  let projectId = "";
 
   const context = (signedIn = true) => {
     const container = getContainer();
@@ -42,6 +44,10 @@ describe("skills router", () => {
       createdAt: new Date(),
       updatedAt: new Date(),
     });
+    rootId = (await cradle.scopes.root()).id;
+    projectId = (
+      await cradle.scopes.create({ parentId: rootId, name: "Project" })
+    )._unsafeUnwrap().id;
     await cradle.skills.start();
   });
 
@@ -52,11 +58,12 @@ describe("skills router", () => {
   it("creates, lists, saves and deletes skills", async () => {
     const created = await call(
       router.create,
-      { name: "deploy", description: "Deploy the web app." },
+      { scopeId: rootId, name: "deploy", description: "Deploy the web app." },
       context(),
     );
     expect(created).toMatchObject({
       name: "deploy",
+      scope: { id: rootId, slug: "organization", name: "Organization" },
       description: "Deploy the web app.",
       problems: [],
       updatedBy: { type: "user", id: "user-1", name: "Ann" },
@@ -65,6 +72,7 @@ describe("skills router", () => {
     const saved = await call(
       router.save,
       {
+        scope: "organization",
         name: "deploy",
         textFiles: {
           "SKILL.md": "---\nname: deploy\ndescription: Changed.\n---\n",
@@ -78,16 +86,36 @@ describe("skills router", () => {
     expect(list.skills.map((skill) => skill.name)).toEqual(["deploy"]);
     expect(list.unsaved).toEqual([]);
 
-    await call(router.delete, { name: "deploy" }, context());
+    const moved = await call(
+      router.move,
+      { scope: "organization", name: "deploy", scopeId: projectId },
+      context(),
+    );
+    expect(moved.scope.slug).toBe("project");
     await expect(
-      call(router.get, { name: "deploy" }, context()),
+      call(router.get, { scope: "organization", name: "deploy" }, context()),
+    ).rejects.toMatchObject({ code: "SKILL_NOT_FOUND" });
+
+    await call(router.delete, { scope: "project", name: "deploy" }, context());
+    await expect(
+      call(router.get, { scope: "project", name: "deploy" }, context()),
     ).rejects.toMatchObject({ code: "SKILL_NOT_FOUND" });
   });
 
-  it("refuses a second skill with the same name", async () => {
-    await call(router.create, { name: "dup", description: "One." }, context());
+  it("refuses a second skill with the same name in a scope", async () => {
+    const dup = (scopeId: string, description: string) =>
+      call(router.create, { scopeId, name: "dup", description }, context());
+    await dup(rootId, "One.");
+    await dup(projectId, "In the project.");
+    await expect(dup(rootId, "Two.")).rejects.toMatchObject({
+      code: "SKILL_EXISTS",
+    });
     await expect(
-      call(router.create, { name: "dup", description: "Two." }, context()),
+      call(
+        router.move,
+        { scope: "project", name: "dup", scopeId: rootId },
+        context(),
+      ),
     ).rejects.toMatchObject({ code: "SKILL_EXISTS" });
   });
 

@@ -163,18 +163,30 @@ describe("Machine", () => {
     expect(driver.boots).toHaveLength(0);
   });
 
-  it("mounts the shared mounts and reports their writes with the owner", async () => {
+  it("prepares an overlay mount for the owner before boot and binds it to the owner", async () => {
     await addImage("image-a");
-    const writes: [string, string][] = [];
+    const events: string[] = [];
     const machine = createMachine({
       sharedMounts: () =>
         new Map([
           [
             "/skills",
             {
-              hostPath: "/data/skills",
-              onWrite: (owner: string, path: string) => {
-                writes.push([owner, path]);
+              prepare: (owner: string) => {
+                events.push(
+                  `prepare ${owner} after ${String(driver.boots.length)} boots`,
+                );
+                return Promise.resolve();
+              },
+              layers: (owner: string) => [
+                {
+                  id: owner,
+                  hostPath: `/data/skills/${owner}`,
+                  writable: true,
+                },
+              ],
+              onWrite: (owner: string, layerId: string, path: string) => {
+                events.push(`write ${owner} ${layerId} ${path}`);
               },
             },
           ],
@@ -184,9 +196,16 @@ describe("Machine", () => {
     await machine.ensureRunning();
 
     const mount = driver.boots[0]?.settings.mounts["/skills"];
-    expect(mount).toMatchObject({ hostPath: "/data/skills", readOnly: false });
-    mount?.onWrite?.("/deploy/SKILL.md");
-    expect(writes).toEqual([["agent-1", "/deploy/SKILL.md"]]);
+    if (mount === undefined || !("layers" in mount))
+      throw new Error("no overlay");
+    expect(mount.layers()).toEqual([
+      { id: "agent-1", hostPath: "/data/skills/agent-1", writable: true },
+    ]);
+    mount.onWrite("scope-1", "/deploy/SKILL.md");
+    expect(events).toEqual([
+      "prepare agent-1 after 0 boots",
+      "write agent-1 scope-1 /deploy/SKILL.md",
+    ]);
   });
 
   it("mounts a read-only shared mount without a write hook", async () => {

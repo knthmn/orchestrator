@@ -170,16 +170,23 @@ describe.skipIf(!enabled)("machines on real VMs", () => {
   );
 
   it(
-    "reports writes in a shared mount and shows host changes",
+    "shows an overlay mount, reports writes in its own layer and shows host changes",
     async () => {
-      const skillsDir = join(dataDir, "skills");
-      await mkdir(skillsDir);
-      const writes: [string, string][] = [];
+      const ownDir = join(dataDir, "skills", "own");
+      const rootDir = join(dataDir, "skills", "root");
+      await mkdir(ownDir, { recursive: true });
+      await mkdir(join(rootDir, "org"), { recursive: true });
+      await writeFile(join(rootDir, "org", "SKILL.md"), "org steps\n");
+      const writes: [string, string, string][] = [];
       const shared = newRunner();
       shared.setSharedMount("/skills", {
-        hostPath: skillsDir,
-        onWrite: (owner, path) => {
-          writes.push([owner, path]);
+        prepare: () => Promise.resolve(),
+        layers: () => [
+          { id: "own", hostPath: ownDir, writable: true },
+          { id: "root", hostPath: rootDir, writable: false },
+        ],
+        onWrite: (owner, layerId, path) => {
+          writes.push([owner, layerId, path]);
         },
       });
       try {
@@ -188,24 +195,37 @@ describe.skipIf(!enabled)("machines on real VMs", () => {
           env,
           "mkdir -p /skills/deploy && echo steps > /skills/deploy/SKILL.md",
         );
-        expect(
-          await readFile(join(skillsDir, "deploy", "SKILL.md"), "utf8"),
-        ).toBe("steps\n");
-        expect(writes).toContainEqual(["agent-s", "/deploy/SKILL.md"]);
+        expect(await readFile(join(ownDir, "deploy", "SKILL.md"), "utf8")).toBe(
+          "steps\n",
+        );
+        expect(writes).toContainEqual(["agent-s", "own", "/deploy/SKILL.md"]);
         const link = await run(
           env,
           "ln -s /etc/passwd /skills/deploy/link 2>&1; echo $?",
         );
         expect(link.output).not.toMatch(/^0$/m);
-        expect(existsSync(join(skillsDir, "deploy", "link"))).toBe(false);
+        expect(existsSync(join(ownDir, "deploy", "link"))).toBe(false);
 
-        await writeFile(
-          join(skillsDir, "deploy", "SKILL.md"),
-          "from the host\n",
+        const inherited = await run(
+          env,
+          [
+            "cat /skills/org/SKILL.md",
+            "echo x > /skills/org/SKILL.md 2>/dev/null; echo write=$?",
+            "rm -rf /skills/org 2>/dev/null; echo rm=$?",
+            "mv /skills/deploy /skills/org 2>/dev/null; echo mv=$?",
+          ].join("; "),
         );
-        await mkdir(join(skillsDir, "other"));
+        expect(inherited.output).toContain("org steps\n");
+        expect(inherited.output).not.toMatch(/(write|rm|mv)=0/);
+        expect(await readFile(join(rootDir, "org", "SKILL.md"), "utf8")).toBe(
+          "org steps\n",
+        );
+        expect(existsSync(join(ownDir, "deploy", "SKILL.md"))).toBe(true);
+
+        await writeFile(join(ownDir, "deploy", "SKILL.md"), "from the host\n");
+        await mkdir(join(rootDir, "other"));
         const seen = await run(env, "cat /skills/deploy/SKILL.md; ls /skills");
-        expect(seen.output).toBe("from the host\ndeploy\nother\n");
+        expect(seen.output).toBe("from the host\ndeploy\norg\nother\n");
       } finally {
         await shared.close();
       }
