@@ -9,6 +9,7 @@ import type { AgentService } from "@/server/services/AgentService";
 import type { AgentSessionService } from "@/server/services/AgentSessionService";
 import type { AttachmentService } from "@/server/services/AttachmentService";
 import type { DeskService } from "@/server/services/DeskService";
+import type { DocsService } from "@/server/services/DocsService";
 import type { DurableStorageService } from "@/server/services/DurableStorageService";
 import { EmailAdapter } from "@/server/services/EmailAdapter";
 import type { IntegrationService } from "@/server/services/IntegrationService";
@@ -42,6 +43,7 @@ export type Cradle = {
   agentSessions: AgentSessionService;
   desks: DeskService;
   attachments: AttachmentService;
+  docs: DocsService;
   scopes: ScopeService;
   agents: AgentService;
   agentExtensions: AgentExtensions;

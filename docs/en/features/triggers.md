@@ -1,0 +1,63 @@
+---
+title: Triggers
+description: "Schedules that wake agents with a fixed message or a JavaScript handler, the handler sandbox and its limits."
+order: 8
+---
+
+# Triggers
+
+Triggers wake agents with a message on their desk. Manage them under Triggers (`/triggers`). A trigger is a `schedule` or a [`webhook`](webhooks.md).
+
+## Definition
+
+- A trigger has a unique **name** (lowercase with dashes), one or more **target** agents, a **schedule**, and either a **fixed message** or a **handler**.
+- A schedule is a one-off time or a 5-field cron expression with an IANA time zone.
+- A trigger belongs to one **scope**, set at creation and never changed. Agents create triggers in their own scope. The dashboard defaults to the root scope.
+- Targets are agents in the trigger's scope or below.
+- The handler reads the secrets of the trigger's scope and the scopes above it, the nearest one for each key.
+- A generated or recorded signing secret is created in the trigger's scope.
+
+## Delivery
+
+- A trigger message lands on the desk like any other message. The model sees it after a `[message mN from trigger NAME]` line. The chat and message log show the trigger as the sender.
+- Each message of a run is sent once, even after a crash.
+- A missed run fires once when the server is back.
+- A recurring trigger skips a run while its last message still waits on a target desk.
+- Messages to archived agents are dropped and noted in the run.
+- A one-off trigger is deleted after it delivers.
+- **Deleting** stops the trigger, removes it from the lists and frees its name. Its record and runs stay in the database.
+- The scheduler starts with the server. In development, Vite loads the server code on the first request, so schedules start after the first page load.
+
+## Handlers
+
+- A handler is JavaScript: `async function handle(event, trigger)`.
+- `event` is `{ type: "schedule", time, scheduledFor }`.
+- `trigger` is `{ name, targets, state, secrets }`.
+- It returns `{ messages: [{ to?, text }], state? }`.
+- `to` is a target's slug and is optional. Without it, the message goes to every target.
+- An empty `messages` list wakes nobody.
+- A handler returns at most 100 messages.
+- The returned `state` is saved only when the run succeeds.
+- `trigger.secrets` holds the values of the secrets granted to the trigger. These values are redacted from its messages, errors and logs.
+
+## Sandbox
+
+- Handlers run in a QuickJS WebAssembly sandbox in the server.
+- **Limits:** 1 second of CPU, 30 seconds in total, 64 MB of memory.
+- **fetch:** HTTPS to the trigger's allowed hosts only, at most 20 requests of up to 5 MB each. Redirects are checked.
+- **Allowed hosts** are public host names. IP addresses, `localhost` and internal names are refused. A request to a name that resolves to a private, loopback or link-local address fails.
+- **Other globals:** `crypto.subtle`, `TextEncoder`, `TextDecoder`, `URL`, `URLSearchParams`, `Headers` and `console.log`.
+- No files and no timers.
+
+## Runs
+
+- Each run is stored with its messages, new state, error, and a log of fetches and console lines.
+- Runs are kept without a limit.
+- When a handler fails, the targets get one message on the first failure after a success.
+
+## Agent tools
+
+- Agents manage the triggers that target them with `create_trigger`, `update_trigger`, `list_triggers`, `delete_trigger`, `test_trigger`, `list_trigger_runs` and `get_trigger_run`.
+- `test_trigger` is a dry run that delivers nothing.
+- A trigger an agent creates targets only that agent.
+- Any agent can set the allowed hosts of its triggers and grant them any secret of the trigger's scope or above, without your approval.

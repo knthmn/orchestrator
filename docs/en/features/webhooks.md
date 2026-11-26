@@ -1,0 +1,49 @@
+---
+title: Webhooks
+description: "Triggers with a public address that outside services call: limits, handler event, responses and signing secrets."
+order: 9
+---
+
+# Webhooks
+
+A webhook is a [trigger](triggers.md) that outside services call over HTTP.
+
+## Address
+
+- The address is `ORIGIN/api/webhooks/<token>`, with a random 32-byte token.
+- It works without a session, for `GET`, `HEAD`, `POST`, `PUT`, `PATCH` and `DELETE`.
+- Unknown and deleted addresses return 404. A paused webhook returns 503.
+- If an authenticating proxy protects the app, bypass it on `/api/webhooks/`.
+- Exposing the app on a public address, for example through a tunnel, is part of the deployment.
+
+## Limits
+
+- **Body:** 1 MB by default, set per webhook in the dashboard or with the agents' trigger tools, from 1 KB to 10 MB. Larger requests get 413.
+- **Rate:** 60 accepted requests per rolling hour by default, set per webhook in the same way, up to 3,600. Further requests get 429.
+- Rejected requests are not stored and wake nobody.
+- At most 100 webhooks exist at a time.
+
+## Requests and handlers
+
+- A webhook must have a handler.
+- The server stores each request without its `Cookie` header, runs the handler and waits up to 30 seconds for it.
+- The handler event is `{ type: "webhook", time, request }`. `request` has `id`, `method`, `query` (`URLSearchParams`), `headers` (`Headers`), `body` (`Uint8Array`), `text()` and `json()`.
+- The handler can return `response: { status, headers, body }` to answer the sender, for example a verification challenge. Otherwise the sender gets `200 ok`.
+- A handler cannot set cookies, redirects or security headers. Every response is sandboxed.
+- Messages from a webhook reach agents in a block marked as untrusted data from an outside sender, with the webhook's purpose and the request ID.
+- The first failure notice of a failing handler carries the request in the same block.
+- After a restart, the scheduler delivers requests that have no finished run.
+- Requests are kept without a limit. A deleted webhook's requests and runs stay.
+
+## Signing secret
+
+- The signing secret is a normal [secret](secrets.md) granted to the webhook, `webhook-NAME` by default.
+- The server can generate it, an agent can record it, or you enter it in Settings > Secrets.
+- The handler reads it as `trigger.signingSecret`.
+- Agents use a generated secret in commands through the `secrets` parameter of `bash`, for example to register the webhook with a service's API.
+
+## Agent tools
+
+- `create_trigger` with `kind: "webhook"` creates a webhook.
+- `list_webhook_requests` and `get_webhook_request` read stored requests.
+- `test_trigger` with `request_id` reruns the handler on a stored request.

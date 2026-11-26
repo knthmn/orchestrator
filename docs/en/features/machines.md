@@ -1,0 +1,107 @@
+---
+title: Agent machines
+description: "Each agent's Linux micro-VM: image, folders, lifecycle, network, memory and the machines.json settings for mounts and services. Read before installing software, using mounts or reaching host services."
+order: 4
+---
+
+# Agent machines
+
+Each agent runs its `read`, `write`, `edit` and `bash` tools in its own Debian 13 machine, a [Gondolin](https://github.com/earendil-works/gondolin) micro-VM that the server starts. The agent loop and model credentials stay in the server.
+
+## Prerequisites
+
+Besides the [README prerequisites](https://github.com/knthmn/orchestrator/blob/dev/README.md#prerequisites):
+
+- QEMU: `brew install qemu` on macOS, `qemu-system` and `qemu-utils` on Linux.
+- Hardware acceleration: HVF on macOS, `/dev/kvm` on Linux.
+- Perl, which starts QEMU in its own process group. macOS and most Linux systems include it.
+- Docker, to build the image.
+
+## Image
+
+Build the image once, and again after its Dockerfile changes:
+
+```sh
+cd packages/web
+vp run machine:build
+```
+
+- The build uses `$DATA_DIR/machine/Dockerfile` if it exists, with `$DATA_DIR/machine/` as the build context. Otherwise it uses the repository's Dockerfile. The first output line names the Dockerfile used.
+- A relative `DATA_DIR`, such as `data` in development, is relative to `packages/web`.
+- To change the installed software, for example to add `gh`, copy the repository's Dockerfile, edit the copy and build again. In development, from `packages/web`:
+
+  ```sh
+  mkdir -p data/machine
+  cp machine/Dockerfile data/machine/
+  ```
+
+- Keep the Debian base and the shell tools of the repository's Dockerfile. The server runs `/bin/sh`, `chmod`, `grep`, `hostname` and `mkdir` to set up each machine, and the agents' tools need them.
+- Every file in `$DATA_DIR/machine/` is in the build context and can end up in the image. Keep credentials out of that folder.
+- The copy does not follow changes to the repository's Dockerfile. Merge them by hand.
+- Changes in `$DATA_DIR/machine/` take effect only after the next build.
+- To return to the repository's image, delete or rename `$DATA_DIR/machine/Dockerfile` and build again.
+- A new image applies only to machines without a saved disk. A saved disk keeps the image it was made from. To move an agent to the new image, stop the server and delete the agent's `root.qcow2`. This removes everything the agent installed outside `/work`.
+- If the image of a saved disk was deleted, the server renames the disk to `root.qcow2.orphaned` and starts the machine from the current image.
+
+## Folders
+
+| Path in the VM | On the host                                    | Notes                                                                                                         |
+| -------------- | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `/`            | `$DATA_DIR/machines/owners/<agent>/root.qcow2` | The agent's copy-on-write disk. The agent is root and can install software                                    |
+| `/work`        | `$DATA_DIR/machines/owners/<agent>/work/`      | The agent's work folder and working directory                                                                 |
+| `/attachments` | `$DATA_DIR/attachments/`                       | Files users attached in the chat, read-only (see [Attachments](attachments.md))                               |
+| `/docs`        | `$DATA_DIR/docs/`                              | These docs, read-only                                                                                         |
+| `/skills`      | `$DATA_DIR/skills/<scope id>/`                 | Skills of the agent's scope and the scopes above it; only its own scope is writable (see [Skills](skills.md)) |
+| mounts         | Folders listed in `machines.json`              | Read-only or read-write                                                                                       |
+
+Files anywhere in the VM, including `/tmp` and `/root`, survive stops and restarts. Running processes end when the machine stops.
+
+## Behavior
+
+- **Lifecycle:** a machine starts on the first tool call. It saves its disk and stops after `idleStopMinutes` without a tool call, and when the server stops on `SIGINT`, `SIGTERM` or `SIGHUP`.
+- **Crashes:** the disk is saved only on stop. If the server or the VM crashes, changes to `/` since the last stop are lost. `/work` and mounts are host folders and keep every change.
+- **One server:** only one server process at a time can run the machines of a `DATA_DIR`.
+- **Network:** the VM reaches HTTP and HTTPS on public addresses. Loopback, private and link-local addresses are blocked, so the VM cannot reach host services except those listed in `services`. Other TCP protocols, such as SSH, and UDP other than DNS do not work.
+- **Git:** the agent can clone public repositories over HTTPS. Private repositories need a token granted as a secret (see [Agent secrets](secrets.md)) or a mount.
+- **Memory:** the server sets `vm.overcommit_memory=1` at each start, so the kernel allows reservations larger than the VM's memory. Some tools reserve more than they use; oxlint with JS plugins reserves about 6 GiB per thread. If processes use more memory than the VM has, the kernel kills a process, which can be any process in the VM. The VM has no swap.
+- **Socket paths:** on Linux, VM sockets go to `$DATA_DIR/machines/tmp`, so `DATA_DIR` can be at most 56 bytes long. The server sets `TMPDIR` to that folder.
+
+## Settings
+
+Optional settings go in `$DATA_DIR/machines.json`, read at each machine start: a running machine gets changes when it next starts. The defaults:
+
+```json
+{
+  "memory": "2G",
+  "cpus": 2,
+  "diskSize": "16G",
+  "idleStopMinutes": 5,
+  "allowSoftwareEmulation": false,
+  "mounts": [],
+  "services": {}
+}
+```
+
+- Each running machine uses up to `memory` of the host's memory.
+- `allowSoftwareEmulation: true` runs without hardware acceleration, about ten times slower.
+- An invalid file, such as one with unknown keys or a missing host folder, stops machines from starting. Tool calls then fail with the reason. Running machines keep running.
+
+### Mounts
+
+`mounts` lists host folders to mount in every agent's machine: `{ "hostPath": "/home/me/app", "guestPath": "/repos/app", "readOnly": false }`.
+
+- `readOnly` defaults to `false`.
+- `guestPath` is absolute. It cannot be `/`, `/work`, `/attachments`, `/docs`, `/skills`, or a system folder such as `/etc`, `/root`, `/tmp` or `/usr`.
+- `hostPath` must be an existing folder outside `DATA_DIR` and must not contain it.
+- To let an agent work on a private repository, mount a checkout read-write. The agent edits and commits in it, and you fetch and push on the host, so no git credential enters the VM.
+
+**Warning:** the agent can change any file in a read-write mount, including `.git` hooks and config, `.envrc` and build scripts, which host tools run. Do not open, build or run git in the mount on the host. Fetch from it into your own clone (`git fetch /path/to/checkout <branch>`) and work and push there.
+
+### Services
+
+`services` maps a guest host name and port to a host address and port, so commands in every machine reach services on the host.
+
+- The VM reaches only the listed name and port pairs, over any TCP protocol.
+- Every machine reaches every mapped service. Map only services with development data, and give each agent its own databases.
+- Example for the [development services](https://github.com/knthmn/orchestrator/blob/dev/development/docker-compose.yaml): `{ "postgres:5432": "127.0.0.1:5432", "mailpit:8025": "127.0.0.1:8025", "mailpit:1025": "127.0.0.1:1025" }`.
+- To run this repository's tests in the VM against them, set `TEST_MAILPIT_URL=http://mailpit:8025` and set `TEST_DATABASE_URL` to the `DATABASE_URL` of `packages/web/.env.development`, with host `postgres` and a database of the agent's own, such as `alice_test` (lowercase letters, digits and underscores).

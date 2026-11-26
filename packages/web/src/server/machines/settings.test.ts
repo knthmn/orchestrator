@@ -73,7 +73,7 @@ describe("readMachineSettings", () => {
       memory: "4G",
       mounts: [
         { hostPath: host, guestPath: "/repos/app" },
-        { hostPath: host, guestPath: "/docs", readOnly: true },
+        { hostPath: host, guestPath: "/repos/docs", readOnly: true },
       ],
     });
 
@@ -81,7 +81,7 @@ describe("readMachineSettings", () => {
       memory: "4G",
       mounts: [
         { hostPath: host, guestPath: "/repos/app", readOnly: false },
-        { hostPath: host, guestPath: "/docs", readOnly: true },
+        { hostPath: host, guestPath: "/repos/docs", readOnly: true },
       ],
     });
   });
@@ -93,6 +93,8 @@ describe("readMachineSettings", () => {
     "/skills",
     "/attachments",
     "/attachments/x",
+    "/docs",
+    "/docs/x",
     "/etc",
     "/tmp/x",
     "/root",

@@ -1,0 +1,68 @@
+---
+title: Model providers and tiers
+description: "Model connections in Settings > Model providers, Anthropic subscriptions through Claude Code, and the small, medium and large model tiers that agents use."
+order: 3
+---
+
+# Model providers and tiers
+
+Agents use the connections in Settings > Model providers (`/settings/models`). Each connection has its own name, credentials and model catalog. One supplier can have several connections, for example for several accounts.
+
+| Supplier                   | Authentication                                                          |
+| -------------------------- | ----------------------------------------------------------------------- |
+| Anthropic subscription     | Claude subscription OAuth through Claude Code                           |
+| Anthropic API              | API key, billed separately from the Claude subscription                 |
+| Google Gemini API          | API key, billed separately from Gemini subscriptions                    |
+| OpenAI                     | Sign in with ChatGPT                                                    |
+| GitHub Copilot             | Device authorization                                                    |
+| Kimi Code                  | Device authorization or coding-plan API key                             |
+| MiniMax                    | Coding-plan API key; global and China variants                          |
+| Z.ai Coding                | Coding-plan API key; global and China variants                          |
+| Qwen Token Plan            | Plan API key; international individual/existing-plan and China variants |
+| OpenCode Go                | Plan API key                                                            |
+| Xiaomi MiMo Token Plan     | Plan API key; China, Amsterdam, and Singapore variants                  |
+| OpenAI-compatible endpoint | Optional API key, custom URL and model definitions                      |
+
+Gemini subscriptions and the legacy OpenAI Codex login are not supported. Connections cannot set custom request headers, routing or payloads, or discover models from an endpoint.
+
+## Connections
+
+- **Catalogs:** named suppliers use pi-ai's model catalogs.
+- **Plans:** use the plan and region that match the key. A valid API key does not guarantee subscription billing or access to every listed model.
+- **Cost:** using or testing a connection can consume provider quota or incur API charges.
+- **Kimi keys:** a replacement key for an existing Kimi connection is tested before it is saved. If the test fails, the old credentials stay.
+- **Device sign-in:** Copilot and Kimi show a user code and a verification link while the server waits for authorization. Copilot accepts an optional GitHub Enterprise domain.
+
+## ChatGPT sign-in
+
+- Sign-in uses a loopback callback on server port 1455.
+- On a remote server or in a container, finish sign-in in your browser and paste the full final redirect URL into Settings, even if the browser cannot load it. Pasting only the authorization code does not work.
+- A server runs one ChatGPT sign-in at a time. Free an occupied callback port before retrying.
+- The server keeps its installation UUID in `$DATA_DIR/model-provider-device-id`. Keep this file across restarts.
+
+## Credentials
+
+- Credentials are stored encrypted in PostgreSQL with a key derived from `AUTH_SECRET`. After `AUTH_SECRET` changes, sign in again or re-enter each key.
+- The server ignores provider environment variables such as `ANTHROPIC_API_KEY` and `GEMINI_API_KEY`.
+- Credentials and model calls stay on the server and never reach agent machines.
+
+## Anthropic subscriptions
+
+Anthropic subscription connections send requests through the Claude Code CLI (`claude -p`), with code adapted from [pi-claude-code](https://github.com/earendil-works/pi-claude-code). Anthropic API-key connections do not need Claude Code.
+
+- **Install:** install Claude Code on the server, for example with `brew install --cask claude-code` or `npm install -g @anthropic-ai/claude-code`, or set `CLAUDE_PATH`. Settings warns when the server cannot find it.
+- **Sign-in:** happens in Settings. Each request runs `claude` with the connection's access token in `CLAUDE_CODE_OAUTH_TOKEN` and the connection's config folder, `$DATA_DIR/claude/<connection id>`. `claude auth login` and `~/.claude` are not used.
+- **Environment:** `claude` gets only `PATH`, `HOME`, the temporary folder and locale variables, so server secrets do not reach it.
+- **Tools:** Claude Code runs no tools. The model sees the agent's tools, and each tool call returns to the agent.
+- **Request content:** `claude` runs in the empty folder `$DATA_DIR/claude/<connection id>/workspace`. The server strips the environment description that Claude Code adds (working directory, git state, platform, shell). Claude Code's billing header, identity line, model name and date stay in the request.
+- **Billing:** a turn that Claude Code bills to usage credits instead of the plan fails with an error.
+
+## Model tiers
+
+Agents ask for a tier, not a model. Under Model tiers on the same Settings page, pick a connection, one of its models and a thinking level for each of the `small`, `medium` and `large` tiers.
+
+- `medium` is required and cannot be cleared once set. `small` and `large` can be cleared.
+- A tier without a model, or whose model its endpoint no longer lists, fails every request. Tiers have no fallback: an empty `small` or `large` tier does not use `medium`.
+- Removing a connection removes it from every tier that uses it.
+- A change applies from the next model request, in running sessions too.
+- Assistant messages record the connection and model that answered.

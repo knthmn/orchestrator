@@ -5,6 +5,7 @@ import { err, ok, type Result } from "neverthrow";
 import * as z from "zod";
 
 import { ATTACHMENTS_GUEST_PATH } from "../../definitions/attachment.defn.ts";
+import { DOCS_GUEST_PATH } from "../../definitions/docs.defn.ts";
 import { SKILLS_GUEST_PATH } from "../../definitions/skill.defn.ts";
 import { AGENT_WORK_PATH } from "./Runner.ts";
 
@@ -26,6 +27,7 @@ const RESERVED_GUEST_PATHS = [
   "/var",
   SKILLS_GUEST_PATH,
   ATTACHMENTS_GUEST_PATH,
+  DOCS_GUEST_PATH,
   AGENT_WORK_PATH,
 ];
 

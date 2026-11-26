@@ -1,0 +1,48 @@
+---
+title: Agent secrets
+description: "Secrets that agents use in commands: scopes, grants, values, redaction and its limits. Read before using or declaring a credential."
+order: 7
+---
+
+# Agent secrets
+
+Secrets are credentials, such as API tokens, that agents use in their commands. Manage them under Settings > Secrets (`/settings/secrets`).
+
+## Secrets and scopes
+
+- A secret has a **key** that never changes, such as `github`, a description, an optional value, and the agents that may use it.
+- The value is stored encrypted with `SECRETS_ENCRYPTION_KEY`. Nobody sees it again after it is saved.
+- Leading and trailing spaces of a value are removed.
+- Every secret belongs to one **scope**. A key is unique within its scope. Two scopes can each have a secret with the same key.
+- An agent sees the secrets of its scope and the scopes above it. When two have the same key, the one in the nearest scope wins.
+- A secret can be granted only to agents in its scope or below.
+- In Settings, choose the scope of a new secret. **Move to scope** moves a secret and removes its grants to agents and triggers outside the new scope. The dialog lists those grants first.
+
+## Agent tools
+
+- **Every agent** lists its granted secrets with `list_secrets`.
+- **In commands:** the `secrets` parameter of `bash` maps environment variables to keys. `{"GH_TOKEN": "github"}` sets `GH_TOKEN` for that command only. A key that is not granted or has no value fails the call before the command runs. Git and `gh` credentials are secrets like any other.
+- **Setting values:** every agent can set the value of a secret of its own scope with `set_secret_value`, for example a token or signing secret a service gave it. An unknown key is created in its scope. People enter and replace any value in Settings.
+- **Shadowing:** an agent that does not manage its scope cannot create a key that a scope above already has, with `set_secret_value` or as a trigger's signing secret. The new key would shadow the inherited secret for the whole scope. When a managing agent shadows one, the tool result says so.
+- **Managing agents:** an agent that manages its scope manages the secrets of its scope and the scopes below, without your approval:
+  - `list_all_secrets` lists them, shows the secrets above its scope read-only, and marks a secret that shadows one above.
+  - `declare_secret` declares a secret. `grant_secret` and `revoke_secret` grant and revoke it for agents of its scope and below.
+  - `declare_secret` and `grant_secret` take an optional scope slug. Without one, `grant_secret` refuses a key that more than one visible scope has.
+
+## How values reach commands
+
+- Grants and values are read on each command and each handler run. A change or revoked grant applies to the next one, in running and stopped machines alike.
+- Values are never kept in the machine's environment or saved disk.
+
+## Redaction
+
+- Tool output replaces each stored value with `[secret KEY]` before it is stored or sent to the model.
+- Replaced or deleted values stay redacted until the server restarts.
+- Redaction matches exact text only. Encoded or changed values pass through, and copies a command writes in the machine stay there.
+
+**Warning:** redaction covers the values of all secrets, not only granted ones. An agent can find a short or guessable value it is not granted by printing candidates and watching for `[secret KEY]`. Store random tokens, not PINs or reused passwords.
+
+## Encryption key
+
+- A missing or malformed `SECRETS_ENCRYPTION_KEY` stops the server at startup.
+- Before it answers its first request, the server checks that it can decrypt the stored values, and exits if the key is wrong. With no stored values, a wrong key goes unnoticed.

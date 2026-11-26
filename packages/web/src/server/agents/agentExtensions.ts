@@ -35,6 +35,7 @@ import type {
 import type { DeskSendError, DeskService } from "@/server/services/DeskService";
 import type { ScopeService } from "@/server/services/ScopeService";
 
+import { createDocsExtension } from "./docsExtension";
 import { createIntegrationExtensions } from "./integrationsExtension";
 import { createMemoryExtension, MEMORY_WRITE_TOOLS } from "./memoryExtension";
 import {
@@ -52,6 +53,7 @@ export type AgentExtensions = {
   agent: Extension;
   memory: Extension;
   skills: Extension;
+  docs: Extension;
   manageScope: Extension;
   subagents: Extension;
   secrets: Extension;
@@ -70,6 +72,7 @@ type Deps = Pick<
   | "triggers"
   | "desks"
   | "skills"
+  | "docs"
   | "webhooks"
   | "integrations"
   | "integrationKinds"
@@ -434,6 +437,7 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
     agent: agentExtension,
     memory: memoryExtension,
     skills: createSkillsExtension(deps),
+    docs: createDocsExtension(deps),
     manageScope: manageScopeExtension,
     subagents: subagentExtension,
     triggers,

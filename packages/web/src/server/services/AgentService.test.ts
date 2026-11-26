@@ -418,6 +418,19 @@ describe("AgentService", () => {
       expect(prompt).toContain(
         "You belong to the scope Organization (@organization).",
       );
+      expect(prompt).toContain("The read-only docs in /docs describe the app");
+      expect(prompt).toContain("(/docs/features/agents.md): ");
+    });
+
+    it("gives an agent that manages its scope the docs section too", async () => {
+      const cradle = newProcess();
+      const lead = (await cradle.agents.rootDefault())._unsafeUnwrap();
+
+      await ask(cradle, lead.id, "hello");
+
+      expect(systemText(medium.bodies.at(-1))).toContain(
+        "(/docs/features/agents.md): ",
+      );
     });
 
     it("lists the skills in the prompt from the next request", async () => {

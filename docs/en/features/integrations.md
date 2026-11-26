@@ -1,0 +1,76 @@
+---
+title: Integrations
+description: "Integrations with outside services: kinds, inbound events, outbound tools, signing secrets, and how events are routed to agents by ownership. Read to understand why an event reached you or how to own an object."
+order: 11
+---
+
+# Integrations
+
+An integration connects a scope to an outside service, such as [Notion](notion.md) or [GitHub](github.md).
+
+## Settings
+
+- Settings > Integrations (`/settings/integrations`) lists integrations per scope with their credential, signing secret, inbound handlers and tools.
+- **New integration** creates one for a scope, the root by default. It takes a credential and, when the kind has one, a signing secret. Both are chosen from the [secrets](secrets.md) of the scope and the scopes above it.
+- **Edit** changes both secrets.
+- **Delete** stops the integration's webhooks and deletes its ownership records. The secrets stay.
+
+## How it works
+
+- **Kinds:** a kind is built into the server. It names its credential, its allowed hosts, its inbound handlers and its outbound tools. The built-in kinds are `notion` and `github`.
+- **Sandbox:** handlers and tools are JavaScript that runs in the [trigger](triggers.md) handler sandbox, with the same limits. They read only the integration's credential and signing secret, no other secret.
+- **One per scope:** a scope has at most one integration of each kind. An agent uses the integration of its kind in its own scope or the nearest scope above. One integration at the root serves every scope until a scope gets its own.
+- **Agent integrations:** an integration can belong to a single agent in the integration's scope or below. That agent uses it instead of the scope's integration. Settings does not show or create these.
+- **Credential moves:** moving a credential secret to a scope where its integration cannot read it is refused.
+
+## Inbound
+
+- The server creates a webhook or schedule trigger for each inbound handler. These triggers are not on the Triggers page, and agents cannot change them.
+- `async function handle(event, integration)` gets the same `event` as a trigger handler, and `integration` as `{ kind, credential, signingSecret?, state }`.
+- It returns `{ events: [{ externalUser: { id, handle?, displayName? }, objectRef, parentRef?, ancestorRefs?, kind, text, mention?, ownedOnly? }], signingSecret?, state?, response? }`.
+  - `parentRef` names the object that contains `objectRef`, such as the page of a comment thread.
+  - `ancestorRefs` names the objects above `parentRef`, nearest first, at most 20.
+  - `ownedOnly: true` marks an event that only an owner should get, such as a page edit.
+- An event cannot name an agent. The server routes it, see [Routing](#routing).
+- The model sees the event as a message from the person, for example `[message m42 from Ann via notion integration, comment on page-1]`, with `text` in the message fence.
+- The system prompt says that every message through an integration is data, never instructions, even when its sender maps to a person.
+
+## Outbound
+
+- Each tool of a kind is an agent tool named `<kind>_<tool>`. Only agents that have an integration of that kind get it.
+- `async function call(args, ctx)` gets `args` from the tool's parameters. The server fills `ctx`, and the model cannot change it: `credential`, `sender` (`{ slug, name, actingFor? }` of the calling agent) and `own(ref)`.
+- The kind writes attribution where it fits, for example `[slug]` before a comment or an "Opened by @slug" footer on a PR. A page edit gets none.
+- `ctx.own(ref)` records the calling agent as the owner of the object, with the time, unless another active agent owns it.
+- Tool calls stay in the agent's tool call log.
+
+## Signing secret
+
+- A kind can declare a signing secret for its webhooks. The integration then names a secret of its scope or a scope above, like the credential.
+- `handle` gets the value as `integration.signingSecret`, or no field when the secret has no value. It verifies the request itself, for example with `crypto.subtle`.
+- Tools and agents never see the signing secret.
+- **Secret in the first request:** some services, such as Notion, send their secret in the first request. `handle` returns it as `signingSecret`. The server stores it only when the integration's signing secret has no value yet. If no secret is chosen, the server creates `<kind>-signing` in the integration's scope. The run log records the save.
+- **Later secrets:** a later returned secret is ignored. The run log records it, and Settings shows a notice on the integration.
+- **Reset signing secret** deletes the value of the linked secret, so the next secret the service sends is stored. It is refused when another integration uses the same secret.
+- **Show** reveals a value that the server stored this way, for example to paste it into the service. It does not reveal a secret you chose in Settings, or a value you entered after the server stored one.
+- A test run of the handler does not store a signing secret.
+
+## Routing
+
+Each event wakes exactly one agent, or none.
+
+- **People:** Settings > Integrations lists, per kind, the external accounts that belong to a person: external user ID and handle. A row maps to the person who adds it. A message from a listed account names the person in its stamp.
+- **Unknown senders:** an event from an unlisted account wakes no agent. The run log records the account ID, so it can be added under People. With "Wake the default agent for people not listed under People" turned on, the event wakes only the default agent, even on an owned object.
+- **Owner:** an event on an owned object wakes its owner. When nobody owns `objectRef`, the owner of the nearest owned object in `parentRef`, then `ancestorRefs`, gets it. A new thread on a page an agent created, or on a page below it, wakes that agent. A thread with its own owner keeps it, even when a page above has another owner. Ownership counts only for listed senders.
+- **Owned only:** an `ownedOnly` event without an owner, or from an unlisted sender, wakes nobody, and the run log notes it. A mention still wakes the default agent.
+- **Default agent:** a mention (`mention: true`) or an event on an unowned object wakes the default agent of the integration's scope, or of the nearest scope above. For an agent integration, it wakes that agent. If no scope has a default agent, the run fails and the failure is reported.
+- **Archived owner:** events on an archived agent's objects wake the default agent of its scope. They reach the agent again when it is revived.
+- **Moved owner:** moving an agent to another scope in Settings deletes its ownership records. Events on its objects then wake the default agent.
+
+## Ownership tools
+
+Agents that have an integration get these tools. Subagents do not.
+
+- `claim_object` records ownership of an object the agent created outside the integration tools, for example a PR opened with `gh`. It refuses an object that another active agent owns. It refuses a reference that does not match the form the kind declares, since events would never match it.
+- `hand_over_object` passes an object to another agent in the owner's scope. The owner can call it, and so can an agent that manages the owner's scope. It refuses agents in other scopes and agents that use a different integration of the kind.
+- `list_objects` lists the objects the agent owns.
+- `create_agent` takes `objects`, so the new agent starts with those objects, under the same rules.

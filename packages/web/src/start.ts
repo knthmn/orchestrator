@@ -81,6 +81,9 @@ declare global {
 const container = getContainerFromEnv();
 
 const startTriggerScheduler = createServerOnlyFn(() => {
+  void container.cradle.docs.start().catch((error: unknown) => {
+    container.cradle.logger.error(error, "The docs did not load");
+  });
   void globalThis.stopTriggerScheduler?.();
   container.cradle.triggerScheduler.start();
   globalThis.stopTriggerScheduler = () =>
@@ -90,6 +93,7 @@ if (typeof window === "undefined") startTriggerScheduler();
 let shutdownHookAdded = false;
 let secretsChecked: Promise<void> | undefined;
 let skillsStarted: Promise<void> | undefined;
+let docsStarted: Promise<void> | undefined;
 
 const containerInjectionMiddleware = createMiddleware().server(
   async ({ next }) => {
@@ -130,7 +134,11 @@ const containerInjectionMiddleware = createMiddleware().server(
         skillsStarted = undefined;
         container.cradle.logger.error(error, "The skills did not load");
       });
-    void skillsStarted.then(() =>
+    docsStarted ??= container.cradle.docs.start().catch((error: unknown) => {
+      docsStarted = undefined;
+      container.cradle.logger.error(error, "The docs did not load");
+    });
+    void Promise.all([skillsStarted, docsStarted]).then(() =>
       container.cradle.agentSessions.resumeInterruptedIfDue(),
     );
     return next({ context: { container } });

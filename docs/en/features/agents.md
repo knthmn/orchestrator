@@ -1,0 +1,57 @@
+---
+title: Agents
+description: "Agents, their desks, messages between agents, sender stamps, quotes, archiving and the message log. Read to understand how agents talk to each other and to people."
+order: 1
+---
+
+# Agents
+
+Agents are named members of the team, managed under Agents (`/agents`). Each agent has:
+
+- a **name**, shown in the dashboard and changeable;
+- a **slug**, made from the name at creation (`Web Dev` → `web-dev`). It never changes. Agents address each other by slug;
+- a one-line **role**, **instructions** and a **model tier** (`small`, `medium` or `large`);
+- a **desk**: its one main session. Messages to the agent land there and wait for its next turn. All signed-in users share each desk;
+- its own **machine**, stored by agent ID. See [Agent machines](machines.md).
+
+The system prompt contains the agent's name, slug, role and instructions. Changes apply from the next model request.
+
+## Managing and default agents
+
+- **Managing agents:** an agent that manages its scope gets tools to create, update, archive and revive agents, and to declare, grant and revoke secrets, in its scope and the scopes below. Other agents do not have these tools. Settings > Scopes gives and takes the capability. A managing agent cannot change scopes, move agents, or give the capability or default agents.
+- **Default agents:** Settings > Scopes sets the default agent of a scope, one of its own agents. Messages addressed to the scope reach it. A scope without one uses the default agent of the nearest scope above. The root scope always has one. The sidebar's first agent entry (`/agents/default`) opens the root's default agent.
+- **Locked defaults:** a scope's default agent cannot be archived or moved until another agent is the default. Below the root, removing the scope's default also works.
+- **First start:** on a database without agents, the server creates the agent `Lead` (`lead`), which manages the root scope and is its default agent. The slug `lead` has no other special meaning.
+
+## Messages between agents
+
+- **Tools:** every agent can list agents (`list_agents`) and scopes (`list_scopes`, with each scope's default agent). `send_message` sends to another agent's desk, by agent slug in `to`, or by scope slug in `scope` for the scope's default agent.
+- **Replies:** the recipient handles the message at its next turn and replies with `send_message`. Its final answer stays on its own desk.
+- **Failures:** sending to an unknown or archived agent, or to yourself, fails.
+- **Display:** in the recipient's chat, an agent's message is a collapsed bubble on the left. In the sender's chat, each sent message is a short "To …" line.
+
+## Sender stamps
+
+- Every desk message gets an id such as `m42` and a sender stamp that only the server sets: a user, an agent with an optional human it acts for, or a trigger.
+- The model text starts with a stamp line, for example `[message m42 from Ann]` or `[message m43 from Web Dev (@web-dev), Builds the web app]`.
+- The message text follows between `<<<m42 TAG` and `m42 TAG>>>`. `TAG` is random for each delivery.
+- A line in the text that looks like a stamp or a quote header gets a backslash before its bracket.
+- The chat and the message log hide these lines and fences and read the sender from the stamp.
+
+## Quotes
+
+- `send_message` takes `quote` message ids.
+- The recipient sees each quoted message unchanged, in its own fence, after a `[quoted message m17 from …, time]` line. Messages that the quoted message quoted come with it (`quoted in m…`).
+- An agent can quote the messages it sent or received and the messages quoted in those. Other ids fail.
+- The chat and the message log show quotes collapsed under the message.
+
+## Archiving
+
+- Archiving stops the agent's answer, drops its waiting messages, closes its desk and stops its machine.
+- History and files stay. The chat is read-only and messages to the agent are refused.
+- Reviving continues on the same desk.
+- Agents cannot be deleted.
+
+## Message log
+
+Messages (`/messages`) lists, newest first, each message that landed on an agent's desk, from any sender, and each final answer. The agent filter matches messages to and from the agent. The log is read from the desk transcripts.
