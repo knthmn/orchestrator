@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import type { Cradle } from "@/server/cradle";
 import { agentsRouter as router } from "@/server/endpoints/agents.router";
+import type { TestLocalRunner } from "@/server/machines/testLocalRunner";
 import { useTestDependencies } from "@/server/testUtils";
 
 describe("agents router", () => {
@@ -114,6 +115,34 @@ describe("agents router", () => {
       context(true, "user-2"),
     );
     expect(archived.unread).toEqual([]);
+  });
+
+  it("reports each agent's machine", async () => {
+    const { cradle } = getContainer();
+    const busy = await call(
+      router.create,
+      { name: "Busy", role: "", instructions: "", tier: "small" },
+      context(),
+    );
+    (cradle.runner as TestLocalRunner).statuses.set(busy.id, {
+      state: "on",
+      memoryUsedBytes: 512,
+      memoryTotalBytes: 2048,
+      cpuPercent: 12.5,
+    });
+
+    const list = await call(router.list, undefined, context());
+
+    const lead = list.agents.find((agent) => agent.slug === "lead");
+    expect(list.machines).toHaveLength(list.agents.length);
+    expect(list.machines).toContainEqual({ agentId: lead?.id, state: "off" });
+    expect(list.machines).toContainEqual({
+      agentId: busy.id,
+      state: "on",
+      memoryUsedBytes: 512,
+      memoryTotalBytes: 2048,
+      cpuPercent: 12.5,
+    });
   });
 
   it("reports a taken name and refuses to archive a default agent", async () => {

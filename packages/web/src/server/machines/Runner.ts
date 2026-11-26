@@ -1,5 +1,7 @@
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 
+import type { MachineStatus } from "./machineStats.ts";
+
 export const AGENT_WORK_PATH = "/work";
 
 export type DirectMount = {
@@ -32,5 +34,6 @@ export interface Runner {
   env(owner: string, cwd: string): ExecutionEnv;
   setSharedMount(guestPath: string, mount: SharedMount): void;
   stop(owner: string): Promise<void>;
+  status(owner: string): MachineStatus;
   close(): Promise<void>;
 }

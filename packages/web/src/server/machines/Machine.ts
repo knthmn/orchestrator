@@ -24,6 +24,11 @@ import {
   readCurrentImage,
   readSpecialModes,
 } from "./images.ts";
+import {
+  type MachineSample,
+  parseSample,
+  SAMPLE_COMMAND,
+} from "./machineStats.ts";
 import type { MachinePaths, OwnerPaths } from "./paths.ts";
 import { AGENT_WORK_PATH, isOverlayMount, type SharedMount } from "./Runner.ts";
 import { type MachineSettings, readMachineSettings } from "./settings.ts";
@@ -31,6 +36,7 @@ import { type MachineSettings, readMachineSettings } from "./settings.ts";
 export const MACHINE_DAEMON_PATH = "/usr/local/lib/agent-orchestrator/pi-env";
 const MACHINE_HOSTNAME = "machine";
 const CLOSE_TIMEOUT_MS = 30_000;
+const SAMPLE_BACKOFF_INTERVALS = 6;
 const LONGEST_SOCKET_NAME = "gondolin-virtio-ingress-00000000.sock";
 const MAX_SOCKET_PATH_BYTES = 107;
 
@@ -75,6 +81,8 @@ export class Machine {
   #idleTimer: ReturnType<typeof setTimeout> | undefined;
   #closing: Promise<void> | undefined;
   #activityChanged: (() => void) | undefined;
+  #sampling: Promise<unknown> | undefined;
+  #sampleAfter = 0;
   readonly #stopListeners = new Set<() => void>();
 
   constructor(private readonly deps: MachineDeps) {}
@@ -122,6 +130,46 @@ export class Machine {
           return (await promise).ssh;
         }
       }
+    }
+  }
+
+  public async sample(timeoutMs: number): Promise<MachineSample | undefined> {
+    this.#forgetExitedVm();
+    const state = this.#state;
+    if (
+      state.kind !== "running" ||
+      this.#closing !== undefined ||
+      this.#sampling !== undefined ||
+      Date.now() < this.#sampleAfter
+    ) {
+      return undefined;
+    }
+    const controller = new AbortController();
+    const exec = state.running.vm
+      .exec(SAMPLE_COMMAND, { signal: controller.signal })
+      .catch(() => undefined);
+    const sampling = exec.finally(() => {
+      if (this.#sampling === sampling) this.#sampling = undefined;
+    });
+    this.#sampling = sampling;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const result = await Promise.race([
+        exec,
+        new Promise<undefined>((resolve) => {
+          timer = setTimeout(() => {
+            this.#sampleAfter =
+              Date.now() + SAMPLE_BACKOFF_INTERVALS * timeoutMs;
+            controller.abort();
+            resolve(undefined);
+          }, timeoutMs);
+        }),
+      ]);
+      if (result === undefined || result.exitCode !== 0) return undefined;
+      if (this.#state !== state) return undefined;
+      return parseSample(result.stdout);
+    } finally {
+      clearTimeout(timer);
     }
   }
 

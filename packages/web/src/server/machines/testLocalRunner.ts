@@ -4,6 +4,7 @@ import { join } from "node:path";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 
+import type { MachineStatus } from "./machineStats.ts";
 import { AGENT_WORK_PATH, type Runner, type SharedMount } from "./Runner.ts";
 
 export class TestLocalRunner implements Runner {
@@ -35,6 +36,12 @@ export class TestLocalRunner implements Runner {
   public stop(owner: string): Promise<void> {
     this.stopped.push(owner);
     return Promise.resolve();
+  }
+
+  readonly statuses = new Map<string, MachineStatus>();
+
+  public status(owner: string): MachineStatus {
+    return this.statuses.get(owner) ?? { state: "off" };
   }
 
   public close(): Promise<void> {

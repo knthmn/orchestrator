@@ -64,6 +64,7 @@ Files anywhere in the VM, including `/tmp` and `/root`, survive stops and restar
 - **Network:** the VM reaches HTTP and HTTPS on public addresses. Loopback, private and link-local addresses are blocked, so the VM cannot reach host services except those listed in `services`. Other TCP protocols, such as SSH, and UDP other than DNS do not work.
 - **Git:** the agent can clone public repositories over HTTPS. Private repositories need a token granted as a secret (see [Agent secrets](secrets.md)) or a mount.
 - **Memory:** the server sets `vm.overcommit_memory=1` at each start, so the kernel allows reservations larger than the VM's memory. Some tools reserve more than they use; oxlint with JS plugins reserves about 6 GiB per thread. If processes use more memory than the VM has, the kernel kills a process, which can be any process in the VM. The VM has no swap.
+- **Usage:** every 5 seconds the server reads `/proc/meminfo` and `/proc/stat` in each running machine. Used memory is `MemTotal` minus `MemAvailable`. CPU is the busy share of all the machine's CPUs since the previous reading, so it shows from the second reading on. Reading does not count as activity and never delays the idle stop. The numbers stay in server memory, and a stopped machine has none. The Agents page shows them.
 - **Socket paths:** on Linux, VM sockets go to `$DATA_DIR/machines/tmp`, so `DATA_DIR` can be at most 56 bytes long. The server sets `TMPDIR` to that folder.
 
 ## Settings

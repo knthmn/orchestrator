@@ -15,15 +15,16 @@ export class FakeVm implements MachineVm {
   closed = 0;
   failExec = false;
   running = true;
+  stdout = "";
 
   constructor(readonly buildId: string) {}
 
-  exec(command: readonly string[]) {
+  exec(command: readonly string[], _options?: { signal?: AbortSignal }) {
     this.commands.push([...command]);
     return Promise.resolve(
       this.failExec
         ? { exitCode: 1, stdout: "", stderr: "broken" }
-        : { exitCode: 0, stdout: "", stderr: "" },
+        : { exitCode: 0, stdout: this.stdout, stderr: "" },
     );
   }
 

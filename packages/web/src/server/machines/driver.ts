@@ -36,7 +36,10 @@ export type SshEndpoint = {
 };
 
 export interface MachineVm {
-  exec(command: readonly string[]): Promise<ExecResult>;
+  exec(
+    command: readonly string[],
+    options?: { signal?: AbortSignal },
+  ): Promise<ExecResult>;
   writeFile(path: string, data: Uint8Array): Promise<void>;
   enableSsh(): Promise<SshEndpoint>;
   isRunning(): boolean;

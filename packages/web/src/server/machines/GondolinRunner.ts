@@ -23,6 +23,11 @@ import {
   MachineConnection,
   machineEnv,
 } from "./machineEnv.ts";
+import {
+  cpuPercent,
+  type MachineSample,
+  type MachineStatus,
+} from "./machineStats.ts";
 import { type MachinePaths, ownerPaths } from "./paths.ts";
 import type { Runner, SharedMount } from "./Runner.ts";
 
@@ -43,16 +48,24 @@ export type GondolinRunnerDeps = {
   daemonCommand?: DaemonCommand;
   leftovers?: Leftovers;
   settings?: MachineDeps["settings"];
+  sampleIntervalMs?: number;
 };
 
+const SAMPLE_INTERVAL_MS = 5_000;
+
 type OwnedMachine = { machine: Machine; connection: MachineConnection };
+
+type Stats = { sample: MachineSample; cpuPercent: number | undefined };
 
 export class GondolinRunner implements Runner {
   readonly #machines = new Map<string, OwnedMachine>();
   readonly #sharedMounts = new Map<string, SharedMount>();
   #driver: MachineDriver | undefined;
+  readonly #stats = new Map<string, Stats>();
   #claimed = false;
   #closing: Promise<void> | undefined;
+  #sampler: ReturnType<typeof setInterval> | undefined;
+  readonly #sampling = new Set<string>();
 
   constructor(private readonly deps: GondolinRunnerDeps) {}
 
@@ -71,9 +84,64 @@ export class GondolinRunner implements Runner {
     await owned.machine.close();
     owned.connection.close();
     if (this.#machines.get(owner) === owned) this.#machines.delete(owner);
+    this.#stats.delete(owner);
+  }
+
+  public status(owner: string): MachineStatus {
+    const state = this.#machines.get(owner)?.machine.state;
+    if (state === "booting") return { state: "starting" };
+    if (state !== "running") return { state: "off" };
+    const stats = this.#stats.get(owner);
+    if (stats === undefined) return { state: "on" };
+    return {
+      state: "on",
+      memoryUsedBytes: stats.sample.memoryUsedBytes,
+      memoryTotalBytes: stats.sample.memoryTotalBytes,
+      ...(stats.cpuPercent === undefined
+        ? {}
+        : { cpuPercent: stats.cpuPercent }),
+    };
+  }
+
+  public async sampleAll(): Promise<void> {
+    await Promise.all(
+      [...this.#machines].map(([owner, { machine }]) =>
+        this.#sampleOne(owner, machine),
+      ),
+    );
+  }
+
+  async #sampleOne(owner: string, machine: Machine): Promise<void> {
+    if (this.#sampling.has(owner)) return;
+    this.#sampling.add(owner);
+    try {
+      const sample =
+        machine.state === "running"
+          ? await machine.sample(this.#sampleIntervalMs())
+          : undefined;
+      if (sample === undefined) {
+        this.#stats.delete(owner);
+        return;
+      }
+      const previous = this.#stats.get(owner)?.sample.cpu;
+      this.#stats.set(owner, {
+        sample,
+        cpuPercent: cpuPercent(previous, sample.cpu),
+      });
+    } finally {
+      this.#sampling.delete(owner);
+    }
+  }
+
+  #sampleIntervalMs(): number {
+    return this.deps.sampleIntervalMs ?? SAMPLE_INTERVAL_MS;
   }
 
   public close(): Promise<void> {
+    if (this.#sampler !== undefined) {
+      clearInterval(this.#sampler);
+      this.#sampler = undefined;
+    }
     this.#closing ??= Promise.all(
       [...this.#machines.values()].map(async ({ machine, connection }) => {
         await machine.close();
@@ -109,13 +177,23 @@ export class GondolinRunner implements Runner {
         ? {}
         : { settings: this.deps.settings }),
     });
+    machine.onStop(() => this.#stats.delete(owner));
     if (this.#closing !== undefined) void machine.close();
     const owned = {
       machine,
       connection: new MachineConnection(machine, this.deps.daemonCommand),
     };
     this.#machines.set(owner, owned);
+    this.#startSampler();
     return owned;
+  }
+
+  #startSampler() {
+    if (this.#sampler !== undefined || this.#closing !== undefined) return;
+    this.#sampler = setInterval(() => {
+      void this.sampleAll();
+    }, this.#sampleIntervalMs());
+    this.#sampler.unref();
   }
 
   #claimDataDir() {

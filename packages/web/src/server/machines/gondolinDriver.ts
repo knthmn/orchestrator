@@ -93,8 +93,11 @@ function wrapVm(vm: Vm): MachineVm {
     await close?.();
   };
   return {
-    async exec(command) {
-      const result = await vm.exec([...command]);
+    async exec(command, options) {
+      const result = await vm.exec(
+        [...command],
+        options?.signal === undefined ? {} : { signal: options.signal },
+      );
       return {
         exitCode: result.exitCode,
         stdout: result.stdout,

@@ -157,6 +157,51 @@ describe("GondolinRunner", () => {
     expect(leftovers.stopVms).toHaveBeenCalledTimes(1);
   });
 
+  it("reports machine state and sampled use per owner", async () => {
+    expect(runner.status("agent-1")).toEqual({ state: "off" });
+    await run(runner.env("agent-1", dataDir), "true");
+    const vm = driver.vms[0];
+    if (vm === undefined) throw new Error("no VM");
+    expect(runner.status("agent-1")).toEqual({ state: "on" });
+
+    vm.stdout = "MemTotal: 2048 kB\nMemAvailable: 512 kB\ncpu  10 0 0 90 0\n";
+    await runner.sampleAll();
+    expect(runner.status("agent-1")).toEqual({
+      state: "on",
+      memoryUsedBytes: 1536 * 1024,
+      memoryTotalBytes: 2048 * 1024,
+    });
+
+    vm.stdout = "MemTotal: 2048 kB\nMemAvailable: 512 kB\ncpu  60 0 0 140 0\n";
+    await runner.sampleAll();
+    expect(runner.status("agent-1").cpuPercent).toBe(50);
+
+    await runner.stop("agent-1");
+    expect(runner.status("agent-1")).toEqual({ state: "off" });
+  });
+
+  it("keeps sampling other machines while one does not answer", async () => {
+    await run(runner.env("agent-1", dataDir), "true");
+    await run(runner.env("agent-2", dataDir), "true");
+    const [stuck, healthy] = driver.vms;
+    if (stuck === undefined || healthy === undefined) throw new Error("no VM");
+    healthy.stdout =
+      "MemTotal: 2048 kB\nMemAvailable: 1024 kB\ncpu  1 0 0 9 0\n";
+    vi.spyOn(stuck, "exec").mockReturnValue(new Promise(() => {}));
+
+    void runner.sampleAll();
+    await vi.waitFor(() => {
+      expect(runner.status("agent-2").memoryUsedBytes).toBe(1024 * 1024);
+    });
+    healthy.stdout =
+      "MemTotal: 2048 kB\nMemAvailable: 512 kB\ncpu  1 0 0 9 0\n";
+    void runner.sampleAll();
+    await vi.waitFor(() => {
+      expect(runner.status("agent-2").memoryUsedBytes).toBe(1536 * 1024);
+    });
+    expect(runner.status("agent-1")).toEqual({ state: "on" });
+  });
+
   it("rejects an owner that is not a safe folder name", () => {
     expect(() => runner.env("../etc", dataDir)).toThrow(
       "Invalid machine owner",

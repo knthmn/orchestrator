@@ -27,7 +27,7 @@ export const agentsRouter = {
   list: authenticatedProcedure
     .output(AgentListDto)
     .handler(async ({ context }) => {
-      const { agents, peopleMessages } = context.cradle;
+      const { agents, peopleMessages, runner } = context.cradle;
       await agents.seed();
       const [all, latest, read] = await Promise.all([
         agents.listAll(),
@@ -46,6 +46,10 @@ export const agentsRouter = {
             text: message.text,
             at: message.at,
           })),
+        machines: all.map((agent) => ({
+          agentId: agent.id,
+          ...runner.status(agent.id),
+        })),
       };
     }),
   markRead: authenticatedProcedure

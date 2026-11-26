@@ -42,9 +42,19 @@ export const AgentUnreadDto = z.object({
 });
 export type AgentUnreadDto = z.infer<typeof AgentUnreadDto>;
 
+export const AgentMachineDto = z.object({
+  agentId: AgentId,
+  state: z.enum(["off", "starting", "on"]),
+  memoryUsedBytes: z.number().optional(),
+  memoryTotalBytes: z.number().optional(),
+  cpuPercent: z.number().optional(),
+});
+export type AgentMachineDto = z.infer<typeof AgentMachineDto>;
+
 export const AgentListDto = z.object({
   agents: z.array(AgentDto),
   unread: z.array(AgentUnreadDto),
+  machines: z.array(AgentMachineDto),
 });
 export type AgentListDto = z.infer<typeof AgentListDto>;
 

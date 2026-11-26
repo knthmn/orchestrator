@@ -22,6 +22,7 @@ import {
   type MachineDeps,
   MachineUnavailableError,
 } from "@/server/machines/Machine";
+import { SAMPLE_COMMAND } from "@/server/machines/machineStats";
 import {
   type MachinePaths,
   machinePaths,
@@ -336,6 +337,60 @@ describe("Machine", () => {
     expect(driver.vms[0]?.checkpoints).toBe(1);
     expect(onStop).toHaveBeenCalledTimes(1);
     expect(existsSync(owner.rootDisk)).toBe(true);
+  });
+
+  it("samples a running machine without holding it or starting it", async () => {
+    vi.useFakeTimers();
+    await addImage("image-a");
+    const machine = createMachine();
+
+    expect(await machine.sample(1_000)).toBeUndefined();
+    expect(driver.boots).toHaveLength(0);
+
+    await machine.ensureRunning();
+    const vm = driver.vms[0];
+    if (vm === undefined) throw new Error("no VM");
+    vm.stdout = "MemTotal: 2048 kB\nMemAvailable: 1024 kB\ncpu  1 0 1 8 0\n";
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(await machine.sample(1_000)).toEqual({
+      memoryUsedBytes: 1024 * 1024,
+      memoryTotalBytes: 2048 * 1024,
+      cpu: { busy: 2, total: 10 },
+    });
+    expect(vm.commands.at(-1)).toEqual(SAMPLE_COMMAND);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(machine.state).toBe("stopped");
+    expect(await machine.sample(1_000)).toBeUndefined();
+  });
+
+  it("gives up on a sample that does not answer in time", async () => {
+    vi.useFakeTimers();
+    await addImage("image-a");
+    const machine = createMachine();
+    await machine.ensureRunning();
+    const vm = driver.vms[0];
+    if (vm === undefined) throw new Error("no VM");
+    const exec = vi.spyOn(vm, "exec").mockImplementation(
+      (_command, options) =>
+        new Promise((_resolve, reject) => {
+          options?.signal?.addEventListener("abort", () => {
+            reject(new Error("aborted"));
+          });
+        }),
+    );
+
+    const sample = machine.sample(4_000);
+    await vi.advanceTimersByTimeAsync(4_000);
+
+    expect(await sample).toBeUndefined();
+    expect(exec.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
+    expect(await machine.sample(4_000)).toBeUndefined();
+    expect(exec).toHaveBeenCalledTimes(1);
+
+    exec.mockRestore();
+    vm.stdout = "MemTotal: 2048 kB\nMemAvailable: 1024 kB\ncpu  1 0 1 8 0\n";
+    await vi.advanceTimersByTimeAsync(24_000);
+    expect(await machine.sample(4_000)).toBeDefined();
   });
 
   it("uses the idle time from the settings", async () => {
