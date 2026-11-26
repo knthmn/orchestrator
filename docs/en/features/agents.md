@@ -1,6 +1,6 @@
 ---
 title: Agents
-description: "Agents, their desks, messages between agents, sender stamps, quotes, archiving and the message log. Read to understand how agents talk to each other and to people."
+description: "Agents, their desks, how they answer, messages between agents, sender stamps, quotes, archiving and the message log. Read to understand how agents talk to each other and to people."
 order: 1
 ---
 
@@ -15,6 +15,13 @@ Agents are named members of the team, managed under Agents (`/agents`). Each age
 - its own **machine**, stored by agent ID. See [Agent machines](machines.md).
 
 The system prompt contains the agent's name, slug, role and instructions. Changes apply from the next model request.
+
+## Answers
+
+Unless its instructions say otherwise:
+
+- **A person in the dashboard:** the agent answers in full on its desk.
+- **Other turns:** started only by agents, people acting through agents, triggers, integrations or subagent reports. They end with a note of one or two sentences on what the agent did, or that nothing was needed, without repeating what it sent elsewhere.
 
 ## Managing and default agents
 
