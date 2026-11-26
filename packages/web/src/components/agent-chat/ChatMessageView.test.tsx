@@ -91,6 +91,27 @@ describe("ChatMessageView", () => {
     expect(screen.getByText("Not posted: m9: no such message")).toBeVisible();
   });
 
+  it("shows which question a person's message answers", () => {
+    render(
+      <ComponentTestingProvider>
+        <ChatMessageView
+          agentLabel="Implementer"
+          message={{
+            role: "user",
+            key: "entry-5",
+            text: "Squash",
+            from: { type: "user", userId: "u1", name: "Ann" },
+            sentAt: "2026-11-24T10:44:00.000Z",
+            quotes: [],
+            attachments: [],
+            answers: { id: "q12", question: "Squash or rebase?" },
+          }}
+        />
+      </ComponentTestingProvider>,
+    );
+    expect(screen.getByText("Answer to: Squash or rebase?")).toBeVisible();
+  });
+
   it("does not ask to resend a failed answer in a transcript", () => {
     render(
       <ComponentTestingProvider>

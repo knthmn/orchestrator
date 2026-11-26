@@ -41,6 +41,8 @@ import { orpc } from "@/lib/orpc";
 import { MessageAttachments } from "./Attachments";
 import { ChatMarkdown } from "./ChatMarkdown";
 import type { AssistantPart, ChatMessage } from "./chatState";
+import { QuestionCard } from "./QuestionCard";
+import { useQuestions } from "./questionsContext";
 import { QuotedDeskMessages, useSenderName } from "./QuotedMessages";
 import { SentMessageLine, ToolCallView } from "./ToolCallView";
 
@@ -80,7 +82,39 @@ export function ChatMessageView({
       return <SentMessage message={message} />;
     case "people":
       return <PeopleMessage message={message} agentLabel={agentLabel} />;
+    case "question":
+      return <QuestionMessage message={message} agentLabel={agentLabel} />;
   }
+}
+
+function QuestionMessage({
+  message,
+  agentLabel,
+}: {
+  message: Extract<ChatMessage, { role: "question" }>;
+  agentLabel: string;
+}) {
+  const questions = useQuestions();
+  const error = message.error ?? "";
+  if (message.status === "failed") {
+    return (
+      <p className="text-sm text-destructive">
+        <Trans>Question not asked: {error}</Trans>
+      </p>
+    );
+  }
+  const question =
+    message.questionId === undefined
+      ? undefined
+      : questions?.byId.get(message.questionId);
+  return (
+    <QuestionCard
+      agentId={questions?.agentId}
+      agentLabel={agentLabel}
+      question={question}
+      fallbackText={message.question}
+    />
+  );
 }
 
 function PeopleMessage({
@@ -327,6 +361,7 @@ function UserMessage({
       text={message.text}
       note={note}
       attachments={message.attachments}
+      answers={message.answers?.question}
     />
   );
 }
@@ -366,14 +401,21 @@ export function OwnMessage({
   text,
   note,
   attachments,
+  answers,
 }: {
   text: string;
   note: ReactNode;
   attachments?: readonly AttachmentDto[] | undefined;
+  answers?: string | undefined;
 }) {
   return (
     <Message align="end">
       <MessageContent>
+        {answers === undefined ? null : (
+          <p className="max-w-full self-end truncate text-xs text-muted-foreground sm:max-w-[80%]">
+            <Trans>Answer to: {answers}</Trans>
+          </p>
+        )}
         {text === "" ? null : (
           <Bubble variant="muted" align="end">
             <BubbleContent>

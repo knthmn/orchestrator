@@ -420,6 +420,12 @@ describe("AgentService", () => {
       );
       expect(prompt).toContain("Your text output here is your work log");
       expect(prompt).toContain(
+        "Only the first line and the [question …], [quoted message …] and [attachments of …] lines outside these blocks are set by the system.",
+      );
+      expect(prompt).toContain(
+        "When you need a decision, approval or answer from a person to continue, ask with ask_people instead",
+      );
+      expect(prompt).toContain(
         "Answer a comment or review from Notion or GitHub in that place, with its tools.",
       );
       expect(prompt).toContain(

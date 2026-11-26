@@ -1,6 +1,6 @@
 ---
 title: Agents
-description: "Agents, their desks, how they answer, messages to a busy agent, messages between agents, sender stamps, quotes, archiving and the message log. Read to understand how agents talk to each other and to people."
+description: "Agents, their desks, how they answer, messages and questions to people, messages to a busy agent, messages between agents, sender stamps, quotes, archiving and the message log. Read to understand how agents talk to each other and to people."
 order: 1
 ---
 
@@ -23,6 +23,15 @@ The system prompt contains the agent's name, slug, role and instructions. Change
 - **On the desk:** a message to people shows as its own "To people" bubble with its time and its quotes collapsed under it, also between the tool calls of a long run.
 - **Unread:** the agent list marks an agent with a message you have not read, with the start of the message. Opening the agent's desk marks it read for you only. Archived agents show no unread.
 
+## Questions to people
+
+- **Asking:** when an agent needs a decision, approval or answer from a person to continue, it calls `ask_people`. A question is Markdown of up to 2,000 characters, with up to 6 one-line options of up to 80 characters and up to 10 quoted messages. It can be buttons only, which needs options. The tool returns the question's id, such as `q12`. Subagents cannot ask.
+- **The card:** the desk shows the question as a card with its quoted messages, one button per option, and a text box unless it is buttons only. An answered card shows who answered, the answer and the time. A withdrawn card says so.
+- **Answering:** any signed-in user answers, by clicking an option, typing in the card, or writing in the desk's composer. The composer answers the newest open question that takes typed answers, says which one above the box, and keeps any attached files with the answer. A buttons-only question takes only one of its options. Older open questions stay open.
+- **One answer:** the first answer wins. A question that is answered or withdrawn takes no more answers; a late answerer sees who answered first, or that it was withdrawn, and keeps their text.
+- **What the agent gets:** an ordinary desk message from the person, followed by the question it answers (see Sender stamps). It steers a running agent or waits as a follow-up, as the person chooses, like any message.
+- **Withdrawing:** an agent withdraws a question it no longer needs with `withdraw_question`. Archiving an agent withdraws its open questions.
+
 ## Managing and default agents
 
 - **Managing agents:** an agent that manages its scope gets tools to create, update, archive and revive agents, and to declare, grant and revoke secrets, in its scope and the scopes below. Other agents do not have these tools. Settings > Scopes gives and takes the capability. A managing agent cannot change scopes, move agents, or give the capability or default agents.
@@ -38,7 +47,7 @@ A message to an idle agent starts an answer at once. A message that arrives whil
 - **Follow-ups:** a follow-up waits until the answer ends, then starts the next answer.
 - **Who chooses:** messages from agents, triggers and integrations always steer. In the chat, Send and Enter steer, and the "Queue for after this answer" button sends a follow-up. The button shows only while the agent answers.
 - **Grouping:** all waiting steering messages go in at the same step, each as its own message. Follow-ups go in one at a time, each with its own answer. Steering messages between a subagent and its parent are grouped the same way.
-- **Chat:** a waiting message shows "Sent after the current step" or "Queued as a follow-up". Stop puts the user's own waiting messages of both kinds back into the message box.
+- **Chat:** a waiting message shows "Sent after the current step" or "Queued as a follow-up". Stop puts the user's own waiting messages of both kinds back into the message box. A waiting answer that Stop takes back opens its question again.
 
 ## Messages between agents
 
@@ -52,7 +61,8 @@ A message to an idle agent starts an answer at once. A message that arrives whil
 - Every desk message gets an id such as `m42` and a sender stamp that only the server sets: a user, an agent with an optional human it acts for, or a trigger.
 - The model text starts with a stamp line, for example `[message m42 from Ann]` or `[message m43 from Web Dev (@web-dev), Builds the web app]`.
 - The message text follows between `<<<m42 TAG` and `m42 TAG>>>`. `TAG` is random for each delivery.
-- A line in the text that looks like a stamp or a quote header gets a backslash before its bracket.
+- An answer to a question ends its stamp line with `, answer to question q12`, and is followed by a `[question q12 that you asked]` line and the question in its own fenced block.
+- A line in the text that looks like a stamp, a quote header or a question line gets a backslash before its bracket.
 - The chat and the message log hide these lines and fences and read the sender from the stamp.
 
 ## Quotes

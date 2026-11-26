@@ -423,6 +423,71 @@ describe("agent tools", () => {
     expect(offeredTools(endpoint.bodies.at(-1))).toContain("message_people");
   });
 
+  it("asks people questions, refuses bad ones, and withdraws them", async () => {
+    const cradle = newProcess();
+    const alice = await newAgent(cradle, "Alice", "Plans work");
+    const bob = await newAgent(cradle, "Bob", "Reviews code");
+    script.set("ask", [
+      {
+        name: "ask_people",
+        arguments: {
+          question: "Squash or rebase?",
+          options: ["Squash", " Rebase "],
+          free_text: false,
+        },
+      },
+    ]);
+    script.set("buttons only without options", [
+      {
+        name: "ask_people",
+        arguments: { question: "Anything?", free_text: false },
+      },
+    ]);
+    script.set("same option twice", [
+      {
+        name: "ask_people",
+        arguments: { question: "Pick", options: ["A", "A"] },
+      },
+    ]);
+
+    await ask(cradle, alice.id, "ask");
+    await ask(cradle, alice.id, "buttons only without options");
+    await ask(cradle, alice.id, "same option twice");
+
+    const [question] = await cradle.questions.list(alice.id);
+    expect(question).toMatchObject({
+      question: "Squash or rebase?",
+      options: ["Squash", "Rebase"],
+      freeText: false,
+      state: "open",
+    });
+    expect(toolResults[0]).toContain(`Asked ${question?.id ?? ""}`);
+    expect(toolResults[1]).toContain("need free_text");
+    expect(toolResults[2]).toContain("must be different");
+    expect(offeredTools(endpoint.bodies.at(-1))).toEqual(
+      expect.arrayContaining(["ask_people", "withdraw_question"]),
+    );
+
+    script.set("withdraw it", [
+      {
+        name: "withdraw_question",
+        arguments: { question: question?.id ?? "" },
+      },
+    ]);
+    script.set("withdraw bob's", [
+      {
+        name: "withdraw_question",
+        arguments: { question: question?.id ?? "" },
+      },
+    ]);
+    await ask(cradle, bob.id, "withdraw bob's");
+    await ask(cradle, alice.id, "withdraw it");
+
+    expect(toolResults[3]).toBe("You have no question with that id.");
+    expect(toolResults[4]).toBe(`Withdrew ${question?.id ?? ""}.`);
+    expect((await cradle.questions.list(alice.id))[0]?.state).toBe("withdrawn");
+  });
+
   it("forwards quoted messages and refuses quotes the sender cannot read", async () => {
     const cradle = newProcess();
     const alice = await newAgent(cradle, "Alice");

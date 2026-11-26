@@ -18,6 +18,7 @@ const fake = vi.hoisted(() => ({
       send: vi.fn(),
       stop: vi.fn(),
       subagents: vi.fn(),
+      questions: vi.fn(),
     },
     attachments: { upload: vi.fn() },
     agents: { get: vi.fn(), list: vi.fn() },
@@ -172,6 +173,7 @@ describe("AgentChat", () => {
     stream = eventStream();
     api.events.mockResolvedValue(stream.iterator);
     api.stop.mockResolvedValue({ withdrawn: [] });
+    api.questions.mockResolvedValue({ questions: [] });
     fake.client.agents.list.mockResolvedValue({ agents: [] });
     vi.spyOn(window, "scrollTo").mockImplementation(() => {});
   });
@@ -383,6 +385,47 @@ describe("AgentChat", () => {
     ).toBeVisible();
     expect(
       screen.getByRole("button", { name: "Queue for after this answer" }),
+    ).toBeVisible();
+  });
+
+  it("queues an answer as a follow-up with the queue button, and shows which question it answers", async () => {
+    const user = userEvent.setup();
+    api.questions.mockResolvedValue({
+      questions: [
+        {
+          id: "q3",
+          agentId: LEAD_ID,
+          question: "Squash or rebase?",
+          options: [],
+          freeText: true,
+          quotes: [],
+          askedAt: new Date(0),
+          state: "open",
+          answeredBy: null,
+          answer: null,
+          closedAt: null,
+        },
+      ],
+    });
+    api.send.mockReturnValue(new Promise(() => {}));
+    renderChat();
+    stream.push([snapshot([deskMessage(7, "one")], true)]);
+    await screen.findByText("Your message answers: Squash or rebase?");
+
+    await user.type(screen.getByLabelText("Your message"), "Squash");
+    await user.click(
+      screen.getByRole("button", { name: "Queue for after this answer" }),
+    );
+
+    expect(api.send).toHaveBeenCalledWith(
+      expect.objectContaining({
+        content: "Squash",
+        answers: "q3",
+        delivery: "followUp",
+      }),
+    );
+    expect(
+      await screen.findByText("Answer to: Squash or rebase?"),
     ).toBeVisible();
   });
 
@@ -880,6 +923,128 @@ describe("AgentChat", () => {
     await screen.findByText("second result");
 
     expect(onPeopleMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it("names the open question that a message from the composer answers", async () => {
+    api.questions.mockResolvedValue({
+      questions: [
+        {
+          id: "q2",
+          agentId: LEAD_ID,
+          question: "An older question?",
+          options: [],
+          freeText: true,
+          quotes: [],
+          askedAt: new Date(0),
+          state: "open",
+          answeredBy: null,
+          answer: null,
+          closedAt: null,
+        },
+        {
+          id: "q3",
+          agentId: LEAD_ID,
+          question: "Squash or rebase?\nWe need to decide today.",
+          options: ["Squash", "Rebase"],
+          freeText: true,
+          quotes: [],
+          askedAt: new Date(0),
+          state: "open",
+          answeredBy: null,
+          answer: null,
+          closedAt: null,
+        },
+      ],
+    });
+    renderChat();
+    stream.push([snapshot()]);
+
+    expect(
+      await screen.findByText("Your message answers: Squash or rebase?"),
+    ).toBeVisible();
+    expect(screen.getByLabelText("Your message")).toHaveAccessibleDescription(
+      /Your message answers: Squash or rebase\?/,
+    );
+  });
+
+  it("sends the shown question's id, and puts the text back when someone answered first", async () => {
+    const user = userEvent.setup();
+    api.questions.mockResolvedValue({
+      questions: [
+        {
+          id: "q3",
+          agentId: LEAD_ID,
+          question: "Squash or rebase?",
+          options: [],
+          freeText: true,
+          quotes: [],
+          askedAt: new Date(0),
+          state: "open",
+          answeredBy: null,
+          answer: null,
+          closedAt: null,
+        },
+      ],
+    });
+    api.send.mockRejectedValue(
+      new ORPCError("QUESTION_CLOSED", {
+        defined: true,
+        status: 409,
+        data: { state: "answered", answeredBy: "Ben" },
+      }),
+    );
+    renderChat();
+    stream.push([snapshot()]);
+    await screen.findByText("Your message answers: Squash or rebase?");
+
+    await user.type(screen.getByLabelText("Your message"), "Squash{Enter}");
+
+    expect(api.send).toHaveBeenCalledWith(
+      expect.objectContaining({ content: "Squash", answers: "q3" }),
+    );
+    expect(
+      await screen.findByText(
+        "Ben answered that question first. Your text is back in the box.",
+      ),
+    ).toBeVisible();
+    expect(screen.getByLabelText("Your message")).toHaveValue("Squash");
+  });
+
+  it("offers the composer the newest question that takes typed answers, not a buttons-only one", async () => {
+    const base = {
+      agentId: LEAD_ID,
+      quotes: [],
+      askedAt: new Date(0),
+      state: "open" as const,
+      answeredBy: null,
+      answer: null,
+      closedAt: null,
+    };
+    api.questions.mockResolvedValue({
+      questions: [
+        {
+          ...base,
+          id: "q3",
+          question: "Typed question?",
+          options: [],
+          freeText: true,
+        },
+        {
+          ...base,
+          id: "q4",
+          question: "Merge now?",
+          options: ["Merge", "Wait"],
+          freeText: false,
+        },
+      ],
+    });
+    renderChat();
+    stream.push([snapshot()]);
+
+    expect(
+      await screen.findByText("Your message answers: Typed question?"),
+    ).toBeVisible();
+    expect(screen.queryByText("Your message answers: Merge now?")).toBeNull();
   });
 
   it("shows the messages an agent quoted, with their senders", async () => {

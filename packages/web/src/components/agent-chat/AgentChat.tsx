@@ -1,5 +1,5 @@
 import { Trans, useLingui } from "@lingui/react/macro";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { cn } from "cn";
 import {
   ArrowUpIcon,
@@ -17,8 +17,11 @@ import {
   type ReactNode,
   type RefObject,
   type SubmitEvent,
+  useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -52,14 +55,21 @@ import {
   type AttachmentUploads,
   useAttachmentUploads,
 } from "@/hooks/useAttachmentUploads";
-import { type PendingMessage, useDeskChat } from "@/hooks/useDeskChat";
+import {
+  type AnswerConflict,
+  type PendingMessage,
+  useDeskChat,
+} from "@/hooks/useDeskChat";
 import { orpc } from "@/lib/orpc";
 
 import { ComposerAttachments } from "./Attachments";
 import { ChatScroller, type ChatScrollerRow } from "./ChatScroller";
 import { chatMessages } from "./chatState";
 import { ChatStatus } from "./ChatStatus";
+import { QuestionsContext } from "./questionsContext";
 import { useSenderName } from "./QuotedMessages";
+
+const QUESTIONS_REFRESH_MS = 5_000;
 
 export function AgentChat({
   agentId,
@@ -78,11 +88,22 @@ export function AgentChat({
   onPeopleMessage?: () => void;
 }) {
   const { t } = useLingui();
-  const chat = useDeskChat(agentId, userId);
   const composer = useRef<HTMLTextAreaElement>(null);
-  const uploads = useAttachmentUploads();
-  const messages = chatMessages(chat.state);
   const [draft, setDraft] = useState("");
+  const uploads = useAttachmentUploads();
+  const restoreUploads = uploads.restore;
+  const onAnswerConflict = useCallback(
+    (closed: AnswerConflict) => {
+      setDraft((current) =>
+        [current.trim(), closed.text].filter(Boolean).join("\n\n"),
+      );
+      restoreUploads(closed.attachments);
+      composer.current?.focus();
+    },
+    [restoreUploads],
+  );
+  const chat = useDeskChat(agentId, userId, onAnswerConflict);
+  const messages = chatMessages(chat.state);
   const [stopping, setStopping] = useState(false);
   const [stopFailed, setStopFailed] = useState(false);
   const queryClient = useQueryClient();
@@ -107,12 +128,49 @@ export function AgentChat({
     });
   }, [entryCount, agentId, queryClient]);
 
+  const questions = useQuery({
+    ...orpc.desks.questions.queryOptions({ input: { agentId } }),
+    refetchInterval: QUESTIONS_REFRESH_MS,
+  });
+  useEffect(() => {
+    void queryClient.invalidateQueries({
+      queryKey: orpc.desks.questions.queryKey({ input: { agentId } }),
+    });
+  }, [entryCount, agentId, queryClient]);
+  const questionData = questions.data;
+  const questionList = questionData?.questions ?? [];
+  const questionsView = useMemo(
+    () => ({
+      agentId,
+      byId: new Map(
+        (questionData?.questions ?? []).map((question) => [
+          question.id,
+          question,
+        ]),
+      ),
+    }),
+    [agentId, questionData],
+  );
+  const openQuestion = questionList.findLast(
+    (question) => question.state === "open" && question.freeText,
+  );
+
+  const conflict = chat.conflict;
+  const conflictBy = conflict?.answeredBy ?? "";
+
   const send = (delivery: DeskDelivery) => {
     const text = draft.trim();
     if (uploads.uploading || uploads.failed) return;
     const attachments = uploads.uploaded();
     if (text === "" && attachments.length === 0) return;
-    chat.send(text, attachments, delivery);
+    chat.send(
+      text,
+      attachments,
+      delivery,
+      openQuestion === undefined
+        ? undefined
+        : { id: openQuestion.id, question: openQuestion.question },
+    );
     setDraft("");
     uploads.clear();
   };
@@ -204,75 +262,90 @@ export function AgentChat({
   ];
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <ChatScroller
-        label={t`Conversation`}
-        rows={rows}
-        empty={
-          empty ? (
-            <p className="text-muted-foreground">
-              {archived ? (
-                <Trans>No messages.</Trans>
-              ) : (
-                <Trans>
-                  No messages yet. Write the first message below. Everyone who
-                  signs in to this dashboard shares this conversation.
-                </Trans>
-              )}
-            </p>
-          ) : undefined
-        }
-      />
-      <div className={pageWidth}>
-        <ChatStatus
-          state={chat.state}
-          connected={chat.connected}
-          lastMessage={messages.at(-1)}
+    <QuestionsContext.Provider value={questionsView}>
+      <div className="flex min-h-0 flex-1 flex-col">
+        <ChatScroller
+          label={t`Conversation`}
+          rows={rows}
+          empty={
+            empty ? (
+              <p className="text-muted-foreground">
+                {archived ? (
+                  <Trans>No messages.</Trans>
+                ) : (
+                  <Trans>
+                    No messages yet. Write the first message below. Everyone who
+                    signs in to this dashboard shares this conversation.
+                  </Trans>
+                )}
+              </p>
+            ) : undefined
+          }
         />
-      </div>
-      {archived ? (
-        <div
-          className={cn(
-            pageWidth,
-            "flex flex-wrap items-center justify-center gap-x-3 gap-y-2 pt-2 pb-4 text-center text-sm text-muted-foreground",
-          )}
-        >
-          <p>
-            <Trans>
-              This agent is archived. Revive it to send it messages.
-            </Trans>
-          </p>
-          {reviveAction}
+        <div className={pageWidth}>
+          <ChatStatus
+            state={chat.state}
+            connected={chat.connected}
+            lastMessage={messages.at(-1)}
+          />
         </div>
-      ) : (
-        <ChatComposer
-          formRef={form}
-          composerRef={composer}
-          agentName={agentName}
-          draft={draft}
-          onDraftChange={setDraft}
-          onSubmit={submit}
-          onKeyDown={onKeyDown}
-          onPaste={onPaste}
-          uploads={uploads}
-          dragging={dragging}
-          running={chat.state.running}
-          sending={chat.pending.some(
-            (message) => !message.failed && message.delivery === "steer",
-          )}
-          queueing={chat.pending.some(
-            (message) => !message.failed && message.delivery === "followUp",
-          )}
-          stopping={stopping}
-          stopFailed={stopFailed}
-          onStop={stop}
-          onQueue={() => {
-            send("followUp");
-            composer.current?.focus();
-          }}
-        />
-      )}
-    </div>
+        {archived ? (
+          <div
+            className={cn(
+              pageWidth,
+              "flex flex-wrap items-center justify-center gap-x-3 gap-y-2 pt-2 pb-4 text-center text-sm text-muted-foreground",
+            )}
+          >
+            <p>
+              <Trans>
+                This agent is archived. Revive it to send it messages.
+              </Trans>
+            </p>
+            {reviveAction}
+          </div>
+        ) : (
+          <ChatComposer
+            formRef={form}
+            composerRef={composer}
+            agentName={agentName}
+            draft={draft}
+            onDraftChange={(next) => {
+              setDraft(next);
+              chat.clearConflict();
+            }}
+            onSubmit={submit}
+            onKeyDown={onKeyDown}
+            onPaste={onPaste}
+            uploads={uploads}
+            dragging={dragging}
+            running={chat.state.running}
+            sending={chat.pending.some(
+              (message) => !message.failed && message.delivery === "steer",
+            )}
+            queueing={chat.pending.some(
+              (message) => !message.failed && message.delivery === "followUp",
+            )}
+            stopping={stopping}
+            stopFailed={stopFailed}
+            onStop={stop}
+            onQueue={() => {
+              send("followUp");
+              composer.current?.focus();
+            }}
+            answering={openQuestion?.question}
+            conflict={
+              conflict === undefined
+                ? undefined
+                : conflict.state === "withdrawn"
+                  ? t`The agent withdrew that question. Your text is back in the box.`
+                  : conflict.answeredBy === null
+                    ? t`Someone answered that question first. Your text is back in the box.`
+                    : t`${conflictBy} answered that question first. Your text is back in the box.`
+            }
+          />
+        )}
+      </div>
+    </QuestionsContext.Provider>
   );
 }
 
@@ -294,6 +367,8 @@ function ChatComposer({
   stopFailed,
   onStop,
   onQueue,
+  answering,
+  conflict,
 }: {
   formRef?: RefObject<HTMLFormElement | null>;
   composerRef?: RefObject<HTMLTextAreaElement | null>;
@@ -312,9 +387,13 @@ function ChatComposer({
   stopFailed: boolean;
   onStop: () => void;
   onQueue: () => void;
+  answering?: string | undefined;
+  conflict?: string | undefined;
 }) {
   const { t } = useLingui();
   const filePicker = useRef<HTMLInputElement>(null);
+  const answeringLine = answering?.split("\n", 1)[0] ?? "";
+  const answeringNoteId = useId();
   const focusedAction = useRef<HTMLElement | null>(null);
   useEffect(() => {
     const action = focusedAction.current;
@@ -341,6 +420,19 @@ function ChatComposer({
       aria-label={t`Write a message`}
     >
       <div className={cn(pageWidth, "flex flex-col gap-2 pt-2 pb-4")}>
+        {conflict === undefined ? null : (
+          <p role="status" className="text-xs text-destructive">
+            {conflict}
+          </p>
+        )}
+        {answering === undefined ? null : (
+          <p
+            id={answeringNoteId}
+            className="truncate rounded-md border border-amber-200 bg-amber-50 px-2 py-1 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-100"
+          >
+            <Trans>Your message answers: {answeringLine}</Trans>
+          </p>
+        )}
         <InputGroup
           className={cn(
             "rounded-2xl bg-background shadow-lg",
@@ -376,7 +468,11 @@ function ChatComposer({
             }
             enterKeyHint="enter"
             className="max-h-64 min-h-14 px-4 pt-3"
-            aria-describedby="agent-chat-hint"
+            aria-describedby={
+              answering === undefined
+                ? "agent-chat-hint"
+                : `${answeringNoteId} agent-chat-hint`
+            }
           />
           <InputGroupAddon align="block-end" className="gap-1">
             <input
@@ -575,6 +671,7 @@ function QueuedMessage({ item }: { item: DeskQueuedMessage }) {
         )
       }
       attachments={item.data?.attachments}
+      answers={item.data?.answers?.question}
     />
   );
 }
@@ -593,6 +690,7 @@ function PendingBubble({
         text={message.text}
         note={t`Sending`}
         attachments={message.attachments}
+        answers={message.answersQuestion}
       />
     );
   }
@@ -602,6 +700,7 @@ function PendingBubble({
         text={message.text}
         note=""
         attachments={message.attachments}
+        answers={message.answersQuestion}
       />
       {message.archived ? (
         <p role="alert" className="text-xs text-destructive">

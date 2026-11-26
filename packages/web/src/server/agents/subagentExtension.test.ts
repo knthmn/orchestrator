@@ -485,6 +485,8 @@ describe("subagent tool", () => {
       "list_agents",
       "send_message",
       "message_people",
+      "ask_people",
+      "withdraw_question",
       "create_agent",
       "update_agent",
       "archive_agent",

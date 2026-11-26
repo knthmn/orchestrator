@@ -20,6 +20,7 @@ import {
   messageBody,
   type QuotedMessage,
 } from "@/definitions/desk.defn";
+import { formatQuestionId } from "@/definitions/question.defn";
 import {
   SUBAGENT_REPORT_KIND,
   type SubagentDto,
@@ -68,6 +69,7 @@ export type DeskMessage = {
   /** Uploads of the sending user. Only users attach files. */
   attachmentIds?: string[] | undefined;
   delivery?: DeskDelivery | undefined;
+  answers?: { questionId: number; question: string } | undefined;
 };
 
 const MAX_QUOTE_DEPTH = 10;
@@ -120,8 +122,16 @@ export class DeskService {
       this.deps.attachments.forMessages([row.id]),
     ]);
     const files = attachments.get(row.id) ?? [];
+    const answers =
+      message.answers === undefined
+        ? undefined
+        : {
+            id: formatQuestionId(message.answers.questionId),
+            question: message.answers.question,
+          };
     const data = {
       id,
+      ...(answers === undefined ? {} : { answers }),
       from: row.sender,
       sentAt: row.sentAt.toISOString(),
       text: row.text,
@@ -131,10 +141,11 @@ export class DeskService {
     const sent = await this.deps.agentSessions.send(agent.value.deskSessionId, {
       content: renderMessage({
         id,
-        stamp: await this.#stampLine(id, row.sender),
+        stamp: await this.#stampLine(id, row.sender, answers?.id),
         text: row.text,
         attachments: files,
         quotes,
+        answers,
         tag: fenceTag(),
       }),
       requestId: message.requestId,
@@ -165,6 +176,7 @@ export class DeskService {
           sender: message.from,
           text: message.content,
           quoteIds,
+          answersQuestionId: message.answers?.questionId ?? null,
           requestId: message.requestId,
           sentAt: new Date(),
         })
@@ -194,6 +206,22 @@ export class DeskService {
       throw new Error("A desk message vanished after a conflicting insert");
     }
     return existing;
+  }
+
+  async recorded(
+    agentId: string,
+    requestId: string,
+  ): Promise<typeof deskMessageTable.$inferSelect | undefined> {
+    const [row] = await this.deps.database
+      .select()
+      .from(deskMessageTable)
+      .where(
+        and(
+          eq(deskMessageTable.recipientAgentId, agentId),
+          eq(deskMessageTable.requestId, requestId),
+        ),
+      );
+    return row;
   }
 
   async quotesFor(ids: number[]): Promise<QuotedMessage[]> {
@@ -375,10 +403,14 @@ export class DeskService {
     await this.deps.runner.stop(agent.id);
   }
 
-  async #stampLine(id: MessageId, from: DeskMessageSender): Promise<string> {
-    if (from.type !== "agent") return stampLine(id, from);
+  async #stampLine(
+    id: MessageId,
+    from: DeskMessageSender,
+    answers?: string,
+  ): Promise<string> {
+    if (from.type !== "agent") return stampLine(id, from, "", answers);
     const sender = await this.deps.agents.get(from.agentId);
-    return stampLine(id, from, sender.isOk() ? sender.value.role : "");
+    return stampLine(id, from, sender.isOk() ? sender.value.role : "", answers);
   }
 
   async #open(agent: AgentRow): Promise<Result<void, AgentSessionError>> {

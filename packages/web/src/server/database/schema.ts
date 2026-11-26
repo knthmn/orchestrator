@@ -32,6 +32,7 @@ import {
   agentReadTable,
   deskMessageTable,
   peopleMessageTable,
+  peopleQuestionTable,
 } from "./message.schema";
 import {
   modelConnectionTable,
@@ -73,6 +74,7 @@ export const schema = {
   agent: agentTable,
   deskMessage: deskMessageTable,
   peopleMessage: peopleMessageTable,
+  peopleQuestion: peopleQuestionTable,
   agentRead: agentReadTable,
   attachment: attachmentTable,
   deskMessageAttachment: deskMessageAttachmentTable,
