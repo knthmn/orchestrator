@@ -139,11 +139,137 @@ describe("AgentSessionService", () => {
         status: "unanswered",
         reason: "no_model",
       });
+      await vi.waitFor(async () => {
+        expect((await service.activity([sessionId]))[0]).toMatchObject({
+          working: false,
+          failed: true,
+        });
+      });
+
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      const before = Date.now();
+      const againWatch = await watchSession(service, sessionId);
+      const again = (
+        await service.send(sessionId, { content: "again" })
+      )._unsafeUnwrap();
+      await againWatch.settled(again.submissionId);
+      await vi.waitFor(async () => {
+        const [second] = await service.activity([sessionId]);
+        expect(second?.failed).toBe(true);
+        expect(second?.lastRunStartedAt?.getTime()).toBeGreaterThanOrEqual(
+          before,
+        );
+      });
     });
   });
 
   describe("with a medium model", () => {
     beforeAll(() => useEndpointAsMediumTier(getContainer().cradle, endpoint));
+
+    it("reports whether a desk works, and when its last run ran", async () => {
+      const service = newService();
+      const idle = await service.create();
+      const sessionId = await service.create();
+      const watch = await watchSession(service, sessionId);
+      const fresh = await service.activity([idle, sessionId]);
+      expect(fresh).toHaveLength(2);
+      expect(fresh).toContainEqual({
+        sessionId: idle,
+        working: false,
+        failed: false,
+        lastRunStartedAt: undefined,
+        lastRunEndedAt: undefined,
+      });
+
+      holdNext = true;
+      const before = Date.now();
+      const { submissionId } = (
+        await service.send(sessionId, { content: "hello" })
+      )._unsafeUnwrap();
+      await expect.poll(() => held.requests, { timeout: 10_000 }).toBe(1);
+      const [working] = await service.activity([sessionId]);
+      expect(working).toMatchObject({ working: true, failed: false });
+      expect(working?.lastRunEndedAt).toBeUndefined();
+      expect(working?.lastRunStartedAt?.getTime()).toBeGreaterThanOrEqual(
+        before,
+      );
+
+      held.release();
+      await watch.settled(submissionId);
+      await vi.waitFor(async () => {
+        const [done] = await service.activity([sessionId]);
+        expect(done).toMatchObject({ working: false, failed: false });
+        expect(done?.lastRunEndedAt?.getTime()).toBeGreaterThanOrEqual(
+          done?.lastRunStartedAt?.getTime() ?? Infinity,
+        );
+      }, 10_000);
+    });
+
+    it("counts a run from its first input when a steer joins it", async () => {
+      const service = newService();
+      const sessionId = await service.create();
+      const watch = await watchSession(service, sessionId);
+      const before = Date.now();
+      holdOnToolResult = true;
+      const first = (
+        await service.send(sessionId, { content: "bash: true ;; bash: true" })
+      )._unsafeUnwrap();
+      await expect.poll(() => held.requests, { timeout: 10_000 }).toBe(1);
+      const [started] = await service.activity([sessionId]);
+      const steered = (
+        await service.send(sessionId, {
+          content: "also this",
+          whenBusy: "steer",
+        })
+      )._unsafeUnwrap();
+      held.release();
+      await watch.settled(first.submissionId);
+      await watch.settled(steered.submissionId);
+
+      await vi.waitFor(async () => {
+        const [done] = await service.activity([sessionId]);
+        expect(done?.working).toBe(false);
+        expect(done?.lastRunStartedAt).toEqual(started?.lastRunStartedAt);
+      }, 10_000);
+      expect(started?.lastRunStartedAt?.getTime()).toBeGreaterThanOrEqual(
+        before,
+      );
+    });
+
+    it("reports neither failed nor working after a stopped turn", async () => {
+      const service = newService();
+      const sessionId = await service.create();
+      const watch = await watchSession(service, sessionId);
+      holdNext = true;
+      const next = (
+        await service.send(sessionId, { content: "stop me" })
+      )._unsafeUnwrap();
+      await expect.poll(() => held.requests, { timeout: 10_000 }).toBe(1);
+
+      (await service.stop(sessionId))._unsafeUnwrap();
+      await watch.settled(next.submissionId);
+
+      await vi.waitFor(async () => {
+        expect((await service.activity([sessionId]))[0]).toMatchObject({
+          working: false,
+          failed: false,
+        });
+      }, 10_000);
+
+      const before = Date.now();
+      const afterWatch = await watchSession(service, sessionId);
+      const after = (
+        await service.send(sessionId, { content: "after the stop" })
+      )._unsafeUnwrap();
+      await afterWatch.settled(after.submissionId);
+      await vi.waitFor(async () => {
+        const [done] = await service.activity([sessionId]);
+        expect(done?.lastRunEndedAt).toBeDefined();
+        expect(done?.lastRunStartedAt?.getTime()).toBeGreaterThanOrEqual(
+          before,
+        );
+      }, 10_000);
+    });
 
     it("streams the answer of a full turn", async () => {
       const service = newService();

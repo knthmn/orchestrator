@@ -51,10 +51,20 @@ export const AgentMachineDto = z.object({
 });
 export type AgentMachineDto = z.infer<typeof AgentMachineDto>;
 
+export const AgentActivityDto = z.object({
+  agentId: AgentId,
+  working: z.boolean(),
+  failed: z.boolean(),
+  lastRunStartedAt: z.date().optional(),
+  lastRunEndedAt: z.date().optional(),
+});
+export type AgentActivityDto = z.infer<typeof AgentActivityDto>;
+
 export const AgentListDto = z.object({
   agents: z.array(AgentDto),
   unread: z.array(AgentUnreadDto),
   machines: z.array(AgentMachineDto),
+  activity: z.array(AgentActivityDto),
 });
 export type AgentListDto = z.infer<typeof AgentListDto>;
 
@@ -88,3 +98,20 @@ export const AgentManagesScopeInput = AgentRef.extend({
   managesScope: z.boolean(),
 });
 export type AgentManagesScopeInput = z.infer<typeof AgentManagesScopeInput>;
+
+export const AgentSortKey = z.enum([
+  "agent",
+  "scope",
+  "tier",
+  "state",
+  "lastRun",
+  "memory",
+  "cpu",
+]);
+export type AgentSortKey = z.infer<typeof AgentSortKey>;
+
+export const SortDirection = z.enum(["asc", "desc"]);
+export type SortDirection = z.infer<typeof SortDirection>;
+
+export const AgentShow = z.enum(["active", "archived", "all"]);
+export type AgentShow = z.infer<typeof AgentShow>;

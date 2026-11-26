@@ -16,6 +16,25 @@ Agents are named members of the team, managed under Agents (`/agents`). Each age
 
 The system prompt contains the agent's name, slug, role and instructions. Changes apply from the next model request.
 
+## Agent table
+
+The Agents page lists agents in a table, refreshed every 5 seconds:
+
+| Column   | Shows                                                                                                                                          |
+| -------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| Agent    | Name, open question count, New message, slug and role, and the start of the newest question or unread message                                  |
+| Scope    | The agent's scope, with "(manager)" when the agent manages it                                                                                  |
+| Tier     | Small, Medium or Large                                                                                                                         |
+| State    | Working while the desk answers, Last turn failed until the next turn starts, Idle, or Archived, and whether the machine is on, starting or off |
+| Last run | When the desk's last answer ended, "Now" while it answers, or "Never". Hover for the exact time and how long it took                           |
+| Memory   | Used and total memory of the running machine (see [Agent machines](machines.md#behavior))                                                      |
+| CPU      | CPU use of the running machine                                                                                                                 |
+
+- **Order:** agents with open questions come first, newest question first, then the others in creation order. A click on a column header sorts by it; a second click reverses the order, and a third returns to the default order.
+- **Filters:** a text filter matches name, slug and role. A scope filter narrows the table to a scope and the scopes below it. Show picks active agents (the default), archived agents or all agents.
+- **Summary:** a line above the table counts the agents shown, their running machines, the memory those use and the agents working now.
+- **Links:** a click on a row opens the agent's desk. Filters and sort are kept in the page address.
+
 ## Answers and messages to people
 
 - **Work log:** an agent's text output on its desk is its work log. People read it to follow the work, but it is not addressed to anyone.
@@ -32,7 +51,7 @@ The system prompt contains the agent's name, slug, role and instructions. Change
 - **What the agent gets:** an ordinary desk message from the person, followed by the question it answers (see Sender stamps). It steers a running agent or waits as a follow-up, as the person chooses, like any message.
 - **Withdrawing:** an agent withdraws a question it no longer needs with `withdraw_question`. Archiving an agent withdraws its open questions.
 - **Badge:** Agents and Inbox in the sidebar show how many questions are open, counting only agents that are not archived.
-- **Agent list:** agents with open questions come first, newest question first, with the count and the start of the newest question.
+- **Agent list:** agents with open questions come first in the [agent table](#agent-table), with the count and the start of the newest question.
 - **Inbox:** the Inbox page lists open questions across all agents, newest first, with the same answer controls as the card. A scope filter narrows it to a scope and the scopes below it, and a link opens the agent's desk at the question. It lists at most the newest 200. A question someone answers, or starts to answer, stays in their inbox with its outcome, and with any text they did not send, until they remove it or leave the page. The badge, the list and the inbox refresh every few seconds.
 
 ## Managing and default agents

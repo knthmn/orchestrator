@@ -27,13 +27,18 @@ export const agentsRouter = {
   list: authenticatedProcedure
     .output(AgentListDto)
     .handler(async ({ context }) => {
-      const { agents, peopleMessages, runner } = context.cradle;
+      const { agents, agentSessions, peopleMessages, runner } = context.cradle;
       await agents.seed();
       const [all, latest, read] = await Promise.all([
         agents.listAll(),
         peopleMessages.latest(),
         peopleMessages.readTimes(context.user.id),
       ]);
+      const activity = new Map(
+        (
+          await agentSessions.activity(all.map((agent) => agent.deskSessionId))
+        ).map((session) => [session.sessionId, session]),
+      );
       return {
         agents: all.map(toAgentDto),
         unread: latest
@@ -50,6 +55,23 @@ export const agentsRouter = {
           agentId: agent.id,
           ...runner.status(agent.id),
         })),
+        activity: all.flatMap((agent) => {
+          const session = activity.get(agent.deskSessionId);
+          if (session === undefined) return [];
+          return [
+            {
+              agentId: agent.id,
+              working: session.working,
+              failed: session.failed,
+              ...(session.lastRunStartedAt === undefined
+                ? {}
+                : { lastRunStartedAt: session.lastRunStartedAt }),
+              ...(session.lastRunEndedAt === undefined
+                ? {}
+                : { lastRunEndedAt: session.lastRunEndedAt }),
+            },
+          ];
+        }),
       };
     }),
   markRead: authenticatedProcedure

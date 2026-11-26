@@ -56,12 +56,12 @@ test.describe("Messages to people", () => {
 
     const other = await browser.newPage();
     await signIn(other, "people-b", "agents");
-    const row = other.getByRole("listitem").filter({ hasText: name });
+    const row = other.getByRole("row").filter({ hasText: name });
     await expect(row.getByText("New message")).toBeVisible();
     await expect(row.getByText("Result for the build")).toBeVisible();
 
     await page.goto("/agents");
-    const ownRow = page.getByRole("listitem").filter({ hasText: name });
+    const ownRow = page.getByRole("row").filter({ hasText: name });
     await expect(ownRow).toBeVisible();
     await expect(ownRow.getByText("New message")).toBeHidden();
     await other.close();

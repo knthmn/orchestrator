@@ -117,7 +117,7 @@ describe("agents router", () => {
     expect(archived.unread).toEqual([]);
   });
 
-  it("reports each agent's machine", async () => {
+  it("reports each agent's machine and activity", async () => {
     const { cradle } = getContainer();
     const busy = await call(
       router.create,
@@ -142,6 +142,11 @@ describe("agents router", () => {
       memoryUsedBytes: 512,
       memoryTotalBytes: 2048,
       cpuPercent: 12.5,
+    });
+    expect(list.activity).toContainEqual({
+      agentId: busy.id,
+      working: false,
+      failed: false,
     });
   });
 

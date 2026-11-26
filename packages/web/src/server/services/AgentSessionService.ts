@@ -17,7 +17,7 @@ import {
 } from "@earendil-works/pi-durable";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
-import { eq, ne } from "drizzle-orm";
+import { eq, ne, sql } from "drizzle-orm";
 import { err, ok, type Result } from "neverthrow";
 
 import {
@@ -51,6 +51,16 @@ type Deps = Pick<
 export type AgentSessionError =
   | { type: "SESSION_NOT_FOUND" }
   | DurableStorageOpenError;
+
+const RECENT_ANSWERS = 200;
+
+export type SessionActivity = {
+  sessionId: string;
+  working: boolean;
+  failed: boolean;
+  lastRunStartedAt: Date | undefined;
+  lastRunEndedAt: Date | undefined;
+};
 
 export type AgentSessionInput = {
   content: string;
@@ -327,6 +337,107 @@ export class AgentSessionService {
     return resumed.every(Boolean);
   }
 
+  async activity(sessionIds: readonly string[]): Promise<SessionActivity[]> {
+    if (sessionIds.length === 0) return [];
+    const generation = sql`task.session_key = root.key
+      and task.conversation_id = root.conversation
+      and task.kind = '"pi.generation"'`;
+    const outcome = sql`task.record::jsonb->'state'->'outcome'`;
+    const result = await this.deps.database.execute<{
+      session_id: string;
+      working: boolean;
+      failed: boolean;
+      run_started: string | null;
+      run_ended: string | null;
+    }>(sql`
+      with root as (
+        select s.id as session_id, s.key, min(c.id) as conversation
+        from durable_session s
+        join durable_conversation c on c.session_key = s.key
+        where s.id in ${sessionIds}
+          and c.owner_conversation_id is null
+          and c.owner_task_id is null
+        group by s.id, s.key
+      ),
+      ends as (
+        select
+          root.*,
+          exists (
+            select 1 from durable_submission submission
+            where submission.session_key = root.key
+              and submission.conversation_id = root.conversation
+              and submission.status = 'placed'
+          ) or exists (
+            select 1 from durable_task task
+            where ${generation} and task.status <> 'terminal'
+          ) as working,
+          coalesce(run_end.ids, '{}') as ids,
+          run_end.last_outcome,
+          run_end.last_ended
+        from root
+        left join lateral (
+          select array_agg(answer) as ids
+          from (
+            select (submission.record::jsonb->>'answer')::bigint as answer
+            from durable_submission submission
+            where submission.session_key = root.key
+              and submission.conversation_id = root.conversation
+              and submission.status = 'done'
+            order by submission.id desc
+            limit ${RECENT_ANSWERS}
+          ) recent
+        ) answers on true
+        left join lateral (
+          select
+            array_agg(ended.id order by ended.id desc) as ids,
+            (array_agg(ended.outcome order by ended.id desc))[1] as last_outcome,
+            (array_agg(ended.ended order by ended.id desc))[1] as last_ended
+          from (
+            select
+              task.id,
+              ${outcome}->>'status' as outcome,
+              task.record::jsonb->>'endedAt' as ended
+            from durable_task task
+            where ${generation}
+              and task.status = 'terminal'
+              and (
+                ${outcome}->>'status' <> 'completed'
+                or (${outcome}->'result'->>'entryId')::bigint
+                  = any(coalesce(answers.ids, '{}'))
+              )
+            order by task.id desc
+            limit 2
+          ) ended
+        ) run_end on true
+      )
+      select
+        ends.session_id,
+        ends.working,
+        not ends.working
+          and coalesce(ends.last_outcome not in ('completed', 'aborted'), false)
+          as failed,
+        (
+          select min((task.record::jsonb->>'startedAt')::bigint)
+          from durable_task task, (select ends.key, ends.conversation) root
+          where ${generation}
+            and task.id > coalesce(
+              case when ends.working then ends.ids[1] else ends.ids[2] end,
+              0
+            )
+            and (ends.working or task.id <= ends.ids[1])
+        )::text as run_started,
+        case when ends.working then null else ends.last_ended end as run_ended
+      from ends
+    `);
+    return result.rows.map((row) => ({
+      sessionId: row.session_id,
+      working: row.working,
+      failed: row.failed,
+      lastRunStartedAt: toDate(row.run_started),
+      lastRunEndedAt: toDate(row.run_ended),
+    }));
+  }
+
   async close(): Promise<void> {
     const sessions = [...this.#sessions.values()];
     this.#sessions.clear();
@@ -540,4 +651,8 @@ async function* eventBatches(
     for (const batch of queue.splice(0)) batch.delivered();
     await stream.stop();
   }
+}
+
+function toDate(millis: string | null): Date | undefined {
+  return millis === null ? undefined : new Date(Number(millis));
 }

@@ -44,6 +44,10 @@ test.describe("Accessibility", () => {
     ).toBeVisible();
     await expectNoViolations(page);
 
+    await page.goto("/agents");
+    await expect(page.getByRole("table", { name: "Agents" })).toBeVisible();
+    await expectNoViolations(page);
+
     await page.goto("/settings/secrets");
     await page.getByRole("button", { name: "New secret" }).click();
     await expect(

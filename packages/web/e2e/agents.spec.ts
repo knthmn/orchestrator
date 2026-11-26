@@ -61,5 +61,16 @@ test.describe("Agents", () => {
     await page.getByRole("button", { name: "Revive agent" }).click();
     await expect(page.getByLabel("Your message")).toBeVisible();
     await expect(conversation.getByText(`Echo: ${text}`)).toBeVisible();
+
+    await page.goto("/agents");
+    await page.getByLabel("Filter by name, slug or role").fill(name);
+    const row = page
+      .getByRole("table", { name: "Agents" })
+      .getByRole("row")
+      .filter({ hasText: name });
+    await expect(row).toContainText("Idle");
+    await expect(row).toContainText("minute");
+    await row.getByRole("cell", { name: "Medium" }).click();
+    await expect(page.getByRole("heading", { name })).toBeVisible();
   });
 });
