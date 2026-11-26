@@ -180,7 +180,7 @@ function LogEntry({ entry }: { entry: MessageLogEntryDto }) {
     return human === undefined ? name : t`${name} for ${human}`;
   };
   const fromName = partyName(entry.from);
-  const toName = entry.to.name;
+  const toName = entry.to.type === "people" ? t`People` : entry.to.name;
   const long = entry.text.length > LONG_TEXT;
   return (
     <article className="space-y-1 px-4 py-3">

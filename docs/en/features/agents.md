@@ -16,12 +16,12 @@ Agents are named members of the team, managed under Agents (`/agents`). Each age
 
 The system prompt contains the agent's name, slug, role and instructions. Changes apply from the next model request.
 
-## Answers
+## Answers and messages to people
 
-Unless its instructions say otherwise:
-
-- **A person in the dashboard:** the agent answers in full on its desk.
-- **Other turns:** started only by agents, people acting through agents, triggers, integrations or subagent reports. They end with a note of one or two sentences on what the agent did, or that nothing was needed, without repeating what it sent elsewhere.
+- **Work log:** an agent's text output on its desk is its work log. People read it to follow the work, but it is not addressed to anyone.
+- **Messages to people:** anything a person should read, including answers to people, goes through `message_people`. It posts Markdown text of up to 20,000 characters and can quote up to 10 messages, as `send_message` does. Subagents do not have the tool.
+- **On the desk:** a message to people shows as its own "To people" bubble with its time and its quotes collapsed under it, also between the tool calls of a long run.
+- **Unread:** the agent list marks an agent with a message you have not read, with the start of the message. Opening the agent's desk marks it read for you only. Archived agents show no unread.
 
 ## Managing and default agents
 
@@ -61,4 +61,4 @@ Unless its instructions say otherwise:
 
 ## Message log
 
-Messages (`/messages`) lists, newest first, each message that landed on an agent's desk, from any sender, and each final answer. The agent filter matches messages to and from the agent. The log is read from the desk transcripts.
+Messages (`/messages`) lists, newest first, each message that landed on an agent's desk, from any sender, each message to people, from the agent to People, and each final answer. The agent filter matches messages to and from the agent.

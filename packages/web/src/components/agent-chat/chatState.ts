@@ -8,6 +8,7 @@ import type {
   MessageChange,
   SubmissionRecord,
 } from "@earendil-works/pi-durable";
+import * as z from "zod";
 
 import { contentText } from "@/definitions/agentSession.defn";
 import type { AttachmentDto } from "@/definitions/attachment.defn";
@@ -19,8 +20,9 @@ import {
   type DeskQueuedMessage,
   SEND_MESSAGE_TOOL,
   messageBody,
-  type QuotedMessage,
+  QuotedMessage,
 } from "@/definitions/desk.defn";
+import { MESSAGE_PEOPLE_TOOL } from "@/definitions/peopleMessage.defn";
 import {
   SUBAGENT_REPORT_KIND,
   SubagentReportData,
@@ -227,6 +229,15 @@ export type ChatMessage =
       name: string;
       status: "answered" | "failed";
       text: string;
+    }
+  | {
+      role: "people";
+      key: string;
+      text: string;
+      sentAt: string | undefined;
+      quotes: QuotedMessage[];
+      status: "sending" | "sent" | "failed";
+      error: string | undefined;
     };
 
 export type ToolCallStatus = "running" | "done" | "failed" | "stopped";
@@ -306,6 +317,7 @@ export function chatMessages(state: ChatState): ChatMessage[] {
       return [
         assistantMessage(key, model, toolResults),
         ...sentMessages(key, model, toolResults),
+        ...peopleMessages(key, model, toolResults),
       ];
     }
     return [];
@@ -316,7 +328,11 @@ export function chatMessages(state: ChatState): ChatMessage[] {
   return messages.flatMap((message, index): ChatMessage[] => {
     if (message.role !== "assistant") return [message];
     let nextIndex = index + 1;
-    while (messages[nextIndex]?.role === "sent") nextIndex++;
+    while (
+      messages[nextIndex]?.role === "sent" ||
+      messages[nextIndex]?.role === "people"
+    )
+      nextIndex++;
     const next = messages[nextIndex];
     const continued =
       next?.role === "assistant" || (next === undefined && state.running);
@@ -374,7 +390,11 @@ function assistantParts(
       } else {
         parts.push({ type: "text", text: block.text });
       }
-    } else if (block.type === "toolCall" && block.name !== SEND_MESSAGE_TOOL) {
+    } else if (
+      block.type === "toolCall" &&
+      block.name !== SEND_MESSAGE_TOOL &&
+      block.name !== MESSAGE_PEOPLE_TOOL
+    ) {
       const result = toolResults.get(block.id);
       parts.push({
         type: "tool",
@@ -427,6 +447,40 @@ function sentMessages(
     ];
   });
 }
+
+function peopleMessages(
+  key: string,
+  message: AssistantMessage,
+  toolResults: ReadonlyMap<string, ToolResultMessage>,
+): Extract<ChatMessage, { role: "people" }>[] {
+  if (message.stopReason !== "toolUse") return [];
+  return message.content.flatMap((block) => {
+    if (block.type !== "toolCall" || block.name !== MESSAGE_PEOPLE_TOOL) {
+      return [];
+    }
+    const { text } = block.arguments;
+    if (typeof text !== "string") return [];
+    const result = toolResults.get(block.id);
+    const details = PeopleMessageDetails.safeParse(result?.details).data;
+    return [
+      {
+        role: "people",
+        key: `${key}-${block.id}`,
+        text: text.trim(),
+        sentAt:
+          result === undefined
+            ? undefined
+            : new Date(result.timestamp).toISOString(),
+        quotes: details?.quotes ?? [],
+        status:
+          result === undefined ? "sending" : result.isError ? "failed" : "sent",
+        error: result?.isError === true ? messageText(result) : undefined,
+      },
+    ];
+  });
+}
+
+const PeopleMessageDetails = z.object({ quotes: z.array(QuotedMessage) });
 
 function assistantStatus(
   stopReason: AssistantMessage["stopReason"],

@@ -35,7 +35,17 @@ export const AgentDto = z.object({
 });
 export type AgentDto = z.infer<typeof AgentDto>;
 
-export const AgentListDto = z.object({ agents: z.array(AgentDto) });
+export const AgentUnreadDto = z.object({
+  agentId: AgentId,
+  text: z.string(),
+  at: z.date(),
+});
+export type AgentUnreadDto = z.infer<typeof AgentUnreadDto>;
+
+export const AgentListDto = z.object({
+  agents: z.array(AgentDto),
+  unread: z.array(AgentUnreadDto),
+});
 export type AgentListDto = z.infer<typeof AgentListDto>;
 
 export const AgentRef = z.object({ agentId: AgentId });

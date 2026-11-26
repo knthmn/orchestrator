@@ -64,6 +64,7 @@ export function AgentChat({
   userId,
   archived = false,
   reviveAction,
+  onPeopleMessage,
 }: {
   agentId: string;
   agentName: string;
@@ -71,6 +72,7 @@ export function AgentChat({
   userId: string;
   archived?: boolean;
   reviveAction?: ReactNode;
+  onPeopleMessage?: () => void;
 }) {
   const { t } = useLingui();
   const chat = useDeskChat(agentId, userId);
@@ -82,6 +84,20 @@ export function AgentChat({
   const [stopFailed, setStopFailed] = useState(false);
   const queryClient = useQueryClient();
   const entryCount = chat.state.entries.length;
+  const peopleCount = messages.filter(
+    (message) => message.role === "people" && message.status === "sent",
+  ).length;
+  const seenPeopleCount = useRef<number | undefined>(undefined);
+  useEffect(() => {
+    if (!chat.state.loaded) return;
+    if (
+      seenPeopleCount.current !== undefined &&
+      peopleCount > seenPeopleCount.current
+    ) {
+      onPeopleMessage?.();
+    }
+    seenPeopleCount.current = peopleCount;
+  }, [peopleCount, chat.state.loaded, onPeopleMessage]);
   useEffect(() => {
     void queryClient.invalidateQueries({
       queryKey: orpc.desks.subagents.queryKey({ input: { agentId } }),

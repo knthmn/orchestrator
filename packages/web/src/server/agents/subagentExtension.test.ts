@@ -484,6 +484,7 @@ describe("subagent tool", () => {
       ...MEMORY_WRITE_TOOLS,
       "list_agents",
       "send_message",
+      "message_people",
       "create_agent",
       "update_agent",
       "archive_agent",

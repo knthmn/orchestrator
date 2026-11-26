@@ -109,18 +109,60 @@ const deskMessage = (id: number, text: string): EntryRecord => ({
   model: [{ role: "user", content: text, timestamp: 0 }],
 });
 
-function renderChat() {
+function renderChat(onPeopleMessage: () => void = () => {}) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   return render(
     <QueryClientProvider client={queryClient}>
       <ComponentTestingProvider>
-        <AgentChat agentId={LEAD_ID} agentName="Lead" userId="user-1" />
+        <AgentChat
+          agentId={LEAD_ID}
+          agentName="Lead"
+          userId="user-1"
+          onPeopleMessage={onPeopleMessage}
+        />
       </ComponentTestingProvider>
     </QueryClientProvider>,
   );
 }
+
+const peopleTurn = (id: number, text: string): EntryRecord[] => [
+  {
+    id: id as EntryRecord["id"],
+    conversationId: 1 as EntryRecord["conversationId"],
+    kind: "pi.assistant",
+    model: [
+      {
+        ...answer(""),
+        content: [
+          {
+            type: "toolCall",
+            id: `call-${String(id)}`,
+            name: "message_people",
+            arguments: { text },
+          },
+        ],
+        stopReason: "toolUse",
+      },
+    ],
+  },
+  {
+    id: (id + 1) as EntryRecord["id"],
+    conversationId: 1 as EntryRecord["conversationId"],
+    kind: "pi.tool-result",
+    model: [
+      {
+        role: "toolResult",
+        toolCallId: `call-${String(id)}`,
+        toolName: "message_people",
+        content: [{ type: "text", text: "Posted." }],
+        isError: false,
+        timestamp: 0,
+      },
+    ],
+  },
+];
 
 describe("AgentChat", () => {
   let stream: ReturnType<typeof eventStream>;
@@ -683,6 +725,26 @@ describe("AgentChat", () => {
       ),
     ).toBeVisible();
   });
+  it("reports a new message to people that arrives after the chat loaded, not the ones it loaded with", async () => {
+    const onPeopleMessage = vi.fn();
+    renderChat(onPeopleMessage);
+    stream.push([snapshot(peopleTurn(1, "first result"))]);
+    await screen.findByText("first result");
+    expect(onPeopleMessage).not.toHaveBeenCalled();
+
+    const [call, result] = peopleTurn(3, "second result") as [
+      EntryRecord,
+      EntryRecord,
+    ];
+    stream.push([
+      { type: "message_end", entry: call },
+      { type: "message_end", entry: result },
+    ]);
+    await screen.findByText("second result");
+
+    expect(onPeopleMessage).toHaveBeenCalledTimes(1);
+  });
+
   it("shows the messages an agent quoted, with their senders", async () => {
     const user = userEvent.setup();
     const bobId = "0b0b0b0b-8b86-4011-b42d-00c04fc964ff";

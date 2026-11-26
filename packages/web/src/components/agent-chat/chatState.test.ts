@@ -478,6 +478,114 @@ describe("chat state", () => {
       { from: bob },
     ]);
   });
+  it("shows messages to people on their own, also between tool calls of one run", () => {
+    const toolResult = (
+      id: number,
+      callId: string,
+      isError = false,
+    ): EntryRecord => ({
+      id: id as EntryRecord["id"],
+      conversationId: 1 as EntryRecord["conversationId"],
+      kind: "pi.tool-result",
+      model: [
+        {
+          role: "toolResult",
+          toolCallId: callId,
+          toolName: "message_people",
+          content: [
+            { type: "text", text: isError ? "m9: no such message" : "Posted." },
+          ],
+          ...(isError
+            ? {}
+            : {
+                details: {
+                  quotes: [
+                    {
+                      id: "m3",
+                      from: { type: "user", userId: "u1", name: "Ann" },
+                      sentAt: "2026-11-20T09:15:00.000Z",
+                      text: "Is it done?",
+                    },
+                  ],
+                },
+              }),
+          isError,
+          timestamp: Date.parse("2026-11-20T09:42:00.000Z"),
+        },
+      ],
+    });
+    const state = applyBatch(loaded, [
+      {
+        type: "message_end",
+        entry: assistantEntry(
+          1,
+          assistant(
+            [
+              {
+                type: "toolCall",
+                id: "c1",
+                name: "bash",
+                arguments: { command: "ls" },
+              },
+              {
+                type: "toolCall",
+                id: "c2",
+                name: "message_people",
+                arguments: { text: " Halfway there. ", quote: ["m3"] },
+              },
+            ],
+            "toolUse",
+          ),
+        ),
+      },
+      { type: "message_end", entry: toolResult(2, "c2") },
+      {
+        type: "message_end",
+        entry: assistantEntry(
+          3,
+          assistant(
+            [
+              {
+                type: "toolCall",
+                id: "c3",
+                name: "message_people",
+                arguments: { text: "see m9", quote: ["m9"] },
+              },
+            ],
+            "toolUse",
+          ),
+        ),
+      },
+      { type: "message_end", entry: toolResult(4, "c3", true) },
+      {
+        type: "message_end",
+        entry: assistantEntry(5, assistant(textBlock("Done."), "stop")),
+      },
+    ]);
+
+    const messages = chatMessages(state);
+    expect(messages.map((message) => message.role)).toEqual([
+      "assistant",
+      "people",
+      "assistant",
+      "people",
+      "assistant",
+    ]);
+    expect(messages[0]).toMatchObject({
+      parts: [{ type: "tool", name: "bash" }],
+    });
+    expect(messages[1]).toMatchObject({
+      text: "Halfway there.",
+      sentAt: "2026-11-20T09:42:00.000Z",
+      quotes: [{ id: "m3", text: "Is it done?" }],
+      status: "sent",
+    });
+    expect(messages[3]).toMatchObject({
+      status: "failed",
+      error: "m9: no such message",
+    });
+  });
+
   it("shows tool calls in order with their running, done and failed states", () => {
     const toolResult = (
       id: number,

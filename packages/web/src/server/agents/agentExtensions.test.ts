@@ -369,6 +369,50 @@ describe("agent tools", () => {
     );
   });
 
+  it("posts messages to people and refuses quotes the agent cannot read", async () => {
+    const cradle = newProcess();
+    const alice = await newAgent(cradle, "Alice", "Plans work");
+    const bob = await newAgent(cradle, "Bob", "Reviews code");
+    await cradle.desks.send(bob.id, {
+      content: "private to bob",
+      requestId: "private",
+      from,
+    });
+    const [privateRow] = await cradle.database
+      .select()
+      .from(deskMessageTable)
+      .where(eq(deskMessageTable.requestId, "private"));
+    script.set("report", [
+      {
+        name: "message_people",
+        arguments: { text: "  The build is fixed.  " },
+      },
+    ]);
+    script.set("peek", [
+      {
+        name: "message_people",
+        arguments: {
+          text: "see this",
+          quote: [formatMessageId(privateRow?.id ?? 0)],
+        },
+      },
+    ]);
+
+    await ask(cradle, alice.id, "report");
+    await ask(cradle, alice.id, "peek");
+
+    const latest = await cradle.peopleMessages.latest();
+    expect(latest).toEqual([
+      expect.objectContaining({
+        agentId: alice.id,
+        text: "The build is fixed.",
+      }),
+    ]);
+    expect(toolResults[0]).toBe("Posted. People see it on your desk.");
+    expect(toolResults[1]).toContain("you cannot read it");
+    expect(offeredTools(endpoint.bodies.at(-1))).toContain("message_people");
+  });
+
   it("forwards quoted messages and refuses quotes the sender cannot read", async () => {
     const cradle = newProcess();
     const alice = await newAgent(cradle, "Alice");

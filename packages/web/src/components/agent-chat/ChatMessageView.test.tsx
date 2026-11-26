@@ -34,6 +34,63 @@ describe("ChatMessageView", () => {
     expect(screen.queryByRole("img")).toBeNull();
   });
 
+  it("shows a message to people apart from the log, with what it quotes", () => {
+    render(
+      <ComponentTestingProvider>
+        <ChatMessageView
+          agentLabel="Implementer"
+          message={{
+            role: "people",
+            key: "entry-1-c1",
+            text: "The build is **fixed**.",
+            sentAt: "2026-11-20T09:42:00.000Z",
+            quotes: [
+              {
+                id: "m3",
+                from: { type: "user", userId: "u1", name: "Ann" },
+                sentAt: "2026-11-20T09:15:00.000Z",
+                text: "Is the build fixed?",
+              },
+            ],
+            status: "sent",
+            error: undefined,
+          }}
+        />
+      </ComponentTestingProvider>,
+    );
+
+    const message = screen.getByRole("article", {
+      name: "Message to people from Implementer",
+    });
+    expect(message).toHaveTextContent("To people");
+    expect(within(message).getByText("fixed").tagName).toBe("STRONG");
+    expect(message).toHaveTextContent("2026");
+    expect(within(message).getByText("Quotes 1 message")).toBeVisible();
+    expect(within(message).getByText("Is the build fixed?")).not.toBeVisible();
+  });
+
+  it("says why a message to people was not posted", () => {
+    render(
+      <ComponentTestingProvider>
+        <ChatMessageView
+          agentLabel="Implementer"
+          message={{
+            role: "people",
+            key: "entry-1-c1",
+            text: "see m9",
+            sentAt: undefined,
+            quotes: [],
+            status: "failed",
+            error: "m9: no such message",
+          }}
+        />
+      </ComponentTestingProvider>,
+    );
+
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByText("Not posted: m9: no such message")).toBeVisible();
+  });
+
   it("does not ask to resend a failed answer in a transcript", () => {
     render(
       <ComponentTestingProvider>

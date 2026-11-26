@@ -418,16 +418,15 @@ describe("AgentService", () => {
       expect(prompt).toContain(
         "You belong to the scope Organization (@organization).",
       );
+      expect(prompt).toContain("Your text output here is your work log");
       expect(prompt).toContain(
-        "Unless your instructions say otherwise: when a message from a person in the dashboard is among the messages since your last answer, answer that person here in full.",
+        "Answer a comment or review from Notion or GitHub in that place, with its tools.",
       );
       expect(prompt).toContain(
-        "Its first line names only the person, such as [message m42 from Ann].",
+        "Anything a person should read, including answers to people, goes through message_people",
       );
-      expect(prompt).toContain("neither are quoted messages");
-      expect(prompt).toContain("without repeating what you sent elsewhere");
       expect(prompt).toContain(
-        "end the turn with a note of one or two sentences",
+        "has a first line that names only the person, such as [message m42 from Ann]",
       );
       expect(prompt).toContain("The read-only docs in /docs describe the app");
       expect(prompt).toContain("(/docs/features/agents.md): ");

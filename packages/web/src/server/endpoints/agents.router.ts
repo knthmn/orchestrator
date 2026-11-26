@@ -27,9 +27,36 @@ export const agentsRouter = {
   list: authenticatedProcedure
     .output(AgentListDto)
     .handler(async ({ context }) => {
-      const { agents } = context.cradle;
+      const { agents, peopleMessages } = context.cradle;
       await agents.seed();
-      return { agents: (await agents.listAll()).map(toAgentDto) };
+      const [all, latest, read] = await Promise.all([
+        agents.listAll(),
+        peopleMessages.latest(),
+        peopleMessages.readTimes(context.user.id),
+      ]);
+      return {
+        agents: all.map(toAgentDto),
+        unread: latest
+          .filter((message) => {
+            const readAt = read.get(message.agentId);
+            return readAt === undefined || readAt < message.at;
+          })
+          .map((message) => ({
+            agentId: message.agentId,
+            text: message.text,
+            at: message.at,
+          })),
+      };
+    }),
+  markRead: authenticatedProcedure
+    .errors(agentErrors)
+    .input(AgentRef)
+    .handler(async ({ context, input, errors }) => {
+      unwrapOrThrowORPC(await context.cradle.agents.get(input.agentId), errors);
+      await context.cradle.peopleMessages.markRead(
+        context.user.id,
+        input.agentId,
+      );
     }),
   get: authenticatedProcedure
     .errors(agentErrors)

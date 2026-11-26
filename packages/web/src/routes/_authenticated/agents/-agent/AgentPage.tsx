@@ -9,7 +9,7 @@ import {
   PencilIcon,
   WorkflowIcon,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { AgentChat } from "@/components/agent-chat/AgentChat";
 import {
@@ -46,7 +46,7 @@ import {
 import type { AgentDto } from "@/definitions/agent.defn";
 import { useTierLabels } from "@/hooks/useTierLabels";
 import { authClient } from "@/lib/authClient";
-import { orpc } from "@/lib/orpc";
+import { client, orpc } from "@/lib/orpc";
 
 import { AgentDialog } from "./AgentDialog";
 
@@ -92,6 +92,7 @@ export function AgentPage({
   );
   const revive = useMutation(orpc.agents.revive.mutationOptions({ onSuccess }));
 
+  const markRead = useMarkRead(agent.id, archived);
   const subagentsQuery = useSubagents(agent.id);
   const subagents = subagentsQuery.data?.subagents ?? [];
   const current = subagents.find((item) => item.conversationId === subagent);
@@ -312,6 +313,7 @@ export function AgentPage({
               userId={authState?.user.id ?? ""}
               archived={archived}
               reviveAction={reviveButton}
+              onPeopleMessage={markRead}
             />
           </div>
           {subagent === undefined ? null : current === undefined ? (
@@ -414,3 +416,33 @@ export function AgentPage({
     </div>
   );
 }
+
+function useMarkRead(agentId: string, archived: boolean) {
+  const queryClient = useQueryClient();
+  const mark = useCallback(() => {
+    if (archived) return;
+    void client.agents
+      .markRead({ agentId })
+      .then(() =>
+        queryClient.invalidateQueries({ queryKey: orpc.agents.list.key() }),
+      )
+      .catch(() => undefined);
+  }, [agentId, archived, queryClient]);
+  const markVisible = useCallback(() => {
+    if (document.visibilityState === "visible") mark();
+  }, [mark]);
+  useEffect(() => {
+    if (archived) return;
+    markVisible();
+    const timer = setInterval(markVisible, MARK_READ_MS);
+    document.addEventListener("visibilitychange", markVisible);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", markVisible);
+      markVisible();
+    };
+  }, [archived, markVisible]);
+  return markVisible;
+}
+
+const MARK_READ_MS = 15_000;

@@ -1,4 +1,4 @@
-import { isNotNull } from "drizzle-orm";
+import { eq, isNotNull } from "drizzle-orm";
 import {
   afterAll,
   afterEach,
@@ -11,6 +11,7 @@ import {
 import type { Cradle } from "@/server/cradle";
 import { agentTable } from "@/server/database/agent.schema";
 import { userTable } from "@/server/database/auth.schema";
+import { deskMessageTable } from "@/server/database/message.schema";
 import { newAgentProcess } from "@/server/testAgents";
 import {
   chatMessages,
@@ -160,6 +161,110 @@ describe("MessageLogService", () => {
       agentId: reviewer.id,
     });
     expect(log.next).toBeNull();
+  });
+
+  it("reads the time of the latest message to people as stored, in any server time zone", async () => {
+    const cradle = newProcess();
+    const { web, reviewer } = await twoAgents(cradle);
+    const posted = (
+      await cradle.peopleMessages.post(web.id, {
+        text: "Done.",
+        quotes: [],
+        requestId: "tz",
+      })
+    )._unsafeUnwrap();
+    await ask(cradle, reviewer.id, "only plain text, no message to people");
+    const zone = process.env["TZ"];
+    process.env["TZ"] = "America/New_York";
+    try {
+      const latest = await cradle.peopleMessages.latest();
+
+      expect(latest.map((item) => item.agentId)).toEqual([web.id]);
+      expect(latest[0]?.at.getTime()).toBe(posted.sentAt.getTime());
+    } finally {
+      if (zone === undefined) delete process.env["TZ"];
+      else process.env["TZ"] = zone;
+    }
+  });
+
+  it("lists messages to people from the agent to People", async () => {
+    const cradle = newProcess();
+    const { web, reviewer } = await twoAgents(cradle);
+    await cradle.peopleMessages.post(web.id, {
+      text: "The build is fixed.",
+      quotes: [],
+      requestId: "r1",
+    });
+    await cradle.peopleMessages.post(reviewer.id, {
+      text: "Reviewed.",
+      quotes: [],
+      requestId: "r2",
+    });
+
+    const all = await cradle.messageLog.list({ limit: 50 });
+    const filtered = await cradle.messageLog.list({
+      agentId: web.id,
+      limit: 50,
+    });
+
+    expect(
+      all.entries.map((entry) => [entry.from.name, entry.to.type, entry.text]),
+    ).toEqual([
+      ["Reviewer", "people", "Reviewed."],
+      ["Web Dev", "people", "The build is fixed."],
+    ]);
+    expect(filtered.entries.map((entry) => entry.text)).toEqual([
+      "The build is fixed.",
+    ]);
+  });
+
+  it("keeps a message to people with a NUL and shows what it quotes", async () => {
+    const cradle = newProcess();
+    const { web } = await twoAgents(cradle);
+    await ask(cradle, web.id, "fix the build");
+    const [asked] = await cradle.database
+      .select()
+      .from(deskMessageTable)
+      .where(eq(deskMessageTable.recipientAgentId, web.id));
+    await cradle.peopleMessages.post(web.id, {
+      text: "done\u0000here",
+      quotes: [asked?.id ?? 0],
+      requestId: "nul",
+    });
+
+    const log = await cradle.messageLog.list({ limit: 50 });
+    const posted = log.entries.find((entry) => entry.to.type === "people");
+
+    expect(posted?.text).toBe("done\u0000here");
+    expect(
+      posted?.quotes.map((quote) => [quote.from.name, quote.text]),
+    ).toEqual([["Ann", "fix the build"]]);
+  });
+
+  it("posts a message to people that quotes a desk message with a NUL", async () => {
+    const cradle = newProcess();
+    const { web } = await twoAgents(cradle);
+    await ask(cradle, web.id, "c\u0000d");
+    const [asked] = await cradle.database
+      .select()
+      .from(deskMessageTable)
+      .where(eq(deskMessageTable.recipientAgentId, web.id));
+
+    const posted = await cradle.peopleMessages.post(web.id, {
+      text: "quoting it",
+      quotes: [asked?.id ?? 0],
+      requestId: "quote-nul",
+    });
+    const log = await cradle.messageLog.list({ limit: 50 });
+
+    expect(posted._unsafeUnwrap().quotes.map((quote) => quote.text)).toEqual([
+      "c\u0000d",
+    ]);
+    expect(
+      log.entries
+        .find((entry) => entry.to.type === "people")
+        ?.quotes.map((quote) => quote.text),
+    ).toEqual(["c\u0000d"]);
   });
 
   it("shows a trigger as the sender of its messages", async () => {

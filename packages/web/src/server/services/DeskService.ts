@@ -196,6 +196,14 @@ export class DeskService {
     return existing;
   }
 
+  async quotesFor(ids: number[]): Promise<QuotedMessage[]> {
+    return ids.length === 0 ? [] : this.#quotes(ids);
+  }
+
+  async unreadableQuotes(agentId: string, ids: number[]): Promise<number[]> {
+    return ids.length === 0 ? [] : this.#unreadable(agentId, ids);
+  }
+
   async #unreadable(agentId: string, ids: number[]): Promise<number[]> {
     const result = await this.deps.database.execute<{ id: string | number }>(
       sql`

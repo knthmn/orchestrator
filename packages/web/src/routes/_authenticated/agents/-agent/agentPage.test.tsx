@@ -17,7 +17,8 @@ const fake = vi.hoisted(() => ({
       update: vi.fn(),
       archive: vi.fn(),
       revive: vi.fn(),
-      list: vi.fn(() => Promise.resolve({ agents: [] })),
+      markRead: vi.fn(() => Promise.resolve(null)),
+      list: vi.fn(() => Promise.resolve({ agents: [], unread: [] })),
     },
     scopes: {
       list: vi.fn(() =>
@@ -230,6 +231,61 @@ describe("AgentPage", () => {
       { agentId: agent.id },
       expect.anything(),
     );
+  });
+
+  it("marks the desk as read when it opens", async () => {
+    fake.client.agents.markRead.mockResolvedValue(null);
+    renderWithClient(<AgentPage agent={agent} />);
+
+    await vi.waitFor(() => {
+      expect(fake.client.agents.markRead).toHaveBeenCalledWith({
+        agentId: agent.id,
+      });
+    });
+  });
+
+  it("marks the desk as read again when the user leaves it", async () => {
+    fake.client.agents.markRead.mockResolvedValue(null);
+    const view = renderWithClient(<AgentPage agent={agent} />);
+    await vi.waitFor(() => {
+      expect(fake.client.agents.markRead).toHaveBeenCalledTimes(1);
+    });
+
+    view.unmount();
+
+    expect(fake.client.agents.markRead).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not mark the desk as read while the tab is hidden", async () => {
+    fake.client.agents.markRead.mockResolvedValue(null);
+    const visibility = vi
+      .spyOn(document, "visibilityState", "get")
+      .mockReturnValue("hidden");
+    const view = renderWithClient(<AgentPage agent={agent} />);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    view.unmount();
+    visibility.mockRestore();
+
+    expect(fake.client.agents.markRead).not.toHaveBeenCalled();
+  });
+
+  it("does not mark an archived agent's desk as read", async () => {
+    fake.client.agents.markRead.mockResolvedValue(null);
+    const active = { ...agent, id: "6f9619ff-8b86-4011-b42d-00c04fc964aa" };
+    const archivedView = renderWithClient(
+      <AgentPage agent={{ ...agent, archivedAt: new Date(0) }} />,
+    );
+    renderWithClient(<AgentPage agent={active} />);
+
+    await vi.waitFor(() => {
+      expect(fake.client.agents.markRead).toHaveBeenCalledWith({
+        agentId: active.id,
+      });
+    });
+    archivedView.unmount();
+    expect(fake.client.agents.markRead).not.toHaveBeenCalledWith({
+      agentId: agent.id,
+    });
   });
 
   it("shows the agent's details in the header", () => {
