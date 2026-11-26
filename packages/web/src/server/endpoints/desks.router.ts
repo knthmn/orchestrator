@@ -40,6 +40,7 @@ export const desksRouter = {
           content: input.content,
           requestId: input.requestId,
           attachmentIds: input.attachmentIds,
+          delivery: input.delivery,
           from: {
             type: "user",
             userId: context.user.id,

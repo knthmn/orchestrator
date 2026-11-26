@@ -74,12 +74,15 @@ test.describe("Chat with the lead", () => {
 
     await send(page, first);
     await expect(conversation.getByText(`Partial for ${first}`)).toBeVisible();
-    await send(page, second);
+    await page.getByLabel("Your message").fill(second);
+    await page
+      .getByRole("button", { name: "Queue for after this answer" })
+      .click();
     await expect(
       conversation
         .getByRole("listitem")
         .filter({ hasText: second })
-        .getByText("Queued as a follow-up. It is sent when this answer ends."),
+        .getByText("Queued as a follow-up"),
     ).toBeVisible();
     holds.shift()?.();
 
@@ -87,11 +90,7 @@ test.describe("Chat with the lead", () => {
       conversation.getByText(`Partial for ${first} and the rest`),
     ).toBeVisible();
     await expect(conversation.getByText(`Echo: ${second}`)).toBeVisible();
-    await expect(
-      page.getByText(
-        "Queued as a follow-up. It is sent when this answer ends.",
-      ),
-    ).toBeHidden();
+    await expect(page.getByText("Queued as a follow-up")).toBeHidden();
   });
 
   test("stops an answer and puts a waiting message back", async ({ page }) => {
@@ -107,7 +106,7 @@ test.describe("Chat with the lead", () => {
       conversation
         .getByRole("listitem")
         .filter({ hasText: waiting })
-        .getByText("Queued as a follow-up. It is sent when this answer ends."),
+        .getByText("Sent after the current step"),
     ).toBeVisible();
     await page.getByRole("button", { name: "Stop answer" }).click();
 

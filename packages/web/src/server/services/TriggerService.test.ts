@@ -218,6 +218,7 @@ describe("TriggerService", () => {
           from: { type: "trigger", triggerId: created.id, name: "remind" },
         }),
       ]);
+      expect(fake.sent[0]?.delivery).toBeUndefined();
       expect((await triggers.get(created.id)).isErr()).toBe(true);
       const [row] = await getContainer()
         .cradle.database.select()
@@ -380,6 +381,7 @@ describe("TriggerService", () => {
         {
           submissionId: 1,
           text: "waiting",
+          delivery: "steer",
           data: {
             from: { type: "trigger", triggerId: created.id, name: "daily" },
             sentAt: new Date().toISOString(),
@@ -554,6 +556,7 @@ describe("TriggerService", () => {
         {
           submissionId: 1,
           text: "waiting",
+          delivery: "steer",
           data: {
             from: { type: "trigger", triggerId: created.id, name: "daily" },
             sentAt: new Date().toISOString(),

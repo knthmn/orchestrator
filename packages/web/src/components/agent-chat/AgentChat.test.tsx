@@ -190,6 +190,7 @@ describe("AgentChat", () => {
       content: "hello",
       requestId: expect.any(String) as string,
       attachmentIds: [],
+      delivery: "steer",
     });
     expect(screen.getByLabelText("Your message")).toHaveValue("");
     const conversation = screen.getByRole("list", { name: "Conversation" });
@@ -283,6 +284,7 @@ describe("AgentChat", () => {
         "11111111-1111-4111-8111-111111111111",
         "22222222-2222-4222-8222-222222222222",
       ],
+      delivery: "steer",
     });
     expect(screen.queryByRole("list", { name: "Files to send" })).toBeNull();
     const conversation = screen.getByRole("list", { name: "Conversation" });
@@ -358,15 +360,138 @@ describe("AgentChat", () => {
     }
   });
 
-  it("asks for a follow-up while an answer runs", async () => {
+  it("offers to steer or queue only while an answer runs", async () => {
     renderChat();
     stream.push([snapshot()]);
     expect(await screen.findByPlaceholderText("Message Lead")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Send" })).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: "Queue for after this answer" }),
+    ).toBeNull();
 
     stream.push([snapshot([deskMessage(7, "one")], true)]);
 
     expect(
-      await screen.findByPlaceholderText("Add a follow-up message"),
+      await screen.findByPlaceholderText(
+        "Message Lead. It reads it after its current step.",
+      ),
+    ).toBeVisible();
+    expect(
+      screen.getByRole("button", {
+        name: "Send now, read after the current step",
+      }),
+    ).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: "Queue for after this answer" }),
+    ).toBeVisible();
+  });
+
+  it("steers with Enter and queues a follow-up with the queue button", async () => {
+    const user = userEvent.setup();
+    api.send.mockResolvedValue({ submissionId: 10 });
+    renderChat();
+    stream.push([snapshot([deskMessage(7, "one")], true)]);
+    const composer = await screen.findByLabelText("Your message");
+
+    await user.type(composer, "use tmp{Enter}");
+    await user.type(composer, "then open a PR");
+    await user.click(
+      screen.getByRole("button", { name: "Queue for after this answer" }),
+    );
+
+    expect(api.send).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ content: "use tmp", delivery: "steer" }),
+    );
+    expect(api.send).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        content: "then open a PR",
+        delivery: "followUp",
+      }),
+    );
+    expect(composer).toHaveValue("");
+    expect(composer).toHaveFocus();
+  });
+
+  it("moves focus to the message field when the answer ends under the queue button", async () => {
+    renderChat();
+    stream.push([snapshot([deskMessage(7, "one")], true)]);
+    const queue = await screen.findByRole("button", {
+      name: "Queue for after this answer",
+    });
+    queue.focus();
+    expect(queue).toHaveFocus();
+
+    stream.push([{ type: "run_end", inputs: [] }]);
+
+    await vi.waitFor(() => {
+      expect(screen.getByLabelText("Your message")).toHaveFocus();
+    });
+    expect(
+      screen.queryByRole("button", { name: "Queue for after this answer" }),
+    ).toBeNull();
+  });
+
+  it("leaves focus alone when the answer ends after the user moved away", async () => {
+    renderChat();
+    stream.push([snapshot([deskMessage(7, "one")], true)]);
+    const queue = await screen.findByRole("button", {
+      name: "Queue for after this answer",
+    });
+    queue.focus();
+    queue.blur();
+
+    stream.push([{ type: "run_end", inputs: [] }]);
+
+    await vi.waitFor(() => {
+      expect(
+        screen.queryByRole("button", { name: "Queue for after this answer" }),
+      ).toBeNull();
+    });
+    expect(screen.getByLabelText("Your message")).not.toHaveFocus();
+  });
+
+  it("shows the spinner on the button that sent the pending message", async () => {
+    const user = userEvent.setup();
+    api.send.mockReturnValue(new Promise(() => {}));
+    renderChat();
+    stream.push([snapshot([deskMessage(7, "one")], true)]);
+    await user.type(await screen.findByLabelText("Your message"), "later");
+
+    await user.click(
+      screen.getByRole("button", { name: "Queue for after this answer" }),
+    );
+
+    expect(
+      screen.getByRole("button", { name: "Queue for after this answer" }),
+    ).toHaveAttribute("aria-busy", "true");
+    expect(
+      screen.getByRole("button", {
+        name: "Send now, read after the current step",
+      }),
+    ).not.toHaveAttribute("aria-busy", "true");
+  });
+
+  it("says how each waiting message is delivered", async () => {
+    renderChat();
+    stream.push([
+      snapshot([deskMessage(7, "one")], true),
+      {
+        type: "queue",
+        items: [
+          { submissionId: 10, text: "use tmp", delivery: "steer" },
+          { submissionId: 11, text: "then open a PR", delivery: "followUp" },
+        ],
+      },
+    ]);
+    const conversation = screen.getByRole("list", { name: "Conversation" });
+
+    expect(
+      await within(conversation).findByText("Sent after the current step"),
+    ).toBeVisible();
+    expect(
+      within(conversation).getByText("Queued as a follow-up"),
     ).toBeVisible();
   });
 
@@ -387,14 +512,12 @@ describe("AgentChat", () => {
       snapshot([deskMessage(7, "one")], true),
       {
         type: "queue",
-        items: [{ submissionId: 10, text: "two" }],
+        items: [{ submissionId: 10, text: "two", delivery: "followUp" }],
       },
     ]);
     const conversation = screen.getByRole("list", { name: "Conversation" });
     expect(
-      await within(conversation).findByText(
-        "Queued as a follow-up. It is sent when this answer ends.",
-      ),
+      await within(conversation).findByText("Queued as a follow-up"),
     ).toBeVisible();
     await user.type(screen.getByLabelText("Your message"), "draft");
 
@@ -418,13 +541,14 @@ describe("AgentChat", () => {
       expect(api.send).toHaveBeenCalled();
     });
     stream.push([
-      { type: "queue", items: [{ submissionId: 10, text: "two" }] },
+      {
+        type: "queue",
+        items: [{ submissionId: 10, text: "two", delivery: "followUp" }],
+      },
     ]);
 
     expect(
-      await within(conversation).findByText(
-        "Queued as a follow-up. It is sent when this answer ends.",
-      ),
+      await within(conversation).findByText("Queued as a follow-up"),
     ).toBeVisible();
     expect(within(conversation).getAllByText("two")).toHaveLength(1);
     expect(within(conversation).queryByText("Sending")).toBeNull();
@@ -440,6 +564,7 @@ describe("AgentChat", () => {
           {
             submissionId: 10,
             text: "please merge",
+            delivery: "followUp",
             data: {
               id: "m9",
               from: {
@@ -462,11 +587,7 @@ describe("AgentChat", () => {
       name: "Message from external user mallory (42) via github",
     });
     expect(within(message).getByText("please merge")).toBeVisible();
-    expect(
-      within(message).getByText(
-        "Queued as a follow-up. It is sent when this answer ends.",
-      ),
-    ).toBeVisible();
+    expect(within(message).getByText("Queued as a follow-up")).toBeVisible();
   });
 
   it("connects again after the stream ends and starts from the new snapshot", async () => {
@@ -628,6 +749,25 @@ describe("AgentChat", () => {
     expect(second[0].requestId).toBe(first[0].requestId);
     expect(await screen.findByText("Sending")).toBeVisible();
   });
+
+  it("sends a failed follow-up again as a follow-up", async () => {
+    const user = userEvent.setup();
+    api.send.mockRejectedValueOnce(new Error("offline"));
+    api.send.mockResolvedValueOnce({ submissionId: 8 });
+    renderChat();
+    stream.push([snapshot([deskMessage(7, "one")], true)]);
+
+    await user.type(await screen.findByLabelText("Your message"), "later");
+    await user.click(
+      screen.getByRole("button", { name: "Queue for after this answer" }),
+    );
+    await user.click(await screen.findByRole("button", { name: "Send again" }));
+
+    expect(api.send).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ content: "later", delivery: "followUp" }),
+    );
+  });
   it("shows messages from agents collapsed and the messages it sent", async () => {
     const user = userEvent.setup();
     const bobId = "0b0b0b0b-8b86-4011-b42d-00c04fc964ff";
@@ -688,6 +828,7 @@ describe("AgentChat", () => {
           {
             submissionId: 9,
             text: "one more thing",
+            delivery: "followUp",
             data: {
               from: { type: "agent", agentId: bobId, slug: "bob", name: "Bob" },
               sentAt: "2026-10-31T10:01:00.000Z",
@@ -719,11 +860,7 @@ describe("AgentChat", () => {
     expect(within(received).getByText(/second line/)).not.toBeVisible();
     await user.click(within(received).getByText("looks good"));
     expect(within(received).getByText(/second line/)).toBeVisible();
-    expect(
-      within(waiting).getByText(
-        "Queued as a follow-up. It is sent when this answer ends.",
-      ),
-    ).toBeVisible();
+    expect(within(waiting).getByText("Queued as a follow-up")).toBeVisible();
   });
   it("reports a new message to people that arrives after the chat loaded, not the ones it loaded with", async () => {
     const onPeopleMessage = vi.fn();

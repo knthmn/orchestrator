@@ -168,7 +168,7 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
   const sendMessage = defineTool({
     name: SEND_MESSAGE_TOOL,
     description:
-      "Send a message to another agent's desk. It handles the message at its next turn. Give either to, an agent's slug, or scope, a scope's slug: a message to a scope reaches its default agent. To reply to a message from an agent, send a message to its slug. A reply, if any, arrives on your desk as a new message. To pass on messages you have seen, list their ids in quote: the recipient gets them unchanged, each with its original sender.",
+      "Send a message to another agent's desk. It reads the message after its current step, or at once if it is idle. Give either to, an agent's slug, or scope, a scope's slug: a message to a scope reaches its default agent. To reply to a message from an agent, send a message to its slug. A reply, if any, arrives on your desk as a new message. To pass on messages you have seen, list their ids in quote: the recipient gets them unchanged, each with its original sender.",
     parameters: Type.Object({
       to: Type.Optional(agentRef),
       scope: Type.Optional(

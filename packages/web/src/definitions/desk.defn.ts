@@ -5,6 +5,7 @@ import { AgentId } from "@/definitions/agent.defn";
 import {
   AGENT_MESSAGE_MAX_LENGTH,
   AgentSessionSendDto,
+  type InputDelivery,
 } from "@/definitions/agentSession.defn";
 import {
   ATTACHMENTS_PER_MESSAGE,
@@ -95,8 +96,15 @@ function withoutPrefix(text: string, prefix: string | undefined): string {
 export const DeskRef = z.object({ agentId: AgentId });
 export type DeskRef = z.infer<typeof DeskRef>;
 
+export const DeskDelivery = z.enum([
+  "steer",
+  "followUp",
+]) satisfies z.ZodType<InputDelivery>;
+export type DeskDelivery = z.infer<typeof DeskDelivery>;
+
 export const DeskSendInput = DeskRef.extend({
   content: z.string().trim().max(AGENT_MESSAGE_MAX_LENGTH),
+  delivery: DeskDelivery.default("steer"),
   requestId: z.string().min(1).max(200),
   attachmentIds: z
     .array(AttachmentId)
@@ -114,10 +122,11 @@ export type DeskSendInput = z.infer<typeof DeskSendInput>;
 export const DeskSendDto = AgentSessionSendDto;
 export type DeskSendDto = z.infer<typeof DeskSendDto>;
 
-/** A message that waits on the desk for the agent's next turn. */
+/** A message that waits on the desk until the agent reads it. */
 export const DeskQueuedMessage = z.object({
   submissionId: z.number(),
   text: z.string(),
+  delivery: DeskDelivery,
   data: DeskMessageData.optional(),
 });
 export type DeskQueuedMessage = z.infer<typeof DeskQueuedMessage>;

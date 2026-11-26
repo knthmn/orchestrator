@@ -8,6 +8,7 @@ import {
   initialChatState,
 } from "@/components/agent-chat/chatState";
 import type { AttachmentDto } from "@/definitions/attachment.defn";
+import type { DeskDelivery } from "@/definitions/desk.defn";
 import { client, orpc } from "@/lib/orpc";
 
 /** A message this page sent that the desk has not shown yet. */
@@ -15,6 +16,7 @@ export type PendingMessage = {
   requestId: string;
   text: string;
   attachments: AttachmentDto[];
+  delivery: DeskDelivery;
   submissionId: number | undefined;
   failed: boolean;
   archived: boolean;
@@ -25,7 +27,11 @@ export type DeskChat = {
   /** False while the event stream is down and the hook connects again. */
   connected: boolean;
   pending: PendingMessage[];
-  send: (text: string, attachments?: AttachmentDto[]) => void;
+  send: (
+    text: string,
+    attachments?: AttachmentDto[],
+    delivery?: DeskDelivery,
+  ) => void;
   /** Send a message that failed again, with the same request ID. */
   retry: (requestId: string) => void;
   /** Stop the current answer. Resolves to the user's own queued messages it withdrew. */
@@ -82,7 +88,12 @@ export function useDeskChat(agentId: string, userId: string): DeskChat {
   }, [agentId]);
 
   const deliver = useCallback(
-    (requestId: string, text: string, attachments: AttachmentDto[]) => {
+    (
+      requestId: string,
+      text: string,
+      attachments: AttachmentDto[],
+      delivery: DeskDelivery,
+    ) => {
       setPending((messages) =>
         messages.map((message) =>
           message.requestId === requestId
@@ -96,6 +107,7 @@ export function useDeskChat(agentId: string, userId: string): DeskChat {
           content: text,
           requestId,
           attachmentIds: attachments.map((attachment) => attachment.id),
+          delivery,
         })
         .then(
           ({ submissionId }) => {
@@ -129,7 +141,11 @@ export function useDeskChat(agentId: string, userId: string): DeskChat {
   );
 
   const send = useCallback(
-    (text: string, attachments: AttachmentDto[] = []) => {
+    (
+      text: string,
+      attachments: AttachmentDto[] = [],
+      delivery: DeskDelivery = "steer",
+    ) => {
       const requestId = crypto.randomUUID();
       setPending((messages) => [
         ...messages,
@@ -137,12 +153,13 @@ export function useDeskChat(agentId: string, userId: string): DeskChat {
           requestId,
           text,
           attachments,
+          delivery,
           submissionId: undefined,
           failed: false,
           archived: false,
         },
       ]);
-      deliver(requestId, text, attachments);
+      deliver(requestId, text, attachments, delivery);
     },
     [deliver],
   );
@@ -151,7 +168,7 @@ export function useDeskChat(agentId: string, userId: string): DeskChat {
     (requestId: string) => {
       const message = pending.find((item) => item.requestId === requestId);
       if (message !== undefined) {
-        deliver(requestId, message.text, message.attachments);
+        deliver(requestId, message.text, message.attachments, message.delivery);
       }
     },
     [deliver, pending],

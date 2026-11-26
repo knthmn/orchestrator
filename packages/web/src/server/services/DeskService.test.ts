@@ -21,6 +21,7 @@ import type { DeskMessage, DeskService } from "@/server/services/DeskService";
 import { newAgentProcess } from "@/server/testAgents";
 import {
   type FakeEndpoint,
+  chatMessages,
   lastToolResult,
   lastUserMessage,
   maskMessage,
@@ -43,11 +44,26 @@ describe("DeskService", () => {
     release: () => {},
   };
   const held = { release: () => {}, requests: 0 };
+  const heldTools = { text: "", requested: false, release: () => {}, from: 0 };
   let requestCount = 0;
 
   beforeAll(async () => {
     endpoint = await startFakeEndpoint({
       answer: (body) => {
+        if (
+          heldTools.text !== "" &&
+          lastUserText(body) === heldTools.text &&
+          lastToolResult(body) === undefined
+        ) {
+          heldTools.requested = true;
+          return new Promise((resolve) => {
+            heldTools.release = () => {
+              resolve({
+                toolCalls: [{ name: "bash", arguments: { command: "pwd" } }],
+              });
+            };
+          });
+        }
         if (
           lastUserText(body).includes("run pwd") &&
           lastToolResult(body) === undefined
@@ -96,6 +112,9 @@ describe("DeskService", () => {
     delayed.release();
     delayed.text = undefined;
     delayed.requested = false;
+    heldTools.release();
+    heldTools.text = "";
+    heldTools.requested = false;
     await Promise.all(processes.splice(0).map((process) => process.close()));
     await getContainer()
       .cradle.database.delete(agentTable)
@@ -513,7 +532,7 @@ describe("DeskService", () => {
     expect(new Set(quoted).size).toBe(29);
   });
 
-  it("queues a message sent during an answer and answers it next", async () => {
+  it("places a steer at the end of an answer without tool calls", async () => {
     const desks = await newDesks();
     const watch = await watchDesk(desks, leadId);
     holdNext = true;
@@ -536,7 +555,12 @@ describe("DeskService", () => {
     await expect
       .poll(() => watch.queue())
       .toMatchObject([
-        { submissionId: second.submissionId, text: "two", data: { from } },
+        {
+          submissionId: second.submissionId,
+          text: "two",
+          delivery: "steer",
+          data: { from },
+        },
       ]);
     held.release();
     await watch.settled(second.submissionId);
@@ -544,6 +568,179 @@ describe("DeskService", () => {
     expect((await watch.settled(first.submissionId)).status).toBe("done");
     expect(watch.answers()).toEqual(["Partial Echo: one", "Echo: two"]);
     expect(watch.queue()).toEqual([]);
+  });
+
+  async function startToolRound(desks: DeskService, text: string) {
+    heldTools.text = text;
+    heldTools.from = endpoint.bodies.length;
+    const started = (
+      await desks.send(leadId, {
+        content: text,
+        requestId: nextRequestId(),
+        from,
+      })
+    )._unsafeUnwrap();
+    await expect.poll(() => heldTools.requested).toBe(true);
+    return started;
+  }
+
+  function requestAfterTools(): { role: string; text: string }[] {
+    const body = endpoint.bodies
+      .slice(heldTools.from)
+      .find((candidate) => lastToolResult(candidate) !== undefined);
+    return chatMessages(body).map((message) => ({
+      role: message.role,
+      text:
+        typeof message.content === "string"
+          ? message.content
+          : JSON.stringify(message.content),
+    }));
+  }
+
+  it("steers an answer with a message sent during its tool calls", async () => {
+    const desks = await newDesks();
+    const watch = await watchDesk(desks, leadId);
+    const first = await startToolRound(desks, "check the folder");
+
+    const steer = (
+      await desks.send(leadId, {
+        content: "use the tmp folder",
+        requestId: nextRequestId(),
+        from,
+      })
+    )._unsafeUnwrap();
+    await expect
+      .poll(() => watch.queue())
+      .toMatchObject([{ submissionId: steer.submissionId, delivery: "steer" }]);
+    heldTools.release();
+    await watch.settled(first.submissionId);
+
+    const messages = requestAfterTools();
+    const tool = messages.findLastIndex((message) => message.role === "tool");
+    const steered = messages.findIndex(
+      (message) =>
+        message.role === "user" && message.text.includes("use the tmp folder"),
+    );
+    expect(tool).toBeGreaterThan(-1);
+    expect(steered).toBeGreaterThan(tool);
+    expect((await watch.settled(steer.submissionId)).status).toBe("done");
+    expect(watch.answers()).toEqual(["Echo: use the tmp folder"]);
+  });
+
+  it("answers a follow-up only after the answer ends", async () => {
+    const desks = await newDesks();
+    const watch = await watchDesk(desks, leadId);
+    const first = await startToolRound(desks, "check the folder");
+
+    const later = (
+      await desks.send(leadId, {
+        content: "then open a PR",
+        requestId: nextRequestId(),
+        from,
+        delivery: "followUp",
+      })
+    )._unsafeUnwrap();
+    await expect
+      .poll(() => watch.queue())
+      .toMatchObject([
+        { submissionId: later.submissionId, delivery: "followUp" },
+      ]);
+    heldTools.release();
+    await watch.settled(later.submissionId);
+
+    expect(
+      requestAfterTools().some((message) =>
+        message.text.includes("then open a PR"),
+      ),
+    ).toBe(false);
+    expect((await watch.settled(first.submissionId)).status).toBe("done");
+    expect(watch.answers()).toEqual([
+      "Echo: check the folder",
+      "Echo: then open a PR",
+    ]);
+  });
+
+  it("places every waiting steer at the same boundary", async () => {
+    const desks = await newDesks();
+    const watch = await watchDesk(desks, leadId);
+    const first = await startToolRound(desks, "check the folder");
+    for (const content of ["first fix", "second fix"]) {
+      await desks.send(leadId, {
+        content,
+        requestId: nextRequestId(),
+        from,
+      });
+    }
+    await expect.poll(() => watch.queue()).toHaveLength(2);
+
+    heldTools.release();
+    await watch.settled(first.submissionId);
+
+    const texts = requestAfterTools()
+      .filter((message) => message.role === "user")
+      .map((message) => message.text);
+    expect(texts.some((text) => text.includes("first fix"))).toBe(true);
+    expect(texts.some((text) => text.includes("second fix"))).toBe(true);
+  });
+
+  it("steers with messages from agents, triggers and integrations", async () => {
+    const cradle = await newProcess();
+    const desks = cradle.desks;
+    const sender = (
+      await cradle.agents.create({
+        name: "Web Dev",
+        role: "Builds the web app",
+        instructions: "",
+        tier: "medium",
+      })
+    )._unsafeUnwrap();
+    const watch = await watchDesk(desks, leadId);
+    const first = await startToolRound(desks, "check the folder");
+
+    await desks.send(leadId, {
+      content: "from an agent",
+      requestId: nextRequestId(),
+      from: {
+        type: "agent",
+        agentId: sender.id,
+        slug: sender.slug,
+        name: sender.name,
+      },
+    });
+    await desks.send(leadId, {
+      content: "from a trigger",
+      requestId: nextRequestId(),
+      from: { type: "trigger", triggerId: "trigger-1", name: "daily" },
+    });
+    await desks.send(leadId, {
+      content: "from github",
+      requestId: nextRequestId(),
+      from: {
+        type: "external",
+        integrationId: "integration-1",
+        triggerId: "trigger-2",
+        kind: "github",
+        externalUser: { id: "42", handle: "octocat" },
+        objectRef: "acme/web#1",
+        eventKind: "comment",
+      },
+    });
+
+    await expect
+      .poll(() => watch.queue()?.map((item) => item.delivery))
+      .toEqual(["steer", "steer", "steer"]);
+    heldTools.release();
+    await watch.settled(first.submissionId);
+
+    const messages = requestAfterTools();
+    const tool = messages.findLastIndex((message) => message.role === "tool");
+    for (const text of ["from an agent", "from a trigger", "from github"]) {
+      expect(
+        messages.findIndex(
+          (message) => message.role === "user" && message.text.includes(text),
+        ),
+      ).toBeGreaterThan(tool);
+    }
   });
 
   it("continues an answer that a restart interrupted", async () => {
@@ -640,12 +837,26 @@ describe("DeskService", () => {
         from,
       })
     )._unsafeUnwrap();
-    await expect.poll(() => watch.queue()).toHaveLength(1);
+    const later = (
+      await desks.send(leadId, {
+        content: "later",
+        requestId: nextRequestId(),
+        from,
+        delivery: "followUp",
+      })
+    )._unsafeUnwrap();
+    await expect.poll(() => watch.queue()).toHaveLength(2);
     await expect.poll(() => watch.streamed()).toBe("Partial ");
 
     const withdrawn = (await desks.stop(leadId))._unsafeUnwrap();
     expect(withdrawn).toMatchObject([
-      { submissionId: second.submissionId, text: "two", data: { from } },
+      {
+        submissionId: second.submissionId,
+        text: "two",
+        delivery: "steer",
+        data: { from },
+      },
+      { submissionId: later.submissionId, text: "later", delivery: "followUp" },
     ]);
 
     expect((await watch.settled(second.submissionId)).status).toBe(

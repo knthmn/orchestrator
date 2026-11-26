@@ -7,6 +7,7 @@ import {
   describe,
   expect,
   it,
+  vi,
 } from "vite-plus/test";
 
 import { formatMessageId } from "@/definitions/desk.defn";
@@ -341,6 +342,8 @@ describe("agent tools", () => {
       { name: "send_message", arguments: { to: "alice", text: "looks good" } },
     ]);
 
+    const send = vi.spyOn(cradle.desks, "send");
+
     await ask(cradle, alice.id, "ask bob");
 
     await expect
@@ -354,6 +357,13 @@ describe("agent tools", () => {
     expect(toolResults.map(maskMessage)).toContain(
       "Sent mN to Bob (@bob). A reply, if any, arrives on your desk as a new message.",
     );
+    const fromAgents = send.mock.calls.filter(
+      ([, message]) => message.from.type === "agent",
+    );
+    expect(fromAgents.length).toBeGreaterThan(0);
+    for (const [, message] of fromAgents) {
+      expect(message.delivery).toBeUndefined();
+    }
     const log = await cradle.messageLog.list({ agentId: alice.id, limit: 50 });
     expect(
       log.entries

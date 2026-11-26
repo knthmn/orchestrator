@@ -4,11 +4,14 @@ import { cn } from "cn";
 import {
   ArrowUpIcon,
   Clock3Icon,
+  CornerDownRightIcon,
+  ListEndIcon,
   PaperclipIcon,
   SquareIcon,
 } from "lucide-react";
 import {
   type ClipboardEvent,
+  type FocusEvent,
   type ComponentProps,
   type KeyboardEvent,
   type ReactNode,
@@ -44,7 +47,7 @@ import {
   ATTACHMENT_MAX_MIB,
   ATTACHMENTS_PER_MESSAGE,
 } from "@/definitions/attachment.defn";
-import type { DeskQueuedMessage } from "@/definitions/desk.defn";
+import type { DeskDelivery, DeskQueuedMessage } from "@/definitions/desk.defn";
 import {
   type AttachmentUploads,
   useAttachmentUploads,
@@ -104,15 +107,19 @@ export function AgentChat({
     });
   }, [entryCount, agentId, queryClient]);
 
-  const submit = (event?: SubmitEvent<HTMLFormElement>) => {
-    event?.preventDefault();
+  const send = (delivery: DeskDelivery) => {
     const text = draft.trim();
     if (uploads.uploading || uploads.failed) return;
     const attachments = uploads.uploaded();
     if (text === "" && attachments.length === 0) return;
-    chat.send(text, attachments);
+    chat.send(text, attachments, delivery);
     setDraft("");
     uploads.clear();
+  };
+
+  const submit = (event?: SubmitEvent<HTMLFormElement>) => {
+    event?.preventDefault();
+    send("steer");
   };
 
   const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
@@ -250,10 +257,19 @@ export function AgentChat({
           uploads={uploads}
           dragging={dragging}
           running={chat.state.running}
-          sending={chat.pending.some((message) => !message.failed)}
+          sending={chat.pending.some(
+            (message) => !message.failed && message.delivery === "steer",
+          )}
+          queueing={chat.pending.some(
+            (message) => !message.failed && message.delivery === "followUp",
+          )}
           stopping={stopping}
           stopFailed={stopFailed}
           onStop={stop}
+          onQueue={() => {
+            send("followUp");
+            composer.current?.focus();
+          }}
         />
       )}
     </div>
@@ -273,9 +289,11 @@ function ChatComposer({
   dragging,
   running,
   sending,
+  queueing,
   stopping,
   stopFailed,
   onStop,
+  onQueue,
 }: {
   formRef?: RefObject<HTMLFormElement | null>;
   composerRef?: RefObject<HTMLTextAreaElement | null>;
@@ -289,12 +307,32 @@ function ChatComposer({
   dragging: boolean;
   running: boolean;
   sending: boolean;
+  queueing: boolean;
   stopping: boolean;
   stopFailed: boolean;
   onStop: () => void;
+  onQueue: () => void;
 }) {
   const { t } = useLingui();
   const filePicker = useRef<HTMLInputElement>(null);
+  const focusedAction = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    const action = focusedAction.current;
+    if (running || action === null) return;
+    focusedAction.current = null;
+    const lost =
+      document.activeElement === null ||
+      document.activeElement === document.body;
+    if (!action.isConnected && lost) composerRef?.current?.focus();
+  }, [running, composerRef]);
+  const trackFocus = {
+    onFocus: (event: FocusEvent<HTMLElement>) => {
+      focusedAction.current = event.currentTarget;
+    },
+    onBlur: (event: FocusEvent<HTMLElement>) => {
+      if (event.currentTarget.isConnected) focusedAction.current = null;
+    },
+  };
   return (
     <form
       ref={formRef}
@@ -332,7 +370,9 @@ function ChatComposer({
             onPaste={onPaste}
             rows={2}
             placeholder={
-              running ? t`Add a follow-up message` : t`Message ${agentName}`
+              running
+                ? t`Message ${agentName}. It reads it after its current step.`
+                : t`Message ${agentName}`
             }
             enterKeyHint="enter"
             className="max-h-64 min-h-14 px-4 pt-3"
@@ -357,6 +397,12 @@ function ChatComposer({
               <PaperclipIcon aria-hidden />
             </ComposerButton>
             <p id="agent-chat-hint" className="sr-only">
+              {running ? (
+                <Trans>
+                  Send delivers it after {agentName}&apos;s current step. Queue
+                  for after this answer sends it when the answer ends.
+                </Trans>
+              ) : null}{" "}
               <Trans>
                 Enter sends, Shift+Enter adds a new line. On touch screens,
                 Enter adds a new line. Paste or drop files to attach them.
@@ -366,6 +412,7 @@ function ChatComposer({
             {running ? (
               <ComposerButton
                 label={t`Stop answer`}
+                {...trackFocus}
                 variant="destructive"
                 isPending={stopping}
                 onClick={onStop}
@@ -375,8 +422,23 @@ function ChatComposer({
                 )}
               </ComposerButton>
             ) : null}
+            {running ? (
+              <ComposerButton
+                label={t`Queue for after this answer`}
+                {...trackFocus}
+                isPending={queueing || uploads.uploading}
+                disabled={uploads.failed}
+                onClick={onQueue}
+              >
+                {queueing || uploads.uploading ? null : (
+                  <ListEndIcon aria-hidden />
+                )}
+              </ComposerButton>
+            ) : null}
             <ComposerButton
-              label={t`Send`}
+              label={
+                running ? t`Send now, read after the current step` : t`Send`
+              }
               type="submit"
               variant="default"
               isPending={sending || uploads.uploading}
@@ -456,11 +518,20 @@ function ComposerButton({
   );
 }
 
-function QueuedNote() {
+function QueuedNote({ delivery }: { delivery: DeskDelivery }) {
   return (
     <span className="inline-flex items-center gap-1 font-medium text-foreground">
-      <Clock3Icon aria-hidden className="size-3" />
-      <Trans>Queued as a follow-up. It is sent when this answer ends.</Trans>
+      {delivery === "steer" ? (
+        <>
+          <CornerDownRightIcon aria-hidden className="size-3" />
+          <Trans>Sent after the current step</Trans>
+        </>
+      ) : (
+        <>
+          <Clock3Icon aria-hidden className="size-3" />
+          <Trans>Queued as a follow-up</Trans>
+        </>
+      )}
     </span>
   );
 }
@@ -468,7 +539,7 @@ function QueuedNote() {
 function QueuedMessage({ item }: { item: DeskQueuedMessage }) {
   const senderName = useSenderName();
   const from = item.data?.from;
-  const waiting = <QueuedNote />;
+  const waiting = <QueuedNote delivery={item.delivery} />;
   if (from?.type === "agent") {
     return (
       <AgentMessage

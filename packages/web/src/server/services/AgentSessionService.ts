@@ -23,6 +23,7 @@ import { err, ok, type Result } from "neverthrow";
 import {
   type AgentSessionEvent,
   contentText,
+  type InputDelivery,
   type QueuedInput,
 } from "@/definitions/agentSession.defn";
 import type { SubagentDto } from "@/definitions/subagent.defn";
@@ -56,6 +57,7 @@ export type AgentSessionInput = {
   requestId?: string | undefined;
   /** Place the input as this entry instead of `pi.user`. The model still sees `content`. */
   entry?: InputEntry | undefined;
+  whenBusy?: InputDelivery | undefined;
 };
 
 export type AgentSessionOptions = {
@@ -153,7 +155,6 @@ export class AgentSessionService {
     if (opened?.isOk() === true) await opened.value.harness.close(context);
   }
 
-  /** Submit a message. A message sent while the session answers waits for the next run. */
   async send(
     sessionId: string,
     input: AgentSessionInput,
@@ -168,6 +169,7 @@ export class AgentSessionService {
           ? {}
           : { requestId: input.requestId }),
         ...(input.entry === undefined ? {} : { entry: input.entry }),
+        ...(input.whenBusy === undefined ? {} : { whenBusy: input.whenBusy }),
       },
       context,
     );
@@ -387,7 +389,7 @@ export class AgentSessionService {
           identity: { attribution: null },
           // Answer the messages queued behind a failed answer, as after a
           // good one, instead of waiting for the next message.
-          settings: { afterFailedRun: "continue" },
+          settings: { afterFailedRun: "continue", steeringMode: "all" },
           env: (target) => this.#env(sessionId, target),
         },
         context,
@@ -485,6 +487,7 @@ async function queuedInputs(
           {
             submissionId: item.id,
             text: contentText(item.content),
+            delivery: item.mode,
             ...(item.entry === undefined ? {} : { entry: item.entry }),
           },
         ],

@@ -156,6 +156,52 @@ describe("desks router", () => {
     });
   });
 
+  it("queues a message as a steer by default or as a follow-up on request", async () => {
+    const controller = new AbortController();
+    const events = watch(controller.signal);
+    await until(events, (event) => event.type === "snapshot");
+    holdNext = true;
+
+    const first = await call(
+      router.send,
+      { agentId: leadId, content: "busy", requestId: "request-3" },
+      context(),
+    );
+    await until(
+      events,
+      (event) =>
+        event.type === "message_start" && event.message.role === "assistant",
+    );
+    await call(
+      router.send,
+      { agentId: leadId, content: "now", requestId: "request-4" },
+      context(),
+    );
+    await call(
+      router.send,
+      {
+        agentId: leadId,
+        content: "later",
+        requestId: "request-5",
+        delivery: "followUp",
+      },
+      context(),
+    );
+    const queued = await until(
+      events,
+      (event) => event.type === "queue" && event.items.length === 2,
+    );
+    release();
+    await until(events, settled(first.submissionId));
+    controller.abort();
+
+    const last = queued.at(-1);
+    expect(last?.type === "queue" ? last.items : []).toMatchObject([
+      { text: "now", delivery: "steer" },
+      { text: "later", delivery: "followUp" },
+    ]);
+  });
+
   it("refuses a caller who is not signed in", async () => {
     await expect(
       call(

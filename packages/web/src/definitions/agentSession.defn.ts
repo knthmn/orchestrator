@@ -34,10 +34,13 @@ export function contentText(
     .join("");
 }
 
+export type InputDelivery = "steer" | "followUp";
+
 /** An input that waits for the session's next run, with its text. */
 export type QueuedInput = {
   submissionId: number;
   text: string;
+  delivery: InputDelivery;
   entry?: InputEntry;
 };
 

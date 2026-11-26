@@ -1,6 +1,6 @@
 ---
 title: Agents
-description: "Agents, their desks, how they answer, messages between agents, sender stamps, quotes, archiving and the message log. Read to understand how agents talk to each other and to people."
+description: "Agents, their desks, how they answer, messages to a busy agent, messages between agents, sender stamps, quotes, archiving and the message log. Read to understand how agents talk to each other and to people."
 order: 1
 ---
 
@@ -11,7 +11,7 @@ Agents are named members of the team, managed under Agents (`/agents`). Each age
 - a **name**, shown in the dashboard and changeable;
 - a **slug**, made from the name at creation (`Web Dev` → `web-dev`). It never changes. Agents address each other by slug;
 - a one-line **role**, **instructions** and a **model tier** (`small`, `medium` or `large`);
-- a **desk**: its one main session. Messages to the agent land there and wait for its next turn. All signed-in users share each desk;
+- a **desk**: its one main session. Messages to the agent land there. All signed-in users share each desk;
 - its own **machine**, stored by agent ID. See [Agent machines](machines.md).
 
 The system prompt contains the agent's name, slug, role and instructions. Changes apply from the next model request.
@@ -30,10 +30,20 @@ The system prompt contains the agent's name, slug, role and instructions. Change
 - **Locked defaults:** a scope's default agent cannot be archived or moved until another agent is the default. Below the root, removing the scope's default also works.
 - **First start:** on a database without agents, the server creates the agent `Lead` (`lead`), which manages the root scope and is its default agent. The slug `lead` has no other special meaning.
 
+## Messages to a busy agent
+
+A message to an idle agent starts an answer at once. A message that arrives while the agent answers either steers or waits as a follow-up.
+
+- **Steering:** the agent reads the message once its current tool calls finish, before its next model request. A running tool call is not interrupted. If no tool call is left, it starts the next answer, like a follow-up.
+- **Follow-ups:** a follow-up waits until the answer ends, then starts the next answer.
+- **Who chooses:** messages from agents, triggers and integrations always steer. In the chat, Send and Enter steer, and the "Queue for after this answer" button sends a follow-up. The button shows only while the agent answers.
+- **Grouping:** all waiting steering messages go in at the same step, each as its own message. Follow-ups go in one at a time, each with its own answer. Steering messages between a subagent and its parent are grouped the same way.
+- **Chat:** a waiting message shows "Sent after the current step" or "Queued as a follow-up". Stop puts the user's own waiting messages of both kinds back into the message box.
+
 ## Messages between agents
 
 - **Tools:** every agent can list agents (`list_agents`) and scopes (`list_scopes`, with each scope's default agent). `send_message` sends to another agent's desk, by agent slug in `to`, or by scope slug in `scope` for the scope's default agent.
-- **Replies:** the recipient handles the message at its next turn and replies with `send_message`. Its final answer stays on its own desk.
+- **Replies:** the recipient reads the message after its current step, or at once if it is idle, and replies with `send_message`. Its final answer stays on its own desk.
 - **Failures:** sending to an unknown or archived agent, or to yourself, fails.
 - **Display:** in the recipient's chat, an agent's message is a collapsed bubble on the left. In the sender's chat, each sent message is a short "To …" line.
 

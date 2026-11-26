@@ -13,6 +13,7 @@ import {
   DeskMessageData,
   type DeskEvent,
   type DeskMessageSender,
+  type DeskDelivery,
   type DeskQueuedMessage,
   formatMessageId,
   type MessageId,
@@ -66,15 +67,13 @@ export type DeskMessage = {
   quotes?: number[] | undefined;
   /** Uploads of the sending user. Only users attach files. */
   attachmentIds?: string[] | undefined;
+  delivery?: DeskDelivery | undefined;
 };
 
 const MAX_QUOTE_DEPTH = 10;
 const MAX_QUOTE_BLOCKS = 50;
 
-/**
- * The desk of each agent: its one main session. Messages to the agent land on
- * its desk and wait for its next turn.
- */
+/** The desk of each agent: its one main session, where messages to the agent land. */
 export class DeskService {
   readonly #configured = new Set<string>();
 
@@ -140,6 +139,7 @@ export class DeskService {
       }),
       requestId: message.requestId,
       entry: { kind: DESK_MESSAGE_KIND, data },
+      whenBusy: message.delivery ?? "steer",
     });
     const after = await this.deps.agents.get(agentId);
     if (after.isOk() && after.value.archivedAt !== null) {
@@ -458,6 +458,7 @@ function toQueuedMessage(item: QueuedInput): DeskQueuedMessage {
   return {
     submissionId: item.submissionId,
     text: messageBody(item.text, data),
+    delivery: item.delivery,
     ...(data === undefined ? {} : { data }),
   };
 }
