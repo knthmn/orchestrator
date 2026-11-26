@@ -140,6 +140,14 @@ export function useDeskChat(
         })
         .then(
           ({ submissionId }) => {
+            if (answers !== undefined) {
+              void queryClient.invalidateQueries({
+                queryKey: orpc.desks.openQuestions.key(),
+              });
+              void queryClient.invalidateQueries({
+                queryKey: orpc.desks.questions.queryKey({ input: { agentId } }),
+              });
+            }
             setPending((messages) =>
               messages.map((message) =>
                 message.requestId === requestId
@@ -162,6 +170,9 @@ export function useDeskChat(
               onConflict.current?.(next);
               void queryClient.invalidateQueries({
                 queryKey: orpc.desks.questions.queryKey({ input: { agentId } }),
+              });
+              void queryClient.invalidateQueries({
+                queryKey: orpc.desks.openQuestions.key(),
               });
               return;
             }

@@ -31,6 +31,9 @@ The system prompt contains the agent's name, slug, role and instructions. Change
 - **One answer:** the first answer wins. A question that is answered or withdrawn takes no more answers; a late answerer sees who answered first, or that it was withdrawn, and keeps their text.
 - **What the agent gets:** an ordinary desk message from the person, followed by the question it answers (see Sender stamps). It steers a running agent or waits as a follow-up, as the person chooses, like any message.
 - **Withdrawing:** an agent withdraws a question it no longer needs with `withdraw_question`. Archiving an agent withdraws its open questions.
+- **Badge:** Agents and Inbox in the sidebar show how many questions are open, counting only agents that are not archived.
+- **Agent list:** agents with open questions come first, newest question first, with the count and the start of the newest question.
+- **Inbox:** the Inbox page lists open questions across all agents, newest first, with the same answer controls as the card. A scope filter narrows it to a scope and the scopes below it, and a link opens the agent's desk at the question. It lists at most the newest 200. A question someone answers, or starts to answer, stays in their inbox with its outcome, and with any text they did not send, until they remove it or leave the page. The badge, the list and the inbox refresh every few seconds.
 
 ## Managing and default agents
 

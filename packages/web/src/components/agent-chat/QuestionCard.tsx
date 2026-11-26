@@ -17,11 +17,13 @@ export function QuestionCard({
   agentLabel,
   question,
   fallbackText,
+  onActivity,
 }: {
   agentId: string | undefined;
   agentLabel: string;
   question: QuestionDto | undefined;
   fallbackText: string;
+  onActivity?: () => void;
 }) {
   const { t, i18n } = useLingui();
   const queryClient = useQueryClient();
@@ -59,6 +61,9 @@ export function QuestionCard({
         }
       },
       onSettled: async () => {
+        await queryClient.invalidateQueries({
+          queryKey: orpc.desks.openQuestions.key(),
+        });
         if (agentId === undefined) return;
         await queryClient.invalidateQueries({
           queryKey: orpc.desks.questions.queryKey({ input: { agentId } }),
@@ -78,6 +83,7 @@ export function QuestionCard({
   }, [justAnswered, state]);
   const send = (text: string, fromOption: boolean) => {
     if (question === undefined || agentId === undefined) return;
+    onActivity?.();
     setByOption(fromOption);
     if (text.trim() === "") {
       setEmptyHint(true);
@@ -190,6 +196,7 @@ export function QuestionCard({
                     value={draft}
                     className="min-h-9 flex-1 bg-background"
                     onChange={(event) => {
+                      onActivity?.();
                       setDraft(event.target.value);
                     }}
                   />
@@ -204,6 +211,23 @@ export function QuestionCard({
                 </div>
               </form>
             ) : null}
+          </div>
+        ) : null}
+        {!open && draft.trim() !== "" ? (
+          <div className="mt-2 space-y-1">
+            <label
+              htmlFor={textId}
+              className="block text-xs font-medium text-foreground"
+            >
+              <Trans>Your unsent answer</Trans>
+            </label>
+            <Textarea
+              id={textId}
+              readOnly
+              rows={2}
+              value={draft}
+              className="bg-background"
+            />
           </div>
         ) : null}
         {emptyHint ? (

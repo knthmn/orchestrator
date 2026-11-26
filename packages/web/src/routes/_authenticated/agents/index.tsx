@@ -4,13 +4,18 @@ import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 
+import { useOpenQuestions } from "@/components/agent-questions/useOpenQuestions";
 import { Page, PageHeader } from "@/components/page/Page";
 import { Button } from "@/components/ui/button";
 import { getI18n } from "@/lib/lingui";
 import { orpc } from "@/lib/orpc";
 
 import { AgentDialog } from "./-agent/AgentDialog";
-import { AgentList } from "./-agent/AgentList";
+import {
+  AgentList,
+  questionsByAgent,
+  questionsFirst,
+} from "./-agent/AgentList";
 
 const UNREAD_REFRESH_MS = 10_000;
 
@@ -34,7 +39,12 @@ function AgentsPage() {
   const navigate = useNavigate();
   const [creating, setCreating] = useState(false);
   const agents = list.data?.agents ?? [];
-  const active = agents.filter((agent) => agent.archivedAt === null);
+  const openQuestions = useOpenQuestions();
+  const questions = questionsByAgent(openQuestions.data?.questions ?? []);
+  const active = questionsFirst(
+    agents.filter((agent) => agent.archivedAt === null),
+    questions,
+  );
   const archived = agents.filter((agent) => agent.archivedAt !== null);
 
   return (
@@ -61,7 +71,12 @@ function AgentsPage() {
         </p>
       ) : (
         <>
-          <AgentList agents={active} scopeNames={scopeNames} unread={unread} />
+          <AgentList
+            agents={active}
+            scopeNames={scopeNames}
+            unread={unread}
+            questions={questions}
+          />
           {active.length === 1 ? (
             <p className="text-sm text-muted-foreground">
               <Trans>

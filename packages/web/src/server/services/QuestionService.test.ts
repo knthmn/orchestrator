@@ -549,6 +549,33 @@ describe("QuestionService", () => {
     await expect(filesOnly).rejects.toMatchObject({ code: "BAD_REQUEST" });
   });
 
+  it("lists open questions of active agents across agents, newest first", async () => {
+    const cradle = newProcess();
+    const first = await newAgent(cradle);
+    const second = await newAgent(cradle);
+    const archived = await newAgent(cradle);
+    const older = await ask(cradle, first.id, "Older?");
+    const answered = await ask(cradle, first.id, "Answered?");
+    const newer = await ask(cradle, second.id, "Newer?");
+    await ask(cradle, archived.id, "From an archived agent?");
+    await cradle.questions.answer(first.id, Number(answered.id.slice(1)), ann, {
+      text: "done",
+      requestId: "l1",
+    });
+    await cradle.agents.archive(archived.id);
+
+    const { questions: open, total } = await cradle.questions.openQuestions();
+
+    expect(open.map((question) => question.id)).toEqual([newer.id, older.id]);
+    expect(total).toBe(2);
+    expect(open[0]).toMatchObject({
+      agentId: second.id,
+      agentName: second.name,
+      agentSlug: second.slug,
+      scopeId: second.scopeId,
+    });
+  });
+
   it("refuses to answer another agent's question", async () => {
     const cradle = newProcess();
     const asker = await newAgent(cradle);

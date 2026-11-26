@@ -10,6 +10,7 @@ import {
   InboxIcon,
   LayoutDashboardIcon,
   type LucideIcon,
+  MessageCircleQuestionIcon,
   MessageSquareIcon,
   SettingsIcon,
   UsersIcon,
@@ -50,6 +51,12 @@ export const mainPages: FramePage[] = [
     activeFor: "/agents",
     label: msg`Agents`,
     icon: UsersIcon,
+  },
+  {
+    to: "/inbox",
+    activeFor: "/inbox",
+    label: msg`Inbox`,
+    icon: MessageCircleQuestionIcon,
   },
   {
     to: "/messages",

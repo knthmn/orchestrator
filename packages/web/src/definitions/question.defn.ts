@@ -38,3 +38,16 @@ export type QuestionDto = z.infer<typeof QuestionDto>;
 
 export const QuestionListDto = z.object({ questions: z.array(QuestionDto) });
 export type QuestionListDto = z.infer<typeof QuestionListDto>;
+
+export const OpenQuestionDto = QuestionDto.extend({
+  agentName: z.string(),
+  agentSlug: z.string(),
+  scopeId: z.string(),
+});
+export type OpenQuestionDto = z.infer<typeof OpenQuestionDto>;
+
+export const OpenQuestionListDto = z.object({
+  questions: z.array(OpenQuestionDto),
+  total: z.number().int(),
+});
+export type OpenQuestionListDto = z.infer<typeof OpenQuestionListDto>;

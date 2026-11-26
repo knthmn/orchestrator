@@ -53,9 +53,11 @@ import { AgentDialog } from "./AgentDialog";
 export function AgentPage({
   agent,
   subagent,
+  question,
 }: {
   agent: AgentDto;
   subagent?: number | undefined;
+  question?: string | undefined;
 }) {
   const { t } = useLingui();
   const { tierName } = useTierLabels();
@@ -314,6 +316,7 @@ export function AgentPage({
               archived={archived}
               reviveAction={reviveButton}
               onPeopleMessage={markRead}
+              question={question}
             />
           </div>
           {subagent === undefined ? null : current === undefined ? (

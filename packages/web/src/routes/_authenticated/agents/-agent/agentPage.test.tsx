@@ -43,6 +43,7 @@ const fake = vi.hoisted(() => ({
       ),
     },
     desks: {
+      openQuestions: vi.fn(() => Promise.resolve({ questions: [], total: 0 })),
       events: vi.fn(),
       send: vi.fn(),
       stop: vi.fn(),
@@ -51,7 +52,7 @@ const fake = vi.hoisted(() => ({
       ),
       subagentEvents: vi.fn(),
       stopSubagent: vi.fn(),
-      questions: vi.fn(() => Promise.resolve({ questions: [] })),
+      questions: vi.fn(() => Promise.resolve({ questions: [], total: 0 })),
     },
   },
 }));

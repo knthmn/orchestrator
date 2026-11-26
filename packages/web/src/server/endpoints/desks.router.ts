@@ -8,7 +8,11 @@ import {
   DeskSendInput,
   DeskStopDto,
 } from "@/definitions/desk.defn";
-import { parseQuestionId, QuestionListDto } from "@/definitions/question.defn";
+import {
+  OpenQuestionListDto,
+  parseQuestionId,
+  QuestionListDto,
+} from "@/definitions/question.defn";
 import { SubagentListDto, SubagentRef } from "@/definitions/subagent.defn";
 import {
   authenticatedProcedure,
@@ -83,6 +87,9 @@ export const desksRouter = {
         errors,
       );
     }),
+  openQuestions: authenticatedProcedure
+    .output(OpenQuestionListDto)
+    .handler(async ({ context }) => context.cradle.questions.openQuestions()),
   questions: authenticatedProcedure
     .errors(deskErrors)
     .input(DeskRef)

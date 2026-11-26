@@ -1,8 +1,11 @@
+import { plural } from "@lingui/core/macro";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { Link } from "@tanstack/react-router";
+import { cn } from "cn";
 import { BotIcon } from "lucide-react";
 import { type Ref, useCallback, useLayoutEffect, useRef } from "react";
 
+import { useOpenQuestions } from "@/components/agent-questions/useOpenQuestions";
 import {
   Sidebar,
   SidebarContent,
@@ -117,10 +120,51 @@ function Rail({
   );
 }
 
+function useQuestionBadge(page: FramePage): {
+  count: number;
+  label: string;
+} {
+  const { t } = useLingui();
+  const open = useOpenQuestions();
+  const count = open.data?.total ?? 0;
+  if ((page.to !== "/agents" && page.to !== "/inbox") || count === 0) {
+    return { count: 0, label: "" };
+  }
+  return {
+    count,
+    label: t`${plural(count, {
+      one: "# open question",
+      other: "# open questions",
+    })}`,
+  };
+}
+
+function QuestionBadge({
+  count,
+  className,
+}: {
+  count: number;
+  className?: string;
+}) {
+  return (
+    <span
+      aria-hidden
+      className={cn(
+        "flex h-4.5 min-w-4.5 items-center justify-center rounded-full bg-amber-500 px-1 text-[0.65rem] font-semibold text-white tabular-nums",
+        className,
+      )}
+    >
+      {count}
+    </span>
+  );
+}
+
 function RailLink({ page }: { page: FramePage }) {
   const pageLabel = usePageLabel();
   const isPageActive = useIsPageActive();
-  const label = pageLabel(page);
+  const badge = useQuestionBadge(page);
+  const label =
+    badge.count === 0 ? pageLabel(page) : `${pageLabel(page)}, ${badge.label}`;
   const isActive = isPageActive(page);
 
   return (
@@ -133,11 +177,17 @@ function RailLink({ page }: { page: FramePage }) {
             aria-current={isActive ? "page" : undefined}
             activeOptions={{ exact: true }}
             data-active={isActive ? "" : undefined}
-            className="flex size-9 items-center justify-center rounded-md outline-none hover:bg-rail-accent/50 hover:text-rail-accent-foreground focus-visible:ring-2 focus-visible:ring-rail-accent-foreground pointer-coarse:size-11 data-active:bg-rail-accent data-active:text-rail-accent-foreground"
+            className="relative flex size-9 items-center justify-center rounded-md outline-none hover:bg-rail-accent/50 hover:text-rail-accent-foreground focus-visible:ring-2 focus-visible:ring-rail-accent-foreground pointer-coarse:size-11 data-active:bg-rail-accent data-active:text-rail-accent-foreground"
           />
         }
       >
         <page.icon aria-hidden className="size-4.5" />
+        {badge.count === 0 ? null : (
+          <QuestionBadge
+            count={badge.count}
+            className="absolute -end-1 -top-1"
+          />
+        )}
       </TooltipTrigger>
       <TooltipContent side="inline-end">{label}</TooltipContent>
     </Tooltip>
@@ -211,7 +261,6 @@ function MobileNav({
   onSignOut: () => void;
 }) {
   const { t } = useLingui();
-  const pageLabel = usePageLabel();
   const { setOpenMobile } = useSidebar();
   const isPageActive = useIsPageActive();
   const isSubpageActive = useIsSubpageActive();
@@ -235,25 +284,14 @@ function MobileNav({
             <SidebarGroupContent>
               <SidebarMenu>
                 {allPages.map((page) => {
-                  const label = pageLabel(page);
                   const isActive = isPageActive(page);
                   return (
                     <SidebarMenuItem key={page.to}>
-                      <SidebarMenuButton
+                      <MobilePageLink
+                        page={page}
                         isActive={isActive}
-                        className="h-11"
-                        render={
-                          <Link
-                            to={page.to}
-                            aria-current={isActive ? "page" : undefined}
-                            activeOptions={{ exact: true }}
-                            onClick={close}
-                          />
-                        }
-                      >
-                        <page.icon aria-hidden />
-                        <span>{label}</span>
-                      </SidebarMenuButton>
+                        onClick={close}
+                      />
                       {isActive && page.subpages !== undefined ? (
                         <SidebarMenuSub>
                           {page.subpages.map((subpage) => {
@@ -292,5 +330,42 @@ function MobileNav({
         <UserMenu variant="sidebar" user={user} onSignOut={onSignOut} />
       </SidebarFooter>
     </div>
+  );
+}
+
+function MobilePageLink({
+  page,
+  isActive,
+  onClick,
+}: {
+  page: FramePage;
+  isActive: boolean;
+  onClick: () => void;
+}) {
+  const pageLabel = usePageLabel();
+  const badge = useQuestionBadge(page);
+  const label = pageLabel(page);
+  return (
+    <SidebarMenuButton
+      isActive={isActive}
+      className="h-11"
+      render={
+        <Link
+          to={page.to}
+          aria-label={
+            badge.count === 0 ? undefined : `${label}, ${badge.label}`
+          }
+          aria-current={isActive ? "page" : undefined}
+          activeOptions={{ exact: true }}
+          onClick={onClick}
+        />
+      }
+    >
+      <page.icon aria-hidden />
+      <span>{label}</span>
+      {badge.count === 0 ? null : (
+        <QuestionBadge count={badge.count} className="ms-auto" />
+      )}
+    </SidebarMenuButton>
   );
 }

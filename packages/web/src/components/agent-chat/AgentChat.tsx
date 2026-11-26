@@ -78,6 +78,7 @@ export function AgentChat({
   archived = false,
   reviveAction,
   onPeopleMessage,
+  question,
 }: {
   agentId: string;
   agentName: string;
@@ -86,6 +87,7 @@ export function AgentChat({
   archived?: boolean;
   reviveAction?: ReactNode;
   onPeopleMessage?: () => void;
+  question?: string | undefined;
 }) {
   const { t } = useLingui();
   const composer = useRef<HTMLTextAreaElement>(null);
@@ -237,6 +239,15 @@ export function AgentChat({
     chat.pending.length === 0 &&
     chat.state.queue.length === 0;
 
+  const hashIndex =
+    question !== undefined && /^q\d+$/.test(question)
+      ? messages.findIndex(
+          (message) =>
+            message.role === "question" && message.questionId === question,
+        )
+      : -1;
+  const hashRow = hashIndex < 0 ? undefined : `message-${String(hashIndex)}`;
+
   const rows: ChatScrollerRow[] = [
     // Keyed by position, so the live answer keeps its row when it is saved.
     ...messages.map((message, index) => ({
@@ -267,6 +278,7 @@ export function AgentChat({
         <ChatScroller
           label={t`Conversation`}
           rows={rows}
+          scrollTo={hashRow}
           empty={
             empty ? (
               <p className="text-muted-foreground">

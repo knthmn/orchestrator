@@ -12,6 +12,7 @@ import type { SubagentDto } from "@/definitions/subagent.defn";
 const fake = vi.hoisted(() => ({
   client: {
     desks: {
+      openQuestions: vi.fn(() => Promise.resolve({ questions: [], total: 0 })),
       subagents: vi.fn(),
       subagentEvents: vi.fn(),
       stopSubagent: vi.fn(),

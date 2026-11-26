@@ -14,6 +14,7 @@ import type { DeskEvent } from "@/definitions/desk.defn";
 const fake = vi.hoisted(() => ({
   client: {
     desks: {
+      openQuestions: vi.fn(() => Promise.resolve({ questions: [], total: 0 })),
       events: vi.fn(),
       send: vi.fn(),
       stop: vi.fn(),

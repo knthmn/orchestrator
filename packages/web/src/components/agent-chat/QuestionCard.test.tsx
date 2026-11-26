@@ -9,7 +9,9 @@ import { ComponentTestingProvider } from "@/components/testUtils";
 import type { QuestionDto } from "@/definitions/question.defn";
 
 const fake = vi.hoisted(() => ({
-  client: { desks: { send: vi.fn(), questions: vi.fn() } },
+  client: {
+    desks: { send: vi.fn(), questions: vi.fn(), openQuestions: vi.fn() },
+  },
 }));
 
 vi.mock("@/lib/orpc", () => ({

@@ -1,4 +1,4 @@
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, isNull, sql } from "drizzle-orm";
 import { err, ok, type Result } from "neverthrow";
 
 import {
@@ -9,10 +9,12 @@ import {
 } from "@/definitions/desk.defn";
 import {
   formatQuestionId,
+  type OpenQuestionDto,
   type QuestionDto,
   QUESTIONS_SHOWN_MAX,
 } from "@/definitions/question.defn";
 import type { Cradle } from "@/server/cradle";
+import { agentTable } from "@/server/database/agent.schema";
 import { peopleQuestionTable } from "@/server/database/message.schema";
 import type { DeskSendError } from "@/server/services/DeskService";
 import { parseQuotes } from "@/server/services/PeopleMessageService";
@@ -291,6 +293,42 @@ export class QuestionService {
         answeredBy: current.answeredByName,
       },
     });
+  }
+
+  async openQuestions(): Promise<{
+    questions: OpenQuestionDto[];
+    total: number;
+  }> {
+    const open = and(
+      eq(peopleQuestionTable.state, "open"),
+      isNull(agentTable.archivedAt),
+    );
+    const [counted] = await this.deps.database
+      .select({ total: sql<number>`count(*)::int` })
+      .from(peopleQuestionTable)
+      .innerJoin(agentTable, eq(agentTable.id, peopleQuestionTable.agentId))
+      .where(open);
+    const rows = await this.deps.database
+      .select({
+        question: peopleQuestionTable,
+        agentName: agentTable.name,
+        agentSlug: agentTable.slug,
+        scopeId: agentTable.scopeId,
+      })
+      .from(peopleQuestionTable)
+      .innerJoin(agentTable, eq(agentTable.id, peopleQuestionTable.agentId))
+      .where(open)
+      .orderBy(desc(peopleQuestionTable.askedAt), desc(peopleQuestionTable.id))
+      .limit(QUESTIONS_SHOWN_MAX);
+    return {
+      questions: rows.map((row) => ({
+        ...toDto(row.question),
+        agentName: row.agentName,
+        agentSlug: row.agentSlug,
+        scopeId: row.scopeId,
+      })),
+      total: counted?.total ?? rows.length,
+    };
   }
 
   async #get(
