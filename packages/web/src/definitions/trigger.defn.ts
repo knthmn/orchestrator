@@ -127,6 +127,7 @@ export type TriggerRunStatus = z.infer<typeof TriggerRunStatus>;
 export const TriggerMessage = z.object({
   to: z.string(),
   agentId: z.string().optional(),
+  integrationId: z.string().optional(),
   text: z.string(),
   external: ExternalEvent.optional(),
 });
@@ -154,6 +155,11 @@ export const TriggerLogEntry = z.discriminatedUnion("type", [
     objectRef: z.string(),
   }),
   z.object({ type: z.literal("not owned"), objectRef: z.string() }),
+  z.object({
+    type: z.literal("no integration"),
+    routingKey: z.string(),
+    reason: z.enum(["no match", "not minted"]).optional(),
+  }),
   z.object({
     type: z.literal("signing secret"),
     outcome: z.enum(["recorded", "already set", "not recorded in a test"]),

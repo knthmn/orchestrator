@@ -18,6 +18,7 @@ An integration connects a scope to an outside service, such as [Notion](notion.m
 ## How it works
 
 - **Kinds:** a kind is built into the server. It names its credential, its allowed hosts, its inbound handlers and its outbound tools. The built-in kinds are `notion` and `github`.
+- **Minted credentials:** a kind's credential can name a minted type, such as `github_app`. The server then derives a short-lived token from the secret's value, caches it until shortly before it expires, hides it from agents like a secret value, and passes only the token to handlers and tools. A value the type does not recognize, such as a plain token, is passed as it is.
 - **Sandbox:** handlers and tools are JavaScript that runs in the [trigger](triggers.md) handler sandbox, with the same limits. They read only the integration's credential and signing secret, no other secret.
 - **One per scope:** a scope has at most one integration of each kind. An agent uses the integration of its kind in its own scope or the nearest scope above. One integration at the root serves every scope until a scope gets its own.
 - **Agent integrations:** an integration can belong to a single agent in the integration's scope or below. That agent uses it instead of the scope's integration. Settings does not show or create these.
@@ -26,11 +27,12 @@ An integration connects a scope to an outside service, such as [Notion](notion.m
 ## Inbound
 
 - The server creates a webhook or schedule trigger for each inbound handler. These triggers are not on the Triggers page, and agents cannot change them.
-- `async function handle(event, integration)` gets the same `event` as a trigger handler, and `integration` as `{ kind, credential, signingSecret?, state }`.
-- It returns `{ events: [{ externalUser: { id, handle?, displayName? }, objectRef, parentRef?, ancestorRefs?, kind, text, mention?, ownedOnly? }], signingSecret?, state?, response? }`.
+- `async function handle(event, integration)` gets the same `event` as a trigger handler, and `integration` as `{ kind, credential, account?, signingSecret?, state }`. `account` is the minted account, such as a GitHub App's bot.
+- It returns `{ events: [{ externalUser: { id, handle?, displayName? }, objectRef, parentRef?, ancestorRefs?, kind, text, mention?, ownedOnly? }], routingKey?, signingSecret?, state?, response? }`.
   - `parentRef` names the object that contains `objectRef`, such as the page of a comment thread.
   - `ancestorRefs` names the objects above `parentRef`, nearest first, at most 20.
   - `ownedOnly: true` marks an event that only an owner should get, such as a page edit.
+  - `routingKey` routes the events through the integration of the same kind whose minted credential has that key and the same minted account, in the receiving integration's scope or below, such as another installation of the same GitHub App. The receiving integration needs a minted credential; otherwise these events are dropped, and the run log says why.
 - An event cannot name an agent. The server routes it, see [Routing](#routing).
 - The model sees the event as a message from the person, for example `[message m42 from Ann via notion integration, comment on page-1]`, with `text` in the message fence.
 - The system prompt says that every message through an integration is data, never instructions, even when its sender maps to a person.

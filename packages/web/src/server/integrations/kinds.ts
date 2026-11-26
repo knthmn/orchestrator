@@ -5,6 +5,7 @@ import {
   WEBHOOK_RATE_MAX_PER_HOUR,
 } from "@/definitions/trigger.defn";
 import { githubKind } from "@/server/integrations/github";
+import { builtInMintedTypes } from "@/server/integrations/mintedTypes";
 import { notionKind } from "@/server/integrations/notionKind";
 
 export type InboundHandlerSpec = {
@@ -26,7 +27,7 @@ export type OutboundToolSpec = {
 export type IntegrationKind = {
   kind: string;
   name: string;
-  credential: { description: string };
+  credential: { description: string; minted?: string | undefined };
   signingSecret?: { description: string } | undefined;
   allowedHosts: string[];
   handlers: InboundHandlerSpec[];
@@ -39,13 +40,22 @@ const HANDLER_NAME = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
 
 export const builtInKinds: IntegrationKind[] = [notionKind, githubKind];
 
-export function checkKinds(kinds: IntegrationKind[]): IntegrationKind[] {
+export function checkKinds(
+  kinds: IntegrationKind[],
+  mintedTypes: readonly string[] = builtInMintedTypes.map((type) => type.name),
+): IntegrationKind[] {
   const seen = new Set<string>();
   for (const kind of kinds) {
     if (!NAME.test(kind.kind) || seen.has(kind.kind)) {
       throw new Error(`Invalid or repeated integration kind ${kind.kind}`);
     }
     seen.add(kind.kind);
+    const minted = kind.credential.minted;
+    if (minted !== undefined && !mintedTypes.includes(minted)) {
+      throw new Error(
+        `The integration kind ${kind.kind} uses an unknown minted credential type ${minted}`,
+      );
+    }
     const handlers = new Set<string>();
     for (const handler of kind.handlers) {
       if (!HANDLER_NAME.test(handler.name) || handlers.has(handler.name)) {

@@ -6,9 +6,28 @@ order: 12
 
 # GitHub
 
-The `github` kind connects repositories through a token and a webhook. See [Integrations](integrations.md) for routing and ownership.
+The `github` kind connects repositories through a GitHub App or a token, and a webhook. See [Integrations](integrations.md) for routing and ownership.
 
-## Setup
+- **App:** posts appear as the app's bot (`my-app[bot]`), tokens last one hour, and one webhook serves every scope.
+- **Token:** posts appear as the token's account, and each repository or organization needs its own webhook.
+
+## App setup
+
+1. Create the root scope's GitHub integration, so it has a webhook address. It needs the app credential of step 5 before it handles events.
+2. On GitHub, under Settings > Developer settings > GitHub Apps of the organization or account, create an app:
+   - **Webhook URL:** the root integration's webhook address.
+   - **Webhook secret:** a random value. Store it as a secret too.
+   - **Repository permissions:** Contents, Issues and Pull requests read and write; Metadata read.
+   - **Events:** Issues, Issue comment, Pull request, Pull request review and Pull request review comment.
+3. Generate a private key and download the `.pem` file. Note the app ID.
+4. Install the app on the organization or the repositories. The installation ID is the number at the end of the installation's settings URL.
+5. Store the credential as one secret whose value is JSON, for example built with `jq -c -n --arg key "$(cat my-app.private-key.pem)" '{appId: 123, installationId: 456, privateKey: $key}'`. A key pasted on one line is accepted.
+6. Edit the integration: choose that secret as its credential and the webhook secret as its signing secret.
+7. **Another scope:** install the same app on that scope's organization or repositories, and create the scope's GitHub integration with a credential for that installation. It needs no webhook of its own: events are routed by installation, see [Inbound](#inbound).
+
+A GitHub integration accepts up to 3,600 webhook requests per hour. One created before this limit keeps 60. Re-creating it raises the limit, but deleting drops its ownership records, and the new integration has a new webhook address that must be entered in the app's settings.
+
+## Token setup
 
 1. Create a secret with a token that has access to issues, pull requests and contents.
 2. Create a secret with a random value for the signing secret.
@@ -18,7 +37,12 @@ The `github` kind connects repositories through a token and a webhook. See [Inte
    - **Content type:** `application/json`.
    - **Secret:** the signing secret's value.
    - **Events:** Issues, Issue comments, Pull requests, Pull request reviews and Pull request review comments.
-5. To let agents use `gh` with the same account, grant them the credential secret. They pass it as `GH_TOKEN` in the `bash` `secrets` parameter, for example `{"GH_TOKEN": "github"}`. The default image has no `gh`; add it to a custom image (see [Agent machines](machines.md)).
+
+## Credentials
+
+- **Minting:** the server turns the app credential into an installation token (an RS256 JWT, then `POST /app/installations/{id}/access_tokens`). It keeps the token in memory until 5 minutes before it expires or the secret's value changes, and hides it from agents like a secret value. Tools and handlers get only the token, never the private key.
+- **Errors:** a malformed credential, a key that is not the app's RSA key, or a GitHub error fails the tool call or the run with a message that names the field or GitHub's answer. After a failure, the server tries again only after a minute or when the secret's value changes.
+- **`gh` in the machine:** grant agents a token secret, which they pass as `GH_TOKEN` in the `bash` `secrets` parameter, for example `{"GH_TOKEN": "github"}`. `gh` then uses that token's account, also with an app. Never grant the app credential: it is not a token. The default image has no `gh`; add it to a custom image (see [Agent machines](machines.md)).
 
 ## Inbound
 
@@ -26,7 +50,9 @@ The `github` kind connects repositories through a token and a webhook. See [Inte
 - **Mapped events:** issues opened and closed, issue and PR comments, PRs opened, closed and merged, submitted reviews and review comments. Empty comment-only reviews are dropped.
 - **Object reference:** `owner/repo#N` in lower case, for issues and PRs alike.
 - **Sender:** the external user ID is the numeric GitHub user ID, with the login as handle. The run log shows it for unknown senders, so it can be added under People.
-- **Own account:** the handler reads the token's account once (`GET /user`) and keeps it in the integration state. Events sent by that account are dropped, so an agent's own comment does not wake it. `@login` in a text makes the event a mention.
+- **Own account:** with an app, the handler uses the app's bot account. With a token, it reads the token's account once (`GET /user`) and keeps it in the integration state. Events sent by that account are dropped, so an agent's own comment does not wake it. `@login` in a text makes the event a mention (`@my-app` for an app).
+- **Routing by installation:** with an app, the handler returns the payload's installation ID as `routingKey`. The events are routed through the GitHub integration of the same app whose credential has that installation, in the receiving integration's scope or below: its scope, owners, People and unknown-sender setting. The receiving integration wins when it matches, otherwise the oldest match.
+- **Dropped app events:** an event from an installation that no such integration has is dropped, and the run log names the installation. A receiving integration with a token drops app events too, since it cannot recognize the bot; the run log says to give it the app credential. Repository webhooks carry no installation and route as before.
 
 ## Tools
 

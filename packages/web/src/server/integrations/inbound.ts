@@ -30,6 +30,7 @@ export type InboundEvent = z.infer<typeof InboundEventSchema>;
 
 export type InboundResult = {
   events: InboundEvent[];
+  routingKey: string | undefined;
   signingSecret: string | undefined;
   state: { value: unknown } | undefined;
   response: HandlerResponse | null;
@@ -71,5 +72,25 @@ export function parseInboundResult(value: unknown): InboundResult {
       `signingSecret must be a string of 1 to ${String(SECRET_VALUE_MAX_LENGTH)} characters.`,
     );
   }
-  return { events, signingSecret, ...parseStateAndResponse(value) };
+  const rawKey = "routingKey" in value ? value.routingKey : undefined;
+  const routingKey =
+    typeof rawKey === "number" && Number.isSafeInteger(rawKey)
+      ? String(rawKey)
+      : rawKey;
+  if (
+    routingKey !== undefined &&
+    (typeof routingKey !== "string" ||
+      routingKey.trim() === "" ||
+      routingKey.length > INTEGRATION_FIELD_MAX_LENGTH)
+  ) {
+    throw new HandlerError(
+      `routingKey must be a string of 1 to ${String(INTEGRATION_FIELD_MAX_LENGTH)} characters, or an integer.`,
+    );
+  }
+  return {
+    events,
+    routingKey,
+    signingSecret,
+    ...parseStateAndResponse(value),
+  };
 }

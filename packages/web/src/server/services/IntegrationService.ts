@@ -35,6 +35,11 @@ import {
 import { secretTable } from "@/server/database/secret.schema";
 import type { InboundEvent } from "@/server/integrations/inbound";
 import { type IntegrationKind, toolName } from "@/server/integrations/kinds";
+import { builtInMintedTypes } from "@/server/integrations/mintedTypes";
+import {
+  CredentialMinter,
+  type IntegrationCredential,
+} from "@/server/integrations/minting";
 import {
   nearestOwner,
   ownerChain,
@@ -50,6 +55,7 @@ import {
   callTool,
   type HandlerOptions,
 } from "@/server/triggers/handlerSandbox";
+import { publicFetch } from "@/server/triggers/hosts";
 
 const signingSecretTable = alias(secretTable, "signing_secret");
 
@@ -113,6 +119,7 @@ export type RoutedEvent = {
 
 export class IntegrationService {
   fetch: HandlerOptions["fetch"] = undefined;
+  readonly minter = new CredentialMinter(builtInMintedTypes);
 
   constructor(private readonly deps: Deps) {}
 
@@ -228,6 +235,9 @@ export class IntegrationService {
         updatedAt: new Date(),
       })
       .where(eq(integrationTable.id, id));
+    if (credential.value !== existing.value.credentialSecretId) {
+      this.minter.forget(id);
+    }
     return this.get(id);
   }
 
@@ -311,6 +321,7 @@ export class IntegrationService {
     await this.deps.database
       .delete(integrationTable)
       .where(eq(integrationTable.id, id));
+    this.minter.forget(id);
     await this.#reconfigure(existing.value.scopeId, existing.value.agentId);
     return ok(undefined);
   }
@@ -328,9 +339,9 @@ export class IntegrationService {
     );
   }
 
-  async credentialValue(
-    integration: Pick<TriggerIntegration, "kind" | "credentialSecretId">,
-  ): Promise<Result<string, string>> {
+  async credential(
+    integration: Pick<TriggerIntegration, "id" | "kind" | "credentialSecretId">,
+  ): Promise<Result<IntegrationCredential, string>> {
     if (integration.credentialSecretId === null) {
       return err(
         `The ${integration.kind} integration has no credential. Choose one in Settings > Integrations.`,
@@ -344,7 +355,80 @@ export class IntegrationService {
         `The credential of the ${integration.kind} integration has no value. Enter it in Settings > Secrets.`,
       );
     }
-    return ok(secret.value);
+    const { key } = secret;
+    const { redactor } = this.deps.secrets;
+    const minted = await this.minter.credential({
+      integrationId: integration.id,
+      typeName: this.kind(integration.kind)?.credential.minted,
+      value: secret.value,
+      fetch: this.fetch ?? publicFetch,
+      redaction: {
+        add: (token) => {
+          redactor.add(key, token);
+        },
+        remove: (token) => {
+          redactor.remove(token);
+        },
+      },
+    });
+    return minted.mapErr((message) =>
+      this.deps.secrets.redactor.redact(message),
+    );
+  }
+
+  async routeTarget(
+    receiving: TriggerIntegration,
+    routingKey: string,
+  ): Promise<
+    | { type: "found"; integration: TriggerIntegration }
+    | { type: "no match" }
+    | { type: "not minted" }
+  > {
+    const typeName = this.kind(receiving.kind)?.credential.minted;
+    if (typeName === undefined) {
+      return { type: "found", integration: receiving };
+    }
+    const own = await this.credential(receiving);
+    const account = own.isOk() ? own.value.account : undefined;
+    if (!own.isOk() || account === undefined) return { type: "not minted" };
+    if (own.value.routingKey === routingKey) {
+      return { type: "found", integration: receiving };
+    }
+    const scopes = await this.deps.scopes.list();
+    const rows = await this.deps.database
+      .select()
+      .from(integrationTable)
+      .where(
+        and(
+          eq(integrationTable.kind, receiving.kind),
+          ne(integrationTable.id, receiving.id),
+        ),
+      )
+      .orderBy(asc(integrationTable.createdAt), asc(integrationTable.id));
+    for (const row of rows) {
+      if (row.credentialSecretId === null) continue;
+      if (!isWithin(scopes, row.scopeId, receiving.scopeId)) continue;
+      const secret = await this.deps.secrets.valueOf(row.credentialSecretId);
+      if (secret?.value == null) continue;
+      if (this.minter.routingKey(typeName, secret.value) !== routingKey) {
+        continue;
+      }
+      const credential = await this.credential(row);
+      if (credential.isErr()) {
+        this.deps.logger.warn(
+          { integrationId: row.id, error: credential.error },
+          "An integration that matches a routing key could not mint its credential",
+        );
+        continue;
+      }
+      if (
+        credential.value.routingKey === routingKey &&
+        credential.value.account?.id === account.id
+      ) {
+        return { type: "found", integration: row };
+      }
+    }
+    return { type: "no match" };
   }
 
   async signingSecretValue(
@@ -505,14 +589,14 @@ export class IntegrationService {
         `Your scope has no ${kind.name} integration. Ask the user to add one.`,
       );
     }
-    const credential = await this.credentialValue(integration);
+    const credential = await this.credential(integration);
     if (credential.isErr()) return err(credential.error);
     const redact = (text: string) => this.deps.secrets.redactor.redact(text);
     const outcome = await callTool(
       tool.source,
       args,
       {
-        credential: credential.value,
+        credential: credential.value.token,
         sender: { slug: agent.slug, name: agent.name },
       },
       {

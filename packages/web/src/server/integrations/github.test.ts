@@ -67,6 +67,7 @@ async function handle(
     state?: unknown;
     signingSecret?: string | null;
     github?: ReturnType<typeof fakeGitHub>;
+    account?: { id: number; login: string };
   } = {},
 ) {
   const github = options.github ?? fakeGitHub();
@@ -78,6 +79,7 @@ async function handle(
     {
       kind: "github",
       credential: "gh-token",
+      ...(options.account === undefined ? {} : { account: options.account }),
       ...(signingSecret === null ? {} : { signingSecret }),
       state: options.state ?? null,
     },
@@ -96,6 +98,15 @@ describe("githubKind", () => {
     expect(pattern?.test("acme/web.app#12")).toBe(true);
     expect(pattern?.test("Acme/Web#12")).toBe(false);
     expect(pattern?.test("https://github.com/acme/web/pull/12")).toBe(false);
+    expect(githubKind.credential.minted).toBe("github_app");
+    expect(() =>
+      checkKinds([
+        {
+          ...githubKind,
+          credential: { description: "", minted: "nope" },
+        },
+      ]),
+    ).toThrow("unknown minted credential type nope");
   });
 
   it("refuses requests without a valid signature", async () => {
@@ -310,6 +321,50 @@ describe("githubKind", () => {
       { state: { self } },
     );
     expect(notMention.events[0]?.mention).toBeUndefined();
+  });
+
+  it("uses the app's bot account and returns the installation as routing key", async () => {
+    const bot = { id: 4242, login: "my-app[bot]" };
+    const installation = { id: 456 };
+    const issue = {
+      number: 5,
+      title: "Broken",
+      body: "Hey @my-app, look",
+      html_url: "u",
+    };
+    const opened = await handle(
+      request("issues", {
+        action: "opened",
+        repository,
+        installation,
+        sender: ann,
+        issue,
+      }),
+      { account: bot },
+    );
+    expect(opened.calls).toEqual([]);
+    expect(opened.routingKey).toBe("456");
+    expect(opened.state).toBeUndefined();
+    expect(opened.events[0]?.mention).toBe(true);
+
+    const own = await handle(
+      request("issue_comment", {
+        action: "created",
+        repository,
+        installation,
+        sender: bot,
+        issue,
+        comment: { body: "[dev] done", html_url: "u" },
+      }),
+      { account: bot },
+    );
+    expect(own.events).toEqual([]);
+
+    const tokenRun = await handle(
+      request("issues", { action: "opened", repository, sender: ann, issue }),
+      { state: { self } },
+    );
+    expect(tokenRun.routingKey).toBeUndefined();
   });
 
   describe("tools", () => {

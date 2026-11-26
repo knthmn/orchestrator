@@ -932,17 +932,18 @@ export class TriggerService {
         `The server has no ${integration.kind} integration handler named ${trigger.integrationHandler ?? ""}.`,
       );
     }
-    const credential =
-      await this.deps.integrations.credentialValue(integration);
+    const credential = await this.deps.integrations.credential(integration);
     if (credential.isErr()) return failed(credential.error);
     const signingSecret =
       await this.deps.integrations.signingSecretValue(integration);
+    const { token, account } = credential.value;
     const outcome = await callHandle(
       spec.source,
       event,
       {
         kind: integration.kind,
-        credential: credential.value,
+        credential: token,
+        ...(account === undefined ? {} : { account }),
         ...(signingSecret === undefined ? {} : { signingSecret }),
         state: trigger.state ?? null,
       },
@@ -956,10 +957,26 @@ export class TriggerService {
     );
     if (outcome.type === "error") return failed(outcome.message, outcome.log);
     const log = outcome.log;
-    const routed = await this.deps.integrations.route(
-      integration,
-      outcome.value.events,
-    );
+    const { routingKey } = outcome.value;
+    let target: TriggerIntegration | undefined = integration;
+    if (routingKey !== undefined && outcome.value.events.length > 0) {
+      const found = await this.deps.integrations.routeTarget(
+        integration,
+        routingKey,
+      );
+      target = found.type === "found" ? found.integration : undefined;
+      if (found.type !== "found") {
+        log.push({
+          type: "no integration",
+          routingKey: this.redact(routingKey),
+          reason: found.type,
+        });
+      }
+    }
+    const routed =
+      target === undefined
+        ? []
+        : await this.deps.integrations.route(target, outcome.value.events);
     const redactJsonValue = <T>(value: T): T =>
       JSON.parse(this.redact(JSON.stringify(value))) as T;
     const messages: TriggerMessage[] = [];
@@ -1001,6 +1018,9 @@ export class TriggerService {
       messages.push({
         to: agent.slug,
         agentId: agent.id,
+        ...(target === undefined || target.id === integration.id
+          ? {}
+          : { integrationId: target.id }),
         text: this.redact(text),
         external: {
           ...redactJsonValue(external),
@@ -1081,7 +1101,7 @@ export class TriggerService {
             ? { type: "trigger", triggerId: trigger.id, name: trigger.name }
             : {
                 type: "external",
-                integrationId: trigger.integration.id,
+                integrationId: message.integrationId ?? trigger.integration.id,
                 triggerId: trigger.id,
                 kind: trigger.integration.kind,
                 externalUser: message.external.externalUser,

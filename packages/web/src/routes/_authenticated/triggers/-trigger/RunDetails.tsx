@@ -134,6 +134,21 @@ function LogLine({ entry }: { entry: TriggerLogEntry }) {
         </Trans>
       );
     }
+    case "no integration": {
+      const key = entry.routingKey;
+      return entry.reason === "not minted" ? (
+        <Trans>
+          Dropped the event from installation {key}: this integration has no app
+          credential, so it cannot route app events. Give it the app credential.
+        </Trans>
+      ) : (
+        <Trans>
+          Dropped the event: no integration of the same app has installation{" "}
+          {key} in this scope or below. Add an integration whose credential uses
+          that installation.
+        </Trans>
+      );
+    }
     case "not owned": {
       const objectRef = entry.objectRef;
       return (

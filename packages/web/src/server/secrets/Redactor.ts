@@ -27,6 +27,10 @@ export class Redactor {
     this.#known = undefined;
   }
 
+  remove(value: string): void {
+    if (this.#values.delete(value)) this.#known = undefined;
+  }
+
   redact(text: string): string {
     const known = this.#sorted();
     if (known.length === 0 || text === "") return text;

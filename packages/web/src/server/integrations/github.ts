@@ -1,6 +1,9 @@
 import { Type } from "@earendil-works/pi-ai";
 
-import { TRIGGER_MESSAGE_MAX_LENGTH } from "@/definitions/trigger.defn";
+import {
+  TRIGGER_MESSAGE_MAX_LENGTH,
+  WEBHOOK_RATE_MAX_PER_HOUR,
+} from "@/definitions/trigger.defn";
 import type { IntegrationKind } from "@/server/integrations/kinds";
 
 const API = `
@@ -55,6 +58,7 @@ async function verify(request, secret) {
 }
 
 async function ownAccount(integration) {
+  if (integration.account) return integration.account;
   if (integration.state && integration.state.self) return integration.state.self;
   const response = await fetch("https://api.github.com/user", {
     headers: {
@@ -139,13 +143,17 @@ async function handle(event, integration) {
   const name = request.headers.get("x-github-event");
   if (name === "ping") return { events: [], response: ok };
   const body = request.json();
+  const routing = body.installation && body.installation.id ? { routingKey: String(body.installation.id) } : {};
   const described = describe(name, body);
   if (described === undefined || !body.sender) return { events: [], response: ok };
   const account = await ownAccount(integration);
-  const state = { ...(integration.state || {}), self: account };
-  if (body.sender.id === account.id) return { events: [], state, response: ok };
-  const mention = new RegExp("(^|[^A-Za-z0-9-])@" + account.login + "(?![A-Za-z0-9-])", "i").test(described.text);
+  const state = integration.account ? undefined : { ...(integration.state || {}), self: account };
+  const kept = state === undefined ? {} : { state };
+  if (body.sender.id === account.id) return { events: [], ...kept, response: ok };
+  const handle = account.login.endsWith("[bot]") ? account.login.slice(0, -5) : account.login;
+  const mention = new RegExp("(^|[^A-Za-z0-9-])@" + handle + "(?![A-Za-z0-9-])", "i").test(described.text);
   return {
+    ...routing,
     events: [{
       externalUser: { id: String(body.sender.id), handle: body.sender.login },
       objectRef: described.objectRef,
@@ -153,7 +161,7 @@ async function handle(event, integration) {
       text: described.text.slice(0, MAX_TEXT),
       ...(mention ? { mention: true } : {}),
     }],
-    state,
+    ...kept,
     response: ok,
   };
 }
@@ -173,7 +181,8 @@ export const githubKind: IntegrationKind = {
   name: "GitHub",
   credential: {
     description:
-      "GitHub token with access to the repositories (issues, pull requests, contents). Grant the same secret to agents as GH_TOKEN so that gh in the VM uses it.",
+      'A GitHub App credential as JSON, {"appId": …, "installationId": …, "privateKey": "<contents of the .pem key>"}, so posts appear as the app\'s bot; or a GitHub token with access to the repositories (issues, pull requests, contents). gh in the VM needs a token: grant a token secret to agents as GH_TOKEN, never the app credential.',
+    minted: "github_app",
   },
   signingSecret: {
     description:
@@ -188,6 +197,7 @@ export const githubKind: IntegrationKind = {
     {
       name: "events",
       type: "webhook",
+      maxRequestsPerHour: WEBHOOK_RATE_MAX_PER_HOUR,
       purpose:
         "GitHub webhook for issues, issue comments, pull requests, pull request reviews and review comments",
       source: HANDLER,

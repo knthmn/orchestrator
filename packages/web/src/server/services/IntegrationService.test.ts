@@ -1,4 +1,4 @@
-import { createHmac } from "node:crypto";
+import { createHmac, generateKeyPairSync } from "node:crypto";
 
 import type { SubmissionRecord } from "@earendil-works/pi-durable";
 import { asValue } from "awilix";
@@ -859,6 +859,322 @@ describe("IntegrationService", () => {
         (url instanceof Request ? url.url : url.toString()).endsWith("/user"),
       ),
     ).toHaveLength(1);
+  });
+
+  async function githubApp(
+    cradle: Cradle,
+    options: { slug?: Record<number, string>; rootCredential?: string } = {},
+  ) {
+    const { lead, root, team, dev } = await setup(cradle);
+    await cradle.database
+      .update(scopeTable)
+      .set({ defaultAgentId: dev.id })
+      .where(eq(scopeTable.id, team.id));
+    const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+    const pem = privateKey.export({ type: "pkcs1", format: "pem" });
+    const app = (appId: number, installationId: number) =>
+      JSON.stringify({ appId, installationId, privateKey: pem });
+    await secret(cradle, "github-org", options.rootCredential ?? app(1, 111));
+    await secret(cradle, "github-team", app(1, 222));
+    await secret(cradle, "github-webhook", "hook-secret");
+    const rootIntegration = (
+      await cradle.integrations.create({
+        scopeId: root.id,
+        kind: "github",
+        credentialKey: "github-org",
+        signingSecretKey: "github-webhook",
+      })
+    )._unsafeUnwrap();
+    const teamIntegration = (
+      await cradle.integrations.create({
+        scopeId: team.id,
+        kind: "github",
+        credentialKey: "github-team",
+      })
+    )._unsafeUnwrap();
+    const calls: { url: string; authorization: string | null }[] = [];
+    const mints = new Map<string, number>();
+    const jwtApp = (authorization: string | null) => {
+      const payload = authorization?.split(".")[1] ?? "";
+      return (
+        JSON.parse(Buffer.from(payload, "base64url").toString()) as {
+          iss: string;
+        }
+      ).iss;
+    };
+    const github = vi.fn(
+      (input: string | URL | Request, init?: RequestInit) => {
+        const url = input instanceof Request ? input.url : input.toString();
+        const authorization = new Headers(init?.headers).get("authorization");
+        calls.push({ url, authorization });
+        const installation = /installations\/(\d+)\/access_tokens$/.exec(url);
+        if (installation !== null) {
+          const id = installation[1] ?? "";
+          const count = (mints.get(id) ?? 0) + 1;
+          mints.set(id, count);
+          return Promise.resolve(
+            Response.json({
+              token: `ghs_${id}_minted${count === 1 ? "" : `_${String(count)}`}`,
+              expires_at: new Date(Date.now() + 3_600_000).toISOString(),
+            }),
+          );
+        }
+        if (url.endsWith("/app")) {
+          const slug =
+            options.slug?.[Number(jwtApp(authorization))] ?? "my-app";
+          return Promise.resolve(Response.json({ slug }));
+        }
+        const bot = /\/users\/(.+)%5Bbot%5D$/.exec(url);
+        if (bot !== null) {
+          return Promise.resolve(
+            Response.json({ id: bot[1] === "my-app" ? 4242 : 5151 }),
+          );
+        }
+        if (url.endsWith("/user")) {
+          return Promise.resolve(Response.json({ id: 99, login: "pat-user" }));
+        }
+        return Promise.resolve(
+          Response.json(
+            { id: 1, html_url: "https://github.com/x?t=ghs_222_minted" },
+            { status: 201 },
+          ),
+        );
+      },
+    );
+    cradle.integrations.fetch = github;
+    cradle.triggers.fetch = github;
+    await identify(cradle, "7", "github");
+    const [rootDto] = (
+      await cradle.integrations.list("https://app.test")
+    ).filter((item) => item.id === rootIntegration.id);
+    const token = rootDto?.handlers[0]?.webhookUrl?.split("/").at(-1) ?? "";
+    const triggerId = rootDto?.handlers[0]?.triggerId ?? "";
+    const send = (
+      installation: number | null,
+      sender: { id: number; login: string },
+      body = "",
+      to = token,
+    ) => {
+      const payload = new TextEncoder().encode(
+        JSON.stringify({
+          action: "opened",
+          repository: { full_name: "Acme/Widgets" },
+          ...(installation === null
+            ? {}
+            : { installation: { id: installation } }),
+          sender,
+          issue: {
+            number: installation ?? 1,
+            title: "Broken",
+            body,
+            html_url: "u",
+          },
+        }),
+      );
+      const mac = createHmac("sha256", "hook-secret")
+        .update(payload)
+        .digest("hex");
+      return cradle.webhooks.receive({
+        token: to,
+        method: "POST",
+        query: "",
+        headers: [
+          ["content-type", "application/json"],
+          ["x-github-event", "issues"],
+          ["x-hub-signature-256", `sha256=${mac}`],
+        ],
+        contentLength: payload.byteLength,
+        body: new Response(payload).body,
+      });
+    };
+    const received = async (agentId: string) =>
+      (
+        await cradle.database
+          .select()
+          .from(deskMessageTable)
+          .where(eq(deskMessageTable.recipientAgentId, agentId))
+          .orderBy(asc(deskMessageTable.id))
+      ).flatMap((row) =>
+        row.sender.type === "external"
+          ? [`${row.sender.objectRef} ${row.sender.integrationId}`]
+          : [],
+      );
+    const lastLog = async () =>
+      (await cradle.triggers.runs(triggerId, 1))[0]?.log ?? [];
+    return {
+      lead,
+      root,
+      team,
+      dev,
+      rootIntegration,
+      teamIntegration,
+      calls,
+      send,
+      received,
+      lastLog,
+      triggerId,
+    };
+  }
+
+  const ann = { id: 7, login: "ann" };
+
+  it("runs GitHub as an app: posts as the bot and routes webhooks by installation", async () => {
+    const cradle = newProcess([githubKind]);
+    const {
+      lead,
+      dev,
+      rootIntegration,
+      teamIntegration,
+      calls,
+      send,
+      received,
+      lastLog,
+      triggerId,
+    } = await githubApp(cradle);
+
+    const commented = (
+      await cradle.integrations.callTool(dev, "github", "comment", {
+        repo: "acme/widgets",
+        number: 3,
+        body: "Done",
+      })
+    )._unsafeUnwrap();
+    expect(calls.at(-1)?.authorization).toBe("Bearer ghs_222_minted");
+    expect(JSON.stringify(commented.result)).not.toContain("ghs_222_minted");
+    expect(JSON.stringify(commented.result)).not.toContain("PRIVATE KEY");
+
+    await send(222, ann, "ping @my-app");
+    await send(111, ann);
+    await send(222, { id: 4242, login: "my-app[bot]" });
+    await send(999, ann);
+
+    expect(await received(dev.id)).toEqual([
+      `acme/widgets#222 ${teamIntegration.id}`,
+    ]);
+    expect(await received(lead.id)).toEqual([
+      `acme/widgets#111 ${rootIntegration.id}`,
+    ]);
+    expect(await lastLog()).toContainEqual({
+      type: "no integration",
+      routingKey: "999",
+      reason: "no match",
+    });
+    const logs = JSON.stringify(await cradle.triggers.runs(triggerId, 10));
+    expect(logs).not.toContain("_minted");
+    expect(logs).not.toContain("PRIVATE KEY");
+  });
+
+  it("routes to the oldest matching integration below the receiving one", async () => {
+    const cradle = newProcess([githubKind]);
+    const { dev, team, teamIntegration, send, received } =
+      await githubApp(cradle);
+    const sub = (
+      await cradle.scopes.create({ parentId: team.id, name: "Sub" })
+    )._unsafeUnwrap();
+    await cradle.database
+      .update(scopeTable)
+      .set({ defaultAgentId: dev.id })
+      .where(eq(scopeTable.id, sub.id));
+    await cradle.integrations.create({
+      scopeId: sub.id,
+      kind: "github",
+      credentialKey: "github-team",
+    });
+    await send(222, ann);
+    expect(await received(dev.id)).toEqual([
+      `acme/widgets#222 ${teamIntegration.id}`,
+    ]);
+  });
+
+  it("stops redacting a minted token once it has expired", async () => {
+    const cradle = newProcess([githubKind]);
+    const { dev, teamIntegration } = await githubApp(cradle);
+    const { redactor } = cradle.secrets;
+    const first = "ghs_222_minted";
+    await cradle.integrations.callTool(dev, "github", "comment", {
+      repo: "acme/widgets",
+      number: 3,
+      body: "Done",
+    });
+    expect(redactor.redact(first)).not.toContain(first);
+    cradle.integrations.minter.forget(teamIntegration.id);
+    await cradle.integrations.credential(teamIntegration);
+    expect(redactor.redact(first)).not.toContain(first);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(Date.now() + 2 * 3_600_000);
+      await cradle.integrations.credential(teamIntegration);
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(redactor.redact(first)).toBe(first);
+    expect(redactor.redact("ghs_222_minted_3")).not.toContain("_minted_3");
+  });
+
+  it("routes by installation only to the same app, in the receiving scope or below", async () => {
+    const cradle = newProcess([githubKind]);
+    const { lead, dev, team, send, received, lastLog } = await githubApp(
+      cradle,
+      { slug: { 1: "my-app", 2: "other-app" } },
+    );
+    const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+    const pem = privateKey.export({ type: "pkcs1", format: "pem" });
+    await cradle.secrets.setValue(
+      (await cradle.secrets.nearest(team.id, "github-team"))._unsafeUnwrap().id,
+      JSON.stringify({ appId: 2, installationId: 222, privateKey: pem }),
+    );
+    await send(222, ann);
+    expect(await received(dev.id)).toEqual([]);
+    expect(await received(lead.id)).toEqual([]);
+    expect(await lastLog()).toContainEqual({
+      type: "no integration",
+      routingKey: "222",
+      reason: "no match",
+    });
+  });
+
+  it("does not route a team webhook's events to the root by installation", async () => {
+    const cradle = newProcess([githubKind]);
+    const { lead, dev, teamIntegration, send, received } =
+      await githubApp(cradle);
+    await cradle.integrations.update(teamIntegration.id, {
+      signingSecretKey: "github-webhook",
+    });
+    const [teamDto] = (
+      await cradle.integrations.list("https://app.test")
+    ).filter((item) => item.id === teamIntegration.id);
+    const teamToken = teamDto?.handlers[0]?.webhookUrl?.split("/").at(-1) ?? "";
+    const teamTrigger = teamDto?.handlers[0]?.triggerId ?? "";
+    await send(111, ann, "", teamToken);
+    await send(222, ann, "", teamToken);
+    expect(await received(lead.id)).toEqual([]);
+    expect(await received(dev.id)).toEqual([
+      `acme/widgets#222 ${teamIntegration.id}`,
+    ]);
+    const runs = await cradle.triggers.runs(teamTrigger, 10);
+    expect(runs.flatMap((run) => run.log)).toContainEqual({
+      type: "no integration",
+      routingKey: "111",
+      reason: "no match",
+    });
+  });
+
+  it("drops app events at a token integration and routes its repository webhooks as before", async () => {
+    const cradle = newProcess([githubKind]);
+    const { lead, dev, rootIntegration, send, received, lastLog } =
+      await githubApp(cradle, { rootCredential: "ghp_pat" });
+    await send(222, ann);
+    expect(await lastLog()).toContainEqual({
+      type: "no integration",
+      routingKey: "222",
+      reason: "not minted",
+    });
+    await send(null, ann);
+    await send(null, { id: 99, login: "pat-user" });
+    expect(await received(dev.id)).toEqual([]);
+    expect(await received(lead.id)).toEqual([
+      `acme/widgets#1 ${rootIntegration.id}`,
+    ]);
   });
 
   it("claims and hands over objects within one scope", async () => {
