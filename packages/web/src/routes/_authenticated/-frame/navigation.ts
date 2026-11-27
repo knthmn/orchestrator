@@ -1,7 +1,5 @@
 import type { MessageDescriptor } from "@lingui/core";
 import { msg } from "@lingui/core/macro";
-import { useLingui } from "@lingui/react/macro";
-import { useQuery } from "@tanstack/react-query";
 import { type LinkProps, useMatchRoute } from "@tanstack/react-router";
 import {
   BookOpenIcon,
@@ -11,12 +9,9 @@ import {
   LayoutDashboardIcon,
   type LucideIcon,
   MessageCircleQuestionIcon,
-  MessageSquareIcon,
   SettingsIcon,
   UsersIcon,
 } from "lucide-react";
-
-import { orpc } from "@/lib/orpc";
 
 type To = NonNullable<LinkProps["to"]>;
 
@@ -39,12 +34,6 @@ export const mainPages: FramePage[] = [
     activeFor: "/dashboard",
     label: msg`Dashboard`,
     icon: LayoutDashboardIcon,
-  },
-  {
-    to: "/agents/default",
-    activeFor: "/agents/default",
-    label: msg`Default agent`,
-    icon: MessageSquareIcon,
   },
   {
     to: "/agents",
@@ -102,11 +91,7 @@ export const allPages = [...mainPages, settingsPage];
 export function useIsPageActive() {
   const matchRoute = useMatchRoute();
   return (page: FramePage) =>
-    matchRoute({ to: page.activeFor, fuzzy: true }) !== false &&
-    !(
-      page.activeFor === "/agents" &&
-      matchRoute({ to: "/agents/default" }) !== false
-    );
+    matchRoute({ to: page.activeFor, fuzzy: true }) !== false;
 }
 
 export function useIsSubpageActive() {
@@ -120,13 +105,4 @@ export function useCurrentSection() {
   return allPages.find(
     (page) => page.subpages !== undefined && isPageActive(page),
   );
-}
-
-export function usePageLabel() {
-  const { t } = useLingui();
-  const defaultAgent = useQuery(orpc.agents.rootDefault.queryOptions());
-  return (page: FramePage) =>
-    page.to === "/agents/default" && defaultAgent.data !== undefined
-      ? defaultAgent.data.name
-      : t(page.label);
 }

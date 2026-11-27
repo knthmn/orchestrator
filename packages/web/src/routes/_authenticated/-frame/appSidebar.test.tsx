@@ -11,9 +11,9 @@ import { SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
 const fake = vi.hoisted(() => ({
   client: {
     desks: { openQuestions: vi.fn() },
-    agents: { rootDefault: vi.fn() },
   },
   mobile: false,
+  matched: [] as string[],
 }));
 
 vi.mock("@/lib/orpc", () => ({
@@ -38,7 +38,12 @@ vi.mock("@tanstack/react-router", () => ({
       {children}
     </a>
   ),
-  useMatchRoute: () => () => false,
+  useMatchRoute:
+    () =>
+    ({ to, fuzzy }: { to: string; fuzzy?: boolean }) =>
+      fake.matched.some((path) =>
+        fuzzy === true ? path === to || path.startsWith(`${to}/`) : path === to,
+      ),
 }));
 
 const { AppSidebar } = await import("./AppSidebar");
@@ -62,6 +67,7 @@ function renderSidebar() {
 describe("AppSidebar", () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    fake.matched = [];
     vi.stubGlobal(
       "matchMedia",
       vi.fn(() => ({
@@ -70,7 +76,6 @@ describe("AppSidebar", () => {
         removeEventListener: vi.fn(),
       })),
     );
-    fake.client.agents.rootDefault.mockResolvedValue(undefined);
     fake.client.desks.openQuestions.mockResolvedValue({
       questions: [],
       total: 3,
@@ -107,5 +112,31 @@ describe("AppSidebar", () => {
       within(menu).getByRole("link", { name: "Inbox, 3 open questions" }),
     ).toBeVisible();
     expect(within(menu).getByRole("link", { name: "Memory" })).toBeVisible();
+  });
+
+  it("has no entry for the default agent", async () => {
+    fake.mobile = false;
+    renderSidebar();
+
+    await screen.findByRole("link", { name: "Agents, 3 open questions" });
+    const nav = screen.getByRole("navigation", { name: "Main" });
+    expect(
+      within(nav)
+        .getAllByRole("link")
+        .map((link) => link.getAttribute("href")),
+    ).not.toContain("/agents/default");
+  });
+
+  it("marks Agents as current on the default agent's page", async () => {
+    fake.mobile = false;
+    fake.matched = ["/agents/default"];
+    renderSidebar();
+
+    expect(
+      await screen.findByRole("link", { name: "Agents, 3 open questions" }),
+    ).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("link", { name: "Dashboard" })).not.toHaveAttribute(
+      "aria-current",
+    );
   });
 });

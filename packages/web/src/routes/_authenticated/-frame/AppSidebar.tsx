@@ -36,7 +36,6 @@ import {
   useCurrentSection,
   useIsPageActive,
   useIsSubpageActive,
-  usePageLabel,
 } from "./navigation";
 import { type FrameUser, UserMenu } from "./UserMenu";
 
@@ -160,11 +159,11 @@ function QuestionBadge({
 }
 
 function RailLink({ page }: { page: FramePage }) {
-  const pageLabel = usePageLabel();
+  const { t } = useLingui();
   const isPageActive = useIsPageActive();
   const badge = useQuestionBadge(page);
-  const label =
-    badge.count === 0 ? pageLabel(page) : `${pageLabel(page)}, ${badge.label}`;
+  const name = t(page.label);
+  const label = badge.count === 0 ? name : `${name}, ${badge.label}`;
   const isActive = isPageActive(page);
 
   return (
@@ -342,9 +341,9 @@ function MobilePageLink({
   isActive: boolean;
   onClick: () => void;
 }) {
-  const pageLabel = usePageLabel();
+  const { t } = useLingui();
   const badge = useQuestionBadge(page);
-  const label = pageLabel(page);
+  const label = t(page.label);
   return (
     <SidebarMenuButton
       isActive={isActive}

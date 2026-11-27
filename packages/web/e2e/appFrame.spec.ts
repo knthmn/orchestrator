@@ -28,16 +28,19 @@ test.describe("App frame", () => {
 
     await openSidebar(page, isMobile);
     const dashboard = mainNav(page).getByRole("link", { name: "Dashboard" });
-    const lead = mainNav(page).getByRole("link", { name: "Lead" });
+    const agents = mainNav(page).getByRole("link", { name: "Agents" });
     const settings = mainNav(page).getByRole("link", { name: "Settings" });
     await expect(dashboard).toHaveAttribute("aria-current", "page");
     await expect(settings).not.toHaveAttribute("aria-current", "page");
+    await expect(
+      mainNav(page).locator('a[href="/agents/default"]'),
+    ).toHaveCount(0);
 
-    await lead.click();
-    await expect(page).toHaveURL(/\/agents\/default$/);
+    await page.goto("/agents/default");
+    await waitForHydration(page);
     await expect(page.getByRole("heading", { name: "Lead" })).toBeVisible();
     await openSidebar(page, isMobile);
-    await expect(lead).toHaveAttribute("aria-current", "page");
+    await expect(agents).toHaveAttribute("aria-current", "page");
 
     await settings.click();
     await expect(page).toHaveURL(/\/settings\/models$/);
@@ -80,7 +83,7 @@ test.describe("App frame", () => {
       const settings = mainNav(page).getByRole("link", { name: "Settings" });
       await expect(settings).toBeVisible();
       await mainNav(page).getByRole("link", { name: "Dashboard" }).focus();
-      for (let link = 0; link < 8; link++) await page.keyboard.press("Tab");
+      for (let link = 0; link < 7; link++) await page.keyboard.press("Tab");
       await expect(settings).toBeFocused();
       await expect(
         page.locator("[data-slot=tooltip-content]", { hasText: "Settings" }),
@@ -124,7 +127,6 @@ test.describe("App frame", () => {
     await expect(sheet).toBeVisible();
     await expect(sheet.getByRole("link", { name: "Dashboard" })).toBeFocused();
     for (const name of [
-      "Lead",
       "Agents",
       "Inbox",
       "Messages",
@@ -152,13 +154,10 @@ test.describe("App frame", () => {
       await signIn(page, uniqueEmail("frame-keyboard", testInfo));
 
       const dashboard = mainNav(page).getByRole("link", { name: "Dashboard" });
-      const lead = mainNav(page).getByRole("link", { name: "Lead" });
       const settings = mainNav(page).getByRole("link", { name: "Settings" });
       const userMenu = page.getByRole("button", { name: /frame-keyboard/ });
 
       await dashboard.focus();
-      await page.keyboard.press("Tab");
-      await expect(lead).toBeFocused();
       for (const name of [
         "Agents",
         "Inbox",
