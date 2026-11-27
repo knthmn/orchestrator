@@ -27,7 +27,7 @@ import {
   systemText,
   useEndpointAsMediumTier,
 } from "@/server/testFakeEndpoint";
-import { useTestDependencies } from "@/server/testUtils";
+import { rootDefaultAgent, useTestDependencies } from "@/server/testUtils";
 
 const from = { type: "user", userId: "user-1", name: "Ann" } as const;
 
@@ -129,7 +129,7 @@ describe("agent tools", () => {
 
   it("refuses a blank name and a role of more than one line", async () => {
     const cradle = newProcess();
-    const lead = (await cradle.agents.rootDefault())._unsafeUnwrap();
+    const lead = await rootDefaultAgent(cradle);
     script.set("blank", [
       {
         name: "create_agent",
@@ -150,14 +150,12 @@ describe("agent tools", () => {
     expect((await cradle.agents.listAll()).map((agent) => agent.slug)).toEqual([
       "lead",
     ]);
-    expect((await cradle.agents.rootDefault())._unsafeUnwrap().role).toBe(
-      lead.role,
-    );
+    expect((await rootDefaultAgent(cradle)).role).toBe(lead.role);
   });
 
   it("lets the lead create, update, archive and revive agents", async () => {
     const cradle = newProcess();
-    const lead = (await cradle.agents.rootDefault())._unsafeUnwrap();
+    const lead = await rootDefaultAgent(cradle);
     script.set("hire", [
       {
         name: "create_agent",
@@ -233,7 +231,7 @@ describe("agent tools", () => {
   });
   it("keeps the lead to its scope and the scopes below", async () => {
     const cradle = newProcess();
-    const lead = (await cradle.agents.rootDefault())._unsafeUnwrap();
+    const lead = await rootDefaultAgent(cradle);
     const root = await cradle.scopes.root();
     const team = (
       await cradle.scopes.create({ parentId: root.id, name: "Team A" })
@@ -576,7 +574,7 @@ describe("agent tools", () => {
 
   it("lets every agent list the agents it can message", async () => {
     const cradle = newProcess();
-    (await cradle.agents.rootDefault())._unsafeUnwrap();
+    await rootDefaultAgent(cradle);
     const alice = await newAgent(cradle, "Alice", "Plans work");
     script.set("who", [{ name: "list_agents", arguments: {} }]);
 
@@ -603,7 +601,7 @@ describe("agent tools", () => {
 
   it("offers the managing tools only while an agent has the capability", async () => {
     const cradle = newProcess();
-    const lead = (await cradle.agents.rootDefault())._unsafeUnwrap();
+    const lead = await rootDefaultAgent(cradle);
     const alice = await newAgent(cradle, "Alice");
     const hire = [
       {
@@ -648,7 +646,7 @@ describe("agent tools", () => {
 
   it("refuses managing tools when the capability goes during a turn", async () => {
     const cradle = newProcess();
-    const lead = (await cradle.agents.rootDefault())._unsafeUnwrap();
+    const lead = await rootDefaultAgent(cradle);
     await ask(cradle, lead.id, "hello");
     await cradle.database
       .update(agentTable)
@@ -676,7 +674,7 @@ describe("agent tools", () => {
 
   it("delivers a message to a scope to its default agent, or the one above", async () => {
     const cradle = newProcess();
-    const lead = (await cradle.agents.rootDefault())._unsafeUnwrap();
+    const lead = await rootDefaultAgent(cradle);
     const root = await cradle.scopes.root();
     const team = (
       await cradle.scopes.create({ parentId: root.id, name: "Team B" })

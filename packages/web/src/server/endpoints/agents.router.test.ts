@@ -4,7 +4,7 @@ import { describe, expect, it } from "vite-plus/test";
 import type { Cradle } from "@/server/cradle";
 import { agentsRouter as router } from "@/server/endpoints/agents.router";
 import type { TestLocalRunner } from "@/server/machines/testLocalRunner";
-import { useTestDependencies } from "@/server/testUtils";
+import { rootDefaultAgent, useTestDependencies } from "@/server/testUtils";
 
 describe("agents router", () => {
   const { getContainer } = useTestDependencies();
@@ -156,7 +156,7 @@ describe("agents router", () => {
       { name: "Twin", role: "", instructions: "", tier: "medium" },
       context(),
     );
-    const lead = await call(router.rootDefault, undefined, context());
+    const lead = await rootDefaultAgent(getContainer().cradle);
 
     await expect(
       call(

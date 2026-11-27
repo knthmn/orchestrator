@@ -24,7 +24,7 @@ import {
   systemText,
   useEndpointAsMediumTier,
 } from "@/server/testFakeEndpoint";
-import { useTestDependencies } from "@/server/testUtils";
+import { rootDefaultAgent, useTestDependencies } from "@/server/testUtils";
 
 const from = { type: "user", userId: "user-1", name: "Ann" } as const;
 const VALUE = "ghp_very_secret_value";
@@ -228,7 +228,7 @@ describe("secrets extension", () => {
 
   it("lets an agent that manages its scope declare, grant and revoke secrets", async () => {
     const cradle = newProcess();
-    const lead = (await cradle.agents.rootDefault())._unsafeUnwrap();
+    const lead = await rootDefaultAgent(cradle);
     const dev = (
       await cradle.agents.create({
         name: "Dev",
@@ -270,7 +270,7 @@ describe("secrets extension", () => {
 
   it("keeps secret tools inside the scope that owns the secret", async () => {
     const cradle = newProcess();
-    const lead = (await cradle.agents.rootDefault())._unsafeUnwrap();
+    const lead = await rootDefaultAgent(cradle);
     const root = await cradle.scopes.root();
     const web = (
       await cradle.scopes.create({ parentId: root.id, name: "Web" })
@@ -388,7 +388,7 @@ describe("secrets extension", () => {
 
   it("grants secrets only to agents in the scopes the caller manages", async () => {
     const cradle = newProcess();
-    (await cradle.agents.rootDefault())._unsafeUnwrap();
+    await rootDefaultAgent(cradle);
     const root = await cradle.scopes.root();
     const team = (
       await cradle.scopes.create({ parentId: root.id, name: "Secret Team" })

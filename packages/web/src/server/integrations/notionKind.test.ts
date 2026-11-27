@@ -17,7 +17,7 @@ import { scopeTable } from "@/server/database/scope.schema";
 import { secretTable } from "@/server/database/secret.schema";
 import { triggerTable } from "@/server/database/trigger.schema";
 import { newAgentProcess } from "@/server/testAgents";
-import { useTestDependencies } from "@/server/testUtils";
+import { rootDefaultAgent, useTestDependencies } from "@/server/testUtils";
 
 import { NOTION_PAGE_MARKDOWN_MAX, notionKind } from "./notionKind";
 
@@ -146,7 +146,7 @@ describe("notion integration", () => {
   }
 
   async function setup(cradle: Cradle) {
-    const lead = (await cradle.agents.rootDefault())._unsafeUnwrap();
+    const lead = await rootDefaultAgent(cradle);
     const root = await cradle.scopes.root();
     const team = (
       await cradle.scopes.create({ parentId: root.id, name: "Team" })

@@ -114,22 +114,9 @@ describe("AppSidebar", () => {
     expect(within(menu).getByRole("link", { name: "Memory" })).toBeVisible();
   });
 
-  it("has no entry for the default agent", async () => {
+  it("marks Agents as current on an agent's page", async () => {
     fake.mobile = false;
-    renderSidebar();
-
-    await screen.findByRole("link", { name: "Agents, 3 open questions" });
-    const nav = screen.getByRole("navigation", { name: "Main" });
-    expect(
-      within(nav)
-        .getAllByRole("link")
-        .map((link) => link.getAttribute("href")),
-    ).not.toContain("/agents/default");
-  });
-
-  it("marks Agents as current on the default agent's page", async () => {
-    fake.mobile = false;
-    fake.matched = ["/agents/default"];
+    fake.matched = ["/agents/0b0b0b0b-8b86-4011-b42d-00c04fc964ff"];
     renderSidebar();
 
     expect(

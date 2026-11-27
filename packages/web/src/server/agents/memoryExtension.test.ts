@@ -23,7 +23,7 @@ import {
   startFakeEndpoint,
   useEndpointAsMediumTier,
 } from "@/server/testFakeEndpoint";
-import { useTestDependencies } from "@/server/testUtils";
+import { rootDefaultAgent, useTestDependencies } from "@/server/testUtils";
 
 const from = { type: "user", userId: "user-1", name: "Ann" } as const;
 
@@ -230,7 +230,7 @@ describe("memory tools", () => {
 
   it("gives the lead the memory tools", async () => {
     const cradle = newProcess();
-    const lead = (await cradle.agents.rootDefault())._unsafeUnwrap();
+    const lead = await rootDefaultAgent(cradle);
     script.set("look", [{ name: "memory_search", arguments: {} }]);
     await ask(cradle, lead.id, "look");
     expect(toolResults.at(-1)).toBe("No memory entries match.");
@@ -254,7 +254,7 @@ describe("memory tools", () => {
       .update(agentTable)
       .set({ managesScope: true })
       .where(eq(agentTable.id, manager.id));
-    const lead = (await cradle.agents.rootDefault())._unsafeUnwrap();
+    const lead = await rootDefaultAgent(cradle);
     const entry = async (scopeId: string, content: string) =>
       (
         await cradle.memory.add(

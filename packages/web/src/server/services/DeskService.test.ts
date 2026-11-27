@@ -29,7 +29,7 @@ import {
   startFakeEndpoint,
   useEndpointAsMediumTier,
 } from "@/server/testFakeEndpoint";
-import { useTestDependencies } from "@/server/testUtils";
+import { rootDefaultAgent, useTestDependencies } from "@/server/testUtils";
 
 const from = { type: "user", userId: "user-1", name: "Ann" } as const;
 
@@ -136,7 +136,7 @@ describe("DeskService", () => {
   async function newProcess() {
     const process = newAgentProcess(getContainer().cradle);
     processes.push(process);
-    leadId = (await process.cradle.agents.rootDefault())._unsafeUnwrap().id;
+    leadId = (await rootDefaultAgent(process.cradle)).id;
     return process.cradle;
   }
 
@@ -369,7 +369,7 @@ describe("DeskService", () => {
       .at(-1);
     expect(entry?.data).toMatchObject({ attachments: [notes, data] });
 
-    const lead = (await cradle.agents.rootDefault())._unsafeUnwrap();
+    const lead = await rootDefaultAgent(cradle);
     const helper = (
       await cradle.agents.create({
         name: "Helper",
@@ -427,7 +427,7 @@ describe("DeskService", () => {
     };
     const alice = await agent("Alice");
     const bob = await agent("Bob");
-    const lead = (await cradle.agents.rootDefault())._unsafeUnwrap().id;
+    const lead = (await rootDefaultAgent(cradle)).id;
     const leadFrom = {
       type: "agent" as const,
       agentId: lead,

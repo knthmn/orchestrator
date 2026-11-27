@@ -7,7 +7,12 @@ import {
   startFakeEndpoint,
 } from "../src/server/testFakeEndpoint";
 import { scanForA11yViolations, summarizeViolations } from "./helpers/a11y";
-import { send, signIn, useEndpointAsMediumTier } from "./helpers/chat";
+import {
+  openAgent,
+  send,
+  signIn,
+  useEndpointAsMediumTier,
+} from "./helpers/chat";
 
 const expect = test.expect;
 
@@ -54,8 +59,8 @@ test.describe("Chat with the lead", () => {
     page,
   }) => {
     const text = `hello ${Date.now().toString()}`;
-    await signIn(page, "answer", "agents/default");
-    await expect(page.getByRole("heading", { name: "Lead" })).toBeVisible();
+    await signIn(page, "answer", "agents");
+    await openAgent(page, "Lead");
 
     await send(page, text);
 
@@ -69,7 +74,8 @@ test.describe("Chat with the lead", () => {
   test("answers a message sent during an answer next", async ({ page }) => {
     const first = `${HOLD} first ${Date.now().toString()}`;
     const second = `second ${Date.now().toString()}`;
-    await signIn(page, "queue", "agents/default");
+    await signIn(page, "queue", "agents");
+    await openAgent(page, "Lead");
     const conversation = page.getByRole("list", { name: "Conversation" });
 
     await send(page, first);
@@ -96,7 +102,8 @@ test.describe("Chat with the lead", () => {
   test("stops an answer and puts a waiting message back", async ({ page }) => {
     const text = `${HOLD} stop ${Date.now().toString()}`;
     const waiting = `waiting ${Date.now().toString()}`;
-    await signIn(page, "stop", "agents/default");
+    await signIn(page, "stop", "agents");
+    await openAgent(page, "Lead");
     const conversation = page.getByRole("list", { name: "Conversation" });
 
     await send(page, text);
@@ -125,7 +132,8 @@ test.describe("Chat with the lead", () => {
     page,
   }) => {
     const text = `${FILES} ${Date.now().toString()}`;
-    await signIn(page, "files", "agents/default");
+    await signIn(page, "files", "agents");
+    await openAgent(page, "Lead");
     const conversation = page.getByRole("list", { name: "Conversation" });
 
     await page.getByLabel("Files to attach").setInputFiles([
@@ -181,7 +189,8 @@ test.describe("Chat with the lead", () => {
   });
 
   test("chat page has no WCAG AA violations", async ({ page }) => {
-    await signIn(page, "a11y", "agents/default");
+    await signIn(page, "a11y", "agents");
+    await openAgent(page, "Lead");
     await expect(
       page.getByRole("list", { name: "Conversation" }).getByRole("listitem"),
     ).not.toHaveCount(0);

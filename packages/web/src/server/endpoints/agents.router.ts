@@ -96,14 +96,6 @@ export const agentsRouter = {
         ),
       ),
     ),
-  rootDefault: authenticatedProcedure
-    .errors(agentErrors)
-    .output(AgentDto)
-    .handler(async ({ context, errors }) =>
-      toAgentDto(
-        unwrapOrThrowORPC(await context.cradle.agents.rootDefault(), errors),
-      ),
-    ),
   setManagesScope: authenticatedProcedure
     .errors(agentErrors)
     .input(AgentManagesScopeInput)

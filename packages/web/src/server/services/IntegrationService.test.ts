@@ -39,7 +39,7 @@ import {
   startFakeEndpoint,
   useEndpointAsMediumTier,
 } from "@/server/testFakeEndpoint";
-import { useTestDependencies } from "@/server/testUtils";
+import { rootDefaultAgent, useTestDependencies } from "@/server/testUtils";
 
 const user = { type: "user", userId: "user-1", name: "Ann" } as const;
 const script = new Map<string, FakeToolCall[]>();
@@ -192,7 +192,7 @@ describe("IntegrationService", () => {
     );
 
   async function setup(cradle: Cradle) {
-    const lead = (await cradle.agents.rootDefault())._unsafeUnwrap();
+    const lead = await rootDefaultAgent(cradle);
     const root = await cradle.scopes.root();
     const team = (
       await cradle.scopes.create({ parentId: root.id, name: "Team" })

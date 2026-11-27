@@ -57,7 +57,7 @@ The Agents page lists agents in a table, refreshed every 5 seconds:
 ## Managing and default agents
 
 - **Managing agents:** an agent that manages its scope gets tools to create, update, archive and revive agents, and to declare, grant and revoke secrets, in its scope and the scopes below. Other agents do not have these tools. Settings > Scopes gives and takes the capability. A managing agent cannot change scopes, move agents, or give the capability or default agents.
-- **Default agents:** Settings > Scopes sets the default agent of a scope, one of its own agents. Messages addressed to the scope reach it. A scope without one uses the default agent of the nearest scope above. The root scope always has one. `/agents/default` opens the root's default agent.
+- **Default agents:** Settings > Scopes sets the default agent of a scope, one of its own agents. Messages addressed to the scope reach it. A scope without one uses the default agent of the nearest scope above. The root scope always has one.
 - **Locked defaults:** a scope's default agent cannot be archived or moved until another agent is the default. Below the root, removing the scope's default also works.
 - **First start:** on a database without agents, the server creates the agent `Lead` (`lead`), which manages the root scope and is its default agent. The slug `lead` has no other special meaning.
 

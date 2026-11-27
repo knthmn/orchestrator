@@ -122,12 +122,6 @@ export class AgentService {
     });
   }
 
-  async rootDefault(): Promise<Result<AgentRow, AgentError>> {
-    await this.seed();
-    const root = await this.deps.scopes.root();
-    return this.defaultAgent(root.id);
-  }
-
   async defaultAgent(scopeId: string): Promise<Result<AgentRow, AgentError>> {
     const agentId = await this.deps.scopes.defaultAgentId(scopeId);
     if (agentId === undefined) return err({ type: "NO_DEFAULT_AGENT" });

@@ -1,6 +1,7 @@
 import test, { type Page } from "@playwright/test";
 
 import { sidebarTrigger } from "./helpers/appFrame";
+import { openAgent } from "./helpers/chat";
 import { signIn, uniqueEmail } from "./helpers/signIn";
 import { waitForHydration } from "./helpers/waitForHydration";
 
@@ -32,13 +33,11 @@ test.describe("App frame", () => {
     const settings = mainNav(page).getByRole("link", { name: "Settings" });
     await expect(dashboard).toHaveAttribute("aria-current", "page");
     await expect(settings).not.toHaveAttribute("aria-current", "page");
-    await expect(
-      mainNav(page).locator('a[href="/agents/default"]'),
-    ).toHaveCount(0);
 
-    await page.goto("/agents/default");
-    await waitForHydration(page);
-    await expect(page.getByRole("heading", { name: "Lead" })).toBeVisible();
+    await agents.click();
+    await expect(page).toHaveURL(/\/agents$/);
+    await openAgent(page, "Lead");
+    await expect(page).toHaveURL(/\/agents\/[0-9a-f-]{36}$/);
     await openSidebar(page, isMobile);
     await expect(agents).toHaveAttribute("aria-current", "page");
 

@@ -21,6 +21,14 @@ export async function signIn(page: Page, slug: string, redirectUrl: string) {
   await page.getByRole("button", { name: /verify and sign in/i }).click();
 }
 
+export async function openAgent(page: Page, name: string) {
+  await page
+    .getByRole("table", { name: "Agents" })
+    .getByRole("link", { name, exact: true })
+    .click();
+  await expect(page.getByRole("heading", { name })).toBeVisible();
+}
+
 export async function useEndpointAsMediumTier(
   browser: Browser,
   baseUrl: string,

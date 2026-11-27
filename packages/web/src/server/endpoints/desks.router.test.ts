@@ -10,7 +10,7 @@ import {
   startFakeEndpoint,
   useEndpointAsMediumTier,
 } from "@/server/testFakeEndpoint";
-import { useTestDependencies } from "@/server/testUtils";
+import { rootDefaultAgent, useTestDependencies } from "@/server/testUtils";
 
 describe("desks router", () => {
   const { getContainer } = useTestDependencies();
@@ -62,8 +62,7 @@ describe("desks router", () => {
       },
     });
     await useEndpointAsMediumTier(getContainer().cradle, endpoint);
-    leadId = (await getContainer().cradle.agents.rootDefault())._unsafeUnwrap()
-      .id;
+    leadId = (await rootDefaultAgent(getContainer().cradle)).id;
   });
 
   afterAll(async () => {

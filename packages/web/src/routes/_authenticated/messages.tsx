@@ -91,8 +91,8 @@ function MessagesPage() {
               No messages yet. Messages show here once someone writes to an
               agent.
             </Trans>{" "}
-            <Link to="/agents/default" className="underline">
-              <Trans>Write to the default agent</Trans>
+            <Link to="/agents" className="underline">
+              <Trans>Choose an agent to write to</Trans>
             </Link>
           </p>
         ) : (

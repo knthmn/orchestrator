@@ -17,6 +17,7 @@ import { schema } from "@/server/database/schema";
 import { TestLocalRunner } from "@/server/machines/testLocalRunner";
 import { CredentialCipher } from "@/server/models/CredentialCipher";
 import { PostgresCredentialStore } from "@/server/models/PostgresCredentialStore";
+import type { AgentRow } from "@/server/services/AgentService";
 import { EmailAdapter } from "@/server/services/EmailAdapter";
 import { serviceRegistrations } from "@/server/services/registrations";
 import {
@@ -122,6 +123,14 @@ export function useTestDependencies() {
   }
 
   return { getContainer, nukeAppState, openDatabase };
+}
+
+export async function rootDefaultAgent(
+  cradle: Pick<Cradle, "agents" | "scopes">,
+): Promise<AgentRow> {
+  await cradle.agents.seed();
+  const root = await cradle.scopes.root();
+  return (await cradle.agents.defaultAgent(root.id))._unsafeUnwrap();
 }
 
 function databaseUrl(databaseName: string): string {

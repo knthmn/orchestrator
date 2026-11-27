@@ -14,7 +14,7 @@ import {
   attachmentType,
   safeFileName,
 } from "@/server/services/AttachmentService";
-import { useTestDependencies } from "@/server/testUtils";
+import { rootDefaultAgent, useTestDependencies } from "@/server/testUtils";
 
 const PNG = new Uint8Array([
   0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0,
@@ -45,8 +45,8 @@ describe("AttachmentService", () => {
   });
 
   async function sentMessage(ids: string[]): Promise<number> {
-    const { database, agents } = getContainer().cradle;
-    const lead = (await agents.rootDefault())._unsafeUnwrap();
+    const { database } = getContainer().cradle;
+    const lead = await rootDefaultAgent(getContainer().cradle);
     const [row] = await database
       .insert(deskMessageTable)
       .values({
