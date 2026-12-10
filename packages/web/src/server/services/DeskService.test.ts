@@ -234,14 +234,13 @@ describe("DeskService", () => {
         from: {
           type: "agent",
           agentId: sender.id,
-          slug: sender.slug,
           name: sender.name,
         },
       })
     )._unsafeUnwrap();
     await watch.settled(fromAgent.submissionId);
     expect(maskMessage(lastUserMessage(endpoint.bodies.at(-1)))).toBe(
-      "[message mN from Web Dev (@web-dev), Builds the web app]\n<<<mN TAG\ndone\nmN TAG>>>",
+      `[message mN from Web Dev (#${sender.address}), Builds the web app]\n<<<mN TAG\ndone\nmN TAG>>>`,
     );
 
     const quiet = (
@@ -259,14 +258,13 @@ describe("DeskService", () => {
         from: {
           type: "agent",
           agentId: quiet.id,
-          slug: quiet.slug,
           name: quiet.name,
         },
       })
     )._unsafeUnwrap();
     await watch.settled(fromQuiet.submissionId);
     expect(maskMessage(lastUserMessage(endpoint.bodies.at(-1)))).toBe(
-      "[message mN from Quiet (@quiet)]\n<<<mN TAG\nhi\nmN TAG>>>",
+      `[message mN from Quiet (#${quiet.address})]\n<<<mN TAG\nhi\nmN TAG>>>`,
     );
     expect(
       watch
@@ -277,10 +275,10 @@ describe("DeskService", () => {
       { id: fromUser.messageId, from, text: "hello", quotes: [] },
       { from: { type: "user", userId: "user-2" }, text: "hi" },
       {
-        from: { type: "agent", agentId: sender.id, slug: "web-dev" },
+        from: { type: "agent", agentId: sender.id },
         text: "done",
       },
-      { from: { type: "agent", slug: "quiet" }, text: "hi" },
+      { from: { type: "agent", agentId: quiet.id }, text: "hi" },
     ]);
   });
 
@@ -388,7 +386,6 @@ describe("DeskService", () => {
         from: {
           type: "agent",
           agentId: lead.id,
-          slug: lead.slug,
           name: lead.name,
         },
         quotes: [Number(sent.messageId.slice(1))],
@@ -420,21 +417,21 @@ describe("DeskService", () => {
       )._unsafeUnwrap();
       return {
         id: row.id,
+        address: row.address,
         from: {
           type: "agent" as const,
           agentId: row.id,
-          slug: row.slug,
           name: row.name,
         },
       };
     };
     const alice = await agent("Alice");
     const bob = await agent("Bob");
-    const lead = (await rootDefaultAgent(cradle)).id;
+    const leadRow = await rootDefaultAgent(cradle);
+    const lead = leadRow.id;
     const leadFrom = {
       type: "agent" as const,
       agentId: lead,
-      slug: "lead",
       name: "Lead",
     };
     const send = (
@@ -484,14 +481,16 @@ describe("DeskService", () => {
       .split("\n");
     expect(lines).toEqual([
       expect.stringMatching(
-        new RegExp(String.raw`^\[message ${fyi.messageId} from Lead \(@lead\)`),
+        new RegExp(
+          String.raw`^\[message ${fyi.messageId} from Lead \(#${leadRow.address}\)`,
+        ),
       ),
       `<<<${fyi.messageId}`,
       "fyi",
       `${fyi.messageId}>>>`,
       expect.stringMatching(
         new RegExp(
-          String.raw`^\[quoted message ${forward.messageId} from Alice \(@alice\), \S+\]$`,
+          String.raw`^\[quoted message ${forward.messageId} from Alice \(#${alice.address}\), \S+\]$`,
         ),
       ),
       `<<<${forward.messageId}`,
@@ -706,7 +705,6 @@ describe("DeskService", () => {
       from: {
         type: "agent",
         agentId: sender.id,
-        slug: sender.slug,
         name: sender.name,
       },
     });

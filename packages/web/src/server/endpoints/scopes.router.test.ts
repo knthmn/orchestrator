@@ -38,18 +38,20 @@ describe("scopes router", () => {
     return { context: { headers: new Headers(), cradle } };
   };
 
-  const addAgent = async (scopeId: string, slug: string) => {
+  const addAgent = async (scopeId: string, name: string) => {
     const id = randomUUID();
-    await getContainer().cradle.database.insert(agentTable).values({
-      id,
-      slug,
-      name: slug,
-      role: "",
-      instructions: "",
-      tier: "medium",
-      deskSessionId: randomUUID(),
-      scopeId,
-    });
+    await getContainer()
+      .cradle.database.insert(agentTable)
+      .values({
+        id,
+        address: id.replaceAll("-", "").slice(0, 8),
+        name,
+        role: "",
+        instructions: "",
+        tier: "medium",
+        deskSessionId: randomUUID(),
+        scopeId,
+      });
     return id;
   };
 

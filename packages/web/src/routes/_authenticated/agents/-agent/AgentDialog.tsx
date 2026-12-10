@@ -227,7 +227,7 @@ export function AgentDialog({
             {agent === undefined ? (
               <FieldDescription>
                 <Trans>
-                  Other agents address it by a short name made from this one.
+                  People see this name. You can change it at any time.
                 </Trans>
               </FieldDescription>
             ) : null}

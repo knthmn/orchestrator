@@ -90,7 +90,7 @@ const { AgentPage } = await import("./AgentPage");
 
 const agent: AgentDto = {
   id: "6f9619ff-8b86-4011-b42d-00c04fc964ff",
-  slug: "web-dev",
+  address: "6f9619",
   name: "Web Dev",
   role: "Builds the web app",
   instructions: "Run the tests.",
@@ -242,9 +242,7 @@ describe("AgentPage", () => {
     renderWithClient(<AgentPage agent={agent} />);
 
     expect(screen.getByRole("heading", { name: "Web Dev" })).toBeVisible();
-    expect(
-      screen.getByText("Builds the web app · @web-dev · Medium tier"),
-    ).toBeVisible();
+    expect(screen.getByText("Builds the web app · Medium tier")).toBeVisible();
   });
 
   it("opens the edit dialog from the agent actions", async () => {
@@ -378,7 +376,12 @@ describe("AgentPage", () => {
     );
     renderWithClient(
       <AgentPage
-        agent={{ ...agent, slug: "lead", name: "Lead", managesScope: true }}
+        agent={{
+          ...agent,
+          address: "1ead00",
+          name: "Lead",
+          managesScope: true,
+        }}
       />,
     );
 

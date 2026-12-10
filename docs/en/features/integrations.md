@@ -40,8 +40,8 @@ An integration connects a scope to an outside service, such as [Notion](notion.m
 ## Outbound
 
 - Each tool of a kind is an agent tool named `<kind>_<tool>`. Only agents that have an integration of that kind get it.
-- `async function call(args, ctx)` gets `args` from the tool's parameters. The server fills `ctx`, and the model cannot change it: `credential`, `sender` (`{ slug, name, actingFor? }` of the calling agent) and `own(ref)`.
-- The kind writes attribution where it fits, for example `[slug]` before a comment or an "Opened by @slug" footer on a PR. A page edit gets none.
+- `async function call(args, ctx)` gets `args` from the tool's parameters. The server fills `ctx`, and the model cannot change it: `credential`, `sender` (`{ name, actingFor? }` of the calling agent) and `own(ref)`.
+- The kind writes attribution where it fits, for example `[Web Dev]` before a comment. A page edit gets none.
 - `ctx.own(ref)` records the calling agent as the owner of the object, with the time, unless another active agent owns it.
 - Tool calls stay in the agent's tool call log.
 

@@ -263,7 +263,7 @@ export const notionKind: IntegrationKind = {
 async function call(args, ctx) {
   const onPage = args.page !== undefined;
   if (onPage === (args.discussion !== undefined)) throw new Error("Give exactly one of page or discussion.");
-  const own = "[" + ctx.sender.slug + "]";
+  const own = "[" + ctx.sender.name + "]";
   let text = String(args.body).trim();
   while (text.startsWith(own)) text = text.slice(own.length).trimStart();
   if (text === "") throw new Error("The comment is empty.");

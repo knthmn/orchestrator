@@ -15,6 +15,7 @@ import {
 } from "drizzle-orm";
 import { err, ok, type Result } from "neverthrow";
 
+import { normalizeAgentRef } from "@/definitions/agent.defn";
 import {
   type SigningSecretChoice,
   type TriggerCreator,
@@ -831,12 +832,12 @@ export class TriggerService {
         options.dryRun,
       );
     }
-    const slugs = trigger.targets.map((agent) => agent.slug);
+    const addresses = trigger.targets.map((agent) => agent.address);
     if (options.handler === null) {
       const log: TriggerLogEntry[] = [];
       const messages = this.#dropArchived(
         trigger,
-        slugs.map((to) => ({ to, text: trigger.message ?? "" })),
+        addresses.map((to) => ({ to, text: trigger.message ?? "" })),
         log,
       );
       return {
@@ -853,7 +854,7 @@ export class TriggerService {
       event,
       {
         name: trigger.name,
-        targets: slugs,
+        targets: addresses,
         state: trigger.state,
         secrets,
         signingSecret:
@@ -880,16 +881,19 @@ export class TriggerService {
     const messages: TriggerMessage[] = [];
     for (const message of outcome.messages) {
       if (message.to === undefined) {
-        messages.push(...slugs.map((to) => ({ to, text: message.text })));
-      } else if (slugs.includes(message.to)) {
-        messages.push({ to: message.to, text: message.text });
+        messages.push(...addresses.map((to) => ({ to, text: message.text })));
+      } else if (addresses.includes(normalizeAgentRef(message.to))) {
+        messages.push({
+          to: normalizeAgentRef(message.to),
+          text: message.text,
+        });
       } else {
         return {
           messages: [],
           newState: undefined,
           response: null,
           error: this.redact(
-            `The handler sent a message to "${message.to.slice(0, 200)}", which is not a target of this trigger. Targets: ${slugs.join(", ")}.`,
+            `The handler sent a message to "${message.to.slice(0, 200)}", which is not a target of this trigger. Targets: ${addresses.join(", ")}.`,
           ),
           log,
         };
@@ -1006,7 +1010,7 @@ export class TriggerService {
         );
       }
       if (agent.archivedAt !== null) {
-        log.push({ type: "dropped", to: agent.slug, reason: "archived" });
+        log.push({ type: "dropped", to: agent.address, reason: "archived" });
         continue;
       }
       const {
@@ -1016,7 +1020,7 @@ export class TriggerService {
         ...external
       } = event;
       messages.push({
-        to: agent.slug,
+        to: agent.address,
         agentId: agent.id,
         ...(target === undefined || target.id === integration.id
           ? {}
@@ -1055,7 +1059,7 @@ export class TriggerService {
     const archived = new Set(
       trigger.targets
         .filter((agent) => agent.archivedAt !== null)
-        .map((agent) => agent.slug),
+        .map((agent) => agent.address),
     );
     return messages.filter((message) => {
       if (!archived.has(message.to)) return true;
@@ -1087,7 +1091,7 @@ export class TriggerService {
     for (const [index, message] of run.messages.entries()) {
       const agent =
         message.agentId === undefined
-          ? trigger.targets.find((target) => target.slug === message.to)
+          ? trigger.targets.find((target) => target.address === message.to)
           : { id: message.agentId };
       if (agent === undefined) {
         log.push({ type: "dropped", to: message.to, reason: "not a target" });
@@ -1387,7 +1391,7 @@ export class TriggerService {
       .from(triggerTargetTable)
       .innerJoin(agentTable, eq(agentTable.id, triggerTargetTable.agentId))
       .where(inArray(triggerTargetTable.triggerId, ids))
-      .orderBy(asc(agentTable.slug));
+      .orderBy(asc(agentTable.name));
     const grants = await this.deps.secrets.triggerGrants(ids);
     const webhooks = await this.deps.database
       .select({ webhook: webhookTable })
@@ -1521,7 +1525,7 @@ export function toTriggerDto(
       trigger.webhook === null ? null : toWebhookDto(trigger.webhook, origin),
     targets: trigger.targets.map((agent) => ({
       agentId: agent.id,
-      slug: agent.slug,
+      address: agent.address,
       name: agent.name,
       archived: agent.archivedAt !== null,
     })),
@@ -1575,7 +1579,7 @@ export function triggerSummary(trigger: Trigger, origin: string) {
             lastRequestAt: trigger.webhook.lastRequestAt?.toISOString() ?? null,
           },
         }),
-    targets: trigger.targets.map((agent) => agent.slug),
+    targets: trigger.targets.map((agent) => `#${agent.address}`),
     sends: trigger.handler === null ? "message" : "handler",
     paused: trigger.pausedAt !== null,
     failing: trigger.failing,

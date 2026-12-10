@@ -25,7 +25,13 @@ export function escapeStampLines(text: string): string {
   return text.replace(STAMP_LINE, "$1\\$2");
 }
 
-function senderText(from: DeskMessageSender, role = ""): string {
+export type AgentAddresses = ReadonlyMap<string, string>;
+
+function senderText(
+  from: DeskMessageSender,
+  addresses: AgentAddresses,
+  role = "",
+): string {
   switch (from.type) {
     case "user":
       return personName(from.name);
@@ -36,7 +42,9 @@ function senderText(from: DeskMessageSender, role = ""): string {
           : ` for ${personName(from.actingFor.name)}`;
       const roleText =
         role === "" ? "" : `, ${oneLine(role).replaceAll(",", " ")}`;
-      return `${oneLine(from.name)} (@${from.slug})${actingFor}${roleText}`;
+      const address = addresses.get(from.agentId);
+      const shown = address === undefined ? "" : ` (#${address})`;
+      return `${oneLine(from.name)}${shown}${actingFor}${roleText}`;
     }
     case "trigger":
       return `trigger ${oneLine(from.name)}`;
@@ -61,18 +69,19 @@ export function stampLine(
   from: DeskMessageSender,
   role: string,
   sentAt: Date,
+  addresses: AgentAddresses = new Map(),
 ): string {
-  return `[message ${id} from ${senderText(from, role)}, ${stampTime(sentAt)}]`;
+  return `[message ${id} from ${senderText(from, addresses, role)}, ${stampTime(sentAt)}]`;
 }
 
 function stampTime(sentAt: Date): string {
   return `${sentAt.toISOString().slice(0, 16).replace("T", " ")} UTC`;
 }
 
-function quoteHeader(quote: QuotedMessage): string {
+function quoteHeader(quote: QuotedMessage, addresses: AgentAddresses): string {
   const quotedIn =
     quote.quotedIn === undefined ? "" : `, quoted in ${quote.quotedIn}`;
-  return `[quoted message ${quote.id} from ${senderText(quote.from)}, ${quote.sentAt}${quotedIn}]`;
+  return `[quoted message ${quote.id} from ${senderText(quote.from, addresses)}, ${quote.sentAt}${quotedIn}]`;
 }
 
 export function renderMessage(options: {
@@ -81,6 +90,7 @@ export function renderMessage(options: {
   text: string;
   attachments?: readonly AttachmentDto[] | undefined;
   quotes: QuotedMessage[];
+  addresses?: AgentAddresses;
   tag: string;
 }): string {
   const fenced = (id: MessageId, text: string) =>
@@ -94,7 +104,7 @@ export function renderMessage(options: {
     fenced(options.id, options.text),
     ...attachmentLines(options.id, options.attachments),
     ...options.quotes.flatMap((quote) => [
-      quoteHeader(quote),
+      quoteHeader(quote, options.addresses ?? new Map()),
       fenced(quote.id, quote.text),
       ...attachmentLines(quote.id, quote.attachments),
     ]),

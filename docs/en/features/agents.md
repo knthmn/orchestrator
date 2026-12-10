@@ -8,13 +8,13 @@ order: 1
 
 Agents are named members of the team, managed under Agents (`/agents`). Each agent has:
 
-- a **name**, shown in the dashboard and changeable;
-- a **slug**, made from the name at creation (`Web Dev` → `web-dev`). It never changes. Agents address each other by slug;
+- a **name**, unique ignoring case, shown in the dashboard and changeable at any time. It is what people see, also in Notion and GitHub comments;
+- an **address**, a short ID set at creation that never changes, for example `#9a058e`. Agents address each other by address. The dashboard does not show it;
 - a one-line **role**, **instructions**, a **model tier** (`small`, `medium` or `large`) and a **default view** (People, Team or All, default Team);
 - a **desk**: its one main session. Messages to the agent land there. All signed-in users share each desk;
 - its own **machine**, stored by agent ID. See [Agent machines](machines.md).
 
-The system prompt contains the agent's name, slug, role and instructions. Changes apply from the next model request.
+The system prompt contains the agent's name, address, role and instructions, and the name, address and role of its manager: the agent that manages its scope, or the nearest scope above. Changes apply from the next model request.
 
 ## Agent table
 
@@ -22,7 +22,7 @@ The Agents page lists agents in a table, refreshed every 5 seconds:
 
 | Column   | Shows                                                                                                                                          |
 | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| Agent    | Name, Needs attention, slug and role, and the start of the attention reason                                                                    |
+| Agent    | Name, Needs attention and role, and the start of the attention reason                                                                          |
 | Scope    | The agent's scope, with "(manager)" when the agent manages it                                                                                  |
 | Tier     | Small, Medium or Large                                                                                                                         |
 | State    | Working while the desk answers, Last turn failed until the next turn starts, Idle, or Archived, and whether the machine is on, starting or off |
@@ -31,7 +31,7 @@ The Agents page lists agents in a table, refreshed every 5 seconds:
 | CPU      | CPU use of the running machine                                                                                                                 |
 
 - **Order:** agents that need attention come first, longest waiting first, then the others in creation order. A click on a column header sorts by it; a second click reverses the order, and a third returns to the default order.
-- **Filters:** a text filter matches name, slug and role. A scope filter narrows the table to a scope and the scopes below it. Show picks active agents (the default), archived agents or all agents.
+- **Filters:** a text filter matches name and role. A scope filter narrows the table to a scope and the scopes below it. Show picks active agents (the default), archived agents or all agents.
 - **Summary:** a line above the table counts the agents shown, their running machines, the memory those use and the agents working now.
 - **Links:** a click on a row opens the agent's desk. Filters and sort are kept in the page address.
 
@@ -83,7 +83,7 @@ The Agents page lists agents in a table, refreshed every 5 seconds:
 - **Managing agents:** an agent that manages its scope gets tools to create, update, archive and revive agents, and to declare, grant and revoke secrets, in its scope and the scopes below. Other agents do not have these tools. The [Scopes](scopes.md) page gives and takes the capability. A managing agent cannot change scopes, move agents, or give the capability or default agents.
 - **Default agents:** the [Scopes](scopes.md) page sets the default agent of a scope, one of its own agents. Messages addressed to the scope reach it. A scope without one uses the default agent of the nearest scope above. The root scope always has one.
 - **Locked defaults:** a scope's default agent cannot be archived or moved until another agent is the default. Below the root, removing the scope's default also works.
-- **First start:** on a database without agents, the server creates the agent `Lead` (`lead`), which manages the root scope and is its default agent. The slug `lead` has no other special meaning.
+- **First start:** on a database without agents, the server creates the agent `Lead`, which manages the root scope and is its default agent.
 
 ## Messages to a busy agent
 
@@ -97,7 +97,8 @@ A message to an idle agent starts an answer at once. A message that arrives whil
 
 ## Messages between agents
 
-- **Tools:** every agent can list agents (`list_agents`) and scopes (`list_scopes`, with each scope's default agent). `send_message` sends to another agent's desk, by agent slug in `to`, or by scope slug in `scope` for the scope's default agent.
+- **Tools:** every agent can list agents (`list_agents`) and scopes (`list_scopes`, with each scope's default agent). `send_message` sends to another agent's desk, by agent address in `to`, or by scope slug in `scope` for the scope's default agent.
+- **Addresses:** an address is the first 6 hex characters of the agent's ID, or more when a shorter one is taken. Tools accept it with or without `#`, in any case, and also the full ID. They do not accept names. Agents find an address with `list_agents` (by name or role) or `list_scopes` (a scope's default agent), and skills and memory name roles rather than addresses.
 - **Answers:** the recipient reads the message after its current step, or at once if it is idle, and answers with `send_message`. Its final answer stays on its own desk.
 - **Failures:** sending to an unknown or archived agent, or to yourself, fails.
 - **Display:** in the recipient's chat, an agent's message is a collapsed bubble on the left. In the sender's chat, each sent message is a short "To …" line.
@@ -105,7 +106,7 @@ A message to an idle agent starts an answer at once. A message that arrives whil
 ## Sender stamps
 
 - Every desk message gets an id such as `m42` and a sender stamp that only the server sets: a user, an agent with an optional human it acts for, or a trigger.
-- The model text starts with a stamp line that names the sender and when the message was sent, in UTC to the minute, for example `[message m42 from Ann, 2026-12-09 12:55 UTC]` or `[message m43 from Web Dev (@web-dev), Builds the web app, 2026-12-09 13:02 UTC]`.
+- The model text starts with a stamp line that names the sender and when the message was sent, in UTC to the minute, for example `[message m42 from Ann, 2026-12-09 12:55 UTC]` or `[message m43 from Web Dev (#9a058e), Builds the web app, 2026-12-09 13:02 UTC]`. The stamp shows the sender's address at delivery.
 - The message text follows between `<<<m42 TAG` and `m42 TAG>>>`. `TAG` is random for each delivery.
 - A line in the text that looks like a stamp or a quote header gets a backslash before its bracket.
 - The chat and the message log hide these lines and fences and read the sender from the stamp.

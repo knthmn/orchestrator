@@ -54,7 +54,7 @@ const agent = (
   extra: Partial<AgentDto> = {},
 ): AgentDto => ({
   id: `6f9619ff-8b86-4011-b42d-00c04fc964f${String(n)}`,
-  slug: name.toLowerCase(),
+  address: name.toLowerCase().padEnd(6, "0"),
   name,
   role: `${name} role`,
   instructions: "",
@@ -75,7 +75,6 @@ const old = agent(4, "Old", { archivedAt: new Date("2026-11-01T00:00:00Z") });
 const attention = (agentId: string): AttentionEntryDto => ({
   agentId,
   agentName: "Notes",
-  agentSlug: "notes",
   scopeId: TEAM,
   reason: "Enter the **openai** key.",
   since: new Date("2026-11-26T11:00:00Z"),

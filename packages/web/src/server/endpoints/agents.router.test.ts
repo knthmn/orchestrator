@@ -55,10 +55,13 @@ describe("agents router", () => {
       context(),
     );
 
-    expect(created).toMatchObject({ slug: "web-dev", managesScope: false });
+    expect(created).toMatchObject({ name: "Web Dev", managesScope: false });
+    expect(created.id.replaceAll("-", "")).toMatch(
+      new RegExp(`^${created.address}`),
+    );
     expect(updated.role).toBe("Builds the web app");
     expect(archived.archivedAt).toBeInstanceOf(Date);
-    expect(list.agents.map((agent) => agent.slug)).toEqual(["lead", "web-dev"]);
+    expect(list.agents.map((agent) => agent.name)).toEqual(["Lead", "Web Dev"]);
     expect(revived.archivedAt).toBeNull();
     await getContainer().cradle.agentSessions.close();
     await getContainer().cradle.durableStorage.close();
@@ -80,7 +83,7 @@ describe("agents router", () => {
 
     const list = await call(router.list, undefined, context());
 
-    const lead = list.agents.find((agent) => agent.slug === "lead");
+    const lead = list.agents.find((agent) => agent.name === "Lead");
     expect(list.machines).toHaveLength(list.agents.length);
     expect(list.machines).toContainEqual({ agentId: lead?.id, state: "off" });
     expect(list.machines).toContainEqual({

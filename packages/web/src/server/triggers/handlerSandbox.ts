@@ -326,7 +326,7 @@ export function callHandle<T>(
 
 type ToolContext = {
   credential: string;
-  sender: { slug: string; name: string; actingFor?: { name: string } };
+  sender: { name: string; actingFor?: { name: string } };
 };
 
 export function callTool(
@@ -748,7 +748,7 @@ function parseResult(value: unknown): {
     }
     if (to !== undefined && to !== null && typeof to !== "string") {
       throw new HandlerError(
-        `messages[${String(index)}].to must be an agent slug.`,
+        `messages[${String(index)}].to must be an agent address.`,
       );
     }
     return typeof to === "string" ? { to, text } : { text };

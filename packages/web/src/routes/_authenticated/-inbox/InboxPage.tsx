@@ -137,7 +137,6 @@ function AttentionRow({
     timeStyle: "short",
   });
   const agentName = entry.agentName;
-  const agentSlug = entry.agentSlug;
   const since = format.format(entry.since);
   const repliedBy = entry.lastReply?.name ?? "";
   const repliedAt =
@@ -168,11 +167,7 @@ function AttentionRow({
       className="space-y-2 px-4 py-3"
     >
       <p className="flex flex-wrap items-baseline gap-x-2 gap-y-1 text-sm">
-        <span className="font-medium">
-          <Trans>
-            {agentName} (@{agentSlug})
-          </Trans>
-        </span>
+        <span className="font-medium">{agentName}</span>
         <span className="text-xs text-muted-foreground">{scopeName}</span>
         <Link
           to="/agents/$agentId"

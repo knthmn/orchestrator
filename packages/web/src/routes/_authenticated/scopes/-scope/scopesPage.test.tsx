@@ -86,7 +86,7 @@ const agent = (
   extra: Partial<AgentDto> = {},
 ): AgentDto => ({
   id: `6f9619ff-8b86-4011-b42d-00c04fc964f${String(n)}`,
-  slug: name.toLowerCase(),
+  address: `6f9619f${String(n)}`,
   name,
   role: "",
   instructions: "",
@@ -176,11 +176,11 @@ describe("ScopesPage", () => {
     const defaultCard = screen
       .getByRole("heading", { name: "Default agent" })
       .closest("div");
-    expect(defaultCard).toHaveTextContent("Lead @lead from Organization");
+    expect(defaultCard).toHaveTextContent("Lead from Organization");
     const managers = screen
       .getByRole("heading", { name: "Managers" })
       .closest("div");
-    expect(managers).toHaveTextContent("Lead @lead from Organization");
+    expect(managers).toHaveTextContent("Lead from Organization");
 
     const integrations = screen.getByRole("region", { name: "Integrations" });
     expect(await within(integrations).findByText("Notion")).toBeVisible();

@@ -483,7 +483,6 @@ describe("chat state", () => {
     const bob = {
       type: "agent",
       agentId: "6f9619ff-8b86-4011-b42d-00c04fc964ff",
-      slug: "bob",
       name: "Bob",
     };
     const state = withEntries([

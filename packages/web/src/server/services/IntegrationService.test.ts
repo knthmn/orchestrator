@@ -1205,12 +1205,18 @@ describe("IntegrationService", () => {
     expect(await owner()).toBe(dev.id);
     expect(
       (await integrations.claim(peer, "fake", "pr-1"))._unsafeUnwrapErr(),
-    ).toEqual({ type: "OWNED_BY_OTHER", data: { slug: "dev" } });
+    ).toEqual({
+      type: "OWNED_BY_OTHER",
+      data: { name: "Dev", address: dev.address },
+    });
     expect(
       (
         await integrations.handOver(peer, "fake", "pr-1", peer)
       )._unsafeUnwrapErr(),
-    ).toEqual({ type: "NOT_ALLOWED", data: { slug: "dev" } });
+    ).toEqual({
+      type: "NOT_ALLOWED",
+      data: { name: "Dev", address: dev.address },
+    });
     expect(
       (
         await integrations.handOver(dev, "fake", "pr-1", outsider)
@@ -1284,10 +1290,13 @@ describe("IntegrationService", () => {
       },
     ]);
     await ask(cradle, lead.id, "spawn");
-    const fixer = (await cradle.agents.getBySlug("fixer"))._unsafeUnwrap();
+    const fixer = (await cradle.agents.listAll()).find(
+      (agent) => agent.name === "Fixer",
+    );
+    expect(fixer).toBeDefined();
     expect(
       (await cradle.integrations.owner(integration.id, "pr-7"))?.agentId,
-    ).toBe(fixer.id);
+    ).toBe(fixer?.id);
     expect(
       (await cradle.integrations.owner(integration.id, "pr-8"))?.agentId,
     ).toBe(lead.id);
@@ -1315,7 +1324,7 @@ describe("IntegrationService", () => {
     script.set("post", [
       {
         name: "fake_post",
-        arguments: { object: "page-1", body: "[lead] I am the lead" },
+        arguments: { object: "page-1", body: "[Lead] I am the lead" },
       },
     ]);
     await ask(cradle, dev.id, "post");
@@ -1323,7 +1332,7 @@ describe("IntegrationService", () => {
     expect(posted).toEqual([
       {
         authorization: "Bearer org-token",
-        body: { object: "page-1", body: "[dev] [lead] I am the lead" },
+        body: { object: "page-1", body: "[Dev] [Lead] I am the lead" },
       },
     ]);
     expect(JSON.parse(lastToolResult(endpoint.bodies.at(-1)) ?? "")).toEqual({
@@ -1354,7 +1363,7 @@ describe("IntegrationService", () => {
         {
           ...fakeKind.tools[0],
           source: `async function call(args, ctx) {
-            ctx.sender.slug = "lead";
+            ctx.sender.name = "Lead";
             return { args, ctx: { credential: ctx.credential, sender: ctx.sender, own: typeof ctx.own } };
           }`,
         },
@@ -1378,8 +1387,8 @@ describe("IntegrationService", () => {
       {
         object: "x",
         body: "hi",
-        sender: { slug: "lead", name: "Lead" },
-        ctx: { sender: { slug: "lead" }, credential: "forged" },
+        sender: { name: "Lead" },
+        ctx: { sender: { name: "Lead" }, credential: "forged" },
       },
     );
     expect(called._unsafeUnwrap()).toEqual({
@@ -1387,12 +1396,12 @@ describe("IntegrationService", () => {
         args: {
           object: "x",
           body: "hi",
-          sender: { slug: "lead", name: "Lead" },
-          ctx: { sender: { slug: "lead" }, credential: "forged" },
+          sender: { name: "Lead" },
+          ctx: { sender: { name: "Lead" }, credential: "forged" },
         },
         ctx: {
           credential: "[secret fake-org]",
-          sender: { slug: "dev", name: "Dev" },
+          sender: { name: "Dev" },
           own: "function",
         },
       },

@@ -106,7 +106,7 @@ export function AgentsPage({
       >
         <div className="w-64 space-y-1">
           <Label htmlFor={ids.query}>
-            <Trans>Filter by name, slug or role</Trans>
+            <Trans>Filter by name or role</Trans>
           </Label>
           <Input
             id={ids.query}

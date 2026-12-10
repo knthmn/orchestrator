@@ -170,7 +170,7 @@ export type TriggerLogEntry = z.infer<typeof TriggerLogEntry>;
 
 export const TriggerTargetDto = z.object({
   agentId: AgentId,
-  slug: z.string(),
+  address: z.string(),
   name: z.string(),
   archived: z.boolean(),
 });

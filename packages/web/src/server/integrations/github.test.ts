@@ -301,7 +301,7 @@ describe("githubKind", () => {
         repository,
         sender: self,
         issue,
-        comment: { body: "[dev] done", html_url: "u" },
+        comment: { body: "[Dev] done", html_url: "u" },
       }),
       { state: { self } },
     );
@@ -354,7 +354,7 @@ describe("githubKind", () => {
         installation,
         sender: bot,
         issue,
-        comment: { body: "[dev] done", html_url: "u" },
+        comment: { body: "[Dev] done", html_url: "u" },
       }),
       { account: bot },
     );
@@ -370,7 +370,7 @@ describe("githubKind", () => {
   describe("tools", () => {
     const tool = (name: string) =>
       githubKind.tools.find((item) => item.name === name)?.source ?? "";
-    const sender = { slug: "dev", name: "Dev" };
+    const sender = { name: "Dev" };
 
     async function call(
       name: string,
@@ -407,7 +407,7 @@ describe("githubKind", () => {
       expect(calls[0]).toMatchObject({
         url: "https://api.github.com/repos/Acme/Widgets/issues/5/comments",
         method: "POST",
-        body: { body: "[dev] On it" },
+        body: { body: "[Dev] On it" },
       });
       expect(calls[0]?.headers.get("authorization")).toBe("Bearer gh-token");
     });
@@ -430,9 +430,9 @@ describe("githubKind", () => {
         url: "https://api.github.com/repos/acme/widgets/pulls/6/reviews",
         body: {
           event: "REQUEST_CHANGES",
-          body: "[dev] Needs a test",
+          body: "[Dev] Needs a test",
           comments: [
-            { path: "a.ts", line: 3, side: "RIGHT", body: "[dev] Why?" },
+            { path: "a.ts", line: 3, side: "RIGHT", body: "[Dev] Why?" },
           ],
         },
       });

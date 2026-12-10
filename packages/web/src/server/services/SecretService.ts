@@ -50,7 +50,7 @@ export type SecretResolveError =
   | { type: "NO_VALUE"; data: { key: string } }
   | { type: "INVALID_ENV_NAME"; data: { name: string } };
 
-export type SecretWithAgents = SecretDto & { agentSlugs: string[] };
+export type SecretWithAgents = SecretDto & { agentAddresses: string[] };
 
 export type GrantedSecret = SecretWithAgents & { shadowed: boolean };
 
@@ -588,12 +588,12 @@ export class SecretService {
             .select({
               secretId: secretAgentTable.secretId,
               agentId: agentTable.id,
-              slug: agentTable.slug,
+              address: agentTable.address,
             })
             .from(secretAgentTable)
             .innerJoin(agentTable, eq(agentTable.id, secretAgentTable.agentId))
             .where(inArray(secretAgentTable.secretId, ids))
-            .orderBy(asc(agentTable.slug));
+            .orderBy(asc(agentTable.address));
     const triggerGrants =
       ids.length === 0
         ? []
@@ -623,7 +623,7 @@ export class SecretService {
         description: row.description,
         valueSetAt: row.valueSetAt,
         agentIds: own.map((grant) => grant.agentId),
-        agentSlugs: own.map((grant) => grant.slug),
+        agentAddresses: own.map((grant) => grant.address),
         triggerNames: triggerGrants
           .filter((grant) => grant.secretId === row.id)
           .map((grant) => grant.name),

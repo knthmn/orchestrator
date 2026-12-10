@@ -15,7 +15,7 @@ import { agentTable } from "@/server/database/agent.schema";
 import { skillTable } from "@/server/database/skill.schema";
 import { isOverlayMount } from "@/server/machines/Runner";
 import type { TestLocalRunner } from "@/server/machines/testLocalRunner";
-import { slugify } from "@/server/slugify";
+import { addressCandidates } from "@/server/services/AgentService";
 import { newAgentProcess } from "@/server/testAgents";
 import {
   type FakeEndpoint,
@@ -39,11 +39,16 @@ const agentInput = {
   tier: "medium",
 } as const;
 
-describe("slugify", () => {
-  it("makes a slug from a name", () => {
-    expect(slugify("Web Dev", "agent")).toBe("web-dev");
-    expect(slugify("  Zoë's  Reviewer! ", "agent")).toBe("zoe-s-reviewer");
-    expect(slugify("!!!", "agent")).toBe("agent");
+describe("addressCandidates", () => {
+  it("lists the prefixes of the id from six hex characters", () => {
+    const candidates = addressCandidates(
+      "6F9619ff-8b86-4011-b42d-00c04fc964ff",
+    );
+
+    expect(candidates).toHaveLength(27);
+    expect(candidates[0]).toBe("6f9619");
+    expect(candidates[1]).toBe("6f9619f");
+    expect(candidates.at(-1)).toBe("6f9619ff8b864011b42d00c04fc964ff");
   });
 });
 
@@ -120,7 +125,6 @@ describe("AgentService", () => {
 
       expect(second.id).toBe(first.id);
       expect(first).toMatchObject({
-        slug: "lead",
         name: "Lead",
         tier: "medium",
         managesScope: true,
@@ -130,24 +134,82 @@ describe("AgentService", () => {
       expect((await scopes.root()).defaultAgentId).toBe(first.id);
     });
 
-    it("gives each agent a slug that stays when it is renamed", async () => {
+    it("gives each agent an address that stays when it is renamed", async () => {
       const { agents } = newProcess();
+      const id = randomUUID();
 
-      const first = (await agents.create(agentInput))._unsafeUnwrap();
-      const second = (
-        await agents.create({ ...agentInput, name: "web-dev" })
-      )._unsafeUnwrap();
+      const first = (await agents.create(agentInput, { id }))._unsafeUnwrap();
       const renamed = (
         await agents.update(first.id, { name: "Frontend" })
       )._unsafeUnwrap();
-      const lead = (
-        await agents.create({ ...agentInput, name: "Lead!" })
+
+      expect(first.address).toBe(id.replaceAll("-", "").slice(0, 6));
+      expect(renamed).toMatchObject({
+        name: "Frontend",
+        address: first.address,
+      });
+    });
+
+    it("gives an agent a longer address when the short one is taken", async () => {
+      const { agents } = newProcess();
+      const firstId = "abcdef01-2345-4789-8abc-def012345678";
+      const secondId = "abcdef99-2345-4789-8abc-def012345678";
+      const thirdId = "abcdef01-aaaa-4789-8abc-def012345678";
+
+      const first = (
+        await agents.create(agentInput, { id: firstId })
+      )._unsafeUnwrap();
+      const second = (
+        await agents.create({ ...agentInput, name: "Second" }, { id: secondId })
+      )._unsafeUnwrap();
+      const third = (
+        await agents.create({ ...agentInput, name: "Third" }, { id: thirdId })
       )._unsafeUnwrap();
 
-      expect(first.slug).toBe("web-dev");
-      expect(second.slug).toBe("web-dev-2");
-      expect(renamed).toMatchObject({ name: "Frontend", slug: "web-dev" });
-      expect(lead.slug).toBe("lead-2");
+      expect(first.address).toBe("abcdef");
+      expect(second.address).toBe("abcdef9");
+      expect(third.address).toBe("abcdef0");
+      for (const row of [first, second, third]) {
+        expect(row.id.replaceAll("-", "")).toMatch(
+          new RegExp(`^${row.address}`),
+        );
+      }
+    });
+
+    it("resolves an address with or without #, in any case, or a full id", async () => {
+      const { agents } = newProcess();
+      const id = "abcdef01-2345-4789-8abc-def012345678";
+      const agent = (await agents.create(agentInput, { id }))._unsafeUnwrap();
+
+      for (const ref of [
+        agent.address,
+        `#${agent.address}`,
+        agent.address.toUpperCase(),
+        `#${agent.address.toUpperCase()}`,
+        ` #${agent.address} `,
+        id,
+        id.toUpperCase(),
+      ]) {
+        expect((await agents.resolve(ref))._unsafeUnwrap().id).toBe(id);
+      }
+      for (const ref of ["", "#", "nobody", "#abcdef0", "abc", randomUUID()]) {
+        expect((await agents.resolve(ref))._unsafeUnwrapErr()).toEqual({
+          type: "AGENT_NOT_FOUND",
+        });
+      }
+    });
+
+    it("maps the ids of agent senders to their addresses", async () => {
+      const { agents } = newProcess();
+      const agent = (await agents.create(agentInput))._unsafeUnwrap();
+
+      const addresses = await agents.addresses([
+        { type: "agent", agentId: agent.id, name: agent.name },
+        { type: "user", userId: "u", name: "Ann" },
+      ]);
+
+      expect([...addresses]).toEqual([[agent.id, agent.address]]);
+      expect((await agents.addresses([])).size).toBe(0);
     });
 
     it("refuses a name another agent has, ignoring case", async () => {
@@ -188,7 +250,7 @@ describe("AgentService", () => {
 
       expect(again.id).toBe(first.id);
       const active = await agents.list({ archived: false });
-      expect(active.filter((agent) => agent.slug !== "lead")).toHaveLength(1);
+      expect(active.filter((agent) => agent.name !== "Lead")).toHaveLength(1);
     });
 
     it("archives a default agent only after another agent is the default", async () => {
@@ -393,7 +455,7 @@ describe("AgentService", () => {
       const prompt = systemText(medium.bodies.at(-1));
       expect(medium.bodies.length).toBeGreaterThan(before);
       expect(prompt).toContain(
-        "You are Web Dev (@web-dev), Implementer for the web app.",
+        `You are Web Dev (#${agent.address}), Implementer for the web app.`,
       );
       expect(prompt).toContain("Always run the tests.");
       expect(prompt).toContain(
@@ -539,8 +601,12 @@ describe("AgentService", () => {
 
       expect(one.deskSessionId).not.toBe(two.deskSessionId);
       const prompts = medium.bodies.slice(-2).map(systemText);
-      expect(prompts.some((prompt) => prompt.includes("@web-dev"))).toBe(true);
-      expect(prompts.some((prompt) => prompt.includes("@reviewer"))).toBe(true);
+      expect(
+        prompts.some((prompt) => prompt.includes(`(#${one.address})`)),
+      ).toBe(true);
+      expect(
+        prompts.some((prompt) => prompt.includes(`(#${two.address})`)),
+      ).toBe(true);
     });
 
     it("archives an agent and revives it on the same desk", async () => {

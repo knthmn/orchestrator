@@ -113,9 +113,7 @@ function AgentTableRow({ row, now }: { row: AgentRow; now: number }) {
   const archived = row.work === "archived";
   const preview =
     attention === undefined ? undefined : plainPreview(attention.reason);
-  const subtitle = [`@${agent.slug}`, agent.role]
-    .filter((part) => part !== "")
-    .join(" · ");
+  const subtitle = agent.role;
   return (
     <tr
       className={cn(

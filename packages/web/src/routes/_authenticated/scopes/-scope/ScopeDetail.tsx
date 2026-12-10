@@ -235,16 +235,13 @@ function Summary({
 
 function AgentLink({ agent }: { agent: AgentDto }) {
   return (
-    <>
-      <Link
-        to="/agents/$agentId"
-        params={{ agentId: agent.id }}
-        className="font-medium underline-offset-4 hover:underline"
-      >
-        {agent.name}
-      </Link>{" "}
-      <span className="text-muted-foreground">@{agent.slug}</span>
-    </>
+    <Link
+      to="/agents/$agentId"
+      params={{ agentId: agent.id }}
+      className="font-medium underline-offset-4 hover:underline"
+    >
+      {agent.name}
+    </Link>
   );
 }
 

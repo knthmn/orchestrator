@@ -228,10 +228,13 @@ describe("secrets extension", () => {
       },
     ]);
     script.set("grant", [
-      { name: "grant_secret", arguments: { key: "npm", agent: "dev" } },
+      { name: "grant_secret", arguments: { key: "npm", agent: dev.address } },
     ]);
     script.set("revoke", [
-      { name: "revoke_secret", arguments: { key: "npm", agent: "lead" } },
+      {
+        name: "revoke_secret",
+        arguments: { key: "npm", agent: `#${lead.address}` },
+      },
     ]);
     script.set("list", [{ name: "list_all_secrets", arguments: {} }]);
 
@@ -246,7 +249,7 @@ describe("secrets extension", () => {
     expect(npm.description).toBe("npm publish token");
     expect(npm.agentIds).toEqual([dev.id]);
     expect(toolResults[0]).toContain("Settings > Secrets");
-    expect(toolResults.at(-1)).toContain("Granted to: dev");
+    expect(toolResults.at(-1)).toContain(`Granted to: #${dev.address}`);
     expect(
       cradle.agentExtensions.secretsManage.tools?.map((tool) => tool.name),
     ).not.toContain("list_secrets");
@@ -271,13 +274,15 @@ describe("secrets extension", () => {
         scopeId: web.id,
       })
     )._unsafeUnwrap();
-    await cradle.agents.create({
-      name: "Api Dev",
-      role: "",
-      instructions: "",
-      tier: "medium",
-      scopeId: api.id,
-    });
+    const apiDev = (
+      await cradle.agents.create({
+        name: "Api Dev",
+        role: "",
+        instructions: "",
+        tier: "medium",
+        scopeId: api.id,
+      })
+    )._unsafeUnwrap();
     await cradle.secrets.create({
       key: "github",
       description: "",
@@ -286,13 +291,13 @@ describe("secrets extension", () => {
     script.set("declare", [
       {
         name: "declare_secret",
-        arguments: { key: "github", scope: "web", agents: ["web-dev"] },
+        arguments: { key: "github", scope: "web", agents: [webDev.address] },
       },
     ]);
     script.set("grant outside", [
       {
         name: "grant_secret",
-        arguments: { key: "github", agent: "api-dev", scope: "web" },
+        arguments: { key: "github", agent: `#${apiDev.address}`, scope: "web" },
       },
     ]);
     script.set("list", [{ name: "list_all_secrets", arguments: {} }]);
@@ -331,7 +336,10 @@ describe("secrets extension", () => {
       },
     ]);
     script.set("grant nearest", [
-      { name: "grant_secret", arguments: { key: "github", agent: "web-dev" } },
+      {
+        name: "grant_secret",
+        arguments: { key: "github", agent: webDev.address },
+      },
     ]);
     await cradle.secrets.delete(github.id);
     await ask(cradle, webDev.id, "shadow");
@@ -388,19 +396,26 @@ describe("secrets extension", () => {
         })
       )._unsafeUnwrap();
     const manager = await newAgent("Team Lead", team.id);
-    await newAgent("Team Dev", team.id);
-    await newAgent("Outsider", root.id);
+    const teamDev = await newAgent("Team Dev", team.id);
+    const outsider = await newAgent("Outsider", root.id);
     (await cradle.agents.setManagesScope(manager.id, true))._unsafeUnwrap();
     script.set("declare", [
       { name: "declare_secret", arguments: { key: "gh" } },
     ]);
     script.set("grant dev", [
-      { name: "grant_secret", arguments: { key: "gh", agent: "team-dev" } },
+      {
+        name: "grant_secret",
+        arguments: { key: "gh", agent: teamDev.address },
+      },
     ]);
     script.set("grant outsider", [
       {
         name: "grant_secret",
-        arguments: { key: "gh", agent: "outsider", scope: "secret-team" },
+        arguments: {
+          key: "gh",
+          agent: `#${outsider.address}`,
+          scope: "secret-team",
+        },
       },
     ]);
 
@@ -409,9 +424,11 @@ describe("secrets extension", () => {
     await ask(cradle, manager.id, "grant outsider");
 
     const gh = (await cradle.secrets.find(team.id, "gh"))._unsafeUnwrap();
-    expect(gh.agentSlugs.toSorted()).toEqual(["team-dev", "team-lead"]);
+    expect(gh.agentAddresses.toSorted()).toEqual(
+      [teamDev.address, manager.address].toSorted(),
+    );
     expect(toolResults.at(-1)).toBe(
-      "The agent outsider is outside the scopes you manage. Use list_scopes to see them.",
+      `The agent #${outsider.address} is outside the scopes you manage. Use list_scopes to see them.`,
     );
   });
 });

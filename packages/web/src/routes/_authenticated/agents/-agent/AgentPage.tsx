@@ -69,7 +69,7 @@ export function AgentPage({
   const archived = agent.archivedAt !== null;
   const agentName = agent.name;
   const tier = tierName(agent.tier);
-  const details = [agent.role, `@${agent.slug}`, t`${tier} tier`]
+  const details = [agent.role, t`${tier} tier`]
     .filter((part) => part !== "")
     .join(" · ");
 

@@ -20,15 +20,15 @@ describe("renderMessage", () => {
         {
           type: "agent",
           agentId: "a",
-          slug: "ana",
           name: "Ana",
           actingFor: { userId: "u", name: "Alex" },
         },
         "Web dev",
         AT,
+        new Map([["a", "9a058e"]]),
       ),
     ).toBe(
-      "[message m2 from Ana (@ana) for Alex, Web dev, 2026-12-09 12:55 UTC]",
+      "[message m2 from Ana (#9a058e) for Alex, Web dev, 2026-12-09 12:55 UTC]",
     );
     expect(
       stampLine(

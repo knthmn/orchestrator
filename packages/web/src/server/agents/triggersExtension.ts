@@ -65,8 +65,8 @@ A trigger runs on a schedule: a one-off time (at, or in_minutes) or a 5-field cr
 You may not remember why you set a trigger, so write its message as a complete instruction.
 A handler is JavaScript that defines \`async function handle(event, trigger)\`:
 - event: { type: "schedule", time, scheduledFor } (ISO times)
-- trigger: { name, targets (agent slugs), state (from the last successful run, or null), secrets (key to value, for the secrets granted to the trigger) }
-- return { messages: [{ to?, text }], state? }. \`to\` is a target's slug; without it the message goes to every target. An empty list wakes nobody. state is saved only when the run succeeds; leave it out to keep the old one. JSON up to ${String(TRIGGER_STATE_MAX_BYTES / 1024)} KB.
+- trigger: { name, targets (agent addresses, such as 9a058e), state (from the last successful run, or null), secrets (key to value, for the secrets granted to the trigger) }
+- return { messages: [{ to?, text }], state? }. \`to\` is a target's address; without it the message goes to every target. An empty list wakes nobody. state is saved only when the run succeeds; leave it out to keep the old one. JSON up to ${String(TRIGGER_STATE_MAX_BYTES / 1024)} KB.
 - fetch() works only for https URLs on the trigger's allowed_hosts, at most ${String(HANDLER_FETCH_MAX)} per run, responses up to ${String(HANDLER_FETCH_BODY_MAX_BYTES / 1024 / 1024)} MB. At most ${String(HANDLER_MESSAGES_MAX)} messages per run. Also crypto.subtle, TextEncoder, TextDecoder, URL, URLSearchParams, Headers and console.log (kept in the run log). No timers and no files.
 - A run has ${String(HANDLER_CPU_LIMIT_MS / 1000)} second of CPU, ${String(HANDLER_WALL_LIMIT_MS / 1000)} seconds in total and ${String(HANDLER_MEMORY_LIMIT_BYTES / 1024 / 1024)} MB of memory.
 When a handler fails, you get one message on the first failure after a success. Use get_trigger_run to read the error and the log, test_trigger to try a fix, and update_trigger to save it.

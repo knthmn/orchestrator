@@ -67,7 +67,7 @@ function secret(id: string, key: string, scopeId: string): SecretDto {
 
 const lead: AgentDto = {
   id: "6f9619ff-8b86-4011-b42d-00c04fc964ff",
-  slug: "lead",
+  address: "6f9619",
   name: "Lead",
   role: "",
   instructions: "",
@@ -231,7 +231,7 @@ describe("TriggerForm", () => {
     const wes: AgentDto = {
       ...lead,
       id: "6f9619ff-8b86-4011-b42d-00c04fc96400",
-      slug: "wes",
+      address: "wes000",
       name: "Wes",
       scopeId: WEB_ID,
       managesScope: false,

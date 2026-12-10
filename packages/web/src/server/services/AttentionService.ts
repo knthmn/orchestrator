@@ -66,7 +66,6 @@ export class AttentionService {
       .select({
         attention: agentAttentionTable,
         agentName: agentTable.name,
-        agentSlug: agentTable.slug,
         scopeId: agentTable.scopeId,
       })
       .from(agentAttentionTable)
@@ -93,7 +92,6 @@ export class AttentionService {
     return rows.map((row) => ({
       ...row.attention,
       agentName: row.agentName,
-      agentSlug: row.agentSlug,
       scopeId: row.scopeId,
       lastReply: lastReply.get(row.attention.agentId) ?? null,
     }));

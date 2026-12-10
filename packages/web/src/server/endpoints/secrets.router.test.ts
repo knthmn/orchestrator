@@ -40,7 +40,7 @@ describe("secrets router", () => {
       .cradle.database.insert(agentTable)
       .values({
         id: agentId,
-        slug: "dev",
+        address: randomUUID().replaceAll("-", "").slice(0, 8),
         name: "Dev",
         role: "",
         instructions: "",

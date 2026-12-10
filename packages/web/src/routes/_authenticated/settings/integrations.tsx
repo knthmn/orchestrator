@@ -79,7 +79,7 @@ function IntegrationsPage() {
               credential. Agents use the integration of their scope or the
               nearest scope above. An event from the service wakes the agent
               that owns its object, or else the default agent of the scope, and
-              posts carry the slug of the sending agent.
+              posts carry the name of the sending agent.
             </Trans>
           </CardDescription>
         </div>

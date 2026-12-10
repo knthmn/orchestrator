@@ -37,7 +37,7 @@ describe("SecretService", () => {
       .cradle.database.insert(agentTable)
       .values({
         id: randomUUID(),
-        slug: name.toLowerCase(),
+        address: randomUUID().replaceAll("-", "").slice(0, 8),
         name,
         deskSessionId: randomUUID(),
         scopeId: scopeId ?? (await getContainer().cradle.scopes.root()).id,
@@ -66,7 +66,7 @@ describe("SecretService", () => {
     expect(set).toMatchObject({
       key: "github",
       agentIds: [dev.id],
-      agentSlugs: ["dev"],
+      agentAddresses: [dev.address],
     });
     expect(set.valueSetAt).toBeInstanceOf(Date);
     expect(JSON.stringify(set)).not.toContain("ghp_secret");
@@ -98,8 +98,10 @@ describe("SecretService", () => {
     const granted = await secrets.update(created.id, { grant: [dev.id] });
     const revoked = await secrets.update(created.id, { revoke: [dev.id] });
 
-    expect(granted._unsafeUnwrap().agentSlugs).toEqual(["dev", "lead"]);
-    expect(revoked._unsafeUnwrap().agentSlugs).toEqual(["lead"]);
+    expect(granted._unsafeUnwrap().agentAddresses).toEqual(
+      [dev.address, lead.address].toSorted(),
+    );
+    expect(revoked._unsafeUnwrap().agentAddresses).toEqual([lead.address]);
   });
 
   it("resolves only granted secrets with a value", async () => {
@@ -168,7 +170,9 @@ describe("SecretService", () => {
     )._unsafeUnwrap();
 
     expect(again.description).toBe("npm");
-    expect(again.agentSlugs).toEqual(["dev", "lead"]);
+    expect(again.agentAddresses).toEqual(
+      [dev.address, lead.address].toSorted(),
+    );
     expect(await secrets.list()).toHaveLength(1);
     expect((await secrets.listForAgent(dev.id)).map((s) => s.key)).toEqual([
       "npm",

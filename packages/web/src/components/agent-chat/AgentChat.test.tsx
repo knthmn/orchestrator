@@ -720,7 +720,7 @@ describe("AgentChat", () => {
     const user = userEvent.setup();
     const bobId = "0b0b0b0b-8b86-4011-b42d-00c04fc964ff";
     fake.client.agents.list.mockResolvedValue({
-      agents: [{ id: bobId, slug: "bob", name: "Bob" }],
+      agents: [{ id: bobId, address: "0b0b0b", name: "Bob" }],
     });
     fake.client.scopes.list.mockResolvedValue({
       scopes: [{ id: "scope-web", slug: "web", name: "Web team" }],
@@ -733,7 +733,7 @@ describe("AgentChat", () => {
           type: "toolCall",
           id: "call-1",
           name: "send_message",
-          arguments: { to: "bob", text: "please review" },
+          arguments: { to: bobId.toUpperCase(), text: "please review" },
         },
         {
           type: "toolCall",
@@ -758,14 +758,15 @@ describe("AgentChat", () => {
             conversationId: 1 as EntryRecord["conversationId"],
             kind: "desk.message",
             data: {
-              from: { type: "agent", agentId: bobId, slug: "bob", name: "Bob" },
+              from: { type: "agent", agentId: bobId, name: "Bob" },
               sentAt: "2026-10-31T10:00:00.000Z",
-              prefix: "[message from Bob (@bob)]",
+              prefix: "[message from Bob (#0b0b0b)]",
             },
             model: [
               {
                 role: "user",
-                content: "[message from Bob (@bob)]\n\nlooks good\nsecond line",
+                content:
+                  "[message from Bob (#0b0b0b)]\n\nlooks good\nsecond line",
                 timestamp: 0,
               },
             ],
@@ -778,9 +779,9 @@ describe("AgentChat", () => {
             text: "one more thing",
             delivery: "followUp",
             data: {
-              from: { type: "agent", agentId: bobId, slug: "bob", name: "Bob" },
+              from: { type: "agent", agentId: bobId, name: "Bob" },
               sentAt: "2026-10-31T10:01:00.000Z",
-              prefix: "[message from Bob (@bob)]",
+              prefix: "[message from Bob (#0b0b0b)]",
             },
           },
         ],
@@ -802,13 +803,45 @@ describe("AgentChat", () => {
     });
     expect(messages).toHaveLength(2);
     const [received, waiting] = messages as [HTMLElement, HTMLElement];
-    expect(
-      within(received).getByRole("link", { name: "Bob (@bob)" }),
-    ).toBeVisible();
+    expect(within(received).getByRole("link", { name: "Bob" })).toBeVisible();
     expect(within(received).getByText(/second line/)).not.toBeVisible();
     await user.click(within(received).getByText("looks good"));
     expect(within(received).getByText(/second line/)).toBeVisible();
     expect(within(waiting).getByText("Queued as a follow-up")).toBeVisible();
+  });
+
+  it("shows the current name of an agent that sent a message before a rename", async () => {
+    const bobId = "0b0b0b0b-8b86-4011-b42d-00c04fc964ff";
+    fake.client.agents.list.mockResolvedValue({
+      agents: [{ id: bobId, address: "0b0b0b", name: "Robert" }],
+    });
+    renderChat();
+    stream.push(
+      snapshot([
+        {
+          id: 1 as EntryRecord["id"],
+          conversationId: 1 as EntryRecord["conversationId"],
+          kind: "desk.message",
+          data: {
+            from: { type: "agent", agentId: bobId, name: "Bob" },
+            sentAt: "2026-10-31T10:00:00.000Z",
+            prefix: "[message from Bob (@bob)]",
+          },
+          model: [
+            {
+              role: "user",
+              content: "[message from Bob (@bob)]\n\nold note",
+              timestamp: 0,
+            },
+          ],
+        },
+      ]),
+    );
+
+    const message = await screen.findByRole("article", {
+      name: "Message from Robert",
+    });
+    expect(within(message).getByRole("link", { name: "Robert" })).toBeVisible();
   });
   it("shows the messages an agent quoted, with their senders", async () => {
     const user = userEvent.setup();
@@ -825,7 +858,6 @@ describe("AgentChat", () => {
             from: {
               type: "agent",
               agentId: bobId,
-              slug: "bob",
               name: "Bob",
               actingFor: { userId: "user-1", name: "Alex" },
             },
@@ -850,7 +882,7 @@ describe("AgentChat", () => {
           model: [
             {
               role: "user",
-              content: "[message m9 from Bob (@bob) for Alex]\n<<<m9 x\n...",
+              content: "[message m9 from Bob (#0b0b0b) for Alex]\n<<<m9 x\n...",
               timestamp: 0,
             },
           ],
@@ -861,7 +893,7 @@ describe("AgentChat", () => {
     const message = await screen.findByRole("article", {
       name: "Message from Bob",
     });
-    expect(message.textContent).toMatch(/Bob \(@bob\) for Alex/);
+    expect(message.textContent).toMatch(/Bob for Alex/);
     expect(within(message).getAllByText("see below").length).toBeGreaterThan(0);
     await user.click(within(message).getByText("Quotes 2 messages"));
     expect(within(message).getByText("the spec")).toBeVisible();

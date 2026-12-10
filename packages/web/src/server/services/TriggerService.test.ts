@@ -82,13 +82,13 @@ describe("TriggerService", () => {
     )._unsafeUnwrap();
   }
 
-  async function newAgent(slug: string, archived = false, scopeId?: string) {
+  async function newAgent(name: string, archived = false, scopeId?: string) {
     const [row] = await getContainer()
       .cradle.database.insert(agentTable)
       .values({
         id: randomUUID(),
-        slug,
-        name: slug,
+        address: randomUUID().replaceAll("-", "").slice(0, 8),
+        name,
         role: "",
         instructions: "",
         tier: "medium",
@@ -587,7 +587,7 @@ describe("TriggerService", () => {
       const [run] = await triggers.runs(created.id, 5);
       expect(run?.log).toContainEqual({
         type: "dropped",
-        to: "ops",
+        to: ops.address,
         reason: "archived",
       });
 
@@ -624,7 +624,7 @@ describe("TriggerService", () => {
           const { n } = await res.json();
           const count = (trigger.state?.count ?? 0) + n;
           return {
-            messages: [{ to: "ops", text: "only ops " + trigger.secrets.notion }, { text: "count " + count }],
+            messages: [{ to: "${ops.address}", text: "only ops " + trigger.secrets.notion }, { text: "count " + count }],
             state: { count },
           };
         }`;
@@ -790,7 +790,7 @@ describe("TriggerService", () => {
       )._unsafeUnwrap();
       const result = await triggers.dryRun(created);
       expect(result).toEqual({
-        messages: [{ to: "dev", text: "a" }],
+        messages: [{ to: dev.address, text: "a" }],
         response: null,
         newState: { n: 1 },
         error: null,

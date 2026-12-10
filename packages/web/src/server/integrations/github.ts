@@ -38,7 +38,7 @@ function target(args) {
 }
 
 function attribute(ctx, body) {
-  return ctx.sender.actingFor ? body + "\\n\\n(via assistant)" : "[" + ctx.sender.slug + "] " + body;
+  return ctx.sender.actingFor ? body + "\\n\\n(via assistant)" : "[" + ctx.sender.name + "] " + body;
 }
 `;
 

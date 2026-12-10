@@ -35,7 +35,7 @@ describe("triggers router", () => {
       .cradle.database.insert(agentTable)
       .values({
         id: randomUUID(),
-        slug: "dev",
+        address: randomUUID().replaceAll("-", "").slice(0, 8),
         name: "Dev",
         role: "",
         instructions: "",
@@ -68,7 +68,7 @@ describe("triggers router", () => {
       webhook: null,
       allowedHosts: ["api.example.com"],
       createdBy: { type: "user", userId: "user-1", name: "Ann" },
-      targets: [{ slug: "dev", archived: false }],
+      targets: [{ address: agent.address, archived: false }],
       paused: false,
     });
 
@@ -99,7 +99,7 @@ describe("triggers router", () => {
       context(),
     );
     expect(tested).toMatchObject({
-      messages: [{ to: "dev", text: "hi" }],
+      messages: [{ to: agent.address, text: "hi" }],
       newState: { n: 1 },
       error: null,
     });

@@ -52,7 +52,7 @@ function agent(id: string, name: string, scopeId = ROOT_ID): AgentDto {
   return {
     id,
     name,
-    slug: name.toLowerCase(),
+    address: name.toLowerCase().padEnd(6, "0"),
     role: "",
     instructions: "",
     tier: "medium",

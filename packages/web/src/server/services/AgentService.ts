@@ -1,22 +1,35 @@
 import { randomUUID } from "node:crypto";
 
-import { and, asc, eq, isNotNull, isNull, notInArray } from "drizzle-orm";
+import {
+  and,
+  asc,
+  eq,
+  inArray,
+  isNotNull,
+  isNull,
+  notInArray,
+} from "drizzle-orm";
 import { err, ok, type Result } from "neverthrow";
 
 import {
+  AgentId,
   type AgentCreateInput,
   type AgentChanges,
   type AgentDto,
 } from "@/definitions/agent.defn";
+import type { DeskMessageSender } from "@/definitions/desk.defn";
 import type { Cradle } from "@/server/cradle";
 import { agentTable } from "@/server/database/agent.schema";
-import { violatedConstraint } from "@/server/database/database";
+import {
+  type Drizzle,
+  type Transaction,
+  violatedConstraint,
+} from "@/server/database/database";
 import {
   integrationObjectTable,
   integrationTable,
 } from "@/server/database/integration.schema";
 import { scopeTable } from "@/server/database/scope.schema";
-import { slugify } from "@/server/slugify";
 
 type Deps = Pick<
   Cradle,
@@ -40,8 +53,18 @@ export type AgentError =
   | { type: "NO_DEFAULT_AGENT" }
   | { type: "HAS_AGENT_INTEGRATION"; data: { kind: string } };
 
+const ADDRESS_MIN_LENGTH = 6;
+const ADDRESS_PATTERN = /^#?([0-9a-f]{6,32})$/i;
+
+export function addressCandidates(id: string): string[] {
+  const hex = id.replaceAll("-", "").toLowerCase();
+  return Array.from(
+    { length: hex.length - ADDRESS_MIN_LENGTH + 1 },
+    (_, index) => hex.slice(0, ADDRESS_MIN_LENGTH + index),
+  );
+}
+
 const SEED_AGENT = {
-  slug: "lead",
   name: "Lead",
   role: "Team lead",
   tier: "medium",
@@ -84,9 +107,36 @@ export class AgentService {
     return row === undefined ? err({ type: "AGENT_NOT_FOUND" }) : ok(row);
   }
 
-  async getBySlug(slug: string): Promise<Result<AgentRow, AgentError>> {
-    const [row] = await this.#bySlug(slug);
+  async resolve(ref: string): Promise<Result<AgentRow, AgentError>> {
+    const trimmed = ref.trim();
+    if (AgentId.safeParse(trimmed.toLowerCase()).success) {
+      return this.get(trimmed.toLowerCase());
+    }
+    const match = ADDRESS_PATTERN.exec(trimmed);
+    if (match?.[1] === undefined) return err({ type: "AGENT_NOT_FOUND" });
+    const [row] = await this.deps.database
+      .select()
+      .from(agentTable)
+      .where(eq(agentTable.address, match[1].toLowerCase()));
     return row === undefined ? err({ type: "AGENT_NOT_FOUND" }) : ok(row);
+  }
+
+  async addresses(
+    senders: readonly DeskMessageSender[],
+  ): Promise<Map<string, string>> {
+    const ids = [
+      ...new Set(
+        senders.flatMap((sender) =>
+          sender.type === "agent" ? [sender.agentId] : [],
+        ),
+      ),
+    ];
+    if (ids.length === 0) return new Map();
+    const rows = await this.deps.database
+      .select({ id: agentTable.id, address: agentTable.address })
+      .from(agentTable)
+      .where(inArray(agentTable.id, ids));
+    return new Map(rows.map((row) => [row.id, row.address]));
   }
 
   async seed(): Promise<void> {
@@ -110,6 +160,7 @@ export class AgentService {
       const id = randomUUID();
       await tx.insert(agentTable).values({
         id,
+        address: await this.#freeAddress(tx, id),
         ...SEED_AGENT,
         managesScope: true,
         scopeId: root.id,
@@ -142,15 +193,14 @@ export class AgentService {
     const scopeId = input.scopeId ?? (await this.deps.scopes.root()).id;
     const scope = await this.deps.scopes.get(scopeId);
     if (scope.isErr()) return err({ type: "SCOPE_NOT_FOUND" });
-    const base = slugify(input.name, "agent");
-    for (let attempt = 1; ; attempt++) {
-      const slug = attempt === 1 ? base : `${base}-${String(attempt)}`;
+    for (;;) {
+      const address = await this.#freeAddress(this.deps.database, id);
       try {
         const [row] = await this.deps.database
           .insert(agentTable)
           .values({
             id,
-            slug,
+            address,
             name: input.name,
             role: input.role,
             instructions: input.instructions,
@@ -170,7 +220,7 @@ export class AgentService {
         if (constraint === "agent_name_lower_index") {
           return err({ type: "NAME_TAKEN" });
         }
-        if (constraint === "agent_slug_key") continue;
+        if (constraint === "agent_address_key") continue;
         if (constraint === "agent_pkey" && options.id !== undefined) {
           return this.get(id);
         }
@@ -299,18 +349,29 @@ export class AgentService {
       : err({ type: "AGENT_IS_DEFAULT", data: { scope: scope.name } });
   }
 
-  #bySlug(slug: string) {
-    return this.deps.database
-      .select()
-      .from(agentTable)
-      .where(eq(agentTable.slug, slug));
+  async #freeAddress(
+    database: Drizzle | Transaction,
+    id: string,
+  ): Promise<string> {
+    const candidates = addressCandidates(id);
+    const taken = new Set(
+      (
+        await database
+          .select({ address: agentTable.address })
+          .from(agentTable)
+          .where(inArray(agentTable.address, candidates))
+      ).map((row) => row.address),
+    );
+    const free = candidates.find((candidate) => !taken.has(candidate));
+    if (free === undefined) throw new Error("The agent has no free address");
+    return free;
   }
 }
 
 export function toAgentDto(row: AgentRow): AgentDto {
   return {
     id: row.id,
-    slug: row.slug,
+    address: row.address,
     name: row.name,
     role: row.role,
     instructions: row.instructions,

@@ -19,7 +19,7 @@ describe("MemoryService", () => {
     const { database } = getContainer().cradle;
     await database.insert(agentTable).values({
       id: agentId,
-      slug: "web-dev",
+      address: agentId.replaceAll("-", "").slice(0, 8),
       name: "Web Dev",
       role: "",
       instructions: "",
@@ -167,7 +167,7 @@ describe("MemoryService", () => {
     const otherId = randomUUID();
     await database.insert(agentTable).values({
       id: otherId,
-      slug: "temp",
+      address: otherId.replaceAll("-", "").slice(0, 8),
       name: "Temp",
       role: "",
       instructions: "",

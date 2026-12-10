@@ -1,10 +1,19 @@
 import { Trans } from "@lingui/react/macro";
+import { useQuery } from "@tanstack/react-query";
 
+import { matchesAgentRef } from "@/definitions/agent.defn";
 import type {
   TriggerLogEntry,
   TriggerMessage,
   TriggerResponse,
 } from "@/definitions/trigger.defn";
+import { orpc } from "@/lib/orpc";
+
+function useRecipientName(): (to: string) => string {
+  const agents = useQuery(orpc.agents.list.queryOptions());
+  return (to) =>
+    agents.data?.agents.find((agent) => matchesAgentRef(agent, to))?.name ?? to;
+}
 
 export function RunDetails({
   messages,
@@ -20,6 +29,7 @@ export function RunDetails({
   response?: TriggerResponse | null | undefined;
 }) {
   const status = response?.status ?? 0;
+  const recipient = useRecipientName();
   return (
     <div className="space-y-3 text-sm">
       {response === null || response === undefined ? null : (
@@ -56,7 +66,8 @@ export function RunDetails({
                 key={`${message.to}-${String(index)}`}
                 className="rounded-md bg-muted px-2 py-1 break-words whitespace-pre-wrap"
               >
-                <span className="font-mono">@{message.to}</span> {message.text}
+                <span className="font-medium">{recipient(message.to)}</span>{" "}
+                {message.text}
               </li>
             ))}
           </ul>
@@ -91,6 +102,7 @@ export function RunDetails({
 }
 
 function LogLine({ entry }: { entry: TriggerLogEntry }) {
+  const recipient = useRecipientName();
   switch (entry.type) {
     case "console":
       return <>{entry.text}</>;
@@ -159,20 +171,20 @@ function LogLine({ entry }: { entry: TriggerLogEntry }) {
       );
     }
     case "dropped": {
-      const to = entry.to;
+      const to = recipient(entry.to);
       switch (entry.reason) {
         case "archived":
           return (
-            <Trans>Dropped the message to @{to}: the agent is archived.</Trans>
+            <Trans>Dropped the message to {to}: the agent is archived.</Trans>
           );
         case "not a target":
           return (
-            <Trans>Dropped the message to @{to}: it is not a target.</Trans>
+            <Trans>Dropped the message to {to}: it is not a target.</Trans>
           );
         case "not found":
           return (
             <Trans>
-              Dropped the message to @{to}: the agent does not exist.
+              Dropped the message to {to}: the agent does not exist.
             </Trans>
           );
       }

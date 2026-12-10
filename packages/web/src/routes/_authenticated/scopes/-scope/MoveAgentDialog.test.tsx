@@ -59,7 +59,7 @@ const scopes: ScopeDto[] = [
 
 const wes: AgentDto = {
   id: "00000000-0000-4000-8000-0000000000a1",
-  slug: "wes",
+  address: "wes000",
   name: "Wes",
   role: "",
   instructions: "",
@@ -108,7 +108,12 @@ describe("MoveAgentDialog", () => {
           name: "web-check",
           scopeId: WEB_ID,
           targets: [
-            { agentId: wes.id, slug: "wes", name: "Wes", archived: false },
+            {
+              agentId: wes.id,
+              address: "wes000",
+              name: "Wes",
+              archived: false,
+            },
           ],
         },
         {
@@ -116,7 +121,12 @@ describe("MoveAgentDialog", () => {
           name: "org-check",
           scopeId: ROOT_ID,
           targets: [
-            { agentId: wes.id, slug: "wes", name: "Wes", archived: false },
+            {
+              agentId: wes.id,
+              address: "wes000",
+              name: "Wes",
+              archived: false,
+            },
           ],
         },
       ] as TriggerDto[],

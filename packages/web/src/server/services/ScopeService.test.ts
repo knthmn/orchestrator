@@ -41,7 +41,7 @@ describe("ScopeService", () => {
       .cradle.database.insert(agentTable)
       .values({
         id,
-        slug: `agent-${randomUUID()}`,
+        address: id.replaceAll("-", "").slice(0, 8),
         name: randomUUID(),
         role: "",
         instructions: "",

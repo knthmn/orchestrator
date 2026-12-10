@@ -4,6 +4,7 @@ import { Trans, useLingui } from "@lingui/react/macro";
 import type { AttachmentDto } from "@/definitions/attachment.defn";
 import type { DeskMessageSender, QuotedMessage } from "@/definitions/desk.defn";
 
+import { useAgentNames } from "./agentNamesContext";
 import { MessageAttachments } from "./Attachments";
 
 export type QuoteView = {
@@ -68,6 +69,7 @@ export function QuotedMessages({ quotes }: { quotes: QuoteView[] }) {
 
 export function useSenderName(): (from: DeskMessageSender) => string {
   const { t } = useLingui();
+  const names = useAgentNames();
   return (from) => {
     switch (from.type) {
       case "user":
@@ -77,7 +79,7 @@ export function useSenderName(): (from: DeskMessageSender) => string {
         return t`trigger ${name}`;
       }
       case "agent": {
-        const agent = `${from.name} (@${from.slug})`;
+        const agent = names.get(from.agentId) ?? from.name;
         const human = from.actingFor?.name;
         return human === undefined ? agent : t`${agent} for ${human}`;
       }

@@ -96,9 +96,9 @@ export type IdentityError =
 
 export type ObjectError =
   | { type: "NO_INTEGRATION"; data: { kind: string } }
-  | { type: "OWNED_BY_OTHER"; data: { slug: string } }
+  | { type: "OWNED_BY_OTHER"; data: { name: string; address: string } }
   | { type: "NOT_OWNED" }
-  | { type: "NOT_ALLOWED"; data: { slug: string } }
+  | { type: "NOT_ALLOWED"; data: { name: string; address: string } }
   | { type: "AGENT_ARCHIVED" }
   | { type: "OTHER_SCOPE" }
   | { type: "OTHER_INTEGRATION" }
@@ -144,7 +144,7 @@ export class IntegrationService {
     const scope = scopes.find((row) => row.id === input.scopeId);
     if (scope === undefined) return err({ type: "SCOPE_NOT_FOUND" });
     const agentId = input.agentId ?? null;
-    let agentSlug: string | undefined;
+    let agentAddress: string | undefined;
     if (agentId !== null) {
       const [agent] = await this.deps.database
         .select()
@@ -154,7 +154,7 @@ export class IntegrationService {
       if (!isWithin(scopes, agent.scopeId, scope.id)) {
         return err({ type: "AGENT_OUTSIDE_SCOPE" });
       }
-      agentSlug = agent.slug;
+      agentAddress = agent.address;
     }
     const credential = await this.#credentialId(
       scope.id,
@@ -186,7 +186,7 @@ export class IntegrationService {
       const created = await this.deps.triggers.createForIntegration({
         integrationId: id,
         scopeId: scope.id,
-        name: [kind.kind, scope.slug, agentSlug, spec.name]
+        name: [kind.kind, scope.slug, agentAddress, spec.name]
           .filter((part) => part !== undefined)
           .join("-"),
         allowedHosts: kind.allowedHosts,
@@ -597,7 +597,7 @@ export class IntegrationService {
       args,
       {
         credential: credential.value.token,
-        sender: { slug: agent.slug, name: agent.name },
+        sender: { name: agent.name },
       },
       {
         allowedHosts: kind.allowedHosts,
@@ -651,7 +651,10 @@ export class IntegrationService {
       owner.id !== agent.id &&
       owner.archivedAt === null
     ) {
-      return err({ type: "OWNED_BY_OTHER", data: { slug: owner.slug } });
+      return err({
+        type: "OWNED_BY_OTHER",
+        data: { name: owner.name, address: owner.address },
+      });
     }
     const ownedAt = await this.#own(integration.id, [objectRef], agent.id);
     return ok({ kind: integration.kind, objectRef, ownedAt });
@@ -677,7 +680,10 @@ export class IntegrationService {
       owner.scopeId,
     );
     if (owner.id !== caller.id && !manages) {
-      return err({ type: "NOT_ALLOWED", data: { slug: owner.slug } });
+      return err({
+        type: "NOT_ALLOWED",
+        data: { name: owner.name, address: owner.address },
+      });
     }
     if (target.archivedAt !== null) return err({ type: "AGENT_ARCHIVED" });
     if (target.scopeId !== owner.scopeId) return err({ type: "OTHER_SCOPE" });
@@ -808,7 +814,6 @@ export class IntegrationService {
         integration: integrationTable,
         agent: {
           id: agentTable.id,
-          slug: agentTable.slug,
           name: agentTable.name,
         },
         secret: {

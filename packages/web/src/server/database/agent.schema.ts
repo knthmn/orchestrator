@@ -18,7 +18,7 @@ export const agentTable = snakeCase.table(
   "agent",
   {
     id: uuid().primaryKey(),
-    slug: text().notNull().unique(),
+    address: text().notNull().unique(),
     name: text().notNull(),
     role: text().notNull(),
     instructions: text().notNull(),

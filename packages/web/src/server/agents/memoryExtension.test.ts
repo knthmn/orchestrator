@@ -290,7 +290,7 @@ describe("memory tools", () => {
       "The scope Organization (@organization) is above yours, so you cannot";
     for (const agent of [worker, manager]) {
       expect(
-        await run(agent.id, `note it at the top ${agent.slug}`, {
+        await run(agent.id, `note it at the top ${agent.name}`, {
           name: "memory_add",
           arguments: {
             category: "fact",

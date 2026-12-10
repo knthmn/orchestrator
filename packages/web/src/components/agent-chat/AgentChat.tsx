@@ -55,6 +55,7 @@ import {
 import { type PendingMessage, useDeskChat } from "@/hooks/useDeskChat";
 import { orpc } from "@/lib/orpc";
 
+import { AgentNamesContext, useCurrentAgentNames } from "./agentNamesContext";
 import { ComposerAttachments } from "./Attachments";
 import { AttentionBanner } from "./AttentionBanner";
 import { ChatScroller, type ChatScrollerRow } from "./ChatScroller";
@@ -99,6 +100,7 @@ export function AgentChat({
       queryKey: orpc.desks.agentAttention.queryKey({ input: { agentId } }),
     });
   }, [newestEntry, agentId, queryClient]);
+  const agentNames = useCurrentAgentNames();
 
   const send = (delivery: DeskDelivery) => {
     const text = draft.trim();
@@ -206,102 +208,104 @@ export function AgentChat({
   ];
 
   return (
-    <div ref={setContainer} className="flex min-h-0 flex-1 flex-col">
-      <div className={cn(pageWidth, "pt-2")}>
-        <ViewLevelSwitch
-          level={view.level}
-          chosen={view.chosen}
-          resetLabel={t`Reset to the agent’s default`}
-          onChoose={(level) => {
-            beforeLevelChange();
-            view.choose(level);
-          }}
-          onReset={() => {
-            beforeLevelChange();
-            view.reset();
-          }}
-        />
-      </div>
-      <ChatScroller
-        label={t`Conversation`}
-        rows={rows}
-        anchor={anchor}
-        earlier={
-          chat.state.hasEarlier
-            ? {
-                key: String(chat.state.entries[0]?.id),
-                load: chat.loadEarlier,
-              }
-            : undefined
-        }
-        empty={
-          empty ? (
-            <p className="text-muted-foreground">
-              {archived ? (
-                <Trans>No messages.</Trans>
-              ) : (
-                <Trans>
-                  No messages yet. Write the first message below. Everyone who
-                  signs in to this dashboard shares this conversation.
-                </Trans>
-              )}
-            </p>
-          ) : undefined
-        }
-      />
-      <div className={pageWidth}>
-        <ChatStatus
-          state={chat.state}
-          connected={chat.connected}
-          lastMessage={messages.at(-1)}
-        />
-      </div>
-      {archived ? (
-        <div
-          className={cn(
-            pageWidth,
-            "flex flex-wrap items-center justify-center gap-x-3 gap-y-2 pt-2 pb-4 text-center text-sm text-muted-foreground",
-          )}
-        >
-          <p>
-            <Trans>
-              This agent is archived. Revive it to send it messages.
-            </Trans>
-          </p>
-          {reviveAction}
-        </div>
-      ) : (
-        <>
-          <AttentionBanner agentId={agentId} />
-          <ChatComposer
-            formRef={form}
-            composerRef={composer}
-            agentName={agentName}
-            draft={draft}
-            onDraftChange={setDraft}
-            onSubmit={submit}
-            onKeyDown={onKeyDown}
-            onPaste={onPaste}
-            uploads={uploads}
-            dragging={dragging}
-            running={chat.state.running}
-            sending={chat.pending.some(
-              (message) => !message.failed && message.delivery === "steer",
-            )}
-            queueing={chat.pending.some(
-              (message) => !message.failed && message.delivery === "followUp",
-            )}
-            stopping={stopping}
-            stopFailed={stopFailed}
-            onStop={stop}
-            onQueue={() => {
-              send("followUp");
-              composer.current?.focus();
+    <AgentNamesContext.Provider value={agentNames}>
+      <div ref={setContainer} className="flex min-h-0 flex-1 flex-col">
+        <div className={cn(pageWidth, "pt-2")}>
+          <ViewLevelSwitch
+            level={view.level}
+            chosen={view.chosen}
+            resetLabel={t`Reset to the agent’s default`}
+            onChoose={(level) => {
+              beforeLevelChange();
+              view.choose(level);
+            }}
+            onReset={() => {
+              beforeLevelChange();
+              view.reset();
             }}
           />
-        </>
-      )}
-    </div>
+        </div>
+        <ChatScroller
+          label={t`Conversation`}
+          rows={rows}
+          anchor={anchor}
+          earlier={
+            chat.state.hasEarlier
+              ? {
+                  key: String(chat.state.entries[0]?.id),
+                  load: chat.loadEarlier,
+                }
+              : undefined
+          }
+          empty={
+            empty ? (
+              <p className="text-muted-foreground">
+                {archived ? (
+                  <Trans>No messages.</Trans>
+                ) : (
+                  <Trans>
+                    No messages yet. Write the first message below. Everyone who
+                    signs in to this dashboard shares this conversation.
+                  </Trans>
+                )}
+              </p>
+            ) : undefined
+          }
+        />
+        <div className={pageWidth}>
+          <ChatStatus
+            state={chat.state}
+            connected={chat.connected}
+            lastMessage={messages.at(-1)}
+          />
+        </div>
+        {archived ? (
+          <div
+            className={cn(
+              pageWidth,
+              "flex flex-wrap items-center justify-center gap-x-3 gap-y-2 pt-2 pb-4 text-center text-sm text-muted-foreground",
+            )}
+          >
+            <p>
+              <Trans>
+                This agent is archived. Revive it to send it messages.
+              </Trans>
+            </p>
+            {reviveAction}
+          </div>
+        ) : (
+          <>
+            <AttentionBanner agentId={agentId} />
+            <ChatComposer
+              formRef={form}
+              composerRef={composer}
+              agentName={agentName}
+              draft={draft}
+              onDraftChange={setDraft}
+              onSubmit={submit}
+              onKeyDown={onKeyDown}
+              onPaste={onPaste}
+              uploads={uploads}
+              dragging={dragging}
+              running={chat.state.running}
+              sending={chat.pending.some(
+                (message) => !message.failed && message.delivery === "steer",
+              )}
+              queueing={chat.pending.some(
+                (message) => !message.failed && message.delivery === "followUp",
+              )}
+              stopping={stopping}
+              stopFailed={stopFailed}
+              onStop={stop}
+              onQueue={() => {
+                send("followUp");
+                composer.current?.focus();
+              }}
+            />
+          </>
+        )}
+      </div>
+    </AgentNamesContext.Provider>
   );
 }
 

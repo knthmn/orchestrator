@@ -35,6 +35,7 @@ import type { Cradle } from "@/server/cradle";
 import { deskMessageTable } from "@/server/database/message.schema";
 import {
   fenceTag,
+  type AgentAddresses,
   renderMessage,
   stampLine,
 } from "@/server/messages/renderMessage";
@@ -135,13 +136,18 @@ export class DeskService {
       quotes,
       ...(files.length === 0 ? {} : { attachments: files }),
     } satisfies DeskMessageData;
+    const addresses = await this.deps.agents.addresses([
+      row.sender,
+      ...quotes.map((quote) => quote.from),
+    ]);
     const sent = await this.deps.agentSessions.send(agent.value.deskSessionId, {
       content: renderMessage({
         id,
-        stamp: await this.#stampLine(id, row.sender, row.sentAt),
+        stamp: await this.#stampLine(id, row.sender, row.sentAt, addresses),
         text: row.text,
         attachments: files,
         quotes,
+        addresses,
         tag: fenceTag(),
       }),
       requestId: message.requestId,
@@ -434,10 +440,18 @@ export class DeskService {
     id: MessageId,
     from: DeskMessageSender,
     sentAt: Date,
+    addresses: AgentAddresses,
   ): Promise<string> {
-    if (from.type !== "agent") return stampLine(id, from, "", sentAt);
+    if (from.type !== "agent")
+      return stampLine(id, from, "", sentAt, addresses);
     const sender = await this.deps.agents.get(from.agentId);
-    return stampLine(id, from, sender.isOk() ? sender.value.role : "", sentAt);
+    return stampLine(
+      id,
+      from,
+      sender.isOk() ? sender.value.role : "",
+      sentAt,
+      addresses,
+    );
   }
 
   async #open(agent: AgentRow): Promise<Result<void, AgentSessionError>> {

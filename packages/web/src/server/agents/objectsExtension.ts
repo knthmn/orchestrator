@@ -32,11 +32,11 @@ export function objectErrorMessage(error: ObjectError): string {
     case "NO_INTEGRATION":
       return `Your scope has no ${error.data.kind} integration.`;
     case "OWNED_BY_OTHER":
-      return `@${error.data.slug} owns this object. Ask it to hand the object over to you with hand_over_object.`;
+      return `${error.data.name} (#${error.data.address}) owns this object. Ask it to hand the object over to you with hand_over_object.`;
     case "NOT_OWNED":
       return "Nobody owns this object. Claim it first with claim_object.";
     case "NOT_ALLOWED":
-      return `@${error.data.slug} owns this object. Only the owner, or an agent that manages the owner's scope, can hand it over.`;
+      return `${error.data.name} (#${error.data.address}) owns this object. Only the owner, or an agent that manages the owner's scope, can hand it over.`;
     case "AGENT_ARCHIVED":
       return "The agent is archived.";
     case "OTHER_SCOPE":
@@ -77,7 +77,9 @@ export function createObjectsExtension(deps: Deps): Extension {
       "Hand an external object you own over to another agent in the same scope. Its later events wake that agent instead of you.",
     parameters: Type.Object({
       ...ObjectRefSchema.properties,
-      agent: Type.String({ description: "The slug of the new owner." }),
+      agent: Type.String({
+        description: "The address of the new owner, for example #9a058e.",
+      }),
     }),
     replay: "safe",
     execute: async (args, api, context) => {
@@ -85,9 +87,11 @@ export function createObjectsExtension(deps: Deps): Extension {
       if (caller === undefined) {
         return failure("This session is not an agent's desk.");
       }
-      const target = await deps.agents.getBySlug(args.agent);
+      const target = await deps.agents.resolve(args.agent);
       if (target.isErr()) {
-        return failure("No agent has that slug. Use list_agents.");
+        return failure(
+          "No agent has that address. Use list_agents to find the agent.",
+        );
       }
       const handed = await deps.integrations.handOver(
         caller,
@@ -96,7 +100,7 @@ export function createObjectsExtension(deps: Deps): Extension {
         target.value,
       );
       return handed.isOk()
-        ? json({ ...handed.value, owner: target.value.slug })
+        ? json({ ...handed.value, owner: `#${target.value.address}` })
         : failure(objectErrorMessage(handed.error));
     },
   });

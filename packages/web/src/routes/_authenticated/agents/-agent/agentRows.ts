@@ -89,7 +89,7 @@ export function filterRows(
     }
     return (
       query === "" ||
-      [agent.name, agent.slug, agent.role].some((text) =>
+      [agent.name, agent.role].some((text) =>
         text.toLocaleLowerCase().includes(query),
       )
     );

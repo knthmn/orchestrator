@@ -403,11 +403,11 @@ describe("notion integration", () => {
 
     await cradle.integrations.callTool(dev, "notion", "comment", {
       page: PAGE,
-      body: "[dev] [dev] Thanks",
+      body: "[Dev] [Dev] Thanks",
     });
     expect(calls.at(-1)?.body).toEqual({
       parent: { page_id: PAGE },
-      markdown: "[dev] Thanks",
+      markdown: "[Dev] Thanks",
       markdown_version: "v2",
     });
     await cradle.integrations.callTool(lead, "notion", "comment", {
@@ -416,7 +416,7 @@ describe("notion integration", () => {
     });
     expect(calls.at(-1)?.body).toEqual({
       discussion_id: NEW_DISCUSSION,
-      markdown: "[lead] Agreed",
+      markdown: "[Lead] Agreed",
       markdown_version: "v2",
     });
     expect(

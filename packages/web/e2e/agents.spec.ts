@@ -63,7 +63,7 @@ test.describe("Agents", () => {
     await expect(conversation.getByText(`Echo: ${text}`)).toBeVisible();
 
     await page.goto("/agents");
-    await page.getByLabel("Filter by name, slug or role").fill(name);
+    await page.getByLabel("Filter by name or role").fill(name);
     const row = page
       .getByRole("table", { name: "Agents" })
       .getByRole("row")

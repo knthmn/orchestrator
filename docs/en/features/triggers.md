@@ -32,9 +32,9 @@ Triggers wake agents with a message on their desk. Manage them under Triggers (`
 
 - A handler is JavaScript: `async function handle(event, trigger)`.
 - `event` is `{ type: "schedule", time, scheduledFor }`.
-- `trigger` is `{ name, targets, state, secrets }`.
+- `trigger` is `{ name, targets, state, secrets }`. `targets` lists the targets' addresses without `#`, for example `9a058e`.
 - It returns `{ messages: [{ to?, text }], state? }`.
-- `to` is a target's slug and is optional. Without it, the message goes to every target.
+- `to` is a target's address, with or without `#`, and is optional. Without it, the message goes to every target.
 - An empty `messages` list wakes nobody.
 - A handler returns at most 100 messages.
 - The returned `state` is saved only when the run succeeds.

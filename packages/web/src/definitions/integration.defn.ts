@@ -43,9 +43,7 @@ export const IntegrationDto = z.object({
   scopeId: z.string(),
   kind: z.string(),
   kindName: z.string(),
-  agent: z
-    .object({ id: z.string(), slug: z.string(), name: z.string() })
-    .nullable(),
+  agent: z.object({ id: z.string(), name: z.string() }).nullable(),
   credential: z
     .object({ key: z.string(), scopeId: z.string(), valueSet: z.boolean() })
     .nullable(),

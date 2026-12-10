@@ -48,7 +48,6 @@ const entry = (
 ): AttentionEntryDto => ({
   agentId: `6f9619ff-8b86-4011-b42d-00c04fc964${String(n).padStart(2, "0")}`,
   agentName,
-  agentSlug: agentName.toLowerCase(),
   scopeId,
   reason: `${agentName} needs the **openai** key.`,
   since: new Date("2026-12-01T09:00:00Z"),
@@ -113,7 +112,7 @@ describe("InboxPage", () => {
     const merger = screen.getByRole("listitem", {
       name: "Merger needs attention",
     });
-    expect(within(lead).getByText("Lead (@lead)")).toBeVisible();
+    expect(within(lead).getByText("Lead")).toBeVisible();
     expect(within(lead).getByText("openai")).toBeVisible();
     expect(within(lead).queryByText(/replied/)).toBeNull();
     expect(within(merger).getByText(/^Ann replied /)).toBeVisible();
@@ -196,8 +195,8 @@ describe("InboxPage", () => {
     renderInbox("team");
 
     expect(await screen.findByText("1 agent needs attention")).toBeVisible();
-    expect(screen.getByText("Merger (@merger)")).toBeVisible();
-    expect(screen.queryByText("Lead (@lead)")).toBeNull();
+    expect(screen.getByText("Merger")).toBeVisible();
+    expect(screen.queryByText("Lead")).toBeNull();
   });
 
   it("says when the scope in the link does not exist instead of showing everything", async () => {

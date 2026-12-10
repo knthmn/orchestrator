@@ -27,7 +27,7 @@ const lead: ChatMessage = {
   role: "agent",
   key: "lead",
   text: "Please rebase.",
-  from: { type: "agent", agentId: "a", slug: "lead", name: "Lead" },
+  from: { type: "agent", agentId: "a", name: "Lead" },
   sentAt: "2026-12-09T10:20:00.000Z",
   quotes: [],
   attachments: [],
@@ -114,7 +114,7 @@ describe("view levels", () => {
       toolCalls: 1,
       senders: [
         { type: "sender", from: { type: "trigger" } },
-        { type: "sender", from: { type: "agent", slug: "lead" } },
+        { type: "sender", from: { type: "agent", name: "Lead" } },
       ],
       first: "2026-12-09T09:20:00.000Z",
       last: "2026-12-09T10:20:00.000Z",

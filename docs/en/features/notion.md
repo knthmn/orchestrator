@@ -34,7 +34,7 @@ The `notion` kind reads and writes pages and comments with the token of an inter
 
 Tools accept `page:` and `discussion:` references, IDs and Notion URLs. The token stays in the server.
 
-- `notion_comment` comments on a page, which starts a discussion, or replies in a discussion. The agent then owns the discussion, unless another active agent owns it. The tool writes `[slug]` before the text and drops a `[slug]` the model added, so agent instructions should not ask for a name prefix.
+- `notion_comment` comments on a page, which starts a discussion, or replies in a discussion. The agent then owns the discussion, unless another active agent owns it. The tool writes the agent's name in brackets, such as `[Web Dev]`, before the text and drops the same prefix if the model added it, so agent instructions should not ask for a name prefix.
 - `notion_create_page` creates a page under a page or in a data source. The agent owns the page.
 - `notion_update_page` edits a page's Markdown by search-and-replace or full replace.
 - `notion_set_properties` sets page properties.

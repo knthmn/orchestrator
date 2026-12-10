@@ -18,7 +18,7 @@ const event = {
 
 const trigger: HandlerTrigger = {
   name: "poll",
-  targets: ["web-dev"],
+  targets: ["9a058e"],
   state: { cursor: 1 },
   secrets: { notion: "secret-token" },
 };
@@ -38,7 +38,7 @@ describe("runHandler", () => {
     const source = `
       async function handle(event, trigger) {
         return {
-          messages: [{ to: "web-dev", text: [event.type, event.scheduledFor, trigger.name, trigger.targets[0], trigger.secrets.notion].join(" ") }, { text: "all" }],
+          messages: [{ to: "9a058e", text: [event.type, event.scheduledFor, trigger.name, trigger.targets[0], trigger.secrets.notion].join(" ") }, { text: "all" }],
           state: { cursor: trigger.state.cursor + 1 },
         };
       }`;
@@ -49,8 +49,8 @@ describe("runHandler", () => {
       type: "ok",
       messages: [
         {
-          to: "web-dev",
-          text: "schedule 2026-01-01T09:00:00.000Z poll web-dev secret-token",
+          to: "9a058e",
+          text: "schedule 2026-01-01T09:00:00.000Z poll 9a058e secret-token",
         },
         { text: "all" },
       ],
@@ -443,7 +443,7 @@ describe("runHandler for webhooks", () => {
 describe("callTool", () => {
   const context = {
     credential: "token",
-    sender: { slug: "dev", name: "Dev" },
+    sender: { name: "Dev" },
   };
 
   it("calls call(args, ctx) and returns its result and owned references", async () => {
@@ -451,7 +451,7 @@ describe("callTool", () => {
       `async function call(args, ctx) {
         ctx.own(42);
         ctx.own("page-1");
-        return { text: "[" + ctx.sender.slug + "] " + args.body, credential: ctx.credential };
+        return { text: "[" + ctx.sender.name + "] " + args.body, credential: ctx.credential };
       }`,
       { body: "hi" },
       context,
@@ -460,7 +460,7 @@ describe("callTool", () => {
     expect(outcome).toEqual({
       type: "ok",
       value: {
-        result: { text: "[dev] hi", credential: "token" },
+        result: { text: "[Dev] hi", credential: "token" },
         owned: ["42", "page-1"],
       },
       log: [],
@@ -469,7 +469,7 @@ describe("callTool", () => {
 
   it("keeps ctx.sender fixed", async () => {
     const outcome = await callTool(
-      `"use strict"; async function call(args, ctx) { ctx.sender.slug = "lead"; return null; }`,
+      `"use strict"; async function call(args, ctx) { ctx.sender.name = "lead"; return null; }`,
       {},
       context,
       { allowedHosts: [] },

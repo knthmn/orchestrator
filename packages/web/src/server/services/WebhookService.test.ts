@@ -65,13 +65,13 @@ describe("WebhookService", () => {
     return { triggers, webhooks };
   }
 
-  async function newAgent(slug: string) {
+  async function newAgent(name: string) {
     const [row] = await getContainer()
       .cradle.database.insert(agentTable)
       .values({
         id: randomUUID(),
-        slug,
-        name: slug,
+        address: randomUUID().replaceAll("-", "").slice(0, 8),
+        name,
         role: "",
         instructions: "",
         tier: "medium",
@@ -260,7 +260,7 @@ describe("WebhookService", () => {
   });
 
   it("dry-runs the handler on a stored request", async () => {
-    const { triggers, webhooks, trigger, call } = await newWebhook();
+    const { triggers, webhooks, trigger, dev, call } = await newWebhook();
     await call();
     const [stored] = await webhooks.requests(trigger.id, 1);
     const request = (await webhooks.request(stored?.id ?? ""))._unsafeUnwrap();
@@ -275,7 +275,7 @@ describe("WebhookService", () => {
         body: new Uint8Array(request.body),
       },
     });
-    expect(result.messages).toEqual([{ to: "dev", text: "again hello" }]);
+    expect(result.messages).toEqual([{ to: dev.address, text: "again hello" }]);
     expect(fake.sent).toHaveLength(1);
   });
 

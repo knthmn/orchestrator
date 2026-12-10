@@ -34,10 +34,12 @@ import {
   TraceLine,
   TraceTitle,
 } from "@/components/ui/trace";
+import { matchesAgentRef } from "@/definitions/agent.defn";
 import type { AttachmentDto } from "@/definitions/attachment.defn";
 import type { QuotedMessage } from "@/definitions/desk.defn";
 import { orpc } from "@/lib/orpc";
 
+import { useAgentName } from "./agentNamesContext";
 import { MessageAttachments } from "./Attachments";
 import { ChatMarkdown } from "./ChatMarkdown";
 import type { AssistantPart, ChatMessage } from "./chatState";
@@ -109,8 +111,7 @@ export function AgentMessage({
   note: ReactNode;
 }) {
   const { t } = useLingui();
-  const name = from.name;
-  const slug = from.slug;
+  const name = useAgentName(from.agentId, from.name);
   const human = from.actingFor?.name;
   return (
     <Message role="article" aria-label={t`Message from ${name}`}>
@@ -123,7 +124,7 @@ export function AgentMessage({
               params={{ agentId: from.agentId }}
               className="hover:underline"
             >
-              {name} (@{slug})
+              {name}
             </Link>
             {human === undefined ? null : (
               <>
@@ -185,11 +186,11 @@ function SentMessage({
   });
   const recipient = message.toScope
     ? undefined
-    : agents.data?.agents.find((agent) => agent.slug === message.to);
+    : agents.data?.agents.find((agent) => matchesAgentRef(agent, message.to));
   const scopeName =
     scopes.data?.scopes.find((scope) => scope.slug === message.to)?.name ??
     `@${message.to}`;
-  const name = recipient?.name ?? `@${message.to}`;
+  const name = recipient?.name ?? message.to;
   const to = message.toScope ? <Trans>the scope {scopeName}</Trans> : name;
   return (
     <SentMessageLine

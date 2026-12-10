@@ -43,7 +43,7 @@ export const fakeKind: IntegrationKind = {
       source: `
         async function call(args, ctx) {
           const signature = ctx.sender.actingFor ? "\\n\\n(via assistant)" : "";
-          const prefix = ctx.sender.actingFor ? "" : "[" + ctx.sender.slug + "] ";
+          const prefix = ctx.sender.actingFor ? "" : "[" + ctx.sender.name + "] ";
           const response = await fetch("https://fake.example/posts", {
             method: "POST",
             headers: { authorization: "Bearer " + ctx.credential, "content-type": "application/json" },

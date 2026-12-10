@@ -217,19 +217,19 @@ export function createSecretsExtensions(
 
   const agentIds = async (
     caller: AgentRow,
-    slugs: readonly string[],
+    refs: readonly string[],
   ): Promise<string[] | ToolExecutionResult> => {
     const ids: string[] = [];
-    for (const slug of slugs) {
-      const agent = await agents().getBySlug(slug);
+    for (const ref of refs) {
+      const agent = await agents().resolve(ref);
       if (agent.isErr()) {
         return failure(
-          `No agent has the slug ${slug}. Use list_agents to see the slugs.`,
+          `No agent has the address ${ref}. Use list_agents to find the agent.`,
         );
       }
       if (!(await scopes().isWithin(agent.value.scopeId, caller.scopeId))) {
         return failure(
-          `The agent ${slug} is outside the scopes you manage. Use list_scopes to see them.`,
+          `The agent ${ref} is outside the scopes you manage. Use list_scopes to see them.`,
         );
       }
       ids.push(agent.value.id);
@@ -254,7 +254,7 @@ export function createSecretsExtensions(
         Type.Array(Type.String(), {
           maxItems: 50,
           description:
-            "Slugs of the agents to grant the secret to, in addition to its current grants. Default: you.",
+            "Addresses of the agents to grant the secret to, in addition to its current grants. Default: you.",
         }),
       ),
       scope: scopeParameter,
@@ -265,7 +265,7 @@ export function createSecretsExtensions(
       if (!("managesScope" in agent)) return agent;
       const scopeId = await scopeIdOf(agent, args.scope);
       if (typeof scopeId !== "string") return scopeId;
-      const ids = await agentIds(agent, args.agents ?? [agent.slug]);
+      const ids = await agentIds(agent, args.agents ?? [agent.id]);
       if (!Array.isArray(ids)) return ids;
       const note = await shadowNote(scopeId, args.key);
       const declared = await secrets().declare({
@@ -291,7 +291,9 @@ export function createSecretsExtensions(
           : "Revoke an agent's grant of a secret. Its next command can no longer use it.",
       parameters: Type.Object({
         key: keyParameter,
-        agent: Type.String({ description: "The agent's slug" }),
+        agent: Type.String({
+          description: "The agent's address, for example #9a058e",
+        }),
         scope: Type.Optional(
           Type.String({
             description:
@@ -303,10 +305,10 @@ export function createSecretsExtensions(
       execute: async (args, api, context) => {
         const agent = await manager(api, context);
         if (!("managesScope" in agent)) return agent;
-        const target = await agents().getBySlug(args.agent);
+        const target = await agents().resolve(args.agent);
         if (target.isErr()) {
           return failure(
-            `No agent has the slug ${args.agent}. Use list_agents to see the slugs.`,
+            `No agent has the address ${args.agent}. Use list_agents to find the agent.`,
           );
         }
         let secret;
@@ -536,7 +538,7 @@ function describe(
     `Value: ${secret.valueSetAt === null ? "not entered yet" : "entered"}`,
     ...(options.withAgents === true
       ? [
-          `Granted to: ${secret.agentSlugs.length === 0 ? "no agent" : secret.agentSlugs.join(", ")}`,
+          `Granted to: ${secret.agentAddresses.length === 0 ? "no agent" : secret.agentAddresses.map((address) => `#${address}`).join(", ")}`,
         ]
       : []),
     ...(options.note === undefined ? [] : [options.note]),
@@ -566,7 +568,7 @@ function secretFailure(error: SecretError): ToolExecutionResult {
       return failure("Another secret already has that key.");
     case "AGENT_NOT_FOUND":
       return failure(
-        "No agent has that slug. Use list_agents to see the slugs.",
+        "No agent has that address. Use list_agents to find the agent.",
       );
     case "AGENT_OUTSIDE_SCOPE":
       return failure(

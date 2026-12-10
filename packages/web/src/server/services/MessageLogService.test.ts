@@ -297,7 +297,6 @@ describe("MessageLogService", () => {
     const fromReviewer = {
       type: "agent",
       agentId: reviewer.id,
-      slug: reviewer.slug,
       name: reviewer.name,
     } as const;
     const sent = (

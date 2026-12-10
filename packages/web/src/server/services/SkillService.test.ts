@@ -69,7 +69,7 @@ describe("SkillService", () => {
       .values({
         id,
         name,
-        slug: name.toLowerCase().replace(/ /g, "-"),
+        address: id.replaceAll("-", "").slice(0, 8),
         role: "",
         instructions: "",
         tier: "medium",

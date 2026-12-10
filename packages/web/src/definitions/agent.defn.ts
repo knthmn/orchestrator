@@ -13,6 +13,18 @@ export type ViewLevel = z.infer<typeof ViewLevel>;
 export const AgentId = z.uuid();
 export type AgentId = z.infer<typeof AgentId>;
 
+export function normalizeAgentRef(ref: string): string {
+  return ref.trim().replace(/^#/, "").toLowerCase();
+}
+
+export function matchesAgentRef(
+  agent: { id: string; address: string },
+  ref: string,
+): boolean {
+  const normalized = normalizeAgentRef(ref);
+  return agent.address === normalized || agent.id === normalized;
+}
+
 const oneLine = /^[^\r\n]*$/;
 
 const AgentName = z
@@ -26,7 +38,7 @@ const AgentInstructions = z.string().max(AGENT_INSTRUCTIONS_MAX_LENGTH);
 
 export const AgentDto = z.object({
   id: AgentId,
-  slug: z.string(),
+  address: z.string(),
   name: z.string(),
   role: z.string(),
   instructions: z.string(),

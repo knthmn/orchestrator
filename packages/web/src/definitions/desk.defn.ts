@@ -25,7 +25,6 @@ export const DeskMessageSender = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("agent"),
     agentId: AgentId,
-    slug: z.string(),
     name: z.string(),
     actingFor: z
       .object({ userId: z.string(), name: z.string() })

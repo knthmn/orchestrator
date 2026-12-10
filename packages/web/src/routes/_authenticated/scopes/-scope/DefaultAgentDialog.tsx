@@ -101,7 +101,7 @@ export function DefaultAgentDialog({
                 value={agentId}
                 options={candidates.map((agent) => ({
                   value: agent.id,
-                  label: `${agent.name} (@${agent.slug})`,
+                  label: agent.name,
                 }))}
                 onValueChange={setAgentId}
               />
