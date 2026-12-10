@@ -408,7 +408,7 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
   const updateAgent = defineTool({
     name: "update_agent",
     description:
-      "Change an agent's name, role, instructions or model tier. Fields you leave out stay as they are. The address never changes.",
+      "Change an agent's name, role, instructions or model tier, also while it is archived; an archived agent stays archived and gets the changes when revived. Fields you leave out stay as they are. The address never changes.",
     parameters: Type.Object({
       agent: agentRef,
       name: Type.Optional(
@@ -634,8 +634,6 @@ function agentFailure(error: AgentError): ToolExecutionResult {
       return failure(
         "That scope and the scopes above it have no default agent. Ask the user to set one on the Scopes page.",
       );
-    case "AGENT_ARCHIVED":
-      return failure("The agent is archived. Revive it first.");
     case "SCOPE_NOT_FOUND":
       return failure(
         "No scope has that slug. Use list_scopes to see the slugs.",

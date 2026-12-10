@@ -220,6 +220,12 @@ describe("agent tools", () => {
     script.set("pause", [
       { name: "archive_agent", arguments: { agent: `#${created.address}` } },
     ]);
+    script.set("rename archived", [
+      {
+        name: "update_agent",
+        arguments: { agent: `#${created.address}`, name: "Archived Reviewer" },
+      },
+    ]);
     script.set("resume", [
       { name: "revive_agent", arguments: { agent: created.address } },
     ]);
@@ -250,6 +256,16 @@ describe("agent tools", () => {
       (await cradle.agents.get(created.id))._unsafeUnwrap().archivedAt,
     ).not.toBeNull();
 
+    const opened = vi.spyOn(cradle.agentSessions, "open");
+    await ask(cradle, lead.id, "rename archived");
+    expect(
+      opened.mock.calls.filter(([id]) => id === created.deskSessionId),
+    ).toEqual([]);
+    opened.mockRestore();
+    const renamed = (await cradle.agents.get(created.id))._unsafeUnwrap();
+    expect(renamed.name).toBe("Archived Reviewer");
+    expect(renamed.archivedAt).not.toBeNull();
+
     await ask(cradle, lead.id, "resume");
     expect(
       (await cradle.agents.get(created.id))._unsafeUnwrap().archivedAt,
@@ -273,14 +289,14 @@ describe("agent tools", () => {
       runner.resets.filter((reset) => reset.owner === id);
     await ask(cradle, lead.id, "reset");
     expect(toolResults.at(-1)).toBe(
-      `Reset the machine of Code Reviewer (#${created.address}) and deleted its /work.`,
+      `Reset the machine of Archived Reviewer (#${created.address}) and deleted its /work.`,
     );
     expect(resetsOf(created.id)).toEqual([
       { owner: created.id, deleteWork: true },
     ]);
     await ask(cradle, lead.id, "reset keeping work");
     expect(toolResults.at(-1)).toBe(
-      `Reset the machine of Code Reviewer (#${created.address}). Its /work stays.`,
+      `Reset the machine of Archived Reviewer (#${created.address}). Its /work stays.`,
     );
     expect(resetsOf(created.id).at(-1)).toEqual({
       owner: created.id,

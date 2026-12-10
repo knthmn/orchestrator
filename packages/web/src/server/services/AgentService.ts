@@ -49,7 +49,6 @@ export type AgentRow = typeof agentTable.$inferSelect;
 export type AgentError =
   | { type: "AGENT_NOT_FOUND" }
   | { type: "NAME_TAKEN" }
-  | { type: "AGENT_ARCHIVED" }
   | { type: "SCOPE_NOT_FOUND" }
   | { type: "AGENT_IS_DEFAULT"; data: { scope: string } }
   | { type: "NO_DEFAULT_AGENT" }
@@ -238,7 +237,6 @@ export class AgentService {
   ): Promise<Result<AgentRow, AgentError>> {
     const agent = await this.get(id);
     if (agent.isErr()) return agent;
-    if (agent.value.archivedAt !== null) return err({ type: "AGENT_ARCHIVED" });
     const values = Object.fromEntries(
       Object.entries(changes).filter(([, value]) => value !== undefined),
     );

@@ -123,6 +123,7 @@ A message to an idle agent starts an answer at once. A message that arrives whil
 - Archiving stops the agent's answer, drops its waiting messages, closes its desk and stops its machine.
 - History and files stay. The chat is read-only and messages to the agent are refused.
 - Reviving continues on the same desk.
+- An archived agent can be edited (name, role, instructions, tier) from its page or with `update_agent`. It stays archived, and the changes apply when it is revived.
 - Agents cannot be deleted. Archiving keeps the machine folder; resetting the machine with `/work` frees it.
 - `list_agents` gives each agent's creation time and when its last turn ended, so a managing agent can find agents that are done.
 

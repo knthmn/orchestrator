@@ -259,6 +259,40 @@ describe("AgentPage", () => {
     expect(screen.getByLabelText("Name")).toHaveValue("Web Dev");
   });
 
+  it("edits an archived agent without reviving it", async () => {
+    const user = userEvent.setup();
+    const archivedAt = new Date();
+    fake.client.agents.update.mockResolvedValue({
+      ...agent,
+      name: "Renamed",
+      archivedAt,
+    });
+    renderWithClient(<AgentPage agent={{ ...agent, archivedAt }} />);
+
+    await user.click(screen.getByRole("button", { name: "Agent actions" }));
+    await screen.findByRole("menuitem", { name: "Edit agent" });
+    expect(
+      screen.getAllByRole("menuitem").map((item) => item.textContent),
+    ).toEqual(["Revive agent", "Edit agent", "Reset machine"]);
+    await user.click(screen.getByRole("menuitem", { name: "Edit agent" }));
+    const dialog = screen.getByRole("dialog");
+    expect(dialog).toHaveTextContent(
+      "The agent stays archived. Changes apply when it is revived.",
+    );
+    const name = within(dialog).getByLabelText("Name");
+    await user.clear(name);
+    await user.type(name, "Renamed");
+    await user.click(
+      within(dialog).getByRole("button", { name: "Save agent" }),
+    );
+
+    expect(fake.client.agents.update).toHaveBeenCalledWith(
+      expect.objectContaining({ agentId: agent.id, name: "Renamed" }),
+      expect.anything(),
+    );
+    expect(fake.client.agents.revive).not.toHaveBeenCalled();
+  });
+
   it("shows an archived agent's chat without a composer and revives it", async () => {
     const user = userEvent.setup();
     fake.client.agents.revive.mockResolvedValue(agent);
@@ -274,7 +308,6 @@ describe("AgentPage", () => {
     ).toBeVisible();
     expect(screen.queryByLabelText("Your message")).toBeNull();
     await user.click(screen.getByRole("button", { name: "Agent actions" }));
-    expect(screen.queryByRole("menuitem", { name: "Edit agent" })).toBeNull();
     await user.click(
       await screen.findByRole("menuitem", { name: "Revive agent" }),
     );

@@ -58,7 +58,8 @@ type Deps = Pick<
 
 export type DeskError =
   | AgentSessionError
-  | Extract<AgentError, { type: "AGENT_NOT_FOUND" | "AGENT_ARCHIVED" }>;
+  | Extract<AgentError, { type: "AGENT_NOT_FOUND" }>
+  | { type: "AGENT_ARCHIVED" };
 
 export type DeskSendError =
   | DeskError
@@ -411,6 +412,7 @@ export class DeskService {
 
   async applySettings(agent: AgentRow): Promise<void> {
     this.#configured.delete(agent.deskSessionId);
+    if (agent.archivedAt !== null) return;
     const opened = await this.#open(agent);
     if (opened.isErr()) {
       this.deps.logger.warn(

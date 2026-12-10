@@ -268,6 +268,14 @@ export function AgentPage({
                   </DropdownMenuItem>
                   <DropdownMenuItem
                     onClick={() => {
+                      setEditing(true);
+                    }}
+                  >
+                    <PencilIcon aria-hidden />
+                    <Trans>Edit agent</Trans>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    onClick={() => {
                       setResetting(true);
                     }}
                   >

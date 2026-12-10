@@ -698,12 +698,30 @@ describe("AgentService", () => {
         from,
       });
       expect(refused._unsafeUnwrapErr()).toEqual({ type: "AGENT_ARCHIVED" });
+      const opened = vi.spyOn(cradle.agentSessions, "open");
+      const edited = (
+        await cradle.agents.update(agent.id, {
+          name: "Renamed Dev",
+          role: "Another role",
+          tier: "small",
+        })
+      )._unsafeUnwrap();
+      expect(edited.archivedAt).not.toBeNull();
+      const root = await cradle.scopes.root();
+      const team = (
+        await cradle.scopes.create({ parentId: root.id, name: "Archive Team" })
+      )._unsafeUnwrap();
+      (await cradle.agents.move(agent.id, team.id))._unsafeUnwrap();
+      (await cradle.agents.setManagesScope(agent.id, true))._unsafeUnwrap();
+      (await cradle.agents.setManagesScope(agent.id, false))._unsafeUnwrap();
+      expect(opened).not.toHaveBeenCalled();
+      opened.mockRestore();
+      expect(runner.stopped).toContain(agent.id);
       expect(
         (
-          await cradle.agents.update(agent.id, { role: "Another role" })
+          await cradle.agents.create({ ...agentInput, name: "renamed dev" })
         )._unsafeUnwrapErr(),
-      ).toEqual({ type: "AGENT_ARCHIVED" });
-      expect(runner.stopped).toContain(agent.id);
+      ).toEqual({ type: "NAME_TAKEN" });
       const history = await firstDeskUpdate(cradle, agent.id);
       expect(JSON.stringify(history.entries)).toContain("before");
       expect((await held).status).toBe("unanswered");
@@ -714,12 +732,16 @@ describe("AgentService", () => {
       ).toBe("unanswered");
 
       (await cradle.agents.revive(agent.id))._unsafeUnwrap();
+      const mediumBefore = medium.bodies.length;
       const after = await ask(cradle, agent.id, "after");
 
       expect(after.status).toBe("done");
+      expect(medium.bodies.length).toBe(mediumBefore);
       const revived = (await cradle.agents.get(agent.id))._unsafeUnwrap();
       expect(revived.deskSessionId).toBe(agent.deskSessionId);
-      const lastRequest = JSON.stringify(medium.bodies.at(-1));
+      const lastRequest = JSON.stringify(small.bodies.at(-1));
+      expect(systemText(small.bodies.at(-1))).toContain("Another role");
+      expect(systemText(small.bodies.at(-1))).toContain("Renamed Dev");
       expect(lastRequest).toContain("before");
       expect(lastRequest).not.toContain("queued");
     });

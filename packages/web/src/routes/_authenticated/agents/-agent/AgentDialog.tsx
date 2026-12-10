@@ -190,6 +190,10 @@ export function AgentDialog({
                 The agent gets its own desk, where messages to it land, and its
                 own machine.
               </Trans>
+            ) : agent.archivedAt !== null ? (
+              <Trans>
+                The agent stays archived. Changes apply when it is revived.
+              </Trans>
             ) : (
               <Trans>
                 Changes apply from the next model request of the agent.
