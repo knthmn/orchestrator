@@ -93,7 +93,7 @@ export class MessageLogService {
         WHERE r->>'kind' = ${DESK_MESSAGE_KIND}
           OR (r->>'kind' = 'pi.assistant'
             AND r->'model'->0->>'stopReason' = 'stop'
-            AND jsonb_path_exists(r->'model'->0, '$.content[*] ? (@.type == "text")'))
+            AND jsonb_path_exists(r->'model'->0, '$.content[*] ? (@.type == "text" && @.text like_regex "[[:graph:]]")'))
       ),
       ${
         agentId === undefined

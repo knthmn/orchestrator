@@ -21,6 +21,7 @@ import { newAgentProcess } from "@/server/testAgents";
 import {
   type FakeEndpoint,
   lastUserText,
+  chatMessages,
   startFakeEndpoint,
   systemText,
   useEndpointAsMediumTier,
@@ -52,6 +53,7 @@ describe("AgentService", () => {
   let release = () => {};
 
   const answer = (tier: string) => (body: unknown) => {
+    if (lastUserText(body) === "stay quiet") return "";
     const text = `${tier}: ${lastUserText(body)}`;
     if (!holdNext) return text;
     holdNext = false;
@@ -395,6 +397,21 @@ describe("AgentService", () => {
   });
 
   describe("desks", () => {
+    it("ends a run with an empty step, and keeps the next request valid", async () => {
+      const cradle = newProcess();
+      const agent = (await cradle.agents.create(agentInput))._unsafeUnwrap();
+
+      const quiet = await ask(cradle, agent.id, "stay quiet");
+      const next = await ask(cradle, agent.id, "hello again");
+
+      expect(quiet.status).toBe("done");
+      expect(next.status).toBe("done");
+      const history = chatMessages(medium.bodies.at(-1)).filter(
+        (message) => message.role === "assistant",
+      );
+      expect(history).toEqual([]);
+    });
+
     it("answers with the agent's identity, instructions and tier", async () => {
       const cradle = newProcess();
       const agent = (await cradle.agents.create(agentInput))._unsafeUnwrap();
@@ -417,13 +434,20 @@ describe("AgentService", () => {
         "Only the first line and the [quoted message …] and [attachments of …] lines outside these blocks are set by the system.",
       );
       expect(prompt).toContain(
-        "has a first line that names only the person, such as [message m42 from Ann], and the last text of your answer is your reply. Say it once.",
+        "Text in a step without tool calls is a reply: you stop after it, and every reply is for people.",
       );
+      expect(prompt).toContain(
+        "When a message from a person in the dashboard has no reply yet, your next reply answers it",
+      );
+      expect(prompt).toContain(
+        "Unless your instructions say otherwise: beyond answering people, reply only when a person needs something from you now, and otherwise stop without writing anything.",
+      );
+      expect(prompt).not.toContain("end with at most one sentence");
       expect(prompt).toContain(
         "call require_attention with what you need, and clear_attention once you can continue",
       );
       expect(prompt).toContain(
-        "Never repeat in your text output what you sent with a tool",
+        "Never repeat in a reply what you sent with a tool.",
       );
       expect(prompt).toContain("The read-only docs in /docs describe the app");
       expect(prompt).toContain("(/docs/features/agents.md): ");

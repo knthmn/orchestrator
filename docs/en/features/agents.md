@@ -1,6 +1,6 @@
 ---
 title: Agents
-description: "Agents, their desks, how they answer people, the attention status, messages to a busy agent, messages between agents, sender stamps, quotes, archiving and the message log. Read to understand how agents talk to each other and to people."
+description: "Agents, their desks, how they reply to people, the attention status, messages to a busy agent, messages between agents, sender stamps, quotes, archiving and the message log. Read to understand how agents talk to each other and to people."
 order: 1
 ---
 
@@ -35,11 +35,14 @@ The Agents page lists agents in a table, refreshed every 5 seconds:
 - **Summary:** a line above the table counts the agents shown, their running machines, the memory those use and the agents working now.
 - **Links:** a click on a row opens the agent's desk. Filters and sort are kept in the page address.
 
-## Answers and the work log
+## Replies and the work log
 
-- **Work log:** an agent's text output on its desk is its work log. People read it to follow the work.
-- **Answers to people:** an agent answers a person who wrote on its desk in that text output, once. The last text of the run is the answer.
-- **One place:** an agent answers each conversation where it happens: other agents with `send_message`, Notion and GitHub comments there, and the results and blocks of a Notion task on its page. It does not repeat in its text output what it sent with a tool.
+- **Work log:** an agent's text output on its desk is its work log.
+- **Replies:** agent text in a step without tool calls is a reply. The agent stops after it. Every reply is for people.
+- **Narration:** agent text in a step with tool calls is narration, for people who follow the work. Anything meant for a person goes in a reply.
+- **Answering:** when a message from a person in the dashboard has no reply yet, the agent's next reply answers it. One reply can answer several messages.
+- **Quiet by default:** beyond answering people, an agent replies only when a person needs something from it now, and otherwise stops without text. A step without text or tool calls shows nothing on the desk. Agent instructions can change this default.
+- **One place:** an agent answers each conversation where it happens: other agents with `send_message`, Notion and GitHub comments there, and the results and blocks of a Notion task on its page. It does not repeat in a reply what it sent with a tool.
 
 ## Attention status
 
@@ -73,14 +76,14 @@ A message to an idle agent starts an answer at once. A message that arrives whil
 ## Messages between agents
 
 - **Tools:** every agent can list agents (`list_agents`) and scopes (`list_scopes`, with each scope's default agent). `send_message` sends to another agent's desk, by agent slug in `to`, or by scope slug in `scope` for the scope's default agent.
-- **Replies:** the recipient reads the message after its current step, or at once if it is idle, and replies with `send_message`. Its final answer stays on its own desk.
+- **Answers:** the recipient reads the message after its current step, or at once if it is idle, and answers with `send_message`. Its final answer stays on its own desk.
 - **Failures:** sending to an unknown or archived agent, or to yourself, fails.
 - **Display:** in the recipient's chat, an agent's message is a collapsed bubble on the left. In the sender's chat, each sent message is a short "To …" line.
 
 ## Sender stamps
 
 - Every desk message gets an id such as `m42` and a sender stamp that only the server sets: a user, an agent with an optional human it acts for, or a trigger.
-- The model text starts with a stamp line, for example `[message m42 from Ann]` or `[message m43 from Web Dev (@web-dev), Builds the web app]`.
+- The model text starts with a stamp line that names the sender and when the message was sent, in UTC to the minute, for example `[message m42 from Ann, 2026-12-09 12:55 UTC]` or `[message m43 from Web Dev (@web-dev), Builds the web app, 2026-12-09 13:02 UTC]`.
 - The message text follows between `<<<m42 TAG` and `m42 TAG>>>`. `TAG` is random for each delivery.
 - A line in the text that looks like a stamp or a quote header gets a backslash before its bracket.
 - The chat and the message log hide these lines and fences and read the sender from the stamp.

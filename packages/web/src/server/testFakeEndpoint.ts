@@ -202,7 +202,11 @@ export function maskMessage(text: string): string {
   return text
     .replace(/^(<<<m\d+ )[a-z0-9]{6}$/gm, "$1TAG")
     .replace(/^(m\d+ )[a-z0-9]{6}>>>$/gm, "$1TAG>>>")
-    .replace(/\bm\d+\b/g, "mN");
+    .replace(/\bm\d+\b/g, "mN")
+    .replace(
+      /^(\[message [^\n]*), \d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC\]$/gm,
+      "$1]",
+    );
 }
 
 export function lastUserMessage(body: unknown): string {

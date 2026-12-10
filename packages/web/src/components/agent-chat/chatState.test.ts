@@ -463,14 +463,12 @@ describe("chat state", () => {
 
     expect(summary(state)).toEqual([
       { role: "user", text: "ask bob" },
-      { role: "assistant", text: "", status: "done" },
       { role: "sent", to: "bob", text: "please review" },
       { role: "sent", to: "nobody", text: "hi" },
       { role: "assistant", text: "", status: "stopped" },
       { role: "agent", text: "looks good" },
     ]);
     expect(chatMessages(state)).toMatchObject([
-      {},
       {},
       { status: "sent", error: undefined },
       { status: "failed", error: "No agent has that slug." },
@@ -567,6 +565,32 @@ describe("chat state", () => {
       ],
     });
   });
+  it("leaves out a finished step without text or tool calls", () => {
+    const state = applyBatch(loaded, [
+      { type: "run_start", inputs: [] },
+      {
+        type: "message_end",
+        entry: assistantEntry(2, assistant([], "stop")),
+      },
+      {
+        type: "message_end",
+        entry: assistantEntry(
+          3,
+          assistant(
+            [
+              { type: "thinking", thinking: "Nothing to say." },
+              { type: "text", text: "\n " },
+            ],
+            "stop",
+          ),
+        ),
+      },
+      { type: "run_end", inputs: [] },
+    ]);
+
+    expect(chatMessages(state)).toEqual([]);
+  });
+
   it("shows past calls to the removed people tools as ordinary tool calls", () => {
     const result = (id: number, toolCallId: string, toolName: string) =>
       ({

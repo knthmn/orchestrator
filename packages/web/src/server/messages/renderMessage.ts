@@ -59,9 +59,14 @@ function externalPerson(
 export function stampLine(
   id: MessageId,
   from: DeskMessageSender,
-  role = "",
+  role: string,
+  sentAt: Date,
 ): string {
-  return `[message ${id} from ${senderText(from, role)}]`;
+  return `[message ${id} from ${senderText(from, role)}, ${stampTime(sentAt)}]`;
+}
+
+function stampTime(sentAt: Date): string {
+  return `${sentAt.toISOString().slice(0, 16).replace("T", " ")} UTC`;
 }
 
 function quoteHeader(quote: QuotedMessage): string {

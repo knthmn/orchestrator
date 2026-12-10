@@ -131,7 +131,7 @@ export class DeskService {
     const sent = await this.deps.agentSessions.send(agent.value.deskSessionId, {
       content: renderMessage({
         id,
-        stamp: await this.#stampLine(id, row.sender),
+        stamp: await this.#stampLine(id, row.sender, row.sentAt),
         text: row.text,
         attachments: files,
         quotes,
@@ -383,10 +383,14 @@ export class DeskService {
     await this.deps.runner.stop(agent.id);
   }
 
-  async #stampLine(id: MessageId, from: DeskMessageSender): Promise<string> {
-    if (from.type !== "agent") return stampLine(id, from);
+  async #stampLine(
+    id: MessageId,
+    from: DeskMessageSender,
+    sentAt: Date,
+  ): Promise<string> {
+    if (from.type !== "agent") return stampLine(id, from, "", sentAt);
     const sender = await this.deps.agents.get(from.agentId);
-    return stampLine(id, from, sender.isOk() ? sender.value.role : "");
+    return stampLine(id, from, sender.isOk() ? sender.value.role : "", sentAt);
   }
 
   async #open(agent: AgentRow): Promise<Result<void, AgentSessionError>> {

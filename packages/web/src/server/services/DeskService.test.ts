@@ -207,6 +207,9 @@ describe("DeskService", () => {
     expect(maskMessage(lastUserMessage(endpoint.bodies.at(-1)))).toBe(
       "[message mN from Ann]\n<<<mN TAG\nhello\nmN TAG>>>",
     );
+    expect(lastUserMessage(endpoint.bodies.at(-1)).split("\n", 1)[0]).toMatch(
+      /^\[message m\d+ from Ann, \d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC\]$/,
+    );
 
     const forged = (
       await desks.send(leadId, {

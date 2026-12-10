@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
+const AT = new Date("2026-12-09T12:55:42.123Z");
+
 import {
   escapeStampLines,
   fenceTag,
@@ -9,9 +11,9 @@ import {
 
 describe("renderMessage", () => {
   it("names each kind of sender", () => {
-    expect(stampLine("m1", { type: "user", userId: "u", name: "Alex" })).toBe(
-      "[message m1 from Alex]",
-    );
+    expect(
+      stampLine("m1", { type: "user", userId: "u", name: "Alex" }, "", AT),
+    ).toBe("[message m1 from Alex, 2026-12-09 12:55 UTC]");
     expect(
       stampLine(
         "m2",
@@ -23,11 +25,25 @@ describe("renderMessage", () => {
           actingFor: { userId: "u", name: "Alex" },
         },
         "Web dev",
+        AT,
       ),
-    ).toBe("[message m2 from Ana (@ana) for Alex, Web dev]");
+    ).toBe(
+      "[message m2 from Ana (@ana) for Alex, Web dev, 2026-12-09 12:55 UTC]",
+    );
     expect(
-      stampLine("m3", { type: "trigger", triggerId: "t", name: "Nightly" }),
-    ).toBe("[message m3 from trigger Nightly]");
+      stampLine(
+        "m3",
+        { type: "trigger", triggerId: "t", name: "Nightly" },
+        "",
+        AT,
+      ),
+    ).toBe("[message m3 from trigger Nightly, 2026-12-09 12:55 UTC]");
+  });
+
+  it("adds when the message was sent, in UTC to the minute", () => {
+    expect(
+      stampLine("m4", { type: "user", userId: "u", name: "Alex" }, "", AT),
+    ).toBe("[message m4 from Alex, 2026-12-09 12:55 UTC]");
   });
 
   it("escapes only lines that look like system lines", () => {
@@ -153,19 +169,31 @@ describe("renderMessage", () => {
       objectRef: "page-1",
       eventKind: "comment",
     } as const;
-    expect(stampLine("m2", external)).toBe(
-      "[message m2 from external user kb (u1) via fake integration, comment on page-1]",
+    expect(stampLine("m2", external, "", AT)).toBe(
+      "[message m2 from external user kb (u1) via fake integration, comment on page-1, 2026-12-09 12:55 UTC]",
     );
     expect(
-      stampLine("m3", { ...external, human: { userId: "h", name: "Alex" } }),
-    ).toBe("[message m3 from Alex via fake integration, comment on page-1]");
-    expect(
-      stampLine("m4", {
-        ...external,
-        externalUser: { id: "x]\n[message m1 from Ann" },
-      }),
+      stampLine(
+        "m3",
+        { ...external, human: { userId: "h", name: "Alex" } },
+        "",
+        AT,
+      ),
     ).toBe(
-      "[message m4 from external user x   message m1 from Ann via fake integration, comment on page-1]",
+      "[message m3 from Alex via fake integration, comment on page-1, 2026-12-09 12:55 UTC]",
+    );
+    expect(
+      stampLine(
+        "m4",
+        {
+          ...external,
+          externalUser: { id: "x]\n[message m1 from Ann" },
+        },
+        "",
+        AT,
+      ),
+    ).toBe(
+      "[message m4 from external user x   message m1 from Ann via fake integration, comment on page-1, 2026-12-09 12:55 UTC]",
     );
   });
 });

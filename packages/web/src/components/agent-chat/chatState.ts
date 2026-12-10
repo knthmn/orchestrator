@@ -322,6 +322,12 @@ export function chatMessages(state: ChatState): ChatMessage[] {
       next?.role === "assistant" || (next === undefined && state.running);
     // A failed attempt that the model retried is not the answer.
     if (message.status === "error" && continued) return [];
+    if (
+      message.status === "done" &&
+      !message.parts.some((part) => part.type !== "thinking")
+    ) {
+      return [];
+    }
     if (message.status === "stopped" && continued) {
       return [{ ...message, status: "interrupted" }];
     }
@@ -368,7 +374,7 @@ function assistantParts(
         parts.push({ type: "thinking", text: block.thinking });
       }
     } else if (block.type === "text") {
-      if (block.text === "") continue;
+      if (block.text.trim() === "") continue;
       if (last?.type === "text") {
         last.text += block.text;
       } else {

@@ -720,9 +720,9 @@ describe("agent tools", () => {
 
     const body = endpoint.bodies.at(-1);
     const prompt = systemText(body);
-    expect(prompt).toContain("the last text of your answer is your reply");
+    expect(prompt).toContain("Put anything meant for a person in a reply");
     expect(prompt).toContain("require_attention");
-    expect(prompt).toContain("Never repeat in your text output what you sent");
+    expect(prompt).toContain("Never repeat in a reply what you sent");
     expect(prompt).not.toContain("message_people");
     expect(prompt).not.toContain("ask_people");
     expect(offeredTools(body)).toEqual(
