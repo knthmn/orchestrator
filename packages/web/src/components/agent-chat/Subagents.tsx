@@ -5,10 +5,12 @@ import { cn } from "cn";
 import { ArrowLeftIcon, SquareIcon } from "lucide-react";
 import { useRef } from "react";
 
-import { ChatMessageView } from "@/components/agent-chat/ChatMessageView";
 import { ChatScroller } from "@/components/agent-chat/ChatScroller";
 import { chatMessages } from "@/components/agent-chat/chatState";
 import { ChatStatus } from "@/components/agent-chat/ChatStatus";
+import { useLeveledRows } from "@/components/agent-chat/useLeveledRows";
+import { useViewLevel } from "@/components/agent-chat/useViewLevel";
+import { ViewLevelSwitch } from "@/components/agent-chat/ViewLevelControls";
 import { pageWidth } from "@/components/page/Page";
 import { Button, buttonVariants } from "@/components/ui/button";
 import {
@@ -182,6 +184,19 @@ export function SubagentTranscript({
     subagent.conversationId,
   );
   const messages = chatMessages(state);
+  const view = useViewLevel(`subagents:${agentId}`, "all");
+  const {
+    rows: leveledRows,
+    anchor,
+    setContainer,
+    beforeLevelChange,
+  } = useLeveledRows({
+    messages,
+    level: view.level,
+    running: state.running,
+    agentLabel: subagent.name,
+    transcript: true,
+  });
   const name = subagent.name;
   const tier = subagent.tier === null ? undefined : tierName(subagent.tier);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -196,6 +211,7 @@ export function SubagentTranscript({
   const startedBy = starter ?? agentName;
   return (
     <section
+      ref={setContainer}
       aria-label={t`Subagent ${name}`}
       className="flex min-h-0 flex-1 flex-col"
     >
@@ -252,22 +268,29 @@ export function SubagentTranscript({
           ) : null}
         </div>
       </div>
+      <div className={cn(pageWidth, "pt-2")}>
+        <ViewLevelSwitch
+          level={view.level}
+          chosen={view.chosen}
+          resetLabel={t`Reset view`}
+          onChoose={(level) => {
+            beforeLevelChange();
+            view.choose(level);
+          }}
+          onReset={() => {
+            beforeLevelChange();
+            view.reset();
+          }}
+        />
+      </div>
       {!state.loaded && !missing ? (
         <div className="min-h-0 flex-1" />
       ) : (
         <ChatScroller
           key={subagent.conversationId}
           label={t`Transcript of ${name}`}
-          rows={messages.map((message, index) => ({
-            key: `message-${String(index)}`,
-            content: (
-              <ChatMessageView
-                message={message}
-                agentLabel={subagent.name}
-                transcript
-              />
-            ),
-          }))}
+          rows={leveledRows}
+          anchor={anchor}
           empty={
             <p className="text-muted-foreground">
               {missing ? (

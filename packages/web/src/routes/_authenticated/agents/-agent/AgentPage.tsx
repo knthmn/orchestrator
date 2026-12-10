@@ -312,6 +312,7 @@ export function AgentPage({
               userId={authState?.user.id ?? ""}
               archived={archived}
               reviveAction={reviveButton}
+              defaultLevel={agent.viewLevel}
             />
           </div>
           {subagent === undefined ? null : current === undefined ? (

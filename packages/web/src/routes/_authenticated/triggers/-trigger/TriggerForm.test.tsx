@@ -72,6 +72,7 @@ const lead: AgentDto = {
   role: "",
   instructions: "",
   tier: "medium",
+  viewLevel: "team",
   scopeId: ROOT_ID,
   managesScope: true,
   archivedAt: null,

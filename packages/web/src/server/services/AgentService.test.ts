@@ -209,6 +209,20 @@ describe("AgentService", () => {
       expect((await agents.get(first.id))._unsafeUnwrap().name).toBe("Web Dev");
     });
 
+    it("gives a new agent the Team view and keeps a changed default view", async () => {
+      const { agents } = newProcess();
+      const created = (await agents.create(agentInput))._unsafeUnwrap();
+      const changed = (
+        await agents.update(created.id, { viewLevel: "people" })
+      )._unsafeUnwrap();
+
+      expect(created.viewLevel).toBe("team");
+      expect(changed.viewLevel).toBe("people");
+      expect((await agents.get(created.id))._unsafeUnwrap().viewLevel).toBe(
+        "people",
+      );
+    });
+
     it("creates an agent with a given ID once", async () => {
       const { agents } = newProcess();
       const id = "6f9619ff-8b86-4011-b42d-00c04fc964ff";

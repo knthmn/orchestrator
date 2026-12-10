@@ -64,6 +64,7 @@ function agent(id: string, name: string, scopeId: string): AgentDto {
     role: "",
     instructions: "",
     tier: "medium",
+    viewLevel: "team",
     scopeId,
     managesScope: false,
     archivedAt: null,

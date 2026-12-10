@@ -118,6 +118,7 @@ test.describe("Agent page", () => {
     page,
   }) => {
     const name = await createAgent(page, "scroll");
+    await page.getByRole("radio", { name: "All" }).click();
     const viewport = page.getByRole("region", { name: "Messages" });
     const scrollButton = page.getByRole("button", {
       name: "Scroll to the latest message",
@@ -169,6 +170,7 @@ test.describe("Agent page", () => {
     page,
   }) => {
     await createAgent(page, "follow");
+    await page.getByRole("radio", { name: "All" }).click();
     const viewport = page.getByRole("region", { name: "Messages" });
     const conversation = page.getByRole("list", { name: "Conversation" });
 

@@ -64,6 +64,7 @@ const wes: AgentDto = {
   role: "",
   instructions: "",
   tier: "medium",
+  viewLevel: "team",
   scopeId: WEB_ID,
   managesScope: false,
   archivedAt: null,

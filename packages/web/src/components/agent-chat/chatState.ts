@@ -218,6 +218,8 @@ export type ChatMessage =
       key: string;
       text: string;
       parts: AssistantPart[];
+      toolCalls: number;
+      sentAt: string | undefined;
       /** `interrupted`: a restart cut the answer off, and the next one starts it again. */
       status: "writing" | "done" | "stopped" | "interrupted" | "error";
     }
@@ -348,6 +350,12 @@ function assistantMessage(
       .flatMap((part) => (part.type === "text" ? [part.text] : []))
       .join("\n\n"),
     parts,
+    toolCalls: message.content.filter((block) => block.type === "toolCall")
+      .length,
+    sentAt:
+      message.timestamp > 0
+        ? new Date(message.timestamp).toISOString()
+        : undefined,
     status: assistantStatus(message.stopReason),
   };
 }

@@ -93,6 +93,7 @@ const agent: AgentDto = {
   role: "Builds the web app",
   instructions: "Run the tests.",
   tier: "medium",
+  viewLevel: "team",
   scopeId: "00000000-0000-4000-8000-000000000001",
   managesScope: false,
   archivedAt: null,
@@ -141,6 +142,7 @@ describe("AgentDialog", () => {
     await user.type(screen.getByLabelText("Name"), " Web Dev ");
     await user.type(screen.getByLabelText("Role"), "Builds the web app");
     await chooseOption(user, screen.getByLabelText("Model tier"), "Large");
+    await chooseOption(user, screen.getByLabelText("Default view"), "People");
     await vi.waitFor(() => {
       expect(screen.getByLabelText("Scope")).toBeEnabled();
     });
@@ -154,6 +156,7 @@ describe("AgentDialog", () => {
         role: "Builds the web app",
         instructions: "Run the tests.",
         tier: "large",
+        viewLevel: "people",
         scopeId: "00000000-0000-4000-8000-000000000002",
       },
       expect.anything(),

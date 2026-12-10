@@ -42,6 +42,8 @@ describe("ChatMessageView", () => {
           transcript
           message={{
             role: "assistant",
+            toolCalls: 0,
+            sentAt: undefined,
             key: "entry-2",
             text: "",
             parts: [],
@@ -62,6 +64,8 @@ describe("ChatMessageView", () => {
           agentLabel="Worker"
           message={{
             role: "assistant",
+            toolCalls: 0,
+            sentAt: undefined,
             key: "entry-3",
             text: "Done.",
             status: "done",
@@ -110,6 +114,8 @@ describe("ChatMessageView", () => {
           agentLabel="Worker"
           message={{
             role: "assistant",
+            toolCalls: 0,
+            sentAt: undefined,
             key: "live",
             text: "",
             status: "writing",
@@ -133,6 +139,8 @@ describe("ChatMessageView", () => {
           agentLabel="Worker"
           message={{
             role: "assistant",
+            toolCalls: 0,
+            sentAt: undefined,
             key: "entry-4",
             text: "",
             status: "done",
@@ -168,6 +176,8 @@ describe("ChatMessageView", () => {
           agentLabel="Worker"
           message={{
             role: "assistant",
+            toolCalls: 0,
+            sentAt: undefined,
             key: "entry-5",
             text: "See [the docs](https://example.com/docs).\n\nDone.",
             status: "done",
@@ -208,6 +218,8 @@ describe("ChatMessageView", () => {
           agentLabel="Worker"
           message={{
             role: "assistant",
+            toolCalls: 0,
+            sentAt: undefined,
             key: "entry-6",
             text: "Run:\n\n```sh\nls -la\n```",
             status: "done",

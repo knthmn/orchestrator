@@ -59,6 +59,7 @@ const agent = (
   role: `${name} role`,
   instructions: "",
   tier: "medium",
+  viewLevel: "team",
   scopeId: ROOT,
   managesScope: false,
   archivedAt: null,

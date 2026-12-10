@@ -76,6 +76,7 @@ test.describe("Chat with the lead", () => {
     const second = `second ${Date.now().toString()}`;
     await signIn(page, "queue", "agents");
     await openAgent(page, "Lead");
+    await page.getByRole("radio", { name: "All" }).click();
     const conversation = page.getByRole("list", { name: "Conversation" });
 
     await send(page, first);
@@ -104,6 +105,7 @@ test.describe("Chat with the lead", () => {
     const waiting = `waiting ${Date.now().toString()}`;
     await signIn(page, "stop", "agents");
     await openAgent(page, "Lead");
+    await page.getByRole("radio", { name: "All" }).click();
     const conversation = page.getByRole("list", { name: "Conversation" });
 
     await send(page, text);

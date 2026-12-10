@@ -1,6 +1,6 @@
 ---
 title: Agents
-description: "Agents, their desks, how they reply to people, the attention status, messages to a busy agent, messages between agents, sender stamps, quotes, archiving and the message log. Read to understand how agents talk to each other and to people."
+description: "Agents, their desks, how they reply to people, view levels, the attention status, messages to a busy agent, messages between agents, sender stamps, quotes, archiving and the message log. Read to understand how agents talk to each other and to people."
 order: 1
 ---
 
@@ -10,7 +10,7 @@ Agents are named members of the team, managed under Agents (`/agents`). Each age
 
 - a **name**, shown in the dashboard and changeable;
 - a **slug**, made from the name at creation (`Web Dev` → `web-dev`). It never changes. Agents address each other by slug;
-- a one-line **role**, **instructions** and a **model tier** (`small`, `medium` or `large`);
+- a one-line **role**, **instructions**, a **model tier** (`small`, `medium` or `large`) and a **default view** (People, Team or All, default Team);
 - a **desk**: its one main session. Messages to the agent land there. All signed-in users share each desk;
 - its own **machine**, stored by agent ID. See [Agent machines](machines.md).
 
@@ -43,6 +43,21 @@ The Agents page lists agents in a table, refreshed every 5 seconds:
 - **Answering:** when a message from a person in the dashboard has no reply yet, the agent's next reply answers it. One reply can answer several messages.
 - **Quiet by default:** beyond answering people, an agent replies only when a person needs something from it now, and otherwise stops without text. A step without text or tool calls shows nothing on the desk. Agent instructions can change this default.
 - **One place:** an agent answers each conversation where it happens: other agents with `send_message`, Notion and GitHub comments there, and the results and blocks of a Notion task on its page. It does not repeat in a reply what it sent with a tool.
+
+## View levels
+
+| Level  | Shows                                                                                                  |
+| ------ | ------------------------------------------------------------------------------------------------------ |
+| People | Messages from people and replies                                                                       |
+| Team   | Adds messages from agents, triggers and integrations, subagent reports and the messages the agent sent |
+| All    | Adds narration, thinking and tool calls                                                                |
+
+- **Classification:** each entry gets its level from its own type, never from the run it belongs to, so a transcript shows the same rows however its messages arrived. Text from a step that an error or Stop cut off counts as narration.
+- **Switch:** People, Team and All sit at the top right of the desk. A choice applies to that desk in that browser and survives a reload. "Reset to the agent's default" removes it.
+- **Default:** the agent's default view, set in its settings, applies until a person picks another level.
+- **Folding:** entries the level hides fold into one row between visible entries, with the senders of the hidden messages, the number of tool calls and the time range. Opening the row shows its entries as All does. While the agent works, the last row shows the tool that runs.
+- **Place on screen:** opening a row or changing the level keeps the row in view.
+- **Subagent transcripts:** have the same switch, with All as their default. A choice applies to all subagents of that agent, and "Reset view" removes it.
 
 ## Attention status
 
@@ -104,4 +119,4 @@ A message to an idle agent starts an answer at once. A message that arrives whil
 
 ## Message log
 
-Messages (`/messages`) lists, newest first, each message that landed on an agent's desk, from any sender, and each final answer. The agent filter matches messages to and from the agent.
+Messages (`/messages`) lists, newest first, each message that landed on an agent's desk, from any sender, and each reply. It has no view level. The agent filter matches messages to and from the agent.

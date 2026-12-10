@@ -25,7 +25,6 @@ import {
 
 import {
   AgentMessage,
-  ChatMessageView,
   ExternalMessage,
   OwnMessage,
 } from "@/components/agent-chat/ChatMessageView";
@@ -43,6 +42,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+import type { ViewLevel } from "@/definitions/agent.defn";
 import {
   ATTACHMENT_MAX_MIB,
   ATTACHMENTS_PER_MESSAGE,
@@ -61,6 +61,9 @@ import { ChatScroller, type ChatScrollerRow } from "./ChatScroller";
 import { chatMessages } from "./chatState";
 import { ChatStatus } from "./ChatStatus";
 import { useSenderName } from "./QuotedMessages";
+import { useLeveledRows } from "./useLeveledRows";
+import { useViewLevel } from "./useViewLevel";
+import { ViewLevelSwitch } from "./ViewLevelControls";
 
 export function AgentChat({
   agentId,
@@ -68,9 +71,11 @@ export function AgentChat({
   userId,
   archived = false,
   reviveAction,
+  defaultLevel = "team",
 }: {
   agentId: string;
   agentName: string;
+  defaultLevel?: ViewLevel;
   /** The signed-in user, whose own withdrawn messages Stop puts back. */
   userId: string;
   archived?: boolean;
@@ -167,12 +172,20 @@ export function AgentChat({
     chat.pending.length === 0 &&
     chat.state.queue.length === 0;
 
+  const view = useViewLevel(agentId, defaultLevel);
+  const {
+    rows: leveledRows,
+    anchor,
+    setContainer,
+    beforeLevelChange,
+  } = useLeveledRows({
+    messages,
+    level: view.level,
+    running: chat.state.running,
+    agentLabel: agentName,
+  });
   const rows: ChatScrollerRow[] = [
-    // Keyed by position, so the live answer keeps its row when it is saved.
-    ...messages.map((message, index) => ({
-      key: `message-${String(index)}`,
-      content: <ChatMessageView message={message} agentLabel={agentName} />,
-    })),
+    ...leveledRows,
     ...chat.state.queue.map((item) => ({
       key: `queued-${String(item.submissionId)}`,
       content: <QueuedMessage item={item} />,
@@ -192,10 +205,26 @@ export function AgentChat({
   ];
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div ref={setContainer} className="flex min-h-0 flex-1 flex-col">
+      <div className={cn(pageWidth, "pt-2")}>
+        <ViewLevelSwitch
+          level={view.level}
+          chosen={view.chosen}
+          resetLabel={t`Reset to the agent’s default`}
+          onChoose={(level) => {
+            beforeLevelChange();
+            view.choose(level);
+          }}
+          onReset={() => {
+            beforeLevelChange();
+            view.reset();
+          }}
+        />
+      </div>
       <ChatScroller
         label={t`Conversation`}
         rows={rows}
+        anchor={anchor}
         empty={
           empty ? (
             <p className="text-muted-foreground">

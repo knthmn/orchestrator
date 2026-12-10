@@ -26,9 +26,11 @@ import {
   AGENT_NAME_MAX_LENGTH,
   AGENT_ROLE_MAX_LENGTH,
   type AgentDto,
+  ViewLevel,
 } from "@/definitions/agent.defn";
 import { ModelTierName } from "@/definitions/modelTier.defn";
 import { useTierLabels } from "@/hooks/useTierLabels";
+import { useViewLevelLabels } from "@/hooks/useViewLevelLabels";
 import { orpc } from "@/lib/orpc";
 import { scopeOptionLabel, scopeTree } from "@/lib/scopeTree";
 
@@ -37,6 +39,7 @@ type Draft = {
   role: string;
   instructions: string;
   tier: ModelTierName;
+  viewLevel: ViewLevel;
   scopeId: string;
 };
 
@@ -55,12 +58,14 @@ export function AgentDialog({
 }) {
   const { t, i18n } = useLingui();
   const { tierName } = useTierLabels();
+  const viewLevelName = useViewLevelLabels();
   const queryClient = useQueryClient();
   const [draft, setDraft] = useState<Draft>(() => ({
     name: agent?.name ?? "",
     role: agent?.role ?? "",
     instructions: agent?.instructions ?? "",
     tier: agent?.tier ?? "medium",
+    viewLevel: agent?.viewLevel ?? "team",
     scopeId: agent?.scopeId ?? "",
   }));
   const scopes = useQuery({
@@ -81,6 +86,8 @@ export function AgentDialog({
     roleError: useId(),
     roleHint: useId(),
     tier: useId(),
+    viewLevel: useId(),
+    viewLevelHint: useId(),
     scope: useId(),
     instructions: useId(),
     instructionsError: useId(),
@@ -159,6 +166,7 @@ export function AgentDialog({
       role,
       instructions: draft.instructions,
       tier: draft.tier,
+      viewLevel: draft.viewLevel,
     };
     if (agent === undefined) create.mutate({ ...values, scopeId });
     else update.mutate({ agentId: agent.id, ...values });
@@ -171,7 +179,7 @@ export function AgentDialog({
         if (!open) onClose();
       }}
     >
-      <DialogContent className="sm:max-w-xl">
+      <DialogContent className="max-h-[calc(100svh-2rem)] overflow-y-auto sm:max-w-xl">
         <DialogHeader>
           <DialogTitle>
             {agent === undefined ? t`Create agent` : t`Edit ${agentName}`}
@@ -302,6 +310,31 @@ export function AgentDialog({
                 setDraft({ ...draft, tier });
               }}
             />
+          </Field>
+          <Field>
+            <FieldLabel htmlFor={ids.viewLevel}>
+              <Trans>Default view</Trans>
+            </FieldLabel>
+            <OptionSelect
+              id={ids.viewLevel}
+              aria-describedby={ids.viewLevelHint}
+              value={draft.viewLevel}
+              options={ViewLevel.options.map((level) => ({
+                value: level,
+                label: viewLevelName(level),
+              }))}
+              onValueChange={(viewLevel) => {
+                setDraft({ ...draft, viewLevel });
+              }}
+            />
+            <FieldDescription id={ids.viewLevelHint}>
+              <Trans>
+                What the desk shows until someone picks another view in their
+                browser. People shows messages from people and replies, Team
+                adds messages from agents, triggers and integrations, and All
+                adds the agent&rsquo;s narration and tool calls.
+              </Trans>
+            </FieldDescription>
           </Field>
           <Field data-invalid={errors.instructions !== undefined}>
             <FieldLabel htmlFor={ids.instructions}>

@@ -110,14 +110,19 @@ const deskMessage = (id: number, text: string): EntryRecord => ({
   model: [{ role: "user", content: text, timestamp: 0 }],
 });
 
-function renderChat() {
+function renderChat(defaultLevel?: "people" | "team" | "all") {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   return render(
     <QueryClientProvider client={queryClient}>
       <ComponentTestingProvider>
-        <AgentChat agentId={LEAD_ID} agentName="Lead" userId="user-1" />
+        <AgentChat
+          agentId={LEAD_ID}
+          agentName="Lead"
+          userId="user-1"
+          {...(defaultLevel === undefined ? {} : { defaultLevel })}
+        />
       </ComponentTestingProvider>
     </QueryClientProvider>,
   );
@@ -139,7 +144,7 @@ describe("AgentChat", () => {
   it("sends a message and shows it once the desk has it", async () => {
     const user = userEvent.setup();
     api.send.mockResolvedValue({ submissionId: 8 });
-    renderChat();
+    renderChat("all");
     stream.push([snapshot(), { type: "queue", items: [] }]);
     await screen.findByText(/No messages yet/);
 
@@ -582,7 +587,7 @@ describe("AgentChat", () => {
   });
 
   it("shows answer images as links and answer headings below the page", async () => {
-    renderChat();
+    renderChat("all");
     stream.push([
       snapshot(),
       {
@@ -903,5 +908,75 @@ describe("AgentChat", () => {
     });
     expect(within(banner).getByText("openai")).toBeVisible();
     expect(within(banner).getByText(/^Since /)).toBeVisible();
+  });
+
+  it("shows the desk at the agent's default level, folds the rest, and keeps a per-desk choice in the browser", async () => {
+    window.localStorage.clear();
+    const user = userEvent.setup();
+    const step: EntryRecord = {
+      id: 8 as EntryRecord["id"],
+      conversationId: 1 as EntryRecord["conversationId"],
+      kind: "pi.assistant",
+      model: [
+        {
+          ...answer(""),
+          content: [
+            { type: "text", text: "Looking at the logs." },
+            {
+              type: "toolCall",
+              id: "call-1",
+              name: "bash",
+              arguments: { command: "ls" },
+            },
+          ],
+          stopReason: "toolUse",
+        },
+      ],
+    };
+    const reply: EntryRecord = {
+      id: 9 as EntryRecord["id"],
+      conversationId: 1 as EntryRecord["conversationId"],
+      kind: "pi.assistant",
+      model: [{ ...answer("All done."), stopReason: "stop" }],
+    };
+    const view = renderChat("people");
+    stream.push([snapshot([deskMessage(7, "check it"), step, reply])]);
+
+    expect(await screen.findByText("All done.")).toBeVisible();
+    expect(screen.queryByText("Looking at the logs.")).toBeNull();
+    expect(
+      screen.getByRole("radio", { name: "People", checked: true }),
+    ).toBeVisible();
+    const fold = screen.getByRole("button", { name: /1 tool call/ });
+    expect(fold).toHaveAttribute("aria-expanded", "false");
+
+    await user.click(fold);
+    expect(fold).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText("Looking at the logs.")).toBeVisible();
+
+    await user.click(screen.getByRole("radio", { name: "All" }));
+    expect(
+      screen.getByRole("radio", { name: "All", checked: true }),
+    ).toBeVisible();
+    expect(screen.queryByRole("button", { name: /tool call/ })).toBeNull();
+
+    view.unmount();
+    stream = eventStream();
+    api.events.mockResolvedValue(stream.iterator);
+    renderChat("people");
+    stream.push([snapshot([deskMessage(7, "check it"), step, reply])]);
+    expect(
+      await screen.findByRole("radio", { name: "All", checked: true }),
+    ).toBeVisible();
+
+    await user.click(
+      screen.getByRole("button", { name: "Reset to the agent’s default" }),
+    );
+    expect(
+      screen.getByRole("radio", { name: "People", checked: true }),
+    ).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: "Reset to the agent’s default" }),
+    ).toBeNull();
   });
 });

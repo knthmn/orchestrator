@@ -155,6 +155,9 @@ export class AgentService {
             role: input.role,
             instructions: input.instructions,
             tier: input.tier,
+            ...(input.viewLevel === undefined
+              ? {}
+              : { viewLevel: input.viewLevel }),
             scopeId,
             deskSessionId: randomUUID(),
           })
@@ -312,6 +315,7 @@ export function toAgentDto(row: AgentRow): AgentDto {
     role: row.role,
     instructions: row.instructions,
     tier: row.tier,
+    viewLevel: row.viewLevel,
     scopeId: row.scopeId,
     managesScope: row.managesScope,
     archivedAt: row.archivedAt,

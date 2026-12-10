@@ -7,6 +7,9 @@ export const AGENT_NAME_MAX_LENGTH = 60;
 export const AGENT_ROLE_MAX_LENGTH = 100;
 export const AGENT_INSTRUCTIONS_MAX_LENGTH = 20_000;
 
+export const ViewLevel = z.enum(["people", "team", "all"]);
+export type ViewLevel = z.infer<typeof ViewLevel>;
+
 export const AgentId = z.uuid();
 export type AgentId = z.infer<typeof AgentId>;
 
@@ -28,6 +31,7 @@ export const AgentDto = z.object({
   role: z.string(),
   instructions: z.string(),
   tier: ModelTierName,
+  viewLevel: ViewLevel,
   scopeId: ScopeId,
   managesScope: z.boolean(),
   archivedAt: z.date().nullable(),
@@ -68,6 +72,7 @@ export const AgentCreateInput = z.object({
   role: AgentRole,
   instructions: AgentInstructions,
   tier: ModelTierName,
+  viewLevel: ViewLevel.optional(),
   scopeId: ScopeId.optional(),
 });
 export type AgentCreateInput = z.infer<typeof AgentCreateInput>;
@@ -77,6 +82,7 @@ export const AgentUpdateInput = AgentRef.extend({
   role: AgentRole.optional(),
   instructions: AgentInstructions.optional(),
   tier: ModelTierName.optional(),
+  viewLevel: ViewLevel.optional(),
 });
 export type AgentUpdateInput = z.infer<typeof AgentUpdateInput>;
 

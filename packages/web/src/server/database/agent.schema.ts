@@ -9,6 +9,7 @@ import {
   uuid,
 } from "drizzle-orm/pg-core";
 
+import type { ViewLevel } from "@/definitions/agent.defn";
 import type { ModelTierName } from "@/definitions/modelTier.defn";
 
 import { scopeTable } from "./scope.schema";
@@ -25,6 +26,7 @@ export const agentTable = snakeCase.table(
       .notNull()
       .references(() => scopeTable.id, { onDelete: "restrict" }),
     tier: text().$type<ModelTierName>().notNull(),
+    viewLevel: text().$type<ViewLevel>().notNull().default("team"),
     managesScope: boolean().notNull().default(false),
     deskSessionId: text().notNull().unique(),
     archivedAt: timestamp(),

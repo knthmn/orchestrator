@@ -249,6 +249,8 @@ describe("chat state", () => {
           { type: "thinking", text: "Let me think" },
           { type: "text", text: "Hello" },
         ],
+        toolCalls: 0,
+        sentAt: undefined,
         status: "writing",
       },
     ]);
