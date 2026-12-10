@@ -130,6 +130,6 @@ const previous = readCurrentImage(paths);
 writeFileSync(paths.currentImageFile, `${buildId}\n`);
 if (previous !== undefined && previous !== buildId) {
   print(
-    `Existing machines keep their old image. To move a machine to the new image, stop the server and delete its disk in ${paths.owners}/<owner>/root.qcow2.`,
+    `Existing machines keep their old image. To move a machine to the new image, reset it from the agent page.`,
   );
 }

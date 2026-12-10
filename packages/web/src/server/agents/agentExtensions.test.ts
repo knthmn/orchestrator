@@ -13,6 +13,7 @@ import { formatMessageId } from "@/definitions/desk.defn";
 import type { Cradle } from "@/server/cradle";
 import { agentTable } from "@/server/database/agent.schema";
 import { deskMessageTable } from "@/server/database/message.schema";
+import type { TestLocalRunner } from "@/server/machines/testLocalRunner";
 import { newAgentProcess } from "@/server/testAgents";
 import {
   type FakeEndpoint,
@@ -195,9 +196,21 @@ describe("agent tools", () => {
     script.set("retire yourself", [
       { name: "archive_agent", arguments: { agent: `#${lead.address}` } },
     ]);
+    script.set("reset yourself", [
+      { name: "reset_machine", arguments: { agent: `#${lead.address}` } },
+    ]);
 
     await ask(cradle, lead.id, "hire");
     const created = await byName(cradle, "Reviewer");
+    script.set("reset", [
+      {
+        name: "reset_machine",
+        arguments: { agent: `#${created.address}`, delete_work: true },
+      },
+    ]);
+    script.set("reset keeping work", [
+      { name: "reset_machine", arguments: { agent: created.address } },
+    ]);
     script.set("rename", [
       {
         name: "update_agent",
@@ -223,6 +236,7 @@ describe("agent tools", () => {
         "update_agent",
         "archive_agent",
         "revive_agent",
+        "reset_machine",
       ]),
     );
 
@@ -253,6 +267,28 @@ describe("agent tools", () => {
     expect(
       (await cradle.agents.get(created.id))._unsafeUnwrap().archivedAt,
     ).toBeNull();
+
+    const runner = cradle.runner as TestLocalRunner;
+    const resetsOf = (id: string) =>
+      runner.resets.filter((reset) => reset.owner === id);
+    await ask(cradle, lead.id, "reset");
+    expect(toolResults.at(-1)).toBe(
+      `Reset the machine of Code Reviewer (#${created.address}) and deleted its /work.`,
+    );
+    expect(resetsOf(created.id)).toEqual([
+      { owner: created.id, deleteWork: true },
+    ]);
+    await ask(cradle, lead.id, "reset keeping work");
+    expect(toolResults.at(-1)).toBe(
+      `Reset the machine of Code Reviewer (#${created.address}). Its /work stays.`,
+    );
+    expect(resetsOf(created.id).at(-1)).toEqual({
+      owner: created.id,
+      deleteWork: false,
+    });
+    await ask(cradle, lead.id, "reset yourself");
+    expect(toolResults.at(-1)).toBe("You cannot reset your own machine.");
+    expect(resetsOf(lead.id)).toEqual([]);
   });
   it("keeps the lead to its scope and the scopes below", async () => {
     const cradle = newProcess();
@@ -282,6 +318,12 @@ describe("agent tools", () => {
     script.set("archive outsider", [
       {
         name: "archive_agent",
+        arguments: { agent: `#${outsider.address}` },
+      },
+    ]);
+    script.set("reset outsider", [
+      {
+        name: "reset_machine",
         arguments: { agent: `#${outsider.address}` },
       },
     ]);
@@ -333,6 +375,13 @@ describe("agent tools", () => {
     expect(toolResults.at(-1)).toBe(outside);
     await ask(cradle, lead.id, "archive outsider");
     expect(toolResults.at(-1)).toBe(outside);
+    await ask(cradle, lead.id, "reset outsider");
+    expect(toolResults.at(-1)).toBe(outside);
+    expect(
+      (cradle.runner as TestLocalRunner).resets.filter(
+        (reset) => reset.owner === outsider.id,
+      ),
+    ).toEqual([]);
     expect(
       (await cradle.agents.get(outsider.id))._unsafeUnwrap().archivedAt,
     ).toBeNull();
@@ -533,8 +582,17 @@ describe("agent tools", () => {
           role: "Plans work",
           scope: "organization",
           you: true,
+          created_at: alice.createdAt.toISOString(),
         }),
       ]),
+    );
+    const byAddress = new Map(listed.map((agent) => [agent["address"], agent]));
+    expect(byAddress.get(`#${alice.address}`)).toHaveProperty(
+      "last_turn_ended_at",
+    );
+    expect(byAddress.get(`#${lead.address}`)).toHaveProperty("created_at");
+    expect(byAddress.get(`#${lead.address}`)).not.toHaveProperty(
+      "last_turn_ended_at",
     );
     expect(systemText(endpoint.bodies.at(-1))).toContain("send_message");
   });

@@ -7,6 +7,7 @@ import {
   ArchiveRestoreIcon,
   EllipsisIcon,
   PencilIcon,
+  RotateCcwIcon,
   WorkflowIcon,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -50,6 +51,7 @@ import { authClient } from "@/lib/authClient";
 import { orpc } from "@/lib/orpc";
 
 import { AgentDialog } from "./AgentDialog";
+import { ResetMachineDialog } from "./ResetMachineDialog";
 
 export function AgentPage({
   agent,
@@ -66,6 +68,7 @@ export function AgentPage({
   const { data: authState } = authClient.useSession();
   const [editing, setEditing] = useState(false);
   const [archiving, setArchiving] = useState(false);
+  const [resetting, setResetting] = useState(false);
   const archived = agent.archivedAt !== null;
   const agentName = agent.name;
   const tier = tierName(agent.tier);
@@ -254,14 +257,24 @@ export function AgentPage({
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-44">
               {archived ? (
-                <DropdownMenuItem
-                  onClick={() => {
-                    revive.mutate({ agentId: agent.id });
-                  }}
-                >
-                  <ArchiveRestoreIcon aria-hidden />
-                  <Trans>Revive agent</Trans>
-                </DropdownMenuItem>
+                <>
+                  <DropdownMenuItem
+                    onClick={() => {
+                      revive.mutate({ agentId: agent.id });
+                    }}
+                  >
+                    <ArchiveRestoreIcon aria-hidden />
+                    <Trans>Revive agent</Trans>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    onClick={() => {
+                      setResetting(true);
+                    }}
+                  >
+                    <RotateCcwIcon aria-hidden />
+                    <Trans>Reset machine</Trans>
+                  </DropdownMenuItem>
+                </>
               ) : (
                 <>
                   <DropdownMenuItem
@@ -271,6 +284,14 @@ export function AgentPage({
                   >
                     <PencilIcon aria-hidden />
                     <Trans>Edit agent</Trans>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    onClick={() => {
+                      setResetting(true);
+                    }}
+                  >
+                    <RotateCcwIcon aria-hidden />
+                    <Trans>Reset machine</Trans>
                   </DropdownMenuItem>
                   <DropdownMenuSeparator />
                   <DropdownMenuItem
@@ -376,6 +397,11 @@ export function AgentPage({
           }}
         />
       ) : null}
+      <ResetMachineDialog
+        agent={agent}
+        open={resetting}
+        onOpenChange={setResetting}
+      />
       <AlertDialog
         open={archiving}
         onOpenChange={(open) => {

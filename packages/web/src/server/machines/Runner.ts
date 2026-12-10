@@ -30,10 +30,13 @@ export function isOverlayMount(mount: SharedMount): mount is OverlayMount {
   return "layers" in mount;
 }
 
+export type ResetResult = "reset" | "busy";
+
 export interface Runner {
   env(owner: string, cwd: string): ExecutionEnv;
   setSharedMount(guestPath: string, mount: SharedMount): void;
   stop(owner: string): Promise<void>;
+  reset(owner: string, options: { deleteWork: boolean }): Promise<ResetResult>;
   status(owner: string): MachineStatus;
   close(): Promise<void>;
 }

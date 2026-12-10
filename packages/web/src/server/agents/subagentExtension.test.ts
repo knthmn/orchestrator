@@ -196,6 +196,35 @@ describe("subagent tool", () => {
     expect(reports(await deskEntries(cradle, lead.id))).toHaveLength(1);
   });
 
+  it("refuses to reset the machine while a subagent works", async () => {
+    const cradle = newProcess();
+    const lead = await rootDefaultAgent(cradle);
+    holding.add("long task");
+    script.set("delegate", [
+      {
+        name: "subagent",
+        arguments: { action: "spawn", name: "worker", task: "long task" },
+      },
+    ]);
+
+    await ask(cradle, lead.id, "delegate");
+    await eventually(() => held.has("long task")).toBe(true);
+
+    expect(
+      (
+        await cradle.agents.resetMachine(lead.id, { deleteWork: true })
+      )._unsafeUnwrapErr(),
+    ).toEqual({ type: "AGENT_BUSY" });
+
+    held.get("long task")?.();
+    await eventually(
+      async () => reports(await deskEntries(cradle, lead.id)).length,
+    ).toBe(1);
+    await eventually(async () =>
+      (await cradle.agents.resetMachine(lead.id, { deleteWork: false })).isOk(),
+    ).toBe(true);
+  });
+
   it("refuses tools the agent does not have to give", async () => {
     const cradle = newProcess();
     const lead = await rootDefaultAgent(cradle);
@@ -471,6 +500,7 @@ describe("subagent tool", () => {
       "update_agent",
       "archive_agent",
       "revive_agent",
+      "reset_machine",
     ]) {
       expect(offered).not.toContain(tool);
     }

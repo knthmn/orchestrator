@@ -1,4 +1,5 @@
 import { mkdirSync } from "node:fs";
+import { rm } from "node:fs/promises";
 
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { packagedDaemon } from "@earendil-works/pi-env";
@@ -29,7 +30,7 @@ import {
   type MachineStatus,
 } from "./machineStats.ts";
 import { type MachinePaths, ownerPaths } from "./paths.ts";
-import type { Runner, SharedMount } from "./Runner.ts";
+import type { ResetResult, Runner, SharedMount } from "./Runner.ts";
 
 export type Leftovers = {
   claim: () => number | undefined;
@@ -66,6 +67,7 @@ export class GondolinRunner implements Runner {
   #closing: Promise<void> | undefined;
   #sampler: ReturnType<typeof setInterval> | undefined;
   readonly #sampling = new Set<string>();
+  readonly #resetting = new Set<string>();
 
   constructor(private readonly deps: GondolinRunnerDeps) {}
 
@@ -85,6 +87,37 @@ export class GondolinRunner implements Runner {
     owned.connection.close();
     if (this.#machines.get(owner) === owned) this.#machines.delete(owner);
     this.#stats.delete(owner);
+  }
+
+  public async reset(
+    owner: string,
+    options: { deleteWork: boolean },
+  ): Promise<ResetResult> {
+    const files = ownerPaths(this.deps.paths, owner);
+    if (this.#resetting.has(owner)) return "busy";
+    if (this.#machines.get(owner)?.machine.busy === true) return "busy";
+    this.#resetting.add(owner);
+    try {
+      const owned = this.#machines.get(owner);
+      this.#machines.delete(owner);
+      this.#stats.delete(owner);
+      if (owned !== undefined) {
+        await owned.machine.close();
+        owned.connection.close();
+      }
+      await rm(files.rootDisk, { force: true });
+      await rm(files.orphanedRootDisk, { force: true });
+      if (options.deleteWork) {
+        await rm(files.work, { recursive: true, force: true });
+      }
+      this.deps.logger.info(
+        { owner, deleteWork: options.deleteWork },
+        "Reset a machine",
+      );
+      return "reset";
+    } finally {
+      this.#resetting.delete(owner);
+    }
   }
 
   public status(owner: string): MachineStatus {
@@ -171,6 +204,11 @@ export class GondolinRunner implements Runner {
         }),
       sharedMounts: () => this.#sharedMounts,
       beforeBoot: () => {
+        if (this.#resetting.has(owner)) {
+          throw new MachineUnavailableError(
+            "it is being reset. Try again in a moment.",
+          );
+        }
         this.#claimDataDir();
       },
       ...(this.deps.settings === undefined

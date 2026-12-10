@@ -12,6 +12,7 @@ export class FakeVm implements MachineVm {
   readonly commands: string[][] = [];
   readonly files = new Map<string, Uint8Array>();
   checkpoints = 0;
+  checkpointGate: Promise<void> | undefined;
   closed = 0;
   failExec = false;
   running = true;
@@ -46,10 +47,10 @@ export class FakeVm implements MachineVm {
     return this.running;
   }
 
-  checkpoint(path: string) {
+  async checkpoint(path: string) {
     this.checkpoints++;
+    await (this.checkpointGate ?? Promise.resolve());
     writeFileSync(path, this.buildId);
-    return Promise.resolve();
   }
 
   close() {

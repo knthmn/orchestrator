@@ -91,6 +91,11 @@ export class Machine {
     return this.#state.kind;
   }
 
+  public get busy(): boolean {
+    this.#forgetExitedVm();
+    return this.#active > 0 || this.#state.kind === "booting";
+  }
+
   public async ensureRunning(): Promise<SshEndpoint> {
     for (;;) {
       this.#forgetExitedVm();

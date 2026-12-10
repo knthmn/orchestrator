@@ -1,11 +1,16 @@
-import { mkdirSync } from "node:fs";
+import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 
 import type { MachineStatus } from "./machineStats.ts";
-import { AGENT_WORK_PATH, type Runner, type SharedMount } from "./Runner.ts";
+import {
+  AGENT_WORK_PATH,
+  type ResetResult,
+  type Runner,
+  type SharedMount,
+} from "./Runner.ts";
 
 export class TestLocalRunner implements Runner {
   readonly calls: { owner: string; cwd: string }[] = [];
@@ -36,6 +41,21 @@ export class TestLocalRunner implements Runner {
   public stop(owner: string): Promise<void> {
     this.stopped.push(owner);
     return Promise.resolve();
+  }
+
+  readonly resets: { owner: string; deleteWork: boolean }[] = [];
+  readonly busy = new Set<string>();
+
+  public reset(
+    owner: string,
+    options: { deleteWork: boolean },
+  ): Promise<ResetResult> {
+    if (this.busy.has(owner)) return Promise.resolve("busy");
+    this.resets.push({ owner, deleteWork: options.deleteWork });
+    if (options.deleteWork) {
+      rmSync(this.workFolder(owner), { recursive: true, force: true });
+    }
+    return Promise.resolve("reset");
   }
 
   readonly statuses = new Map<string, MachineStatus>();

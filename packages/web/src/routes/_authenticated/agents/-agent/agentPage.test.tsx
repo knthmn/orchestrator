@@ -1,7 +1,7 @@
 import { ORPCError } from "@orpc/client";
 import { createTanstackQueryUtils } from "@orpc/tanstack-query";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ComponentProps, ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -17,6 +17,7 @@ const fake = vi.hoisted(() => ({
       update: vi.fn(),
       archive: vi.fn(),
       revive: vi.fn(),
+      resetMachine: vi.fn(),
       list: vi.fn(() => Promise.resolve({ agents: [] })),
     },
     scopes: {
@@ -364,6 +365,92 @@ describe("AgentPage", () => {
       await screen.findByText("This subagent no longer exists."),
     ).toBeVisible();
     expect(screen.queryByRole("button", { name: /^Subagents/ })).toBeNull();
+  });
+
+  it("resets the machine and keeps /work unless asked", async () => {
+    const user = userEvent.setup();
+    fake.client.agents.resetMachine.mockResolvedValue(agent);
+    renderWithClient(<AgentPage agent={agent} />);
+
+    await user.click(screen.getByRole("button", { name: "Agent actions" }));
+    await user.click(
+      await screen.findByRole("menuitem", { name: "Reset machine" }),
+    );
+    const dialog = screen.getByRole("alertdialog");
+    expect(
+      within(dialog).getByRole("checkbox", { name: /Also delete \/work/ }),
+    ).not.toBeChecked();
+    await user.click(
+      within(dialog).getByRole("button", { name: "Reset machine" }),
+    );
+
+    expect(fake.client.agents.resetMachine).toHaveBeenCalledWith(
+      { agentId: agent.id, deleteWork: false },
+      expect.anything(),
+    );
+  });
+
+  it("opens the reset dialog unticked again after a reset with /work", async () => {
+    const user = userEvent.setup();
+    fake.client.agents.resetMachine.mockResolvedValue(agent);
+    renderWithClient(<AgentPage agent={agent} />);
+    const openDialog = async () => {
+      await user.click(screen.getByRole("button", { name: "Agent actions" }));
+      await user.click(
+        await screen.findByRole("menuitem", { name: "Reset machine" }),
+      );
+      return screen.getByRole("alertdialog");
+    };
+
+    const first = await openDialog();
+    await user.click(
+      within(first).getByRole("checkbox", { name: /Also delete \/work/ }),
+    );
+    await user.click(
+      within(first).getByRole("button", {
+        name: "Reset machine and delete /work",
+      }),
+    );
+    await waitFor(() => {
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+    });
+
+    const second = await openDialog();
+    expect(
+      within(second).getByRole("checkbox", { name: /Also delete \/work/ }),
+    ).not.toBeChecked();
+  });
+
+  it("resets an archived agent's machine with /work and explains a refusal", async () => {
+    const user = userEvent.setup();
+    fake.client.agents.resetMachine.mockRejectedValueOnce(
+      new ORPCError("AGENT_BUSY", { defined: true }),
+    );
+    renderWithClient(
+      <AgentPage agent={{ ...agent, archivedAt: new Date() }} />,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Agent actions" }));
+    await user.click(
+      await screen.findByRole("menuitem", { name: "Reset machine" }),
+    );
+    const dialog = screen.getByRole("alertdialog");
+    await user.click(
+      within(dialog).getByRole("checkbox", { name: /Also delete \/work/ }),
+    );
+    await user.click(
+      within(dialog).getByRole("button", {
+        name: "Reset machine and delete /work",
+      }),
+    );
+
+    expect(fake.client.agents.resetMachine).toHaveBeenCalledWith(
+      { agentId: agent.id, deleteWork: true },
+      expect.anything(),
+    );
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      "The agent or one of its subagents is working",
+    );
   });
 
   it("explains why a default agent cannot be archived", async () => {

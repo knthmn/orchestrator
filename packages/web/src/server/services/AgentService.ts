@@ -33,6 +33,7 @@ import { scopeTable } from "@/server/database/scope.schema";
 
 type Deps = Pick<
   Cradle,
+  | "agentSessions"
   | "database"
   | "desks"
   | "scopes"
@@ -40,6 +41,7 @@ type Deps = Pick<
   | "skills"
   | "triggers"
   | "attention"
+  | "runner"
 >;
 
 export type AgentRow = typeof agentTable.$inferSelect;
@@ -51,7 +53,8 @@ export type AgentError =
   | { type: "SCOPE_NOT_FOUND" }
   | { type: "AGENT_IS_DEFAULT"; data: { scope: string } }
   | { type: "NO_DEFAULT_AGENT" }
-  | { type: "HAS_AGENT_INTEGRATION"; data: { kind: string } };
+  | { type: "HAS_AGENT_INTEGRATION"; data: { kind: string } }
+  | { type: "AGENT_BUSY" };
 
 const ADDRESS_MIN_LENGTH = 6;
 const ADDRESS_PATTERN = /^#?([0-9a-f]{6,32})$/i;
@@ -326,6 +329,48 @@ export class AgentService {
       .where(eq(agentTable.id, id))
       .returning();
     return row === undefined ? err({ type: "AGENT_NOT_FOUND" }) : ok(row);
+  }
+
+  async lastTurnEnds(
+    rows: readonly AgentRow[],
+  ): Promise<Map<string, Date | undefined>> {
+    const activity = new Map(
+      (
+        await this.deps.agentSessions.activity(
+          rows.map((row) => row.deskSessionId),
+        )
+      ).map((session) => [session.sessionId, session]),
+    );
+    return new Map(
+      rows.map((row) => {
+        const session = activity.get(row.deskSessionId);
+        return [
+          row.id,
+          session?.working === true ? new Date() : session?.lastRunEndedAt,
+        ];
+      }),
+    );
+  }
+
+  async resetMachine(
+    id: string,
+    options: { deleteWork: boolean },
+  ): Promise<Result<AgentRow, AgentError>> {
+    const agent = await this.get(id);
+    if (agent.isErr()) return agent;
+    const sessionId = agent.value.deskSessionId;
+    const [activity] = await this.deps.agentSessions.activity([sessionId]);
+    if (activity?.working === true) return err({ type: "AGENT_BUSY" });
+    const subagents = await this.deps.agentSessions.subagents(sessionId);
+    if (
+      subagents.isOk()
+        ? subagents.value.some((subagent) => subagent.status === "working")
+        : subagents.error.type !== "SESSION_NOT_FOUND"
+    ) {
+      return err({ type: "AGENT_BUSY" });
+    }
+    const reset = await this.deps.runner.reset(id, options);
+    return reset === "busy" ? err({ type: "AGENT_BUSY" }) : ok(agent.value);
   }
 
   async setManagesScope(

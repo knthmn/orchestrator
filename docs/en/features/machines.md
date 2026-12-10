@@ -40,7 +40,7 @@ vp run machine:build
 - The copy does not follow changes to the repository's Dockerfile. Merge them by hand.
 - Changes in `$DATA_DIR/machine/` take effect only after the next build.
 - To return to the repository's image, delete or rename `$DATA_DIR/machine/Dockerfile` and build again.
-- A new image applies only to machines without a saved disk. A saved disk keeps the image it was made from. To move an agent to the new image, stop the server and delete the agent's `root.qcow2`. This removes everything the agent installed outside `/work`.
+- A new image applies only to machines without a saved disk. A saved disk keeps the image it was made from. To move an agent to the new image, reset its machine (see [Reset](#reset)). This removes everything the agent installed outside `/work`.
 - If the image of a saved disk was deleted, the server renames the disk to `root.qcow2.orphaned` and starts the machine from the current image.
 
 ## Folders
@@ -55,6 +55,15 @@ vp run machine:build
 | mounts         | Folders listed in `machines.json`              | Read-only or read-write                                                                                       |
 
 Files anywhere in the VM, including `/tmp` and `/root`, survive stops and restarts. Running processes end when the machine stops.
+
+## Reset
+
+- **Reset machine**, in the agent page's action menu, stops the machine and deletes `root.qcow2` and `root.qcow2.orphaned`. The next tool call starts from the current image.
+- **Also delete /work**, off by default, deletes the work folder too. Without it, `/work` stays unchanged.
+- Chat history and attachments stay, since they live outside the machine folder. Archived agents can be reset and stay archived. Resetting an archived agent with `/work` frees its disk space; if it is revived later, it starts with an empty `/work`.
+- Reset is refused while the agent or one of its subagents works, a tool call runs, the machine is starting or another reset runs. Try again when the agent is idle.
+- An agent that manages its scope resets machines of agents in its scope and below with `reset_machine` (`delete_work` for `/work`). It cannot reset its own machine.
+- Nothing is reset or deleted automatically. Archiving keeps the machine folder.
 
 ## Behavior
 

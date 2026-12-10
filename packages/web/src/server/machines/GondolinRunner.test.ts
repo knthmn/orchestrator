@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -21,7 +22,11 @@ import {
   GondolinRunner,
   type Leftovers,
 } from "@/server/machines/GondolinRunner";
-import { machinePaths, type MachinePaths } from "@/server/machines/paths";
+import {
+  machinePaths,
+  type MachinePaths,
+  ownerPaths,
+} from "@/server/machines/paths";
 import { FakeDriver } from "@/server/machines/testFakeDriver";
 
 const context = BACKGROUND_CONTEXT;
@@ -122,6 +127,73 @@ describe("GondolinRunner", () => {
 
     expect(driver.vms.map((vm) => vm.checkpoints)).toEqual([1, 0, 0]);
     expect(driver.boots).toHaveLength(3);
+  });
+
+  it("resets a machine's disk and keeps /work unless asked", async () => {
+    const files = ownerPaths(paths, "agent-1");
+    await run(runner.env("agent-1", dataDir), "true");
+    await runner.stop("agent-1");
+    await writeFile(join(files.work, "kept"), "x");
+    await writeFile(files.orphanedRootDisk, "old");
+    expect(existsSync(files.rootDisk)).toBe(true);
+
+    expect(await runner.reset("agent-1", { deleteWork: false })).toBe("reset");
+    expect(existsSync(files.rootDisk)).toBe(false);
+    expect(existsSync(files.orphanedRootDisk)).toBe(false);
+    expect(existsSync(join(files.work, "kept"))).toBe(true);
+
+    await run(runner.env("agent-1", dataDir), "true");
+    expect(driver.boots.at(-1)?.source.kind).toBe("image");
+
+    expect(await runner.reset("agent-1", { deleteWork: true })).toBe("reset");
+    expect(existsSync(files.work)).toBe(false);
+    expect(existsSync(files.rootDisk)).toBe(false);
+  });
+
+  it("refuses to reset a machine while a call runs", async () => {
+    const env = runner.env("agent-1", dataDir);
+    const running = run(env, "sleep 0.5");
+    await expect.poll(() => runner.status("agent-1").state).toBe("on");
+
+    expect(await runner.reset("agent-1", { deleteWork: true })).toBe("busy");
+    await running;
+    expect(existsSync(ownerPaths(paths, "agent-1").work)).toBe(true);
+  });
+
+  it("refuses calls and a second reset while a reset saves the machine", async () => {
+    await run(runner.env("agent-1", dataDir), "true");
+    let release = () => {};
+    const vm = driver.vms[0];
+    if (vm === undefined) throw new Error("no VM");
+    vm.checkpointGate = new Promise((resolve) => {
+      release = resolve;
+    });
+
+    const resetting = runner.reset("agent-1", { deleteWork: false });
+    await expect.poll(() => vm.checkpoints).toBe(1);
+    expect(await runner.reset("agent-1", { deleteWork: true })).toBe("busy");
+    await expect(run(runner.env("agent-1", dataDir), "true")).rejects.toThrow(
+      "it is being reset",
+    );
+    release();
+
+    expect(await resetting).toBe("reset");
+    expect(existsSync(ownerPaths(paths, "agent-1").rootDisk)).toBe(false);
+    await run(runner.env("agent-1", dataDir), "true");
+    expect(driver.boots).toHaveLength(2);
+  });
+
+  it("refuses to reset a machine that is starting", async () => {
+    let release = () => {};
+    driver.gate = new Promise((resolve) => {
+      release = resolve;
+    });
+    const running = run(runner.env("agent-1", dataDir), "true");
+    await expect.poll(() => driver.boots.length).toBe(1);
+
+    expect(await runner.reset("agent-1", { deleteWork: false })).toBe("busy");
+    release();
+    await running;
   });
 
   it("saves every machine on close", async () => {

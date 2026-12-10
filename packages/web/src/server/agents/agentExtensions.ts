@@ -130,7 +130,7 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
         ? `You belong to the scope ${scope.value.name} (@${scope.value.slug}).`
         : "",
       agent.managesScope && scope.isOk()
-        ? `You manage the scope ${scope.value.name} and the scopes below it: you create, update, archive and revive their agents, and declare their secrets and grant them to their agents.`
+        ? `You manage the scope ${scope.value.name} and the scopes below it: you create, update, archive and revive their agents, reset their machines, and declare their secrets and grant them to their agents.`
         : "",
       defaultFor.length === 0
         ? ""
@@ -155,7 +155,7 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
   const listAgents = defineTool({
     name: "list_agents",
     description:
-      "List the agents of the team with their address, name, role, scope, model tier, and whether they are archived. Use the address to message or manage an agent.",
+      "List the agents of the team with their address, name, role, scope, model tier, whether they are archived, when they were created and when their last turn ended (now while they work, absent if they never ran). Use the address to message or manage an agent.",
     parameters: Type.Object({}),
     replay: "safe",
     execute: async (_args, api, context) => {
@@ -165,11 +165,19 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
         scopes().list(),
       ]);
       const slugs = scopeSlugs(scopeRows);
+      const lastTurns = await agents().lastTurnEnds(all);
       return json(
-        all.map((agent) => ({
-          ...summary(agent, slugs),
-          ...(agent.id === caller?.id ? { you: true } : {}),
-        })),
+        all.map((agent) => {
+          const lastTurn = lastTurns.get(agent.id);
+          return {
+            ...summary(agent, slugs),
+            created_at: agent.createdAt.toISOString(),
+            ...(lastTurn === undefined
+              ? {}
+              : { last_turn_ended_at: lastTurn.toISOString() }),
+            ...(agent.id === caller?.id ? { you: true } : {}),
+          };
+        }),
       );
     },
   });
@@ -466,6 +474,40 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
     },
   });
 
+  const resetMachine = defineTool({
+    name: "reset_machine",
+    description:
+      "Reset an agent's machine: stop it and delete its disk, so its next tool call starts from the current image without the software it installed. With delete_work, also delete its /work folder. Chat history and attachments stay. Refused while the agent or one of its subagents works. You cannot reset your own machine.",
+    parameters: Type.Object({
+      agent: agentRef,
+      delete_work: Type.Optional(
+        Type.Boolean({
+          description: "Also delete the agent's /work folder. Default false.",
+        }),
+      ),
+    }),
+    replay: "unsafe",
+    execute: async (args, api, context) => {
+      const agent = await agents().resolve(args.agent);
+      if (agent.isErr()) return agentFailure(agent.error);
+      const caller = await self(api, context);
+      if (caller?.id === agent.value.id)
+        return failure("You cannot reset your own machine.");
+      if (!(await manages(caller, agent.value.scopeId))) return outsideScope;
+      const deleteWork = args.delete_work ?? false;
+      const reset = await agents().resetMachine(agent.value.id, {
+        deleteWork,
+      });
+      return reset.isOk()
+        ? text(
+            deleteWork
+              ? `Reset the machine of ${agent.value.name} (#${agent.value.address}) and deleted its /work.`
+              : `Reset the machine of ${agent.value.name} (#${agent.value.address}). Its /work stays.`,
+          )
+        : agentFailure(reset.error);
+    },
+  });
+
   const agentExtension = defineExtension({
     name: "agent",
     sections: [identity],
@@ -480,7 +522,7 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
   const memoryExtension = createMemoryExtension(deps);
   const manageScopeExtension = defineExtension({
     name: "agent-manage-scope",
-    tools: [createAgent, updateAgent, archiveAgent, reviveAgent],
+    tools: [createAgent, updateAgent, archiveAgent, reviveAgent, resetMachine],
   });
   const triggers = createTriggersExtension(deps);
   const objects = createObjectsExtension(deps);
@@ -597,6 +639,10 @@ function agentFailure(error: AgentError): ToolExecutionResult {
     case "SCOPE_NOT_FOUND":
       return failure(
         "No scope has that slug. Use list_scopes to see the slugs.",
+      );
+    case "AGENT_BUSY":
+      return failure(
+        "The agent or one of its subagents is working, or its machine is starting or being reset. Try again when it is idle.",
       );
   }
 }

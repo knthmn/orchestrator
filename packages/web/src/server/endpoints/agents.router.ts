@@ -7,6 +7,7 @@ import {
   AgentManagesScopeInput,
   AgentMoveInput,
   AgentRef,
+  AgentResetMachineInput,
   AgentUpdateInput,
 } from "@/definitions/agent.defn";
 import { authenticatedProcedure } from "@/server/endpoints/procedure";
@@ -21,6 +22,7 @@ const agentErrors = {
   AGENT_IS_DEFAULT: { status: 409, data: z.object({ scope: z.string() }) },
   NO_DEFAULT_AGENT: { status: 404 },
   HAS_AGENT_INTEGRATION: { status: 409, data: z.object({ kind: z.string() }) },
+  AGENT_BUSY: { status: 409 },
 };
 
 export const agentsRouter = {
@@ -129,6 +131,20 @@ export const agentsRouter = {
       toAgentDto(
         unwrapOrThrowORPC(
           await context.cradle.agents.archive(input.agentId),
+          errors,
+        ),
+      ),
+    ),
+  resetMachine: authenticatedProcedure
+    .errors(agentErrors)
+    .input(AgentResetMachineInput)
+    .output(AgentDto)
+    .handler(async ({ context, input, errors }) =>
+      toAgentDto(
+        unwrapOrThrowORPC(
+          await context.cradle.agents.resetMachine(input.agentId, {
+            deleteWork: input.deleteWork,
+          }),
           errors,
         ),
       ),

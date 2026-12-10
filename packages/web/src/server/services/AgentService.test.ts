@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 import { isNotNull } from "drizzle-orm";
+import { err } from "neverthrow";
 import {
   afterAll,
   afterEach,
@@ -8,6 +9,7 @@ import {
   describe,
   expect,
   it,
+  vi,
 } from "vite-plus/test";
 
 import type { Cradle } from "@/server/cradle";
@@ -607,6 +609,69 @@ describe("AgentService", () => {
       expect(
         prompts.some((prompt) => prompt.includes(`(#${two.address})`)),
       ).toBe(true);
+    });
+
+    it("resets an agent's machine, but not while it works", async () => {
+      const cradle = newProcess();
+      const runner = cradle.runner as TestLocalRunner;
+      const agent = (await cradle.agents.create(agentInput))._unsafeUnwrap();
+      await ask(cradle, agent.id, "before");
+
+      holdNext = true;
+      void ask(cradle, agent.id, "held").catch(() => undefined);
+      await expect.poll(() => holdNext).toBe(false);
+      expect(
+        (
+          await cradle.agents.resetMachine(agent.id, { deleteWork: false })
+        )._unsafeUnwrapErr(),
+      ).toEqual({ type: "AGENT_BUSY" });
+      const resetsOf = () =>
+        runner.resets.filter((reset) => reset.owner === agent.id);
+      expect(resetsOf()).toEqual([]);
+      await cradle.desks.stop(agent.id);
+      await expect
+        .poll(async () => {
+          const [activity] = await cradle.agentSessions.activity([
+            agent.deskSessionId,
+          ]);
+          return activity?.working;
+        })
+        .toBe(false);
+
+      (
+        await cradle.agents.resetMachine(agent.id, { deleteWork: true })
+      )._unsafeUnwrap();
+      expect(resetsOf()).toEqual([{ owner: agent.id, deleteWork: true }]);
+
+      runner.busy.add(agent.id);
+      expect(
+        (
+          await cradle.agents.resetMachine(agent.id, { deleteWork: false })
+        )._unsafeUnwrapErr(),
+      ).toEqual({ type: "AGENT_BUSY" });
+    });
+
+    it("refuses a reset when another process holds the desk session", async () => {
+      const cradle = newProcess();
+      const runner = cradle.runner as TestLocalRunner;
+      const agent = (await cradle.agents.create(agentInput))._unsafeUnwrap();
+      const subagents = vi.spyOn(cradle.agentSessions, "subagents");
+      subagents.mockResolvedValueOnce(err({ type: "SESSION_LOCKED" }));
+
+      expect(
+        (
+          await cradle.agents.resetMachine(agent.id, { deleteWork: true })
+        )._unsafeUnwrapErr(),
+      ).toEqual({ type: "AGENT_BUSY" });
+      expect(runner.resets.filter((r) => r.owner === agent.id)).toEqual([]);
+
+      subagents.mockResolvedValueOnce(err({ type: "SESSION_NOT_FOUND" }));
+      (
+        await cradle.agents.resetMachine(agent.id, { deleteWork: false })
+      )._unsafeUnwrap();
+      expect(runner.resets.filter((r) => r.owner === agent.id)).toEqual([
+        { owner: agent.id, deleteWork: false },
+      ]);
     });
 
     it("archives an agent and revives it on the same desk", async () => {

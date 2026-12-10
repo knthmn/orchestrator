@@ -79,6 +79,11 @@ export type AgentListDto = z.infer<typeof AgentListDto>;
 export const AgentRef = z.object({ agentId: AgentId });
 export type AgentRef = z.infer<typeof AgentRef>;
 
+export const AgentResetMachineInput = AgentRef.extend({
+  deleteWork: z.boolean(),
+});
+export type AgentResetMachineInput = z.infer<typeof AgentResetMachineInput>;
+
 export const AgentCreateInput = z.object({
   name: AgentName,
   role: AgentRole,

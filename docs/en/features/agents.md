@@ -80,7 +80,7 @@ The Agents page lists agents in a table, refreshed every 5 seconds:
 
 ## Managing and default agents
 
-- **Managing agents:** an agent that manages its scope gets tools to create, update, archive and revive agents, and to declare, grant and revoke secrets, in its scope and the scopes below. Other agents do not have these tools. The [Scopes](scopes.md) page gives and takes the capability. A managing agent cannot change scopes, move agents, or give the capability or default agents.
+- **Managing agents:** an agent that manages its scope gets tools to create, update, archive and revive agents, reset their machines (see [Agent machines](machines.md#reset)), and to declare, grant and revoke secrets, in its scope and the scopes below. Other agents do not have these tools. The [Scopes](scopes.md) page gives and takes the capability. A managing agent cannot change scopes, move agents, or give the capability or default agents.
 - **Default agents:** the [Scopes](scopes.md) page sets the default agent of a scope, one of its own agents. Messages addressed to the scope reach it. A scope without one uses the default agent of the nearest scope above. The root scope always has one.
 - **Locked defaults:** a scope's default agent cannot be archived or moved until another agent is the default. Below the root, removing the scope's default also works.
 - **First start:** on a database without agents, the server creates the agent `Lead`, which manages the root scope and is its default agent.
@@ -123,7 +123,8 @@ A message to an idle agent starts an answer at once. A message that arrives whil
 - Archiving stops the agent's answer, drops its waiting messages, closes its desk and stops its machine.
 - History and files stay. The chat is read-only and messages to the agent are refused.
 - Reviving continues on the same desk.
-- Agents cannot be deleted.
+- Agents cannot be deleted. Archiving keeps the machine folder; resetting the machine with `/work` frees it.
+- `list_agents` gives each agent's creation time and when its last turn ended, so a managing agent can find agents that are done.
 
 ## Message log
 
