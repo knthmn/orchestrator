@@ -1,11 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 
-import type { Context, JsonValue } from "@earendil-works/chord";
+import type { Context } from "@earendil-works/chord/context";
 import { apply, type Op } from "@earendil-works/chord/delta";
+import type { JsonValue } from "@earendil-works/chord/json";
 import {
   type ConversationId,
   type ConversationQuery,
+  type CommitResult,
   type ConversationRecord,
   type Cursor,
   type DocumentAddress,
@@ -100,6 +102,8 @@ type DocumentAction = {
 };
 type SessionColumn = { readonly sessionKey: PgColumn };
 
+class CommitRefusal extends Error {}
+
 const FIRST_MINTED_ID = ROOT_CONVERSATION_ID + 1;
 const FIRST_SEQ = 1;
 const ID_BLOCK_SIZE = 1000;
@@ -143,37 +147,81 @@ export class PostgresDurableStorage implements Storage {
     );
   }
 
-  commit(writes: readonly StorageWrite[], _context: Context): Promise<Seq> {
+  commit(
+    batches: readonly (readonly StorageWrite[])[],
+    receive: (index: number, seq: Seq) => void,
+    _context: Context,
+  ): Promise<CommitResult> {
     return this.admit(async () => {
-      const actions = prepareDocumentActions(writes);
-      const candidateNextId = this.candidateNextId(writes);
-      const commitId = randomUUID();
-      const seq = await this.retrying(() =>
+      const commitIds: string[] = batches.map(() => randomUUID());
+      const outcome = await this.retrying(() =>
         this.deps.database.transaction(async (tx) => {
-          const session = await this.lockSession(tx, commitId);
-          if (session.lastCommit === commitId)
-            return toSeq(session.nextSeq - 1);
-          const committedSeq = toSeq(session.nextSeq);
-          await this.checkGlobalIds(tx, writes);
-          await this.checkDocumentActions(tx, actions);
-          for (const write of writes) {
-            await this.applyTableWrite(tx, write, committedSeq);
+          const session = await this.lockSession(tx, commitIds);
+          const replayed =
+            session.lastCommit === null
+              ? 0
+              : commitIds.indexOf(session.lastCommit) + 1;
+          const seqs: Seq[] = [];
+          for (let index = 0; index < replayed; index++) {
+            seqs.push(toSeq(session.nextSeq - replayed + index));
           }
-          await this.applyDocumentActions(tx, actions, committedSeq);
-          await tx
-            .update(durableSessionTable)
-            .set({
-              nextId: Math.max(session.nextId, candidateNextId),
-              nextSeq: committedSeq + 1,
-              lastCommit: commitId,
-            })
-            .where(eq(durableSessionTable.key, this.sessionKey));
-          return committedSeq;
+          let nextId = Math.max(this.nextId, session.nextId);
+          let refused: { error: unknown } | undefined;
+          for (let index = replayed; index < batches.length; index++) {
+            const writes = batches[index] ?? [];
+            const seq = toSeq(session.nextSeq + seqs.length - replayed);
+            try {
+              await tx.transaction((batch) =>
+                this.applyBatch(batch, writes, seq),
+              );
+            } catch (error) {
+              if (!(error instanceof CommitRefusal)) throw error;
+              refused = { error };
+              break;
+            }
+            seqs.push(seq);
+            nextId = this.candidateNextId(writes, nextId);
+          }
+          const last = seqs.length - 1;
+          if (last >= replayed) {
+            await tx
+              .update(durableSessionTable)
+              .set({
+                nextId,
+                nextSeq: session.nextSeq + seqs.length - replayed,
+                lastCommit: commitIds[last] ?? null,
+              })
+              .where(eq(durableSessionTable.key, this.sessionKey));
+          }
+          return { seqs, nextId, refused };
         }),
       );
-      this.nextId = Math.max(this.nextId, candidateNextId);
-      return seq;
+      this.nextId = Math.max(this.nextId, outcome.nextId);
+      outcome.seqs.forEach((seq, index) => {
+        receive(index, seq);
+      });
+      return outcome.refused === undefined
+        ? { kind: "stored", stored: outcome.seqs.length }
+        : {
+            kind: "refused",
+            stored: outcome.seqs.length,
+            refused: outcome.refused.error,
+          };
     });
+  }
+
+  private async applyBatch(
+    tx: Transaction,
+    writes: readonly StorageWrite[],
+    seq: Seq,
+  ): Promise<void> {
+    const actions = prepareDocumentActions(writes);
+    await this.checkGlobalIds(tx, writes);
+    await this.checkDocumentActions(tx, actions);
+    for (const write of writes) {
+      await this.applyTableWrite(tx, write, seq);
+    }
+    await this.applyDocumentActions(tx, actions, seq);
   }
 
   mintId<I extends Id<string>>(): Promise<I> {
@@ -514,7 +562,7 @@ export class PostgresDurableStorage implements Storage {
     return eq(table.sessionKey, this.sessionKey);
   }
 
-  private async lockSession(tx: Transaction, commitId: string) {
+  private async lockSession(tx: Transaction, commitIds: readonly string[]) {
     const [session] = await tx
       .select({
         epoch: durableSessionTable.epoch,
@@ -528,7 +576,9 @@ export class PostgresDurableStorage implements Storage {
     if (session === undefined) {
       throw new Error(`Durable session ${this.sessionId} is missing`);
     }
-    if (session.lastCommit !== commitId && session.epoch !== this.epoch) {
+    const replaying =
+      session.lastCommit !== null && commitIds.includes(session.lastCommit);
+    if (!replaying && session.epoch !== this.epoch) {
       throw new Error(
         `Durable session ${this.sessionId} was opened by another storage`,
       );
@@ -833,8 +883,11 @@ export class PostgresDurableStorage implements Storage {
       : (parseJson(row.record) as DocumentRecord);
   }
 
-  private candidateNextId(writes: readonly StorageWrite[]): number {
-    let nextId = this.nextId;
+  private candidateNextId(
+    writes: readonly StorageWrite[],
+    from: number,
+  ): number {
+    let nextId = from;
     for (const write of writes) {
       const id = writeId(write);
       if (id !== undefined) nextId = Math.max(nextId, id + 1);
@@ -866,17 +919,23 @@ export class PostgresDurableStorage implements Storage {
         recordType === "document"
       ) {
         if (existing !== undefined) {
-          throw new Error(`ID ${String(id)} already belongs to ${existing}`);
+          throw new CommitRefusal(
+            `ID ${String(id)} already belongs to ${existing}`,
+          );
         }
         if (earlier !== undefined) {
-          throw new Error(`ID ${String(id)} is written more than once`);
+          throw new CommitRefusal(`ID ${String(id)} is written more than once`);
         }
       } else {
         if (existing !== undefined && existing !== recordType) {
-          throw new Error(`ID ${String(id)} already belongs to ${existing}`);
+          throw new CommitRefusal(
+            `ID ${String(id)} already belongs to ${existing}`,
+          );
         }
         if (earlier !== undefined && earlier !== recordType) {
-          throw new Error(`ID ${String(id)} is written as two record types`);
+          throw new CommitRefusal(
+            `ID ${String(id)} is written as two record types`,
+          );
         }
       }
       claimed.set(id, recordType);
@@ -890,19 +949,19 @@ export class PostgresDurableStorage implements Storage {
     const liveCounts = new Map<string, number>();
     for (const [id, action] of actions) {
       if (action.copy !== undefined && actions.has(action.copy.id)) {
-        throw new Error(
+        throw new CommitRefusal(
           `Document copy ${String(id)} source is changed in the copy batch`,
         );
       }
       const existing = await this.readDocumentRecord(tx, id);
       if (action.create === undefined && existing === undefined) {
-        throw new Error(`Unknown document: ${String(id)}`);
+        throw new CommitRefusal(`Unknown document: ${String(id)}`);
       }
       if (action.create !== undefined && existing !== undefined) {
-        throw new Error(`Document ${String(id)} already exists`);
+        throw new CommitRefusal(`Document ${String(id)} already exists`);
       }
       if (existing?.retiredAt !== undefined) {
-        throw new Error(`Document ${String(id)} is retired`);
+        throw new CommitRefusal(`Document ${String(id)} is retired`);
       }
       if (action.content?.kind === "delta") {
         const table = durableDocumentRevisionTable;
@@ -913,10 +972,10 @@ export class PostgresDurableStorage implements Storage {
           .orderBy(desc(table.seq))
           .limit(1);
         if (previous === undefined) {
-          throw new Error(`Document ${String(id)} delta has no base`);
+          throw new CommitRefusal(`Document ${String(id)} delta has no base`);
         }
         if (previous.version !== action.content.version) {
-          throw new Error(
+          throw new CommitRefusal(
             `Document ${String(id)} version transition requires a base`,
           );
         }
@@ -934,7 +993,9 @@ export class PostgresDurableStorage implements Storage {
     }
     for (const live of liveCounts.values()) {
       if (live > 1) {
-        throw new Error("Document address already has a current incarnation");
+        throw new CommitRefusal(
+          "Document address already has a current incarnation",
+        );
       }
     }
   }
@@ -1070,7 +1131,7 @@ export class PostgresDurableStorage implements Storage {
       if (action.create === undefined) {
         const existing = await this.readDocumentRecord(tx, id);
         if (existing === undefined) {
-          throw new Error(`Unknown document: ${String(id)}`);
+          throw new CommitRefusal(`Unknown document: ${String(id)}`);
         }
         record = existing;
       } else {
@@ -1160,7 +1221,8 @@ export class PostgresDurableStorage implements Storage {
       }
       return { kind: "base", version: stored.version, value: stored.value };
     } catch (error) {
-      throw new Error(`Document copy ${String(id)} was rejected`, {
+      if (error instanceof DrizzleQueryError) throw error;
+      throw new CommitRefusal(`Document copy ${String(id)} was rejected`, {
         cause: error,
       });
     }
@@ -1448,7 +1510,7 @@ function prepareDocumentActions(
           action.content !== undefined ||
           action.copy !== undefined
         ) {
-          throw new Error(
+          throw new CommitRefusal(
             `Document ${String(id)} has more than one content command`,
           );
         }
@@ -1458,7 +1520,7 @@ function prepareDocumentActions(
         break;
       case "document.change":
         if (action.content !== undefined || action.copy !== undefined) {
-          throw new Error(
+          throw new CommitRefusal(
             `Document ${String(id)} has more than one content command`,
           );
         }
@@ -1466,7 +1528,9 @@ function prepareDocumentActions(
         break;
       case "document.retire":
         if (action.retire) {
-          throw new Error(`Document ${String(id)} is retired more than once`);
+          throw new CommitRefusal(
+            `Document ${String(id)} is retired more than once`,
+          );
         }
         action.retire = true;
         break;

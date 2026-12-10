@@ -1,4 +1,8 @@
-import type { AgentEvent, InputEntry } from "@earendil-works/pi-durable";
+import type {
+  EntryRecord,
+  InputEntry,
+  LiveState,
+} from "@earendil-works/pi-durable";
 import * as z from "zod";
 
 export const AGENT_MESSAGE_MAX_LENGTH = 100_000;
@@ -9,13 +13,21 @@ export type AgentSessionId = z.infer<typeof AgentSessionId>;
 export const AgentSessionDto = z.object({ id: AgentSessionId });
 export type AgentSessionDto = z.infer<typeof AgentSessionDto>;
 
-export const AgentSessionEventsInput = z.object({ sessionId: AgentSessionId });
-export type AgentSessionEventsInput = z.infer<typeof AgentSessionEventsInput>;
+export const AgentSessionUpdatesInput = z.object({ sessionId: AgentSessionId });
+export type AgentSessionUpdatesInput = z.infer<typeof AgentSessionUpdatesInput>;
+
+export const RequestId = z
+  .string()
+  .min(1)
+  .max(200)
+  .refine((value) => value.isWellFormed() && !value.includes("\u0000"), {
+    message: "A request ID cannot contain NUL or a lone surrogate",
+  });
 
 export const AgentSessionSendInput = z.object({
   sessionId: AgentSessionId,
   content: z.string().trim().min(1).max(AGENT_MESSAGE_MAX_LENGTH),
-  requestId: z.string().min(1).max(200).optional(),
+  requestId: RequestId.optional(),
 });
 export type AgentSessionSendInput = z.infer<typeof AgentSessionSendInput>;
 
@@ -44,14 +56,27 @@ export type QueuedInput = {
   entry?: InputEntry;
 };
 
-/** The inputs waiting in the inbox, sent after each change of the inbox. */
-type QueueEvent = { type: "queue"; items: QueuedInput[] };
+export type ChatLive = Pick<LiveState, "run" | "generation" | "runFailure">;
 
-export type AgentSessionEvent = AgentEvent | QueueEvent;
+export type ConversationUpdate<Q> = {
+  reset: boolean;
+  replace: boolean;
+  hasEarlier: boolean;
+  entries: EntryRecord[];
+  live: ChatLive;
+  queue: Q[];
+};
 
-/**
- * One commit's agent events, as pi-durable's `watchEvents` reports them, then
- * a `queue` event when the batch has a snapshot or an inbox change.
- */
-export const AgentSessionEventBatch = z.array(z.custom<AgentSessionEvent>());
-export type AgentSessionEventBatch = z.infer<typeof AgentSessionEventBatch>;
+export type AgentSessionUpdate = ConversationUpdate<QueuedInput>;
+
+export const AgentSessionUpdate = z.custom<AgentSessionUpdate>();
+
+export type ConversationHistory = {
+  entries: EntryRecord[];
+  hasEarlier: boolean;
+};
+
+export const ConversationHistory = z.object({
+  entries: z.array(z.custom<EntryRecord>()),
+  hasEarlier: z.boolean(),
+});

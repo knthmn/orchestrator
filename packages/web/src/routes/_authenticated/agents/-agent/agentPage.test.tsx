@@ -43,13 +43,15 @@ const fake = vi.hoisted(() => ({
     },
     desks: {
       agentAttention: vi.fn(() => Promise.resolve(null)),
-      events: vi.fn(),
+      updates: vi.fn(),
+      history: vi.fn(),
       send: vi.fn(),
       stop: vi.fn(),
       subagents: vi.fn((): Promise<SubagentListDto> =>
         Promise.resolve({ subagents: [] }),
       ),
-      subagentEvents: vi.fn(),
+      subagentUpdates: vi.fn(),
+      subagentHistory: vi.fn(),
       stopSubagent: vi.fn(),
     },
   },
@@ -210,7 +212,7 @@ describe("AgentDialog", () => {
 describe("AgentPage", () => {
   beforeEach(() => {
     vi.resetAllMocks();
-    fake.client.desks.events.mockReturnValue(new Promise(() => {}));
+    fake.client.desks.updates.mockReturnValue(new Promise(() => {}));
   });
 
   it("archives an agent after confirmation", async () => {
@@ -301,7 +303,7 @@ describe("AgentPage", () => {
         },
       ],
     });
-    fake.client.desks.subagentEvents.mockReturnValue(new Promise(() => {}));
+    fake.client.desks.subagentUpdates.mockReturnValue(new Promise(() => {}));
     renderWithClient(<AgentPage agent={agent} subagent={2} />);
 
     expect(

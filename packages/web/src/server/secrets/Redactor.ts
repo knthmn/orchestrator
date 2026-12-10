@@ -1,4 +1,4 @@
-import type { JsonValue } from "@earendil-works/chord";
+import type { JsonValue } from "@earendil-works/chord/json";
 import type {
   ToolExecutionApi,
   ToolExecutionResult,
@@ -167,7 +167,7 @@ export class Redactor {
           details: (value, detailsContext) =>
             api.details(this.json(value), detailsContext),
         };
-        let result: ToolExecutionResult;
+        let result: Awaited<ReturnType<typeof tool.execute>>;
         try {
           result = await tool.execute(args, wrapped, context);
         } catch (error) {
@@ -180,7 +180,7 @@ export class Redactor {
           throw redacted;
         }
         stream.flush();
-        return this.result(result);
+        return result.kind === undefined ? this.result(result) : result;
       },
     };
   }

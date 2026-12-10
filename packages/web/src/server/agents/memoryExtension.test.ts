@@ -1,4 +1,3 @@
-import type { SubmissionRecord } from "@earendil-works/pi-durable";
 import { eq, isNotNull } from "drizzle-orm";
 import {
   afterAll,
@@ -78,10 +77,6 @@ describe("memory tools", () => {
   }
 
   async function ask(cradle: Cradle, agentId: string, content: string) {
-    const controller = new AbortController();
-    const stream = (
-      await cradle.desks.events(agentId, controller.signal)
-    )._unsafeUnwrap();
     const sent = (
       await cradle.desks.send(agentId, {
         content,
@@ -89,20 +84,9 @@ describe("memory tools", () => {
         from,
       })
     )._unsafeUnwrap();
-    for await (const batch of stream) {
-      const settled = batch.find(
-        (event): event is { type: "submission"; record: SubmissionRecord } =>
-          event.type === "submission" &&
-          event.record.id === sent.submissionId &&
-          (event.record.status === "done" ||
-            event.record.status === "unanswered"),
-      );
-      if (settled !== undefined) {
-        controller.abort();
-        return settled.record;
-      }
-    }
-    throw new Error("The event stream ended");
+    return (
+      await cradle.desks.settled(agentId, sent.submissionId)
+    )._unsafeUnwrap();
   }
 
   const offeredTools = (body: unknown) =>

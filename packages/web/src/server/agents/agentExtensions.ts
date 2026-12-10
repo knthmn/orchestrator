@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
 
-import type { Context } from "@earendil-works/chord";
-import { Type } from "@earendil-works/pi-ai";
+import type { Context } from "@earendil-works/chord/context";
 import {
   defineExtension,
   defineTool,
@@ -12,6 +11,7 @@ import {
 } from "@earendil-works/pi-durable";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
 import { err, type Result } from "neverthrow";
+import { Type } from "typebox";
 import type * as z from "zod";
 
 import {

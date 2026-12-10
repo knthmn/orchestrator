@@ -3,17 +3,22 @@ import { randomUUID } from "node:crypto";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import {
   type AgentChange,
-  type AgentEvent,
   type ConversationId,
   type Conversation,
+  type ConversationView,
+  type ConversationWatch,
   createRegistry,
   defineDoc,
+  type EntryId,
+  type EntryRecord,
   type EnvTarget,
   Harness,
   InboxDoc,
+  type InboxState,
   type InputEntry,
+  type LiveState,
+  type SettledSubmissionRecord,
   type SubmissionId,
-  watchEvents,
 } from "@earendil-works/pi-durable";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
@@ -21,8 +26,10 @@ import { eq, ne, sql } from "drizzle-orm";
 import { err, ok, type Result } from "neverthrow";
 
 import {
-  type AgentSessionEvent,
+  type AgentSessionUpdate,
+  type ChatLive,
   contentText,
+  type ConversationHistory,
   type InputDelivery,
   type QueuedInput,
 } from "@/definitions/agentSession.defn";
@@ -82,6 +89,8 @@ type OpenSession = {
 
 const context = BACKGROUND_CONTEXT;
 const RESUME_RETRY_MS = 30_000;
+const LIVE_DOC_KIND = "pi.live";
+const INBOX_DOC_KIND = "pi.inbox";
 
 export const MachineDoc = defineDoc<{ owner: string }>({
   kind: "app.machine",
@@ -186,6 +195,20 @@ export class AgentSessionService {
     return ok({ submissionId: submission.id });
   }
 
+  async settled(
+    sessionId: string,
+    submissionId: SubmissionId,
+  ): Promise<Result<SettledSubmissionRecord, AgentSessionError>> {
+    const opened = await this.#existing(sessionId);
+    if (opened.isErr()) return err(opened.error);
+    const submission = await opened.value.harness.submission(
+      submissionId,
+      context,
+    );
+    if (submission === undefined) return err({ type: "SESSION_NOT_FOUND" });
+    return ok(await submission.wait(context));
+  }
+
   async queued(
     sessionId: string,
   ): Promise<Result<QueuedInput[], AgentSessionError>> {
@@ -250,15 +273,45 @@ export class AgentSessionService {
   }
 
   /**
-   * Stream the session's agent events: a batch with the snapshot, then one
-   * batch per commit. A batch with a snapshot or an inbox change ends with a
-   * `queue` event. Ends when `signal` aborts or the session's Harness closes.
+   * Stream a conversation of the session: the newest entries, then one update
+   * per change. Ends when `signal` aborts or the session's Harness closes.
    */
-  async events(
+  async updates(
     sessionId: string,
     signal: AbortSignal | undefined,
     conversationId?: ConversationId,
-  ): Promise<Result<AsyncGenerator<AgentSessionEvent[]>, AgentSessionError>> {
+  ): Promise<Result<AsyncGenerator<AgentSessionUpdate>, AgentSessionError>> {
+    const conversation = await this.#conversation(sessionId, conversationId);
+    if (conversation.isErr()) return err(conversation.error);
+    const watch = await conversation.value.watch(context);
+    return ok(conversationUpdates(watch, signal));
+  }
+
+  async history(
+    sessionId: string,
+    before: EntryId,
+    limit: number,
+    conversationId?: ConversationId,
+  ): Promise<Result<ConversationHistory, AgentSessionError>> {
+    const conversation = await this.#conversation(sessionId, conversationId);
+    if (conversation.isErr()) return err(conversation.error);
+    if (before <= 1) return ok({ entries: [], hasEarlier: false });
+    const page = await conversation.value.entries(
+      { maxEntryId: (before - 1) as EntryId, order: "descending" },
+      limit,
+      undefined,
+      context,
+    );
+    return ok({
+      entries: [...page.items].reverse(),
+      hasEarlier: page.next !== undefined,
+    });
+  }
+
+  async #conversation(
+    sessionId: string,
+    conversationId: ConversationId | undefined,
+  ): Promise<Result<Conversation, AgentSessionError>> {
     const opened = await this.#existing(sessionId);
     if (opened.isErr()) return err(opened.error);
     const { harness, root } = opened.value;
@@ -267,12 +320,7 @@ export class AgentSessionService {
         ? root
         : await harness.conversation(conversationId, context);
     if (conversation === undefined) return err({ type: "SESSION_NOT_FOUND" });
-    const stream = await watchEvents(harness, conversation.id, context);
-    return ok(
-      withQueue(eventBatches(stream, signal), () =>
-        queuedInputs(harness, conversation),
-      ),
-    );
+    return ok(conversation);
   }
 
   resumeInterruptedIfDue(): Promise<void> {
@@ -540,7 +588,7 @@ export class AgentSessionService {
       })
       .catch(() => undefined);
     void harness.closed.then((end) => {
-      if (end.reason === "failed") {
+      if (end.kind === "failed") {
         this.#rescanSoon();
         this.deps.logger.error(
           { err: end.error, sessionId },
@@ -561,28 +609,8 @@ export class AgentSessionService {
   }
 }
 
-type PendingBatch = { events: AgentEvent[]; delivered: () => void };
-
 function validateOptions(options: AgentSessionOptions) {
   if (options.owner !== undefined) assertValidOwner(options.owner);
-}
-
-async function* withQueue(
-  batches: AsyncGenerator<AgentSessionEvent[]>,
-  queue: () => Promise<QueuedInput[]>,
-): AsyncGenerator<AgentSessionEvent[]> {
-  try {
-    for await (const batch of batches) {
-      const changed = batch.some(
-        (event) => event.type === "snapshot" || event.type === "inbox_update",
-      );
-      yield changed
-        ? [...batch, { type: "queue", items: await queue() }]
-        : batch;
-    }
-  } finally {
-    await batches.return(undefined);
-  }
 }
 
 /** The queued inputs, read from the newest `pi.inbox` document. */
@@ -591,6 +619,10 @@ async function queuedInputs(
   root: Conversation,
 ): Promise<QueuedInput[]> {
   const inbox = await harness.snapshot(InboxDoc, root.id, context);
+  return inboxInputs(inbox);
+}
+
+function inboxInputs(inbox: Readonly<InboxState> | undefined): QueuedInput[] {
   return (inbox?.items ?? []).flatMap((item) =>
     item.mode === "write"
       ? []
@@ -605,40 +637,72 @@ async function queuedInputs(
   );
 }
 
-async function* eventBatches(
-  stream: Awaited<ReturnType<typeof watchEvents>>,
+export function viewUpdate(
+  view: ConversationView,
+  newest: EntryId | undefined,
+): AgentSessionUpdate {
+  const reset = newest === undefined;
+  const replace = reset || (view.before !== undefined && view.before > newest);
+  const entries: EntryRecord[] = replace
+    ? [...view.entries]
+    : view.entries.filter((entry) => entry.id > newest);
+  return {
+    reset,
+    replace,
+    hasEarlier: replace && view.before !== undefined,
+    entries,
+    live: chatLive(view.docs[LIVE_DOC_KIND]),
+    queue: inboxInputs(view.docs[INBOX_DOC_KIND] as InboxState | undefined),
+  };
+}
+
+function chatLive(live: LiveState | undefined): ChatLive {
+  return {
+    ...(live?.run === undefined ? {} : { run: live.run }),
+    ...(live?.generation === undefined ? {} : { generation: live.generation }),
+    ...(live?.runFailure === undefined ? {} : { runFailure: live.runFailure }),
+  };
+}
+
+async function* conversationUpdates(
+  watch: ConversationWatch,
   signal: AbortSignal | undefined,
-): AsyncGenerator<AgentSessionEvent[]> {
-  const queue: PendingBatch[] = [
-    { events: [stream.snapshot], delivered: () => undefined },
-  ];
+): AsyncGenerator<AgentSessionUpdate> {
+  const pending: { view: ConversationView; delivered: () => void }[] = [];
   let ended = false;
   let wake: (() => void) | undefined;
   const notify = () => {
     wake?.();
     wake = undefined;
   };
-  stream.start(
-    (events) =>
-      new Promise<void>((delivered) => {
-        queue.push({ events: [...events], delivered });
-        notify();
-      }),
-  );
-  void stream.closed.then(() => {
+  watch.start(async (call) => {
+    if (call.kind !== "value") return;
+    await new Promise<void>((delivered) => {
+      pending.push({ view: call.value, delivered });
+      notify();
+    });
+  });
+  void watch.closed.then(() => {
     ended = true;
     notify();
   });
   const stop = () => {
-    void stream.stop();
+    void watch.stop();
   };
   signal?.addEventListener("abort", stop, { once: true });
+  let newest: EntryId | undefined;
+  const send = (view: ConversationView) => {
+    const update = viewUpdate(view, newest);
+    newest = view.entries.at(-1)?.id ?? newest ?? view.before ?? (0 as EntryId);
+    return update;
+  };
   try {
+    yield send(watch.value);
     for (;;) {
-      const batch = queue.shift();
-      if (batch !== undefined) {
-        yield batch.events;
-        batch.delivered();
+      const next = pending.shift();
+      if (next !== undefined) {
+        yield send(next.view);
+        next.delivered();
         continue;
       }
       if (ended || signal?.aborted === true) return;
@@ -648,8 +712,8 @@ async function* eventBatches(
     }
   } finally {
     signal?.removeEventListener("abort", stop);
-    for (const batch of queue.splice(0)) batch.delivered();
-    await stream.stop();
+    for (const next of pending.splice(0)) next.delivered();
+    await watch.stop();
   }
 }
 

@@ -1,9 +1,18 @@
-import { useLingui } from "@lingui/react/macro";
+import { Trans, useLingui } from "@lingui/react/macro";
 import { cn } from "cn";
 import { ArrowDownIcon } from "lucide-react";
-import { type ReactNode, useLayoutEffect, useRef } from "react";
+import {
+  type ReactNode,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useTransition,
+} from "react";
 
 import { pageWidth } from "@/components/page/Page";
+import { Button } from "@/components/ui/button";
 import {
   MessageScroller,
   MessageScrollerButton,
@@ -52,18 +61,56 @@ export function ChatScroller({
   rows,
   empty,
   anchor,
+  earlier,
 }: {
   label: string;
   rows: ChatScrollerRow[];
   empty?: ReactNode;
   anchor?: ScrollAnchor | undefined;
+  earlier?: { key: string; load: () => Promise<void> } | undefined;
 }) {
   const { t } = useLingui();
+  const viewport = useRef<HTMLDivElement>(null);
+  const [earlierStatus, setEarlierStatus] = useState<
+    "loaded" | "failed" | undefined
+  >(undefined);
+  const refocus = useRef(false);
+  const complete = earlier === undefined;
+  useEffect(() => {
+    if (complete && refocus.current) viewport.current?.focus();
+    refocus.current = false;
+  }, [complete]);
   return (
     <MessageScrollerProvider autoScroll defaultScrollPosition="end">
       <KeepAnchor anchor={anchor} />
       <MessageScroller className="min-h-0 flex-1">
-        <MessageScrollerViewport aria-label={t`Messages`}>
+        <MessageScrollerViewport ref={viewport} aria-label={t`Messages`}>
+          {earlier === undefined ? null : (
+            <LoadEarlier
+              pageKey={earlier.key}
+              load={earlier.load}
+              onStart={() => {
+                setEarlierStatus(undefined);
+              }}
+              onSettled={(status, hadFocus) => {
+                setEarlierStatus(status);
+                refocus.current = hadFocus;
+              }}
+            />
+          )}
+          <div
+            role="status"
+            aria-label={t`Earlier messages`}
+            className={cn(pageWidth, "text-sm text-muted-foreground")}
+          >
+            {earlierStatus === "failed" ? (
+              <Trans>Earlier messages did not load. Try again.</Trans>
+            ) : earlierStatus === "loaded" ? (
+              <span className="sr-only">
+                <Trans>Earlier messages loaded</Trans>
+              </span>
+            ) : null}
+          </div>
           {rows.length === 0 && empty !== undefined ? (
             <div className={cn(pageWidth, "py-6")}>{empty}</div>
           ) : (
@@ -120,4 +167,50 @@ function KeepAnchor({ anchor }: { anchor: ScrollAnchor | undefined }) {
     viewport.scrollTop += offset - anchor.offset;
   }, [anchor, scrollToEnd]);
   return <span ref={marker} hidden />;
+}
+
+function LoadEarlier({
+  pageKey,
+  load,
+  onStart,
+  onSettled,
+}: {
+  pageKey: string;
+  load: () => Promise<void>;
+  onStart: () => void;
+  onSettled: (status: "loaded" | "failed", hadFocus: boolean) => void;
+}) {
+  const row = useRef<HTMLDivElement>(null);
+  const [loading, startLoading] = useTransition();
+  const run = () => {
+    if (loading) return;
+    onStart();
+    startLoading(async () => {
+      const status = await load().then(
+        () => "loaded" as const,
+        () => "failed" as const,
+      );
+      const hadFocus = row.current?.contains(document.activeElement) === true;
+      onSettled(status, hadFocus);
+    });
+  };
+  const onVisible = useEffectEvent(run);
+  useEffect(() => {
+    const element = row.current;
+    if (element === null || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) onVisible();
+    });
+    observer.observe(element);
+    return () => {
+      observer.disconnect();
+    };
+  }, [pageKey]);
+  return (
+    <div ref={row} className={cn(pageWidth, "flex justify-center pt-6")}>
+      <Button variant="ghost" size="sm" isPending={loading} onClick={run}>
+        <Trans>Load earlier messages</Trans>
+      </Button>
+    </div>
+  );
 }

@@ -1,25 +1,21 @@
 import type { AssistantMessage } from "@earendil-works/pi-ai";
-import type { EntryRecord, JsonObject } from "@earendil-works/pi-durable";
+import type {
+  EntryRecord,
+  JsonObject,
+  LiveState,
+} from "@earendil-works/pi-durable";
 import { describe, expect, it } from "vite-plus/test";
 
-import type { DeskEvent } from "@/definitions/desk.defn";
+import type { DeskQueuedMessage, DeskUpdate } from "@/definitions/desk.defn";
 
 import {
-  applyBatch,
+  applyUpdate,
   type ChatState,
   chatMessages,
   initialChatState,
+  windowOffset,
+  prependHistory,
 } from "./chatState";
-import queueTurnJson from "./fixtures/queueTurn.json";
-import stopTurnJson from "./fixtures/stopTurn.json";
-
-/** Recorded with DeskService: "one" is held, "two" waits, then both are answered. */
-const queueTurn = queueTurnJson as unknown as DeskEvent[][];
-/** Recorded with DeskService: "one" is held, "two" waits, Stop, then "three". */
-const stopTurn = stopTurnJson as unknown as DeskEvent[][];
-
-const replay = (batches: DeskEvent[][], state = initialChatState) =>
-  batches.reduce(applyBatch, state);
 
 const summary = (state: ChatState) =>
   chatMessages(state).map((message) => {
@@ -38,23 +34,55 @@ const summary = (state: ChatState) =>
     }
   });
 
-/** A snapshot of `state`, as the server sends it to a client that connects. */
-function snapshotOf(state: ChatState): DeskEvent {
+function connect(
+  entries: EntryRecord[] = [],
+  live: LiveState = {},
+  hasEarlier = false,
+  queue: DeskQueuedMessage[] = [],
+): DeskUpdate {
+  return { reset: true, replace: true, hasEarlier, entries, live, queue };
+}
+
+function change(
+  entries: EntryRecord[] = [],
+  live: LiveState = {},
+  queue: DeskQueuedMessage[] = [],
+): DeskUpdate {
   return {
-    type: "snapshot",
-    entries: state.entries,
-    ...(state.running ? { run: { inputs: [] } } : {}),
-    ...(state.live === undefined
-      ? {}
-      : { generation: { attempt: 0, message: state.live } }),
-    tools: [],
-    nestedTools: [],
-    compactions: [],
-    inbox: [],
-    agent: {},
-    usage: { models: {}, tools: {} },
+    reset: false,
+    replace: false,
+    hasEarlier: false,
+    entries,
+    live,
+    queue,
   };
 }
+
+const running = (inputs: number[] = []): LiveState =>
+  ({ run: { taskId: 1, inputs, turns: 0 } }) as unknown as LiveState;
+
+const writing = (message: AssistantMessage, inputs: number[] = []) =>
+  ({
+    ...running(inputs),
+    generation: { attempt: 1, message },
+  }) as unknown as LiveState;
+
+const userEntry = (id: number, text: string): EntryRecord => ({
+  id: id as EntryRecord["id"],
+  conversationId: 1 as EntryRecord["conversationId"],
+  kind: "desk.message",
+  data: {
+    from: { type: "user", userId: "user-1", name: "Ann" },
+    sentAt: "2026-11-01T00:00:00.000Z",
+  },
+  model: [{ role: "user", content: text, timestamp: 0 }],
+});
+
+const queued = (submissionId: number, text: string): DeskQueuedMessage => ({
+  submissionId,
+  text,
+  delivery: "steer",
+});
 
 const assistant = (
   content: AssistantMessage["content"],
@@ -93,11 +121,38 @@ const textBlock = (text: string): AssistantMessage["content"] => [
   { type: "text", text },
 ];
 
-const loaded = replay([[snapshotOf(initialChatState)]]);
+const loaded = applyUpdate(initialChatState, connect());
+
+const withEntries = (entries: EntryRecord[]) =>
+  applyUpdate(loaded, change(entries));
 
 describe("chat state", () => {
   it("shows a full turn with a queued message", () => {
-    const state = replay(queueTurn);
+    const one = userEntry(7, "one");
+    const two = userEntry(10, "two");
+    const steps = [
+      connect(),
+      change([one], running([8])),
+      change([], writing(assistant(textBlock("Partial"), "pending"), [8]), [
+        queued(9, "two"),
+      ]),
+      change(
+        [
+          assistantEntry(11, assistant(textBlock("Partial Echo: one"), "stop")),
+          two,
+        ],
+        running([8, 9]),
+      ),
+      change([assistantEntry(12, assistant(textBlock("Echo: two"), "stop"))]),
+    ];
+    const states = steps.reduce<ChatState[]>(
+      (all, update) => [
+        ...all,
+        applyUpdate(all.at(-1) ?? initialChatState, update),
+      ],
+      [],
+    );
+    const state = states.at(-1) ?? initialChatState;
 
     expect(summary(state)).toEqual([
       { role: "user", text: "one" },
@@ -106,55 +161,75 @@ describe("chat state", () => {
       { role: "assistant", text: "Echo: two", status: "done" },
     ]);
     expect(state.running).toBe(false);
+    expect(state.runEnded).toBe(true);
     expect(state.queue).toEqual([]);
+    expect(states[2]?.queue.map((item) => item.text)).toEqual(["two"]);
+    expect(summary(states[2] ?? initialChatState).at(-1)).toEqual({
+      role: "assistant",
+      text: "Partial",
+      status: "writing",
+    });
+    expect(state.seenSubmissions).toEqual([8, 9]);
     expect(chatMessages(state)[0]).toMatchObject({
       from: { type: "user", userId: "user-1", name: "Ann" },
       sentAt: expect.any(String) as string,
     });
   });
 
-  it("gives the same result from a snapshot taken at any point", () => {
-    const full = summary(replay(queueTurn));
+  it("starts over from the newest entries when it connects again", () => {
+    const before = applyUpdate(
+      loaded,
+      change([userEntry(7, "one")], running([8])),
+    );
 
-    for (let at = 1; at < queueTurn.length; at++) {
-      const before = replay(queueTurn.slice(0, at));
-      const fromSnapshot = replay(queueTurn.slice(at), {
-        ...applyBatch(initialChatState, [snapshotOf(before)]),
-        queue: before.queue,
-      });
-      expect(summary(fromSnapshot)).toEqual(full);
-    }
+    const again = applyUpdate(before, connect([userEntry(9, "two")]));
+
+    expect(summary(again)).toEqual([{ role: "user", text: "two" }]);
+    expect(again.runEnded).toBe(false);
   });
 
-  it("adds and removes queued messages", () => {
-    const waiting = replay(queueTurn.slice(0, 3));
-    expect(waiting.queue.map((item) => item.text)).toEqual(["two"]);
-    expect(waiting.running).toBe(true);
+  it("replaces the entries when the newest ones skip ahead, and still shows how the run ended", () => {
+    const started = applyUpdate(
+      loaded,
+      change([userEntry(7, "one")], running([8])),
+    );
 
-    expect(replay(queueTurn.slice(0, 4)).queue).toEqual([]);
+    const state = applyUpdate(started, {
+      reset: false,
+      replace: true,
+      hasEarlier: true,
+      entries: [userEntry(90, "later")],
+      live: {
+        runFailure: { taskId: 2, inputs: [8], reason: "model_error" },
+      } as unknown as LiveState,
+      queue: [],
+    });
+
+    expect(summary(state)).toEqual([{ role: "user", text: "later" }]);
+    expect(state.hasEarlier).toBe(true);
+    expect(state.windowStart).toBe(90);
+    expect(state.failure).toMatchObject({ reason: "model_error" });
+    expect(state.runEnded).toBe(true);
   });
 
-  it("marks a stopped answer and keeps its text", () => {
-    const state = replay(stopTurn);
+  it("adds entries only once", () => {
+    const one = userEntry(7, "one");
+    const state = applyUpdate(
+      applyUpdate(loaded, change([one])),
+      change([one]),
+    );
 
-    expect(summary(state)).toEqual([
-      { role: "user", text: "one" },
-      { role: "assistant", text: "Partial ", status: "stopped" },
-      { role: "user", text: "three" },
-      { role: "assistant", text: "Echo: three", status: "done" },
-    ]);
-    expect(state.failures).toEqual([]);
+    expect(state.entries).toHaveLength(1);
   });
 
   it("marks an answer that a restart cut off", () => {
-    const state = applyBatch(initialChatState, [
-      snapshotOf({
-        ...initialChatState,
-        running: true,
-        entries: [assistantEntry(5, assistant(textBlock("Part"), "aborted"))],
-        live: assistant(textBlock("Again"), "pending"),
-      }),
-    ]);
+    const state = applyUpdate(
+      initialChatState,
+      connect(
+        [assistantEntry(5, assistant(textBlock("Part"), "aborted"))],
+        writing(assistant(textBlock("Again"), "pending")),
+      ),
+    );
 
     expect(summary(state)).toEqual([
       { role: "assistant", text: "Part", status: "interrupted" },
@@ -163,15 +238,13 @@ describe("chat state", () => {
   });
 
   it("marks a cut-off part also once the new answer is done", () => {
-    const state = applyBatch(initialChatState, [
-      snapshotOf({
-        ...initialChatState,
-        entries: [
-          assistantEntry(5, assistant(textBlock("Part"), "aborted")),
-          assistantEntry(6, assistant(textBlock("Again"), "stop")),
-        ],
-      }),
-    ]);
+    const state = applyUpdate(
+      initialChatState,
+      connect([
+        assistantEntry(5, assistant(textBlock("Part"), "aborted")),
+        assistantEntry(6, assistant(textBlock("Again"), "stop")),
+      ]),
+    );
 
     expect(summary(state)).toEqual([
       { role: "assistant", text: "Part", status: "interrupted" },
@@ -180,16 +253,16 @@ describe("chat state", () => {
   });
 
   it("marks the last answer as cut off while its run goes on", () => {
-    const state = applyBatch(initialChatState, [
-      snapshotOf({
-        ...initialChatState,
-        running: true,
-        entries: [
+    const state = applyUpdate(
+      initialChatState,
+      connect(
+        [
           assistantEntry(5, assistant(textBlock("Part"), "aborted")),
           assistantEntry(6, assistant([], "error", "Overloaded")),
         ],
-      }),
-    ]);
+        running(),
+      ),
+    );
 
     expect(summary(state)).toEqual([
       { role: "assistant", text: "Part", status: "interrupted" },
@@ -197,48 +270,35 @@ describe("chat state", () => {
   });
 
   it("hides a failed attempt that the model retried", () => {
-    const state = applyBatch(initialChatState, [
-      snapshotOf({
-        ...initialChatState,
-        entries: [
-          assistantEntry(5, assistant([], "error", "Overloaded")),
-          assistantEntry(6, assistant(textBlock("Answer"), "stop")),
-        ],
-      }),
-    ]);
+    const state = applyUpdate(
+      initialChatState,
+      connect([
+        assistantEntry(5, assistant([], "error", "Overloaded")),
+        assistantEntry(6, assistant(textBlock("Answer"), "stop")),
+      ]),
+    );
 
     expect(summary(state)).toEqual([
       { role: "assistant", text: "Answer", status: "done" },
     ]);
   });
 
-  it("builds the answer being written from its deltas", () => {
-    const state = applyBatch(loaded, [
-      { type: "run_start", inputs: [] },
-      { type: "message_start", message: assistant([], "pending") },
-      {
-        type: "message_update",
-        usage: assistant([], "pending").usage,
-        changes: [
-          {
-            type: "thinking_start",
-            contentIndex: 0,
-            block: { type: "thinking", thinking: "Let me" },
-          },
-          { type: "thinking_delta", contentIndex: 0, delta: " think" },
-          {
-            type: "text_start",
-            contentIndex: 1,
-            block: { type: "text", text: "Hel" },
-          },
-        ],
-      },
-      {
-        type: "message_update",
-        usage: assistant([], "pending").usage,
-        changes: [{ type: "text_delta", contentIndex: 1, delta: "lo" }],
-      },
-    ]);
+  it("shows the answer being written", () => {
+    const state = applyUpdate(
+      loaded,
+      change(
+        [],
+        writing(
+          assistant(
+            [
+              { type: "thinking", thinking: "Let me think" },
+              { type: "text", text: "Hello" },
+            ],
+            "pending",
+          ),
+        ),
+      ),
+    );
 
     expect(chatMessages(state)).toEqual([
       {
@@ -258,10 +318,8 @@ describe("chat state", () => {
   });
 
   it("shows the error of a failed answer", () => {
-    const failed = assistant([], "error", "Rate limited");
-    const state = applyBatch(loaded, [
-      { type: "message_start", message: assistant([], "pending") },
-      { type: "message_end", entry: assistantEntry(5, failed) },
+    const state = withEntries([
+      assistantEntry(5, assistant([], "error", "Rate limited")),
     ]);
 
     expect(chatMessages(state)).toMatchObject([
@@ -269,34 +327,96 @@ describe("chat state", () => {
     ]);
   });
 
-  it("keeps inputs that ended without an answer", () => {
-    const state = applyBatch(loaded, [
-      {
-        type: "submission",
-        record: {
-          id: 3 as never,
-          conversationId: 1 as never,
-          type: "input",
-          status: "unanswered",
+  it("shows why a run that ends while the page is open got no answer", () => {
+    const started = applyUpdate(loaded, change([], running([3])));
+    const state = applyUpdate(
+      started,
+      change([], {
+        runFailure: {
+          taskId: 2 as never,
+          inputs: [3 as never],
           reason: "no_model",
         },
-      },
-    ]);
+      }),
+    );
 
-    expect(state.failures).toMatchObject([{ id: 3, reason: "no_model" }]);
+    expect(state.failure).toMatchObject({ reason: "no_model" });
     expect(state.seenSubmissions).toEqual([3]);
+    const again = applyUpdate(state, change([], running([4])));
+    expect(again.failure).toBeUndefined();
+  });
+
+  it("does not show a failure from before the page connected, or a stop", () => {
+    const failure = (reason: "no_model" | "aborted") =>
+      ({
+        runFailure: { taskId: 2, inputs: [3], reason },
+      }) as unknown as LiveState;
+
+    expect(
+      applyUpdate(initialChatState, connect([], failure("no_model"))).failure,
+    ).toBeUndefined();
+    expect(
+      applyUpdate(
+        applyUpdate(loaded, change([], running([3]))),
+        change([], failure("aborted")),
+      ).failure,
+    ).toBeUndefined();
   });
 
   it("shows a retry until the next attempt starts", () => {
-    const retrying = applyBatch(loaded, [
-      { type: "auto_retry_start", attempt: 1, at: 1000, errorMessage: "503" },
-    ]);
+    const retrying = applyUpdate(
+      loaded,
+      change([], {
+        ...running(),
+        generation: { attempt: 1, retry: { at: 1000, error: "503" } },
+      }),
+    );
     expect(retrying.retry).toEqual({ attempt: 1 });
 
-    const writing = applyBatch(retrying, [
-      { type: "message_start", message: assistant([], "pending") },
+    const next = applyUpdate(
+      retrying,
+      change([], writing(assistant([], "pending"))),
+    );
+    expect(next.retry).toBeUndefined();
+  });
+
+  it("adds earlier entries before the loaded ones and keeps row keys", () => {
+    const newest = applyUpdate(
+      initialChatState,
+      connect([userEntry(20, "newest")], {}, true),
+    );
+    expect(windowOffset(newest, chatMessages(newest))).toBe(0);
+
+    const state = prependHistory(newest, 20 as never, {
+      entries: [userEntry(5, "first"), userEntry(9, "second")],
+      hasEarlier: false,
+    });
+
+    expect(summary(state)).toEqual([
+      { role: "user", text: "first" },
+      { role: "user", text: "second" },
+      { role: "user", text: "newest" },
     ]);
-    expect(writing.retry).toBeUndefined();
+    expect(state.hasEarlier).toBe(false);
+    expect(windowOffset(state, chatMessages(state))).toBe(2);
+  });
+
+  it("drops earlier entries that arrive after the chat connected again", () => {
+    const newest = applyUpdate(
+      initialChatState,
+      connect([userEntry(20, "newest")], {}, true),
+    );
+    const again = applyUpdate(
+      newest,
+      connect([userEntry(30, "later")], {}, true),
+    );
+
+    const state = prependHistory(again, 20 as never, {
+      entries: [userEntry(5, "first")],
+      hasEarlier: false,
+    });
+
+    expect(state).toBe(again);
   });
 
   const reportEntry = (id: number, data: JsonObject) =>
@@ -311,26 +431,24 @@ describe("chat state", () => {
     }) as unknown as EntryRecord;
 
   it("shows subagent reports as messages from the subagent", () => {
-    const state = applyBatch(initialChatState, [
-      snapshotOf({
-        ...initialChatState,
-        entries: [
-          reportEntry(7, {
-            name: "reviewer",
-            conversationId: 9,
-            status: "answered",
-            text: "All good.",
-          }),
-          reportEntry(8, {
-            name: "reviewer",
-            conversationId: 9,
-            status: "failed",
-            reason: "run_failed",
-            text: "",
-          }),
-        ],
-      }),
-    ]);
+    const state = applyUpdate(
+      initialChatState,
+      connect([
+        reportEntry(7, {
+          name: "reviewer",
+          conversationId: 9,
+          status: "answered",
+          text: "All good.",
+        }),
+        reportEntry(8, {
+          name: "reviewer",
+          conversationId: 9,
+          status: "failed",
+          reason: "run_failed",
+          text: "",
+        }),
+      ]),
+    );
 
     expect(chatMessages(state)).toEqual([
       {
@@ -368,99 +486,81 @@ describe("chat state", () => {
       slug: "bob",
       name: "Bob",
     };
-    const state = applyBatch(loaded, [
-      {
-        type: "message_end",
-        entry: deskMessage(1, "[message from Ann]\n\nask bob", {
-          from: { type: "user", userId: "user-1", name: "Ann" },
-          sentAt: "2026-11-01T00:00:00.000Z",
-          prefix: "[message from Ann]",
-        }),
-      },
-      {
-        type: "message_end",
-        entry: assistantEntry(
-          2,
-          assistant(
-            [
-              {
-                type: "toolCall",
-                id: "call-1",
-                name: "send_message",
-                arguments: { to: "bob", text: "please review" },
-              },
-              {
-                type: "toolCall",
-                id: "call-2",
-                name: "send_message",
-                arguments: { to: "nobody", text: "hi" },
-              },
-            ],
-            "toolUse",
-          ),
-        ),
-      },
-      {
-        type: "message_end",
-        entry: {
-          id: 3 as EntryRecord["id"],
-          conversationId: 1 as EntryRecord["conversationId"],
-          kind: "pi.tool-result",
-          model: [
+    const state = withEntries([
+      deskMessage(1, "[message from Ann]\n\nask bob", {
+        from: { type: "user", userId: "user-1", name: "Ann" },
+        sentAt: "2026-11-01T00:00:00.000Z",
+        prefix: "[message from Ann]",
+      }),
+      assistantEntry(
+        2,
+        assistant(
+          [
             {
-              role: "toolResult",
-              toolCallId: "call-2",
-              toolName: "send_message",
-              content: [{ type: "text", text: "No agent has that slug." }],
-              isError: true,
-              timestamp: 0,
+              type: "toolCall",
+              id: "call-1",
+              name: "send_message",
+              arguments: { to: "bob", text: "please review" },
+            },
+            {
+              type: "toolCall",
+              id: "call-2",
+              name: "send_message",
+              arguments: { to: "nobody", text: "hi" },
             },
           ],
-        },
-      },
-      {
-        type: "message_end",
-        entry: assistantEntry(
-          5,
-          assistant(
-            [
-              {
-                type: "toolCall",
-                id: "call-3",
-                name: "send_message",
-                arguments: { to: "bob", text: "cut off" },
-              },
-            ],
-            "aborted",
-          ),
+          "toolUse",
         ),
-      },
+      ),
       {
-        type: "message_end",
-        entry: {
-          id: 6 as EntryRecord["id"],
-          conversationId: 1 as EntryRecord["conversationId"],
-          kind: "pi.tool-result",
-          model: [
+        id: 3 as EntryRecord["id"],
+        conversationId: 1 as EntryRecord["conversationId"],
+        kind: "pi.tool-result",
+        model: [
+          {
+            role: "toolResult",
+            toolCallId: "call-2",
+            toolName: "send_message",
+            content: [{ type: "text", text: "No agent has that slug." }],
+            isError: true,
+            timestamp: 0,
+          },
+        ],
+      },
+      assistantEntry(
+        5,
+        assistant(
+          [
             {
-              role: "toolResult",
-              toolCallId: "call-1",
-              toolName: "send_message",
-              content: [{ type: "text", text: "Sent to Bob (@bob)." }],
-              isError: false,
-              timestamp: 0,
+              type: "toolCall",
+              id: "call-3",
+              name: "send_message",
+              arguments: { to: "bob", text: "cut off" },
             },
           ],
-        },
-      },
+          "aborted",
+        ),
+      ),
       {
-        type: "message_end",
-        entry: deskMessage(4, "[message from Bob (@bob)]\n\nlooks good", {
-          from: bob,
-          sentAt: "2026-11-01T00:00:00.000Z",
-          prefix: "[message from Bob (@bob)]",
-        }),
+        id: 6 as EntryRecord["id"],
+        conversationId: 1 as EntryRecord["conversationId"],
+        kind: "pi.tool-result",
+        model: [
+          {
+            role: "toolResult",
+            toolCallId: "call-1",
+            toolName: "send_message",
+            content: [{ type: "text", text: "Sent to Bob (@bob)." }],
+            isError: false,
+            timestamp: 0,
+          },
+        ],
       },
+      deskMessage(4, "[message from Bob (@bob)]\n\nlooks good", {
+        from: bob,
+        sentAt: "2026-11-01T00:00:00.000Z",
+        prefix: "[message from Bob (@bob)]",
+      }),
     ]);
 
     expect(summary(state)).toEqual([
@@ -499,49 +599,43 @@ describe("chat state", () => {
         },
       ],
     });
-    const state = applyBatch(loaded, [
-      {
-        type: "message_end",
-        entry: assistantEntry(
-          2,
-          assistant(
-            [
-              { type: "thinking", thinking: "Look first" },
-              { type: "text", text: "Checking." },
-              {
-                type: "toolCall",
-                id: "call-1",
-                name: "bash",
-                arguments: { command: "ls" },
-              },
-              {
-                type: "toolCall",
-                id: "call-2",
-                name: "bash",
-                arguments: { command: "nope" },
-              },
-              {
-                type: "toolCall",
-                id: "call-3",
-                name: "read",
-                arguments: { path: "a.txt" },
-              },
-              {
-                type: "toolCall",
-                id: "call-4",
-                name: "send_message",
-                arguments: { to: "bob", text: "hi" },
-              },
-            ],
-            "toolUse",
-          ),
+    const state = withEntries([
+      assistantEntry(
+        2,
+        assistant(
+          [
+            { type: "thinking", thinking: "Look first" },
+            { type: "text", text: "Checking." },
+            {
+              type: "toolCall",
+              id: "call-1",
+              name: "bash",
+              arguments: { command: "ls" },
+            },
+            {
+              type: "toolCall",
+              id: "call-2",
+              name: "bash",
+              arguments: { command: "nope" },
+            },
+            {
+              type: "toolCall",
+              id: "call-3",
+              name: "read",
+              arguments: { path: "a.txt" },
+            },
+            {
+              type: "toolCall",
+              id: "call-4",
+              name: "send_message",
+              arguments: { to: "bob", text: "hi" },
+            },
+          ],
+          "toolUse",
         ),
-      },
-      { type: "message_end", entry: toolResult(3, "call-1", "a.txt", false) },
-      {
-        type: "message_end",
-        entry: toolResult(4, "call-2", "command not found", true),
-      },
+      ),
+      toolResult(3, "call-1", "a.txt", false),
+      toolResult(4, "call-2", "command not found", true),
     ]);
 
     const [answer] = chatMessages(state);
@@ -568,26 +662,18 @@ describe("chat state", () => {
     });
   });
   it("leaves out a finished step without text or tool calls", () => {
-    const state = applyBatch(loaded, [
-      { type: "run_start", inputs: [] },
-      {
-        type: "message_end",
-        entry: assistantEntry(2, assistant([], "stop")),
-      },
-      {
-        type: "message_end",
-        entry: assistantEntry(
-          3,
-          assistant(
-            [
-              { type: "thinking", thinking: "Nothing to say." },
-              { type: "text", text: "\n " },
-            ],
-            "stop",
-          ),
+    const state = withEntries([
+      assistantEntry(2, assistant([], "stop")),
+      assistantEntry(
+        3,
+        assistant(
+          [
+            { type: "thinking", thinking: "Nothing to say." },
+            { type: "text", text: "\n " },
+          ],
+          "stop",
         ),
-      },
-      { type: "run_end", inputs: [] },
+      ),
     ]);
 
     expect(chatMessages(state)).toEqual([]);
@@ -610,32 +696,29 @@ describe("chat state", () => {
           },
         ],
       }) as EntryRecord;
-    const state = applyBatch(loaded, [
-      {
-        type: "message_end",
-        entry: assistantEntry(
-          2,
-          assistant(
-            [
-              {
-                type: "toolCall",
-                id: "call-p",
-                name: "message_people",
-                arguments: { text: "Done with the build." },
-              },
-              {
-                type: "toolCall",
-                id: "call-q",
-                name: "ask_people",
-                arguments: { question: "Squash or rebase?" },
-              },
-            ],
-            "toolUse",
-          ),
+    const state = withEntries([
+      assistantEntry(
+        2,
+        assistant(
+          [
+            {
+              type: "toolCall",
+              id: "call-p",
+              name: "message_people",
+              arguments: { text: "Done with the build." },
+            },
+            {
+              type: "toolCall",
+              id: "call-q",
+              name: "ask_people",
+              arguments: { question: "Squash or rebase?" },
+            },
+          ],
+          "toolUse",
         ),
-      },
-      { type: "message_end", entry: result(3, "call-p", "message_people") },
-      { type: "message_end", entry: result(4, "call-q", "ask_people") },
+      ),
+      result(3, "call-p", "message_people"),
+      result(4, "call-q", "ask_people"),
     ]);
 
     const messages = chatMessages(state);
@@ -649,26 +732,23 @@ describe("chat state", () => {
   });
 
   it("shows a tool call without a result as stopped when the answer stopped", () => {
-    const state = applyBatch(loaded, [
-      {
-        type: "message_end",
-        entry: assistantEntry(
-          2,
-          assistant(
-            [
-              { type: "text", text: "Before." },
-              {
-                type: "toolCall",
-                id: "call-1",
-                name: "bash",
-                arguments: { command: "sleep 100" },
-              },
-              { type: "text", text: "After." },
-            ],
-            "aborted",
-          ),
+    const state = withEntries([
+      assistantEntry(
+        2,
+        assistant(
+          [
+            { type: "text", text: "Before." },
+            {
+              type: "toolCall",
+              id: "call-1",
+              name: "bash",
+              arguments: { command: "sleep 100" },
+            },
+            { type: "text", text: "After." },
+          ],
+          "aborted",
         ),
-      },
+      ),
     ]);
 
     expect(chatMessages(state)).toMatchObject([

@@ -27,5 +27,6 @@ Every agent has a `subagent` tool to hand work to an anonymous helper. Only the 
 ## Dashboard
 
 - The agent's chat shows each report as a message from the subagent.
+- A subagent's transcript loads its history like the desk: the newest 50 entries first, then more on scroll.
 - The agent page lists its subagents with who started each, its task, tier and status. The list is a side panel on wide screens, or behind the **Subagents** button.
 - Opening a subagent shows its live, read-only transcript in place of the chat, with a Stop button while it works. The page URL names the open subagent (`?subagent=<id>`).

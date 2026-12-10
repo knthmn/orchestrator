@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
 
-import type { SubmissionRecord } from "@earendil-works/pi-durable";
 import { isNotNull } from "drizzle-orm";
 import {
   afterAll,
@@ -26,7 +25,11 @@ import {
   systemText,
   useEndpointAsMediumTier,
 } from "@/server/testFakeEndpoint";
-import { rootDefaultAgent, useTestDependencies } from "@/server/testUtils";
+import {
+  firstDeskUpdate,
+  rootDefaultAgent,
+  useTestDependencies,
+} from "@/server/testUtils";
 
 const from = { type: "user", userId: "user-1", name: "Ann" } as const;
 const agentInput = {
@@ -94,10 +97,6 @@ describe("AgentService", () => {
   }
 
   async function ask(cradle: Cradle, agentId: string, content: string) {
-    const controller = new AbortController();
-    const stream = (
-      await cradle.desks.events(agentId, controller.signal)
-    )._unsafeUnwrap();
     const sent = (
       await cradle.desks.send(agentId, {
         content,
@@ -105,52 +104,9 @@ describe("AgentService", () => {
         from,
       })
     )._unsafeUnwrap();
-    for await (const batch of stream) {
-      const settled = batch.find(
-        (event): event is { type: "submission"; record: SubmissionRecord } =>
-          event.type === "submission" &&
-          event.record.id === sent.submissionId &&
-          (event.record.status === "done" ||
-            event.record.status === "unanswered"),
-      );
-      if (settled !== undefined) {
-        controller.abort();
-        return settled.record;
-      }
-    }
-    throw new Error("The event stream ended");
-  }
-
-  async function watchSubmissions(cradle: Cradle, agentId: string) {
-    const statuses = new Map<number, string>();
-    const stream = (
-      await cradle.desks.events(agentId, undefined)
+    return (
+      await cradle.desks.settled(agentId, sent.submissionId)
     )._unsafeUnwrap();
-    void (async () => {
-      for await (const batch of stream) {
-        for (const event of batch) {
-          if (event.type === "submission") {
-            statuses.set(event.record.id, event.record.status);
-          }
-        }
-      }
-    })();
-    return statuses;
-  }
-
-  async function snapshotOf(cradle: Cradle, agentId: string) {
-    const controller = new AbortController();
-    const stream = (
-      await cradle.desks.events(agentId, controller.signal)
-    )._unsafeUnwrap();
-    for await (const batch of stream) {
-      const snapshot = batch.find((event) => event.type === "snapshot");
-      if (snapshot !== undefined) {
-        controller.abort();
-        return snapshot;
-      }
-    }
-    throw new Error("The event stream ended");
   }
 
   describe("registry", () => {
@@ -593,8 +549,7 @@ describe("AgentService", () => {
       const agent = (await cradle.agents.create(agentInput))._unsafeUnwrap();
       await ask(cradle, agent.id, "before");
       holdNext = true;
-      const statuses = await watchSubmissions(cradle, agent.id);
-      void ask(cradle, agent.id, "held").catch(() => undefined);
+      const held = ask(cradle, agent.id, "held");
       await expect.poll(() => holdNext).toBe(false);
       const queued = (
         await cradle.desks.send(agent.id, {
@@ -618,18 +573,14 @@ describe("AgentService", () => {
         )._unsafeUnwrapErr(),
       ).toEqual({ type: "AGENT_ARCHIVED" });
       expect(runner.stopped).toContain(agent.id);
-      const history = await snapshotOf(cradle, agent.id);
+      const history = await firstDeskUpdate(cradle, agent.id);
       expect(JSON.stringify(history.entries)).toContain("before");
-      await expect
-        .poll(() => statuses.get(queued.submissionId))
-        .toBe("unanswered");
-      await expect
-        .poll(
-          () =>
-            [...statuses.values()].filter((status) => status === "unanswered")
-              .length,
-        )
-        .toBe(2);
+      expect((await held).status).toBe("unanswered");
+      expect(
+        (
+          await cradle.desks.settled(agent.id, queued.submissionId)
+        )._unsafeUnwrap().status,
+      ).toBe("unanswered");
 
       (await cradle.agents.revive(agent.id))._unsafeUnwrap();
       const after = await ask(cradle, agent.id, "after");

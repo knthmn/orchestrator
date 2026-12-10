@@ -18,12 +18,14 @@ export function useLeveledRows({
   running,
   agentLabel,
   transcript = false,
+  keyOffset = 0,
 }: {
   messages: readonly ChatMessage[];
   level: ViewLevel;
   running: boolean;
   agentLabel: string;
   transcript?: boolean;
+  keyOffset?: number;
 }): {
   rows: ChatScrollerRow[];
   anchor: ScrollAnchor | undefined;
@@ -36,7 +38,7 @@ export function useLeveledRows({
   const [pending, setPending] = useState<
     { atEnd: boolean; index: number | undefined; offset: number } | undefined
   >();
-  const view = viewRows(messages, level, running);
+  const view = viewRows(messages, level, running, keyOffset);
   const [shownLevel, setShownLevel] = useState(level);
   if (shownLevel !== level) {
     setShownLevel(level);

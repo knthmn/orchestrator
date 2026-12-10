@@ -1,10 +1,11 @@
-import type { AgentEvent } from "@earendil-works/pi-durable";
 import * as z from "zod";
 
 import { AgentId } from "@/definitions/agent.defn";
 import {
   AGENT_MESSAGE_MAX_LENGTH,
   AgentSessionSendDto,
+  type ConversationUpdate,
+  RequestId,
   type InputDelivery,
 } from "@/definitions/agentSession.defn";
 import {
@@ -105,7 +106,7 @@ export type DeskDelivery = z.infer<typeof DeskDelivery>;
 export const DeskSendInput = DeskRef.extend({
   content: z.string().trim().max(AGENT_MESSAGE_MAX_LENGTH),
   delivery: DeskDelivery.default("steer"),
-  requestId: z.string().min(1).max(200),
+  requestId: RequestId,
   attachmentIds: z
     .array(AttachmentId)
     .max(ATTACHMENTS_PER_MESSAGE)
@@ -119,7 +120,7 @@ export const DeskSendInput = DeskRef.extend({
 });
 export type DeskSendInput = z.infer<typeof DeskSendInput>;
 
-export const DeskSendDto = AgentSessionSendDto;
+export const DeskSendDto = AgentSessionSendDto.extend({ messageId: MessageId });
 export type DeskSendDto = z.infer<typeof DeskSendDto>;
 
 /** A message that waits on the desk until the agent reads it. */
@@ -135,11 +136,13 @@ export type DeskQueuedMessage = z.infer<typeof DeskQueuedMessage>;
 export const DeskStopDto = z.object({ withdrawn: z.array(DeskQueuedMessage) });
 export type DeskStopDto = z.infer<typeof DeskStopDto>;
 
-/** The messages waiting on the desk, sent after each change of the queue. */
-export type DeskQueueEvent = { type: "queue"; items: DeskQueuedMessage[] };
+export type DeskUpdate = ConversationUpdate<DeskQueuedMessage>;
 
-export type DeskEvent = AgentEvent | DeskQueueEvent;
+export const DeskUpdate = z.custom<DeskUpdate>();
 
-/** One commit's events: the agent events, then the queue when it changed. */
-export const DeskEventBatch = z.array(z.custom<DeskEvent>());
-export type DeskEventBatch = z.infer<typeof DeskEventBatch>;
+export const HISTORY_PAGE_SIZE = 50;
+
+export const DeskHistoryInput = DeskRef.extend({
+  before: z.number().int().positive(),
+});
+export type DeskHistoryInput = z.infer<typeof DeskHistoryInput>;

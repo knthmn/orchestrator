@@ -899,45 +899,22 @@ async function watchDesk(
   agentId: string,
 ): Promise<DeskWatch> {
   const controller = new AbortController();
-  const stream = (
-    await desks.events(agentId, controller.signal)
+  const updates = (
+    await desks.updates(agentId, controller.signal)
   )._unsafeUnwrap();
-  const submissions = new Map<number, SubmissionRecord>();
   const entries: EntryRecord[] = [];
   let queue: DeskQueuedMessage[] | undefined;
   let streamed = "";
-  let changed = () => {};
   void (async () => {
-    for await (const batch of stream) {
-      for (const event of batch) {
-        if (event.type === "snapshot") entries.push(...event.entries);
-        if (event.type === "entry_appended") entries.push(event.entry);
-        if (event.type === "message_end") entries.push(event.entry);
-        if (event.type === "submission") {
-          submissions.set(event.record.id, event.record);
-        }
-        if (event.type === "queue") queue = event.items;
-        if (event.type === "message_start") {
-          const { message } = event;
-          streamed =
-            message.role === "assistant"
-              ? message.content
-                  .flatMap((block) =>
-                    block.type === "text" ? [block.text] : [],
-                  )
-                  .join("")
-              : "";
-        }
-        if (event.type === "message_update") {
-          for (const change of event.changes) {
-            if (change.type === "text_delta") streamed += change.delta;
-            if (change.type === "text_start" && change.block.type === "text") {
-              streamed += change.block.text;
-            }
-          }
-        }
+    for await (const update of updates) {
+      entries.push(...update.entries);
+      queue = update.queue;
+      const message = update.live.generation?.message;
+      if (message !== undefined) {
+        streamed = message.content
+          .flatMap((block) => (block.type === "text" ? [block.text] : []))
+          .join("");
       }
-      changed();
     }
   })();
   const assistantMessages = () =>
@@ -959,15 +936,14 @@ async function watchDesk(
     );
   return {
     async settled(id) {
-      for (;;) {
-        const record = submissions.get(id);
-        if (record?.status === "done" || record?.status === "unanswered") {
-          return record;
-        }
-        await new Promise<void>((resolve) => {
-          changed = resolve;
-        });
+      const record = (await desks.settled(agentId, id))._unsafeUnwrap();
+      const answer = record.status === "done" ? record.answer : undefined;
+      if (answer !== undefined) {
+        await expect
+          .poll(() => entries.some((entry) => entry.id === answer))
+          .toBe(true);
       }
+      return record;
     },
     entries: () => entries,
     answers: () =>

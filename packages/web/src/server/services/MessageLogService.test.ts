@@ -88,30 +88,15 @@ describe("MessageLogService", () => {
     sender: typeof ann | typeof bob | typeof trigger = ann,
     attachmentIds: string[] = [],
   ) {
-    const controller = new AbortController();
-    const stream = (
-      await cradle.desks.events(agentId, controller.signal)
-    )._unsafeUnwrap();
     const sent = (
       await cradle.desks.send(agentId, {
         content,
-        requestId: `${agentId}-${content}`,
+        requestId: `${agentId}-${encodeURIComponent(content)}`,
         from: sender,
         attachmentIds,
       })
     )._unsafeUnwrap();
-    for await (const batch of stream) {
-      const settled = batch.some(
-        (event) =>
-          event.type === "submission" &&
-          event.record.id === sent.submissionId &&
-          ["done", "unanswered"].includes(event.record.status),
-      );
-      if (settled) {
-        controller.abort();
-        return;
-      }
-    }
+    (await cradle.desks.settled(agentId, sent.submissionId))._unsafeUnwrap();
   }
 
   async function twoAgents(cradle: Cradle) {
@@ -315,10 +300,6 @@ describe("MessageLogService", () => {
       slug: reviewer.slug,
       name: reviewer.name,
     } as const;
-    const controller = new AbortController();
-    const stream = (
-      await cradle.desks.events(web.id, controller.signal)
-    )._unsafeUnwrap();
     const sent = (
       await cradle.desks.send(web.id, {
         content: "please fix",
@@ -326,18 +307,7 @@ describe("MessageLogService", () => {
         from: fromReviewer,
       })
     )._unsafeUnwrap();
-    for await (const batch of stream) {
-      if (
-        batch.some(
-          (event) =>
-            event.type === "submission" &&
-            event.record.id === sent.submissionId &&
-            event.record.status === "done",
-        )
-      ) {
-        controller.abort();
-      }
-    }
+    (await cradle.desks.settled(web.id, sent.submissionId))._unsafeUnwrap();
 
     const rows = async (agentId: string) =>
       (await cradle.messageLog.list({ agentId, limit: 50 })).entries.map(

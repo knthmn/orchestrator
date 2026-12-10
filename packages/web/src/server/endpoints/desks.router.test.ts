@@ -1,7 +1,7 @@
 import { call } from "@orpc/server";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 
-import type { DeskEvent } from "@/definitions/desk.defn";
+import type { DeskUpdate } from "@/definitions/desk.defn";
 import type { Cradle } from "@/server/cradle";
 import { desksRouter as router } from "@/server/endpoints/desks.router";
 import {
@@ -10,7 +10,11 @@ import {
   startFakeEndpoint,
   useEndpointAsMediumTier,
 } from "@/server/testFakeEndpoint";
-import { rootDefaultAgent, useTestDependencies } from "@/server/testUtils";
+import {
+  firstDeskUpdate,
+  rootDefaultAgent,
+  useTestDependencies,
+} from "@/server/testUtils";
 
 describe("desks router", () => {
   const { getContainer } = useTestDependencies();
@@ -73,49 +77,52 @@ describe("desks router", () => {
     await endpoint.close();
   });
 
-  async function* watch(signal: AbortSignal) {
-    const batches = await call(
-      router.events,
+  async function watch(signal: AbortSignal) {
+    const updates = await call(
+      router.updates,
       { agentId: leadId },
       { ...context(), signal },
     );
-    for await (const batch of batches) yield* batch;
+    await updates.next();
+    return updates;
   }
 
   async function until(
-    events: AsyncGenerator<DeskEvent>,
-    found: (event: DeskEvent) => boolean,
+    updates: AsyncIterator<DeskUpdate>,
+    found: (update: DeskUpdate) => boolean,
   ) {
-    const seen: DeskEvent[] = [];
+    const seen: DeskUpdate[] = [];
     for (;;) {
-      const next = await events.next();
-      if (next.done === true) throw new Error("The event stream ended");
+      const next = await updates.next();
+      if (next.done === true) throw new Error("The updates ended");
       seen.push(next.value);
       if (found(next.value)) return seen;
     }
   }
 
-  const settled = (submissionId: number) => (event: DeskEvent) =>
-    event.type === "submission" &&
-    event.record.id === submissionId &&
-    (event.record.status === "done" || event.record.status === "unanswered");
+  const answering = (update: DeskUpdate) =>
+    update.live.generation?.message !== undefined;
+
+  const settled = async (submissionId: number) =>
+    (
+      await getContainer().cradle.desks.settled(leadId, submissionId)
+    )._unsafeUnwrap();
 
   it("streams the answer to a message", async () => {
     const controller = new AbortController();
-    const events = watch(controller.signal);
-    await until(events, (event) => event.type === "snapshot");
+    const updates = await watch(controller.signal);
 
     const { submissionId } = await call(
       router.send,
       { agentId: leadId, content: "hello", requestId: "request-1" },
       context(),
     );
-    const seen = await until(events, settled(submissionId));
+    const seen = await until(updates, (update) =>
+      update.entries.some((entry) => entry.kind === "pi.assistant"),
+    );
     controller.abort();
 
-    const entries = seen.flatMap((event) =>
-      event.type === "message_end" ? [event.entry] : [],
-    );
+    const entries = seen.flatMap((update) => update.entries);
     expect(
       entries.find((entry) => entry.kind === "desk.message"),
     ).toMatchObject({
@@ -128,12 +135,12 @@ describe("desks router", () => {
       )
       .flatMap((block) => (block.type === "text" ? [block.text] : []));
     expect(answers).toEqual(["Echo: hello"]);
+    expect((await settled(submissionId)).status).toBe("done");
   });
 
   it("stops the current answer", async () => {
     const controller = new AbortController();
-    const events = watch(controller.signal);
-    await until(events, (event) => event.type === "snapshot");
+    const updates = await watch(controller.signal);
     holdNext = true;
 
     const { submissionId } = await call(
@@ -141,24 +148,19 @@ describe("desks router", () => {
       { agentId: leadId, content: "wait", requestId: "request-2" },
       context(),
     );
-    await until(
-      events,
-      (event) =>
-        event.type === "message_start" && event.message.role === "assistant",
-    );
+    await until(updates, answering);
     await call(router.stop, { agentId: leadId }, context());
-    const seen = await until(events, settled(submissionId));
     controller.abort();
 
-    expect(seen.at(-1)).toMatchObject({
-      record: { status: "unanswered", reason: "aborted" },
+    expect(await settled(submissionId)).toMatchObject({
+      status: "unanswered",
+      reason: "aborted",
     });
   });
 
   it("queues a message as a steer by default or as a follow-up on request", async () => {
     const controller = new AbortController();
-    const events = watch(controller.signal);
-    await until(events, (event) => event.type === "snapshot");
+    const updates = await watch(controller.signal);
     holdNext = true;
 
     const first = await call(
@@ -166,11 +168,7 @@ describe("desks router", () => {
       { agentId: leadId, content: "busy", requestId: "request-3" },
       context(),
     );
-    await until(
-      events,
-      (event) =>
-        event.type === "message_start" && event.message.role === "assistant",
-    );
+    await until(updates, answering);
     await call(
       router.send,
       { agentId: leadId, content: "now", requestId: "request-4" },
@@ -186,19 +184,50 @@ describe("desks router", () => {
       },
       context(),
     );
-    const queued = await until(
-      events,
-      (event) => event.type === "queue" && event.items.length === 2,
-    );
+    const queued = await until(updates, (update) => update.queue.length === 2);
     release();
-    await until(events, settled(first.submissionId));
+    await settled(first.submissionId);
     controller.abort();
 
-    const last = queued.at(-1);
-    expect(last?.type === "queue" ? last.items : []).toMatchObject([
+    expect(queued.at(-1)?.queue).toMatchObject([
       { text: "now", delivery: "steer" },
       { text: "later", delivery: "followUp" },
     ]);
+  });
+
+  it("pages the desk's history back to its first entry", async () => {
+    const newest = (await firstDeskUpdate(getContainer().cradle, leadId))
+      .entries;
+    const last = newest.at(-1);
+    if (last === undefined) throw new Error("No entries");
+
+    const page = await call(
+      router.history,
+      { agentId: leadId, before: last.id },
+      context(),
+    );
+    const first = newest[0];
+    if (first === undefined) throw new Error("No entries");
+    const start = await call(
+      router.history,
+      { agentId: leadId, before: first.id },
+      context(),
+    );
+
+    expect(page.entries.map((entry) => entry.id)).toEqual(
+      newest.slice(0, -1).map((entry) => entry.id),
+    );
+    expect(start).toEqual({ entries: [], hasEarlier: false });
+  });
+
+  it("refuses the history of a conversation that is no subagent of the desk", async () => {
+    await expect(
+      call(
+        router.subagentHistory,
+        { agentId: leadId, conversationId: 1, before: 10 },
+        context(),
+      ),
+    ).rejects.toMatchObject({ code: "SUBAGENT_NOT_FOUND" });
   });
 
   it("refuses a caller who is not signed in", async () => {
@@ -210,7 +239,7 @@ describe("desks router", () => {
       ),
     ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
     await expect(
-      call(router.events, { agentId: leadId }, context(false)),
+      call(router.updates, { agentId: leadId }, context(false)),
     ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
     await expect(
       call(router.stop, { agentId: leadId }, context(false)),

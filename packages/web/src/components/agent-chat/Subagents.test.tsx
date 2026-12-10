@@ -6,14 +6,15 @@ import type { ComponentProps, ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { ComponentTestingProvider } from "@/components/testUtils";
-import type { DeskEvent } from "@/definitions/desk.defn";
+import type { DeskUpdate } from "@/definitions/desk.defn";
 import type { SubagentDto } from "@/definitions/subagent.defn";
 
 const fake = vi.hoisted(() => ({
   client: {
     desks: {
       subagents: vi.fn(),
-      subagentEvents: vi.fn(),
+      subagentUpdates: vi.fn(),
+      subagentHistory: vi.fn(),
       stopSubagent: vi.fn(),
     },
   },
@@ -73,25 +74,23 @@ const subagent = (overrides: Partial<SubagentDto>): SubagentDto => ({
   ...overrides,
 });
 
-const snapshot = (entries: unknown[], running = false): DeskEvent =>
+const snapshot = (entries: unknown[], running = false): DeskUpdate =>
   ({
-    type: "snapshot",
+    reset: true,
+    replace: true,
+    hasEarlier: false,
     entries,
-    ...(running ? { run: { inputs: [] } } : {}),
-    tools: [],
-    nestedTools: [],
-    compactions: [],
-    inbox: [],
-    agent: {},
-    usage: { models: {}, tools: {} },
-  }) as unknown as DeskEvent;
+    live: running ? { run: { taskId: 1, inputs: [], turns: 0 } } : {},
+    queue: [],
+  }) as unknown as DeskUpdate;
 
 async function* transcript(
   entries: unknown[],
   running = false,
-  more: DeskEvent[] = [],
-): AsyncGenerator<DeskEvent[]> {
-  yield [snapshot(entries, running), ...more];
+  more: DeskUpdate[] = [],
+): AsyncGenerator<DeskUpdate> {
+  yield snapshot(entries, running);
+  yield* more;
   await new Promise(() => {});
 }
 
@@ -151,7 +150,7 @@ describe("SubagentTranscript", () => {
 
   it("shows the transcript like the chat and stops a working subagent", async () => {
     const user = userEvent.setup();
-    fake.client.desks.subagentEvents.mockImplementation(() =>
+    fake.client.desks.subagentUpdates.mockImplementation(() =>
       Promise.resolve(
         transcript(
           [
@@ -188,7 +187,7 @@ describe("SubagentTranscript", () => {
       name: "Transcript of reviewer",
     });
     expect(within(list).getByText("Review the change")).toBeVisible();
-    expect(screen.getByRole("status")).toHaveTextContent(
+    expect(screen.getByRole("status", { name: "" })).toHaveTextContent(
       "Working on an answer",
     );
     expect(screen.queryByLabelText("Your message")).toBeNull();
@@ -205,19 +204,19 @@ describe("SubagentTranscript", () => {
   });
 
   it("explains a subagent whose tier has no model", async () => {
-    fake.client.desks.subagentEvents.mockImplementation(() =>
+    fake.client.desks.subagentUpdates.mockImplementation(() =>
       Promise.resolve(
-        transcript([], false, [
+        transcript([], true, [
           {
-            type: "submission",
-            record: {
-              id: 8,
-              conversationId: 2,
-              type: "input",
-              status: "unanswered",
-              reason: "no_model",
+            reset: false,
+            replace: false,
+            hasEarlier: false,
+            entries: [],
+            live: {
+              runFailure: { taskId: 3, inputs: [8], reason: "no_model" },
             },
-          } as unknown as DeskEvent,
+            queue: [],
+          } as unknown as DeskUpdate,
         ]),
       ),
     );
@@ -239,7 +238,7 @@ describe("SubagentTranscript", () => {
   });
 
   it("says when the transcript has no messages yet", async () => {
-    fake.client.desks.subagentEvents.mockImplementation(() =>
+    fake.client.desks.subagentUpdates.mockImplementation(() =>
       Promise.resolve(transcript([])),
     );
 
@@ -260,7 +259,7 @@ describe("SubagentTranscript", () => {
   });
 
   it("says when the subagent no longer exists", async () => {
-    fake.client.desks.subagentEvents.mockRejectedValue(
+    fake.client.desks.subagentUpdates.mockRejectedValue(
       new ORPCError("NOT_FOUND", { status: 404 }),
     );
 
@@ -280,7 +279,7 @@ describe("SubagentTranscript", () => {
 
   it("says when the subagent did not stop", async () => {
     const user = userEvent.setup();
-    fake.client.desks.subagentEvents.mockImplementation(() =>
+    fake.client.desks.subagentUpdates.mockImplementation(() =>
       Promise.resolve(transcript([], true)),
     );
     fake.client.desks.stopSubagent.mockRejectedValue(new Error("offline"));

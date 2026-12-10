@@ -1,20 +1,27 @@
-import type { ConversationId } from "@earendil-works/pi-durable";
+import type {
+  ConversationId,
+  EntryId,
+  SettledSubmissionRecord,
+  SubmissionId,
+} from "@earendil-works/pi-durable";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { err, ok, type Result } from "neverthrow";
 
 import type {
-  AgentSessionEvent,
+  AgentSessionUpdate,
+  ConversationHistory,
   QueuedInput,
 } from "@/definitions/agentSession.defn";
 import type { AttachmentDto } from "@/definitions/attachment.defn";
 import {
   DESK_MESSAGE_KIND,
   DeskMessageData,
-  type DeskEvent,
   type DeskMessageSender,
   type DeskDelivery,
   type DeskQueuedMessage,
+  type DeskUpdate,
+  HISTORY_PAGE_SIZE,
   formatMessageId,
   type MessageId,
   messageBody,
@@ -271,17 +278,42 @@ export class DeskService {
     });
   }
 
-  async events(
+  async updates(
     agentId: string,
     signal: AbortSignal | undefined,
-  ): Promise<Result<AsyncGenerator<DeskEvent[]>, DeskError>> {
+  ): Promise<Result<AsyncGenerator<DeskUpdate>, DeskError>> {
     const agent = await this.session(agentId);
     if (agent.isErr()) return err(agent.error);
-    const events = await this.deps.agentSessions.events(
+    const updates = await this.deps.agentSessions.updates(
       agent.value.deskSessionId,
       signal,
     );
-    return events.map(deskEvents);
+    return updates.map(deskUpdates);
+  }
+
+  async history(
+    agentId: string,
+    before: number,
+  ): Promise<Result<ConversationHistory, DeskError>> {
+    const agent = await this.session(agentId);
+    if (agent.isErr()) return err(agent.error);
+    return this.deps.agentSessions.history(
+      agent.value.deskSessionId,
+      before as EntryId,
+      HISTORY_PAGE_SIZE,
+    );
+  }
+
+  async settled(
+    agentId: string,
+    submissionId: number,
+  ): Promise<Result<SettledSubmissionRecord, DeskError>> {
+    const agent = await this.session(agentId);
+    if (agent.isErr()) return err(agent.error);
+    return this.deps.agentSessions.settled(
+      agent.value.deskSessionId,
+      submissionId as SubmissionId,
+    );
   }
 
   async queued(
@@ -313,19 +345,34 @@ export class DeskService {
     return this.deps.agentSessions.subagents(agent.value.deskSessionId);
   }
 
-  async subagentEvents(
+  async subagentUpdates(
     agentId: string,
     conversationId: number,
     signal: AbortSignal | undefined,
-  ): Promise<Result<AsyncGenerator<DeskEvent[]>, SubagentError>> {
+  ): Promise<Result<AsyncGenerator<DeskUpdate>, SubagentError>> {
     const subagent = await this.#subagent(agentId, conversationId);
     if (subagent.isErr()) return err(subagent.error);
-    const events = await this.deps.agentSessions.events(
+    const updates = await this.deps.agentSessions.updates(
       subagent.value,
       signal,
       conversationId as ConversationId,
     );
-    return events.map(deskEvents);
+    return updates.map(deskUpdates);
+  }
+
+  async subagentHistory(
+    agentId: string,
+    conversationId: number,
+    before: number,
+  ): Promise<Result<ConversationHistory, SubagentError>> {
+    const subagent = await this.#subagent(agentId, conversationId);
+    if (subagent.isErr()) return err(subagent.error);
+    return this.deps.agentSessions.history(
+      subagent.value,
+      before as EntryId,
+      HISTORY_PAGE_SIZE,
+      conversationId as ConversationId,
+    );
   }
 
   async stopSubagent(
@@ -475,22 +522,18 @@ function toQueuedMessage(item: QueuedInput): DeskQueuedMessage {
   };
 }
 
-async function* deskEvents(
-  batches: AsyncGenerator<AgentSessionEvent[]>,
-): AsyncGenerator<DeskEvent[]> {
+async function* deskUpdates(
+  updates: AsyncGenerator<AgentSessionUpdate>,
+): AsyncGenerator<DeskUpdate> {
   try {
-    for await (const batch of batches) {
-      yield batch.map((event) =>
-        event.type === "queue"
-          ? {
-              type: "queue",
-              items: event.items.filter(isFromDesk).map(toQueuedMessage),
-            }
-          : event,
-      );
+    for await (const update of updates) {
+      yield {
+        ...update,
+        queue: update.queue.filter(isFromDesk).map(toQueuedMessage),
+      };
     }
   } finally {
-    await batches.return(undefined);
+    await updates.return(undefined);
   }
 }
 

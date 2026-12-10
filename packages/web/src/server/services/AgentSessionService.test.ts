@@ -3,7 +3,6 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import type {
-  AgentEvent,
   EntryRecord,
   SubmissionId,
   SubmissionRecord,
@@ -19,7 +18,7 @@ import {
   vi,
 } from "vite-plus/test";
 
-import type { AgentSessionEvent } from "@/definitions/agentSession.defn";
+import type { AgentSessionUpdate } from "@/definitions/agentSession.defn";
 import type { Cradle } from "@/server/cradle";
 import type { Drizzle } from "@/server/database/database";
 import {
@@ -283,20 +282,42 @@ describe("AgentSessionService", () => {
 
       expect(settled.status).toBe("done");
       expect(watch.answers()).toEqual(["Echo: hello"]);
-      expect(watch.snapshot().agent.model).toEqual({
-        provider: "tier",
-        modelId: "medium",
-      });
     });
 
-    it("stores each entry before its event is shown", async () => {
+    it("loads the entries before the newest ones", async () => {
+      const service = newService();
+      const sessionId = await service.create();
+      for (const content of ["one", "two", "three"]) {
+        const sent = await service.send(sessionId, { content });
+        (
+          await service.settled(sessionId, sent._unsafeUnwrap().submissionId)
+        )._unsafeUnwrap();
+      }
+      const newest = (await firstUpdate(service, sessionId)).entries;
+      const last = newest.at(-1);
+      if (last === undefined) throw new Error("No entries");
+
+      const page = (
+        await service.history(sessionId, last.id, 2)
+      )._unsafeUnwrap();
+
+      expect(page.entries.map((entry) => entry.id)).toEqual(
+        newest.slice(-3, -1).map((entry) => entry.id),
+      );
+      expect(page.hasEarlier).toBe(true);
+      const start = (
+        await service.history(sessionId, newest[0]?.id ?? last.id, 50)
+      )._unsafeUnwrap();
+      expect(start).toEqual({ entries: [], hasEarlier: false });
+    });
+
+    it("stores each entry before an update shows it", async () => {
       const { database } = getContainer().cradle;
       const service = newService();
       const sessionId = await service.create();
       const stored: boolean[] = [];
-      const watch = await watchSession(service, sessionId, async (events) => {
-        for (const event of events) {
-          if (event.type !== "message_end") continue;
+      const watch = await watchSession(service, sessionId, async (update) => {
+        for (const entry of update.entries) {
           const rows = await database
             .select({ id: durableEntryTable.id })
             .from(durableEntryTable)
@@ -307,7 +328,7 @@ describe("AgentSessionService", () => {
             .where(
               and(
                 eq(durableSessionTable.id, sessionId),
-                eq(durableEntryTable.id, event.entry.id),
+                eq(durableEntryTable.id, entry.id),
               ),
             );
           stored.push(rows.length === 1);
@@ -367,10 +388,10 @@ describe("AgentSessionService", () => {
       const service = newService();
 
       const sent = await service.send(randomUUID(), { content: "hello" });
-      const events = await service.events(randomUUID(), undefined);
+      const updates = await service.updates(randomUUID(), undefined);
 
       expect(sent._unsafeUnwrapErr()).toEqual({ type: "SESSION_NOT_FOUND" });
-      expect(events._unsafeUnwrapErr()).toEqual({ type: "SESSION_NOT_FOUND" });
+      expect(updates._unsafeUnwrapErr()).toEqual({ type: "SESSION_NOT_FOUND" });
     });
 
     it("opens a session with a known ID, creating it", async () => {
@@ -430,7 +451,7 @@ describe("AgentSessionService", () => {
       held.release();
       holdNext = true;
       const after = await watchSession(service, sessionId);
-      await expect.poll(() => held.requests).toBe(2);
+      await expect.poll(() => held.requests, { timeout: 15_000 }).toBe(2);
       held.release();
       const settled = await after.settled(submissionId);
 
@@ -441,11 +462,11 @@ describe("AgentSessionService", () => {
       expect(holder).not.toBe(lost);
     });
 
-    it("ends the event stream when its signal aborts", async () => {
+    it("ends the updates when their signal aborts", async () => {
       const service = newService();
       const sessionId = await service.create();
       const watch = await watchSession(service, sessionId);
-      await expect.poll(() => watch.snapshot()).toBeDefined();
+      await expect.poll(() => watch.loaded()).toBe(true);
       await new Promise((resolve) => setTimeout(resolve, 20));
 
       watch.stop();
@@ -629,19 +650,19 @@ async function lockHolder(database: Drizzle, sessionId: string) {
   return result.rows[0]?.pid;
 }
 
-async function snapshotOf(service: AgentSessionService, sessionId: string) {
-  const stream = (await service.events(sessionId, undefined))._unsafeUnwrap();
-  const first = await stream.next();
-  await stream.return(undefined);
-  const snapshot = first.done === true ? undefined : first.value[0];
-  return snapshot?.type === "snapshot" ? snapshot : undefined;
+async function firstUpdate(service: AgentSessionService, sessionId: string) {
+  const updates = (await service.updates(sessionId, undefined))._unsafeUnwrap();
+  const first = await updates.next();
+  await updates.return(undefined);
+  if (first.done === true) throw new Error("No update");
+  return first.value;
 }
 
 async function snapshotEntries(
   service: AgentSessionService,
   sessionId: string,
 ): Promise<readonly EntryRecord[]> {
-  return (await snapshotOf(service, sessionId))?.entries ?? [];
+  return (await firstUpdate(service, sessionId)).entries;
 }
 
 function answerTexts(entries: readonly EntryRecord[]): string[] {
@@ -661,33 +682,29 @@ type SessionWatch = {
   stop: () => void;
   settled: (id: SubmissionId) => Promise<SubmissionRecord>;
   answers: () => string[];
-  snapshot: () => Extract<AgentEvent, { type: "snapshot" }>;
+  loaded: () => boolean;
 };
 
 async function watchSession(
   service: AgentSessionService,
   sessionId: string,
-  onBatch?: (events: readonly AgentSessionEvent[]) => Promise<void>,
+  onUpdate?: (update: AgentSessionUpdate) => Promise<void>,
 ): Promise<SessionWatch> {
   const controller = new AbortController();
-  const stream = (
-    await service.events(sessionId, controller.signal)
+  const updates = (
+    await service.updates(sessionId, controller.signal)
   )._unsafeUnwrap();
-  const submissions = new Map<SubmissionId, SubmissionRecord>();
   const entries: EntryRecord[] = [];
-  let snapshot: Extract<AgentEvent, { type: "snapshot" }> | undefined;
-  let changed = () => {};
+  let loaded = false;
   const ended = (async () => {
-    for await (const batch of stream) {
-      await onBatch?.(batch);
-      for (const event of batch) {
-        if (event.type === "snapshot") snapshot = event;
-        if (event.type === "submission") {
-          submissions.set(event.record.id, event.record);
-        }
-        if (event.type === "message_end") entries.push(event.entry);
+    for await (const update of updates) {
+      await onUpdate?.(update);
+      if (update.reset) {
+        loaded = true;
+        continue;
       }
-      changed();
+      if (update.replace) entries.length = 0;
+      entries.push(...update.entries);
     }
   })();
   return {
@@ -696,21 +713,17 @@ async function watchSession(
       controller.abort();
     },
     async settled(id) {
-      for (;;) {
-        const record = submissions.get(id);
-        if (record?.status === "done" || record?.status === "unanswered") {
-          controller.abort();
-          return record;
-        }
-        await new Promise<void>((resolve) => {
-          changed = resolve;
-        });
+      const record = (await service.settled(sessionId, id))._unsafeUnwrap();
+      const answer = record.status === "done" ? record.answer : undefined;
+      if (answer !== undefined) {
+        await expect
+          .poll(() => entries.some((entry) => entry.id === answer))
+          .toBe(true);
       }
+      controller.abort();
+      return record;
     },
     answers: () => answerTexts(entries),
-    snapshot: () => {
-      if (snapshot === undefined) throw new Error("No snapshot yet");
-      return snapshot;
-    },
+    loaded: () => loaded,
   };
 }

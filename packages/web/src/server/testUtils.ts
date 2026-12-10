@@ -10,6 +10,7 @@ import { pino } from "pino";
 import pinoPretty from "pino-pretty";
 import { afterAll, beforeAll, inject } from "vite-plus/test";
 
+import type { DeskUpdate } from "@/definitions/desk.defn";
 import { getAuth } from "@/server/auth";
 import type { Cradle } from "@/server/cradle";
 import { getDatabase } from "@/server/database/database";
@@ -123,6 +124,21 @@ export function useTestDependencies() {
   }
 
   return { getContainer, nukeAppState, openDatabase };
+}
+
+export async function firstDeskUpdate(
+  cradle: Pick<Cradle, "desks">,
+  agentId: string,
+): Promise<DeskUpdate> {
+  const controller = new AbortController();
+  const updates = (
+    await cradle.desks.updates(agentId, controller.signal)
+  )._unsafeUnwrap();
+  const first = await updates.next();
+  controller.abort();
+  await updates.return(undefined);
+  if (first.done === true) throw new Error("The desk sent no update");
+  return first.value;
 }
 
 export async function rootDefaultAgent(

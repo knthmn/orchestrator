@@ -1,5 +1,5 @@
 import type { AssistantMessage } from "@earendil-works/pi-ai";
-import type { EntryRecord } from "@earendil-works/pi-durable";
+import type { EntryRecord, LiveState } from "@earendil-works/pi-durable";
 import { ORPCError } from "@orpc/client";
 import { createTanstackQueryUtils } from "@orpc/tanstack-query";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -9,12 +9,13 @@ import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { ComponentTestingProvider } from "@/components/testUtils";
-import type { DeskEvent } from "@/definitions/desk.defn";
+import type { DeskQueuedMessage, DeskUpdate } from "@/definitions/desk.defn";
 
 const fake = vi.hoisted(() => ({
   client: {
     desks: {
-      events: vi.fn(),
+      updates: vi.fn(),
+      history: vi.fn(),
       send: vi.fn(),
       stop: vi.fn(),
       subagents: vi.fn(),
@@ -42,9 +43,8 @@ const { AgentChat } = await import("./AgentChat");
 const api = fake.client.desks;
 const LEAD_ID = "6f9619ff-8b86-4011-b42d-00c04fc964ff";
 
-/** An event stream the test pushes batches into. */
 function eventStream() {
-  const batches: DeskEvent[][] = [];
+  const batches: DeskUpdate[] = [];
   let wake = () => {};
   async function* iterate() {
     for (;;) {
@@ -60,23 +60,41 @@ function eventStream() {
   }
   return {
     iterator: iterate(),
-    push(batch: DeskEvent[]) {
+    push(batch: DeskUpdate) {
       batches.push(batch);
       wake();
     },
   };
 }
 
-const snapshot = (entries: EntryRecord[] = [], running = false): DeskEvent => ({
-  type: "snapshot",
+const running = (inputs: number[] = []): LiveState =>
+  ({ run: { taskId: 1, inputs, turns: 0 } }) as unknown as LiveState;
+
+const snapshot = (
+  entries: EntryRecord[] = [],
+  isRunning = false,
+  queue: DeskQueuedMessage[] = [],
+  hasEarlier = false,
+): DeskUpdate => ({
+  reset: true,
+  replace: true,
+  hasEarlier,
   entries,
-  ...(running ? { run: { inputs: [] } } : {}),
-  tools: [],
-  nestedTools: [],
-  compactions: [],
-  inbox: [],
-  agent: {},
-  usage: { models: {}, tools: {} },
+  live: isRunning ? running() : {},
+  queue,
+});
+
+const change = (
+  entries: EntryRecord[] = [],
+  live: LiveState = {},
+  queue: DeskQueuedMessage[] = [],
+): DeskUpdate => ({
+  reset: false,
+  replace: false,
+  hasEarlier: false,
+  entries,
+  live,
+  queue,
 });
 
 const usage = {
@@ -134,7 +152,7 @@ describe("AgentChat", () => {
   beforeEach(() => {
     vi.resetAllMocks();
     stream = eventStream();
-    api.events.mockResolvedValue(stream.iterator);
+    api.updates.mockResolvedValue(stream.iterator);
     api.stop.mockResolvedValue({ withdrawn: [] });
     api.agentAttention.mockResolvedValue(null);
     fake.client.agents.list.mockResolvedValue({ agents: [] });
@@ -145,7 +163,7 @@ describe("AgentChat", () => {
     const user = userEvent.setup();
     api.send.mockResolvedValue({ submissionId: 8 });
     renderChat("all");
-    stream.push([snapshot(), { type: "queue", items: [] }]);
+    stream.push(snapshot());
     await screen.findByText(/No messages yet/);
 
     await user.type(screen.getByLabelText("Your message"), "hello{Enter}");
@@ -161,25 +179,12 @@ describe("AgentChat", () => {
     const conversation = screen.getByRole("list", { name: "Conversation" });
     expect(await within(conversation).findByText("Sending")).toBeVisible();
 
-    stream.push([
-      {
-        type: "message_start",
-        message: { role: "user", content: "hello", timestamp: 0 },
-      },
-      { type: "message_end", entry: deskMessage(7, "hello") },
-      {
-        type: "submission",
-        record: {
-          id: 8 as never,
-          conversationId: 1 as never,
-          type: "input",
-          status: "placed",
-          entry: 7 as never,
-        },
-      },
-      { type: "run_start", inputs: [8 as never] },
-      { type: "message_start", message: answer("**Hi** there") },
-    ]);
+    stream.push(
+      change([deskMessage(7, "hello")], {
+        ...running([8]),
+        generation: { attempt: 1, message: answer("**Hi** there") },
+      } as LiveState),
+    );
 
     expect(await within(conversation).findByText("Hi")).toHaveProperty(
       "tagName",
@@ -217,7 +222,7 @@ describe("AgentChat", () => {
         }),
       );
     renderChat();
-    stream.push([snapshot()]);
+    stream.push(snapshot());
 
     await user.upload(
       screen.getByLabelText("Files to attach"),
@@ -271,7 +276,7 @@ describe("AgentChat", () => {
     const user = userEvent.setup();
     fake.client.attachments.upload.mockRejectedValue(new Error("offline"));
     renderChat();
-    stream.push([snapshot()]);
+    stream.push(snapshot());
     const big = new File(["x"], "big.bin");
     Object.defineProperty(big, "size", { value: 26 * 1024 * 1024 });
 
@@ -295,7 +300,7 @@ describe("AgentChat", () => {
   it("adds a new line with Shift+Enter", async () => {
     const user = userEvent.setup();
     renderChat();
-    stream.push([snapshot()]);
+    stream.push(snapshot());
 
     await user.type(
       screen.getByLabelText("Your message"),
@@ -314,7 +319,7 @@ describe("AgentChat", () => {
     );
     try {
       renderChat();
-      stream.push([snapshot()]);
+      stream.push(snapshot());
 
       await user.type(screen.getByLabelText("Your message"), "one{Enter}two");
 
@@ -327,14 +332,14 @@ describe("AgentChat", () => {
 
   it("offers to steer or queue only while an answer runs", async () => {
     renderChat();
-    stream.push([snapshot()]);
+    stream.push(snapshot());
     expect(await screen.findByPlaceholderText("Message Lead")).toBeVisible();
     expect(screen.getByRole("button", { name: "Send" })).toBeVisible();
     expect(
       screen.queryByRole("button", { name: "Queue for after this answer" }),
     ).toBeNull();
 
-    stream.push([snapshot([deskMessage(7, "one")], true)]);
+    stream.push(snapshot([deskMessage(7, "one")], true));
 
     expect(
       await screen.findByPlaceholderText(
@@ -355,7 +360,7 @@ describe("AgentChat", () => {
     const user = userEvent.setup();
     api.send.mockResolvedValue({ submissionId: 10 });
     renderChat();
-    stream.push([snapshot([deskMessage(7, "one")], true)]);
+    stream.push(snapshot([deskMessage(7, "one")], true));
     const composer = await screen.findByLabelText("Your message");
 
     await user.type(composer, "use tmp{Enter}");
@@ -381,14 +386,14 @@ describe("AgentChat", () => {
 
   it("moves focus to the message field when the answer ends under the queue button", async () => {
     renderChat();
-    stream.push([snapshot([deskMessage(7, "one")], true)]);
+    stream.push(snapshot([deskMessage(7, "one")], true));
     const queue = await screen.findByRole("button", {
       name: "Queue for after this answer",
     });
     queue.focus();
     expect(queue).toHaveFocus();
 
-    stream.push([{ type: "run_end", inputs: [] }]);
+    stream.push(change());
 
     await vi.waitFor(() => {
       expect(screen.getByLabelText("Your message")).toHaveFocus();
@@ -400,14 +405,14 @@ describe("AgentChat", () => {
 
   it("leaves focus alone when the answer ends after the user moved away", async () => {
     renderChat();
-    stream.push([snapshot([deskMessage(7, "one")], true)]);
+    stream.push(snapshot([deskMessage(7, "one")], true));
     const queue = await screen.findByRole("button", {
       name: "Queue for after this answer",
     });
     queue.focus();
     queue.blur();
 
-    stream.push([{ type: "run_end", inputs: [] }]);
+    stream.push(change());
 
     await vi.waitFor(() => {
       expect(
@@ -421,7 +426,7 @@ describe("AgentChat", () => {
     const user = userEvent.setup();
     api.send.mockReturnValue(new Promise(() => {}));
     renderChat();
-    stream.push([snapshot([deskMessage(7, "one")], true)]);
+    stream.push(snapshot([deskMessage(7, "one")], true));
     await user.type(await screen.findByLabelText("Your message"), "later");
 
     await user.click(
@@ -440,16 +445,12 @@ describe("AgentChat", () => {
 
   it("says how each waiting message is delivered", async () => {
     renderChat();
-    stream.push([
-      snapshot([deskMessage(7, "one")], true),
-      {
-        type: "queue",
-        items: [
-          { submissionId: 10, text: "use tmp", delivery: "steer" },
-          { submissionId: 11, text: "then open a PR", delivery: "followUp" },
-        ],
-      },
-    ]);
+    stream.push(
+      snapshot([deskMessage(7, "one")], true, [
+        { submissionId: 10, text: "use tmp", delivery: "steer" },
+        { submissionId: 11, text: "then open a PR", delivery: "followUp" },
+      ]),
+    );
     const conversation = screen.getByRole("list", { name: "Conversation" });
 
     expect(
@@ -473,13 +474,11 @@ describe("AgentChat", () => {
       ],
     });
     renderChat();
-    stream.push([
-      snapshot([deskMessage(7, "one")], true),
-      {
-        type: "queue",
-        items: [{ submissionId: 10, text: "two", delivery: "followUp" }],
-      },
-    ]);
+    stream.push(
+      snapshot([deskMessage(7, "one")], true, [
+        { submissionId: 10, text: "two", delivery: "followUp" },
+      ]),
+    );
     const conversation = screen.getByRole("list", { name: "Conversation" });
     expect(
       await within(conversation).findByText("Queued as a follow-up"),
@@ -497,7 +496,7 @@ describe("AgentChat", () => {
     const user = userEvent.setup();
     api.send.mockResolvedValue({ submissionId: 10 });
     renderChat();
-    stream.push([snapshot([deskMessage(7, "one")], true)]);
+    stream.push(snapshot([deskMessage(7, "one")], true));
     const conversation = screen.getByRole("list", { name: "Conversation" });
     await within(conversation).findByText("one");
 
@@ -505,12 +504,11 @@ describe("AgentChat", () => {
     await vi.waitFor(() => {
       expect(api.send).toHaveBeenCalled();
     });
-    stream.push([
-      {
-        type: "queue",
-        items: [{ submissionId: 10, text: "two", delivery: "followUp" }],
-      },
-    ]);
+    stream.push(
+      change([], running(), [
+        { submissionId: 10, text: "two", delivery: "followUp" },
+      ]),
+    );
 
     expect(
       await within(conversation).findByText("Queued as a follow-up"),
@@ -521,33 +519,29 @@ describe("AgentChat", () => {
 
   it("shows a waiting message from an external user apart from the user's own", async () => {
     renderChat();
-    stream.push([
-      snapshot([deskMessage(7, "one")], true),
-      {
-        type: "queue",
-        items: [
-          {
-            submissionId: 10,
-            text: "please merge",
-            delivery: "followUp",
-            data: {
-              id: "m9",
-              from: {
-                type: "external",
-                integrationId: "i1",
-                triggerId: "t1",
-                kind: "github",
-                externalUser: { id: "42", handle: "mallory" },
-                objectRef: "acme/web#1",
-                eventKind: "comment",
-              },
-              sentAt: "2026-10-31T10:00:00.000Z",
-              quotes: [],
+    stream.push(
+      snapshot([deskMessage(7, "one")], true, [
+        {
+          submissionId: 10,
+          text: "please merge",
+          delivery: "followUp",
+          data: {
+            id: "m9",
+            from: {
+              type: "external",
+              integrationId: "i1",
+              triggerId: "t1",
+              kind: "github",
+              externalUser: { id: "42", handle: "mallory" },
+              objectRef: "acme/web#1",
+              eventKind: "comment",
             },
+            sentAt: "2026-10-31T10:00:00.000Z",
+            quotes: [],
           },
-        ],
-      },
-    ]);
+        },
+      ]),
+    );
     const message = await screen.findByRole("article", {
       name: "Message from external user mallory (42) via github",
     });
@@ -559,10 +553,10 @@ describe("AgentChat", () => {
     const user = userEvent.setup();
     api.send.mockResolvedValue({ submissionId: 8 });
     const second = eventStream();
-    api.events
+    api.updates
       .mockResolvedValueOnce(
         (async function* () {
-          yield [snapshot()];
+          yield snapshot();
           await new Promise((resolve) => setTimeout(resolve, 50));
         })(),
       )
@@ -573,11 +567,11 @@ describe("AgentChat", () => {
     expect(
       await screen.findByText("Connection lost. Reconnecting."),
     ).toBeVisible();
-    second.push([snapshot([deskMessage(7, "hello")])]);
+    second.push(snapshot([deskMessage(7, "hello")]));
 
     const conversation = screen.getByRole("list", { name: "Conversation" });
     await vi.waitFor(() => {
-      expect(api.events).toHaveBeenCalledTimes(2);
+      expect(api.updates).toHaveBeenCalledTimes(2);
     });
     await vi.waitFor(() => {
       expect(within(conversation).queryByText("Sending")).toBeNull();
@@ -588,13 +582,16 @@ describe("AgentChat", () => {
 
   it("shows answer images as links and answer headings below the page", async () => {
     renderChat("all");
-    stream.push([
-      snapshot(),
-      {
-        type: "message_start",
-        message: answer("# Title\n\n![logo](https://example.com/x.png)"),
-      },
-    ]);
+    stream.push({
+      ...snapshot(),
+      live: {
+        ...running(),
+        generation: {
+          attempt: 1,
+          message: answer("# Title\n\n![logo](https://example.com/x.png)"),
+        },
+      } as LiveState,
+    });
 
     const conversation = screen.getByRole("list", { name: "Conversation" });
     const link = await within(conversation).findByRole("link", {
@@ -615,66 +612,47 @@ describe("AgentChat", () => {
         .find(
           (item) => item.getAttribute("aria-label") === null,
         ) as HTMLElement;
-    const ended = (id: number, stopReason: "stop" | "aborted"): DeskEvent[] => [
-      { type: "run_start", inputs: [] },
-      {
-        type: "message_end",
-        entry: {
-          id: id as EntryRecord["id"],
-          conversationId: 1 as EntryRecord["conversationId"],
-          kind: "pi.assistant",
-          model: [{ ...answer("Done"), stopReason }],
-        },
-      },
-      { type: "run_end", inputs: [] },
-    ];
-    stream.push([snapshot([deskMessage(7, "one")])]);
+    const entry = (id: number, stopReason: "stop" | "aborted") => ({
+      id: id as EntryRecord["id"],
+      conversationId: 1 as EntryRecord["conversationId"],
+      kind: "pi.assistant",
+      model: [{ ...answer("Done"), stopReason }],
+    });
+    const runAndEnd = (update: DeskUpdate) => {
+      stream.push(change([], running()));
+      stream.push(update);
+    };
+    stream.push(snapshot([deskMessage(7, "one")]));
     await screen.findByText("one");
     expect(status()).toHaveTextContent("");
 
-    stream.push(ended(8, "stop"));
+    runAndEnd(change([entry(8, "stop")]));
     await vi.waitFor(() => {
       expect(status()).toHaveTextContent("Answer finished");
     });
 
-    stream.push(ended(9, "aborted"));
+    runAndEnd(change([entry(9, "aborted")]));
     await vi.waitFor(() => {
       expect(status()).toHaveTextContent("Answer stopped");
     });
 
-    stream.push([
-      { type: "run_start", inputs: [] },
-      {
-        type: "submission",
-        record: {
-          id: 10 as never,
-          conversationId: 1 as never,
-          type: "input",
-          status: "unanswered",
-          reason: "no_model",
-        },
-      },
-      { type: "run_end", inputs: [] },
-    ]);
+    runAndEnd(
+      change([], {
+        runFailure: { taskId: 3, inputs: [10], reason: "no_model" },
+      } as unknown as LiveState),
+    );
     await screen.findByRole("alert");
     expect(status()).toHaveTextContent("");
   });
 
   it("explains a missing medium model", async () => {
     renderChat();
-    stream.push([
-      snapshot(),
-      {
-        type: "submission",
-        record: {
-          id: 8 as never,
-          conversationId: 1 as never,
-          type: "input",
-          status: "unanswered",
-          reason: "no_model",
-        },
-      },
-    ]);
+    stream.push(snapshot([], true));
+    stream.push(
+      change([], {
+        runFailure: { taskId: 3, inputs: [8], reason: "no_model" },
+      } as unknown as LiveState),
+    );
 
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent("the medium model tier has no model");
@@ -689,7 +667,7 @@ describe("AgentChat", () => {
       new ORPCError("AGENT_ARCHIVED", { defined: true }),
     );
     renderChat();
-    stream.push([snapshot()]);
+    stream.push(snapshot());
 
     await user.type(screen.getByLabelText("Your message"), "hello{Enter}");
 
@@ -706,7 +684,7 @@ describe("AgentChat", () => {
     api.send.mockRejectedValueOnce(new Error("offline"));
     api.send.mockResolvedValueOnce({ submissionId: 8 });
     renderChat();
-    stream.push([snapshot()]);
+    stream.push(snapshot());
 
     await user.type(screen.getByLabelText("Your message"), "hello{Enter}");
     await user.click(await screen.findByRole("button", { name: "Send again" }));
@@ -725,7 +703,7 @@ describe("AgentChat", () => {
     api.send.mockRejectedValueOnce(new Error("offline"));
     api.send.mockResolvedValueOnce({ submissionId: 8 });
     renderChat();
-    stream.push([snapshot([deskMessage(7, "one")], true)]);
+    stream.push(snapshot([deskMessage(7, "one")], true));
 
     await user.type(await screen.findByLabelText("Your message"), "later");
     await user.click(
@@ -766,35 +744,35 @@ describe("AgentChat", () => {
       ],
       stopReason: "toolUse",
     };
-    stream.push([
-      snapshot([
-        {
-          id: 1 as EntryRecord["id"],
-          conversationId: 1 as EntryRecord["conversationId"],
-          kind: "pi.assistant",
-          model: [toolCall],
-        },
-        {
-          id: 2 as EntryRecord["id"],
-          conversationId: 1 as EntryRecord["conversationId"],
-          kind: "desk.message",
-          data: {
-            from: { type: "agent", agentId: bobId, slug: "bob", name: "Bob" },
-            sentAt: "2026-10-31T10:00:00.000Z",
-            prefix: "[message from Bob (@bob)]",
+    stream.push(
+      snapshot(
+        [
+          {
+            id: 1 as EntryRecord["id"],
+            conversationId: 1 as EntryRecord["conversationId"],
+            kind: "pi.assistant",
+            model: [toolCall],
           },
-          model: [
-            {
-              role: "user",
-              content: "[message from Bob (@bob)]\n\nlooks good\nsecond line",
-              timestamp: 0,
+          {
+            id: 2 as EntryRecord["id"],
+            conversationId: 1 as EntryRecord["conversationId"],
+            kind: "desk.message",
+            data: {
+              from: { type: "agent", agentId: bobId, slug: "bob", name: "Bob" },
+              sentAt: "2026-10-31T10:00:00.000Z",
+              prefix: "[message from Bob (@bob)]",
             },
-          ],
-        },
-      ]),
-      {
-        type: "queue",
-        items: [
+            model: [
+              {
+                role: "user",
+                content: "[message from Bob (@bob)]\n\nlooks good\nsecond line",
+                timestamp: 0,
+              },
+            ],
+          },
+        ],
+        false,
+        [
           {
             submissionId: 9,
             text: "one more thing",
@@ -806,8 +784,8 @@ describe("AgentChat", () => {
             },
           },
         ],
-      },
-    ]);
+      ),
+    );
 
     const toBob = await screen.findByRole("button", {
       name: "Sending a message to Bob",
@@ -836,7 +814,7 @@ describe("AgentChat", () => {
     const user = userEvent.setup();
     const bobId = "0b0b0b0b-8b86-4011-b42d-00c04fc964ff";
     renderChat();
-    stream.push([
+    stream.push(
       snapshot([
         {
           id: 1 as EntryRecord["id"],
@@ -878,7 +856,7 @@ describe("AgentChat", () => {
           ],
         },
       ]),
-    ]);
+    );
 
     const message = await screen.findByRole("article", {
       name: "Message from Bob",
@@ -901,7 +879,7 @@ describe("AgentChat", () => {
       updatedAt: new Date("2026-12-01T09:12:00Z"),
     });
     renderChat();
-    stream.push([snapshot()]);
+    stream.push(snapshot());
 
     const banner = await screen.findByRole("region", {
       name: "Needs attention",
@@ -940,7 +918,7 @@ describe("AgentChat", () => {
       model: [{ ...answer("All done."), stopReason: "stop" }],
     };
     const view = renderChat("people");
-    stream.push([snapshot([deskMessage(7, "check it"), step, reply])]);
+    stream.push(snapshot([deskMessage(7, "check it"), step, reply]));
 
     expect(await screen.findByText("All done.")).toBeVisible();
     expect(screen.queryByText("Looking at the logs.")).toBeNull();
@@ -962,9 +940,9 @@ describe("AgentChat", () => {
 
     view.unmount();
     stream = eventStream();
-    api.events.mockResolvedValue(stream.iterator);
+    api.updates.mockResolvedValue(stream.iterator);
     renderChat("people");
-    stream.push([snapshot([deskMessage(7, "check it"), step, reply])]);
+    stream.push(snapshot([deskMessage(7, "check it"), step, reply]));
     expect(
       await screen.findByRole("radio", { name: "All", checked: true }),
     ).toBeVisible();
@@ -978,5 +956,57 @@ describe("AgentChat", () => {
     expect(
       screen.queryByRole("button", { name: "Reset to the agent’s default" }),
     ).toBeNull();
+  });
+
+  it("loads earlier messages above the newest ones", async () => {
+    const user = userEvent.setup();
+    api.history.mockResolvedValue({
+      entries: [deskMessage(3, "older")],
+      hasEarlier: false,
+    });
+    renderChat();
+    stream.push(snapshot([deskMessage(7, "newest")], false, [], true));
+    await screen.findByText("newest");
+
+    await user.click(
+      screen.getByRole("button", { name: "Load earlier messages" }),
+    );
+
+    expect(await screen.findByText("older")).toBeVisible();
+    expect(api.history).toHaveBeenCalledWith({ agentId: LEAD_ID, before: 7 });
+    expect(
+      screen.queryByRole("button", { name: "Load earlier messages" }),
+    ).toBeNull();
+  });
+
+  it("stops showing a sent message as pending once it is in the conversation", async () => {
+    const user = userEvent.setup();
+    api.send.mockResolvedValue({ submissionId: 8, messageId: "m3" });
+    renderChat();
+    stream.push(snapshot());
+    await screen.findByText(/No messages yet/);
+
+    await user.type(screen.getByLabelText("Your message"), "hello{Enter}");
+    const conversation = screen.getByRole("list", { name: "Conversation" });
+    await vi.waitFor(() => {
+      expect(api.send).toHaveBeenCalled();
+    });
+    stream.push(
+      change([
+        {
+          ...deskMessage(7, "hello"),
+          data: {
+            id: "m3",
+            from: { type: "user", userId: "user-1", name: "Ann" },
+            sentAt: "2026-10-31T10:00:00.000Z",
+          },
+        },
+      ]),
+    );
+
+    await vi.waitFor(() => {
+      expect(within(conversation).queryByText("Sending")).toBeNull();
+    });
+    expect(within(conversation).getAllByText("hello")).toHaveLength(1);
   });
 });

@@ -3,12 +3,14 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useState } from "react";
 
 import {
-  applyBatch,
+  applyUpdate,
   type ChatState,
+  deskMessageIds,
   initialChatState,
 } from "@/components/agent-chat/chatState";
 import type { AttachmentDto } from "@/definitions/attachment.defn";
 import type { DeskDelivery } from "@/definitions/desk.defn";
+import { useEarlierEntries } from "@/hooks/useEarlierEntries";
 import { client, orpc } from "@/lib/orpc";
 
 /** A message this page sent that the desk has not shown yet. */
@@ -18,14 +20,16 @@ export type PendingMessage = {
   attachments: AttachmentDto[];
   delivery: DeskDelivery;
   submissionId: number | undefined;
+  messageId: string | undefined;
   failed: boolean;
   archived: boolean;
 };
 
 export type DeskChat = {
   state: ChatState;
-  /** False while the event stream is down and the hook connects again. */
+  /** False while the update stream is down and the hook connects again. */
   connected: boolean;
+  loadEarlier: () => Promise<void>;
   pending: PendingMessage[];
   send: (
     text: string,
@@ -48,6 +52,11 @@ export function useDeskChat(agentId: string, userId: string): DeskChat {
   const [connected, setConnected] = useState(true);
   const [pending, setPending] = useState<PendingMessage[]>([]);
   const queryClient = useQueryClient();
+  const loadHistory = useCallback(
+    (before: number) => client.desks.history({ agentId, before }),
+    [agentId],
+  );
+  const loadEarlier = useEarlierEntries(state, setState, loadHistory);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -56,9 +65,9 @@ export function useDeskChat(agentId: string, userId: string): DeskChat {
       let failures = 0;
       while (!signal.aborted) {
         try {
-          const batches = await client.desks.events({ agentId }, { signal });
-          for await (const batch of batches) {
-            if (batch.some((event) => event.type === "snapshot")) {
+          const updates = await client.desks.updates({ agentId }, { signal });
+          for await (const update of updates) {
+            if (update.reset) {
               failures = 0;
               setConnected(true);
               setPending((messages) =>
@@ -67,7 +76,7 @@ export function useDeskChat(agentId: string, userId: string): DeskChat {
                 ),
               );
             }
-            setState((current) => applyBatch(current, batch));
+            setState((current) => applyUpdate(current, update));
           }
         } catch {
           if (signal.aborted) return;
@@ -110,11 +119,11 @@ export function useDeskChat(agentId: string, userId: string): DeskChat {
           delivery,
         })
         .then(
-          ({ submissionId }) => {
+          ({ submissionId, messageId }) => {
             setPending((messages) =>
               messages.map((message) =>
                 message.requestId === requestId
-                  ? { ...message, submissionId }
+                  ? { ...message, submissionId, messageId }
                   : message,
               ),
             );
@@ -155,6 +164,7 @@ export function useDeskChat(agentId: string, userId: string): DeskChat {
           attachments,
           delivery,
           submissionId: undefined,
+          messageId: undefined,
           failed: false,
           archived: false,
         },
@@ -191,10 +201,21 @@ export function useDeskChat(agentId: string, userId: string): DeskChat {
     ...state.seenSubmissions,
     ...state.queue.map((item) => item.submissionId),
   ]);
+  const placed = new Set(deskMessageIds(state.entries));
   const unseen = pending.filter(
     (message) =>
-      message.submissionId === undefined || !shown.has(message.submissionId),
+      message.submissionId === undefined ||
+      (!shown.has(message.submissionId) &&
+        (message.messageId === undefined || !placed.has(message.messageId))),
   );
 
-  return { state, connected, pending: unseen, send, retry, stop };
+  return {
+    state,
+    connected,
+    loadEarlier,
+    pending: unseen,
+    send,
+    retry,
+    stop,
+  };
 }

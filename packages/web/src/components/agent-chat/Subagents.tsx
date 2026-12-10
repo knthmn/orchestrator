@@ -6,7 +6,7 @@ import { ArrowLeftIcon, SquareIcon } from "lucide-react";
 import { useRef } from "react";
 
 import { ChatScroller } from "@/components/agent-chat/ChatScroller";
-import { chatMessages } from "@/components/agent-chat/chatState";
+import { chatMessages, windowOffset } from "@/components/agent-chat/chatState";
 import { ChatStatus } from "@/components/agent-chat/ChatStatus";
 import { useLeveledRows } from "@/components/agent-chat/useLeveledRows";
 import { useViewLevel } from "@/components/agent-chat/useViewLevel";
@@ -179,7 +179,7 @@ export function SubagentTranscript({
   const { t } = useLingui();
   const { tierName } = useTierLabels();
   const queryClient = useQueryClient();
-  const { state, connected, missing } = useSubagentChat(
+  const { state, connected, missing, loadEarlier } = useSubagentChat(
     agentId,
     subagent.conversationId,
   );
@@ -196,6 +196,7 @@ export function SubagentTranscript({
     running: state.running,
     agentLabel: subagent.name,
     transcript: true,
+    keyOffset: windowOffset(state, messages),
   });
   const name = subagent.name;
   const tier = subagent.tier === null ? undefined : tierName(subagent.tier);
@@ -291,6 +292,11 @@ export function SubagentTranscript({
           label={t`Transcript of ${name}`}
           rows={leveledRows}
           anchor={anchor}
+          earlier={
+            state.hasEarlier
+              ? { key: String(state.entries[0]?.id), load: loadEarlier }
+              : undefined
+          }
           empty={
             <p className="text-muted-foreground">
               {missing ? (

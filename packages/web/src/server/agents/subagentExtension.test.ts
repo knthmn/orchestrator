@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 
-import type { EntryRecord, SubmissionRecord } from "@earendil-works/pi-durable";
+import type { EntryRecord } from "@earendil-works/pi-durable";
 import { call } from "@orpc/server";
 import { isNotNull } from "drizzle-orm";
 import {
@@ -30,7 +30,11 @@ import {
   systemText,
   useEndpointAsMediumTier,
 } from "@/server/testFakeEndpoint";
-import { rootDefaultAgent, useTestDependencies } from "@/server/testUtils";
+import {
+  firstDeskUpdate,
+  rootDefaultAgent,
+  useTestDependencies,
+} from "@/server/testUtils";
 
 const from = { type: "user", userId: "user-1", name: "Ann" } as const;
 
@@ -122,10 +126,6 @@ describe("subagent tool", () => {
   }
 
   async function ask(cradle: Cradle, agentId: string, content: string) {
-    const controller = new AbortController();
-    const stream = (
-      await cradle.desks.events(agentId, controller.signal)
-    )._unsafeUnwrap();
     const sent = (
       await cradle.desks.send(agentId, {
         content,
@@ -133,32 +133,13 @@ describe("subagent tool", () => {
         from,
       })
     )._unsafeUnwrap();
-    for await (const batch of stream) {
-      const settled = batch.find(
-        (event): event is { type: "submission"; record: SubmissionRecord } =>
-          event.type === "submission" &&
-          event.record.id === sent.submissionId &&
-          (event.record.status === "done" ||
-            event.record.status === "unanswered"),
-      );
-      if (settled !== undefined) {
-        controller.abort();
-        return settled.record;
-      }
-    }
-    throw new Error("The event stream ended");
+    return (
+      await cradle.desks.settled(agentId, sent.submissionId)
+    )._unsafeUnwrap();
   }
 
   async function deskEntries(cradle: Cradle, agentId: string) {
-    const controller = new AbortController();
-    const stream = (
-      await cradle.desks.events(agentId, controller.signal)
-    )._unsafeUnwrap();
-    const first = await stream.next();
-    controller.abort();
-    await stream.return(undefined);
-    const snapshot = first.done === true ? undefined : first.value[0];
-    return snapshot?.type === "snapshot" ? snapshot.entries : [];
+    return (await firstDeskUpdate(cradle, agentId)).entries;
   }
 
   const reports = (entries: readonly EntryRecord[]) =>
@@ -668,15 +649,14 @@ describe("subagent tool", () => {
     if (child === undefined) throw new Error("No child");
 
     const controller = new AbortController();
-    const events = await call(
-      desksRouter.subagentEvents,
+    const updates = await call(
+      desksRouter.subagentUpdates,
       { agentId: lead.id, conversationId: child.conversationId },
       { ...signedIn, signal: controller.signal },
     );
-    const first = await events.next();
+    const first = await updates.next();
     controller.abort();
-    const snapshot = first.done === true ? undefined : first.value[0];
-    expect(JSON.stringify(snapshot)).toContain("part one");
+    expect(JSON.stringify(first.value)).toContain("part one");
 
     await call(
       desksRouter.stopSubagent,

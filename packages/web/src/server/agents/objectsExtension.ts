@@ -1,9 +1,9 @@
-import { Type } from "@earendil-works/pi-ai";
 import {
   defineExtension,
   defineTool,
   type Extension,
 } from "@earendil-works/pi-durable";
+import { Type } from "typebox";
 
 import { INTEGRATION_FIELD_MAX_LENGTH } from "@/definitions/integration.defn";
 import type { Cradle } from "@/server/cradle";

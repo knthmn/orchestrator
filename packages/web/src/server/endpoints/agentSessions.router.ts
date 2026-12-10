@@ -2,10 +2,10 @@ import { eventIterator } from "@orpc/server";
 
 import {
   AgentSessionDto,
-  AgentSessionEventBatch,
-  AgentSessionEventsInput,
+  AgentSessionUpdatesInput,
   AgentSessionSendDto,
   AgentSessionSendInput,
+  AgentSessionUpdate,
 } from "@/definitions/agentSession.defn";
 import {
   authenticatedProcedure,
@@ -29,13 +29,13 @@ export const agentSessionsRouter = {
         errors,
       ),
     ),
-  events: authenticatedProcedure
+  updates: authenticatedProcedure
     .errors(sessionErrors)
-    .input(AgentSessionEventsInput)
-    .output(eventIterator(AgentSessionEventBatch))
+    .input(AgentSessionUpdatesInput)
+    .output(eventIterator(AgentSessionUpdate))
     .handler(async function* ({ context, input, errors, signal }) {
       yield* unwrapOrThrowORPC(
-        await context.cradle.agentSessions.events(input.sessionId, signal),
+        await context.cradle.agentSessions.updates(input.sessionId, signal),
         errors,
       );
     }),

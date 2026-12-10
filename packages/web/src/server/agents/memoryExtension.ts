@@ -1,11 +1,11 @@
 import { randomUUID } from "node:crypto";
 
-import { Type } from "@earendil-works/pi-ai";
 import {
   defineExtension,
   defineTool,
   type Extension,
 } from "@earendil-works/pi-durable";
+import { Type } from "typebox";
 
 import {
   MEMORY_CONTENT_MAX_LENGTH,

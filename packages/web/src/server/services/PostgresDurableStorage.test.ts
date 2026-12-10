@@ -8,7 +8,10 @@ import {
   ROOT_CONVERSATION_ID,
   type SubmissionId,
 } from "@earendil-works/pi-durable";
-import { registerStorageConformance } from "@earendil-works/pi-durable/testing";
+import {
+  commitWrites,
+  registerStorageConformance,
+} from "@earendil-works/pi-durable/testing";
 import { DrizzleQueryError, sql } from "drizzle-orm";
 import { pino } from "pino";
 import { describe, expect, it } from "vite-plus/test";
@@ -75,7 +78,7 @@ describe("PostgresDurableStorage", () => {
 
     const second = await openStorage(sessionId);
 
-    await expect(first.commit([], context)).rejects.toThrow(
+    await expect(commitWrites(first, [], context)).rejects.toThrow(
       "was opened by another storage",
     );
     await commitEntry(second, "two");
@@ -92,7 +95,8 @@ describe("PostgresDurableStorage", () => {
       await commitRootEntry(storage, `entry ${String(index)}`);
       const documentId = await storage.mintId<DocumentId>();
       const headId = await storage.mintId<EntryId>();
-      await storage.commit(
+      await commitWrites(
+        storage,
         [
           {
             type: "document.create",
@@ -127,7 +131,8 @@ describe("PostgresDurableStorage", () => {
       context,
     );
     if (firstDocument === undefined) throw new Error("No document");
-    await first.commit(
+    await commitWrites(
+      first,
       [
         {
           type: "document.change",
@@ -137,7 +142,8 @@ describe("PostgresDurableStorage", () => {
       ],
       context,
     );
-    await first.commit(
+    await commitWrites(
+      first,
       [{ type: "document.retire", id: firstDocument.id }],
       context,
     );
@@ -166,7 +172,8 @@ describe("PostgresDurableStorage", () => {
       ).toBe(index);
     }
     const submissionId = await first.mintId<SubmissionId>();
-    await first.commit(
+    await commitWrites(
+      first,
       [
         {
           type: "submission",
@@ -210,7 +217,7 @@ describe("PostgresDurableStorage", () => {
     storage.fail(new Error("second"));
 
     expect(await storage.failed).toBe(first);
-    await expect(storage.commit([], context)).rejects.toBe(first);
+    await expect(commitWrites(storage, [], context)).rejects.toBe(first);
   });
 
   it("has every committed entry after a reopen on a new connection", async () => {
@@ -292,7 +299,7 @@ describe("PostgresDurableStorage retries", () => {
     failing.next = databaseError("57P01");
     await commitEntry(storage, "two");
     failing.next = databaseError("23505");
-    const error: unknown = await storage.commit([], context).then(
+    const error: unknown = await commitWrites(storage, [], context).then(
       () => undefined,
       (caught: unknown) => caught,
     );
@@ -307,7 +314,7 @@ describe("PostgresDurableStorage retries", () => {
     const flaky = loseNextCommitAcknowledgement(getContainer().cradle.database);
     const storage = await openStorage(flaky.database);
     await commitRootEntry(storage, "one");
-    const before = await storage.commit([], context);
+    const before = await commitWrites(storage, [], context);
 
     flaky.armed = true;
     const entry = await commitEntry(storage, "two");
@@ -317,7 +324,44 @@ describe("PostgresDurableStorage retries", () => {
     expect((await storage.entry(entry.id, context))?.commitSeq).toBe(
       before + 1,
     );
-    expect(await storage.commit([], context)).toBe(before + 2);
+    expect(await commitWrites(storage, [], context)).toBe(before + 2);
+    await storage.close(context);
+  });
+
+  it("replays a group of batches once when its acknowledgement is lost", async () => {
+    const flaky = loseNextCommitAcknowledgement(getContainer().cradle.database);
+    const storage = await openStorage(flaky.database);
+    await commitRootEntry(storage, "one");
+    const before = await commitWrites(storage, [], context);
+    const entry = async (text: string) => ({
+      type: "entry" as const,
+      value: {
+        id: await storage.mintId<EntryId>(),
+        conversationId: ROOT_CONVERSATION_ID,
+        kind: "test",
+        data: text,
+      },
+    });
+    const two = await entry("two");
+    const three = await entry("three");
+
+    flaky.armed = true;
+    const received: [number, number][] = [];
+    const result = await storage.commit(
+      [[two], [three], [two]],
+      (index, seq) => received.push([index, seq]),
+      context,
+    );
+
+    expect(flaky.armed).toBe(false);
+    expect(result.kind).toBe("refused");
+    expect(result.stored).toBe(2);
+    expect(received).toEqual([
+      [0, before + 1],
+      [1, before + 2],
+    ]);
+    expect(await entryTexts(storage)).toEqual(["one", "two", "three"]);
+    expect(await commitWrites(storage, [], context)).toBe(before + 3);
     await storage.close(context);
   });
 });
@@ -337,7 +381,8 @@ async function openSession(
 }
 
 async function commitRootEntry(storage: PostgresDurableStorage, text: string) {
-  await storage.commit(
+  await commitWrites(
+    storage,
     [{ type: "conversation", value: { id: ROOT_CONVERSATION_ID } }],
     context,
   );
@@ -351,7 +396,7 @@ async function commitEntry(storage: PostgresDurableStorage, text: string) {
     kind: "test",
     data: text,
   };
-  await storage.commit([{ type: "entry", value: entry }], context);
+  await commitWrites(storage, [{ type: "entry", value: entry }], context);
   return entry;
 }
 

@@ -1,7 +1,6 @@
 import { randomBytes, randomUUID } from "node:crypto";
 
-import type { Context } from "@earendil-works/chord";
-import { Type } from "@earendil-works/pi-ai";
+import type { Context } from "@earendil-works/chord/context";
 import {
   defineExtension,
   defineTool,
@@ -10,6 +9,7 @@ import {
   type ToolExecutionApi,
   type ToolExecutionResult,
 } from "@earendil-works/pi-durable";
+import { Type } from "typebox";
 
 import {
   HANDLER_CPU_LIMIT_MS,

@@ -1,4 +1,4 @@
-import { Type } from "@earendil-works/pi-ai";
+import { Type } from "typebox";
 
 import { WEBHOOK_RATE_MAX_PER_HOUR } from "@/definitions/trigger.defn";
 import type { IntegrationKind } from "@/server/integrations/kinds";

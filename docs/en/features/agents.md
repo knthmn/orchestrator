@@ -35,6 +35,13 @@ The Agents page lists agents in a table, refreshed every 5 seconds:
 - **Summary:** a line above the table counts the agents shown, their running machines, the memory those use and the agents working now.
 - **Links:** a click on a row opens the agent's desk. Filters and sort are kept in the page address.
 
+## Chat
+
+- **History:** the desk opens with its newest 50 entries. Scrolling to the top, or the "Load earlier messages" button, loads 50 more each time, back to the first message. The history also shows the messages from before a compaction.
+- **Streaming:** the answer being written shows as it streams. It reaches storage up to about a second later, so a crash loses at most about a second of it.
+- **Reconnect:** after a lost connection the chat connects again and starts from the newest entries.
+- **Failures:** when an answer ends without a reply while the page is open, the chat says why. A restart or deploy during an answer counts as a failed attempt of the model request; with no retry left, the answer ends and the next message starts a new one.
+
 ## Replies and the work log
 
 - **Work log:** an agent's text output on its desk is its work log.

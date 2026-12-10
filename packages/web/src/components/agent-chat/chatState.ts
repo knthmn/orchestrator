@@ -4,19 +4,23 @@ import type {
   ToolResultMessage,
 } from "@earendil-works/pi-ai";
 import type {
+  EntryId,
   EntryRecord,
-  MessageChange,
-  SubmissionRecord,
+  RunFailure,
+  TaskId,
 } from "@earendil-works/pi-durable";
 
-import { contentText } from "@/definitions/agentSession.defn";
+import {
+  type ConversationHistory,
+  contentText,
+} from "@/definitions/agentSession.defn";
 import type { AttachmentDto } from "@/definitions/attachment.defn";
 import {
   DESK_MESSAGE_KIND,
-  type DeskEvent,
   DeskMessageData,
   type DeskMessageSender,
   type DeskQueuedMessage,
+  type DeskUpdate,
   SEND_MESSAGE_TOOL,
   messageBody,
   type QuotedMessage,
@@ -26,11 +30,13 @@ import {
   SubagentReportData,
 } from "@/definitions/subagent.defn";
 
-/** What the chat knows about a desk, built from its event stream. */
+/** What the chat knows about a desk, built from its updates. */
 export type ChatState = {
-  /** False until the first snapshot. */
+  /** False until the first update. */
   loaded: boolean;
   entries: EntryRecord[];
+  windowStart: EntryId | undefined;
+  hasEarlier: boolean;
   /** The answer being written, as last committed. */
   live: AssistantMessage | undefined;
   /** Whether the agent works on a run. */
@@ -40,147 +46,107 @@ export type ChatState = {
   retry: { attempt: number } | undefined;
   /** Whether a run ended since the page connected, so the status can say how. */
   runEnded: boolean;
-  /** Inputs that ended without an answer, other than by Stop, since the last run started. */
-  failures: Extract<SubmissionRecord, { status: "unanswered" }>[];
-  /** Submissions the stream has shown, to tell when a sent message arrived. */
+  /** Why the last run ended without an answer while the page was open, other than by Stop. */
+  failure: RunFailure | undefined;
+  pastFailure: TaskId | undefined;
+  /** Submissions the updates have shown, to tell when a sent message arrived. */
   seenSubmissions: number[];
 };
 
 export const initialChatState: ChatState = {
   loaded: false,
   entries: [],
+  windowStart: undefined,
+  hasEarlier: false,
   live: undefined,
   running: false,
   queue: [],
   retry: undefined,
   runEnded: false,
-  failures: [],
+  failure: undefined,
+  pastFailure: undefined,
   seenSubmissions: [],
 };
 
-export function applyBatch(
+export function applyUpdate(state: ChatState, update: DeskUpdate): ChatState {
+  const { live } = update;
+  const base = update.reset ? initialChatState : state;
+  const newest = base.entries.at(-1)?.id ?? 0;
+  const entries = update.replace
+    ? update.entries
+    : [...base.entries, ...update.entries.filter((entry) => entry.id > newest)];
+  const running = live.run !== undefined;
+  const pastFailure =
+    update.reset || running ? live.runFailure?.taskId : base.pastFailure;
+  const failure =
+    live.runFailure === undefined ||
+    live.runFailure.taskId === pastFailure ||
+    live.runFailure.reason === "aborted"
+      ? undefined
+      : live.runFailure;
+  const shown = [
+    ...update.queue.map((item) => item.submissionId),
+    ...(live.run?.inputs ?? []),
+    ...(live.runFailure?.inputs ?? []),
+  ].filter((id) => !base.seenSubmissions.includes(id));
+  const generation = live.generation;
+  return {
+    loaded: true,
+    entries,
+    windowStart: update.replace ? update.entries[0]?.id : base.windowStart,
+    hasEarlier: update.replace ? update.hasEarlier : base.hasEarlier,
+    live: generation?.message,
+    running,
+    queue: update.queue,
+    retry:
+      generation?.retry === undefined
+        ? undefined
+        : { attempt: generation.attempt },
+    runEnded: !update.reset && (base.runEnded || base.running) && !running,
+    failure,
+    pastFailure,
+    seenSubmissions:
+      shown.length === 0
+        ? base.seenSubmissions
+        : [...base.seenSubmissions, ...new Set(shown)],
+  };
+}
+
+export function prependHistory(
   state: ChatState,
-  batch: readonly DeskEvent[],
+  before: EntryId,
+  history: ConversationHistory,
 ): ChatState {
-  return batch.reduce(applyEvent, state);
+  if (state.entries[0]?.id !== before) return state;
+  return {
+    ...state,
+    entries: [
+      ...history.entries.filter((entry) => entry.id < before),
+      ...state.entries,
+    ],
+    hasEarlier: history.hasEarlier,
+  };
 }
 
-export function applyEvent(state: ChatState, event: DeskEvent): ChatState {
-  switch (event.type) {
-    case "snapshot": {
-      const message = event.generation?.message;
-      return {
-        ...initialChatState,
-        loaded: true,
-        entries: [...event.entries],
-        live: message,
-        running: event.run !== undefined,
-        retry:
-          event.generation?.retry === undefined
-            ? undefined
-            : { attempt: event.generation.attempt },
-        queue: state.queue,
-      };
-    }
-    case "run_start":
-      return { ...state, running: true, failures: [], runEnded: false };
-    case "run_end":
-      return {
-        ...state,
-        running: false,
-        live: undefined,
-        retry: undefined,
-        runEnded: true,
-      };
-    case "message_start":
-      return event.message.role === "assistant"
-        ? { ...state, live: event.message, retry: undefined }
-        : state;
-    case "message_update":
-      return state.live === undefined
-        ? state
-        : { ...state, live: applyChanges(state.live, event.changes) };
-    case "message_end":
-      return {
-        ...state,
-        entries: [...state.entries, event.entry],
-        live: event.entry.kind === "pi.assistant" ? undefined : state.live,
-      };
-    case "entry_appended":
-      return { ...state, entries: [...state.entries, event.entry] };
-    case "auto_retry_start":
-      return {
-        ...state,
-        retry: { attempt: event.attempt },
-      };
-    case "auto_retry_end":
-      return { ...state, retry: undefined };
-    case "queue":
-      return { ...state, queue: event.items };
-    case "submission": {
-      const { record } = event;
-      const seenSubmissions = state.seenSubmissions.includes(record.id)
-        ? state.seenSubmissions
-        : [...state.seenSubmissions, record.id];
-      const failed =
-        record.type === "input" &&
-        record.status === "unanswered" &&
-        record.reason !== "aborted";
-      return {
-        ...state,
-        seenSubmissions,
-        failures: failed ? [...state.failures, record] : state.failures,
-      };
-    }
-    default:
-      return state;
-  }
+export function windowOffset(
+  state: ChatState,
+  messages: readonly ChatMessage[],
+): number {
+  const start = state.windowStart;
+  if (start === undefined) return 0;
+  const index = messages.findIndex((message) => {
+    const id = /^entry-(\d+)/.exec(message.key)?.[1];
+    return id === undefined || Number(id) >= start;
+  });
+  return index >= 0 ? index : messages.length;
 }
 
-function applyChanges(
-  message: AssistantMessage,
-  changes: readonly MessageChange[],
-): AssistantMessage {
-  let next = message;
-  for (const change of changes) {
-    if (change.type === "message") {
-      next = change.message;
-      continue;
-    }
-    const content = [...next.content];
-    switch (change.type) {
-      case "text_start":
-      case "thinking_start":
-      case "toolcall_start":
-      case "block":
-        content[change.contentIndex] = change.block;
-        break;
-      case "text_delta": {
-        const block = content[change.contentIndex];
-        if (block?.type === "text") {
-          content[change.contentIndex] = {
-            ...block,
-            text: block.text + change.delta,
-          };
-        }
-        break;
-      }
-      case "thinking_delta": {
-        const block = content[change.contentIndex];
-        if (block?.type === "thinking") {
-          content[change.contentIndex] = {
-            ...block,
-            thinking: block.thinking + change.delta,
-          };
-        }
-        break;
-      }
-      case "toolcall_delta":
-        break;
-    }
-    next = { ...next, content };
-  }
-  return next;
+export function deskMessageIds(entries: readonly EntryRecord[]): string[] {
+  return entries.flatMap((entry) => {
+    if (entry.kind !== DESK_MESSAGE_KIND) return [];
+    const id = DeskMessageData.safeParse(entry.data).data?.id;
+    return id === undefined ? [] : [id];
+  });
 }
 
 /** One message as the chat shows it. */

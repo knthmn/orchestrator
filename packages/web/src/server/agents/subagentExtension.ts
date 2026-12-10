@@ -1,5 +1,5 @@
-import type { Context } from "@earendil-works/chord";
-import { type AssistantMessage, Type } from "@earendil-works/pi-ai";
+import type { Context } from "@earendil-works/chord/context";
+import type { AssistantMessage } from "@earendil-works/pi-ai";
 import {
   AssistantEntry,
   configure,
@@ -18,6 +18,7 @@ import {
   type ToolExecutionResult,
   type ToolRegistration,
 } from "@earendil-works/pi-durable";
+import { Type } from "typebox";
 
 import { contentText } from "@/definitions/agentSession.defn";
 import { ModelTierName } from "@/definitions/modelTier.defn";

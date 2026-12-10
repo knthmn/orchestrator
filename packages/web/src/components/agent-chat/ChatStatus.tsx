@@ -22,11 +22,11 @@ export function ChatStatus({
   const ended =
     state.runEnded &&
     !state.running &&
-    state.failures.length === 0 &&
+    state.failure === undefined &&
     lastMessage?.role === "assistant"
       ? lastMessage.status
       : undefined;
-  const failure = state.failures.at(-1);
+  const { failure } = state;
   const retryAttempt = state.retry?.attempt;
   return (
     <>

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { type EntryId, ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
+import { commitWrites } from "@earendil-works/pi-durable/testing";
 import { sql } from "drizzle-orm";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 
@@ -91,7 +92,7 @@ describe("DurableStorageService", () => {
 
     await terminateLockConnection(database, first);
     await expect
-      .poll(() => first.commit([], context).then(() => "", String))
+      .poll(() => commitWrites(first, [], context).then(() => "", String))
       .toContain("The lock on the durable session was lost");
     await expect(entryTexts(first)).rejects.toThrow(
       "The lock on the durable session was lost",
@@ -99,7 +100,7 @@ describe("DurableStorageService", () => {
     const second = await openStorage(newService(), sessionId);
 
     expect(await entryTexts(second)).toEqual(["one", "two"]);
-    expect(await second.commit([], context)).toBeGreaterThan(0);
+    expect(await commitWrites(second, [], context)).toBeGreaterThan(0);
   });
 
   it("opens a session once when two opens race in one process", async () => {
@@ -152,7 +153,7 @@ describe("DurableStorageService", () => {
     await failed;
 
     const reopened = (await service.open(sessionId))._unsafeUnwrap();
-    expect(await reopened.commit([], context)).toBeGreaterThan(0);
+    expect(await commitWrites(reopened, [], context)).toBeGreaterThan(0);
   });
 
   it("reopens a session with its entries and IDs above every minted ID", async () => {
@@ -180,10 +181,10 @@ describe("DurableStorageService", () => {
 
     const current = await openStorage(newService(), sessionId);
 
-    await expect(stale.commit([], context)).rejects.toThrow(
+    await expect(commitWrites(stale, [], context)).rejects.toThrow(
       "was opened by another storage",
     );
-    expect(await current.commit([], context)).toBeGreaterThan(0);
+    expect(await commitWrites(current, [], context)).toBeGreaterThan(0);
   });
 
   it("opens a session again after its storage closes", async () => {
@@ -203,7 +204,7 @@ describe("DurableStorageService", () => {
     const lost = await openStorage(service, sessionId);
     await terminateLockConnection(database, lost);
     await expect
-      .poll(() => lost.commit([], context).then(() => "", String))
+      .poll(() => commitWrites(lost, [], context).then(() => "", String))
       .toContain("The lock on the durable session was lost");
 
     const reopened = await service.open(sessionId);
@@ -220,13 +221,15 @@ describe("DurableStorageService", () => {
 });
 
 async function commitEntries(storage: PostgresDurableStorage, texts: string[]) {
-  await storage.commit(
+  await commitWrites(
+    storage,
     [{ type: "conversation", value: { id: ROOT_CONVERSATION_ID } }],
     context,
   );
   for (const text of texts) {
     const id = await storage.mintId<EntryId>();
-    await storage.commit(
+    await commitWrites(
+      storage,
       [
         {
           type: "entry",

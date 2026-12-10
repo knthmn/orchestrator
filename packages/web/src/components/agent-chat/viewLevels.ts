@@ -58,6 +58,7 @@ export function viewRows(
   messages: readonly ChatMessage[],
   level: ViewLevel,
   running: boolean,
+  keyOffset = 0,
 ): ViewRow[] {
   const rows: ViewRow[] = [];
   let hidden: FoldMember[] = [];
@@ -72,7 +73,7 @@ export function viewRows(
       flush(false);
       rows.push({
         type: "message",
-        key: messageKey(index),
+        key: messageKey(index - keyOffset),
         index,
         message: level === "all" ? message : withoutThinking(message),
       });

@@ -1,5 +1,4 @@
-import type { Context } from "@earendil-works/chord";
-import { Type } from "@earendil-works/pi-ai";
+import type { Context } from "@earendil-works/chord/context";
 import {
   defineExtension,
   defineTool,
@@ -11,6 +10,7 @@ import {
   wrapTool,
 } from "@earendil-works/pi-durable";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
+import { Type } from "typebox";
 
 import {
   SECRET_DESCRIPTION_MAX_LENGTH,
@@ -373,22 +373,23 @@ export function createSecretsExtensions(
   );
 
   const bashWrap = (tool: ToolRegistration): ToolRegistration => {
-    const properties = (
-      tool.parameters as unknown as { properties: Record<string, never> }
-    ).properties;
+    const schema = tool.parameters as unknown as {
+      properties: Record<string, unknown>;
+    };
     return {
       ...tool,
       description: `${tool.description} To give the command secrets, map environment variable names to secret keys in secrets.`,
-      parameters: Type.Object({
-        ...properties,
-        secrets: Type.Optional(
-          Type.Record(Type.String(), Type.String(), {
+      parameters: {
+        ...schema,
+        properties: {
+          ...schema.properties,
+          secrets: Type.Record(Type.String(), Type.String(), {
             maxProperties: BINDINGS_MAX,
             description:
               'Environment variables from secret keys, such as {"GH_TOKEN": "github"}.',
           }),
-        ),
-      }),
+        },
+      },
       execute: async (args, api, context) => {
         const { secrets: bindings, ...rest } = args as {
           secrets?: Record<string, string>;

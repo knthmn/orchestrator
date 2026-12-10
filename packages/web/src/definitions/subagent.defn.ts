@@ -37,3 +37,8 @@ export const SubagentRef = z.object({
   conversationId: z.number().int().positive(),
 });
 export type SubagentRef = z.infer<typeof SubagentRef>;
+
+export const SubagentHistoryInput = SubagentRef.extend({
+  before: z.number().int().positive(),
+});
+export type SubagentHistoryInput = z.infer<typeof SubagentHistoryInput>;

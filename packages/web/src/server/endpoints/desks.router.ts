@@ -1,14 +1,20 @@
 import { eventIterator } from "@orpc/server";
 
+import { ConversationHistory } from "@/definitions/agentSession.defn";
 import { AttentionDto, AttentionListDto } from "@/definitions/attention.defn";
 import {
-  DeskEventBatch,
+  DeskHistoryInput,
   DeskRef,
   DeskSendDto,
   DeskSendInput,
   DeskStopDto,
+  DeskUpdate,
 } from "@/definitions/desk.defn";
-import { SubagentListDto, SubagentRef } from "@/definitions/subagent.defn";
+import {
+  SubagentHistoryInput,
+  SubagentListDto,
+  SubagentRef,
+} from "@/definitions/subagent.defn";
 import {
   authenticatedProcedure,
   sessionErrors,
@@ -66,16 +72,26 @@ export const desksRouter = {
       if (agent.isErr()) throw errors.AGENT_NOT_FOUND();
       return (await context.cradle.attention.get(input.agentId)) ?? null;
     }),
-  events: authenticatedProcedure
+  updates: authenticatedProcedure
     .errors(deskErrors)
     .input(DeskRef)
-    .output(eventIterator(DeskEventBatch))
+    .output(eventIterator(DeskUpdate))
     .handler(async function* ({ context, input, errors, signal }) {
       yield* unwrapOrThrowORPC(
-        await context.cradle.desks.events(input.agentId, signal),
+        await context.cradle.desks.updates(input.agentId, signal),
         errors,
       );
     }),
+  history: authenticatedProcedure
+    .errors(deskErrors)
+    .input(DeskHistoryInput)
+    .output(ConversationHistory)
+    .handler(async ({ context, input, errors }) =>
+      unwrapOrThrowORPC(
+        await context.cradle.desks.history(input.agentId, input.before),
+        errors,
+      ),
+    ),
   subagents: authenticatedProcedure
     .errors(deskErrors)
     .input(DeskRef)
@@ -86,13 +102,13 @@ export const desksRouter = {
         errors,
       ),
     })),
-  subagentEvents: authenticatedProcedure
+  subagentUpdates: authenticatedProcedure
     .errors(subagentErrors)
     .input(SubagentRef)
-    .output(eventIterator(DeskEventBatch))
+    .output(eventIterator(DeskUpdate))
     .handler(async function* ({ context, input, errors, signal }) {
       yield* unwrapOrThrowORPC(
-        await context.cradle.desks.subagentEvents(
+        await context.cradle.desks.subagentUpdates(
           input.agentId,
           input.conversationId,
           signal,
@@ -100,6 +116,20 @@ export const desksRouter = {
         errors,
       );
     }),
+  subagentHistory: authenticatedProcedure
+    .errors(subagentErrors)
+    .input(SubagentHistoryInput)
+    .output(ConversationHistory)
+    .handler(async ({ context, input, errors }) =>
+      unwrapOrThrowORPC(
+        await context.cradle.desks.subagentHistory(
+          input.agentId,
+          input.conversationId,
+          input.before,
+        ),
+        errors,
+      ),
+    ),
   stopSubagent: authenticatedProcedure
     .errors(subagentErrors)
     .input(SubagentRef)

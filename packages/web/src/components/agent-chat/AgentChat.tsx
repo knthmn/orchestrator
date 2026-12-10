@@ -58,7 +58,7 @@ import { orpc } from "@/lib/orpc";
 import { ComposerAttachments } from "./Attachments";
 import { AttentionBanner } from "./AttentionBanner";
 import { ChatScroller, type ChatScrollerRow } from "./ChatScroller";
-import { chatMessages } from "./chatState";
+import { chatMessages, windowOffset } from "./chatState";
 import { ChatStatus } from "./ChatStatus";
 import { useSenderName } from "./QuotedMessages";
 import { useLeveledRows } from "./useLeveledRows";
@@ -90,7 +90,7 @@ export function AgentChat({
   const [stopping, setStopping] = useState(false);
   const [stopFailed, setStopFailed] = useState(false);
   const queryClient = useQueryClient();
-  const entryCount = chat.state.entries.length;
+  const newestEntry = chat.state.entries.at(-1)?.id;
   useEffect(() => {
     void queryClient.invalidateQueries({
       queryKey: orpc.desks.subagents.queryKey({ input: { agentId } }),
@@ -98,7 +98,7 @@ export function AgentChat({
     void queryClient.invalidateQueries({
       queryKey: orpc.desks.agentAttention.queryKey({ input: { agentId } }),
     });
-  }, [entryCount, agentId, queryClient]);
+  }, [newestEntry, agentId, queryClient]);
 
   const send = (delivery: DeskDelivery) => {
     const text = draft.trim();
@@ -183,6 +183,7 @@ export function AgentChat({
     level: view.level,
     running: chat.state.running,
     agentLabel: agentName,
+    keyOffset: windowOffset(chat.state, messages),
   });
   const rows: ChatScrollerRow[] = [
     ...leveledRows,
@@ -225,6 +226,14 @@ export function AgentChat({
         label={t`Conversation`}
         rows={rows}
         anchor={anchor}
+        earlier={
+          chat.state.hasEarlier
+            ? {
+                key: String(chat.state.entries[0]?.id),
+                load: chat.loadEarlier,
+              }
+            : undefined
+        }
         empty={
           empty ? (
             <p className="text-muted-foreground">
