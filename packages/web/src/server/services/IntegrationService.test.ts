@@ -1305,6 +1305,34 @@ describe("IntegrationService", () => {
     );
   });
 
+  it("lists people with their accounts for mentions", async () => {
+    const cradle = newProcess();
+    const { lead, root } = await setup(cradle);
+    await secret(cradle, "fake-org", "org-token");
+    (
+      await cradle.integrations.create({
+        scopeId: root.id,
+        kind: "fake",
+        credentialKey: "fake-org",
+      })
+    )._unsafeUnwrap();
+    (await identify(cradle, "ann-fake"))._unsafeUnwrap();
+    (await identify(cradle, "ann-other", "fake"))._unsafeUnwrap();
+
+    script.set("people", [{ name: "list_people", arguments: {} }]);
+    await ask(cradle, lead.id, "people");
+
+    expect(JSON.parse(lastToolResult(endpoint.bodies.at(-1)) ?? "[]")).toEqual([
+      {
+        name: "Ann",
+        accounts: [
+          { kind: "fake", id: "ann-fake" },
+          { kind: "fake", id: "ann-other" },
+        ],
+      },
+    ]);
+  });
+
   it("offers integration tools only where an integration resolves", async () => {
     const cradle = newProcess();
     const { lead, team, dev } = await setup(cradle);

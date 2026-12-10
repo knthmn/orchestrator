@@ -41,6 +41,7 @@ An integration connects a scope to an outside service, such as [Notion](notion.m
 
 - Each tool of a kind is an agent tool named `<kind>_<tool>`. Only agents that have an integration of that kind get it.
 - `async function call(args, ctx)` gets `args` from the tool's parameters. The server fills `ctx`, and the model cannot change it: `credential`, `sender` (`{ name, actingFor? }` of the calling agent) and `own(ref)`.
+- A tool can declare file arguments, such as `images`. The model passes paths in its machine, and the server replaces them with `{ name, type, bytes }` read from the agent's `/work` or `/attachments` before the call. See [Notion](notion.md#images).
 - The kind writes attribution where it fits, for example `[Web Dev]` before a comment. A page edit gets none.
 - `ctx.own(ref)` records the calling agent as the owner of the object, with the time, unless another active agent owns it.
 - Tool calls stay in the agent's tool call log.
@@ -75,4 +76,5 @@ Agents that have an integration get these tools. Subagents do not.
 - `claim_object` records ownership of an object the agent created outside the integration tools, for example a PR opened with `gh`. It refuses an object that another active agent owns. It refuses a reference that does not match the form the kind declares, since events would never match it.
 - `hand_over_object` passes an object to another agent in the owner's scope. The owner can call it, and so can an agent that manages the owner's scope. It refuses agents in other scopes and agents that use a different integration of the kind.
 - `list_objects` lists the objects the agent owns.
+- `list_people` lists the people of Settings > Integrations > People, with their accounts per kind, such as their Notion user ID. Agents use it to mention a person.
 - `create_agent` takes `objects`, so the new agent starts with those objects, under the same rules.

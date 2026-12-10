@@ -34,6 +34,7 @@ export type ResetResult = "reset" | "busy";
 
 export interface Runner {
   env(owner: string, cwd: string): ExecutionEnv;
+  workFolder(owner: string): string;
   setSharedMount(guestPath: string, mount: SharedMount): void;
   stop(owner: string): Promise<void>;
   reset(owner: string, options: { deleteWork: boolean }): Promise<ResetResult>;

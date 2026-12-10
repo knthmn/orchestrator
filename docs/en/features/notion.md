@@ -35,9 +35,19 @@ The `notion` kind reads and writes pages and comments with the token of an inter
 Tools accept `page:` and `discussion:` references, IDs and Notion URLs. The token stays in the server.
 
 - `notion_comment` comments on a page, which starts a discussion, or replies in a discussion. The agent then owns the discussion, unless another active agent owns it. The tool writes the agent's name in brackets, such as `[Web Dev]`, before the text and drops the same prefix if the model added it, so agent instructions should not ask for a name prefix.
-- `notion_create_page` creates a page under a page or in a data source. The agent owns the page.
+  - **Text:** `body` supports `**bold**`, `*italic*`, `` `code` `` and `[links](https://…)`. The tool sends it as Notion rich text.
+  - **Mentions:** `<@notion-user-id>` anywhere in `body` mentions that person, for example `<@aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee>`. `list_people` gives the IDs. A mention that is not a Notion ID fails the call.
+  - **Images:** `images` attaches up to 3 images to the comment.
+- `notion_add_images` appends up to 5 images to a page, optionally under a heading and a line of text, for example one section of UI mockups.
+- `notion_create_page` creates a page under a page or in a data source. The agent owns the page. `position: "top"` puts a subpage at the top of its parent page instead of the end.
 - `notion_update_page` edits a page's Markdown by search-and-replace or full replace.
 - `notion_set_properties` sets page properties.
 - `notion_read_page` returns properties and Markdown, cut at 100,000 characters.
 - `notion_list_comments` lists comments.
 - `notion_search` searches Notion.
+
+## Images
+
+- `images` takes paths in the agent's machine under `/work` or `/attachments`. The server reads the files from the agent's folders and gives the tool their content, so a tool never sees other files. Symbolic links that point outside the folder are refused.
+- Each image is a PNG, JPEG, GIF or WebP file of at most 5 MB, the limit of Notion's single-part upload. The server checks the file's content, not its name.
+- A path outside the folders, a missing file, another type, a larger file or too many files fails the call before anything is posted.

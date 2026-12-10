@@ -119,8 +119,38 @@ export function createObjectsExtension(deps: Deps): Extension {
     },
   });
 
+  const listPeople = defineTool({
+    name: "list_people",
+    description:
+      "List the people of Settings > Integrations > People: each person's name and their accounts in outside services, such as their Notion user ID. Use an ID to mention the person, for example <@id> in notion_comment.",
+    parameters: Type.Object({}),
+    replay: "safe",
+    execute: async () => {
+      const people = new Map<
+        string,
+        {
+          name: string;
+          accounts: { kind: string; id: string; handle?: string }[];
+        }
+      >();
+      for (const identity of await deps.integrations.identities()) {
+        const person = people.get(identity.user.id) ?? {
+          name: identity.user.name,
+          accounts: [],
+        };
+        person.accounts.push({
+          kind: identity.kind,
+          id: identity.externalUserId,
+          ...(identity.handle === null ? {} : { handle: identity.handle }),
+        });
+        people.set(identity.user.id, person);
+      }
+      return json([...people.values()]);
+    },
+  });
+
   return defineExtension({
     name: "integration-objects",
-    tools: [claimObject, handOverObject, listObjects],
+    tools: [claimObject, handOverObject, listObjects, listPeople],
   });
 }

@@ -76,6 +76,10 @@ export class GondolinRunner implements Runner {
     return machineEnv(machine, connection, `machine:${owner}`, cwd);
   }
 
+  public workFolder(owner: string): string {
+    return ownerPaths(this.deps.paths, owner).work;
+  }
+
   public setSharedMount(guestPath: string, mount: SharedMount): void {
     this.#sharedMounts.set(guestPath, mount);
   }

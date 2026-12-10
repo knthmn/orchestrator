@@ -22,6 +22,7 @@ export type OutboundToolSpec = {
   description: string;
   parameters: TSchema;
   source: string;
+  files?: Readonly<Record<string, number>>;
 };
 
 export type IntegrationKind = {

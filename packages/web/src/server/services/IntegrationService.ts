@@ -46,6 +46,7 @@ import {
   type Route,
   routeEvent,
 } from "@/server/integrations/routing";
+import { readToolFile, type ToolFile } from "@/server/integrations/toolFiles";
 import type { AgentRow } from "@/server/services/AgentService";
 import {
   type TriggerIntegration,
@@ -68,6 +69,8 @@ type Deps = Pick<
   | "desks"
   | "integrationKinds"
   | "logger"
+  | "runner"
+  | "attachments"
 >;
 
 export type IntegrationRow = typeof integrationTable.$inferSelect;
@@ -589,12 +592,14 @@ export class IntegrationService {
         `Your scope has no ${kind.name} integration. Ask the user to add one.`,
       );
     }
+    const files = await this.#readFiles(agent, tool.files ?? {}, args);
+    if (typeof files === "string") return err(files);
     const credential = await this.credential(integration);
     if (credential.isErr()) return err(credential.error);
     const redact = (text: string) => this.deps.secrets.redactor.redact(text);
     const outcome = await callTool(
       tool.source,
-      args,
+      { ...args, ...files },
       {
         credential: credential.value.token,
         sender: { name: agent.name },
@@ -632,6 +637,39 @@ export class IntegrationService {
       redact(JSON.stringify(outcome.value.result ?? null)),
     ) as unknown;
     return ok({ result, owned });
+  }
+
+  async #readFiles(
+    agent: AgentRow,
+    spec: Readonly<Record<string, number>>,
+    args: Record<string, unknown>,
+  ): Promise<Record<string, ToolFile[]> | string> {
+    const folders = {
+      work: this.deps.runner.workFolder(agent.id),
+      attachments: this.deps.attachments.hostDir,
+    };
+    const read: Record<string, ToolFile[]> = {};
+    for (const [name, max] of Object.entries(spec)) {
+      const paths = args[name];
+      if (paths === undefined) continue;
+      if (
+        !Array.isArray(paths) ||
+        !paths.every((path): path is string => typeof path === "string")
+      ) {
+        return `${name} must be a list of file paths.`;
+      }
+      if (paths.length > max) {
+        return `${name} takes at most ${String(max)} files.`;
+      }
+      const files: ToolFile[] = [];
+      for (const path of paths) {
+        const file = await readToolFile(path, folders);
+        if (typeof file === "string") return file;
+        files.push(file);
+      }
+      read[name] = files;
+    }
+    return read;
   }
 
   async claim(

@@ -1,4 +1,6 @@
 import { createHmac } from "node:crypto";
+import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 
 import { asValue } from "awilix";
 import { and, asc, eq, isNotNull } from "drizzle-orm";
@@ -16,10 +18,15 @@ import { deskMessageTable } from "@/server/database/message.schema";
 import { scopeTable } from "@/server/database/scope.schema";
 import { secretTable } from "@/server/database/secret.schema";
 import { triggerTable } from "@/server/database/trigger.schema";
+import { AGENT_WORK_PATH } from "@/server/machines/Runner";
 import { newAgentProcess } from "@/server/testAgents";
 import { rootDefaultAgent, useTestDependencies } from "@/server/testUtils";
 
 import { NOTION_PAGE_MARKDOWN_MAX, notionKind } from "./notionKind";
+
+const PNG = Uint8Array.from([
+  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0,
+]);
 
 const BOT = "bbbbbbbb-0000-0000-0000-000000000000";
 const ANN = "aaaaaaaa-0000-0000-0000-000000000000";
@@ -44,9 +51,11 @@ describe("notion integration", () => {
   let comments: Record<string, unknown> = {};
   let markdown = "# Plan";
   let parents: Record<string, unknown> = {};
+  let uploads = 0;
 
   afterEach(async () => {
     calls.length = 0;
+    uploads = 0;
     comments = {};
     parents = {};
     markdown = "# Plan";
@@ -73,6 +82,25 @@ describe("notion integration", () => {
     const url = new URL(input instanceof Request ? input.url : input);
     const method = init?.method ?? "GET";
     const path = url.pathname.replace(/^\/v1/, "") + url.search;
+    if (path.endsWith("/send")) {
+      return new Response(init?.body as BodyInit, {
+        headers: init?.headers ?? {},
+      })
+        .formData()
+        .then(async (form) => {
+          const file = form.get("file") as File;
+          calls.push({
+            method,
+            path,
+            body: {
+              name: file.name,
+              type: file.type,
+              bytes: [...new Uint8Array(await file.arrayBuffer())],
+            },
+          });
+          return Response.json({ status: "uploaded" });
+        });
+    }
     const body =
       init?.body == null
         ? undefined
@@ -91,6 +119,13 @@ describe("notion integration", () => {
       return comment === undefined
         ? json({ message: "not found" }, 404)
         : json(comment);
+    }
+    if (method === "POST" && path === "/file_uploads") {
+      uploads += 1;
+      return json({ id: `upload-${String(uploads)}`, status: "pending" });
+    }
+    if (method === "POST" && /^\/file_uploads\/[^/]+\/send$/.test(path)) {
+      return json({ status: "uploaded" });
     }
     if (method === "POST" && path === "/comments") {
       const request = body as { discussion_id?: string };
@@ -407,8 +442,7 @@ describe("notion integration", () => {
     });
     expect(calls.at(-1)?.body).toEqual({
       parent: { page_id: PAGE },
-      markdown: "[Dev] Thanks",
-      markdown_version: "v2",
+      rich_text: [{ type: "text", text: { content: "[Dev] Thanks" } }],
     });
     await cradle.integrations.callTool(lead, "notion", "comment", {
       discussion: `discussion:${NEW_DISCUSSION}`,
@@ -416,8 +450,7 @@ describe("notion integration", () => {
     });
     expect(calls.at(-1)?.body).toEqual({
       discussion_id: NEW_DISCUSSION,
-      markdown: "[Lead] Agreed",
-      markdown_version: "v2",
+      rich_text: [{ type: "text", text: { content: "[Lead] Agreed" } }],
     });
     expect(
       await cradle.database
@@ -592,6 +625,160 @@ describe("notion integration", () => {
       },
     );
     expect(after._unsafeUnwrap().owned).toEqual([`discussion:${DISCUSSION}`]);
+  });
+
+  it("mentions people inline, attaches images and adds them to pages", async () => {
+    const cradle = newProcess();
+    const { dev } = await setup(cradle);
+    const work = cradle.runner.workFolder(dev.id);
+    mkdirSync(join(work, "shots"), { recursive: true });
+    writeFileSync(join(work, "shots", "a.jpg"), PNG);
+    const attached = join(cradle.attachments.hostDir, "att-1");
+    mkdirSync(attached, { recursive: true });
+    writeFileSync(join(attached, "photo.png"), PNG);
+    writeFileSync(join(work, "notes.txt"), "not an image");
+    symlinkSync("/etc/hostname", join(work, "escape.png"));
+    const shot = `${AGENT_WORK_PATH}/shots/a.jpg`;
+
+    const posted = await cradle.integrations.callTool(
+      dev,
+      "notion",
+      "comment",
+      {
+        page: PAGE,
+        body: `Ready **now** <@${ANN}> see [plan](https://example.com/plan)`,
+        images: [shot, "/attachments/att-1/photo.png"],
+      },
+    );
+    expect(posted._unsafeUnwrap()).toMatchObject({
+      owned: [`discussion:${NEW_DISCUSSION}`],
+      result: { images: 2 },
+    });
+    expect(
+      calls
+        .filter((call) => call.path.endsWith("/send"))
+        .map((call) => call.body),
+    ).toEqual([
+      { name: "a.png", type: "image/png", bytes: [...PNG] },
+      { name: "photo.png", type: "image/png", bytes: [...PNG] },
+    ]);
+    expect(
+      calls
+        .filter((call) => call.path === "/file_uploads")
+        .map((call) => call.body),
+    ).toEqual([
+      { mode: "single_part", filename: "a.png", content_type: "image/png" },
+      { mode: "single_part", filename: "photo.png", content_type: "image/png" },
+    ]);
+    expect(calls.at(-1)?.body).toEqual({
+      parent: { page_id: PAGE },
+      rich_text: [
+        { type: "text", text: { content: "[Dev] Ready " } },
+        {
+          type: "text",
+          text: { content: "now" },
+          annotations: { bold: true },
+        },
+        { type: "text", text: { content: " " } },
+        { type: "mention", mention: { type: "user", user: { id: ANN } } },
+        { type: "text", text: { content: " see " } },
+        {
+          type: "text",
+          text: {
+            content: "plan",
+            link: { url: "https://example.com/plan" },
+          },
+        },
+      ],
+      attachments: [
+        { type: "file_upload", file_upload_id: "upload-1" },
+        { type: "file_upload", file_upload_id: "upload-2" },
+      ],
+    });
+
+    const sent = calls.length;
+    for (const [images, error] of [
+      [["/etc/hostname"], "is not under /work or /attachments"],
+      [[`${AGENT_WORK_PATH}/../../etc/hostname`], "is not under /work"],
+      [[`${AGENT_WORK_PATH}/escape.png`], "is not under /work"],
+      [[`${AGENT_WORK_PATH}/missing.png`], "does not exist"],
+      [[`${AGENT_WORK_PATH}/notes.txt`], "is not a PNG, JPEG, GIF or WebP"],
+      [[shot, shot, shot, shot], "takes at most 3 files"],
+    ] as const) {
+      const refused = await cradle.integrations.callTool(
+        dev,
+        "notion",
+        "comment",
+        { page: PAGE, body: "Look", images: [...images] },
+      );
+      expect(refused._unsafeUnwrapErr()).toContain(error);
+    }
+    const badMention = await cradle.integrations.callTool(
+      dev,
+      "notion",
+      "comment",
+      { page: PAGE, body: `Hi <@page:${ANN}>` },
+    );
+    expect(badMention._unsafeUnwrapErr()).toContain("is not a mention");
+    expect(
+      calls.slice(sent).filter((call) => call.path === "/comments"),
+    ).toEqual([]);
+
+    const added = await cradle.integrations.callTool(
+      dev,
+      "notion",
+      "add_images",
+      {
+        page: `page:${PAGE}`,
+        images: [shot, shot],
+        heading: "Option A (recommended)",
+        text: "Fewer clicks",
+      },
+    );
+    expect(added._unsafeUnwrap().result).toEqual({
+      page: `page:${PAGE}`,
+      images: 2,
+    });
+    expect(calls.at(-1)).toEqual({
+      method: "PATCH",
+      path: `/blocks/${PAGE}/children`,
+      body: {
+        children: [
+          {
+            type: "heading_3",
+            heading_3: {
+              rich_text: [
+                { type: "text", text: { content: "Option A (recommended)" } },
+              ],
+            },
+          },
+          {
+            type: "paragraph",
+            paragraph: {
+              rich_text: [{ type: "text", text: { content: "Fewer clicks" } }],
+            },
+          },
+          {
+            type: "image",
+            image: { type: "file_upload", file_upload: { id: "upload-3" } },
+          },
+          {
+            type: "image",
+            image: { type: "file_upload", file_upload: { id: "upload-4" } },
+          },
+        ],
+      },
+    });
+
+    await cradle.integrations.callTool(dev, "notion", "create_page", {
+      parent: PAGE,
+      title: "UI Mockups",
+      position: "top",
+    });
+    expect(calls.at(-1)?.body).toMatchObject({
+      parent: { page_id: PAGE },
+      position: { type: "page_start" },
+    });
   });
 
   it("reads and edits pages", async () => {

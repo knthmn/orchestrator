@@ -5,6 +5,8 @@ import type { IntegrationKind } from "@/server/integrations/kinds";
 
 const NOTION_VERSION = "2026-03-11";
 export const NOTION_PAGE_MARKDOWN_MAX = 100_000;
+export const NOTION_COMMENT_IMAGES_MAX = 3;
+export const NOTION_PAGE_IMAGES_MAX = 5;
 
 const HELPERS = String.raw`
 const NOTION_VERSION = "${NOTION_VERSION}";
@@ -38,6 +40,64 @@ async function api(token, method, path, body) {
     throw error;
   }
   return data;
+}
+
+function inlineRichText(text) {
+  const out = [];
+  const pattern = /<@([^>]*)>|\*\*([^*]+)\*\*|\*([^*\s][^*]*)\*|\x60([^\x60]+)\x60|\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g;
+  let last = 0;
+  const plain = (content, extra = {}) => {
+    for (let index = 0; index < content.length; index += 1900) {
+      out.push({
+        type: "text",
+        text: { content: content.slice(index, index + 1900), ...(extra.link ? { link: extra.link } : {}) },
+        ...(extra.annotations ? { annotations: extra.annotations } : {}),
+      });
+    }
+  };
+  for (const match of text.matchAll(pattern)) {
+    if (match.index > last) plain(text.slice(last, match.index));
+    last = match.index + match[0].length;
+    if (match[1] !== undefined) {
+      if (!/^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{32})$/i.test(match[1])) {
+        throw new Error("<@" + match[1] + "> is not a mention. Write <@notion-user-id> with the person's Notion user ID from list_people.");
+      }
+      out.push({ type: "mention", mention: { type: "user", user: { id: notionId(match[1], "mentioned user") } } });
+    } else if (match[2] !== undefined) {
+      plain(match[2], { annotations: { bold: true } });
+    } else if (match[3] !== undefined) {
+      plain(match[3], { annotations: { italic: true } });
+    } else if (match[4] !== undefined) {
+      plain(match[4], { annotations: { code: true } });
+    } else {
+      plain(match[5], { link: { url: match[6] } });
+    }
+  }
+  if (last < text.length) plain(text.slice(last));
+  if (out.length > 100) throw new Error("The text has too many mentions, links or formatted parts. Notion allows at most 100.");
+  return out;
+}
+
+async function uploadFile(token, file) {
+  const created = await api(token, "POST", "/file_uploads", { mode: "single_part", filename: file.name, content_type: file.type });
+  const boundary = "notionupload" + Math.random().toString(16).slice(2);
+  const encoder = new TextEncoder();
+  const safeName = file.name.replace(/["\r\n\\]/g, "_");
+  const head = encoder.encode("--" + boundary + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"" + safeName + "\"\r\nContent-Type: " + file.type + "\r\n\r\n");
+  const tail = encoder.encode("\r\n--" + boundary + "--\r\n");
+  const body = new Uint8Array(head.length + file.bytes.length + tail.length);
+  body.set(head, 0);
+  body.set(file.bytes, head.length);
+  body.set(tail, head.length + file.bytes.length);
+  const response = await fetch("https://api.notion.com/v1/file_uploads/" + created.id + "/send", {
+    method: "POST",
+    headers: { authorization: "Bearer " + token, "notion-version": NOTION_VERSION, "content-type": "multipart/form-data; boundary=" + boundary },
+    body,
+  });
+  if (!response.ok) {
+    throw new Error("Notion answered " + response.status + " to the upload of " + file.name + ": " + (await response.text()).slice(0, 500));
+  }
+  return created.id;
 }
 
 function plainText(richText) {
@@ -245,7 +305,7 @@ export const notionKind: IntegrationKind = {
     {
       name: "comment",
       description:
-        "Comment on a Notion page, or reply in a discussion. You own the discussion afterwards, so replies to it wake you, unless another active agent owns it. Give exactly one of page or discussion.",
+        "Comment on a Notion page, or reply in a discussion. You own the discussion afterwards, so replies to it wake you, unless another active agent owns it. Give exactly one of page or discussion. Mention a person anywhere in body as <@notion-user-id>; list_people gives the IDs.",
       parameters: Type.Object({
         page: Type.Optional(PAGE_PARAM),
         discussion: Type.Optional(
@@ -256,27 +316,72 @@ export const notionKind: IntegrationKind = {
         ),
         body: Type.String({
           description:
-            "The comment. Markdown with inline formatting and links only.",
+            "The comment: text with **bold**, *italic*, `code`, [links](https://…) and mentions such as <@aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee>.",
         }),
+        images: Type.Optional(
+          Type.Array(Type.String(), {
+            maxItems: NOTION_COMMENT_IMAGES_MAX,
+            description:
+              "Paths of images in your machine, under /work or /attachments, to attach to the comment: PNG, JPEG, GIF or WebP, at most 5 MB each.",
+          }),
+        ),
       }),
+      files: { images: NOTION_COMMENT_IMAGES_MAX },
       source: tool(String.raw`
 async function call(args, ctx) {
   const onPage = args.page !== undefined;
   if (onPage === (args.discussion !== undefined)) throw new Error("Give exactly one of page or discussion.");
   const own = "[" + ctx.sender.name + "]";
+  const images = args.images ?? [];
   let text = String(args.body).trim();
   while (text.startsWith(own)) text = text.slice(own.length).trimStart();
-  if (text === "") throw new Error("The comment is empty.");
-  const markdown = ctx.sender.actingFor ? text + "\n\n(via assistant)" : own + " " + text;
+  if (text === "" && images.length === 0) throw new Error("The comment is empty.");
+  const richText = inlineRichText(ctx.sender.actingFor ? text + "\n\n(via assistant)" : own + " " + text);
   const target = onPage ? { parent: { page_id: notionId(args.page, "page") } } : { discussion_id: notionId(args.discussion, "discussion") };
-  const comment = await api(ctx.credential, "POST", "/comments", { ...target, markdown, markdown_version: "v2" });
+  const attachments = [];
+  for (const file of images) attachments.push({ type: "file_upload", file_upload_id: await uploadFile(ctx.credential, file) });
+  const comment = await api(ctx.credential, "POST", "/comments", { ...target, rich_text: richText, ...(attachments.length === 0 ? {} : { attachments }) });
   const discussion = "discussion:" + notionId(comment.discussion_id, "discussion");
   ctx.own(discussion);
   return {
     comment: comment.id,
     discussion,
     ...(comment.parent?.page_id ? { page: "page:" + comment.parent.page_id } : {}),
+    ...(attachments.length === 0 ? {} : { images: attachments.length }),
   };
+}`),
+    },
+    {
+      name: "add_images",
+      description:
+        "Append images to a Notion page, optionally under a heading and a line of text, for example one section of UI mockups.",
+      parameters: Type.Object({
+        page: PAGE_PARAM,
+        images: Type.Array(Type.String(), {
+          minItems: 1,
+          maxItems: NOTION_PAGE_IMAGES_MAX,
+          description:
+            "Paths of images in your machine, under /work or /attachments: PNG, JPEG, GIF or WebP, at most 5 MB each.",
+        }),
+        heading: Type.Optional(
+          Type.String({ description: "A heading above the images." }),
+        ),
+        text: Type.Optional(
+          Type.String({ description: "A line of text above the images." }),
+        ),
+      }),
+      files: { images: NOTION_PAGE_IMAGES_MAX },
+      source: tool(String.raw`
+async function call(args, ctx) {
+  const pageId = notionId(args.page, "page");
+  const blocks = [];
+  if (args.heading) blocks.push({ type: "heading_3", heading_3: { rich_text: inlineRichText(String(args.heading)) } });
+  if (args.text) blocks.push({ type: "paragraph", paragraph: { rich_text: inlineRichText(String(args.text)) } });
+  for (const file of args.images) {
+    blocks.push({ type: "image", image: { type: "file_upload", file_upload: { id: await uploadFile(ctx.credential, file) } } });
+  }
+  await api(ctx.credential, "PATCH", "/blocks/" + pageId + "/children", { children: blocks });
+  return { page: "page:" + pageId, images: args.images.length };
 }`),
     },
     {
@@ -305,10 +410,17 @@ async function call(args, ctx) {
               "Other property values in the Notion API format, for a page in a data source.",
           }),
         ),
+        position: Type.Optional(
+          Type.Union([Type.Literal("top"), Type.Literal("bottom")], {
+            description:
+              "Where a subpage goes in its parent page: bottom (the default) or top.",
+          }),
+        ),
       }),
       source: tool(String.raw`
 async function call(args, ctx) {
   const inSource = args.parentType === "data_source";
+  if (inSource && args.position === "top") throw new Error("position top works only for a subpage of a page.");
   const parentId = notionId(args.parent, "parent");
   let titleProperty = "title";
   if (inSource) {
@@ -317,6 +429,7 @@ async function call(args, ctx) {
   }
   const page = await api(ctx.credential, "POST", "/pages", {
     parent: inSource ? { data_source_id: parentId } : { page_id: parentId },
+    ...(args.position === "top" ? { position: { type: "page_start" } } : {}),
     properties: { ...(args.properties ?? {}), [titleProperty]: { title: [{ text: { content: args.title } }] } },
     ...(args.markdown === undefined ? {} : { markdown: args.markdown, markdown_version: "v2" }),
   });
