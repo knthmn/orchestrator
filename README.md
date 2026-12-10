@@ -72,6 +72,10 @@ Write the documentation in `docs/en`:
 
 The server bundles the pages into its build. At startup, it replaces the contents of `$DATA_DIR/docs` with them and mounts that folder read-only at `/docs` in every agent machine. The title, path and description of each page form the docs map in the agents' system prompt. Unit tests fail on invalid front matter, a broken relative link, or a page missing from `index.md`.
 
+### User interface
+
+New pages and components follow the [UI guidelines](docs/ui-guidelines.md): style, tokens and shared components. The general UI rules are in the organization skill `ui-guidelines`.
+
 ### Internationalization
 
 Every UI facing string must be internationalized using Lingui. Default locale message catalog is not committed. Application code must not use the global Lingui instance. Use `useLingui()` in components, and `getI18n()` or an injected instance elsewhere; this is enforced by lint.

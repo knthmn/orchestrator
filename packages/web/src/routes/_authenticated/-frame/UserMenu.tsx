@@ -1,5 +1,5 @@
 import { Trans, useLingui } from "@lingui/react/macro";
-import { ChevronsUpDownIcon, CircleUserIcon, LogOutIcon } from "lucide-react";
+import { ChevronsUpDownIcon, LogOutIcon } from "lucide-react";
 
 import {
   DropdownMenu,
@@ -10,23 +10,15 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import {
-  SidebarMenu,
-  SidebarMenuButton,
-  SidebarMenuItem,
-} from "@/components/ui/sidebar";
-
 export interface FrameUser {
   name: string;
   email: string;
 }
 
 export function UserMenu({
-  variant,
   user,
   onSignOut,
 }: {
-  variant: "rail" | "sidebar";
   user: FrameUser;
   onSignOut: () => void;
 }) {
@@ -36,36 +28,26 @@ export function UserMenu({
   const accountLabel =
     name === "" ? t`Account: ${email}` : t`Account: ${name}, ${email}`;
 
-  const menu = (
+  const initial = (name === "" ? email : name).charAt(0).toUpperCase();
+
+  return (
     <DropdownMenu>
-      {variant === "rail" ? (
-        <DropdownMenuTrigger
-          aria-label={accountLabel}
-          className="flex size-9 items-center justify-center rounded-md outline-none hover:bg-rail-accent/50 hover:text-rail-accent-foreground focus-visible:ring-2 focus-visible:ring-rail-accent-foreground aria-expanded:bg-rail-accent aria-expanded:text-rail-accent-foreground pointer-coarse:size-11"
-        >
-          <CircleUserIcon aria-hidden className="size-4.5" />
-        </DropdownMenuTrigger>
-      ) : (
-        <DropdownMenuTrigger
-          render={<SidebarMenuButton size="lg" />}
-          aria-label={accountLabel}
-          className="aria-expanded:bg-sidebar-accent"
-        >
-          <CircleUserIcon aria-hidden />
-          <span className="grid min-w-0 flex-1 text-start leading-tight">
-            {name === "" ? null : (
-              <span className="truncate font-medium">{name}</span>
-            )}
-            <span className="truncate text-xs">{user.email}</span>
-          </span>
-          <ChevronsUpDownIcon aria-hidden className="ms-auto" />
-        </DropdownMenuTrigger>
-      )}
-      <DropdownMenuContent
-        side={variant === "rail" ? "inline-end" : "top"}
-        align="end"
-        className="min-w-56"
+      <DropdownMenuTrigger
+        aria-label={accountLabel}
+        className="flex h-9 w-full items-center gap-2.5 rounded-md px-2 text-start text-sm outline-none hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-sidebar-accent pointer-coarse:h-11"
       >
+        <span
+          aria-hidden
+          className="flex size-6 shrink-0 items-center justify-center rounded-full bg-primary text-[0.6875rem] font-medium text-primary-foreground"
+        >
+          {initial}
+        </span>
+        <span className="min-w-0 flex-1 truncate">
+          {name === "" ? email : name}
+        </span>
+        <ChevronsUpDownIcon aria-hidden className="size-4 text-faint" />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent side="top" align="start" className="min-w-56">
         <DropdownMenuGroup>
           <DropdownMenuLabel className="grid text-sm leading-tight break-words text-foreground">
             {name === "" ? null : <span className="font-medium">{name}</span>}
@@ -79,13 +61,5 @@ export function UserMenu({
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
-  );
-
-  if (variant === "rail") return menu;
-
-  return (
-    <SidebarMenu>
-      <SidebarMenuItem>{menu}</SidebarMenuItem>
-    </SidebarMenu>
   );
 }

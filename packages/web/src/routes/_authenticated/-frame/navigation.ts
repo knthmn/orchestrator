@@ -92,8 +92,6 @@ export const settingsPage: FramePage = {
   ],
 };
 
-export const allPages = [...mainPages, settingsPage];
-
 export function useIsPageActive() {
   const matchRoute = useMatchRoute();
   return (page: FramePage) =>
@@ -104,11 +102,4 @@ export function useIsSubpageActive() {
   const matchRoute = useMatchRoute();
   return (subpage: FrameSubpage) =>
     matchRoute({ to: subpage.to, fuzzy: true }) !== false;
-}
-
-export function useCurrentSection() {
-  const isPageActive = useIsPageActive();
-  return allPages.find(
-    (page) => page.subpages !== undefined && isPageActive(page),
-  );
 }

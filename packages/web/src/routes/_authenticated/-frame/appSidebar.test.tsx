@@ -81,7 +81,7 @@ describe("AppSidebar", () => {
     });
   });
 
-  it("counts agents that need attention on the Agents and Inbox links of the rail, and nowhere else", async () => {
+  it("counts agents that need attention on the Agents and Inbox links, and nowhere else", async () => {
     fake.mobile = false;
     renderSidebar();
 
@@ -114,11 +114,8 @@ describe("AppSidebar", () => {
       ),
     ).toBeVisible();
     expect(
-      within(menu).getByRole("link", {
-        name: "Inbox, 3 need attention",
-      }),
+      within(menu).getByRole("link", { name: "Inbox, 3 need attention" }),
     ).toBeVisible();
-    expect(within(menu).getByRole("link", { name: "Memory" })).toBeVisible();
   });
 
   it("marks Agents as current on an agent's page", async () => {
@@ -136,5 +133,28 @@ describe("AppSidebar", () => {
     expect(screen.getByRole("link", { name: "Dashboard" })).not.toHaveAttribute(
       "aria-current",
     );
+  });
+
+  it("shows the Settings pages under Settings while a Settings page is open", async () => {
+    fake.mobile = false;
+    fake.matched = ["/settings/secrets"];
+    renderSidebar();
+
+    expect(
+      await screen.findByRole("link", { name: "Secrets" }),
+    ).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("link", { name: "Integrations" })).toBeVisible();
+    expect(screen.getByRole("link", { name: "Settings" })).not.toHaveAttribute(
+      "aria-current",
+    );
+  });
+
+  it("hides the Settings pages elsewhere", async () => {
+    fake.mobile = false;
+    fake.matched = ["/memory"];
+    renderSidebar();
+
+    await screen.findByRole("link", { name: "Settings" });
+    expect(screen.queryByRole("link", { name: "Secrets" })).toBeNull();
   });
 });

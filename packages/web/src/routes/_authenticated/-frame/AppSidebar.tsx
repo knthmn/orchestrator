@@ -2,369 +2,141 @@ import { plural } from "@lingui/core/macro";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { Link } from "@tanstack/react-router";
 import { cn } from "cn";
-import { BotIcon } from "lucide-react";
-import { type Ref, useCallback, useLayoutEffect, useRef } from "react";
+import { WorkflowIcon } from "lucide-react";
 
 import { useAttention } from "@/components/agent-attention/useAttention";
 import {
   Sidebar,
   SidebarContent,
   SidebarFooter,
-  SidebarGroup,
-  SidebarGroupContent,
   SidebarHeader,
-  SidebarMenu,
-  SidebarMenuButton,
-  SidebarMenuItem,
-  SidebarMenuSub,
-  SidebarMenuSubButton,
-  SidebarMenuSubItem,
   useSidebar,
 } from "@/components/ui/sidebar";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
 import { useSignOut } from "@/lib/useSignOut";
 
 import {
-  allPages,
   type FramePage,
   mainPages,
   settingsPage,
-  useCurrentSection,
   useIsPageActive,
   useIsSubpageActive,
 } from "./navigation";
 import { type FrameUser, UserMenu } from "./UserMenu";
 
 export function AppSidebar({ user }: { user: FrameUser }) {
-  const { isMobile, state } = useSidebar();
-  const section = useCurrentSection();
+  const { t } = useLingui();
   const signOut = useSignOut();
-  const onSignOut = () => {
-    void signOut();
+  const { isMobile, setOpenMobile } = useSidebar();
+  const close = () => {
+    if (isMobile) setOpenMobile(false);
   };
-  const railRef = useRef<HTMLDivElement>(null);
-  const focusCurrentRailLink = useCallback(() => {
-    railRef.current?.querySelector<HTMLElement>("a[data-active]")?.focus();
-  }, []);
 
   return (
-    <Sidebar
-      collapsible="icon"
-      className="overflow-hidden *:data-[sidebar=sidebar]:flex-row"
-    >
-      {isMobile ? (
-        <MobileNav user={user} onSignOut={onSignOut} />
-      ) : (
-        <>
-          <Rail ref={railRef} user={user} onSignOut={onSignOut} />
-          {section === undefined || state === "collapsed" ? null : (
-            <SectionPanel
-              section={section}
-              onRemovedWithFocus={focusCurrentRailLink}
-            />
-          )}
-        </>
-      )}
+    <Sidebar collapsible="offcanvas">
+      <SidebarHeader className="h-14 justify-center px-4">
+        <div className="flex items-center gap-2.5 text-[0.9375rem] font-semibold tracking-tight text-foreground">
+          <span className="flex size-6 items-center justify-center rounded-md bg-primary text-primary-foreground">
+            <WorkflowIcon aria-hidden className="size-3.5" />
+          </span>
+          <Trans>Agent Orchestrator</Trans>
+        </div>
+      </SidebarHeader>
+      <SidebarContent className="px-3">
+        <nav
+          aria-label={t`Main`}
+          className="flex min-h-0 flex-1 flex-col justify-between gap-4 pb-3"
+        >
+          <ul className="flex flex-col gap-0.5">
+            {mainPages.map((page) => (
+              <NavItem key={page.to} page={page} onNavigate={close} />
+            ))}
+          </ul>
+          <ul className="flex flex-col gap-0.5">
+            <NavItem page={settingsPage} onNavigate={close} />
+          </ul>
+        </nav>
+      </SidebarContent>
+      <SidebarFooter className="border-t px-3 py-2">
+        <UserMenu
+          user={user}
+          onSignOut={() => {
+            void signOut();
+          }}
+        />
+      </SidebarFooter>
     </Sidebar>
   );
 }
 
-function Rail({
-  ref,
-  user,
-  onSignOut,
+function useAttentionCount(page: FramePage) {
+  const { t } = useLingui();
+  const attention = useAttention();
+  const total = attention.data?.entries.length ?? 0;
+  const count = page.to === "/agents" || page.to === "/inbox" ? total : 0;
+  return {
+    count,
+    label:
+      count === 0
+        ? ""
+        : t`${plural(count, { one: "# needs attention", other: "# need attention" })}`,
+  };
+}
+
+const itemClass =
+  "flex h-8 items-center gap-2.5 rounded-md px-2 text-sm text-sidebar-foreground outline-none hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:h-11 aria-[current=page]:bg-sidebar-accent aria-[current=page]:font-medium aria-[current=page]:text-sidebar-accent-foreground";
+
+function NavItem({
+  page,
+  onNavigate,
 }: {
-  ref: Ref<HTMLDivElement>;
-  user: FrameUser;
-  onSignOut: () => void;
+  page: FramePage;
+  onNavigate: () => void;
 }) {
   const { t } = useLingui();
+  const isPageActive = useIsPageActive();
+  const isSubpageActive = useIsSubpageActive();
+  const badge = useAttentionCount(page);
+  const name = t(page.label);
+  const isActive = isPageActive(page);
+  const showSubpages = isActive && page.subpages !== undefined;
 
   return (
-    <div
-      ref={ref}
-      className="flex h-full w-(--sidebar-width-icon) shrink-0 flex-col items-center bg-rail py-2 text-rail-foreground"
-    >
-      <div className="flex size-9 items-center justify-center text-rail-accent-foreground">
-        <BotIcon aria-hidden className="size-5" />
-        <span className="sr-only">
-          <Trans>Agent Orchestrator</Trans>
-        </span>
-      </div>
-      <nav
-        aria-label={t`Main`}
-        className="mt-3 flex min-h-0 flex-1 flex-col justify-between gap-1"
+    <li>
+      <Link
+        to={showSubpages ? page.activeFor : page.to}
+        activeOptions={{ exact: showSubpages }}
+        aria-label={badge.count === 0 ? undefined : `${name}, ${badge.label}`}
+        aria-current={isActive && !showSubpages ? "page" : undefined}
+        onClick={onNavigate}
+        className={cn(itemClass, showSubpages && "font-medium text-foreground")}
       >
-        <ul className="flex flex-col gap-1">
-          {mainPages.map((page) => (
-            <li key={page.to}>
-              <RailLink page={page} />
+        <page.icon aria-hidden className="size-4 shrink-0" strokeWidth={1.75} />
+        <span className="truncate">{name}</span>
+        {badge.count === 0 ? null : (
+          <span
+            aria-hidden
+            className="ms-auto flex h-4.5 min-w-4.5 items-center justify-center rounded-full bg-primary px-1 text-[0.6875rem] font-medium text-primary-foreground tabular-nums"
+          >
+            {badge.count}
+          </span>
+        )}
+      </Link>
+      {showSubpages ? (
+        <ul className="mt-0.5 flex flex-col gap-0.5 ps-6.5">
+          {page.subpages?.map((subpage) => (
+            <li key={subpage.to}>
+              <Link
+                to={subpage.to}
+                aria-current={isSubpageActive(subpage) ? "page" : undefined}
+                onClick={onNavigate}
+                className={itemClass}
+              >
+                <span className="truncate">{t(subpage.label)}</span>
+              </Link>
             </li>
           ))}
         </ul>
-        <ul className="flex flex-col gap-1">
-          <li>
-            <RailLink page={settingsPage} />
-          </li>
-        </ul>
-      </nav>
-      <div className="mt-1">
-        <UserMenu variant="rail" user={user} onSignOut={onSignOut} />
-      </div>
-    </div>
-  );
-}
-
-function useAttentionBadge(page: FramePage): {
-  count: number;
-  label: string;
-} {
-  const { t } = useLingui();
-  const attention = useAttention();
-  const count = attention.data?.entries.length ?? 0;
-  if ((page.to !== "/agents" && page.to !== "/inbox") || count === 0) {
-    return { count: 0, label: "" };
-  }
-  return {
-    count,
-    label: t`${plural(count, {
-      one: "# needs attention",
-      other: "# need attention",
-    })}`,
-  };
-}
-
-function AttentionBadge({
-  count,
-  className,
-}: {
-  count: number;
-  className?: string;
-}) {
-  return (
-    <span
-      aria-hidden
-      className={cn(
-        "flex h-4.5 min-w-4.5 items-center justify-center rounded-full bg-amber-500 px-1 text-[0.65rem] font-semibold text-white tabular-nums",
-        className,
-      )}
-    >
-      {count}
-    </span>
-  );
-}
-
-function RailLink({ page }: { page: FramePage }) {
-  const { t } = useLingui();
-  const isPageActive = useIsPageActive();
-  const badge = useAttentionBadge(page);
-  const name = t(page.label);
-  const label = badge.count === 0 ? name : `${name}, ${badge.label}`;
-  const isActive = isPageActive(page);
-
-  return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <Link
-            to={page.to}
-            aria-label={label}
-            aria-current={isActive ? "page" : undefined}
-            activeOptions={{ exact: true }}
-            data-active={isActive ? "" : undefined}
-            className="relative flex size-9 items-center justify-center rounded-md outline-none hover:bg-rail-accent/50 hover:text-rail-accent-foreground focus-visible:ring-2 focus-visible:ring-rail-accent-foreground pointer-coarse:size-11 data-active:bg-rail-accent data-active:text-rail-accent-foreground"
-          />
-        }
-      >
-        <page.icon aria-hidden className="size-4.5" />
-        {badge.count === 0 ? null : (
-          <AttentionBadge
-            count={badge.count}
-            className="absolute -end-1 -top-1"
-          />
-        )}
-      </TooltipTrigger>
-      <TooltipContent side="inline-end">{label}</TooltipContent>
-    </Tooltip>
-  );
-}
-
-function SectionPanel({
-  section,
-  onRemovedWithFocus,
-}: {
-  section: FramePage;
-  onRemovedWithFocus: () => void;
-}) {
-  const { t } = useLingui();
-  const isSubpageActive = useIsSubpageActive();
-  const label = t(section.label);
-  const panelRef = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    const panel = panelRef.current;
-    return () => {
-      if (panel?.contains(document.activeElement)) onRemovedWithFocus();
-    };
-  }, [onRemovedWithFocus]);
-
-  return (
-    <div
-      ref={panelRef}
-      className="flex h-full w-(--section-panel-width) shrink-0 flex-col"
-    >
-      <SidebarHeader className="h-12 justify-center border-b px-4">
-        <span className="truncate text-sm font-semibold">{label}</span>
-      </SidebarHeader>
-      <SidebarContent>
-        <nav aria-label={label}>
-          <SidebarGroup>
-            <SidebarGroupContent>
-              <SidebarMenu>
-                {section.subpages?.map((subpage) => {
-                  const isActive = isSubpageActive(subpage);
-                  return (
-                    <SidebarMenuItem key={subpage.to}>
-                      <SidebarMenuButton
-                        isActive={isActive}
-                        className="pointer-coarse:h-11"
-                        render={
-                          <Link
-                            to={subpage.to}
-                            aria-current={isActive ? "page" : undefined}
-                          />
-                        }
-                      >
-                        <span>{t(subpage.label)}</span>
-                      </SidebarMenuButton>
-                    </SidebarMenuItem>
-                  );
-                })}
-              </SidebarMenu>
-            </SidebarGroupContent>
-          </SidebarGroup>
-        </nav>
-      </SidebarContent>
-    </div>
-  );
-}
-
-function MobileNav({
-  user,
-  onSignOut,
-}: {
-  user: FrameUser;
-  onSignOut: () => void;
-}) {
-  const { t } = useLingui();
-  const { setOpenMobile } = useSidebar();
-  const isPageActive = useIsPageActive();
-  const isSubpageActive = useIsSubpageActive();
-  const close = () => {
-    setOpenMobile(false);
-  };
-
-  return (
-    <div className="flex h-full w-full flex-col">
-      <SidebarHeader>
-        <div className="flex h-8 items-center gap-2 px-2 text-sm font-semibold">
-          <BotIcon aria-hidden className="size-4 shrink-0" />
-          <span className="truncate">
-            <Trans>Agent Orchestrator</Trans>
-          </span>
-        </div>
-      </SidebarHeader>
-      <SidebarContent>
-        <nav aria-label={t`Main`}>
-          <SidebarGroup>
-            <SidebarGroupContent>
-              <SidebarMenu>
-                {allPages.map((page) => {
-                  const isActive = isPageActive(page);
-                  return (
-                    <SidebarMenuItem key={page.to}>
-                      <MobilePageLink
-                        page={page}
-                        isActive={isActive}
-                        onClick={close}
-                      />
-                      {isActive && page.subpages !== undefined ? (
-                        <SidebarMenuSub>
-                          {page.subpages.map((subpage) => {
-                            const isSubActive = isSubpageActive(subpage);
-                            return (
-                              <SidebarMenuSubItem key={subpage.to}>
-                                <SidebarMenuSubButton
-                                  isActive={isSubActive}
-                                  className="h-11"
-                                  render={
-                                    <Link
-                                      to={subpage.to}
-                                      aria-current={
-                                        isSubActive ? "page" : undefined
-                                      }
-                                      onClick={close}
-                                    />
-                                  }
-                                >
-                                  <span>{t(subpage.label)}</span>
-                                </SidebarMenuSubButton>
-                              </SidebarMenuSubItem>
-                            );
-                          })}
-                        </SidebarMenuSub>
-                      ) : null}
-                    </SidebarMenuItem>
-                  );
-                })}
-              </SidebarMenu>
-            </SidebarGroupContent>
-          </SidebarGroup>
-        </nav>
-      </SidebarContent>
-      <SidebarFooter>
-        <UserMenu variant="sidebar" user={user} onSignOut={onSignOut} />
-      </SidebarFooter>
-    </div>
-  );
-}
-
-function MobilePageLink({
-  page,
-  isActive,
-  onClick,
-}: {
-  page: FramePage;
-  isActive: boolean;
-  onClick: () => void;
-}) {
-  const { t } = useLingui();
-  const badge = useAttentionBadge(page);
-  const label = t(page.label);
-  return (
-    <SidebarMenuButton
-      isActive={isActive}
-      className="h-11"
-      render={
-        <Link
-          to={page.to}
-          aria-label={
-            badge.count === 0 ? undefined : `${label}, ${badge.label}`
-          }
-          aria-current={isActive ? "page" : undefined}
-          activeOptions={{ exact: true }}
-          onClick={onClick}
-        />
-      }
-    >
-      <page.icon aria-hidden />
-      <span>{label}</span>
-      {badge.count === 0 ? null : (
-        <AttentionBadge count={badge.count} className="ms-auto" />
-      )}
-    </SidebarMenuButton>
+      ) : null}
+    </li>
   );
 }

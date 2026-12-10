@@ -46,10 +46,10 @@ export function PageHeader({
         {above}
         <h1
           {...headingProps}
-          className={cn(
-            "text-xl font-semibold tracking-tight text-balance break-words outline-none",
+          className={`text-title ${cn(
+            "text-balance break-words outline-none",
             headingProps?.className,
-          )}
+          )}`}
         >
           {title}
         </h1>

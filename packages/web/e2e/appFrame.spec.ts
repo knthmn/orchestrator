@@ -48,15 +48,19 @@ test.describe("App frame", () => {
     ).toBeVisible();
 
     await openSidebar(page, isMobile);
-    await expect(settings).toHaveAttribute("aria-current", "page");
+    await expect(
+      mainNav(page).getByRole("link", { name: "Model providers" }),
+    ).toHaveAttribute("aria-current", "page");
+    await expect(settings).not.toHaveAttribute("aria-current");
+    await expect(mainNav(page).locator("[aria-current=page]")).toHaveCount(1);
     await expect(dashboard).not.toHaveAttribute("aria-current", "page");
   });
 
   test(
-    "collapses and keeps the state after a reload",
+    "stays open on desktop",
     { tag: "@desktop" },
     async ({ page }, testInfo) => {
-      await signIn(page, uniqueEmail("frame-collapse", testInfo));
+      await signIn(page, uniqueEmail("frame-open", testInfo));
       await page.goto("/settings/models");
       await waitForHydration(page);
 
@@ -64,48 +68,13 @@ test.describe("App frame", () => {
         "data-state",
         "expanded",
       );
-      await expect(sidebarTrigger(page)).toHaveAttribute(
-        "aria-expanded",
-        "true",
-      );
-      await sidebarTrigger(page).click();
-      await expect(desktopSidebar(page)).toHaveAttribute(
-        "data-state",
-        "collapsed",
-      );
-      await expect(sidebarTrigger(page)).toHaveAttribute(
-        "aria-expanded",
-        "false",
-      );
-      const settingsNav = page.getByRole("navigation", { name: "Settings" });
-      await expect(settingsNav).toHaveCount(0);
-      const settings = mainNav(page).getByRole("link", { name: "Settings" });
-      await expect(settings).toBeVisible();
-      await mainNav(page).getByRole("link", { name: "Dashboard" }).focus();
-      for (let link = 0; link < 8; link++) await page.keyboard.press("Tab");
-      await expect(settings).toBeFocused();
-      await expect(
-        page.locator("[data-slot=tooltip-content]", { hasText: "Settings" }),
-      ).toBeVisible();
-
-      await page.reload();
-      await waitForHydration(page);
-      await expect(desktopSidebar(page)).toHaveAttribute(
-        "data-state",
-        "collapsed",
-      );
-
+      await expect(sidebarTrigger(page)).toBeHidden();
       await page.keyboard.press("ControlOrMeta+b");
       await expect(desktopSidebar(page)).toHaveAttribute(
         "data-state",
         "expanded",
       );
-      await expect(settingsNav).toBeVisible();
-
-      await settingsNav.getByRole("link", { name: "Model providers" }).focus();
-      await page.keyboard.press("ControlOrMeta+b");
-      await expect(settingsNav).toHaveCount(0);
-      await expect(settings).toBeFocused();
+      await expect(mainNav(page).getByText("Dashboard")).toBeVisible();
     },
   );
 
@@ -222,18 +191,20 @@ test.describe("App frame", () => {
       await expect(
         page.getByRole("heading", { level: 1, name: "Settings" }),
       ).toBeVisible();
-      const settingsNav = page.getByRole("navigation", { name: "Settings" });
-      const models = settingsNav.getByRole("link", { name: "Model providers" });
-      const secrets = settingsNav.getByRole("link", { name: "Secrets" });
+      const models = mainNav(page).getByRole("link", {
+        name: "Model providers",
+      });
+      const secrets = mainNav(page).getByRole("link", { name: "Secrets" });
       await expect(models).toHaveAttribute("aria-current", "page");
 
       await secrets.click();
       await expect(page).toHaveURL(/\/settings\/secrets$/);
       await expect(secrets).toHaveAttribute("aria-current", "page");
       await expect(models).not.toHaveAttribute("aria-current", "page");
-      await expect(
-        mainNav(page).getByRole("link", { name: "Settings" }),
-      ).toHaveAttribute("aria-current", "page");
+
+      await mainNav(page).getByRole("link", { name: "Memory" }).click();
+      await expect(page).toHaveURL(/\/memory$/);
+      await expect(secrets).toHaveCount(0);
     },
   );
 
@@ -257,27 +228,6 @@ test.describe("App frame", () => {
       await expect(
         page.getByRole("heading", { name: "Secrets" }),
       ).toBeVisible();
-    },
-  );
-
-  test(
-    "has no section sidebar on pages without sub-pages",
-    { tag: "@desktop" },
-    async ({ page }, testInfo) => {
-      await signIn(page, uniqueEmail("frame-flat", testInfo));
-
-      await expect(mainNav(page)).toBeVisible();
-      await expect(
-        page.getByRole("navigation", { name: "Settings" }),
-      ).toHaveCount(0);
-      await expect(sidebarTrigger(page)).toBeHidden();
-
-      await page.keyboard.press("ControlOrMeta+b");
-      await mainNav(page).getByRole("link", { name: "Settings" }).click();
-      await expect(desktopSidebar(page)).toHaveAttribute(
-        "data-state",
-        "expanded",
-      );
     },
   );
 

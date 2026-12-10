@@ -55,14 +55,39 @@ test.describe("Accessibility", () => {
     ).toBeVisible();
     await expectNoViolations(page);
     await page.keyboard.press("Escape");
-
-    await sidebarTrigger(page).click();
-    await expectNoViolations(page);
-
-    await page.getByRole("button", { name: email }).click();
-    await expect(
-      page.getByRole("menuitem", { name: "Sign out" }),
-    ).toBeVisible();
-    await expectNoViolations(page);
   });
+
+  test(
+    "the user menu has no WCAG AA violations",
+    { tag: "@desktop" },
+    async ({ page }, testInfo) => {
+      const email = uniqueEmail("a11y-menu", testInfo);
+      await signIn(page, email);
+      await page.getByRole("button", { name: email }).click();
+      await expect(
+        page.getByRole("menuitem", { name: "Sign out" }),
+      ).toBeVisible();
+      await expectNoViolations(page);
+    },
+  );
+
+  test(
+    "the navigation sheet and its user menu have no WCAG AA violations",
+    { tag: "@mobile" },
+    async ({ page }, testInfo) => {
+      const email = uniqueEmail("a11y-sheet", testInfo);
+      await signIn(page, email);
+      await sidebarTrigger(page).click();
+      await expect(
+        page.getByRole("dialog", { name: "Navigation" }),
+      ).toBeVisible();
+      await expectNoViolations(page);
+
+      await page.getByRole("button", { name: email }).click();
+      await expect(
+        page.getByRole("menuitem", { name: "Sign out" }),
+      ).toBeVisible();
+      await expectNoViolations(page);
+    },
+  );
 });
