@@ -43,6 +43,7 @@ import {
   type TriggerService,
   toTriggerRunDto,
   triggerSummary,
+  isDone,
 } from "@/server/services/TriggerService";
 import { toHandlerRequest } from "@/server/services/WebhookService";
 import {
@@ -62,6 +63,7 @@ type Deps = Pick<
 const GUIDE = `## Triggers
 Triggers wake you later with a message on your desk. Messages from a trigger start with "[message mN from trigger NAME, TIME]". You manage the triggers that target you with create_trigger, update_trigger, list_triggers, delete_trigger, test_trigger, list_trigger_runs and get_trigger_run.
 A trigger runs on a schedule: a one-off time (at, or in_minutes) or a 5-field cron expression with a time zone (UTC by default). It sends either a fixed message, or the messages that its handler returns.
+A one-off trigger stays after it runs, with done: true, until you delete it. To run it again, give it a new time with update_trigger (at or in_minutes). Delete a done trigger you no longer need.
 You may not remember why you set a trigger, so write its message as a complete instruction.
 A handler is JavaScript that defines \`async function handle(event, trigger)\`:
 - event: { type: "schedule", time, scheduledFor } (ISO times)
@@ -287,7 +289,7 @@ export function createTriggersExtension(deps: Deps): Extension {
   const createTrigger = defineTool({
     name: "create_trigger",
     description:
-      "Create a trigger that wakes you: a one-off reminder (at or in_minutes) or a recurring cron schedule, with a fixed message or a handler. You are its target.",
+      "Create a trigger that wakes you: a one-off reminder (at or in_minutes) or a recurring cron schedule, with a fixed message or a handler. You are its target. A one-off trigger stays after it runs, marked done, until you delete it; give it a new time with update_trigger to run it again.",
     parameters: Type.Object({
       name: Type.Optional(nameParameter),
       ...scheduleParameters,
@@ -306,7 +308,7 @@ export function createTriggersExtension(deps: Deps): Extension {
       );
       const defaultName = await api.memo(
         "name",
-        `reminder-${randomBytes(2).toString("hex")}`,
+        `reminder-${randomBytes(4).toString("hex")}`,
         context,
       );
       const kind = args.kind ?? "schedule";
@@ -353,6 +355,19 @@ export function createTriggersExtension(deps: Deps): Extension {
         { type: "agent", agentId: agent.id },
         { id, now },
       );
+      if (created.isErr() && created.error.type === "NAME_TAKEN") {
+        const existing = await triggers().getByName(args.name ?? defaultName);
+        if (
+          existing.isOk() &&
+          existing.value.integrationId === null &&
+          existing.value.targets.some((target) => target.id === agent.id) &&
+          isDone(existing.value)
+        ) {
+          return failure(
+            "A done one-off trigger already has that name. To run it again, give it a new time with update_trigger, or delete it first.",
+          );
+        }
+      }
       return created.isOk()
         ? json({
             ...triggerSummary(created.value, sharedEnv.ORIGIN),
@@ -374,7 +389,8 @@ export function createTriggersExtension(deps: Deps): Extension {
       ...webhookParameters,
       paused: Type.Optional(
         Type.Boolean({
-          description: "true pauses the trigger, false resumes it.",
+          description:
+            "true pauses the trigger, false resumes it. A done one-off trigger runs again only with a new time (at or in_minutes).",
         }),
       ),
     }),
@@ -430,7 +446,11 @@ export function createTriggersExtension(deps: Deps): Extension {
       };
       const id = found.trigger.id;
       let updated = await triggers().update(id, changes, { now });
-      if (updated.isOk() && args.paused !== undefined) {
+      let pauseNote: string | undefined;
+      if (updated.isOk() && args.paused === true && isDone(updated.value)) {
+        pauseNote =
+          "Not paused: this one-off trigger is done and will not run again. Give it a new time to run it again, or delete it.";
+      } else if (updated.isOk() && args.paused !== undefined) {
         updated = args.paused
           ? await triggers().pause(id)
           : await triggers().resume(id, now);
@@ -438,7 +458,13 @@ export function createTriggersExtension(deps: Deps): Extension {
       return updated.isOk()
         ? json({
             ...triggerSummary(updated.value, sharedEnv.ORIGIN),
-            ...(shadow.note === undefined ? {} : { note: shadow.note }),
+            ...(shadow.note === undefined && pauseNote === undefined
+              ? {}
+              : {
+                  note: [shadow.note, pauseNote]
+                    .filter((part) => part !== undefined)
+                    .join(" "),
+                }),
           })
         : triggerFailure(updated.error);
     },
@@ -720,6 +746,10 @@ function triggerFailure(error: TriggerError): ToolExecutionResult {
       );
     case "RUN_NOT_FOUND":
       return failure("No run has that ID.");
+    case "TRIGGER_DONE":
+      return failure(
+        "This one-off trigger is done and will not run again, so there is nothing to pause. Give it a new time to run it again, or delete it.",
+      );
     case "HANDLER_REQUIRED":
       return failure("A webhook needs a handler.");
     case "INVALID_WEBHOOK":

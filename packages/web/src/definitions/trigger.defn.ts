@@ -191,6 +191,7 @@ export const TriggerDto = z.object({
   state: z.unknown(),
   paused: z.boolean(),
   failing: z.boolean(),
+  done: z.boolean(),
   nextRunAt: z.date().nullable(),
   lastRunAt: z.date().nullable(),
   lastRunStatus: TriggerRunStatus.nullable(),

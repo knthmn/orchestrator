@@ -6,6 +6,7 @@ import { describe, expect, it } from "vite-plus/test";
 import type { Cradle } from "@/server/cradle";
 import { agentTable } from "@/server/database/agent.schema";
 import { triggersRouter as router } from "@/server/endpoints/triggers.router";
+import { scheduleRunKey } from "@/server/services/TriggerService";
 import { useTestDependencies } from "@/server/testUtils";
 
 describe("triggers router", () => {
@@ -126,5 +127,56 @@ describe("triggers router", () => {
     await expect(
       call(router.get, { triggerId: created.id }, context()),
     ).rejects.toMatchObject({ code: "TRIGGER_NOT_FOUND" });
+  });
+
+  it("refuses to pause a done one-off trigger with a conflict", async () => {
+    const { database, scopes, triggers } = getContainer().cradle;
+    const [agent] = await database
+      .insert(agentTable)
+      .values({
+        id: randomUUID(),
+        address: randomUUID().replaceAll("-", "").slice(0, 8),
+        name: "Ops",
+        role: "",
+        instructions: "",
+        tier: "medium",
+        deskSessionId: randomUUID(),
+        scopeId: (await scopes.root()).id,
+      })
+      .returning();
+    if (agent === undefined) throw new Error("No agent");
+    const runAt = new Date(Date.now() + 60_000);
+    const created = await call(
+      router.create,
+      {
+        name: "once",
+        kind: "schedule",
+        webhook: null,
+        schedule: { type: "once", runAt: runAt.toISOString() },
+        targetIds: [agent.id],
+        message: null,
+        handler: "function handle() { return { messages: [] }; }",
+        allowedHosts: [],
+        secretKeys: [],
+      },
+      context(),
+    );
+    const trigger = (await triggers.get(created.id))._unsafeUnwrap();
+    await triggers.fire(
+      trigger,
+      {
+        type: "schedule",
+        time: runAt.toISOString(),
+        scheduledFor: runAt.toISOString(),
+      },
+      scheduleRunKey(runAt),
+    );
+    await triggers.advance(trigger, runAt, runAt);
+
+    const done = await call(router.get, { triggerId: created.id }, context());
+    expect(done.done).toBe(true);
+    await expect(
+      call(router.pause, { triggerId: created.id }, context()),
+    ).rejects.toMatchObject({ code: "TRIGGER_DONE", status: 409 });
   });
 });

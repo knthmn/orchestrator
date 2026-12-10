@@ -1,15 +1,14 @@
 import { randomUUID } from "node:crypto";
 
-import { eq } from "drizzle-orm";
 import { err, ok } from "neverthrow";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import type { DeskQueuedMessage } from "@/definitions/desk.defn";
 import { agentTable } from "@/server/database/agent.schema";
-import { triggerTable } from "@/server/database/trigger.schema";
 import type { DeskMessage, DeskService } from "@/server/services/DeskService";
 import { TriggerScheduler } from "@/server/services/TriggerScheduler";
 import {
+  isDone,
   toTriggerDto,
   toTriggerRunDto,
   type TriggerInput,
@@ -192,7 +191,7 @@ describe("TriggerService", () => {
   });
 
   describe("runs", () => {
-    it("delivers the fixed message with the trigger sender, and deletes a one-off trigger after it", async () => {
+    it("delivers the fixed message with the trigger sender, and keeps a one-off trigger as done", async () => {
       const triggers = service();
       const dev = await newAgent("dev");
       const created = (
@@ -206,6 +205,7 @@ describe("TriggerService", () => {
           { now: at("2026-01-01T00:00:00Z") },
         )
       )._unsafeUnwrap();
+      expect(isDone(created)).toBe(false);
 
       await scheduler(triggers).tick(at("2026-01-01T09:59:00Z"));
       expect(fake.sent).toEqual([]);
@@ -219,13 +219,109 @@ describe("TriggerService", () => {
         }),
       ]);
       expect(fake.sent[0]?.delivery).toBeUndefined();
-      expect((await triggers.get(created.id)).isErr()).toBe(true);
-      const [row] = await getContainer()
-        .cradle.database.select()
-        .from(triggerTable)
-        .where(eq(triggerTable.id, created.id));
-      expect(row?.deletedAt).not.toBeNull();
+      const after = (await triggers.get(created.id))._unsafeUnwrap();
+      expect(after.nextRunAt).toBeNull();
+      expect(isDone(after)).toBe(true);
+      expect(toTriggerDto(after, (text) => text, "https://app.test").done).toBe(
+        true,
+      );
+      expect((await triggers.list()).map((item) => item.id)).toContain(
+        created.id,
+      );
       expect(await triggers.runs(created.id, 5)).toHaveLength(1);
+    });
+
+    it("schedules a done one-off trigger again with a new time", async () => {
+      const triggers = service();
+      const dev = await newAgent("dev");
+      const created = (
+        await triggers.create(
+          input({
+            name: "remind",
+            targetIds: [dev.id],
+            schedule: { type: "once", runAt: "2026-01-01T10:00:00.000Z" },
+          }),
+          { type: "agent", agentId: dev.id },
+          { now: at("2026-01-01T00:00:00Z") },
+        )
+      )._unsafeUnwrap();
+      await scheduler(triggers).tick(at("2026-01-01T10:00:01Z"));
+      expect(fake.sent).toHaveLength(1);
+
+      const renamed = (
+        await triggers.update(
+          created.id,
+          { message: "Check CI again" },
+          { now: at("2026-01-01T11:00:00Z") },
+        )
+      )._unsafeUnwrap();
+      expect(isDone(renamed)).toBe(true);
+      expect(
+        (
+          await triggers.update(
+            created.id,
+            { schedule: { type: "once", runAt: "2026-01-01T10:30:00.000Z" } },
+            { now: at("2026-01-01T11:00:00Z") },
+          )
+        )._unsafeUnwrapErr().type,
+      ).toBe("RUN_AT_IN_PAST");
+
+      const again = (
+        await triggers.update(
+          created.id,
+          { schedule: { type: "once", runAt: "2026-01-01T12:00:00.000Z" } },
+          { now: at("2026-01-01T11:00:00Z") },
+        )
+      )._unsafeUnwrap();
+      expect(again.nextRunAt).toEqual(at("2026-01-01T12:00:00Z"));
+      expect(isDone(again)).toBe(false);
+
+      await scheduler(triggers).tick(at("2026-01-01T11:59:00Z"));
+      expect(fake.sent).toHaveLength(1);
+      await scheduler(triggers).tick(at("2026-01-01T12:00:05Z"));
+      expect(fake.sent).toHaveLength(2);
+      expect(fake.sent.at(-1)?.content).toContain("Check CI again");
+      expect(isDone((await triggers.get(created.id))._unsafeUnwrap())).toBe(
+        true,
+      );
+    });
+
+    it("never runs a done one-off trigger again on its own, also not on resume or in a new process", async () => {
+      const dev = await newAgent("dev");
+      const first = service();
+      const created = (
+        await first.create(
+          input({
+            name: "remind",
+            targetIds: [dev.id],
+            schedule: { type: "once", runAt: "2026-01-01T10:00:00.000Z" },
+          }),
+          { type: "agent", agentId: dev.id },
+          { now: at("2026-01-01T00:00:00Z") },
+        )
+      )._unsafeUnwrap();
+      await scheduler(first).tick(at("2026-01-01T10:00:01Z"));
+      expect(fake.sent).toHaveLength(1);
+
+      const resumed = (
+        await first.resume(created.id, at("2026-01-01T11:00:00Z"))
+      )._unsafeUnwrap();
+      expect(resumed.nextRunAt).toBeNull();
+      expect(isDone(resumed)).toBe(true);
+
+      const second = service();
+      await scheduler(second).tick(at("2026-01-02T00:00:00Z"));
+      await scheduler(second).tick(at("2026-02-01T00:00:00Z"));
+      expect(fake.sent).toHaveLength(1);
+      expect(
+        (
+          await second.create(
+            input({ name: "remind", targetIds: [dev.id] }),
+            user,
+            { now: at("2026-01-03T00:00:00Z") },
+          )
+        )._unsafeUnwrapErr().type,
+      ).toBe("NAME_TAKEN");
     });
 
     it("soft-deletes a trigger, keeps its runs and frees its name", async () => {
@@ -326,6 +422,84 @@ describe("TriggerService", () => {
       );
       const [done] = await triggers.runs(created.id, 5);
       expect(done?.status).toBe("delivered");
+    });
+
+    it("keeps a new time set while a one-off run waits for delivery", async () => {
+      const triggers = service();
+      const dev = await newAgent("dev");
+      const created = (
+        await triggers.create(
+          input({
+            targetIds: [dev.id],
+            schedule: { type: "once", runAt: "2026-01-01T10:00:00.000Z" },
+          }),
+          user,
+          { now: at("2026-01-01T00:00:00Z") },
+        )
+      )._unsafeUnwrap();
+      fake.send.mockResolvedValueOnce(err({ type: "SESSION_LOCKED" }) as never);
+      await scheduler(triggers).tick(at("2026-01-01T10:00:05Z"));
+      const [pending] = await triggers.runs(created.id, 5);
+      expect(pending?.status).toBe("pending");
+
+      (
+        await triggers.update(
+          created.id,
+          { schedule: { type: "once", runAt: "2026-01-01T12:00:00.000Z" } },
+          { now: at("2026-01-01T10:01:00Z") },
+        )
+      )._unsafeUnwrap();
+      await scheduler(triggers).tick(at("2026-01-01T10:01:10Z"));
+      expect(fake.sent).toHaveLength(1);
+      const after = (await triggers.get(created.id))._unsafeUnwrap();
+      expect(after.nextRunAt).toEqual(at("2026-01-01T12:00:00Z"));
+      expect(isDone(after)).toBe(false);
+
+      await scheduler(triggers).tick(at("2026-01-01T12:00:05Z"));
+      expect(fake.sent).toHaveLength(2);
+      expect(isDone((await triggers.get(created.id))._unsafeUnwrap())).toBe(
+        true,
+      );
+    });
+
+    it("refuses a past time while a one-off run waits, and follows a switch to cron", async () => {
+      const triggers = service();
+      const dev = await newAgent("dev");
+      const created = (
+        await triggers.create(
+          input({
+            targetIds: [dev.id],
+            schedule: { type: "once", runAt: "2026-01-01T10:00:00.000Z" },
+          }),
+          user,
+          { now: at("2026-01-01T00:00:00Z") },
+        )
+      )._unsafeUnwrap();
+      fake.send.mockResolvedValueOnce(err({ type: "SESSION_LOCKED" }) as never);
+      await scheduler(triggers).tick(at("2026-01-01T10:00:05Z"));
+      expect((await triggers.runs(created.id, 5))[0]?.status).toBe("pending");
+
+      expect(
+        (
+          await triggers.update(
+            created.id,
+            { schedule: { type: "once", runAt: "2026-01-01T10:03:00.000Z" } },
+            { now: at("2026-01-01T10:05:00Z") },
+          )
+        )._unsafeUnwrapErr().type,
+      ).toBe("RUN_AT_IN_PAST");
+
+      (
+        await triggers.update(
+          created.id,
+          { schedule: { type: "cron", cron: "0 * * * *", timeZone: "UTC" } },
+          { now: at("2026-01-01T10:05:00Z") },
+        )
+      )._unsafeUnwrap();
+      await scheduler(triggers).tick(at("2026-01-01T10:05:10Z"));
+      const after = (await triggers.get(created.id))._unsafeUnwrap();
+      expect(after.nextRunAt).toEqual(at("2026-01-01T11:00:00Z"));
+      expect(isDone(after)).toBe(false);
     });
 
     it("keeps a run that waits for delivery when the trigger is resumed", async () => {
@@ -736,6 +910,38 @@ describe("TriggerService", () => {
       expect(fake.sent).toEqual([]);
       const [run] = await triggers.runs(created.id, 5);
       expect(run?.status).toBe("empty");
+    });
+
+    it("counts a one-off trigger whose handler returns no messages as done, and does not pause it", async () => {
+      const triggers = service();
+      const dev = await newAgent("dev");
+      const created = (
+        await triggers.create(
+          input({
+            targetIds: [dev.id],
+            message: null,
+            handler: "function handle() { return { messages: [] }; }",
+            schedule: { type: "once", runAt: "2026-01-01T10:00:00.000Z" },
+          }),
+          user,
+          { now: at("2026-01-01T00:00:00Z") },
+        )
+      )._unsafeUnwrap();
+      await scheduler(triggers).tick(at("2026-01-01T10:00:05Z"));
+      const after = (await triggers.get(created.id))._unsafeUnwrap();
+      expect(after.lastRunStatus).toBe("empty");
+      expect(isDone(after)).toBe(true);
+      expect(
+        (
+          await triggers.resume(created.id, at("2026-01-01T11:00:00Z"))
+        )._unsafeUnwrap().nextRunAt,
+      ).toBeNull();
+      expect((await triggers.pause(created.id))._unsafeUnwrapErr().type).toBe(
+        "TRIGGER_DONE",
+      );
+      expect(
+        (await triggers.get(created.id))._unsafeUnwrap().pausedAt,
+      ).toBeNull();
     });
 
     it("reports the first failure in a row once, keeps the state, and resets after a success", async () => {

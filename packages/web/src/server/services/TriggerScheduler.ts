@@ -59,7 +59,7 @@ export class TriggerScheduler {
       );
       if (run.status === "pending") return;
       const finished = new Date(now.getTime() + (Date.now() - started));
-      await triggers.advance(trigger, scheduledFor, run.status, finished);
+      await triggers.advance(trigger, scheduledFor, finished);
     } catch (error) {
       logger.error(
         { err: error, triggerId: trigger.id },

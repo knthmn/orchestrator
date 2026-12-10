@@ -24,7 +24,8 @@ Triggers wake agents with a message on their desk. Manage them under Triggers (`
 - A missed run fires once when the server is back.
 - A recurring trigger skips a run while its last message still waits on a target desk.
 - Messages to archived agents are dropped and noted in the run.
-- A one-off trigger is deleted after it delivers.
+- A one-off trigger stays after it delivers, marked done, until it is deleted. A new time (`update_trigger` with `at` or `in_minutes`, or the form) schedules it again. Resuming does not run a done trigger, and a done trigger cannot be paused. A one-off run that fails is not done: Resume runs it again.
+- A done trigger keeps its name and its secret grants until it is deleted, so a new trigger cannot take that name, and its scope cannot be deleted. Delete done triggers once they are no longer needed, especially those that hold secrets.
 - **Deleting** stops the trigger, removes it from the lists and frees its name. Its record and runs stay in the database.
 - The scheduler starts with the server. In development, Vite loads the server code on the first request, so schedules start after the first page load.
 

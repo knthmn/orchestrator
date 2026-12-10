@@ -14,6 +14,7 @@ import type { Cradle } from "@/server/cradle";
 import { agentTable } from "@/server/database/agent.schema";
 import { triggerTable } from "@/server/database/trigger.schema";
 import { webhookRequestTable } from "@/server/database/webhook.schema";
+import { scheduleRunKey } from "@/server/services/TriggerService";
 import { newAgentProcess } from "@/server/testAgents";
 import {
   chatMessages,
@@ -150,6 +151,129 @@ describe("trigger tools", () => {
     ]);
     await ask(cradle, agent.id, "cancel");
     expect((await cradle.triggers.getByName("check-ci")).isErr()).toBe(true);
+  });
+
+  it("lets an agent schedule a done one-off trigger again, and explains a name clash", async () => {
+    const cradle = newProcess();
+    const agent = (
+      await cradle.agents.create({
+        name: "Web Dev",
+        role: "",
+        instructions: "",
+        tier: "medium",
+      })
+    )._unsafeUnwrap();
+    script.set("remind", [
+      {
+        name: "create_trigger",
+        arguments: { name: "check-ci", in_minutes: 1, message: "Check CI" },
+      },
+    ]);
+    await ask(cradle, agent.id, "remind");
+    const created = (
+      await cradle.triggers.getByName("check-ci")
+    )._unsafeUnwrap();
+    const runAt = created.nextRunAt ?? new Date();
+    const ran = await cradle.triggers.fire(
+      created,
+      {
+        type: "schedule",
+        time: runAt.toISOString(),
+        scheduledFor: runAt.toISOString(),
+      },
+      scheduleRunKey(runAt),
+    );
+    expect(ran.status).toBe("delivered");
+    await cradle.triggers.advance(created, runAt, runAt);
+
+    script.set("list", [{ name: "list_triggers", arguments: {} }]);
+    await ask(cradle, agent.id, "list");
+    expect(toolResults.at(-1)).toContain('"done": true');
+
+    script.set("hold", [
+      {
+        name: "update_trigger",
+        arguments: {
+          name: "check-ci",
+          message: "Check CI twice",
+          paused: true,
+        },
+      },
+    ]);
+    await ask(cradle, agent.id, "hold");
+    expect(toolResults.at(-1)).toContain(
+      "Not paused: this one-off trigger is done",
+    );
+    expect(toolResults.at(-1)).toContain('"done": true');
+    const held = (await cradle.triggers.getByName("check-ci"))._unsafeUnwrap();
+    expect(held.message).toBe("Check CI twice");
+    expect(held.pausedAt).toBeNull();
+
+    script.set("again", [
+      {
+        name: "create_trigger",
+        arguments: { name: "check-ci", in_minutes: 5, message: "Check CI" },
+      },
+    ]);
+    await ask(cradle, agent.id, "again");
+    expect(toolResults.at(-1)).toContain(
+      "A done one-off trigger already has that name",
+    );
+
+    const other = (
+      await cradle.agents.create({
+        name: "Ops",
+        role: "",
+        instructions: "",
+        tier: "medium",
+      })
+    )._unsafeUnwrap();
+    script.set("clash", [
+      {
+        name: "create_trigger",
+        arguments: { name: "check-ci", in_minutes: 5, message: "Mine" },
+      },
+    ]);
+    await ask(cradle, other.id, "clash");
+    expect(toolResults.at(-1)).toContain(
+      "Another trigger already has that name.",
+    );
+    expect(toolResults.at(-1)).not.toContain("done");
+
+    script.set("live", [
+      {
+        name: "create_trigger",
+        arguments: { name: "nightly", cron: "0 2 * * *", message: "Build" },
+      },
+    ]);
+    await ask(cradle, agent.id, "live");
+    script.set("live again", [
+      {
+        name: "create_trigger",
+        arguments: { name: "nightly", cron: "0 3 * * *", message: "Build" },
+      },
+    ]);
+    await ask(cradle, agent.id, "live again");
+    expect(toolResults.at(-1)).toContain(
+      "Another trigger already has that name.",
+    );
+
+    const before = Date.now();
+    script.set("later", [
+      {
+        name: "update_trigger",
+        arguments: { name: "check-ci", in_minutes: 30 },
+      },
+    ]);
+    await ask(cradle, agent.id, "later");
+    expect(toolResults.at(-1)).toContain('"done": false');
+    const rescheduled = (
+      await cradle.triggers.getByName("check-ci")
+    )._unsafeUnwrap();
+    expect(rescheduled.id).toBe(created.id);
+    expect(rescheduled.nextRunAt?.getTime()).toBeGreaterThanOrEqual(
+      before + 29 * 60_000,
+    );
   });
 
   it("refuses triggers that do not target the agent", async () => {

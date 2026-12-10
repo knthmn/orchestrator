@@ -123,3 +123,15 @@ export function sameRuns(a: TriggerSchedule, b: TriggerSchedule): boolean {
 export function browserTimeZone(): string {
   return Intl.DateTimeFormat().resolvedOptions().timeZone;
 }
+
+export function waitsForResume(trigger: {
+  schedule: TriggerSchedule | null;
+  nextRunAt: Date | null;
+  done: boolean;
+}): boolean {
+  return (
+    trigger.schedule?.type === "once" &&
+    trigger.nextRunAt === null &&
+    !trigger.done
+  );
+}

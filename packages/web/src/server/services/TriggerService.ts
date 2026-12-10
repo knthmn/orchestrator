@@ -139,6 +139,7 @@ export type TriggerError =
   | { type: "SCOPE_NOT_FOUND" }
   | { type: "SECRET_NOT_FOUND"; data: { key: string } }
   | { type: "RUN_NOT_FOUND" }
+  | { type: "TRIGGER_DONE" }
   | { type: "INVALID_HOST"; data: { host: string } }
   | { type: "HANDLER_REQUIRED" }
   | { type: "INVALID_WEBHOOK"; data: { message: string } }
@@ -325,15 +326,10 @@ export class TriggerService {
       merged.message = null;
     }
     const now = options.now ?? new Date();
-    const waiting =
-      current.nextRunAt === null
-        ? undefined
-        : await this.#runByKey(current.id, scheduleRunKey(current.nextRunAt));
     const scheduleChanged =
       changes.schedule != null &&
       (current.schedule === null ||
-        !sameRuns(changes.schedule, current.schedule)) &&
-      waiting?.status !== "pending";
+        !sameRuns(changes.schedule, current.schedule));
     const signingKey = await this.#signingSecret(
       current.scopeId,
       merged.name,
@@ -355,6 +351,16 @@ export class TriggerService {
     if (checked.isErr()) return err(checked.error);
     try {
       await this.deps.database.transaction(async (tx) => {
+        const [locked] = await tx
+          .select({ nextRunAt: triggerTable.nextRunAt })
+          .from(triggerTable)
+          .where(and(eq(triggerTable.id, id), isNull(triggerTable.deletedAt)))
+          .for("update");
+        const waiting =
+          locked?.nextRunAt == null
+            ? undefined
+            : await this.#runByKey(id, scheduleRunKey(locked.nextRunAt));
+        const reschedule = scheduleChanged && waiting?.status !== "pending";
         await tx
           .update(triggerTable)
           .set({
@@ -363,7 +369,7 @@ export class TriggerService {
             handler: merged.handler,
             allowedHosts: checked.value.hosts,
             schedule: merged.schedule,
-            ...(scheduleChanged ? { nextRunAt: checked.value.nextRunAt } : {}),
+            ...(reschedule ? { nextRunAt: checked.value.nextRunAt } : {}),
             updatedAt: now,
           })
           .where(and(eq(triggerTable.id, id), isNull(triggerTable.deletedAt)));
@@ -436,6 +442,9 @@ export class TriggerService {
   }
 
   async pause(id: string): Promise<Result<Trigger, TriggerError>> {
+    const existing = await this.get(id);
+    if (existing.isErr()) return existing;
+    if (isDone(existing.value)) return err({ type: "TRIGGER_DONE" });
     await this.deps.database
       .update(triggerTable)
       .set({ pausedAt: new Date(), updatedAt: new Date() })
@@ -463,7 +472,7 @@ export class TriggerService {
     const nextRunAt =
       waiting?.status === "pending"
         ? trigger.nextRunAt
-        : trigger.schedule === null
+        : trigger.schedule === null || isDone(trigger)
           ? null
           : trigger.schedule.type === "once"
             ? new Date(
@@ -649,33 +658,41 @@ export class TriggerService {
   async advance(
     trigger: Trigger,
     scheduledFor: Date,
-    status: TriggerRunStatus,
     now: Date,
   ): Promise<boolean> {
-    const at = eq(triggerTable.nextRunAt, scheduledFor);
     if (trigger.schedule === null) return false;
-    if (trigger.schedule.type === "once") {
-      if (status === "delivered" || status === "empty") {
-        const deleted = await this.deps.database
-          .update(triggerTable)
-          .set({ deletedAt: now, nextRunAt: null })
-          .where(and(eq(triggerTable.id, trigger.id), at))
-          .returning({ id: triggerTable.id });
-        return deleted.length > 0;
+    return this.deps.database.transaction(async (tx) => {
+      const [row] = await tx
+        .select({
+          schedule: triggerTable.schedule,
+          nextRunAt: triggerTable.nextRunAt,
+        })
+        .from(triggerTable)
+        .where(eq(triggerTable.id, trigger.id))
+        .for("update");
+      if (
+        row === undefined ||
+        row.schedule === null ||
+        row.nextRunAt?.getTime() !== scheduledFor.getTime()
+      ) {
+        return false;
       }
-      const updated = await this.deps.database
+      let nextRunAt: Date | null;
+      if (row.schedule.type === "once") {
+        const runAt = Date.parse(row.schedule.runAt);
+        nextRunAt =
+          runAt > scheduledFor.getTime()
+            ? new Date(Math.max(runAt, now.getTime()))
+            : null;
+      } else {
+        nextRunAt = nextRunAfter(row.schedule, now);
+      }
+      await tx
         .update(triggerTable)
-        .set({ nextRunAt: null })
-        .where(and(eq(triggerTable.id, trigger.id), at))
-        .returning({ id: triggerTable.id });
-      return updated.length > 0;
-    }
-    const updated = await this.deps.database
-      .update(triggerTable)
-      .set({ nextRunAt: nextRunAfter(trigger.schedule, now) })
-      .where(and(eq(triggerTable.id, trigger.id), at))
-      .returning({ id: triggerTable.id });
-    return updated.length > 0;
+        .set({ nextRunAt })
+        .where(eq(triggerTable.id, trigger.id));
+      return true;
+    });
   }
 
   async fire(
@@ -1510,6 +1527,16 @@ export function toWebhookDto(
   };
 }
 
+export function isDone(
+  trigger: Pick<Trigger, "schedule" | "nextRunAt" | "lastRunStatus">,
+): boolean {
+  return (
+    trigger.schedule?.type === "once" &&
+    trigger.nextRunAt === null &&
+    (trigger.lastRunStatus === "delivered" || trigger.lastRunStatus === "empty")
+  );
+}
+
 export function toTriggerDto(
   trigger: Trigger,
   redact: (text: string) => string,
@@ -1536,6 +1563,7 @@ export function toTriggerDto(
     state: redactJson(trigger.state, redact),
     paused: trigger.pausedAt !== null,
     failing: trigger.failing,
+    done: isDone(trigger),
     nextRunAt: trigger.nextRunAt,
     lastRunAt: trigger.lastRunAt,
     lastRunStatus: trigger.lastRunStatus,
@@ -1583,6 +1611,7 @@ export function triggerSummary(trigger: Trigger, origin: string) {
     sends: trigger.handler === null ? "message" : "handler",
     paused: trigger.pausedAt !== null,
     failing: trigger.failing,
+    done: isDone(trigger),
     nextRunAt: trigger.nextRunAt?.toISOString() ?? null,
     lastRunAt: trigger.lastRunAt?.toISOString() ?? null,
     lastRunStatus: trigger.lastRunStatus,

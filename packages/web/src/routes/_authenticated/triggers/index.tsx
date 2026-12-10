@@ -21,7 +21,11 @@ import type { TriggerDto } from "@/definitions/trigger.defn";
 import { useRunStatusLabel } from "@/hooks/useRunStatusLabel";
 import { getI18n } from "@/lib/lingui";
 import { orpc } from "@/lib/orpc";
-import { browserTimeZone, describeSchedule } from "@/lib/triggerSchedule";
+import {
+  browserTimeZone,
+  describeSchedule,
+  waitsForResume,
+} from "@/lib/triggerSchedule";
 
 import { DeleteTriggerDialog } from "./-trigger/DeleteTriggerDialog";
 import { REFRESH_MS } from "./-trigger/refresh";
@@ -166,6 +170,9 @@ function TriggerRow({
         await onSuccess();
         onNotice(t`Paused the trigger ${name}.`);
       },
+      onError: async () => {
+        await onSuccess();
+      },
     }),
   );
   const resume = useMutation(
@@ -213,9 +220,14 @@ function TriggerRow({
               <Trans>Paused</Trans>
             </span>
           ) : null}
-          {pause.isError || resume.isError ? (
+          {trigger.done ? (
+            <span className="rounded bg-muted px-1.5 text-xs">
+              <Trans>Done</Trans>
+            </span>
+          ) : null}
+          {(pause.isError && !trigger.done) || resume.isError ? (
             <span role="alert" className="text-xs text-destructive">
-              {pause.isError ? (
+              {pause.isError && !trigger.done ? (
                 <Trans>The trigger could not be paused. Try again.</Trans>
               ) : (
                 <Trans>The trigger could not be resumed. Try again.</Trans>
@@ -245,7 +257,9 @@ function TriggerRow({
           {" · "}
           <Trans>Wakes {targets}</Trans>
           {" · "}
-          {next === undefined ? (
+          {trigger.done ? (
+            <Trans>Done</Trans>
+          ) : next === undefined ? (
             <Trans>No next run</Trans>
           ) : (
             <Trans>Next run {next}</Trans>
@@ -273,7 +287,8 @@ function TriggerRow({
           <EllipsisIcon aria-hidden />
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
-          {trigger.paused ? (
+          {trigger.done && !trigger.paused ? null : trigger.paused ||
+            waitsForResume(trigger) ? (
             <DropdownMenuItem
               onClick={() => {
                 resume.mutate({ triggerId: trigger.id });

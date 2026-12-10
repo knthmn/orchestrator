@@ -2,6 +2,7 @@ import { msg, plural } from "@lingui/core/macro";
 import { Plural, Trans, useLingui } from "@lingui/react/macro";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { CircleCheckIcon } from "lucide-react";
 import { useRef, useState } from "react";
 
 import { Page, PageBackLink, PageHeader } from "@/components/page/Page";
@@ -10,6 +11,7 @@ import type { TriggerDto, TriggerRunDto } from "@/definitions/trigger.defn";
 import { useRunStatusLabel } from "@/hooks/useRunStatusLabel";
 import { getI18n } from "@/lib/lingui";
 import { orpc } from "@/lib/orpc";
+import { waitsForResume } from "@/lib/triggerSchedule";
 
 import { ClearStateDialog } from "./-trigger/ClearStateDialog";
 import { DeleteTriggerDialog } from "./-trigger/DeleteTriggerDialog";
@@ -68,7 +70,7 @@ function BackToTriggers() {
 }
 
 function TriggerDetails({ trigger }: { trigger: TriggerDto }) {
-  const { t } = useLingui();
+  const { t, i18n } = useLingui();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [handler, setHandler] = useState(
@@ -89,6 +91,9 @@ function TriggerDetails({ trigger }: { trigger: TriggerDto }) {
         await onSuccess();
         setNotice(t`Paused the trigger ${name}.`);
       },
+      onError: async () => {
+        await onSuccess();
+      },
     }),
   );
   const resume = useMutation(
@@ -101,6 +106,13 @@ function TriggerDetails({ trigger }: { trigger: TriggerDto }) {
   );
   const test = useMutation(orpc.triggers.test.mutationOptions());
   const testCount = test.data?.messages.length ?? 0;
+  const lastRun =
+    trigger.lastRunAt === null
+      ? undefined
+      : new Intl.DateTimeFormat(i18n.locale, {
+          dateStyle: "medium",
+          timeStyle: "short",
+        }).format(trigger.lastRunAt);
   const testSummary =
     test.data?.error == null
       ? t`${plural(testCount, {
@@ -117,7 +129,8 @@ function TriggerDetails({ trigger }: { trigger: TriggerDto }) {
         headingProps={{ className: "font-mono" }}
         actions={
           <>
-            {trigger.paused ? (
+            {trigger.done && !trigger.paused ? null : trigger.paused ||
+              waitsForResume(trigger) ? (
               <Button
                 variant="outline"
                 isPending={resume.isPending}
@@ -152,13 +165,37 @@ function TriggerDetails({ trigger }: { trigger: TriggerDto }) {
       <p role="status" className="sr-only">
         {notice}
       </p>
-      {pause.isError || resume.isError ? (
+      {(pause.isError && !trigger.done) || resume.isError ? (
         <p role="alert" className="text-sm text-destructive">
-          {pause.isError ? (
+          {pause.isError && !trigger.done ? (
             <Trans>The trigger could not be paused. Try again.</Trans>
           ) : (
             <Trans>The trigger could not be resumed. Try again.</Trans>
           )}
+        </p>
+      ) : null}
+      {trigger.done ? (
+        <p className="flex items-start gap-2 rounded-md border bg-muted/40 p-3 text-sm">
+          <CircleCheckIcon aria-hidden className="mt-0.5 size-4 shrink-0" />
+          <span>
+            {lastRun === undefined ? (
+              <Trans>
+                Done: this one-off trigger ran and will not run again.
+              </Trans>
+            ) : (
+              <Trans>
+                Done: this one-off trigger ran on {lastRun} and will not run
+                again.
+              </Trans>
+            )}{" "}
+            {trigger.paused ? (
+              <Trans>
+                To run it again, resume it, then set a new time below and save.
+              </Trans>
+            ) : (
+              <Trans>To run it again, set a new time below and save.</Trans>
+            )}
+          </span>
         </p>
       ) : null}
       {trigger.failing ? (
