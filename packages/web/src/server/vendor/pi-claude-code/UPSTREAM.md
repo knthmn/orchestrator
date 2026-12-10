@@ -32,6 +32,7 @@ Not copied: `index.ts` and `provider.ts` (pi coding agent glue) and the tests.
 - `stream.ts`: `streamClaudeCode()` takes a `ClaudeCodeTransport` argument with these options.
 - `model-catalog.ts`: the fallback catalog is the model list Claude Code 2.1.309 reports, so model IDs saved earlier keep resolving.
 - `billing.ts`, `inert-mcp.ts`, `claude-cli.ts`: texts no longer name Pi.
+- `transcript.ts`: `prepareFrames` and `prepareNativeTranscript` leave out of the replay an assistant message that Claude Code drops: text only `(no content)` or empty, with no tool call and no signed thinking. The user messages around it merge, as Claude Code merges them (upstream issue #30). The next turn after such an answer replays in a new Claude Code process, since the kept process holds the dropped answer.
 
 ## Updating
 

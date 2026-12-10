@@ -206,6 +206,28 @@ function assistantContent(message: AssistantMessage): NativeContentBlock[] {
   return canonicalAssistantContent(message);
 }
 
+const EMPTY_ANSWER_TEXT = "(no content)";
+
+function isPlaceholderText(block: Record<string, unknown>): boolean {
+  if (block["type"] !== "text" || typeof block["text"] !== "string") return false;
+  const text = block["text"].trim();
+  return text === "" || text === EMPTY_ANSWER_TEXT;
+}
+
+function replayedAssistantContent(message: AssistantMessage): NativeContentBlock[] {
+  const blocks = assistantContent(message);
+  const records = blocks as unknown as Record<string, unknown>[];
+  if (records.some((block) => block["type"] === "tool_use")) return blocks;
+  const texts = records.filter((block) => block["type"] === "text");
+  if (texts.length > 0 && texts.every(isPlaceholderText)) return [];
+  const signed = records.some(
+    (block) =>
+      block["type"] === "redacted_thinking" ||
+      (block["type"] === "thinking" && typeof block["signature"] === "string" && block["signature"] !== ""),
+  );
+  return texts.length === 0 && !signed ? [] : blocks;
+}
+
 export function prepareFrames(messages: Message[]): NativeFrame[] {
   const frames: NativeFrame[] = [];
 
@@ -220,7 +242,7 @@ export function prepareFrames(messages: Message[]): NativeFrame[] {
       blocks = userContent(message.content);
     } else if (message.role === "assistant") {
       role = "assistant";
-      blocks = assistantContent(message);
+      blocks = replayedAssistantContent(message);
     } else {
       role = "user";
       blocks = [
@@ -376,7 +398,7 @@ export function prepareNativeTranscript(
     if (message.role === "system") {
       const blocks = nativeSystemBlocks(message);
       if (blocks.length) pending.push(blocks);
-    } else if (message.role === "assistant" && assistantContent(message).length > 0) {
+    } else if (message.role === "assistant" && replayedAssistantContent(message).length > 0) {
       flush(assistantOrdinal);
       assistantOrdinal += 1;
     }
