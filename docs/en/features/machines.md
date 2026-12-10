@@ -54,7 +54,7 @@ vp run machine:build
 | `/skills`      | `$DATA_DIR/skills/<scope id>/`                 | Skills of the agent's scope and the scopes above it; only its own scope is writable (see [Skills](skills.md)) |
 | mounts         | Folders listed in `machines.json`              | Read-only or read-write                                                                                       |
 
-Files anywhere in the VM, including `/tmp` and `/root`, survive stops and restarts. Running processes end when the machine stops.
+Files anywhere in the VM, including `/tmp` and `/root`, survive stops and restarts. Running processes end when the machine stops. A crash can lose recent changes outside `/work` (see Crashes below).
 
 ## Reset
 
@@ -68,11 +68,15 @@ Files anywhere in the VM, including `/tmp` and `/root`, survive stops and restar
 ## Behavior
 
 - **Lifecycle:** a machine starts on the first tool call. It saves its disk and stops after `idleStopMinutes` without a tool call, and when the server stops on `SIGINT`, `SIGTERM` or `SIGHUP`.
-- **Crashes:** the disk is saved only on stop. If the server or the VM crashes, changes to `/` since the last stop are lost. `/work` and mounts are host folders and keep every change.
+- **Crashes:**
+  - If a machine's VM crashes, for example when the host runs out of memory, the server saves its disk as on a stop, and the next tool call starts the machine from it. Running processes end, and changes from up to the last 30 seconds can be lost, since the server syncs the VM's disk every 30 seconds.
+  - If the server itself crashes, changes outside `/work` since the last stop are lost.
+  - `/work` and mounts are host folders and keep every change.
 - **One server:** only one server process at a time can run the machines of a `DATA_DIR`.
 - **Network:** the VM reaches HTTP and HTTPS on public addresses. Loopback, private and link-local addresses are blocked, so the VM cannot reach host services except those listed in `services`. Other TCP protocols, such as SSH, and UDP other than DNS do not work.
 - **Git:** the agent can clone public repositories over HTTPS. Private repositories need a token granted as a secret (see [Agent secrets](secrets.md)) or a mount.
 - **Memory:** the server sets `vm.overcommit_memory=1` at each start, so the kernel allows reservations larger than the VM's memory. Some tools reserve more than they use; oxlint with JS plugins reserves about 6 GiB per thread. If processes use more memory than the VM has, the kernel kills a process, which can be any process in the VM. The VM has no swap.
+- **Host memory:** a VM returns memory that its processes free to the host. 40 seconds after a machine's last tool call ends, the server also drops the VM's file cache, so the next build reads its files from disk again. A running machine uses the host memory its processes need, up to `memory`. The host's memory, not `memory`, limits how many machines can run at once: when the host runs out, it kills a VM, which then crashes.
 - **Usage:** every 5 seconds the server reads `/proc/meminfo` and `/proc/stat` in each running machine. Used memory is `MemTotal` minus `MemAvailable`. CPU is the busy share of all the machine's CPUs since the previous reading, so it shows from the second reading on. Reading does not count as activity and never delays the idle stop. The numbers stay in server memory, and a stopped machine has none. The Agents page shows them.
 - **Socket paths:** on Linux, VM sockets go to `$DATA_DIR/machines/tmp`, so `DATA_DIR` can be at most 56 bytes long. The server sets `TMPDIR` to that folder.
 
@@ -92,7 +96,7 @@ Optional settings go in `$DATA_DIR/machines.json`, read at each machine start: a
 }
 ```
 
-- Each running machine uses up to `memory` of the host's memory.
+- Each running machine uses up to `memory` of the host's memory, and gives back what its processes free.
 - `allowSoftwareEmulation: true` runs without hardware acceleration, about ten times slower.
 - An invalid file, such as one with unknown keys or a missing host folder, stops machines from starting. Tool calls then fail with the reason. Running machines keep running.
 

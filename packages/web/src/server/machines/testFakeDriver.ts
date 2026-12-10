@@ -15,6 +15,8 @@ export class FakeVm implements MachineVm {
   checkpointGate: Promise<void> | undefined;
   closed = 0;
   failExec = false;
+  failCommand: string | undefined;
+  hangCommand: string | undefined;
   running = true;
   stdout = "";
 
@@ -22,8 +24,11 @@ export class FakeVm implements MachineVm {
 
   exec(command: readonly string[], _options?: { signal?: AbortSignal }) {
     this.commands.push([...command]);
+    if (command.join(" ") === this.hangCommand) {
+      return new Promise<never>(() => undefined);
+    }
     return Promise.resolve(
-      this.failExec
+      this.failExec || command.join(" ") === this.failCommand
         ? { exitCode: 1, stdout: "", stderr: "broken" }
         : { exitCode: 0, stdout: this.stdout, stderr: "" },
     );
@@ -65,6 +70,7 @@ export class FakeDriver implements MachineDriver {
   readonly vms: FakeVm[] = [];
   failBoot: Error | undefined;
   failSetup = false;
+  failCommand: string | undefined;
   gate: Promise<void> | undefined;
 
   async checkpointImage(path: string) {
@@ -77,6 +83,7 @@ export class FakeDriver implements MachineDriver {
     if (this.failBoot !== undefined) throw this.failBoot;
     const vm = new FakeVm(source.imageDir.split("/").at(-1) ?? "");
     vm.failExec = this.failSetup;
+    vm.failCommand = this.failCommand;
     this.vms.push(vm);
     return vm;
   }

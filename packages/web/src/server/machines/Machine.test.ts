@@ -16,11 +16,15 @@ import {
 } from "vite-plus/test";
 
 import type { Accelerator } from "@/server/machines/driver";
+import { machineArch } from "@/server/machines/images";
 import {
+  loadBalloonScript,
   Machine,
   MACHINE_DAEMON_PATH,
   type MachineDeps,
   MachineUnavailableError,
+  SYNC_COMMAND,
+  TRIM_COMMAND,
 } from "@/server/machines/Machine";
 import { SAMPLE_COMMAND } from "@/server/machines/machineStats";
 import {
@@ -268,6 +272,11 @@ describe("Machine", () => {
     );
     expect(setup).toContain("hostname machine");
     expect(setup).toContain("echo 1 > /proc/sys/vm/overcommit_memory");
+    expect(vm?.commands[1]).toEqual([
+      "/bin/sh",
+      "-c",
+      loadBalloonScript(machineArch()),
+    ]);
     expect(new TextDecoder().decode(vm?.files.get(MACHINE_DAEMON_PATH))).toBe(
       "daemon-binary",
     );
@@ -406,7 +415,7 @@ describe("Machine", () => {
     expect(machine.state).toBe("stopped");
   });
 
-  it("boots again when the VM exited on its own", async () => {
+  it("saves the disk and boots from it again when the VM exited on its own", async () => {
     await addImage("image-a");
     const machine = createMachine();
     const stopped = vi.fn();
@@ -420,9 +429,149 @@ describe("Machine", () => {
     await machine.ensureRunning();
 
     expect(stopped).toHaveBeenCalledTimes(1);
-    expect(first.closed).toBe(1);
-    expect(first.checkpoints).toBe(0);
+    expect(first.checkpoints).toBe(1);
     expect(driver.boots).toHaveLength(2);
+    expect(driver.boots[1]?.source).toEqual({
+      kind: "checkpoint",
+      path: owner.rootDisk,
+      imageDir: join(paths.images, "image-a"),
+    });
+    expect(machine.state).toBe("running");
+  });
+
+  it("closes an exited VM whose disk cannot be saved and boots from the image", async () => {
+    await addImage("image-a");
+    const machine = createMachine();
+    await machine.ensureRunning();
+    const first = driver.vms[0];
+    if (first === undefined) throw new Error("No VM");
+    first.running = false;
+    first.checkpoint = () => Promise.reject(new Error("disk gone"));
+
+    await machine.ensureRunning();
+
+    expect(first.closed).toBe(1);
+    expect(driver.boots[1]?.source.kind).toBe("image");
+    expect(machine.state).toBe("running");
+  });
+
+  it("drops the guest's page cache 40 seconds after the last call ends", async () => {
+    vi.useFakeTimers();
+    await addImage("image-a");
+    settings = { ...settings, idleStopMinutes: 10 };
+    const machine = createMachine();
+    const first = machine.hold();
+    await machine.ensureRunning();
+    const vm = driver.vms[0];
+    if (vm === undefined) throw new Error("No VM");
+    const trims = () =>
+      vm.commands.filter(
+        (command) => command.join(" ") === TRIM_COMMAND.join(" "),
+      ).length;
+
+    const second = machine.hold();
+    first();
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(trims()).toBe(0);
+
+    second();
+    await vi.advanceTimersByTimeAsync(39_000);
+    expect(trims()).toBe(0);
+    const third = machine.hold();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(trims()).toBe(0);
+
+    third();
+    await vi.advanceTimersByTimeAsync(40_000);
+    expect(trims()).toBe(1);
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(trims()).toBe(1);
+  });
+
+  it("syncs the guest's disk every 30 seconds while running, held or not", async () => {
+    vi.useFakeTimers();
+    await addImage("image-a");
+    settings = { ...settings, idleStopMinutes: 10 };
+    const machine = createMachine();
+    const release = machine.hold();
+    await machine.ensureRunning();
+    const vm = driver.vms[0];
+    if (vm === undefined) throw new Error("No VM");
+    const syncs = () =>
+      vm.commands.filter(
+        (command) => command.join(" ") === SYNC_COMMAND.join(" "),
+      ).length;
+
+    await vi.advanceTimersByTimeAsync(90_000);
+    expect(syncs()).toBe(3);
+
+    release();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(syncs()).toBe(4);
+
+    await machine.close();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(syncs()).toBe(4);
+  });
+
+  it("skips a sync while the previous one is still running", async () => {
+    vi.useFakeTimers();
+    await addImage("image-a");
+    settings = { ...settings, idleStopMinutes: 10 };
+    const machine = createMachine();
+    const release = machine.hold();
+    await machine.ensureRunning();
+    const vm = driver.vms[0];
+    if (vm === undefined) throw new Error("No VM");
+    vm.hangCommand = SYNC_COMMAND.join(" ");
+
+    await vi.advanceTimersByTimeAsync(150_000);
+
+    expect(
+      vm.commands.filter(
+        (command) => command.join(" ") === SYNC_COMMAND.join(" "),
+      ),
+    ).toHaveLength(1);
+
+    vm.running = false;
+    await machine.ensureRunning();
+    const next = driver.vms[1];
+    if (next === undefined) throw new Error("No second VM");
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(
+      next.commands.filter(
+        (command) => command.join(" ") === SYNC_COMMAND.join(" "),
+      ),
+    ).toHaveLength(2);
+    release();
+  });
+
+  it("does not run guest commands on a VM that exited", async () => {
+    vi.useFakeTimers();
+    await addImage("image-a");
+    settings = { ...settings, idleStopMinutes: 10 };
+    const machine = createMachine();
+    machine.hold()();
+    await machine.ensureRunning();
+    const vm = driver.vms[0];
+    if (vm === undefined) throw new Error("No VM");
+    const before = vm.commands.length;
+    vm.running = false;
+
+    await vi.advanceTimersByTimeAsync(120_000);
+
+    expect(vm.commands).toHaveLength(before);
+    expect(vm.checkpoints).toBe(1);
+    expect(machine.state).toBe("stopped");
+  });
+
+  it("starts the machine when the balloon driver cannot be loaded", async () => {
+    await addImage("image-a");
+    const machine = createMachine();
+    driver.failCommand = `/bin/sh -c ${loadBalloonScript(machineArch())}`;
+
+    await machine.ensureRunning();
+
     expect(machine.state).toBe("running");
   });
 

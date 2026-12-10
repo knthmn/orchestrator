@@ -21,6 +21,7 @@ import type {
 import {
   imageDirectory,
   imageExists,
+  machineArch,
   readCurrentImage,
   readSpecialModes,
 } from "./images.ts";
@@ -37,6 +38,22 @@ export const MACHINE_DAEMON_PATH = "/usr/local/lib/agent-orchestrator/pi-env";
 const MACHINE_HOSTNAME = "machine";
 const CLOSE_TIMEOUT_MS = 30_000;
 const SAMPLE_BACKOFF_INTERVALS = 6;
+const SYNC_INTERVAL_MS = 30_000;
+const TRIM_DELAY_MS = 40_000;
+const GUEST_COMMAND_TIMEOUT_MS = 30_000;
+const INIT_MODULE_SYSCALL = { arm64: 105, x64: 175 } as const;
+
+export function loadBalloonScript(arch: keyof typeof INIT_MODULE_SYSCALL) {
+  const load = `local $/; my $m = <STDIN>; my $p = ""; syscall(${String(INIT_MODULE_SYSCALL[arch])}, $m, length($m), $p) == 0 or die "init_module: $!\\n"`;
+  return `if [ ! -d /sys/module/virtio_balloon ]; then gzip -dc "/usr/lib/modules/$(uname -r)/kernel/drivers/virtio/virtio_balloon.ko.gz" | perl -e '${load}'; fi`;
+}
+
+export const SYNC_COMMAND = ["/bin/sh", "-c", "sync"];
+export const TRIM_COMMAND = [
+  "/bin/sh",
+  "-c",
+  "sync && echo 1 > /proc/sys/vm/drop_caches",
+];
 const LONGEST_SOCKET_NAME = "gondolin-virtio-ingress-00000000.sock";
 const MAX_SOCKET_PATH_BYTES = 107;
 
@@ -79,6 +96,8 @@ export class Machine {
   #state: State = { kind: "stopped" };
   #active = 0;
   #idleTimer: ReturnType<typeof setTimeout> | undefined;
+  #trimTimer: ReturnType<typeof setTimeout> | undefined;
+  #syncTimer: ReturnType<typeof setInterval> | undefined;
   #closing: Promise<void> | undefined;
   #activityChanged: (() => void) | undefined;
   #sampling: Promise<unknown> | undefined;
@@ -123,6 +142,7 @@ export class Machine {
             (running) => {
               if (this.#state.kind === "booting") {
                 this.#state = { kind: "running", running };
+                this.#startSync();
                 this.#scheduleIdleStop();
               }
             },
@@ -187,6 +207,7 @@ export class Machine {
     this.#forgetExitedVm();
     this.#active++;
     this.#cancelIdleStop();
+    this.#cancelTrim();
     let released = false;
     return () => {
       if (released) return;
@@ -194,6 +215,7 @@ export class Machine {
       this.#active--;
       this.#activityChanged?.();
       this.#scheduleIdleStop();
+      this.#scheduleTrim();
     };
   }
 
@@ -204,6 +226,8 @@ export class Machine {
 
   async #close() {
     this.#cancelIdleStop();
+    this.#cancelTrim();
+    this.#stopSync();
     await this.#waitForIdle(this.deps.closeTimeoutMs ?? CLOSE_TIMEOUT_MS);
     for (;;) {
       const state = this.#state;
@@ -266,18 +290,81 @@ export class Machine {
     }
   }
 
+  #scheduleTrim() {
+    this.#cancelTrim();
+    const state = this.#state;
+    if (
+      this.#active > 0 ||
+      state.kind !== "running" ||
+      this.#closing !== undefined
+    ) {
+      return;
+    }
+    this.#trimTimer = setTimeout(() => {
+      this.#trimTimer = undefined;
+      if (this.#active === 0) {
+        void this.#runInGuest(
+          state,
+          TRIM_COMMAND,
+          AbortSignal.timeout(GUEST_COMMAND_TIMEOUT_MS),
+        );
+      }
+    }, TRIM_DELAY_MS);
+  }
+
+  #startSync() {
+    this.#stopSync();
+    const state = this.#state;
+    if (state.kind !== "running") return;
+    let syncing = false;
+    this.#syncTimer = setInterval(() => {
+      if (syncing) return;
+      const sync = this.#runInGuest(state, SYNC_COMMAND, undefined);
+      if (sync === undefined) return;
+      syncing = true;
+      void sync.finally(() => {
+        syncing = false;
+      });
+    }, SYNC_INTERVAL_MS);
+  }
+
+  #stopSync() {
+    if (this.#syncTimer !== undefined) {
+      clearInterval(this.#syncTimer);
+      this.#syncTimer = undefined;
+    }
+  }
+
+  #runInGuest(
+    state: State,
+    command: readonly string[],
+    signal: AbortSignal | undefined,
+  ): Promise<unknown> | undefined {
+    this.#forgetExitedVm();
+    if (this.#state !== state || state.kind !== "running") return undefined;
+    return state.running.vm
+      .exec(command, signal === undefined ? {} : { signal })
+      .catch(() => undefined);
+  }
+
+  #cancelTrim() {
+    if (this.#trimTimer !== undefined) {
+      clearTimeout(this.#trimTimer);
+      this.#trimTimer = undefined;
+    }
+  }
+
   #forgetExitedVm() {
     const state = this.#state;
     if (state.kind !== "running" || state.running.vm.isRunning()) return;
-    const { owner } = this.deps;
-    this.deps.logger.error(
-      { owner },
-      "A machine exited unexpectedly; changes since its last save are lost",
-    );
-    this.#cancelIdleStop();
-    this.#notifyStop();
-    void state.running.vm.close().catch(() => undefined);
-    this.#state = { kind: "stopped" };
+    void this.#save(state.running.vm, {
+      saved: {
+        level: "warn",
+        message: "A machine exited unexpectedly; saved its disk",
+      },
+      failed:
+        "A machine exited unexpectedly; changes since its last save are lost",
+    });
   }
 
   #notifyStop() {
@@ -296,26 +383,38 @@ export class Machine {
   #stop(): Promise<void> {
     const state = this.#state;
     if (state.kind !== "running") return Promise.resolve();
-    const { vm } = state.running;
+    return this.#save(state.running.vm, {
+      saved: { level: "info", message: "Saved and stopped a machine" },
+      failed: "Could not save a machine; changes since its last save are lost",
+    });
+  }
+
+  #save(
+    vm: MachineVm,
+    messages: {
+      saved: { level: "info" | "warn"; message: string };
+      failed: string;
+    },
+  ): Promise<void> {
     const { owner, ownerPaths } = this.deps;
+    this.#cancelIdleStop();
+    this.#cancelTrim();
+    this.#stopSync();
     this.#notifyStop();
     const started = Date.now();
     const stopping = vm.checkpoint(ownerPaths.rootDisk).then(
       () => {
-        this.deps.logger.info(
+        this.deps.logger[messages.saved.level](
           {
             owner,
             durationMs: Date.now() - started,
             bytes: statSync(ownerPaths.rootDisk).size,
           },
-          "Saved and stopped a machine",
+          messages.saved.message,
         );
       },
       async (error: unknown) => {
-        this.deps.logger.error(
-          { err: error, owner },
-          "Could not save a machine; changes since its last save are lost",
-        );
+        this.deps.logger.error({ err: error, owner }, messages.failed);
         await vm.close().catch(() => undefined);
       },
     );
@@ -456,6 +555,17 @@ export class Machine {
       "echo 1 > /proc/sys/vm/overcommit_memory",
     ].join("\n");
     await checkedExec(vm, ["/bin/sh", "-c", script]);
+    const balloon = await vm.exec([
+      "/bin/sh",
+      "-c",
+      loadBalloonScript(machineArch()),
+    ]);
+    if (balloon.exitCode !== 0) {
+      this.deps.logger.warn(
+        { owner: this.deps.owner, stderr: balloon.stderr.trim() },
+        "Could not load the memory balloon driver; the machine keeps the memory it uses",
+      );
+    }
     await vm.writeFile(MACHINE_DAEMON_PATH, readFileSync(this.deps.daemonFile));
     await checkedExec(vm, ["chmod", "755", MACHINE_DAEMON_PATH]);
   }

@@ -21,6 +21,7 @@ import { pino } from "pino";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 
 import { GondolinRunner } from "@/server/machines/GondolinRunner";
+import { stopOrphanedVms } from "@/server/machines/leftovers";
 import { machinePaths, type MachinePaths } from "@/server/machines/paths";
 import type { MachineSettings } from "@/server/machines/settings";
 
@@ -298,6 +299,54 @@ describe.skipIf(!enabled)("machines on real VMs", () => {
       );
 
       expect(result).toEqual({ exitCode: 0, output: "ready\nping\n" });
+    },
+    timeout,
+  );
+
+  it(
+    "binds the balloon driver to a free page reporting device",
+    async () => {
+      const env = runner.env("agent-a", "/work");
+
+      const result = await run(
+        env,
+        "for d in /sys/bus/virtio/drivers/virtio_balloon/virtio*; do cut -c6 $d/features; done",
+      );
+
+      expect(result).toEqual({ exitCode: 0, output: "1\n" });
+    },
+    timeout,
+  );
+
+  it(
+    "saves the disk when the VM is killed during a call and starts from it",
+    async () => {
+      await runner.close();
+      const crashing = newRunner();
+      try {
+        const env = crashing.env("agent-k", "/work");
+        await run(env, "echo before > /root/before-crash");
+        const firstBoot = (
+          await run(env, "cat /proc/sys/kernel/random/boot_id")
+        ).output.trim();
+        const busy = run(env, "sleep 600").catch(() => undefined);
+        await new Promise((done) => setTimeout(done, 45_000));
+
+        const killed = stopOrphanedVms(paths.images);
+        expect(killed.length).toBeGreaterThan(0);
+        await busy;
+        const after = await run(
+          env,
+          "cat /root/before-crash; cat /proc/sys/kernel/random/boot_id",
+        );
+
+        const [kept, secondBoot] = after.output.trim().split("\n");
+        expect(kept).toBe("before");
+        expect(secondBoot).not.toBe(firstBoot);
+      } finally {
+        await crashing.close();
+        runner = newRunner();
+      }
     },
     timeout,
   );

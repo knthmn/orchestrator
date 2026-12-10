@@ -39,3 +39,15 @@ index 7bf9e9549778bcb74da9e00a47b063d7fd5915cd..de38a40c97c8cd0a440eea6629c22cc0
          });
      }
      async ensureLeafCertificateAsync(servername, ca) {
+diff --git a/dist/src/sandbox/controller.js b/dist/src/sandbox/controller.js
+index ef338eba792077892e221d2925acd2aa45162bd0..9fa5c1a972006df0b37352112fc2798d88a5ce3b 100644
+--- a/dist/src/sandbox/controller.js
++++ b/dist/src/sandbox/controller.js
+@@ -476,6 +476,7 @@ function buildQemuArgs(config) {
+     const netDev = useMmio ? "virtio-net-device" : "virtio-net-pci";
+     args.push("-object", "rng-random,filename=/dev/urandom,id=rng0");
+     args.push("-device", `${rngDev},rng=rng0`);
++    args.push("-device", `${useMmio ? "virtio-balloon-device" : "virtio-balloon-pci"},free-page-reporting=on`);
+     args.push("-chardev", `socket,id=virtiocon0,path=${config.virtioSocketPath},server=off`);
+     args.push("-chardev", `socket,id=virtiofs0,path=${config.virtioFsSocketPath},server=off`);
+     args.push("-chardev", `socket,id=virtiossh0,path=${config.virtioSshSocketPath},server=off`);
