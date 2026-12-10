@@ -16,7 +16,7 @@ A skill is a procedure for agents, stored as a folder in the [Agent Skills](http
 - **Same names:** a name is unique within a scope. Two scopes can each have a skill with the same name. The agent sees the one of the nearest scope, and its prompt says that it overrides the one above.
 - **Inherited skills are read-only:** writing, deleting or renaming a skill of a scope above fails with "read-only file system". Creating a folder with the name of such a skill, or renaming a folder to it, fails the same way. Only the dashboard creates an override. To change an inherited skill, an agent asks the user or messages an agent of the owning scope. "Manages scope" gives no exception, because it covers the agent's scope and the scopes below.
 - **Propagation:** all machines read the same host folder of each scope. A change to a skill, from an agent or the dashboard, reaches every running machine below its scope at once. The prompt is rebuilt at each model request.
-- **Scope moves:** when an agent moves to another scope in Settings, its `/skills` shows the new scope from the next file operation, without a restart.
+- **Scope moves:** when an agent moves to another scope on the Scopes page, its `/skills` shows the new scope from the next file operation, without a restart.
 
 ## Saving from a machine
 
@@ -43,7 +43,7 @@ A skill is a procedure for agents, stored as a folder in the [Agent Skills](http
 
 ## Dashboard
 
-- The Skills page lists skills per scope, in tree order, and marks a skill that overrides one of a scope above.
+- The Skills page lists skills per scope, in tree order, and marks a skill that overrides one of a scope above. A scope filter shows the skills of one scope only.
 - **Create skill** asks for a scope, the root by default.
 - A skill's page (`/skills/<scope-slug>/<name>`) edits its text files and deletes the skill. Other files are listed read-only. A save replaces only the edited files.
 - **Move to scope** moves the skill. The move is refused when the target scope has a skill with the same name.

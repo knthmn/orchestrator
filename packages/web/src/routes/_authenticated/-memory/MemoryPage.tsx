@@ -5,6 +5,7 @@ import { Link } from "@tanstack/react-router";
 import { useId, useRef, useState } from "react";
 
 import { Page, PageHeader } from "@/components/page/Page";
+import { ScopeLink } from "@/components/scope/ScopeLink";
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -23,11 +24,12 @@ import {
   type MemoryEntryDto,
   type MemoryWriterDto,
 } from "@/definitions/memory.defn";
+import type { ScopeDto } from "@/definitions/scope.defn";
+import { useCategoryLabels } from "@/hooks/useCategoryLabels";
 import { orpc } from "@/lib/orpc";
 import { scopeOptionLabel, scopeTree } from "@/lib/scopeTree";
 
 import { MemoryEntryDialog } from "./MemoryEntryDialog";
-import { useCategoryLabels } from "./useCategoryLabels";
 
 type MemorySearch = {
   query: string;
@@ -268,9 +270,7 @@ export function MemoryPage({
                   <MemoryEntry
                     entry={entry}
                     canEdit={scopes.isSuccess}
-                    scopeName={
-                      scopeList.find((item) => item.id === entry.scopeId)?.name
-                    }
+                    scope={scopeList.find((item) => item.id === entry.scopeId)}
                     onEdit={() => {
                       setEditing(entry);
                     }}
@@ -315,13 +315,13 @@ export function MemoryPage({
 function MemoryEntry({
   entry,
   canEdit,
-  scopeName,
+  scope,
   onEdit,
   onDelete,
 }: {
   entry: MemoryEntryDto;
   canEdit: boolean;
-  scopeName: string | undefined;
+  scope: ScopeDto | undefined;
   onEdit: () => void;
   onDelete: () => void;
 }) {
@@ -346,11 +346,11 @@ function MemoryEntry({
           {entry.content}
         </p>
         <p className="text-xs text-muted-foreground">
-          {scopeName === undefined ? (
+          {scope === undefined ? (
             updated
           ) : (
             <Trans>
-              Scope {scopeName} · {updated}
+              Scope <ScopeLink scope={scope} /> · {updated}
             </Trans>
           )}
         </p>

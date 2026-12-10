@@ -26,11 +26,10 @@ import {
   type MemoryEntryDto,
 } from "@/definitions/memory.defn";
 import type { ScopeDto } from "@/definitions/scope.defn";
+import { useCategoryLabels } from "@/hooks/useCategoryLabels";
 import { orpc } from "@/lib/orpc";
 import { randomUuid } from "@/lib/randomUuid";
 import { scopeOptionLabel, scopeTree } from "@/lib/scopeTree";
-
-import { useCategoryLabels } from "./useCategoryLabels";
 
 type Draft = { scopeId: string; category: MemoryCategory; content: string };
 

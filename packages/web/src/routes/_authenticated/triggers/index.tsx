@@ -4,8 +4,11 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { EllipsisIcon, PlusIcon } from "lucide-react";
 import { useRef, useState } from "react";
+import * as z from "zod";
 
 import { Page, PageHeader } from "@/components/page/Page";
+import { ScopeFilter } from "@/components/scope/ScopeFilter";
+import { ScopeLink } from "@/components/scope/ScopeLink";
 import { Button, buttonVariants } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -13,6 +16,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import type { ScopeDto } from "@/definitions/scope.defn";
 import type { TriggerDto } from "@/definitions/trigger.defn";
 import { useRunStatusLabel } from "@/hooks/useRunStatusLabel";
 import { getI18n } from "@/lib/lingui";
@@ -24,6 +28,7 @@ import { REFRESH_MS } from "./-trigger/refresh";
 
 export const Route = createFileRoute("/_authenticated/triggers/")({
   component: TriggersPage,
+  validateSearch: z.object({ scope: z.string().optional().catch(undefined) }),
   head: () => ({ meta: [{ title: getI18n()._(msg`Triggers`) }] }),
 });
 
@@ -36,11 +41,17 @@ function TriggersPage() {
   const [deleting, setDeleting] = useState<TriggerDto>();
   const [notice, setNotice] = useState("");
   const newLinkRef = useRef<HTMLAnchorElement>(null);
-  const triggers = list.data?.triggers ?? [];
+  const search = Route.useSearch();
+  const navigate = Route.useNavigate();
   const scopes = useQuery(orpc.scopes.list.queryOptions());
-  const scopeNames = new Map(
-    (scopes.data?.scopes ?? []).map((scope) => [scope.id, scope.name]),
-  );
+  const scopeList = scopes.data?.scopes ?? [];
+  const scopesById = new Map(scopeList.map((scope) => [scope.id, scope]));
+  const filterScope = scopeList.find((scope) => scope.slug === search.scope);
+  const all = list.data?.triggers ?? [];
+  const triggers =
+    search.scope === undefined
+      ? all
+      : all.filter((trigger) => trigger.scopeId === filterScope?.id);
 
   return (
     <Page>
@@ -67,6 +78,13 @@ function TriggersPage() {
       <p role="status" className="sr-only">
         {notice}
       </p>
+      <ScopeFilter
+        scopes={scopeList}
+        value={search.scope}
+        onValueChange={(scope) => {
+          void navigate({ search: scope === undefined ? {} : { scope } });
+        }}
+      />
       {list.isError ? (
         <p role="alert" className="text-sm text-destructive">
           <Trans>The triggers could not be loaded. Reload the page.</Trans>
@@ -74,6 +92,12 @@ function TriggersPage() {
       ) : list.isPending ? (
         <p role="status" className="text-sm text-muted-foreground">
           <Trans>Loading the triggers</Trans>
+        </p>
+      ) : triggers.length === 0 && all.length > 0 ? (
+        <p className="text-sm text-muted-foreground">
+          <Trans>
+            No triggers in this scope. Choose another scope, or create one.
+          </Trans>
         </p>
       ) : triggers.length === 0 ? (
         <p className="text-sm text-muted-foreground">
@@ -88,7 +112,7 @@ function TriggersPage() {
             <TriggerRow
               key={trigger.id}
               trigger={trigger}
-              scopeName={scopeNames.get(trigger.scopeId) ?? ""}
+              scope={scopesById.get(trigger.scopeId)}
               onDelete={() => {
                 setNotice("");
                 setDeleting(trigger);
@@ -120,12 +144,12 @@ function TriggersPage() {
 
 function TriggerRow({
   trigger,
-  scopeName,
+  scope,
   onDelete,
   onNotice,
 }: {
   trigger: TriggerDto;
-  scopeName: string;
+  scope: ScopeDto | undefined;
   onDelete: () => void;
   onNotice: (notice: string) => void;
 }) {
@@ -215,7 +239,9 @@ function TriggerRow({
           {rule}
         </p>
         <p className="text-sm text-muted-foreground">
-          <Trans>Scope {scopeName}</Trans>
+          <Trans>
+            Scope <ScopeLink scope={scope} />
+          </Trans>
           {" · "}
           <Trans>Wakes {targets}</Trans>
           {" · "}

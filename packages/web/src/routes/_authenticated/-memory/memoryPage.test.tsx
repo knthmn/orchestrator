@@ -119,8 +119,10 @@ describe("MemoryPage", () => {
     expect(
       within(lessons).getByRole("link", { name: "Web Dev" }),
     ).toBeVisible();
-    expect(within(lessons).getByText(/Scope Web/)).toBeVisible();
-    expect(within(preferences).getByText(/Scope Organization/)).toBeVisible();
+    expect(within(lessons).getByRole("link", { name: "Web" })).toBeVisible();
+    expect(
+      within(preferences).getByRole("link", { name: "Organization" }),
+    ).toBeVisible();
   });
 
   it("filters by scope", async () => {

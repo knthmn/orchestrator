@@ -82,7 +82,7 @@ test.describe("App frame", () => {
       const settings = mainNav(page).getByRole("link", { name: "Settings" });
       await expect(settings).toBeVisible();
       await mainNav(page).getByRole("link", { name: "Dashboard" }).focus();
-      for (let link = 0; link < 7; link++) await page.keyboard.press("Tab");
+      for (let link = 0; link < 8; link++) await page.keyboard.press("Tab");
       await expect(settings).toBeFocused();
       await expect(
         page.locator("[data-slot=tooltip-content]", { hasText: "Settings" }),
@@ -127,6 +127,7 @@ test.describe("App frame", () => {
     await expect(sheet.getByRole("link", { name: "Dashboard" })).toBeFocused();
     for (const name of [
       "Agents",
+      "Scopes",
       "Inbox",
       "Messages",
       "Skills",
@@ -159,6 +160,7 @@ test.describe("App frame", () => {
       await dashboard.focus();
       for (const name of [
         "Agents",
+        "Scopes",
         "Inbox",
         "Messages",
         "Skills",

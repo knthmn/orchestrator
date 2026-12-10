@@ -4,7 +4,10 @@ import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { EllipsisIcon, PlusIcon } from "lucide-react";
 import { useRef, useState } from "react";
+import * as z from "zod";
 
+import { ScopeFilter } from "@/components/scope/ScopeFilter";
+import { ScopeLink } from "@/components/scope/ScopeLink";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -32,6 +35,7 @@ import { ValueDialog } from "./-secrets/ValueDialog";
 
 export const Route = createFileRoute("/_authenticated/settings/secrets")({
   component: SecretsPage,
+  validateSearch: z.object({ scope: z.string().optional().catch(undefined) }),
   head: () => ({ meta: [{ title: getI18n()._(msg`Secrets`) }] }),
 });
 
@@ -45,6 +49,8 @@ type OpenDialog =
 
 function SecretsPage() {
   const { t } = useLingui();
+  const search = Route.useSearch();
+  const navigate = Route.useNavigate();
   const secrets = useQuery(orpc.secrets.list.queryOptions());
   const agents = useQuery(orpc.agents.list.queryOptions());
   const scopes = useQuery(orpc.scopes.list.queryOptions());
@@ -55,7 +61,12 @@ function SecretsPage() {
   const agentList = agents.data?.agents ?? [];
   const scopeList = scopes.data?.scopes ?? [];
   const triggerList = triggers.data?.triggers ?? [];
-  const list = secrets.data?.secrets ?? [];
+  const filterScope = scopeList.find((scope) => scope.slug === search.scope);
+  const all = secrets.data?.secrets ?? [];
+  const list =
+    search.scope === undefined
+      ? all
+      : all.filter((secret) => secret.scopeId === filterScope?.id);
 
   const close = () => {
     setDialog(undefined);
@@ -91,10 +102,17 @@ function SecretsPage() {
           <Trans>New secret</Trans>
         </Button>
       </CardHeader>
-      <CardContent>
+      <CardContent className="space-y-4">
         <p role="status" className="sr-only">
           {notice}
         </p>
+        <ScopeFilter
+          scopes={scopeList}
+          value={search.scope}
+          onValueChange={(scope) => {
+            void navigate({ search: scope === undefined ? {} : { scope } });
+          }}
+        />
         {secrets.isPending ||
         agents.isPending ||
         scopes.isPending ||
@@ -108,6 +126,12 @@ function SecretsPage() {
           triggers.isError ? (
           <p role="alert" className="text-sm text-destructive">
             <Trans>The secrets could not be loaded. Reload the page.</Trans>
+          </p>
+        ) : list.length === 0 && all.length > 0 ? (
+          <p className="text-sm text-muted-foreground">
+            <Trans>
+              No secrets in this scope. Choose another scope, or create one.
+            </Trans>
           </p>
         ) : list.length === 0 ? (
           <p className="text-sm text-muted-foreground">
@@ -226,8 +250,7 @@ function SecretRow({
     .map((agent) => agent.name)
     .join(", ");
   const triggers = secret.triggerNames.join(", ");
-  const scopeName =
-    scopes.find((scope) => scope.id === secret.scopeId)?.name ?? "";
+  const scope = scopes.find((item) => item.id === secret.scopeId);
   const setAt =
     secret.valueSetAt === null
       ? undefined
@@ -243,7 +266,9 @@ function SecretRow({
           <span className="font-mono font-medium">{key}</span>
           <span className="text-sm text-muted-foreground">
             {" · "}
-            <Trans>Scope {scopeName}</Trans>
+            <Trans>
+              Scope <ScopeLink scope={scope} />
+            </Trans>
           </span>
         </p>
         {secret.description === "" ? null : (

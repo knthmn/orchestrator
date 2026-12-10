@@ -1,8 +1,10 @@
 import {
+  ScopeContentsListDto,
   ScopeCreateInput,
   ScopeDefaultAgentInput,
   ScopeDto,
   ScopeListDto,
+  ScopeOwnedObjectsDto,
   ScopeRef,
   ScopeRenameInput,
 } from "@/definitions/scope.defn";
@@ -27,6 +29,19 @@ export const scopesRouter = {
     .handler(async ({ context }) => ({
       scopes: (await context.cradle.scopes.list()).map(toScopeDto),
     })),
+  contents: authenticatedProcedure
+    .output(ScopeContentsListDto)
+    .handler(async ({ context }) => ({
+      scopes: await context.cradle.scopes.contents(),
+    })),
+  ownedObjects: authenticatedProcedure
+    .errors(scopeErrors)
+    .input(ScopeRef)
+    .output(ScopeOwnedObjectsDto)
+    .handler(async ({ context, input, errors }) => {
+      unwrapOrThrowORPC(await context.cradle.scopes.get(input.scopeId), errors);
+      return context.cradle.scopes.ownedObjects(input.scopeId);
+    }),
   create: authenticatedProcedure
     .errors(scopeErrors)
     .input(ScopeCreateInput)

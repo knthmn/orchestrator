@@ -19,6 +19,7 @@ type WorkState = "working" | "failed" | "idle" | "archived";
 export type AgentRow = {
   agent: AgentDto;
   scopeName: string;
+  scopeSlug: string;
   attention: AttentionEntryDto | undefined;
   work: WorkState;
   activity: AgentActivityDto | undefined;
@@ -28,7 +29,7 @@ export type AgentRow = {
 export function agentRows(
   list: AgentListDto,
   attention: readonly AttentionEntryDto[],
-  scopeNames: ReadonlyMap<string, string>,
+  scopes: ReadonlyMap<string, { name: string; slug: string }>,
 ): AgentRow[] {
   const needs = new Map(attention.map((item) => [item.agentId, item]));
   const activity = new Map(list.activity.map((item) => [item.agentId, item]));
@@ -41,7 +42,8 @@ export function agentRows(
     const archived = agent.archivedAt !== null;
     return {
       agent,
-      scopeName: scopeNames.get(agent.scopeId) ?? "",
+      scopeName: scopes.get(agent.scopeId)?.name ?? "",
+      scopeSlug: scopes.get(agent.scopeId)?.slug ?? "",
       attention: archived ? undefined : needs.get(agent.id),
       work: archived
         ? "archived"

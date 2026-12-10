@@ -41,3 +41,41 @@ export const ScopeDefaultAgentInput = ScopeRef.extend({
   agentId: z.uuid().nullable(),
 });
 export type ScopeDefaultAgentInput = z.infer<typeof ScopeDefaultAgentInput>;
+
+export const SCOPE_OWNED_OBJECTS_LIMIT = 50;
+
+export const ScopeContentsDto = z.object({
+  scopeId: ScopeId,
+  agents: z.number(),
+  secrets: z.number(),
+  skills: z.number(),
+  triggers: z.number(),
+  integrations: z.number(),
+  memory: z.object({
+    preference: z.number(),
+    convention: z.number(),
+    lesson: z.number(),
+    fact: z.number(),
+  }),
+});
+export type ScopeContentsDto = z.infer<typeof ScopeContentsDto>;
+
+export const ScopeContentsListDto = z.object({
+  scopes: z.array(ScopeContentsDto),
+});
+export type ScopeContentsListDto = z.infer<typeof ScopeContentsListDto>;
+
+export const ScopeOwnedObjectDto = z.object({
+  integrationId: z.uuid(),
+  kind: z.string(),
+  objectRef: z.string(),
+  agentId: z.uuid(),
+  ownedAt: z.date(),
+});
+export type ScopeOwnedObjectDto = z.infer<typeof ScopeOwnedObjectDto>;
+
+export const ScopeOwnedObjectsDto = z.object({
+  objects: z.array(ScopeOwnedObjectDto),
+  totals: z.array(z.object({ integrationId: z.uuid(), total: z.number() })),
+});
+export type ScopeOwnedObjectsDto = z.infer<typeof ScopeOwnedObjectsDto>;

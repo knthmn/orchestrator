@@ -4,7 +4,9 @@ import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { PlusIcon } from "lucide-react";
 import { useRef, useState } from "react";
+import * as z from "zod";
 
+import { ScopeFilter } from "@/components/scope/ScopeFilter";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -31,10 +33,13 @@ type OpenDialog =
 
 export const Route = createFileRoute("/_authenticated/settings/integrations")({
   component: IntegrationsPage,
+  validateSearch: z.object({ scope: z.string().optional().catch(undefined) }),
   head: () => ({ meta: [{ title: getI18n()._(msg`Integrations`) }] }),
 });
 
 function IntegrationsPage() {
+  const search = Route.useSearch();
+  const navigate = Route.useNavigate();
   const integrations = useQuery(orpc.integrations.list.queryOptions());
   const scopes = useQuery(orpc.scopes.list.queryOptions());
   const identities = useQuery(orpc.integrations.identities.queryOptions());
@@ -45,6 +50,7 @@ function IntegrationsPage() {
   const [notice, setNotice] = useState("");
   const newButtonRef = useRef<HTMLButtonElement>(null);
   const scopeList = scopes.data?.scopes ?? [];
+  const filterScope = scopeList.find((scope) => scope.slug === search.scope);
   const close = () => {
     setDialog(undefined);
   };
@@ -94,10 +100,17 @@ function IntegrationsPage() {
           <Trans>New integration</Trans>
         </Button>
       </CardHeader>
-      <CardContent>
+      <CardContent className="space-y-4">
         <p role="status" className="sr-only">
           {notice}
         </p>
+        <ScopeFilter
+          scopes={scopeList}
+          value={search.scope}
+          onValueChange={(scope) => {
+            void navigate({ search: scope === undefined ? {} : { scope } });
+          }}
+        />
         {integrations.isPending || scopes.isPending || identities.isPending ? (
           <p role="status" className="text-sm text-muted-foreground">
             <Trans>Loading integrations…</Trans>
@@ -111,6 +124,9 @@ function IntegrationsPage() {
         ) : (
           <IntegrationList
             integrations={integrations.data.integrations}
+            scopeId={
+              search.scope === undefined ? undefined : (filterScope?.id ?? "")
+            }
             scopes={scopes.data.scopes}
             identities={identities.data.identities}
             onAction={(kind, integration) => {

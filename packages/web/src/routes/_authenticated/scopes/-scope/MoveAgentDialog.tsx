@@ -58,6 +58,7 @@ export function MoveAgentDialog({
       onSuccess: async (moved) => {
         await Promise.all([
           queryClient.invalidateQueries({ queryKey: orpc.agents.key() }),
+          queryClient.invalidateQueries({ queryKey: orpc.scopes.key() }),
           queryClient.invalidateQueries({ queryKey: orpc.secrets.key() }),
           queryClient.invalidateQueries({ queryKey: orpc.triggers.key() }),
         ]);

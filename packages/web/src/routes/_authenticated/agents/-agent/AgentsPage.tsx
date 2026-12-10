@@ -61,11 +61,11 @@ export function AgentsPage({
     search.scope === undefined
       ? undefined
       : scopeList.find((item) => item.slug === search.scope)?.id;
-  const scopeNames = new Map(scopeList.map((item) => [item.id, item.name]));
+  const scopesById = new Map(scopeList.map((item) => [item.id, item]));
   const allRows =
     list.data === undefined
       ? []
-      : agentRows(list.data, attention.data?.entries ?? [], scopeNames);
+      : agentRows(list.data, attention.data?.entries ?? [], scopesById);
   const shown = sortRows(
     filterRows(allRows, {
       query: draftQuery,

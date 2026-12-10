@@ -10,9 +10,11 @@ import { useSkillProblemText } from "./useSkillProblemText";
 
 export function ScopeGroups({
   skills,
+  allSkills = skills,
   scopes,
 }: {
   skills: SkillSummaryDto[];
+  allSkills?: SkillSummaryDto[];
   scopes: ScopeDto[];
 }) {
   const groups = scopeTree(scopes)
@@ -25,7 +27,7 @@ export function ScopeGroups({
   const overridden = (skill: SkillSummaryDto): SkillScope | undefined => {
     const above = ancestorIds(scopes, skill.scope.id).slice(1);
     const id = above.find((scopeId) =>
-      skills.some(
+      allSkills.some(
         (other) => other.scope.id === scopeId && other.name === skill.name,
       ),
     );
@@ -38,7 +40,15 @@ export function ScopeGroups({
     const label = scopeOptionLabel({ ...node, depth: 0 });
     return (
       <section key={node.scope.id} className="space-y-2">
-        <h2 className="text-sm font-medium">{label}</h2>
+        <h2 className="text-sm font-medium">
+          <Link
+            to="/scopes/$scope"
+            params={{ scope: node.scope.slug }}
+            className="underline-offset-4 hover:underline"
+          >
+            {label}
+          </Link>
+        </h2>
         <ul className="divide-y rounded-md border">
           {own.map((skill) => (
             <SkillItem

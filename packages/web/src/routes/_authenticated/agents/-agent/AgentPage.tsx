@@ -1,6 +1,6 @@
 import { Trans, useLingui } from "@lingui/react/macro";
 import { isDefinedError } from "@orpc/client";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { cn } from "cn";
 import {
   ArchiveIcon,
@@ -19,6 +19,7 @@ import {
   useSubagents,
 } from "@/components/agent-chat/Subagents";
 import { DefaultAgentError } from "@/components/DefaultAgentError";
+import { ScopeLink } from "@/components/scope/ScopeLink";
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -60,6 +61,8 @@ export function AgentPage({
   const { t } = useLingui();
   const { tierName } = useTierLabels();
   const queryClient = useQueryClient();
+  const scopes = useQuery(orpc.scopes.list.queryOptions());
+  const scope = scopes.data?.scopes.find((item) => item.id === agent.scopeId);
   const { data: authState } = authClient.useSession();
   const [editing, setEditing] = useState(false);
   const [archiving, setArchiving] = useState(false);
@@ -182,6 +185,12 @@ export function AgentPage({
               title={details}
             >
               {details}
+              {scope === undefined ? null : (
+                <>
+                  {" · "}
+                  <ScopeLink scope={scope} />
+                </>
+              )}
             </p>
           </div>
           {showSubagents ? (

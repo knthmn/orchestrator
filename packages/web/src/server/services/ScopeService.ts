@@ -1,14 +1,28 @@
 import { randomUUID } from "node:crypto";
 
-import { and, asc, eq, isNotNull, isNull } from "drizzle-orm";
+import { and, asc, desc, eq, isNotNull, isNull, lte, sql } from "drizzle-orm";
 import { err, ok, type Result } from "neverthrow";
 
-import type { ScopeCreateInput, ScopeDto } from "@/definitions/scope.defn";
+import type { MemoryCategory } from "@/definitions/memory.defn";
+import {
+  SCOPE_OWNED_OBJECTS_LIMIT,
+  type ScopeContentsDto,
+  type ScopeCreateInput,
+  type ScopeDto,
+  type ScopeOwnedObjectsDto,
+} from "@/definitions/scope.defn";
 import { ancestorIds, effectiveDefault } from "@/lib/scopeTree";
 import type { Cradle } from "@/server/cradle";
 import { agentTable } from "@/server/database/agent.schema";
 import { violatedConstraint } from "@/server/database/database";
+import {
+  integrationObjectTable,
+  integrationTable,
+} from "@/server/database/integration.schema";
+import { memoryEntryTable } from "@/server/database/memory.schema";
 import { scopeTable } from "@/server/database/scope.schema";
+import { secretTable } from "@/server/database/secret.schema";
+import { skillTable } from "@/server/database/skill.schema";
 import { triggerTable } from "@/server/database/trigger.schema";
 import { slugify } from "@/server/slugify";
 
@@ -192,6 +206,129 @@ export class ScopeService {
 
   async isWithin(scopeId: string, ancestorId: string): Promise<boolean> {
     return (await this.ancestorIds(scopeId)).includes(ancestorId);
+  }
+
+  async contents(): Promise<ScopeContentsDto[]> {
+    const db = this.deps.database;
+    const total = sql<number>`count(*)::int`;
+    const [scopes, agents, secrets, skills, triggers, integrations, memory] =
+      await Promise.all([
+        this.list(),
+        db
+          .select({ scopeId: agentTable.scopeId, total })
+          .from(agentTable)
+          .groupBy(agentTable.scopeId),
+        db
+          .select({ scopeId: secretTable.scopeId, total })
+          .from(secretTable)
+          .groupBy(secretTable.scopeId),
+        db
+          .select({ scopeId: skillTable.scopeId, total })
+          .from(skillTable)
+          .groupBy(skillTable.scopeId),
+        db
+          .select({ scopeId: triggerTable.scopeId, total })
+          .from(triggerTable)
+          .where(
+            and(
+              isNull(triggerTable.deletedAt),
+              isNull(triggerTable.integrationId),
+            ),
+          )
+          .groupBy(triggerTable.scopeId),
+        db
+          .select({ scopeId: integrationTable.scopeId, total })
+          .from(integrationTable)
+          .where(isNull(integrationTable.agentId))
+          .groupBy(integrationTable.scopeId),
+        db
+          .select({
+            scopeId: memoryEntryTable.scopeId,
+            category: memoryEntryTable.category,
+            total,
+          })
+          .from(memoryEntryTable)
+          .groupBy(memoryEntryTable.scopeId, memoryEntryTable.category),
+      ]);
+    const counts = (rows: { scopeId: string; total: number }[]) =>
+      new Map(rows.map((row) => [row.scopeId, row.total]));
+    const byScope = {
+      agents: counts(agents),
+      secrets: counts(secrets),
+      skills: counts(skills),
+      triggers: counts(triggers),
+      integrations: counts(integrations),
+    };
+    return scopes.map((scope) => {
+      const categories: Record<MemoryCategory, number> = {
+        preference: 0,
+        convention: 0,
+        lesson: 0,
+        fact: 0,
+      };
+      for (const row of memory) {
+        if (row.scopeId === scope.id) categories[row.category] = row.total;
+      }
+      return {
+        scopeId: scope.id,
+        agents: byScope.agents.get(scope.id) ?? 0,
+        secrets: byScope.secrets.get(scope.id) ?? 0,
+        skills: byScope.skills.get(scope.id) ?? 0,
+        triggers: byScope.triggers.get(scope.id) ?? 0,
+        integrations: byScope.integrations.get(scope.id) ?? 0,
+        memory: categories,
+      };
+    });
+  }
+
+  async ownedObjects(scopeId: string): Promise<ScopeOwnedObjectsDto> {
+    const db = this.deps.database;
+    const owned = db
+      .select({
+        integrationId: integrationObjectTable.integrationId,
+        kind: sql<string>`${integrationTable.kind}`.as("kind"),
+        objectRef: integrationObjectTable.objectRef,
+        agentId: integrationObjectTable.agentId,
+        ownedAt: integrationObjectTable.ownedAt,
+        rank: sql<number>`row_number() over (partition by ${integrationObjectTable.integrationId} order by ${integrationObjectTable.ownedAt} desc)`.as(
+          "rank",
+        ),
+        total:
+          sql<number>`(count(*) over (partition by ${integrationObjectTable.integrationId}))::int`.as(
+            "total",
+          ),
+      })
+      .from(integrationObjectTable)
+      .innerJoin(
+        integrationTable,
+        eq(integrationTable.id, integrationObjectTable.integrationId),
+      )
+      .innerJoin(agentTable, eq(agentTable.id, integrationObjectTable.agentId))
+      .where(
+        and(eq(agentTable.scopeId, scopeId), isNull(integrationTable.agentId)),
+      )
+      .as("owned");
+    const rows = await db
+      .select()
+      .from(owned)
+      .where(lte(owned.rank, SCOPE_OWNED_OBJECTS_LIMIT))
+      .orderBy(desc(owned.ownedAt));
+    const totals = new Map(rows.map((row) => [row.integrationId, row.total]));
+    return {
+      objects: rows.map(
+        ({ integrationId, kind, objectRef, agentId, ownedAt }) => ({
+          integrationId,
+          kind,
+          objectRef,
+          agentId,
+          ownedAt,
+        }),
+      ),
+      totals: [...totals].map(([integrationId, total]) => ({
+        integrationId,
+        total,
+      })),
+    };
   }
 
   #root() {

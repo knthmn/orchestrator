@@ -32,6 +32,12 @@ vi.mock("@/lib/orpc", () => ({
   orpc: createTanstackQueryUtils(fake.client as never),
 }));
 
+vi.mock("@tanstack/react-router", () => ({
+  Link: ({ children }: { children: ReactNode }) => (
+    <a href="/scopes">{children}</a>
+  ),
+}));
+
 const { IntegrationList } = await import("./IntegrationList");
 
 function renderWithProviders(node: ReactNode) {

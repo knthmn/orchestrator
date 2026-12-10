@@ -3,6 +3,7 @@ import { isDefinedError } from "@orpc/client";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useId, useState } from "react";
 
+import { ScopeLink } from "@/components/scope/ScopeLink";
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -32,11 +33,13 @@ export type IntegrationAction = "edit" | "delete";
 
 export function IntegrationList({
   integrations,
+  scopeId,
   scopes,
   identities,
   onAction,
 }: {
   integrations: IntegrationDto[];
+  scopeId?: string | undefined;
   scopes: ScopeDto[];
   identities: ExternalIdentityDto[];
   onAction: (action: IntegrationAction, integration: IntegrationDto) => void;
@@ -52,6 +55,7 @@ export function IntegrationList({
     );
   }
   const groups = scopeTree(scopes)
+    .filter(({ scope }) => scopeId === undefined || scope.id === scopeId)
     .map(({ scope }) => ({
       scope,
       items: integrations.filter((item) => item.scopeId === scope.id),
@@ -59,10 +63,18 @@ export function IntegrationList({
     .filter((group) => group.items.length > 0);
   return (
     <div className="space-y-6">
+      {groups.length === 0 ? (
+        <p className="text-sm text-muted-foreground">
+          <Trans>
+            No integrations in this scope. Its agents use the integration of the
+            nearest scope above.
+          </Trans>
+        </p>
+      ) : null}
       {groups.map(({ scope, items }) => (
         <section key={scope.id} aria-labelledby={`scope-${scope.id}`}>
           <h3 id={`scope-${scope.id}`} className="font-medium">
-            {scope.name}
+            <ScopeLink scope={scope} />
           </h3>
           <ul className="divide-y">
             {items.map((item) => (

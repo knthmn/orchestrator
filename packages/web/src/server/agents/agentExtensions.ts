@@ -554,7 +554,7 @@ function agentFailure(error: AgentError): ToolExecutionResult {
       return failure("Another agent already has that name.");
     case "AGENT_IS_DEFAULT":
       return failure(
-        `That agent is the default agent of the scope ${error.data.scope}. A person must set another default agent in Settings > Scopes first.`,
+        `That agent is the default agent of the scope ${error.data.scope}. A person must set another default agent on the Scopes page first.`,
       );
     case "HAS_AGENT_INTEGRATION":
       return failure(
@@ -562,7 +562,7 @@ function agentFailure(error: AgentError): ToolExecutionResult {
       );
     case "NO_DEFAULT_AGENT":
       return failure(
-        "That scope and the scopes above it have no default agent. Ask the user to set one in Settings > Scopes.",
+        "That scope and the scopes above it have no default agent. Ask the user to set one on the Scopes page.",
       );
     case "AGENT_ARCHIVED":
       return failure("The agent is archived. Revive it first.");

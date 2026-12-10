@@ -6,7 +6,7 @@ order: 8
 
 # Triggers
 
-Triggers wake agents with a message on their desk. Manage them under Triggers (`/triggers`). A trigger is a `schedule` or a [`webhook`](webhooks.md).
+Triggers wake agents with a message on their desk. Manage them under Triggers (`/triggers`), where a scope filter shows the triggers of one scope only. A trigger is a `schedule` or a [`webhook`](webhooks.md).
 
 ## Definition
 

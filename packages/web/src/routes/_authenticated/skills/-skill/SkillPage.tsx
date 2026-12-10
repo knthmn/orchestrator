@@ -5,6 +5,7 @@ import { useBlocker, useNavigate } from "@tanstack/react-router";
 import { useId, useRef, useState } from "react";
 
 import { Page, PageBackLink, PageHeader } from "@/components/page/Page";
+import { ScopeLink } from "@/components/scope/ScopeLink";
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -149,8 +150,9 @@ export function SkillPage({ skill }: { skill: SkillDto }) {
       >
         <p className="text-sm text-muted-foreground">
           <Trans>
-            Scope {scopeName}. Agents of this scope and the scopes below it see
-            the skill; only agents of this scope can change it.
+            Scope <ScopeLink scope={skill.scope} />. Agents of this scope and
+            the scopes below it see the skill; only agents of this scope can
+            change it.
           </Trans>
         </p>
         <SkillUpdated skill={skill} />

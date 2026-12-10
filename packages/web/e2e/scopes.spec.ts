@@ -13,23 +13,29 @@ test("builds a scope tree, moves an agent and deletes an empty scope @desktop", 
   const team = `Team ${suffix}`;
   const renamed = `Platform ${suffix}`;
   const agent = `Scoped ${suffix}`;
-  await signIn(page, "scopes", "settings/scopes");
+  await signIn(page, "scopes", "scopes");
   await expect(page.getByRole("heading", { name: "Scopes" })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Organization", level: 2 }),
+  ).toBeVisible();
 
-  const rootRow = page
-    .getByRole("listitem")
-    .filter({ hasText: "@organization" })
-    .first();
-  await rootRow.getByRole("button", { name: "Add scope" }).first().click();
+  await page.getByRole("button", { name: "Add scope below" }).click();
   await page.getByRole("dialog").getByLabel("Name").fill(team);
   await page.getByRole("button", { name: "Create scope" }).click();
-  await expect(page.getByText(team, { exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: team, level: 2 }),
+  ).toBeVisible();
+  const tree = page.getByRole("navigation", { name: "Scope tree" });
+  await expect(
+    tree.getByRole("link", { name: new RegExp(team) }),
+  ).toBeVisible();
 
-  await page.getByRole("button", { name: `Actions for ${team}` }).click();
-  await page.getByRole("menuitem", { name: "Rename" }).click();
+  await page.getByRole("button", { name: "Rename" }).click();
   await page.getByRole("dialog").getByLabel("Name").fill(renamed);
   await page.getByRole("button", { name: "Save name" }).click();
-  await expect(page.getByText(renamed, { exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: renamed, level: 2 }),
+  ).toBeVisible();
 
   await page.goto("/agents");
   await page.getByRole("button", { name: "Create agent" }).click();
@@ -40,19 +46,25 @@ test("builds a scope tree, moves an agent and deletes an empty scope @desktop", 
   await create.getByRole("button", { name: "Create agent" }).click();
   await expect(page.getByRole("heading", { name: agent })).toBeVisible();
 
-  await page.goto("/settings/scopes");
+  await page.getByRole("link", { name: renamed }).click();
+  await expect(
+    page.getByRole("heading", { name: renamed, level: 2 }),
+  ).toBeVisible();
   const members = page.getByRole("list", { name: `Agents in ${renamed}` });
   await expect(members.getByText(agent)).toBeVisible();
 
-  await page.getByRole("button", { name: `Actions for ${renamed}` }).click();
-  await page.getByRole("menuitem", { name: "Delete scope" }).click();
   await page.getByRole("button", { name: "Delete scope" }).click();
+  const dialog = page.getByRole("alertdialog");
   await expect(
-    page.getByText("The scope is not empty.", { exact: false }),
+    dialog.getByText("Agents, archived ones included"),
   ).toBeVisible();
-  await page.getByRole("button", { name: "Keep it" }).click();
+  await expect(
+    dialog.getByRole("button", { name: "Delete scope" }),
+  ).toBeDisabled();
+  await dialog.getByRole("button", { name: "Keep it" }).click();
 
-  await members.getByRole("button", { name: `Move ${agent}` }).click();
+  await members.getByRole("button", { name: `Actions for ${agent}` }).click();
+  await page.getByRole("menuitem", { name: "Move to scope…" }).click();
   await chooseOption(
     page,
     page.getByRole("dialog").getByLabel("Scope"),
@@ -61,8 +73,15 @@ test("builds a scope tree, moves an agent and deletes an empty scope @desktop", 
   await page.getByRole("button", { name: "Move agent" }).click();
   await expect(members).toBeHidden();
 
-  await page.getByRole("button", { name: `Actions for ${renamed}` }).click();
-  await page.getByRole("menuitem", { name: "Delete scope" }).click();
   await page.getByRole("button", { name: "Delete scope" }).click();
-  await expect(page.getByText(renamed, { exact: true })).toBeHidden();
+  await page
+    .getByRole("alertdialog")
+    .getByRole("button", { name: "Delete scope" })
+    .click();
+  await expect(
+    page.getByRole("heading", { name: "Organization", level: 2 }),
+  ).toBeVisible();
+  await expect(
+    tree.getByRole("link", { name: new RegExp(renamed) }),
+  ).toBeHidden();
 });

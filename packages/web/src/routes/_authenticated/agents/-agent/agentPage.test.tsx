@@ -390,7 +390,7 @@ describe("AgentPage", () => {
     );
 
     expect(await within(dialog).findByRole("alert")).toHaveTextContent(
-      "The agent is the default agent of Organization. Set another default agent in Settings > Scopes first.",
+      "The agent is the default agent of Organization. Set another default agent on the Scopes page first.",
     );
   });
 });

@@ -9,6 +9,7 @@ import {
   LayoutDashboardIcon,
   type LucideIcon,
   MessageCircleQuestionIcon,
+  NetworkIcon,
   SettingsIcon,
   UsersIcon,
 } from "lucide-react";
@@ -40,6 +41,12 @@ export const mainPages: FramePage[] = [
     activeFor: "/agents",
     label: msg`Agents`,
     icon: UsersIcon,
+  },
+  {
+    to: "/scopes",
+    activeFor: "/scopes",
+    label: msg`Scopes`,
+    icon: NetworkIcon,
   },
   {
     to: "/inbox",
@@ -81,7 +88,6 @@ export const settingsPage: FramePage = {
   subpages: [
     { to: "/settings/models", label: msg`Model providers` },
     { to: "/settings/integrations", label: msg`Integrations` },
-    { to: "/settings/scopes", label: msg`Scopes` },
     { to: "/settings/secrets", label: msg`Secrets` },
   ],
 };

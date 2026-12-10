@@ -10,7 +10,7 @@ An integration connects a scope to an outside service, such as [Notion](notion.m
 
 ## Settings
 
-- Settings > Integrations (`/settings/integrations`) lists integrations per scope with their credential, signing secret, inbound handlers and tools.
+- Settings > Integrations (`/settings/integrations`) lists integrations per scope with their credential, signing secret, inbound handlers and tools. A scope filter shows the integrations of one scope only.
 - **New integration** creates one for a scope, the root by default. It takes a credential and, when the kind has one, a signing secret. Both are chosen from the [secrets](secrets.md) of the scope and the scopes above it.
 - **Edit** changes both secrets.
 - **Delete** stops the integration's webhooks and deletes its ownership records. The secrets stay.
@@ -66,7 +66,7 @@ Each event wakes exactly one agent, or none.
 - **Owned only:** an `ownedOnly` event without an owner, or from an unlisted sender, wakes nobody, and the run log notes it. A mention still wakes the default agent.
 - **Default agent:** a mention (`mention: true`) or an event on an unowned object wakes the default agent of the integration's scope, or of the nearest scope above. For an agent integration, it wakes that agent. If no scope has a default agent, the run fails and the failure is reported.
 - **Archived owner:** events on an archived agent's objects wake the default agent of its scope. They reach the agent again when it is revived.
-- **Moved owner:** moving an agent to another scope in Settings deletes its ownership records. Events on its objects then wake the default agent.
+- **Moved owner:** moving an agent to another scope on the Scopes page deletes its ownership records. Events on its objects then wake the default agent.
 
 ## Ownership tools
 

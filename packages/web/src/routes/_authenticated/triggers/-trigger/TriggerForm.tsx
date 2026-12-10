@@ -3,6 +3,7 @@ import { isDefinedError } from "@orpc/client";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useId, useState } from "react";
 
+import { ScopeLink } from "@/components/scope/ScopeLink";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -127,7 +128,6 @@ export function TriggerForm({
     scopeList.find((scope) => scope.parentId === null)?.id ??
     "";
   const visibleScopeIds = ancestorIds(scopeList, scopeId);
-  const scopeName = scopeList.find((scope) => scope.id === scopeId)?.name ?? "";
   const visibleSecrets = (secrets.data?.secrets ?? [])
     .filter((secret) => visibleScopeIds.includes(secret.scopeId))
     .toSorted(
@@ -555,7 +555,12 @@ export function TriggerForm({
         </Field>
       ) : (
         <p className="text-sm text-muted-foreground">
-          <Trans>Scope {scopeName}</Trans>
+          <Trans>
+            Scope{" "}
+            <ScopeLink
+              scope={scopeList.find((scope) => scope.id === scopeId)}
+            />
+          </Trans>
         </p>
       )}
 

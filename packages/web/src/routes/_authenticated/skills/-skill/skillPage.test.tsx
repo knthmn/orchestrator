@@ -183,7 +183,7 @@ describe("SkillPage", () => {
     const web = { id: WEB_ID, slug: "web", name: "Web" };
     fake.client.skills.move.mockResolvedValue({ ...skill, scope: web });
     renderWithClient(<SkillPage skill={skill} />);
-    expect(screen.getByText(/Scope Organization\./)).toBeVisible();
+    expect(screen.getByRole("link", { name: "Organization" })).toBeVisible();
 
     const open = screen.getByRole("button", { name: "Move to scope" });
     await waitFor(() => {

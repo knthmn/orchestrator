@@ -152,7 +152,17 @@ function AgentTableRow({ row, now }: { row: AgentRow; now: number }) {
         )}
       </td>
       <td className="px-3 py-2.5 whitespace-nowrap">
-        {row.scopeName}
+        {row.scopeSlug === "" ? (
+          row.scopeName
+        ) : (
+          <Link
+            to="/scopes/$scope"
+            params={{ scope: row.scopeSlug }}
+            className="hover:underline focus-visible:underline focus-visible:outline-none"
+          >
+            {row.scopeName}
+          </Link>
+        )}
         {agent.managesScope ? (
           <span className="ms-1 text-xs text-muted-foreground">
             <Trans>(manager)</Trans>

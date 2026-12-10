@@ -11,6 +11,7 @@ const row = (
 ): AgentRow => ({
   agent: { id: name, name, tier: "medium" } as AgentDto,
   scopeName: "",
+  scopeSlug: "",
   attention: undefined,
   work,
   activity: undefined,
