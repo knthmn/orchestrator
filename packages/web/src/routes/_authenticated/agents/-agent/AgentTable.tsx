@@ -1,4 +1,4 @@
-import { Plural, Trans, useLingui } from "@lingui/react/macro";
+import { Trans, useLingui } from "@lingui/react/macro";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { cn } from "cn";
 import { ArrowDown, ArrowUp, ArrowUpDown } from "lucide-react";
@@ -109,14 +109,10 @@ function SortHeader({
 function AgentTableRow({ row, now }: { row: AgentRow; now: number }) {
   const navigate = useNavigate();
   const { tierName } = useTierLabels();
-  const { agent, questions, unread } = row;
+  const { agent, attention } = row;
   const archived = row.work === "archived";
   const preview =
-    questions !== undefined
-      ? plainPreview(questions.newest.question)
-      : unread !== undefined
-        ? plainPreview(unread.text)
-        : undefined;
+    attention === undefined ? undefined : plainPreview(attention.reason);
   const subtitle = [`@${agent.slug}`, agent.role]
     .filter((part) => part !== "")
     .join(" · ");
@@ -144,18 +140,9 @@ function AgentTableRow({ row, now }: { row: AgentRow; now: number }) {
           >
             {agent.name}
           </Link>
-          {questions === undefined ? null : (
+          {attention === undefined ? null : (
             <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium whitespace-nowrap text-amber-900 dark:bg-amber-900/40 dark:text-amber-100">
-              <Plural
-                value={questions.count}
-                one="# open question"
-                other="# open questions"
-              />
-            </span>
-          )}
-          {unread === undefined ? null : (
-            <span className="rounded-full bg-sky-100 px-2 py-0.5 text-xs font-medium whitespace-nowrap text-sky-900 dark:bg-sky-900/40 dark:text-sky-100">
-              <Trans>New message</Trans>
+              <Trans>Needs attention</Trans>
             </span>
           )}
         </div>

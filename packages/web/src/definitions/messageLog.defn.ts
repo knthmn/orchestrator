@@ -5,7 +5,7 @@ import { AttachmentDto } from "@/definitions/attachment.defn";
 import { MessageId } from "@/definitions/desk.defn";
 
 export const MessageParty = z.object({
-  type: z.enum(["user", "agent", "trigger", "external", "people"]),
+  type: z.enum(["user", "agent", "trigger", "external"]),
   id: z.string(),
   name: z.string(),
   actingFor: z.string().optional(),

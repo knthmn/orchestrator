@@ -35,13 +35,6 @@ export const AgentDto = z.object({
 });
 export type AgentDto = z.infer<typeof AgentDto>;
 
-export const AgentUnreadDto = z.object({
-  agentId: AgentId,
-  text: z.string(),
-  at: z.date(),
-});
-export type AgentUnreadDto = z.infer<typeof AgentUnreadDto>;
-
 export const AgentMachineDto = z.object({
   agentId: AgentId,
   state: z.enum(["off", "starting", "on"]),
@@ -62,7 +55,6 @@ export type AgentActivityDto = z.infer<typeof AgentActivityDto>;
 
 export const AgentListDto = z.object({
   agents: z.array(AgentDto),
-  unread: z.array(AgentUnreadDto),
   machines: z.array(AgentMachineDto),
   activity: z.array(AgentActivityDto),
 });

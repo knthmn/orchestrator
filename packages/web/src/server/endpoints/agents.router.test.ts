@@ -9,7 +9,7 @@ import { rootDefaultAgent, useTestDependencies } from "@/server/testUtils";
 describe("agents router", () => {
   const { getContainer } = useTestDependencies();
 
-  const context = (signedIn = true, userId = "user-1") => {
+  const context = (signedIn = true) => {
     const container = getContainer();
     const cradle = new Proxy({} as Cradle, {
       get: (_target, name: keyof Cradle) =>
@@ -20,7 +20,7 @@ describe("agents router", () => {
                   Promise.resolve(
                     signedIn
                       ? {
-                          user: { id: userId, name: "Ann", email: "a@x.y" },
+                          user: { id: "user-1", name: "Ann", email: "a@x.y" },
                           session: { id: "session-1" },
                         }
                       : null,
@@ -62,59 +62,6 @@ describe("agents router", () => {
     expect(revived.archivedAt).toBeNull();
     await getContainer().cradle.agentSessions.close();
     await getContainer().cradle.durableStorage.close();
-  });
-
-  it("reports unread messages to people per user until the user opens the desk", async () => {
-    const { cradle } = getContainer();
-    const { userTable } = await import("@/server/database/auth.schema");
-    for (const id of ["user-1", "user-2"]) {
-      await cradle.database
-        .insert(userTable)
-        .values({
-          id,
-          name: id,
-          email: `${id}@x.y`,
-          emailVerified: true,
-          createdAt: new Date(),
-          updatedAt: new Date(),
-        })
-        .onConflictDoNothing();
-    }
-    const web = await call(
-      router.create,
-      { name: "Reader", role: "", instructions: "", tier: "small" },
-      context(),
-    );
-    await cradle.peopleMessages.post(web.id, {
-      text: "Done with the build.",
-      quotes: [],
-      requestId: "r1",
-    });
-
-    const before = await call(router.list, undefined, context());
-    await call(router.markRead, { agentId: web.id }, context());
-    const after = await call(router.list, undefined, context());
-    const otherUser = await call(
-      router.list,
-      undefined,
-      context(true, "user-2"),
-    );
-
-    expect(before.unread).toEqual([
-      expect.objectContaining({
-        agentId: web.id,
-        text: "Done with the build.",
-      }),
-    ]);
-    expect(after.unread).toEqual([]);
-    expect(otherUser.unread.map((item) => item.agentId)).toEqual([web.id]);
-    await call(router.archive, { agentId: web.id }, context());
-    const archived = await call(
-      router.list,
-      undefined,
-      context(true, "user-2"),
-    );
-    expect(archived.unread).toEqual([]);
   });
 
   it("reports each agent's machine and activity", async () => {

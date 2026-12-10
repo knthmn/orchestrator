@@ -45,8 +45,7 @@ export default defineConfig({
     {
       name: "Mobile Chrome",
       use: { ...devices["Pixel 5"] },
-      testIgnore:
-        /(leadChat|agents|agentPage|peopleMessages|questions|inbox)\.spec\.ts/,
+      testIgnore: /(leadChat|agents|agentPage|inbox)\.spec\.ts/,
       grepInvert: /@desktop/,
     },
   ],

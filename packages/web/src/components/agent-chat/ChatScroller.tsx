@@ -1,7 +1,7 @@
 import { useLingui } from "@lingui/react/macro";
 import { cn } from "cn";
 import { ArrowDownIcon } from "lucide-react";
-import { type ReactNode, useEffect, useRef } from "react";
+import type { ReactNode } from "react";
 
 import { pageWidth } from "@/components/page/Page";
 import {
@@ -11,7 +11,6 @@ import {
   MessageScrollerItem,
   MessageScrollerProvider,
   MessageScrollerViewport,
-  useMessageScroller,
 } from "@/components/ui/message-scroller";
 
 export type ChatScrollerRow = { key: string; content: ReactNode };
@@ -24,17 +23,14 @@ export function ChatScroller({
   label,
   rows,
   empty,
-  scrollTo,
 }: {
   label: string;
   rows: ChatScrollerRow[];
   empty?: ReactNode;
-  scrollTo?: string | undefined;
 }) {
   const { t } = useLingui();
   return (
     <MessageScrollerProvider autoScroll defaultScrollPosition="end">
-      <ScrollToRow rowKey={scrollTo} />
       <MessageScroller className="min-h-0 flex-1">
         <MessageScrollerViewport aria-label={t`Messages`}>
           {rows.length === 0 && empty !== undefined ? (
@@ -64,14 +60,4 @@ export function ChatScroller({
       </MessageScroller>
     </MessageScrollerProvider>
   );
-}
-
-function ScrollToRow({ rowKey }: { rowKey: string | undefined }) {
-  const { scrollToMessage } = useMessageScroller();
-  const done = useRef<string | undefined>(undefined);
-  useEffect(() => {
-    if (rowKey === undefined || done.current === rowKey) return;
-    if (scrollToMessage(rowKey, { align: "center" })) done.current = rowKey;
-  }, [rowKey, scrollToMessage]);
-  return null;
 }

@@ -5,7 +5,6 @@ import {
   attachmentGuestPath,
 } from "@/definitions/attachment.defn";
 import type {
-  AnsweredQuestion,
   DeskMessageSender,
   MessageId,
   QuotedMessage,
@@ -13,7 +12,7 @@ import type {
 
 const TAG_ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789";
 const STAMP_LINE =
-  /^([\p{Zs}\p{Cf}\t]*)([[\uFF3B])(?=(?:message|quoted message|question|trigger|attachments)\b)/gimu;
+  /^([\p{Zs}\p{Cf}\t]*)([[\uFF3B])(?=(?:message|quoted message|trigger|attachments)\b)/gimu;
 
 export function fenceTag(): string {
   return Array.from(
@@ -61,10 +60,8 @@ export function stampLine(
   id: MessageId,
   from: DeskMessageSender,
   role = "",
-  answers?: string,
 ): string {
-  const answer = answers === undefined ? "" : `, answer to question ${answers}`;
-  return `[message ${id} from ${senderText(from, role)}${answer}]`;
+  return `[message ${id} from ${senderText(from, role)}]`;
 }
 
 function quoteHeader(quote: QuotedMessage): string {
@@ -79,7 +76,6 @@ export function renderMessage(options: {
   text: string;
   attachments?: readonly AttachmentDto[] | undefined;
   quotes: QuotedMessage[];
-  answers?: AnsweredQuestion | undefined;
   tag: string;
 }): string {
   const fenced = (id: MessageId, text: string) =>
@@ -92,16 +88,6 @@ export function renderMessage(options: {
     options.stamp,
     fenced(options.id, options.text),
     ...attachmentLines(options.id, options.attachments),
-    ...(options.answers === undefined
-      ? []
-      : [
-          `[question ${options.answers.id} that you asked]`,
-          [
-            `<<<${options.answers.id} ${options.tag}`,
-            escapeStampLines(options.answers.question),
-            `${options.answers.id} ${options.tag}>>>`,
-          ].join("\n"),
-        ]),
     ...options.quotes.flatMap((quote) => [
       quoteHeader(quote),
       fenced(quote.id, quote.text),

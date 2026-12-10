@@ -26,7 +26,7 @@ type Deps = Pick<
   | "secrets"
   | "skills"
   | "triggers"
-  | "questions"
+  | "attention"
 >;
 
 export type AgentRow = typeof agentTable.$inferSelect;
@@ -259,7 +259,7 @@ export class AgentService {
       .where(and(eq(agentTable.id, id), isNull(agentTable.archivedAt)))
       .returning();
     if (row === undefined) return ok(agent.value);
-    await this.deps.questions.withdrawAll(row.id);
+    await this.deps.attention.clear(row.id);
     await this.deps.desks.stopDesk(row);
     return ok(row);
   }

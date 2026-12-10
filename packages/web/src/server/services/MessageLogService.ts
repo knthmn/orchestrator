@@ -15,7 +15,6 @@ import type {
   MessageParty,
 } from "@/definitions/messageLog.defn";
 import type { Cradle } from "@/server/cradle";
-import { parseQuotes } from "@/server/services/PeopleMessageService";
 
 type Deps = Pick<Cradle, "database">;
 
@@ -95,12 +94,6 @@ export class MessageLogService {
           OR (r->>'kind' = 'pi.assistant'
             AND r->'model'->0->>'stopReason' = 'stop'
             AND jsonb_path_exists(r->'model'->0, '$.content[*] ? (@.type == "text")'))
-        UNION ALL
-        SELECT a.id, a.name, 0, pm.id, ${PEOPLE_KIND}, pm.sent_at, NULL, NULL,
-          jsonb_build_object('base64', encode(pm.text, 'base64'), 'quotes', encode(pm.quotes, 'base64'))
-        FROM people_message pm
-        JOIN agent a ON a.id = pm.agent_id
-        ${agentId === undefined ? sql`` : sql`WHERE pm.agent_id = ${agentId}`}
       ),
       ${
         agentId === undefined
@@ -138,8 +131,6 @@ export class MessageLogService {
   }
 }
 
-const PEOPLE_KIND = "app.people-message";
-
 function parsed(record: SQL) {
   return sql`regexp_replace(${record}, ${NUL_ESCAPE}, '\\1', 'g')::jsonb`;
 }
@@ -171,20 +162,6 @@ function toEntry(row: Row): MessageLogEntryDto | undefined {
         ? {}
         : { attachments: data.attachments }),
       quotes,
-    };
-  }
-  if (row.kind === PEOPLE_KIND) {
-    const encoded = (row.message as { base64?: unknown } | null)?.base64;
-    return {
-      id,
-      time,
-      from: agent,
-      to: { type: "people", id: "", name: "" },
-      agentId: row.agent_id,
-      text: fromBase64(encoded),
-      quotes: parseQuotes(
-        fromBase64((row.message as { quotes?: unknown } | null)?.quotes),
-      ).flatMap(logQuote),
     };
   }
   const text = messageText(row.message);
@@ -300,10 +277,4 @@ function logQuote(quote: QuotedMessage): MessageLogQuoteDto[] {
           ...(quote.quotedIn === undefined ? {} : { quotedIn: quote.quotedIn }),
         },
       ];
-}
-
-function fromBase64(value: unknown): string {
-  return typeof value === "string"
-    ? Buffer.from(value, "base64").toString("utf8")
-    : "";
 }

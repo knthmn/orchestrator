@@ -14,12 +14,11 @@ import type { DeskEvent } from "@/definitions/desk.defn";
 const fake = vi.hoisted(() => ({
   client: {
     desks: {
-      openQuestions: vi.fn(() => Promise.resolve({ questions: [], total: 0 })),
       events: vi.fn(),
       send: vi.fn(),
       stop: vi.fn(),
       subagents: vi.fn(),
-      questions: vi.fn(),
+      agentAttention: vi.fn(),
     },
     attachments: { upload: vi.fn() },
     agents: { get: vi.fn(), list: vi.fn() },
@@ -111,60 +110,18 @@ const deskMessage = (id: number, text: string): EntryRecord => ({
   model: [{ role: "user", content: text, timestamp: 0 }],
 });
 
-function renderChat(onPeopleMessage: () => void = () => {}) {
+function renderChat() {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   return render(
     <QueryClientProvider client={queryClient}>
       <ComponentTestingProvider>
-        <AgentChat
-          agentId={LEAD_ID}
-          agentName="Lead"
-          userId="user-1"
-          onPeopleMessage={onPeopleMessage}
-        />
+        <AgentChat agentId={LEAD_ID} agentName="Lead" userId="user-1" />
       </ComponentTestingProvider>
     </QueryClientProvider>,
   );
 }
-
-const peopleTurn = (id: number, text: string): EntryRecord[] => [
-  {
-    id: id as EntryRecord["id"],
-    conversationId: 1 as EntryRecord["conversationId"],
-    kind: "pi.assistant",
-    model: [
-      {
-        ...answer(""),
-        content: [
-          {
-            type: "toolCall",
-            id: `call-${String(id)}`,
-            name: "message_people",
-            arguments: { text },
-          },
-        ],
-        stopReason: "toolUse",
-      },
-    ],
-  },
-  {
-    id: (id + 1) as EntryRecord["id"],
-    conversationId: 1 as EntryRecord["conversationId"],
-    kind: "pi.tool-result",
-    model: [
-      {
-        role: "toolResult",
-        toolCallId: `call-${String(id)}`,
-        toolName: "message_people",
-        content: [{ type: "text", text: "Posted." }],
-        isError: false,
-        timestamp: 0,
-      },
-    ],
-  },
-];
 
 describe("AgentChat", () => {
   let stream: ReturnType<typeof eventStream>;
@@ -174,7 +131,7 @@ describe("AgentChat", () => {
     stream = eventStream();
     api.events.mockResolvedValue(stream.iterator);
     api.stop.mockResolvedValue({ withdrawn: [] });
-    api.questions.mockResolvedValue({ questions: [] });
+    api.agentAttention.mockResolvedValue(null);
     fake.client.agents.list.mockResolvedValue({ agents: [] });
     vi.spyOn(window, "scrollTo").mockImplementation(() => {});
   });
@@ -386,47 +343,6 @@ describe("AgentChat", () => {
     ).toBeVisible();
     expect(
       screen.getByRole("button", { name: "Queue for after this answer" }),
-    ).toBeVisible();
-  });
-
-  it("queues an answer as a follow-up with the queue button, and shows which question it answers", async () => {
-    const user = userEvent.setup();
-    api.questions.mockResolvedValue({
-      questions: [
-        {
-          id: "q3",
-          agentId: LEAD_ID,
-          question: "Squash or rebase?",
-          options: [],
-          freeText: true,
-          quotes: [],
-          askedAt: new Date(0),
-          state: "open",
-          answeredBy: null,
-          answer: null,
-          closedAt: null,
-        },
-      ],
-    });
-    api.send.mockReturnValue(new Promise(() => {}));
-    renderChat();
-    stream.push([snapshot([deskMessage(7, "one")], true)]);
-    await screen.findByText("Your message answers: Squash or rebase?");
-
-    await user.type(screen.getByLabelText("Your message"), "Squash");
-    await user.click(
-      screen.getByRole("button", { name: "Queue for after this answer" }),
-    );
-
-    expect(api.send).toHaveBeenCalledWith(
-      expect.objectContaining({
-        content: "Squash",
-        answers: "q3",
-        delivery: "followUp",
-      }),
-    );
-    expect(
-      await screen.findByText("Answer to: Squash or rebase?"),
     ).toBeVisible();
   });
 
@@ -688,7 +604,12 @@ describe("AgentChat", () => {
 
   it("says how the last answer ended", async () => {
     renderChat();
-    const status = () => screen.getByRole("status");
+    const status = () =>
+      screen
+        .getAllByRole("status")
+        .find(
+          (item) => item.getAttribute("aria-label") === null,
+        ) as HTMLElement;
     const ended = (id: number, stopReason: "stop" | "aborted"): DeskEvent[] => [
       { type: "run_start", inputs: [] },
       {
@@ -906,148 +827,6 @@ describe("AgentChat", () => {
     expect(within(received).getByText(/second line/)).toBeVisible();
     expect(within(waiting).getByText("Queued as a follow-up")).toBeVisible();
   });
-  it("reports a new message to people that arrives after the chat loaded, not the ones it loaded with", async () => {
-    const onPeopleMessage = vi.fn();
-    renderChat(onPeopleMessage);
-    stream.push([snapshot(peopleTurn(1, "first result"))]);
-    await screen.findByText("first result");
-    expect(onPeopleMessage).not.toHaveBeenCalled();
-
-    const [call, result] = peopleTurn(3, "second result") as [
-      EntryRecord,
-      EntryRecord,
-    ];
-    stream.push([
-      { type: "message_end", entry: call },
-      { type: "message_end", entry: result },
-    ]);
-    await screen.findByText("second result");
-
-    expect(onPeopleMessage).toHaveBeenCalledTimes(1);
-  });
-
-  it("names the open question that a message from the composer answers", async () => {
-    api.questions.mockResolvedValue({
-      questions: [
-        {
-          id: "q2",
-          agentId: LEAD_ID,
-          question: "An older question?",
-          options: [],
-          freeText: true,
-          quotes: [],
-          askedAt: new Date(0),
-          state: "open",
-          answeredBy: null,
-          answer: null,
-          closedAt: null,
-        },
-        {
-          id: "q3",
-          agentId: LEAD_ID,
-          question: "Squash or rebase?\nWe need to decide today.",
-          options: ["Squash", "Rebase"],
-          freeText: true,
-          quotes: [],
-          askedAt: new Date(0),
-          state: "open",
-          answeredBy: null,
-          answer: null,
-          closedAt: null,
-        },
-      ],
-    });
-    renderChat();
-    stream.push([snapshot()]);
-
-    expect(
-      await screen.findByText("Your message answers: Squash or rebase?"),
-    ).toBeVisible();
-    expect(screen.getByLabelText("Your message")).toHaveAccessibleDescription(
-      /Your message answers: Squash or rebase\?/,
-    );
-  });
-
-  it("sends the shown question's id, and puts the text back when someone answered first", async () => {
-    const user = userEvent.setup();
-    api.questions.mockResolvedValue({
-      questions: [
-        {
-          id: "q3",
-          agentId: LEAD_ID,
-          question: "Squash or rebase?",
-          options: [],
-          freeText: true,
-          quotes: [],
-          askedAt: new Date(0),
-          state: "open",
-          answeredBy: null,
-          answer: null,
-          closedAt: null,
-        },
-      ],
-    });
-    api.send.mockRejectedValue(
-      new ORPCError("QUESTION_CLOSED", {
-        defined: true,
-        status: 409,
-        data: { state: "answered", answeredBy: "Ben" },
-      }),
-    );
-    renderChat();
-    stream.push([snapshot()]);
-    await screen.findByText("Your message answers: Squash or rebase?");
-
-    await user.type(screen.getByLabelText("Your message"), "Squash{Enter}");
-
-    expect(api.send).toHaveBeenCalledWith(
-      expect.objectContaining({ content: "Squash", answers: "q3" }),
-    );
-    expect(
-      await screen.findByText(
-        "Ben answered that question first. Your text is back in the box.",
-      ),
-    ).toBeVisible();
-    expect(screen.getByLabelText("Your message")).toHaveValue("Squash");
-  });
-
-  it("offers the composer the newest question that takes typed answers, not a buttons-only one", async () => {
-    const base = {
-      agentId: LEAD_ID,
-      quotes: [],
-      askedAt: new Date(0),
-      state: "open" as const,
-      answeredBy: null,
-      answer: null,
-      closedAt: null,
-    };
-    api.questions.mockResolvedValue({
-      questions: [
-        {
-          ...base,
-          id: "q3",
-          question: "Typed question?",
-          options: [],
-          freeText: true,
-        },
-        {
-          ...base,
-          id: "q4",
-          question: "Merge now?",
-          options: ["Merge", "Wait"],
-          freeText: false,
-        },
-      ],
-    });
-    renderChat();
-    stream.push([snapshot()]);
-
-    expect(
-      await screen.findByText("Your message answers: Typed question?"),
-    ).toBeVisible();
-    expect(screen.queryByText("Your message answers: Merge now?")).toBeNull();
-  });
-
   it("shows the messages an agent quoted, with their senders", async () => {
     const user = userEvent.setup();
     const bobId = "0b0b0b0b-8b86-4011-b42d-00c04fc964ff";
@@ -1107,5 +886,22 @@ describe("AgentChat", () => {
     expect(
       within(message).getByText(/m2 from trigger Nightly, quoted in m4/),
     ).toBeVisible();
+  });
+
+  it("shows the agent's attention status above the message box", async () => {
+    api.agentAttention.mockResolvedValue({
+      agentId: LEAD_ID,
+      reason: "Enter the `openai` key.",
+      since: new Date("2026-12-01T09:12:00Z"),
+      updatedAt: new Date("2026-12-01T09:12:00Z"),
+    });
+    renderChat();
+    stream.push([snapshot()]);
+
+    const banner = await screen.findByRole("region", {
+      name: "Needs attention",
+    });
+    expect(within(banner).getByText("openai")).toBeVisible();
+    expect(within(banner).getByText(/^Since /)).toBeVisible();
   });
 });

@@ -28,12 +28,7 @@ import {
   integrationTable,
 } from "./integration.schema";
 import { memoryEntryTable } from "./memory.schema";
-import {
-  agentReadTable,
-  deskMessageTable,
-  peopleMessageTable,
-  peopleQuestionTable,
-} from "./message.schema";
+import { agentAttentionTable, deskMessageTable } from "./message.schema";
 import {
   modelConnectionTable,
   modelCredentialTable,
@@ -73,9 +68,7 @@ export const schema = {
   scope: scopeTable,
   agent: agentTable,
   deskMessage: deskMessageTable,
-  peopleMessage: peopleMessageTable,
-  peopleQuestion: peopleQuestionTable,
-  agentRead: agentReadTable,
+  agentAttention: agentAttentionTable,
   attachment: attachmentTable,
   deskMessageAttachment: deskMessageAttachmentTable,
   memoryEntry: memoryEntryTable,

@@ -41,8 +41,6 @@ import { orpc } from "@/lib/orpc";
 import { MessageAttachments } from "./Attachments";
 import { ChatMarkdown } from "./ChatMarkdown";
 import type { AssistantPart, ChatMessage } from "./chatState";
-import { QuestionCard } from "./QuestionCard";
-import { useQuestions } from "./questionsContext";
 import { QuotedDeskMessages, useSenderName } from "./QuotedMessages";
 import { SentMessageLine, ToolCallView } from "./ToolCallView";
 
@@ -80,89 +78,7 @@ export function ChatMessageView({
       );
     case "sent":
       return <SentMessage message={message} />;
-    case "people":
-      return <PeopleMessage message={message} agentLabel={agentLabel} />;
-    case "question":
-      return <QuestionMessage message={message} agentLabel={agentLabel} />;
   }
-}
-
-function QuestionMessage({
-  message,
-  agentLabel,
-}: {
-  message: Extract<ChatMessage, { role: "question" }>;
-  agentLabel: string;
-}) {
-  const questions = useQuestions();
-  const error = message.error ?? "";
-  if (message.status === "failed") {
-    return (
-      <p className="text-sm text-destructive">
-        <Trans>Question not asked: {error}</Trans>
-      </p>
-    );
-  }
-  const question =
-    message.questionId === undefined
-      ? undefined
-      : questions?.byId.get(message.questionId);
-  return (
-    <QuestionCard
-      agentId={questions?.agentId}
-      agentLabel={agentLabel}
-      question={question}
-      fallbackText={message.question}
-    />
-  );
-}
-
-function PeopleMessage({
-  message,
-  agentLabel,
-}: {
-  message: Extract<ChatMessage, { role: "people" }>;
-  agentLabel: string;
-}) {
-  const { t } = useLingui();
-  const error = message.error ?? "";
-  return (
-    <Message
-      role="article"
-      aria-label={t`Message to people from ${agentLabel}`}
-    >
-      <MessageContent>
-        <MessageHeader className="flex-wrap gap-x-1.5 gap-y-0.5 px-0">
-          <span className="rounded bg-sky-100 px-1.5 py-0.5 text-xs font-medium text-sky-900 dark:bg-sky-900/40 dark:text-sky-100">
-            <Trans>To people</Trans>
-          </span>
-          <span className="text-foreground">{agentLabel}</span>
-          <span className="font-normal">
-            <SentAt sentAt={message.sentAt} />
-          </span>
-          {message.status === "sending" ? (
-            <span className="font-normal">
-              <Trans>Posting</Trans>
-            </span>
-          ) : null}
-        </MessageHeader>
-        <Bubble
-          variant="outline"
-          className="max-w-full *:data-[slot=bubble-content]:border-sky-200 *:data-[slot=bubble-content]:bg-sky-50 sm:max-w-[80%] dark:*:data-[slot=bubble-content]:border-sky-800 dark:*:data-[slot=bubble-content]:bg-sky-950/40"
-        >
-          <BubbleContent>
-            <ChatMarkdown text={message.text} />
-          </BubbleContent>
-        </Bubble>
-        <QuotedDeskMessages quotes={message.quotes} />
-        {message.status === "failed" ? (
-          <p className="text-sm text-destructive">
-            <Trans>Not posted: {error}</Trans>
-          </p>
-        ) : null}
-      </MessageContent>
-    </Message>
-  );
 }
 
 function useSentAt(sentAt: string | undefined): string | undefined {
@@ -361,7 +277,6 @@ function UserMessage({
       text={message.text}
       note={note}
       attachments={message.attachments}
-      answers={message.answers?.question}
     />
   );
 }
@@ -401,21 +316,14 @@ export function OwnMessage({
   text,
   note,
   attachments,
-  answers,
 }: {
   text: string;
   note: ReactNode;
   attachments?: readonly AttachmentDto[] | undefined;
-  answers?: string | undefined;
 }) {
   return (
     <Message align="end">
       <MessageContent>
-        {answers === undefined ? null : (
-          <p className="max-w-full self-end truncate text-xs text-muted-foreground sm:max-w-[80%]">
-            <Trans>Answer to: {answers}</Trans>
-          </p>
-        )}
         {text === "" ? null : (
           <Bubble variant="muted" align="end">
             <BubbleContent>

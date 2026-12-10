@@ -10,7 +10,7 @@ import { SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
 
 const fake = vi.hoisted(() => ({
   client: {
-    desks: { openQuestions: vi.fn() },
+    desks: { attention: vi.fn() },
   },
   mobile: false,
   matched: [] as string[],
@@ -76,26 +76,29 @@ describe("AppSidebar", () => {
         removeEventListener: vi.fn(),
       })),
     );
-    fake.client.desks.openQuestions.mockResolvedValue({
-      questions: [],
-      total: 3,
+    fake.client.desks.attention.mockResolvedValue({
+      entries: ["a", "b", "c"].map((agentId) => ({ agentId })),
     });
   });
 
-  it("counts open questions on the Agents and Inbox links of the rail, and nowhere else", async () => {
+  it("counts agents that need attention on the Agents and Inbox links of the rail, and nowhere else", async () => {
     fake.mobile = false;
     renderSidebar();
 
     expect(
-      await screen.findByRole("link", { name: "Agents, 3 open questions" }),
+      await screen.findByRole(
+        "link",
+        { name: "Agents, 3 need attention" },
+        { timeout: 5000 },
+      ),
     ).toBeVisible();
     expect(
-      screen.getByRole("link", { name: "Inbox, 3 open questions" }),
+      screen.getByRole("link", { name: "Inbox, 3 need attention" }),
     ).toBeVisible();
     expect(screen.getByRole("link", { name: "Memory" })).toBeVisible();
   });
 
-  it("counts open questions in the mobile menu", async () => {
+  it("counts agents that need attention in the mobile menu", async () => {
     fake.mobile = true;
     const user = userEvent.setup();
     renderSidebar();
@@ -104,12 +107,16 @@ describe("AppSidebar", () => {
     const menu = await screen.findByRole("navigation", { name: "Main" });
 
     expect(
-      await within(menu).findByRole("link", {
-        name: "Agents, 3 open questions",
-      }),
+      await within(menu).findByRole(
+        "link",
+        { name: "Agents, 3 need attention" },
+        { timeout: 5000 },
+      ),
     ).toBeVisible();
     expect(
-      within(menu).getByRole("link", { name: "Inbox, 3 open questions" }),
+      within(menu).getByRole("link", {
+        name: "Inbox, 3 need attention",
+      }),
     ).toBeVisible();
     expect(within(menu).getByRole("link", { name: "Memory" })).toBeVisible();
   });
@@ -120,7 +127,11 @@ describe("AppSidebar", () => {
     renderSidebar();
 
     expect(
-      await screen.findByRole("link", { name: "Agents, 3 open questions" }),
+      await screen.findByRole(
+        "link",
+        { name: "Agents, 3 need attention" },
+        { timeout: 5000 },
+      ),
     ).toHaveAttribute("aria-current", "page");
     expect(screen.getByRole("link", { name: "Dashboard" })).not.toHaveAttribute(
       "aria-current",

@@ -1,16 +1,17 @@
 import { Plural, Trans, useLingui } from "@lingui/react/macro";
-import { useQuery } from "@tanstack/react-query";
+import { isDefinedError } from "@orpc/client";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { useEffect, useId, useRef, useState } from "react";
+import { type SubmitEvent, useId, useRef, useState } from "react";
 
-import { QuestionCard } from "@/components/agent-chat/QuestionCard";
-import { useOpenQuestions } from "@/components/agent-questions/useOpenQuestions";
+import { useAttention } from "@/components/agent-attention/useAttention";
+import { ChatMarkdown } from "@/components/agent-chat/ChatMarkdown";
 import { Page, PageHeader } from "@/components/page/Page";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { FilterSelect } from "@/components/ui/option-select";
-import type { OpenQuestionDto } from "@/definitions/question.defn";
-import { QUESTIONS_SHOWN_MAX } from "@/definitions/question.defn";
+import { Textarea } from "@/components/ui/textarea";
+import type { AttentionEntryDto } from "@/definitions/attention.defn";
 import { orpc } from "@/lib/orpc";
 import { isWithin, scopeOptionLabel, scopeTree } from "@/lib/scopeTree";
 
@@ -23,7 +24,7 @@ export function InboxPage({
 }) {
   const { t } = useLingui();
   const scopeFieldId = useId();
-  const open = useOpenQuestions();
+  const attention = useAttention();
   const scopes = useQuery(orpc.scopes.list.queryOptions());
   const scopeList = scopes.data?.scopes ?? [];
   const scopeId =
@@ -34,58 +35,18 @@ export function InboxPage({
     scope !== undefined && scopes.isSuccess && scopeId === undefined;
   const listShown = scope === undefined || scopeId !== undefined;
   const scopeNames = new Map(scopeList.map((item) => [item.id, item.name]));
-  const [touched, setTouched] = useState<ReadonlyMap<string, OpenQuestionDto>>(
-    new Map(),
+  const entries = (attention.data?.entries ?? []).filter(
+    (entry) =>
+      scopeId === undefined || isWithin(scopeList, entry.scopeId, scopeId),
   );
-  const openList = open.data?.questions ?? [];
-  const openIds = new Set(openList.map((question) => question.id));
-  const inScope = (question: OpenQuestionDto) =>
-    scopeId === undefined || isWithin(scopeList, question.scopeId, scopeId);
-  const openShown = openList.filter(inScope);
-  const questions = [
-    ...openShown,
-    ...[...touched.values()].filter(
-      (question) => !openIds.has(question.id) && inScope(question),
-    ),
-  ].toSorted(
-    (a, b) =>
-      b.askedAt.getTime() - a.askedAt.getTime() || b.id.localeCompare(a.id),
-  );
-  const total = open.data?.total ?? 0;
-  const count = scopeId === undefined ? total : openShown.length;
-  const capped = total > QUESTIONS_SHOWN_MAX;
-  const touch = (question: OpenQuestionDto) => {
-    if (touched.has(question.id)) return;
-    setTouched(new Map(touched).set(question.id, question));
-  };
-  const dismiss = (questionId: string) => {
-    const index = questions.findIndex((item) => item.id === questionId);
-    const neighbour = questions[index + 1] ?? questions[index - 1];
-    setFocusAfter(neighbour?.id ?? "");
-    const next = new Map(touched);
-    next.delete(questionId);
-    setTouched(next);
-  };
-  const [focusAfter, setFocusAfter] = useState<string>();
-  const listRef = useRef<HTMLUListElement>(null);
-  const statusRef = useRef<HTMLParagraphElement>(null);
-  useEffect(() => {
-    if (focusAfter === undefined) return;
-    setFocusAfter(undefined);
-    const row = [
-      ...(listRef.current?.querySelectorAll<HTMLElement>("[data-question]") ??
-        []),
-    ].find((item) => item.dataset["question"] === focusAfter);
-    (row ?? statusRef.current)?.focus();
-  }, [focusAfter]);
 
   return (
     <Page>
       <PageHeader title={<Trans>Inbox</Trans>} />
       <p className="text-sm text-muted-foreground">
         <Trans>
-          Questions that agents asked and nobody answered yet. Any signed-in
-          user can answer; the first answer goes to the agent.
+          Agents that are blocked and need a person. An agent clears its status
+          once it can continue; a reply does not clear it.
         </Trans>
       </p>
       <div className="space-y-1">
@@ -109,26 +70,16 @@ export function InboxPage({
           onValueChange={onScopeChange}
         />
       </div>
-      <p
-        ref={statusRef}
-        role="status"
-        tabIndex={-1}
-        className="text-sm text-muted-foreground outline-none"
-      >
-        {open.isSuccess && listShown ? (
+      <p role="status" className="text-sm text-muted-foreground">
+        {attention.isSuccess && listShown ? (
           <Plural
-            value={count}
-            _0="No open questions."
-            one="# open question"
-            other="# open questions"
+            value={entries.length}
+            _0="No agent needs attention."
+            one="# agent needs attention"
+            other="# agents need attention"
           />
         ) : null}
       </p>
-      {open.isSuccess && listShown && capped ? (
-        <p className="text-sm text-muted-foreground">
-          <Trans>Only the newest {QUESTIONS_SHOWN_MAX} are listed.</Trans>
-        </p>
-      ) : null}
       {unknownScope ? (
         <p className="text-sm text-muted-foreground">
           <Trans>
@@ -136,106 +87,175 @@ export function InboxPage({
           </Trans>
         </p>
       ) : null}
-      {open.isError ? (
+      {attention.isError ? (
         <p role="alert" className="text-sm text-destructive">
-          <Trans>The questions could not be loaded. Reload the page.</Trans>
+          <Trans>The inbox could not be loaded. Reload the page.</Trans>
         </p>
       ) : null}
-      <ul ref={listRef} className="divide-y rounded-md border empty:hidden">
-        {(listShown ? questions : []).map((question) => {
-          const agentName = question.agentName;
-          const agentSlug = question.agentSlug;
-          const closed = !openIds.has(question.id);
-          return (
-            <li
-              key={question.id}
-              data-question={question.id}
-              tabIndex={-1}
-              aria-label={t`Question from ${agentName}`}
-              className="space-y-2 px-4 py-3 outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              <p className="flex flex-wrap items-baseline gap-x-2 gap-y-1 text-sm">
-                <span className="font-medium">
-                  <Trans>
-                    {agentName} (@{agentSlug})
-                  </Trans>
-                </span>
-                <span className="text-xs text-muted-foreground">
-                  {scopeNames.get(question.scopeId) ?? ""}
-                </span>
-                <Link
-                  to="/agents/$agentId"
-                  params={{ agentId: question.agentId }}
-                  hash={question.id}
-                  className="ms-auto text-xs underline"
-                >
-                  <Trans>Open the desk of {agentName}</Trans>
-                </Link>
-              </p>
-              <InboxQuestion
-                question={question}
-                closed={closed}
-                onActivity={() => {
-                  touch(question);
-                }}
-                onDismiss={() => {
-                  dismiss(question.id);
-                }}
-              />
-            </li>
-          );
-        })}
+      <ul className="divide-y rounded-md border empty:hidden">
+        {(listShown ? entries : []).map((entry) => (
+          <AttentionRow
+            key={entry.agentId}
+            entry={entry}
+            scopeName={scopeNames.get(entry.scopeId) ?? ""}
+          />
+        ))}
       </ul>
     </Page>
   );
 }
 
-function InboxQuestion({
-  question,
-  closed,
-  onActivity,
-  onDismiss,
+function AttentionRow({
+  entry,
+  scopeName,
 }: {
-  question: OpenQuestionDto;
-  closed: boolean;
-  onActivity: () => void;
-  onDismiss: () => void;
+  entry: AttentionEntryDto;
+  scopeName: string;
 }) {
-  const latestQuery = useQuery({
-    ...orpc.desks.questions.queryOptions({
-      input: { agentId: question.agentId },
+  const { t, i18n } = useLingui();
+  const queryClient = useQueryClient();
+  const replyId = useId();
+  const replyStatusId = useId();
+  const replyBox = useRef<HTMLTextAreaElement>(null);
+  const [draft, setDraft] = useState("");
+  const [sent, setSent] = useState(false);
+  const [emptyHint, setEmptyHint] = useState(false);
+  const reply = useMutation(
+    orpc.desks.send.mutationOptions({
+      onSuccess: () => {
+        setDraft("");
+        setSent(true);
+      },
+      onSettled: () =>
+        queryClient.invalidateQueries({
+          queryKey: orpc.desks.attention.key(),
+        }),
     }),
-    enabled: closed,
-  });
-  const latest = latestQuery.data?.questions.find(
-    (item) => item.id === question.id,
   );
-  const removable =
-    closed &&
-    (latest === undefined
-      ? latestQuery.isError || latestQuery.isSuccess
-      : latest.state !== "open");
-  const shown = closed ? latest : question;
+  const format = new Intl.DateTimeFormat(i18n.locale, {
+    dateStyle: "medium",
+    timeStyle: "short",
+  });
+  const agentName = entry.agentName;
+  const agentSlug = entry.agentSlug;
+  const since = format.format(entry.since);
+  const repliedBy = entry.lastReply?.name ?? "";
+  const repliedAt =
+    entry.lastReply === null ? "" : format.format(entry.lastReply.at);
+  const archived =
+    reply.error !== null &&
+    isDefinedError(reply.error) &&
+    reply.error.code === "AGENT_ARCHIVED";
+  const onSubmit = (event: SubmitEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const content = draft.trim();
+    setSent(false);
+    if (content === "") {
+      setEmptyHint(true);
+      replyBox.current?.focus();
+      return;
+    }
+    setEmptyHint(false);
+    reply.mutate({
+      agentId: entry.agentId,
+      content,
+      requestId: crypto.randomUUID(),
+    });
+  };
   return (
-    <>
-      <QuestionCard
-        agentId={question.agentId}
-        agentLabel={question.agentName}
-        question={shown}
-        fallbackText={question.question}
-        onActivity={onActivity}
-      />
-      {!removable ? null : (
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={() => {
-            onDismiss();
-          }}
+    <li
+      aria-label={t`${agentName} needs attention`}
+      className="space-y-2 px-4 py-3"
+    >
+      <p className="flex flex-wrap items-baseline gap-x-2 gap-y-1 text-sm">
+        <span className="font-medium">
+          <Trans>
+            {agentName} (@{agentSlug})
+          </Trans>
+        </span>
+        <span className="text-xs text-muted-foreground">{scopeName}</span>
+        <Link
+          to="/agents/$agentId"
+          params={{ agentId: entry.agentId }}
+          className="ms-auto text-xs underline"
         >
-          <Trans>Remove from the inbox</Trans>
-        </Button>
-      )}
-    </>
+          <Trans>Open the desk of {agentName}</Trans>
+        </Link>
+      </p>
+      <div className="max-w-full rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm sm:max-w-[80%] dark:border-amber-700 dark:bg-amber-950/30">
+        <p className="mb-1 flex flex-wrap gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
+          <span className="rounded bg-amber-100 px-1.5 py-0.5 font-medium text-amber-900 dark:bg-amber-900/40 dark:text-amber-100">
+            <Trans>Needs attention</Trans>
+          </span>
+          <span>
+            <Trans>Since {since}</Trans>
+          </span>
+          {entry.lastReply === null ? null : (
+            <span>
+              <Trans>
+                {repliedBy} replied {repliedAt}
+              </Trans>
+            </span>
+          )}
+        </p>
+        <ChatMarkdown text={entry.reason} />
+        <form onSubmit={onSubmit} className="mt-3 space-y-1">
+          <label
+            htmlFor={replyId}
+            className="block text-xs font-medium text-foreground"
+          >
+            <Trans>Reply on the desk of {agentName}</Trans>
+          </label>
+          <div className="flex flex-col gap-2 sm:flex-row">
+            <Textarea
+              ref={replyBox}
+              id={replyId}
+              aria-invalid={emptyHint || undefined}
+              aria-describedby={emptyHint ? replyStatusId : undefined}
+              rows={1}
+              value={draft}
+              className="min-h-9 flex-1 bg-background"
+              onChange={(event) => {
+                setDraft(event.target.value);
+                setSent(false);
+                setEmptyHint(false);
+              }}
+            />
+            <Button
+              type="submit"
+              size="sm"
+              className="pointer-coarse:h-11"
+              isPending={reply.isPending}
+            >
+              <Trans>Send</Trans>
+            </Button>
+          </div>
+        </form>
+        <p
+          id={replyStatusId}
+          role="status"
+          className="mt-1 text-xs empty:hidden"
+        >
+          {sent ? (
+            <span className="text-muted-foreground">
+              <Trans>Sent to the desk of {agentName}.</Trans>
+            </span>
+          ) : emptyHint ? (
+            <span className="text-destructive">
+              <Trans>Write a reply first.</Trans>
+            </span>
+          ) : null}
+        </p>
+        {reply.isError ? (
+          <p role="alert" className="mt-1 text-xs text-destructive">
+            {archived ? (
+              <Trans>This agent is archived.</Trans>
+            ) : (
+              <Trans>The reply was not sent. Try again.</Trans>
+            )}
+          </p>
+        ) : null}
+      </div>
+    </li>
   );
 }

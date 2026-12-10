@@ -11,6 +11,7 @@ import { builtInKinds, checkKinds } from "@/server/integrations/kinds";
 import { AgentService } from "@/server/services/AgentService";
 import { AgentSessionService } from "@/server/services/AgentSessionService";
 import { AttachmentService } from "@/server/services/AttachmentService";
+import { AttentionService } from "@/server/services/AttentionService";
 import { DeskService } from "@/server/services/DeskService";
 import { DocsService } from "@/server/services/DocsService";
 import { DurableStorageService } from "@/server/services/DurableStorageService";
@@ -19,8 +20,6 @@ import { MemoryService } from "@/server/services/MemoryService";
 import { MessageLogService } from "@/server/services/MessageLogService";
 import { ModelProvidersService } from "@/server/services/ModelProvidersService";
 import { ModelTiersService } from "@/server/services/ModelTiersService";
-import { PeopleMessageService } from "@/server/services/PeopleMessageService";
-import { QuestionService } from "@/server/services/QuestionService";
 import { ScopeService } from "@/server/services/ScopeService";
 import { SecretService } from "@/server/services/SecretService";
 import { SkillService } from "@/server/services/SkillService";
@@ -38,8 +37,7 @@ export const serviceRegistrations: NameAndRegistrationPair<Cradle> = {
   desks: asClass(DeskService).singleton(),
   attachments: asClass(AttachmentService).singleton(),
   docs: asClass(DocsService).singleton(),
-  peopleMessages: asClass(PeopleMessageService).singleton(),
-  questions: asClass(QuestionService).singleton(),
+  attention: asClass(AttentionService).singleton(),
   scopes: asClass(ScopeService).singleton(),
   agents: asClass(AgentService).singleton(),
   agentExtensions: asFunction(createAgentExtensions).singleton(),

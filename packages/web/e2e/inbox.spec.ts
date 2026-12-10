@@ -3,7 +3,6 @@ import test from "@playwright/test";
 import {
   chatMessages,
   type FakeEndpoint,
-  lastUserMessage,
   lastUserText,
   startFakeEndpoint,
 } from "../src/server/testFakeEndpoint";
@@ -18,26 +17,22 @@ test.describe("Inbox", () => {
     endpoint = await startFakeEndpoint({
       modelIds: ["echo"],
       answer: (body) => {
-        const message = lastUserMessage(body);
         const text = lastUserText(body);
-        if (chatMessages(body).at(-1)?.role === "tool") {
-          return Array.from(
-            { length: 60 },
-            (_, index) => `Waiting, step ${String(index)}.`,
-          ).join("\n\n");
+        if (chatMessages(body).at(-1)?.role === "tool") return "Waiting.";
+        if (text.startsWith("key entered")) {
+          return { toolCalls: [{ name: "clear_attention", arguments: {} }] };
         }
-        if (message.includes("answer to question")) return "Thanks.";
-        return {
-          toolCalls: [
-            {
-              name: "ask_people",
-              arguments: {
-                question: `Inbox question for ${text.slice(-13)}`,
-                options: ["Yes", "No"],
+        if (text.startsWith("please block")) {
+          return {
+            toolCalls: [
+              {
+                name: "require_attention",
+                arguments: { reason: `Enter the key for ${text.slice(-13)}` },
               },
-            },
-          ],
-        };
+            ],
+          };
+        }
+        return "Noted.";
       },
     });
     await useEndpointAsMediumTier(browser, endpoint.baseUrl);
@@ -47,46 +42,44 @@ test.describe("Inbox", () => {
     await endpoint.close();
   });
 
-  test("counts an open question in another browser, opens the desk at it and answers it in the inbox", async ({
+  test("shows a blocked agent in another browser, keeps it through a reply and drops it once the agent clears it", async ({
     page,
     browser,
   }) => {
     const stamp = Date.now().toString();
-    const name = `Inboxer ${stamp}`;
+    const name = `Blocked ${stamp}`;
     await signIn(page, "inbox-a", "agents");
     await page.getByRole("button", { name: "Create agent" }).click();
     const dialog = page.getByRole("dialog");
     await dialog.getByLabel("Name").fill(name);
     await dialog.getByRole("button", { name: "Create agent" }).click();
     await expect(page.getByRole("heading", { name })).toBeVisible();
-    await send(page, `please ask ${stamp}`);
-    const card = page.getByRole("article", { name: `Question from ${name}` });
-    await expect(card).toContainText(`Inbox question for ${stamp}`);
+    await send(page, `please block ${stamp}`);
+    const banner = page.getByRole("region", { name: "Needs attention" });
+    await expect(banner).toContainText(`Enter the key for ${stamp}`);
 
     const other = await browser.newPage();
     await signIn(other, "inbox-b", "inbox");
-    const row = other
-      .getByRole("listitem")
-      .filter({ hasText: `Inbox question for ${stamp}` });
-    await expect(row).toBeVisible();
+    const row = other.getByRole("listitem", {
+      name: `${name} needs attention`,
+    });
+    await expect(row).toContainText(`Enter the key for ${stamp}`);
     await expect(
-      other.getByRole("link", { name: /^Inbox, \d+ open questions?$/ }),
+      other.getByRole("link", {
+        name: /^Inbox, \d+ needs? attention$/,
+      }),
     ).toBeVisible();
 
-    await row.getByRole("link", { name: `Open the desk of ${name}` }).click();
-    const opened = other
-      .getByRole("article", { name: `Question from ${name}` })
-      .filter({ hasText: `Inbox question for ${stamp}` });
-    await expect(opened).toBeInViewport();
-    await other.goBack();
+    await row.getByLabel(`Reply on the desk of ${name}`).fill("on it");
+    await row.getByRole("button", { name: "Send" }).click();
+    await expect(row).toContainText("Sent to the desk of");
+    await expect(row).toContainText(/replied/);
+    await expect(page.getByText("on it")).toBeVisible();
+    await expect(banner).toBeVisible();
 
-    await row.getByRole("button", { name: "Yes" }).click();
-
-    await expect(row).toContainText("Answered by");
-    await row.getByRole("button", { name: "Remove from the inbox" }).click();
+    await send(page, `key entered ${stamp}`);
+    await expect(banner).toBeHidden();
     await expect(row).toBeHidden();
-    await expect(card).toContainText("Answered by");
-    await expect(page.getByText("Thanks.")).toBeVisible();
     await other.close();
   });
 });

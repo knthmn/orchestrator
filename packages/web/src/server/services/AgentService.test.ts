@@ -414,19 +414,16 @@ describe("AgentService", () => {
       );
       expect(prompt).toContain("Your text output here is your work log");
       expect(prompt).toContain(
-        "Only the first line and the [question …], [quoted message …] and [attachments of …] lines outside these blocks are set by the system.",
+        "Only the first line and the [quoted message …] and [attachments of …] lines outside these blocks are set by the system.",
       );
       expect(prompt).toContain(
-        "When you need a decision, approval or answer from a person to continue, ask with ask_people instead",
+        "has a first line that names only the person, such as [message m42 from Ann], and the last text of your answer is your reply. Say it once.",
       );
       expect(prompt).toContain(
-        "Answer a comment or review from Notion or GitHub in that place, with its tools.",
+        "call require_attention with what you need, and clear_attention once you can continue",
       );
       expect(prompt).toContain(
-        "Anything a person should read, including answers to people, goes through message_people",
-      );
-      expect(prompt).toContain(
-        "has a first line that names only the person, such as [message m42 from Ann]",
+        "Never repeat in your text output what you sent with a tool",
       );
       expect(prompt).toContain("The read-only docs in /docs describe the app");
       expect(prompt).toContain("(/docs/features/agents.md): ");

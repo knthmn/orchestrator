@@ -20,7 +20,6 @@ import {
   messageBody,
   type QuotedMessage,
 } from "@/definitions/desk.defn";
-import { formatQuestionId } from "@/definitions/question.defn";
 import {
   SUBAGENT_REPORT_KIND,
   type SubagentDto,
@@ -69,7 +68,6 @@ export type DeskMessage = {
   /** Uploads of the sending user. Only users attach files. */
   attachmentIds?: string[] | undefined;
   delivery?: DeskDelivery | undefined;
-  answers?: { questionId: number; question: string } | undefined;
 };
 
 const MAX_QUOTE_DEPTH = 10;
@@ -122,16 +120,8 @@ export class DeskService {
       this.deps.attachments.forMessages([row.id]),
     ]);
     const files = attachments.get(row.id) ?? [];
-    const answers =
-      message.answers === undefined
-        ? undefined
-        : {
-            id: formatQuestionId(message.answers.questionId),
-            question: message.answers.question,
-          };
     const data = {
       id,
-      ...(answers === undefined ? {} : { answers }),
       from: row.sender,
       sentAt: row.sentAt.toISOString(),
       text: row.text,
@@ -141,11 +131,10 @@ export class DeskService {
     const sent = await this.deps.agentSessions.send(agent.value.deskSessionId, {
       content: renderMessage({
         id,
-        stamp: await this.#stampLine(id, row.sender, answers?.id),
+        stamp: await this.#stampLine(id, row.sender),
         text: row.text,
         attachments: files,
         quotes,
-        answers,
         tag: fenceTag(),
       }),
       requestId: message.requestId,
@@ -176,7 +165,6 @@ export class DeskService {
           sender: message.from,
           text: message.content,
           quoteIds,
-          answersQuestionId: message.answers?.questionId ?? null,
           requestId: message.requestId,
           sentAt: new Date(),
         })
@@ -222,14 +210,6 @@ export class DeskService {
         ),
       );
     return row;
-  }
-
-  async quotesFor(ids: number[]): Promise<QuotedMessage[]> {
-    return ids.length === 0 ? [] : this.#quotes(ids);
-  }
-
-  async unreadableQuotes(agentId: string, ids: number[]): Promise<number[]> {
-    return ids.length === 0 ? [] : this.#unreadable(agentId, ids);
   }
 
   async #unreadable(agentId: string, ids: number[]): Promise<number[]> {
@@ -403,14 +383,10 @@ export class DeskService {
     await this.deps.runner.stop(agent.id);
   }
 
-  async #stampLine(
-    id: MessageId,
-    from: DeskMessageSender,
-    answers?: string,
-  ): Promise<string> {
-    if (from.type !== "agent") return stampLine(id, from, "", answers);
+  async #stampLine(id: MessageId, from: DeskMessageSender): Promise<string> {
+    if (from.type !== "agent") return stampLine(id, from);
     const sender = await this.deps.agents.get(from.agentId);
-    return stampLine(id, from, sender.isOk() ? sender.value.role : "", answers);
+    return stampLine(id, from, sender.isOk() ? sender.value.role : "");
   }
 
   async #open(agent: AgentRow): Promise<Result<void, AgentSessionError>> {

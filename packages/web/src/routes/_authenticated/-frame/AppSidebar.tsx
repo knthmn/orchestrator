@@ -5,7 +5,7 @@ import { cn } from "cn";
 import { BotIcon } from "lucide-react";
 import { type Ref, useCallback, useLayoutEffect, useRef } from "react";
 
-import { useOpenQuestions } from "@/components/agent-questions/useOpenQuestions";
+import { useAttention } from "@/components/agent-attention/useAttention";
 import {
   Sidebar,
   SidebarContent,
@@ -119,26 +119,26 @@ function Rail({
   );
 }
 
-function useQuestionBadge(page: FramePage): {
+function useAttentionBadge(page: FramePage): {
   count: number;
   label: string;
 } {
   const { t } = useLingui();
-  const open = useOpenQuestions();
-  const count = open.data?.total ?? 0;
+  const attention = useAttention();
+  const count = attention.data?.entries.length ?? 0;
   if ((page.to !== "/agents" && page.to !== "/inbox") || count === 0) {
     return { count: 0, label: "" };
   }
   return {
     count,
     label: t`${plural(count, {
-      one: "# open question",
-      other: "# open questions",
+      one: "# needs attention",
+      other: "# need attention",
     })}`,
   };
 }
 
-function QuestionBadge({
+function AttentionBadge({
   count,
   className,
 }: {
@@ -161,7 +161,7 @@ function QuestionBadge({
 function RailLink({ page }: { page: FramePage }) {
   const { t } = useLingui();
   const isPageActive = useIsPageActive();
-  const badge = useQuestionBadge(page);
+  const badge = useAttentionBadge(page);
   const name = t(page.label);
   const label = badge.count === 0 ? name : `${name}, ${badge.label}`;
   const isActive = isPageActive(page);
@@ -182,7 +182,7 @@ function RailLink({ page }: { page: FramePage }) {
       >
         <page.icon aria-hidden className="size-4.5" />
         {badge.count === 0 ? null : (
-          <QuestionBadge
+          <AttentionBadge
             count={badge.count}
             className="absolute -end-1 -top-1"
           />
@@ -342,7 +342,7 @@ function MobilePageLink({
   onClick: () => void;
 }) {
   const { t } = useLingui();
-  const badge = useQuestionBadge(page);
+  const badge = useAttentionBadge(page);
   const label = t(page.label);
   return (
     <SidebarMenuButton
@@ -363,7 +363,7 @@ function MobilePageLink({
       <page.icon aria-hidden />
       <span>{label}</span>
       {badge.count === 0 ? null : (
-        <QuestionBadge count={badge.count} className="ms-auto" />
+        <AttentionBadge count={badge.count} className="ms-auto" />
       )}
     </SidebarMenuButton>
   );

@@ -27,13 +27,9 @@ export const agentsRouter = {
   list: authenticatedProcedure
     .output(AgentListDto)
     .handler(async ({ context }) => {
-      const { agents, agentSessions, peopleMessages, runner } = context.cradle;
+      const { agents, agentSessions, runner } = context.cradle;
       await agents.seed();
-      const [all, latest, read] = await Promise.all([
-        agents.listAll(),
-        peopleMessages.latest(),
-        peopleMessages.readTimes(context.user.id),
-      ]);
+      const all = await agents.listAll();
       const activity = new Map(
         (
           await agentSessions.activity(all.map((agent) => agent.deskSessionId))
@@ -41,16 +37,6 @@ export const agentsRouter = {
       );
       return {
         agents: all.map(toAgentDto),
-        unread: latest
-          .filter((message) => {
-            const readAt = read.get(message.agentId);
-            return readAt === undefined || readAt < message.at;
-          })
-          .map((message) => ({
-            agentId: message.agentId,
-            text: message.text,
-            at: message.at,
-          })),
         machines: all.map((agent) => ({
           agentId: agent.id,
           ...runner.status(agent.id),
@@ -73,16 +59,6 @@ export const agentsRouter = {
           ];
         }),
       };
-    }),
-  markRead: authenticatedProcedure
-    .errors(agentErrors)
-    .input(AgentRef)
-    .handler(async ({ context, input, errors }) => {
-      unwrapOrThrowORPC(await context.cradle.agents.get(input.agentId), errors);
-      await context.cradle.peopleMessages.markRead(
-        context.user.id,
-        input.agentId,
-      );
     }),
   get: authenticatedProcedure
     .errors(agentErrors)

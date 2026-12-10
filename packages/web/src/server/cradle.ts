@@ -8,6 +8,7 @@ import type { PostgresCredentialStore } from "@/server/models/PostgresCredential
 import type { AgentService } from "@/server/services/AgentService";
 import type { AgentSessionService } from "@/server/services/AgentSessionService";
 import type { AttachmentService } from "@/server/services/AttachmentService";
+import type { AttentionService } from "@/server/services/AttentionService";
 import type { DeskService } from "@/server/services/DeskService";
 import type { DocsService } from "@/server/services/DocsService";
 import type { DurableStorageService } from "@/server/services/DurableStorageService";
@@ -17,8 +18,6 @@ import type { MemoryService } from "@/server/services/MemoryService";
 import type { MessageLogService } from "@/server/services/MessageLogService";
 import type { ModelProvidersService } from "@/server/services/ModelProvidersService";
 import type { ModelTiersService } from "@/server/services/ModelTiersService";
-import type { PeopleMessageService } from "@/server/services/PeopleMessageService";
-import type { QuestionService } from "@/server/services/QuestionService";
 import type { ScopeService } from "@/server/services/ScopeService";
 import type { SecretService } from "@/server/services/SecretService";
 import type { SkillService } from "@/server/services/SkillService";
@@ -46,8 +45,7 @@ export type Cradle = {
   desks: DeskService;
   attachments: AttachmentService;
   docs: DocsService;
-  peopleMessages: PeopleMessageService;
-  questions: QuestionService;
+  attention: AttentionService;
   scopes: ScopeService;
   agents: AgentService;
   agentExtensions: AgentExtensions;

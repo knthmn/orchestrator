@@ -5,53 +5,32 @@ import type {
   AgentMachineDto,
   AgentShow,
   AgentSortKey,
-  AgentUnreadDto,
   SortDirection,
 } from "@/definitions/agent.defn";
+import type { AttentionEntryDto } from "@/definitions/attention.defn";
 import type { ModelTierName } from "@/definitions/modelTier.defn";
-import type { QuestionDto } from "@/definitions/question.defn";
 import type { ScopeDto } from "@/definitions/scope.defn";
 import { isWithin } from "@/lib/scopeTree";
 
 export type AgentSort = { key: AgentSortKey; direction: SortDirection };
-
-type AgentQuestions = { count: number; newest: QuestionDto };
 
 type WorkState = "working" | "failed" | "idle" | "archived";
 
 export type AgentRow = {
   agent: AgentDto;
   scopeName: string;
-  questions: AgentQuestions | undefined;
-  unread: AgentUnreadDto | undefined;
+  attention: AttentionEntryDto | undefined;
   work: WorkState;
   activity: AgentActivityDto | undefined;
   machine: AgentMachineDto;
 };
 
-export function questionsByAgent(
-  questions: readonly QuestionDto[],
-): Map<string, AgentQuestions> {
-  const byAgent = new Map<string, AgentQuestions>();
-  for (const question of questions) {
-    const current = byAgent.get(question.agentId);
-    byAgent.set(question.agentId, {
-      count: (current?.count ?? 0) + 1,
-      newest:
-        current === undefined || current.newest.askedAt < question.askedAt
-          ? question
-          : current.newest,
-    });
-  }
-  return byAgent;
-}
-
 export function agentRows(
   list: AgentListDto,
-  questions: ReadonlyMap<string, AgentQuestions>,
+  attention: readonly AttentionEntryDto[],
   scopeNames: ReadonlyMap<string, string>,
 ): AgentRow[] {
-  const unread = new Map(list.unread.map((item) => [item.agentId, item]));
+  const needs = new Map(attention.map((item) => [item.agentId, item]));
   const activity = new Map(list.activity.map((item) => [item.agentId, item]));
   const machines = new Map(list.machines.map((item) => [item.agentId, item]));
   const byCreation = list.agents.toSorted(
@@ -63,8 +42,7 @@ export function agentRows(
     return {
       agent,
       scopeName: scopeNames.get(agent.scopeId) ?? "",
-      questions: archived ? undefined : questions.get(agent.id),
-      unread: archived ? undefined : unread.get(agent.id),
+      attention: archived ? undefined : needs.get(agent.id),
       work: archived
         ? "archived"
         : agentActivity?.working === true
@@ -76,14 +54,14 @@ export function agentRows(
       machine: machines.get(agent.id) ?? { agentId: agent.id, state: "off" },
     };
   });
-  return questionsFirst(rows);
+  return attentionFirst(rows);
 }
 
-function questionsFirst(rows: readonly AgentRow[]): AgentRow[] {
+function attentionFirst(rows: readonly AgentRow[]): AgentRow[] {
   return rows.toSorted(
     (a, b) =>
-      (b.questions?.newest.askedAt.getTime() ?? -Infinity) -
-      (a.questions?.newest.askedAt.getTime() ?? -Infinity),
+      (a.attention?.since.getTime() ?? Infinity) -
+      (b.attention?.since.getTime() ?? Infinity),
   );
 }
 

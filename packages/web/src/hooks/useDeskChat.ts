@@ -1,7 +1,6 @@
 import { ORPCError } from "@orpc/client";
 import { useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useRef, useState } from "react";
-import * as z from "zod";
+import { useCallback, useEffect, useState } from "react";
 
 import {
   applyBatch,
@@ -18,18 +17,9 @@ export type PendingMessage = {
   text: string;
   attachments: AttachmentDto[];
   delivery: DeskDelivery;
-  answers: string | undefined;
-  answersQuestion: string | undefined;
   submissionId: number | undefined;
   failed: boolean;
   archived: boolean;
-};
-
-export type AnswerConflict = {
-  text: string;
-  attachments: AttachmentDto[];
-  state: "answered" | "withdrawn";
-  answeredBy: string | null;
 };
 
 export type DeskChat = {
@@ -41,10 +31,7 @@ export type DeskChat = {
     text: string,
     attachments?: AttachmentDto[],
     delivery?: DeskDelivery,
-    answers?: { id: string; question: string },
   ) => void;
-  conflict: AnswerConflict | undefined;
-  clearConflict: () => void;
   /** Send a message that failed again, with the same request ID. */
   retry: (requestId: string) => void;
   /** Stop the current answer. Resolves to the user's own queued messages it withdrew. */
@@ -55,25 +42,11 @@ export type WithdrawnMessage = { text: string; attachments: AttachmentDto[] };
 
 const RECONNECT_DELAYS_MS = [500, 1000, 2000, 5000, 10_000];
 
-const ClosedData = z.object({
-  state: z.enum(["answered", "withdrawn"]),
-  answeredBy: z.string().nullable(),
-});
-
 /** Follow an agent's desk: its conversation, the answer being written and its queue. */
-export function useDeskChat(
-  agentId: string,
-  userId: string,
-  onAnswerConflict?: (conflict: AnswerConflict) => void,
-): DeskChat {
-  const onConflict = useRef(onAnswerConflict);
-  useEffect(() => {
-    onConflict.current = onAnswerConflict;
-  }, [onAnswerConflict]);
+export function useDeskChat(agentId: string, userId: string): DeskChat {
   const [state, setState] = useState(initialChatState);
   const [connected, setConnected] = useState(true);
   const [pending, setPending] = useState<PendingMessage[]>([]);
-  const [conflict, setConflict] = useState<AnswerConflict>();
   const queryClient = useQueryClient();
 
   useEffect(() => {
@@ -120,7 +93,6 @@ export function useDeskChat(
       text: string,
       attachments: AttachmentDto[],
       delivery: DeskDelivery,
-      answers: string | undefined,
     ) => {
       setPending((messages) =>
         messages.map((message) =>
@@ -136,18 +108,9 @@ export function useDeskChat(
           requestId,
           attachmentIds: attachments.map((attachment) => attachment.id),
           delivery,
-          ...(answers === undefined ? {} : { answers }),
         })
         .then(
           ({ submissionId }) => {
-            if (answers !== undefined) {
-              void queryClient.invalidateQueries({
-                queryKey: orpc.desks.openQuestions.key(),
-              });
-              void queryClient.invalidateQueries({
-                queryKey: orpc.desks.questions.queryKey({ input: { agentId } }),
-              });
-            }
             setPending((messages) =>
               messages.map((message) =>
                 message.requestId === requestId
@@ -157,25 +120,6 @@ export function useDeskChat(
             );
           },
           (error: unknown) => {
-            const closed =
-              error instanceof ORPCError && error.code === "QUESTION_CLOSED"
-                ? ClosedData.safeParse(error.data).data
-                : undefined;
-            if (closed !== undefined) {
-              setPending((messages) =>
-                messages.filter((message) => message.requestId !== requestId),
-              );
-              const next = { text, attachments, ...closed };
-              setConflict(next);
-              onConflict.current?.(next);
-              void queryClient.invalidateQueries({
-                queryKey: orpc.desks.questions.queryKey({ input: { agentId } }),
-              });
-              void queryClient.invalidateQueries({
-                queryKey: orpc.desks.openQuestions.key(),
-              });
-              return;
-            }
             const archived =
               error instanceof ORPCError && error.code === "AGENT_ARCHIVED";
             setPending((messages) =>
@@ -201,11 +145,8 @@ export function useDeskChat(
       text: string,
       attachments: AttachmentDto[] = [],
       delivery: DeskDelivery = "steer",
-      answering?: { id: string; question: string },
     ) => {
-      const answers = answering?.id;
       const requestId = crypto.randomUUID();
-      setConflict(undefined);
       setPending((messages) => [
         ...messages,
         {
@@ -213,14 +154,12 @@ export function useDeskChat(
           text,
           attachments,
           delivery,
-          answers,
-          answersQuestion: answering?.question,
           submissionId: undefined,
           failed: false,
           archived: false,
         },
       ]);
-      deliver(requestId, text, attachments, delivery, answers);
+      deliver(requestId, text, attachments, delivery);
     },
     [deliver],
   );
@@ -229,13 +168,7 @@ export function useDeskChat(
     (requestId: string) => {
       const message = pending.find((item) => item.requestId === requestId);
       if (message !== undefined) {
-        deliver(
-          requestId,
-          message.text,
-          message.attachments,
-          message.delivery,
-          message.answers,
-        );
+        deliver(requestId, message.text, message.attachments, message.delivery);
       }
     },
     [deliver, pending],
@@ -263,18 +196,5 @@ export function useDeskChat(
       message.submissionId === undefined || !shown.has(message.submissionId),
   );
 
-  const clearConflict = useCallback(() => {
-    setConflict(undefined);
-  }, []);
-
-  return {
-    state,
-    connected,
-    pending: unseen,
-    send,
-    retry,
-    stop,
-    conflict,
-    clearConflict,
-  };
+  return { state, connected, pending: unseen, send, retry, stop };
 }

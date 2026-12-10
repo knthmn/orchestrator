@@ -69,18 +69,8 @@ export const QuotedMessage = z.object({
 });
 export type QuotedMessage = z.infer<typeof QuotedMessage>;
 
-export const QuestionId = z.string().regex(/^q[1-9]\d{0,15}$/);
-export type QuestionId = z.infer<typeof QuestionId>;
-
-export const AnsweredQuestion = z.object({
-  id: QuestionId,
-  question: z.string(),
-});
-export type AnsweredQuestion = z.infer<typeof AnsweredQuestion>;
-
 export const DeskMessageData = z.object({
   id: MessageId.optional(),
-  answers: AnsweredQuestion.optional(),
   from: DeskMessageSender,
   sentAt: z.iso.datetime(),
   text: z.string().optional(),
@@ -115,7 +105,6 @@ export type DeskDelivery = z.infer<typeof DeskDelivery>;
 export const DeskSendInput = DeskRef.extend({
   content: z.string().trim().max(AGENT_MESSAGE_MAX_LENGTH),
   delivery: DeskDelivery.default("steer"),
-  answers: QuestionId.optional(),
   requestId: z.string().min(1).max(200),
   attachmentIds: z
     .array(AttachmentId)
@@ -124,15 +113,10 @@ export const DeskSendInput = DeskRef.extend({
       message: "Attach each file once",
     })
     .default([]),
-})
-  .refine((input) => input.content !== "" || input.attachmentIds.length > 0, {
-    message: "Write a message or attach a file",
-    path: ["content"],
-  })
-  .refine((input) => input.answers === undefined || input.content !== "", {
-    message: "Write an answer",
-    path: ["content"],
-  });
+}).refine((input) => input.content !== "" || input.attachmentIds.length > 0, {
+  message: "Write a message or attach a file",
+  path: ["content"],
+});
 export type DeskSendInput = z.infer<typeof DeskSendInput>;
 
 export const DeskSendDto = AgentSessionSendDto;

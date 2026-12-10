@@ -1,6 +1,6 @@
 import { msg } from "@lingui/core/macro";
 import { useQuery } from "@tanstack/react-query";
-import { createFileRoute, useLocation } from "@tanstack/react-router";
+import { createFileRoute } from "@tanstack/react-router";
 
 import { getI18n } from "@/lib/lingui";
 import { orpc } from "@/lib/orpc";
@@ -18,11 +18,10 @@ export const Route = createFileRoute("/_authenticated/agents/$agentId")({
 function AgentRoute() {
   const { agentId } = Route.useParams();
   const { subagent } = Route.useSearch();
-  const hash = useLocation({ select: (location) => location.hash });
   const agent = useQuery(orpc.agents.get.queryOptions({ input: { agentId } }));
   return agent.data === undefined ? (
     <AgentPageStatus failed={agent.isError} />
   ) : (
-    <AgentPage agent={agent.data} subagent={subagent} question={hash} />
+    <AgentPage agent={agent.data} subagent={subagent} />
   );
 }

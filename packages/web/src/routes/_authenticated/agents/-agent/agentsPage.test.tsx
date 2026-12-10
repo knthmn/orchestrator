@@ -8,12 +8,12 @@ import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { ComponentTestingProvider } from "@/components/testUtils";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import type { AgentDto, AgentListDto } from "@/definitions/agent.defn";
-import type { OpenQuestionDto } from "@/definitions/question.defn";
+import type { AttentionEntryDto } from "@/definitions/attention.defn";
 
 const fake = vi.hoisted(() => ({
   client: {
     agents: { list: vi.fn() },
-    desks: { openQuestions: vi.fn() },
+    desks: { attention: vi.fn() },
     scopes: { list: vi.fn() },
   },
   navigate: vi.fn(),
@@ -71,32 +71,19 @@ const web = agent(2, "Web", { scopeId: TEAM, tier: "small" });
 const notes = agent(3, "Notes", { scopeId: TEAM });
 const old = agent(4, "Old", { archivedAt: new Date("2026-11-01T00:00:00Z") });
 
-const question = (agentId: string): OpenQuestionDto => ({
-  id: "q1",
+const attention = (agentId: string): AttentionEntryDto => ({
   agentId,
   agentName: "Notes",
   agentSlug: "notes",
   scopeId: TEAM,
-  question: "Which **merge** strategy?",
-  options: [],
-  freeText: true,
-  quotes: [],
-  askedAt: new Date("2026-11-26T11:00:00Z"),
-  state: "open",
-  answeredBy: null,
-  answer: null,
-  closedAt: null,
+  reason: "Enter the **openai** key.",
+  since: new Date("2026-11-26T11:00:00Z"),
+  updatedAt: new Date("2026-11-26T11:00:00Z"),
+  lastReply: null,
 });
 
 const list: AgentListDto = {
   agents: [lead, web, notes, old],
-  unread: [
-    {
-      agentId: lead.id,
-      text: "Started the project.",
-      at: new Date("2026-11-26T10:00:00Z"),
-    },
-  ],
   machines: [
     {
       agentId: lead.id,
@@ -169,8 +156,8 @@ describe("AgentsPage", () => {
     vi.resetAllMocks();
     vi.useFakeTimers({ now: NOW, toFake: ["Date"] });
     fake.client.agents.list.mockResolvedValue(list);
-    fake.client.desks.openQuestions.mockResolvedValue({
-      questions: [question(notes.id)],
+    fake.client.desks.attention.mockResolvedValue({
+      entries: [attention(notes.id)],
     });
     fake.client.scopes.list.mockResolvedValue({
       scopes: [
@@ -194,7 +181,7 @@ describe("AgentsPage", () => {
     });
   });
 
-  it("shows each active agent's scope, tier, state, last run and machine use, questions first", async () => {
+  it("shows each active agent's scope, tier, state, last run and machine use, agents that need attention first", async () => {
     renderPage();
 
     await vi.waitFor(async () => {
@@ -202,12 +189,12 @@ describe("AgentsPage", () => {
     }, WAIT_MS);
     const [first, second, third] = await rows();
     expect(await rows()).toHaveLength(3);
-    expect(first).toHaveTextContent("1 open question");
-    expect(first).toHaveTextContent("Which merge strategy?");
+    expect(first).toHaveTextContent("Needs attention");
+    expect(first).toHaveTextContent("Enter the openai key.");
     expect(first).toHaveTextContent("Machine off");
     expect(first).toHaveTextContent("Never");
     expect(second).toHaveTextContent("Lead");
-    expect(second).toHaveTextContent("New message");
+    expect(second).not.toHaveTextContent("Needs attention");
     expect(second).toHaveTextContent("Organization(manager)");
     expect(second).toHaveTextContent("Large");
     expect(second).toHaveTextContent("Working");

@@ -2,7 +2,7 @@ import { Plural, Trans, useLingui } from "@lingui/react/macro";
 import { useQuery } from "@tanstack/react-query";
 import { useId, useState } from "react";
 
-import { useOpenQuestions } from "@/components/agent-questions/useOpenQuestions";
+import { useAttention } from "@/components/agent-attention/useAttention";
 import { Page, PageHeader } from "@/components/page/Page";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -18,7 +18,6 @@ import {
   filterRows,
   GIB,
   nextSort,
-  questionsByAgent,
   sortRows,
   summarize,
 } from "./agentRows";
@@ -49,7 +48,7 @@ export function AgentsPage({
     refetchInterval: AGENTS_REFRESH_MS,
   });
   const scopes = useQuery(orpc.scopes.list.queryOptions());
-  const openQuestions = useOpenQuestions();
+  const attention = useAttention();
   const now = list.dataUpdatedAt;
   const [draftQuery, setDraftQuery] = useState(search.query);
   const [shownQuery, setShownQuery] = useState(search.query);
@@ -66,11 +65,7 @@ export function AgentsPage({
   const allRows =
     list.data === undefined
       ? []
-      : agentRows(
-          list.data,
-          questionsByAgent(openQuestions.data?.questions ?? []),
-          scopeNames,
-        );
+      : agentRows(list.data, attention.data?.entries ?? [], scopeNames);
   const shown = sortRows(
     filterRows(allRows, {
       query: draftQuery,

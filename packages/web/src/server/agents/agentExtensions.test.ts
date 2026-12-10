@@ -57,6 +57,7 @@ describe("agent tools", () => {
   });
 
   afterEach(async () => {
+    vi.unstubAllEnvs();
     script.clear();
     toolResults.length = 0;
     await Promise.all(processes.splice(0).map((process) => process.close()));
@@ -377,115 +378,6 @@ describe("agent tools", () => {
     );
   });
 
-  it("posts messages to people and refuses quotes the agent cannot read", async () => {
-    const cradle = newProcess();
-    const alice = await newAgent(cradle, "Alice", "Plans work");
-    const bob = await newAgent(cradle, "Bob", "Reviews code");
-    await cradle.desks.send(bob.id, {
-      content: "private to bob",
-      requestId: "private",
-      from,
-    });
-    const [privateRow] = await cradle.database
-      .select()
-      .from(deskMessageTable)
-      .where(eq(deskMessageTable.requestId, "private"));
-    script.set("report", [
-      {
-        name: "message_people",
-        arguments: { text: "  The build is fixed.  " },
-      },
-    ]);
-    script.set("peek", [
-      {
-        name: "message_people",
-        arguments: {
-          text: "see this",
-          quote: [formatMessageId(privateRow?.id ?? 0)],
-        },
-      },
-    ]);
-
-    await ask(cradle, alice.id, "report");
-    await ask(cradle, alice.id, "peek");
-
-    const latest = await cradle.peopleMessages.latest();
-    expect(latest).toEqual([
-      expect.objectContaining({
-        agentId: alice.id,
-        text: "The build is fixed.",
-      }),
-    ]);
-    expect(toolResults[0]).toBe("Posted. People see it on your desk.");
-    expect(toolResults[1]).toContain("you cannot read it");
-    expect(offeredTools(endpoint.bodies.at(-1))).toContain("message_people");
-  });
-
-  it("asks people questions, refuses bad ones, and withdraws them", async () => {
-    const cradle = newProcess();
-    const alice = await newAgent(cradle, "Alice", "Plans work");
-    const bob = await newAgent(cradle, "Bob", "Reviews code");
-    script.set("ask", [
-      {
-        name: "ask_people",
-        arguments: {
-          question: "Squash or rebase?",
-          options: ["Squash", " Rebase "],
-          free_text: false,
-        },
-      },
-    ]);
-    script.set("buttons only without options", [
-      {
-        name: "ask_people",
-        arguments: { question: "Anything?", free_text: false },
-      },
-    ]);
-    script.set("same option twice", [
-      {
-        name: "ask_people",
-        arguments: { question: "Pick", options: ["A", "A"] },
-      },
-    ]);
-
-    await ask(cradle, alice.id, "ask");
-    await ask(cradle, alice.id, "buttons only without options");
-    await ask(cradle, alice.id, "same option twice");
-
-    const [question] = await cradle.questions.list(alice.id);
-    expect(question).toMatchObject({
-      question: "Squash or rebase?",
-      options: ["Squash", "Rebase"],
-      freeText: false,
-      state: "open",
-    });
-    expect(toolResults[0]).toContain(`Asked ${question?.id ?? ""}`);
-    expect(toolResults[1]).toContain("need free_text");
-    expect(toolResults[2]).toContain("must be different");
-    expect(offeredTools(endpoint.bodies.at(-1))).toEqual(
-      expect.arrayContaining(["ask_people", "withdraw_question"]),
-    );
-
-    script.set("withdraw it", [
-      {
-        name: "withdraw_question",
-        arguments: { question: question?.id ?? "" },
-      },
-    ]);
-    script.set("withdraw bob's", [
-      {
-        name: "withdraw_question",
-        arguments: { question: question?.id ?? "" },
-      },
-    ]);
-    await ask(cradle, bob.id, "withdraw bob's");
-    await ask(cradle, alice.id, "withdraw it");
-
-    expect(toolResults[3]).toBe("You have no question with that id.");
-    expect(toolResults[4]).toBe(`Withdrew ${question?.id ?? ""}.`);
-    expect((await cradle.questions.list(alice.id))[0]?.state).toBe("withdrawn");
-  });
-
   it("forwards quoted messages and refuses quotes the sender cannot read", async () => {
     const cradle = newProcess();
     const alice = await newAgent(cradle, "Alice");
@@ -739,5 +631,105 @@ describe("agent tools", () => {
       "No scope has that slug. Use list_scopes to see the slugs.",
       "Give either to or scope, not both.",
     ]);
+  });
+
+  it("sets, replaces and clears an agent's attention status, and keeps it through a reply, in any server time zone", async () => {
+    vi.stubEnv("TZ", "Australia/Sydney");
+    const cradle = newProcess();
+    const agent = (
+      await cradle.agents.create({
+        name: "Blocked Dev",
+        role: "",
+        instructions: "",
+        tier: "medium",
+      })
+    )._unsafeUnwrap();
+    script.set("need key", [
+      { name: "require_attention", arguments: { reason: "Enter `openai`." } },
+    ]);
+    script.set("need more", [
+      {
+        name: "require_attention",
+        arguments: { reason: "Enter `openai` and `anthropic`." },
+      },
+    ]);
+    script.set("too long", [
+      { name: "require_attention", arguments: { reason: "x".repeat(501) } },
+    ]);
+    script.set("unblocked", [{ name: "clear_attention", arguments: {} }]);
+
+    await ask(cradle, agent.id, "need key");
+    const first = await cradle.attention.get(agent.id);
+    await ask(cradle, agent.id, "need more");
+    await ask(cradle, agent.id, "too long");
+    const replaced = await cradle.attention.get(agent.id);
+    const [listed] = await cradle.attention.list();
+
+    expect(first?.reason).toBe("Enter `openai`.");
+    expect(replaced).toMatchObject({
+      reason: "Enter `openai` and `anthropic`.",
+      since: first?.since,
+    });
+    expect(listed).toMatchObject({
+      agentId: agent.id,
+      agentName: "Blocked Dev",
+      lastReply: { name: "Ann" },
+    });
+    expect(listed?.lastReply?.at.getTime()).toBeGreaterThanOrEqual(
+      first?.since.getTime() ?? Infinity,
+    );
+    expect(toolResults[0]).toMatch(/^Set\./);
+    expect(toolResults.at(-1)).toMatch(/longer than 500 characters|500/);
+
+    await ask(cradle, agent.id, "unblocked");
+    expect(await cradle.attention.get(agent.id)).toBeUndefined();
+    expect(toolResults.at(-1)).toBe("Cleared.");
+    expect(await cradle.attention.list()).toEqual([]);
+  });
+
+  it("clears the attention status when the agent is archived, and lists no archived agents", async () => {
+    const cradle = newProcess();
+    const agent = (
+      await cradle.agents.create({
+        name: "Archived Dev",
+        role: "",
+        instructions: "",
+        tier: "medium",
+      })
+    )._unsafeUnwrap();
+    const nul = await cradle.attention.require(agent.id, "Wait\u0000ing.");
+    expect(nul?.reason).toBe("Wait\u0000ing.");
+    await cradle.attention.require(agent.id, "Waiting.");
+    expect(
+      (await cradle.attention.list()).map((entry) => entry.agentId),
+    ).toEqual([agent.id]);
+
+    (await cradle.agents.archive(agent.id))._unsafeUnwrap();
+
+    expect(await cradle.attention.get(agent.id)).toBeUndefined();
+    expect(await cradle.attention.list()).toEqual([]);
+    expect(await cradle.attention.require(agent.id, "Again.")).toBeUndefined();
+    expect(await cradle.attention.get(agent.id)).toBeUndefined();
+  });
+
+  it("tells an agent to answer people in its text output and to signal blocks with an attention status", async () => {
+    const cradle = newProcess();
+    const agent = await rootDefaultAgent(cradle);
+
+    await ask(cradle, agent.id, "hello");
+
+    const body = endpoint.bodies.at(-1);
+    const prompt = systemText(body);
+    expect(prompt).toContain("the last text of your answer is your reply");
+    expect(prompt).toContain("require_attention");
+    expect(prompt).toContain("Never repeat in your text output what you sent");
+    expect(prompt).not.toContain("message_people");
+    expect(prompt).not.toContain("ask_people");
+    expect(offeredTools(body)).toEqual(
+      expect.arrayContaining(["require_attention", "clear_attention"]),
+    );
+    expect(offeredTools(body)).not.toEqual(
+      expect.arrayContaining(["message_people"]),
+    );
   });
 });
