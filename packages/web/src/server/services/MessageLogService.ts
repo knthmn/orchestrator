@@ -8,6 +8,10 @@ import {
   messageBody,
   QuotedMessage,
 } from "@/definitions/desk.defn";
+import {
+  EMPTY_ANSWER_PLACEHOLDER,
+  isBlankAnswerText,
+} from "@/definitions/emptyAnswer.defn";
 import type {
   MessageLogDto,
   MessageLogEntryDto,
@@ -93,7 +97,13 @@ export class MessageLogService {
         WHERE r->>'kind' = ${DESK_MESSAGE_KIND}
           OR (r->>'kind' = 'pi.assistant'
             AND r->'model'->0->>'stopReason' = 'stop'
-            AND jsonb_path_exists(r->'model'->0, '$.content[*] ? (@.type == "text" && @.text like_regex "[[:graph:]]")'))
+            AND jsonb_typeof(r->'model'->0->'content') = 'array'
+            AND EXISTS (
+              SELECT 1 FROM jsonb_array_elements(r->'model'->0->'content') AS block
+              WHERE block->>'type' = 'text'
+                AND block->>'text' ~ '[[:graph:]]'
+                AND regexp_replace(block->>'text', '^[[:space:]]+|[[:space:]]+$', '', 'g') <> ${EMPTY_ANSWER_PLACEHOLDER}
+            ))
       ),
       ${
         agentId === undefined
@@ -225,7 +235,9 @@ function messageText(message: unknown): string {
   if (!Array.isArray(content)) return "";
   return content
     .flatMap((block: { type?: unknown; text?: unknown }) =>
-      block.type === "text" && typeof block.text === "string"
+      block.type === "text" &&
+      typeof block.text === "string" &&
+      !isBlankAnswerText(block.text)
         ? [block.text]
         : [],
     )

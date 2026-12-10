@@ -25,6 +25,7 @@ import {
   messageBody,
   type QuotedMessage,
 } from "@/definitions/desk.defn";
+import { isBlankAnswerText } from "@/definitions/emptyAnswer.defn";
 import {
   SUBAGENT_REPORT_KIND,
   SubagentReportData,
@@ -348,7 +349,7 @@ function assistantParts(
         parts.push({ type: "thinking", text: block.thinking });
       }
     } else if (block.type === "text") {
-      if (block.text.trim() === "") continue;
+      if (isBlankAnswerText(block.text)) continue;
       if (last?.type === "text") {
         last.text += block.text;
       } else {

@@ -56,6 +56,8 @@ describe("MessageLogService", () => {
             yield "rest";
           })();
         }
+        if (asked.startsWith("quiet")) return " (no content)\n";
+        if (asked.startsWith("mention")) return "Got (no content) back";
         return `Re: ${asked}`;
       },
     });
@@ -197,6 +199,21 @@ describe("MessageLogService", () => {
     expect(log.entries.map((entry) => entry.text)).toEqual([
       "Re: tool call",
       "tool call",
+    ]);
+  });
+
+  it("leaves out an answer that is only the empty-answer placeholder", async () => {
+    const cradle = newProcess();
+    const { web } = await twoAgents(cradle);
+
+    await ask(cradle, web.id, "quiet please");
+    await ask(cradle, web.id, "mention it");
+
+    const log = await cradle.messageLog.list({ limit: 50 });
+    expect(log.entries.map((entry) => entry.text)).toEqual([
+      "Got (no content) back",
+      "mention it",
+      "quiet please",
     ]);
   });
 

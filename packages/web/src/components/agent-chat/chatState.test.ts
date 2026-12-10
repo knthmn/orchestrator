@@ -660,6 +660,42 @@ describe("chat state", () => {
       ],
     });
   });
+  it("leaves out a stored answer that is only the empty-answer placeholder", () => {
+    const state = withEntries([
+      assistantEntry(2, assistant(textBlock("(no content)"), "stop")),
+      assistantEntry(3, assistant(textBlock(" (no content)\n"), "stop")),
+      assistantEntry(
+        4,
+        assistant(
+          [
+            { type: "text", text: "(no content)" },
+            {
+              type: "toolCall",
+              id: "call-1",
+              name: "bash",
+              arguments: { command: "ls" },
+            },
+          ],
+          "toolUse",
+        ),
+      ),
+      assistantEntry(5, assistant(textBlock("Done."), "stop")),
+      assistantEntry(6, assistant(textBlock("Got (no content) back"), "stop")),
+    ]);
+
+    expect(
+      chatMessages(state).map((message) =>
+        message.role === "assistant"
+          ? [message.text, message.parts.map((part) => part.type)]
+          : [message.role],
+      ),
+    ).toEqual([
+      ["", ["tool"]],
+      ["Done.", ["text"]],
+      ["Got (no content) back", ["text"]],
+    ]);
+  });
+
   it("leaves out a finished step without text or tool calls", () => {
     const state = withEntries([
       assistantEntry(2, assistant([], "stop")),
