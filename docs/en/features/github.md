@@ -57,5 +57,5 @@ A GitHub integration accepts up to 3,600 webhook requests per hour. One created 
 ## Tools
 
 - `github_comment` and `github_review` put the agent's name in brackets, such as `[Web Dev]`, before the comment, the review and each line comment.
-- `github_create_pull_request` leaves the PR body unchanged, since it becomes the squash commit message. The calling agent becomes the owner of the PR, so reviews and comments on it wake that agent.
+- `github_create_pull_request` leaves the PR title and body unchanged and adds no attribution. The calling agent becomes the owner of the PR, so reviews and comments on it wake that agent.
 - A PR opened with `gh` needs `claim_object` with its reference.
