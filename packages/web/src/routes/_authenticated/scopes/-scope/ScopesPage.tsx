@@ -12,6 +12,7 @@ import { orpc } from "@/lib/orpc";
 
 import { DefaultAgentDialog } from "./DefaultAgentDialog";
 import { DeleteScopeDialog } from "./DeleteScopeDialog";
+import { InstructionsDialog } from "./InstructionsDialog";
 import { MoveAgentDialog } from "./MoveAgentDialog";
 import { ScopeDetail } from "./ScopeDetail";
 import { ScopeDialog } from "./ScopeDialog";
@@ -20,7 +21,10 @@ import { ScopeTree } from "./ScopeTree";
 
 export type ScopeDialogState =
   | { kind: "new"; parent: ScopeDto }
-  | { kind: "rename" | "delete" | "default"; scope: ScopeDto }
+  | {
+      kind: "rename" | "delete" | "default" | "instructions";
+      scope: ScopeDto;
+    }
   | { kind: "move"; agent: AgentDto }
   | undefined;
 
@@ -149,6 +153,17 @@ export function ScopesPage({
             const name = saved.name;
             setNotice(t`Created the scope ${name}.`);
             goTo(saved);
+          }}
+        />
+      ) : null}
+      {dialog?.kind === "instructions" ? (
+        <InstructionsDialog
+          key={dialog.scope.id}
+          scope={dialog.scope}
+          onClose={close}
+          onSaved={() => {
+            const scopeName = dialog.scope.name;
+            setNotice(t`Saved the instructions of ${scopeName}.`);
           }}
         />
       ) : null}

@@ -1,6 +1,7 @@
 import { createTanstackQueryUtils } from "@orpc/tanstack-query";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import type { ComponentProps, ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -16,6 +17,7 @@ const fake = vi.hoisted(() => ({
       contents: vi.fn(),
       ownedObjects: vi.fn(),
       setDefaultAgent: vi.fn(),
+      setInstructions: vi.fn(),
     },
     agents: { list: vi.fn(), setManagesScope: vi.fn() },
     secrets: { list: vi.fn() },
@@ -75,6 +77,7 @@ const scope = (
   parentId,
   slug: name.toLowerCase(),
   name,
+  instructions: "",
   defaultAgentId,
   createdAt: new Date(0),
 });
@@ -100,7 +103,10 @@ const agent = (
 });
 
 const LEAD_ID = "6f9619ff-8b86-4011-b42d-00c04fc964f1";
-const root = scope(1, "Organization", null, LEAD_ID);
+const root = {
+  ...scope(1, "Organization", null, LEAD_ID),
+  instructions: "Root rule.",
+};
 const team = scope(2, "Team", root.id);
 const lead = agent(1, "Lead", root.id, { managesScope: true });
 const dev = agent(2, "Dev", team.id);
@@ -185,6 +191,30 @@ describe("ScopesPage", () => {
     const integrations = screen.getByRole("region", { name: "Integrations" });
     expect(await within(integrations).findByText("Notion")).toBeVisible();
     expect(within(integrations).getByText("From Organization")).toBeVisible();
+  });
+
+  it("shows the scope's instructions and those it inherits", async () => {
+    renderPage("team");
+    const section = await screen.findByRole("region", {
+      name: "Instructions",
+    });
+    expect(within(section).getByText("No instructions.")).toBeVisible();
+    expect(
+      within(section).getByRole("link", { name: "Organization" }),
+    ).toHaveAttribute("href", "/scopes/organization");
+    expect(within(section).getByText("Root rule.")).toBeVisible();
+
+    await userEvent
+      .setup()
+      .click(
+        within(section).getByRole("button", { name: "Edit instructions" }),
+      );
+    const dialog = await screen.findByRole("dialog", {
+      name: "Instructions for Team",
+    });
+    expect(
+      within(dialog).getByRole("textbox", { name: "Instructions" }),
+    ).toHaveValue("");
   });
 
   it("hides archived agents unless asked", async () => {

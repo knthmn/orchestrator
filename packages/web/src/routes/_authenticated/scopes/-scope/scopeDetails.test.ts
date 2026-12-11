@@ -14,6 +14,7 @@ const scope = (
   parentId,
   slug: id,
   name,
+  instructions: "",
   defaultAgentId: null,
   createdAt: new Date(0),
 });

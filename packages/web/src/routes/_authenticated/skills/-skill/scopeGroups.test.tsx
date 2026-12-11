@@ -38,6 +38,7 @@ const scope = (
   parentId,
   slug: name.toLowerCase(),
   name,
+  instructions: "",
   defaultAgentId: null,
   createdAt: new Date(0),
 });

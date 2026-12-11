@@ -17,6 +17,7 @@ import { effectiveDefault, isWithin } from "@/lib/scopeTree";
 
 import { Badge, Section } from "./parts";
 import { managersOf, scopePath } from "./scopeDetails";
+import { ScopeInstructions } from "./ScopeInstructions";
 import { ScopeResources } from "./ScopeResources";
 import type { ScopeDialogState } from "./ScopesPage";
 import type { ScopesSearchParams } from "./scopesSearch";
@@ -129,6 +130,12 @@ export function ScopeDetail({
       </header>
 
       <Summary scope={scope} scopes={scopes} agents={agents} />
+      <ScopeInstructions
+        scope={scope}
+        scopes={scopes}
+        search={search}
+        onDialog={onDialog}
+      />
       <Counts
         scope={scope}
         scopes={scopes}

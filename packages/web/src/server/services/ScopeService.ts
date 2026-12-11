@@ -50,7 +50,12 @@ export class ScopeService {
     if (existing !== undefined) return existing;
     await this.deps.database
       .insert(scopeTable)
-      .values({ id: randomUUID(), parentId: null, ...ROOT_DEFAULTS })
+      .values({
+        id: randomUUID(),
+        parentId: null,
+        instructions: "",
+        ...ROOT_DEFAULTS,
+      })
       .onConflictDoNothing();
     const [root] = await this.#root();
     if (root === undefined) throw new Error("The root scope is missing");
@@ -95,6 +100,7 @@ export class ScopeService {
             parentId: input.parentId,
             slug,
             name: input.name,
+            instructions: "",
           })
           .returning();
         if (row === undefined) throw new Error("The scope was not created");
@@ -130,6 +136,18 @@ export class ScopeService {
       }
       throw error;
     }
+  }
+
+  async setInstructions(
+    id: string,
+    instructions: string,
+  ): Promise<Result<ScopeRow, ScopeError>> {
+    const [row] = await this.deps.database
+      .update(scopeTable)
+      .set({ instructions, updatedAt: new Date() })
+      .where(eq(scopeTable.id, id))
+      .returning();
+    return row === undefined ? err({ type: "SCOPE_NOT_FOUND" }) : ok(row);
   }
 
   async delete(id: string): Promise<Result<ScopeRow, ScopeError>> {
@@ -342,6 +360,7 @@ export function toScopeDto(row: ScopeRow): ScopeDto {
     parentId: row.parentId,
     slug: row.slug,
     name: row.name,
+    instructions: row.instructions,
     defaultAgentId: row.defaultAgentId,
     createdAt: row.createdAt,
   };

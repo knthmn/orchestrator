@@ -20,6 +20,7 @@ export const scopeTable = snakeCase.table(
     }),
     slug: text().notNull().unique(),
     name: text().notNull(),
+    instructions: text().notNull(),
     defaultAgentId: uuid().references((): AnyPgColumn => agentTable.id, {
       onDelete: "set null",
     }),

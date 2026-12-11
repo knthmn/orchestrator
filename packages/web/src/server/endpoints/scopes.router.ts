@@ -3,6 +3,7 @@ import {
   ScopeCreateInput,
   ScopeDefaultAgentInput,
   ScopeDto,
+  ScopeInstructionsInput,
   ScopeListDto,
   ScopeOwnedObjectsDto,
   ScopeRef,
@@ -73,6 +74,21 @@ export const scopesRouter = {
           await context.cradle.scopes.setDefaultAgent(
             input.scopeId,
             input.agentId,
+          ),
+          errors,
+        ),
+      ),
+    ),
+  setInstructions: authenticatedProcedure
+    .errors(scopeErrors)
+    .input(ScopeInstructionsInput)
+    .output(ScopeDto)
+    .handler(async ({ context, input, errors }) =>
+      toScopeDto(
+        unwrapOrThrowORPC(
+          await context.cradle.scopes.setInstructions(
+            input.scopeId,
+            input.instructions,
           ),
           errors,
         ),

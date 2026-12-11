@@ -14,7 +14,7 @@ Agents are named members of the team, managed under Agents (`/agents`). Each age
 - a **desk**: its one main session. Messages to the agent land there. All signed-in users share each desk;
 - its own **machine**, stored by agent ID. See [Agent machines](machines.md).
 
-The system prompt contains the agent's name, address, role and instructions, and the name, address and role of its manager: the agent that manages its scope, or the nearest scope above. Changes apply from the next model request.
+The system prompt contains the agent's name, address and role, the name, address and role of its manager (the agent that manages its scope, or the nearest scope above), the [instructions of its scope and the scopes above it](scopes.md#scope-instructions), then its own instructions. Changes apply from the next model request.
 
 ## Agent table
 
@@ -80,7 +80,7 @@ The Agents page lists agents in a table, refreshed every 5 seconds:
 
 ## Managing and default agents
 
-- **Managing agents:** an agent that manages its scope gets tools to create, update, archive and revive agents, reset their machines (see [Agent machines](machines.md#reset)), and to declare, grant and revoke secrets, in its scope and the scopes below. Other agents do not have these tools. The [Scopes](scopes.md) page gives and takes the capability. A managing agent cannot change scopes, move agents, or give the capability or default agents.
+- **Managing agents:** an agent that manages its scope gets tools to create, update, archive and revive agents, reset their machines (see [Agent machines](machines.md#reset)), and to declare, grant and revoke secrets, in its scope and the scopes below. It also changes the [instructions](scopes.md#scope-instructions) of the scopes strictly below its own. Other agents do not have these tools. The [Scopes](scopes.md) page gives and takes the capability. A managing agent cannot change scopes, move agents, or give the capability or default agents.
 - **Default agents:** the [Scopes](scopes.md) page sets the default agent of a scope, one of its own agents. Messages addressed to the scope reach it. A scope without one uses the default agent of the nearest scope above. The root scope always has one.
 - **Locked defaults:** a scope's default agent cannot be archived or moved until another agent is the default. Below the root, removing the scope's default also works.
 - **First start:** on a database without agents, the server creates the agent `Lead`, which manages the root scope and is its default agent.

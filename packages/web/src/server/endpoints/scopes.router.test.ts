@@ -178,6 +178,27 @@ describe("scopes router", () => {
     });
   });
 
+  it("saves trimmed instructions and refuses more than 4000 characters", async () => {
+    const root = await getContainer().cradle.scopes.root();
+    const saved = await call(
+      router.setInstructions,
+      { scopeId: root.id, instructions: "  Be brief.  " },
+      context(),
+    );
+    expect(saved.instructions).toBe("Be brief.");
+    await expect(
+      call(
+        router.setInstructions,
+        { scopeId: root.id, instructions: "x".repeat(4001) },
+        context(),
+      ),
+    ).rejects.toThrow();
+    const listed = await call(router.list, {}, context());
+    expect(
+      listed.scopes.find((scope) => scope.id === root.id)?.instructions,
+    ).toBe("Be brief.");
+  });
+
   it("refuses owned objects of an unknown scope", async () => {
     await expect(
       call(router.ownedObjects, { scopeId: randomUUID() }, context()),
