@@ -1,7 +1,7 @@
 import { ORPCError } from "@orpc/client";
 import { createTanstackQueryUtils } from "@orpc/tanstack-query";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -21,6 +21,7 @@ const fake = vi.hoisted(() => ({
       test: vi.fn(),
       signIn: vi.fn(),
       answerSignIn: vi.fn(),
+      quotas: vi.fn(),
     },
     modelTiers: { list: vi.fn() },
   },
@@ -232,6 +233,78 @@ describe("SubscriptionDialog for new suppliers", () => {
     expect(await screen.findByText(/Signed in\./)).toBeInTheDocument();
     expect(api.answerSignIn.mock.calls[0]?.[0]).toEqual({
       flowId: "flow-2",
+      promptId: "redirect",
+      value: redirect,
+    });
+  });
+
+  it("keeps the Codex redirect prompt when the method answer arrives late", async () => {
+    const user = userEvent.setup();
+    const methodSent = Promise.withResolvers<undefined>();
+    const methodAcknowledged = Promise.withResolvers<undefined>();
+    const redirectSent = Promise.withResolvers<undefined>();
+    api.answerSignIn
+      .mockImplementationOnce(() => {
+        methodSent.resolve(undefined);
+        return methodAcknowledged.promise;
+      })
+      .mockImplementationOnce(() => {
+        redirectSent.resolve(undefined);
+        return Promise.resolve();
+      });
+    api.signIn.mockImplementation(
+      async function* (): AsyncGenerator<SubscriptionSignInEvent> {
+        yield { type: "started", flowId: "flow-codex", kind: "openai-codex" };
+        yield {
+          type: "prompt",
+          promptId: "method",
+          promptType: "select",
+          message: "Login method",
+          placeholder: null,
+          options: [
+            { id: "browser", label: "Browser login", description: null },
+          ],
+          allowEmpty: false,
+        };
+        await methodSent.promise;
+        yield { type: "promptClosed", promptId: "method" };
+        yield {
+          type: "prompt",
+          promptId: "redirect",
+          promptType: "manualCode",
+          message: "Paste the redirect URL",
+          placeholder: null,
+          options: null,
+          allowEmpty: false,
+        };
+        await redirectSent.promise;
+        yield { type: "done", id: "conn-codex0000000" };
+      },
+    );
+    renderWithProviders(
+      <SubscriptionDialog
+        kind="openai-codex"
+        connectionId={undefined}
+        onClose={vi.fn()}
+      />,
+    );
+    await user.type(screen.getByLabelText("Name"), "Codex");
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
+    await user.click(
+      await screen.findByRole("radio", { name: "Browser login" }),
+    );
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+    const input = await screen.findByLabelText("Redirect URL");
+    await act(async () => {
+      methodAcknowledged.resolve(undefined);
+      await methodAcknowledged.promise;
+    });
+    const redirect = "http://localhost:1455/auth/callback?code=abc&state=xyz";
+    await user.type(input, redirect);
+    await user.click(screen.getByRole("button", { name: "Submit" }));
+    expect(await screen.findByText(/Signed in\./)).toBeInTheDocument();
+    expect(api.answerSignIn.mock.calls[1]?.[0]).toEqual({
+      flowId: "flow-codex",
       promptId: "redirect",
       value: redirect,
     });

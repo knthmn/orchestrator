@@ -14,9 +14,9 @@ import {
 } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import {
-  ChatGptRedirectUrl,
   type OAuthConnectionKind,
   SIGN_IN_TIMEOUT_MS,
+  signInRedirectSchema,
   type SubscriptionSignInEvent,
 } from "@/definitions/modelConnection.defn";
 import { orpc } from "@/lib/orpc";
@@ -35,7 +35,10 @@ function purposeOf(
   if (kind === "anthropic" && prompt.promptType === "manualCode") {
     return "anthropicCode";
   }
-  if (kind === "openai" && prompt.promptType === "manualCode") {
+  if (
+    signInRedirectSchema(kind) !== undefined &&
+    prompt.promptType === "manualCode"
+  ) {
     return "chatGptRedirect";
   }
   if (kind === "github-copilot" && prompt.promptType === "text") {
@@ -53,7 +56,7 @@ export function SignInPrompt({
   kind: OAuthConnectionKind;
   flowId: string;
   prompt: SignInPromptEvent;
-  onAnswered: () => void;
+  onAnswered: (flowId: string, promptId: string) => void;
 }) {
   const { t } = useLingui();
   const [value, setValue] = useState("");
@@ -73,13 +76,20 @@ export function SignInPrompt({
           ? t`Enter the address from the address bar of the browser.`
           : t`Enter an answer.`;
 
-  const redirectError = t`Paste the full redirect URL starting with http://127.0.0.1:1455/auth/callback, including code, state and client_id.`;
+  const redirectError =
+    kind === "openai-codex"
+      ? t`Paste the full redirect URL starting with http://localhost:1455/auth/callback, including code and state.`
+      : t`Paste the full redirect URL starting with http://127.0.0.1:1455/auth/callback, including code, state and client_id.`;
+  const redirectAddress =
+    kind === "openai-codex"
+      ? "http://localhost:1455/"
+      : "http://127.0.0.1:1455/";
 
   const answer = useMutation(
     orpc.modelConnections.answerSignIn.mutationOptions({
       onSuccess: () => {
         setValue("");
-        onAnswered();
+        onAnswered(flowId, prompt.promptId);
       },
       onError: (failure) => {
         document.getElementById(inputId)?.focus();
@@ -104,7 +114,7 @@ export function SignInPrompt({
     }
     if (
       purpose === "chatGptRedirect" &&
-      !ChatGptRedirectUrl.safeParse(trimmed).success
+      !signInRedirectSchema(kind)?.safeParse(trimmed).success
     ) {
       setError(redirectError);
       inputRef.current?.focus();
@@ -230,8 +240,8 @@ export function SignInPrompt({
         ) : purpose === "chatGptRedirect" ? (
           <Trans>
             After you sign in, the browser goes to an address that starts with
-            http://127.0.0.1:1455/. If that page does not load, copy the full
-            address from the address bar and paste it here.
+            {redirectAddress}. If that page does not load, copy the full address
+            from the address bar and paste it here.
           </Trans>
         ) : purpose === "copilotDomain" ? (
           <Trans>Leave this empty to sign in on github.com.</Trans>

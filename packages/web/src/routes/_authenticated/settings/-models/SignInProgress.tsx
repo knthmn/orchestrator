@@ -43,7 +43,7 @@ export function SignInProgress({
 }: {
   kind: OAuthConnectionKind;
   signIn: SignInState;
-  onAnswered: () => void;
+  onAnswered: (flowId: string, promptId: string) => void;
 }) {
   if (signIn.step === "idle") return null;
   if (signIn.step === "done") {

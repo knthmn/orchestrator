@@ -27,9 +27,10 @@ export function ConnectionQuota({
     quota.observedAt === null
       ? ""
       : formatRelative(i18n.locale, Date.parse(quota.observedAt) - now);
+  const hasReading = quota.windows.length > 0 || quota.extraUsage !== null;
   return (
     <div className="mt-3 max-w-xl space-y-2 text-sm">
-      {quota.windows.length > 0 || quota.extraUsage !== null ? (
+      {hasReading ? (
         <ul aria-label={t`Quota`} className="space-y-2 sm:space-y-1.5">
           {quota.windows.map((window) => (
             <WindowRow key={window.id} window={window} now={now} />
@@ -56,7 +57,7 @@ export function ConnectionQuota({
         </ul>
       ) : null}
       <p className="text-xs text-muted-foreground">
-        {quota.observedAt === null ? (
+        {!hasReading || quota.observedAt === null ? (
           <Trans>No quota reading yet</Trans>
         ) : (
           <>
@@ -81,15 +82,16 @@ export function ConnectionQuota({
 
 function WindowRow({ window, now }: { window: QuotaWindowDto; now: number }) {
   const { t, i18n } = useLingui();
-  const model = modelName(window.id);
-  const label =
-    window.id === "5h"
+  const { period, scope } = windowName(window.id);
+  const periodLabel =
+    period === "5h"
       ? t`5-hour`
-      : window.id === "7d"
+      : period === "7d"
         ? t`Weekly`
-        : model === undefined
-          ? window.id
-          : t`Weekly, ${model}`;
+        : window.durationMs === null
+          ? period
+          : duration(i18n, window.durationMs);
+  const label = scope === undefined ? periodLabel : t`${periodLabel}, ${scope}`;
   const used = window.used;
   const passed = elapsed(window, now);
   const full = window.status === "exhausted" || (used !== null && used >= 1);
@@ -126,17 +128,22 @@ function WindowRow({ window, now }: { window: QuotaWindowDto; now: number }) {
     <li className="grid grid-cols-[1fr_auto] items-center gap-x-3 gap-y-1 sm:grid-cols-[7.5rem_1fr_3rem_9rem]">
       <span className="text-muted-foreground">{label}</span>
       <span
-        role="meter"
-        aria-label={t`${label} quota used`}
-        aria-valuemin={0}
-        aria-valuemax={100}
-        aria-valuenow={Math.round(Math.min(1, used ?? 0) * 100)}
+        role={used === null ? undefined : "meter"}
+        aria-hidden={used === null || undefined}
+        aria-label={used === null ? undefined : t`${label} quota used`}
+        aria-valuemin={used === null ? undefined : 0}
+        aria-valuemax={used === null ? undefined : 100}
+        aria-valuenow={
+          used === null ? undefined : Math.round(Math.min(1, used) * 100)
+        }
         aria-valuetext={
-          full
-            ? t`${percent} used, limit reached`
-            : near
-              ? t`${percent} used, near the limit`
-              : t`${percent} used`
+          used === null
+            ? undefined
+            : full
+              ? t`${percent} used, limit reached`
+              : near
+                ? t`${percent} used, near the limit`
+                : t`${percent} used`
         }
         className="relative order-3 col-span-2 block h-3 sm:order-none sm:col-span-1"
         title={passedText}
@@ -169,7 +176,16 @@ function WindowRow({ window, now }: { window: QuotaWindowDto; now: number }) {
           full ? "text-failed" : near && "text-attention",
         )}
       >
-        {percent}
+        {used === null ? (
+          <>
+            <span aria-hidden>{percent}</span>
+            <span className="sr-only">
+              <Trans>Quota unavailable</Trans>
+            </span>
+          </>
+        ) : (
+          percent
+        )}
         {full ? (
           <span className="sr-only">
             {" "}
@@ -195,12 +211,19 @@ function WindowRow({ window, now }: { window: QuotaWindowDto; now: number }) {
   );
 }
 
-function modelName(id: string): string | undefined {
-  const scoped = /^7d:(.+)$/.exec(id)?.[1];
-  return scoped
-    ?.split("_")
-    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
-    .join(" ");
+function windowName(id: string): { period: string; scope?: string } {
+  const claudeScope = /^7d:(.+)$/.exec(id)?.[1];
+  const codexScope = /^(.+):(\d+(?:\.\d+)?[mhd])$/.exec(id);
+  const scope = claudeScope ?? codexScope?.[1];
+  const period = claudeScope === undefined ? (codexScope?.[2] ?? id) : "7d";
+  if (scope === undefined) return { period };
+  return {
+    period,
+    scope: scope
+      .split("_")
+      .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+      .join(" "),
+  };
 }
 
 function elapsed(window: QuotaWindowDto, now: number): number | null {

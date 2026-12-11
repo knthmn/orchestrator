@@ -1,15 +1,19 @@
+import { randomUUID } from "node:crypto";
+
 import type { Models } from "@earendil-works/pi-ai";
-import { eq } from "drizzle-orm";
+import { eq, isNotNull, sql } from "drizzle-orm";
 import {
   createQuotaTracker,
   type QuotaCache,
   type QuotaTracker,
 } from "pi-quota";
+import { codex } from "pi-quota/adapters";
 import { withQuota } from "pi-quota/with-quota";
 
 import type { ModelConnectionId } from "@/definitions/modelConnection.defn";
 import type { ModelQuotaListDto } from "@/definitions/modelQuota.defn";
 import type { Cradle } from "@/server/cradle";
+import type { Transaction } from "@/server/database/database";
 import {
   modelConnectionTable,
   modelQuotaTable,
@@ -20,16 +24,56 @@ import { API_ID } from "@/server/vendor/pi-claude-code/model-catalog";
 
 const QUOTA_MAX_AGE_MS = 60_000;
 const PULL_TIMEOUT_MS = 10_000;
+const quotaGeneration = sql<
+  string | null
+>`${modelQuotaTable.entry}->>'generation'`;
 
 export class ModelQuotaService {
   readonly tracker: QuotaTracker;
+  #generations = new Map<string, string | null>();
+  #reloadingAccounts = Promise.resolve();
   #wrapped: { source: Models; models: Models } | undefined;
 
-  constructor(private deps: Cradle) {
+  constructor(
+    private deps: Pick<Cradle, "database" | "modelProviders" | "logger">,
+  ) {
     this.tracker = createQuotaTracker({
       cache: postgresQuotaCache(deps),
       adapters: [claudeCodeQuota],
     });
+  }
+
+  reloadAccounts(): Promise<void> {
+    const next = this.#reloadingAccounts
+      .catch(() => undefined)
+      .then(async () => {
+        const rows = await this.deps.database
+          .select({
+            id: modelQuotaTable.connectionId,
+            generation: quotaGeneration,
+          })
+          .from(modelQuotaTable)
+          .where(isNotNull(quotaGeneration));
+        this.#generations = new Map(
+          rows.map(({ id, generation }) => [id, generation]),
+        );
+      });
+    this.#reloadingAccounts = next;
+    return next;
+  }
+
+  async resetAccount(
+    tx: Transaction,
+    connectionId: ModelConnectionId,
+  ): Promise<void> {
+    const entry = { generation: randomUUID() };
+    await tx
+      .insert(modelQuotaTable)
+      .values({ connectionId, entry })
+      .onConflictDoUpdate({
+        target: modelQuotaTable.connectionId,
+        set: { entry, updatedAt: new Date() },
+      });
   }
 
   wrap(models: Models): Models {
@@ -38,7 +82,14 @@ export class ModelQuotaService {
         source: models,
         models: withQuota(models, this.tracker, {
           account: (model) =>
-            model.api === API_ID ? model.provider : undefined,
+            model.api === API_ID
+              ? model.provider
+              : model.api === "openai-codex-responses"
+                ? accountKey(
+                    model.provider,
+                    this.#generations.get(model.provider),
+                  )
+                : undefined,
         }),
       };
     }
@@ -48,24 +99,31 @@ export class ModelQuotaService {
   async list(): Promise<ModelQuotaListDto> {
     const models = await this.deps.modelProviders.models();
     const rows = await this.deps.database
-      .select({ id: modelConnectionTable.id })
+      .select({ id: modelConnectionTable.id, generation: quotaGeneration })
       .from(modelConnectionTable)
+      .leftJoin(
+        modelQuotaTable,
+        eq(modelQuotaTable.connectionId, modelConnectionTable.id),
+      )
       .orderBy(modelConnectionTable.createdAt);
     const quotas = await Promise.all(
-      rows.map(async ({ id }) => {
+      rows.map(async ({ id, generation }) => {
         const model = models.getModels(id)[0];
         if (model === undefined) return undefined;
         const authType = (await models.checkAuth(id).catch(() => undefined))
           ?.type;
+        const account = accountKey(id, generation);
         const target = {
-          account: id,
+          account,
           provider: id,
           model,
           ...(authType === undefined ? {} : { authType }),
           auth: () => models.getAuth(id),
         };
-        if (this.tracker.adapterFor(target) !== claudeCodeQuota) {
-          return undefined;
+        const adapter = this.tracker.adapterFor(target);
+        if (adapter !== claudeCodeQuota && adapter !== codex) return undefined;
+        if (adapter === codex && authType !== "oauth") {
+          return quotaDto(id, undefined, Date.now());
         }
         const snapshot = await this.tracker
           .get(target, {
@@ -77,37 +135,65 @@ export class ModelQuotaService {
               { err: error, connection: id },
               "The quota of a model connection could not be read",
             );
-            return this.tracker.peek(id);
+            return this.tracker.peek(account);
           });
-        return quotaDto(id, snapshot, Date.now());
+        if (adapter === codex) {
+          const [latest] = await this.deps.database
+            .select({ generation: quotaGeneration })
+            .from(modelQuotaTable)
+            .where(eq(modelQuotaTable.connectionId, id));
+          if (generation !== (latest?.generation ?? null))
+            return quotaDto(id, undefined, Date.now());
+        }
+        return quotaDto(id, snapshot, Date.now(), adapter === codex ? null : 0);
       }),
     );
     return { quotas: quotas.filter((quota) => quota !== undefined) };
   }
 }
 
+function accountKey(id: string, generation: string | null | undefined): string {
+  return generation == null ? id : `${id}:${generation}`;
+}
+
+function cacheKey(account: string) {
+  const [id, generation] = account.split(":");
+  return { connectionId: id as ModelConnectionId, generation };
+}
+
 function postgresQuotaCache(deps: Pick<Cradle, "database">): QuotaCache {
   return {
     async read(account) {
+      const { connectionId, generation } = cacheKey(account);
       const [row] = await deps.database
         .select({ entry: modelQuotaTable.entry })
         .from(modelQuotaTable)
-        .where(eq(modelQuotaTable.connectionId, account as ModelConnectionId));
+        .where(eq(modelQuotaTable.connectionId, connectionId));
+      if (row?.entry.generation !== generation) return undefined;
       return row?.entry;
     },
-    async write(account, entry) {
-      const connectionId = account as ModelConnectionId;
+    async write(account, { snapshot, ...fetchState }) {
+      const { connectionId, generation } = cacheKey(account);
       const [connection] = await deps.database
         .select({ id: modelConnectionTable.id })
         .from(modelConnectionTable)
         .where(eq(modelConnectionTable.id, connectionId));
       if (connection === undefined) return;
+      const entry: typeof modelQuotaTable.$inferInsert.entry = {
+        ...fetchState,
+        ...(generation === undefined ? {} : { generation }),
+      };
+      if (snapshot !== undefined) {
+        const { raw: _raw, ...safeSnapshot } = snapshot;
+        entry.snapshot = safeSnapshot;
+      }
       await deps.database
         .insert(modelQuotaTable)
         .values({ connectionId, entry })
         .onConflictDoUpdate({
           target: modelQuotaTable.connectionId,
           set: { entry, updatedAt: new Date() },
+          setWhere: sql`coalesce(${quotaGeneration}, '') = ${generation ?? ""}`,
         });
     },
   };

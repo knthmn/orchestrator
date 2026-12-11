@@ -618,6 +618,132 @@ describe("SubscriptionSignInService", () => {
     });
   });
 
+  describe("OpenAI Codex", () => {
+    it("accepts the Codex redirect without changing the ChatGPT flow", async () => {
+      fakes["openai-codex"] = oauth(async (interaction, options) => {
+        expect(options?.getDeviceId).toBeUndefined();
+        const method = await interaction.prompt({
+          type: "select",
+          message: "Select OpenAI Codex login method:",
+          options: [{ id: "browser", label: "Browser login" }],
+        });
+        expect(method).toBe("browser");
+        const url = await interaction.prompt({
+          type: "manual_code",
+          message: "Paste the final redirect URL",
+        });
+        return token(`codex-${new URL(url).searchParams.get("code") ?? ""}`);
+      });
+      const run = await start({
+        mode: "create",
+        kind: "openai-codex",
+        name: "Codex",
+      });
+      const method = await nextPrompt(run);
+      if (method?.type !== "prompt") throw new Error("no method prompt");
+      expect(
+        service().answer("user-1", run.flowId, method.promptId, "browser"),
+      ).toBe("accepted");
+      const redirect = await nextPrompt(run);
+      if (redirect?.type !== "prompt") throw new Error("no redirect prompt");
+      for (const value of [
+        "pasted",
+        "https://example.com/auth/callback?code=c&state=s",
+        "http://localhost:1455/auth/callback?code=c",
+      ]) {
+        expect(
+          service().answer("user-1", run.flowId, redirect.promptId, value),
+        ).toBe("invalid");
+      }
+      expect(
+        service().answer(
+          "user-1",
+          run.flowId,
+          redirect.promptId,
+          "http://localhost:1455/auth/callback?code=pasted&state=s",
+        ),
+      ).toBe("accepted");
+      const done = await finish(run);
+      if (done.type !== "done") throw new Error(JSON.stringify(done));
+      expect(await storedAccess(done.id)).toBe("codex-pasted");
+      expect(
+        (await providers().models()).getModels(done.id).map(({ api }) => api),
+      ).toContain("openai-codex-responses");
+    });
+    it("reserves the callback port for Codex browser login but not device login", async () => {
+      const releaseDevice = Promise.withResolvers<undefined>();
+      const releaseBrowser = Promise.withResolvers<undefined>();
+      fakes["openai-codex"] = oauth(async (interaction) => {
+        const method = await interaction.prompt({
+          type: "select",
+          message: "Method",
+          options: [
+            { id: "browser", label: "Browser" },
+            { id: "device", label: "Device" },
+          ],
+        });
+        if (method === "device") {
+          interaction.notify({
+            type: "device_code",
+            userCode: "123",
+            verificationUri: "https://example.test/device",
+          });
+          await releaseDevice.promise;
+        } else {
+          interaction.notify({
+            type: "auth_url",
+            url: "https://example.test/browser",
+          });
+          await releaseBrowser.promise;
+        }
+        return token("codex");
+      });
+      fakes.openai = oauth(() => Promise.resolve(token("chatgpt")));
+      const run = await start({
+        mode: "create",
+        kind: "openai-codex",
+        name: "Device",
+      });
+      const device = await nextPrompt(run);
+      if (device?.type !== "prompt") throw new Error("no method prompt");
+      expect(
+        service().answer("user-1", run.flowId, device.promptId, "device"),
+      ).toBe("accepted");
+      expect(await run.next()).toMatchObject({ type: "promptClosed" });
+      expect(await run.next()).toMatchObject({ type: "deviceCode" });
+      const chatgpt = await start(
+        { mode: "create", kind: "openai", name: "ChatGPT" },
+        { user: "user-2" },
+      );
+      expect(await finish(chatgpt)).toMatchObject({ type: "done" });
+      releaseDevice.resolve(undefined);
+      expect(await finish(run)).toMatchObject({ type: "done" });
+
+      const second = await start({
+        mode: "create",
+        kind: "openai-codex",
+        name: "Browser",
+      });
+      const browser = await nextPrompt(second);
+      if (browser?.type !== "prompt") throw new Error("no method prompt");
+      expect(
+        service().answer("user-1", second.flowId, browser.promptId, "browser"),
+      ).toBe("accepted");
+      expect(await second.next()).toMatchObject({ type: "promptClosed" });
+      expect(await second.next()).toMatchObject({ type: "authUrl" });
+      const busy = await start(
+        { mode: "create", kind: "openai", name: "ChatGPT again" },
+        { user: "user-2" },
+      );
+      expect(await finish(busy)).toMatchObject({
+        type: "failed",
+        reason: "busy",
+      });
+      releaseBrowser.resolve(undefined);
+      expect(await finish(second)).toMatchObject({ type: "done" });
+    });
+  });
+
   describe("ChatGPT", () => {
     let releases: (() => void)[];
     let deviceIds: (string | undefined)[];

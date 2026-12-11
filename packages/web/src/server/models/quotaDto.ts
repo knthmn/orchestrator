@@ -16,6 +16,7 @@ export function quotaDto(
   connectionId: ModelConnectionId,
   snapshot: QuotaSnapshot | undefined,
   now: number,
+  expiredUsage: 0 | null = 0,
 ): ConnectionQuotaDto {
   const windows = (snapshot?.windows ?? [])
     .filter(
@@ -23,13 +24,16 @@ export function quotaDto(
         window.id !== OVERAGE_WINDOW && window.kind !== "token-bucket",
     )
     .map((window) => {
-      const reset = window.resetsAt !== undefined && window.resetsAt <= now;
+      const resetAt = window.resetsAt;
+      const reset = resetAt !== undefined && resetAt <= now;
+      const expired =
+        reset && (expiredUsage === 0 || window.observedAt < resetAt);
       return {
         id: window.id,
-        used: reset ? 0 : (window.used ?? null),
+        used: expired ? expiredUsage : (window.used ?? null),
         durationMs: window.durationMs ?? null,
         resetsAt: reset ? null : isoTime(window.resetsAt),
-        status: reset ? null : (window.status ?? null),
+        status: expired ? null : (window.status ?? null),
       };
     });
   const overage = snapshot?.windows.find(

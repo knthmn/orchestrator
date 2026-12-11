@@ -85,6 +85,7 @@ export class PostgresCredentialStore implements CredentialStore {
     providerId: ModelConnectionId,
     credential: Credential,
     allowed: () => boolean = () => true,
+    afterReplace?: (tx: Transaction) => Promise<void>,
   ): Promise<boolean> {
     try {
       return await this.database.transaction(async (tx) => {
@@ -96,6 +97,7 @@ export class PostgresCredentialStore implements CredentialStore {
           .for("key share");
         if (connection === undefined || !allowed()) return false;
         await this.put(tx, providerId, credential);
+        await afterReplace?.(tx);
         if (!allowed()) throw new NotAllowed();
         return true;
       });

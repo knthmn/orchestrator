@@ -11,6 +11,7 @@ const KIND_LABELS = {
   "anthropic-api": msg`Anthropic API key`,
   google: msg`Google Gemini API key`,
   openai: msg`ChatGPT subscription`,
+  "openai-codex": msg`OpenAI Codex`,
   "github-copilot": msg`GitHub Copilot`,
   "kimi-coding": msg`Kimi Code`,
   minimax: msg`MiniMax coding plan (global)`,

@@ -3,9 +3,11 @@ import type {
   AssistantMessage,
   Model,
   Models,
+  OAuthCredential,
 } from "@earendil-works/pi-ai";
 import { asValue } from "awilix";
 import { eq } from "drizzle-orm";
+import { parseCodexHeaders } from "pi-quota/adapters";
 import {
   afterEach,
   beforeAll,
@@ -17,16 +19,21 @@ import {
 } from "vite-plus/test";
 
 import type { ModelConnectionId } from "@/definitions/modelConnection.defn";
+import type { Drizzle } from "@/server/database/database";
 import {
   modelConnectionTable,
   modelQuotaTable,
+  modelTierTable,
 } from "@/server/database/models.schema";
+import { TIER_PROVIDER } from "@/server/models/tiers";
 import { ModelQuotaService } from "@/server/services/ModelQuotaService";
 import { createFakeClaude } from "@/server/testFakeClaude";
 import { useTestDependencies } from "@/server/testUtils";
 
 const WORK: ModelConnectionId = "conn-work00000000";
 const API: ModelConnectionId = "conn-api000000000";
+const CODEX: ModelConnectionId = "conn-codex0000000";
+const OPENAI: ModelConnectionId = "conn-openai000000";
 
 const USAGE_NOW = Date.now();
 const usageReset = (hours: number) =>
@@ -77,6 +84,7 @@ describe("ModelQuotaService", () => {
 
   afterEach(() => {
     vi.unstubAllGlobals();
+    vi.restoreAllMocks();
   });
 
   const newService = () => new ModelQuotaService(getContainer().cradle);
@@ -94,6 +102,343 @@ describe("ModelQuotaService", () => {
     ]);
     const [request] = usage.mock.calls[0] as unknown as [string, RequestInit];
     expect(request).toBe("https://api.anthropic.com/api/oauth/usage");
+  });
+
+  async function addCodex(signedIn = true) {
+    await database()
+      .insert(modelConnectionTable)
+      .values([
+        { id: CODEX, kind: "openai-codex", name: "Codex" },
+        { id: OPENAI, kind: "openai", name: "ChatGPT" },
+      ]);
+    const credential = codexCredential("codex-account");
+    const store = getContainer().resolve("modelCredentials");
+    if (signedIn) await store.put(database(), CODEX, credential);
+    await store.put(database(), OPENAI, { ...credential, clientId: "client" });
+    await getContainer().resolve("modelProviders").reload();
+    return credential.access;
+  }
+
+  function codexCredential(accountId: string): OAuthCredential {
+    const claim = Buffer.from(
+      JSON.stringify({
+        "https://api.openai.com/auth": { chatgpt_account_id: accountId },
+      }),
+    ).toString("base64url");
+    return {
+      type: "oauth",
+      access: `e30.${claim}.signature`,
+      refresh: "r",
+      expires: Date.now() + 3_600_000,
+    };
+  }
+
+  const codexWindows = async (service: ModelQuotaService) =>
+    (await service.list()).quotas.find(
+      ({ connectionId }) => connectionId === CODEX,
+    )?.windows;
+
+  it("pulls quota only for the dedicated Codex subscription", async () => {
+    const access = await addCodex();
+    const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
+      const request = new Request(input, init);
+      if (request.url === "https://api.anthropic.com/api/oauth/usage")
+        return usage();
+      expect(request.url).toBe("https://chatgpt.com/backend-api/wham/usage");
+      expect(request.headers.get("authorization")).toBe(`Bearer ${access}`);
+      expect(request.headers.get("chatgpt-account-id")).toBe("codex-account");
+      return Response.json({
+        email: "sample@example.test",
+        user_id: "fixture-user",
+        account_id: "fixture-account",
+        rate_limit: {
+          primary_window: {
+            used_percent: 25,
+            limit_window_seconds: 18000,
+            reset_after_seconds: 600,
+          },
+          secondary_window: {
+            used_percent: 43,
+            limit_window_seconds: 604800,
+            reset_after_seconds: 1200,
+          },
+        },
+      });
+    });
+    vi.stubGlobal("fetch", fetch);
+    const { quotas } = await newService().list();
+    expect(quotas.map(({ connectionId }) => connectionId).sort()).toEqual([
+      CODEX,
+      WORK,
+    ]);
+    expect(
+      quotas
+        .find(({ connectionId }) => connectionId === CODEX)
+        ?.windows.map(({ id, used }) => [id, used]),
+    ).toEqual([
+      ["5h", 0.25],
+      ["7d", 0.43],
+    ]);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    await vi.waitFor(async () => {
+      const [row] = await database()
+        .select({ entry: modelQuotaTable.entry })
+        .from(modelQuotaTable)
+        .where(eq(modelQuotaTable.connectionId, CODEX));
+      expect(row?.entry.snapshot?.windows).toHaveLength(2);
+      expect(row?.entry.snapshot).not.toHaveProperty("raw");
+    });
+  });
+
+  it("does not turn an expired Codex reading into zero when a pull is empty", async () => {
+    let now = Date.now();
+    vi.spyOn(Date, "now").mockImplementation(() => now);
+    await addCodex();
+    let reads = 0;
+    vi.stubGlobal("fetch", (input: string) => {
+      if (input === "https://api.anthropic.com/api/oauth/usage") return usage();
+      reads += 1;
+      return Promise.resolve(
+        Response.json(
+          reads === 1
+            ? {
+                rate_limit: {
+                  primary_window: {
+                    used_percent: 25,
+                    limit_window_seconds: 18000,
+                    reset_after_seconds: 10,
+                  },
+                },
+              }
+            : {},
+        ),
+      );
+    });
+    const service = newService();
+    expect(await codexWindows(service)).toMatchObject([
+      { id: "5h", used: 0.25 },
+    ]);
+    now += 61_000;
+    expect(await codexWindows(service)).toMatchObject([
+      { id: "5h", used: null, resetsAt: null, status: null },
+    ]);
+    expect(reads).toBe(2);
+    const model = (
+      await getContainer().resolve("modelProviders").models()
+    ).getModels(CODEX)[0];
+    const reading = parseCodexHeaders(
+      { "x-codex-primary-used-percent": "30" },
+      now,
+    );
+    if (model === undefined || reading === undefined)
+      throw new Error("No Codex reading");
+    service.tracker.observe(
+      { account: CODEX, provider: CODEX, model },
+      reading,
+    );
+    expect(await codexWindows(service)).toMatchObject([
+      { id: "5h", used: 0.3, resetsAt: null },
+    ]);
+  });
+
+  it("serializes account generation reloads", async () => {
+    const oldRead =
+      Promise.withResolvers<{ id: string; generation: string }[]>();
+    const where = vi
+      .fn()
+      .mockImplementationOnce(() => oldRead.promise)
+      .mockResolvedValueOnce([{ id: CODEX, generation: "new" }]);
+    const database = {
+      select: () => ({ from: () => ({ where }) }),
+    } as unknown as Drizzle;
+    const { logger, modelProviders } = getContainer().cradle;
+    const service = new ModelQuotaService({ database, logger, modelProviders });
+    const first = service.reloadAccounts();
+    await vi.waitFor(() => {
+      expect(where).toHaveBeenCalledOnce();
+    });
+    const second = service.reloadAccounts();
+    await Promise.resolve();
+    expect(where).toHaveBeenCalledOnce();
+    oldRead.resolve([{ id: CODEX, generation: "old" }]);
+    await Promise.all([first, second]);
+    expect(where).toHaveBeenCalledTimes(2);
+  });
+
+  it("isolates quota across Codex sign-in replacement and ignores an older in-flight pull", async () => {
+    let now = Date.now();
+    vi.spyOn(Date, "now").mockImplementation(() => now);
+    await addCodex();
+    const { subscriptionSignIn } = getContainer().cradle;
+    const modelQuota = newService();
+    const oldPullStarted = Promise.withResolvers<undefined>();
+    const releaseOldPull = Promise.withResolvers<undefined>();
+    let oldReads = 0;
+    vi.stubGlobal("fetch", async (input: string, init: RequestInit) => {
+      if (input === "https://api.anthropic.com/api/oauth/usage") return usage();
+      const account = new Headers(init.headers).get("chatgpt-account-id");
+      if (account === "codex-account") {
+        oldReads += 1;
+        if (oldReads > 1) {
+          oldPullStarted.resolve(undefined);
+          await releaseOldPull.promise;
+        }
+        return Response.json({
+          rate_limit: {
+            primary_window: {
+              used_percent: 20,
+              limit_window_seconds: 18000,
+              reset_after_seconds: 600,
+            },
+          },
+        });
+      }
+      expect(account).toBe("codex-other-account");
+      return Response.json({
+        rate_limit: {
+          secondary_window: {
+            used_percent: 45,
+            limit_window_seconds: 604800,
+            reset_after_seconds: 600,
+          },
+        },
+      });
+    });
+    expect(await codexWindows(modelQuota)).toMatchObject([
+      { id: "5h", used: 0.2 },
+    ]);
+    now += 61_000;
+    const oldRead = codexWindows(modelQuota);
+    await Promise.race([
+      oldPullStarted.promise,
+      oldRead.then(() => {
+        throw new Error("The older quota pull did not start");
+      }),
+    ]);
+    const oauthFor = subscriptionSignIn.oauthFor;
+    subscriptionSignIn.oauthFor = (kind) => ({
+      ...oauthFor(kind),
+      login: () => Promise.resolve(codexCredential("codex-other-account")),
+    });
+    try {
+      const events = [];
+      for await (const event of subscriptionSignIn.run(
+        "user-1",
+        { mode: "replace", id: CODEX },
+        undefined,
+      ))
+        events.push(event);
+      expect(events.at(-1)).toEqual({ type: "done", id: CODEX });
+      expect(await codexWindows(modelQuota)).toMatchObject([
+        { id: "7d", used: 0.45 },
+      ]);
+    } finally {
+      subscriptionSignIn.oauthFor = oauthFor;
+      releaseOldPull.resolve(undefined);
+    }
+    expect(await oldRead).toEqual([]);
+    await vi.waitFor(async () => {
+      const [row] = await database()
+        .select({ entry: modelQuotaTable.entry })
+        .from(modelQuotaTable)
+        .where(eq(modelQuotaTable.connectionId, CODEX));
+      expect(row?.entry.generation).toBeDefined();
+      expect(row?.entry.snapshot?.windows).toMatchObject([
+        { id: "7d", used: 0.45 },
+      ]);
+    });
+  });
+
+  it("leaves Codex quota unavailable while signed out", async () => {
+    await addCodex(false);
+    const { quotas } = await newService().list();
+    expect(quotas.find(({ connectionId }) => connectionId === CODEX)).toEqual({
+      connectionId: CODEX,
+      windows: [],
+      extraUsage: null,
+      observedAt: null,
+    });
+    expect(usage).toHaveBeenCalledOnce();
+  });
+
+  it("observes headers and quota events during a Codex tier turn", async () => {
+    await addCodex();
+    await database().insert(modelTierTable).values({
+      tier: "medium",
+      connectionId: CODEX,
+      modelId: "gpt-6.2-sol",
+      thinkingLevel: "off",
+    });
+    const { modelTiers, modelQuota } = getContainer().cradle;
+    await modelTiers.reload();
+    const models = await modelTiers.models();
+    const model = models.getModel(TIER_PROVIDER, "medium");
+    if (model === undefined) throw new Error("No tier model");
+    const item = {
+      type: "message",
+      id: "msg_test",
+      role: "assistant",
+      content: [{ type: "output_text", text: "OK", annotations: [] }],
+    };
+    const events = [
+      {
+        type: "codex.rate_limits",
+        rate_limits: {
+          secondary: {
+            used_percent: 45,
+            window_minutes: 10080,
+            reset_at: Math.floor(Date.now() / 1000) + 3600,
+          },
+        },
+      },
+      { type: "response.output_item.done", output_index: 0, item },
+      {
+        type: "response.completed",
+        response: { id: "resp_test", status: "completed", output: [item] },
+      },
+    ];
+    const answer = await models.completeSimple(
+      model,
+      {
+        messages: [{ role: "user", content: "Hello", timestamp: 1 }],
+      },
+      {
+        transport: "sse",
+        maxRetries: 0,
+        fetch: () =>
+          Promise.resolve(
+            new Response(
+              events
+                .map((event) => `data: ${JSON.stringify(event)}\n\n`)
+                .join(""),
+              {
+                headers: {
+                  "content-type": "text/event-stream",
+                  "x-codex-primary-used-percent": "20",
+                  "x-codex-primary-reset-after-seconds": "600",
+                },
+              },
+            ),
+          ),
+      },
+    );
+    expect(answer).toMatchObject({
+      provider: CODEX,
+      stopReason: "stop",
+      content: [{ type: "text", text: "OK" }],
+    });
+    await vi.waitFor(() => {
+      expect(
+        modelQuota.tracker
+          .peek(CODEX)
+          ?.windows.map(({ id, used }) => [id, used]),
+      ).toEqual([
+        ["5h", 0.2],
+        ["7d", 0.45],
+      ]);
+    });
+    expect(modelQuota.tracker.peek(OPENAI)).toBeUndefined();
+    expect(usage).not.toHaveBeenCalled();
   });
 
   it("pulls at most once every 3 minutes, also across a restart", async () => {
@@ -125,7 +470,7 @@ describe("ModelQuotaService", () => {
     expect(await database().select().from(modelQuotaTable)).toEqual([]);
   });
 
-  it("updates the windows from an answer without a pull, for Claude Code only", async () => {
+  it("updates Claude Code windows from an answer without observing API-key connections", async () => {
     const service = newService();
     const answer = (api: string) =>
       ({

@@ -11,12 +11,12 @@ import type {
 import { eq } from "drizzle-orm";
 
 import {
-  ChatGptRedirectUrl,
   CONNECTIONS_PER_KIND_MAX,
   isOAuthConnectionKind,
   type ModelConnectionId,
   type OAuthConnectionKind,
   SIGN_IN_TIMEOUT_MS,
+  signInRedirectSchema,
   type SignInFailureReason,
   type SubscriptionSignInEvent,
   type SubscriptionSignInInput,
@@ -36,6 +36,7 @@ import {
 
 const AGENT_NAME = "Agent Orchestrator";
 const COPY_CODE_METHOD = "copy_code";
+const CODEX_BROWSER_METHOD = "browser";
 const CALLBACK_PORT_KIND: OAuthConnectionKind = "openai";
 const PORT_IN_USE = /\bport \d+ is in use\b/i;
 
@@ -46,7 +47,7 @@ export type SignInAnswerResult = "accepted" | "notWaiting" | "invalid";
 type PendingPrompt = {
   id: string;
   allowEmpty: boolean;
-  redirect: boolean;
+  redirect: ReturnType<typeof signInRedirectSchema>;
   options: ReadonlySet<string> | undefined;
   resolve: (value: string) => void;
 };
@@ -90,7 +91,7 @@ export class SubscriptionSignInService {
     const prompt = flow?.prompt;
     if (flow?.id !== flowId || prompt?.id !== promptId) return "notWaiting";
     if (value === "" && !prompt.allowEmpty) return "invalid";
-    if (prompt.redirect && !ChatGptRedirectUrl.safeParse(value).success)
+    if (prompt.redirect && !prompt.redirect.safeParse(value).success)
       return "invalid";
     if (prompt.options !== undefined && !prompt.options.has(value)) {
       return "invalid";
@@ -185,7 +186,7 @@ export class SubscriptionSignInService {
     abort: AbortSignal,
   ): Promise<ModelConnectionId> {
     const options: LoginOptions = { agentName: AGENT_NAME };
-    if (target.kind === CALLBACK_PORT_KIND) {
+    const reserveCallback = async () => {
       if (
         this.#callbackOwner !== undefined &&
         this.#callbackOwner === previous
@@ -195,6 +196,9 @@ export class SubscriptionSignInService {
       abort.throwIfAborted();
       if (this.#callbackOwner !== undefined) throw new SignInFailure("busy");
       this.#callbackOwner = flow;
+    };
+    if (target.kind === CALLBACK_PORT_KIND) {
+      await reserveCallback();
       const deviceId = await this.#installationId();
       options.getDeviceId = () => deviceId;
     }
@@ -204,7 +208,17 @@ export class SubscriptionSignInService {
       notify: (event) => {
         flow.push(toEvent(event));
       },
-      prompt: (prompt) => this.#prompt(flow, prompt, abort),
+      prompt: async (prompt) => {
+        const answer = await this.#prompt(flow, prompt, abort);
+        if (
+          target.kind === "openai-codex" &&
+          prompt.type === "select" &&
+          answer === CODEX_BROWSER_METHOD
+        ) {
+          await reserveCallback();
+        }
+        return answer;
+      },
     };
     const credential = await this.oauthFor(target.kind).login(
       interaction,
@@ -268,7 +282,8 @@ export class SubscriptionSignInService {
     credential: OAuthCredential,
     current: () => boolean,
   ): Promise<ModelConnectionId> {
-    const { database, modelCredentials, modelProviders } = this.deps;
+    const { database, modelCredentials, modelProviders, modelQuota } =
+      this.deps;
     let id: ModelConnectionId;
     if (target.mode === "replace") {
       id = target.id;
@@ -276,6 +291,9 @@ export class SubscriptionSignInService {
         id,
         credential,
         current,
+        target.kind === "openai-codex"
+          ? (tx) => modelQuota.resetAccount(tx, target.id)
+          : undefined,
       );
       if (!stored) {
         throw new SignInFailure(current() ? "notFound" : "cancelled");
@@ -333,7 +351,10 @@ export class SubscriptionSignInService {
       const pending: PendingPrompt = {
         id: promptId,
         allowEmpty: prompt.type === "text",
-        redirect: flow.kind === "openai" && prompt.type === "manual_code",
+        redirect:
+          prompt.type === "manual_code"
+            ? signInRedirectSchema(flow.kind)
+            : undefined,
         options:
           prompt.type === "select"
             ? new Set(prompt.options.map((option) => option.id))

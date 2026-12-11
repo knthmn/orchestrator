@@ -28,6 +28,7 @@ type MenuGroup = "subscriptions" | "codingPlans" | "apiKeys" | "custom";
 const KIND_GROUPS = {
   anthropic: "subscriptions",
   openai: "subscriptions",
+  "openai-codex": "subscriptions",
   "github-copilot": "subscriptions",
   "kimi-coding": "subscriptions",
   minimax: "codingPlans",

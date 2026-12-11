@@ -60,6 +60,6 @@ export const modelQuotaTable = snakeCase.table("model_quota", {
     .$type<ModelConnectionId>()
     .primaryKey()
     .references(() => modelConnectionTable.id, { onDelete: "cascade" }),
-  entry: jsonb().$type<QuotaCacheEntry>().notNull(),
+  entry: jsonb().$type<QuotaCacheEntry & { generation?: string }>().notNull(),
   updatedAt: timestamp().notNull().defaultNow(),
 });

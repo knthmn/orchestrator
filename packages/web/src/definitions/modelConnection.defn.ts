@@ -20,6 +20,7 @@ export const SIGN_IN_ANSWER_MAX_LENGTH = 10_000;
 export const OAuthConnectionKind = z.enum([
   "anthropic",
   "openai",
+  "openai-codex",
   "github-copilot",
   "kimi-coding",
 ]);
@@ -49,6 +50,7 @@ export const BuiltinConnectionKind = z.enum([
   "anthropic-api",
   "google",
   "openai",
+  "openai-codex",
   "github-copilot",
   "kimi-coding",
   "minimax",
@@ -81,6 +83,7 @@ export const ModelSupplier = z.enum([
   "anthropic",
   "google",
   "openai",
+  "openaiCodex",
   "githubCopilot",
   "kimi",
   "minimax",
@@ -116,6 +119,7 @@ export const MODEL_SUPPLIERS = {
   anthropic: { brand: "Anthropic" },
   google: { brand: "Google Gemini" },
   openai: { brand: "ChatGPT" },
+  openaiCodex: { brand: "OpenAI Codex" },
   githubCopilot: { brand: "GitHub Copilot" },
   kimi: { brand: "Kimi Code" },
   minimax: { brand: "MiniMax" },
@@ -167,6 +171,11 @@ export const MODEL_CONNECTION_KINDS = {
     variant: "apiKey",
   },
   openai: { ...oauthOnly, supplier: "openai", variant: "subscription" },
+  "openai-codex": {
+    ...oauthOnly,
+    supplier: "openaiCodex",
+    variant: "subscription",
+  },
   "github-copilot": {
     ...oauthOnly,
     supplier: "githubCopilot",
@@ -432,7 +441,7 @@ export const SubscriptionSignInInput = z.discriminatedUnion("mode", [
 ]);
 export type SubscriptionSignInInput = z.infer<typeof SubscriptionSignInInput>;
 
-export const ChatGptRedirectUrl = z.string().refine((value) => {
+const ChatGptRedirectUrl = z.string().refine((value) => {
   if (!URL.canParse(value)) return false;
   const url = new URL(value);
   return (
@@ -443,6 +452,25 @@ export const ChatGptRedirectUrl = z.string().refine((value) => {
     )
   );
 });
+
+const CodexRedirectUrl = z.string().refine((value) => {
+  if (!URL.canParse(value)) return false;
+  const url = new URL(value);
+  return (
+    (url.origin === "http://localhost:1455" ||
+      url.origin === "http://127.0.0.1:1455") &&
+    url.username === "" &&
+    url.password === "" &&
+    url.pathname === "/auth/callback" &&
+    ["code", "state"].every((key) => Boolean(url.searchParams.get(key)?.trim()))
+  );
+});
+
+export function signInRedirectSchema(kind: OAuthConnectionKind) {
+  if (kind === "openai") return ChatGptRedirectUrl;
+  if (kind === "openai-codex") return CodexRedirectUrl;
+  return undefined;
+}
 
 export const SignInPromptType = z.enum([
   "text",

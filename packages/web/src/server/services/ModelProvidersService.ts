@@ -93,6 +93,7 @@ export class ModelProvidersService {
 
   async reload(): Promise<void> {
     const rows = await this.deps.database.select().from(modelConnectionTable);
+    await this.deps.modelQuota.reloadAccounts();
     syncProviders(this.#models, this.#specs(rows), this.#runtime());
     for (const listener of this.#reloadListeners) await listener();
   }

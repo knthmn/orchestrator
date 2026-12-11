@@ -91,6 +91,7 @@ describe("Model providers page", () => {
     for (const name of [
       "Anthropic subscription",
       "ChatGPT subscription",
+      "OpenAI Codex",
       "GitHub Copilot",
       "Kimi Code",
       "OpenCode Go",

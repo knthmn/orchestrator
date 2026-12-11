@@ -6,6 +6,7 @@ import { kimiCodingProvider } from "@earendil-works/pi-ai/providers/kimi-coding"
 import { minimaxProvider } from "@earendil-works/pi-ai/providers/minimax";
 import { minimaxCnProvider } from "@earendil-works/pi-ai/providers/minimax-cn";
 import { openaiProvider } from "@earendil-works/pi-ai/providers/openai";
+import { openaiCodexProvider } from "@earendil-works/pi-ai/providers/openai-codex";
 import { opencodeGoProvider } from "@earendil-works/pi-ai/providers/opencode-go";
 import { qwenTokenPlanProvider } from "@earendil-works/pi-ai/providers/qwen-token-plan";
 import { qwenTokenPlanCnProvider } from "@earendil-works/pi-ai/providers/qwen-token-plan-cn";
@@ -48,6 +49,11 @@ export const BUILTIN_SUPPLIERS = {
     nativeId: "openai",
     factory: openaiProvider,
     testModels: ["gpt-5.4-mini", "gpt-5-mini"],
+  },
+  "openai-codex": {
+    nativeId: "openai-codex",
+    factory: openaiCodexProvider,
+    testModels: ["gpt-6.2-sol", "gpt-6.1-sol"],
   },
   "github-copilot": {
     nativeId: "github-copilot",

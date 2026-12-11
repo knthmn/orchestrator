@@ -14,6 +14,7 @@ Agents use the connections in Settings > Model providers (`/settings/models`). E
 | Anthropic API              | API key, billed separately from the Claude subscription                 |
 | Google Gemini API          | API key, billed separately from Gemini subscriptions                    |
 | OpenAI                     | Sign in with ChatGPT                                                    |
+| OpenAI Codex               | ChatGPT Plus or Pro sign-in                                             |
 | GitHub Copilot             | Device authorization                                                    |
 | Kimi Code                  | Device authorization or coding-plan API key                             |
 | MiniMax                    | Coding-plan API key; global and China variants                          |
@@ -23,7 +24,7 @@ Agents use the connections in Settings > Model providers (`/settings/models`). E
 | Xiaomi MiMo Token Plan     | Plan API key; China, Amsterdam, and Singapore variants                  |
 | OpenAI-compatible endpoint | Optional API key, custom URL and model definitions                      |
 
-Gemini subscriptions and the legacy OpenAI Codex login are not supported. Connections cannot set custom request headers, routing or payloads, or discover models from an endpoint.
+Gemini subscriptions are not supported. Connections cannot set custom request headers, routing or payloads, or discover models from an endpoint.
 
 ## Connections
 
@@ -39,6 +40,12 @@ Gemini subscriptions and the legacy OpenAI Codex login are not supported. Connec
 - On a remote server or in a container, finish sign-in in your browser and paste the full final redirect URL into Settings, even if the browser cannot load it. Pasting only the authorization code does not work.
 - A server runs one ChatGPT sign-in at a time. Free an occupied callback port before retrying.
 - The server keeps its installation UUID in `$DATA_DIR/model-provider-device-id`. Keep this file across restarts.
+
+## OpenAI Codex sign-in
+
+- Add **OpenAI Codex** to use models from the Codex catalog. Existing OpenAI connections keep their models and sign-in.
+- Choose browser sign-in or device code. For browser sign-in on a remote server, paste the full final `http://localhost:1455/auth/callback` URL into Settings even if the page fails to load. For device code, follow the verification link; the account must allow device-code sign-in.
+- A catalog entry does not guarantee access on every plan. Test the connection and select one of its models in Model tiers.
 
 ## Credentials
 
@@ -59,11 +66,11 @@ Anthropic subscription connections send requests through the Claude Code CLI (`c
 
 ## Plan quota
 
-- **Where:** Settings > Model providers lists the quota windows of each Anthropic subscription under its connection: the 5-hour window, the weekly window and weekly windows limited to one model, such as "Weekly, Opus". Each shows the percent used and when it resets.
+- **Where:** Settings > Model providers lists the quota windows reported for Claude subscriptions and OpenAI Codex connections. Each shows the percent used and when it resets. If the provider has not returned a reading, the connection does not show a usage percentage.
 - **Pace:** a dashed line on each bar marks how much of the window has passed. A bar that reaches past its line is using quota faster than the window allows.
-- **Extra usage:** shows as Off, or as the amount spent of its limit when it is on.
+- **Claude extra usage:** shows as Off, or as the amount spent of its limit when it is on.
 - **Updates:** every answer through Claude Code updates the windows from Anthropic's response. While the page is open it asks for fresh values every minute; the server then reads Anthropic's usage endpoint, at most every 3 minutes per connection, and waits longer when the endpoint asks it to.
-- **Other connections:** ChatGPT, Copilot, Kimi, GLM, MiniMax and API-key connections show no quota yet.
+- **Codex updates:** quota uses window readings from Codex responses and the Codex usage endpoint. The regular ChatGPT connection and other providers do not show plan quota.
 
 ## Model tiers
 

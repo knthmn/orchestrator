@@ -232,6 +232,49 @@ describe("builtinConnectionProvider requests", () => {
     );
   });
 
+  it("sends Codex subscription calls to the Codex Responses API", async () => {
+    const claim = Buffer.from(
+      JSON.stringify({
+        "https://api.openai.com/auth": { chatgpt_account_id: "codex-account" },
+      }),
+    ).toString("base64url");
+    const access = `e30.${claim}.signature`;
+    const models = await setup([
+      {
+        id: A,
+        kind: "openai-codex",
+        credential: {
+          type: "oauth",
+          access,
+          refresh: "r",
+          expires: Date.now() + 3_600_000,
+        },
+      },
+    ]);
+    const requests: Request[] = [];
+    const fetch: typeof globalThis.fetch = (input, init) => {
+      requests.push(new Request(input, init));
+      return Promise.resolve(
+        Response.json({ error: { message: "stop" } }, { status: 400 }),
+      );
+    };
+    const codex = model(models, A, "gpt-6.2-sol");
+    await models.completeSimple(codex, context, {
+      fetch,
+      transport: "sse",
+      maxRetries: 0,
+    });
+
+    expect(codex.api).toBe("openai-codex-responses");
+    expect(requests[0]?.url).toBe(
+      "https://chatgpt.com/backend-api/codex/responses",
+    );
+    expect(requests[0]?.headers.get("authorization")).toBe(`Bearer ${access}`);
+    expect(requests[0]?.headers.get("chatgpt-account-id")).toBe(
+      "codex-account",
+    );
+  });
+
   it("routes each Copilot account to its own endpoint and models", async () => {
     const copilot = (access: string, extra: Record<string, unknown>) =>
       ({

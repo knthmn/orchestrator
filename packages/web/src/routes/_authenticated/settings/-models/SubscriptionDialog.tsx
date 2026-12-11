@@ -288,7 +288,14 @@ export function SubscriptionDialog({
           clearTimeout(expiryRef.current);
           setId(event.id);
           setSignIn({ step: "done" });
-          await refreshList();
+          await Promise.all([
+            refreshList(),
+            kind === "openai-codex"
+              ? queryClient.invalidateQueries({
+                  queryKey: orpc.modelConnections.quotas.queryKey(),
+                })
+              : undefined,
+          ]);
           return;
         }
         if (event.type === "failed") {
@@ -481,9 +488,12 @@ export function SubscriptionDialog({
             <SignInProgress
               kind={kind}
               signIn={signIn}
-              onAnswered={() => {
+              onAnswered={(flowId, promptId) => {
                 setSignIn((current) =>
-                  current.step === "running"
+                  current.step === "running" &&
+                  current.flowId === flowId &&
+                  (current.prompt === undefined ||
+                    current.prompt.promptId === promptId)
                     ? { ...current, prompt: undefined, answered: true }
                     : current,
                 );
@@ -578,6 +588,10 @@ function SubscriptionDescription({ kind }: { kind: OAuthConnectionKind }) {
           Sign in with a ChatGPT Plus or Pro account. Agents then use this
           account when a tier picks this connection.
         </Trans>
+      );
+    case "openai-codex":
+      return (
+        <Trans>Sign in with ChatGPT Plus or Pro to use Codex models.</Trans>
       );
     case "github-copilot":
       return (
