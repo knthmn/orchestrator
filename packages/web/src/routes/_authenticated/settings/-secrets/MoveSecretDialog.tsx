@@ -1,4 +1,4 @@
-import { Trans, useLingui } from "@lingui/react/macro";
+import { Plural, Trans, useLingui } from "@lingui/react/macro";
 import { isDefinedError } from "@orpc/client";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useId, useState } from "react";
@@ -20,6 +20,7 @@ import type { SecretDto } from "@/definitions/secret.defn";
 import type { TriggerDto } from "@/definitions/trigger.defn";
 import { orpc } from "@/lib/orpc";
 import { isWithin, scopeOptionLabel, scopeTree } from "@/lib/scopeTree";
+import { cascadingGrants } from "@/lib/secretGrants";
 
 function secretMoveLosses(
   secret: SecretDto,
@@ -27,12 +28,35 @@ function secretMoveLosses(
   scopes: ScopeDto[],
   agents: AgentDto[],
   triggers: TriggerDto[],
-): { agents: AgentDto[]; triggers: TriggerDto[] } {
+): { agents: AgentDto[]; triggers: TriggerDto[]; passedOn: number } {
+  const outside = agents.filter(
+    (agent) =>
+      secret.agentIds.includes(agent.id) &&
+      !isWithin(scopes, agent.scopeId, scopeId),
+  );
+  const lost = new Set(
+    cascadingGrants(
+      secret.grants,
+      outside.map((agent) => agent.id),
+    ).map((grant) => grant.id),
+  );
+  const removed = new Set(
+    secret.grants
+      .filter(
+        (grant) =>
+          lost.has(grant.id) &&
+          !secret.grants.some(
+            (other) => other.agentId === grant.agentId && !lost.has(other.id),
+          ),
+      )
+      .map((grant) => grant.agentId),
+  );
   return {
+    passedOn: lost.size,
     agents: agents.filter(
       (agent) =>
         secret.agentIds.includes(agent.id) &&
-        !isWithin(scopes, agent.scopeId, scopeId),
+        (!isWithin(scopes, agent.scopeId, scopeId) || removed.has(agent.id)),
     ),
     triggers: triggers.filter(
       (trigger) =>
@@ -161,6 +185,15 @@ export function MoveSecretDialog({
                   ))}
                 </ul>
               </div>
+            )}
+            {losses.passedOn === 0 ? null : (
+              <p className="text-sm text-destructive">
+                <Plural
+                  value={losses.passedOn}
+                  one="The move also removes # passed-on grant."
+                  other="The move also removes # passed-on grants."
+                />
+              </p>
             )}
           </div>
           {move.isError ? (

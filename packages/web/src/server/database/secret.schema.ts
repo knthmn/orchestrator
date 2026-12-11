@@ -1,14 +1,17 @@
 import {
+  boolean,
   index,
   primaryKey,
   snakeCase,
   text,
   timestamp,
+  unique,
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
 
 import { agentTable } from "./agent.schema";
+import { userTable } from "./auth.schema";
 import { scopeTable } from "./scope.schema";
 import { triggerTable } from "./trigger.schema";
 
@@ -35,14 +38,33 @@ export const secretTable = snakeCase.table(
 export const secretAgentTable = snakeCase.table(
   "secret_agent",
   {
+    id: uuid().primaryKey().defaultRandom(),
     secretId: uuid()
       .notNull()
       .references(() => secretTable.id, { onDelete: "cascade" }),
     agentId: uuid()
       .notNull()
       .references(() => agentTable.id, { onDelete: "cascade" }),
+    grantedByAgentId: uuid().references(() => agentTable.id, {
+      onDelete: "restrict",
+    }),
+    grantedByUserId: text().references(() => userTable.id, {
+      onDelete: "restrict",
+    }),
+    grantedByName: text(),
+    delegated: boolean().notNull().default(false),
+    grantedAt: timestamp().defaultNow(),
   },
-  (table) => [primaryKey({ columns: [table.secretId, table.agentId] })],
+  (table) => [
+    unique("secret_agent_source_index")
+      .on(
+        table.secretId,
+        table.agentId,
+        table.grantedByAgentId,
+        table.grantedByUserId,
+      )
+      .nullsNotDistinct(),
+  ],
 );
 
 export const secretTriggerTable = snakeCase.table(

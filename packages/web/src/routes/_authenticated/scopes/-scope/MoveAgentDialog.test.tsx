@@ -82,6 +82,7 @@ function secret(key: string, scopeId: string): SecretDto {
     description: "",
     valueSetAt: null,
     agentIds: [wes.id],
+    grants: [],
     triggerNames: [],
     createdAt: new Date(0),
   };

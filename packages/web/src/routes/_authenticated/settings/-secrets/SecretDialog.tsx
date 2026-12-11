@@ -1,6 +1,7 @@
-import { Trans, useLingui } from "@lingui/react/macro";
+import { Plural, Trans, useLingui } from "@lingui/react/macro";
 import { isDefinedError } from "@orpc/client";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { useId, useState } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -15,6 +16,7 @@ import {
 } from "@/components/ui/dialog";
 import {
   Field,
+  FieldContent,
   FieldDescription,
   FieldError,
   FieldLabel,
@@ -29,9 +31,11 @@ import {
   SECRET_DESCRIPTION_MAX_LENGTH,
   SECRET_KEY_PATTERN,
   type SecretDto,
+  type SecretGrantDto,
 } from "@/definitions/secret.defn";
 import { orpc } from "@/lib/orpc";
 import { isWithin, scopeOptionLabel, scopeTree } from "@/lib/scopeTree";
+import { cascadingGrants } from "@/lib/secretGrants";
 
 export function SecretDialog({
   secret,
@@ -129,6 +133,21 @@ export function SecretDialog({
   };
 
   const secretKey = secret?.key ?? "";
+  const revoked = secret?.agentIds.filter((id) => !agentIds.includes(id)) ?? [];
+  const cascading = cascadingGrants(secret?.grants ?? [], revoked);
+  const cascadingIds = new Set(cascading.map((grant) => grant.id));
+  const lostAgents = new Set(
+    cascading
+      .filter(
+        (grant) =>
+          !secret?.grants.some(
+            (other) =>
+              other.agentId === grant.agentId && !cascadingIds.has(other.id),
+          ),
+      )
+      .map((grant) => grant.agentId),
+  );
+  const count = cascading.length;
 
   return (
     <Dialog
@@ -246,7 +265,20 @@ export function SecretDialog({
                 <AgentCheckbox
                   key={agent.id}
                   agent={agent}
-                  checked={agentIds.includes(agent.id)}
+                  checked={
+                    agentIds.includes(agent.id) && !lostAgents.has(agent.id)
+                  }
+                  grants={
+                    secret?.grants.filter(
+                      (grant) => grant.agentId === agent.id,
+                    ) ?? []
+                  }
+                  agents={agents}
+                  passedOn={
+                    cascadingGrants(secret?.grants ?? [], [agent.id]).length
+                  }
+                  removedGrantIds={cascadingIds}
+                  disabled={lostAgents.has(agent.id)}
                   onChange={(checked) => {
                     setAgentIds((current) =>
                       checked
@@ -258,6 +290,15 @@ export function SecretDialog({
               ))}
             </ul>
           </FieldSet>
+          {count === 0 ? null : (
+            <p role="alert" className="text-sm text-destructive">
+              <Plural
+                value={count}
+                one="Saving also removes # passed-on grant."
+                other="Saving also removes # passed-on grants."
+              />
+            </p>
+          )}
           {otherError === undefined ? null : (
             <p role="alert" className="text-sm text-destructive">
               {otherError}
@@ -265,6 +306,9 @@ export function SecretDialog({
           )}
         </form>
         <DialogFooter>
+          <Button variant="outline" onClick={onClose}>
+            <Trans>Cancel</Trans>
+          </Button>
           <Button type="submit" form="secret-form" isPending={save.isPending}>
             {secret === undefined ? (
               <Trans>Create secret</Trans>
@@ -282,8 +326,18 @@ function AgentCheckbox({
   agent,
   checked,
   onChange,
+  grants,
+  agents,
+  passedOn,
+  removedGrantIds,
+  disabled,
 }: {
   agent: AgentDto;
+  grants: SecretGrantDto[];
+  agents: AgentDto[];
+  passedOn: number;
+  removedGrantIds: Set<string>;
+  disabled: boolean;
   checked: boolean;
   onChange: (checked: boolean) => void;
 }) {
@@ -292,11 +346,103 @@ function AgentCheckbox({
   return (
     <li>
       <Field orientation="horizontal">
-        <Checkbox id={id} checked={checked} onCheckedChange={onChange} />
-        <FieldLabel htmlFor={id}>
-          {agent.archivedAt === null ? name : <Trans>{name} (archived)</Trans>}
-        </FieldLabel>
+        <Checkbox
+          id={id}
+          checked={checked}
+          onCheckedChange={onChange}
+          disabled={disabled}
+        />
+        <FieldContent>
+          <FieldLabel htmlFor={id}>
+            {agent.archivedAt === null ? (
+              name
+            ) : (
+              <Trans>{name} (archived)</Trans>
+            )}
+          </FieldLabel>
+          {grants.map((grant) => (
+            <GrantRecord
+              key={grant.id}
+              grant={grant}
+              agents={agents}
+              removed={removedGrantIds.has(grant.id)}
+            />
+          ))}
+          {passedOn === 0 ? null : (
+            <FieldDescription>
+              <Plural
+                value={passedOn}
+                one="Passed on: # grant"
+                other="Passed on: # grants"
+              />
+            </FieldDescription>
+          )}
+        </FieldContent>
       </Field>
     </li>
+  );
+}
+
+function GrantRecord({
+  grant,
+  agents,
+  removed,
+}: {
+  grant: SecretGrantDto;
+  agents: AgentDto[];
+  removed: boolean;
+}) {
+  const { i18n } = useLingui();
+  const issuer = agents.find((agent) => agent.id === grant.grantedByAgentId);
+  const name = issuer?.name ?? grant.grantedByName;
+  const when = grant.grantedAt;
+  const [now] = useState(() => Date.now());
+  const granter =
+    issuer === undefined ? (
+      name
+    ) : (
+      <Link
+        to="/agents/$agentId"
+        params={{ agentId: issuer.id }}
+        className="underline-offset-4 hover:underline"
+      >
+        {name}
+      </Link>
+    );
+  const days =
+    when === null ? 0 : Math.round((when.getTime() - now) / 86_400_000);
+  const relative = new Intl.RelativeTimeFormat(i18n.locale, {
+    numeric: "auto",
+  }).format(days, "day");
+  return (
+    <FieldDescription className={removed ? "text-destructive" : undefined}>
+      {name === null ? (
+        <Trans>Granted before grants were recorded</Trans>
+      ) : (
+        <Trans>Granted by {granter}</Trans>
+      )}
+      {when === null ? null : (
+        <>
+          {" "}
+          {"("}
+          <time
+            dateTime={when.toISOString()}
+            title={new Intl.DateTimeFormat(i18n.locale, {
+              dateStyle: "medium",
+              timeStyle: "short",
+            }).format(when)}
+          >
+            {relative}
+          </time>
+          {")"}
+        </>
+      )}
+      {removed ? (
+        <>
+          {" "}
+          <Trans>Removed with its issuing grant</Trans>
+        </>
+      ) : null}
+    </FieldDescription>
   );
 }

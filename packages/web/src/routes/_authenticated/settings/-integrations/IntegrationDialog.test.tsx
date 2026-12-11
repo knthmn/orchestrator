@@ -99,6 +99,7 @@ const secret = (key: string, scopeId: string): SecretDto => ({
   description: "",
   valueSetAt: null,
   agentIds: [],
+  grants: [],
   triggerNames: [],
   createdAt: new Date(),
 });

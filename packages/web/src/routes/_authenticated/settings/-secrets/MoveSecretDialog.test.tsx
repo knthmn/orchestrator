@@ -98,6 +98,7 @@ const secret: SecretDto = {
   description: "",
   valueSetAt: null,
   agentIds: [wes.id, amy.id],
+  grants: [],
   triggerNames: ["api-check", "web-check"],
   createdAt: new Date(),
 };
@@ -114,6 +115,61 @@ function renderWithProviders(node: ReactNode) {
 }
 
 describe("MoveSecretDialog", () => {
+  it("previews passed-on losses inside the destination scope", async () => {
+    const user = userEvent.setup();
+    const nested = {
+      defaultAgentId: null,
+      createdAt: new Date(),
+      id: "00000000-0000-4000-8000-000000000004",
+      parentId: WEB_ID,
+      slug: "nested",
+      name: "Nested",
+      instructions: "",
+    };
+    const worker = agent(
+      "00000000-0000-4000-8000-0000000000a3",
+      "Worker",
+      nested.id,
+    );
+    const direct = {
+      id: "00000000-0000-4000-8000-0000000000d1",
+      agentId: wes.id,
+      grantedByAgentId: null,
+      grantedByUserId: null,
+      grantedByName: null,
+      grantedAt: null,
+      delegated: false,
+    };
+    const passed = {
+      ...direct,
+      id: "00000000-0000-4000-8000-0000000000d2",
+      agentId: worker.id,
+      grantedByAgentId: wes.id,
+      delegated: true,
+    };
+    renderWithProviders(
+      <MoveSecretDialog
+        secret={{
+          ...secret,
+          agentIds: [wes.id, worker.id],
+          grants: [direct, passed],
+          triggerNames: [],
+        }}
+        scopes={[...scopes, nested]}
+        agents={[wes, worker]}
+        triggers={[]}
+        onClose={vi.fn()}
+        onMoved={vi.fn()}
+      />,
+    );
+    await chooseOption(user, screen.getByLabelText("Scope"), "Web / Nested");
+    expect(screen.getByText("Agent Wes")).toBeVisible();
+    expect(screen.getByText("Agent Worker")).toBeVisible();
+    expect(
+      screen.getByText("The move also removes 1 passed-on grant."),
+    ).toBeVisible();
+  });
+
   it("lists the grants the move removes and moves the secret", async () => {
     const user = userEvent.setup();
     const onMoved = vi.fn();

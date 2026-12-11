@@ -26,6 +26,17 @@ export const SecretValue = z
   .min(SECRET_VALUE_MIN_LENGTH)
   .max(SECRET_VALUE_MAX_LENGTH);
 
+export const SecretGrantDto = z.object({
+  id: z.uuid(),
+  agentId: AgentId,
+  grantedByAgentId: AgentId.nullable(),
+  grantedByUserId: z.string().nullable(),
+  grantedByName: z.string().nullable(),
+  delegated: z.boolean(),
+  grantedAt: z.date().nullable(),
+});
+export type SecretGrantDto = z.infer<typeof SecretGrantDto>;
+
 export const SecretDto = z.object({
   id: SecretId,
   scopeId: ScopeId,
@@ -33,6 +44,7 @@ export const SecretDto = z.object({
   description: z.string(),
   valueSetAt: z.date().nullable(),
   agentIds: z.array(AgentId),
+  grants: z.array(SecretGrantDto),
   triggerNames: z.array(z.string()),
   createdAt: z.date(),
 });

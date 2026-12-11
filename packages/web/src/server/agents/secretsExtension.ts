@@ -139,6 +139,7 @@ export function createSecretsExtensions(
         scopes().list(),
       ]);
       const slugs = scopeSlugs(all);
+      const agent = await caller(api, context);
       return text(
         granted.length === 0
           ? "No secrets are granted to you."
@@ -147,7 +148,11 @@ export function createSecretsExtensions(
                 describe(secret, slugs, {
                   note: secret.shadowed
                     ? "Shadowed: a secret with the same key in a nearer scope is used instead."
-                    : undefined,
+                    : agent?.managesScope === true &&
+                        secret.scopeId !== agent.scopeId &&
+                        isWithin(all, agent.scopeId, secret.scopeId)
+                      ? "You can pass this secret on to agents in your managed tree."
+                      : undefined,
                 }),
               )
               .join("\n\n"),
@@ -158,7 +163,7 @@ export function createSecretsExtensions(
   const listAll = defineTool({
     name: "list_all_secrets",
     description:
-      "List the secrets of your scope and the scopes below it: key, scope, description, whether the user has entered a value, and the agents they are granted to. Also lists the secrets of the scopes above yours, which you can read but not change. Never returns values.",
+      "List the secrets of your scope and the scopes below it: key, scope, description, whether the user has entered a value, and the agents they are granted to. Also lists the secrets of the scopes above yours, which you may pass on within your managed tree if granted to you, but cannot otherwise change. Never returns values.",
     parameters: Type.Object({}),
     replay: "safe",
     execute: async (_args, api, context) => {
@@ -191,7 +196,9 @@ export function createSecretsExtensions(
                 return describe(secret, slugs, {
                   withAgents: true,
                   note: above.includes(secret.scopeId)
-                    ? "Read-only: it belongs to a scope above yours."
+                    ? secret.agentIds.includes(agent.id)
+                      ? "You can pass this secret on within your managed tree."
+                      : "Read-only: not granted to you."
                     : shadows
                       ? "Shadows a secret with the same key in a scope above."
                       : undefined,
@@ -273,6 +280,7 @@ export function createSecretsExtensions(
         key: args.key,
         description: args.description?.trim(),
         agentIds: ids,
+        granter: { agentId: agent.id },
       });
       if (declared.isErr()) return secretFailure(declared.error);
       const secret = declared.value;
@@ -287,8 +295,8 @@ export function createSecretsExtensions(
       name,
       description:
         name === "grant_secret"
-          ? "Grant a secret to an agent, so its commands can use it. The agent must be in the secret's scope or below it."
-          : "Revoke an agent's grant of a secret. Its next command can no longer use it.",
+          ? "Grant a secret to an agent, so its commands can use it. The agent must be in your managed tree and in the secret's scope or below it. You may pass on a secret from a scope above yours only if it is granted to you."
+          : "Revoke all grant sources of this secret for the named agent, including grants made by others. Its next command can no longer use it. Recursive cleanup removes unsupported passed-on grants, but preserves downstream agents supported by independent grants.",
       parameters: Type.Object({
         key: keyParameter,
         agent: Type.String({
@@ -338,8 +346,16 @@ export function createSecretsExtensions(
         }
         if (secret.isErr()) return secretFailure(secret.error);
         const all = await scopes().list();
-        if (!isWithin(all, secret.value.scopeId, agent.scopeId)) {
-          return outsideScope;
+        const inherited =
+          isWithin(all, agent.scopeId, secret.value.scopeId) &&
+          secret.value.scopeId !== agent.scopeId;
+        if (
+          !isWithin(all, secret.value.scopeId, agent.scopeId) &&
+          !(inherited && secret.value.agentIds.includes(agent.id))
+        ) {
+          return failure(
+            "You may pass on a secret from a scope above yours only if that exact secret is granted to you.",
+          );
         }
         if (!isWithin(all, target.value.scopeId, agent.scopeId)) {
           return failure(
@@ -348,10 +364,16 @@ export function createSecretsExtensions(
         }
         const changed =
           name === "grant_secret"
-            ? await secrets().grant(secret.value.id, target.value.id)
-            : await secrets().revoke(secret.value.id, target.value.id);
+            ? await secrets().grant(secret.value.id, target.value.id, {
+                agentId: agent.id,
+              })
+            : await secrets().revoke(secret.value.id, target.value.id, {
+                agentId: agent.id,
+              });
         return changed.isOk()
-          ? text(describe(changed.value, scopeSlugs(all), { withAgents: true }))
+          ? text(
+              `${describe(changed.value, scopeSlugs(all), { withAgents: true })}${name === "revoke_secret" ? `\nRemoved ${String(secret.value.grants.length - changed.value.grants.length)} grants, including passed-on grants.` : ""}`,
+            )
           : secretFailure(changed.error);
       },
     });
@@ -371,7 +393,7 @@ export function createSecretsExtensions(
   const manageUsage = section(
     "secrets-manage",
     () =>
-      "As an agent that manages a scope, you manage the secrets of your scope and the scopes below it: list them with list_all_secrets, declare them with declare_secret, and grant or revoke them for agents with grant_secret and revoke_secret. A secret can be granted only to agents in its scope or below. Grant a secret only to the agents that need it.",
+      "As an agent that manages a scope, you manage the secrets of your scope and the scopes below it: list them with list_all_secrets, declare them with declare_secret, and grant or revoke them for agents with grant_secret and revoke_secret. A secret can be granted only to agents in its scope or below. You may also pass on a secret from a scope above yours if that exact secret is granted to you, only within your managed tree. Losing your grant removes unsupported grants passed on from it recursively. A direct revoke removes all sources for the named recipient, including grants made by others. Independent grants protect downstream recipients during recursive cleanup, not the directly revoked recipient. Grant a secret only to the agents that need it.",
   );
 
   const bashWrap = (tool: ToolRegistration): ToolRegistration => {
@@ -541,6 +563,10 @@ function describe(
           `Granted to: ${secret.agentAddresses.length === 0 ? "no agent" : secret.agentAddresses.map((address) => `#${address}`).join(", ")}`,
         ]
       : []),
+    ...secret.grants.map(
+      (grant) =>
+        `Grant to ${secret.agentAddresses[secret.agentIds.indexOf(grant.agentId)] ?? grant.agentId}: ${grant.grantedByName === null ? "made before grants were recorded" : `by ${grant.grantedByName}${grant.grantedByAgentId === null ? " (person)" : " (agent)"}`}${grant.grantedAt === null ? "" : ` on ${grant.grantedAt.toISOString()}`}`,
+    ),
     ...(options.note === undefined ? [] : [options.note]),
   ].join("\n");
 }
@@ -560,6 +586,10 @@ function resolveText(error: SecretResolveError): string {
 
 function secretFailure(error: SecretError): ToolExecutionResult {
   switch (error.type) {
+    case "GRANT_FORBIDDEN":
+      return failure(
+        "You may grant or revoke secrets only within your managed tree. A secret from a scope above yours must be granted to you first.",
+      );
     case "SECRET_NOT_FOUND":
       return failure(
         "No secret has that key in that scope. Use list_all_secrets to see the keys.",

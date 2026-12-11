@@ -16,6 +16,10 @@ const fake = vi.hoisted(() => ({
   },
 }));
 
+vi.mock("@tanstack/react-router", () => ({
+  Link: ({ children }: { children: ReactNode }) => <span>{children}</span>,
+}));
+
 vi.mock("@/lib/orpc", () => ({
   client: fake.client,
   orpc: createTanstackQueryUtils(fake.client as never),
@@ -73,6 +77,7 @@ const secret: SecretDto = {
   description: "GitHub token",
   valueSetAt: null,
   agentIds: [ann.id],
+  grants: [],
   triggerNames: [],
   createdAt: new Date(),
 };
@@ -131,6 +136,53 @@ describe("SecretDialog", () => {
     expect(fake.client.secrets.update.mock.calls[1]?.[0]).toMatchObject({
       grant: [bob.id],
       revoke: [ann.id],
+    });
+  });
+
+  it("shows grant provenance and previews recursive removal without removing independent access", async () => {
+    const user = userEvent.setup();
+    const provenance = {
+      grantedByAgentId: null,
+      grantedByUserId: "alex",
+      grantedByName: "Alex",
+      grantedAt: new Date("2026-12-01T12:00:00Z"),
+      delegated: false,
+    };
+    const grants = [
+      { ...provenance, id: "one", agentId: ann.id },
+      {
+        ...provenance,
+        id: "two",
+        agentId: bob.id,
+        grantedByAgentId: ann.id,
+        grantedByUserId: null,
+        delegated: true,
+      },
+      { ...provenance, id: "three", agentId: bob.id },
+    ];
+    renderWithProviders(
+      <SecretDialog
+        secret={{ ...secret, agentIds: [ann.id, bob.id], grants }}
+        agents={[ann, bob]}
+        scopes={scopes}
+        onSaved={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+    expect(screen.getAllByText(/Granted by/)).toHaveLength(3);
+    expect(screen.getByText("Passed on: 1 grant")).toBeInTheDocument();
+    await user.click(screen.getByRole("checkbox", { name: "Ann" }));
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Saving also removes 1 passed-on grant.",
+    );
+    expect(screen.getByRole("checkbox", { name: "Bob" })).toBeChecked();
+    await user.click(screen.getByRole("button", { name: "Save secret" }));
+    await waitFor(() => {
+      expect(fake.client.secrets.update).toHaveBeenCalled();
+    });
+    expect(fake.client.secrets.update.mock.calls[0]?.[0]).toMatchObject({
+      revoke: [ann.id],
+      grant: [],
     });
   });
 

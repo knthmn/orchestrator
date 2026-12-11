@@ -25,9 +25,18 @@ Secrets are credentials, such as API tokens, that agents use in their commands. 
 - **Setting values:** every agent can set the value of a secret of its own scope with `set_secret_value`, for example a token or signing secret a service gave it. An unknown key is created in its scope. People enter and replace any value in Settings.
 - **Shadowing:** an agent that does not manage its scope cannot create a key that a scope above already has, with `set_secret_value` or as a trigger's signing secret. The new key would shadow the inherited secret for the whole scope. When a managing agent shadows one, the tool result says so.
 - **Managing agents:** an agent that manages its scope manages the secrets of its scope and the scopes below, without your approval:
-  - `list_all_secrets` lists them, shows the secrets above its scope read-only, and marks a secret that shadows one above.
+  - `list_all_secrets` lists them, marks which secrets above its scope it holds and can pass on, and marks a secret that shadows one above.
   - `declare_secret` declares a secret. `grant_secret` and `revoke_secret` grant and revoke it for agents of its scope and below.
   - `declare_secret` and `grant_secret` take an optional scope slug. Without one, `grant_secret` refuses a key that more than one visible scope has.
+
+## Passing on grants
+
+- A manager may grant or revoke a secret from a scope above its own only if it holds a grant on that exact secret, and only for agents in its managed tree. A same-key grant in another scope is not enough. The manager still cannot use secrets below its scope.
+- Each grant records its issuing agent or person and time. Settings shows this beside the recipient in the secret's edit dialog; agent tools also show the record. Grants made before records were introduced have no issuer or time.
+- **Direct revoke:** `revoke_secret` removes all grant sources for the named recipient, including grants made by other managers or people. Unchecking an agent in Settings does the same.
+- **Recursive cleanup:** losing a recipient's access removes unsupported grants it passed on. An independent grant to a downstream recipient preserves that recipient's access and the grants it passed on. Delegation cycles cannot preserve access without an independent source.
+- Revocation and moving an agent or secret out of reach remove unsupported passed-on grants. Deleting a secret removes all its grants. Settings previews the cascade before saving; `revoke_secret` reports the number removed.
+- Archiving a manager or removing its Manages scope capability keeps its issued grants. Grants a manager made of its own scope's secrets or those below are independent of any grant it holds.
 
 ## How values reach commands
 

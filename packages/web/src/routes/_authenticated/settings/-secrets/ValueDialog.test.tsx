@@ -28,6 +28,7 @@ const secret: SecretDto = {
   description: "GitHub token",
   valueSetAt: null,
   agentIds: [],
+  grants: [],
   triggerNames: [],
   createdAt: new Date(),
 };

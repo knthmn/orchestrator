@@ -230,6 +230,12 @@ describe("secrets extension", () => {
     script.set("grant", [
       { name: "grant_secret", arguments: { key: "npm", agent: dev.address } },
     ]);
+    script.set("declare duplicate", [
+      {
+        name: "declare_secret",
+        arguments: { key: "npm", agents: [dev.address, `#${dev.address}`] },
+      },
+    ]);
     script.set("revoke", [
       {
         name: "revoke_secret",
@@ -240,6 +246,7 @@ describe("secrets extension", () => {
 
     await ask(cradle, lead.id, "declare");
     await ask(cradle, lead.id, "grant");
+    await ask(cradle, lead.id, "declare duplicate");
     await ask(cradle, lead.id, "revoke");
     await ask(cradle, lead.id, "list");
 
@@ -376,6 +383,70 @@ describe("secrets extension", () => {
       "It shadows the secret deploy of the scope @organization",
     );
     expect((await cradle.secrets.find(web.id, "deploy")).isOk()).toBe(true);
+  });
+
+  it("lets a project manager pass on a root secret and reports recursive revocation", async () => {
+    const cradle = newProcess();
+    const lead = await rootDefaultAgent(cradle);
+    const team = (
+      await cradle.scopes.create({
+        parentId: lead.scopeId,
+        name: "Delegation Team",
+      })
+    )._unsafeUnwrap();
+    const createAgent = async (name: string) =>
+      (
+        await cradle.agents.create({
+          name,
+          role: "",
+          instructions: "",
+          tier: "medium",
+          scopeId: team.id,
+        })
+      )._unsafeUnwrap();
+    const manager = await createAgent("Project Manager");
+    const worker = await createAgent("Project Worker");
+    await cradle.agents.setManagesScope(manager.id, true);
+    const secret = (
+      await cradle.secrets.create({
+        key: "shared",
+        description: "Shared root token",
+        agentIds: [manager.id],
+      })
+    )._unsafeUnwrap();
+    script.set("pass on", [
+      {
+        name: "grant_secret",
+        arguments: {
+          key: "shared",
+          agent: worker.address,
+          scope: "organization",
+        },
+      },
+    ]);
+    script.set("my grants", [{ name: "list_secrets", arguments: {} }]);
+    script.set("remove manager grant", [
+      {
+        name: "revoke_secret",
+        arguments: {
+          key: "shared",
+          agent: manager.address,
+          scope: "organization",
+        },
+      },
+    ]);
+    await ask(cradle, manager.id, "pass on");
+    expect(
+      (await cradle.secrets.get(secret.id))._unsafeUnwrap().agentIds,
+    ).toContain(worker.id);
+    await ask(cradle, manager.id, "my grants");
+    expect(toolResults.at(-1)).toContain("You can pass this secret on");
+    expect(toolResults.at(-1)).toContain("Project Manager (agent)");
+    await ask(cradle, lead.id, "remove manager grant");
+    expect(toolResults.at(-1)).toContain("Removed 2 grants");
+    expect(
+      (await cradle.secrets.get(secret.id))._unsafeUnwrap().agentIds,
+    ).toEqual([]);
   });
 
   it("grants secrets only to agents in the scopes the caller manages", async () => {

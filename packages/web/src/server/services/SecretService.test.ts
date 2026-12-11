@@ -4,6 +4,7 @@ import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 
 import { agentTable } from "@/server/database/agent.schema";
+import { userTable } from "@/server/database/auth.schema";
 import { secretAgentTable, secretTable } from "@/server/database/secret.schema";
 import { CredentialCipher } from "@/server/models/CredentialCipher";
 import { SecretService } from "@/server/services/SecretService";
@@ -47,6 +48,294 @@ describe("SecretService", () => {
     if (row === undefined) throw new Error("No agent");
     return row;
   }
+
+  it("passes on exact inherited grants and preserves independent sources through recursive revocation", async () => {
+    const { secrets, database } = getContainer().cradle;
+    const root = await newAgent("Root");
+    const project = await newScope("Project");
+    const child = await newScope("Child", project.id);
+    const manager = await newAgent("Manager", project.id);
+    const deputy = await newAgent("Deputy", child.id);
+    const worker = await newAgent("Worker", child.id);
+    await database
+      .update(agentTable)
+      .set({ managesScope: true })
+      .where(eq(agentTable.id, manager.id));
+    await database
+      .update(agentTable)
+      .set({ managesScope: true })
+      .where(eq(agentTable.id, deputy.id));
+    const secret = (
+      await secrets.create({
+        key: "token",
+        description: "",
+        agentIds: [manager.id],
+      })
+    )._unsafeUnwrap();
+    expect(
+      (
+        await secrets.grant(secret.id, deputy.id, { agentId: manager.id })
+      ).isOk(),
+    ).toBe(true);
+    expect(
+      (
+        await secrets.grant(secret.id, worker.id, { agentId: deputy.id })
+      ).isOk(),
+    ).toBe(true);
+    await secrets.grant(secret.id, worker.id);
+    const revoked = (
+      await secrets.revoke(secret.id, manager.id, { agentId: root.id })
+    ).isErr();
+    expect(revoked).toBe(true);
+    const after = (await secrets.revoke(secret.id, manager.id))._unsafeUnwrap();
+    expect(after.agentIds).toEqual([worker.id]);
+    expect(after.grants).toHaveLength(1);
+    expect(after.grants[0]?.delegated).toBe(false);
+  });
+
+  it("requires the exact inherited grant and confines delegation to the manager's tree", async () => {
+    const { secrets, database } = getContainer().cradle;
+    const project = await newScope("Project");
+    const other = await newScope("Other");
+    const manager = await newAgent("Manager", project.id);
+    const worker = await newAgent("Worker", project.id);
+    const outsider = await newAgent("Outsider", other.id);
+    await database
+      .update(agentTable)
+      .set({ managesScope: true })
+      .where(eq(agentTable.id, manager.id));
+    const inherited = (
+      await secrets.create({ key: "token", description: "", agentIds: [] })
+    )._unsafeUnwrap();
+    await secrets.create({
+      scopeId: project.id,
+      key: "token",
+      description: "",
+      agentIds: [manager.id],
+    });
+    expect(
+      (
+        await secrets.grant(inherited.id, worker.id, { agentId: manager.id })
+      )._unsafeUnwrapErr().type,
+    ).toBe("GRANT_FORBIDDEN");
+    await secrets.grant(inherited.id, manager.id);
+    expect(
+      (
+        await secrets.grant(inherited.id, outsider.id, { agentId: manager.id })
+      )._unsafeUnwrapErr().type,
+    ).toBe("GRANT_FORBIDDEN");
+    const passed = (
+      await secrets.grant(inherited.id, worker.id, { agentId: manager.id })
+    )._unsafeUnwrap();
+    expect(
+      passed.grants.find((grant) => grant.agentId === worker.id),
+    ).toMatchObject({
+      grantedByAgentId: manager.id,
+      grantedByName: "Manager",
+      delegated: true,
+    });
+  });
+
+  it("prunes passed-on grants after moving the secret out of the issuer's reach", async () => {
+    const { secrets, database } = getContainer().cradle;
+    const project = await newScope("Project");
+    const child = await newScope("Child", project.id);
+    const manager = await newAgent("Manager", project.id);
+    const worker = await newAgent("Worker", child.id);
+    await database
+      .update(agentTable)
+      .set({ managesScope: true })
+      .where(eq(agentTable.id, manager.id));
+    const secret = (
+      await secrets.create({
+        key: "token",
+        description: "",
+        agentIds: [manager.id],
+      })
+    )._unsafeUnwrap();
+    await secrets.grant(secret.id, worker.id, { agentId: manager.id });
+    const moved = (await secrets.move(secret.id, child.id))._unsafeUnwrap();
+    expect(moved.agentIds).toEqual([]);
+    expect(moved.grants).toEqual([]);
+  });
+
+  it("keeps issued grants after archiving or removing management authority", async () => {
+    const { secrets, database } = getContainer().cradle;
+    const project = await newScope("Project");
+    const manager = await newAgent("Manager", project.id);
+    const worker = await newAgent("Worker", project.id);
+    await database
+      .update(agentTable)
+      .set({ managesScope: true })
+      .where(eq(agentTable.id, manager.id));
+    const secret = (
+      await secrets.create({
+        key: "token",
+        description: "",
+        agentIds: [manager.id],
+      })
+    )._unsafeUnwrap();
+    await secrets.grant(secret.id, worker.id, { agentId: manager.id });
+    await database
+      .update(agentTable)
+      .set({ managesScope: false, archivedAt: new Date() })
+      .where(eq(agentTable.id, manager.id));
+    expect(
+      (await secrets.get(secret.id))._unsafeUnwrap().agentIds,
+    ).toHaveLength(2);
+  });
+
+  it("restricts deletion of issuing agents and people without deleting their issued grants", async () => {
+    const { secrets, database } = getContainer().cradle;
+    const manager = await newAgent("Manager");
+    const worker = await newAgent("Worker");
+    await database
+      .update(agentTable)
+      .set({ managesScope: true })
+      .where(eq(agentTable.id, manager.id));
+    await database.insert(userTable).values({
+      id: "issuer",
+      name: "Alex",
+      email: "alex@example.com",
+      emailVerified: true,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+    const secret = (
+      await secrets.create({
+        key: "token",
+        description: "",
+        agentIds: [worker.id],
+        granter: { userId: "issuer", name: "Alex" },
+      })
+    )._unsafeUnwrap();
+    await secrets.grant(secret.id, worker.id, { agentId: manager.id });
+    await expect(
+      database.delete(agentTable).where(eq(agentTable.id, manager.id)),
+    ).rejects.toThrow();
+    await expect(
+      database.delete(userTable).where(eq(userTable.id, "issuer")),
+    ).rejects.toThrow();
+    expect((await secrets.get(secret.id))._unsafeUnwrap().grants).toHaveLength(
+      2,
+    );
+  });
+
+  it("prunes downstream grants when the issuing agent moves out of reach", async () => {
+    const { secrets, database } = getContainer().cradle;
+    const project = await newScope("Project");
+    const child = await newScope("Child", project.id);
+    const sibling = await newScope("Sibling");
+    const manager = await newAgent("Manager", child.id);
+    const worker = await newAgent("Worker", child.id);
+    await database
+      .update(agentTable)
+      .set({ managesScope: true })
+      .where(eq(agentTable.id, manager.id));
+    const secret = (
+      await secrets.create({
+        scopeId: child.id,
+        key: "token",
+        description: "",
+        agentIds: [manager.id],
+      })
+    )._unsafeUnwrap();
+    await secrets.grant(secret.id, worker.id, { agentId: manager.id });
+    const inheritedSecret = (
+      await secrets.create({
+        scopeId: project.id,
+        key: "shared",
+        description: "",
+        agentIds: [manager.id],
+      })
+    )._unsafeUnwrap();
+    await secrets.grant(inheritedSecret.id, worker.id, { agentId: manager.id });
+    await database.transaction(async (tx) => {
+      await tx
+        .update(agentTable)
+        .set({ scopeId: sibling.id })
+        .where(eq(agentTable.id, manager.id));
+      await secrets.pruneAgentGrants(
+        tx,
+        manager.id,
+        await getContainer().cradle.scopes.ancestorIds(sibling.id),
+      );
+    });
+    expect(
+      (await secrets.get(inheritedSecret.id))._unsafeUnwrap().agentIds,
+    ).toEqual([]);
+    expect((await secrets.get(secret.id))._unsafeUnwrap().agentIds).toEqual([
+      worker.id,
+    ]);
+  });
+
+  it("promotes delegated grants to independent grants when regranted with own-scope authority", async () => {
+    const { secrets, database } = getContainer().cradle;
+    const project = await newScope("Project");
+    const manager = await newAgent("Manager", project.id);
+    const worker = await newAgent("Worker", project.id);
+    const deputy = await newAgent("Deputy", project.id);
+    await database
+      .update(agentTable)
+      .set({ managesScope: true })
+      .where(eq(agentTable.id, manager.id));
+    const secret = (
+      await secrets.create({
+        key: "token",
+        description: "",
+        agentIds: [manager.id],
+      })
+    )._unsafeUnwrap();
+    await secrets.grant(secret.id, worker.id, { agentId: manager.id });
+    await secrets.grant(secret.id, deputy.id, { agentId: manager.id });
+    await secrets.move(secret.id, project.id);
+    await secrets.grant(secret.id, worker.id, { agentId: manager.id });
+    await secrets.declare({
+      scopeId: project.id,
+      key: "token",
+      description: undefined,
+      agentIds: [deputy.id],
+      granter: { agentId: manager.id },
+    });
+    const revoked = (
+      await secrets.revoke(secret.id, manager.id)
+    )._unsafeUnwrap();
+    expect(revoked.agentIds.toSorted()).toEqual(
+      [worker.id, deputy.id].toSorted(),
+    );
+    expect(revoked.grants.every((grant) => !grant.delegated)).toBe(true);
+    await secrets.move(
+      secret.id,
+      (await getContainer().cradle.scopes.root()).id,
+    );
+    await secrets.grant(secret.id, manager.id);
+    await secrets.grant(secret.id, worker.id, { agentId: manager.id });
+    expect(
+      (await secrets.revoke(secret.id, manager.id))
+        ._unsafeUnwrap()
+        .agentIds.toSorted(),
+    ).toEqual([worker.id, deputy.id].toSorted());
+  });
+
+  it("deduplicates recipients in updates and repeated declarations", async () => {
+    const { secrets } = getContainer().cradle;
+    const worker = await newAgent("Worker");
+    const secret = (
+      await secrets.create({ key: "token", description: "", agentIds: [] })
+    )._unsafeUnwrap();
+    const updated = (
+      await secrets.update(secret.id, { grant: [worker.id, worker.id] })
+    )._unsafeUnwrap();
+    expect(updated.grants).toHaveLength(1);
+    const declared = (
+      await secrets.declare({
+        key: "token",
+        description: undefined,
+        agentIds: [worker.id, worker.id],
+      })
+    )._unsafeUnwrap();
+    expect(declared.grants).toHaveLength(1);
+  });
 
   it("creates secrets with grants and never returns or stores the plain value", async () => {
     const { secrets, database } = getContainer().cradle;

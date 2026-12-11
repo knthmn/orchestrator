@@ -1,15 +1,30 @@
 import { randomUUID } from "node:crypto";
 
 import { call } from "@orpc/server";
-import { describe, expect, it } from "vite-plus/test";
+import { beforeEach, describe, expect, it } from "vite-plus/test";
 
 import type { Cradle } from "@/server/cradle";
 import { agentTable } from "@/server/database/agent.schema";
+import { userTable } from "@/server/database/auth.schema";
 import { secretsRouter as router } from "@/server/endpoints/secrets.router";
 import { useTestDependencies } from "@/server/testUtils";
 
 describe("secrets router", () => {
   const { getContainer } = useTestDependencies();
+
+  beforeEach(async () => {
+    await getContainer()
+      .cradle.database.insert(userTable)
+      .values({
+        id: "user-1",
+        name: "Ann",
+        email: "a@x.y",
+        emailVerified: true,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      })
+      .onConflictDoNothing();
+  });
 
   const context = (signedIn = true) => {
     const container = getContainer();
@@ -56,7 +71,7 @@ describe("secrets router", () => {
     );
     await call(
       router.update,
-      { secretId: created.id, grant: [agentId] },
+      { secretId: created.id, grant: [agentId, agentId] },
       context(),
     );
     const set = await call(
