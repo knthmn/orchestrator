@@ -5,6 +5,8 @@ import {
   ExternalIdentityDto,
   ExternalIdentityInput,
   ExternalIdentityRef,
+  IntegrationConfigHistoryInput,
+  IntegrationConfigHistoryPage,
   IntegrationCreateInput,
   IntegrationDto,
   IntegrationKindDto,
@@ -24,6 +26,8 @@ const editErrors = {
   SECRET_NOT_FOUND: { status: 400, data: z.object({ key: z.string() }) },
   AGENT_NOT_FOUND: { status: 404 },
   AGENT_OUTSIDE_SCOPE: { status: 400 },
+  SETTINGS_FORBIDDEN: { status: 403 },
+  INTEGRATION_CHANGED: { status: 409 },
   CONFIG_INVALID: { status: 400, data: ConfigProblem },
 };
 
@@ -45,6 +49,15 @@ export const integrationsRouter = {
     .handler(async ({ context }) => ({
       integrations: await context.cradle.integrations.list(sharedEnv.ORIGIN),
     })),
+  configHistory: authenticatedProcedure
+    .input(IntegrationConfigHistoryInput)
+    .output(IntegrationConfigHistoryPage)
+    .handler(async ({ context, input }) =>
+      context.cradle.integrations.configHistory(
+        input.integrationId,
+        input.beforeId,
+      ),
+    ),
   kinds: authenticatedProcedure
     .output(z.object({ kinds: z.array(IntegrationKindDto) }))
     .handler(({ context }) => ({
@@ -62,7 +75,7 @@ export const integrationsRouter = {
     .output(IntegrationRef)
     .handler(async ({ context, input, errors }) => ({
       integrationId: unwrapOrThrowORPC(
-        await context.cradle.integrations.create(input),
+        await context.cradle.integrations.create(input, context.user),
         errors,
       ).id,
     })),
@@ -71,7 +84,11 @@ export const integrationsRouter = {
     .input(IntegrationUpdateInput)
     .handler(async ({ context, input, errors }) => {
       unwrapOrThrowORPC(
-        await context.cradle.integrations.update(input.integrationId, input),
+        await context.cradle.integrations.update(
+          input.integrationId,
+          input,
+          context.user,
+        ),
         errors,
       );
     }),

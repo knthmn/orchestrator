@@ -46,18 +46,39 @@ const ConfigColumnDto = z.object({
   description: z.string(),
 });
 
+const ConfigRows = z.array(
+  z.object({
+    values: z.record(z.string(), z.string()),
+    labels: z.record(z.string(), z.string()),
+  }),
+);
+
+export const IntegrationConfigChangeDto = z.object({
+  id: z.string(),
+  changedAt: z.date(),
+  actor: z.object({
+    type: z.enum(["agent", "person"]),
+    id: z.string(),
+    name: z.string(),
+    linkable: z.boolean(),
+  }),
+  field: z.string(),
+  label: z.string(),
+  columns: z.array(z.string()),
+  before: ConfigRows,
+  after: ConfigRows,
+});
+export type IntegrationConfigChangeDto = z.infer<
+  typeof IntegrationConfigChangeDto
+>;
+
 export const ConfigFieldDto = z.object({
   name: z.string(),
   label: z.string(),
   description: z.string(),
   columns: z.array(ConfigColumnDto),
   maxRows: z.number(),
-  rows: z.array(
-    z.object({
-      values: z.record(z.string(), z.string()),
-      labels: z.record(z.string(), z.string()),
-    }),
-  ),
+  rows: ConfigRows,
 });
 export type ConfigFieldDto = z.infer<typeof ConfigFieldDto>;
 
@@ -101,6 +122,8 @@ export const IntegrationDto = z.object({
   signingSecretIgnoredAt: z.date().nullable(),
   allowUnknownSenders: z.boolean(),
   configFields: z.array(ConfigFieldDto),
+  configRevision: z.string(),
+  hasConfigChanges: z.boolean(),
   scopeObjects: z.array(
     z.object({
       objectRef: z.string(),
@@ -160,10 +183,24 @@ export const IntegrationCreateInput = z.object({
 });
 export type IntegrationCreateInput = z.infer<typeof IntegrationCreateInput>;
 
+export const IntegrationConfigHistoryInput = z.object({
+  integrationId: z.uuid(),
+  beforeId: z.uuid().optional(),
+});
+
+export const IntegrationConfigHistoryPage = z.object({
+  changes: z.array(IntegrationConfigChangeDto),
+  nextBeforeId: z.uuid().nullable(),
+});
+export type IntegrationConfigHistoryPage = z.infer<
+  typeof IntegrationConfigHistoryPage
+>;
+
 export const IntegrationUpdateInput = z.object({
   integrationId: z.uuid(),
   credentialKey: SecretKeyChoice.optional(),
   signingSecretKey: SecretKeyChoice.optional(),
   config: ConfigInput.optional(),
+  expectedConfigRevision: z.string().length(64).optional(),
 });
 export type IntegrationUpdateInput = z.infer<typeof IntegrationUpdateInput>;

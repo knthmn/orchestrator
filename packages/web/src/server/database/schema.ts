@@ -24,6 +24,7 @@ import {
 } from "./durable.schema";
 import {
   externalIdentityTable,
+  integrationConfigChangeTable,
   integrationObjectTable,
   integrationTable,
 } from "./integration.schema";
@@ -82,6 +83,7 @@ export const schema = {
   triggerRun: triggerRunTable,
   skill: skillTable,
   integration: integrationTable,
+  integrationConfigChange: integrationConfigChangeTable,
   integrationObject: integrationObjectTable,
   externalIdentity: externalIdentityTable,
   webhook: webhookTable,

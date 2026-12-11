@@ -85,6 +85,7 @@ export function IntegrationDialog({
     initialConfig(integration?.configFields ?? []),
   );
   const [config, setConfig] = useState(initial);
+  const [expectedConfigRevision] = useState(integration?.configRevision);
   const name = kind?.name ?? kindName;
   const visibleScopes = ancestorIds(scopes, scopeId);
   const keys = [
@@ -104,7 +105,16 @@ export function IntegrationDialog({
     orpc.integrations.create.mutationOptions({ onSuccess }),
   );
   const update = useMutation(
-    orpc.integrations.update.mutationOptions({ onSuccess }),
+    orpc.integrations.update.mutationOptions({
+      onSuccess,
+      onError: async (error) => {
+        if (isDefinedError(error) && error.code === "INTEGRATION_CHANGED") {
+          await queryClient.invalidateQueries({
+            queryKey: orpc.integrations.list.key(),
+          });
+        }
+      },
+    }),
   );
   const save = integration === undefined ? create : update;
   const missingKey =
@@ -123,6 +133,10 @@ export function IntegrationDialog({
     missingKey === undefined
       ? undefined
       : t`The secret ${missingKey} does not belong to this scope or a scope above it. Choose another secret.`;
+  const staleConfig =
+    save.isError &&
+    isDefinedError(save.error) &&
+    save.error.code === "INTEGRATION_CHANGED";
   const configProblem =
     save.isError &&
     isDefinedError(save.error) &&
@@ -144,17 +158,20 @@ export function IntegrationDialog({
   );
   const error = noKind
     ? t`Choose a service.`
-    : configProblem !== undefined
-      ? problemField === undefined
-        ? configProblem.message
-        : problemRowKey === undefined
-          ? t`Check ${fieldLabel}.`
-          : t`Check entry ${entryNumber} of ${fieldLabel}.`
-      : save.isError && missingKey === undefined
-        ? isDefinedError(save.error) && save.error.code === "INTEGRATION_EXISTS"
-          ? t`This scope already has a ${name} integration.`
-          : t`The integration could not be saved. Try again.`
-        : undefined;
+    : staleConfig
+      ? t`The integration changed while you were editing. Close and reopen it to load the latest settings.`
+      : configProblem !== undefined
+        ? problemField === undefined
+          ? configProblem.message
+          : problemRowKey === undefined
+            ? t`Check ${fieldLabel}.`
+            : t`Check entry ${entryNumber} of ${fieldLabel}.`
+        : save.isError && missingKey === undefined
+          ? isDefinedError(save.error) &&
+            save.error.code === "INTEGRATION_EXISTS"
+            ? t`This scope already has a ${name} integration.`
+            : t`The integration could not be saved. Try again.`
+          : undefined;
   const signing = kind?.signingSecretDescription ?? null;
 
   const submit = () => {
@@ -178,6 +195,9 @@ export function IntegrationDialog({
     } else {
       update.mutate({
         integrationId: integration.id,
+        ...(changed && expectedConfigRevision !== undefined
+          ? { expectedConfigRevision }
+          : {}),
         credentialKey: credentialKey || null,
         signingSecretKey: signingKey,
         ...configChange,

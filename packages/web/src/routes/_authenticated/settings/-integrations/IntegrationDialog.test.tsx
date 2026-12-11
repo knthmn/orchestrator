@@ -13,10 +13,16 @@ import type {
 } from "@/definitions/integration.defn";
 import type { ScopeDto } from "@/definitions/scope.defn";
 import type { SecretDto } from "@/definitions/secret.defn";
+import { orpc } from "@/lib/orpc";
 
 const fake = vi.hoisted(() => ({
   client: {
-    integrations: { create: vi.fn(), update: vi.fn(), delete: vi.fn() },
+    integrations: {
+      create: vi.fn(),
+      update: vi.fn(),
+      delete: vi.fn(),
+      list: vi.fn(),
+    },
   },
 }));
 
@@ -28,10 +34,12 @@ vi.mock("@/lib/orpc", () => ({
 const { IntegrationDialog } = await import("./IntegrationDialog");
 const { DeleteIntegrationDialog } = await import("./DeleteIntegrationDialog");
 
-function renderWithProviders(node: ReactNode) {
-  const queryClient = new QueryClient({
+function renderWithProviders(
+  node: ReactNode,
+  queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
+  }),
+) {
   return render(
     <QueryClientProvider client={queryClient}>
       <ComponentTestingProvider>{node}</ComponentTestingProvider>
@@ -398,6 +406,7 @@ describe("IntegrationDialog", () => {
         integration={{
           ...({
             id: "i1",
+            configRevision: "a".repeat(64),
             scopeId: ROOT_ID,
             kindName: "Plain",
             credential: { key: "org-token", scopeId: ROOT_ID, valueSet: true },
@@ -439,6 +448,89 @@ describe("IntegrationDialog", () => {
     );
     expect(fake.client.integrations.update.mock.calls[0]?.[0]).toMatchObject({
       config: { parentRelations: [{ database: "db-9", property: "Projects" }] },
+      expectedConfigRevision: "a".repeat(64),
+    });
+  });
+
+  it("keeps the draft after a stale settings conflict and refreshes the revision for reopening", async () => {
+    const user = userEvent.setup();
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+    });
+    const snapshot = (
+      value: string,
+      configRevision: string,
+    ): IntegrationDto => ({
+      ...({
+        id: "i1",
+        scopeId: ROOT_ID,
+        kind: "plain",
+        kindName: "Plain",
+        credential: null,
+        signingSecret: null,
+      } as IntegrationDto),
+      configRevision,
+      configFields: [
+        {
+          name: "routes",
+          label: "Routes",
+          description: "Allowed routes",
+          maxRows: 5,
+          columns: [
+            { name: "value", label: "Value", description: "Route value" },
+          ],
+          rows: [{ values: { value }, labels: { value } }],
+        },
+      ],
+    });
+    const oldRevision = "a".repeat(64);
+    const newRevision = "b".repeat(64);
+    const old = snapshot("original", oldRevision);
+    const fresh = snapshot("manager edit", newRevision);
+    const list = orpc.integrations.list.queryOptions();
+    queryClient.setQueryData(list.queryKey, { integrations: [old] });
+    fake.client.integrations.list.mockResolvedValue({ integrations: [fresh] });
+    fake.client.integrations.update
+      .mockRejectedValueOnce(
+        new ORPCError("INTEGRATION_CHANGED", { defined: true, status: 409 }),
+      )
+      .mockResolvedValueOnce(undefined);
+    const open = (integration: IntegrationDto) =>
+      renderWithProviders(
+        <IntegrationDialog
+          integration={integration}
+          kinds={kinds}
+          scopes={scopes}
+          secrets={[]}
+          onSaved={vi.fn()}
+          onClose={vi.fn()}
+        />,
+        queryClient,
+      );
+    const dialog = open(old);
+    const value = screen.getByLabelText("Value, entry 1");
+    await user.clear(value);
+    await user.type(value, "unsaved draft");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Close and reopen it",
+    );
+    expect(value).toHaveValue("unsaved draft");
+    dialog.unmount();
+
+    const refreshed = await queryClient.query(list);
+    expect(refreshed.integrations[0]?.configRevision).toBe(newRevision);
+    open(refreshed.integrations[0] ?? old);
+    const reopened = screen.getByLabelText("Value, entry 1");
+    expect(reopened).toHaveValue("manager edit");
+    await user.clear(reopened);
+    await user.type(reopened, "my edit");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => {
+      expect(fake.client.integrations.update.mock.calls[1]?.[0]).toMatchObject({
+        expectedConfigRevision: newRevision,
+        config: { routes: [{ value: "my edit" }] },
+      });
     });
   });
 

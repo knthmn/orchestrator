@@ -9,6 +9,7 @@ import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { ComponentTestingProvider } from "@/components/testUtils";
 import type {
   ExternalIdentityDto,
+  IntegrationConfigChangeDto,
   IntegrationDto,
 } from "@/definitions/integration.defn";
 import type { ScopeDto } from "@/definitions/scope.defn";
@@ -17,6 +18,12 @@ const fake = vi.hoisted(() => ({
   client: {
     integrations: {
       list: vi.fn(),
+      configHistory: vi.fn<
+        (input: { integrationId: string; beforeId?: string }) => Promise<{
+          changes: IntegrationConfigChangeDto[];
+          nextBeforeId: string | null;
+        }>
+      >(),
       identities: vi.fn(),
       setAllowUnknownSenders: vi.fn(),
       addIdentity: vi.fn(),
@@ -33,9 +40,15 @@ vi.mock("@/lib/orpc", () => ({
 }));
 
 vi.mock("@tanstack/react-router", () => ({
-  Link: ({ children }: { children: ReactNode }) => (
-    <a href="/scopes">{children}</a>
-  ),
+  Link: ({
+    children,
+    to,
+    params,
+  }: {
+    children: ReactNode;
+    to: string;
+    params: { agentId?: string };
+  }) => <a href={to.replace("$agentId", params.agentId ?? "")}>{children}</a>,
 }));
 
 const { IntegrationList } = await import("./IntegrationList");
@@ -90,6 +103,8 @@ const integration: IntegrationDto = {
   signingSecretIgnoredAt: null,
   allowUnknownSenders: false,
   configFields: [],
+  hasConfigChanges: false,
+  configRevision: "revision-1",
   scopeObjects: [],
   handlers: [
     {
@@ -107,6 +122,39 @@ const integration: IntegrationDto = {
   createdAt: new Date(),
 };
 
+const project = {
+  values: { property: "property-1", database: "database-1" },
+  labels: { property: "Projects", database: "Tasks" },
+};
+const area = {
+  values: { property: "property-2", database: "database-2" },
+  labels: { property: "Area", database: "Bugs" },
+};
+const settingsChange: IntegrationConfigChangeDto = {
+  id: "change-1",
+  changedAt: new Date("2026-11-07T10:00:00Z"),
+  actor: { type: "person", id: "person-1", name: "Alex", linkable: false },
+  field: "parentRelations",
+  label: "Parent relations",
+  columns: ["database", "property"],
+  before: [],
+  after: [project],
+};
+
+async function renderWithHistory() {
+  renderWithProviders(
+    <IntegrationList
+      integrations={[{ ...integration, hasConfigChanges: true }]}
+      scopes={scopes}
+      identities={[]}
+      onAction={vi.fn()}
+    />,
+  );
+  await userEvent
+    .setup()
+    .click(screen.getByRole("button", { name: "Settings changes" }));
+}
+
 describe("IntegrationList", () => {
   it("lists integrations per scope with their credential, handlers and tools", () => {
     renderWithProviders(
@@ -123,6 +171,197 @@ describe("IntegrationList", () => {
     expect(team).toHaveTextContent("https://app.test/api/webhooks/abc");
     expect(team).toHaveTextContent("fake_post");
     expect(screen.queryByRole("region", { name: "Organization" })).toBeNull();
+    expect(
+      screen.queryByRole("table", { name: "Settings changes" }),
+    ).toBeNull();
+  });
+
+  it("shows history newest first with labels and only links to available agents", async () => {
+    const changedAt = new Date(Date.now() - 12 * 60_000);
+    fake.client.integrations.configHistory.mockResolvedValue({
+      nextBeforeId: null,
+      changes: [
+        {
+          ...settingsChange,
+          changedAt,
+          actor: {
+            type: "agent",
+            id: "agent-1",
+            name: "Manager",
+            linkable: true,
+          },
+        },
+        {
+          ...settingsChange,
+          id: "change-2",
+          changedAt: new Date("2026-11-05T10:00:00Z"),
+          before: [project],
+          after: [area],
+        },
+        {
+          ...settingsChange,
+          id: "change-3",
+          changedAt: new Date("2026-11-04T10:00:00Z"),
+          actor: {
+            type: "agent",
+            id: "agent-2",
+            name: "Former agent",
+            linkable: false,
+          },
+          before: [area],
+        },
+      ],
+    });
+    await renderWithHistory();
+    const history = within(
+      await screen.findByRole("table", { name: "Settings changes" }),
+    );
+    const first = await history.findByRole("row", { name: /Manager/ });
+    const second = history.getByRole("row", { name: /Alex/ });
+    const third = history.getByRole("row", { name: /Former agent/ });
+    expect(history.getAllByRole("row").slice(1)).toEqual([
+      first,
+      second,
+      third,
+    ]);
+    expect(first).toHaveTextContent("Parent relations");
+    expect(first).toHaveTextContent("Added Tasks / Projects");
+    expect(
+      within(first).getByRole("link", { name: "Manager" }),
+    ).toHaveAttribute("href", "/agents/agent-1");
+    expect(second).toHaveTextContent("Alex");
+    expect(second).toHaveTextContent("Added Bugs / Area");
+    expect(second).toHaveTextContent("Removed Tasks / Projects");
+    expect(third).toHaveTextContent("Former agent");
+    expect(history.getAllByRole("link")).toHaveLength(1);
+    expect(history.queryByText(/database-\d|property-\d/)).toBeNull();
+
+    const time = history.getByText("12 min. ago").closest("time");
+    const exact = new Intl.DateTimeFormat("en", {
+      dateStyle: "medium",
+      timeStyle: "long",
+    }).format(changedAt);
+    expect(time).toHaveAttribute("datetime", changedAt.toISOString());
+    expect(time).toHaveTextContent(exact);
+    const trigger = history.getByRole("button", { name: /12 min/ });
+    await userEvent.setup().click(trigger);
+    expect(await screen.findByRole("dialog", { name: exact })).toBeVisible();
+  });
+
+  it("distinguishes a reorder from a label change and preserves duplicate rows", async () => {
+    fake.client.integrations.configHistory.mockResolvedValue({
+      nextBeforeId: null,
+      changes: [
+        { ...settingsChange, before: [area, project], after: [project, area] },
+        {
+          ...settingsChange,
+          id: "change-2",
+          before: [project, project, project],
+          after: [
+            project,
+            {
+              ...project,
+              labels: { ...project.labels, property: "Initiatives" },
+            },
+          ],
+        },
+      ],
+    });
+    await renderWithHistory();
+    const history = within(
+      await screen.findByRole("table", { name: "Settings changes" }),
+    );
+    expect(
+      await history.findByText(
+        "Reordered entries: Tasks / Projects and Bugs / Area",
+      ),
+    ).toBeVisible();
+    expect(
+      history.getByText("Renamed Tasks / Projects to Tasks / Initiatives"),
+    ).toBeVisible();
+    expect(history.getByText("Removed Tasks / Projects")).toBeVisible();
+    expect(history.queryByText(/^Added/)).toBeNull();
+  });
+
+  it("requests history only for the visible integration and loads older results after a retry", async () => {
+    const user = userEvent.setup();
+    fake.client.integrations.configHistory
+      .mockResolvedValueOnce({
+        changes: [settingsChange],
+        nextBeforeId: "change-1",
+      })
+      .mockRejectedValueOnce(new Error("request failed"))
+      .mockResolvedValueOnce({
+        changes: [
+          {
+            ...settingsChange,
+            id: "change-2",
+            actor: { ...settingsChange.actor, name: "Ann" },
+          },
+        ],
+        nextBeforeId: null,
+      });
+    renderWithProviders(
+      <IntegrationList
+        scopeId={TEAM_ID}
+        integrations={[
+          { ...integration, hasConfigChanges: true },
+          {
+            ...integration,
+            id: "i2",
+            scopeId: ROOT_ID,
+            hasConfigChanges: true,
+          },
+          { ...integration, id: "i3" },
+        ]}
+        scopes={scopes}
+        identities={[]}
+        onAction={vi.fn()}
+      />,
+    );
+    expect(fake.client.integrations.configHistory).not.toHaveBeenCalled();
+    const disclosure = screen.getByRole("button", { name: "Settings changes" });
+    expect(disclosure).toHaveAttribute("aria-expanded", "false");
+    await user.click(disclosure);
+    expect(disclosure).toHaveAttribute("aria-expanded", "true");
+    expect(await screen.findByRole("row", { name: /Alex/ })).toBeVisible();
+    await user.click(await screen.findByRole("button", { name: "Load more" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Older settings changes could not be loaded.",
+    );
+    expect(screen.getByRole("row", { name: /Alex/ })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    const older = await screen.findByRole("row", { name: /Ann/ });
+    expect(screen.getAllByRole("row").at(-1)).toBe(older);
+    expect(
+      await screen.findByText(
+        "1 more settings change loaded. 2 changes shown.",
+      ),
+    ).toHaveAttribute("role", "status");
+    const end = screen.getByRole("button", { name: "No more changes" });
+    expect(end).toHaveAttribute("aria-disabled", "true");
+    expect(end).toHaveFocus();
+    expect(
+      fake.client.integrations.configHistory.mock.calls.map(([input]) => input),
+    ).toEqual([
+      { integrationId: "i1" },
+      { integrationId: "i1", beforeId: "change-1" },
+      { integrationId: "i1", beforeId: "change-1" },
+    ]);
+  });
+
+  it("shows a retry when the first history page cannot be loaded", async () => {
+    fake.client.integrations.configHistory
+      .mockRejectedValueOnce(new Error("request failed"))
+      .mockResolvedValueOnce({ changes: [settingsChange], nextBeforeId: null });
+    await renderWithHistory();
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Settings changes could not be loaded.",
+    );
+    await userEvent
+      .setup()
+      .click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByRole("row", { name: /Alex/ })).toBeVisible();
   });
 
   it("offers edit and delete, and shows the signing secret on request", async () => {

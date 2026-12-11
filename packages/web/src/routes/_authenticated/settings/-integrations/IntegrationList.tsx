@@ -27,6 +27,7 @@ import { useRunStatusLabel } from "@/hooks/useRunStatusLabel";
 import { orpc } from "@/lib/orpc";
 import { scopeTree } from "@/lib/scopeTree";
 
+import { IntegrationConfigHistory } from "./IntegrationConfigHistory";
 import { PeopleList } from "./PeopleList";
 
 export type IntegrationAction = "edit" | "delete";
@@ -183,6 +184,9 @@ function IntegrationRow({
           </div>
         ),
       )}
+      {integration.hasConfigChanges ? (
+        <IntegrationConfigHistory integrationId={integration.id} />
+      ) : null}
       {integration.scopeObjects.length === 0 ? null : (
         <div className="text-sm">
           <p className="font-medium">

@@ -37,6 +37,7 @@ export type ConfigField = {
   description: string;
   columns: ConfigColumn[];
   maxRows: number;
+  managerEditable?: true;
 };
 
 export type KindConfig = {

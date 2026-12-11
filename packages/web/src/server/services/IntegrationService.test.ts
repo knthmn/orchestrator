@@ -17,6 +17,7 @@ import { agentTable } from "@/server/database/agent.schema";
 import { userTable } from "@/server/database/auth.schema";
 import {
   externalIdentityTable,
+  integrationConfigChangeTable,
   integrationObjectTable,
   integrationTable,
 } from "@/server/database/integration.schema";
@@ -26,6 +27,7 @@ import { secretTable } from "@/server/database/secret.schema";
 import { triggerTable } from "@/server/database/trigger.schema";
 import { githubKind } from "@/server/integrations/github";
 import type { IntegrationKind } from "@/server/integrations/kinds";
+import { notionKind } from "@/server/integrations/notionKind";
 import { fakeKind } from "@/server/integrations/testFakeKind";
 import { newAgentProcess } from "@/server/testAgents";
 import {
@@ -42,6 +44,42 @@ import { rootDefaultAgent, useTestDependencies } from "@/server/testUtils";
 
 const user = { type: "user", userId: "user-1", name: "Ann" } as const;
 const script = new Map<string, FakeToolCall[]>();
+
+const settingsColumn = {
+  name: "value",
+  label: "Value",
+  description: "Entry value",
+};
+const settingsKind: IntegrationKind = {
+  ...fakeKind,
+  config: {
+    fields: [
+      {
+        name: "marked",
+        label: "Marked",
+        description: "Manager editable",
+        columns: [settingsColumn],
+        maxRows: 5,
+        managerEditable: true,
+      },
+      {
+        name: "unmarked",
+        label: "Unmarked",
+        description: "People only",
+        columns: [settingsColumn],
+        maxRows: 5,
+      },
+    ],
+    source: `function resolve(config) {
+      const marked = config.marked ?? [];
+      const row = marked.findIndex(({ value }) => value === "rejected");
+      if (row >= 0) return { error: { field: "marked", row, column: "value", message: "Value not found." } };
+      return Object.fromEntries(Object.entries(config).map(([field, rows]) => [field,
+        rows.map(({ value }) => ({ values: { value }, labels: { value: "Label: " + value } }))
+      ]));
+    }`,
+  },
+};
 
 describe("IntegrationService", () => {
   const { getContainer } = useTestDependencies();
@@ -191,6 +229,347 @@ describe("IntegrationService", () => {
     )._unsafeUnwrap();
     return { lead, root, team, dev };
   }
+
+  it("restricts manager tools to direct scope integrations and marked settings", async () => {
+    const cradle = newProcess([settingsKind]);
+    const { lead, root, team, dev } = await setup(cradle);
+    const manager = (
+      await cradle.agents.setManagesScope(dev.id, true)
+    )._unsafeUnwrap();
+    const rootManager = (
+      await cradle.agents.setManagesScope(lead.id, true)
+    )._unsafeUnwrap();
+    const { integrations } = cradle;
+    const config = { marked: [] };
+    expect(
+      (
+        await integrations.writeManagerSettings(dev, "fake", team.slug, config)
+      )._unsafeUnwrapErr(),
+    ).toEqual({ type: "SETTINGS_FORBIDDEN" });
+    const rootIntegration = (
+      await integrations.create({ scopeId: root.id, kind: "fake" })
+    )._unsafeUnwrap();
+    const override = (
+      await integrations.create({
+        scopeId: team.id,
+        agentId: manager.id,
+        kind: "fake",
+      })
+    )._unsafeUnwrap();
+    expect(
+      (
+        await integrations.readManagerSettings(manager, "fake")
+      )._unsafeUnwrapErr(),
+    ).toEqual({ type: "INHERITED_INTEGRATION", scope: root.slug });
+    expect(
+      (
+        await integrations.writeManagerSettings(
+          manager,
+          "fake",
+          root.slug,
+          config,
+        )
+      )._unsafeUnwrapErr(),
+    ).toEqual({ type: "SETTINGS_FORBIDDEN" });
+    expect(
+      (
+        await integrations.writeManagerSettings(
+          manager,
+          "fake",
+          undefined,
+          config,
+        )
+      )._unsafeUnwrapErr(),
+    ).toEqual({ type: "INHERITED_INTEGRATION", scope: root.slug });
+    expect(
+      (
+        await integrations.readManagerSettings(rootManager, "fake")
+      )._unsafeUnwrap(),
+    ).toEqual(config);
+    const direct = (
+      await integrations.create({ scopeId: team.id, kind: "fake" })
+    )._unsafeUnwrap();
+    expect(
+      (
+        await integrations.readManagerSettings(rootManager, "fake", team.slug)
+      )._unsafeUnwrap(),
+    ).toEqual(config);
+    expect(
+      (
+        await integrations.writeManagerSettings(manager, "fake", undefined, {
+          ...config,
+          unmarked: [],
+        })
+      )._unsafeUnwrapErr(),
+    ).toMatchObject({ type: "CONFIG_INVALID", data: { field: "unmarked" } });
+    expect(
+      (
+        await integrations.writeManagerSettings(manager, "fake", undefined, {
+          marked: [{ value: "" }],
+        })
+      )._unsafeUnwrapErr(),
+    ).toMatchObject({
+      type: "CONFIG_INVALID",
+      data: { field: "marked", row: 0, column: "value" },
+    });
+    expect((await integrations.get(direct.id))._unsafeUnwrap().config).toEqual({
+      marked: [],
+      unmarked: [],
+    });
+    expect(
+      (await integrations.get(rootIntegration.id))._unsafeUnwrap().config,
+    ).toEqual({ marked: [], unmarked: [] });
+    expect(
+      (await integrations.get(override.id))._unsafeUnwrap().config,
+    ).toEqual({ marked: [], unmarked: [] });
+  });
+
+  it("logs real config changes by people and agents but not failed, omitted, or unchanged settings", async () => {
+    const cradle = newProcess([settingsKind]);
+    const { team, dev } = await setup(cradle);
+    const manager = (
+      await cradle.agents.setManagesScope(dev.id, true)
+    )._unsafeUnwrap();
+    await secret(cradle, "fake-org", "org-token");
+    const { integrations } = cradle;
+    const person = { id: user.userId, name: user.name };
+    const authenticatedUser = { ...person, email: "ann@example.com" };
+    const config = {
+      marked: [{ value: "project" }],
+      unmarked: [{ value: "person-only" }],
+    };
+    const integration = (
+      await integrations.create(
+        { scopeId: team.id, kind: "fake", credentialKey: "fake-org", config },
+        authenticatedUser,
+      )
+    )._unsafeUnwrap();
+    const stored = (value: string) => ({
+      values: { value },
+      labels: { value: `Label: ${value}` },
+    });
+    expect(
+      (await integrations.readManagerSettings(manager, "fake"))._unsafeUnwrap(),
+    ).toEqual({ marked: [stored("project")] });
+    expect(
+      (
+        await integrations.writeManagerSettings(manager, "fake", undefined, {
+          marked: [{ value: "rejected" }],
+        })
+      )._unsafeUnwrapErr(),
+    ).toMatchObject({
+      type: "CONFIG_INVALID",
+      data: { field: "marked", row: 0, column: "value" },
+    });
+    expect(
+      (
+        await integrations.writeManagerSettings(manager, "fake", undefined, {})
+      ).isOk(),
+    ).toBe(true);
+    expect(
+      (
+        await integrations.update(
+          integration.id,
+          { signingSecretKey: "fake-org" },
+          person,
+        )
+      ).isOk(),
+    ).toBe(true);
+    expect(
+      (await integrations.update(integration.id, { config }, person)).isOk(),
+    ).toBe(true);
+    const previousRevision = (await integrations.list("https://app.test"))[0]
+      ?.configRevision;
+    expect(
+      (
+        await integrations.writeManagerSettings(manager, "fake", undefined, {
+          marked: [],
+        })
+      )._unsafeUnwrap(),
+    ).toEqual({ marked: [] });
+    expect(previousRevision).toBeDefined();
+    expect(
+      (
+        await integrations.update(
+          integration.id,
+          { config, expectedConfigRevision: previousRevision },
+          authenticatedUser,
+        )
+      )._unsafeUnwrapErr(),
+    ).toEqual({ type: "INTEGRATION_CHANGED" });
+    expect(
+      (await integrations.get(integration.id))._unsafeUnwrap().config,
+    ).toEqual({ marked: [], unmarked: [stored("person-only")] });
+    const [dto] = await integrations.list("https://app.test");
+    expect(dto?.hasConfigChanges).toBe(true);
+    const { changes } = await integrations.configHistory(integration.id);
+    expect(changes).toHaveLength(3);
+    expect(changes[0]).toMatchObject({
+      actor: {
+        id: manager.id,
+        name: manager.name,
+        type: "agent",
+        linkable: true,
+      },
+      field: "marked",
+      label: "Marked",
+      columns: ["value"],
+      before: [stored("project")],
+      after: [],
+    });
+    const storedAudit = await cradle.database
+      .select({ actor: integrationConfigChangeTable.actor })
+      .from(integrationConfigChangeTable)
+      .where(eq(integrationConfigChangeTable.integrationId, integration.id));
+    expect(storedAudit.filter(({ actor }) => actor.type === "person")).toEqual([
+      { actor: { ...person, type: "person" } },
+      { actor: { ...person, type: "person" } },
+    ]);
+    expect(changes.slice(1)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          field: "unmarked",
+          actor: { ...person, type: "person", linkable: false },
+          before: [],
+          after: [stored("person-only")],
+        }),
+        expect.objectContaining({
+          field: "marked",
+          actor: { ...person, type: "person", linkable: false },
+          before: [],
+          after: [stored("project")],
+        }),
+      ]),
+    );
+  });
+
+  it("pages history without losing changes saved at the same time", async () => {
+    const cradle = newProcess([settingsKind]);
+    const { root } = await setup(cradle);
+    const { integrations, database } = cradle;
+    const integration = (
+      await integrations.create({ scopeId: root.id, kind: "fake" })
+    )._unsafeUnwrap();
+    const other = (
+      await integrations.create({
+        scopeId: root.id,
+        kind: "fake",
+        agentId: (await rootDefaultAgent(cradle)).id,
+      })
+    )._unsafeUnwrap();
+    const [foreign] = await database
+      .insert(integrationConfigChangeTable)
+      .values({
+        integrationId: other.id,
+        actor: { type: "person", id: user.userId, name: user.name },
+        field: "marked",
+        label: "Marked",
+        columns: ["value"],
+        before: [],
+        after: [],
+      })
+      .returning();
+    const changedAt = new Date();
+    await database.insert(integrationConfigChangeTable).values(
+      Array.from({ length: 22 }, () => ({
+        integrationId: integration.id,
+        actor: { type: "person" as const, id: user.userId, name: user.name },
+        field: "marked",
+        label: "Marked",
+        columns: ["value"],
+        before: [],
+        after: [],
+        changedAt,
+      })),
+    );
+    const first = await integrations.configHistory(integration.id);
+    expect(first.changes).toHaveLength(20);
+    expect(first.nextBeforeId).not.toBeNull();
+    const last = await integrations.configHistory(
+      integration.id,
+      first.nextBeforeId ?? undefined,
+    );
+    expect(last.changes).toHaveLength(2);
+    expect(last.nextBeforeId).toBeNull();
+    expect(
+      new Set([...first.changes, ...last.changes].map((change) => change.id))
+        .size,
+    ).toBe(22);
+    expect(
+      (await integrations.configHistory(integration.id, foreign?.id)).changes,
+    ).toEqual([]);
+  });
+
+  it("offers settings tools only on manager desks and runs the set tool with session authority", async () => {
+    const cradle = newProcess([settingsKind]);
+    const { lead, root, dev } = await setup(cradle);
+    const manager = (
+      await cradle.agents.setManagesScope(lead.id, true)
+    )._unsafeUnwrap();
+    await secret(cradle, "fake-org", "org-token");
+    const integration = (
+      await cradle.integrations.create({
+        scopeId: root.id,
+        kind: "fake",
+        credentialKey: "fake-org",
+      })
+    )._unsafeUnwrap();
+    await ask(cradle, dev.id, "ordinary desk");
+    expect(offeredTools(endpoint.bodies.at(-1))).not.toContain(
+      "get_integration_settings",
+    );
+    expect(offeredTools(endpoint.bodies.at(-1))).not.toContain(
+      "set_integration_settings",
+    );
+    script.set("set it", [
+      {
+        name: "set_integration_settings",
+        arguments: { kind: "fake", settings: { marked: [{ value: "new" }] } },
+      },
+    ]);
+    await ask(cradle, manager.id, "set it");
+    expect(offeredTools(endpoint.bodies.at(-1))).toEqual(
+      expect.arrayContaining([
+        "get_integration_settings",
+        "set_integration_settings",
+      ]),
+    );
+    const { changes } = await cradle.integrations.configHistory(integration.id);
+    expect(changes[0]).toMatchObject({
+      actor: { id: manager.id, type: "agent" },
+      after: [{ values: { value: "new" }, labels: { value: "Label: new" } }],
+    });
+  });
+
+  it("reads Notion parent relation IDs and names through the manager tool", async () => {
+    const cradle = newProcess([notionKind]);
+    const { lead, root } = await setup(cradle);
+    const manager = (
+      await cradle.agents.setManagesScope(lead.id, true)
+    )._unsafeUnwrap();
+    const integration = (
+      await cradle.integrations.create({ scopeId: root.id, kind: "notion" })
+    )._unsafeUnwrap();
+    const config = {
+      parentRelations: [
+        {
+          values: { database: "database-id", property: "property-id" },
+          labels: { database: "Tasks", property: "Projects" },
+        },
+      ],
+    };
+    await cradle.database
+      .update(integrationTable)
+      .set({ config })
+      .where(eq(integrationTable.id, integration.id));
+    script.set("read Notion settings", [
+      { name: "get_integration_settings", arguments: { kind: "notion" } },
+    ]);
+    await ask(cradle, manager.id, "read Notion settings");
+    expect(
+      JSON.parse(lastToolResult(endpoint.bodies.at(-1)) ?? "null"),
+    ).toEqual(config);
+  });
 
   it("resolves the nearest integration of a kind, with an agent override", async () => {
     const cradle = newProcess();

@@ -1,8 +1,10 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 
 import {
   and,
   asc,
+  exists,
   desc,
   eq,
   inArray,
@@ -21,6 +23,7 @@ import type {
   ExternalIdentityDto,
   ExternalIdentityInput,
   ExternalIdentityRef,
+  IntegrationConfigHistoryPage,
   IntegrationDto,
 } from "@/definitions/integration.defn";
 import { INTEGRATION_FIELD_MAX_LENGTH } from "@/definitions/integration.defn";
@@ -31,6 +34,7 @@ import { userTable } from "@/server/database/auth.schema";
 import { violatedConstraint } from "@/server/database/database";
 import {
   externalIdentityTable,
+  integrationConfigChangeTable,
   integrationObjectTable,
   integrationTable,
 } from "@/server/database/integration.schema";
@@ -105,7 +109,22 @@ export type IntegrationError =
   | { type: "SECRET_NOT_FOUND"; data: { key: string } }
   | { type: "AGENT_NOT_FOUND" }
   | { type: "AGENT_OUTSIDE_SCOPE" }
-  | { type: "CONFIG_INVALID"; data: ConfigProblem };
+  | { type: "CONFIG_INVALID"; data: ConfigProblem }
+  | { type: "INTEGRATION_CHANGED" }
+  | { type: "SETTINGS_FORBIDDEN" };
+
+export type SettingsError =
+  | IntegrationError
+  | { type: "INHERITED_INTEGRATION"; scope: string };
+
+type ConfigActor = typeof integrationConfigChangeTable.$inferInsert.actor;
+type Person = Pick<ConfigActor, "id" | "name">;
+
+type IntegrationChanges = {
+  credentialKey?: string | null | undefined;
+  signingSecretKey?: string | null | undefined;
+  config?: ConfigInput | undefined;
+};
 
 export type IdentityError =
   | { type: "UNKNOWN_KIND" }
@@ -138,6 +157,7 @@ type ObjectOwnerRow = {
 };
 
 const OWNED_OBJECTS_LIMIT = 100;
+const CONFIG_HISTORY_PAGE_SIZE = 20;
 
 export type ToolCallResult = { result: unknown; owned: string[] };
 
@@ -168,6 +188,7 @@ export class IntegrationService {
 
   async create(
     input: IntegrationInput,
+    person?: Person,
   ): Promise<Result<IntegrationRow, IntegrationError>> {
     const kind = this.kind(input.kind);
     if (kind === undefined) return err({ type: "UNKNOWN_KIND" });
@@ -206,14 +227,25 @@ export class IntegrationService {
     );
     if (config.isErr()) return err(config.error);
     try {
-      await this.deps.database.insert(integrationTable).values({
-        id,
-        scopeId: scope.id,
-        agentId,
-        kind: kind.kind,
-        credentialSecretId: credential.value,
-        signingSecretId: signingSecret.value,
-        config: config.value,
+      await this.deps.database.transaction(async (tx) => {
+        await tx.insert(integrationTable).values({
+          id,
+          scopeId: scope.id,
+          agentId,
+          kind: kind.kind,
+          credentialSecretId: credential.value,
+          signingSecretId: signingSecret.value,
+          config: config.value,
+        });
+        const changes = configChanges(
+          id,
+          kind,
+          {},
+          config.value,
+          person && { id: person.id, name: person.name, type: "person" },
+        );
+        if (changes.length > 0)
+          await tx.insert(integrationConfigChangeTable).values(changes);
       });
     } catch (error) {
       if (violatedConstraint(error, "23505") !== undefined) {
@@ -245,53 +277,214 @@ export class IntegrationService {
 
   async update(
     id: string,
-    changes: {
-      credentialKey?: string | null | undefined;
-      signingSecretKey?: string | null | undefined;
-      config?: ConfigInput | undefined;
+    changes: IntegrationChanges & {
+      expectedConfigRevision?: string | undefined;
     },
+    person?: Person,
   ): Promise<Result<IntegrationRow, IntegrationError>> {
     const existing = await this.get(id);
     if (existing.isErr()) return existing;
-    const { scopeId } = existing.value;
-    const kind = this.kind(existing.value.kind);
+    if (
+      changes.config !== undefined &&
+      changes.expectedConfigRevision !== undefined &&
+      changes.expectedConfigRevision !==
+        configRevision(
+          storedConfig(this.kind(existing.value.kind), existing.value.config),
+        )
+    ) {
+      return err({ type: "INTEGRATION_CHANGED" });
+    }
+    return this.#updateIntegration(
+      existing.value,
+      changes,
+      person && { id: person.id, name: person.name, type: "person" },
+    );
+  }
+
+  async readManagerSettings(
+    agent: AgentRow,
+    kindName: string,
+    scopeSlug?: string,
+  ): Promise<Result<StoredConfig, SettingsError>> {
+    const target = await this.#managerSettingsTarget(
+      agent,
+      kindName,
+      scopeSlug,
+    );
+    if (target.isErr()) return err(target.error);
+    const { integration, kind } = target.value;
+    return ok(markedConfig(kind, integration.config));
+  }
+
+  async writeManagerSettings(
+    agent: AgentRow,
+    kindName: string,
+    scopeSlug: string | undefined,
+    config: ConfigInput,
+  ): Promise<Result<StoredConfig, SettingsError>> {
+    const target = await this.#managerSettingsTarget(
+      agent,
+      kindName,
+      scopeSlug,
+    );
+    if (target.isErr()) return err(target.error);
+    const { integration, kind } = target.value;
+    for (const field of Object.keys(config)) {
+      if (
+        !kind.config?.fields.some(
+          (entry) => entry.name === field && entry.managerEditable === true,
+        )
+      ) {
+        return err({
+          type: "CONFIG_INVALID",
+          data: { field, message: "Agents may not edit this setting." },
+        });
+      }
+    }
+    const updated = await this.#updateIntegration(
+      integration,
+      { config },
+      {
+        type: "agent",
+        id: agent.id,
+        name: agent.name,
+      },
+      agent.scopeId,
+    );
+    return updated.map((row) => markedConfig(kind, row.config));
+  }
+
+  async #managerSettingsTarget(
+    agent: AgentRow,
+    kindName: string,
+    scopeSlug: string | undefined,
+  ): Promise<
+    Result<
+      { integration: IntegrationRow; kind: IntegrationKind },
+      SettingsError
+    >
+  > {
+    if (!agent.managesScope || agent.archivedAt !== null)
+      return err({ type: "SETTINGS_FORBIDDEN" });
+    const scopes = await this.deps.scopes.list();
+    const scope = scopes.find((row) =>
+      scopeSlug === undefined
+        ? row.id === agent.scopeId
+        : row.slug === scopeSlug,
+    );
+    if (scope === undefined) return err({ type: "SCOPE_NOT_FOUND" });
+    if (!managesScope(agent, scopes, scope.id))
+      return err({ type: "SETTINGS_FORBIDDEN" });
+    const kind = this.kind(kindName);
+    if (kind === undefined) return err({ type: "UNKNOWN_KIND" });
+    const ancestors = ancestorIds(scopes, scope.id);
+    const rows = await this.deps.database
+      .select()
+      .from(integrationTable)
+      .where(
+        and(
+          eq(integrationTable.kind, kindName),
+          isNull(integrationTable.agentId),
+          inArray(integrationTable.scopeId, ancestors),
+        ),
+      );
+    for (const scopeId of ancestors) {
+      const integration = rows.find((row) => row.scopeId === scopeId);
+      if (integration === undefined) continue;
+      if (scopeId === scope.id) return ok({ integration, kind });
+      return err({
+        type: "INHERITED_INTEGRATION",
+        scope: scopes.find((row) => row.id === scopeId)?.slug ?? scopeId,
+      });
+    }
+    return err({ type: "INTEGRATION_NOT_FOUND" });
+  }
+
+  async #updateIntegration(
+    existing: IntegrationRow,
+    changes: IntegrationChanges,
+    actor: ConfigActor | undefined,
+    managerScopeId?: string,
+  ): Promise<Result<IntegrationRow, IntegrationError>> {
+    const { id, scopeId } = existing;
+    const kind = this.kind(existing.kind);
     if (kind === undefined) return err({ type: "UNKNOWN_KIND" });
     const credential =
       changes.credentialKey === undefined
-        ? ok(existing.value.credentialSecretId)
+        ? ok(existing.credentialSecretId)
         : await this.#credentialId(scopeId, changes.credentialKey);
     if (credential.isErr()) return err(credential.error);
     const signing =
       changes.signingSecretKey === undefined
-        ? ok(existing.value.signingSecretId)
+        ? ok(existing.signingSecretId)
         : await this.#credentialId(scopeId, changes.signingSecretKey);
     if (signing.isErr()) return err(signing.error);
-    if (credential.value !== existing.value.credentialSecretId) {
+    if (credential.value !== existing.credentialSecretId)
       this.minter.forget(id);
-    }
+    const before = storedConfig(kind, existing.config);
     const config =
       changes.config === undefined
-        ? ok(existing.value.config as StoredConfig)
+        ? ok(before)
         : await this.#resolveConfig(
             kind,
             { id, kind: kind.kind, credentialSecretId: credential.value },
             changes.config,
-            storedConfig(kind, existing.value.config),
+            before,
           );
     if (config.isErr()) return err(config.error);
-    await this.deps.database
-      .update(integrationTable)
-      .set({
-        credentialSecretId: credential.value,
-        signingSecretId: signing.value,
-        config: config.value,
-        ...(signing.value === existing.value.signingSecretId
-          ? {}
-          : { signingSecretIgnoredAt: null, signingSecretRecordedAt: null }),
-        updatedAt: new Date(),
-      })
-      .where(eq(integrationTable.id, id));
-    return this.get(id);
+    const history = configChanges(id, kind, before, config.value, actor);
+    const changedAt = new Date();
+    return this.deps.database.transaction(async (tx) => {
+      if (actor?.type === "agent" && managerScopeId !== undefined) {
+        const [manager] = await tx
+          .select({ name: agentTable.name })
+          .from(agentTable)
+          .where(
+            and(
+              eq(agentTable.id, actor.id),
+              eq(agentTable.scopeId, managerScopeId),
+              eq(agentTable.managesScope, true),
+              isNull(agentTable.archivedAt),
+            ),
+          )
+          .for("share");
+        if (manager === undefined) return err({ type: "SETTINGS_FORBIDDEN" });
+      }
+      const [row] = await tx
+        .update(integrationTable)
+        .set({
+          ...(changes.credentialKey === undefined
+            ? {}
+            : { credentialSecretId: credential.value }),
+          ...(changes.signingSecretKey === undefined
+            ? {}
+            : { signingSecretId: signing.value }),
+          ...(changes.config === undefined ? {} : { config: config.value }),
+          ...(signing.value === existing.signingSecretId
+            ? {}
+            : { signingSecretIgnoredAt: null, signingSecretRecordedAt: null }),
+          updatedAt: changedAt,
+        })
+        .where(
+          and(
+            eq(integrationTable.id, id),
+            changes.config === undefined
+              ? undefined
+              : and(
+                  eq(integrationTable.config, existing.config),
+                  sql`${integrationTable.credentialSecretId} is not distinct from ${existing.credentialSecretId}`,
+                ),
+            changes.signingSecretKey === undefined
+              ? undefined
+              : sql`${integrationTable.signingSecretId} is not distinct from ${existing.signingSecretId}`,
+          ),
+        )
+        .returning();
+      if (row === undefined) return err({ type: "INTEGRATION_CHANGED" });
+      if (history.length > 0)
+        await tx.insert(integrationConfigChangeTable).values(history);
+      return ok(row);
+    });
   }
 
   async setAllowUnknownSenders(
@@ -957,10 +1150,88 @@ export class IntegrationService {
     });
   }
 
+  async configHistory(
+    integrationId: string,
+    beforeId?: string,
+  ): Promise<IntegrationConfigHistoryPage> {
+    const boundary = this.deps.database
+      .select({
+        changedAt: integrationConfigChangeTable.changedAt,
+        id: integrationConfigChangeTable.id,
+      })
+      .from(integrationConfigChangeTable)
+      .where(
+        and(
+          eq(integrationConfigChangeTable.integrationId, integrationId),
+          beforeId === undefined
+            ? undefined
+            : eq(integrationConfigChangeTable.id, beforeId),
+        ),
+      );
+    const rows = await this.deps.database
+      .select({ change: integrationConfigChangeTable, agentId: agentTable.id })
+      .from(integrationConfigChangeTable)
+      .leftJoin(
+        agentTable,
+        and(
+          sql`${integrationConfigChangeTable.actor}->>'type' = 'agent'`,
+          sql`${agentTable.id}::text = ${integrationConfigChangeTable.actor}->>'id'`,
+        ),
+      )
+      .where(
+        and(
+          eq(integrationConfigChangeTable.integrationId, integrationId),
+          beforeId === undefined
+            ? undefined
+            : sql`(${integrationConfigChangeTable.changedAt}, ${integrationConfigChangeTable.id}) < (${boundary})`,
+        ),
+      )
+      .orderBy(
+        desc(integrationConfigChangeTable.changedAt),
+        desc(integrationConfigChangeTable.id),
+      )
+      .limit(CONFIG_HISTORY_PAGE_SIZE + 1);
+    const changes = rows
+      .slice(0, CONFIG_HISTORY_PAGE_SIZE)
+      .map(({ change, agentId }) => ({
+        id: change.id,
+        changedAt: change.changedAt,
+        actor: {
+          type: change.actor.type,
+          id: change.actor.id,
+          name: change.actor.name,
+          linkable: agentId !== null,
+        },
+        field: change.field,
+        label: change.label,
+        columns: change.columns,
+        before: change.before,
+        after: change.after,
+      }));
+    return {
+      changes,
+      nextBeforeId:
+        rows.length > CONFIG_HISTORY_PAGE_SIZE
+          ? (changes.at(-1)?.id ?? null)
+          : null,
+    };
+  }
+
   async list(origin: string): Promise<IntegrationDto[]> {
     const rows = await this.deps.database
       .select({
         integration: integrationTable,
+        hasConfigChanges: sql<boolean>`${exists(
+          this.deps.database
+            .select({ id: integrationConfigChangeTable.id })
+            .from(integrationConfigChangeTable)
+            .where(
+              eq(
+                integrationConfigChangeTable.integrationId,
+                integrationTable.id,
+              ),
+            ),
+        )}`,
         agent: {
           id: agentTable.id,
           name: agentTable.name,
@@ -1016,7 +1287,8 @@ export class IntegrationService {
               ),
             )
             .orderBy(asc(integrationObjectTable.objectRef));
-    return rows.map(({ integration, agent, secret, signing }) => {
+    return rows.map((row) => {
+      const { integration, agent, secret, signing, hasConfigChanges } = row;
       const kind = this.kind(integration.kind);
       const config = storedConfig(kind, integration.config);
       return {
@@ -1057,6 +1329,8 @@ export class IntegrationService {
           maxRows: field.maxRows,
           rows: config[field.name] ?? [],
         })),
+        configRevision: configRevision(config),
+        hasConfigChanges,
         scopeObjects: objects
           .filter((object) => object.integrationId === integration.id)
           .map(({ objectRef, ownedAt, scope }) => ({
@@ -1336,4 +1610,44 @@ function recordedByServer(
     valueSetAt !== null &&
     valueSetAt.getTime() === recordedAt.getTime()
   );
+}
+
+function markedConfig(kind: IntegrationKind, value: unknown): StoredConfig {
+  const config = storedConfig(kind, value);
+  return Object.fromEntries(
+    (kind.config?.fields ?? [])
+      .filter((field) => field.managerEditable === true)
+      .map((field) => [field.name, config[field.name] ?? []]),
+  );
+}
+
+function configChanges(
+  integrationId: string,
+  kind: IntegrationKind,
+  before: StoredConfig,
+  after: StoredConfig,
+  actor: ConfigActor | undefined,
+): (typeof integrationConfigChangeTable.$inferInsert)[] {
+  if (actor === undefined) return [];
+  return (kind.config?.fields ?? []).flatMap((field) => {
+    const oldRows = before[field.name] ?? [];
+    const newRows = after[field.name] ?? [];
+    return isDeepStrictEqual(oldRows, newRows)
+      ? []
+      : [
+          {
+            integrationId,
+            actor,
+            field: field.name,
+            label: field.label,
+            columns: field.columns.map((column) => column.name),
+            before: oldRows,
+            after: newRows,
+          },
+        ];
+  });
+}
+
+function configRevision(config: StoredConfig): string {
+  return createHash("sha256").update(JSON.stringify(config)).digest("hex");
 }

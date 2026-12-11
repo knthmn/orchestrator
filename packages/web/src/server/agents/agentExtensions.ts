@@ -46,6 +46,7 @@ import type { DeskSendError, DeskService } from "@/server/services/DeskService";
 import type { ScopeRow, ScopeService } from "@/server/services/ScopeService";
 
 import { createDocsExtension } from "./docsExtension";
+import { createIntegrationSettingsExtension } from "./integrationSettingsExtension";
 import { createIntegrationExtensions } from "./integrationsExtension";
 import { createMemoryExtension, MEMORY_WRITE_TOOLS } from "./memoryExtension";
 import {
@@ -65,6 +66,7 @@ export type AgentExtensions = {
   skills: Extension;
   docs: Extension;
   manageScope: Extension;
+  integrationSettings: Extension;
   subagents: Extension;
   secrets: Extension;
   secretsManage: Extension;
@@ -524,12 +526,14 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
     name: "agent-manage-scope",
     tools: [createAgent, updateAgent, archiveAgent, reviveAgent, resetMachine],
   });
+  const integrationSettings = createIntegrationSettingsExtension(deps);
   const triggers = createTriggersExtension(deps);
   const objects = createObjectsExtension(deps);
   const subagentExtension = createSubagentExtension({
     withheld: () => [
       agentExtension,
       manageScopeExtension,
+      integrationSettings,
       secrets.secretsManage,
       triggers,
       objects,
@@ -541,6 +545,7 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
     agentExtension,
     memoryExtension,
     manageScopeExtension,
+    integrationSettings,
     subagentExtension,
     triggers,
   ].flatMap((extension) => (extension.tools ?? []).map((tool) => tool.name));
@@ -551,6 +556,7 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
     skills: createSkillsExtension(deps),
     docs: createDocsExtension(deps),
     manageScope: manageScopeExtension,
+    integrationSettings,
     subagents: subagentExtension,
     triggers,
     integrations: createIntegrationExtensions(deps),

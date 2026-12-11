@@ -12,6 +12,8 @@ import {
   uuid,
 } from "drizzle-orm/pg-core";
 
+import type { StoredConfig } from "@/server/integrations/config";
+
 import { agentTable } from "./agent.schema";
 import { userTable } from "./auth.schema";
 import { scopeTable } from "./scope.schema";
@@ -48,6 +50,34 @@ export const integrationTable = snakeCase.table(
       .where(isNotNull(table.agentId)),
     index("integration_credential_index").on(table.credentialSecretId),
     index("integration_signing_secret_index").on(table.signingSecretId),
+  ],
+);
+
+export const integrationConfigChangeTable = snakeCase.table(
+  "integration_config_change",
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    integrationId: uuid()
+      .notNull()
+      .references(() => integrationTable.id, { onDelete: "cascade" }),
+    actor: jsonb()
+      .$type<{ type: "agent" | "person"; id: string; name: string }>()
+      .notNull(),
+    field: text().notNull(),
+    label: text().notNull(),
+    columns: jsonb().$type<string[]>().notNull(),
+    before: jsonb().$type<StoredConfig[string]>().notNull(),
+    after: jsonb().$type<StoredConfig[string]>().notNull(),
+    changedAt: timestamp()
+      .notNull()
+      .default(sql`clock_timestamp()`),
+  },
+  (table) => [
+    index("integration_config_change_history_index").on(
+      table.integrationId,
+      table.changedAt,
+      table.id,
+    ),
   ],
 );
 

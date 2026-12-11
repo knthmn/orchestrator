@@ -392,6 +392,7 @@ export const notionKind: IntegrationKind = {
     fields: [
       {
         name: "parentRelations",
+        managerEditable: true,
         label: "Parent relations",
         description:
           "For pages in a database, a relation property that points to their parent pages, such as a Projects relation on a tasks database. Comments on such a page also reach the owner of the related pages.",

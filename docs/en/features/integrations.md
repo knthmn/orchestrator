@@ -47,6 +47,14 @@ An integration connects a scope to an outside service, such as [Notion](notion.m
 - `ctx.own(ref)` records the calling agent as the owner of the object, with the time, unless another active agent owns it.
 - Tool calls stay in the agent's tool call log.
 
+## Integration settings for managers
+
+- A manager can read and change only settings the integration kind marks as agent-editable. Notion marks `parentRelations`. All other settings are people-only unless the kind marks them.
+- `get_integration_settings` takes `kind` and an optional `scope` slug. It returns each marked setting's entries with `values` (stored IDs or other values) and `labels` (the names shown in Settings).
+- `set_integration_settings` takes the same target and a `settings` object. Each supplied setting replaces its list of entries. Pass `[]` to clear a setting or omit it to keep it. For Notion, each `parentRelations` entry takes `database` (database ID or URL) and `property` (relation name or ID). The server runs the same validation as Settings and saves nothing if any entry fails.
+- Both tools default to the manager's own scope. The target scope must be in the manager's subtree and must have its own integration of the requested kind. Neither tool accesses inherited or agent-specific integrations, credentials, or signing secrets.
+- **Settings changes** under an integration shows who changed its kind settings, when, and which entries changed. It logs both tool and Settings changes, but not credentials or signing secrets.
+
 ## Signing secret
 
 - A kind can declare a signing secret for its webhooks. The integration then names a secret of its scope or a scope above, like the credential.
