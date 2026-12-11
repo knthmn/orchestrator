@@ -71,12 +71,14 @@ const kinds: IntegrationKindDto[] = [
     name: "Plain",
     credentialDescription: "Token of the plain service",
     signingSecretDescription: null,
+    configFields: [],
   },
   {
     kind: "signed",
     name: "Signed",
     credentialDescription: "Token of the signed service",
     signingSecretDescription: "Webhook secret of the signed service",
+    configFields: [],
   },
 ];
 
@@ -220,6 +222,223 @@ describe("IntegrationDialog", () => {
         credentialKey: null,
         signingSecretKey: "org-token",
       });
+    });
+  });
+
+  it("edits the config fields of a kind, sends stored values for untouched entries, and points at a rejected entry", async () => {
+    const user = userEvent.setup();
+    fake.client.integrations.update
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(
+        new ORPCError("CONFIG_INVALID", {
+          defined: true,
+          status: 400,
+          data: {
+            message: "The property Owner of Tasks is not a relation.",
+            field: "parentRelations",
+            row: 1,
+            column: "property",
+          },
+        }),
+      )
+      .mockResolvedValueOnce(undefined);
+    const field = {
+      name: "parentRelations",
+      label: "Parent relations",
+      description: "Relations that point to parent pages.",
+      columns: [
+        {
+          name: "database",
+          label: "Database",
+          description: "The database: its ID or URL.",
+        },
+        {
+          name: "property",
+          label: "Relation property",
+          description: "The name or ID of a relation property.",
+        },
+      ],
+      maxRows: 8,
+    };
+    renderWithProviders(
+      <IntegrationDialog
+        integration={{
+          ...({
+            id: "i1",
+            scopeId: ROOT_ID,
+            kindName: "Plain",
+            credential: { key: "org-token", scopeId: ROOT_ID, valueSet: true },
+            signingSecret: null,
+          } as IntegrationDto),
+          kind: "plain",
+          configFields: [
+            {
+              ...field,
+              rows: [
+                {
+                  values: { database: "db-1", property: "prj%3D" },
+                  labels: { database: "Tasks", property: "Projects" },
+                },
+              ],
+            },
+          ],
+        }}
+        kinds={[]}
+        scopes={scopes}
+        secrets={secrets}
+        onSaved={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+    expect(
+      screen.getByRole("group", { name: "Parent relations" }),
+    ).toHaveAccessibleDescription("Relations that point to parent pages.");
+    const database = screen.getByLabelText("Database, entry 1");
+    expect(database).toHaveValue("Tasks");
+    expect(database).toHaveAccessibleDescription(
+      "Database: The database: its ID or URL.",
+    );
+    expect(screen.getByLabelText("Relation property, entry 1")).toHaveValue(
+      "Projects",
+    );
+
+    await chooseOption(user, screen.getByLabelText("Credential"), "None");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => {
+      expect(fake.client.integrations.update).toHaveBeenCalledTimes(1);
+    });
+    expect(
+      fake.client.integrations.update.mock.calls[0]?.[0],
+    ).not.toHaveProperty("config");
+
+    await user.click(
+      screen.getByRole("button", { name: "Add to Parent relations" }),
+    );
+    expect(screen.getByLabelText("Database, entry 2")).toHaveFocus();
+    await user.click(
+      screen.getByRole("button", { name: "Add to Parent relations" }),
+    );
+    const added = screen.getByLabelText("Database, entry 3");
+    expect(added).toHaveFocus();
+    await user.type(added, "db-2");
+    await user.type(
+      screen.getByLabelText("Relation property, entry 3"),
+      "Owner",
+    );
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    const rejected = screen.getByLabelText("Relation property, entry 3");
+    await waitFor(() => {
+      expect(rejected).toHaveFocus();
+    });
+    expect(rejected).toHaveAttribute("aria-invalid", "true");
+    expect(rejected).toHaveAccessibleDescription(
+      /The property Owner of Tasks is not a relation\./,
+    );
+    expect(screen.getByLabelText("Database, entry 2")).not.toHaveAttribute(
+      "aria-invalid",
+      "true",
+    );
+    expect(
+      screen.getByText("Check entry 3 of Parent relations."),
+    ).toHaveAttribute("role", "alert");
+    expect(fake.client.integrations.update.mock.calls[1]?.[0]).toMatchObject({
+      config: {
+        parentRelations: [
+          { database: "db-1", property: "prj%3D" },
+          { database: "db-2", property: "Owner" },
+        ],
+      },
+    });
+
+    await user.click(screen.getByRole("button", { name: "Remove entry 3" }));
+    expect(
+      screen.getByRole("button", { name: "Remove entry 2" }),
+    ).toHaveFocus();
+    await user.click(screen.getByRole("button", { name: "Remove entry 2" }));
+    expect(
+      screen.getByRole("button", { name: "Remove entry 1" }),
+    ).toHaveFocus();
+    const property = screen.getByLabelText("Relation property, entry 1");
+    await user.clear(property);
+    await user.type(property, "Projects");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => {
+      expect(fake.client.integrations.update.mock.calls[2]?.[0]).toMatchObject({
+        config: {
+          parentRelations: [{ database: "db-1", property: "Projects" }],
+        },
+      });
+    });
+  });
+
+  it("sends what the user typed for a stored entry once any of its cells changed, and focuses a field-level error", async () => {
+    const user = userEvent.setup();
+    fake.client.integrations.update.mockRejectedValueOnce(
+      new ORPCError("CONFIG_INVALID", {
+        defined: true,
+        status: 400,
+        data: {
+          message: "Parent relations takes at most 8 entries.",
+          field: "parentRelations",
+        },
+      }),
+    );
+    const field = {
+      name: "parentRelations",
+      label: "Parent relations",
+      description: "Relations that point to parent pages.",
+      columns: [
+        { name: "database", label: "Database", description: "ID or URL." },
+        { name: "property", label: "Relation property", description: "" },
+      ],
+      maxRows: 8,
+    };
+    renderWithProviders(
+      <IntegrationDialog
+        integration={{
+          ...({
+            id: "i1",
+            scopeId: ROOT_ID,
+            kindName: "Plain",
+            credential: { key: "org-token", scopeId: ROOT_ID, valueSet: true },
+            signingSecret: null,
+          } as IntegrationDto),
+          kind: "plain",
+          configFields: [
+            {
+              ...field,
+              rows: [
+                {
+                  values: { database: "db-1", property: "prj%3D" },
+                  labels: { database: "Tasks", property: "Projects" },
+                },
+              ],
+            },
+          ],
+        }}
+        kinds={[]}
+        scopes={scopes}
+        secrets={secrets}
+        onSaved={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+    const database = screen.getByLabelText("Database, entry 1");
+    await user.clear(database);
+    await user.type(database, "db-9");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    const message = await screen.findByText(
+      "Parent relations takes at most 8 entries.",
+    );
+    await waitFor(() => {
+      expect(message).toHaveFocus();
+    });
+    expect(screen.getByText("Check Parent relations.")).toHaveAttribute(
+      "role",
+      "alert",
+    );
+    expect(fake.client.integrations.update.mock.calls[0]?.[0]).toMatchObject({
+      config: { parentRelations: [{ database: "db-9", property: "Projects" }] },
     });
   });
 

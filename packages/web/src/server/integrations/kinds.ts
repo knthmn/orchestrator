@@ -25,9 +25,29 @@ export type OutboundToolSpec = {
   files?: Readonly<Record<string, number>>;
 };
 
+export type ConfigColumn = {
+  name: string;
+  label: string;
+  description: string;
+};
+
+export type ConfigField = {
+  name: string;
+  label: string;
+  description: string;
+  columns: ConfigColumn[];
+  maxRows: number;
+};
+
+export type KindConfig = {
+  fields: ConfigField[];
+  source: string;
+};
+
 export type IntegrationKind = {
   kind: string;
   name: string;
+  config?: KindConfig | undefined;
   credential: { description: string; minted?: string | undefined };
   signingSecret?: { description: string } | undefined;
   allowedHosts: string[];
@@ -38,6 +58,7 @@ export type IntegrationKind = {
 
 const NAME = /^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$/;
 const HANDLER_NAME = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
+const NAME_CAMEL = /^[a-z][A-Za-z0-9]*$/;
 
 export const builtInKinds: IntegrationKind[] = [notionKind, githubKind];
 
@@ -79,6 +100,23 @@ export function checkKinds(
         );
       }
       handlers.add(handler.name);
+    }
+    const fields = new Set<string>();
+    for (const field of kind.config?.fields ?? []) {
+      if (
+        !NAME_CAMEL.test(field.name) ||
+        fields.has(field.name) ||
+        field.columns.length === 0 ||
+        field.maxRows < 1 ||
+        new Set(field.columns.map((column) => column.name)).size !==
+          field.columns.length ||
+        !field.columns.every((column) => NAME_CAMEL.test(column.name))
+      ) {
+        throw new Error(
+          `Invalid or repeated config field ${field.name} of integration kind ${kind.kind}`,
+        );
+      }
+      fields.add(field.name);
     }
     const tools = new Set<string>();
     for (const tool of kind.tools) {

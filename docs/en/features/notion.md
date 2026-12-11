@@ -26,9 +26,26 @@ The `notion` kind reads and writes pages and comments with the token of an inter
 ## Events
 
 - **Comments:** `comment.created` becomes `kind: "comment"` on `discussion:<id>`, with `parentRef` `page:<id>`. The text holds the comment text and the page link. `mention: true` is set when the comment mentions the connection.
-- **Ancestors:** `ancestorRefs` lists the pages above the comment's page, through blocks and databases, with up to 12 lookups. The lookup stops at the first object the connection cannot read, or at an error.
-- **Page events:** `page.created`, `page.content_updated`, `page.properties_updated`, `page.moved`, `page.deleted`, `page.undeleted`, `page.locked` and `page.unlocked` become `kind: "page.<event>"` on `page:<id>`, with `ownedOnly`.
+- **Ancestors:** `ancestorRefs` lists, in this order: the pages related through a parent relation (below), the pages above those, the pages above the comment's page through blocks and databases, then `database:<id>` of the databases on the way. The lookups share a budget of 12. A walk stops at the first object the connection cannot read, or at an error. At most five related pages are followed.
+- **Page events:** page events go only to the owner of the exact page, never to the owner of a related page or a database.
+- **Page event kinds:** `page.created`, `page.content_updated`, `page.properties_updated`, `page.moved`, `page.deleted`, `page.undeleted`, `page.locked` and `page.unlocked` become `kind: "page.<event>"` on `page:<id>`, with `ownedOnly`.
 - **Bots:** events by bots are dropped, including the connection's own posts.
+
+## Parent relations
+
+A Notion page often belongs to a project through a relation property, not through its place in the page tree. Parent relations make that link count for routing.
+
+- **Setting:** edit the Notion integration in Settings > Integrations and add entries to **Parent relations**. Each entry is a database (its ID or URL) and a relation property of that database (its name or ID). It means: for pages in this database, this property points to their parent pages.
+- **Check on save:** the server reads the database and its properties with the integration's credential. It refuses a database the connection cannot read, a property the database does not have, and a property that is not a relation. Settings then shows the database and property names.
+- **Renames:** an entry stores the property's ID, so renaming the property keeps it working.
+- **Effect:** a comment on a page in such a database carries the related pages right after the page itself, then their parents. So with an entry for a tasks database and its `Projects` property, the owner of a project page gets comments on that project's tasks that nobody nearer owns. A page with two related pages lists both, in Notion's order.
+- **Other relations:** relations without an entry are never followed, so a comment on a task does not reach the owner of a task it blocks.
+- **No entry needed:** a database held under a project page needs no entry; the parent walk already reaches the project page.
+
+## Claiming
+
+- `claim_object` accepts `page:<id>`, `discussion:<id>` and `database:<id>`. Claiming a database catches comments on its pages that no nearer owner has.
+- With `scope`, a scope owns the object. For example, a project manager claims the project page for the project scope, so the project's tasks reach the scope's default agent.
 
 ## Tools
 

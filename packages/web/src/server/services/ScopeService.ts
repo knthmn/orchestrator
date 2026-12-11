@@ -315,14 +315,11 @@ export class ScopeService {
       .orderBy(desc(owned.ownedAt));
     const totals = new Map(rows.map((row) => [row.integrationId, row.total]));
     return {
-      objects: rows.map(
-        ({ integrationId, kind, objectRef, agentId, ownedAt }) => ({
-          integrationId,
-          kind,
-          objectRef,
-          agentId,
-          ownedAt,
-        }),
+      objects: rows.flatMap(
+        ({ integrationId, kind, objectRef, agentId, ownedAt }) =>
+          agentId === null
+            ? []
+            : [{ integrationId, kind, objectRef, agentId, ownedAt }],
       ),
       totals: [...totals].map(([integrationId, total]) => ({
         integrationId,

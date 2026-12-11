@@ -3,6 +3,16 @@ import type { ScopeRow } from "@/server/services/ScopeService";
 
 type RoutedAgent = { id: string; scopeId: string; archivedAt: Date | null };
 
+export type ObjectOwner =
+  | { type: "agent"; agentId: string }
+  | { type: "scope"; scopeId: string };
+
+export type OwnerRow = {
+  objectRef: string;
+  agentId: string | null;
+  scopeId: string | null;
+};
+
 export type RouteInput = {
   integration: {
     agentId: string | null;
@@ -12,7 +22,7 @@ export type RouteInput = {
   known: boolean;
   mention: boolean;
   ownedOnly: boolean;
-  owner: RoutedAgent | undefined;
+  owner: ObjectOwner | undefined;
   scopes: Pick<ScopeRow, "id" | "parentId" | "defaultAgentId">[];
   agents: ReadonlyMap<string, RoutedAgent>;
 };
@@ -27,7 +37,9 @@ export function ownerChain(event: {
   objectRef: string;
   parentRef?: string;
   ancestorRefs?: string[];
+  ownedOnly?: boolean;
 }): string[] {
+  if (event.ownedOnly === true) return [event.objectRef];
   return [
     event.objectRef,
     ...(event.parentRef === undefined ? [] : [event.parentRef]),
@@ -37,11 +49,14 @@ export function ownerChain(event: {
 
 export function nearestOwner(
   chain: readonly string[],
-  owners: readonly { objectRef: string; agentId: string }[],
-): string | undefined {
+  owners: readonly OwnerRow[],
+): ObjectOwner | undefined {
   for (const ref of chain) {
     const owner = owners.find((row) => row.objectRef === ref);
-    if (owner !== undefined) return owner.agentId;
+    if (owner?.agentId != null)
+      return { type: "agent", agentId: owner.agentId };
+    if (owner?.scopeId != null)
+      return { type: "scope", scopeId: owner.scopeId };
   }
   return undefined;
 }
@@ -55,29 +70,31 @@ export function routeEvent(input: RouteInput): Route {
       ? { type: "no receiver" }
       : { type: "agent", agentId };
   };
+  const active = (agentId: string | undefined): Route | undefined => {
+    const agent = agentId === undefined ? undefined : input.agents.get(agentId);
+    return agent === undefined || agent.archivedAt !== null
+      ? undefined
+      : { type: "agent", agentId: agent.id };
+  };
   if (!input.known && !input.integration.allowUnknownSenders) {
     return { type: "unknown sender" };
   }
-  if (
-    input.ownedOnly &&
-    !input.mention &&
-    (!input.known || input.owner === undefined)
-  ) {
-    return { type: "not owned" };
+  if (!input.known || input.owner === undefined) {
+    return input.ownedOnly && !input.mention
+      ? { type: "not owned" }
+      : fallback();
   }
-  if (!input.known || input.mention || input.owner === undefined) {
-    return fallback();
+  if (input.owner.type === "scope") {
+    return (
+      active(effectiveDefault(input.scopes, input.owner.scopeId)?.agentId) ??
+      fallback()
+    );
   }
-  if (input.owner.archivedAt === null) {
-    return { type: "agent", agentId: input.owner.id };
-  }
-  const inherited = effectiveDefault(
-    input.scopes,
-    input.owner.scopeId,
-  )?.agentId;
-  const heir =
-    inherited === undefined ? undefined : input.agents.get(inherited);
-  return heir === undefined || heir.archivedAt !== null
-    ? fallback()
-    : { type: "agent", agentId: heir.id };
+  const owner = input.agents.get(input.owner.agentId);
+  if (owner === undefined) return fallback();
+  return (
+    active(owner.id) ??
+    active(effectiveDefault(input.scopes, owner.scopeId)?.agentId) ??
+    fallback()
+  );
 }

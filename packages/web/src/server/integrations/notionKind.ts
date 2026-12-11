@@ -1,10 +1,12 @@
 import { Type } from "typebox";
 
+import { INTEGRATION_ANCESTORS_MAX } from "@/definitions/integration.defn";
 import { WEBHOOK_RATE_MAX_PER_HOUR } from "@/definitions/trigger.defn";
 import type { IntegrationKind } from "@/server/integrations/kinds";
 
 const NOTION_VERSION = "2026-03-11";
 export const NOTION_PAGE_MARKDOWN_MAX = 100_000;
+const PARENT_RELATIONS_MAX = 8;
 export const NOTION_COMMENT_IMAGES_MAX = 3;
 export const NOTION_PAGE_IMAGES_MAX = 5;
 
@@ -141,6 +143,8 @@ function propertyText(property) {
 
 const HANDLER = String.raw`${HELPERS}
 const ANCESTOR_STEPS_MAX = 12;
+const RELATED_PAGES_MAX = 5;
+const ANCESTORS_MAX = ${String(INTEGRATION_ANCESTORS_MAX)};
 const PAGE_VERBS = {
   "page.created": "created",
   "page.content_updated": "edited",
@@ -198,24 +202,69 @@ async function handle(event, integration) {
       throw error;
     }
   };
-  const ancestors = async (start) => {
-    const refs = [];
+  let lookups = ANCESTOR_STEPS_MAX;
+  const fetched = new Map();
+  const lookup = async (path) => {
+    if (fetched.has(path)) return fetched.get(path);
+    if (lookups <= 0) return null;
+    lookups -= 1;
+    let found = null;
+    try { found = await api(token, "GET", path); } catch { found = null; }
+    fetched.set(path, found);
+    return found;
+  };
+  const walk = async (start) => {
+    const pages = [];
+    const databases = [];
     let parent = start?.parent;
-    for (let step = 0; step < ANCESTOR_STEPS_MAX && parent; step++) {
+    while (parent) {
       let path;
       if (parent.type === "page_id") {
-        refs.push("page:" + parent.page_id);
+        pages.push("page:" + parent.page_id);
         path = "/pages/" + parent.page_id;
       } else if (parent.type === "block_id") {
         path = "/blocks/" + parent.block_id;
       } else if (parent.database_id) {
+        databases.push("database:" + notionId(parent.database_id, "database"));
         path = "/databases/" + parent.database_id;
       } else {
         break;
       }
-      try { parent = (await api(token, "GET", path))?.parent; } catch { break; }
+      const next = await lookup(path);
+      if (next === null) break;
+      parent = next.parent;
     }
-    return refs;
+    return { pages, databases };
+  };
+  const rules = (integration.config?.parentRelations ?? []).map((rule) => ({
+    database: notionId(rule.database, "database"),
+    property: String(rule.property),
+  }));
+  const related = (start) => {
+    const databaseId = start?.parent?.database_id;
+    if (!databaseId) return [];
+    const database = notionId(databaseId, "database");
+    const ids = [];
+    for (const rule of rules) {
+      if (rule.database !== database) continue;
+      for (const property of Object.values(start.properties ?? {})) {
+        if (property?.id !== rule.property || property.type !== "relation") continue;
+        for (const item of property.relation ?? []) ids.push(notionId(item.id, "page"));
+      }
+    }
+    return ids.slice(0, RELATED_PAGES_MAX);
+  };
+  const ancestors = async (start) => {
+    const relatedIds = related(start);
+    const relatedRefs = relatedIds.map((id) => "page:" + id);
+    const own = await walk(start);
+    const relatedParents = [];
+    for (const id of relatedIds) {
+      const found = await lookup("/pages/" + id);
+      if (found === null) continue;
+      relatedParents.push(...(await walk(found)).pages);
+    }
+    return [...new Set([...relatedRefs, ...relatedParents, ...own.pages, ...own.databases])].slice(0, ANCESTORS_MAX);
   };
   const displayName = await userName(person.id);
   const externalUser = { id: person.id, ...(displayName === "" ? {} : { displayName }) };
@@ -266,6 +315,52 @@ async function handle(event, integration) {
 }
 `;
 
+const RESOLVE = String.raw`${HELPERS}
+async function resolve(config, ctx) {
+  const parentRelations = [];
+  const sources = new Map();
+  const rows = config.parentRelations ?? [];
+  for (let row = 0; row < rows.length; row++) {
+    const rule = rows[row];
+    const reject = (message, column) => ({ error: { message, field: "parentRelations", row, ...(column ? { column } : {}) } });
+    let databaseId;
+    try { databaseId = notionId(rule.database, "database"); } catch {
+      return reject("Enter the database's ID or URL, not its name.", "database");
+    }
+    let database;
+    try {
+      database = await api(ctx.credential, "GET", "/databases/" + databaseId);
+    } catch (error) {
+      return reject(error.status === 404 || error.status === 403
+        ? "The connection cannot read this database. Share it with the connection."
+        : "Notion did not answer for this database: " + error.message, "database");
+    }
+    const wanted = String(rule.property).trim();
+    let found = null;
+    for (const source of database.data_sources ?? []) {
+      if (!sources.has(source.id)) {
+        sources.set(source.id, await api(ctx.credential, "GET", "/data_sources/" + source.id));
+      }
+      for (const [name, property] of Object.entries(sources.get(source.id).properties ?? {})) {
+        if (property?.id === wanted || name === wanted) {
+          found = { id: property.id, name, type: property.type };
+          break;
+        }
+      }
+      if (found !== null) break;
+    }
+    const title = titleOf(database) || databaseId;
+    if (found === null) return reject(title + " has no property " + wanted + ".", "property");
+    if (found.type !== "relation") return reject("The property " + found.name + " of " + title + " is not a relation.", "property");
+    parentRelations.push({
+      values: { database: databaseId, property: found.id },
+      labels: { database: title, property: found.name },
+    });
+  }
+  return { parentRelations };
+}
+`;
+
 const PAGE_PARAM = Type.String({
   description:
     "The page: a page reference such as page:11111111-2222-4333-8444-555555555555, a page ID or a Notion URL.",
@@ -289,8 +384,34 @@ export const notionKind: IntegrationKind = {
   allowedHosts: ["api.notion.com"],
   objectRef: {
     pattern:
-      /^(?:page|discussion):[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/,
-    example: "page:11111111-2222-4333-8444-555555555555",
+      /^(?:page|discussion|database):[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/,
+    example:
+      "page:11111111-2222-4333-8444-555555555555 or database:11111111-2222-4333-8444-555555555555",
+  },
+  config: {
+    fields: [
+      {
+        name: "parentRelations",
+        label: "Parent relations",
+        description:
+          "For pages in a database, a relation property that points to their parent pages, such as a Projects relation on a tasks database. Comments on such a page also reach the owner of the related pages.",
+        columns: [
+          {
+            name: "database",
+            label: "Database",
+            description: "The database: its ID or URL.",
+          },
+          {
+            name: "property",
+            label: "Relation property",
+            description:
+              "The name or ID of a relation property of the database.",
+          },
+        ],
+        maxRows: PARENT_RELATIONS_MAX,
+      },
+    ],
+    source: RESOLVE,
   },
   handlers: [
     {

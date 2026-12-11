@@ -21,7 +21,9 @@ import { triggerTable } from "@/server/database/trigger.schema";
 import { AGENT_WORK_PATH } from "@/server/machines/Runner";
 import { newAgentProcess } from "@/server/testAgents";
 import { rootDefaultAgent, useTestDependencies } from "@/server/testUtils";
+import { callHandle } from "@/server/triggers/handlerSandbox";
 
+import { parseInboundResult } from "./inbound";
 import { NOTION_PAGE_MARKDOWN_MAX, notionKind } from "./notionKind";
 
 const PNG = Uint8Array.from([
@@ -51,6 +53,9 @@ describe("notion integration", () => {
   let comments: Record<string, unknown> = {};
   let markdown = "# Plan";
   let parents: Record<string, unknown> = {};
+  let pageProperties: Record<string, Record<string, unknown>> = {};
+  let databases: Record<string, unknown> = {};
+  let dataSources: Record<string, unknown> = {};
   let uploads = 0;
 
   afterEach(async () => {
@@ -58,6 +63,9 @@ describe("notion integration", () => {
     uploads = 0;
     comments = {};
     parents = {};
+    pageProperties = {};
+    databases = {};
+    dataSources = {};
     markdown = "# Plan";
     await Promise.all(processes.splice(0).map((process) => process.close()));
     const { database } = getContainer().cradle;
@@ -141,6 +149,19 @@ describe("notion integration", () => {
     if (path === `/pages/${PAGE}/markdown?markdown_version=v2`) {
       return json({ markdown, truncated: false });
     }
+    if (path.startsWith("/data_sources/") && method === "GET") {
+      const source = dataSources[path.slice("/data_sources/".length)];
+      return source === undefined
+        ? json({ message: "not found" }, 404)
+        : json(source);
+    }
+    if (
+      path.startsWith("/databases/") &&
+      method === "GET" &&
+      databases[path.split("/")[2] ?? ""] !== undefined
+    ) {
+      return json(databases[path.split("/")[2] ?? ""]);
+    }
     if (
       (path.startsWith("/blocks/") || path.startsWith("/databases/")) &&
       method === "GET"
@@ -162,6 +183,7 @@ describe("notion integration", () => {
         properties: {
           Name: { type: "title", title: [{ plain_text: "Plan" }] },
           Status: { type: "status", status: { name: "Doing" } },
+          ...pageProperties[path.slice(7)],
         },
       });
     }
@@ -283,10 +305,16 @@ describe("notion integration", () => {
     rich_text: [{ type: "text", plain_text: text }],
   });
 
-  it("accepts only page and discussion references as objects", () => {
+  it("accepts only page, discussion and database references as objects", () => {
     const pattern = notionKind.objectRef?.pattern;
     expect(pattern?.test("page:11111111-2222-4333-8444-555555555555")).toBe(
       true,
+    );
+    expect(pattern?.test("database:11111111-2222-4333-8444-555555555555")).toBe(
+      true,
+    );
+    expect(pattern?.test("block:11111111-2222-4333-8444-555555555555")).toBe(
+      false,
     );
     expect(pattern?.test("11111111222243338444555555555555")).toBe(false);
     expect(
@@ -422,6 +450,7 @@ describe("notion integration", () => {
       [
         [`discussion:${DISCUSSION}`, "comment"],
         [`page:${PAGE}`, "page.content_updated"],
+        [`discussion:${DISCUSSION}`, "comment"],
       ],
     );
     expect(devMessages[0]?.content).toContain("Looks good");
@@ -429,12 +458,8 @@ describe("notion integration", () => {
     expect(devMessages[1]?.content).toBe(
       "Ann edited page Plan https://www.notion.so/plan",
     );
-    expect(await received(cradle, lead.id)).toEqual([
-      expect.objectContaining({
-        objectRef: `discussion:${DISCUSSION}`,
-        content: expect.stringContaining("@Bot help") as unknown,
-      }),
-    ]);
+    expect(devMessages[2]?.content).toContain("@Bot help");
+    expect(await received(cradle, lead.id)).toEqual([]);
 
     await cradle.integrations.callTool(dev, "notion", "comment", {
       page: PAGE,
@@ -560,6 +585,342 @@ describe("notion integration", () => {
       `discussion:${NEW_DISCUSSION}`,
       `discussion:${LAST_DISCUSSION}`,
     ]);
+  });
+
+  it("follows ruled relations to parent pages, and claims databases", async () => {
+    const TASKS = "7a5c0000-0000-0000-0000-000000000001";
+    const TASKS_SOURCE = "7a5c0000-0000-0000-0000-0000000000a1";
+    const PROJECTS_DB = "9a0c0000-0000-0000-0000-000000000001";
+    const TASK = "7a5c0000-0000-0000-0000-000000000011";
+    const TASK_OTHER = "7a5c0000-0000-0000-0000-000000000012";
+    const AI = "9a0c0000-0000-0000-0000-000000000011";
+    const AO = "9a0c0000-0000-0000-0000-000000000012";
+    const BLOCKER = "7a5c0000-0000-0000-0000-000000000013";
+    const cradle = newProcess();
+    const { lead, dev, integration, receive } = await setup(cradle);
+    await identifyAnn(cradle);
+    await receive({ verification_token: SIGNING }, "");
+    const inTasks = {
+      type: "data_source_id",
+      data_source_id: TASKS_SOURCE,
+      database_id: TASKS,
+    };
+    const inProjects = {
+      type: "data_source_id",
+      data_source_id: "9a0c0000-0000-0000-0000-0000000000a1",
+      database_id: PROJECTS_DB,
+    };
+    parents = {
+      [TASK]: inTasks,
+      [TASK_OTHER]: inTasks,
+      [BLOCKER]: inTasks,
+      [AI]: inProjects,
+      [AO]: inProjects,
+      [TASKS]: { type: "workspace", workspace: true },
+      [PROJECTS_DB]: { type: "workspace", workspace: true },
+    };
+    const relation = (id: string, ids: string[]) => ({
+      id,
+      type: "relation",
+      relation: ids.map((item) => ({ id: item })),
+    });
+    pageProperties = {
+      [TASK]: {
+        Projects: relation("prj%3D", [AI]),
+        "Blocked By": relation("blk%3D", [BLOCKER]),
+      },
+      [TASK_OTHER]: { Projects: relation("prj%3D", [AO]) },
+    };
+    databases = {
+      [TASKS]: {
+        id: TASKS,
+        title: [{ plain_text: "Tasks" }],
+        parent: { type: "workspace", workspace: true },
+        data_sources: [{ id: TASKS_SOURCE }],
+      },
+    };
+    dataSources = {
+      [TASKS_SOURCE]: {
+        id: TASKS_SOURCE,
+        properties: {
+          Name: { id: "title", type: "title" },
+          Projects: { id: "prj%3D", type: "relation" },
+          Status: { id: "st%3D", type: "status" },
+        },
+      },
+    };
+    comments = {
+      c1: annComment(DISCUSSION, "On the ai task"),
+      c2: annComment(OTHER_DISCUSSION, "On the other task"),
+      c3: annComment(NEW_DISCUSSION, "On the blocker"),
+      c4: annComment(LAST_DISCUSSION, "After the rename"),
+    };
+
+    expect(
+      (
+        await cradle.integrations.update(integration.id, {
+          config: {
+            parentRelations: [{ database: TASKS, property: "Status" }],
+          },
+        })
+      )._unsafeUnwrapErr(),
+    ).toEqual({
+      type: "CONFIG_INVALID",
+      data: {
+        message: "The property Status of Tasks is not a relation.",
+        field: "parentRelations",
+        row: 0,
+        column: "property",
+      },
+    });
+    expect(
+      (
+        await cradle.integrations.update(integration.id, {
+          config: {
+            parentRelations: [
+              { database: TASKS, property: "Projects" },
+              { database: "Tasks", property: "Projects" },
+            ],
+          },
+        })
+      )._unsafeUnwrapErr(),
+    ).toEqual({
+      type: "CONFIG_INVALID",
+      data: {
+        message: "Enter the database's ID or URL, not its name.",
+        field: "parentRelations",
+        row: 1,
+        column: "database",
+      },
+    });
+    expect(
+      (
+        await cradle.integrations.update(integration.id, {
+          config: { parentRelations: [{ database: TASKS }] },
+        })
+      )._unsafeUnwrapErr(),
+    ).toEqual({
+      type: "CONFIG_INVALID",
+      data: {
+        message: "Enter a relation property.",
+        field: "parentRelations",
+        row: 0,
+        column: "property",
+      },
+    });
+    expect(
+      (
+        await cradle.integrations.update(integration.id, {
+          config: {
+            parentRelations: [
+              {
+                database: `https://www.notion.so/Tasks-${TASKS.replaceAll("-", "")}`,
+                property: "Projects",
+              },
+            ],
+          },
+        })
+      ).isOk(),
+    ).toBe(true);
+    const [dto] = await cradle.integrations.list("https://app.test");
+    const stored = [
+      {
+        values: { database: TASKS, property: "prj%3D" },
+        labels: { database: "Tasks", property: "Projects" },
+      },
+    ];
+    expect(dto?.configFields[0]?.rows).toEqual(stored);
+    expect(
+      (
+        await cradle.integrations.update(integration.id, {
+          credentialKey: "notion",
+        })
+      ).isOk(),
+    ).toBe(true);
+    expect(
+      (await cradle.integrations.update(integration.id, { config: {} })).isOk(),
+    ).toBe(true);
+    expect(
+      (await cradle.integrations.list("https://app.test"))[0]?.configFields[0]
+        ?.rows,
+    ).toEqual(stored);
+
+    const scoped = (
+      await cradle.agents.setManagesScope(lead.id, true)
+    )._unsafeUnwrap();
+    const team = (await cradle.scopes.list()).find(
+      (scope) => scope.id === dev.scopeId,
+    );
+    await cradle.scopes.setDefaultAgent(team?.id ?? "", dev.id);
+    (
+      await cradle.integrations.claim(
+        scoped,
+        "notion",
+        `page:${AI}`,
+        team?.slug,
+      )
+    )._unsafeUnwrap();
+    const writer = (
+      await cradle.agents.create({
+        name: "Writer",
+        role: "",
+        instructions: "",
+        tier: "medium",
+        scopeId: dev.scopeId,
+      })
+    )._unsafeUnwrap();
+    (
+      await cradle.integrations.claim(writer, "notion", `database:${TASKS}`)
+    )._unsafeUnwrap();
+
+    calls.length = 0;
+    await receive(commentEvent("c1", "person", TASK));
+    expect(calls.map((call) => call.path)).not.toContain(`/pages/${BLOCKER}`);
+    await receive(commentEvent("c2", "person", TASK_OTHER));
+    await receive(commentEvent("c3", "person", BLOCKER));
+    expect(
+      (await received(cradle, dev.id)).map((message) => message.objectRef),
+    ).toEqual([`discussion:${DISCUSSION}`]);
+    expect(
+      (await received(cradle, writer.id)).map((message) => message.objectRef),
+    ).toEqual([
+      `discussion:${OTHER_DISCUSSION}`,
+      `discussion:${NEW_DISCUSSION}`,
+    ]);
+    expect(await received(cradle, lead.id)).toEqual([]);
+
+    const [trigger] = await cradle.triggers.forIntegrations([integration.id]);
+    const [run] = await cradle.triggers.runs(trigger?.id ?? "", 3);
+    expect(run?.status).toBe("delivered");
+
+    dataSources[TASKS_SOURCE] = {
+      id: TASKS_SOURCE,
+      properties: {
+        Name: { id: "title", type: "title" },
+        Project: { id: "prj%3D", type: "relation" },
+      },
+    };
+    pageProperties[TASK] = {
+      Project: relation("prj%3D", [AI]),
+      Projects: relation("new%3D", [AO]),
+    };
+    await receive(commentEvent("c4", "person", TASK));
+    expect(
+      (await received(cradle, dev.id)).map((message) => message.objectRef),
+    ).toEqual([`discussion:${DISCUSSION}`, `discussion:${LAST_DISCUSSION}`]);
+  });
+
+  it("orders the chain as page, related pages, their parents, own parents, database, and keeps the database within the lookup budget", async () => {
+    const TASKS = "7a5c0000-0000-0000-0000-000000000001";
+    const PROJECT_PAGE = "9a0c0000-0000-0000-0000-000000000099";
+    const AREA = "9a0c0000-0000-0000-0000-000000000098";
+    const TASK = "7a5c0000-0000-0000-0000-000000000011";
+    const FIRST = "9a0c0000-0000-0000-0000-000000000011";
+    const SECOND = "9a0c0000-0000-0000-0000-000000000012";
+    parents = {
+      [TASK]: {
+        type: "data_source_id",
+        data_source_id: "7a5c0000-0000-0000-0000-0000000000a1",
+        database_id: TASKS,
+      },
+      [TASKS]: { type: "page_id", page_id: PROJECT_PAGE },
+      [FIRST]: { type: "page_id", page_id: AREA },
+      [SECOND]: { type: "page_id", page_id: AREA },
+    };
+    const relation = (ids: string[]) => ({
+      Projects: {
+        id: "prj%3D",
+        type: "relation",
+        relation: ids.map((id) => ({ id })),
+      },
+    });
+    pageProperties = { [TASK]: relation([SECOND, FIRST]) };
+    comments = { c1: annComment(DISCUSSION, "Task") };
+    const run = async () => {
+      const body = new TextEncoder().encode(
+        JSON.stringify(commentEvent("c1", "person", TASK)),
+      );
+      const outcome = await callHandle(
+        notionKind.handlers[0]?.source ?? "",
+        {
+          type: "webhook",
+          time: "2026-01-01T09:00:00.000Z",
+          request: {
+            id: "r1",
+            method: "POST",
+            query: "",
+            headers: [
+              [
+                "x-notion-signature",
+                `sha256=${createHmac("sha256", SIGNING).update(body).digest("hex")}`,
+              ],
+            ],
+            body,
+          },
+        },
+        {
+          kind: "notion",
+          credential: "ntn_token",
+          signingSecret: SIGNING,
+          config: {
+            parentRelations: [{ database: TASKS, property: "prj%3D" }],
+          },
+          state: { botId: BOT, users: { [ANN]: "Ann" } },
+        },
+        "handle(event, integration)",
+        {
+          allowedHosts: notionKind.allowedHosts,
+          fetch: vi.fn(notion),
+        },
+        parseInboundResult,
+      );
+      if (outcome.type === "error") throw new Error(outcome.message);
+      return outcome.value.events[0];
+    };
+    expect(await run()).toMatchObject({
+      objectRef: `discussion:${DISCUSSION}`,
+      parentRef: `page:${TASK}`,
+      ancestorRefs: [
+        `page:${SECOND}`,
+        `page:${FIRST}`,
+        `page:${AREA}`,
+        `page:${PROJECT_PAGE}`,
+        `database:${TASKS}`,
+      ],
+    });
+
+    const many = Array.from(
+      { length: 5 },
+      (_, index) => `9a0c0000-0000-0000-0000-00000000002${String(index)}`,
+    );
+    pageProperties = { [TASK]: relation(many) };
+    parents = {
+      ...parents,
+      ...Object.fromEntries(
+        many.map((id, index) => [
+          id,
+          {
+            type: "page_id",
+            page_id: `9a0c0000-0000-0000-0000-0000000003${String(index)}0`,
+          },
+        ]),
+      ),
+      ...Object.fromEntries(
+        many.map((_, index) => [
+          `9a0c0000-0000-0000-0000-0000000003${String(index)}0`,
+          {
+            type: "page_id",
+            page_id: `9a0c0000-0000-0000-0000-0000000003${String(index)}1`,
+          },
+        ]),
+      ),
+    };
+    const cut = await run();
+    expect(cut?.ancestorRefs?.slice(0, 5)).toEqual(
+      many.map((id) => `page:${id}`),
+    );
+    expect(cut?.ancestorRefs).toContain(`page:${PROJECT_PAGE}`);
+    expect(cut?.ancestorRefs?.at(-1)).toBe(`database:${TASKS}`);
   });
 
   it("gives a thread to the agent that replies in it", async () => {

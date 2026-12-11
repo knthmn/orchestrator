@@ -6,6 +6,8 @@ import { SecretKey } from "@/definitions/secret.defn";
 export const INTEGRATION_FIELD_MAX_LENGTH = 200;
 export const INTEGRATION_EVENTS_MAX = 100;
 export const INTEGRATION_ANCESTORS_MAX = 20;
+export const CONFIG_VALUE_MAX_LENGTH = INTEGRATION_FIELD_MAX_LENGTH;
+export const CONFIG_ROWS_MAX = 50;
 
 const Field = z.string().trim().min(1).max(INTEGRATION_FIELD_MAX_LENGTH);
 
@@ -38,6 +40,45 @@ export const IntegrationHandlerDto = z.object({
 });
 export type IntegrationHandlerDto = z.infer<typeof IntegrationHandlerDto>;
 
+const ConfigColumnDto = z.object({
+  name: z.string(),
+  label: z.string(),
+  description: z.string(),
+});
+
+export const ConfigFieldDto = z.object({
+  name: z.string(),
+  label: z.string(),
+  description: z.string(),
+  columns: z.array(ConfigColumnDto),
+  maxRows: z.number(),
+  rows: z.array(
+    z.object({
+      values: z.record(z.string(), z.string()),
+      labels: z.record(z.string(), z.string()),
+    }),
+  ),
+});
+export type ConfigFieldDto = z.infer<typeof ConfigFieldDto>;
+
+export const ConfigProblem = z.object({
+  message: z.string(),
+  field: z.string().optional(),
+  row: z.number().optional(),
+  column: z.string().optional(),
+});
+export type ConfigProblem = z.infer<typeof ConfigProblem>;
+
+export const ConfigInput = z.record(
+  z.string().max(64),
+  z
+    .array(
+      z.record(z.string().max(64), z.string().max(CONFIG_VALUE_MAX_LENGTH)),
+    )
+    .max(CONFIG_ROWS_MAX),
+);
+export type ConfigInput = z.infer<typeof ConfigInput>;
+
 export const IntegrationDto = z.object({
   id: z.string(),
   scopeId: z.string(),
@@ -59,6 +100,14 @@ export const IntegrationDto = z.object({
   signingSecretDescription: z.string().nullable(),
   signingSecretIgnoredAt: z.date().nullable(),
   allowUnknownSenders: z.boolean(),
+  configFields: z.array(ConfigFieldDto),
+  scopeObjects: z.array(
+    z.object({
+      objectRef: z.string(),
+      ownedAt: z.date(),
+      scope: z.object({ id: z.string(), slug: z.string(), name: z.string() }),
+    }),
+  ),
   handlers: z.array(IntegrationHandlerDto),
   tools: z.array(z.object({ name: z.string(), description: z.string() })),
   createdAt: z.date(),
@@ -94,6 +143,7 @@ export const IntegrationKindDto = z.object({
   name: z.string(),
   credentialDescription: z.string(),
   signingSecretDescription: z.string().nullable(),
+  configFields: z.array(ConfigFieldDto.omit({ rows: true })),
 });
 export type IntegrationKindDto = z.infer<typeof IntegrationKindDto>;
 
@@ -106,6 +156,7 @@ export const IntegrationCreateInput = z.object({
   kind: z.string(),
   credentialKey: SecretKeyChoice,
   signingSecretKey: SecretKeyChoice,
+  config: ConfigInput.optional(),
 });
 export type IntegrationCreateInput = z.infer<typeof IntegrationCreateInput>;
 
@@ -113,5 +164,6 @@ export const IntegrationUpdateInput = z.object({
   integrationId: z.uuid(),
   credentialKey: SecretKeyChoice.optional(),
   signingSecretKey: SecretKeyChoice.optional(),
+  config: ConfigInput.optional(),
 });
 export type IntegrationUpdateInput = z.infer<typeof IntegrationUpdateInput>;

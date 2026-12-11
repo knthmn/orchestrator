@@ -33,16 +33,22 @@ export function objectErrorMessage(error: ObjectError): string {
       return `Your scope has no ${error.data.kind} integration.`;
     case "OWNED_BY_OTHER":
       return `${error.data.name} (#${error.data.address}) owns this object. Ask it to hand the object over to you with hand_over_object.`;
+    case "OWNED_BY_SCOPE":
+      return `The scope ${error.data.slug} owns this object. An agent that manages that scope can claim it or hand it over.`;
+    case "SCOPE_NOT_FOUND":
+      return "No scope has that slug. Use list_scopes to see the slugs.";
+    case "NOT_MANAGED":
+      return `You do not manage the scope ${error.data.slug}, so you cannot claim objects for it.`;
     case "NOT_OWNED":
       return "Nobody owns this object. Claim it first with claim_object.";
     case "NOT_ALLOWED":
-      return `${error.data.name} (#${error.data.address}) owns this object. Only the owner, or an agent that manages the owner's scope, can hand it over.`;
+      return `${error.data.owner} owns this object. Only the owner, or an agent that manages the owner's scope, can hand it over.`;
     case "AGENT_ARCHIVED":
       return "The agent is archived.";
     case "OTHER_SCOPE":
       return "Objects can be handed over only to an agent in the owner's scope.";
     case "OTHER_INTEGRATION":
-      return "The agent uses a different integration of this kind, so its events would not reach it.";
+      return "The new owner uses a different integration of this kind, so events would not reach it through this one.";
     case "INVALID_REF":
       return `That is not a ${error.data.kind} object reference, so events would never match it. Write it in the form ${error.data.example}.`;
   }
@@ -52,8 +58,16 @@ export function createObjectsExtension(deps: Deps): Extension {
   const claimObject = defineTool({
     name: "claim_object",
     description:
-      "Become the owner of an external object, such as a PR you opened with gh or a page you created another way. Events on an object you own wake you; events on other objects wake the scope's default agent. Integration tools record ownership themselves, so claim only what you created outside them. You cannot claim an object another active agent owns.",
-    parameters: ObjectRefSchema,
+      "Become the owner of an external object: a PR you opened with gh, a page you created another way, or a container such as a repository (owner/repo) or a Notion database (database:<id>). Events on an object you own wake you, and so do events inside a container you own that no nearer owner has. With scope, the scope owns it instead: its events wake the scope's current default agent; only agents that manage the scope can do this. Integration tools record ownership themselves, so claim only what you created outside them. You cannot claim an object another active agent or a scope you do not manage owns.",
+    parameters: Type.Object({
+      ...ObjectRefSchema.properties,
+      scope: Type.Optional(
+        Type.String({
+          description:
+            "The slug of a scope you manage, to make the scope the owner instead of you.",
+        }),
+      ),
+    }),
     replay: "safe",
     execute: async (args, api, context) => {
       const agent = await sessionAgent(deps.agents, api, context);
@@ -64,6 +78,7 @@ export function createObjectsExtension(deps: Deps): Extension {
         agent,
         args.kind,
         args.object,
+        args.scope,
       );
       return claimed.isOk()
         ? json(claimed.value)
@@ -74,7 +89,7 @@ export function createObjectsExtension(deps: Deps): Extension {
   const handOverObject = defineTool({
     name: "hand_over_object",
     description:
-      "Hand an external object you own over to another agent in the same scope. Its later events wake that agent instead of you.",
+      "Hand an external object you own, or one owned by a scope you manage, over to another agent in the owner's scope. Its later events wake that agent.",
     parameters: Type.Object({
       ...ObjectRefSchema.properties,
       agent: Type.String({
@@ -107,7 +122,8 @@ export function createObjectsExtension(deps: Deps): Extension {
 
   const listObjects = defineTool({
     name: "list_objects",
-    description: "List the external objects you own, newest first.",
+    description:
+      "List the external objects you own and those owned by your scope or a scope above it, newest first. Objects of a scope name it in scope.",
     parameters: Type.Object({}),
     replay: "safe",
     execute: async (_args, api, context) => {
@@ -115,7 +131,7 @@ export function createObjectsExtension(deps: Deps): Extension {
       if (agent === undefined) {
         return failure("This session is not an agent's desk.");
       }
-      return json(await deps.integrations.ownedBy(agent.id));
+      return json(await deps.integrations.ownedBy(agent));
     },
   });
 

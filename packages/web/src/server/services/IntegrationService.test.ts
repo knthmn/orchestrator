@@ -655,11 +655,12 @@ describe("IntegrationService", () => {
     });
     expect(await received(dev.id)).toEqual([
       "post-1",
+      "post-1",
       "thread-1",
       "post-1",
       "thread-2",
     ]);
-    expect(await received(lead.id)).toEqual(["page-9", "post-1", "thread-4"]);
+    expect(await received(lead.id)).toEqual(["page-9", "thread-4"]);
     expect(await received(helper.id)).toEqual(["thread-3", "thread-5"]);
     const [run] = await cradle.triggers.runs(
       (await webhook(cradle)).triggerId ?? "",
@@ -690,16 +691,12 @@ describe("IntegrationService", () => {
       "thread-5",
       "post-1",
     ]);
-    expect(await received(lead.id)).toEqual([
-      "page-9",
-      "post-1",
-      "thread-4",
-      "post-1",
-    ]);
+    expect(await received(lead.id)).toEqual(["page-9", "thread-4", "post-1"]);
 
     await cradle.agents.revive(dev.id);
     await receive({ secret: "org-token", events: [event("post-1")] });
     expect(await received(dev.id)).toEqual([
+      "post-1",
       "post-1",
       "thread-1",
       "post-1",
@@ -1160,6 +1157,233 @@ describe("IntegrationService", () => {
     ]);
   });
 
+  it("lets a scope claim a repository, routes its unowned events and mentions there, and follows the scope's default agent", async () => {
+    const cradle = newProcess([githubKind]);
+    const { lead, root, team, dev } = await setup(cradle);
+    const create = async (name: string) =>
+      (
+        await cradle.agents.create({
+          name,
+          role: "",
+          instructions: "",
+          tier: "medium",
+          scopeId: team.id,
+        })
+      )._unsafeUnwrap();
+    const manager = (
+      await cradle.agents.setManagesScope((await create("Manager")).id, true)
+    )._unsafeUnwrap();
+    const second = await create("Second");
+    await cradle.scopes.setDefaultAgent(team.id, manager.id);
+    await secret(cradle, "GH_TOKEN", "gh-token");
+    await secret(cradle, "github-webhook", "hook-secret");
+    const integration = (
+      await cradle.integrations.create({
+        scopeId: root.id,
+        kind: "github",
+        credentialKey: "GH_TOKEN",
+        signingSecretKey: "github-webhook",
+      })
+    )._unsafeUnwrap();
+    const github = vi.fn(() =>
+      Promise.resolve(Response.json({ id: 99, login: "bot" })),
+    );
+    cradle.integrations.fetch = github;
+    cradle.triggers.fetch = github;
+    await identify(cradle, "7", "github");
+    const { integrations } = cradle;
+
+    expect(
+      (
+        await integrations.claim(dev, "github", "acme/widgets", team.slug)
+      )._unsafeUnwrapErr(),
+    ).toEqual({ type: "NOT_MANAGED", data: { slug: team.slug } });
+    expect(
+      (
+        await integrations.claim(manager, "github", "acme/widgets", "nope")
+      )._unsafeUnwrapErr(),
+    ).toEqual({ type: "SCOPE_NOT_FOUND" });
+    expect(
+      (
+        await integrations.claim(manager, "github", "acme/widgets", team.slug)
+      )._unsafeUnwrap(),
+    ).toMatchObject({ objectRef: "acme/widgets", scope: team.slug });
+    expect(
+      (
+        await integrations.claim(dev, "github", "acme/widgets")
+      )._unsafeUnwrapErr(),
+    ).toEqual({ type: "OWNED_BY_SCOPE", data: { slug: team.slug } });
+    expect(
+      (await integrations.claim(dev, "github", "acme/widgets#6")).isOk(),
+    ).toBe(true);
+    expect(
+      (await integrations.ownedBy(second)).map((item) => [
+        item.objectRef,
+        item.scope,
+      ]),
+    ).toEqual([["acme/widgets", team.slug]]);
+    expect(
+      (await integrations.list("https://app.test"))[0]?.scopeObjects,
+    ).toEqual([
+      {
+        objectRef: "acme/widgets",
+        ownedAt: expect.any(Date) as unknown,
+        scope: { id: team.id, slug: team.slug, name: team.name },
+      },
+    ]);
+
+    const [dto] = await integrations.list("https://app.test");
+    const token = dto?.handlers[0]?.webhookUrl?.split("/").at(-1) ?? "";
+    const send = (name: string, payload: unknown) => {
+      const body = new TextEncoder().encode(JSON.stringify(payload));
+      const mac = createHmac("sha256", "hook-secret")
+        .update(body)
+        .digest("hex");
+      return cradle.webhooks.receive({
+        token,
+        method: "POST",
+        query: "",
+        headers: [
+          ["content-type", "application/json"],
+          ["x-github-event", name],
+          ["x-hub-signature-256", `sha256=${mac}`],
+        ],
+        contentLength: body.byteLength,
+        body: new Response(body).body,
+      });
+    };
+    const ann = { id: 7, login: "ann" };
+    const issue = (repo: string, number: number, body = "") => ({
+      action: "opened",
+      repository: { full_name: repo },
+      sender: ann,
+      issue: { number, title: "Broken", body, html_url: "u" },
+    });
+    const comment = (number: number, body: string) => ({
+      action: "created",
+      repository: { full_name: "Acme/Widgets" },
+      sender: ann,
+      issue: { number, pull_request: {} },
+      comment: { body, html_url: "u" },
+    });
+    const received = async (agentId: string) =>
+      (
+        await cradle.database
+          .select()
+          .from(deskMessageTable)
+          .where(eq(deskMessageTable.recipientAgentId, agentId))
+          .orderBy(asc(deskMessageTable.id))
+      ).flatMap((row) =>
+        row.sender.type === "external" ? [row.sender.objectRef] : [],
+      );
+
+    await send("issues", issue("Acme/Widgets", 10));
+    await send("issue_comment", comment(6, "Please rename"));
+    await send("issue_comment", comment(11, "Hey @bot, look"));
+    await send("issues", issue("Acme/Other", 12, "Hey @bot"));
+    expect(await received(manager.id)).toEqual([
+      "acme/widgets#10",
+      "acme/widgets#11",
+    ]);
+    expect(await received(dev.id)).toEqual(["acme/widgets#6"]);
+    expect(await received(lead.id)).toEqual(["acme/other#12"]);
+
+    await cradle.scopes.setDefaultAgent(team.id, second.id);
+    await send("issues", issue("Acme/Widgets", 13));
+    expect(await received(second.id)).toEqual(["acme/widgets#13"]);
+
+    await cradle.agents.archive(manager.id);
+    await cradle.database
+      .update(scopeTable)
+      .set({ defaultAgentId: null })
+      .where(eq(scopeTable.id, team.id));
+    expect(
+      (await integrations.owner(integration.id, "acme/widgets"))?.scopeId,
+    ).toBe(team.id);
+    await send("issues", issue("Acme/Widgets", 14));
+    expect(await received(lead.id)).toEqual([
+      "acme/other#12",
+      "acme/widgets#14",
+    ]);
+  });
+
+  it("lets a manager take over an agent's object for its scope, keeps scope objects across moves, releases them with the scope, and refuses a scope that uses another integration", async () => {
+    const cradle = newProcess();
+    const { root, team, dev } = await setup(cradle);
+    const manager = (
+      await cradle.agents.setManagesScope(
+        (
+          await cradle.agents.create({
+            name: "Manager",
+            role: "",
+            instructions: "",
+            tier: "medium",
+            scopeId: team.id,
+          })
+        )._unsafeUnwrap().id,
+        true,
+      )
+    )._unsafeUnwrap();
+    await secret(cradle, "fake-org", "org-token");
+    const integration = (
+      await cradle.integrations.create({
+        scopeId: root.id,
+        kind: "fake",
+        credentialKey: "fake-org",
+      })
+    )._unsafeUnwrap();
+    const { integrations } = cradle;
+    const owner = () => integrations.owner(integration.id, "post-1");
+
+    expect((await integrations.claim(dev, "fake", "post-1")).isOk()).toBe(true);
+    expect(
+      (await integrations.claim(manager, "fake", "post-1"))._unsafeUnwrapErr(),
+    ).toEqual({
+      type: "OWNED_BY_OTHER",
+      data: { name: "Dev", address: dev.address },
+    });
+    expect(
+      (await integrations.claim(manager, "fake", "post-1", team.slug)).isOk(),
+    ).toBe(true);
+    expect(await owner()).toMatchObject({ agentId: null, scopeId: team.id });
+    expect(
+      (await integrations.handOver(manager, "fake", "post-1", dev)).isOk(),
+    ).toBe(true);
+    expect(await owner()).toMatchObject({ agentId: dev.id, scopeId: null });
+    expect(
+      (await integrations.claim(manager, "fake", "post-1", team.slug)).isOk(),
+    ).toBe(true);
+
+    const other = (
+      await cradle.scopes.create({ parentId: root.id, name: "Other" })
+    )._unsafeUnwrap();
+    expect((await cradle.agents.move(manager.id, other.id)).isOk()).toBe(true);
+    expect(await owner()).toMatchObject({ scopeId: team.id });
+
+    const project = (
+      await cradle.scopes.create({ parentId: team.id, name: "Project" })
+    )._unsafeUnwrap();
+    await integrations.create({
+      scopeId: project.id,
+      kind: "fake",
+      credentialKey: "fake-org",
+    });
+    const lead = await rootDefaultAgent(cradle);
+    const rootManager = (
+      await cradle.agents.setManagesScope(lead.id, true)
+    )._unsafeUnwrap();
+    expect(
+      (
+        await integrations.claim(rootManager, "fake", "post-2", project.slug)
+      )._unsafeUnwrapErr(),
+    ).toEqual({ type: "OTHER_INTEGRATION" });
+
+    await integrations.claim(rootManager, "fake", "post-3", other.slug);
+    await cradle.agents.move(manager.id, team.id);
+    expect((await cradle.scopes.delete(other.id)).isOk()).toBe(true);
+    expect(await integrations.owner(integration.id, "post-3")).toBeUndefined();
+  });
+
   it("claims and hands over objects within one scope", async () => {
     const cradle = newProcess();
     const { lead, root, team, dev } = await setup(cradle);
@@ -1215,7 +1439,7 @@ describe("IntegrationService", () => {
       )._unsafeUnwrapErr(),
     ).toEqual({
       type: "NOT_ALLOWED",
-      data: { name: "Dev", address: dev.address },
+      data: { owner: `Dev (#${dev.address})` },
     });
     expect(
       (
@@ -1227,7 +1451,7 @@ describe("IntegrationService", () => {
     ).toBe(true);
     expect(await owner()).toBe(peer.id);
     expect(
-      (await integrations.ownedBy(peer.id)).map((item) => item.objectRef),
+      (await integrations.ownedBy(peer)).map((item) => item.objectRef),
     ).toEqual(["pr-1"]);
 
     expect(
@@ -1369,6 +1593,7 @@ describe("IntegrationService", () => {
     });
     expect(await cradle.integrations.owner(integration.id, "post-1")).toEqual({
       agentId: dev.id,
+      scopeId: null,
       ownedAt: expect.any(Date) as unknown,
     });
     expect(JSON.stringify(posted)).not.toContain("other-value");

@@ -96,6 +96,9 @@ describe("githubKind", () => {
     expect(checkKinds([githubKind])).toHaveLength(1);
     const pattern = githubKind.objectRef?.pattern;
     expect(pattern?.test("acme/web.app#12")).toBe(true);
+    expect(pattern?.test("acme/web.app")).toBe(true);
+    expect(pattern?.test("acme/web#0")).toBe(false);
+    expect(pattern?.test("acme")).toBe(false);
     expect(pattern?.test("Acme/Web#12")).toBe(false);
     expect(pattern?.test("https://github.com/acme/web/pull/12")).toBe(false);
     expect(githubKind.credential.minted).toBe("github_app");
@@ -261,6 +264,7 @@ describe("githubKind", () => {
       expect(outcome.events, name).toEqual([
         expect.objectContaining({
           externalUser: { id: "7", handle: "ann" },
+          parentRef: "acme/widgets",
           ...expected,
         }),
       ]);

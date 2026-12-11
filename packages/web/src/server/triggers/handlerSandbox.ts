@@ -110,6 +110,8 @@ globalThis.__toolCall = (fn, args, context) => {
     .then(() => fn(args, ctx))
     .then((result) => ({ result: result === undefined ? null : result, owned }));
 };
+globalThis.__configCall = (fn, input, context) =>
+  Promise.resolve().then(() => fn(input, Object.freeze({ credential: context.credential })));
 globalThis.__triggerResult = (() => {
   const stringify = JSON.stringify;
   return (value) => (value === undefined ? "null" : stringify(value) ?? "null");
@@ -346,6 +348,24 @@ export function callTool(
   );
 }
 
+export function callConfig<T>(
+  source: string,
+  input: unknown,
+  credential: string,
+  options: HandlerOptions,
+  parse: (value: unknown) => T,
+): Promise<CallOutcome<T>> {
+  return callGuest(
+    source,
+    "resolve",
+    "resolve(config, ctx)",
+    "__configCall",
+    (vm) => [vm.hostToHandle(input), vm.hostToHandle({ credential })],
+    options,
+    parse,
+  );
+}
+
 function parseToolResult(value: unknown): {
   result: unknown;
   owned: string[];
@@ -369,7 +389,7 @@ function callGuest<T>(
   source: string,
   name: string,
   signature: string,
-  caller: "__triggerCall" | "__toolCall",
+  caller: "__triggerCall" | "__toolCall" | "__configCall",
   makeArgs: (vm: QuickJS) => JSValueHandle[],
   options: HandlerOptions,
   parse: (value: unknown) => T,

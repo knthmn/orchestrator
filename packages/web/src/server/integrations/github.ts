@@ -157,6 +157,7 @@ async function handle(event, integration) {
     events: [{
       externalUser: { id: String(body.sender.id), handle: body.sender.login },
       objectRef: described.objectRef,
+      parentRef: String(body.repository.full_name).toLowerCase(),
       kind: described.kind,
       text: described.text.slice(0, MAX_TEXT),
       ...(mention ? { mention: true } : {}),
@@ -168,7 +169,7 @@ async function handle(event, integration) {
 `;
 
 const REF_HELP =
-  "Object references look like owner/repo#123 in lower case, for issues and pull requests alike.";
+  "Object references look like owner/repo#123 in lower case, for issues and pull requests alike, and owner/repo for a whole repository.";
 
 const repo = Type.String({ description: "Repository as owner/name." });
 const number = Type.Integer({
@@ -190,8 +191,8 @@ export const githubKind: IntegrationKind = {
   },
   allowedHosts: ["api.github.com"],
   objectRef: {
-    pattern: /^[a-z0-9_.-]+\/[a-z0-9_.-]+#[1-9][0-9]*$/,
-    example: "owner/repo#12",
+    pattern: /^[a-z0-9_.-]+\/[a-z0-9_.-]+(?:#[1-9][0-9]*)?$/,
+    example: "owner/repo#12 or owner/repo",
   },
   handlers: [
     {

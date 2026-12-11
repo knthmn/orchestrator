@@ -28,6 +28,14 @@ import type { SecretDto } from "@/definitions/secret.defn";
 import { orpc } from "@/lib/orpc";
 import { ancestorIds, scopeOptionLabel, scopeTree } from "@/lib/scopeTree";
 
+import {
+  ConfigFields,
+  configInput,
+  initialConfig,
+  sameConfig,
+  submittedRowKey,
+} from "./ConfigFields";
+
 const NO_SECRET = "__none__";
 
 export function IntegrationDialog({
@@ -72,6 +80,11 @@ export function IntegrationDialog({
   };
   const [noKind, setNoKind] = useState(false);
   const kind = kinds.find((item) => item.kind === kindName);
+  const configFields = integration?.configFields ?? kind?.configFields ?? [];
+  const [initial] = useState(() =>
+    initialConfig(integration?.configFields ?? []),
+  );
+  const [config, setConfig] = useState(initial);
   const name = kind?.name ?? kindName;
   const visibleScopes = ancestorIds(scopes, scopeId);
   const keys = [
@@ -110,13 +123,38 @@ export function IntegrationDialog({
     missingKey === undefined
       ? undefined
       : t`The secret ${missingKey} does not belong to this scope or a scope above it. Choose another secret.`;
+  const configProblem =
+    save.isError &&
+    isDefinedError(save.error) &&
+    save.error.code === "CONFIG_INVALID"
+      ? save.error.data
+      : undefined;
+  const problemField = configFields.find(
+    (field) => field.name === configProblem?.field,
+  );
+  const problemRowKey =
+    configProblem?.field === undefined || configProblem.row === undefined
+      ? undefined
+      : submittedRowKey(config, configProblem.field, configProblem.row);
+  const fieldLabel = problemField?.label ?? "";
+  const entryNumber = String(
+    (config[problemField?.name ?? ""] ?? []).findIndex(
+      (row) => row.key === problemRowKey,
+    ) + 1,
+  );
   const error = noKind
     ? t`Choose a service.`
-    : save.isError && missingKey === undefined
-      ? isDefinedError(save.error) && save.error.code === "INTEGRATION_EXISTS"
-        ? t`This scope already has a ${name} integration.`
-        : t`The integration could not be saved. Try again.`
-      : undefined;
+    : configProblem !== undefined
+      ? problemField === undefined
+        ? configProblem.message
+        : problemRowKey === undefined
+          ? t`Check ${fieldLabel}.`
+          : t`Check entry ${entryNumber} of ${fieldLabel}.`
+      : save.isError && missingKey === undefined
+        ? isDefinedError(save.error) && save.error.code === "INTEGRATION_EXISTS"
+          ? t`This scope already has a ${name} integration.`
+          : t`The integration could not be saved. Try again.`
+        : undefined;
   const signing = kind?.signingSecretDescription ?? null;
 
   const submit = () => {
@@ -125,18 +163,24 @@ export function IntegrationDialog({
       return;
     }
     const signingKey = signing === null ? null : signingSecretKey || null;
+    const changed = !sameConfig(configFields, config, initial);
+    const configChange = changed
+      ? { config: configInput(configFields, config) }
+      : {};
     if (integration === undefined) {
       create.mutate({
         scopeId,
         kind: kindName,
         credentialKey: credentialKey || null,
         signingSecretKey: signingKey,
+        ...configChange,
       });
     } else {
       update.mutate({
         integrationId: integration.id,
         credentialKey: credentialKey || null,
         signingSecretKey: signingKey,
+        ...configChange,
       });
     }
   };
@@ -195,6 +239,7 @@ export function IntegrationDialog({
                   }))}
                   onValueChange={(value) => {
                     setKindName(value);
+                    setConfig(initial);
                     save.reset();
                   }}
                 />
@@ -281,6 +326,26 @@ export function IntegrationDialog({
                 <FieldError id={ids.keyError}>{keyError}</FieldError>
               ) : null}
             </Field>
+          )}
+          {configFields.length === 0 ? null : (
+            <ConfigFields
+              fields={configFields}
+              value={config}
+              problem={
+                problemField === undefined || configProblem === undefined
+                  ? undefined
+                  : {
+                      message: configProblem.message,
+                      field: problemField.name,
+                      rowKey: problemRowKey,
+                      column: configProblem.column,
+                    }
+              }
+              onChange={(next) => {
+                setConfig(next);
+                save.reset();
+              }}
+            />
           )}
           {error === undefined ? null : (
             <p role="alert" className="text-sm text-destructive">

@@ -48,11 +48,16 @@ A GitHub integration accepts up to 3,600 webhook requests per hour. One created 
 
 - The handler checks `X-Hub-Signature-256`. It answers 401 when the signature does not match or the signing secret has no value.
 - **Mapped events:** issues opened and closed, issue and PR comments, PRs opened, closed and merged, submitted reviews and review comments. Empty comment-only reviews are dropped.
-- **Object reference:** `owner/repo#N` in lower case, for issues and PRs alike.
+- **Object reference:** `owner/repo#N` in lower case, for issues and PRs alike. Every event carries the repository `owner/repo` as `parentRef`, so whoever claims the repository gets its events that no agent owns, including new issues, PRs opened with `gh` and mentions of the bot.
 - **Sender:** the external user ID is the numeric GitHub user ID, with the login as handle. The run log shows it for unknown senders, so it can be added under People.
-- **Own account:** with an app, the handler uses the app's bot account. With a token, it reads the token's account once (`GET /user`) and keeps it in the integration state. Events sent by that account are dropped, so an agent's own comment does not wake it. `@login` in a text makes the event a mention (`@my-app` for an app).
+- **Own account:** with an app, the handler uses the app's bot account. With a token, it reads the token's account once (`GET /user`) and keeps it in the integration state. Events sent by that account are dropped, so an agent's own comment does not wake it. `@login` in a text makes the event a mention (`@my-app` for an app). A mention wakes the owner of the issue or PR, else the owner of the repository, else the default agent.
 - **Routing by installation:** with an app, the handler returns the payload's installation ID as `routingKey`. The events are routed through the GitHub integration of the same app whose credential has that installation, in the receiving integration's scope or below: its scope, owners, People and unknown-sender setting. The receiving integration wins when it matches, otherwise the oldest match.
 - **Dropped app events:** an event from an installation that no such integration has is dropped, and the run log names the installation. A receiving integration with a token drops app events too, since it cannot recognize the bot; the run log says to give it the app credential. Repository webhooks carry no installation and route as before.
+
+## Claiming a repository
+
+- `claim_object` with kind `github` and object `owner/repo` claims a whole repository. With `scope`, the scope owns it, so its unowned events wake the scope's default agent. For example, a project manager claims the project's repository for the project scope.
+- An agent that owns a PR keeps its events.
 
 ## Tools
 

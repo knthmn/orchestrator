@@ -167,6 +167,45 @@ function IntegrationRow({
         />
       )}
       <UnknownSenders integration={integration} />
+      {integration.configFields.map((field) =>
+        field.rows.length === 0 ? null : (
+          <div key={field.name} className="text-sm">
+            <p className="font-medium">{field.label}</p>
+            <ul className="space-y-1 text-muted-foreground">
+              {field.rows.map((row, index) => (
+                <li key={index}>
+                  {field.columns
+                    .map((column) => row.labels[column.name] ?? "")
+                    .join(" · ")}
+                </li>
+              ))}
+            </ul>
+          </div>
+        ),
+      )}
+      {integration.scopeObjects.length === 0 ? null : (
+        <div className="text-sm">
+          <p className="font-medium">
+            <Trans>Owned by scopes</Trans>
+          </p>
+          <ul className="space-y-1">
+            {integration.scopeObjects.map((object) => {
+              const scopeName = object.scope.name;
+              return (
+                <li key={object.objectRef}>
+                  <span className="font-mono break-all">
+                    {object.objectRef}
+                  </span>
+                  {" · "}
+                  <span className="text-muted-foreground">
+                    <Trans>scope {scopeName}</Trans>
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      )}
       {integration.handlers.length === 0 ? null : (
         <div className="text-sm">
           <p className="font-medium">

@@ -89,6 +89,8 @@ const integration: IntegrationDto = {
   signingSecretDescription: null,
   signingSecretIgnoredAt: null,
   allowUnknownSenders: false,
+  configFields: [],
+  scopeObjects: [],
   handlers: [
     {
       name: "events",

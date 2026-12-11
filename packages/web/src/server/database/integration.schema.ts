@@ -1,7 +1,9 @@
-import { isNotNull, isNull } from "drizzle-orm";
+import { isNotNull, isNull, sql } from "drizzle-orm";
 import {
   boolean,
+  check,
   index,
+  jsonb,
   primaryKey,
   snakeCase,
   text,
@@ -33,6 +35,7 @@ export const integrationTable = snakeCase.table(
     signingSecretIgnoredAt: timestamp(),
     signingSecretRecordedAt: timestamp(),
     allowUnknownSenders: boolean().notNull().default(false),
+    config: jsonb().$type<Record<string, unknown>>().notNull().default({}),
     createdAt: timestamp().notNull().defaultNow(),
     updatedAt: timestamp().notNull().defaultNow(),
   },
@@ -55,14 +58,18 @@ export const integrationObjectTable = snakeCase.table(
       .notNull()
       .references(() => integrationTable.id, { onDelete: "cascade" }),
     objectRef: text().notNull(),
-    agentId: uuid()
-      .notNull()
-      .references(() => agentTable.id, { onDelete: "cascade" }),
+    agentId: uuid().references(() => agentTable.id, { onDelete: "cascade" }),
+    scopeId: uuid().references(() => scopeTable.id, { onDelete: "cascade" }),
     ownedAt: timestamp().notNull().defaultNow(),
   },
   (table) => [
     primaryKey({ columns: [table.integrationId, table.objectRef] }),
     index("integration_object_agent_index").on(table.agentId),
+    index("integration_object_scope_index").on(table.scopeId),
+    check(
+      "integration_object_one_owner",
+      sql`(${table.agentId} is null) <> (${table.scopeId} is null)`,
+    ),
   ],
 );
 

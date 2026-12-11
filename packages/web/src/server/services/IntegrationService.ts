@@ -16,6 +16,8 @@ import { alias } from "drizzle-orm/pg-core";
 import { err, ok, type Result } from "neverthrow";
 
 import type {
+  ConfigInput,
+  ConfigProblem,
   ExternalIdentityDto,
   ExternalIdentityInput,
   ExternalIdentityRef,
@@ -32,7 +34,16 @@ import {
   integrationObjectTable,
   integrationTable,
 } from "@/server/database/integration.schema";
+import { scopeTable } from "@/server/database/scope.schema";
 import { secretTable } from "@/server/database/secret.schema";
+import {
+  type ConfigRows,
+  configValues,
+  parseConfigInput,
+  parseResolvedConfig,
+  type StoredConfig,
+  storedConfig,
+} from "@/server/integrations/config";
 import type { InboundEvent } from "@/server/integrations/inbound";
 import { type IntegrationKind, toolName } from "@/server/integrations/kinds";
 import { builtInMintedTypes } from "@/server/integrations/mintedTypes";
@@ -48,11 +59,13 @@ import {
 } from "@/server/integrations/routing";
 import { readToolFile, type ToolFile } from "@/server/integrations/toolFiles";
 import type { AgentRow } from "@/server/services/AgentService";
+import type { ScopeRow } from "@/server/services/ScopeService";
 import {
   type TriggerIntegration,
   webhookUrl,
 } from "@/server/services/TriggerService";
 import {
+  callConfig,
   callTool,
   type HandlerOptions,
 } from "@/server/triggers/handlerSandbox";
@@ -81,6 +94,7 @@ export type IntegrationInput = {
   credentialKey?: string | null | undefined;
   signingSecretKey?: string | null | undefined;
   agentId?: string | null | undefined;
+  config?: ConfigInput | undefined;
 };
 
 export type IntegrationError =
@@ -90,7 +104,8 @@ export type IntegrationError =
   | { type: "INTEGRATION_EXISTS" }
   | { type: "SECRET_NOT_FOUND"; data: { key: string } }
   | { type: "AGENT_NOT_FOUND" }
-  | { type: "AGENT_OUTSIDE_SCOPE" };
+  | { type: "AGENT_OUTSIDE_SCOPE" }
+  | { type: "CONFIG_INVALID"; data: ConfigProblem };
 
 export type IdentityError =
   | { type: "UNKNOWN_KIND" }
@@ -100,14 +115,27 @@ export type IdentityError =
 export type ObjectError =
   | { type: "NO_INTEGRATION"; data: { kind: string } }
   | { type: "OWNED_BY_OTHER"; data: { name: string; address: string } }
+  | { type: "OWNED_BY_SCOPE"; data: { slug: string } }
+  | { type: "SCOPE_NOT_FOUND" }
+  | { type: "NOT_MANAGED"; data: { slug: string } }
   | { type: "NOT_OWNED" }
-  | { type: "NOT_ALLOWED"; data: { name: string; address: string } }
+  | { type: "NOT_ALLOWED"; data: { owner: string } }
   | { type: "AGENT_ARCHIVED" }
   | { type: "OTHER_SCOPE" }
   | { type: "OTHER_INTEGRATION" }
   | { type: "INVALID_REF"; data: { kind: string; example: string } };
 
-export type OwnedObject = { kind: string; objectRef: string; ownedAt: Date };
+export type OwnedObject = {
+  kind: string;
+  objectRef: string;
+  ownedAt: Date;
+  scope?: string;
+};
+
+type ObjectOwnerRow = {
+  agent: AgentRow | null;
+  scope: ScopeRow | null;
+};
 
 const OWNED_OBJECTS_LIMIT = 100;
 
@@ -170,6 +198,13 @@ export class IntegrationService {
     );
     if (signingSecret.isErr()) return err(signingSecret.error);
     const id = randomUUID();
+    const config = await this.#resolveConfig(
+      kind,
+      { id, kind: kind.kind, credentialSecretId: credential.value },
+      input.config ?? {},
+      {},
+    );
+    if (config.isErr()) return err(config.error);
     try {
       await this.deps.database.insert(integrationTable).values({
         id,
@@ -178,6 +213,7 @@ export class IntegrationService {
         kind: kind.kind,
         credentialSecretId: credential.value,
         signingSecretId: signingSecret.value,
+        config: config.value,
       });
     } catch (error) {
       if (violatedConstraint(error, "23505") !== undefined) {
@@ -212,11 +248,14 @@ export class IntegrationService {
     changes: {
       credentialKey?: string | null | undefined;
       signingSecretKey?: string | null | undefined;
+      config?: ConfigInput | undefined;
     },
   ): Promise<Result<IntegrationRow, IntegrationError>> {
     const existing = await this.get(id);
     if (existing.isErr()) return existing;
     const { scopeId } = existing.value;
+    const kind = this.kind(existing.value.kind);
+    if (kind === undefined) return err({ type: "UNKNOWN_KIND" });
     const credential =
       changes.credentialKey === undefined
         ? ok(existing.value.credentialSecretId)
@@ -227,20 +266,31 @@ export class IntegrationService {
         ? ok(existing.value.signingSecretId)
         : await this.#credentialId(scopeId, changes.signingSecretKey);
     if (signing.isErr()) return err(signing.error);
+    if (credential.value !== existing.value.credentialSecretId) {
+      this.minter.forget(id);
+    }
+    const config =
+      changes.config === undefined
+        ? ok(existing.value.config as StoredConfig)
+        : await this.#resolveConfig(
+            kind,
+            { id, kind: kind.kind, credentialSecretId: credential.value },
+            changes.config,
+            storedConfig(kind, existing.value.config),
+          );
+    if (config.isErr()) return err(config.error);
     await this.deps.database
       .update(integrationTable)
       .set({
         credentialSecretId: credential.value,
         signingSecretId: signing.value,
+        config: config.value,
         ...(signing.value === existing.value.signingSecretId
           ? {}
           : { signingSecretIgnoredAt: null, signingSecretRecordedAt: null }),
         updatedAt: new Date(),
       })
       .where(eq(integrationTable.id, id));
-    if (credential.value !== existing.value.credentialSecretId) {
-      this.minter.forget(id);
-    }
     return this.get(id);
   }
 
@@ -676,6 +726,7 @@ export class IntegrationService {
     agent: AgentRow,
     kind: string,
     objectRef: string,
+    scopeSlug?: string,
   ): Promise<Result<OwnedObject, ObjectError>> {
     const integration = await this.resolve(agent, kind);
     if (integration === undefined) {
@@ -683,19 +734,55 @@ export class IntegrationService {
     }
     const invalid = this.#invalidRef(kind, objectRef);
     if (invalid !== undefined) return err(invalid);
-    const owner = await this.#ownerAgent(integration.id, objectRef);
-    if (
-      owner !== undefined &&
-      owner.id !== agent.id &&
-      owner.archivedAt === null
-    ) {
-      return err({
-        type: "OWNED_BY_OTHER",
-        data: { name: owner.name, address: owner.address },
-      });
+    const scopes = await this.deps.scopes.list();
+    let scope: ScopeRow | undefined;
+    if (scopeSlug !== undefined) {
+      scope = scopes.find((row) => row.slug === scopeSlug);
+      if (scope === undefined) return err({ type: "SCOPE_NOT_FOUND" });
+      if (!managesScope(agent, scopes, scope.id)) {
+        return err({ type: "NOT_MANAGED", data: { slug: scope.slug } });
+      }
+      const used = await this.#resolveForScope(scopes, scope.id, kind);
+      if (used?.id !== integration.id) {
+        return err({ type: "OTHER_INTEGRATION" });
+      }
     }
-    const ownedAt = await this.#own(integration.id, [objectRef], agent.id);
-    return ok({ kind: integration.kind, objectRef, ownedAt });
+    const owner = await this.#ownerOf(integration.id, objectRef);
+    if (owner?.scope != null && owner.scope.id !== scope?.id) {
+      const manages = managesScope(agent, scopes, owner.scope.id);
+      if (!manages) {
+        return err({
+          type: "OWNED_BY_SCOPE",
+          data: { slug: owner.scope.slug },
+        });
+      }
+    }
+    if (
+      owner?.agent != null &&
+      owner.agent.id !== agent.id &&
+      owner.agent.archivedAt === null
+    ) {
+      const manages = managesScope(agent, scopes, owner.agent.scopeId);
+      if (scope === undefined || !manages) {
+        return err({
+          type: "OWNED_BY_OTHER",
+          data: { name: owner.agent.name, address: owner.agent.address },
+        });
+      }
+    }
+    const ownedAt = await this.#own(
+      integration.id,
+      [objectRef],
+      scope === undefined
+        ? { agentId: agent.id, scopeId: null }
+        : { agentId: null, scopeId: scope.id },
+    );
+    return ok({
+      kind: integration.kind,
+      objectRef,
+      ownedAt,
+      ...(scope === undefined ? {} : { scope: scope.slug }),
+    });
   }
 
   async handOver(
@@ -710,25 +797,31 @@ export class IntegrationService {
     }
     const invalid = this.#invalidRef(kind, objectRef);
     if (invalid !== undefined) return err(invalid);
-    const owner = await this.#ownerAgent(integration.id, objectRef);
+    const owner = await this.#ownerOf(integration.id, objectRef);
     if (owner === undefined) return err({ type: "NOT_OWNED" });
-    const manages = managesScope(
-      caller,
-      await this.deps.scopes.list(),
-      owner.scopeId,
-    );
-    if (owner.id !== caller.id && !manages) {
+    const scopes = await this.deps.scopes.list();
+    const ownerScopeId = owner.agent?.scopeId ?? owner.scope?.id ?? "";
+    const manages = managesScope(caller, scopes, ownerScopeId);
+    if (owner.agent?.id !== caller.id && !manages) {
       return err({
         type: "NOT_ALLOWED",
-        data: { name: owner.name, address: owner.address },
+        data: {
+          owner:
+            owner.agent === null
+              ? `scope ${owner.scope?.slug ?? ""}`
+              : `${owner.agent.name} (#${owner.agent.address})`,
+        },
       });
     }
     if (target.archivedAt !== null) return err({ type: "AGENT_ARCHIVED" });
-    if (target.scopeId !== owner.scopeId) return err({ type: "OTHER_SCOPE" });
+    if (target.scopeId !== ownerScopeId) return err({ type: "OTHER_SCOPE" });
     if ((await this.resolve(target, kind))?.id !== integration.id) {
       return err({ type: "OTHER_INTEGRATION" });
     }
-    const ownedAt = await this.#own(integration.id, [objectRef], target.id);
+    const ownedAt = await this.#own(integration.id, [objectRef], {
+      agentId: target.id,
+      scopeId: null,
+    });
     return ok({ kind: integration.kind, objectRef, ownedAt });
   }
 
@@ -739,30 +832,48 @@ export class IntegrationService {
     return { type: "INVALID_REF", data: { kind, example: format.example } };
   }
 
-  async ownedBy(agentId: string): Promise<OwnedObject[]> {
-    return this.deps.database
+  async ownedBy(
+    agent: Pick<AgentRow, "id" | "scopeId">,
+  ): Promise<OwnedObject[]> {
+    const scopes = await this.deps.scopes.list();
+    const chain = ancestorIds(scopes, agent.scopeId);
+    const rows = await this.deps.database
       .select({
         kind: integrationTable.kind,
         objectRef: integrationObjectTable.objectRef,
         ownedAt: integrationObjectTable.ownedAt,
+        scope: scopeTable.slug,
       })
       .from(integrationObjectTable)
       .innerJoin(
         integrationTable,
         eq(integrationTable.id, integrationObjectTable.integrationId),
       )
-      .where(eq(integrationObjectTable.agentId, agentId))
+      .leftJoin(scopeTable, eq(scopeTable.id, integrationObjectTable.scopeId))
+      .where(
+        or(
+          eq(integrationObjectTable.agentId, agent.id),
+          inArray(integrationObjectTable.scopeId, chain),
+        ),
+      )
       .orderBy(desc(integrationObjectTable.ownedAt))
       .limit(OWNED_OBJECTS_LIMIT);
+    return rows.map(({ scope, ...row }) =>
+      scope === null ? row : { ...row, scope },
+    );
   }
 
   async owner(
     integrationId: string,
     objectRef: string,
-  ): Promise<{ agentId: string; ownedAt: Date } | undefined> {
+  ): Promise<
+    | { agentId: string | null; scopeId: string | null; ownedAt: Date }
+    | undefined
+  > {
     const [row] = await this.deps.database
       .select({
         agentId: integrationObjectTable.agentId,
+        scopeId: integrationObjectTable.scopeId,
         ownedAt: integrationObjectTable.ownedAt,
       })
       .from(integrationObjectTable)
@@ -804,6 +915,7 @@ export class IntegrationService {
         .select({
           objectRef: integrationObjectTable.objectRef,
           agentId: integrationObjectTable.agentId,
+          scopeId: integrationObjectTable.scopeId,
         })
         .from(integrationObjectTable)
         .where(
@@ -824,13 +936,12 @@ export class IntegrationService {
       const identity = identities.find(
         (row) => row.externalUserId === event.externalUser.id,
       );
-      const ownerId = nearestOwner(ownerChain(event), owners);
       const route = routeEvent({
         integration,
         known: identity !== undefined,
         mention: event.mention === true,
         ownedOnly: event.ownedOnly === true,
-        owner: ownerId === undefined ? undefined : agents.get(ownerId),
+        owner: nearestOwner(ownerChain(event), owners),
         scopes,
         agents,
       });
@@ -879,8 +990,35 @@ export class IntegrationService {
     const triggers = await this.deps.triggers.forIntegrations(
       rows.map((row) => row.integration.id),
     );
+    const objects =
+      rows.length === 0
+        ? []
+        : await this.deps.database
+            .select({
+              integrationId: integrationObjectTable.integrationId,
+              objectRef: integrationObjectTable.objectRef,
+              ownedAt: integrationObjectTable.ownedAt,
+              scope: {
+                id: scopeTable.id,
+                slug: scopeTable.slug,
+                name: scopeTable.name,
+              },
+            })
+            .from(integrationObjectTable)
+            .innerJoin(
+              scopeTable,
+              eq(scopeTable.id, integrationObjectTable.scopeId),
+            )
+            .where(
+              inArray(
+                integrationObjectTable.integrationId,
+                rows.map((row) => row.integration.id),
+              ),
+            )
+            .orderBy(asc(integrationObjectTable.objectRef));
     return rows.map(({ integration, agent, secret, signing }) => {
       const kind = this.kind(integration.kind);
+      const config = storedConfig(kind, integration.config);
       return {
         id: integration.id,
         scopeId: integration.scopeId,
@@ -911,6 +1049,21 @@ export class IntegrationService {
         signingSecretDescription: kind?.signingSecret?.description ?? null,
         signingSecretIgnoredAt: integration.signingSecretIgnoredAt,
         allowUnknownSenders: integration.allowUnknownSenders,
+        configFields: (kind?.config?.fields ?? []).map((field) => ({
+          name: field.name,
+          label: field.label,
+          description: field.description,
+          columns: field.columns,
+          maxRows: field.maxRows,
+          rows: config[field.name] ?? [],
+        })),
+        scopeObjects: objects
+          .filter((object) => object.integrationId === integration.id)
+          .map(({ objectRef, ownedAt, scope }) => ({
+            objectRef,
+            ownedAt,
+            scope,
+          })),
         handlers: (kind?.handlers ?? []).map((spec) => {
           const trigger = triggers.find(
             (item) =>
@@ -971,27 +1124,51 @@ export class IntegrationService {
     return resolved;
   }
 
-  async #ownerAgent(
+  async #resolveForScope(
+    scopes: ScopeRow[],
+    scopeId: string,
+    kind: string,
+  ): Promise<IntegrationRow | undefined> {
+    const chain = ancestorIds(scopes, scopeId);
+    const rows = await this.deps.database
+      .select()
+      .from(integrationTable)
+      .where(
+        and(
+          eq(integrationTable.kind, kind),
+          isNull(integrationTable.agentId),
+          inArray(integrationTable.scopeId, chain),
+        ),
+      );
+    for (const id of chain) {
+      const row = rows.find((item) => item.scopeId === id);
+      if (row !== undefined) return row;
+    }
+    return undefined;
+  }
+
+  async #ownerOf(
     integrationId: string,
     objectRef: string,
-  ): Promise<AgentRow | undefined> {
+  ): Promise<ObjectOwnerRow | undefined> {
     const [row] = await this.deps.database
-      .select({ agent: agentTable })
+      .select({ agent: agentTable, scope: scopeTable })
       .from(integrationObjectTable)
-      .innerJoin(agentTable, eq(agentTable.id, integrationObjectTable.agentId))
+      .leftJoin(agentTable, eq(agentTable.id, integrationObjectTable.agentId))
+      .leftJoin(scopeTable, eq(scopeTable.id, integrationObjectTable.scopeId))
       .where(
         and(
           eq(integrationObjectTable.integrationId, integrationId),
           eq(integrationObjectTable.objectRef, objectRef),
         ),
       );
-    return row?.agent;
+    return row;
   }
 
   async #own(
     integrationId: string,
     refs: string[],
-    agentId: string,
+    owner: { agentId: string | null; scopeId: string | null },
   ): Promise<Date> {
     const now = new Date();
     if (refs.length === 0) return now;
@@ -1001,7 +1178,7 @@ export class IntegrationService {
         refs.map((objectRef) => ({
           integrationId,
           objectRef,
-          agentId,
+          ...owner,
           ownedAt: now,
         })),
       )
@@ -1010,7 +1187,7 @@ export class IntegrationService {
           integrationObjectTable.integrationId,
           integrationObjectTable.objectRef,
         ],
-        set: { agentId, ownedAt: now },
+        set: { ...owner, ownedAt: now },
       });
     return now;
   }
@@ -1046,12 +1223,71 @@ export class IntegrationService {
           integrationObjectTable.integrationId,
           integrationObjectTable.objectRef,
         ],
-        set: { agentId, ownedAt: now },
-        setWhere: sql`${eq(integrationObjectTable.agentId, agentId)} or ${notExists(activeOwner)}`,
+        set: { agentId, scopeId: null, ownedAt: now },
+        setWhere: sql`${eq(integrationObjectTable.agentId, agentId)} or (${isNull(integrationObjectTable.scopeId)} and ${notExists(activeOwner)})`,
       })
       .returning({ objectRef: integrationObjectTable.objectRef });
     const owned = new Set(rows.map((row) => row.objectRef));
     return refs.filter((ref) => owned.has(ref));
+  }
+
+  async #resolveConfig(
+    kind: IntegrationKind,
+    integration: Pick<TriggerIntegration, "id" | "kind" | "credentialSecretId">,
+    input: ConfigInput,
+    existing: StoredConfig,
+  ): Promise<Result<StoredConfig, IntegrationError>> {
+    const invalid = (problem: ConfigProblem) =>
+      err({ type: "CONFIG_INVALID" as const, data: problem });
+    const rows = parseConfigInput(kind, input);
+    if (rows.isErr()) return invalid(rows.error);
+    const config: StoredConfig = Object.fromEntries(
+      (kind.config?.fields ?? []).map((field) => [
+        field.name,
+        rows.value[field.name] === undefined
+          ? (existing[field.name] ?? [])
+          : [],
+      ]),
+    );
+    const toResolve = Object.fromEntries(
+      Object.entries(rows.value).filter(([, list]) => list.length > 0),
+    );
+    const counts = Object.fromEntries(
+      Object.entries(toResolve).map(([name, list]) => [name, list.length]),
+    );
+    if (kind.config === undefined || Object.keys(counts).length === 0) {
+      return ok(config);
+    }
+    const credential = await this.credential(integration);
+    if (credential.isErr()) return invalid({ message: credential.error });
+    const redact = (text: string) => this.deps.secrets.redactor.redact(text);
+    const outcome = await callConfig(
+      kind.config.source,
+      toResolve,
+      credential.value.token,
+      {
+        allowedHosts: kind.allowedHosts,
+        redact,
+        ...(this.fetch === undefined ? {} : { fetch: this.fetch }),
+      },
+      (value) => parseResolvedConfig(kind, counts, value),
+    );
+    if (outcome.type === "error") {
+      return invalid({
+        message: redact(outcome.message.replace(/^Error: /, "")),
+      });
+    }
+    if (outcome.value.type === "rejected") {
+      const { message, ...where } = outcome.value.problem;
+      return invalid({ message: redact(message), ...where });
+    }
+    return ok({ ...config, ...outcome.value.config });
+  }
+
+  configOf(integration: Pick<IntegrationRow, "kind" | "config">): ConfigRows {
+    return configValues(
+      storedConfig(this.kind(integration.kind), integration.config),
+    );
   }
 
   async #credentialId(

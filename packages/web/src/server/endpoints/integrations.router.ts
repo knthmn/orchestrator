@@ -1,6 +1,7 @@
 import * as z from "zod";
 
 import {
+  ConfigProblem,
   ExternalIdentityDto,
   ExternalIdentityInput,
   ExternalIdentityRef,
@@ -23,6 +24,7 @@ const editErrors = {
   SECRET_NOT_FOUND: { status: 400, data: z.object({ key: z.string() }) },
   AGENT_NOT_FOUND: { status: 404 },
   AGENT_OUTSIDE_SCOPE: { status: 400 },
+  CONFIG_INVALID: { status: 400, data: ConfigProblem },
 };
 
 const integrationErrors = {
@@ -51,6 +53,7 @@ export const integrationsRouter = {
         name: kind.name,
         credentialDescription: kind.credential.description,
         signingSecretDescription: kind.signingSecret?.description ?? null,
+        configFields: kind.config?.fields ?? [],
       })),
     })),
   create: authenticatedProcedure

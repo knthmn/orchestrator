@@ -92,6 +92,7 @@ export type TriggerIntegration = Pick<
   IntegrationRow,
   | "id"
   | "kind"
+  | "config"
   | "scopeId"
   | "agentId"
   | "credentialSecretId"
@@ -964,6 +965,7 @@ export class TriggerService {
       {
         kind: integration.kind,
         credential: token,
+        config: this.deps.integrations.configOf(integration),
         ...(account === undefined ? {} : { account }),
         ...(signingSecret === undefined ? {} : { signingSecret }),
         state: trigger.state ?? null,
@@ -1446,6 +1448,7 @@ export class TriggerService {
               credentialSecretId: integrationTable.credentialSecretId,
               signingSecretId: integrationTable.signingSecretId,
               allowUnknownSenders: integrationTable.allowUnknownSenders,
+              config: integrationTable.config,
             })
             .from(integrationTable)
             .where(inArray(integrationTable.id, integrationIds));
