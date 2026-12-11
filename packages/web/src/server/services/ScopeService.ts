@@ -6,6 +6,8 @@ import { err, ok, type Result } from "neverthrow";
 import type { MemoryCategory } from "@/definitions/memory.defn";
 import {
   SCOPE_OWNED_OBJECTS_LIMIT,
+  type ScopeActor,
+  type ScopeHistoryDto,
   type ScopeContentsDto,
   type ScopeCreateInput,
   type ScopeDto,
@@ -21,16 +23,21 @@ import {
 } from "@/server/database/integration.schema";
 import { memoryEntryTable } from "@/server/database/memory.schema";
 import { scopeTable } from "@/server/database/scope.schema";
+import { scopeEventTable } from "@/server/database/scopeEvent.schema";
 import { secretTable } from "@/server/database/secret.schema";
 import { skillTable } from "@/server/database/skill.schema";
 import { triggerTable } from "@/server/database/trigger.schema";
 import { slugify } from "@/server/slugify";
+
+import { hasScopeAuthority, lockScopeAgents } from "./scopeAuthority";
+import { recordScopeEvent } from "./scopeEvents";
 
 type Deps = Pick<Cradle, "database">;
 
 export type ScopeRow = typeof scopeTable.$inferSelect;
 
 export type ScopeError =
+  | { type: "SCOPE_NOT_MANAGED" }
   | { type: "SCOPE_NOT_FOUND" }
   | { type: "NAME_TAKEN" }
   | { type: "ROOT_IS_PERMANENT" }
@@ -86,25 +93,43 @@ export class ScopeService {
     return row === undefined ? err({ type: "SCOPE_NOT_FOUND" }) : ok(row);
   }
 
-  async create(input: ScopeCreateInput): Promise<Result<ScopeRow, ScopeError>> {
+  async create(
+    input: ScopeCreateInput,
+    options: { id?: string; actor?: ScopeActor } = {},
+  ): Promise<Result<ScopeRow, ScopeError>> {
+    if (options.id !== undefined) {
+      const existing = await this.get(options.id);
+      if (existing.isOk()) return existing;
+    }
     const parent = await this.get(input.parentId);
     if (parent.isErr()) return parent;
     const base = slugify(input.name, "scope");
     for (let attempt = 1; ; attempt++) {
       const slug = attempt === 1 ? base : `${base}-${String(attempt)}`;
       try {
-        const [row] = await this.deps.database
-          .insert(scopeTable)
-          .values({
-            id: randomUUID(),
-            parentId: input.parentId,
-            slug,
-            name: input.name,
-            instructions: "",
-          })
-          .returning();
-        if (row === undefined) throw new Error("The scope was not created");
-        return ok(row);
+        const row = await this.deps.database.transaction(async (tx) => {
+          if (
+            !(await hasScopeAuthority(tx, options.actor, input.parentId, false))
+          )
+            return err({ type: "SCOPE_NOT_MANAGED" } as const);
+          const [created] = await tx
+            .insert(scopeTable)
+            .values({
+              id: options.id ?? randomUUID(),
+              parentId: input.parentId,
+              slug,
+              name: input.name,
+              instructions: "",
+            })
+            .returning();
+          if (created === undefined)
+            throw new Error("The scope was not created");
+          await recordScopeEvent(tx, created.id, options.actor, {
+            kind: "created",
+          });
+          return ok(created);
+        });
+        return row;
       } catch (error) {
         const constraint = violatedConstraint(error, "23505");
         if (constraint === "scope_name_lower_index") {
@@ -184,27 +209,68 @@ export class ScopeService {
   async setDefaultAgent(
     scopeId: string,
     agentId: string | null,
+    actor?: ScopeActor,
   ): Promise<Result<ScopeRow, ScopeError>> {
-    const scope = await this.get(scopeId);
-    if (scope.isErr()) return scope;
-    if (agentId === null) {
-      if (scope.value.parentId === null)
-        return err({ type: "ROOT_NEEDS_DEFAULT" });
-    } else {
-      const [agent] = await this.deps.database
+    return this.deps.database.transaction(async (tx) => {
+      await lockScopeAgents(tx, actor, agentId);
+      const [scope] = await tx
         .select()
-        .from(agentTable)
-        .where(eq(agentTable.id, agentId));
-      if (agent === undefined) return err({ type: "AGENT_NOT_FOUND" });
-      if (agent.scopeId !== scopeId) return err({ type: "AGENT_NOT_IN_SCOPE" });
-      if (agent.archivedAt !== null) return err({ type: "AGENT_ARCHIVED" });
-    }
-    const [row] = await this.deps.database
-      .update(scopeTable)
-      .set({ defaultAgentId: agentId, updatedAt: new Date() })
-      .where(eq(scopeTable.id, scopeId))
-      .returning();
-    return row === undefined ? err({ type: "SCOPE_NOT_FOUND" }) : ok(row);
+        .from(scopeTable)
+        .where(eq(scopeTable.id, scopeId))
+        .for("no key update");
+      if (scope === undefined) return err({ type: "SCOPE_NOT_FOUND" } as const);
+      if (!(await hasScopeAuthority(tx, actor, scopeId, false)))
+        return err({ type: "SCOPE_NOT_MANAGED" } as const);
+      if (agentId === null && scope.parentId === null)
+        return err({ type: "ROOT_NEEDS_DEFAULT" } as const);
+      const [agent] =
+        agentId === null
+          ? []
+          : await tx
+              .select()
+              .from(agentTable)
+              .where(eq(agentTable.id, agentId))
+              .for("update");
+      if (agentId !== null) {
+        if (agent === undefined)
+          return err({ type: "AGENT_NOT_FOUND" } as const);
+        if (agent.scopeId !== scopeId)
+          return err({ type: "AGENT_NOT_IN_SCOPE" } as const);
+        if (agent.archivedAt !== null)
+          return err({ type: "AGENT_ARCHIVED" } as const);
+      }
+      if (scope.defaultAgentId === agentId) return ok(scope);
+      const [previous] =
+        scope.defaultAgentId === null
+          ? []
+          : await tx
+              .select()
+              .from(agentTable)
+              .where(eq(agentTable.id, scope.defaultAgentId));
+      const [row] = await tx
+        .update(scopeTable)
+        .set({ defaultAgentId: agentId, updatedAt: new Date() })
+        .where(eq(scopeTable.id, scopeId))
+        .returning();
+      if (row === undefined) return err({ type: "SCOPE_NOT_FOUND" } as const);
+      await recordScopeEvent(tx, scopeId, actor, {
+        kind: "default",
+        previous: previous ?? null,
+        current: agent ?? null,
+      });
+      return ok(row);
+    });
+  }
+
+  async history(scopeId: string, page: number): Promise<ScopeHistoryDto> {
+    const events = await this.deps.database
+      .select()
+      .from(scopeEventTable)
+      .where(eq(scopeEventTable.scopeId, scopeId))
+      .orderBy(desc(scopeEventTable.createdAt), desc(scopeEventTable.id))
+      .limit(26)
+      .offset(page * 25);
+    return { events: events.slice(0, 25), hasMore: events.length > 25 };
   }
 
   async defaultAgentId(scopeId: string): Promise<string | undefined> {

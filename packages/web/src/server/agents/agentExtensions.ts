@@ -32,6 +32,7 @@ import { ModelTierName } from "@/definitions/modelTier.defn";
 import {
   SCOPE_INSTRUCTIONS_MAX_LENGTH,
   ScopeInstructions,
+  ScopeCreateInput,
 } from "@/definitions/scope.defn";
 import {
   ancestorIds,
@@ -107,7 +108,7 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
   const scopes = (): ScopeService => deps.scopes;
 
   const outsideScope = failure(
-    "You can manage agents only in the scopes you manage. Use list_scopes to see them.",
+    "You can manage agents only in the scopes you manage. Use list_scopes to see them. A person can make changes elsewhere.",
   );
 
   const manages = async (
@@ -138,7 +139,7 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
         ? `You belong to the scope ${scope.value.name} (@${scope.value.slug}).`
         : "",
       agent.managesScope && scope.isOk()
-        ? `You manage the scope ${scope.value.name} and the scopes below it: you create, update, archive and revive their agents, reset their machines, declare their secrets and grant them to their agents, and set the instructions of the scopes below yours.`
+        ? `You manage the scope ${scope.value.name} and the scopes below it: you create, update, archive and revive their agents, reset their machines, declare their secrets and grant them to their agents, create scopes below yours, set the instructions and managers strictly below yours, and set default agents in your scope or below. You cannot update or archive peer managers of your scope, move agents, or delete scopes; a person can make those changes.`
         : "",
       defaultFor.length === 0
         ? ""
@@ -364,6 +365,18 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
             "The slug of a scope you manage. Your own scope if left out.",
         }),
       ),
+      default: Type.Optional(
+        Type.Boolean({
+          description:
+            "Make this the scope's default agent. Only for a scope strictly below yours.",
+        }),
+      ),
+      manages: Type.Optional(
+        Type.Boolean({
+          description:
+            "Give Manages scope. Only for a scope strictly below yours.",
+        }),
+      ),
       objects: Type.Optional(
         Type.Array(ObjectRefSchema, {
           maxItems: 50,
@@ -374,7 +387,13 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
     }),
     replay: "safe",
     execute: async (args, api, context) => {
-      const { scope: scopeSlug, objects = [], ...fields } = args;
+      const {
+        scope: scopeSlug,
+        objects = [],
+        default: makeDefault,
+        manages: makeManager,
+        ...fields
+      } = args;
       const input = AgentCreateInput.safeParse(fields);
       if (!input.success) return invalidInput(input.error);
       const caller = await self(api, context);
@@ -390,8 +409,28 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
         scopeId = scope.value.id;
       }
       if (!(await manages(caller, scopeId))) return outsideScope;
+      if (
+        (makeDefault === true || makeManager === true) &&
+        scopeId === caller.scopeId
+      )
+        return failure(
+          "You can give default or manages only to a new agent strictly below your own scope. A person can make this change in your scope.",
+        );
       const id = await api.memo("agentId", randomUUID(), context);
-      const created = await agents().create({ ...input.data, scopeId }, { id });
+      const created = await agents().create(
+        { ...input.data, scopeId },
+        {
+          id,
+          default: makeDefault ?? false,
+          manages: makeManager ?? false,
+          actor: {
+            kind: "agent",
+            id: caller.id,
+            name: caller.name,
+            address: caller.address,
+          },
+        },
+      );
       if (created.isErr()) return agentFailure(created.error);
       const handed = [];
       for (const object of objects) {
@@ -437,9 +476,24 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
       if (!changes.success) return invalidInput(changes.error);
       const agent = await agents().resolve(ref);
       if (agent.isErr()) return agentFailure(agent.error);
-      if (!(await manages(await self(api, context), agent.value.scopeId)))
-        return outsideScope;
-      const updated = await agents().update(agent.value.id, changes.data);
+      const caller = await self(api, context);
+      if (!(await manages(caller, agent.value.scopeId))) return outsideScope;
+      if (caller?.scopeId === agent.value.scopeId && agent.value.managesScope)
+        return failure(
+          "You cannot update a manager of your own scope. A person can make this change.",
+        );
+      const updated = await agents().update(
+        agent.value.id,
+        changes.data,
+        caller === undefined
+          ? undefined
+          : {
+              kind: "agent",
+              id: caller.id,
+              name: caller.name,
+              address: caller.address,
+            },
+      );
       return updated.isOk()
         ? json(summary(updated.value))
         : agentFailure(updated.error);
@@ -449,7 +503,7 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
   const archiveAgent = defineTool({
     name: "archive_agent",
     description:
-      "Archive an agent: stop its current answer, close its desk and stop its machine. Its history stays, and messages to it are refused until it is revived. You cannot archive yourself.",
+      "Archive an agent: stop its current answer, close its desk and stop its machine. Its history stays, and messages to it are refused until it is revived. You cannot archive yourself. A person can make this change.",
     parameters: Type.Object({ agent: agentRef }),
     replay: "safe",
     execute: async (args, api, context) => {
@@ -457,9 +511,25 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
       if (agent.isErr()) return agentFailure(agent.error);
       const caller = await self(api, context);
       if (caller?.id === agent.value.id)
-        return failure("You cannot archive yourself.");
+        return failure(
+          "You cannot archive yourself. A person can make this change.",
+        );
       if (!(await manages(caller, agent.value.scopeId))) return outsideScope;
-      const archived = await agents().archive(agent.value.id);
+      if (caller?.scopeId === agent.value.scopeId && agent.value.managesScope)
+        return failure(
+          "You cannot archive a manager of your own scope. A person can make this change.",
+        );
+      const archived = await agents().archive(
+        agent.value.id,
+        caller === undefined
+          ? undefined
+          : {
+              kind: "agent",
+              id: caller.id,
+              name: caller.name,
+              address: caller.address,
+            },
+      );
       return archived.isOk()
         ? json(summary(archived.value))
         : agentFailure(archived.error);
@@ -523,6 +593,132 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
   });
   const unknownScope = (slug: string) =>
     failure(`No scope has the slug ${slug}. Use list_scopes to see them.`);
+
+  const createScope = defineTool({
+    name: "create_scope",
+    description:
+      "Create a scope below one you manage. Creates only the scope; then use create_agent with default and manages to set up its manager.",
+    parameters: Type.Object({
+      parent: scopeRef,
+      name: Type.String({ minLength: 1, maxLength: 60 }),
+    }),
+    replay: "safe",
+    execute: async (args, api, context) => {
+      const parent = await scopes().getBySlug(args.parent);
+      if (parent.isErr()) return unknownScope(args.parent);
+      const caller = await self(api, context);
+      if (caller === undefined)
+        return failure("This session is not an agent's desk.");
+      if (!(await manages(caller, parent.value.id)))
+        return failure(
+          "You can create scopes only below a scope you manage. A person can create one elsewhere.",
+        );
+      const input = ScopeCreateInput.safeParse({
+        parentId: parent.value.id,
+        name: args.name,
+      });
+      if (!input.success) return invalidInput(input.error);
+      const id = await api.memo("scopeId", randomUUID(), context);
+      const created = await scopes().create(input.data, {
+        id,
+        actor: {
+          kind: "agent",
+          id: caller.id,
+          name: caller.name,
+          address: caller.address,
+        },
+      });
+      if (created.isErr() && created.error.type === "SCOPE_NOT_MANAGED")
+        return failure(
+          "You can create scopes only below a scope you manage. A person can create one elsewhere.",
+        );
+      return created.isOk()
+        ? json({
+            slug: created.value.slug,
+            name: created.value.name,
+            parent: parent.value.slug,
+          })
+        : failure(`The scope could not be created: ${created.error.type}.`);
+    },
+  });
+
+  const setManagesScope = defineTool({
+    name: "set_manages_scope",
+    description:
+      "Give or take Manages scope for an existing agent strictly below your own scope. You cannot change your own capability or a peer manager's capability.",
+    parameters: Type.Object({ agent: agentRef, manages: Type.Boolean() }),
+    replay: "safe",
+    execute: async (args, api, context) => {
+      const caller = await self(api, context);
+      if (caller === undefined)
+        return failure("This session is not an agent's desk.");
+      const agent = await agents().resolve(args.agent);
+      if (agent.isErr()) return agentFailure(agent.error);
+      if (
+        agent.value.scopeId === caller.scopeId ||
+        !(await manages(caller, agent.value.scopeId))
+      )
+        return failure(
+          "You can change Manages scope only for agents strictly below your own scope. A person can make this change elsewhere.",
+        );
+      const updated = await agents().setManagesScope(
+        agent.value.id,
+        args.manages,
+        {
+          kind: "agent",
+          id: caller.id,
+          name: caller.name,
+          address: caller.address,
+        },
+      );
+      return updated.isOk()
+        ? json(summary(updated.value))
+        : agentFailure(updated.error);
+    },
+  });
+
+  const setDefaultAgent = defineTool({
+    name: "set_default_agent",
+    description:
+      "Set a scope's default agent to one of its active agents. You may set it in your own scope or below. Use null to inherit from the parent scope, except in the root scope.",
+    parameters: Type.Object({
+      scope: scopeRef,
+      agent: Type.Union([agentRef, Type.Null()]),
+    }),
+    replay: "safe",
+    execute: async (args, api, context) => {
+      const caller = await self(api, context);
+      if (caller === undefined)
+        return failure("This session is not an agent's desk.");
+      const scope = await scopes().getBySlug(args.scope);
+      if (scope.isErr()) return unknownScope(args.scope);
+      if (!(await manages(caller, scope.value.id)))
+        return failure(
+          "You can set the default agent only in scopes you manage. A person can make this change elsewhere.",
+        );
+      const target =
+        args.agent === null ? null : await agents().resolve(args.agent);
+      if (target !== null && target.isErr()) return agentFailure(target.error);
+      const saved = await scopes().setDefaultAgent(
+        scope.value.id,
+        target === null ? null : target.value.id,
+        {
+          kind: "agent",
+          id: caller.id,
+          name: caller.name,
+          address: caller.address,
+        },
+      );
+      return saved.isOk()
+        ? json({
+            scope: saved.value.slug,
+            default_agent: target === null ? null : `#${target.value.address}`,
+          })
+        : failure(
+            `The default agent could not be changed: ${saved.error.type}. The target must be an active agent of that exact scope. A person can make changes on the Scopes page.`,
+          );
+    },
+  });
 
   const getScopeInstructions = defineTool({
     name: "get_scope_instructions",
@@ -597,6 +793,9 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
     name: "agent-manage-scope",
     tools: [
       createAgent,
+      createScope,
+      setManagesScope,
+      setDefaultAgent,
       updateAgent,
       archiveAgent,
       reviveAgent,
@@ -719,6 +918,10 @@ function agentFailure(error: AgentError): ToolExecutionResult {
     case "NO_DEFAULT_AGENT":
       return failure(
         "That scope and the scopes above it have no default agent. Ask the user to set one on the Scopes page.",
+      );
+    case "SCOPE_NOT_MANAGED":
+      return failure(
+        "You cannot change agents outside your managed tree, grant management in your own scope, or update or archive a manager of your own scope. A person can make this change.",
       );
     case "SCOPE_NOT_FOUND":
       return failure(

@@ -280,14 +280,18 @@ describe("agent tools", () => {
     ).toBeNull();
 
     await ask(cradle, lead.id, "retire yourself");
-    expect(toolResults.at(-1)).toBe("You cannot archive yourself.");
+    expect(toolResults.at(-1)).toBe(
+      "You cannot archive yourself. A person can make this change.",
+    );
 
     (await cradle.agents.setManagesScope(created.id, true))._unsafeUnwrap();
     script.set("step down", [
       { name: "archive_agent", arguments: { agent: `#${created.address}` } },
     ]);
     await ask(cradle, created.id, "step down");
-    expect(toolResults.at(-1)).toBe("You cannot archive yourself.");
+    expect(toolResults.at(-1)).toBe(
+      "You cannot archive yourself. A person can make this change.",
+    );
     expect(
       (await cradle.agents.get(created.id))._unsafeUnwrap().archivedAt,
     ).toBeNull();
@@ -393,7 +397,7 @@ describe("agent tools", () => {
       .set({ scopeId: team.id })
       .where(eq(agentTable.id, lead.id));
     const outside =
-      "You can manage agents only in the scopes you manage. Use list_scopes to see them.";
+      "You can manage agents only in the scopes you manage. Use list_scopes to see them. A person can make changes elsewhere.";
 
     await ask(cradle, lead.id, "hire in root");
     expect(toolResults.at(-1)).toBe(outside);
@@ -687,11 +691,164 @@ describe("agent tools", () => {
     await ask(cradle, lead.id, "hire");
 
     expect(toolResults.at(-1)).toBe(
-      "You can manage agents only in the scopes you manage. Use list_scopes to see them.",
+      "You can manage agents only in the scopes you manage. Use list_scopes to see them. A person can make changes elsewhere.",
     );
     expect(
       (await cradle.agents.listAll()).some((agent) => agent.name === "Helper"),
     ).toBe(false);
+  });
+
+  it("starts a project with a scope, default agent and manager, recording the actor", async () => {
+    const cradle = newProcess();
+    const lead = await rootDefaultAgent(cradle);
+    const root = await cradle.scopes.root();
+    script.set("start project", [
+      {
+        name: "create_scope",
+        arguments: { parent: root.slug, name: "New Project" },
+      },
+    ]);
+    await ask(cradle, lead.id, "start project");
+    const project = (
+      await cradle.scopes.getBySlug("new-project")
+    )._unsafeUnwrap();
+    script.set("staff project", [
+      {
+        name: "create_agent",
+        arguments: {
+          name: "Project Manager",
+          role: "Runs the project",
+          instructions: "",
+          tier: "medium",
+          scope: project.slug,
+          default: true,
+          manages: true,
+        },
+      },
+    ]);
+    await ask(cradle, lead.id, "staff project");
+    const manager = (await cradle.agents.listAll()).find(
+      (agent) => agent.name === "Project Manager",
+    );
+    expect(manager).toMatchObject({ scopeId: project.id, managesScope: true });
+    expect(
+      (await cradle.scopes.get(project.id))._unsafeUnwrap().defaultAgentId,
+    ).toBe(manager?.id);
+    const events = (await cradle.scopes.history(project.id, 0)).events;
+    expect(events.map((event) => event.change.kind)).toEqual(
+      expect.arrayContaining(["created", "default", "manages"]),
+    );
+    expect(
+      events.every(
+        (event) => event.actor.kind === "agent" && event.actor.id === lead.id,
+      ),
+    ).toBe(true);
+    script.set("take manager", [
+      {
+        name: "set_manages_scope",
+        arguments: { agent: `#${manager?.address}`, manages: false },
+      },
+    ]);
+    await ask(cradle, lead.id, "take manager");
+    expect(
+      (await cradle.agents.get(manager?.id ?? ""))._unsafeUnwrap().managesScope,
+    ).toBe(false);
+    script.set("inherit default", [
+      {
+        name: "set_default_agent",
+        arguments: { scope: project.slug, agent: null },
+      },
+    ]);
+    await ask(cradle, lead.id, "inherit default");
+    expect(await cradle.scopes.defaultAgentId(project.id)).toBe(lead.id);
+  });
+
+  it("protects the caller's own scope and peer managers, and refuses outside setup", async () => {
+    const cradle = newProcess();
+    const lead = await rootDefaultAgent(cradle);
+    const root = await cradle.scopes.root();
+    const team = (
+      await cradle.scopes.create({ parentId: root.id, name: "Own Team" })
+    )._unsafeUnwrap();
+    const other = (
+      await cradle.scopes.create({ parentId: root.id, name: "Outside" })
+    )._unsafeUnwrap();
+    const input = (name: string) => ({
+      name,
+      role: "",
+      instructions: "",
+      tier: "medium" as const,
+      scopeId: team.id,
+    });
+    const manager = (
+      await cradle.agents.create(input("Manager"), { manages: true })
+    )._unsafeUnwrap();
+    const peer = (
+      await cradle.agents.create(input("Peer"), { manages: true })
+    )._unsafeUnwrap();
+    const worker = (
+      await cradle.agents.create(input("Worker"))
+    )._unsafeUnwrap();
+    const actions = [
+      {
+        name: "set_manages_scope",
+        arguments: { agent: `#${manager.address}`, manages: false },
+      },
+      {
+        name: "set_manages_scope",
+        arguments: { agent: `#${peer.address}`, manages: false },
+      },
+      {
+        name: "set_manages_scope",
+        arguments: { agent: `#${lead.address}`, manages: false },
+      },
+      {
+        name: "create_agent",
+        arguments: {
+          ...input("Peer Two"),
+          scope: team.slug,
+          default: true,
+          manages: true,
+        },
+      },
+      {
+        name: "create_scope",
+        arguments: { parent: other.slug, name: "Not Allowed" },
+      },
+      {
+        name: "set_default_agent",
+        arguments: { scope: other.slug, agent: `#${worker.address}` },
+      },
+      {
+        name: "update_agent",
+        arguments: { agent: `#${peer.address}`, name: "Renamed" },
+      },
+      { name: "archive_agent", arguments: { agent: `#${peer.address}` } },
+    ];
+    for (const [index, action] of actions.entries()) {
+      const text = `refuse setup ${String(index)}`;
+      script.set(text, [action]);
+      await ask(cradle, manager.id, text);
+      expect(toolResults.at(-1)).toMatch(/person/i);
+    }
+    expect((await cradle.agents.get(peer.id))._unsafeUnwrap()).toMatchObject({
+      name: "Peer",
+      managesScope: true,
+      archivedAt: null,
+    });
+    expect(
+      (await cradle.agents.get(manager.id))._unsafeUnwrap().managesScope,
+    ).toBe(true);
+    script.set("route own scope", [
+      {
+        name: "set_default_agent",
+        arguments: { scope: team.slug, agent: `#${worker.address}` },
+      },
+    ]);
+    await ask(cradle, manager.id, "route own scope");
+    expect(
+      (await cradle.scopes.get(team.id))._unsafeUnwrap().defaultAgentId,
+    ).toBe(worker.id);
   });
 
   it("shows the instructions of an agent's scope and the scopes above, root first", async () => {

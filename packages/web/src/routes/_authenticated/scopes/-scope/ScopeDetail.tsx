@@ -17,6 +17,7 @@ import { effectiveDefault, isWithin } from "@/lib/scopeTree";
 
 import { Badge, Section } from "./parts";
 import { managersOf, scopePath } from "./scopeDetails";
+import { ScopeHistory } from "./ScopeHistory";
 import { ScopeInstructions } from "./ScopeInstructions";
 import { ScopeResources } from "./ScopeResources";
 import type { ScopeDialogState } from "./ScopesPage";
@@ -62,7 +63,7 @@ export function ScopeDetail({
                   <Link
                     to="/scopes/$scope"
                     params={{ scope: item.slug }}
-                    search={search}
+                    search={{ ...search, historyPage: undefined }}
                     className="underline-offset-4 hover:text-foreground hover:underline"
                   >
                     {item.name}
@@ -133,7 +134,7 @@ export function ScopeDetail({
       <ScopeInstructions
         scope={scope}
         scopes={scopes}
-        search={search}
+        search={{ ...search, historyPage: undefined }}
         onDialog={onDialog}
       />
       <Counts
@@ -148,10 +149,11 @@ export function ScopeDetail({
         scopes={scopes}
         agents={agents}
         list={list}
-        search={search}
+        search={{ ...search, historyPage: undefined }}
         onDialog={onDialog}
         onNotice={onNotice}
       />
+      <ScopeHistory scope={scope} search={search} />
       <ScopeResources
         scope={scope}
         scopes={scopes}

@@ -91,3 +91,55 @@ export const ScopeOwnedObjectsDto = z.object({
   totals: z.array(z.object({ integrationId: z.uuid(), total: z.number() })),
 });
 export type ScopeOwnedObjectsDto = z.infer<typeof ScopeOwnedObjectsDto>;
+
+export const ScopeActor = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("agent"),
+    id: z.uuid(),
+    name: z.string(),
+    address: z.string(),
+  }),
+  z.object({ kind: z.literal("person"), id: z.string(), name: z.string() }),
+]);
+export type ScopeActor = z.infer<typeof ScopeActor>;
+
+export const ScopeEventAgent = z.object({
+  id: z.uuid(),
+  name: z.string(),
+  address: z.string(),
+});
+export type ScopeEventAgent = z.infer<typeof ScopeEventAgent>;
+
+export const ScopeEventChange = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("created") }),
+  z.object({
+    kind: z.literal("default"),
+    previous: ScopeEventAgent.nullable(),
+    current: ScopeEventAgent.nullable(),
+  }),
+  z.object({
+    kind: z.literal("manages"),
+    agent: ScopeEventAgent,
+    manages: z.boolean(),
+  }),
+]);
+export type ScopeEventChange = z.infer<typeof ScopeEventChange>;
+
+export const ScopeHistoryQuery = ScopeRef.extend({
+  page: z.number().int().min(0).max(1000000).default(0),
+});
+export type ScopeHistoryQuery = z.infer<typeof ScopeHistoryQuery>;
+
+export const ScopeEventDto = z.object({
+  id: z.uuid(),
+  actor: ScopeActor,
+  change: ScopeEventChange,
+  createdAt: z.date(),
+});
+export type ScopeEventDto = z.infer<typeof ScopeEventDto>;
+
+export const ScopeHistoryDto = z.object({
+  events: z.array(ScopeEventDto),
+  hasMore: z.boolean(),
+});
+export type ScopeHistoryDto = z.infer<typeof ScopeHistoryDto>;

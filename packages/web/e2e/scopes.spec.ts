@@ -30,6 +30,12 @@ test("builds a scope tree, moves an agent and deletes an empty scope @desktop", 
     tree.getByRole("link", { name: new RegExp(team) }),
   ).toBeVisible();
 
+  await expect(
+    page
+      .getByRole("region", { name: "History", exact: true })
+      .getByText("Created this scope."),
+  ).toBeVisible();
+
   await page.getByRole("button", { name: "Rename" }).click();
   await page.getByRole("dialog").getByLabel("Name").fill(renamed);
   await page.getByRole("button", { name: "Save name" }).click();
@@ -52,6 +58,13 @@ test("builds a scope tree, moves an agent and deletes an empty scope @desktop", 
   ).toBeVisible();
   const members = page.getByRole("list", { name: `Agents in ${renamed}` });
   await expect(members.getByText(agent)).toBeVisible();
+  await members.getByRole("button", { name: `Actions for ${agent}` }).click();
+  await page.getByRole("menuitem", { name: "Allow managing scope" }).click();
+  await expect(
+    page
+      .getByRole("region", { name: "History", exact: true })
+      .getByText(`Gave Manages scope to ${agent}.`),
+  ).toBeVisible();
 
   await page.getByRole("button", { name: "Delete scope" }).click();
   const dialog = page.getByRole("alertdialog");

@@ -18,6 +18,7 @@ import {
   type AgentDto,
 } from "@/definitions/agent.defn";
 import type { DeskMessageSender } from "@/definitions/desk.defn";
+import type { ScopeActor } from "@/definitions/scope.defn";
 import type { Cradle } from "@/server/cradle";
 import { agentTable } from "@/server/database/agent.schema";
 import {
@@ -30,6 +31,9 @@ import {
   integrationTable,
 } from "@/server/database/integration.schema";
 import { scopeTable } from "@/server/database/scope.schema";
+
+import { hasScopeAuthority, lockScopeAgents } from "./scopeAuthority";
+import { recordScopeEvent } from "./scopeEvents";
 
 type Deps = Pick<
   Cradle,
@@ -47,6 +51,7 @@ type Deps = Pick<
 export type AgentRow = typeof agentTable.$inferSelect;
 
 export type AgentError =
+  | { type: "SCOPE_NOT_MANAGED" }
   | { type: "AGENT_NOT_FOUND" }
   | { type: "NAME_TAKEN" }
   | { type: "SCOPE_NOT_FOUND" }
@@ -184,7 +189,12 @@ export class AgentService {
 
   async create(
     input: AgentCreateInput,
-    options: { id?: string } = {},
+    options: {
+      id?: string;
+      default?: boolean;
+      manages?: boolean;
+      actor?: ScopeActor;
+    } = {},
   ): Promise<Result<AgentRow, AgentError>> {
     await this.seed();
     const id = options.id ?? randomUUID();
@@ -198,23 +208,70 @@ export class AgentService {
     for (;;) {
       const address = await this.#freeAddress(this.deps.database, id);
       try {
-        const [row] = await this.deps.database
-          .insert(agentTable)
-          .values({
-            id,
-            address,
-            name: input.name,
-            role: input.role,
-            instructions: input.instructions,
-            tier: input.tier,
-            ...(input.viewLevel === undefined
-              ? {}
-              : { viewLevel: input.viewLevel }),
-            scopeId,
-            deskSessionId: randomUUID(),
-          })
-          .returning();
-        if (row === undefined) throw new Error("The agent was not created");
+        const result = await this.deps.database.transaction(async (tx) => {
+          await lockScopeAgents(tx, options.actor);
+          const [scope] = await tx
+            .select()
+            .from(scopeTable)
+            .where(eq(scopeTable.id, scopeId))
+            .for("no key update");
+          if (scope === undefined)
+            return err({ type: "SCOPE_NOT_FOUND" } as const);
+          if (
+            !(await hasScopeAuthority(
+              tx,
+              options.actor,
+              scopeId,
+              options.default === true || options.manages === true,
+            ))
+          )
+            return err({ type: "SCOPE_NOT_MANAGED" } as const);
+          const [row] = await tx
+            .insert(agentTable)
+            .values({
+              id,
+              address,
+              name: input.name,
+              role: input.role,
+              instructions: input.instructions,
+              tier: input.tier,
+              ...(input.viewLevel === undefined
+                ? {}
+                : { viewLevel: input.viewLevel }),
+              scopeId,
+              managesScope: options.manages ?? false,
+              deskSessionId: randomUUID(),
+            })
+            .returning();
+          if (row === undefined) throw new Error("The agent was not created");
+          if (options.manages === true)
+            await recordScopeEvent(tx, scopeId, options.actor, {
+              kind: "manages",
+              agent: row,
+              manages: true,
+            });
+          if (options.default === true) {
+            const [previous] =
+              scope.defaultAgentId === null
+                ? []
+                : await tx
+                    .select()
+                    .from(agentTable)
+                    .where(eq(agentTable.id, scope.defaultAgentId));
+            await tx
+              .update(scopeTable)
+              .set({ defaultAgentId: row.id, updatedAt: new Date() })
+              .where(eq(scopeTable.id, scopeId));
+            await recordScopeEvent(tx, scopeId, options.actor, {
+              kind: "default",
+              previous: previous ?? null,
+              current: row,
+            });
+          }
+          return ok(row);
+        });
+        if (result.isErr()) return result;
+        const row = result.value;
         await this.deps.desks.applySettings(row);
         return ok(row);
       } catch (error) {
@@ -234,6 +291,7 @@ export class AgentService {
   async update(
     id: string,
     changes: AgentChanges,
+    actor?: ScopeActor,
   ): Promise<Result<AgentRow, AgentError>> {
     const agent = await this.get(id);
     if (agent.isErr()) return agent;
@@ -241,12 +299,35 @@ export class AgentService {
       Object.entries(changes).filter(([, value]) => value !== undefined),
     );
     try {
-      const [row] = await this.deps.database
-        .update(agentTable)
-        .set({ ...values, updatedAt: new Date() })
-        .where(eq(agentTable.id, id))
-        .returning();
-      if (row === undefined) return err({ type: "AGENT_NOT_FOUND" });
+      const result = await this.deps.database.transaction(async (tx) => {
+        await lockScopeAgents(tx, actor, id);
+        const [target] = await tx
+          .select()
+          .from(agentTable)
+          .where(eq(agentTable.id, id));
+        if (target === undefined)
+          return err({ type: "AGENT_NOT_FOUND" } as const);
+        if (
+          !(await hasScopeAuthority(
+            tx,
+            actor,
+            target.scopeId,
+            false,
+            target.managesScope,
+          ))
+        )
+          return err({ type: "SCOPE_NOT_MANAGED" } as const);
+        const [row] = await tx
+          .update(agentTable)
+          .set({ ...values, updatedAt: new Date() })
+          .where(eq(agentTable.id, id))
+          .returning();
+        return row === undefined
+          ? err({ type: "AGENT_NOT_FOUND" } as const)
+          : ok(row);
+      });
+      if (result.isErr()) return result;
+      const row = result.value;
       await this.deps.desks.applySettings(row);
       return ok(row);
     } catch (error) {
@@ -302,20 +383,51 @@ export class AgentService {
     return ok(row);
   }
 
-  async archive(id: string): Promise<Result<AgentRow, AgentError>> {
-    const agent = await this.get(id);
-    if (agent.isErr()) return agent;
-    const isDefault = await this.#isDefault(id);
-    if (isDefault.isErr()) return err(isDefault.error);
-    const [row] = await this.deps.database
-      .update(agentTable)
-      .set({ archivedAt: new Date(), updatedAt: new Date() })
-      .where(and(eq(agentTable.id, id), isNull(agentTable.archivedAt)))
-      .returning();
-    if (row === undefined) return ok(agent.value);
-    await this.deps.attention.clear(row.id);
-    await this.deps.desks.stopDesk(row);
-    return ok(row);
+  async archive(
+    id: string,
+    actor?: ScopeActor,
+  ): Promise<Result<AgentRow, AgentError>> {
+    const result = await this.deps.database.transaction(async (tx) => {
+      await lockScopeAgents(tx, actor, id);
+      const [target] = await tx
+        .select()
+        .from(agentTable)
+        .where(eq(agentTable.id, id));
+      if (target === undefined)
+        return err({ type: "AGENT_NOT_FOUND" } as const);
+      if (
+        !(await hasScopeAuthority(
+          tx,
+          actor,
+          target.scopeId,
+          false,
+          target.managesScope,
+        ))
+      )
+        return err({ type: "SCOPE_NOT_MANAGED" } as const);
+      const [scope] = await tx
+        .select()
+        .from(scopeTable)
+        .where(eq(scopeTable.defaultAgentId, id));
+      if (scope !== undefined)
+        return err({
+          type: "AGENT_IS_DEFAULT",
+          data: { scope: scope.name },
+        } as const);
+      if (target.archivedAt !== null) return ok(target);
+      const [row] = await tx
+        .update(agentTable)
+        .set({ archivedAt: new Date(), updatedAt: new Date() })
+        .where(eq(agentTable.id, id))
+        .returning();
+      return row === undefined
+        ? err({ type: "AGENT_NOT_FOUND" } as const)
+        : ok(row);
+    });
+    if (result.isErr()) return result;
+    await this.deps.attention.clear(result.value.id);
+    await this.deps.desks.stopDesk(result.value);
+    return result;
   }
 
   async revive(id: string): Promise<Result<AgentRow, AgentError>> {
@@ -374,13 +486,35 @@ export class AgentService {
   async setManagesScope(
     id: string,
     managesScope: boolean,
+    actor?: ScopeActor,
   ): Promise<Result<AgentRow, AgentError>> {
-    const [row] = await this.deps.database
-      .update(agentTable)
-      .set({ managesScope, updatedAt: new Date() })
-      .where(eq(agentTable.id, id))
-      .returning();
-    if (row === undefined) return err({ type: "AGENT_NOT_FOUND" });
+    const result = await this.deps.database.transaction(async (tx) => {
+      await lockScopeAgents(tx, actor, id);
+      const [previous] = await tx
+        .select()
+        .from(agentTable)
+        .where(eq(agentTable.id, id))
+        .for("update");
+      if (previous === undefined)
+        return err({ type: "AGENT_NOT_FOUND" } as const);
+      if (!(await hasScopeAuthority(tx, actor, previous.scopeId, true)))
+        return err({ type: "SCOPE_NOT_MANAGED" } as const);
+      if (previous.managesScope === managesScope) return ok(previous);
+      const [row] = await tx
+        .update(agentTable)
+        .set({ managesScope, updatedAt: new Date() })
+        .where(eq(agentTable.id, id))
+        .returning();
+      if (row === undefined) return err({ type: "AGENT_NOT_FOUND" } as const);
+      await recordScopeEvent(tx, row.scopeId, actor, {
+        kind: "manages",
+        agent: row,
+        manages: managesScope,
+      });
+      return ok(row);
+    });
+    if (result.isErr()) return result;
+    const row = result.value;
     await this.deps.desks.applySettings(row);
     return ok(row);
   }

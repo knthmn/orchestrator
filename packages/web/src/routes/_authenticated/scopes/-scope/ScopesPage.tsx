@@ -99,7 +99,7 @@ export function ScopesPage({
               agents={agentList}
               selectedId={slug === undefined ? undefined : selected?.id}
               rootSelected={slug === undefined}
-              search={search}
+              search={{ ...search, historyPage: undefined }}
             />
           </div>
           <div
@@ -110,7 +110,7 @@ export function ScopesPage({
           >
             <Link
               to="/scopes"
-              search={search}
+              search={{ ...search, historyPage: undefined }}
               className="inline-flex items-center gap-1 text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline md:hidden"
             >
               <ArrowLeftIcon aria-hidden className="size-4" />
@@ -123,7 +123,7 @@ export function ScopesPage({
                 </p>
                 <Link
                   to="/scopes"
-                  search={search}
+                  search={{ ...search, historyPage: undefined }}
                   className="underline underline-offset-4"
                 >
                   <Trans>Open the root scope</Trans>

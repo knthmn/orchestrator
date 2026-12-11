@@ -292,6 +292,77 @@ describe("AgentService", () => {
       ).toEqual({ type: "AGENT_NOT_FOUND" });
     });
 
+    it("refuses a peer promoted before an update or archive mutation", async () => {
+      const { agents, scopes } = newProcess();
+      const lead = await rootDefaultAgent({ agents, scopes });
+      const peer = (await agents.create(agentInput))._unsafeUnwrap();
+      const actor = {
+        kind: "agent" as const,
+        id: lead.id,
+        name: lead.name,
+        address: lead.address,
+      };
+      expect(peer.managesScope).toBe(false);
+      (await agents.setManagesScope(peer.id, true))._unsafeUnwrap();
+      expect(
+        (
+          await agents.update(peer.id, { name: "Changed" }, actor)
+        )._unsafeUnwrapErr(),
+      ).toEqual({ type: "SCOPE_NOT_MANAGED" });
+      expect((await agents.archive(peer.id, actor))._unsafeUnwrapErr()).toEqual(
+        { type: "SCOPE_NOT_MANAGED" },
+      );
+      expect((await agents.get(peer.id))._unsafeUnwrap()).toMatchObject({
+        name: peer.name,
+        archivedAt: null,
+      });
+    });
+
+    it("handles concurrent capability revocation and project setup without deadlocking", async () => {
+      const { agents, scopes } = newProcess();
+      const lead = await rootDefaultAgent({ agents, scopes });
+      const root = await scopes.root();
+      const team = (
+        await scopes.create({ parentId: root.id, name: "Concurrent" })
+      )._unsafeUnwrap();
+      const manager = (
+        await agents.create(
+          { ...agentInput, name: "Manager", scopeId: team.id },
+          { manages: true },
+        )
+      )._unsafeUnwrap();
+      const actor = {
+        kind: "agent" as const,
+        id: manager.id,
+        name: manager.name,
+        address: manager.address,
+      };
+      for (let i = 0; i < 4; i++) {
+        (await agents.setManagesScope(manager.id, true))._unsafeUnwrap();
+        const [created, revoked] = await Promise.all([
+          agents.create(
+            {
+              ...agentInput,
+              name: `Concurrent ${String(i)}`,
+              scopeId: team.id,
+            },
+            { actor },
+          ),
+          agents.setManagesScope(manager.id, false, {
+            kind: "agent",
+            id: lead.id,
+            name: lead.name,
+            address: lead.address,
+          }),
+        ]);
+        expect(
+          created.isOk() ||
+            (created.isErr() && created.error.type === "SCOPE_NOT_MANAGED"),
+        ).toBe(true);
+        expect(revoked.isOk()).toBe(true);
+      }
+    });
+
     it("finds the default agent of a scope or the nearest scope above", async () => {
       const { agents, scopes } = newProcess();
       const lead = await rootDefaultAgent({ agents, scopes });

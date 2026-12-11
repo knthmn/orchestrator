@@ -16,6 +16,7 @@ The Scopes page (`/scopes`) shows the tree on the left and one scope on the righ
 - **Actions:** Add scope below, Rename, Set default agent and Delete scope. The root cannot be deleted.
 - **Default agent and managers:** the default agent and the scope it comes from. The managers are the managing agents of the scope and of the scopes above it, which manage this scope too.
 - **Instructions:** the scope's own instructions, then those of each scope above, root first. Edit instructions changes the scope's own text. See [Scope instructions](#scope-instructions).
+- **History:** scope creation, Manages scope changes and default agent changes, newest first. Each entry names the actor and time; agent names link to their desks. Hover over a relative time for the exact time. Older and Newer page through the history. Changes made by people and agents appear here. Earlier changes are not reconstructed.
 - **Agents:** the scope's agents with their state and Manager and Default marks. Each agent's menu opens its desk, allows or stops managing its scope, makes it the default agent, or moves it to another scope. Archived agents show on request. "Agents here and below" opens the Agents page filtered to the scope and the scopes below it.
 - **Secrets and skills:** what the scope owns, then what it inherits, grouped by owning scope from the nearest to the root. A secret or skill with the name of one above is marked "Overrides", and the one above "Overridden".
 - **Memory:** entry counts per category for the scope and each scope above.
@@ -41,6 +42,18 @@ Each scope has an instructions text, empty by default, for short rules that ever
 - **Names:** a scope's name is unique among its siblings. Its slug is made from the name at creation and never changes.
 - **Membership:** every agent belongs to one scope, chosen at creation, the root by default. `list_agents` shows each agent's scope, and the system prompt names the agent's own scope.
 - **Moving agents:** only the Scopes page moves an agent to another scope. A move removes the agent's grants of secrets it can no longer see, and removes it as a target of triggers outside the new scope's branch. A trigger left without targets is paused. The dialog lists what the move removes.
-- **Agent tools:** `list_scopes` marks the scopes that the calling agent manages. A managing agent's `create_agent` takes a scope slug, its own scope by default. It creates, updates, archives and revives agents only in its scope or below. Agents cannot create or change scopes.
+- **Agent tools:** `list_scopes` marks the scopes that the calling agent manages. A managing agent's `create_agent` takes a scope slug, its own scope by default. It creates, updates, archives and revives agents only in its scope or below. See [Starting a project](#starting-a-project) for scope creation and manager setup. A manager cannot update or archive another manager of its own scope.
 - **Owned objects:** a scope can own external objects, such as a repository or a project page, through `claim_object` with `scope` by an agent that manages it. Events on them wake the scope's current default agent. See [Integrations](integrations.md#routing).
 - **Deleting:** a scope cannot be deleted while it has scopes below it, agents (archived ones included), secrets, skills, triggers, integrations or memory entries. Objects the scope owns are released, so their events wake the default agent again. Deleted triggers of the scope move to its parent.
+
+## Starting a project
+
+A managing agent can set up a project without a person:
+
+1. Call `create_scope` with `parent` (a managed scope's slug) and `name`. This creates only the scope, strictly below the caller's scope.
+2. Call `create_agent` in that scope with `default: true` and `manages: true`. The new agent becomes its default agent and manager together.
+
+- **Manager changes:** `set_manages_scope` takes an agent address and `manages` (true or false). The target must belong to a scope strictly below the caller's own. An agent cannot promote itself or add a peer manager to its own scope.
+- **Default changes:** `set_default_agent` takes a scope slug and an agent address. The target must be an active agent of that exact scope. A manager may change the default of its own scope or a scope below it. `agent: null` clears the default so it inherits from the parent; the root always needs a default.
+- **People only:** moving agents and deleting scopes. Only a person can change Manages scope for an agent in the caller's own scope or above. A refusal names the rule and points to a person who can make the change.
+- **History:** scope creation, Manages scope changes and default agent changes record who made them and when. There is no approval step. People undo a change through the existing actions on the Scopes page.

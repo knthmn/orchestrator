@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 import { call } from "@orpc/server";
-import { describe, expect, it } from "vite-plus/test";
+import { afterEach, describe, expect, it } from "vite-plus/test";
 
 import { SCOPE_OWNED_OBJECTS_LIMIT } from "@/definitions/scope.defn";
 import type { Cradle } from "@/server/cradle";
@@ -13,13 +13,18 @@ import {
 import { memoryEntryTable } from "@/server/database/memory.schema";
 import { secretTable } from "@/server/database/secret.schema";
 import { triggerTable } from "@/server/database/trigger.schema";
+import { agentsRouter } from "@/server/endpoints/agents.router";
 import { scopesRouter as router } from "@/server/endpoints/scopes.router";
 import { useTestDependencies } from "@/server/testUtils";
 
 describe("scopes router", () => {
   const { getContainer } = useTestDependencies();
+  afterEach(async () => {
+    await getContainer().cradle.agentSessions.close();
+    await getContainer().cradle.durableStorage.close();
+  });
 
-  const context = () => {
+  const context = (displayName = "Ann") => {
     const container = getContainer();
     const cradle = new Proxy({} as Cradle, {
       get: (_target, name: keyof Cradle) =>
@@ -28,7 +33,7 @@ describe("scopes router", () => {
               api: {
                 getSession: () =>
                   Promise.resolve({
-                    user: { id: "user-1", name: "Ann", email: "a@x.y" },
+                    user: { id: "user-1", name: displayName, email: "a@x.y" },
                     session: { id: "session-1" },
                   }),
               },
@@ -54,6 +59,64 @@ describe("scopes router", () => {
       });
     return id;
   };
+
+  it("records changes made by people with the authenticated actor", async () => {
+    const root = await getContainer().cradle.scopes.root();
+    const scope = await call(
+      router.create,
+      { parentId: root.id, name: `History ${randomUUID()}` },
+      context(),
+    );
+    const id = await addAgent(scope.id, `manager-${randomUUID()}`);
+    await call(
+      router.setDefaultAgent,
+      { scopeId: scope.id, agentId: id },
+      context(),
+    );
+    await call(
+      agentsRouter.setManagesScope,
+      { agentId: id, managesScope: true },
+      context(),
+    );
+    const result = await call(
+      router.history,
+      { scopeId: scope.id, page: 0 },
+      context(),
+    );
+    expect(result.events).toHaveLength(3);
+    expect(result.events.map((event) => event.change.kind)).toEqual([
+      "manages",
+      "default",
+      "created",
+    ]);
+    expect(
+      result.events.every(
+        (event) =>
+          event.actor.kind === "person" &&
+          event.actor.id === "user-1" &&
+          event.actor.name === "Ann",
+      ),
+    ).toBe(true);
+  });
+
+  it("uses the account email when a person has no display name", async () => {
+    const root = await getContainer().cradle.scopes.root();
+    const scope = await call(
+      router.create,
+      { parentId: root.id, name: `Unnamed ${randomUUID()}` },
+      context(""),
+    );
+    const result = await call(
+      router.history,
+      { scopeId: scope.id, page: 0 },
+      context(),
+    );
+    expect(result.events[0]?.actor).toEqual({
+      kind: "person",
+      id: "user-1",
+      name: "a@x.y",
+    });
+  });
 
   it("counts what each scope holds", async () => {
     const { database, scopes } = getContainer().cradle;

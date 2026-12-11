@@ -16,6 +16,7 @@ const fake = vi.hoisted(() => ({
       list: vi.fn(),
       contents: vi.fn(),
       ownedObjects: vi.fn(),
+      history: vi.fn(),
       setDefaultAgent: vi.fn(),
       setInstructions: vi.fn(),
     },
@@ -49,7 +50,6 @@ vi.mock("@tanstack/react-router", () => ({
     hash?: string;
     replace?: boolean;
   }) => {
-    void search;
     void hash;
     void replace;
     const href = Object.entries(params ?? {}).reduce(
@@ -57,7 +57,7 @@ vi.mock("@tanstack/react-router", () => ({
       to ?? "",
     );
     return (
-      <a href={href} {...props}>
+      <a href={href} data-search={JSON.stringify(search)} {...props}>
         {children}
       </a>
     );
@@ -131,20 +131,25 @@ const notion = {
   credential: { key: "notion", scopeId: root.id, valueSet: true },
 } as IntegrationDto;
 
-function renderPage(slug: string | undefined, archived?: boolean) {
+function renderPage(
+  slug: string | undefined,
+  archived?: boolean,
+  historyPage?: number,
+) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   render(
     <QueryClientProvider client={queryClient}>
       <ComponentTestingProvider>
-        <ScopesPage slug={slug} search={{ archived }} />
+        <ScopesPage slug={slug} search={{ archived, historyPage }} />
       </ComponentTestingProvider>
     </QueryClientProvider>,
   );
 }
 
 beforeEach(() => {
+  fake.client.scopes.history.mockResolvedValue({ events: [], hasMore: false });
   fake.client.scopes.list.mockResolvedValue({ scopes: [root, team] });
   fake.client.scopes.contents.mockResolvedValue({
     scopes: [counts(root.id), { ...counts(team.id), agents: 2 }],
@@ -215,6 +220,87 @@ describe("ScopesPage", () => {
     expect(
       within(dialog).getByRole("textbox", { name: "Instructions" }),
     ).toHaveValue("");
+  });
+
+  it("shows scope changes with actors, linked agents and exact timestamps", async () => {
+    fake.client.scopes.history.mockResolvedValue({
+      events: [
+        {
+          id: "event-1",
+          actor: { kind: "person", id: "user-1", name: "Ann" },
+          change: { kind: "created" },
+          createdAt: new Date("2026-12-11T10:00:00Z"),
+        },
+        {
+          id: "event-2",
+          actor: { kind: "agent", id: "lead", name: "Lead", address: "abc123" },
+          change: {
+            kind: "manages",
+            agent: { id: "dev", name: "Dev", address: "def456" },
+            manages: true,
+          },
+          createdAt: new Date("2026-12-11T10:01:00Z"),
+        },
+      ],
+      hasMore: true,
+    });
+    renderPage("team");
+    const history = await screen.findByRole("region", { name: "History" });
+    expect(
+      await within(history).findByText("Created this scope."),
+    ).toBeVisible();
+    expect(within(history).getByText("By Ann")).toBeVisible();
+    expect(within(history).getByRole("link", { name: "Lead" })).toHaveAttribute(
+      "href",
+      "/agents/lead",
+    );
+    expect(within(history).getByRole("link", { name: "Dev" })).toHaveAttribute(
+      "href",
+      "/agents/dev",
+    );
+    expect(history.querySelector("time")).toHaveAttribute(
+      "datetime",
+      "2026-12-11T10:00:00.000Z",
+    );
+    expect(history.querySelector("time")?.title).not.toBe("");
+    expect(within(history).getByRole("link", { name: "Older" })).toBeVisible();
+  });
+
+  it("resets history paging when selecting another scope", async () => {
+    renderPage("team", false, 3);
+    const tree = await screen.findByRole("navigation", { name: "Scope tree" });
+    const rootLink = within(tree).getByRole("link", { name: /Organization/ });
+    expect(rootLink).toHaveAttribute(
+      "data-search",
+      JSON.stringify({ archived: false }),
+    );
+    expect(await screen.findByRole("link", { name: "Newer" })).toHaveAttribute(
+      "data-search",
+      JSON.stringify({ archived: false, historyPage: 2 }),
+    );
+  });
+
+  it("offers a retry beside history failures", async () => {
+    fake.client.scopes.history.mockRejectedValue(new Error("Offline"));
+    renderPage("team");
+    const history = await screen.findByRole("region", { name: "History" });
+    expect(
+      await within(history).findByText(
+        "Could not load history for this scope.",
+      ),
+    ).toBeVisible();
+    fake.client.scopes.history.mockResolvedValue({
+      events: [],
+      hasMore: false,
+    });
+    await userEvent
+      .setup()
+      .click(within(history).getByRole("button", { name: "Retry" }));
+    expect(
+      await within(history).findByText(
+        "Scope creation, manager changes and default agent changes will appear here.",
+      ),
+    ).toBeVisible();
   });
 
   it("hides archived agents unless asked", async () => {

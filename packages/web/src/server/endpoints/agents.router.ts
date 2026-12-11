@@ -18,6 +18,7 @@ const agentErrors = {
   AGENT_NOT_FOUND: { status: 404 },
   NAME_TAKEN: { status: 409 },
   SCOPE_NOT_FOUND: { status: 404 },
+  SCOPE_NOT_MANAGED: { status: 403 },
   AGENT_IS_DEFAULT: { status: 409, data: z.object({ scope: z.string() }) },
   NO_DEFAULT_AGENT: { status: 404 },
   HAS_AGENT_INTEGRATION: { status: 409, data: z.object({ kind: z.string() }) },
@@ -83,6 +84,11 @@ export const agentsRouter = {
           await context.cradle.agents.setManagesScope(
             input.agentId,
             input.managesScope,
+            {
+              kind: "person",
+              id: context.user.id,
+              name: context.user.name || context.user.email,
+            },
           ),
           errors,
         ),

@@ -1,5 +1,7 @@
 import {
   ScopeContentsListDto,
+  ScopeHistoryQuery,
+  ScopeHistoryDto,
   ScopeCreateInput,
   ScopeDefaultAgentInput,
   ScopeDto,
@@ -15,6 +17,7 @@ import { toScopeDto } from "@/server/services/ScopeService";
 
 const scopeErrors = {
   SCOPE_NOT_FOUND: { status: 404 },
+  SCOPE_NOT_MANAGED: { status: 403 },
   NAME_TAKEN: { status: 409 },
   ROOT_IS_PERMANENT: { status: 409 },
   SCOPE_NOT_EMPTY: { status: 409 },
@@ -43,13 +46,30 @@ export const scopesRouter = {
       unwrapOrThrowORPC(await context.cradle.scopes.get(input.scopeId), errors);
       return context.cradle.scopes.ownedObjects(input.scopeId);
     }),
+  history: authenticatedProcedure
+    .errors(scopeErrors)
+    .input(ScopeHistoryQuery)
+    .output(ScopeHistoryDto)
+    .handler(async ({ context, input, errors }) => {
+      unwrapOrThrowORPC(await context.cradle.scopes.get(input.scopeId), errors);
+      return context.cradle.scopes.history(input.scopeId, input.page);
+    }),
   create: authenticatedProcedure
     .errors(scopeErrors)
     .input(ScopeCreateInput)
     .output(ScopeDto)
     .handler(async ({ context, input, errors }) =>
       toScopeDto(
-        unwrapOrThrowORPC(await context.cradle.scopes.create(input), errors),
+        unwrapOrThrowORPC(
+          await context.cradle.scopes.create(input, {
+            actor: {
+              kind: "person",
+              id: context.user.id,
+              name: context.user.name || context.user.email,
+            },
+          }),
+          errors,
+        ),
       ),
     ),
   rename: authenticatedProcedure
@@ -74,6 +94,11 @@ export const scopesRouter = {
           await context.cradle.scopes.setDefaultAgent(
             input.scopeId,
             input.agentId,
+            {
+              kind: "person",
+              id: context.user.id,
+              name: context.user.name || context.user.email,
+            },
           ),
           errors,
         ),

@@ -93,7 +93,7 @@ export function ScopeTree({
                 <Link
                   to="/scopes/$scope"
                   params={{ scope: scope.slug }}
-                  search={search}
+                  search={{ ...search, historyPage: undefined }}
                   aria-current={current ? "page" : undefined}
                   className={cn(
                     "flex items-start justify-between gap-2 rounded-md py-1.5 pr-2 text-sm hover:bg-muted focus-visible:bg-muted focus-visible:outline-none",

@@ -37,6 +37,7 @@ import {
   modelTierTable,
 } from "./models.schema";
 import { scopeTable } from "./scope.schema";
+import { scopeEventTable } from "./scopeEvent.schema";
 import {
   secretAgentTable,
   secretTable,
@@ -69,6 +70,7 @@ export const schema = {
   durableDocument: durableDocumentTable,
   durableDocumentRevision: durableDocumentRevisionTable,
   scope: scopeTable,
+  scopeEvent: scopeEventTable,
   agent: agentTable,
   deskMessage: deskMessageTable,
   agentAttention: agentAttentionTable,
