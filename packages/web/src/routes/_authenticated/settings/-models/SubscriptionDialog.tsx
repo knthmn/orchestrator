@@ -27,6 +27,7 @@ import {
   type ModelConnectionAuthMethod,
   type ModelConnectionId,
   ModelConnectionName,
+  ModelConnectionCapacityWeight,
   type OAuthConnectionKind,
   ProviderKey,
   type SubscriptionSignInEvent,
@@ -108,6 +109,15 @@ export function SubscriptionDialog({
   const offersKey = info.authMethods.length > 1;
 
   const [name, setName] = useState(connection?.name ?? "");
+  const [capacityWeight, setCapacityWeight] = useState(
+    String(connection?.capacityWeight ?? 1),
+  );
+  const [capacityWeightError, setCapacityWeightError] = useState<
+    string | undefined
+  >();
+  const capacityWeightId = useId();
+  const capacityWeightDescriptionId = useId();
+  const capacityWeightErrorId = useId();
   const [nameError, setNameError] = useState<string | undefined>();
   const [method, setMethod] = useState<ModelConnectionAuthMethod>(
     offersKey
@@ -129,7 +139,6 @@ export function SubscriptionDialog({
   const methodName = useId();
   const nameInputRef = useRef<HTMLInputElement>(null);
   const keyInputRef = useRef<HTMLInputElement>(null);
-  const [notice, setNotice] = useState("");
   const keyStored = connection?.status === "keyStored";
 
   useEffect(
@@ -149,14 +158,17 @@ export function SubscriptionDialog({
     orpc.modelConnections.rename.mutationOptions({
       onSuccess: (data) => {
         queryClient.setQueryData(orpc.modelConnections.list.queryKey(), data);
-        setNotice(t`Name saved.`);
+        void queryClient.invalidateQueries({
+          queryKey: orpc.modelPools.list.queryKey(),
+        });
+        onClose();
       },
       onError: (error) => {
         document.getElementById(nameId)?.focus();
         setNameError(
           isDefinedError(error) && error.code === "DUPLICATE_NAME"
             ? t`Another connection is named ${name}. Choose another name.`
-            : t`The name could not be saved. Try again.`,
+            : t`The connection could not be saved. Try again.`,
         );
       },
     }),
@@ -168,7 +180,7 @@ export function SubscriptionDialog({
         setKey("");
         queryClient.setQueryData(orpc.modelConnections.list.queryKey(), data);
         void queryClient.invalidateQueries({
-          queryKey: orpc.modelTiers.list.queryKey(),
+          queryKey: orpc.modelPools.list.queryKey(),
         });
         onClose();
       },
@@ -212,10 +224,33 @@ export function SubscriptionDialog({
     return undefined;
   }
 
+  function validCapacityWeight(): number | undefined {
+    const parsed = ModelConnectionCapacityWeight.safeParse(
+      Number(capacityWeight),
+    );
+    if (parsed.success) {
+      setCapacityWeightError(undefined);
+      return parsed.data;
+    }
+    setCapacityWeightError(t`Enter a positive, finite capacity weight.`);
+    document.getElementById(capacityWeightId)?.focus();
+    return undefined;
+  }
+
+  function saveDetails() {
+    if (id === undefined || rename.isPending) return;
+    const checkedName = validName();
+    const checkedWeight = validCapacityWeight();
+    if (checkedName === undefined || checkedWeight === undefined) return;
+    rename.mutate({ id, name: checkedName, capacityWeight: checkedWeight });
+  }
+
   function submitKey() {
     if (saveKey.isPending) return;
     const checkedName = validName();
     if (checkedName === undefined) return;
+    const checkedWeight = validCapacityWeight();
+    if (checkedWeight === undefined) return;
     const trimmed = key.trim();
     if (trimmed === "" && !keyStored) {
       setKeyError(t`Enter the API key.`);
@@ -233,6 +268,7 @@ export function SubscriptionDialog({
       ...(id === undefined ? {} : { id }),
       kind,
       name: checkedName,
+      capacityWeight: checkedWeight,
       ...(trimmed === "" ? {} : { key: trimmed }),
     });
   }
@@ -250,13 +286,20 @@ export function SubscriptionDialog({
   }
 
   async function startSignIn() {
+    const checkedWeight = id === undefined ? validCapacityWeight() : undefined;
+    if (id === undefined && checkedWeight === undefined) return;
     const input =
       id === undefined
         ? (() => {
             const checked = validName();
             return checked === undefined
               ? undefined
-              : ({ mode: "create", kind, name: checked } as const);
+              : ({
+                  mode: "create",
+                  kind,
+                  name: checked,
+                  capacityWeight: checkedWeight,
+                } as const);
           })()
         : ({ mode: "replace", id } as const);
     if (input === undefined) return;
@@ -341,18 +384,24 @@ export function SubscriptionDialog({
     }
   }
 
+  function close() {
+    if (signIn.step === "running" && !window.confirm(t`Cancel the sign-in?`))
+      return;
+    if (
+      (name !== (connection?.name ?? "") ||
+        capacityWeight !== String(connection?.capacityWeight ?? 1)) &&
+      !window.confirm(t`Discard your changes to this connection?`)
+    )
+      return;
+    onClose();
+  }
+
   return (
     <Dialog
       open
       onOpenChange={(open) => {
         if (open) return;
-        if (
-          signIn.step === "running" &&
-          !window.confirm(t`Cancel the sign-in?`)
-        ) {
-          return;
-        }
-        onClose();
+        close();
       }}
     >
       <DialogContent className="max-h-[calc(100svh-2rem)] overflow-y-auto sm:max-w-lg">
@@ -386,30 +435,48 @@ export function SubscriptionDialog({
                 }
                 onChange={(event) => {
                   setName(event.target.value);
-                  setNotice("");
                 }}
               />
-              {id === undefined ? null : (
-                <Button
-                  variant="outline"
-                  isPending={rename.isPending}
-                  onClick={() => {
-                    const checked = validName();
-                    if (checked !== undefined) {
-                      rename.mutate({ id, name: checked });
-                    }
-                  }}
-                >
-                  <Trans>Save name</Trans>
-                </Button>
-              )}
             </div>
             {nameError === undefined ? null : (
               <FieldError id={nameErrorId}>{nameError}</FieldError>
             )}
-            <p role="status" className="text-sm text-muted-foreground">
-              {notice}
-            </p>
+          </Field>
+
+          <Field data-invalid={capacityWeightError !== undefined}>
+            <FieldLabel htmlFor={capacityWeightId}>
+              <Trans>Capacity weight</Trans>
+            </FieldLabel>
+            <Input
+              id={capacityWeightId}
+              type="number"
+              step="any"
+              inputMode="decimal"
+              value={capacityWeight}
+              aria-invalid={capacityWeightError !== undefined}
+              aria-describedby={[
+                capacityWeightDescriptionId,
+                capacityWeightError === undefined
+                  ? null
+                  : capacityWeightErrorId,
+              ]
+                .filter(Boolean)
+                .join(" ")}
+              onChange={(event) => {
+                setCapacityWeight(event.target.value);
+              }}
+            />
+            <FieldDescription id={capacityWeightDescriptionId}>
+              <Trans>
+                Relative capacity. A weight of 5 handles about five times the
+                active-agent load of a weight of 1.
+              </Trans>
+            </FieldDescription>
+            {capacityWeightError === undefined ? null : (
+              <FieldError id={capacityWeightErrorId}>
+                {capacityWeightError}
+              </FieldError>
+            )}
           </Field>
 
           {offersKey ? (
@@ -501,10 +568,26 @@ export function SubscriptionDialog({
             />
           )}
 
-          {id === undefined ? null : <TestResult result={test.data} />}
-        </div>
-
-        <DialogFooter>
+          {id !== undefined && method === "oauth" ? (
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-4">
+              <p className="text-sm text-muted-foreground">
+                {connection?.status === "signedIn" ? (
+                  <Trans>Signed in</Trans>
+                ) : (
+                  <Trans>Sign-in required</Trans>
+                )}
+              </p>
+              <Button
+                variant="ghost"
+                isPending={signIn.step === "running"}
+                onClick={() => {
+                  void startSignIn();
+                }}
+              >
+                <Trans>Sign in again</Trans>
+              </Button>
+            </div>
+          ) : null}
           {id === undefined ? null : (
             <Button
               variant="outline"
@@ -516,12 +599,20 @@ export function SubscriptionDialog({
               <Trans>Test connection</Trans>
             </Button>
           )}
+          {id === undefined ? null : <TestResult result={test.data} />}
+        </div>
+
+        <DialogFooter>
+          <Button variant="outline" onClick={close}>
+            <Trans>Cancel</Trans>
+          </Button>
           {method === "apiKey" ? (
             <Button isPending={saveKey.isPending} onClick={submitKey}>
               <Trans>Save connection</Trans>
             </Button>
-          ) : (
+          ) : id === undefined ? (
             <Button
+              variant="default"
               isPending={signIn.step === "running"}
               onClick={() => {
                 void startSignIn();
@@ -533,7 +624,12 @@ export function SubscriptionDialog({
                 <Trans>Sign in again</Trans>
               )}
             </Button>
-          )}
+          ) : null}
+          {id !== undefined && method === "oauth" ? (
+            <Button isPending={rename.isPending} onClick={saveDetails}>
+              <Trans>Save</Trans>
+            </Button>
+          ) : null}
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -579,14 +675,14 @@ function SubscriptionDescription({ kind }: { kind: OAuthConnectionKind }) {
       return (
         <Trans>
           Sign in with a Claude Pro or Max account. Agents then use this account
-          when a tier picks this connection.
+          when a model pool picks this connection.
         </Trans>
       );
     case "openai":
       return (
         <Trans>
           Sign in with a ChatGPT Plus or Pro account. Agents then use this
-          account when a tier picks this connection.
+          account when a model pool picks this connection.
         </Trans>
       );
     case "openai-codex":
@@ -597,14 +693,14 @@ function SubscriptionDescription({ kind }: { kind: OAuthConnectionKind }) {
       return (
         <Trans>
           Sign in with a GitHub account that has a Copilot plan. Agents then use
-          this account when a tier picks this connection.
+          this account when a model pool picks this connection.
         </Trans>
       );
     case "kimi-coding":
       return (
         <Trans>
           Sign in with your Kimi Code account, or enter an API key of your
-          coding plan. Agents then use this account when a tier picks this
+          coding plan. Agents then use this account when a model pool picks this
           connection.
         </Trans>
       );

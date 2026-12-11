@@ -23,9 +23,8 @@ import type { Drizzle } from "@/server/database/database";
 import {
   modelConnectionTable,
   modelQuotaTable,
-  modelTierTable,
 } from "@/server/database/models.schema";
-import { TIER_PROVIDER } from "@/server/models/tiers";
+import { POOL_PROVIDER } from "@/server/models/pools";
 import { ModelQuotaService } from "@/server/services/ModelQuotaService";
 import { createFakeClaude } from "@/server/testFakeClaude";
 import { useTestDependencies } from "@/server/testUtils";
@@ -102,6 +101,28 @@ describe("ModelQuotaService", () => {
     ]);
     const [request] = usage.mock.calls[0] as unknown as [string, RequestInit];
     expect(request).toBe("https://api.anthropic.com/api/oauth/usage");
+  });
+
+  it("reads a plan's cached quota without pulling, including after a restart", async () => {
+    const service = newService();
+    await expect(service.planQuota(WORK, { pull: false })).resolves.toEqual({
+      snapshot: undefined,
+    });
+    await expect(
+      service.planQuota(API, { pull: false }),
+    ).resolves.toBeUndefined();
+    expect(usage).not.toHaveBeenCalled();
+
+    await service.list();
+    await vi.waitFor(async () => {
+      const rows = await database().select().from(modelQuotaTable);
+      expect(rows[0]?.entry.snapshot?.windows).toHaveLength(3);
+    });
+    usage.mockClear();
+
+    const cached = await newService().planQuota(WORK, { pull: false });
+    expect(cached?.snapshot?.windows).toHaveLength(3);
+    expect(usage).not.toHaveBeenCalled();
   });
 
   async function addCodex(signedIn = true) {
@@ -361,19 +382,25 @@ describe("ModelQuotaService", () => {
     expect(usage).toHaveBeenCalledOnce();
   });
 
-  it("observes headers and quota events during a Codex tier turn", async () => {
+  it("observes headers and quota events during a Codex pool turn", async () => {
     await addCodex();
-    await database().insert(modelTierTable).values({
-      tier: "medium",
-      connectionId: CODEX,
-      modelId: "gpt-6.2-sol",
-      thinkingLevel: "off",
-    });
-    const { modelTiers, modelQuota } = getContainer().cradle;
-    await modelTiers.reload();
-    const models = await modelTiers.models();
-    const model = models.getModel(TIER_PROVIDER, "medium");
-    if (model === undefined) throw new Error("No tier model");
+    const { modelPools, modelQuota } = getContainer().cradle;
+    const poolId = await modelPools.defaultPoolId();
+    (
+      await modelPools.update(poolId, {
+        name: "Codex",
+        entries: [
+          {
+            target: { kind: "connection", connectionId: CODEX },
+            modelId: "gpt-6.2-sol",
+            thinkingLevel: "minimal",
+          },
+        ],
+      })
+    )._unsafeUnwrap();
+    const models = await modelPools.models();
+    const model = models.getModel(POOL_PROVIDER, poolId);
+    if (model === undefined) throw new Error("No pool model");
     const item = {
       type: "message",
       id: "msg_test",
@@ -448,6 +475,7 @@ describe("ModelQuotaService", () => {
     await vi.waitFor(async () => {
       const rows = await database().select().from(modelQuotaTable);
       expect(rows[0]?.entry.lastFetchAt).toBeDefined();
+      expect(rows[0]?.entry.snapshot?.windows).toHaveLength(3);
     });
 
     const restarted = newService();

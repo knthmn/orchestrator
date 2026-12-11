@@ -23,6 +23,7 @@ const BUILTIN_ANTHROPIC_MODELS: Record<string, Model<"anthropic-messages">> = Ob
   getBuiltinModels("anthropic").map((model) => [model.id, model]),
 );
 const NATIVE_ROUTE_BY_ID = new Map<string, string>();
+const RESOLVED_MODEL_BY_ID = new Map<string, string>();
 const NATIVE_TOOL_CHANGES_BY_ID = new Map<string, boolean>();
 const ADAPTIVE_THINKING_BY_ID = new Map<string, boolean>();
 const DISABLED_THINKING_BY_ID = new Map<string, boolean>();
@@ -224,6 +225,7 @@ export function modelFromDiscovery(info: DiscoveredClaudeModel): ClaudeCodeModel
   const builtinId = id === "default" ? withoutContextSuffix(info.resolvedModel || "") : id;
   const builtin = BUILTIN_ANTHROPIC_MODELS[builtinId];
   NATIVE_ROUTE_BY_ID.set(id, info.value);
+  RESOLVED_MODEL_BY_ID.set(id, info.resolvedModel || id);
   NATIVE_TOOL_CHANGES_BY_ID.set(id, builtin?.compat?.supportsMidConvoToolChanges === true);
   ADAPTIVE_THINKING_BY_ID.set(id, info.supportsAdaptiveThinking === true);
   DISABLED_THINKING_BY_ID.set(
@@ -236,6 +238,10 @@ export function modelFromDiscovery(info: DiscoveredClaudeModel): ClaudeCodeModel
 }
 
 export const CLAUDE_CODE_MODELS: ClaudeCodeModel[] = FALLBACK_DISCOVERY.map(modelFromDiscovery);
+
+export function resolvedModelId(model: string): string {
+  return RESOLVED_MODEL_BY_ID.get(model) ?? model;
+}
 
 export function nativeModel(model: string): string {
   const direct = NATIVE_ROUTE_BY_ID.get(model);

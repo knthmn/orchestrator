@@ -89,6 +89,67 @@ describe("ModelProvidersService", () => {
     delete process.env["OPENAI_API_KEY"];
   });
 
+  it("persists capacity weights and preserves omitted edits", async () => {
+    const created = (
+      await service().saveEndpoint({
+        name: "Weighted endpoint",
+        baseUrl: "http://127.0.0.1:9/v1",
+        models: [endpointModel],
+        capacityWeight: 2.5,
+      })
+    )
+      ._unsafeUnwrap()
+      .connections.find((item) => item.name === "Weighted endpoint");
+    expect(created?.capacityWeight).toBe(2.5);
+    if (created === undefined) throw new Error("Missing connection");
+    const edited = (
+      await service().saveEndpoint({
+        id: created.id,
+        name: created.name,
+        baseUrl: "http://127.0.0.1:9/v1",
+        models: [endpointModel],
+      })
+    )._unsafeUnwrap();
+    expect(
+      edited.connections.find((item) => item.id === created.id)?.capacityWeight,
+    ).toBe(2.5);
+
+    const keyed = (
+      await service().saveProviderKey({
+        kind: "google",
+        name: "Weighted key",
+        key: "test",
+        capacityWeight: 5,
+      })
+    )
+      ._unsafeUnwrap()
+      .connections.find((item) => item.name === "Weighted key");
+    expect(keyed?.capacityWeight).toBe(5);
+    if (keyed === undefined) throw new Error("Missing connection");
+    await service().saveProviderKey({
+      id: keyed.id,
+      kind: "google",
+      name: keyed.name,
+    });
+    expect(
+      (await service().list()).connections.find((item) => item.id === keyed.id)
+        ?.capacityWeight,
+    ).toBe(5);
+    await service().rename({ id: WORK, name: "Renamed", capacityWeight: 0.5 });
+    await service().rename({ id: WORK, name: "Renamed again" });
+    expect(
+      (await service().list()).connections.find((item) => item.id === WORK)
+        ?.capacityWeight,
+    ).toBe(0.5);
+    expect(
+      (await service().list()).connections.find((item) => item.id === HOME)
+        ?.capacityWeight,
+    ).toBe(1);
+    const rows = await database().select().from(modelConnectionTable);
+    expect(rows.find((row) => row.id === created.id)?.capacityWeight).toBe(2.5);
+    expect(rows.find((row) => row.id === keyed.id)?.capacityWeight).toBe(5);
+  });
+
   it("registers one provider per connection and nothing else", async () => {
     const models = await service().models();
 

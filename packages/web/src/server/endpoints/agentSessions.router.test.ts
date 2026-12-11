@@ -7,7 +7,7 @@ import {
   type FakeEndpoint,
   lastUserText,
   startFakeEndpoint,
-  useEndpointAsMediumTier,
+  useEndpointAsPool,
 } from "@/server/testFakeEndpoint";
 import { useTestDependencies } from "@/server/testUtils";
 
@@ -38,7 +38,7 @@ describe("agentSessions router", () => {
     endpoint = await startFakeEndpoint({
       answer: (body) => `Echo: ${lastUserText(body)}`,
     });
-    await useEndpointAsMediumTier(getContainer().cradle, endpoint);
+    await useEndpointAsPool(getContainer().cradle, endpoint);
   });
 
   afterAll(async () => {

@@ -2,7 +2,6 @@ import { randomUUID } from "node:crypto";
 import { createServer, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 
-import type { ModelTierName } from "@/definitions/modelTier.defn";
 import type { Cradle } from "@/server/cradle";
 
 export type FakeEndpointRequest = {
@@ -241,11 +240,11 @@ export function systemText(body: unknown): string {
     .join("\n");
 }
 
-export async function useEndpointAsMediumTier(
-  cradle: Pick<Cradle, "modelProviders" | "modelTiers">,
+export async function useEndpointAsPool(
+  cradle: Pick<Cradle, "modelProviders" | "modelPools">,
   endpoint: FakeEndpoint,
-  tier: ModelTierName = "medium",
-) {
+  poolName?: string,
+): Promise<string> {
   const name = `Fake ${randomUUID()}`;
   const saved = (
     await cradle.modelProviders.saveEndpoint({
@@ -265,16 +264,35 @@ export async function useEndpointAsMediumTier(
   )._unsafeUnwrap();
   const connection = saved.connections.find((item) => item.name === name);
   if (connection === undefined) throw new Error("No connection was saved");
-  (
-    await cradle.modelTiers.set({
-      tier,
-      model: {
-        connectionId: connection.id,
-        modelId: "echo",
-        thinkingLevel: "off",
-      },
-    })
+  const entries = [
+    {
+      target: { kind: "connection" as const, connectionId: connection.id },
+      modelId: "echo",
+      thinkingLevel: "off" as const,
+    },
+  ];
+  const pools = cradle.modelPools;
+  if (poolName === undefined) {
+    const id = await pools.defaultPoolId();
+    const current = (await pools.list()).pools.find((pool) => pool.id === id);
+    (
+      await pools.update(id, { name: current?.name ?? "Default", entries })
+    )._unsafeUnwrap();
+    return id;
+  }
+  const existing = await pools.findByName(poolName);
+  if (existing !== undefined) {
+    (
+      await pools.update(existing.id, { name: poolName, entries })
+    )._unsafeUnwrap();
+    return existing.id;
+  }
+  const created = (
+    await pools.create({ name: poolName, entries })
   )._unsafeUnwrap();
+  const pool = created.pools.find((item) => item.name === poolName);
+  if (pool === undefined) throw new Error("No pool was created");
+  return pool.id;
 }
 
 function isAsyncIterable(value: unknown): value is AsyncIterable<string> {

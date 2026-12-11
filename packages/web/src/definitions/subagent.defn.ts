@@ -1,7 +1,7 @@
 import * as z from "zod";
 
 import { AgentId } from "@/definitions/agent.defn";
-import { ModelTierName } from "@/definitions/modelTier.defn";
+import { ModelPoolId } from "@/definitions/modelPool.defn";
 
 export const SUBAGENT_REPORT_KIND = "subagent.report";
 
@@ -14,14 +14,14 @@ export const SubagentReportData = z.object({
 });
 export type SubagentReportData = z.infer<typeof SubagentReportData>;
 
-export const SubagentStatus = z.enum(["working", "idle"]);
+export const SubagentStatus = z.enum(["working", "idle", "failed"]);
 export type SubagentStatus = z.infer<typeof SubagentStatus>;
 
 export const SubagentDto = z.object({
   conversationId: z.number(),
   parentConversationId: z.number(),
   name: z.string(),
-  tier: ModelTierName.nullable(),
+  poolId: ModelPoolId.nullable(),
   tools: z.array(z.string()),
   task: z.string(),
   status: SubagentStatus,

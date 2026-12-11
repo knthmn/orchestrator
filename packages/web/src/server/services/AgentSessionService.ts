@@ -14,6 +14,7 @@ import {
   type EnvTarget,
   Harness,
   InboxDoc,
+  ProviderDoc,
   type InboxState,
   type InputEntry,
   type LiveState,
@@ -42,7 +43,7 @@ import {
 } from "@/server/database/durable.schema";
 import { assertValidOwner } from "@/server/machines/paths";
 import { AGENT_WORK_PATH } from "@/server/machines/Runner";
-import { tierModel } from "@/server/models/tiers";
+import { poolModel } from "@/server/models/pools";
 import type { DurableStorageOpenError } from "@/server/services/DurableStorageService";
 
 type Deps = Pick<
@@ -50,7 +51,7 @@ type Deps = Pick<
   | "database"
   | "logger"
   | "durableStorage"
-  | "modelTiers"
+  | "modelPools"
   | "runner"
   | "agentExtensions"
 >;
@@ -544,7 +545,7 @@ export class AgentSessionService {
       harness = await Harness.open(
         storage.value,
         {
-          models: await this.deps.modelTiers.models(),
+          models: await this.deps.modelPools.models(),
           registry: this.#registry,
           identity: { attribution: null },
           // Answer the messages queued behind a failed answer, as after a
@@ -559,10 +560,11 @@ export class AgentSessionService {
       throw error;
     }
     let root: Conversation;
+    let unbindActivityOwner: (() => void) | undefined;
     try {
       root = await harness.root(context, {
         agent: {
-          model: tierModel("medium"),
+          model: poolModel(await this.deps.modelPools.defaultPoolId()),
           extensions: [CodingTools],
           cwd: AGENT_WORK_PATH,
         },
@@ -571,6 +573,17 @@ export class AgentSessionService {
           machine.owner = owner ?? sessionId;
         },
       });
+      const machine = await harness.snapshot(MachineDoc, context);
+      const activityOwner = owner ?? machine?.owner;
+      if (activityOwner !== undefined && activityOwner !== "") {
+        const identity = await root.commit(async (tx) => {
+          return (await tx.doc(ProviderDoc, root.id)).sessionId;
+        }, context);
+        unbindActivityOwner = this.deps.modelPools.bindActivityOwner(
+          identity,
+          activityOwner,
+        );
+      }
       const agent = await root.agent(context);
       if (!agent.extensions.some(({ name }) => name === CodingTools.name)) {
         await root.configure(
@@ -579,6 +592,7 @@ export class AgentSessionService {
         );
       }
     } catch (error) {
+      unbindActivityOwner?.();
       await harness.close(context).catch(() => undefined);
       throw error;
     }
@@ -589,6 +603,7 @@ export class AgentSessionService {
       })
       .catch(() => undefined);
     void harness.closed.then((end) => {
+      unbindActivityOwner?.();
       if (end.kind === "failed") {
         this.#rescanSoon();
         this.deps.logger.error(

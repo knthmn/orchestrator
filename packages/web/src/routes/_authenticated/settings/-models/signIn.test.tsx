@@ -23,7 +23,7 @@ const fake = vi.hoisted(() => ({
       answerSignIn: vi.fn(),
       quotas: vi.fn(),
     },
-    modelTiers: { list: vi.fn() },
+    modelPools: { list: vi.fn() },
   },
 }));
 
@@ -145,6 +145,7 @@ describe("SubscriptionDialog for new suppliers", () => {
     expect(await screen.findByText(/Signed in\./)).toBeInTheDocument();
     expect(screen.queryByText("ABCD-1234")).not.toBeInTheDocument();
     expect(api.signIn.mock.calls[0]?.[0]).toEqual({
+      capacityWeight: 1,
       mode: "create",
       kind: "github-copilot",
       name: "Copilot",
@@ -443,6 +444,7 @@ describe("SubscriptionDialog for new suppliers", () => {
     });
     expect(api.signIn).not.toHaveBeenCalled();
     expect(api.saveProviderKey.mock.calls[0]?.[0]).toEqual({
+      capacityWeight: 1,
       kind: "kimi-coding",
       name: "Kimi plan",
       key: "sk-kimi",
@@ -454,6 +456,7 @@ describe("SubscriptionDialog for new suppliers", () => {
       id: "conn-kimi00000000",
       kind: "kimi-coding",
       name: "Kimi",
+      capacityWeight: 1,
       status: "credentialUnreadable",
       credential: "apiKey",
       endpoint: null,
@@ -488,6 +491,7 @@ describe("SubscriptionDialog for new suppliers", () => {
       id: "conn-kimi00000000",
       kind: "kimi-coding",
       name: "Kimi",
+      capacityWeight: 1,
       status: "signedIn",
       credential: "oauth",
       endpoint: null,
@@ -531,6 +535,7 @@ describe("SubscriptionDialog for new suppliers", () => {
       id: "conn-kimi00000000",
       kind: "kimi-coding",
       name: "Kimi",
+      capacityWeight: 1,
       status: "keyStored",
       credential: "apiKey",
       endpoint: null,
@@ -564,6 +569,7 @@ describe("SubscriptionDialog for new suppliers", () => {
       expect(onClose).toHaveBeenCalled();
     });
     expect(api.saveProviderKey.mock.calls[0]?.[0]).toEqual({
+      capacityWeight: 1,
       id: kimi.id,
       kind: "kimi-coding",
       name: "Kimi",

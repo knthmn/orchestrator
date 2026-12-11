@@ -5,11 +5,15 @@ import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { chooseOption, ComponentTestingProvider } from "@/components/testUtils";
+import {
+  mockElementSize,
+  ComponentTestingProvider,
+} from "@/components/testUtils";
 import type { AgentDto } from "@/definitions/agent.defn";
 import type { ScopeDto } from "@/definitions/scope.defn";
 import type { SecretDto } from "@/definitions/secret.defn";
 import type { TriggerDto } from "@/definitions/trigger.defn";
+import { POOL_IDS } from "@/testModelPools";
 
 const fake = vi.hoisted(() => ({
   client: {
@@ -24,6 +28,8 @@ vi.mock("@/lib/orpc", () => ({
   orpc: createTanstackQueryUtils(fake.client as never),
 }));
 
+mockElementSize();
+
 const { MoveAgentDialog } = await import("./MoveAgentDialog");
 
 const ROOT_ID = "00000000-0000-4000-8000-000000000001";
@@ -36,6 +42,7 @@ const scopes: ScopeDto[] = [
     parentId: null,
     slug: "organization",
     name: "Organization",
+    color: "gray",
     instructions: "",
     defaultAgentId: null,
     createdAt: new Date(0),
@@ -45,6 +52,7 @@ const scopes: ScopeDto[] = [
     parentId: ROOT_ID,
     slug: "web",
     name: "Web",
+    color: "gray",
     instructions: "",
     defaultAgentId: null,
     createdAt: new Date(0),
@@ -54,6 +62,7 @@ const scopes: ScopeDto[] = [
     parentId: ROOT_ID,
     slug: "api",
     name: "Api",
+    color: "gray",
     instructions: "",
     defaultAgentId: null,
     createdAt: new Date(0),
@@ -65,8 +74,9 @@ const wes: AgentDto = {
   address: "wes000",
   name: "Wes",
   role: "",
+  icon: "general",
   instructions: "",
-  tier: "medium",
+  poolId: POOL_IDS.medium,
   viewLevel: "team",
   scopeId: WEB_ID,
   managesScope: false,
@@ -100,6 +110,28 @@ function renderWithProviders(node: ReactNode) {
 }
 
 describe("MoveAgentDialog", () => {
+  it("lets the user submit an empty destination and focuses the explained error", async () => {
+    fake.client.secrets.list.mockResolvedValue({ secrets: [] });
+    fake.client.triggers.list.mockResolvedValue({ triggers: [] });
+    fake.client.agents.move.mockClear();
+    renderWithProviders(
+      <MoveAgentDialog
+        agent={wes}
+        scopes={scopes}
+        onClose={vi.fn()}
+        onMoved={vi.fn()}
+      />,
+    );
+    const submit = screen.getByRole("button", { name: "Move agent" });
+    await vi.waitFor(() => {
+      expect(submit).toBeEnabled();
+    });
+    await userEvent.setup().click(submit);
+    expect(screen.getByText("Choose a destination scope.")).toBeVisible();
+    expect(screen.getByLabelText("Scope")).toHaveFocus();
+    expect(fake.client.agents.move).not.toHaveBeenCalled();
+  });
+
   it("lists the grants and trigger targets the move removes", async () => {
     const user = userEvent.setup();
     fake.client.secrets.list.mockResolvedValue({
@@ -144,7 +176,10 @@ describe("MoveAgentDialog", () => {
       />,
     );
 
-    await chooseOption(user, screen.getByLabelText("Scope"), "Api");
+    await user.click(screen.getByLabelText("Scope"));
+    await screen.findByRole("option", { name: /^Api,/ });
+    expect(screen.queryByRole("option", { name: /^Web,/ })).toBeNull();
+    await user.click(await screen.findByRole("option", { name: /^Api,/ }));
     expect(await screen.findByText("Grant of the secret 000b")).toBeVisible();
     expect(
       screen.getByText("Target of the trigger web-check, which is then paused"),

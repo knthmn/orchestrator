@@ -13,17 +13,15 @@ Scopes form a tree, such as teams and projects in an organization. See [Agents](
 The Scopes page (`/scopes`) shows the tree on the left and one scope on the right. `/scopes/<slug>` selects a scope; `/scopes` selects the root. On a narrow screen, `/scopes` shows the tree and a scope opens on its own.
 
 - **Tree:** each scope shows its default agent, marked "inherited" when it comes from a scope above, and its number of active agents. The filter matches names and slugs and keeps the scopes above each match.
-- **Actions:** Add scope below, Rename, Set default agent and Delete scope. The root cannot be deleted.
-- **Default agent and managers:** the default agent and the scope it comes from. The managers are the managing agents of the scope and of the scopes above it, which manage this scope too.
-- **Instructions:** the scope's own instructions, then those of each scope above, root first. Edit instructions changes the scope's own text. See [Scope instructions](#scope-instructions).
-- **History:** scope creation, Manages scope changes and default agent changes, newest first. Each entry names the actor and time; agent names link to their desks. Hover over a relative time for the exact time. Older and Newer page through the history. Changes made by people and agents appear here. Earlier changes are not reconstructed.
-- **Agents:** the scope's agents with their state and Manager and Default marks. Each agent's menu opens its desk, allows or stops managing its scope, makes it the default agent, or moves it to another scope. Archived agents show on request. "Agents here and below" opens the Agents page filtered to the scope and the scopes below it.
-- **Secrets and skills:** what the scope owns, then what it inherits, grouped by owning scope from the nearest to the root. A secret or skill with the name of one above is marked "Overrides", and the one above "Overridden".
-- **Memory:** entry counts per category for the scope and each scope above.
-- **Triggers:** the scope's own triggers. Triggers are not inherited.
-- **Integrations:** for each kind, the integration that the scope uses, its own or the one of the nearest scope above. Below it, the objects that agents of the scope own, newest first, at most 50 per kind.
-- **Links:** each section links to its page filtered to the scope. Scope names on the Agents, Skills, Memory, Triggers, Secrets and Integrations pages and on an agent's desk link back to the Scopes page.
-- **Delete:** the dialog lists what keeps the scope from being deleted, with links, and allows Delete only when the scope is empty.
+- **Header:** the scope's path, name, color and slug. Add scope creates a child of the selected scope. The menu opens dialogs to rename the scope or change its color, set its default agent, or delete it. The root cannot be deleted.
+- **Facts:** linked default agent, managers and parent. An inherited default links to the scope it comes from. Managers of scopes above also manage this scope.
+- **Agents:** avatar, name, role, [model pool](../setup/models.md) and state for each agent. The first five show; Show more expands the list. The row menu opens the desk, gives or takes Manages scope, makes an active agent the default, or moves it. Archived agents show on request. Agents here and below opens the Agents page filtered to the scope and its descendants.
+- **Resources:** full-row links to Secrets, Skills, Triggers, Memory and Integrations, filtered to the selected scope and its descendants. Summary counts cover the selected scope itself and, where labelled inherited, its ancestors, not descendants. They also show missing secret values, paused or failing triggers, and missing integration credentials. Resource pages show each record's ownership and inheritance details.
+- **Linked objects:** objects owned by this scope or its agents, with links to the owner and relative ownership times. GitHub and Notion references link to their external pages. The first five show; Show more expands the list. Agent-owned objects show at most the newest 50 per integration.
+- **Instructions:** the scope's own text and the texts it inherits, root first. Edit instructions changes only the selected scope's text. See [Scope instructions](#scope-instructions).
+- **History:** scope creation, Manages scope changes and default agent changes, newest first. Each entry names the actor and time; agent names link to their desks. Hover over or focus a relative time for the exact time. Older and Newer page through the history. Earlier changes are not reconstructed.
+- **Dialogs:** a new scope previews its generated slug. The move picker omits the agent's current scope; its descendants remain valid destinations, and the dialog lists grants and trigger targets the move removes. The delete dialog lists blockers with links and allows deletion only when the scope is empty.
+- **States:** loading shows skeleton rows; a failed list or action offers Retry without clearing form input.
 
 ## Scope instructions
 
@@ -38,8 +36,9 @@ Each scope has an instructions text, empty by default, for short rules that ever
 
 ## Rules
 
-- **Root:** there is one root scope, `Organization` (`@organization`) by default. It can be renamed but not deleted.
+- **Root:** there is one root scope, `Organization` (`@organization`) by default. It can be edited but not deleted.
 - **Names:** a scope's name is unique among its siblings. Its slug is made from the name at creation and never changes.
+- **Colors:** each scope has a color: gray, violet, pink, teal, olive or sand. It shows on the avatars of its agents (see [Agents](agents.md#avatars)), and as a dot next to the scope's name in scope links, scope pickers and filters, the scope tree and the agents table. They avoid the colors of agent states. A new scope gets the color fewest scopes use, other than gray, which the root has by default.
 - **Membership:** every agent belongs to one scope, chosen at creation, the root by default. `list_agents` shows each agent's scope, and the system prompt names the agent's own scope.
 - **Moving agents:** only the Scopes page moves an agent to another scope. A move removes the agent's grants of secrets it can no longer see, and removes it as a target of triggers outside the new scope's branch. A trigger left without targets is paused. The dialog lists what the move removes.
 - **Agent tools:** `list_scopes` marks the scopes that the calling agent manages. A managing agent's `create_agent` takes a scope slug, its own scope by default. It creates, updates, archives and revives agents only in its scope or below. See [Starting a project](#starting-a-project) for scope creation and manager setup. A manager cannot update or archive another manager of its own scope.

@@ -11,7 +11,7 @@ import {
   openAgent,
   send,
   signIn,
-  useEndpointAsMediumTier,
+  useEndpointAsDefaultPool,
 } from "./helpers/chat";
 
 const expect = test.expect;
@@ -47,7 +47,7 @@ test.describe("Chat with the lead", () => {
         })();
       },
     });
-    await useEndpointAsMediumTier(browser, endpoint.baseUrl);
+    await useEndpointAsDefaultPool(browser, endpoint.baseUrl);
   });
 
   test.afterAll(async () => {

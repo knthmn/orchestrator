@@ -2,7 +2,19 @@ import { Trans, useLingui } from "@lingui/react/macro";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { ChevronRightIcon, EllipsisIcon, PlusIcon } from "lucide-react";
+import { useState } from "react";
 
+import { AgentAvatarById } from "@/components/agent/AgentAvatar";
+import { Facts, Fact } from "@/components/page/Facts";
+import {
+  EmptyState,
+  ErrorState,
+  SkeletonRows,
+} from "@/components/page/ListStates";
+import { PageHeader } from "@/components/page/Page";
+import { Section } from "@/components/page/Section";
+import { StateIndicator } from "@/components/page/StateIndicator";
+import { ScopeDot } from "@/components/scope/ScopeDot";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -11,11 +23,10 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import type { AgentDto, AgentListDto } from "@/definitions/agent.defn";
-import type { ScopeContentsDto, ScopeDto } from "@/definitions/scope.defn";
+import type { ScopeDto } from "@/definitions/scope.defn";
 import { orpc } from "@/lib/orpc";
 import { effectiveDefault, isWithin } from "@/lib/scopeTree";
 
-import { Badge, Section } from "./parts";
 import { managersOf, scopePath } from "./scopeDetails";
 import { ScopeHistory } from "./ScopeHistory";
 import { ScopeInstructions } from "./ScopeInstructions";
@@ -41,126 +52,101 @@ export function ScopeDetail({
   onNotice: (notice: string) => void;
 }) {
   const { t } = useLingui();
-  const contents = useQuery({
-    ...orpc.scopes.contents.queryOptions(),
-    refetchOnMount: "always",
-  });
-  const counts = contents.data?.scopes.find(
-    (item) => item.scopeId === scope.id,
-  );
-  const name = scope.name;
   const path = scopePath(scopes, scope.id);
-  const isRoot = scope.parentId === null;
-
+  const name = scope.name;
+  const scopeSearch = { ...search, historyPage: undefined };
   return (
-    <div className="space-y-4">
-      <header className="space-y-2">
-        {path.length === 0 ? null : (
-          <nav aria-label={t`Path to ${name}`}>
-            <ol className="flex flex-wrap items-center gap-1 text-sm text-muted-foreground">
-              {path.map((item) => (
-                <li key={item.id} className="inline-flex items-center gap-1">
-                  <Link
-                    to="/scopes/$scope"
-                    params={{ scope: item.slug }}
-                    search={{ ...search, historyPage: undefined }}
-                    className="underline-offset-4 hover:text-foreground hover:underline"
-                  >
-                    {item.name}
-                  </Link>
-                  <ChevronRightIcon aria-hidden className="size-3.5" />
-                </li>
-              ))}
-            </ol>
-          </nav>
-        )}
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="min-w-0">
-            <h2
-              tabIndex={-1}
-              data-scope-heading
-              className="text-xl font-semibold tracking-tight break-words outline-none"
-            >
-              {name}
-            </h2>
-            <p className="text-sm text-muted-foreground">@{scope.slug}</p>
-          </div>
-          <div className="flex min-w-0 flex-wrap gap-2">
-            <Button
-              variant="outline"
-              size="sm"
+    <div>
+      <PageHeader
+        className="max-sm:[&>div:first-child]:basis-full"
+        title={
+          <span className="inline-flex items-start gap-2">
+            <ScopeDot color={scope.color} className="mt-2.5 shrink-0" />
+            {name}
+          </span>
+        }
+        identifier={`@${scope.slug}`}
+        headingProps={{ tabIndex: -1, id: "scope-heading" }}
+        above={
+          path.length === 0 ? undefined : (
+            <nav aria-label={t`Path to ${name}`} className="mb-2">
+              <ol className="flex flex-wrap items-center gap-1 text-xs text-muted-foreground">
+                {path.map((item) => (
+                  <li key={item.id} className="inline-flex items-center gap-1">
+                    <Link
+                      to="/scopes/$scope"
+                      params={{ scope: item.slug }}
+                      search={scopeSearch}
+                      className="hover:underline"
+                    >
+                      {item.name}
+                    </Link>
+                    <ChevronRightIcon aria-hidden className="size-3" />
+                  </li>
+                ))}
+              </ol>
+            </nav>
+          )
+        }
+        actions={
+          <Button
+            onClick={() => {
+              onDialog({ kind: "new", parent: scope });
+            }}
+          >
+            <PlusIcon aria-hidden />
+            <Trans>Add scope</Trans>
+          </Button>
+        }
+        menu={
+          <>
+            <DropdownMenuItem
               onClick={() => {
-                onDialog({ kind: "new", parent: scope });
+                onDialog({ kind: "edit", scope });
               }}
             >
-              <PlusIcon aria-hidden />
-              <Trans>Add scope below</Trans>
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                onDialog({ kind: "rename", scope });
-              }}
-            >
-              <Trans>Rename</Trans>
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
+              <Trans>Rename or change color</Trans>
+            </DropdownMenuItem>
+            <DropdownMenuItem
               onClick={() => {
                 onDialog({ kind: "default", scope });
               }}
             >
               <Trans>Set default agent</Trans>
-            </Button>
-            {isRoot ? null : (
-              <Button
-                variant="outline"
-                size="sm"
+            </DropdownMenuItem>
+            {scope.parentId === null ? null : (
+              <DropdownMenuItem
                 className="text-destructive"
                 onClick={() => {
                   onDialog({ kind: "delete", scope });
                 }}
               >
                 <Trans>Delete scope</Trans>
-              </Button>
+              </DropdownMenuItem>
             )}
-          </div>
-        </div>
-      </header>
-
-      <Summary scope={scope} scopes={scopes} agents={agents} />
-      <ScopeInstructions
-        scope={scope}
-        scopes={scopes}
-        search={{ ...search, historyPage: undefined }}
-        onDialog={onDialog}
+          </>
+        }
       />
-      <Counts
-        scope={scope}
-        scopes={scopes}
-        agents={agents}
-        counts={counts}
-        failed={contents.isError}
-      />
+      <div className="mt-6">
+        <Summary scope={scope} scopes={scopes} agents={agents} />
+      </div>
       <AgentsSection
         scope={scope}
         scopes={scopes}
         agents={agents}
         list={list}
-        search={{ ...search, historyPage: undefined }}
+        search={search}
         onDialog={onDialog}
         onNotice={onNotice}
       />
-      <ScopeHistory scope={scope} search={search} />
-      <ScopeResources
+      <ScopeResources scope={scope} scopes={scopes} agents={agents} />
+      <ScopeInstructions
         scope={scope}
         scopes={scopes}
-        agents={agents}
-        contents={contents.data?.scopes}
-        contentsFailed={contents.isError}
+        search={scopeSearch}
+        onDialog={onDialog}
       />
+      <ScopeHistory scope={scope} search={search} />
     </div>
   );
 }
@@ -174,62 +160,57 @@ function Summary({
   scopes: ScopeDto[];
   agents: AgentDto[];
 }) {
-  const byId = new Map(agents.map((agent) => [agent.id, agent]));
   const inherited = effectiveDefault(scopes, scope.id);
-  const defaultAgent =
-    inherited === undefined ? undefined : byId.get(inherited.agentId);
-  const fromName = inherited?.from.name ?? "";
-  const slug = scope.slug;
+  const defaultAgent = agents.find((agent) => agent.id === inherited?.agentId);
+  const from = inherited?.from;
+  const fromName = from?.name ?? "";
+  const parent = scopes.find((item) => item.id === scope.parentId);
   const managers = managersOf(scopes, scope.id, agents);
-  const scopeNames = new Map(scopes.map((item) => [item.id, item.name]));
   return (
-    <div className="grid gap-3 sm:grid-cols-2">
-      <div className="space-y-1 rounded-xl p-4 text-sm ring-1 ring-foreground/10">
-        <h3 className="text-xs font-medium text-muted-foreground uppercase">
-          <Trans>Default agent</Trans>
-        </h3>
+    <Facts>
+      <Fact label={<Trans>Default agent</Trans>}>
         {defaultAgent === undefined ? (
-          <p>
-            <Trans>No default agent</Trans>
-          </p>
+          <Trans>No default agent</Trans>
         ) : (
-          <p className="break-words">
-            <AgentLink agent={defaultAgent} />{" "}
-            {inherited?.from.id === scope.id ? null : (
-              <span className="text-muted-foreground">
-                <Trans>from {fromName}</Trans>
+          <>
+            <AgentLink agent={defaultAgent} />
+            {from === undefined || from.id === scope.id ? null : (
+              <span className="block text-xs text-muted-foreground">
+                <Trans>
+                  inherited from{" "}
+                  <Link to="/scopes/$scope" params={{ scope: from.slug }}>
+                    {fromName}
+                  </Link>
+                </Trans>
               </span>
             )}
-          </p>
+          </>
         )}
-        <p className="text-xs text-muted-foreground">
-          <Trans>
-            Messages to @{slug} and events on unowned objects of its
-            integrations reach it.
-          </Trans>
-        </p>
-      </div>
-      <div className="space-y-1 rounded-xl p-4 text-sm ring-1 ring-foreground/10">
-        <h3 className="text-xs font-medium text-muted-foreground uppercase">
-          <Trans>Managers</Trans>
-        </h3>
+      </Fact>
+      <Fact label={<Trans>Managers</Trans>}>
         {managers.length === 0 ? (
-          <p className="text-muted-foreground">
-            <Trans>
-              No agent manages this scope. Allow an agent of this scope or a
-              scope above to manage it.
-            </Trans>
-          </p>
+          <span className="text-muted-foreground">
+            <Trans>No manager</Trans>
+          </span>
         ) : (
-          <ul className="space-y-0.5">
+          <ul className="space-y-1">
             {managers.map((agent) => {
-              const from = scopeNames.get(agent.scopeId) ?? "";
+              const owner = scopes.find((item) => item.id === agent.scopeId);
+              const ownerName = owner?.name ?? "";
               return (
-                <li key={agent.id} className="break-words">
-                  <AgentLink agent={agent} />{" "}
-                  {agent.scopeId === scope.id ? null : (
-                    <span className="text-muted-foreground">
-                      <Trans>from {from}</Trans>
+                <li key={agent.id}>
+                  <AgentLink agent={agent} />
+                  {owner === undefined || owner.id === scope.id ? null : (
+                    <span className="ms-1 text-xs text-muted-foreground">
+                      <Trans>
+                        from{" "}
+                        <Link
+                          to="/scopes/$scope"
+                          params={{ scope: owner.slug }}
+                        >
+                          {ownerName}
+                        </Link>
+                      </Trans>
                     </span>
                   )}
                 </li>
@@ -237,8 +218,23 @@ function Summary({
             })}
           </ul>
         )}
-      </div>
-    </div>
+      </Fact>
+      <Fact label={<Trans>Parent</Trans>}>
+        {parent === undefined ? (
+          <span className="text-muted-foreground">
+            <Trans>Root scope</Trans>
+          </span>
+        ) : (
+          <Link
+            to="/scopes/$scope"
+            params={{ scope: parent.slug }}
+            className="hover:underline"
+          >
+            {parent.name}
+          </Link>
+        )}
+      </Fact>
+    </Facts>
   );
 }
 
@@ -251,93 +247,6 @@ function AgentLink({ agent }: { agent: AgentDto }) {
     >
       {agent.name}
     </Link>
-  );
-}
-
-function Counts({
-  scope,
-  scopes,
-  agents,
-  counts,
-  failed,
-}: {
-  scope: ScopeDto;
-  scopes: ScopeDto[];
-  agents: AgentDto[];
-  counts: ScopeContentsDto | undefined;
-  failed: boolean;
-}) {
-  const { t } = useLingui();
-  const below = scopes.filter((item) => item.parentId === scope.id).length;
-  const active = agents.filter(
-    (agent) => agent.scopeId === scope.id && agent.archivedAt === null,
-  ).length;
-  const memory =
-    counts === undefined
-      ? undefined
-      : Object.values(counts.memory).reduce((sum, value) => sum + value, 0);
-  const items: {
-    label: string;
-    value: number | undefined;
-    href?: string;
-  }[] = [
-    { label: t`Agents`, value: active, href: "#scope-agents" },
-    { label: t`Scopes below`, value: below },
-    { label: t`Secrets`, value: counts?.secrets, href: "#scope-secrets" },
-    { label: t`Skills`, value: counts?.skills, href: "#scope-skills" },
-    { label: t`Memory entries`, value: memory, href: "#scope-memory" },
-    { label: t`Triggers`, value: counts?.triggers, href: "#scope-triggers" },
-    {
-      label: t`Integrations`,
-      value: counts?.integrations,
-      href: "#scope-integrations",
-    },
-  ];
-  if (failed) {
-    return (
-      <p role="alert" className="text-sm text-destructive">
-        <Trans>
-          The contents of the scope could not be loaded. Reload the page.
-        </Trans>
-      </p>
-    );
-  }
-  return (
-    <ul className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-7">
-      {items.map((item) => (
-        <li key={item.label}>
-          {item.href === undefined ? (
-            <span className="block rounded-lg px-3 py-2 ring-1 ring-foreground/10">
-              <CountText value={item.value} label={item.label} />
-            </span>
-          ) : (
-            <a
-              href={item.href}
-              className="block rounded-lg px-3 py-2 ring-1 ring-foreground/10 hover:bg-muted"
-            >
-              <CountText value={item.value} label={item.label} />
-            </a>
-          )}
-        </li>
-      ))}
-    </ul>
-  );
-}
-
-function CountText({
-  value,
-  label,
-}: {
-  value: number | undefined;
-  label: string;
-}) {
-  return (
-    <>
-      <span className="block text-lg font-semibold tabular-nums">
-        {value ?? "–"}
-      </span>
-      <span className="block text-xs text-muted-foreground">{label}</span>
-    </>
   );
 }
 
@@ -359,87 +268,125 @@ function AgentsSection({
   onNotice: (notice: string) => void;
 }) {
   const { t } = useLingui();
-  const showArchived = search.archived === true;
+  const [expanded, setExpanded] = useState(false);
+  const pools = useQuery(orpc.modelPools.list.queryOptions());
+  const poolNames = new Map(
+    pools.data?.pools.map((pool) => [pool.id, pool.name]),
+  );
   const members = agents
     .filter((agent) => agent.scopeId === scope.id)
     .toSorted((a, b) => a.name.localeCompare(b.name));
   const active = members.filter((agent) => agent.archivedAt === null);
   const archivedCount = members.length - active.length;
-  const shown = showArchived ? members : active;
+  const shown = search.archived === true ? members : active;
+  const hidden = Math.max(0, shown.length - 5);
   const branch = agents.filter(
     (agent) =>
       agent.archivedAt === null && isWithin(scopes, agent.scopeId, scope.id),
   ).length;
-  const activity = new Map(
-    (list?.activity ?? []).map((item) => [item.agentId, item]),
-  );
-  const slug = scope.slug;
+  const activity = new Map(list?.activity.map((item) => [item.agentId, item]));
   const scopeName = scope.name;
-
   return (
-    <Section
-      id="scope-agents"
-      title={<Trans>Agents</Trans>}
-      link={
-        <Link
-          to="/agents"
-          search={{ scope: slug }}
-          className="text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
-        >
-          <Trans>Agents here and below ({branch})</Trans>
-        </Link>
-      }
-    >
-      {shown.length === 0 ? (
-        <p className="text-sm text-muted-foreground">
-          <Trans>
-            No agents in this scope. Create one on the Agents page, or move one
-            here.
-          </Trans>
-        </p>
-      ) : (
-        <ul
-          aria-label={t`Agents in ${scopeName}`}
-          className="divide-y rounded-md border"
-        >
-          {shown.map((agent) => {
-            const state =
-              agent.archivedAt !== null
-                ? "archived"
-                : activity.get(agent.id)?.working === true
-                  ? "working"
-                  : activity.get(agent.id)?.failed === true
-                    ? "failed"
-                    : "idle";
-            return (
+    <div id="scope-agents" className="scroll-mt-4 pt-8">
+      <Section
+        title={<Trans>Agents</Trans>}
+        count={shown.length}
+        action={
+          <Link
+            to="/agents"
+            search={{ scope: scope.slug }}
+            className="text-sm hover:underline"
+          >
+            <Trans>Agents here and below ({branch})</Trans>
+          </Link>
+        }
+      >
+        {pools.isError ? (
+          <ErrorState
+            message={<Trans>Could not load model pools.</Trans>}
+            onRetry={() => {
+              void pools.refetch();
+            }}
+            isRetrying={pools.isFetching}
+          />
+        ) : null}
+        {pools.isPending ? (
+          <SkeletonRows label={t`Loading agents`} />
+        ) : shown.length === 0 ? (
+          <EmptyState
+            title={<Trans>No agents in this scope.</Trans>}
+            action={
+              <Button
+                variant="outline"
+                render={<Link to="/agents" search={{ scope: scope.slug }} />}
+              >
+                <Trans>Open Agents</Trans>
+              </Button>
+            }
+          />
+        ) : (
+          <ul
+            aria-label={t`Agents in ${scopeName}`}
+            className="divide-y border-y"
+          >
+            {(expanded ? shown : shown.slice(0, 5)).map((agent) => (
               <AgentRow
                 key={agent.id}
                 agent={agent}
-                state={state}
+                poolName={poolNames.get(agent.poolId) ?? t`Pool unavailable`}
+                scope={scope}
                 isDefault={scope.defaultAgentId === agent.id}
+                state={
+                  agent.archivedAt !== null
+                    ? "archived"
+                    : activity.get(agent.id)?.working === true
+                      ? "working"
+                      : activity.get(agent.id)?.failed === true
+                        ? "failed"
+                        : "idle"
+                }
                 onDialog={onDialog}
                 onNotice={onNotice}
-                scope={scope}
               />
-            );
-          })}
-        </ul>
-      )}
-      {archivedCount === 0 ? null : (
-        <Link
-          to="."
-          search={{ ...search, archived: showArchived ? undefined : true }}
-          replace
-          className="text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
-        >
-          {showArchived ? (
-            <Trans>Hide archived agents ({archivedCount})</Trans>
-          ) : (
-            <Trans>Show archived agents ({archivedCount})</Trans>
+            ))}
+          </ul>
+        )}
+        <div className="mt-2 flex flex-wrap items-center gap-3">
+          {hidden > 0 ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                setExpanded((value) => !value);
+              }}
+            >
+              {expanded ? (
+                <Trans>Show fewer</Trans>
+              ) : (
+                <Trans>Show {hidden} more</Trans>
+              )}
+            </Button>
+          ) : null}
+          {archivedCount === 0 ? null : (
+            <Link
+              to="."
+              search={{
+                ...search,
+                archived: search.archived === true ? undefined : true,
+              }}
+              replace
+              className="text-sm text-muted-foreground hover:underline"
+            >
+              {search.archived === true ? (
+                <Trans>Hide archived agents ({archivedCount})</Trans>
+              ) : (
+                <Trans>Show archived agents ({archivedCount})</Trans>
+              )}
+            </Link>
           )}
-        </Link>
-      )}
-    </Section>
+        </div>
+      </Section>
+    </div>
   );
 }
 
@@ -450,7 +397,9 @@ function AgentRow({
   scope,
   onDialog,
   onNotice,
+  poolName,
 }: {
+  poolName: string;
   agent: AgentDto;
   state: "working" | "failed" | "idle" | "archived";
   isDefault: boolean;
@@ -498,92 +447,114 @@ function AgentRow({
   const failed = toggle.isError || makeDefault.isError;
 
   return (
-    <li className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-3 py-2 text-sm">
-      <div className="min-w-0">
-        <p className="flex flex-wrap items-center gap-1.5">
-          <AgentLink agent={agent} />
-          {agent.managesScope ? (
-            <Badge tone="primary">{t`Manager`}</Badge>
-          ) : null}
-          {isDefault ? <Badge tone="primary">{t`Default`}</Badge> : null}
-          <Badge
-            tone={
-              state === "working"
-                ? "success"
-                : state === "failed"
-                  ? "destructive"
-                  : "muted"
-            }
-          >
-            {stateLabel}
-          </Badge>
-        </p>
-        {agent.role === "" ? null : (
-          <p className="text-xs break-words text-muted-foreground">
-            {agent.role}
+    <li className="py-3 text-sm">
+      <div className="flex items-start gap-3">
+        <AgentAvatarById agentId={agent.id} size={32} className="shrink-0" />
+        <div className="min-w-0 flex-1">
+          <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <AgentLink agent={agent} />
+            {agent.managesScope ? (
+              <span className="text-xs text-muted-foreground">
+                <Trans>Manager</Trans>
+              </span>
+            ) : null}
+            {isDefault ? (
+              <span className="text-xs text-muted-foreground">
+                <Trans>Default</Trans>
+              </span>
+            ) : null}
           </p>
-        )}
-        {failed ? (
-          <p role="alert" className="text-xs text-destructive">
-            <Trans>The change could not be saved. Try again.</Trans>
+          {agent.role === "" ? null : (
+            <p className="text-xs break-words text-muted-foreground">
+              {agent.role}
+            </p>
+          )}
+          <p className="mt-1 text-xs text-muted-foreground sm:hidden">
+            <Trans>Pool</Trans> {poolName}
           </p>
-        ) : null}
-      </div>
-      <DropdownMenu>
-        <DropdownMenuTrigger
-          render={
-            <Button
-              variant="ghost"
-              size="icon"
-              aria-label={t`Actions for ${name}`}
-              isPending={toggle.isPending || makeDefault.isPending}
-            />
+        </div>
+        <div className="hidden max-w-32 min-w-0 truncate text-xs text-muted-foreground sm:block">
+          <Trans>Pool</Trans> {poolName}
+        </div>
+        <StateIndicator
+          state={
+            state === "working"
+              ? "working"
+              : state === "failed"
+                ? "failed"
+                : "quiet"
           }
         >
-          <EllipsisIcon aria-hidden />
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="min-w-52">
-          <DropdownMenuItem
+          {stateLabel}
+        </StateIndicator>
+        <DropdownMenu>
+          <DropdownMenuTrigger
             render={
-              <Link to="/agents/$agentId" params={{ agentId: agent.id }} />
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label={t`Actions for ${name}`}
+                isPending={toggle.isPending || makeDefault.isPending}
+              />
             }
           >
-            <Trans>Open desk</Trans>
-          </DropdownMenuItem>
-          {archived ? null : (
+            <EllipsisIcon aria-hidden />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="min-w-52">
+            <DropdownMenuItem
+              render={
+                <Link to="/agents/$agentId" params={{ agentId: agent.id }} />
+              }
+            >
+              <Trans>Open desk</Trans>
+            </DropdownMenuItem>
+            {archived ? null : (
+              <DropdownMenuItem
+                onClick={() => {
+                  toggle.mutate({
+                    agentId: agent.id,
+                    managesScope: !agent.managesScope,
+                  });
+                }}
+              >
+                {agent.managesScope ? (
+                  <Trans>Stop managing scope</Trans>
+                ) : (
+                  <Trans>Allow managing scope</Trans>
+                )}
+              </DropdownMenuItem>
+            )}
+            {archived || isDefault ? null : (
+              <DropdownMenuItem
+                onClick={() => {
+                  makeDefault.mutate({ scopeId: scope.id, agentId: agent.id });
+                }}
+              >
+                <Trans>Make default agent</Trans>
+              </DropdownMenuItem>
+            )}
             <DropdownMenuItem
               onClick={() => {
-                toggle.mutate({
-                  agentId: agent.id,
-                  managesScope: !agent.managesScope,
-                });
+                onDialog({ kind: "move", agent });
               }}
             >
-              {agent.managesScope ? (
-                <Trans>Stop managing scope</Trans>
-              ) : (
-                <Trans>Allow managing scope</Trans>
-              )}
+              <Trans>Move to scope…</Trans>
             </DropdownMenuItem>
-          )}
-          {archived || isDefault ? null : (
-            <DropdownMenuItem
-              onClick={() => {
-                makeDefault.mutate({ scopeId: scope.id, agentId: agent.id });
-              }}
-            >
-              <Trans>Make default agent</Trans>
-            </DropdownMenuItem>
-          )}
-          <DropdownMenuItem
-            onClick={() => {
-              onDialog({ kind: "move", agent });
-            }}
-          >
-            <Trans>Move to scope…</Trans>
-          </DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+      {failed ? (
+        <ErrorState
+          message={<Trans>The change could not be saved.</Trans>}
+          onRetry={() => {
+            if (toggle.isError && toggle.variables !== undefined)
+              toggle.mutate(toggle.variables);
+            if (makeDefault.isError && makeDefault.variables !== undefined)
+              makeDefault.mutate(makeDefault.variables);
+          }}
+          isRetrying={toggle.isPending || makeDefault.isPending}
+        />
+      ) : null}
     </li>
   );
 }

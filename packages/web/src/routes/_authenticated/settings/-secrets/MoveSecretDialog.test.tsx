@@ -10,6 +10,7 @@ import type { AgentDto } from "@/definitions/agent.defn";
 import type { ScopeDto } from "@/definitions/scope.defn";
 import type { SecretDto } from "@/definitions/secret.defn";
 import type { TriggerDto } from "@/definitions/trigger.defn";
+import { POOL_IDS } from "@/testModelPools";
 
 const fake = vi.hoisted(() => ({
   client: {
@@ -35,6 +36,7 @@ const scopes: ScopeDto[] = [
     parentId: null,
     slug: "organization",
     name: "Organization",
+    color: "gray",
     instructions: "",
     defaultAgentId: null,
     createdAt: new Date(),
@@ -44,6 +46,7 @@ const scopes: ScopeDto[] = [
     parentId: ROOT_ID,
     slug: "web",
     name: "Web",
+    color: "gray",
     instructions: "",
     defaultAgentId: null,
     createdAt: new Date(),
@@ -53,6 +56,7 @@ const scopes: ScopeDto[] = [
     parentId: ROOT_ID,
     slug: "api",
     name: "Api",
+    color: "gray",
     instructions: "",
     defaultAgentId: null,
     createdAt: new Date(),
@@ -65,8 +69,9 @@ function agent(id: string, name: string, scopeId: string): AgentDto {
     name,
     address: name.toLowerCase().padEnd(6, "0"),
     role: "",
+    icon: "general",
     instructions: "",
-    tier: "medium",
+    poolId: POOL_IDS.medium,
     viewLevel: "team",
     scopeId,
     managesScope: false,
@@ -117,14 +122,15 @@ function renderWithProviders(node: ReactNode) {
 describe("MoveSecretDialog", () => {
   it("previews passed-on losses inside the destination scope", async () => {
     const user = userEvent.setup();
-    const nested = {
+    const nested: ScopeDto = {
+      color: "gray",
+      instructions: "",
       defaultAgentId: null,
       createdAt: new Date(),
       id: "00000000-0000-4000-8000-000000000004",
       parentId: WEB_ID,
       slug: "nested",
       name: "Nested",
-      instructions: "",
     };
     const worker = agent(
       "00000000-0000-4000-8000-0000000000a3",

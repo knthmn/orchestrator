@@ -4,13 +4,14 @@ import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { useRef, useState } from "react";
 
+import type { BreadcrumbRendererProps } from "@/components/page/Breadcrumbs";
 import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
+  EmptyState,
+  ErrorState,
+  SkeletonRows,
+} from "@/components/page/ListStates";
+import { PageHeader } from "@/components/page/Page";
+import { Section } from "@/components/page/Section";
 import {
   isOAuthConnectionKind,
   isProviderKeyConnectionKind,
@@ -26,13 +27,20 @@ import { AddConnectionMenu } from "./-models/AddConnectionMenu";
 import { ClaudeCodeMissing } from "./-models/ClaudeCodeMissing";
 import { ConnectionRow } from "./-models/ConnectionRow";
 import { EndpointDialog } from "./-models/EndpointDialog";
-import { ModelTiersCard } from "./-models/ModelTiersCard";
+import { ModelPoolsSection } from "./-models/ModelPoolsSection";
 import { ProviderKeyDialog } from "./-models/ProviderKeyDialog";
 import { RemoveConnectionDialog } from "./-models/RemoveConnectionDialog";
 import { SubscriptionDialog } from "./-models/SubscriptionDialog";
 
 export const Route = createFileRoute("/_authenticated/settings/models")({
   component: ModelSettingsPage,
+  staticData: {
+    Breadcrumb: ({ render }: BreadcrumbRendererProps) =>
+      render({
+        label: <Trans>Model providers</Trans>,
+        linkOptions: { to: "/settings/models" },
+      }),
+  },
   head: () => ({ meta: [{ title: getI18n()._(msg`Model providers`) }] }),
 });
 
@@ -64,58 +72,63 @@ function ModelSettingsPage() {
 
   return (
     <div className="space-y-6">
-      <Card>
-        <CardHeader className="flex flex-wrap items-start justify-between gap-4">
-          <div className="space-y-1">
-            <CardTitle>
-              <h2>
-                <Trans>Model providers</Trans>
-              </h2>
-            </CardTitle>
-            <CardDescription>
-              <Trans>
-                Connect the accounts and servers that agents use for models.
-              </Trans>
-            </CardDescription>
-          </div>
+      <PageHeader
+        title={<Trans>Model providers</Trans>}
+        actions={
           <AddConnectionMenu
             triggerRef={addButtonRef}
             onAdd={(kind) => {
               setDialog({ kind, id: undefined });
             }}
           />
-        </CardHeader>
-        <CardContent className="space-y-6">
-          <p role="status" className="sr-only">
-            {notice}
-          </p>
-          {list.data !== undefined &&
-          !list.data.claudeCode.found &&
-          connections.some(
-            (item) => MODEL_CONNECTION_KINDS[item.kind].requiresClaudeCode,
-          ) ? (
-            <ClaudeCodeMissing />
-          ) : null}
-          {list.isPending ? (
-            <p role="status" className="text-sm text-muted-foreground">
-              <Trans>Loading connections…</Trans>
-            </p>
-          ) : list.isError ? (
-            <p role="alert" className="text-sm text-destructive">
+        }
+      />
+      <Section title={<Trans>Connections</Trans>} count={connections.length}>
+        <p role="status" className="sr-only">
+          {notice}
+        </p>
+        {list.data !== undefined &&
+        !list.data.claudeCode.found &&
+        connections.some(
+          (item) => MODEL_CONNECTION_KINDS[item.kind].requiresClaudeCode,
+        ) ? (
+          <ClaudeCodeMissing />
+        ) : null}
+        {list.isPending ? (
+          <SkeletonRows label={t`Loading connections…`} />
+        ) : list.isError ? (
+          <ErrorState
+            message={<Trans>The connections could not be loaded.</Trans>}
+            onRetry={() => {
+              void list.refetch();
+            }}
+            isRetrying={list.isFetching}
+          />
+        ) : connections.length === 0 ? (
+          <EmptyState
+            title={<Trans>No provider is connected.</Trans>}
+            description={
               <Trans>
-                The connections could not be loaded. Reload the page.
+                Use Add connection to connect a subscription, coding plan, API
+                key or endpoint.
               </Trans>
-            </p>
-          ) : connections.length === 0 ? (
-            <p className="text-sm text-muted-foreground">
-              <Trans>
-                No provider is connected. Add a subscription, a coding plan, an
-                API key or an OpenAI-compatible endpoint so that agents can use
-                models.
-              </Trans>
-            </p>
-          ) : (
-            <ul className="divide-y">
+            }
+          />
+        ) : (
+          <>
+            {quotas.isPending ? (
+              <SkeletonRows rows={1} label={t`Loading quotas…`} />
+            ) : null}
+            {quotas.isError ? (
+              <ErrorState
+                message={<Trans>The quotas could not be loaded.</Trans>}
+                onRetry={() => {
+                  void quotas.refetch();
+                }}
+                isRetrying={quotas.isFetching}
+              />
+            ) : null}
+            <ul className="divide-y border-y">
               {connections.map((connection) => (
                 <ConnectionRow
                   key={connection.id}
@@ -132,10 +145,10 @@ function ModelSettingsPage() {
                 />
               ))}
             </ul>
-          )}
-        </CardContent>
-      </Card>
-      <ModelTiersCard />
+          </>
+        )}
+      </Section>
+      <ModelPoolsSection />
 
       {dialog === undefined ? null : (
         <ConnectionDialog

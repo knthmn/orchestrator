@@ -6,7 +6,11 @@ order: 8
 
 # Triggers
 
-Triggers wake agents with a message on their desk. Manage them under Triggers (`/triggers`), where a scope filter shows the triggers of one scope only. A trigger is a `schedule` or a [`webhook`](webhooks.md).
+Triggers wake agents with a message on their desk. Manage them under Triggers (`/triggers`). Search by name, purpose or target agent; filter by scope (including child scopes) and state. The table sorts by next run by default and shows the last error for failing triggers. A trigger is a `schedule` or a [`webhook`](webhooks.md).
+
+The form offers schedule presets, a searchable time zone picker and a preview of the next runs. When creating a trigger, its identifier fills from the purpose until edited. For schedules, the purpose is only a naming aid and is not saved. Targets are selected from agents in the chosen scope and below.
+
+Run history shows the result, duration and error; the first failed run opens by default. Load older runs on demand. **Run test** uses the handler in the editor with saved state, hosts and secrets. It delivers no messages and saves no state.
 
 ## Definition
 

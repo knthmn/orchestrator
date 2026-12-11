@@ -63,7 +63,12 @@ describe("skills router", () => {
     );
     expect(created).toMatchObject({
       name: "deploy",
-      scope: { id: rootId, slug: "organization", name: "Organization" },
+      scope: {
+        id: rootId,
+        slug: "organization",
+        name: "Organization",
+        color: "gray",
+      },
       description: "Deploy the web app.",
       problems: [],
       updatedBy: { type: "user", id: "user-1", name: "Ann" },

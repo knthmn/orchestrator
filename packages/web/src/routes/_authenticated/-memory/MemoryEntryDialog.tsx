@@ -19,6 +19,7 @@ import {
   FieldLabel,
 } from "@/components/ui/field";
 import { OptionSelect } from "@/components/ui/option-select";
+import { ScopePicker } from "@/components/ui/scope-picker";
 import { Textarea } from "@/components/ui/textarea";
 import {
   MEMORY_CONTENT_MAX_LENGTH,
@@ -29,7 +30,6 @@ import type { ScopeDto } from "@/definitions/scope.defn";
 import { useCategoryLabels } from "@/hooks/useCategoryLabels";
 import { orpc } from "@/lib/orpc";
 import { randomUuid } from "@/lib/randomUuid";
-import { scopeOptionLabel, scopeTree } from "@/lib/scopeTree";
 
 type Draft = { scopeId: string; category: MemoryCategory; content: string };
 
@@ -60,7 +60,6 @@ export function MemoryEntryDialog({
   const [submitted, setSubmitted] = useState(false);
   const [newId, setNewId] = useState(() => randomUuid());
   const contentRef = useRef<HTMLTextAreaElement>(null);
-  const scopeRef = useRef<HTMLButtonElement>(null);
   const ids = {
     scope: useId(),
     scopeError: useId(),
@@ -99,8 +98,8 @@ export function MemoryEntryDialog({
     isDefinedError(save.error) &&
     save.error.code === "SCOPE_NOT_FOUND";
   useEffect(() => {
-    if (scopeGone) scopeRef.current?.focus();
-  }, [scopeGone]);
+    if (scopeGone) document.getElementById(ids.scope)?.focus();
+  }, [scopeGone, ids.scope]);
   const dirty =
     draft.scopeId !== initialScopeId ||
     draft.content !== (entry?.content ?? "") ||
@@ -173,17 +172,14 @@ export function MemoryEntryDialog({
             <FieldLabel htmlFor={ids.scope}>
               <Trans>Scope</Trans>
             </FieldLabel>
-            <OptionSelect
+            <ScopePicker
               id={ids.scope}
-              triggerRef={scopeRef}
+              scopes={scopes}
               value={draft.scopeId}
               aria-invalid={scopeGone}
               aria-describedby={scopeGone ? ids.scopeError : undefined}
-              options={scopeTree(scopes).map((node) => ({
-                value: node.scope.id,
-                label: scopeOptionLabel(node),
-              }))}
               onValueChange={(scopeId) => {
+                if (scopeId === null) return;
                 edit({ ...draft, scopeId });
                 if (scopeGone) save.reset();
               }}

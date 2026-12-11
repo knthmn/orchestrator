@@ -5,12 +5,20 @@ import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { chooseOption, ComponentTestingProvider } from "@/components/testUtils";
+import {
+  chooseOption,
+  ComponentTestingProvider,
+  mockElementSize,
+} from "@/components/testUtils";
 import type { AgentDto } from "@/definitions/agent.defn";
 import type { ScopeDto } from "@/definitions/scope.defn";
 import type { SecretDto } from "@/definitions/secret.defn";
+import { POOL_IDS } from "@/testModelPools";
+
+mockElementSize();
 
 const fake = vi.hoisted(() => ({
+  blocker: vi.fn(() => ({ status: "idle" })),
   client: {
     agents: { list: vi.fn() },
     secrets: { list: vi.fn() },
@@ -25,7 +33,10 @@ vi.mock("@/lib/orpc", () => ({
 }));
 
 vi.mock("@tanstack/react-router", () => ({
-  useBlocker: () => ({ status: "idle" }),
+  useBlocker: fake.blocker,
+  Link: ({ children }: { children: ReactNode }) => (
+    <a href="/scopes">{children}</a>
+  ),
 }));
 
 const { TriggerForm } = await import("./TriggerForm");
@@ -39,6 +50,7 @@ const scopes: ScopeDto[] = [
     parentId: null,
     slug: "organization",
     name: "Organization",
+    color: "gray",
     instructions: "",
     defaultAgentId: null,
     createdAt: new Date(0),
@@ -48,6 +60,7 @@ const scopes: ScopeDto[] = [
     parentId: ROOT_ID,
     slug: "web",
     name: "Web",
+    color: "gray",
     instructions: "",
     defaultAgentId: null,
     createdAt: new Date(0),
@@ -73,8 +86,9 @@ const lead: AgentDto = {
   address: "6f9619",
   name: "Lead",
   role: "",
+  icon: "general",
   instructions: "",
-  tier: "medium",
+  poolId: POOL_IDS.medium,
   viewLevel: "team",
   scopeId: ROOT_ID,
   managesScope: true,
@@ -93,9 +107,26 @@ function renderWithClient(children: ReactNode) {
   );
 }
 
+async function selectAgent(
+  user: ReturnType<typeof userEvent.setup>,
+  name: string,
+) {
+  await user.click(await screen.findByLabelText("Agents to wake"));
+  await user.click(
+    await screen.findByRole("option", { name: new RegExp(`^${name},`) }),
+  );
+  await user.keyboard("{Escape}");
+  await waitFor(() => {
+    expect(
+      screen.queryByRole("option", { name: new RegExp(`^${name},`) }),
+    ).toBeNull();
+  });
+}
+
 describe("TriggerForm", () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    fake.blocker.mockReturnValue({ status: "idle" });
     fake.client.agents.list.mockResolvedValue({ agents: [lead] });
     fake.client.secrets.list.mockResolvedValue({ secrets: [] });
     fake.client.scopes.list.mockResolvedValue({ scopes });
@@ -111,12 +142,12 @@ describe("TriggerForm", () => {
         onSaved={() => {}}
       />,
     );
-    await screen.findByRole("checkbox", { name: "Lead" });
+    await screen.findByLabelText("Identifier");
     await user.clear(screen.getByLabelText("Cron expression"));
     await user.type(screen.getByLabelText("Cron expression"), "every day");
     await user.click(screen.getByRole("button", { name: "Create trigger" }));
 
-    expect(screen.getByLabelText("Name")).toHaveAttribute(
+    expect(screen.getByLabelText("Identifier")).toHaveAttribute(
       "aria-invalid",
       "true",
     );
@@ -133,12 +164,12 @@ describe("TriggerForm", () => {
     expect(screen.getByText("Enter the message to send.")).toBeVisible();
     expect(fake.client.triggers.create).not.toHaveBeenCalled();
     await waitFor(() => {
-      expect(screen.getByLabelText("Name")).toHaveFocus();
+      expect(screen.getByLabelText("Identifier")).toHaveFocus();
     });
-    await user.type(screen.getByLabelText("Name"), "daily");
+    await user.type(await screen.findByLabelText("Identifier"), "daily");
     await user.click(screen.getByRole("button", { name: "Create trigger" }));
     await waitFor(() => {
-      expect(screen.getByRole("checkbox", { name: "Lead" })).toHaveFocus();
+      expect(screen.getByLabelText("Agents to wake")).toHaveFocus();
     });
   });
 
@@ -154,13 +185,17 @@ describe("TriggerForm", () => {
         onSaved={onSaved}
       />,
     );
-    await user.type(screen.getByLabelText("Name"), "daily-ci");
-    await user.click(await screen.findByRole("checkbox", { name: "Lead" }));
-    await user.clear(screen.getByLabelText("Time zone"));
-    await user.type(screen.getByLabelText("Time zone"), "UTC");
+    await user.type(await screen.findByLabelText("Identifier"), "daily-ci");
+    await user.click(screen.getByLabelText("Time zone"));
+    await user.type(
+      await screen.findByPlaceholderText("Search city or region"),
+      "UTC",
+    );
+    await user.click(await screen.findByRole("option", { name: /^UTC, UTC/ }));
     expect(
       screen.getByText("At 09:00, Monday through Friday (UTC)"),
     ).toBeVisible();
+    await selectAgent(user, "Lead");
     await user.type(screen.getByLabelText("Message"), "Check CI");
     await user.click(screen.getByRole("button", { name: "Create trigger" }));
 
@@ -193,9 +228,10 @@ describe("TriggerForm", () => {
         onSaved={() => {}}
       />,
     );
+    await screen.findByLabelText("Identifier");
     expect(screen.queryByLabelText("Cron expression")).toBeNull();
-    await user.type(screen.getByLabelText("Name"), "github");
-    await user.click(await screen.findByRole("checkbox", { name: "Lead" }));
+    await user.type(await screen.findByLabelText("Identifier"), "github");
+    await selectAgent(user, "Lead");
     await user.type(screen.getByLabelText("Purpose"), "Pushes");
     await user.clear(screen.getByLabelText("Requests per hour"));
     await user.type(screen.getByLabelText("Requests per hour"), "5000");
@@ -256,7 +292,7 @@ describe("TriggerForm", () => {
         onSaved={() => {}}
       />,
     );
-    await screen.findByRole("checkbox", { name: "Lead" });
+    await screen.findByLabelText("Identifier");
     await waitFor(() => {
       expect(screen.getAllByRole("checkbox", { name: "github" })).toHaveLength(
         1,
@@ -264,12 +300,19 @@ describe("TriggerForm", () => {
     });
     expect(screen.queryByRole("checkbox", { name: "npm" })).toBeNull();
 
-    await chooseOption(user, screen.getByLabelText("Scope"), "Web");
-    expect(screen.queryByRole("checkbox", { name: "Lead" })).toBeNull();
+    await user.click(screen.getByLabelText("Scope"));
+    await user.click(
+      await screen.findByRole("option", { name: "Web, Organization" }),
+    );
+    await user.click(screen.getByLabelText("Agents to wake"));
+    expect(
+      screen.queryByRole("option", { name: "Lead, Organization" }),
+    ).toBeNull();
+    await user.click(await screen.findByRole("option", { name: "Wes, Web" }));
+    await user.keyboard("{Escape}");
     expect(screen.getAllByRole("checkbox", { name: "github" })).toHaveLength(1);
-    await user.click(screen.getByRole("checkbox", { name: "Wes" }));
     await user.click(screen.getByRole("checkbox", { name: "npm" }));
-    await user.type(screen.getByLabelText("Name"), "web-hook");
+    await user.type(await screen.findByLabelText("Identifier"), "web-hook");
     await user.click(screen.getByRole("button", { name: "Create trigger" }));
 
     expect(fake.client.triggers.create).toHaveBeenCalledWith(
@@ -280,5 +323,170 @@ describe("TriggerForm", () => {
       }),
       expect.anything(),
     );
+  });
+  it("derives the identifier from purpose until it is manually edited", async () => {
+    const user = userEvent.setup();
+    renderWithClient(
+      <TriggerForm
+        triggerKind="schedule"
+        handler=""
+        onHandlerChange={() => {}}
+        onSaved={() => {}}
+      />,
+    );
+    await user.type(
+      await screen.findByLabelText("Name from purpose"),
+      "Check CI",
+    );
+    expect(
+      screen.getByLabelText("Name from purpose"),
+    ).toHaveAccessibleDescription("Used to fill the identifier; not saved.");
+    expect(screen.getByLabelText("Identifier")).toHaveValue("check-ci");
+    await user.type(screen.getByLabelText("Name from purpose"), " daily");
+    expect(screen.getByLabelText("Identifier")).toHaveValue("check-ci-daily");
+    await user.clear(screen.getByLabelText("Identifier"));
+    await user.type(screen.getByLabelText("Identifier"), "custom");
+    await user.type(screen.getByLabelText("Name from purpose"), " now");
+    expect(screen.getByLabelText("Identifier")).toHaveValue("custom");
+  });
+
+  it("does not offer an unsaved purpose when editing a schedule", async () => {
+    renderWithClient(
+      <TriggerForm
+        triggerKind="schedule"
+        trigger={{
+          id: "schedule-id",
+          scopeId: ROOT_ID,
+          name: "daily-ci",
+          kind: "schedule",
+          schedule: { type: "cron", cron: "0 9 * * 1-5", timeZone: "UTC" },
+          webhook: null,
+          targets: [],
+          message: "Check CI",
+          handler: null,
+          allowedHosts: [],
+          secretKeys: [],
+          state: null,
+          paused: false,
+          failing: false,
+          done: false,
+          nextRunAt: null,
+          lastRunAt: null,
+          lastRunStatus: null,
+          lastRunError: null,
+          createdBy: { type: "user", userId: "user", name: "User" },
+          createdAt: new Date(0),
+        }}
+        handler=""
+        onHandlerChange={() => {}}
+        onSaved={() => {}}
+      />,
+    );
+    expect(await screen.findByLabelText("Identifier")).toHaveValue("daily-ci");
+    expect(screen.queryByLabelText("Purpose")).toBeNull();
+    expect(screen.queryByLabelText("Name from purpose")).toBeNull();
+  });
+
+  it("uses the viewed scope and only offers eligible targets", async () => {
+    const user = userEvent.setup();
+    fake.client.agents.list.mockResolvedValue({
+      agents: [
+        lead,
+        { ...lead, id: "web-agent", name: "Web agent", scopeId: WEB_ID },
+      ],
+    });
+    renderWithClient(
+      <TriggerForm
+        defaultScopeId={WEB_ID}
+        triggerKind="schedule"
+        handler=""
+        onHandlerChange={() => {}}
+        onSaved={() => {}}
+      />,
+    );
+    await screen.findByLabelText("Name from purpose");
+    expect(screen.getByLabelText("Scope")).toHaveTextContent("Web");
+    expect(fake.blocker).toHaveBeenLastCalledWith(
+      expect.objectContaining({ enableBeforeUnload: false }),
+    );
+    await user.click(screen.getByLabelText("Agents to wake"));
+    expect(
+      screen.queryByRole("option", { name: "Lead, Organization" }),
+    ).toBeNull();
+    expect(
+      await screen.findByRole("option", { name: "Web agent, Web" }),
+    ).toBeVisible();
+  });
+
+  it("applies schedule presets while keeping cron editable", async () => {
+    const user = userEvent.setup();
+    renderWithClient(
+      <TriggerForm
+        triggerKind="schedule"
+        handler=""
+        onHandlerChange={() => {}}
+        onSaved={() => {}}
+      />,
+    );
+    await chooseOption(
+      user,
+      await screen.findByLabelText("Repeat"),
+      "Every hour",
+    );
+    expect(screen.getByLabelText("Cron expression")).toHaveValue("0 * * * *");
+    expect(screen.getByText("Next runs")).toBeVisible();
+    await user.clear(screen.getByLabelText("Cron expression"));
+    await user.type(screen.getByLabelText("Cron expression"), "15 10 * * *");
+    expect(screen.getByLabelText("Repeat")).toHaveTextContent("Custom");
+  });
+
+  it.each([
+    "Purpose",
+    "Largest body in KB",
+    "Requests per hour",
+    "Signing secret",
+  ])("guards unsaved changes to %s", async (label) => {
+    const user = userEvent.setup();
+    renderWithClient(
+      <TriggerForm
+        triggerKind="webhook"
+        handler="function handle() {}"
+        onHandlerChange={() => {}}
+        onSaved={() => {}}
+      />,
+    );
+    const field = await screen.findByLabelText(label);
+    expect(fake.blocker).toHaveBeenLastCalledWith(
+      expect.objectContaining({ enableBeforeUnload: false }),
+    );
+    if (label === "Signing secret") {
+      await chooseOption(user, field, "No signing secret");
+    } else {
+      await user.type(field, "2");
+    }
+    expect(fake.blocker).toHaveBeenLastCalledWith(
+      expect.objectContaining({ enableBeforeUnload: true }),
+    );
+  });
+
+  it("shows loading and retries failed form queries", async () => {
+    const user = userEvent.setup();
+    fake.client.agents.list.mockRejectedValueOnce(new Error("offline"));
+    renderWithClient(
+      <TriggerForm
+        triggerKind="schedule"
+        handler=""
+        onHandlerChange={() => {}}
+        onSaved={() => {}}
+      />,
+    );
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Loading trigger form",
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "The trigger form could not be loaded.",
+    );
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByLabelText("Name from purpose")).toBeVisible();
   });
 });

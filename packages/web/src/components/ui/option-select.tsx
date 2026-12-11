@@ -1,5 +1,5 @@
 import { cn } from "cn";
-import type { Ref } from "react";
+import type { ReactNode, Ref } from "react";
 
 import {
   Select,
@@ -12,6 +12,7 @@ import {
 interface SelectOption<T extends string> {
   value: T;
   label: string;
+  leading?: ReactNode;
 }
 
 export function OptionSelect<T extends string>({
@@ -24,6 +25,7 @@ export function OptionSelect<T extends string>({
   disabled,
   "aria-invalid": ariaInvalid,
   "aria-describedby": ariaDescribedBy,
+  "aria-label": ariaLabel,
 }: {
   id?: string | undefined;
   value: T;
@@ -34,6 +36,7 @@ export function OptionSelect<T extends string>({
   disabled?: boolean | undefined;
   "aria-invalid"?: boolean | undefined;
   "aria-describedby"?: string | undefined;
+  "aria-label"?: string | undefined;
 }) {
   return (
     <Select
@@ -48,17 +51,32 @@ export function OptionSelect<T extends string>({
         id={id}
         aria-invalid={ariaInvalid}
         aria-describedby={ariaDescribedBy}
+        aria-label={ariaLabel}
         className={cn("w-full", className)}
       >
         <SelectValue>
-          {(selected: T | null) =>
-            options.find((option) => option.value === selected)?.label ?? ""
-          }
+          {(selected: T | null) => {
+            const option = options.find((item) => item.value === selected);
+            if (option === undefined) return "";
+            return option.leading === undefined ? (
+              option.label
+            ) : (
+              <span className="flex items-center gap-2">
+                {option.leading}
+                {option.label}
+              </span>
+            );
+          }}
         </SelectValue>
       </SelectTrigger>
       <SelectContent className="w-auto max-w-(--available-width) min-w-(--anchor-width)">
         {options.map((option) => (
-          <SelectItem key={option.value} value={option.value}>
+          <SelectItem
+            key={option.value}
+            value={option.value}
+            label={option.label}
+          >
+            {option.leading}
             {option.label}
           </SelectItem>
         ))}

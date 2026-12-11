@@ -1,751 +1,423 @@
 import { Plural, Trans, useLingui } from "@lingui/react/macro";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { Fragment, useState, type ReactNode } from "react";
+import {
+  AlertTriangleIcon,
+  KeyRoundIcon,
+  BookOpenIcon,
+  ClockIcon,
+  BrainIcon,
+  PlugIcon,
+} from "lucide-react";
+import { useState, type ReactNode } from "react";
 
+import {
+  EmptyState,
+  ErrorState,
+  SkeletonRows,
+} from "@/components/page/ListStates";
+import { ResourceList, ResourceRow } from "@/components/page/ResourceRow";
+import { Section } from "@/components/page/Section";
 import { Button } from "@/components/ui/button";
+import { RelativeTime } from "@/components/ui/relative-time";
 import type { AgentDto } from "@/definitions/agent.defn";
 import type { IntegrationDto } from "@/definitions/integration.defn";
-import type { MemoryCategory } from "@/definitions/memory.defn";
-import {
-  SCOPE_OWNED_OBJECTS_LIMIT,
-  type ScopeContentsDto,
-  type ScopeDto,
-  type ScopeOwnedObjectsDto,
-} from "@/definitions/scope.defn";
-import type { SecretDto } from "@/definitions/secret.defn";
-import type { SkillSummaryDto } from "@/definitions/skill.defn";
-import { useCategoryLabels } from "@/hooks/useCategoryLabels";
-import { useRunStatusLabel } from "@/hooks/useRunStatusLabel";
+import type { ScopeDto } from "@/definitions/scope.defn";
 import { orpc } from "@/lib/orpc";
 import { ancestorIds } from "@/lib/scopeTree";
-import { browserTimeZone, describeSchedule } from "@/lib/triggerSchedule";
 
-import { Badge, Group, linkClass, Row, Section } from "./parts";
-import { layered, type Layered } from "./scopeDetails";
-
-const GROUP_PREVIEW = 5;
-
-function useDateTimeFormat() {
-  const { i18n } = useLingui();
-  return new Intl.DateTimeFormat(i18n.locale, {
-    dateStyle: "medium",
-    timeStyle: "short",
-  });
-}
+import { layered } from "./scopeDetails";
 
 export function ScopeResources({
   scope,
   scopes,
   agents,
-  contents,
-  contentsFailed,
-}: {
-  scope: ScopeDto;
-  scopes: ScopeDto[];
-  agents: AgentDto[];
-  contents: ScopeContentsDto[] | undefined;
-  contentsFailed: boolean;
-}) {
-  return (
-    <>
-      <SecretsSection scope={scope} scopes={scopes} />
-      <SkillsSection scope={scope} scopes={scopes} />
-      <div className="grid gap-4 lg:grid-cols-2">
-        <MemorySection
-          scope={scope}
-          scopes={scopes}
-          contents={contents}
-          failed={contentsFailed}
-        />
-        <TriggersSection scope={scope} />
-      </div>
-      <IntegrationsSection scope={scope} scopes={scopes} agents={agents} />
-    </>
-  );
-}
-
-function Status({
-  isPending,
-  isError,
-  children,
-}: {
-  isPending: boolean;
-  isError: boolean;
-  children: ReactNode;
-}) {
-  if (isError) {
-    return (
-      <p role="alert" className="text-sm text-destructive">
-        <Trans>This section could not be loaded. Reload the page.</Trans>
-      </p>
-    );
-  }
-  if (isPending) {
-    return (
-      <p role="status" className="text-sm text-muted-foreground">
-        <Trans>Loading…</Trans>
-      </p>
-    );
-  }
-  return children;
-}
-
-function Preview<T>({
-  items,
-  itemKey,
-  render,
-}: {
-  items: T[];
-  itemKey: (item: T) => string;
-  render: (item: T) => ReactNode;
-}) {
-  const [expanded, setExpanded] = useState(false);
-  const shown = expanded ? items : items.slice(0, GROUP_PREVIEW);
-  const hidden = items.length - shown.length;
-  return (
-    <>
-      {shown.map((item) => (
-        <Fragment key={itemKey(item)}>{render(item)}</Fragment>
-      ))}
-      {hidden === 0 ? null : (
-        <li className="px-1 py-1">
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => {
-              setExpanded(true);
-            }}
-          >
-            <Trans>Show {hidden} more</Trans>
-          </Button>
-        </li>
-      )}
-    </>
-  );
-}
-
-function LayeredGroups<T>({
-  layers,
-  empty,
-  itemKey,
-  render,
-}: {
-  layers: Layered<T>;
-  empty: ReactNode;
-  itemKey: (item: T) => string;
-  render: (item: T) => ReactNode;
-}) {
-  if (layers.own.length === 0 && layers.inherited.length === 0) {
-    return <p className="text-sm text-muted-foreground">{empty}</p>;
-  }
-  return (
-    <div className="space-y-3">
-      <Group label={<Trans>This scope</Trans>}>
-        {layers.own.length === 0 ? (
-          <li className="px-3 py-2 text-sm text-muted-foreground">
-            <Trans>None of its own.</Trans>
-          </li>
-        ) : (
-          <Preview
-            items={layers.own}
-            itemKey={itemKey}
-            render={(item) => render(item)}
-          />
-        )}
-      </Group>
-      {layers.inherited.map(({ scope: from, items }) => {
-        const fromName = from.name;
-        return (
-          <Group key={from.id} label={<Trans>From {fromName}</Trans>}>
-            <Preview
-              items={items}
-              itemKey={itemKey}
-              render={(item) => render(item)}
-            />
-          </Group>
-        );
-      })}
-    </div>
-  );
-}
-
-function OverrideBadges({
-  overrides,
-  overridden,
-}: {
-  overrides: ScopeDto | undefined;
-  overridden: boolean;
-}) {
-  const overridesName = overrides?.name ?? "";
-  return (
-    <>
-      {overrides === undefined ? null : (
-        <Badge tone="warning">
-          <Trans>Overrides {overridesName}</Trans>
-        </Badge>
-      )}
-      {overridden ? (
-        <Badge>
-          <Trans>Overridden</Trans>
-        </Badge>
-      ) : null}
-    </>
-  );
-}
-
-function SecretsSection({
-  scope,
-  scopes,
-}: {
-  scope: ScopeDto;
-  scopes: ScopeDto[];
-}) {
-  const list = useQuery(orpc.secrets.list.queryOptions());
-  const layers = layered<SecretDto>(
-    scopes,
-    scope.id,
-    list.data?.secrets ?? [],
-    (secret) => secret.scopeId,
-    (secret) => secret.key,
-  );
-  return (
-    <Section
-      id="scope-secrets"
-      title={<Trans>Secrets</Trans>}
-      summary={<LayerSummary layers={layers} />}
-      link={
-        <Link
-          to="/settings/secrets"
-          search={{ scope: scope.slug }}
-          className={linkClass}
-        >
-          <Trans>Open in Secrets</Trans>
-        </Link>
-      }
-    >
-      <Status isPending={list.isPending} isError={list.isError}>
-        <LayeredGroups
-          layers={layers}
-          empty={
-            <Trans>
-              No secrets in this scope or above. Create one in Secrets.
-            </Trans>
-          }
-          itemKey={(secret) => secret.id}
-          render={(secret) => {
-            const grants = secret.agentIds.length + secret.triggerNames.length;
-            return (
-              <Row
-                detail={
-                  secret.description === "" ? undefined : secret.description
-                }
-                end={
-                  <>
-                    {secret.valueSetAt === null ? (
-                      <Badge tone="destructive">
-                        <Trans>No value</Trans>
-                      </Badge>
-                    ) : (
-                      <Badge tone="success">
-                        <Trans>Value set</Trans>
-                      </Badge>
-                    )}
-                    <span className="text-xs text-muted-foreground">
-                      <Plural value={grants} one="# grant" other="# grants" />
-                    </span>
-                  </>
-                }
-              >
-                <code className="font-mono">{secret.key}</code>
-                <OverrideBadges
-                  overrides={layers.overrides(secret)}
-                  overridden={layers.overridden(secret)}
-                />
-              </Row>
-            );
-          }}
-        />
-      </Status>
-    </Section>
-  );
-}
-
-function LayerSummary<T>({ layers }: { layers: Layered<T> }) {
-  const own = layers.own.length;
-  const inherited = layers.inherited.reduce(
-    (sum, group) => sum + group.items.length,
-    0,
-  );
-  return (
-    <Trans>
-      {own} own, {inherited} inherited
-    </Trans>
-  );
-}
-
-function SkillsSection({
-  scope,
-  scopes,
-}: {
-  scope: ScopeDto;
-  scopes: ScopeDto[];
-}) {
-  const list = useQuery(orpc.skills.list.queryOptions());
-  const layers = layered<SkillSummaryDto>(
-    scopes,
-    scope.id,
-    list.data?.skills ?? [],
-    (skill) => skill.scope.id,
-    (skill) => skill.name,
-  );
-  return (
-    <Section
-      id="scope-skills"
-      title={<Trans>Skills</Trans>}
-      summary={<LayerSummary layers={layers} />}
-      link={
-        <Link to="/skills" search={{ scope: scope.slug }} className={linkClass}>
-          <Trans>Open in Skills</Trans>
-        </Link>
-      }
-    >
-      <Status isPending={list.isPending} isError={list.isError}>
-        <LayeredGroups
-          layers={layers}
-          empty={
-            <Trans>
-              No skills in this scope or above. Create one in Skills.
-            </Trans>
-          }
-          itemKey={(skill) => skill.id}
-          render={(skill) => (
-            <Row
-              detail={skill.description === "" ? undefined : skill.description}
-            >
-              <Link
-                to="/skills/$scope/$name"
-                params={{ scope: skill.scope.slug, name: skill.name }}
-                className="font-medium underline-offset-4 hover:underline"
-              >
-                {skill.name}
-              </Link>
-              <OverrideBadges
-                overrides={layers.overrides(skill)}
-                overridden={layers.overridden(skill)}
-              />
-            </Row>
-          )}
-        />
-      </Status>
-    </Section>
-  );
-}
-
-const CATEGORIES: MemoryCategory[] = [
-  "preference",
-  "convention",
-  "lesson",
-  "fact",
-];
-
-function MemorySection({
-  scope,
-  scopes,
-  contents,
-  failed,
-}: {
-  scope: ScopeDto;
-  scopes: ScopeDto[];
-  contents: ScopeContentsDto[] | undefined;
-  failed: boolean;
-}) {
-  const { categoryName } = useCategoryLabels();
-  const byId = new Map(scopes.map((item) => [item.id, item]));
-  const rows = ancestorIds(scopes, scope.id).flatMap((id) => {
-    const owner = byId.get(id);
-    const counts = contents?.find((item) => item.scopeId === id);
-    return owner === undefined || counts === undefined
-      ? []
-      : [{ owner, counts: counts.memory }];
-  });
-  const total = rows.reduce(
-    (sum, row) =>
-      sum +
-      CATEGORIES.reduce((inner, category) => inner + row.counts[category], 0),
-    0,
-  );
-  return (
-    <Section
-      id="scope-memory"
-      title={<Trans>Memory</Trans>}
-      link={
-        <Link to="/memory" search={{ scope: scope.slug }} className={linkClass}>
-          <Trans>Open in Memory</Trans>
-        </Link>
-      }
-    >
-      <Status isPending={contents === undefined} isError={failed}>
-        {total === 0 ? (
-          <p className="text-sm text-muted-foreground">
-            <Trans>
-              No memory entries in this scope or above. Agents add them as they
-              learn, or add one in Memory.
-            </Trans>
-          </p>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <caption className="sr-only">
-                <Trans>Memory entries per scope and category</Trans>
-              </caption>
-              <thead className="text-xs text-muted-foreground">
-                <tr>
-                  <th scope="col" className="py-1 text-left font-medium">
-                    <Trans>Scope</Trans>
-                  </th>
-                  {CATEGORIES.map((category) => (
-                    <th
-                      key={category}
-                      scope="col"
-                      className="px-1 py-1 text-right font-medium"
-                    >
-                      {categoryName(category)}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody className="divide-y">
-                {rows.map(({ owner, counts }) => (
-                  <tr key={owner.id}>
-                    <th
-                      scope="row"
-                      className="py-1.5 text-left font-normal break-words"
-                    >
-                      {owner.id === scope.id ? (
-                        <Trans>This scope</Trans>
-                      ) : (
-                        <Link
-                          to="/memory"
-                          search={{ scope: owner.slug }}
-                          className="text-muted-foreground underline-offset-4 hover:underline"
-                        >
-                          {owner.name}
-                        </Link>
-                      )}
-                    </th>
-                    {CATEGORIES.map((category) => (
-                      <td
-                        key={category}
-                        className="px-1 text-right tabular-nums"
-                      >
-                        {counts[category]}
-                      </td>
-                    ))}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </Status>
-    </Section>
-  );
-}
-
-function TriggersSection({ scope }: { scope: ScopeDto }) {
-  const { t, i18n } = useLingui();
-  const statusLabel = useRunStatusLabel();
-  const format = useDateTimeFormat();
-  const list = useQuery(orpc.triggers.list.queryOptions());
-  const triggers = (list.data?.triggers ?? []).filter(
-    (trigger) => trigger.scopeId === scope.id,
-  );
-  const count = triggers.length;
-  return (
-    <Section
-      id="scope-triggers"
-      title={<Trans>Triggers</Trans>}
-      summary={list.isSuccess ? String(count) : undefined}
-      link={
-        <Link
-          to="/triggers"
-          search={{ scope: scope.slug }}
-          className={linkClass}
-        >
-          <Trans>Open in Triggers</Trans>
-        </Link>
-      }
-    >
-      <Status isPending={list.isPending} isError={list.isError}>
-        {count === 0 ? (
-          <p className="text-sm text-muted-foreground">
-            <Trans>
-              No triggers in this scope. Triggers are not inherited. Create one
-              in Triggers.
-            </Trans>
-          </p>
-        ) : (
-          <ul className="divide-y rounded-md border">
-            <Preview
-              items={triggers}
-              itemKey={(trigger) => trigger.id}
-              render={(trigger) => {
-                const rule =
-                  trigger.schedule === null
-                    ? t`Webhook`
-                    : describeSchedule(trigger.schedule, {
-                        locale: i18n.locale,
-                        timeZone: browserTimeZone(),
-                      });
-                const targets = trigger.targets
-                  .map((target) => target.name)
-                  .join(", ");
-                const last = statusLabel(trigger.lastRunStatus);
-                const lastAt =
-                  trigger.lastRunAt === null
-                    ? undefined
-                    : format.format(trigger.lastRunAt);
-                return (
-                  <Row
-                    detail={
-                      <>
-                        {targets === "" ? (
-                          <Trans>{rule}, wakes nobody</Trans>
-                        ) : (
-                          <Trans>
-                            {rule}, wakes {targets}
-                          </Trans>
-                        )}
-                        {lastAt === undefined ? null : (
-                          <>
-                            {" · "}
-                            <Trans>
-                              Last run {lastAt}, {last}
-                            </Trans>
-                          </>
-                        )}
-                      </>
-                    }
-                    end={
-                      trigger.paused ? (
-                        <Badge>
-                          <Trans>Paused</Trans>
-                        </Badge>
-                      ) : trigger.failing ? (
-                        <Badge tone="destructive">
-                          <Trans>Failing</Trans>
-                        </Badge>
-                      ) : undefined
-                    }
-                  >
-                    <Link
-                      to="/triggers/$triggerId"
-                      params={{ triggerId: trigger.id }}
-                      className="font-mono font-medium underline-offset-4 hover:underline"
-                    >
-                      {trigger.name}
-                    </Link>
-                  </Row>
-                );
-              }}
-            />
-          </ul>
-        )}
-      </Status>
-    </Section>
-  );
-}
-
-function IntegrationsSection({
-  scope,
-  scopes,
-  agents,
 }: {
   scope: ScopeDto;
   scopes: ScopeDto[];
   agents: AgentDto[];
 }) {
-  const list = useQuery(orpc.integrations.list.queryOptions());
+  const { t } = useLingui();
+  const [showObjects, setShowObjects] = useState(false);
+  const secrets = useQuery(orpc.secrets.list.queryOptions());
+  const skills = useQuery(orpc.skills.list.queryOptions());
+  const triggers = useQuery(orpc.triggers.list.queryOptions());
+  const integrations = useQuery(orpc.integrations.list.queryOptions());
+  const contents = useQuery(orpc.scopes.contents.queryOptions());
   const owned = useQuery(
     orpc.scopes.ownedObjects.queryOptions({ input: { scopeId: scope.id } }),
   );
   const chain = ancestorIds(scopes, scope.id);
-  const used = new Map<string, IntegrationDto>();
-  for (const integration of (list.data?.integrations ?? [])
+  const secretLayers = layered(
+    scopes,
+    scope.id,
+    secrets.data?.secrets ?? [],
+    (item) => item.scopeId,
+    (item) => item.key,
+  );
+  const skillLayers = layered(
+    scopes,
+    scope.id,
+    skills.data?.skills ?? [],
+    (item) => item.scope.id,
+    (item) => item.name,
+  );
+  const inheritedSecrets = secretLayers.inherited.flatMap(
+    (layer) => layer.items,
+  );
+  const inheritedSkills = skillLayers.inherited.flatMap((layer) => layer.items);
+  const missingValues = [...secretLayers.own, ...inheritedSecrets].filter(
+    (item) => !secretLayers.overridden(item) && item.valueSetAt === null,
+  ).length;
+  const ownTriggers =
+    triggers.data?.triggers.filter((item) => item.scopeId === scope.id) ?? [];
+  const triggerCount = ownTriggers.length;
+  const paused = ownTriggers.filter((item) => item.paused).length;
+  const failing = ownTriggers.filter((item) => item.failing).length;
+  const effective = new Map<string, IntegrationDto>();
+  for (const item of (integrations.data?.integrations ?? [])
     .filter((item) => item.agent === null && chain.includes(item.scopeId))
     .toSorted((a, b) => chain.indexOf(a.scopeId) - chain.indexOf(b.scopeId))) {
-    if (!used.has(integration.kind)) used.set(integration.kind, integration);
+    if (!effective.has(item.kind)) effective.set(item.kind, item);
   }
-  const integrations = [...used.values()].toSorted((a, b) =>
+  const used = [...effective.values()].toSorted((a, b) =>
     a.kindName.localeCompare(b.kindName),
   );
-  const scopeNames = new Map(scopes.map((item) => [item.id, item.name]));
-  const agentsById = new Map(agents.map((agent) => [agent.id, agent]));
+  const missingCredentials = used.filter(
+    (item) => item.credential === null || !item.credential.valueSet,
+  ).length;
+  const integrationNames = used.map((item) => item.kindName).join(", ");
+  const ownMemory = contents.data?.scopes.find(
+    (item) => item.scopeId === scope.id,
+  )?.memory;
+  const entries = Object.values(ownMemory ?? {}).reduce(
+    (total, count) => total + count,
+    0,
+  );
+  const inheritedEntries = (contents.data?.scopes ?? [])
+    .filter((item) => item.scopeId !== scope.id && chain.includes(item.scopeId))
+    .reduce(
+      (total, item) =>
+        total +
+        Object.values(item.memory).reduce((sum, count) => sum + count, 0),
+      0,
+    );
+  const queries = [secrets, skills, triggers, integrations, contents];
+  const failed = queries.filter((query) => query.isError);
+  const isPending = queries.some((query) => query.isPending);
+  const ownSecretCount = secretLayers.own.length;
+  const inheritedSecretCount = inheritedSecrets.length;
+  const ownSkillCount = skillLayers.own.length;
+  const inheritedSkillCount = inheritedSkills.length;
+  const status = (query: { isError: boolean }, summary: ReactNode) =>
+    query.isError ? t`Unavailable` : summary;
+  const scopeObjects = (integrations.data?.integrations ?? []).flatMap(
+    (integration) =>
+      integration.scopeObjects
+        .filter((object) => object.scope.id === scope.id)
+        .map((object) => ({
+          ...object,
+          kind: integration.kind,
+          kindName: integration.kindName,
+        })),
+  );
+  const agentObjects = owned.data?.objects ?? [];
+  const totalObjects =
+    scopeObjects.length +
+    (owned.data?.totals.reduce((sum, item) => sum + item.total, 0) ?? 0);
+
+  const objectRows = [
+    ...scopeObjects.map((object) => ({
+      key: `scope-${object.kind}-${object.objectRef}`,
+      kind: object.kind,
+      objectRef: object.objectRef,
+      date: object.ownedAt,
+      owner: (
+        <Link
+          to="/scopes/$scope"
+          params={{ scope: scope.slug }}
+          className="hover:underline"
+        >
+          {scope.name}
+        </Link>
+      ),
+    })),
+    ...agentObjects.map((object) => {
+      const agent = agents.find((item) => item.id === object.agentId);
+      return {
+        key: `${object.integrationId}-${object.objectRef}`,
+        kind: object.kind,
+        objectRef: object.objectRef,
+        date: object.ownedAt,
+        owner:
+          agent === undefined ? (
+            <Trans>Unknown agent</Trans>
+          ) : (
+            <Link
+              to="/agents/$agentId"
+              params={{ agentId: agent.id }}
+              className="hover:underline"
+            >
+              {agent.name}
+            </Link>
+          ),
+      };
+    }),
+  ].toSorted(
+    (a, b) => b.date.getTime() - a.date.getTime() || a.key.localeCompare(b.key),
+  );
+  const hiddenObjects = Math.max(0, objectRows.length - 5);
 
   return (
-    <Section
-      id="scope-integrations"
-      title={<Trans>Integrations</Trans>}
-      link={
-        <Link
-          to="/settings/integrations"
-          search={{ scope: scope.slug }}
-          className={linkClass}
-        >
-          <Trans>Open in Integrations</Trans>
-        </Link>
-      }
-    >
-      <Status isPending={list.isPending} isError={list.isError}>
-        {integrations.length === 0 ? (
-          <p className="text-sm text-muted-foreground">
-            <Trans>
-              No integration serves this scope. Create one in Integrations.
-            </Trans>
-          </p>
-        ) : (
-          <div className="space-y-4">
-            {integrations.map((integration) => (
-              <IntegrationBlock
-                key={integration.id}
-                integration={integration}
-                scope={scope}
-                scopeNames={scopeNames}
-                agentsById={agentsById}
-                owned={owned}
-              />
-            ))}
-          </div>
+    <>
+      <Section title={<Trans>Resources</Trans>}>
+        {failed.length === 0 ? null : (
+          <ErrorState
+            message={
+              <Trans>Some resource summaries could not be loaded.</Trans>
+            }
+            onRetry={() => {
+              void Promise.all(failed.map((query) => query.refetch()));
+            }}
+            isRetrying={failed.some((query) => query.isFetching)}
+          />
         )}
-      </Status>
-    </Section>
+        {isPending ? (
+          <SkeletonRows label={t`Loading resources`} rows={5} />
+        ) : (
+          <ResourceList>
+            <ResourceRow
+              summaryClassName="overflow-visible whitespace-normal"
+              icon={KeyRoundIcon}
+              label={<Trans>Secrets</Trans>}
+              link={{ to: "/settings/secrets", search: { scope: scope.slug } }}
+              summary={status(
+                secrets,
+                <>
+                  <Trans>
+                    {ownSecretCount} own, {inheritedSecretCount} inherited
+                  </Trans>
+                  {missingValues > 0 ? (
+                    <Attention>
+                      <Plural
+                        value={missingValues}
+                        one="# missing value"
+                        other="# missing values"
+                      />
+                    </Attention>
+                  ) : null}
+                </>,
+              )}
+            />
+            <ResourceRow
+              summaryClassName="overflow-visible whitespace-normal"
+              icon={BookOpenIcon}
+              label={<Trans>Skills</Trans>}
+              link={{ to: "/skills", search: { scope: scope.slug } }}
+              summary={status(
+                skills,
+                <Trans>
+                  {ownSkillCount} own, {inheritedSkillCount} inherited
+                </Trans>,
+              )}
+            />
+            <ResourceRow
+              summaryClassName="overflow-visible whitespace-normal"
+              icon={ClockIcon}
+              label={<Trans>Triggers</Trans>}
+              link={{ to: "/triggers", search: { scope: scope.slug } }}
+              summary={status(
+                triggers,
+                <>
+                  <Trans>
+                    {triggerCount} triggers, {paused} paused
+                  </Trans>
+                  {failing > 0 ? (
+                    <span className="ms-2 text-failed">
+                      <Trans>{failing} failing</Trans>
+                    </span>
+                  ) : null}
+                </>,
+              )}
+            />
+            <ResourceRow
+              summaryClassName="overflow-visible whitespace-normal"
+              icon={BrainIcon}
+              label={<Trans>Memory</Trans>}
+              link={{ to: "/memory", search: { scope: scope.slug } }}
+              summary={status(
+                contents,
+                <Trans>
+                  {entries} entries, {inheritedEntries} inherited
+                </Trans>,
+              )}
+            />
+            <ResourceRow
+              summaryClassName="overflow-visible whitespace-normal"
+              icon={PlugIcon}
+              label={<Trans>Integrations</Trans>}
+              link={{
+                to: "/settings/integrations",
+                search: { scope: scope.slug },
+              }}
+              summary={status(
+                integrations,
+                <>
+                  {integrationNames === "" ? (
+                    <Trans>None</Trans>
+                  ) : (
+                    integrationNames
+                  )}
+                  {missingCredentials > 0 ? (
+                    <Attention>
+                      <Plural
+                        value={missingCredentials}
+                        one="# missing credential"
+                        other="# missing credentials"
+                      />
+                    </Attention>
+                  ) : null}
+                </>,
+              )}
+            />
+          </ResourceList>
+        )}
+        {used.some((item) => item.scopeId !== scope.id) ? (
+          <ul className="mt-2 space-y-1 text-xs text-muted-foreground">
+            {used
+              .filter((item) => item.scopeId !== scope.id)
+              .map((item) => {
+                const from = scopes.find((value) => value.id === item.scopeId);
+                const fromName = from?.name ?? "";
+                const name = item.kindName;
+                return from === undefined ? null : (
+                  <li key={item.id}>
+                    <Trans>
+                      {name} inherited from{" "}
+                      <Link
+                        to="/scopes/$scope"
+                        params={{ scope: from.slug }}
+                        className="hover:underline"
+                      >
+                        {fromName}
+                      </Link>
+                    </Trans>
+                  </li>
+                );
+              })}
+          </ul>
+        ) : null}
+      </Section>
+      <Section title={<Trans>Linked objects</Trans>} count={totalObjects}>
+        {owned.isError || integrations.isError ? (
+          <ErrorState
+            message={<Trans>Linked objects could not be loaded.</Trans>}
+            onRetry={() => {
+              void owned.refetch();
+              void integrations.refetch();
+            }}
+            isRetrying={owned.isFetching || integrations.isFetching}
+          />
+        ) : owned.isPending || integrations.isPending ? (
+          <SkeletonRows label={t`Loading linked objects`} />
+        ) : totalObjects === 0 ? (
+          <EmptyState
+            title={<Trans>No linked objects.</Trans>}
+            description={
+              <Trans>
+                Objects owned by this scope or its agents appear here.
+              </Trans>
+            }
+          />
+        ) : (
+          <ul className="divide-y border-y">
+            {(showObjects ? objectRows : objectRows.slice(0, 5)).map(
+              (object) => (
+                <ObjectRow
+                  key={object.key}
+                  kind={object.kind}
+                  objectRef={object.objectRef}
+                  date={object.date}
+                  owner={object.owner}
+                />
+              ),
+            )}
+          </ul>
+        )}
+        {hiddenObjects > 0 ? (
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => {
+              setShowObjects((value) => !value);
+            }}
+          >
+            {showObjects ? (
+              <Trans>Show fewer objects</Trans>
+            ) : (
+              <Trans>Show {hiddenObjects} more objects</Trans>
+            )}
+          </Button>
+        ) : null}
+        {totalObjects > scopeObjects.length + agentObjects.length ? (
+          <p className="mt-2 text-xs text-muted-foreground">
+            <Trans>Only the newest objects per integration are shown.</Trans>
+          </p>
+        ) : null}
+      </Section>
+    </>
   );
 }
 
-function IntegrationBlock({
-  integration,
-  scope,
-  scopeNames,
-  agentsById,
-  owned,
-}: {
-  integration: IntegrationDto;
-  scope: ScopeDto;
-  scopeNames: ReadonlyMap<string, string>;
-  agentsById: ReadonlyMap<string, AgentDto>;
-  owned: {
-    data: ScopeOwnedObjectsDto | undefined;
-    isPending: boolean;
-    isError: boolean;
-    isSuccess: boolean;
-  };
-}) {
-  const format = useDateTimeFormat();
-  const fromName = scopeNames.get(integration.scopeId) ?? "";
-  const credential = integration.credential?.key ?? "";
-  const credentialScope =
-    scopeNames.get(integration.credential?.scopeId ?? "") ?? "";
-  const kindName = integration.kindName;
-  const objects = (owned.data?.objects ?? []).filter(
-    (object) => object.integrationId === integration.id,
-  );
-  const total =
-    owned.data?.totals.find((item) => item.integrationId === integration.id)
-      ?.total ?? 0;
-  const limit = SCOPE_OWNED_OBJECTS_LIMIT;
-
+function Attention({ children }: { children: ReactNode }) {
   return (
-    <div className="space-y-2">
-      <ul className="divide-y rounded-md border">
-        <Row
-          detail={
-            integration.credential === null ? (
-              <Trans>No credential</Trans>
-            ) : (
-              <Trans>
-                Credential {credential} from {credentialScope}
-              </Trans>
-            )
-          }
-        >
-          <span className="font-medium">{kindName}</span>
-          {integration.scopeId === scope.id ? (
-            <Badge tone="primary">
-              <Trans>Own</Trans>
-            </Badge>
-          ) : (
-            <Badge>
-              <Trans>From {fromName}</Trans>
-            </Badge>
-          )}
-        </Row>
-      </ul>
-      <div className="space-y-1 ps-4">
-        <h4 className="text-xs font-medium text-muted-foreground uppercase">
-          {owned.isSuccess ? (
-            <Trans>
-              {kindName} objects owned by agents of this scope ({total})
-            </Trans>
-          ) : (
-            <Trans>{kindName} objects owned by agents of this scope</Trans>
-          )}
-        </h4>
-        <Status isPending={owned.isPending} isError={owned.isError}>
-          {objects.length === 0 ? (
-            <p className="text-sm text-muted-foreground">
-              <Trans>
-                None. An agent owns what it creates through the integration, or
-                claims.
-              </Trans>
-            </p>
-          ) : (
-            <>
-              <ul className="divide-y rounded-md border">
-                <Preview
-                  items={objects}
-                  itemKey={(object) => object.objectRef}
-                  render={(object) => {
-                    const owner = agentsById.get(object.agentId);
-                    return (
-                      <Row
-                        end={
-                          <span className="text-xs text-muted-foreground">
-                            {owner === undefined ? null : (
-                              <Link
-                                to="/agents/$agentId"
-                                params={{ agentId: owner.id }}
-                                className="underline-offset-4 hover:underline"
-                              >
-                                {owner.name}
-                              </Link>
-                            )}
-                            {" · "}
-                            <time dateTime={object.ownedAt.toISOString()}>
-                              {format.format(object.ownedAt)}
-                            </time>
-                          </span>
-                        }
-                      >
-                        <code className="font-mono text-xs break-all">
-                          {object.objectRef}
-                        </code>
-                      </Row>
-                    );
-                  }}
-                />
-              </ul>
-              {total > limit ? (
-                <p className="text-xs text-muted-foreground">
-                  <Trans>
-                    Only the newest {limit} of {total} show.
-                  </Trans>
-                </p>
-              ) : null}
-            </>
-          )}
-        </Status>
-      </div>
-    </div>
+    <span className="ms-2 inline-flex items-center gap-1 text-attention">
+      <AlertTriangleIcon aria-hidden className="size-3" />
+      {children}
+    </span>
   );
+}
+
+function ObjectRow({
+  kind,
+  objectRef,
+  date,
+  owner,
+}: {
+  kind: string;
+  objectRef: string;
+  date: Date;
+  owner: ReactNode;
+}) {
+  const href = objectUrl(kind, objectRef);
+  return (
+    <li className="flex flex-wrap items-start justify-between gap-2 py-3 text-sm">
+      <div className="min-w-0">
+        <p className="font-mono text-xs break-all">
+          {href === undefined ? (
+            objectRef
+          ) : (
+            <a
+              href={href}
+              target="_blank"
+              rel="noreferrer"
+              className="hover:underline"
+            >
+              {objectRef}
+            </a>
+          )}
+        </p>
+        <p className="mt-1 text-xs text-muted-foreground">{owner}</p>
+      </div>
+      <RelativeTime date={date} className="text-xs text-muted-foreground" />
+    </li>
+  );
+}
+
+function objectUrl(kind: string, ref: string): string | undefined {
+  if (kind === "github" && /^[\w.-]+\/[\w.-]+(?:#\d+)?$/.test(ref))
+    return `https://github.com/${ref.replace(/#(\d+)$/, "/issues/$1")}`;
+  if (kind === "notion" && /^(?:page:|database:)?[a-f\d-]{32,36}$/i.test(ref))
+    return `https://www.notion.so/${ref.replace(/^(page:|database:)/, "").replaceAll("-", "")}`;
+  return undefined;
 }

@@ -5,10 +5,17 @@ import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { chooseOption, ComponentTestingProvider } from "@/components/testUtils";
+import {
+  chooseOption,
+  ComponentTestingProvider,
+  mockElementSize,
+} from "@/components/testUtils";
 import type { AgentDto } from "@/definitions/agent.defn";
 import type { ScopeDto } from "@/definitions/scope.defn";
 import type { SecretDto } from "@/definitions/secret.defn";
+import { POOL_IDS } from "@/testModelPools";
+
+mockElementSize();
 
 const fake = vi.hoisted(() => ({
   client: {
@@ -35,6 +42,7 @@ const scopes: ScopeDto[] = [
     parentId: null,
     slug: "organization",
     name: "Organization",
+    color: "gray",
     instructions: "",
     defaultAgentId: null,
     createdAt: new Date(),
@@ -44,6 +52,7 @@ const scopes: ScopeDto[] = [
     parentId: ROOT_ID,
     slug: "web",
     name: "Web",
+    color: "gray",
     instructions: "",
     defaultAgentId: null,
     createdAt: new Date(),
@@ -60,8 +69,9 @@ function agent(id: string, name: string, scopeId = ROOT_ID): AgentDto {
     name,
     address: name.toLowerCase().padEnd(6, "0"),
     role: "",
+    icon: "general",
     instructions: "",
-    tier: "medium",
+    poolId: POOL_IDS.medium,
     viewLevel: "team",
     scopeId,
     managesScope: false,
@@ -127,8 +137,8 @@ describe("SecretDialog", () => {
       revoke: [],
     });
 
-    await user.click(screen.getByRole("checkbox", { name: "Bob" }));
-    await user.click(screen.getByRole("checkbox", { name: "Ann" }));
+    await toggleAgent(user, "Bob");
+    await toggleAgent(user, "Ann");
     await user.click(screen.getByRole("button", { name: "Save secret" }));
     await waitFor(() => {
       expect(fake.client.secrets.update).toHaveBeenCalledTimes(2);
@@ -171,11 +181,13 @@ describe("SecretDialog", () => {
     );
     expect(screen.getAllByText(/Granted by/)).toHaveLength(3);
     expect(screen.getByText("Passed on: 1 grant")).toBeInTheDocument();
-    await user.click(screen.getByRole("checkbox", { name: "Ann" }));
+    await toggleAgent(user, "Ann");
     expect(screen.getByRole("alert")).toHaveTextContent(
       "Saving also removes 1 passed-on grant.",
     );
-    expect(screen.getByRole("checkbox", { name: "Bob" })).toBeChecked();
+    expect(
+      screen.getByRole("combobox", { name: "Agents that can use it: Bob" }),
+    ).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Save secret" }));
     await waitFor(() => {
       expect(fake.client.secrets.update).toHaveBeenCalled();
@@ -198,11 +210,16 @@ describe("SecretDialog", () => {
       />,
     );
 
-    expect(screen.getByRole("checkbox", { name: "Ann" })).toBeInTheDocument();
-    await user.click(screen.getByRole("checkbox", { name: "Ann" }));
+    await toggleAgent(user, "Ann");
     await chooseOption(user, screen.getByLabelText("Scope"), "Web");
-    expect(screen.queryByRole("checkbox", { name: "Ann" })).toBeNull();
-    await user.click(screen.getByRole("checkbox", { name: "Wes" }));
+    await user.click(
+      screen.getByRole("combobox", { name: /Agents that can use it/ }),
+    );
+    expect(
+      screen.queryByRole("option", { name: "Ann, Organization" }),
+    ).toBeNull();
+    await user.click(await screen.findByRole("option", { name: "Wes, Web" }));
+    await user.keyboard("{Escape}");
     await user.type(screen.getByLabelText("Key"), "github");
     await user.click(screen.getByRole("button", { name: "Create secret" }));
     await waitFor(() => {
@@ -216,3 +233,16 @@ describe("SecretDialog", () => {
     });
   });
 });
+
+async function toggleAgent(
+  user: ReturnType<typeof userEvent.setup>,
+  name: string,
+) {
+  await user.click(
+    screen.getByRole("combobox", { name: /Agents that can use it/ }),
+  );
+  await user.click(
+    await screen.findByRole("option", { name: `${name}, Organization` }),
+  );
+  await user.keyboard("{Escape}");
+}

@@ -29,7 +29,7 @@ export async function openAgent(page: Page, name: string) {
   await expect(page.getByRole("heading", { name })).toBeVisible();
 }
 
-export async function useEndpointAsMediumTier(
+export async function useEndpointAsDefaultPool(
   browser: Browser,
   baseUrl: string,
 ) {
@@ -47,10 +47,23 @@ export async function useEndpointAsMediumTier(
   await dialog.getByRole("button", { name: "echo" }).click();
   await dialog.getByRole("button", { name: "Save endpoint" }).click();
   await expect(dialog).toBeHidden();
-  await page.getByRole("button", { name: "Change the Medium tier" }).click();
-  await chooseOption(page, dialog.getByLabel("Connection"), name);
-  await chooseOption(page, dialog.getByLabel("Model"), "echo");
-  await dialog.getByRole("button", { name: "Save tier" }).click();
+  const defaultRow = page
+    .getByRole("region", { name: "Model pools" })
+    .getByRole("row")
+    .filter({ has: page.getByText("Default", { exact: true }) })
+    .first();
+  await defaultRow.getByRole("button", { name: /^Actions for / }).click();
+  await page.getByRole("menuitem", { name: "Edit" }).click();
+  const remove = dialog.getByRole("button", { name: /^Remove model/ });
+  while ((await remove.count()) > 0) await remove.first().click();
+  await dialog.getByRole("button", { name: "Add model" }).click();
+  await chooseOption(page, dialog.getByLabel("Connection of model 1"), name);
+  await chooseOption(
+    page,
+    dialog.getByLabel("Model 1", { exact: true }),
+    "echo",
+  );
+  await dialog.getByRole("button", { name: "Save pool" }).click();
   await expect(dialog).toBeHidden();
   await page.close();
 }

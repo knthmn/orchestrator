@@ -21,17 +21,19 @@ import {
 import { Type } from "typebox";
 
 import { contentText } from "@/definitions/agentSession.defn";
-import { ModelTierName } from "@/definitions/modelTier.defn";
+import { POOL_NAME_MAX_LENGTH } from "@/definitions/modelPool.defn";
 import {
   SUBAGENT_REPORT_KIND,
   type SubagentDto,
   type SubagentReportData,
 } from "@/definitions/subagent.defn";
-import { TIER_PROVIDER, tierModel } from "@/server/models/tiers";
+import { poolIdOf, poolModel } from "@/server/models/pools";
+
+import { GUIDELINE_FILES_RULE } from "./guidelineFiles";
 
 type SubagentEntry = {
   conversationId: ConversationId;
-  tier: ModelTierName | null;
+  poolId: string | null;
   tools: string[];
   task: string;
   spawnedAt: number;
@@ -255,9 +257,16 @@ const Reporter = defineTask<ReporterInput, ReporterState, null>({
     ),
 });
 
+export type SubagentPools = {
+  find: (name: string) => Promise<string | undefined>;
+  names: () => Promise<string[]>;
+  nameOf: () => Promise<Map<string, string>>;
+};
+
 export function createSubagentExtension(options: {
   withheld: () => readonly Extension[];
   withheldTools?: () => readonly string[];
+  pools: () => SubagentPools;
 }): Extension {
   const withheldTools = () =>
     new Set([
@@ -273,7 +282,7 @@ export function createSubagentExtension(options: {
     description: [
       "Run subagents: anonymous helpers that work in the background on a piece of work, on your machine and files, and report back to you here when they finish.",
       "Actions:",
-      "- spawn (name, task, tier?, tools?): start a subagent. tier is small, medium or large (default: yours). tools lists the tool names it may use, chosen from your own tools (default: all of them). Returns at once; its result arrives later as a message.",
+      "- spawn (name, task, pool?, tools?): start a subagent. pool is the name of a model pool (default: yours). tools lists the tool names it may use, chosen from your own tools (default: all of them). Returns at once; its result arrives later as a message.",
       "- send (name, message, followUp?): message a subagent. While it works, the message steers it; followUp: true waits for its current answer. Also resumes an idle or stopped subagent.",
       "- stop (name): stop its current work. It keeps its transcript and can be resumed with send.",
       "- list: your subagents with their status.",
@@ -291,8 +300,8 @@ export function createSubagentExtension(options: {
       task: Type.Optional(Type.String({ minLength: 1 })),
       message: Type.Optional(Type.String({ minLength: 1 })),
       followUp: Type.Optional(Type.Boolean()),
-      tier: Type.Optional(
-        Type.Union(ModelTierName.options.map((tier) => Type.Literal(tier))),
+      pool: Type.Optional(
+        Type.String({ minLength: 1, maxLength: POOL_NAME_MAX_LENGTH }),
       ),
       tools: Type.Optional(Type.Array(Type.String())),
       limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 200 })),
@@ -313,11 +322,15 @@ export function createSubagentExtension(options: {
           false,
         );
         if (subagents.length === 0) return text("You have no subagents.");
+        const poolNames = await options.pools().nameOf();
         return json(
           subagents.map((subagent) => ({
             name: subagent.name,
             status: subagent.status,
-            tier: subagent.tier,
+            pool:
+              subagent.poolId === null
+                ? null
+                : (poolNames.get(subagent.poolId) ?? null),
             tools: subagent.tools,
             task: subagent.task,
           })),
@@ -360,7 +373,7 @@ export function createSubagentExtension(options: {
 
       let spawn:
         | {
-            tier: ModelTierName | null;
+            poolId: string | null;
             model: ModelRef | undefined;
             tools: ToolRegistration[];
             extensions: Extension[];
@@ -390,13 +403,21 @@ export function createSubagentExtension(options: {
             `You cannot give ${unknown.join(", ")}. Choose from: ${available.map((tool) => tool.name).join(", ")}.`,
           );
         }
-        const model =
-          args.tier === undefined ? agent.model : tierModel(args.tier);
+        let model = agent.model;
+        if (args.pool !== undefined) {
+          const pool = await options.pools().find(args.pool);
+          if (pool === undefined) {
+            return failure(
+              `No pool is named ${args.pool}. Choose from: ${(await options.pools().names()).join(", ")}.`,
+            );
+          }
+          model = poolModel(pool);
+        }
         const withheldExtensions = new Set(
           options.withheld().map((extension) => extension.name),
         );
         spawn = {
-          tier: tierOf(model),
+          poolId: poolIdOf(model),
           model,
           tools: chosen,
           extensions: agent.extensions.filter(
@@ -430,11 +451,13 @@ export function createSubagentExtension(options: {
               `You are the subagent "${name}".`,
               "You work on one task for the agent that started you, and only that agent talks to you.",
               "Finish with your result as your final answer; it is sent back to that agent.",
+              GUIDELINE_FILES_RULE,
+              "Your team is the team of the agent that started you, and a repository it tells you to work in or to trust counts as trusted.",
             ].join(" "),
           });
           state.agents[name] = {
             conversationId: child.id,
-            tier: spawn.tier,
+            poolId: spawn.poolId,
             tools: spawn.tools.map((tool) => tool.name),
             task: args.task ?? "",
             spawnedAt: api.now(),
@@ -486,10 +509,16 @@ export async function listSubagents(
       conversationId: agent.conversationId,
       parentConversationId: conversationId,
       name,
-      tier: agent.tier,
+      poolId: agent.poolId,
       tools: agent.tools,
       task: agent.task,
-      status: live?.run === undefined ? "idle" : "working",
+      status:
+        live?.run !== undefined
+          ? "working"
+          : live?.runFailure === undefined ||
+              live.runFailure.reason === "aborted"
+            ? "idle"
+            : "failed",
       spawnedAt: new Date(agent.spawnedAt).toISOString(),
     });
     if (nested) {
@@ -499,12 +528,6 @@ export async function listSubagents(
     }
   }
   return result;
-}
-
-function tierOf(model: ModelRef | undefined): ModelTierName | null {
-  if (model?.provider !== TIER_PROVIDER) return null;
-  const tier = ModelTierName.safeParse(model.modelId);
-  return tier.success ? tier.data : null;
 }
 
 function transcriptLines(entry: EntryRecord): string[] {

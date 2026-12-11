@@ -1,0 +1,492 @@
+import { randomInt, randomUUID } from "node:crypto";
+
+import { getSupportedThinkingLevels, type Models } from "@earendil-works/pi-ai";
+import { and, asc, count, eq, gt, inArray, lt, sql } from "drizzle-orm";
+import { err, ok, type Result } from "neverthrow";
+
+import { ModelConnectionKind } from "@/definitions/modelConnection.defn";
+import {
+  DEFAULT_POOL_NAME,
+  type ModelPoolDto,
+  type ModelPoolId,
+  type ModelPoolListDto,
+  type ModelPoolSaveInput,
+  type PoolEntry,
+} from "@/definitions/modelPool.defn";
+import type { Cradle } from "@/server/cradle";
+import { agentTable } from "@/server/database/agent.schema";
+import { violatedConstraint } from "@/server/database/database";
+import {
+  modelConnectionActivityTable,
+  modelConnectionTable,
+  modelPoolPickTable,
+  modelPoolTable,
+} from "@/server/database/models.schema";
+import { chooseByLottery } from "@/server/models/poolLottery";
+import {
+  type PoolCandidate,
+  type PoolConnection,
+  poolCandidates,
+  type PoolPick,
+  poolPairs,
+  type PoolSet,
+  withPools,
+} from "@/server/models/pools";
+
+type Deps = Pick<
+  Cradle,
+  "database" | "logger" | "modelProviders" | "modelQuota"
+>;
+
+export type ModelPoolRow = typeof modelPoolTable.$inferSelect;
+
+type PoolNotFound = { type: "POOL_NOT_FOUND" };
+
+export type ModelPoolSaveError =
+  | { type: "NAME_TAKEN" }
+  | { type: "MODEL_NOT_FOUND" }
+  | { type: "UNSUPPORTED_THINKING_LEVEL" };
+
+export type ModelPoolRemoveError =
+  | PoolNotFound
+  | { type: "POOL_IS_DEFAULT" }
+  | { type: "POOL_IN_USE"; data: { agents: number } };
+
+export class ModelPoolsService {
+  #set: PoolSet = { pools: new Map(), connections: [] };
+  #loaded: Promise<void> | undefined;
+  #models: Models | undefined;
+  #reloading: Promise<void> = Promise.resolve();
+  readonly #activityOwners = new Map<string, string>();
+  #lastActivityCleanup = 0;
+
+  constructor(private deps: Deps) {
+    deps.modelProviders.onReload(async () => {
+      try {
+        await this.reload();
+      } catch (error) {
+        this.#loaded = undefined;
+        deps.logger.error({ err: error }, "The model pools could not reload");
+      }
+    });
+  }
+
+  async models(): Promise<Models> {
+    const providers = await this.deps.modelProviders.models();
+    await this.#load();
+    this.#models ??= withPools(
+      this.deps.modelQuota.wrap(providers),
+      () => this.#set,
+      {
+        get: (sessionKey) => this.#pick(sessionKey),
+        set: (sessionKey, pick) => this.#savePick(sessionKey, pick),
+      },
+      (candidates) => this.#choose(candidates),
+      (candidate, sessionKey) => this.#recordActivity(candidate, sessionKey),
+    );
+    return this.#models;
+  }
+
+  bindActivityOwner(providerSessionId: string, owner: string): () => void {
+    this.#activityOwners.set(providerSessionId, owner);
+    return () => this.#activityOwners.delete(providerSessionId);
+  }
+
+  async #recordActivity(
+    candidate: PoolCandidate,
+    sessionKey: string,
+  ): Promise<void> {
+    const now = new Date();
+    const activityKey = this.#activityOwners.has(sessionKey)
+      ? `agent:${this.#activityOwners.get(sessionKey) ?? ""}`
+      : `conversation:${sessionKey}`;
+    try {
+      await this.deps.database
+        .insert(modelConnectionActivityTable)
+        .values({
+          connectionId: candidate.connectionId,
+          sessionKey: activityKey,
+          lastRequestedAt: now,
+        })
+        .onConflictDoUpdate({
+          target: [
+            modelConnectionActivityTable.connectionId,
+            modelConnectionActivityTable.sessionKey,
+          ],
+          set: { lastRequestedAt: now },
+        });
+      if (now.getTime() - this.#lastActivityCleanup >= 60_000) {
+        this.#lastActivityCleanup = now.getTime();
+        await this.deps.database
+          .delete(modelConnectionActivityTable)
+          .where(
+            lt(
+              modelConnectionActivityTable.lastRequestedAt,
+              new Date(now.getTime() - 3_600_000),
+            ),
+          );
+      }
+    } catch (error) {
+      this.deps.logger.warn(
+        { err: error, connection: candidate.connectionId },
+        "The model connection activity could not be recorded",
+      );
+    }
+  }
+
+  reload(): Promise<void> {
+    const next = this.#reloading
+      .catch(() => undefined)
+      .then(() => this.#read());
+    this.#reloading = next;
+    return next;
+  }
+
+  async #read(): Promise<void> {
+    const { database } = this.deps;
+    const connections = await this.#connections();
+    const known = new Set<string>(connections.map((item) => item.id));
+    const rows = await database.select().from(modelPoolTable);
+    for (const row of rows) {
+      const kept = row.entries.filter(
+        (entry) =>
+          entry.target.kind !== "connection" ||
+          known.has(entry.target.connectionId),
+      );
+      if (kept.length !== row.entries.length) {
+        await database
+          .update(modelPoolTable)
+          .set({ entries: kept, updatedAt: new Date() })
+          .where(eq(modelPoolTable.id, row.id));
+        row.entries = kept;
+      }
+    }
+    this.#set = {
+      connections,
+      pools: new Map(
+        rows.map((row) => [row.id, { name: row.name, entries: row.entries }]),
+      ),
+    };
+  }
+
+  async #connections(): Promise<PoolConnection[]> {
+    const rows = await this.deps.database
+      .select({ id: modelConnectionTable.id, kind: modelConnectionTable.kind })
+      .from(modelConnectionTable)
+      .orderBy(asc(modelConnectionTable.createdAt));
+    return rows.flatMap((row) => {
+      const kind = ModelConnectionKind.safeParse(row.kind);
+      return kind.success ? [{ id: row.id, kind: kind.data }] : [];
+    });
+  }
+
+  async defaultPoolId(): Promise<ModelPoolId> {
+    const { database } = this.deps;
+    const created = await database.transaction(async (tx) => {
+      await tx.execute(
+        sql`select pg_advisory_xact_lock(hashtext('model_pool_default'))`,
+      );
+      const [found] = await tx
+        .select({ id: modelPoolTable.id })
+        .from(modelPoolTable)
+        .where(eq(modelPoolTable.isDefault, true));
+      if (found !== undefined) return { id: found.id, created: false };
+      const named = await tx
+        .select({ name: modelPoolTable.name })
+        .from(modelPoolTable);
+      const taken = new Set(named.map((row) => row.name.toLowerCase()));
+      let name = DEFAULT_POOL_NAME;
+      for (let suffix = 2; taken.has(name.toLowerCase()); suffix++) {
+        name = `${DEFAULT_POOL_NAME} ${String(suffix)}`;
+      }
+      const id = randomUUID();
+      await tx
+        .insert(modelPoolTable)
+        .values({ id, name, isDefault: true, entries: [] });
+      return { id, created: true };
+    });
+    if (created.created) await this.reload();
+    return created.id;
+  }
+
+  async findByName(name: string): Promise<ModelPoolRow | undefined> {
+    const [row] = await this.deps.database
+      .select()
+      .from(modelPoolTable)
+      .where(eq(sql`lower(${modelPoolTable.name})`, name.trim().toLowerCase()));
+    return row;
+  }
+
+  async names(): Promise<string[]> {
+    const rows = await this.deps.database
+      .select({ name: modelPoolTable.name })
+      .from(modelPoolTable)
+      .orderBy(asc(sql`lower(${modelPoolTable.name})`));
+    return rows.map((row) => row.name);
+  }
+
+  async nameOf(): Promise<Map<ModelPoolId, string>> {
+    const rows = await this.deps.database
+      .select({ id: modelPoolTable.id, name: modelPoolTable.name })
+      .from(modelPoolTable);
+    return new Map(rows.map((row) => [row.id, row.name]));
+  }
+
+  async list(): Promise<ModelPoolListDto> {
+    await this.defaultPoolId();
+    const models = await this.models();
+    const { database } = this.deps;
+    const rows = await database
+      .select()
+      .from(modelPoolTable)
+      .orderBy(asc(sql`lower(${modelPoolTable.name})`));
+    const usage = await database
+      .select({ poolId: agentTable.poolId, agents: count() })
+      .from(agentTable)
+      .groupBy(agentTable.poolId);
+    const agents = new Map(usage.map((row) => [row.poolId, row.agents]));
+    const { connections } = this.#set;
+    return {
+      pools: rows.map((row): ModelPoolDto => ({
+        id: row.id,
+        name: row.name,
+        isDefault: row.isDefault,
+        entries: row.entries,
+        available: poolPairs(models, connections, row.entries).length > 0,
+        agentCount: agents.get(row.id) ?? 0,
+      })),
+    };
+  }
+
+  async create(
+    input: ModelPoolSaveInput,
+  ): Promise<Result<ModelPoolListDto, ModelPoolSaveError>> {
+    const checked = await this.#check(input.entries);
+    if (checked.isErr()) return err(checked.error);
+    await this.defaultPoolId();
+    try {
+      await this.deps.database.insert(modelPoolTable).values({
+        id: randomUUID(),
+        name: input.name,
+        isDefault: false,
+        entries: input.entries,
+      });
+    } catch (error) {
+      return this.#saveFailed(error);
+    }
+    await this.reload();
+    return ok(await this.list());
+  }
+
+  async update(
+    id: ModelPoolId,
+    input: ModelPoolSaveInput,
+  ): Promise<Result<ModelPoolListDto, ModelPoolSaveError | PoolNotFound>> {
+    const checked = await this.#check(input.entries);
+    if (checked.isErr()) return err(checked.error);
+    try {
+      const [row] = await this.deps.database
+        .update(modelPoolTable)
+        .set({
+          name: input.name,
+          entries: input.entries,
+          updatedAt: new Date(),
+        })
+        .where(eq(modelPoolTable.id, id))
+        .returning({ id: modelPoolTable.id });
+      if (row === undefined) return err({ type: "POOL_NOT_FOUND" });
+    } catch (error) {
+      return this.#saveFailed(error);
+    }
+    await this.reload();
+    return ok(await this.list());
+  }
+
+  async makeDefault(
+    id: ModelPoolId,
+  ): Promise<Result<ModelPoolListDto, PoolNotFound>> {
+    const found = await this.deps.database.transaction(async (tx) => {
+      const [row] = await tx
+        .select({ id: modelPoolTable.id })
+        .from(modelPoolTable)
+        .where(eq(modelPoolTable.id, id))
+        .for("update");
+      if (row === undefined) return false;
+      await tx
+        .update(modelPoolTable)
+        .set({ isDefault: false, updatedAt: new Date() })
+        .where(eq(modelPoolTable.isDefault, true));
+      await tx
+        .update(modelPoolTable)
+        .set({ isDefault: true, updatedAt: new Date() })
+        .where(eq(modelPoolTable.id, id));
+      return true;
+    });
+    if (!found) return err({ type: "POOL_NOT_FOUND" });
+    return ok(await this.list());
+  }
+
+  async remove(
+    id: ModelPoolId,
+  ): Promise<Result<ModelPoolListDto, ModelPoolRemoveError>> {
+    const { database } = this.deps;
+    const [row] = await database
+      .select()
+      .from(modelPoolTable)
+      .where(eq(modelPoolTable.id, id));
+    if (row === undefined) return err({ type: "POOL_NOT_FOUND" });
+    if (row.isDefault) return err({ type: "POOL_IS_DEFAULT" });
+    const inUse = await this.#agentCount(id);
+    if (inUse > 0) return err({ type: "POOL_IN_USE", data: { agents: inUse } });
+    try {
+      await database
+        .delete(modelPoolTable)
+        .where(
+          and(eq(modelPoolTable.id, id), eq(modelPoolTable.isDefault, false)),
+        );
+    } catch (error) {
+      if (violatedConstraint(error, "23503") !== undefined) {
+        return err({
+          type: "POOL_IN_USE",
+          data: { agents: await this.#agentCount(id) },
+        });
+      }
+      throw error;
+    }
+    await this.reload();
+    return ok(await this.list());
+  }
+
+  async #choose(candidates: readonly PoolCandidate[]): Promise<PoolCandidate> {
+    const now = Date.now();
+    const ids = [...new Set(candidates.map((item) => item.connectionId))];
+    const [connections, counts, quotas] = await Promise.all([
+      this.deps.database
+        .select({
+          id: modelConnectionTable.id,
+          weight: modelConnectionTable.capacityWeight,
+        })
+        .from(modelConnectionTable)
+        .where(inArray(modelConnectionTable.id, ids)),
+      this.deps.database
+        .select({
+          id: modelConnectionActivityTable.connectionId,
+          count: count(),
+        })
+        .from(modelConnectionActivityTable)
+        .where(
+          and(
+            inArray(modelConnectionActivityTable.connectionId, ids),
+            gt(
+              modelConnectionActivityTable.lastRequestedAt,
+              new Date(now - 3_600_000),
+            ),
+          ),
+        )
+        .groupBy(modelConnectionActivityTable.connectionId),
+      Promise.all(
+        ids.map(
+          async (id) =>
+            [
+              id,
+              await this.deps.modelQuota.planQuota(id, { pull: false }),
+            ] as const,
+        ),
+      ),
+    ]);
+    const activity = new Map(counts.map((row) => [row.id, row.count]));
+    const quotaFor = new Map(quotas);
+    return chooseByLottery(
+      candidates,
+      new Map(
+        connections.map((connection) => {
+          const quota = quotaFor.get(connection.id);
+          return [
+            connection.id,
+            {
+              supportedPlan: quota !== undefined,
+              snapshot: quota?.snapshot,
+              weight: connection.weight,
+              activeCount: activity.get(connection.id) ?? 0,
+            },
+          ];
+        }),
+      ),
+      () => randomInt(0x1_0000_0000) / 0x1_0000_0000,
+      now,
+    );
+  }
+
+  async #pick(sessionKey: string): Promise<PoolPick | undefined> {
+    const [row] = await this.deps.database
+      .select({
+        poolId: modelPoolPickTable.poolId,
+        connectionId: modelPoolPickTable.connectionId,
+        modelId: modelPoolPickTable.modelId,
+      })
+      .from(modelPoolPickTable)
+      .where(eq(modelPoolPickTable.sessionKey, sessionKey));
+    return row;
+  }
+
+  async #savePick(sessionKey: string, pick: PoolPick): Promise<void> {
+    const values = {
+      poolId: pick.poolId,
+      connectionId: pick.connectionId,
+      modelId: pick.modelId,
+      updatedAt: new Date(),
+    };
+    await this.deps.database
+      .insert(modelPoolPickTable)
+      .values({ sessionKey, ...values })
+      .onConflictDoUpdate({
+        target: modelPoolPickTable.sessionKey,
+        set: values,
+      });
+  }
+
+  async #agentCount(id: ModelPoolId): Promise<number> {
+    const [row] = await this.deps.database
+      .select({ agents: count() })
+      .from(agentTable)
+      .where(eq(agentTable.poolId, id));
+    return row?.agents ?? 0;
+  }
+
+  async #check(
+    entries: readonly PoolEntry[],
+  ): Promise<Result<void, ModelPoolSaveError>> {
+    const providers = await this.deps.modelProviders.models();
+    const connections = await this.#connections();
+    for (const entry of entries) {
+      const models = poolCandidates(connections, entry).flatMap((id) => {
+        const model = providers.getModel(id, entry.modelId);
+        return model === undefined ? [] : [model];
+      });
+      if (models.length === 0) return err({ type: "MODEL_NOT_FOUND" });
+      if (
+        !models.some((model) =>
+          getSupportedThinkingLevels(model).includes(entry.thinkingLevel),
+        )
+      ) {
+        return err({ type: "UNSUPPORTED_THINKING_LEVEL" });
+      }
+    }
+    return ok(undefined);
+  }
+
+  #saveFailed(error: unknown): Result<never, ModelPoolSaveError> {
+    if (violatedConstraint(error, "23505") === "model_pool_name_lower_index") {
+      return err({ type: "NAME_TAKEN" });
+    }
+    throw error;
+  }
+
+  async #load(): Promise<void> {
+    this.#loaded ??= this.reload().catch((error: unknown) => {
+      this.#loaded = undefined;
+      throw error;
+    });
+    await this.#loaded;
+  }
+}

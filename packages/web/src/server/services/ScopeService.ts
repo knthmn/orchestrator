@@ -5,15 +5,18 @@ import { err, ok, type Result } from "neverthrow";
 
 import type { MemoryCategory } from "@/definitions/memory.defn";
 import {
+  nextScopeColor,
   SCOPE_OWNED_OBJECTS_LIMIT,
   type ScopeActor,
   type ScopeHistoryDto,
   type ScopeContentsDto,
+  type ScopeColor,
   type ScopeCreateInput,
   type ScopeDto,
   type ScopeOwnedObjectsDto,
 } from "@/definitions/scope.defn";
 import { ancestorIds, effectiveDefault } from "@/lib/scopeTree";
+import { slugify } from "@/lib/slugify";
 import type { Cradle } from "@/server/cradle";
 import { agentTable } from "@/server/database/agent.schema";
 import { violatedConstraint } from "@/server/database/database";
@@ -27,7 +30,6 @@ import { scopeEventTable } from "@/server/database/scopeEvent.schema";
 import { secretTable } from "@/server/database/secret.schema";
 import { skillTable } from "@/server/database/skill.schema";
 import { triggerTable } from "@/server/database/trigger.schema";
-import { slugify } from "@/server/slugify";
 
 import { hasScopeAuthority, lockScopeAgents } from "./scopeAuthority";
 import { recordScopeEvent } from "./scopeEvents";
@@ -51,6 +53,13 @@ const ROOT_DEFAULTS = { slug: "organization", name: "Organization" } as const;
 
 export class ScopeService {
   constructor(private readonly deps: Deps) {}
+
+  async #nextColor(): Promise<ScopeColor> {
+    const rows = await this.deps.database
+      .select({ color: scopeTable.color })
+      .from(scopeTable);
+    return nextScopeColor(rows.map((row) => row.color));
+  }
 
   async root(): Promise<ScopeRow> {
     const [existing] = await this.#root();
@@ -107,6 +116,7 @@ export class ScopeService {
     for (let attempt = 1; ; attempt++) {
       const slug = attempt === 1 ? base : `${base}-${String(attempt)}`;
       try {
+        const color = input.color ?? (await this.#nextColor());
         const row = await this.deps.database.transaction(async (tx) => {
           if (
             !(await hasScopeAuthority(tx, options.actor, input.parentId, false))
@@ -119,6 +129,7 @@ export class ScopeService {
               parentId: input.parentId,
               slug,
               name: input.name,
+              color,
               instructions: "",
             })
             .returning();
@@ -144,14 +155,17 @@ export class ScopeService {
     }
   }
 
-  async rename(
+  async update(
     id: string,
-    name: string,
+    changes: { name?: string | undefined; color?: ScopeColor | undefined },
   ): Promise<Result<ScopeRow, ScopeError>> {
+    const values = Object.fromEntries(
+      Object.entries(changes).filter(([, value]) => value !== undefined),
+    );
     try {
       const [row] = await this.deps.database
         .update(scopeTable)
-        .set({ name, updatedAt: new Date() })
+        .set({ ...values, updatedAt: new Date() })
         .where(eq(scopeTable.id, id))
         .returning();
       return row === undefined ? err({ type: "SCOPE_NOT_FOUND" }) : ok(row);
@@ -426,6 +440,7 @@ export function toScopeDto(row: ScopeRow): ScopeDto {
     parentId: row.parentId,
     slug: row.slug,
     name: row.name,
+    color: row.color,
     instructions: row.instructions,
     defaultAgentId: row.defaultAgentId,
     createdAt: row.createdAt,

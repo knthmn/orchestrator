@@ -7,6 +7,7 @@ import {
   WrenchIcon,
 } from "lucide-react";
 
+import { StateIndicator } from "@/components/page/StateIndicator";
 import { CodeBlock, CodeBlockContent } from "@/components/ui/code-block";
 import {
   TraceCollapsible,
@@ -95,18 +96,39 @@ export function ToolCallView({ part }: { part: ToolPart }) {
           : t`Ran ${name}`;
   return (
     <TraceCollapsible>
-      <TraceCollapsibleTrigger>
-        <TraceLine status={traceStatus(part.status)}>
+      <TraceCollapsibleTrigger
+        aria-label={summary === "" ? title : `${title} ${summary}`}
+        className="w-full border px-2.5 py-1.5"
+      >
+        <TraceLine className="w-full" status={traceStatus(part.status)}>
           <StatusIcon status={part.status} icon={<WrenchIcon />} />
-          <TraceTitle>
-            {title}
-            {summary === "" ? null : (
-              <>
-                {" "}
-                <span className="ms-1 font-mono text-xs">{summary}</span>
-              </>
-            )}
+          <span className="shrink-0 font-mono text-xs text-foreground">
+            {name}
+          </span>
+          <TraceTitle className="flex-1 font-mono text-xs">
+            {summary}
           </TraceTitle>
+          <span className="ms-auto">
+            <StateIndicator
+              state={
+                part.status === "running"
+                  ? "working"
+                  : part.status === "failed"
+                    ? "failed"
+                    : part.status === "done"
+                      ? "done"
+                      : "quiet"
+              }
+            >
+              {part.status === "running"
+                ? t`Running`
+                : part.status === "failed"
+                  ? t`Failed`
+                  : part.status === "done"
+                    ? t`Success`
+                    : t`Stopped`}
+            </StateIndicator>
+          </span>
         </TraceLine>
       </TraceCollapsibleTrigger>
       <TraceCollapsibleContent className="flex flex-col gap-3">

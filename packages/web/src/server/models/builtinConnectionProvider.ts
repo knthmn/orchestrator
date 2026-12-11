@@ -20,6 +20,7 @@ import {
   type ModelConnectionId,
 } from "@/definitions/modelConnection.defn";
 import { BUILTIN_SUPPLIERS } from "@/server/models/builtinSuppliers";
+import { connectionSession } from "@/server/models/connectionSession";
 
 export type BuiltinConnection = {
   id: ModelConnectionId;
@@ -116,6 +117,18 @@ export function builtinConnectionProvider(
         }),
     );
 
+  function nativeOptions<T extends { sessionId?: string; apiKey?: string }>(
+    model: Model<Api>,
+    options: T | undefined,
+  ): T | undefined {
+    if (model.api !== "anthropic-messages" || options?.sessionId === undefined)
+      return options;
+    return {
+      ...options,
+      sessionId: connectionSession(options.sessionId, id, options.apiKey),
+    };
+  }
+
   const provider: Provider = {
     id,
     name: connection.name,
@@ -134,11 +147,19 @@ export function builtinConnectionProvider(
     },
     stream: (model, context, options) =>
       relay(model, () =>
-        native.stream(toNative(model), contextToNative(context), options),
+        native.stream(
+          toNative(model),
+          contextToNative(context),
+          nativeOptions(model, options),
+        ),
       ),
     streamSimple: (model, context, options) =>
       relay(model, () =>
-        native.streamSimple(toNative(model), contextToNative(context), options),
+        native.streamSimple(
+          toNative(model),
+          contextToNative(context),
+          nativeOptions(model, options),
+        ),
       ),
   };
 

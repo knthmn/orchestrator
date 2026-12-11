@@ -39,6 +39,7 @@ const root: ScopeDto = {
   parentId: null,
   slug: "organization",
   name: "Organization",
+  color: "gray",
   instructions: "",
   defaultAgentId: null,
   createdAt: new Date(0),
@@ -144,7 +145,9 @@ describe("DeleteScopeDialog", () => {
     fake.client.scopes.contents.mockReturnValue(new Promise(() => undefined));
     renderDialog();
 
-    expect(screen.getByText("Checking what the scope holds…")).toBeVisible();
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Checking what the scope holds",
+    );
     expect(screen.getByRole("button", { name: "Delete scope" })).toBeDisabled();
   });
 
@@ -152,7 +155,9 @@ describe("DeleteScopeDialog", () => {
     fake.client.scopes.contents.mockReturnValue(new Promise(() => undefined));
     renderDialog(vi.fn(), [root, team], [contents({})]);
 
-    expect(screen.getByText("Checking what the scope holds…")).toBeVisible();
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Checking what the scope holds",
+    );
     expect(screen.getByRole("button", { name: "Delete scope" })).toBeDisabled();
   });
 

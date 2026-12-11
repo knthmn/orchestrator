@@ -31,10 +31,12 @@ import {
 import { memoryEntryTable } from "./memory.schema";
 import { agentAttentionTable, deskMessageTable } from "./message.schema";
 import {
+  modelConnectionActivityTable,
   modelConnectionTable,
   modelCredentialTable,
+  modelPoolPickTable,
+  modelPoolTable,
   modelQuotaTable,
-  modelTierTable,
 } from "./models.schema";
 import { scopeTable } from "./scope.schema";
 import { scopeEventTable } from "./scopeEvent.schema";
@@ -58,8 +60,10 @@ export const schema = {
   session: sessionTable,
   rateLimit: rateLimitTable,
   modelConnection: modelConnectionTable,
+  modelConnectionActivity: modelConnectionActivityTable,
   modelCredential: modelCredentialTable,
-  modelTier: modelTierTable,
+  modelPool: modelPoolTable,
+  modelPoolPick: modelPoolPickTable,
   modelQuota: modelQuotaTable,
   durableSession: durableSessionTable,
   durableRecordId: durableRecordIdTable,

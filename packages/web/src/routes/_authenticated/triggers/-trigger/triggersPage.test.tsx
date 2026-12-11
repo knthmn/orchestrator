@@ -10,6 +10,7 @@ import { ComponentTestingProvider } from "@/components/testUtils";
 import type { TriggerDto } from "@/definitions/trigger.defn";
 
 const fake = vi.hoisted(() => ({
+  search: {} as { scope?: string; q?: string; state?: string[] },
   client: {
     triggers: { list: vi.fn(), pause: vi.fn(), resume: vi.fn() },
     scopes: { list: vi.fn() },
@@ -24,18 +25,20 @@ vi.mock("@/lib/orpc", () => ({
 vi.mock("@tanstack/react-router", () => ({
   createFileRoute: () => (options: { component: ComponentType }) => ({
     ...options,
-    useSearch: () => ({}),
+    useSearch: () => fake.search,
     useNavigate: () => vi.fn(),
   }),
   Link: ({
     children,
     to,
     params: _params,
+    search: _search,
     ...props
   }: Omit<ComponentProps<"a">, "href"> & {
     children: ReactNode;
     to: string;
     params?: unknown;
+    search?: unknown;
   }) => (
     <a href={to} {...props}>
       {children}
@@ -71,6 +74,7 @@ const trigger = (overrides: Partial<TriggerDto>): TriggerDto => ({
   nextRunAt: null,
   lastRunAt: null,
   lastRunStatus: null,
+  lastRunError: null,
   createdBy: { type: "agent", agentId: "a" },
   createdAt: new Date("2026-12-01T09:00:00Z"),
   ...overrides,
@@ -93,6 +97,7 @@ function renderPage() {
 describe("Triggers page", () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    fake.search = {};
     fake.client.scopes.list.mockResolvedValue({ scopes: [] });
   });
 
@@ -109,15 +114,15 @@ describe("Triggers page", () => {
     });
     renderPage();
 
-    const row = (await screen.findByRole("link", { name: "check-ci" })).closest(
-      "li",
-    ) as HTMLElement;
+    const row = (
+      await screen.findByRole("link", { name: /^check-ci/ })
+    ).closest("tr") as HTMLElement;
     expect(within(row).getByText("Done", { selector: "span" })).toBeVisible();
-    expect(row.textContent).toMatch(/Wakes Dev · Done · Last run/);
-    expect(row.textContent).not.toMatch(/Next run|No next run/);
+    expect(within(row).getByRole("link", { name: "Dev" })).toBeVisible();
+    expect(within(row).getByText("Not scheduled")).toBeVisible();
 
     await user.click(
-      within(row).getByRole("button", { name: "Actions for check-ci" }),
+      within(row).getByRole("button", { name: "Trigger actions" }),
     );
     expect(
       await screen.findByRole("menuitem", { name: "Delete trigger" }),
@@ -132,19 +137,21 @@ describe("Triggers page", () => {
     });
     renderPage();
 
-    const row = (await screen.findByRole("link", { name: "check-ci" })).closest(
-      "li",
-    ) as HTMLElement;
+    const row = (
+      await screen.findByRole("link", { name: /^check-ci/ })
+    ).closest("tr") as HTMLElement;
     expect(within(row).queryByText("Done")).toBeNull();
-    expect(within(row).getByText(/Next run/)).toBeVisible();
+    expect(
+      within(row).getByRole("button", { name: /Pause check-ci/ }),
+    ).toBeVisible();
   });
 
   it("offers Resume for a one-off trigger whose run failed", async () => {
-    const user = userEvent.setup();
     fake.client.triggers.list.mockResolvedValue({
       triggers: [
         trigger({
           failing: true,
+          lastRunError: "Host api.example.com is not allowed",
           lastRunAt: new Date("2026-12-09T12:30:04Z"),
           lastRunStatus: "failed",
         }),
@@ -152,15 +159,15 @@ describe("Triggers page", () => {
     });
     renderPage();
 
-    const row = (await screen.findByRole("link", { name: "check-ci" })).closest(
-      "li",
-    ) as HTMLElement;
-    expect(within(row).queryByText("Done", { selector: "span" })).toBeNull();
-    await user.click(
-      within(row).getByRole("button", { name: "Actions for check-ci" }),
-    );
+    const row = (
+      await screen.findByRole("link", { name: /^check-ci/ })
+    ).closest("tr") as HTMLElement;
     expect(
-      await screen.findByRole("menuitem", { name: "Resume" }),
+      within(row).getByText("Host api.example.com is not allowed"),
+    ).toBeVisible();
+    expect(within(row).queryByText("Done", { selector: "span" })).toBeNull();
+    expect(
+      within(row).getByRole("button", { name: "Resume check-ci" }),
     ).toBeVisible();
     expect(screen.queryByRole("menuitem", { name: "Pause" })).toBeNull();
   });
@@ -185,13 +192,12 @@ describe("Triggers page", () => {
     );
     renderPage();
 
-    const row = (await screen.findByRole("link", { name: "check-ci" })).closest(
-      "li",
-    ) as HTMLElement;
+    const row = (
+      await screen.findByRole("link", { name: /^check-ci/ })
+    ).closest("tr") as HTMLElement;
     await user.click(
-      within(row).getByRole("button", { name: "Actions for check-ci" }),
+      within(row).getByRole("button", { name: "Pause check-ci" }),
     );
-    await user.click(await screen.findByRole("menuitem", { name: "Pause" }));
 
     expect(
       await within(row).findByText("Done", { selector: "span" }),
@@ -199,5 +205,65 @@ describe("Triggers page", () => {
     expect(
       screen.queryByText("The trigger could not be paused. Try again."),
     ).toBeNull();
+  });
+  it("includes descendant scopes and combines state and search filters", async () => {
+    fake.search = { scope: "platform", state: ["failing"], q: "release" };
+    fake.client.scopes.list.mockResolvedValue({
+      scopes: [
+        {
+          id: "root",
+          parentId: null,
+          name: "Organization",
+          slug: "organization",
+          color: "gray",
+        },
+        {
+          id: "platform",
+          parentId: "root",
+          name: "Platform",
+          slug: "platform",
+          color: "gray",
+        },
+        {
+          id: "child",
+          parentId: "platform",
+          name: "Release",
+          slug: "release",
+          color: "gray",
+        },
+        {
+          id: "other",
+          parentId: "root",
+          name: "Other",
+          slug: "other",
+          color: "gray",
+        },
+      ],
+    });
+    fake.client.triggers.list.mockResolvedValue({
+      triggers: [
+        trigger({
+          id: "child-failure",
+          scopeId: "child",
+          name: "release-child",
+          failing: true,
+          lastRunError: "API unavailable",
+        }),
+        trigger({ id: "active", scopeId: "child", name: "release-active" }),
+        trigger({
+          id: "other",
+          scopeId: "other",
+          name: "release-other",
+          failing: true,
+        }),
+      ],
+    });
+    renderPage();
+    expect(
+      await screen.findByRole("link", { name: /^release-child/ }),
+    ).toBeVisible();
+    expect(screen.getByText("API unavailable")).toBeVisible();
+    expect(screen.queryByRole("link", { name: /^release-active/ })).toBeNull();
+    expect(screen.queryByRole("link", { name: /^release-other/ })).toBeNull();
   });
 });

@@ -3,7 +3,6 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { cn } from "cn";
 import {
-  BotIcon,
   BrainIcon,
   CheckIcon,
   CopyIcon,
@@ -12,6 +11,7 @@ import {
 } from "lucide-react";
 import { memo, type ReactNode, useEffect, useState } from "react";
 
+import { AgentAvatarById } from "@/components/agent/AgentAvatar";
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
 import { Button } from "@/components/ui/button";
 import {
@@ -117,7 +117,7 @@ export function AgentMessage({
     <Message role="article" aria-label={t`Message from ${name}`}>
       <MessageContent>
         <MessageHeader className="flex-wrap gap-x-1.5 gap-y-0.5 px-0 [overflow-wrap:anywhere]">
-          <BotIcon aria-hidden className="size-3.5" />
+          <AgentAvatarById agentId={from.agentId} size={20} />
           <span className="text-foreground">
             <Link
               to="/agents/$agentId"

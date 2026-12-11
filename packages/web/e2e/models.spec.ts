@@ -12,11 +12,6 @@ import { waitForHydration } from "./helpers/waitForHydration";
 
 const expect = test.expect;
 
-const TIER_BY_PROJECT: Partial<Record<string, string>> = {
-  "Desktop Chrome": "Small",
-  "Mobile Chrome": "Large",
-};
-
 async function signIn(page: Page, slug: string) {
   const email = `models-${slug}-${uniqueSuffix()}@example.com`;
   await page.goto("/signin?redirectUrl=settings/models");
@@ -83,11 +78,12 @@ test.describe("Model providers", () => {
     await expect(row).toHaveCount(0);
   });
 
-  test("sets a tier to an endpoint model", async ({ page }, testInfo) => {
+  test("creates a pool on an endpoint model", async ({ page }, testInfo) => {
     const slug = testInfo.project.name.toLowerCase().replace(/\s+/g, "-");
-    const tier = TIER_BY_PROJECT[testInfo.project.name];
-    const name = `Tier ${slug} ${Date.now().toString()}`;
-    await signIn(page, `tier-${slug}`);
+    const stamp = Date.now().toString();
+    const name = `Pool ${slug} ${stamp}`;
+    const poolName = `Fast ${slug} ${stamp}`;
+    await signIn(page, `pool-${slug}`);
 
     await page.getByRole("button", { name: "Add connection" }).click();
     await page
@@ -101,24 +97,29 @@ test.describe("Model providers", () => {
     await dialog.getByRole("button", { name: "Save endpoint" }).click();
     await expect(dialog).toBeHidden();
 
-    expect(tier).toBeDefined();
-    const tierButton = page.getByRole("button", {
-      name: `Change the ${String(tier)} tier`,
-    });
-    await tierButton.click();
-    await chooseOption(page, dialog.getByLabel("Connection"), name);
-    await chooseOption(page, dialog.getByLabel("Model"), "qwen");
-    await dialog.getByRole("button", { name: "Save tier" }).click();
-    await expect(dialog).toBeHidden();
-    await expect(tierButton).toHaveAccessibleDescription(
-      `${name} · qwen · No thinking`,
+    await page.getByRole("button", { name: "New pool" }).click();
+    await dialog.getByLabel("Name").fill(poolName);
+    await dialog.getByRole("button", { name: "Add model" }).click();
+    await chooseOption(page, dialog.getByLabel("Connection of model 1"), name);
+    await chooseOption(
+      page,
+      dialog.getByLabel("Model 1", { exact: true }),
+      "qwen",
     );
+    await dialog.getByRole("button", { name: "Save pool" }).click();
+    await expect(dialog).toBeHidden();
+    const poolRow = page
+      .getByRole("region", { name: "Model pools" })
+      .getByRole("row")
+      .filter({ hasText: poolName });
+    await expect(poolRow).toContainText(`qwen, No thinking on ${name}`);
 
     const row = page.getByRole("listitem").filter({ hasText: name }).first();
     await row.getByRole("button", { name: `Actions for ${name}` }).click();
     await page.getByRole("menuitem", { name: "Remove" }).click();
     await page.getByRole("button", { name: "Remove connection" }).click();
-    await expect(tierButton).toHaveAccessibleDescription("Not set");
+    await expect(poolRow).toContainText("No available model");
+    await expect(poolRow).toContainText("No models");
   });
 
   test("settings page has no WCAG AA violations", async ({

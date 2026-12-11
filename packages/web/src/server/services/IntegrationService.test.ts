@@ -38,7 +38,7 @@ import {
   lastUserMessage,
   lastUserText,
   startFakeEndpoint,
-  useEndpointAsMediumTier,
+  useEndpointAsPool,
 } from "@/server/testFakeEndpoint";
 import { rootDefaultAgent, useTestDependencies } from "@/server/testUtils";
 
@@ -96,7 +96,7 @@ describe("IntegrationService", () => {
         return "Done";
       },
     });
-    await useEndpointAsMediumTier(getContainer().cradle, endpoint);
+    await useEndpointAsPool(getContainer().cradle, endpoint);
   });
 
   afterEach(async () => {
@@ -223,12 +223,99 @@ describe("IntegrationService", () => {
         name: "Dev",
         role: "",
         instructions: "",
-        tier: "medium",
         scopeId: team.id,
       })
     )._unsafeUnwrap();
     return { lead, root, team, dev };
   }
+
+  it("suggests only recent senders of the exact integration within a bounded message window", async () => {
+    const cradle = newProcess();
+    const { root, team, lead } = await setup(cradle);
+    const integration = (
+      await cradle.integrations.create({ scopeId: root.id, kind: "fake" })
+    )._unsafeUnwrap();
+    const other = (
+      await cradle.integrations.create({ scopeId: team.id, kind: "fake" })
+    )._unsafeUnwrap();
+    const override = (
+      await cradle.integrations.create({
+        scopeId: root.id,
+        kind: "fake",
+        agentId: lead.id,
+      })
+    )._unsafeUnwrap();
+    expect(
+      (await cradle.integrations.recentAccounts(integration.id))._unsafeUnwrap()
+        .accounts,
+    ).toEqual([]);
+    expect(
+      (
+        await cradle.integrations.recentAccounts(override.id)
+      )._unsafeUnwrapErr(),
+    ).toEqual({ type: "INTEGRATION_NOT_FOUND" });
+    expect(
+      (
+        await cradle.integrations.recentAccounts(
+          "00000000-0000-4000-8000-000000000000",
+        )
+      )._unsafeUnwrapErr(),
+    ).toEqual({ type: "INTEGRATION_NOT_FOUND" });
+    const message = (
+      integrationId: string,
+      account: string,
+      handle: string,
+      sentAt = new Date(),
+    ) => ({
+      recipientAgentId: lead.id,
+      sender: {
+        type: "external" as const,
+        integrationId,
+        triggerId: "trigger",
+        kind: "fake",
+        externalUser: { id: account, handle },
+        objectRef: "post-1",
+        eventKind: "comment",
+      },
+      text: "private message text must not be returned",
+      quoteIds: [],
+      requestId: `${account}-${handle}-${String(sentAt.getTime())}`,
+      sentAt,
+    });
+    await cradle.database
+      .insert(deskMessageTable)
+      .values([
+        message(other.id, "private", "other-scope"),
+        message(
+          integration.id,
+          "old",
+          "expired",
+          new Date(Date.now() - 31 * 86400000),
+        ),
+        message(integration.id, "ann", "previous"),
+        message(integration.id, "ann", "latest"),
+      ]);
+    const result = (
+      await cradle.integrations.recentAccounts(integration.id)
+    )._unsafeUnwrap();
+    expect(result).toEqual({
+      accounts: [{ id: "ann", handle: "latest", label: "latest" }],
+      windowDays: 30,
+      messageLimit: 500,
+    });
+    expect(JSON.stringify(result)).not.toContain("private");
+    await cradle.database
+      .insert(deskMessageTable)
+      .values(
+        Array.from({ length: 501 }, (_, index) =>
+          message(other.id, `other-${String(index)}`, "foreign"),
+        ),
+      );
+    expect(
+      (await cradle.integrations.recentAccounts(integration.id))._unsafeUnwrap()
+        .accounts,
+    ).toEqual([]);
+  });
 
   it("restricts manager tools to direct scope integrations and marked settings", async () => {
     const cradle = newProcess([settingsKind]);
@@ -950,7 +1037,6 @@ describe("IntegrationService", () => {
         name: "Helper",
         role: "",
         instructions: "",
-        tier: "medium",
         scopeId: team.id,
       })
     )._unsafeUnwrap();
@@ -1545,7 +1631,6 @@ describe("IntegrationService", () => {
           name,
           role: "",
           instructions: "",
-          tier: "medium",
           scopeId: team.id,
         })
       )._unsafeUnwrap();
@@ -1696,7 +1781,6 @@ describe("IntegrationService", () => {
             name: "Manager",
             role: "",
             instructions: "",
-            tier: "medium",
             scopeId: team.id,
           })
         )._unsafeUnwrap().id,
@@ -1780,7 +1864,6 @@ describe("IntegrationService", () => {
           name,
           role: "",
           instructions: "",
-          tier: "medium",
           scopeId,
         })
       )._unsafeUnwrap();
@@ -1876,7 +1959,6 @@ describe("IntegrationService", () => {
           name: "Fixer",
           role: "",
           instructions: "",
-          tier: "medium",
           objects: [{ kind: "fake", object: "pr-7" }],
         },
       },
@@ -1886,7 +1968,6 @@ describe("IntegrationService", () => {
           name: "Far",
           role: "",
           instructions: "",
-          tier: "medium",
           scope: team.slug,
           objects: [{ kind: "fake", object: "pr-8" }],
         },

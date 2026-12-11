@@ -16,7 +16,7 @@ Secrets are credentials, such as API tokens, that agents use in their commands. 
 - Every secret belongs to one **scope**. A key is unique within its scope. Two scopes can each have a secret with the same key.
 - An agent sees the secrets of its scope and the scopes above it. When two have the same key, the one in the nearest scope wins.
 - A secret can be granted only to agents in its scope or below.
-- In Settings, a scope filter shows the secrets of one scope only. Choose the scope of a new secret. **Move to scope** moves a secret and removes its grants to agents and triggers outside the new scope. The dialog lists those grants first.
+- In Settings, secrets are grouped by scope. Search by key or description, or filter to secrets that need a value. The scope filter includes child scopes, and a new secret defaults to the selected scope. **Move to scope** moves a secret and removes its grants to agents and triggers outside the new scope. The dialog lists those grants first.
 
 ## Agent tools
 

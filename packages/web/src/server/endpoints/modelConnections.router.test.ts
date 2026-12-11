@@ -73,6 +73,49 @@ describe("modelConnections router, endpoints", () => {
     await other.close();
   });
 
+  it.each([
+    0,
+    -1,
+    Number.NaN,
+    Number.POSITIVE_INFINITY,
+    Number.NEGATIVE_INFINITY,
+  ])(
+    "rejects capacity weight %s on every write input",
+    async (capacityWeight) => {
+      const saved = await save({
+        name: "Weighted",
+        baseUrl: endpoint.baseUrl,
+        capacityWeight: 1.5,
+      });
+      const id = saved.connections[0]?.id;
+      if (id === undefined) throw new Error("Missing connection");
+      await expect(
+        save({ name: "Invalid", baseUrl: endpoint.baseUrl, capacityWeight }),
+      ).rejects.toThrow();
+      await expect(
+        call(
+          router.saveProviderKey,
+          { kind: "google", name: "Invalid", key: "key", capacityWeight },
+          context(),
+        ),
+      ).rejects.toThrow();
+      await expect(
+        call(router.rename, { id, name: "Invalid", capacityWeight }, context()),
+      ).rejects.toThrow();
+      await expect(
+        call(
+          router.signIn,
+          { mode: "create", kind: "openai", name: "Invalid", capacityWeight },
+          context(),
+        ),
+      ).rejects.toThrow();
+      expect(
+        (await call(router.list, undefined, context())).connections[0]
+          ?.capacityWeight,
+      ).toBe(1.5);
+    },
+  );
+
   it("saves an endpoint without a key and lists it", async () => {
     const { connections } = await save({
       name: "Local",

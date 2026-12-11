@@ -138,8 +138,17 @@ describe("SubscriptionSignInService", () => {
     }
   }
 
-  async function signInNew(name: string, code: string) {
-    const run = await start({ mode: "create", kind: "anthropic", name });
+  async function signInNew(
+    name: string,
+    code: string,
+    capacityWeight?: number,
+  ) {
+    const run = await start({
+      mode: "create",
+      kind: "anthropic",
+      name,
+      ...(capacityWeight === undefined ? {} : { capacityWeight }),
+    });
     const promptId = await untilCode(run);
     expect(service().answer("user-1", run.flowId, promptId, code)).toBe(
       "accepted",
@@ -178,7 +187,7 @@ describe("SubscriptionSignInService", () => {
   });
 
   it("creates a connection with the pasted code", async () => {
-    const id = await signInNew("Work", "work");
+    const id = await signInNew("Work", "work", 2.5);
 
     const { connections: list } = await providers().list();
     expect(list).toEqual([
@@ -186,6 +195,7 @@ describe("SubscriptionSignInService", () => {
         id,
         kind: "anthropic",
         name: "Work",
+        capacityWeight: 2.5,
         status: "signedIn",
         credential: "oauth",
       }),
@@ -308,7 +318,7 @@ describe("SubscriptionSignInService", () => {
   });
 
   it("replaces only the credential of the connection signed in again", async () => {
-    const work = await signInNew("Work", "work");
+    const work = await signInNew("Work", "work", 5);
     const home = await signInNew("Home", "home");
 
     const run = await start({ mode: "replace", id: work });
@@ -318,6 +328,13 @@ describe("SubscriptionSignInService", () => {
     expect(await finish(run)).toEqual({ type: "done", id: work });
     expect(await storedAccess(work)).toBe("sk-ant-oat01-work2");
     expect(await storedAccess(home)).toBe("sk-ant-oat01-home");
+    const { connections } = await providers().list();
+    expect(connections.find((item) => item.id === work)?.capacityWeight).toBe(
+      5,
+    );
+    expect(connections.find((item) => item.id === home)?.capacityWeight).toBe(
+      1,
+    );
   });
 
   it("keeps the old credential when signing in again fails", async () => {

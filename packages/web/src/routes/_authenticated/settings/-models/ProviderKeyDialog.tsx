@@ -19,6 +19,7 @@ import {
   CONNECTION_NAME_MAX_LENGTH,
   type ModelConnectionDto,
   ModelConnectionName,
+  ModelConnectionCapacityWeight,
   ProviderKey,
   type ProviderKeyConnectionKind,
 } from "@/definitions/modelConnection.defn";
@@ -30,6 +31,12 @@ import { TestResult } from "./TestResult";
 
 function keyForm(editing: boolean) {
   return z.object({
+    capacityWeight: z
+      .string()
+      .refine(
+        (value) =>
+          ModelConnectionCapacityWeight.safeParse(Number(value)).success,
+      ),
     name: z
       .string()
       .refine((value) => ModelConnectionName.safeParse(value).success),
@@ -60,6 +67,8 @@ export function ProviderKeyDialog({
   const form = useForm<KeyFormValues>({
     resolver: zodResolver(keyForm(editing), {
       error: (issue) => {
+        if (issue.path?.[0] === "capacityWeight")
+          return t`Enter a positive, finite capacity weight.`;
         const max = CONNECTION_NAME_MAX_LENGTH;
         if (issue.path?.[0] === "name") {
           return t`Enter a name of 1 to ${max} characters.`;
@@ -70,7 +79,11 @@ export function ProviderKeyDialog({
           : t`Enter a shorter API key.`;
       },
     }),
-    defaultValues: { name: connection?.name ?? "", key: "" },
+    defaultValues: {
+      name: connection?.name ?? "",
+      key: "",
+      capacityWeight: String(connection?.capacityWeight ?? 1),
+    },
   });
   const { isDirty } = useFormState({ control: form.control });
 
@@ -79,7 +92,7 @@ export function ProviderKeyDialog({
       onSuccess: (data) => {
         queryClient.setQueryData(orpc.modelConnections.list.queryKey(), data);
         void queryClient.invalidateQueries({
-          queryKey: orpc.modelTiers.list.queryKey(),
+          queryKey: orpc.modelPools.list.queryKey(),
         });
         onClose();
       },
@@ -143,6 +156,7 @@ export function ProviderKeyDialog({
                 ...(connection === undefined ? {} : { id: connection.id }),
                 kind,
                 name: values.name.trim(),
+                capacityWeight: Number(values.capacityWeight),
                 ...(key === "" ? {} : { key }),
               });
             })(event);
@@ -153,6 +167,14 @@ export function ProviderKeyDialog({
             name="name"
             label={t`Name`}
             autoComplete="off"
+          />
+          <InputFormField
+            control={form.control}
+            name="capacityWeight"
+            label={t`Capacity weight`}
+            type="number"
+            inputMode="decimal"
+            description={t`Relative capacity. A weight of 5 handles about five times the active-agent load of a weight of 1.`}
           />
           <InputFormField
             control={form.control}

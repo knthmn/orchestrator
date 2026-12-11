@@ -1,10 +1,10 @@
 ---
-title: Model providers and tiers
-description: "Model connections in Settings > Model providers, Anthropic subscriptions through Claude Code, and the small, medium and large model tiers that agents use."
+title: Model providers and pools
+description: "Model connections in Settings > Model providers, Anthropic subscriptions through Claude Code, and the model pools that agents use."
 order: 3
 ---
 
-# Model providers and tiers
+# Model providers and pools
 
 Agents use the connections in Settings > Model providers (`/settings/models`). Each connection has its own name, credentials and model catalog. One supplier can have several connections, for example for several accounts.
 
@@ -45,13 +45,14 @@ Gemini subscriptions are not supported. Connections cannot set custom request he
 
 - Add **OpenAI Codex** to use models from the Codex catalog. Existing OpenAI connections keep their models and sign-in.
 - Choose browser sign-in or device code. For browser sign-in on a remote server, paste the full final `http://localhost:1455/auth/callback` URL into Settings even if the page fails to load. For device code, follow the verification link; the account must allow device-code sign-in.
-- A catalog entry does not guarantee access on every plan. Test the connection and select one of its models in Model tiers.
+- A catalog entry does not guarantee access on every plan. Test the connection and add one of its models to a model pool.
 
 ## Credentials
 
 - Credentials are stored encrypted in PostgreSQL with a key derived from `AUTH_SECRET`. After `AUTH_SECRET` changes, sign in again or re-enter each key.
 - The server ignores provider environment variables such as `ANTHROPIC_API_KEY` and `GEMINI_API_KEY`.
 - Credentials and model calls stay on the server and never reach agent machines.
+- Anthropic API continuation state is isolated per connection and resolved credential. Switching connections or rotating credentials sends full history instead of another account’s continuation reference. Closing the agent session releases its connection-specific state.
 
 ## Anthropic subscriptions
 
@@ -72,12 +73,27 @@ Anthropic subscription connections send requests through the Claude Code CLI (`c
 - **Updates:** every answer through Claude Code updates the windows from Anthropic's response. While the page is open it asks for fresh values every minute; the server then reads Anthropic's usage endpoint, at most every 3 minutes per connection, and waits longer when the endpoint asks it to.
 - **Codex updates:** quota uses window readings from Codex responses and the Codex usage endpoint. The regular ChatGPT connection and other providers do not show plan quota.
 
-## Model tiers
+## Model pools
 
-Agents ask for a tier, not a model. Under Model tiers on the same Settings page, pick a connection, one of its models and a thinking level for each of the `small`, `medium` and `large` tiers.
+Agents ask for a model pool, not a model. Pools are listed under Model pools on the same Settings page, and belong to the whole installation.
 
-- `medium` is required and cannot be cleared once set. `small` and `large` can be cleared.
-- A tier without a model, or whose model its endpoint no longer lists, fails every request. Tiers have no fallback: an empty `small` or `large` tier does not use `medium`.
-- Removing a connection removes it from every tier that uses it.
+- **Entries:** a pool has a name and up to 10 entries, with no order. An entry is a model, a thinking level, and either one connection or every connection of a supplier, such as **Any Anthropic connection**.
+- **Pairs:** the entries expand to pairs of a connection and a model; a pair that two entries name counts once. A connection must list the model and support the entry's thinking level.
+- **Choice:** each agent and each subagent picks one pair at its first model request and keeps it, so the provider's prompt cache stays warm.
+  - A pair is near its limit if a quota window applicable to its model is at least 90% used or exhausted. If any pair is not near its limit, leave near-limit pairs out of this choice. Otherwise retain them all, without waiting solely because of the threshold.
+  - Among the retained pairs, plan connections with supported quota adapters come first (see [Plan quota](#plan-quota)). Other connections, such as API keys, OpenAI-compatible endpoints and unsupported plans, enter the lottery only when no supported plan remains.
+  - Each connection gets tickets equal to its capacity weight multiplied by its remaining quota fraction, divided by `1 + 0.1 × active agents / normalized weight`. The normalized weight is the connection's weight divided by the average weight of distinct connections in this lottery. Draw a connection in proportion to its tickets, then pick one of its retained models uniformly. Extra model entries do not increase a connection's probability.
+  - Remaining quota comes from the longest connection-wide window. Equal-length windows use the smallest remaining fraction. Missing readings count as unused; windows whose reset time has passed count as unused. The picker uses stored readings and does not wait for a network pull. If every connection has zero tickets, use capacity weights discounted for load alone.
+  - Active agents are distinct agents and subagents that issued a model request on the connection in the preceding hour. Repeated requests count once. Activity on each connection counts separately and expires after an hour.
+  - A pick stays when quota, load or capacity weights change. These rules select a new pick; they do not switch after a failed request.
+- **Capacity weight:** set a positive relative weight in each connection's add or edit dialog, default 1. Decimals are allowed. At equal quota and proportional load, weights 1, 5 and 10 give probabilities in a 1:5:10 ratio. Scaling all weights equally changes nothing. Weights are not spending limits or concurrency caps, and random draws do not guarantee an exact split for a small batch.
+- **Picking again:** an agent picks again when it moves to another pool, or when its pair leaves the pool, for example because the entry or the connection was removed.
+- **No available model:** a pool with no pair fails every request, and the Model pools section marks it "No available model".
+- **Limits:** agents use the smallest context window and output limit among a pool's pairs, so compaction works whatever pair they picked.
+- A pair that two entries name with different thinking levels uses the highest level.
+- **Default:** one pool is the default. New agents and the first agent of a new installation use it. A new installation starts with an empty pool named "Default". Use **Make default** in a pool's menu to choose another.
+- **Delete:** the default pool and pools that agents use cannot be deleted. Move the agents to another pool first.
+- **Rename:** agents refer to a pool by its ID, so a rename keeps them on it. Agent tools take the pool's name.
+- **Connections:** removing a connection removes the entries that name it. Supplier entries stay. A pool can be left with no entries.
 - A change applies from the next model request, in running sessions too.
 - Assistant messages record the connection and model that answered.

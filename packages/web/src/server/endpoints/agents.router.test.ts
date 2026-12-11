@@ -35,7 +35,7 @@ describe("agents router", () => {
   it("creates, lists, updates, archives and revives agents", async () => {
     const created = await call(
       router.create,
-      { name: "Web Dev", role: "Builds", instructions: "", tier: "small" },
+      { name: "Web Dev", role: "Builds", instructions: "" },
       context(),
     );
     const updated = await call(
@@ -71,7 +71,7 @@ describe("agents router", () => {
     const { cradle } = getContainer();
     const busy = await call(
       router.create,
-      { name: "Busy", role: "", instructions: "", tier: "small" },
+      { name: "Busy", role: "", instructions: "" },
       context(),
     );
     (cradle.runner as TestLocalRunner).statuses.set(busy.id, {
@@ -100,10 +100,10 @@ describe("agents router", () => {
     });
   });
 
-  it("reports a taken name and refuses to archive a default agent", async () => {
+  it("reports a taken name or missing pool and refuses to archive a default agent", async () => {
     await call(
       router.create,
-      { name: "Twin", role: "", instructions: "", tier: "medium" },
+      { name: "Twin", role: "", instructions: "" },
       context(),
     );
     const lead = await rootDefaultAgent(getContainer().cradle);
@@ -111,10 +111,21 @@ describe("agents router", () => {
     await expect(
       call(
         router.create,
-        { name: "twin", role: "", instructions: "", tier: "medium" },
+        { name: "twin", role: "", instructions: "" },
         context(),
       ),
     ).rejects.toMatchObject({ code: "NAME_TAKEN" });
+    const missingPool = "00000000-0000-4000-8000-0000000000ff";
+    await expect(
+      call(
+        router.create,
+        { name: "Lost", role: "", instructions: "", poolId: missingPool },
+        context(),
+      ),
+    ).rejects.toMatchObject({ code: "POOL_NOT_FOUND" });
+    await expect(
+      call(router.update, { agentId: lead.id, poolId: missingPool }, context()),
+    ).rejects.toMatchObject({ code: "POOL_NOT_FOUND" });
     await expect(
       call(router.archive, { agentId: lead.id }, context()),
     ).rejects.toMatchObject({

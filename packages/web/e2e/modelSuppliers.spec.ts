@@ -111,16 +111,22 @@ test.describe("Named model suppliers", () => {
     await expect(dialog).toBeHidden();
     await expect(row).toContainText("API key stored");
 
-    const tier = page.getByRole("button", { name: "Change the Medium tier" });
-    await tier.click();
-    await chooseOption(page, dialog.getByLabel("Connection"), name);
-    await dialog.getByLabel("Model", { exact: true }).click();
+    const poolName = `Pool ${name}`;
+    await page.getByRole("button", { name: "New pool" }).click();
+    await dialog.getByLabel("Name").fill(poolName);
+    await dialog.getByRole("button", { name: "Add model" }).click();
+    await chooseOption(page, dialog.getByLabel("Connection of model 1"), name);
+    await dialog.getByLabel("Model 1", { exact: true }).click();
     const option = page.getByRole("option").first();
     await expect(option).not.toHaveText("");
     await option.click();
-    await dialog.getByRole("button", { name: "Save tier" }).click();
+    await dialog.getByRole("button", { name: "Save pool" }).click();
     await expect(dialog).toBeHidden();
-    await expect(tier).toHaveAccessibleDescription(new RegExp(name));
+    const poolRow = page
+      .getByRole("region", { name: "Model pools" })
+      .getByRole("row")
+      .filter({ hasText: poolName });
+    await expect(poolRow).toContainText(name);
 
     await row.getByRole("button", { name: `Actions for ${name}` }).click();
     await page.getByRole("menuitem", { name: "Remove", exact: true }).click();
@@ -128,7 +134,7 @@ test.describe("Named model suppliers", () => {
       .getByRole("button", { name: "Remove connection", exact: true })
       .click();
     await expect(row).toHaveCount(0);
-    await expect(tier).toHaveAccessibleDescription("Not set");
+    await expect(poolRow).toContainText("No models");
   });
 
   test("shows native Anthropic API billing without a CLI requirement", async ({

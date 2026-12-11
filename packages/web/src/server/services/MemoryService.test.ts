@@ -23,8 +23,8 @@ describe("MemoryService", () => {
       name: "Web Dev",
       role: "",
       instructions: "",
-      tier: "medium",
       deskSessionId: randomUUID(),
+      poolId: await getContainer().cradle.modelPools.defaultPoolId(),
       scopeId: (await getContainer().cradle.scopes.root()).id,
     });
     await database.insert(userTable).values({
@@ -171,8 +171,8 @@ describe("MemoryService", () => {
       name: "Temp",
       role: "",
       instructions: "",
-      tier: "small",
       deskSessionId: randomUUID(),
+      poolId: await getContainer().cradle.modelPools.defaultPoolId(),
       scopeId: (await getContainer().cradle.scopes.root()).id,
     });
     const added = await add(

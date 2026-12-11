@@ -25,6 +25,7 @@ import {
   durableEntryTable,
   durableSessionTable,
 } from "@/server/database/durable.schema";
+import { modelConnectionActivityTable } from "@/server/database/models.schema";
 import type { TestLocalRunner } from "@/server/machines/testLocalRunner";
 import { AgentSessionService } from "@/server/services/AgentSessionService";
 import {
@@ -37,7 +38,7 @@ import {
   lastToolResult,
   lastUserText,
   startFakeEndpoint,
-  useEndpointAsMediumTier,
+  useEndpointAsPool,
 } from "@/server/testFakeEndpoint";
 import { useTestDependencies } from "@/server/testUtils";
 
@@ -113,7 +114,7 @@ describe("AgentSessionService", () => {
     const service = new AgentSessionService({
       database: cradle.database,
       logger: cradle.logger,
-      modelTiers: cradle.modelTiers,
+      modelPools: cradle.modelPools,
       runner: cradle.runner,
       agentExtensions: cradle.agentExtensions,
       durableStorage,
@@ -163,7 +164,7 @@ describe("AgentSessionService", () => {
   });
 
   describe("with a medium model", () => {
-    beforeAll(() => useEndpointAsMediumTier(getContainer().cradle, endpoint));
+    beforeAll(() => useEndpointAsPool(getContainer().cradle, endpoint));
 
     it("reports whether a desk works, and when its last run ran", async () => {
       const service = newService();
@@ -589,6 +590,16 @@ describe("AgentSessionService", () => {
         ]);
         const answer = (await ask(other, "bash: cat shared.txt")).join("");
         expect(answer).toContain("No such file");
+        const activity = await getContainer()
+          .resolve("database")
+          .select()
+          .from(modelConnectionActivityTable);
+        expect(
+          activity.filter((row) => row.sessionKey === "agent:agent-b"),
+        ).toHaveLength(1);
+        expect(
+          activity.filter((row) => row.sessionKey === "agent:agent-c"),
+        ).toHaveLength(1);
       });
 
       it("refuses an owner that is not a safe folder name", async () => {
@@ -606,7 +617,7 @@ describe("AgentSessionService", () => {
             content: "bash: echo one >> log.txt ;; bash: echo two >> log.txt",
           })
         )._unsafeUnwrap();
-        await expect.poll(() => held.requests).toBe(1);
+        await expect.poll(() => held.requests, { timeout: 10_000 }).toBe(1);
 
         await before.close();
         const after = newService();

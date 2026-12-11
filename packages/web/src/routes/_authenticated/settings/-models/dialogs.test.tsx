@@ -25,7 +25,7 @@ const fake = vi.hoisted(() => ({
       signIn: vi.fn(),
       answerSignIn: vi.fn(),
     },
-    modelTiers: { list: vi.fn(), set: vi.fn() },
+    modelPools: { list: vi.fn() },
   },
 }));
 
@@ -43,6 +43,7 @@ const endpoint: ModelConnectionDto = {
   id: "conn-local0000000",
   kind: "endpoint",
   name: "Local",
+  capacityWeight: 1,
   status: "keyStored",
   credential: "apiKey",
   endpoint: {
@@ -109,6 +110,7 @@ describe("EndpointDialog", () => {
       baseUrl: "http://127.0.0.1:11434/v1/",
     });
     expect(api.saveEndpoint.mock.calls[0]?.[0]).toEqual({
+      capacityWeight: 1,
       name: "Local",
       baseUrl: "http://127.0.0.1:11434/v1/",
       models: [
@@ -209,6 +211,63 @@ describe("EndpointDialog", () => {
 });
 
 describe("SubscriptionDialog", () => {
+  it("saves name and decimal capacity together without replacing authentication", async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    const connection: ModelConnectionDto = {
+      id: "conn-work00000000",
+      name: "Work",
+      kind: "anthropic",
+      capacityWeight: 5,
+      status: "signedIn",
+      credential: "oauth",
+      endpoint: null,
+      models: [],
+    };
+    const data = {
+      connections: [connection],
+      claudeCode: { found: true, version: "2" },
+    };
+    api.list.mockResolvedValue(data);
+    api.rename.mockResolvedValue(data);
+    const queryClient = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false },
+        mutations: { retry: false },
+      },
+    });
+    const { orpc } = await import("@/lib/orpc");
+    queryClient.setQueryData(orpc.modelConnections.list.queryKey(), data);
+    render(
+      <QueryClientProvider client={queryClient}>
+        <ComponentTestingProvider>
+          <SubscriptionDialog
+            kind="anthropic"
+            connectionId={connection.id}
+            onClose={onClose}
+          />
+        </ComponentTestingProvider>
+      </QueryClientProvider>,
+    );
+    await screen.findByDisplayValue("Work");
+    expect(screen.getByLabelText("Capacity weight")).toHaveValue(5);
+    expect(
+      screen.getByLabelText("Capacity weight"),
+    ).toHaveAccessibleDescription(/Relative capacity/);
+    await user.clear(screen.getByLabelText("Capacity weight"));
+    await user.type(screen.getByLabelText("Capacity weight"), "2.5");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => {
+      expect(onClose).toHaveBeenCalled();
+    });
+    expect(api.rename.mock.calls[0]?.[0]).toEqual({
+      id: connection.id,
+      name: "Work",
+      capacityWeight: 2.5,
+    });
+    expect(api.signIn).not.toHaveBeenCalled();
+  });
+
   it("signs in with the pasted code and then offers a test", async () => {
     const user = userEvent.setup();
     let answered: (() => void) | undefined;
@@ -265,6 +324,7 @@ describe("SubscriptionDialog", () => {
 
     expect(await screen.findByText(/Signed in\./)).toBeInTheDocument();
     expect(api.signIn.mock.calls[0]?.[0]).toEqual({
+      capacityWeight: 1,
       mode: "create",
       kind: "anthropic",
       name: "Work",

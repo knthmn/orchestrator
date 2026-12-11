@@ -3,6 +3,28 @@ import * as z from "zod";
 export const SCOPE_NAME_MAX_LENGTH = 60;
 export const SCOPE_INSTRUCTIONS_MAX_LENGTH = 4000;
 
+export const SCOPE_COLORS = [
+  "gray",
+  "violet",
+  "pink",
+  "teal",
+  "olive",
+  "sand",
+] as const;
+export const ScopeColor = z.enum(SCOPE_COLORS);
+export type ScopeColor = z.infer<typeof ScopeColor>;
+
+export function nextScopeColor(used: readonly ScopeColor[]): ScopeColor {
+  const counts = new Map<ScopeColor, number>(
+    SCOPE_COLORS.map((color) => [color, 0]),
+  );
+  for (const color of used) counts.set(color, (counts.get(color) ?? 0) + 1);
+  const choices = SCOPE_COLORS.filter((color) => color !== "gray");
+  return choices.reduce((best, color) =>
+    (counts.get(color) ?? 0) < (counts.get(best) ?? 0) ? color : best,
+  );
+}
+
 export const ScopeId = z.uuid();
 export type ScopeId = z.infer<typeof ScopeId>;
 
@@ -18,6 +40,7 @@ export const ScopeDto = z.object({
   parentId: ScopeId.nullable(),
   slug: z.string(),
   name: z.string(),
+  color: ScopeColor,
   instructions: z.string(),
   defaultAgentId: z.uuid().nullable(),
   createdAt: z.date(),
@@ -33,11 +56,15 @@ export type ScopeRef = z.infer<typeof ScopeRef>;
 export const ScopeCreateInput = z.object({
   parentId: ScopeId,
   name: ScopeName,
+  color: ScopeColor.optional(),
 });
 export type ScopeCreateInput = z.infer<typeof ScopeCreateInput>;
 
-export const ScopeRenameInput = ScopeRef.extend({ name: ScopeName });
-export type ScopeRenameInput = z.infer<typeof ScopeRenameInput>;
+export const ScopeUpdateInput = ScopeRef.extend({
+  name: ScopeName.optional(),
+  color: ScopeColor.optional(),
+});
+export type ScopeUpdateInput = z.infer<typeof ScopeUpdateInput>;
 
 export const ScopeInstructions = z
   .string()

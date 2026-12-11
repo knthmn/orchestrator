@@ -269,6 +269,72 @@ describe("Claude Code replay frames", () => {
     ]);
   });
 
+  it("replays a desk where quiet replies left empty answers, as the quiet-reply prompt produces them", () => {
+    const quiet = withCarrier(
+      assistant([
+        {
+          type: "thinking",
+          thinking: "Nobody needs a reply.",
+          thinkingSignature: "sig",
+        },
+        { type: "text", text: "(no content)" },
+      ]),
+      [
+        {
+          type: "thinking",
+          thinking: "Nobody needs a reply.",
+          signature: "sig",
+        },
+        { type: "text", text: "(no content)" },
+      ],
+      "(no content)",
+    );
+    const frames = prepareFrames([
+      user("[message m1 from Lead (#9a058e), 2026-12-10 12:00 UTC] status?"),
+      assistant([{ type: "text", text: "Working on it." }]),
+      user(
+        "[message m2 from trigger ci-watch, 2026-12-10 12:05 UTC] CI passed",
+      ),
+      quiet,
+      user(
+        "[message m3 from Lead (#9a058e), 2026-12-10 12:10 UTC] FYI, merged",
+      ),
+      quiet,
+      user("[message m4 from Ann, 2026-12-10 12:15 UTC] done?"),
+    ]);
+    const wire = {
+      messages: [
+        { role: "user", content: [{ type: "text", text: "m1" }] },
+        {
+          role: "assistant",
+          content: [{ type: "text", text: "Working on it." }],
+        },
+        {
+          role: "user",
+          content: [
+            { type: "text", text: "m2" },
+            { type: "text", text: "m3" },
+            { type: "text", text: "m4" },
+          ],
+        },
+      ],
+    };
+
+    expect(frames.map((frame) => frame.type)).toEqual([
+      "user",
+      "assistant",
+      "user",
+    ]);
+    const rewritten = JSON.parse(
+      rewriteInitialRequest(
+        Buffer.from(JSON.stringify(wire)),
+        frames,
+        undefined,
+      ).toString("utf8"),
+    ) as typeof wire;
+    expect(rewritten.messages.at(-1)?.content).toHaveLength(3);
+  });
+
   it("counts only replayed answers when it places tool changes", () => {
     const tool = (name: string) => ({
       name,

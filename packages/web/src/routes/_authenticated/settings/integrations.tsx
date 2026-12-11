@@ -6,15 +6,12 @@ import { PlusIcon } from "lucide-react";
 import { useRef, useState } from "react";
 import * as z from "zod";
 
-import { ScopeFilter } from "@/components/scope/ScopeFilter";
+import type { BreadcrumbRendererProps } from "@/components/page/Breadcrumbs";
+import { ErrorState, SkeletonRows } from "@/components/page/ListStates";
+import { ListToolbar } from "@/components/page/ListToolbar";
+import { PageHeader } from "@/components/page/Page";
 import { Button } from "@/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
+import { ScopePicker } from "@/components/ui/scope-picker";
 import type { IntegrationDto } from "@/definitions/integration.defn";
 import { getI18n } from "@/lib/lingui";
 import { orpc } from "@/lib/orpc";
@@ -33,6 +30,13 @@ type OpenDialog =
 
 export const Route = createFileRoute("/_authenticated/settings/integrations")({
   component: IntegrationsPage,
+  staticData: {
+    Breadcrumb: ({ render }: BreadcrumbRendererProps) =>
+      render({
+        label: <Trans>Integrations</Trans>,
+        linkOptions: { to: "/settings/integrations" },
+      }),
+  },
   validateSearch: z.object({ scope: z.string().optional().catch(undefined) }),
   head: () => ({ meta: [{ title: getI18n()._(msg`Integrations`) }] }),
 });
@@ -57,6 +61,7 @@ function IntegrationsPage() {
   const dialogProps = {
     kinds: kinds.data?.kinds ?? [],
     scopes: scopeList,
+    defaultScopeId: filterScope?.id,
     secrets: secrets.data?.secrets ?? [],
     onSaved: (name: string) => {
       setNotice(t`Saved the ${name} integration.`);
@@ -65,62 +70,71 @@ function IntegrationsPage() {
   };
 
   return (
-    <Card>
-      <CardHeader className="flex flex-wrap items-start justify-between gap-4">
-        <div className="space-y-1">
-          <CardTitle>
-            <h2>
-              <Trans>Integrations</Trans>
-            </h2>
-          </CardTitle>
-          <CardDescription>
-            <Trans>
-              An integration connects a scope to an outside service with one
-              credential. Agents use the integration of their scope or the
-              nearest scope above. An event from the service wakes the agent
-              that owns its object, or else the default agent of the scope, and
-              posts carry the name of the sending agent.
-            </Trans>
-          </CardDescription>
-        </div>
-        <Button
-          ref={newButtonRef}
-          disabled={
-            !kinds.isSuccess ||
-            !scopes.isSuccess ||
-            !secrets.isSuccess ||
-            kinds.data.kinds.length === 0
-          }
-          onClick={() => {
-            setNotice("");
-            setDialog({ kind: "new" });
-          }}
-        >
-          <PlusIcon aria-hidden />
-          <Trans>New integration</Trans>
-        </Button>
-      </CardHeader>
-      <CardContent className="space-y-4">
+    <>
+      <PageHeader
+        title={<Trans>Integrations</Trans>}
+        actions={
+          <Button
+            ref={newButtonRef}
+            disabled={
+              !kinds.isSuccess ||
+              !scopes.isSuccess ||
+              !secrets.isSuccess ||
+              kinds.data.kinds.length === 0
+            }
+            onClick={() => {
+              setNotice("");
+              setDialog({ kind: "new" });
+            }}
+          >
+            <PlusIcon aria-hidden />
+            <Trans>New integration</Trans>
+          </Button>
+        }
+      />
+      <div className="mt-6 space-y-4">
         <p role="status" className="sr-only">
           {notice}
         </p>
-        <ScopeFilter
-          scopes={scopeList}
-          value={search.scope}
-          onValueChange={(scope) => {
-            void navigate({ search: scope === undefined ? {} : { scope } });
-          }}
-        />
-        {integrations.isPending || scopes.isPending || identities.isPending ? (
-          <p role="status" className="text-sm text-muted-foreground">
-            <Trans>Loading integrations…</Trans>
-          </p>
-        ) : integrations.isError || scopes.isError || identities.isError ? (
-          <p role="alert" className="text-sm text-destructive">
-            <Trans>
-              The integrations could not be loaded. Reload the page.
-            </Trans>
-          </p>
+        <ListToolbar>
+          <ScopePicker
+            scopes={scopeList}
+            value={filterScope?.id ?? null}
+            variant="filter"
+            onValueChange={(scopeId) => {
+              const scope = scopeList.find((item) => item.id === scopeId)?.slug;
+              void navigate({ search: scope === undefined ? {} : { scope } });
+            }}
+          />
+        </ListToolbar>
+        {integrations.isPending ||
+        scopes.isPending ||
+        identities.isPending ||
+        kinds.isPending ||
+        secrets.isPending ? (
+          <SkeletonRows label={t`Loading integrations…`} />
+        ) : integrations.isError ||
+          scopes.isError ||
+          identities.isError ||
+          kinds.isError ||
+          secrets.isError ? (
+          <ErrorState
+            message={<Trans>Integrations could not be loaded.</Trans>}
+            isRetrying={
+              integrations.isFetching ||
+              scopes.isFetching ||
+              identities.isFetching ||
+              kinds.isFetching ||
+              secrets.isFetching
+            }
+            onRetry={() => {
+              void integrations.refetch();
+              void scopes.refetch();
+              void identities.refetch();
+              void kinds.refetch();
+              void secrets.refetch();
+            }}
+          />
         ) : (
           <IntegrationList
             integrations={integrations.data.integrations}
@@ -135,7 +149,8 @@ function IntegrationsPage() {
             }}
           />
         )}
-      </CardContent>
+      </div>
+
       {dialog?.kind === "new" ? <IntegrationDialog {...dialogProps} /> : null}
       {dialog?.kind === "edit" ? (
         <IntegrationDialog
@@ -162,6 +177,6 @@ function IntegrationsPage() {
           }}
         />
       ) : null}
-    </Card>
+    </>
   );
 }

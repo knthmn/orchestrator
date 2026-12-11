@@ -3,6 +3,7 @@ import { isDefinedError } from "@orpc/client";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useId, useState } from "react";
 
+import { ErrorState } from "@/components/page/ListStates";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -13,11 +14,10 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Field, FieldError, FieldLabel } from "@/components/ui/field";
-import { OptionSelect } from "@/components/ui/option-select";
+import { ScopePicker } from "@/components/ui/scope-picker";
 import type { ScopeDto } from "@/definitions/scope.defn";
 import type { SkillDto } from "@/definitions/skill.defn";
 import { orpc } from "@/lib/orpc";
-import { scopeOptionLabel, scopeTree } from "@/lib/scopeTree";
 
 export function MoveSkillDialog({
   skill,
@@ -64,9 +64,8 @@ export function MoveSkillDialog({
           <DialogTitle>{t`Move ${name}`}</DialogTitle>
           <DialogDescription>
             <Trans>
-              Agents of the new scope and the scopes below it see the skill.
-              Only agents of that scope can change it. Running machines see the
-              move at once.
+              Agents in the new scope and below see the skill. Agents in that
+              scope and managers of that scope can edit the skill.
             </Trans>
           </DialogDescription>
         </DialogHeader>
@@ -76,6 +75,7 @@ export function MoveSkillDialog({
           noValidate
           onSubmit={(event) => {
             event.preventDefault();
+            if (move.isPending) return;
             if (scopeId === skill.scope.id) {
               setUnchanged(true);
               return;
@@ -83,20 +83,18 @@ export function MoveSkillDialog({
             move.mutate({ scope: skill.scope.slug, name: skill.name, scopeId });
           }}
         >
-          <Field data-invalid={unchanged}>
+          <Field data-invalid={unchanged || nameTaken}>
             <FieldLabel htmlFor={ids.select}>
               <Trans>Scope</Trans>
             </FieldLabel>
-            <OptionSelect
+            <ScopePicker
               id={ids.select}
               value={scopeId}
-              aria-invalid={unchanged}
-              aria-describedby={unchanged ? ids.error : undefined}
-              options={scopeTree(scopes).map((node) => ({
-                value: node.scope.id,
-                label: scopeOptionLabel(node),
-              }))}
+              aria-invalid={unchanged || nameTaken}
+              aria-describedby={unchanged || nameTaken ? ids.error : undefined}
+              scopes={scopes}
               onValueChange={(value) => {
+                if (value === null) return;
                 setScopeId(value);
                 setUnchanged(false);
                 move.reset();
@@ -109,6 +107,14 @@ export function MoveSkillDialog({
                 </Trans>
               </FieldError>
             ) : null}
+            {nameTaken ? (
+              <FieldError id={ids.error}>
+                <Trans>
+                  That scope already has a skill with this name. Choose another
+                  scope.
+                </Trans>
+              </FieldError>
+            ) : null}
           </Field>
           {discardsEdits ? (
             <p id={ids.warning} className="text-sm text-destructive">
@@ -118,17 +124,19 @@ export function MoveSkillDialog({
               </Trans>
             </p>
           ) : null}
-          {move.isError ? (
-            <p role="alert" className="text-sm text-destructive">
-              {nameTaken ? (
-                <Trans>
-                  That scope already has a skill with this name. Choose another
-                  scope.
-                </Trans>
-              ) : (
-                <Trans>The skill could not be moved. Try again.</Trans>
-              )}
-            </p>
+          {move.isError && !nameTaken ? (
+            <ErrorState
+              message={t`The skill could not be moved.`}
+              onRetry={() => {
+                if (!move.isPending)
+                  move.mutate({
+                    scope: skill.scope.slug,
+                    name: skill.name,
+                    scopeId,
+                  });
+              }}
+              isRetrying={move.isPending}
+            />
           ) : null}
         </form>
         <DialogFooter>

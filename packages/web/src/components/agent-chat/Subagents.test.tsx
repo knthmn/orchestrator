@@ -8,9 +8,11 @@ import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { ComponentTestingProvider } from "@/components/testUtils";
 import type { DeskUpdate } from "@/definitions/desk.defn";
 import type { SubagentDto } from "@/definitions/subagent.defn";
+import { POOL_IDS, TEST_POOLS } from "@/testModelPools";
 
 const fake = vi.hoisted(() => ({
   client: {
+    modelPools: { list: vi.fn() },
     desks: {
       subagents: vi.fn(),
       subagentUpdates: vi.fn(),
@@ -59,6 +61,7 @@ vi.mock("@tanstack/react-router", () => ({
 
 const { SubagentList, SubagentTranscript, SubagentUnavailable } =
   await import("./Subagents");
+const { orpc } = await import("@/lib/orpc");
 
 const AGENT_ID = "6f9619ff-8b86-4011-b42d-00c04fc964ff";
 
@@ -66,7 +69,7 @@ const subagent = (overrides: Partial<SubagentDto>): SubagentDto => ({
   conversationId: 2,
   parentConversationId: 1,
   name: "reviewer",
-  tier: "small",
+  poolId: POOL_IDS.small,
   tools: ["read"],
   task: "Review the change",
   status: "working",
@@ -98,6 +101,12 @@ function renderWithClient(children: ReactNode) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
+  queryClient.setQueryDefaults(orpc.modelPools.list.queryKey(), {
+    staleTime: Infinity,
+  });
+  queryClient.setQueryData(orpc.modelPools.list.queryKey(), {
+    pools: TEST_POOLS,
+  });
   return render(
     <QueryClientProvider client={queryClient}>
       <ComponentTestingProvider>{children}</ComponentTestingProvider>
@@ -106,6 +115,21 @@ function renderWithClient(children: ReactNode) {
 }
 
 describe("SubagentList", () => {
+  it("marks failed subagents without changing transcript navigation", () => {
+    renderWithClient(
+      <SubagentList
+        agentName="Lead"
+        subagents={[subagent({ status: "failed" })]}
+        selected={undefined}
+      />,
+    );
+    expect(screen.getByText("Failed")).toHaveClass("text-failed");
+    expect(screen.getByRole("link", { name: /^reviewer/ })).toHaveAttribute(
+      "href",
+      "/?subagent=2",
+    );
+  });
+
   it("lists subagents under the one that started them, with status and links", () => {
     renderWithClient(
       <SubagentList
@@ -118,7 +142,7 @@ describe("SubagentList", () => {
             name: "helper",
             status: "idle",
             task: "Check the tests",
-            tier: null,
+            poolId: null,
           }),
           subagent({}),
         ]}
@@ -133,7 +157,8 @@ describe("SubagentList", () => {
     expect(reviewer).toHaveTextContent("reviewer");
     expect(reviewer).toHaveTextContent("Working");
     expect(reviewer).toHaveTextContent("Review the change");
-    expect(reviewer).toHaveTextContent("Started by Lead · Small tier");
+    expect(reviewer).toHaveTextContent("Started by Lead");
+    expect(reviewer).toHaveTextContent("Pool: Small");
     expect(reviewer).toHaveAttribute("href", "/?subagent=2");
     expect(reviewer).not.toHaveAttribute("aria-current");
     expect(helper).toHaveTextContent("helper");
@@ -179,7 +204,7 @@ describe("SubagentTranscript", () => {
     );
 
     expect(screen.getByRole("heading", { name: "reviewer" })).toBeVisible();
-    expect(screen.getByText("Started by Lead · Small tier")).toBeVisible();
+    expect(screen.getByText("Started by Lead")).toBeVisible();
     expect(
       screen.getByRole("link", { name: "Return to main agent" }),
     ).toHaveAttribute("href", "/");
@@ -188,7 +213,7 @@ describe("SubagentTranscript", () => {
     });
     expect(within(list).getByText("Review the change")).toBeVisible();
     expect(screen.getByRole("status", { name: "" })).toHaveTextContent(
-      "Working on an answer",
+      "Working",
     );
     expect(screen.queryByLabelText("Your message")).toBeNull();
 
@@ -203,7 +228,7 @@ describe("SubagentTranscript", () => {
     });
   });
 
-  it("explains a subagent whose tier has no model", async () => {
+  it("explains a subagent whose pool has no available model", async () => {
     fake.client.desks.subagentUpdates.mockImplementation(() =>
       Promise.resolve(
         transcript([], true, [
@@ -232,7 +257,7 @@ describe("SubagentTranscript", () => {
 
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent(
-      "No answer: the subagent’s model tier has no model.",
+      "No answer: the subagent’s model pool has no available model.",
     );
     expect(alert).not.toHaveTextContent("send the message again");
   });
@@ -252,9 +277,7 @@ describe("SubagentTranscript", () => {
     );
 
     expect(await screen.findByText("No messages yet.")).toBeVisible();
-    expect(
-      screen.getByText("Started by subagent reviewer · Small tier"),
-    ).toBeVisible();
+    expect(screen.getByText("Started by subagent reviewer")).toBeVisible();
     expect(screen.queryByRole("button", { name: "Stop subagent" })).toBeNull();
   });
 
@@ -302,7 +325,13 @@ describe("SubagentTranscript", () => {
 
 describe("SubagentUnavailable", () => {
   it("offers the way back for a subagent that is gone", () => {
-    renderWithClient(<SubagentUnavailable reason="missing" />);
+    renderWithClient(
+      <SubagentUnavailable
+        reason="missing"
+        onRetry={() => {}}
+        isRetrying={false}
+      />,
+    );
 
     expect(screen.getByText("This subagent no longer exists.")).toBeVisible();
     expect(

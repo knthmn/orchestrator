@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 
+import { ErrorState, SkeletonRows } from "@/components/page/ListStates";
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -181,18 +182,24 @@ export function DeleteScopeDialog({
               </Trans>
             ) : known ? (
               <Trans>The scope is empty. Deleting it cannot be undone.</Trans>
-            ) : contents.isError ? null : (
-              <Trans>Checking what the scope holds…</Trans>
-            )}
+            ) : null}
           </AlertDialogDescription>
         </AlertDialogHeader>
         {contents.isError ? (
-          <p role="alert" className="text-sm text-destructive">
-            <Trans>
-              The contents of the scope could not be loaded. Only an empty scope
-              can be deleted.
-            </Trans>
-          </p>
+          <ErrorState
+            message={
+              <Trans>
+                The contents of the scope could not be loaded. Only an empty
+                scope can be deleted.
+              </Trans>
+            }
+            onRetry={() => {
+              void contents.refetch();
+            }}
+            isRetrying={contents.isFetching}
+          />
+        ) : !known ? (
+          <SkeletonRows label={t`Checking what the scope holds`} rows={2} />
         ) : null}
         {blocked ? (
           <ul className="space-y-1 text-sm">
@@ -205,17 +212,26 @@ export function DeleteScopeDialog({
           </ul>
         ) : null}
         {remove.isError ? (
-          <p role="alert" className="text-sm text-destructive">
-            {notEmpty ? (
-              <Trans>
-                The scope is not empty. Move its agents, secrets, skills and
-                memory entries, delete its triggers and integrations, and delete
-                the scopes below it first.
-              </Trans>
-            ) : (
-              <Trans>It could not be deleted. Try again.</Trans>
-            )}
-          </p>
+          <ErrorState
+            onRetry={() => {
+              if (notEmpty) {
+                void contents.refetch();
+                remove.reset();
+              } else remove.mutate({ scopeId: scope.id });
+            }}
+            isRetrying={contents.isFetching || remove.isPending}
+            message={
+              notEmpty ? (
+                <Trans>
+                  The scope is not empty. Move its agents, secrets, skills and
+                  memory entries, delete its triggers and integrations, and
+                  delete the scopes below it first.
+                </Trans>
+              ) : (
+                <Trans>The scope could not be deleted.</Trans>
+              )
+            }
+          />
         ) : null}
         <AlertDialogFooter>
           <AlertDialogCancel>

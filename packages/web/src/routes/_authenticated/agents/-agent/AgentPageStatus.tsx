@@ -1,24 +1,34 @@
-import { Trans } from "@lingui/react/macro";
+import { Trans, useLingui } from "@lingui/react/macro";
 import { Link } from "@tanstack/react-router";
 
+import { ErrorState, SkeletonRows } from "@/components/page/ListStates";
 import { Page } from "@/components/page/Page";
 
-export function AgentPageStatus({ failed }: { failed: boolean }) {
+export function AgentPageStatus({
+  failed,
+  onRetry,
+  isRetrying,
+}: {
+  failed: boolean;
+  onRetry: () => void;
+  isRetrying: boolean;
+}) {
+  const { t } = useLingui();
   return (
-    <Page className="text-sm text-muted-foreground">
+    <Page>
       {failed ? (
-        <p role="alert">
-          <Trans>
-            This agent could not be loaded. It may not exist.{" "}
-            <Link to="/agents" className="underline">
-              Show all agents
-            </Link>
-          </Trans>
-        </p>
+        <>
+          <ErrorState
+            message={t`This agent could not be loaded.`}
+            onRetry={onRetry}
+            isRetrying={isRetrying}
+          />
+          <Link to="/agents" className="text-sm underline">
+            <Trans>Show all agents</Trans>
+          </Link>
+        </>
       ) : (
-        <p role="status">
-          <Trans>Loading the agent</Trans>
-        </p>
+        <SkeletonRows rows={4} label={t`Loading the agent`} />
       )}
     </Page>
   );

@@ -33,7 +33,7 @@ Not copied: `index.ts` and `provider.ts` (pi coding agent glue) and the tests.
 - `model-catalog.ts`: the fallback catalog is the model list Claude Code 2.1.309 reports, so model IDs saved earlier keep resolving.
 - `billing.ts`, `inert-mcp.ts`, `claude-cli.ts`: texts no longer name Pi.
 - `turn-relay.ts`, `claude-cli.ts`, `stream.ts`: the relay keeps the `anthropic-ratelimit-unified-*` headers of the last upstream response, `runClaudeRequest` passes them to the new `onQuotaHeaders` option, also when the turn fails, and `streamClaudeCode()` stores them in a `claude-code.quota-headers` diagnostic for the app's quota adapter.
-- `transcript.ts`: `prepareFrames` and `prepareNativeTranscript` leave out of the replay an assistant message that Claude Code drops: text only `(no content)` or empty, with no tool call and no signed thinking. The user messages around it merge, as Claude Code merges them (upstream issue #30). The next turn after such an answer replays in a new Claude Code process, since the kept process holds the dropped answer.
+- `transcript.ts`: `prepareFrames` and `prepareNativeTranscript` leave out of the replay an assistant message that Claude Code drops: text only `(no content)` or empty, with no tool call and no signed thinking. The user messages around it merge, as Claude Code merges them (upstream issue #30). The next turn after such an answer replays in a new Claude Code process, since the kept process holds the dropped answer. The placeholder check is `isBlankAnswerText` from the app's `definitions/emptyAnswer.defn.ts`, shared with the desk and the Messages page.
 
 ## Updating
 

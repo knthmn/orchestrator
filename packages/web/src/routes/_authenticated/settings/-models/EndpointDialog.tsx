@@ -47,6 +47,7 @@ import {
   EndpointKey,
   type ModelConnectionDto,
   ModelConnectionName,
+  ModelConnectionCapacityWeight,
 } from "@/definitions/modelConnection.defn";
 import { orpc } from "@/lib/orpc";
 
@@ -73,6 +74,12 @@ const ModelRow = z.object({
 });
 
 const EndpointForm = z.object({
+  capacityWeight: z
+    .string()
+    .refine(
+      (value) => ModelConnectionCapacityWeight.safeParse(Number(value)).success,
+    ),
+
   name: z
     .string()
     .refine((value) => ModelConnectionName.safeParse(value).success),
@@ -170,6 +177,8 @@ export function EndpointDialog({
             ? (issue.params as { problem?: string } | undefined)?.problem
             : undefined;
         const max = CONNECTION_NAME_MAX_LENGTH;
+        if (field === "capacityWeight")
+          return t`Enter a positive, finite capacity weight.`;
         if (field === "name") {
           return t`Enter a name of 1 to ${max} characters.`;
         }
@@ -200,6 +209,7 @@ export function EndpointDialog({
     }),
     defaultValues: {
       name: connection?.name ?? "",
+      capacityWeight: String(connection?.capacityWeight ?? 1),
       baseUrl: connection?.endpoint?.baseUrl ?? "",
       key: "",
       clearKey: false,
@@ -214,7 +224,7 @@ export function EndpointDialog({
       onSuccess: (data) => {
         queryClient.setQueryData(orpc.modelConnections.list.queryKey(), data);
         void queryClient.invalidateQueries({
-          queryKey: orpc.modelTiers.list.queryKey(),
+          queryKey: orpc.modelPools.list.queryKey(),
         });
         onClose();
       },
@@ -305,7 +315,11 @@ export function EndpointDialog({
           noValidate
           onSubmit={(event) => {
             void form.handleSubmit((values) => {
-              save.mutate({ name: values.name.trim(), ...draft(values) });
+              save.mutate({
+                name: values.name.trim(),
+                capacityWeight: Number(values.capacityWeight),
+                ...draft(values),
+              });
             })(event);
           }}
         >
@@ -314,6 +328,14 @@ export function EndpointDialog({
             name="name"
             label={t`Name`}
             autoComplete="off"
+          />
+          <InputFormField
+            control={form.control}
+            name="capacityWeight"
+            label={t`Capacity weight`}
+            type="number"
+            inputMode="decimal"
+            description={t`Relative capacity. A weight of 5 handles about five times the active-agent load of a weight of 1.`}
           />
           <InputFormField
             control={form.control}

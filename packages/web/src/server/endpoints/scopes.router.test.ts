@@ -53,8 +53,8 @@ describe("scopes router", () => {
         name,
         role: "",
         instructions: "",
-        tier: "medium",
         deskSessionId: randomUUID(),
+        poolId: await getContainer().cradle.modelPools.defaultPoolId(),
         scopeId,
       });
     return id;

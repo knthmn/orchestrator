@@ -46,6 +46,7 @@ type Deps = Pick<
   | "triggers"
   | "attention"
   | "runner"
+  | "modelPools"
 >;
 
 export type AgentRow = typeof agentTable.$inferSelect;
@@ -58,9 +59,11 @@ export type AgentError =
   | { type: "AGENT_IS_DEFAULT"; data: { scope: string } }
   | { type: "NO_DEFAULT_AGENT" }
   | { type: "HAS_AGENT_INTEGRATION"; data: { kind: string } }
-  | { type: "AGENT_BUSY" };
+  | { type: "AGENT_BUSY" }
+  | { type: "POOL_NOT_FOUND" };
 
 const ADDRESS_MIN_LENGTH = 6;
+const AGENT_POOL_FOREIGN_KEY = "agent_pool_id_model_pool_id_fkey";
 const ADDRESS_PATTERN = /^#?([0-9a-f]{6,32})$/i;
 
 export function addressCandidates(id: string): string[] {
@@ -74,7 +77,7 @@ export function addressCandidates(id: string): string[] {
 const SEED_AGENT = {
   name: "Lead",
   role: "Team lead",
-  tier: "medium",
+  icon: "lead",
   instructions: [
     "You lead a team of AI agents that work for the user.",
     "Plan the work, split it into pieces, and give each piece to the agent that fits it best.",
@@ -153,6 +156,7 @@ export class AgentService {
       .limit(1);
     if (existing !== undefined) return;
     const root = await this.deps.scopes.root();
+    const poolId = await this.deps.modelPools.defaultPoolId();
     await this.deps.database.transaction(async (tx) => {
       await tx
         .select({ id: scopeTable.id })
@@ -169,6 +173,7 @@ export class AgentService {
         id,
         address: await this.#freeAddress(tx, id),
         ...SEED_AGENT,
+        poolId,
         managesScope: true,
         scopeId: root.id,
         deskSessionId: randomUUID(),
@@ -205,6 +210,7 @@ export class AgentService {
     const scopeId = input.scopeId ?? (await this.deps.scopes.root()).id;
     const scope = await this.deps.scopes.get(scopeId);
     if (scope.isErr()) return err({ type: "SCOPE_NOT_FOUND" });
+    const poolId = input.poolId ?? (await this.deps.modelPools.defaultPoolId());
     for (;;) {
       const address = await this.#freeAddress(this.deps.database, id);
       try {
@@ -233,8 +239,9 @@ export class AgentService {
               address,
               name: input.name,
               role: input.role,
+              ...(input.icon === undefined ? {} : { icon: input.icon }),
               instructions: input.instructions,
-              tier: input.tier,
+              poolId,
               ...(input.viewLevel === undefined
                 ? {}
                 : { viewLevel: input.viewLevel }),
@@ -280,6 +287,9 @@ export class AgentService {
           return err({ type: "NAME_TAKEN" });
         }
         if (constraint === "agent_address_key") continue;
+        if (violatedConstraint(error, "23503") === AGENT_POOL_FOREIGN_KEY) {
+          return err({ type: "POOL_NOT_FOUND" });
+        }
         if (constraint === "agent_pkey" && options.id !== undefined) {
           return this.get(id);
         }
@@ -333,6 +343,9 @@ export class AgentService {
     } catch (error) {
       if (uniqueViolation(error) === "agent_name_lower_index") {
         return err({ type: "NAME_TAKEN" });
+      }
+      if (violatedConstraint(error, "23503") === AGENT_POOL_FOREIGN_KEY) {
+        return err({ type: "POOL_NOT_FOUND" });
       }
       throw error;
     }
@@ -551,8 +564,9 @@ export function toAgentDto(row: AgentRow): AgentDto {
     address: row.address,
     name: row.name,
     role: row.role,
+    icon: row.icon,
     instructions: row.instructions,
-    tier: row.tier,
+    poolId: row.poolId,
     viewLevel: row.viewLevel,
     scopeId: row.scopeId,
     managesScope: row.managesScope,

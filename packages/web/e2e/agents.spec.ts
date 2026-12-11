@@ -5,7 +5,7 @@ import {
   lastUserText,
   startFakeEndpoint,
 } from "../src/server/testFakeEndpoint";
-import { send, signIn, useEndpointAsMediumTier } from "./helpers/chat";
+import { send, signIn, useEndpointAsDefaultPool } from "./helpers/chat";
 
 const expect = test.expect;
 
@@ -17,7 +17,7 @@ test.describe("Agents", () => {
       modelIds: ["echo"],
       answer: (body) => `Echo: ${lastUserText(body)}`,
     });
-    await useEndpointAsMediumTier(browser, endpoint.baseUrl);
+    await useEndpointAsDefaultPool(browser, endpoint.baseUrl);
   });
 
   test.afterAll(async () => {
@@ -63,14 +63,14 @@ test.describe("Agents", () => {
     await expect(conversation.getByText(`Echo: ${text}`)).toBeVisible();
 
     await page.goto("/agents");
-    await page.getByLabel("Filter by name or role").fill(name);
+    await page.getByRole("searchbox", { name: "Search agents" }).fill(name);
     const row = page
       .getByRole("table", { name: "Agents" })
       .getByRole("row")
       .filter({ hasText: name });
     await expect(row).toContainText("Idle");
-    await expect(row).toContainText("minute");
-    await row.getByRole("cell", { name: "Medium" }).click();
+    await expect(row.locator("time")).toBeVisible();
+    await row.getByRole("link", { name, exact: true }).click();
     await expect(page.getByRole("heading", { name })).toBeVisible();
   });
 });

@@ -7,11 +7,13 @@ const root = {
   id: "11111111-1111-4111-8111-111111111111",
   slug: "organization",
   name: "Organization",
+  color: "gray" as const,
 };
 const project = {
   id: "22222222-2222-4222-8222-222222222222",
   slug: "project",
   name: "Project",
+  color: "teal" as const,
 };
 const skill = {
   id: "33333333-3333-4333-8333-333333333333",

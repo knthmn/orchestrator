@@ -2,6 +2,8 @@ import * as z from "zod";
 
 import {
   ConfigProblem,
+  RecentIntegrationAccountsInput,
+  RecentIntegrationAccountsDto,
   ExternalIdentityDto,
   ExternalIdentityInput,
   ExternalIdentityRef,
@@ -136,6 +138,16 @@ export const integrationsRouter = {
         errors,
       );
     }),
+  recentAccounts: authenticatedProcedure
+    .errors({ INTEGRATION_NOT_FOUND: { status: 404 } })
+    .input(RecentIntegrationAccountsInput)
+    .output(RecentIntegrationAccountsDto)
+    .handler(async ({ context, input, errors }) =>
+      unwrapOrThrowORPC(
+        await context.cradle.integrations.recentAccounts(input.integrationId),
+        errors,
+      ),
+    ),
   identities: authenticatedProcedure
     .output(z.object({ identities: z.array(ExternalIdentityDto) }))
     .handler(async ({ context }) => ({

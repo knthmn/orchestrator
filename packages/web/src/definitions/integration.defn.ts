@@ -142,6 +142,26 @@ export const IntegrationUnknownSendersInput = z.object({
   allow: z.boolean(),
 });
 
+export const RecentIntegrationAccountsInput = z.object({
+  integrationId: z.uuid(),
+});
+export const RecentIntegrationAccountDto = z.object({
+  id: Field,
+  label: Field,
+  handle: Field.nullable(),
+});
+export type RecentIntegrationAccountDto = z.infer<
+  typeof RecentIntegrationAccountDto
+>;
+export const RecentIntegrationAccountsDto = z.object({
+  accounts: z.array(RecentIntegrationAccountDto),
+  windowDays: z.number(),
+  messageLimit: z.number(),
+});
+export type RecentIntegrationAccountsDto = z.infer<
+  typeof RecentIntegrationAccountsDto
+>;
+
 export const ExternalIdentityRef = z.object({
   kind: z.string(),
   externalUserId: Field,

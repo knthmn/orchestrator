@@ -5,7 +5,6 @@ import { cn } from "cn";
 import {
   ArchiveIcon,
   ArchiveRestoreIcon,
-  EllipsisIcon,
   PencilIcon,
   RotateCcwIcon,
   WorkflowIcon,
@@ -13,13 +12,20 @@ import {
 import { useEffect, useRef, useState } from "react";
 
 import { AgentChat } from "@/components/agent-chat/AgentChat";
+import { AttentionBanner } from "@/components/agent-chat/AttentionBanner";
 import {
   SubagentList,
   SubagentTranscript,
   SubagentUnavailable,
   useSubagents,
 } from "@/components/agent-chat/Subagents";
+import { AgentAvatar } from "@/components/agent/AgentAvatar";
 import { DefaultAgentError } from "@/components/DefaultAgentError";
+import { ActionsMenu } from "@/components/page/ActionsMenu";
+import { Fact, Facts } from "@/components/page/Facts";
+import { ErrorState, SkeletonRows } from "@/components/page/ListStates";
+import { PageHeader } from "@/components/page/Page";
+import { StateIndicator } from "@/components/page/StateIndicator";
 import { ScopeLink } from "@/components/scope/ScopeLink";
 import {
   AlertDialog,
@@ -32,12 +38,10 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import {
-  DropdownMenu,
-  DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
-  DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { RelativeTime } from "@/components/ui/relative-time";
 import {
   Sheet,
   SheetContent,
@@ -46,7 +50,7 @@ import {
   SheetTrigger,
 } from "@/components/ui/sheet";
 import type { AgentDto } from "@/definitions/agent.defn";
-import { useTierLabels } from "@/hooks/useTierLabels";
+import { usePoolNames } from "@/hooks/usePoolNames";
 import { authClient } from "@/lib/authClient";
 import { orpc } from "@/lib/orpc";
 
@@ -60,8 +64,18 @@ export function AgentPage({
   agent: AgentDto;
   subagent?: number | undefined;
 }) {
-  const { t } = useLingui();
-  const { tierName } = useTierLabels();
+  const { t, i18n } = useLingui();
+  const { poolName, query: pools } = usePoolNames();
+  const activityQuery = useQuery({
+    ...orpc.agents.list.queryOptions(),
+    refetchInterval: 5000,
+  });
+  const activity = activityQuery.data?.activity.find(
+    (item) => item.agentId === agent.id,
+  );
+  const machine = activityQuery.data?.machines.find(
+    (item) => item.agentId === agent.id,
+  );
   const queryClient = useQueryClient();
   const scopes = useQuery(orpc.scopes.list.queryOptions());
   const scope = scopes.data?.scopes.find((item) => item.id === agent.scopeId);
@@ -71,10 +85,28 @@ export function AgentPage({
   const [resetting, setResetting] = useState(false);
   const archived = agent.archivedAt !== null;
   const agentName = agent.name;
-  const tier = tierName(agent.tier);
-  const details = [agent.role, t`${tier} tier`]
-    .filter((part) => part !== "")
-    .join(" · ");
+  const pool = poolName(agent.poolId);
+  const work = archived
+    ? "quiet"
+    : activity?.working === true
+      ? "working"
+      : activity?.failed === true
+        ? "failed"
+        : "quiet";
+  const workLabel = archived
+    ? t`Archived`
+    : activity?.working === true
+      ? t`Working`
+      : activity?.failed === true
+        ? t`Last turn failed`
+        : activityQuery.isPending || activityQuery.isError
+          ? t`State unavailable`
+          : t`Idle`;
+  const memory =
+    machine?.memoryUsedBytes === undefined ||
+    machine.memoryTotalBytes === undefined
+      ? undefined
+      : `${new Intl.NumberFormat(i18n.locale, { maximumFractionDigits: 1 }).format(machine.memoryUsedBytes / 1024 ** 3)} / ${new Intl.NumberFormat(i18n.locale, { maximumFractionDigits: 1 }).format(machine.memoryTotalBytes / 1024 ** 3)} GiB`;
 
   const heading = useRef<HTMLHeadingElement>(null);
   const [changed, setChanged] = useState<{
@@ -136,19 +168,13 @@ export function AgentPage({
     subagentsQuery.isError && subagentsQuery.data === undefined;
   const subagentList = (onNavigate?: () => void) =>
     listFailed ? (
-      <p role="alert" className="px-3 text-sm text-destructive">
-        <Trans>The subagents could not be loaded.</Trans>{" "}
-        <Button
-          variant="link"
-          size="xs"
-          isPending={subagentsQuery.isFetching}
-          onClick={() => {
-            void subagentsQuery.refetch();
-          }}
-        >
-          <Trans>Try again</Trans>
-        </Button>
-      </p>
+      <ErrorState
+        message={t`The subagents could not be loaded.`}
+        isRetrying={subagentsQuery.isFetching}
+        onRetry={() => {
+          void subagentsQuery.refetch();
+        }}
+      />
     ) : (
       <SubagentList
         agentName={agent.name}
@@ -165,36 +191,43 @@ export function AgentPage({
 
   return (
     <div className="flex h-[calc(100svh-3rem)] flex-col md:h-svh">
-      <header className="shrink-0 border-b">
-        <div className="flex items-center gap-2 px-4 py-2.5 md:px-6">
+      <section
+        aria-label={t`Agent details`}
+        className="max-h-[45svh] shrink-0 overflow-y-auto border-b outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+      >
+        <div className="flex items-start gap-3 px-4 pt-5 pb-4 md:px-6">
           <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-2">
-              <h1
-                ref={heading}
-                tabIndex={-1}
-                className="truncate text-base font-semibold outline-none"
-                title={agent.name}
-              >
-                {agent.name}
-              </h1>
-              {archived ? (
-                <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-xs font-medium whitespace-nowrap text-muted-foreground">
-                  <Trans>Archived</Trans>
+            <PageHeader
+              title={
+                <span className="flex max-w-full min-w-0 items-center gap-3">
+                  <AgentAvatar
+                    icon={agent.icon}
+                    color={scope?.color}
+                    size={40}
+                  />
+                  <span
+                    className="line-clamp-2 min-w-0 [overflow-wrap:anywhere]"
+                    title={agent.name}
+                  >
+                    {agent.name}
+                  </span>
                 </span>
-              ) : null}
-            </div>
-            <p
-              className="truncate text-xs text-muted-foreground"
-              title={details}
-            >
-              {details}
-              {scope === undefined ? null : (
-                <>
-                  {" · "}
-                  <ScopeLink scope={scope} />
-                </>
-              )}
-            </p>
+              }
+              identifier={`#${agent.address}`}
+              count={<StateIndicator state={work}>{workLabel}</StateIndicator>}
+              description={
+                agent.role === "" ? undefined : (
+                  <span className="line-clamp-2" title={agent.role}>
+                    {agent.role}
+                  </span>
+                )
+              }
+              headingProps={{
+                ref: heading,
+                tabIndex: -1,
+                className: "min-w-0 max-w-full",
+              }}
+            />
           </div>
           {showSubagents ? (
             <Sheet open={sheetOpen} onOpenChange={setSheetOpen}>
@@ -224,7 +257,7 @@ export function AgentPage({
                 {workingCount > 0 ? (
                   <span
                     aria-hidden
-                    className="size-1.5 animate-pulse rounded-full bg-emerald-500 motion-reduce:animate-none"
+                    className="size-1.5 animate-pulse rounded-full bg-working motion-reduce:animate-none"
                   />
                 ) : null}
               </SheetTrigger>
@@ -242,80 +275,135 @@ export function AgentPage({
               </SheetContent>
             </Sheet>
           ) : null}
-          <DropdownMenu>
-            <DropdownMenuTrigger
-              render={
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  className="pointer-coarse:size-11"
-                  aria-label={t`Agent actions`}
-                />
+          <ActionsMenu label={t`Agent actions`}>
+            {archived ? (
+              <>
+                <DropdownMenuItem
+                  onClick={() => {
+                    revive.mutate({ agentId: agent.id });
+                  }}
+                >
+                  <ArchiveRestoreIcon aria-hidden />
+                  <Trans>Revive agent</Trans>
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  onClick={() => {
+                    setEditing(true);
+                  }}
+                >
+                  <PencilIcon aria-hidden />
+                  <Trans>Edit agent</Trans>
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  onClick={() => {
+                    setResetting(true);
+                  }}
+                >
+                  <RotateCcwIcon aria-hidden />
+                  <Trans>Reset machine</Trans>
+                </DropdownMenuItem>
+              </>
+            ) : (
+              <>
+                <DropdownMenuItem
+                  onClick={() => {
+                    setEditing(true);
+                  }}
+                >
+                  <PencilIcon aria-hidden />
+                  <Trans>Edit agent</Trans>
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  onClick={() => {
+                    setResetting(true);
+                  }}
+                >
+                  <RotateCcwIcon aria-hidden />
+                  <Trans>Reset machine</Trans>
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  variant="destructive"
+                  onClick={() => {
+                    archive.reset();
+                    setArchiving(true);
+                  }}
+                >
+                  <ArchiveIcon aria-hidden />
+                  <Trans>Archive agent</Trans>
+                </DropdownMenuItem>
+              </>
+            )}
+          </ActionsMenu>
+        </div>
+        <div className="space-y-4 px-4 pb-4 md:px-6">
+          {scopes.isPending || activityQuery.isPending || pools.isPending ? (
+            <SkeletonRows rows={1} label={t`Loading agent details`} />
+          ) : (
+            <Facts>
+              <Fact label={t`Scope`}>
+                {scope === undefined ? (
+                  t`Unavailable`
+                ) : (
+                  <ScopeLink scope={scope} />
+                )}
+                {agent.managesScope ? (
+                  <>
+                    {" "}
+                    <Trans>(manager)</Trans>
+                  </>
+                ) : null}
+                {scope?.defaultAgentId === agent.id ? (
+                  <>
+                    {" "}
+                    <Trans>(default)</Trans>
+                  </>
+                ) : null}
+              </Fact>
+              <Fact label={t`Pool`}>{pool ?? t`Unavailable`}</Fact>
+              <Fact label={t`Machine`}>
+                {machine === undefined
+                  ? t`Unavailable`
+                  : machine.state === "on"
+                    ? t`Running`
+                    : machine.state === "starting"
+                      ? t`Starting`
+                      : t`Off`}
+                {memory === undefined ? null : (
+                  <span className="block text-xs text-muted-foreground tabular-nums">
+                    {memory}
+                  </span>
+                )}
+              </Fact>
+              <Fact label={t`Last run`}>
+                {activityQuery.isError ? (
+                  <Trans>Unavailable</Trans>
+                ) : activity?.working === true ? (
+                  <Trans>Now</Trans>
+                ) : activity?.lastRunEndedAt === undefined ? (
+                  <Trans>Never</Trans>
+                ) : (
+                  <RelativeTime date={activity.lastRunEndedAt} />
+                )}
+              </Fact>
+            </Facts>
+          )}
+          {scopes.isError || activityQuery.isError || pools.isError ? (
+            <ErrorState
+              message={t`Agent details could not be loaded.`}
+              isRetrying={
+                scopes.isFetching ||
+                activityQuery.isFetching ||
+                pools.isFetching
               }
-            >
-              <EllipsisIcon aria-hidden />
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-44">
-              {archived ? (
-                <>
-                  <DropdownMenuItem
-                    onClick={() => {
-                      revive.mutate({ agentId: agent.id });
-                    }}
-                  >
-                    <ArchiveRestoreIcon aria-hidden />
-                    <Trans>Revive agent</Trans>
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    onClick={() => {
-                      setEditing(true);
-                    }}
-                  >
-                    <PencilIcon aria-hidden />
-                    <Trans>Edit agent</Trans>
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    onClick={() => {
-                      setResetting(true);
-                    }}
-                  >
-                    <RotateCcwIcon aria-hidden />
-                    <Trans>Reset machine</Trans>
-                  </DropdownMenuItem>
-                </>
-              ) : (
-                <>
-                  <DropdownMenuItem
-                    onClick={() => {
-                      setEditing(true);
-                    }}
-                  >
-                    <PencilIcon aria-hidden />
-                    <Trans>Edit agent</Trans>
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    onClick={() => {
-                      setResetting(true);
-                    }}
-                  >
-                    <RotateCcwIcon aria-hidden />
-                    <Trans>Reset machine</Trans>
-                  </DropdownMenuItem>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem
-                    variant="destructive"
-                    onClick={() => {
-                      archive.reset();
-                      setArchiving(true);
-                    }}
-                  >
-                    <ArchiveIcon aria-hidden />
-                    <Trans>Archive agent</Trans>
-                  </DropdownMenuItem>
-                </>
-              )}
-            </DropdownMenuContent>
-          </DropdownMenu>
+              onRetry={() => {
+                void scopes.refetch();
+                void activityQuery.refetch();
+                void pools.refetch();
+              }}
+            />
+          ) : null}
+          {archived ? null : <AttentionBanner agentId={agent.id} />}
         </div>
         <p role="status" className="sr-only">
           {changed?.state === "archived" ? (
@@ -325,14 +413,17 @@ export function AgentPage({
           ) : null}
         </p>
         {revive.isError ? (
-          <p
-            role="alert"
-            className="px-4 pb-2 text-sm text-destructive md:px-6"
-          >
-            <Trans>The agent could not be revived. Try again.</Trans>
-          </p>
+          <div className="px-4 pb-4 md:px-6">
+            <ErrorState
+              message={t`The agent could not be revived.`}
+              isRetrying={revive.isPending}
+              onRetry={() => {
+                revive.mutate({ agentId: agent.id });
+              }}
+            />
+          </div>
         ) : null}
-      </header>
+      </section>
       <div className="flex min-h-0 flex-1">
         <div className="relative flex min-w-0 flex-1 flex-col">
           <div
@@ -362,6 +453,10 @@ export function AgentPage({
                     ? "failed"
                     : "loading"
               }
+              onRetry={() => {
+                void subagentsQuery.refetch();
+              }}
+              isRetrying={subagentsQuery.isFetching}
             />
           ) : (
             <SubagentTranscript

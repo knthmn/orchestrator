@@ -11,16 +11,23 @@ import { ChatStatus } from "@/components/agent-chat/ChatStatus";
 import { useLeveledRows } from "@/components/agent-chat/useLeveledRows";
 import { useViewLevel } from "@/components/agent-chat/useViewLevel";
 import { ViewLevelSwitch } from "@/components/agent-chat/ViewLevelControls";
+import {
+  EmptyState,
+  ErrorState,
+  SkeletonRows,
+} from "@/components/page/ListStates";
 import { pageWidth } from "@/components/page/Page";
+import { StateIndicator } from "@/components/page/StateIndicator";
 import { Button, buttonVariants } from "@/components/ui/button";
+import { RelativeTime } from "@/components/ui/relative-time";
 import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import type { SubagentDto } from "@/definitions/subagent.defn";
+import { usePoolNames } from "@/hooks/usePoolNames";
 import { useSubagentChat } from "@/hooks/useSubagentChat";
-import { useTierLabels } from "@/hooks/useTierLabels";
 import { orpc } from "@/lib/orpc";
 
 const REFRESH_WHILE_WORKING_MS = 5000;
@@ -73,27 +80,24 @@ function subagentRows(subagents: SubagentDto[]): SubagentRow[] {
 }
 
 function SubagentStatusBadge({ subagent }: { subagent: SubagentDto }) {
-  const working = subagent.status === "working";
   return (
-    <span
-      className={cn(
-        "inline-flex shrink-0 items-center gap-1.5 rounded-full px-2 py-0.5 text-xs font-medium whitespace-nowrap",
-        working
-          ? "bg-primary/10 text-foreground"
-          : "bg-muted text-muted-foreground",
-      )}
+    <StateIndicator
+      state={
+        subagent.status === "working"
+          ? "working"
+          : subagent.status === "failed"
+            ? "failed"
+            : "quiet"
+      }
     >
-      <span
-        aria-hidden
-        className={cn(
-          "size-1.5 rounded-full",
-          working
-            ? "animate-pulse bg-emerald-500 motion-reduce:animate-none"
-            : "bg-muted-foreground/50",
-        )}
-      />
-      {working ? <Trans>Working</Trans> : <Trans>Idle</Trans>}
-    </span>
+      {subagent.status === "working" ? (
+        <Trans>Working</Trans>
+      ) : subagent.status === "failed" ? (
+        <Trans>Failed</Trans>
+      ) : (
+        <Trans>Idle</Trans>
+      )}
+    </StateIndicator>
   );
 }
 
@@ -109,12 +113,12 @@ export function SubagentList({
   onNavigate?: (() => void) | undefined;
 }) {
   const { t } = useLingui();
-  const { tierName } = useTierLabels();
+  const { poolName } = usePoolNames();
   return (
     <ul className="flex flex-col gap-1" aria-label={t`Subagents`}>
       {subagentRows(subagents).map(({ subagent, depth, parent }) => {
-        const tier =
-          subagent.tier === null ? undefined : tierName(subagent.tier);
+        const pool =
+          subagent.poolId === null ? undefined : poolName(subagent.poolId);
         const starter = parent ?? agentName;
         const current = subagent.conversationId === selected;
         return (
@@ -136,7 +140,7 @@ export function SubagentList({
               )}
             >
               <span className="flex w-full items-center justify-between gap-2">
-                <span className="min-w-0 text-sm font-medium [overflow-wrap:anywhere]">
+                <span className="min-w-0 font-mono text-sm [overflow-wrap:anywhere]">
                   {subagent.name}
                 </span>
                 <SubagentStatusBadge subagent={subagent} />
@@ -148,16 +152,17 @@ export function SubagentList({
                 {subagent.task}
               </span>
               <span className="text-xs text-muted-foreground">
-                {[
-                  depth === 0
-                    ? t`Started by ${starter}`
-                    : t`Started by subagent ${starter}`,
-                  tier === undefined ? undefined : t`${tier} tier`,
-                ]
-                  .filter((part) => part !== undefined)
-                  .join(" · ")}
+                {depth === 0
+                  ? t`Started by ${starter}`
+                  : t`Started by subagent ${starter}`}
               </span>
+              {pool === undefined ? null : (
+                <span className="text-xs text-muted-foreground">{t`Pool: ${pool}`}</span>
+              )}
             </Link>
+            <span className="block px-3 pb-2 text-xs text-muted-foreground">
+              <RelativeTime date={new Date(subagent.spawnedAt)} />
+            </span>
           </li>
         );
       })}
@@ -177,7 +182,7 @@ export function SubagentTranscript({
   starter: string | undefined;
 }) {
   const { t } = useLingui();
-  const { tierName } = useTierLabels();
+  const { poolName } = usePoolNames();
   const queryClient = useQueryClient();
   const { state, connected, missing, loadEarlier } = useSubagentChat(
     agentId,
@@ -199,7 +204,7 @@ export function SubagentTranscript({
     keyOffset: windowOffset(state, messages),
   });
   const name = subagent.name;
-  const tier = subagent.tier === null ? undefined : tierName(subagent.tier);
+  const pool = subagent.poolId === null ? undefined : poolName(subagent.poolId);
   const heading = useRef<HTMLHeadingElement>(null);
   const stop = useMutation(
     orpc.desks.stopSubagent.mutationOptions({
@@ -228,21 +233,19 @@ export function SubagentTranscript({
             <h2
               ref={heading}
               tabIndex={-1}
-              className="font-semibold [overflow-wrap:anywhere] outline-none"
+              className="font-mono font-medium [overflow-wrap:anywhere] outline-none"
             >
               {name}
             </h2>
             <SubagentStatusBadge subagent={subagent} />
             <span className="text-xs text-muted-foreground">
-              {[
-                starter === undefined
-                  ? t`Started by ${startedBy}`
-                  : t`Started by subagent ${startedBy}`,
-                tier === undefined ? undefined : t`${tier} tier`,
-              ]
-                .filter((part) => part !== undefined)
-                .join(" · ")}
+              {starter === undefined
+                ? t`Started by ${startedBy}`
+                : t`Started by subagent ${startedBy}`}
             </span>
+            {pool === undefined ? null : (
+              <span className="text-xs text-muted-foreground">{t`Pool: ${pool}`}</span>
+            )}
           </div>
           {subagent.status === "working" ? (
             <Button
@@ -285,7 +288,9 @@ export function SubagentTranscript({
         />
       </div>
       {!state.loaded && !missing ? (
-        <div className="min-h-0 flex-1" />
+        <div className={cn(pageWidth, "min-h-0 flex-1 py-4")}>
+          <SkeletonRows rows={4} label={t`Loading the transcript`} />
+        </div>
       ) : (
         <ChatScroller
           key={subagent.conversationId}
@@ -298,13 +303,13 @@ export function SubagentTranscript({
               : undefined
           }
           empty={
-            <p className="text-muted-foreground">
-              {missing ? (
-                <Trans>This subagent no longer exists.</Trans>
-              ) : (
-                <Trans>No messages yet.</Trans>
-              )}
-            </p>
+            <EmptyState
+              title={
+                missing
+                  ? t`This subagent no longer exists.`
+                  : t`No messages yet.`
+              }
+            />
           }
         />
       )}
@@ -357,9 +362,14 @@ function ReturnToMainAgent() {
 /** Shown for a subagent link while the list loads, or when the subagent is gone. */
 export function SubagentUnavailable({
   reason,
+  onRetry,
+  isRetrying,
 }: {
   reason: "loading" | "failed" | "missing";
+  onRetry: () => void;
+  isRetrying: boolean;
 }) {
+  const { t } = useLingui();
   return (
     <section className="flex min-h-0 flex-1 flex-col">
       <div className="border-b">
@@ -369,17 +379,15 @@ export function SubagentUnavailable({
       </div>
       <div className={cn(pageWidth, "py-6")}>
         {reason === "loading" ? (
-          <p role="status" className="text-sm text-muted-foreground">
-            <Trans>Loading the transcript</Trans>
-          </p>
+          <SkeletonRows rows={4} label={t`Loading the transcript`} />
         ) : reason === "failed" ? (
-          <p role="alert" className="text-sm text-destructive">
-            <Trans>The subagents could not be loaded.</Trans>
-          </p>
+          <ErrorState
+            message={t`The subagents could not be loaded.`}
+            onRetry={onRetry}
+            isRetrying={isRetrying}
+          />
         ) : (
-          <p className="text-muted-foreground">
-            <Trans>This subagent no longer exists.</Trans>
-          </p>
+          <EmptyState title={t`This subagent no longer exists.`} />
         )}
       </div>
     </section>

@@ -21,7 +21,7 @@ import {
   lastToolResult,
   lastUserText,
   startFakeEndpoint,
-  useEndpointAsMediumTier,
+  useEndpointAsPool,
 } from "@/server/testFakeEndpoint";
 import { useTestDependencies } from "@/server/testUtils";
 
@@ -57,7 +57,7 @@ describe("move_skill", () => {
         return `Done: ${asked}`;
       },
     });
-    await useEndpointAsMediumTier(getContainer().cradle, endpoint);
+    await useEndpointAsPool(getContainer().cradle, endpoint);
   });
 
   afterEach(async () => {
@@ -109,7 +109,6 @@ describe("move_skill", () => {
         name,
         role: "",
         instructions: "",
-        tier: "medium",
         ...(scopeId === undefined ? {} : { scopeId }),
       })
     )._unsafeUnwrap();

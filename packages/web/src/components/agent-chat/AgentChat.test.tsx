@@ -341,11 +341,7 @@ describe("AgentChat", () => {
 
     stream.push(snapshot([deskMessage(7, "one")], true));
 
-    expect(
-      await screen.findByPlaceholderText(
-        "Message Lead. It reads it after its current step.",
-      ),
-    ).toBeVisible();
+    expect(await screen.findByPlaceholderText("Message Lead")).toBeVisible();
     expect(
       screen.getByRole("button", {
         name: "Send now, read after the current step",
@@ -645,7 +641,7 @@ describe("AgentChat", () => {
     expect(status()).toHaveTextContent("");
   });
 
-  it("explains a missing medium model", async () => {
+  it("explains a pool with no available model", async () => {
     renderChat();
     stream.push(snapshot([], true));
     stream.push(
@@ -655,7 +651,9 @@ describe("AgentChat", () => {
     );
 
     const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("the medium model tier has no model");
+    expect(alert).toHaveTextContent(
+      "the agent’s model pool has no available model",
+    );
     expect(
       within(alert).getByRole("link", { name: "Model providers" }),
     ).toHaveAttribute("href", "/settings/models");
@@ -903,21 +901,25 @@ describe("AgentChat", () => {
     ).toBeVisible();
   });
 
-  it("shows the agent's attention status above the message box", async () => {
-    api.agentAttention.mockResolvedValue({
-      agentId: LEAD_ID,
-      reason: "Enter the `openai` key.",
-      since: new Date("2026-12-01T09:12:00Z"),
-      updatedAt: new Date("2026-12-01T09:12:00Z"),
-    });
+  it("focuses the composer background without stealing button actions", async () => {
+    const user = userEvent.setup();
+    api.send.mockResolvedValue({ submissionId: 8 });
     renderChat();
     stream.push(snapshot());
-
-    const banner = await screen.findByRole("region", {
-      name: "Needs attention",
+    const textbox = await screen.findByRole("textbox", {
+      name: "Your message",
     });
-    expect(within(banner).getByText("openai")).toBeVisible();
-    expect(within(banner).getByText(/^Since /)).toBeVisible();
+    const group = textbox.closest("[data-slot=input-group]");
+    if (!(group instanceof HTMLElement)) throw new Error("Composer missing");
+    await user.click(group);
+    expect(textbox).toHaveFocus();
+    await user.type(textbox, "hello");
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    expect(api.send).toHaveBeenCalled();
+    const file = screen.getByLabelText("Files to attach");
+    const click = vi.spyOn(file, "click");
+    await user.click(screen.getByRole("button", { name: "Attach files" }));
+    expect(click).toHaveBeenCalledOnce();
   });
 
   it("shows the desk at the agent's default level, folds the rest, and keeps a per-desk choice in the browser", async () => {

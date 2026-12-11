@@ -9,6 +9,7 @@ import { ComponentTestingProvider } from "@/components/testUtils";
 import type { AgentDto } from "@/definitions/agent.defn";
 import type { IntegrationDto } from "@/definitions/integration.defn";
 import type { ScopeContentsDto, ScopeDto } from "@/definitions/scope.defn";
+import { TEST_POOLS, POOL_IDS } from "@/testModelPools";
 
 const fake = vi.hoisted(() => ({
   client: {
@@ -17,9 +18,11 @@ const fake = vi.hoisted(() => ({
       contents: vi.fn(),
       ownedObjects: vi.fn(),
       history: vi.fn(),
+      delete: vi.fn(),
       setDefaultAgent: vi.fn(),
       setInstructions: vi.fn(),
     },
+    modelPools: { list: vi.fn() },
     agents: { list: vi.fn(), setManagesScope: vi.fn() },
     secrets: { list: vi.fn() },
     skills: { list: vi.fn() },
@@ -50,14 +53,17 @@ vi.mock("@tanstack/react-router", () => ({
     hash?: string;
     replace?: boolean;
   }) => {
-    void hash;
     void replace;
     const href = Object.entries(params ?? {}).reduce(
       (path, [key, value]) => path.replace(`$${key}`, value),
       to ?? "",
     );
     return (
-      <a href={href} data-search={JSON.stringify(search)} {...props}>
+      <a
+        href={hash === undefined ? href : `${href}#${hash}`}
+        data-search={JSON.stringify(search)}
+        {...props}
+      >
         {children}
       </a>
     );
@@ -77,6 +83,7 @@ const scope = (
   parentId,
   slug: name.toLowerCase(),
   name,
+  color: "gray",
   instructions: "",
   defaultAgentId,
   createdAt: new Date(0),
@@ -92,8 +99,9 @@ const agent = (
   address: `6f9619f${String(n)}`,
   name,
   role: "",
+  icon: "general",
   instructions: "",
-  tier: "medium",
+  poolId: POOL_IDS.medium,
   viewLevel: "team",
   scopeId,
   managesScope: false,
@@ -122,14 +130,26 @@ const counts = (scopeId: string): ScopeContentsDto => ({
   memory: { preference: 0, convention: 0, lesson: 0, fact: 0 },
 });
 
-const notion = {
+const notion: IntegrationDto = {
   id: "i1",
   scopeId: root.id,
   kind: "notion",
   kindName: "Notion",
+  scopeObjects: [],
   agent: null,
   credential: { key: "notion", scopeId: root.id, valueSet: true },
-} as IntegrationDto;
+  credentialDescription: "Token",
+  signingSecret: null,
+  signingSecretDescription: null,
+  signingSecretIgnoredAt: null,
+  allowUnknownSenders: false,
+  configFields: [],
+  configRevision: "",
+  hasConfigChanges: false,
+  handlers: [],
+  tools: [],
+  createdAt: new Date(0),
+};
 
 function renderPage(
   slug: string | undefined,
@@ -149,6 +169,7 @@ function renderPage(
 }
 
 beforeEach(() => {
+  fake.client.modelPools.list.mockResolvedValue({ pools: TEST_POOLS });
   fake.client.scopes.history.mockResolvedValue({ events: [], hasMore: false });
   fake.client.scopes.list.mockResolvedValue({ scopes: [root, team] });
   fake.client.scopes.contents.mockResolvedValue({
@@ -177,25 +198,26 @@ describe("ScopesPage", () => {
     renderPage("team");
 
     expect(
-      await screen.findByRole("heading", { name: "Team", level: 2 }),
+      await screen.findByRole("heading", { name: "Team", level: 1 }),
     ).toBeVisible();
     const tree = screen.getByRole("navigation", { name: "Scope tree" });
     expect(
       within(tree).getByRole("link", { name: /Team.*Lead, inherited/ }),
     ).toHaveAttribute("aria-current", "page");
 
-    const defaultCard = screen
-      .getByRole("heading", { name: "Default agent" })
-      .closest("div");
-    expect(defaultCard).toHaveTextContent("Lead from Organization");
-    const managers = screen
-      .getByRole("heading", { name: "Managers" })
-      .closest("div");
-    expect(managers).toHaveTextContent("Lead from Organization");
-
-    const integrations = screen.getByRole("region", { name: "Integrations" });
-    expect(await within(integrations).findByText("Notion")).toBeVisible();
-    expect(within(integrations).getByText("From Organization")).toBeVisible();
+    expect(screen.getByText("Default agent").closest("div")).toHaveTextContent(
+      "Leadinherited from Organization",
+    );
+    expect(screen.getByText("Managers").closest("div")).toHaveTextContent(
+      "Leadfrom Organization",
+    );
+    const resources = screen.getByRole("region", { name: "Resources" });
+    expect(
+      await within(resources).findByRole("link", { name: /^Integrations/ }),
+    ).toHaveTextContent("Notion");
+    expect(within(resources).getByText(/inherited from/)).toHaveTextContent(
+      "Notion inherited from Organization",
+    );
   });
 
   it("shows the scope's instructions and those it inherits", async () => {
@@ -262,7 +284,9 @@ describe("ScopesPage", () => {
       "datetime",
       "2026-12-11T10:00:00.000Z",
     );
-    expect(history.querySelector("time")?.title).not.toBe("");
+    expect(history.querySelector("time")?.closest("button")).toHaveAttribute(
+      "aria-description",
+    );
     expect(within(history).getByRole("link", { name: "Older" })).toBeVisible();
   });
 
@@ -303,6 +327,179 @@ describe("ScopesPage", () => {
     ).toBeVisible();
   });
 
+  it("links every resource summary to the selected scope and keeps warnings visible", async () => {
+    fake.client.secrets.list.mockResolvedValue({
+      secrets: [
+        { id: "secret", scopeId: team.id, key: "api", valueSetAt: null },
+      ],
+    });
+    fake.client.triggers.list.mockResolvedValue({
+      triggers: [
+        { id: "trigger", scopeId: team.id, paused: true, failing: true },
+      ],
+    });
+    fake.client.integrations.list.mockResolvedValue({
+      integrations: [{ ...notion, credential: null }],
+    });
+    renderPage("team");
+    const resources = await screen.findByRole("region", { name: "Resources" });
+    for (const name of [
+      "Secrets",
+      "Skills",
+      "Triggers",
+      "Memory",
+      "Integrations",
+    ]) {
+      expect(
+        await within(resources).findByRole("link", {
+          name: new RegExp(`^${name}`),
+        }),
+      ).toHaveAttribute("data-search", JSON.stringify({ scope: "team" }));
+    }
+    expect(await within(resources).findByText("1 missing value")).toBeVisible();
+    expect(within(resources).getByText("1 failing")).toBeVisible();
+    expect(within(resources).getByText("1 missing credential")).toBeVisible();
+  });
+
+  it("keeps scope and agent object ownership with external links", async () => {
+    fake.client.integrations.list.mockResolvedValue({
+      integrations: [
+        {
+          ...notion,
+          kind: "github",
+          scopeObjects: [
+            {
+              objectRef: "acme/widgets",
+              ownedAt: new Date(0),
+              scope: { id: team.id, name: team.name, slug: team.slug },
+            },
+          ],
+        },
+      ],
+    });
+    fake.client.scopes.ownedObjects.mockResolvedValue({
+      objects: [
+        {
+          integrationId: notion.id,
+          kind: "github",
+          objectRef: "acme/widgets#42",
+          agentId: dev.id,
+          ownedAt: new Date(0),
+        },
+      ],
+      totals: [{ integrationId: notion.id, total: 1 }],
+    });
+    renderPage("team");
+    const objects = await screen.findByRole("region", {
+      name: /Linked objects/,
+    });
+    expect(
+      await within(objects).findByRole("link", {
+        name: "acme/widgets",
+      }),
+    ).toHaveAttribute("href", "https://github.com/acme/widgets");
+    expect(
+      within(objects).getByRole("link", {
+        name: "acme/widgets#42",
+      }),
+    ).toHaveAttribute(
+      "href",
+      "https://github.com/acme/widgets/issues/42",
+    );
+    expect(within(objects).getByRole("link", { name: "Team" })).toHaveAttribute(
+      "href",
+      "/scopes/team",
+    );
+    expect(within(objects).getByRole("link", { name: "Dev" })).toHaveAttribute(
+      "href",
+      `/agents/${dev.id}`,
+    );
+  });
+
+  it("shows the first five agents and expands without losing their pools", async () => {
+    const members = Array.from({ length: 7 }, (_, i) =>
+      agent(i + 10, `Worker ${String(i)}`, team.id),
+    );
+    fake.client.agents.list.mockResolvedValue({
+      agents: [lead, ...members],
+      unread: [],
+      machines: [],
+      activity: [],
+    });
+    renderPage("team");
+    const list = await screen.findByRole("list", { name: "Agents in Team" });
+    await within(list).findByText("Worker 0");
+    expect(within(list).getAllByRole("listitem")).toHaveLength(5);
+    expect(within(list).getAllByText(/Medium/).length).toBeGreaterThan(0);
+    await userEvent
+      .setup()
+      .click(screen.getByRole("button", { name: "Show 2 more" }));
+    expect(within(list).getAllByRole("listitem")).toHaveLength(7);
+  });
+
+  it("previews five linked objects and expands the rest", async () => {
+    fake.client.scopes.ownedObjects.mockResolvedValue({
+      objects: Array.from({ length: 7 }, (_, i) => ({
+        integrationId: notion.id,
+        kind: "github",
+        objectRef: `acme/widgets#${String(i + 101)}`,
+        agentId: dev.id,
+        ownedAt: new Date(i),
+      })),
+      totals: [{ integrationId: notion.id, total: 7 }],
+    });
+    renderPage("team");
+    const objects = await screen.findByRole("region", {
+      name: /Linked objects/,
+    });
+    await within(objects).findByRole("link", {
+      name: "acme/widgets#107",
+    });
+    expect(within(objects).getAllByRole("listitem")).toHaveLength(5);
+    await userEvent
+      .setup()
+      .click(
+        within(objects).getByRole("button", { name: "Show 2 more objects" }),
+      );
+    expect(within(objects).getAllByRole("listitem")).toHaveLength(7);
+  });
+
+  it("keeps scope actions in one menu and omits root deletion", async () => {
+    renderPage("team");
+    expect(
+      await screen.findByRole("button", { name: "Add scope" }),
+    ).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Delete scope" })).toBeNull();
+    await userEvent
+      .setup()
+      .click(screen.getByRole("button", { name: "More actions" }));
+    expect(
+      await screen.findByRole("menuitem", { name: "Rename or change color" }),
+    ).toBeVisible();
+    expect(
+      screen.getByRole("menuitem", { name: "Set default agent" }),
+    ).toBeVisible();
+    expect(
+      screen.getByRole("menuitem", { name: "Delete scope" }),
+    ).toBeVisible();
+  });
+
+  it("keeps the deletion blocker agent link anchored to the agents section", async () => {
+    renderPage("team");
+    const list = await screen.findByRole("list", { name: "Agents in Team" });
+    expect(document.getElementById("scope-agents")).toContainElement(list);
+    await userEvent
+      .setup()
+      .click(screen.getByRole("button", { name: "More actions" }));
+    await userEvent
+      .setup()
+      .click(await screen.findByRole("menuitem", { name: "Delete scope" }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(
+      await within(dialog).findByRole("link", { name: "2" }),
+    ).toHaveAttribute("href", "/scopes/team#scope-agents");
+  });
+
   it("hides archived agents unless asked", async () => {
     renderPage("team");
     const members = await screen.findByRole("list", { name: "Agents in Team" });
@@ -321,18 +518,24 @@ describe("ScopesPage", () => {
 
   it("says when no scope has the slug and links to the root", async () => {
     renderPage("missing");
-    const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("No scope has the slug missing.");
     expect(
-      within(alert).getByRole("link", { name: "Open the root scope" }),
+      await screen.findByText("No scope has the slug missing."),
+    ).toBeVisible();
+    expect(
+      screen.getByRole("link", { name: "Open the root scope" }),
     ).toHaveAttribute("href", "/scopes");
   });
 
   it("selects the root without a slug, without a Delete action", async () => {
     renderPage(undefined);
     expect(
-      await screen.findByRole("heading", { name: "Organization", level: 2 }),
+      await screen.findByRole("heading", { name: "Organization", level: 1 }),
     ).toBeVisible();
     expect(screen.queryByRole("button", { name: "Delete scope" })).toBeNull();
+    await userEvent
+      .setup()
+      .click(screen.getByRole("button", { name: "More actions" }));
+    await screen.findByRole("menuitem", { name: "Rename or change color" });
+    expect(screen.queryByRole("menuitem", { name: "Delete scope" })).toBeNull();
   });
 });

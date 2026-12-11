@@ -6,19 +6,28 @@ import userEvent from "@testing-library/user-event";
 import type { ComponentProps, ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { chooseOption, ComponentTestingProvider } from "@/components/testUtils";
-import type { AgentDto } from "@/definitions/agent.defn";
+import {
+  chooseOption,
+  ComponentTestingProvider,
+  mockElementSize,
+} from "@/components/testUtils";
+import type { AgentDto, AgentListDto } from "@/definitions/agent.defn";
+import type { AttentionDto } from "@/definitions/attention.defn";
 import type { SubagentListDto } from "@/definitions/subagent.defn";
+import { POOL_IDS, TEST_POOLS } from "@/testModelPools";
 
 const fake = vi.hoisted(() => ({
   client: {
+    modelPools: { list: vi.fn() },
     agents: {
       create: vi.fn(),
       update: vi.fn(),
       archive: vi.fn(),
       revive: vi.fn(),
       resetMachine: vi.fn(),
-      list: vi.fn(() => Promise.resolve({ agents: [] })),
+      list: vi.fn<() => Promise<AgentListDto>>(() =>
+        Promise.resolve({ agents: [], machines: [], activity: [] }),
+      ),
     },
     scopes: {
       list: vi.fn(() =>
@@ -43,7 +52,9 @@ const fake = vi.hoisted(() => ({
       ),
     },
     desks: {
-      agentAttention: vi.fn(() => Promise.resolve(null)),
+      agentAttention: vi.fn<() => Promise<AttentionDto | null>>(() =>
+        Promise.resolve(null),
+      ),
       updates: vi.fn(),
       history: vi.fn(),
       send: vi.fn(),
@@ -86,7 +97,10 @@ vi.mock("@tanstack/react-router", () => ({
   },
 }));
 
+mockElementSize();
+
 const { AgentDialog } = await import("./AgentDialog");
+const { orpc } = await import("@/lib/orpc");
 const { AgentPage } = await import("./AgentPage");
 
 const agent: AgentDto = {
@@ -94,8 +108,9 @@ const agent: AgentDto = {
   address: "6f9619",
   name: "Web Dev",
   role: "Builds the web app",
+  icon: "general",
   instructions: "Run the tests.",
-  tier: "medium",
+  poolId: POOL_IDS.medium,
   viewLevel: "team",
   scopeId: "00000000-0000-4000-8000-000000000001",
   managesScope: false,
@@ -106,6 +121,12 @@ const agent: AgentDto = {
 function renderWithClient(children: ReactNode) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  queryClient.setQueryDefaults(orpc.modelPools.list.queryKey(), {
+    staleTime: Infinity,
+  });
+  queryClient.setQueryData(orpc.modelPools.list.queryKey(), {
+    pools: TEST_POOLS,
   });
   return {
     queryClient,
@@ -144,12 +165,24 @@ describe("AgentDialog", () => {
 
     await user.type(screen.getByLabelText("Name"), " Web Dev ");
     await user.type(screen.getByLabelText("Role"), "Builds the web app");
-    await chooseOption(user, screen.getByLabelText("Model tier"), "Large");
+    await chooseOption(user, screen.getByLabelText("Model pool"), "Large");
     await chooseOption(user, screen.getByLabelText("Default view"), "People");
+    await user.clear(screen.getByLabelText("Icon"));
+    await user.type(screen.getByLabelText("Icon"), "deploy");
+    expect(
+      (await screen.findAllByRole("option")).map((item) => item.textContent),
+    ).toEqual([expect.stringMatching(/^Integrate/)]);
+    await user.clear(screen.getByLabelText("Icon"));
+    await user.type(screen.getByLabelText("Icon"), "build");
+    await user.click(await screen.findByRole("option", { name: /^Build/ }));
     await vi.waitFor(() => {
       expect(screen.getByLabelText("Scope")).toBeEnabled();
     });
-    await chooseOption(user, screen.getByLabelText("Scope"), "Team A");
+    await chooseOption(
+      user,
+      screen.getByLabelText("Scope"),
+      "Team A, Organization",
+    );
     await user.type(screen.getByLabelText("Instructions"), "Run the tests.");
     await user.click(screen.getByRole("button", { name: "Create agent" }));
 
@@ -157,8 +190,9 @@ describe("AgentDialog", () => {
       {
         name: "Web Dev",
         role: "Builds the web app",
+        icon: "build",
         instructions: "Run the tests.",
-        tier: "large",
+        poolId: POOL_IDS.large,
         viewLevel: "people",
         scopeId: "00000000-0000-4000-8000-000000000002",
       },
@@ -216,6 +250,42 @@ describe("AgentPage", () => {
     fake.client.desks.updates.mockReturnValue(new Promise(() => {}));
   });
 
+  it("shows identity, pool, live machine facts and attention below the facts", async () => {
+    fake.client.agents.list.mockResolvedValue({
+      agents: [agent],
+      machines: [
+        {
+          agentId: agent.id,
+          state: "on",
+          memoryUsedBytes: 1024 ** 3,
+          memoryTotalBytes: 4 * 1024 ** 3,
+        },
+      ],
+      activity: [{ agentId: agent.id, working: true, failed: false }],
+    });
+    fake.client.desks.agentAttention.mockResolvedValue({
+      agentId: agent.id,
+      reason: "Enter the `openai` key.",
+      since: new Date(),
+      updatedAt: new Date(),
+    });
+    renderWithClient(<AgentPage agent={{ ...agent, managesScope: true }} />);
+    const banner = await screen.findByRole("status", {
+      name: "Attention status",
+    });
+    expect(within(banner).getByText("openai")).toBeVisible();
+    expect(screen.getByText(`#${agent.address}`)).toBeVisible();
+    expect(screen.getByText("Pool")).toBeVisible();
+    expect(await screen.findByText("Medium")).toBeVisible();
+    expect(screen.getByText("1 / 4 GiB")).toBeVisible();
+    const machine = screen.getByText("Machine");
+    expect(
+      machine.compareDocumentPosition(banner) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(banner.className).not.toContain("bg-amber");
+  });
+
   it("archives an agent after confirmation", async () => {
     const user = userEvent.setup();
     fake.client.agents.archive.mockResolvedValue({
@@ -239,11 +309,12 @@ describe("AgentPage", () => {
     );
   });
 
-  it("shows the agent's details in the header", () => {
+  it("shows the agent's details in the header", async () => {
     renderWithClient(<AgentPage agent={agent} />);
 
     expect(screen.getByRole("heading", { name: "Web Dev" })).toBeVisible();
-    expect(screen.getByText("Builds the web app · Medium tier")).toBeVisible();
+    expect(screen.getByText("Builds the web app")).toBeVisible();
+    expect(await screen.findByText("Medium")).toBeVisible();
   });
 
   it("opens the edit dialog from the agent actions", async () => {
@@ -327,7 +398,7 @@ describe("AgentPage", () => {
           conversationId: 2,
           parentConversationId: 1,
           name: "reviewer",
-          tier: "small",
+          poolId: POOL_IDS.small,
           tools: [],
           task: "Review the change",
           status: "working",
@@ -384,7 +455,7 @@ describe("AgentPage", () => {
       "The subagents could not be loaded.",
     );
     fake.client.desks.subagents.mockResolvedValue({ subagents: [] });
-    await user.click(within(panel).getByRole("button", { name: "Try again" }));
+    await user.click(within(panel).getByRole("button", { name: "Retry" }));
 
     await vi.waitFor(() => {
       expect(screen.queryByRole("complementary")).toBeNull();

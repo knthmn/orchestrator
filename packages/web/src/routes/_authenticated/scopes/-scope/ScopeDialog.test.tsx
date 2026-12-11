@@ -11,7 +11,7 @@ import type { ScopeDto } from "@/definitions/scope.defn";
 
 const fake = vi.hoisted(() => ({
   client: {
-    scopes: { list: vi.fn(), create: vi.fn(), rename: vi.fn() },
+    scopes: { list: vi.fn(), create: vi.fn(), update: vi.fn() },
   },
 }));
 
@@ -27,6 +27,7 @@ const root: ScopeDto = {
   parentId: null,
   slug: "organization",
   name: "Organization",
+  color: "gray",
   instructions: "",
   defaultAgentId: null,
   createdAt: new Date(0),
@@ -45,6 +46,8 @@ function renderWithProviders(node: ReactNode) {
 
 beforeEach(() => {
   fake.client.scopes.create.mockReset();
+  fake.client.scopes.update.mockReset();
+  fake.client.scopes.list.mockResolvedValue({ scopes: [root] });
 });
 
 describe("ScopeDialog", () => {
@@ -88,6 +91,25 @@ describe("ScopeDialog", () => {
     await user.click(screen.getByRole("button", { name: "Create scope" }));
     await waitFor(() => {
       expect(onSaved).toHaveBeenCalledWith(team);
+    });
+  });
+
+  it("saves a changed color with the name", async () => {
+    const user = userEvent.setup();
+    fake.client.scopes.update.mockResolvedValueOnce({ ...root, color: "teal" });
+    renderWithProviders(
+      <ScopeDialog scope={root} onSaved={vi.fn()} onClose={vi.fn()} />,
+    );
+
+    expect(screen.getByRole("radio", { name: "Gray" })).toBeChecked();
+    await user.click(screen.getByRole("radio", { name: "Teal" }));
+    await user.click(screen.getByRole("button", { name: "Save scope" }));
+    await waitFor(() => {
+      expect(fake.client.scopes.update.mock.calls[0]?.[0]).toEqual({
+        scopeId: root.id,
+        name: "Organization",
+        color: "teal",
+      });
     });
   });
 });

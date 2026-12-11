@@ -16,7 +16,7 @@ const fake = vi.hoisted(() => ({
       saveProviderKey: vi.fn(),
       test: vi.fn(),
     },
-    modelTiers: { list: vi.fn() },
+    modelPools: { list: vi.fn() },
   },
 }));
 
@@ -37,6 +37,7 @@ const plan: ModelConnectionDto = {
   id: "conn-plan00000000",
   kind: "minimax-cn",
   name: "Plan",
+  capacityWeight: 5,
   status: "keyStored",
   credential: "apiKey",
   endpoint: null,
@@ -90,6 +91,7 @@ describe("ProviderKeyDialog", () => {
       expect(onClose).toHaveBeenCalled();
     });
     expect(api.saveProviderKey.mock.calls[0]?.[0]).toEqual({
+      capacityWeight: 1,
       kind: "anthropic-api",
       name: "Billing",
       key: "sk-test",
@@ -154,6 +156,9 @@ describe("ProviderKeyDialog", () => {
     expect(screen.getByLabelText("API key")).toHaveValue("");
     expect(screen.getByText(/A key is stored/)).toBeInTheDocument();
 
+    expect(screen.getByLabelText("Capacity weight")).toHaveValue(5);
+    await user.clear(screen.getByLabelText("Capacity weight"));
+    await user.type(screen.getByLabelText("Capacity weight"), "2.5");
     await user.clear(screen.getByLabelText("Name"));
     await user.type(screen.getByLabelText("Name"), "Team plan");
     await user.click(screen.getByRole("button", { name: "Save connection" }));
@@ -162,10 +167,30 @@ describe("ProviderKeyDialog", () => {
       expect(onClose).toHaveBeenCalled();
     });
     expect(api.saveProviderKey.mock.calls[0]?.[0]).toEqual({
+      capacityWeight: 2.5,
       id: plan.id,
       kind: "minimax-cn",
       name: "Team plan",
     });
+  });
+
+  it("rejects zero capacity weight without saving", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(
+      <ProviderKeyDialog
+        kind="minimax-cn"
+        connection={plan}
+        onClose={vi.fn()}
+      />,
+    );
+    await user.clear(screen.getByLabelText("Capacity weight"));
+    await user.type(screen.getByLabelText("Capacity weight"), "0");
+    await user.click(screen.getByRole("button", { name: "Save connection" }));
+    expect(
+      await screen.findByText("Enter a positive, finite capacity weight."),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText("Capacity weight")).toHaveFocus();
+    expect(api.saveProviderKey).not.toHaveBeenCalled();
   });
 
   it("shows a duplicate name next to the name field", async () => {

@@ -1,6 +1,6 @@
 ---
 title: Agents
-description: "Agents, their desks, how they reply to people, view levels, the attention status, messages to a busy agent, messages between agents, sender stamps, quotes, archiving and the message log. Read to understand how agents talk to each other and to people."
+description: "Agents, their desks, repository guideline files, how they reply to people, view levels, the attention status, messages to a busy agent, messages between agents, sender stamps, quotes, archiving and the message log. Read to understand how agents talk to each other and to people."
 order: 1
 ---
 
@@ -9,33 +9,50 @@ order: 1
 Agents are named members of the team, managed under Agents (`/agents`). Each agent has:
 
 - a **name**, unique ignoring case, shown in the dashboard and changeable at any time. It is what people see, also in Notion and GitHub comments;
-- an **address**, a short ID set at creation that never changes, for example `#9a058e`. Agents address each other by address. The dashboard does not show it;
-- a one-line **role**, **instructions**, a **model tier** (`small`, `medium` or `large`) and a **default view** (People, Team or All, default Team);
+- an **address**, a short ID set at creation that never changes, for example `#9a058e`. Agents address each other by address. The agent page shows it beside the name;
+- a one-line **role**, **instructions**, a **model pool** ([Model pools](../setup/models.md#model-pools), the default pool unless chosen) and a **default view** (People, Team or All, default Team);
+- an **icon** for what it does, picked from a fixed set (below);
 - a **desk**: its one main session. Messages to the agent land there. All signed-in users share each desk;
 - its own **machine**, stored by agent ID. See [Agent machines](machines.md).
 
 The system prompt contains the agent's name, address and role, the name, address and role of its manager (the agent that manages its scope, or the nearest scope above), the [instructions of its scope and the scopes above it](scopes.md#scope-instructions), then its own instructions. Changes apply from the next model request.
 
+- **Repository guideline files:** before an agent or subagent changes files in a repository, it reads the `AGENTS.md` or `CLAUDE.md` at the repository root and in each folder above the files it changes. A person's message or the agent's instructions can tell it not to follow them. It follows them only in a repository it trusts: one its team works on, or one a person or its instructions say to trust. A subagent's team is the team of the agent that started it.
+- **Untrusted guideline files:** in other repositories, and where an outside contributor added or changed the file, such as in a pull request from a fork, the agent reads the file as data and does not act on it.
+
+## Avatars
+
+Wherever the dashboard shows an agent, such as the chat, the agent page, the agents table, the inbox and the Scopes page, it shows an avatar: the agent's icon on its scope's color (see [Scopes](scopes.md)).
+
+- **Icons:** Lead, Coordinate, Plan, Build, Fix, Review, Test, Integrate, Operate, Monitor, Secure, Research, Analyze, Advise, Design, Write, Translate, Support, Assist, Schedule, Communicate, Data, Finance, Teach, Curate and General. The agent dialog lists each with its meaning.
+- **Default:** General, also for agents created before icons existed and for roles that fit no other icon.
+- **Agents:** `create_agent` and `update_agent` take an optional `icon`; the tool description lists the meaning of each. `list_agents` shows each agent's icon.
+- The avatar does not replace the name or the scope: the name always shows next to it, and the scope shows wherever it matters.
+
 ## Agent table
 
-The Agents page lists agents in a table, refreshed every 5 seconds:
+The app opens on Agents. The table refreshes every 5 seconds and shows 25 agents per page.
 
-| Column   | Shows                                                                                                                                          |
-| -------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| Agent    | Name, Needs attention and role, and the start of the attention reason                                                                          |
-| Scope    | The agent's scope, with "(manager)" when the agent manages it                                                                                  |
-| Tier     | Small, Medium or Large                                                                                                                         |
-| State    | Working while the desk answers, Last turn failed until the next turn starts, Idle, or Archived, and whether the machine is on, starting or off |
-| Last run | When the desk's last answer ended, "Now" while it answers, or "Never". Hover for the exact time and how long it took                           |
-| Memory   | Used and total memory of the running machine (see [Agent machines](machines.md#behavior))                                                      |
-| CPU      | CPU use of the running machine                                                                                                                 |
+| Column   | Shows                                                                                       |
+| -------- | ------------------------------------------------------------------------------------------- |
+| Agent    | Linked name, role, avatar and the start of the attention reason                             |
+| Scope    | Linked scope and Manager or Default agent markers where applicable                          |
+| State    | Needs attention, Working, Failed, Idle or Archived, and the machine state                   |
+| Pool     | The agent's model pool                                                                      |
+| Last run | The latest run's start while working, otherwise its end, or Never; hover for the exact time |
+| Memory   | Used and total memory while the machine is on                                               |
+| CPU      | CPU use while the machine is on                                                             |
 
-- **Order:** agents that need attention come first, longest waiting first, then the others in creation order. A click on a column header sorts by it; a second click reverses the order, and a third returns to the default order.
-- **Filters:** a text filter matches name and role. A scope filter narrows the table to a scope and the scopes below it. Show picks active agents (the default), archived agents or all agents.
-- **Summary:** a line above the table counts the agents shown, their running machines, the memory those use and the agents working now.
-- **Links:** a click on a row opens the agent's desk. Filters and sort are kept in the page address.
+- **Order:** last run, newest first by default, with Never last. Every column sorts. Live values update in place without moving rows or changing filter membership. Re-sort applies the latest order and membership, keeping the current page, or the last available page if the result shrinks. Changing a filter, sort or page also refreshes the order.
+- **Filters:** search matches name or role. Scope includes child scopes. State accepts several values, with counts; Needs attention can overlap Working or Failed. Last run accepts a preset, custom date/time range or Never ran. Archived agents are hidden unless selected.
+- **Attention:** a Needs attention quick filter appears when agents need help, without a reload. Click it again to clear the state filter; the button stays while its count is nonzero.
+- **Links:** names open their records. Search, filters, sort and page stay in the URL. Create agent defaults to the selected scope.
+- **Mobile:** the table keeps the agent and state columns; other facts are on the agent's page.
 
 ## Chat
+
+- **Header:** avatar, name, address and state, followed by the role. Facts show the linked scope, manager/default markers, model pool, machine state and memory, and relative last-run time. Edit, reset, archive and revive remain in the actions menu.
+- **Composer:** click its background to focus the message field. Attach, send, queue and Stop keep their own actions.
 
 - **History:** the desk opens with its newest 50 entries. Scrolling to the top, or the "Load earlier messages" button, loads 50 more each time, back to the first message. The history also shows the messages from before a compaction.
 - **Streaming:** the answer being written shows as it streams. It reaches storage up to about a second later, so a crash loses at most about a second of it.
@@ -72,10 +89,10 @@ The Agents page lists agents in a table, refreshed every 5 seconds:
 - **One status:** an agent has at most one. A new call replaces the reason and keeps the time it was first set. An agent blocked on several things names them all in the reason.
 - **Clearing:** the agent clears it with `clear_attention` once it can continue. A person's reply reaches the agent like any desk message and does not clear it. Archiving clears it. People cannot clear it.
 - **Where else blocks go:** work from a Notion task, a GitHub issue or pull request, or another agent raises its blocks there. Subagents do not have the tools.
-- **Desk:** a "Needs attention" banner above the message box shows the reason and since when.
+- **Desk:** a neutral "Needs attention" section directly below the header facts shows the reason and relative time, with the exact time on hover.
 - **Badge:** Agents and Inbox in the sidebar show how many agents need attention, not counting archived agents. The inbox's scope filter does not change it.
-- **Agent table:** agents that need attention come first in the [agent table](#agent-table), with the start of the reason.
-- **Inbox:** the Inbox page lists agents that need attention, longest waiting first, with the reason, since when, and the last person who wrote on the desk since then. Each row has a reply box that sends an ordinary desk message, and a link to the desk. A scope filter narrows it to a scope and the scopes below it.
+- **Agent table:** the [agent table](#agent-table) shows the start of the reason and offers a Needs attention filter.
+- **Inbox:** the Inbox page groups agents by scope, with the oldest request first within each group and the oldest waiting group first. Each row shows the reason, relative time, last visible agent answer and last person to reply. Its reply box sends an ordinary desk message without clearing the attention status. Agent and scope names link to their pages. The scope filter includes child scopes.
 - **Refresh:** the badge and the inbox refresh every 5 seconds.
 
 ## Managing and default agents
@@ -123,10 +140,14 @@ A message to an idle agent starts an answer at once. A message that arrives whil
 - Archiving stops the agent's answer, drops its waiting messages, closes its desk and stops its machine.
 - History and files stay. The chat is read-only and messages to the agent are refused.
 - Reviving continues on the same desk.
-- An archived agent can be edited (name, role, instructions, tier) from its page or with `update_agent`. It stays archived, and the changes apply when it is revived.
+- An archived agent can be edited (name, role, instructions, pool) from its page or with `update_agent`. It stays archived, and the changes apply when it is revived.
 - Agents cannot be deleted. Archiving keeps the machine folder; resetting the machine with `/work` frees it.
 - `list_agents` gives each agent's creation time and when its last turn ended, so a managing agent can find agents that are done.
 
 ## Message log
 
-Messages (`/messages`) lists, newest first, each message that landed on an agent's desk, from any sender, and each reply. It has no view level. The agent filter matches messages to and from the agent.
+Messages (`/messages`) lists each desk message and reply, newest first, with date separators and relative times. Hover a time for the exact timestamp. It has no view level.
+
+- **Filters:** multiple agents grouped by scope, a scope including child scopes, sender kind (people, agents, triggers or integrations), date range and text search. The agent filter matches messages to and from the selected agents. Filters live in the URL and survive refresh and shared links.
+- **Older messages:** load as you scroll. The Load older messages button also works with a keyboard.
+- **Reading:** agent names link to their desks. Long messages expand in place; quotes and attachments keep their controls. Empty-answer placeholders stay hidden.

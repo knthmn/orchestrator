@@ -23,6 +23,7 @@ const team: ScopeDto = {
   parentId: "00000000-0000-4000-8000-000000000001",
   slug: "team",
   name: "Team",
+  color: "gray",
   instructions: "Old rule.",
   defaultAgentId: null,
   createdAt: new Date(0),

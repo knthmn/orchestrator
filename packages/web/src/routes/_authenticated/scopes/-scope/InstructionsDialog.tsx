@@ -2,6 +2,7 @@ import { Plural, Trans } from "@lingui/react/macro";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState } from "react";
 
+import { ErrorState } from "@/components/page/ListStates";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -127,9 +128,14 @@ export function InstructionsDialog({
             </p>
           </Field>
           {save.isError ? (
-            <p role="alert" className="mt-4 text-sm text-destructive">
-              <Trans>The instructions could not be saved. Try again.</Trans>
-            </p>
+            <ErrorState
+              message={<Trans>The instructions could not be saved.</Trans>}
+              onRetry={() => {
+                if (length <= max)
+                  save.mutate({ scopeId: scope.id, instructions: text.trim() });
+              }}
+              isRetrying={save.isPending}
+            />
           ) : null}
         </form>
         <DialogFooter>

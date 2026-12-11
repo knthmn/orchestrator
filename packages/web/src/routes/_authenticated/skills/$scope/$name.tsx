@@ -21,7 +21,13 @@ function SkillRoute() {
     orpc.skills.get.queryOptions({ input: { scope, name } }),
   );
   return skill.data === undefined ? (
-    <SkillPageStatus failed={skill.isError} />
+    <SkillPageStatus
+      failed={skill.isError}
+      onRetry={() => {
+        void skill.refetch();
+      }}
+      isRetrying={skill.isFetching}
+    />
   ) : (
     <SkillPage key={skill.data.id} skill={skill.data} />
   );

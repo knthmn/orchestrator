@@ -5,6 +5,7 @@ import { eq, isNotNull, sql } from "drizzle-orm";
 import {
   createQuotaTracker,
   type QuotaCache,
+  type QuotaSnapshot,
   type QuotaTracker,
 } from "pi-quota";
 import { codex } from "pi-quota/adapters";
@@ -24,12 +25,14 @@ import { API_ID } from "@/server/vendor/pi-claude-code/model-catalog";
 
 const QUOTA_MAX_AGE_MS = 60_000;
 const PULL_TIMEOUT_MS = 10_000;
+const PLAN_QUOTA_ADAPTERS = [claudeCodeQuota, codex];
 const quotaGeneration = sql<
   string | null
 >`${modelQuotaTable.entry}->>'generation'`;
 
 export class ModelQuotaService {
   readonly tracker: QuotaTracker;
+  readonly #cache: QuotaCache;
   #generations = new Map<string, string | null>();
   #reloadingAccounts = Promise.resolve();
   #wrapped: { source: Models; models: Models } | undefined;
@@ -37,9 +40,10 @@ export class ModelQuotaService {
   constructor(
     private deps: Pick<Cradle, "database" | "modelProviders" | "logger">,
   ) {
+    this.#cache = postgresQuotaCache(deps);
     this.tracker = createQuotaTracker({
-      cache: postgresQuotaCache(deps),
-      adapters: [claudeCodeQuota],
+      cache: this.#cache,
+      adapters: PLAN_QUOTA_ADAPTERS,
     });
   }
 
@@ -97,7 +101,6 @@ export class ModelQuotaService {
   }
 
   async list(): Promise<ModelQuotaListDto> {
-    const models = await this.deps.modelProviders.models();
     const rows = await this.deps.database
       .select({ id: modelConnectionTable.id, generation: quotaGeneration })
       .from(modelConnectionTable)
@@ -107,49 +110,91 @@ export class ModelQuotaService {
       )
       .orderBy(modelConnectionTable.createdAt);
     const quotas = await Promise.all(
-      rows.map(async ({ id, generation }) => {
-        const model = models.getModels(id)[0];
-        if (model === undefined) return undefined;
-        const authType = (await models.checkAuth(id).catch(() => undefined))
-          ?.type;
-        const account = accountKey(id, generation);
-        const target = {
-          account,
-          provider: id,
-          model,
-          ...(authType === undefined ? {} : { authType }),
-          auth: () => models.getAuth(id),
-        };
-        const adapter = this.tracker.adapterFor(target);
-        if (adapter !== claudeCodeQuota && adapter !== codex) return undefined;
-        if (adapter === codex && authType !== "oauth") {
-          return quotaDto(id, undefined, Date.now());
-        }
-        const snapshot = await this.tracker
-          .get(target, {
-            maxAgeMs: QUOTA_MAX_AGE_MS,
-            signal: AbortSignal.timeout(PULL_TIMEOUT_MS),
-          })
-          .catch((error: unknown) => {
-            this.deps.logger.warn(
-              { err: error, connection: id },
-              "The quota of a model connection could not be read",
-            );
-            return this.tracker.peek(account);
-          });
-        if (adapter === codex) {
-          const [latest] = await this.deps.database
-            .select({ generation: quotaGeneration })
-            .from(modelQuotaTable)
-            .where(eq(modelQuotaTable.connectionId, id));
-          if (generation !== (latest?.generation ?? null))
-            return quotaDto(id, undefined, Date.now());
-        }
-        return quotaDto(id, snapshot, Date.now(), adapter === codex ? null : 0);
+      rows.map(async ({ id }) => {
+        const quota = await this.planQuota(id);
+        return quota === undefined
+          ? undefined
+          : quotaDto(id, quota.snapshot, Date.now());
       }),
     );
     return { quotas: quotas.filter((quota) => quota !== undefined) };
   }
+
+  async planQuota(
+    id: ModelConnectionId,
+    options: { pull: boolean } = { pull: true },
+  ): Promise<{ snapshot: QuotaSnapshot | undefined } | undefined> {
+    const models = await this.deps.modelProviders.models();
+    const model = models.getModels(id)[0];
+    if (model === undefined) return undefined;
+    const authType = (await models.checkAuth(id).catch(() => undefined))?.type;
+    const [stored] = await this.deps.database
+      .select({ generation: quotaGeneration })
+      .from(modelQuotaTable)
+      .where(eq(modelQuotaTable.connectionId, id));
+    const generation = stored?.generation ?? null;
+    const account = accountKey(id, generation);
+    const target = {
+      account,
+      provider: id,
+      model,
+      ...(authType === undefined ? {} : { authType }),
+      auth: () => models.getAuth(id),
+    };
+    const adapter = this.tracker.adapterFor(target);
+    if (adapter === undefined || !PLAN_QUOTA_ADAPTERS.includes(adapter)) {
+      return undefined;
+    }
+    if (adapter === codex && authType !== "oauth")
+      return { snapshot: undefined };
+    const read = options.pull
+      ? this.tracker.get(target, {
+          maxAgeMs: QUOTA_MAX_AGE_MS,
+          signal: AbortSignal.timeout(PULL_TIMEOUT_MS),
+        })
+      : this.#cachedSnapshot(account);
+    const snapshot = await read.catch((error: unknown) => {
+      this.deps.logger.warn(
+        { err: error, connection: id },
+        "The quota of a model connection could not be read",
+      );
+      return this.tracker.peek(account);
+    });
+    if (adapter === codex) {
+      const [latest] = await this.deps.database
+        .select({ generation: quotaGeneration })
+        .from(modelQuotaTable)
+        .where(eq(modelQuotaTable.connectionId, id));
+      if (generation !== (latest?.generation ?? null)) {
+        return { snapshot: undefined };
+      }
+      return { snapshot: codexSnapshot(snapshot, Date.now()) };
+    }
+    return { snapshot };
+  }
+
+  async #cachedSnapshot(account: string): Promise<QuotaSnapshot | undefined> {
+    return (
+      this.tracker.peek(account) ?? (await this.#cache.read(account))?.snapshot
+    );
+  }
+}
+
+function codexSnapshot(
+  snapshot: QuotaSnapshot | undefined,
+  now: number,
+): QuotaSnapshot | undefined {
+  if (snapshot === undefined) return undefined;
+  return {
+    ...snapshot,
+    windows: snapshot.windows.map((window) => {
+      if (window.resetsAt === undefined || window.resetsAt > now) return window;
+      const { resetsAt, ...reading } = window;
+      if (window.observedAt >= resetsAt) return reading;
+      const { used: _used, status: _status, ...unknown } = reading;
+      return unknown;
+    }),
+  };
 }
 
 function accountKey(id: string, generation: string | null | undefined): string {

@@ -10,7 +10,7 @@ An integration connects a scope to an outside service, such as [Notion](notion.m
 
 ## Settings
 
-- Settings > Integrations (`/settings/integrations`) lists integrations per scope with their credential, signing secret, settings, objects owned by scopes, inbound handlers and tools. A scope filter shows the integrations of one scope only.
+- Settings > Integrations (`/settings/integrations`) lists integrations per scope with their credential, signing secret, settings, objects owned by scopes, inbound handlers and tools. The scope filter includes child scopes. Missing credentials also appear in the Settings section list.
 - **New integration** creates one for a scope, the root by default. It takes a credential and, when the kind has one, a signing secret. Both are chosen from the [secrets](secrets.md) of the scope and the scopes above it.
 - **Edit** changes both secrets and the kind's settings, such as Notion's parent relations.
 - **Delete** stops the integration's webhooks and deletes its ownership records. The secrets stay.
@@ -70,7 +70,7 @@ An integration connects a scope to an outside service, such as [Notion](notion.m
 
 Each event wakes exactly one agent, or none.
 
-- **People:** Settings > Integrations lists, per kind, the external accounts that belong to a person: external user ID and handle. A row maps to the person who adds it. A message from a listed account names the person in its stamp.
+- **People:** Settings > Integrations lists, per kind, the external accounts that belong to a person. Choose a recent account or enter its ID, then use **Add as me** to link it to yourself. Recent accounts include linked identities and senders delivered through the selected integration among the latest 500 desk messages in the last 30 days. Rejected and missing messages are not included. A message from a linked account names the person in its stamp.
 - **Unknown senders:** an event from an unlisted account wakes no agent. The run log records the account ID, so it can be added under People. With "Wake the default agent for people not listed under People" turned on, the event wakes only the default agent, even on an owned object.
 - **Chain:** an event names its object, then `parentRef`, then `ancestorRefs`. The nearest owner in that chain gets the event: an agent that owns a PR or a thread keeps its events when another agent or a scope owns the repository or a page above. Containers such as a repository or a Notion database come last in the chain, so claiming one catches every event inside it that no nearer owner has.
 - **Owners:** an object is owned by an agent or by a scope. An event owned by an agent wakes it. An event owned by a scope wakes the scope's current default agent, or the default agent of the nearest scope above, so changing a scope's default agent changes who gets its events without a new claim. Ownership counts only for listed senders.

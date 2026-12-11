@@ -20,10 +20,31 @@ export const memoryRouter = {
     .input(MemoryEntryQuery)
     .output(MemoryEntryListDto)
     .handler(async ({ context, input }) => {
+      let scopeIds: string[] | undefined;
+      if (input.scopeId !== undefined) {
+        const scopes = await context.cradle.scopes.list();
+        const children = new Map<string, string[]>();
+        for (const scope of scopes) {
+          if (scope.parentId === null) continue;
+          const siblings = children.get(scope.parentId) ?? [];
+          siblings.push(scope.id);
+          children.set(scope.parentId, siblings);
+        }
+        const ids = new Set<string>();
+        if (scopes.some((scope) => scope.id === input.scopeId)) {
+          ids.add(input.scopeId);
+          for (const id of ids) {
+            for (const child of children.get(id) ?? []) ids.add(child);
+          }
+        }
+        scopeIds = [...ids];
+      }
       const entries = await context.cradle.memory.search({
         query: input.query,
         category: input.category,
-        scopeIds: input.scopeId === undefined ? undefined : [input.scopeId],
+        scopeIds,
+        sort: input.sort ?? "date",
+        offset: input.offset,
         limit: MEMORY_LIST_LIMIT + 1,
       });
       return {

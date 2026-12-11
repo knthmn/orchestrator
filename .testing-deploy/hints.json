@@ -1,0 +1,22 @@
+[
+  {
+    "type": "create",
+    "kind": "table",
+    "entity": ["public", "model_pool_pick"]
+  },
+  {
+    "type": "confirm_data_loss",
+    "kind": "table",
+    "entity": ["public", "model_tier"]
+  },
+  {
+    "type": "confirm_data_loss",
+    "kind": "column",
+    "entity": ["public", "agent", "tier"]
+  },
+  {
+    "type": "create",
+    "kind": "table",
+    "entity": ["public", "model_connection_activity"]
+  }
+]
