@@ -18,6 +18,7 @@ import { configureGondolinState } from "./gondolinState.ts";
 import { machineArch } from "./images.ts";
 import { createOverlayProvider } from "./overlayProvider.ts";
 import type { MachinePaths } from "./paths.ts";
+import { createScopeSkillsProvider } from "./scopeSkillsProvider.ts";
 
 type Gondolin = typeof import("@earendil-works/gondolin");
 type Vm = InstanceType<Gondolin["VM"]>;
@@ -57,6 +58,12 @@ export function createGondolinDriver(paths: MachinePaths): MachineDriver {
         vfs: {
           mounts: Object.fromEntries(
             Object.entries(settings.mounts).map(([path, mount]): MountEntry => {
+              if ("scopes" in mount) {
+                return [
+                  path,
+                  createScopeSkillsProvider(gondolin, mount, writtenPaths),
+                ];
+              }
               if ("layers" in mount) {
                 return [
                   path,

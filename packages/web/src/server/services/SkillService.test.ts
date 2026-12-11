@@ -21,6 +21,7 @@ import { skillTable } from "@/server/database/skill.schema";
 import { writtenPaths } from "@/server/machines/gondolinDriver";
 import { createOverlayProvider } from "@/server/machines/overlayProvider";
 import { isOverlayMount, type SharedMount } from "@/server/machines/Runner";
+import { createScopeSkillsProvider } from "@/server/machines/scopeSkillsProvider";
 import type { TestLocalRunner } from "@/server/machines/testLocalRunner";
 import {
   SKILL_SAVE_DELAY_MS,
@@ -94,6 +95,98 @@ describe("SkillService", () => {
       await scopes.create({ parentId: rootId, name: "Project" })
     )._unsafeUnwrap().id;
     await skills().start();
+  });
+
+  it("saves manager writes through descendant mounts with normal validation and authorship", async () => {
+    const { database, runner } = getContainer().cradle;
+    const owner = await insertAgent(rootId);
+    await database
+      .update(agentTable)
+      .set({ managesScope: true })
+      .where(eq(agentTable.id, owner));
+    const shared = (runner as TestLocalRunner).sharedMounts.get("/scopes");
+    if (shared === undefined || !("scopes" in shared))
+      throw new Error("/scopes is not mounted");
+    const provider = createScopeSkillsProvider(
+      gondolin,
+      {
+        scopes: () => shared.scopes(owner),
+        onWrite: (scopeId, path) => {
+          shared.onWrite(owner, scopeId, path);
+        },
+      },
+      writtenPaths,
+    );
+    await provider.mkdir("/project/skills/managed");
+    const handle = await provider.open("/project/skills/managed/SKILL.md", "w");
+    await handle.writeFile(skillMd("managed"));
+    await handle.close();
+    await skills().flush();
+    const saved = (
+      await skills().get(ref("managed", "project"))
+    )._unsafeUnwrap();
+    expect(saved.updatedBy).toEqual({
+      type: "agent",
+      id: owner,
+      name: "Web Dev",
+    });
+    expect(saved.scope.id).toBe(projectId);
+    await provider.mkdir("/project/skills/invalid_name");
+    await skills().flush();
+    expect(await skills().unsaved(projectId)).toEqual([
+      expect.objectContaining({
+        name: "invalid_name",
+        problem: "INVALID_FOLDER_NAME",
+      }),
+    ]);
+    await provider.unlink("/project/skills/managed/SKILL.md");
+    await provider.rmdir("/project/skills/managed");
+    await skills().flush();
+    expect((await skills().get(ref("managed", "project"))).isErr()).toBe(true);
+  });
+
+  it("exposes only strict descendants for managers and discovers permission and scope changes", async () => {
+    const { scopes, database, runner } = getContainer().cradle;
+    const owner = await insertAgent(projectId);
+    const shared = (runner as TestLocalRunner).sharedMounts.get("/scopes");
+    if (shared === undefined || !("scopes" in shared))
+      throw new Error("/scopes is not mounted");
+    expect(await shared.scopes(owner)).toEqual([]);
+    await database
+      .update(agentTable)
+      .set({ managesScope: true })
+      .where(eq(agentTable.id, owner));
+    const child = (
+      await scopes.create({ parentId: projectId, name: "Mount child" })
+    )._unsafeUnwrap();
+    const grandchild = (
+      await scopes.create({ parentId: child.id, name: "Mount grandchild" })
+    )._unsafeUnwrap();
+    const sibling = (
+      await scopes.create({ parentId: rootId, name: "Mount sibling" })
+    )._unsafeUnwrap();
+    const views = await shared.scopes(owner);
+    expect(views.map((view) => view.slug).toSorted()).toEqual(
+      [child.slug, grandchild.slug].toSorted(),
+    );
+    expect(views.find((view) => view.slug === child.slug)?.layers).toEqual([
+      { id: child.id, hostPath: skills().scopeDir(child.id), writable: true },
+      {
+        id: projectId,
+        hostPath: skills().scopeDir(projectId),
+        writable: false,
+      },
+      { id: rootId, hostPath: skills().scopeDir(rootId), writable: false },
+    ]);
+    await database
+      .update(agentTable)
+      .set({ managesScope: false })
+      .where(eq(agentTable.id, owner));
+    expect(await shared.scopes(owner)).toEqual([]);
+    expect(await shared.scopes("non-agent")).toEqual([]);
+    await scopes.delete(grandchild.id);
+    await scopes.delete(child.id);
+    await scopes.delete(sibling.id);
   });
 
   afterEach(async () => {

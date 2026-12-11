@@ -14,6 +14,7 @@ export type OverlayMountSpec = {
   layers: () => readonly OverlayLayer[];
   onWrite: (layerId: string, path: string) => void;
   rewriting?: (layerId: string, name: string) => boolean;
+  ownOnly?: boolean;
 };
 
 type Route = { provider: Provider; path: string; writable: boolean };
@@ -100,10 +101,12 @@ export function createOverlayProvider(
     const path = posix.normalize(`/${entryPath}`);
     const name = path.split("/").find((part) => part !== "");
     const all = spec.layers();
-    const at = providerAt(
-      all,
-      name === undefined ? 0 : ownerOf(all, name, hostFolder(all, name)),
-    );
+    const index =
+      name === undefined ? 0 : ownerOf(all, name, hostFolder(all, name));
+    if (spec.ownOnly === true && index !== 0) {
+      throw errnoError("EROFS", syscall, entryPath);
+    }
+    const at = providerAt(all, index);
     if (at === undefined) throw errnoError("ENOENT", syscall, entryPath);
     if (name === undefined) return "root";
     return { ...at, path };
@@ -146,6 +149,7 @@ export function createOverlayProvider(
     const seen = new Set<string>();
     const merged: Dirent[] = [];
     lists.forEach((list, index) => {
+      if (spec.ownOnly === true && index !== 0) return;
       for (const item of list) {
         if (seen.has(item.name)) continue;
         const owner = ownerOf(

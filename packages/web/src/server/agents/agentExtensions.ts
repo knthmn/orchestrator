@@ -56,7 +56,7 @@ import {
 } from "./objectsExtension";
 import { createSecretsExtensions } from "./secretsExtension";
 import { sessionAgent } from "./sessionAgent";
-import { createSkillsExtension } from "./skillsExtension";
+import { createMoveSkillTool, createSkillsExtension } from "./skillsExtension";
 import { failure, json, text } from "./toolResults";
 import { createTriggersExtension } from "./triggersExtension";
 
@@ -524,7 +524,14 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
   const memoryExtension = createMemoryExtension(deps);
   const manageScopeExtension = defineExtension({
     name: "agent-manage-scope",
-    tools: [createAgent, updateAgent, archiveAgent, reviveAgent, resetMachine],
+    tools: [
+      createAgent,
+      updateAgent,
+      archiveAgent,
+      reviveAgent,
+      resetMachine,
+      createMoveSkillTool(deps),
+    ],
   });
   const integrationSettings = createIntegrationSettingsExtension(deps);
   const triggers = createTriggersExtension(deps);

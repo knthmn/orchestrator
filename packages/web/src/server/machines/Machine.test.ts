@@ -213,6 +213,37 @@ describe("Machine", () => {
     ]);
   });
 
+  it("binds dynamic scope skill discovery and writes to the machine owner", async () => {
+    await addImage("image-a");
+    const events: string[] = [];
+    const machine = createMachine({
+      sharedMounts: () =>
+        new Map([
+          [
+            "/scopes",
+            {
+              scopes: (owner: string) => {
+                events.push(`scopes ${owner}`);
+                return Promise.resolve([]);
+              },
+              onWrite: (owner: string, layerId: string, path: string) =>
+                events.push(`write ${owner} ${layerId} ${path}`),
+            },
+          ],
+        ]),
+    });
+    await machine.ensureRunning();
+    const mount = driver.boots[0]?.settings.mounts["/scopes"];
+    if (mount === undefined || !("scopes" in mount))
+      throw new Error("no scopes mount");
+    expect(await mount.scopes()).toEqual([]);
+    mount.onWrite("child", "/deploy/SKILL.md");
+    expect(events).toEqual([
+      "scopes agent-1",
+      "write agent-1 child /deploy/SKILL.md",
+    ]);
+  });
+
   it("mounts a read-only shared mount without a write hook", async () => {
     await addImage("image-a");
     const machine = createMachine({

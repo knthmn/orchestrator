@@ -1,10 +1,13 @@
 import {
   defineExtension,
+  defineTool,
   type Extension,
   section,
 } from "@earendil-works/pi-durable";
+import { Type } from "typebox";
 
 import {
+  SkillName,
   SKILL_DESCRIPTION_MAX_LENGTH,
   SKILL_FILE,
   SKILLS_GUEST_PATH,
@@ -15,10 +18,12 @@ import {
   type UnsavedSkillDto,
   type UnsavedSkillProblem,
 } from "@/definitions/skill.defn";
+import { managesScope } from "@/lib/scopeTree";
 import type { Cradle } from "@/server/cradle";
 import type { VisibleSkill } from "@/server/services/SkillService";
 
 import { sessionAgent } from "./sessionAgent";
+import { failure, json } from "./toolResults";
 
 type Deps = Pick<Cradle, "agents" | "scopes" | "skills">;
 
@@ -55,7 +60,12 @@ export function createSkillsExtension(deps: Deps): Extension {
           deps.skills.visibleFor(scopeId),
           agent === undefined ? [] : deps.skills.unsaved(scopeId),
         ]);
-        return skillsSection(skills, unsaved, agent !== undefined);
+        return skillsSection(
+          skills,
+          unsaved,
+          agent !== undefined,
+          agent?.managesScope,
+        );
       }),
     ],
   });
@@ -65,6 +75,7 @@ export function skillsSection(
   skills: readonly VisibleSkill[],
   unsaved: readonly UnsavedSkillDto[],
   canWrite = true,
+  manages = false,
 ): string {
   const path = (name: string) => `${SKILLS_GUEST_PATH}/${name}/${SKILL_FILE}`;
   const lines = [
@@ -74,6 +85,11 @@ export function skillsSection(
       ? `When you work out a procedure worth repeating, save it as ${SKILLS_GUEST_PATH}/<name>/${SKILL_FILE}: front matter with name (lowercase letters, digits and hyphens, equal to the folder name) and description (when to use it), then the steps. You can add other files, such as scripts, next to it. Symbolic links are not allowed. A new skill belongs to your scope. Saves apply at once and every agent of your scope and the scopes below it sees them; deleting the folder deletes the skill. A skill is at most ${String(SKILL_MAX_MIB)} MiB and ${String(SKILL_MAX_ENTRIES)} files and folders. Only folders are kept in ${SKILLS_GUEST_PATH}.`
       : `${SKILLS_GUEST_PATH} is read-only for you.`,
     `Skills of a scope above yours are read-only: you cannot change, delete or rename them, or create a skill with the same name. To change one, ask the user, or send a message to an agent of the scope that owns it.`,
+    ...(manages
+      ? [
+          "You also manage the skills of scopes below yours at /scopes/<scope-slug>/skills/<name>/. Each scope folder holds only its own skills. Edit them with the same file tools and saving rules as /skills. Use list_scopes to find scope slugs. Use move_skill to move a skill between your scope and the scopes below it; a name already in the target scope is refused.",
+        ]
+      : []),
     "",
     ...(skills.length === 0 && unsaved.length === 0 ? ["(no skills yet)"] : []),
     ...skills.map((skill) => {
@@ -114,4 +130,53 @@ export function skillsSection(
 function oneLine(text: string, maxLength: number): string {
   const flat = text.replace(/\s+/g, " ").trim();
   return flat.length > maxLength ? `${flat.slice(0, maxLength)}…` : flat;
+}
+
+export function createMoveSkillTool(deps: Deps) {
+  return defineTool({
+    name: "move_skill",
+    description:
+      "Move a skill between your own scope and scopes below it. Give its name and the source and target scope slugs. Refuses a name already in the target scope. Only managing agents can move skills.",
+    parameters: Type.Object({
+      name: Type.String({ minLength: 1, maxLength: 64 }),
+      from: Type.String({ description: "Source scope slug" }),
+      to: Type.String({ description: "Target scope slug" }),
+    }),
+    replay: "unsafe",
+    execute: async (args, api, context) => {
+      const agent = await sessionAgent(deps.agents, api, context);
+      const scopes = await deps.scopes.list();
+      const from = scopes.find((scope) => scope.slug === args.from);
+      const to = scopes.find((scope) => scope.slug === args.to);
+      if (
+        agent === undefined ||
+        from === undefined ||
+        to === undefined ||
+        !managesScope(agent, scopes, from.id) ||
+        !managesScope(agent, scopes, to.id)
+      )
+        return failure(
+          "You can move skills only between scopes you manage. Use list_scopes to see them.",
+        );
+      const name = SkillName.safeParse(args.name);
+      if (!name.success) return failure("Invalid skill name.");
+      const moved = await deps.skills.move(
+        { scope: from.slug, name: name.data },
+        to.id,
+      );
+      if (moved.isOk()) return json(moved.value);
+      switch (moved.error.type) {
+        case "SKILL_EXISTS":
+          return failure(
+            "The target scope already has a skill with that name.",
+          );
+        case "SKILL_NOT_FOUND":
+          return failure("The skill was not found in the source scope.");
+        case "SCOPE_NOT_FOUND":
+          return failure("The scope was not found.");
+        default:
+          return failure("The skill could not be moved.");
+      }
+    },
+  });
 }

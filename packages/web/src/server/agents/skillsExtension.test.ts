@@ -101,6 +101,15 @@ describe("skillsSection", () => {
     expect(text).toContain("Skills of a scope above yours are read-only");
   });
 
+  it("explains lower-scope access only to managers without listing their skills", () => {
+    const text = skillsSection([], [], true, true);
+    expect(text).toContain("/scopes/<scope-slug>/skills/<name>/");
+    expect(text).toContain("move_skill");
+    expect(text).toContain("Each scope folder holds only its own skills");
+    expect(skillsSection([], [])).not.toContain("/scopes/");
+    expect(skillsSection([], [])).not.toContain("move_skill");
+  });
+
   it("says that /skills is read-only for a session without an agent", () => {
     const text = skillsSection([], [], false);
     expect(text).toContain("/skills is read-only for you.");

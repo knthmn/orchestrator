@@ -8,6 +8,7 @@ import { err, ok, type Result } from "neverthrow";
 import * as z from "zod";
 
 import {
+  SCOPES_GUEST_PATH,
   SKILL_FILE,
   SKILLS_GUEST_PATH,
   SKILL_MAX_BYTES,
@@ -141,6 +142,13 @@ export class SkillService {
       },
       rewriting: (scopeId, name) => this.#rewriting.has(keyOf(scopeId, name)),
     });
+    this.deps.runner.setSharedMount(SCOPES_GUEST_PATH, {
+      scopes: (owner) => this.#descendantViews(owner),
+      onWrite: (owner, scopeId, path) => {
+        this.markChanged(scopeId, path, owner);
+      },
+      rewriting: (scopeId, name) => this.#rewriting.has(keyOf(scopeId, name)),
+    });
     this.#started ??= this.#start().catch((error: unknown) => {
       this.#started = undefined;
       throw error;
@@ -181,6 +189,54 @@ export class SkillService {
   /** Applies an agent's new scope to its machine's `/skills` at once. */
   async refreshAgent(agentId: string): Promise<void> {
     if (this.#layers.has(agentId)) await this.prepare(agentId);
+  }
+
+  async #descendantViews(owner: string) {
+    if (!z.uuid().safeParse(owner).success) return [];
+    const [agent] = await this.deps.database
+      .select({
+        scopeId: agentTable.scopeId,
+        managesScope: agentTable.managesScope,
+        archivedAt: agentTable.archivedAt,
+      })
+      .from(agentTable)
+      .where(eq(agentTable.id, owner));
+    if (agent?.managesScope !== true || agent.archivedAt !== null) return [];
+    const scopes = await this.deps.scopes.list();
+    const byId = new Map(scopes.map((scope) => [scope.id, scope]));
+    const children = new Map<string, string[]>();
+    for (const scope of scopes) {
+      if (scope.parentId === null) continue;
+      const siblings = children.get(scope.parentId) ?? [];
+      siblings.push(scope.id);
+      children.set(scope.parentId, siblings);
+    }
+    const descendants = [...(children.get(agent.scopeId) ?? [])];
+    for (let index = 0; index < descendants.length; index++) {
+      const id = descendants[index];
+      if (id !== undefined) descendants.push(...(children.get(id) ?? []));
+    }
+    return descendants.flatMap((id) => {
+      const scope = byId.get(id);
+      if (scope === undefined) return [];
+      const chain: string[] = [];
+      let current: typeof scope | undefined = scope;
+      while (current !== undefined) {
+        chain.push(current.id);
+        current =
+          current.parentId === null ? undefined : byId.get(current.parentId);
+      }
+      return [
+        {
+          slug: scope.slug,
+          layers: chain.map((scopeId, index) => ({
+            id: scopeId,
+            hostPath: this.scopeDir(scopeId),
+            writable: index === 0,
+          })),
+        },
+      ];
+    });
   }
 
   async #agentScope(owner: string): Promise<string | undefined> {
