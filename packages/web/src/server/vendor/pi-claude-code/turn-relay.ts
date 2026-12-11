@@ -134,6 +134,8 @@ export class TurnRelay {
   denied = 0;
   status?: number | undefined;
   requestId?: string | undefined;
+  /** Anthropic's plan quota headers on the last upstream response. */
+  quotaHeaders?: Record<string, string> | undefined;
   failure?: string | undefined;
   /** The upstream request failed before Anthropic sent a response status. */
   upstreamFailed = false;
@@ -193,6 +195,7 @@ export class TurnRelay {
     this.denied = 0;
     this.status = undefined;
     this.requestId = undefined;
+    this.quotaHeaders = undefined;
     this.failure = undefined;
     this.upstreamFailed = false;
     this.errorBody = Buffer.alloc(0);
@@ -326,6 +329,14 @@ export class TurnRelay {
       this.status = upstreamResponse.statusCode;
       this.requestId =
         String(upstreamResponse.headers["request-id"] ?? upstreamResponse.headers["x-request-id"] ?? "") || undefined;
+      const quotaHeaders = Object.fromEntries(
+        Object.entries(upstreamResponse.headers).flatMap(([name, value]) =>
+          name.startsWith("anthropic-ratelimit-unified-") && value !== undefined
+            ? [[name, Array.isArray(value) ? value.join(", ") : value]]
+            : [],
+        ),
+      );
+      if (Object.keys(quotaHeaders).length > 0) this.quotaHeaders = quotaHeaders;
 
       const responseHeaders: http.OutgoingHttpHeaders = {};
       for (const [name, value] of Object.entries(upstreamResponse.headers)) {

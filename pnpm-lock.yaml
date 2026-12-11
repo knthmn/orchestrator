@@ -317,6 +317,9 @@ importers:
       pg:
         specifier: 8.23.0
         version: 8.23.0
+      pi-quota:
+        specifier: https://github.com/knthmn/pi-quota/releases/download/v0.1.1/pi-quota-0.1.1.tgz
+        version: https://github.com/knthmn/pi-quota/releases/download/v0.1.1/pi-quota-0.1.1.tgz(@earendil-works/pi-ai@1.8.0(@modelcontextprotocol/sdk@1.30.1(supports-color@7.2.0)(zod@4.5.4))(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1(supports-color@7.2.0))(supports-color@7.2.0)(undici@8.12.3)(ws@8.21.3)(zod@4.5.4))
       pino:
         specifier: 10.3.1
         version: 10.3.1
@@ -6449,6 +6452,16 @@ packages:
 
   pgpass@1.0.5:
     resolution: {integrity: sha512-FdW9r/jQZhSeohs1Z3sI1yxFQNFvMcnmfuj4WBMUTxOrAyLMaTcE1aAMBiTlbMNaXvBCQuVi0R7hd8udDSP7ug==}
+
+  pi-quota@https://github.com/knthmn/pi-quota/releases/download/v0.1.1/pi-quota-0.1.1.tgz:
+    resolution: {integrity: sha512-xDK564khPR1UcAGW/Pn4B83NpQX/NVHDITMQ1VjNyxnbYAxs4Azwm3Z18CisFsggq+1hp6NA7YGauy+nwJ0uQQ==, tarball: https://github.com/knthmn/pi-quota/releases/download/v0.1.1/pi-quota-0.1.1.tgz}
+    version: 0.1.1
+    peerDependencies:
+      '@earendil-works/pi-ai': ^1.8.0
+      '@earendil-works/pi-coding-agent': '*'
+    peerDependenciesMeta:
+      '@earendil-works/pi-coding-agent':
+        optional: true
 
   picocolors@1.1.1:
     resolution: {integrity: sha512-xceH2snhtb5M9liqDsmEw56le376mTZkEX/jEb/RxNFyegNul7eNslCXP9FDj/Lcu0X8KEyMceP2ntpaHrDEVA==}
@@ -13439,6 +13452,10 @@ snapshots:
   pgpass@1.0.5:
     dependencies:
       split2: 4.2.0
+
+  pi-quota@https://github.com/knthmn/pi-quota/releases/download/v0.1.1/pi-quota-0.1.1.tgz(@earendil-works/pi-ai@1.8.0(@modelcontextprotocol/sdk@1.30.1(supports-color@7.2.0)(zod@4.5.4))(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1(supports-color@7.2.0))(supports-color@7.2.0)(undici@8.12.3)(ws@8.21.3)(zod@4.5.4)):
+    dependencies:
+      '@earendil-works/pi-ai': 1.8.0(@modelcontextprotocol/sdk@1.30.1(supports-color@7.2.0)(zod@4.5.4))(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1(supports-color@7.2.0))(supports-color@7.2.0)(undici@8.12.3)(ws@8.21.3)(zod@4.5.4)
 
   picocolors@1.1.1: {}
 

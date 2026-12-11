@@ -32,6 +32,7 @@ import { agentAttentionTable, deskMessageTable } from "./message.schema";
 import {
   modelConnectionTable,
   modelCredentialTable,
+  modelQuotaTable,
   modelTierTable,
 } from "./models.schema";
 import { scopeTable } from "./scope.schema";
@@ -57,6 +58,7 @@ export const schema = {
   modelConnection: modelConnectionTable,
   modelCredential: modelCredentialTable,
   modelTier: modelTierTable,
+  modelQuota: modelQuotaTable,
   durableSession: durableSessionTable,
   durableRecordId: durableRecordIdTable,
   durableConversation: durableConversationTable,

@@ -6,6 +6,7 @@ import {
   timestamp,
   uniqueIndex,
 } from "drizzle-orm/pg-core";
+import type { QuotaCacheEntry } from "pi-quota";
 
 import type {
   EndpointModel,
@@ -51,5 +52,14 @@ export const modelTierTable = snakeCase.table("model_tier", {
     .references(() => modelConnectionTable.id, { onDelete: "cascade" }),
   modelId: text().notNull(),
   thinkingLevel: text().$type<ThinkingLevel>().notNull(),
+  updatedAt: timestamp().notNull().defaultNow(),
+});
+
+export const modelQuotaTable = snakeCase.table("model_quota", {
+  connectionId: text()
+    .$type<ModelConnectionId>()
+    .primaryKey()
+    .references(() => modelConnectionTable.id, { onDelete: "cascade" }),
+  entry: jsonb().$type<QuotaCacheEntry>().notNull(),
   updatedAt: timestamp().notNull().defaultNow(),
 });

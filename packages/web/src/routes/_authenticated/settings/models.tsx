@@ -36,12 +36,22 @@ export const Route = createFileRoute("/_authenticated/settings/models")({
   head: () => ({ meta: [{ title: getI18n()._(msg`Model providers`) }] }),
 });
 
+const QUOTA_REFRESH_MS = 60_000;
+
 type OpenDialog =
   | { kind: ModelConnectionKind; id: ModelConnectionId | undefined }
   | undefined;
 
 function ModelSettingsPage() {
   const list = useQuery(orpc.modelConnections.list.queryOptions());
+  const quotas = useQuery({
+    ...orpc.modelConnections.quotas.queryOptions(),
+    refetchInterval: QUOTA_REFRESH_MS,
+  });
+  const quotaFor = new Map(
+    (quotas.data?.quotas ?? []).map((quota) => [quota.connectionId, quota]),
+  );
+  const now = quotas.dataUpdatedAt;
   const [dialog, setDialog] = useState<OpenDialog>();
   const { t } = useLingui();
   const [removing, setRemoving] = useState<ModelConnectionDto | undefined>();
@@ -110,6 +120,8 @@ function ModelSettingsPage() {
                 <ConnectionRow
                   key={connection.id}
                   connection={connection}
+                  quota={quotaFor.get(connection.id)}
+                  now={now}
                   onEdit={() => {
                     setDialog({ kind: connection.kind, id: connection.id });
                   }}

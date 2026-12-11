@@ -41,7 +41,10 @@ export class ModelTiersService {
   async models(): Promise<Models> {
     const providers = await this.deps.modelProviders.models();
     await this.#load();
-    this.#models ??= withTiers(providers, () => this.#tiers);
+    this.#models ??= withTiers(
+      this.deps.modelQuota.wrap(providers),
+      () => this.#tiers,
+    );
     return this.#models;
   }
 

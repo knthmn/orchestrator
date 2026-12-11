@@ -19,6 +19,7 @@ import { IntegrationService } from "@/server/services/IntegrationService";
 import { MemoryService } from "@/server/services/MemoryService";
 import { MessageLogService } from "@/server/services/MessageLogService";
 import { ModelProvidersService } from "@/server/services/ModelProvidersService";
+import { ModelQuotaService } from "@/server/services/ModelQuotaService";
 import { ModelTiersService } from "@/server/services/ModelTiersService";
 import { ScopeService } from "@/server/services/ScopeService";
 import { SecretService } from "@/server/services/SecretService";
@@ -31,6 +32,7 @@ import { WebhookService } from "@/server/services/WebhookService";
 export const serviceRegistrations: NameAndRegistrationPair<Cradle> = {
   modelProviders: asClass(ModelProvidersService).singleton(),
   modelTiers: asClass(ModelTiersService).singleton(),
+  modelQuota: asClass(ModelQuotaService).singleton(),
   subscriptionSignIn: asClass(SubscriptionSignInService).singleton(),
   durableStorage: asClass(DurableStorageService).singleton(),
   agentSessions: asClass(AgentSessionService).singleton(),

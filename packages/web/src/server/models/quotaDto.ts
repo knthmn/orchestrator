@@ -1,0 +1,54 @@
+import type { QuotaSnapshot } from "pi-quota";
+
+import type { ModelConnectionId } from "@/definitions/modelConnection.defn";
+import type { ConnectionQuotaDto } from "@/definitions/modelQuota.defn";
+
+const OVERAGE_WINDOW = "overage";
+const EXTRA_USAGE_BALANCE = "extra_usage";
+
+function isoTime(ms: number | undefined): string | null {
+  if (ms === undefined) return null;
+  const date = new Date(ms);
+  return Number.isFinite(date.getTime()) ? date.toISOString() : null;
+}
+
+export function quotaDto(
+  connectionId: ModelConnectionId,
+  snapshot: QuotaSnapshot | undefined,
+  now: number,
+): ConnectionQuotaDto {
+  const windows = (snapshot?.windows ?? [])
+    .filter(
+      (window) =>
+        window.id !== OVERAGE_WINDOW && window.kind !== "token-bucket",
+    )
+    .map((window) => {
+      const reset = window.resetsAt !== undefined && window.resetsAt <= now;
+      return {
+        id: window.id,
+        used: reset ? 0 : (window.used ?? null),
+        durationMs: window.durationMs ?? null,
+        resetsAt: reset ? null : isoTime(window.resetsAt),
+        status: reset ? null : (window.status ?? null),
+      };
+    });
+  const overage = snapshot?.windows.find(
+    (window) => window.id === OVERAGE_WINDOW,
+  );
+  const balance = snapshot?.balances?.find(
+    (item) => item.id === EXTRA_USAGE_BALANCE,
+  );
+  return {
+    connectionId,
+    windows,
+    extraUsage:
+      balance === undefined && overage === undefined
+        ? null
+        : {
+            enabled: balance?.enabled ?? overage?.enforced ?? false,
+            used: balance?.used ?? null,
+            limit: balance?.limit ?? null,
+          },
+    observedAt: isoTime(snapshot?.observedAt),
+  };
+}

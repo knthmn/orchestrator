@@ -61,7 +61,12 @@ describe("Claude Code turn relay", () => {
       request.on("data", (chunk: Buffer) => (body += chunk.toString("utf8")));
       request.on("end", () => {
         forwarded.push(body);
-        response.writeHead(200, { "content-type": "text/event-stream" });
+        response.writeHead(200, {
+          "content-type": "text/event-stream",
+          "anthropic-ratelimit-unified-5h-utilization": "0.42",
+          "anthropic-ratelimit-unified-5h-reset": "1788852525",
+          "request-id": "req_1",
+        });
         response.end(SSE);
       });
     });
@@ -135,6 +140,10 @@ describe("Claude Code turn relay", () => {
 
     expect(response.status).toBe(200);
     expect(forwarded).toHaveLength(1);
+    expect(relay.quotaHeaders).toEqual({
+      "anthropic-ratelimit-unified-5h-utilization": "0.42",
+      "anthropic-ratelimit-unified-5h-reset": "1788852525",
+    });
     const recorded = relay.originalRequestBody?.toString("utf8") ?? "";
     for (const body of [forwarded[0] ?? "", recorded]) {
       expect(body).not.toContain(EMAIL);

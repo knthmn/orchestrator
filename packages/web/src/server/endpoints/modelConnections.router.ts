@@ -14,6 +14,7 @@ import {
   SubscriptionSignInEvent,
   SubscriptionSignInInput,
 } from "@/definitions/modelConnection.defn";
+import { ModelQuotaListDto } from "@/definitions/modelQuota.defn";
 import { authenticatedProcedure } from "@/server/endpoints/procedure";
 import { unwrapOrThrowORPC } from "@/server/resultUtils";
 
@@ -35,6 +36,9 @@ export const modelConnectionsRouter = {
   list: authenticatedProcedure
     .output(ModelConnectionListDto)
     .handler(({ context }) => context.cradle.modelProviders.list()),
+  quotas: authenticatedProcedure
+    .output(ModelQuotaListDto)
+    .handler(({ context }) => context.cradle.modelQuota.list()),
   saveEndpoint: authenticatedProcedure
     .errors(writeErrors)
     .input(EndpointSaveInput)

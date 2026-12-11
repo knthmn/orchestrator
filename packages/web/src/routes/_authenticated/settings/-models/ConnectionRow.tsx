@@ -13,15 +13,21 @@ import {
   type ModelConnectionAuthMethod,
   type ModelConnectionDto,
 } from "@/definitions/modelConnection.defn";
+import type { ConnectionQuotaDto } from "@/definitions/modelQuota.defn";
 
 import { kindLabel } from "./connectionLabels";
+import { ConnectionQuota } from "./ConnectionQuota";
 
 export function ConnectionRow({
   connection,
+  quota,
+  now,
   onEdit,
   onRemove,
 }: {
   connection: ModelConnectionDto;
+  quota: ConnectionQuotaDto | undefined;
+  now: number;
   onEdit: () => void;
   onRemove: () => void;
 }) {
@@ -29,14 +35,17 @@ export function ConnectionRow({
   const name = connection.name;
 
   return (
-    <li className="flex items-center justify-between gap-4 py-3">
-      <div className="min-w-0 space-y-0.5">
+    <li className="flex items-start justify-between gap-4 py-3">
+      <div className="min-w-0 flex-1 space-y-0.5">
         <p className="font-medium break-words">{name}</p>
         <p className="text-sm text-muted-foreground">
           {kindLabel(i18n, connection.kind)}
           {" · "}
           <StatusText connection={connection} />
         </p>
+        {quota === undefined ? null : (
+          <ConnectionQuota quota={quota} now={now} />
+        )}
       </div>
       <DropdownMenu>
         <DropdownMenuTrigger

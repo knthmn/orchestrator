@@ -99,6 +99,8 @@ export interface RunClaudeInput {
   /** Whether a turn billed to usage credits may succeed. Defaults to the PI_CLAUDE_CODE_ALLOW_USAGE_CREDITS switch. */
   allowUsageCredits?: boolean | undefined;
   hints?: ClaudeCodeHints | undefined;
+  /** Receives Anthropic's plan quota headers of the turn's upstream response, also when the turn fails. */
+  onQuotaHeaders?: ((headers: Record<string, string>) => void) | undefined;
 }
 
 export interface RunClaudeOutput {
@@ -1321,6 +1323,7 @@ class ClaudeProcess {
         rateLimit,
       };
     } finally {
+      if (this.relay.quotaHeaders) input.onQuotaHeaders?.(this.relay.quotaHeaders);
       input.signal?.removeEventListener("abort", abort);
       this.relay.finishTurn();
     }

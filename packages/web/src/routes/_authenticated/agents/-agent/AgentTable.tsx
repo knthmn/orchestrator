@@ -11,6 +11,7 @@ import {
 } from "@/components/ui/tooltip";
 import type { AgentSortKey } from "@/definitions/agent.defn";
 import { useTierLabels } from "@/hooks/useTierLabels";
+import { formatRelative } from "@/lib/relativeTime";
 
 import { type AgentRow, type AgentSort, plainPreview, GIB } from "./agentRows";
 
@@ -371,19 +372,6 @@ function Meter({ share, children }: { share: number; children: ReactNode }) {
       </span>
     </span>
   );
-}
-
-function formatRelative(locale: string, deltaMs: number): string {
-  const format = new Intl.RelativeTimeFormat(locale, { numeric: "auto" });
-  const seconds = Math.round(deltaMs / 1000);
-  const abs = Math.abs(seconds);
-  if (abs < 60) return format.format(0, "minute");
-  if (abs < 3600) return format.format(Math.round(seconds / 60), "minute");
-  if (abs < 86_400) return format.format(Math.round(seconds / 3600), "hour");
-  if (abs < 30 * 86_400) {
-    return format.format(Math.round(seconds / 86_400), "day");
-  }
-  return format.format(Math.round(seconds / (30 * 86_400)), "month");
 }
 
 function formatDuration(locale: string, ms: number): string {

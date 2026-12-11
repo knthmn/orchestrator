@@ -17,6 +17,7 @@ import type { IntegrationService } from "@/server/services/IntegrationService";
 import type { MemoryService } from "@/server/services/MemoryService";
 import type { MessageLogService } from "@/server/services/MessageLogService";
 import type { ModelProvidersService } from "@/server/services/ModelProvidersService";
+import type { ModelQuotaService } from "@/server/services/ModelQuotaService";
 import type { ModelTiersService } from "@/server/services/ModelTiersService";
 import type { ScopeService } from "@/server/services/ScopeService";
 import type { SecretService } from "@/server/services/SecretService";
@@ -39,6 +40,7 @@ export type Cradle = {
   claudeCommand: string;
   modelProviders: ModelProvidersService;
   modelTiers: ModelTiersService;
+  modelQuota: ModelQuotaService;
   subscriptionSignIn: SubscriptionSignInService;
   durableStorage: DurableStorageService;
   agentSessions: AgentSessionService;

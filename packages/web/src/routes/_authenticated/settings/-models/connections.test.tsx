@@ -12,6 +12,7 @@ const fake = vi.hoisted(() => ({
   client: {
     modelConnections: {
       list: vi.fn(),
+      quotas: vi.fn(),
       saveEndpoint: vi.fn(),
       saveProviderKey: vi.fn(),
       rename: vi.fn(),
@@ -75,6 +76,7 @@ beforeEach(() => {
     connections: [],
     claudeCode: { found: false, version: null },
   });
+  api.quotas.mockResolvedValue({ quotas: [] });
 });
 
 describe("Model providers page", () => {
@@ -301,5 +303,66 @@ describe("Model providers page", () => {
     });
     expect(within(dialog).getByLabelText("Name")).toHaveValue("API");
     expect(within(dialog).getByLabelText("API key")).toHaveValue("");
+  });
+
+  it("shows the quota windows of a subscription with the time passed in each", async () => {
+    const now = Date.now();
+    api.list.mockResolvedValue({
+      connections: [
+        connection({
+          id: "conn-work00000000",
+          kind: "anthropic",
+          name: "Claude Max",
+          status: "signedIn",
+          credential: "oauth",
+        }),
+        connection({
+          id: "conn-api000000000",
+          kind: "anthropic-api",
+          name: "Anthropic API",
+        }),
+      ],
+      claudeCode: { found: true, version: "2.1.341" },
+    });
+    api.quotas.mockResolvedValue({
+      quotas: [
+        {
+          connectionId: "conn-work00000000",
+          windows: [
+            {
+              id: "5h",
+              used: 0.23,
+              durationMs: 5 * 3_600_000,
+              resetsAt: new Date(now + 2 * 3_600_000).toISOString(),
+              status: "ok",
+            },
+            {
+              id: "7d:opus",
+              used: 0.95,
+              durationMs: 7 * 86_400_000,
+              resetsAt: new Date(now + 3 * 86_400_000).toISOString(),
+              status: "warning",
+            },
+          ],
+          extraUsage: { enabled: false, used: null, limit: null },
+          observedAt: new Date(now - 120_000).toISOString(),
+        },
+      ],
+    });
+
+    renderPage();
+
+    const quota = await screen.findByRole("list", { name: "Quota" });
+    const rows = within(quota).getAllByRole("listitem");
+    expect(rows[0]).toHaveTextContent("5-hour");
+    expect(rows[0]).toHaveTextContent("23%");
+    expect(rows[0]).toHaveTextContent("Resets in 2 hours");
+    expect(rows[0]).toHaveTextContent("3 hr of 5 hr passed");
+    expect(rows[1]).toHaveTextContent("Weekly, Opus");
+    expect(rows[1]).toHaveTextContent("95%");
+    expect(rows[2]).toHaveTextContent("Extra usage");
+    expect(rows[2]).toHaveTextContent("Off");
+    expect(screen.getByText(/Updated 2 minutes ago/)).toBeVisible();
+    expect(screen.getAllByRole("list", { name: "Quota" })).toHaveLength(1);
   });
 });

@@ -57,6 +57,14 @@ Anthropic subscription connections send requests through the Claude Code CLI (`c
 - **Request content:** `claude` runs in the empty folder `$DATA_DIR/claude/<connection id>/workspace`. The server strips the environment description that Claude Code adds (working directory, git state, platform, shell). Claude Code's billing header, identity line, model name and date stay in the request.
 - **Billing:** a turn that Claude Code bills to usage credits instead of the plan fails with an error.
 
+## Plan quota
+
+- **Where:** Settings > Model providers lists the quota windows of each Anthropic subscription under its connection: the 5-hour window, the weekly window and weekly windows limited to one model, such as "Weekly, Opus". Each shows the percent used and when it resets.
+- **Pace:** a dashed line on each bar marks how much of the window has passed. A bar that reaches past its line is using quota faster than the window allows.
+- **Extra usage:** shows as Off, or as the amount spent of its limit when it is on.
+- **Updates:** every answer through Claude Code updates the windows from Anthropic's response. While the page is open it asks for fresh values every minute; the server then reads Anthropic's usage endpoint, at most every 3 minutes per connection, and waits longer when the endpoint asks it to.
+- **Other connections:** ChatGPT, Copilot, Kimi, GLM, MiniMax and API-key connections show no quota yet.
+
 ## Model tiers
 
 Agents ask for a tier, not a model. Under Model tiers on the same Settings page, pick a connection, one of its models and a thinking level for each of the `small`, `medium` and `large` tiers.

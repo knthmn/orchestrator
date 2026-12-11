@@ -321,6 +321,8 @@ class EventTranslator {
   }
 }
 
+export const QUOTA_DIAGNOSTIC = "claude-code.quota-headers";
+
 export function normalizeError(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error);
   const usageCredits = describeUsageCreditsRejection(message);
@@ -391,6 +393,12 @@ export function streamClaudeCode(
 
       stream.push({ type: "start", partial: output });
       const response = await runClaudeRequest({
+        onQuotaHeaders: (headers) => {
+          output.diagnostics = [
+            ...(output.diagnostics ?? []).filter((item) => item.type !== QUOTA_DIAGNOSTIC),
+            { type: QUOTA_DIAGNOSTIC, timestamp: Date.now(), details: headers as never },
+          ];
+        },
         model: nativeModel(model.id),
         cwd: transport.cwd ?? process.cwd(),
         frames,
