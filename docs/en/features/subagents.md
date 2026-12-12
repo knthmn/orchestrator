@@ -28,5 +28,5 @@ Every agent has a `subagent` tool to hand work to an anonymous helper. Only the 
 
 - The agent's chat shows each report as a message from the subagent.
 - A subagent's transcript loads its history like the desk: the newest 50 entries first, then more on scroll.
-- The agent page lists its subagents with who started each, its task, pool, status and relative start time. A failed last run shows Failed in red. A running retry shows Working; a stopped subagent stays Idle. The list is a side panel on wide screens, or behind the **Subagents** button.
+- The agent page lists its subagents with task, pool, status and relative start time. Hover a row or open its transcript to see who started it; nested helpers also name their parent. A failed last run shows Failed in red. A running retry shows Working; a stopped subagent stays Idle. Wide workspaces reserve the right-hand list through loading, empty and error states. Smaller workspaces open it from **Subagents**.
 - Opening a subagent shows its live, read-only transcript in place of the chat, with a Stop button while it works. The page URL names the open subagent (`?subagent=<id>`).

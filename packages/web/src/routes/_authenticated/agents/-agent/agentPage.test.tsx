@@ -1,7 +1,7 @@
 import { ORPCError } from "@orpc/client";
 import { createTanstackQueryUtils } from "@orpc/tanstack-query";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ComponentProps, ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -250,7 +250,142 @@ describe("AgentPage", () => {
     fake.client.desks.updates.mockReturnValue(new Promise(() => {}));
   });
 
-  it("shows identity, pool, live machine facts and attention below the facts", async () => {
+  it("previews long attention reasons and exposes the full content on demand", async () => {
+    const user = userEvent.setup();
+    const reason = "Confirm the release checks before proceeding. ".repeat(10);
+    fake.client.desks.agentAttention.mockResolvedValue({
+      agentId: agent.id,
+      reason,
+      since: new Date(),
+      updatedAt: new Date(),
+    });
+    renderWithClient(<AgentPage agent={agent} />);
+    const status = await screen.findByRole("status", {
+      name: "Attention status",
+    });
+    const more = within(status).getByRole("button", {
+      name: "Show full reason",
+    });
+    const body = document.getElementById(
+      more.getAttribute("aria-controls") ?? "",
+    );
+    expect(status).toHaveTextContent(reason.trim());
+    expect(body).toHaveClass("max-h-[2lh]", "overflow-hidden");
+    expect(more).toHaveAttribute("aria-expanded", "false");
+    await user.click(more);
+    expect(more).toHaveAccessibleName("Collapse reason");
+    expect(more).toHaveAttribute("aria-expanded", "true");
+    expect(body).not.toHaveClass("max-h-[2lh]");
+    await user.click(more);
+    expect(more).toHaveAccessibleName("Show full reason");
+    expect(body).toHaveClass("max-h-[2lh]", "overflow-hidden");
+  });
+
+  it("expands a reason when keyboard focus enters a preview link", async () => {
+    const user = userEvent.setup();
+    const reason =
+      "Confirm the release checks before proceeding. ".repeat(8) +
+      "[Checklist](https://example.com/checklist)";
+    fake.client.desks.agentAttention.mockResolvedValue({
+      agentId: agent.id,
+      reason,
+      since: new Date(),
+      updatedAt: new Date(),
+    });
+    renderWithClient(<AgentPage agent={agent} />);
+    const status = await screen.findByRole("status", {
+      name: "Attention status",
+    });
+    const more = within(status).getByRole("button", {
+      name: "Show full reason",
+    });
+    await user.click(more);
+    await user.click(more);
+    expect(more).toHaveAttribute("aria-expanded", "false");
+    await user.tab();
+    expect(
+      within(status).getByRole("link", { name: "Checklist" }),
+    ).toHaveFocus();
+    expect(more).toHaveAttribute("aria-expanded", "true");
+  });
+
+  it("retains an attention reason on refresh failure and offers compact retry", async () => {
+    const user = userEvent.setup();
+    const attention = {
+      agentId: agent.id,
+      reason: "Confirm the release checks.",
+      since: new Date(),
+      updatedAt: new Date(),
+    };
+    fake.client.desks.agentAttention.mockResolvedValue(attention);
+    const view = renderWithClient(<AgentPage agent={agent} />);
+    await screen.findByRole("status", { name: "Attention status" });
+    fake.client.desks.agentAttention.mockRejectedValue(new Error("offline"));
+    await act(async () => {
+      await view.queryClient.invalidateQueries({
+        queryKey: orpc.desks.agentAttention.queryKey({
+          input: { agentId: agent.id },
+        }),
+      });
+    });
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(
+      "The attention status could not be loaded.",
+    );
+    expect(alert).not.toHaveClass("border-y");
+    expect(
+      screen.getByRole("status", { name: "Attention status" }),
+    ).toHaveTextContent(attention.reason);
+    fake.client.desks.agentAttention.mockResolvedValue(attention);
+    await user.click(within(alert).getByRole("button", { name: "Retry" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("alert")).toBeNull();
+    });
+  });
+
+  it("retains cached subagents on refresh failure and offers compact retry", async () => {
+    const user = userEvent.setup();
+    const subagents: SubagentListDto = {
+      subagents: [
+        {
+          conversationId: 2,
+          parentConversationId: 1,
+          name: "reviewer",
+          poolId: POOL_IDS.small,
+          tools: [],
+          task: "Review the change",
+          status: "idle",
+          spawnedAt: "2026-10-31T00:00:00.000Z",
+        },
+      ],
+    };
+    fake.client.desks.subagents.mockResolvedValue(subagents);
+    const view = renderWithClient(<AgentPage agent={agent} />);
+    const panel = await screen.findByRole("complementary", {
+      name: "Subagents 1",
+    });
+    await within(panel).findByRole("link", { name: /^reviewer/ });
+    fake.client.desks.subagents.mockRejectedValue(new Error("offline"));
+    await act(async () => {
+      await view.queryClient.invalidateQueries({
+        queryKey: orpc.desks.subagents.queryKey({
+          input: { agentId: agent.id },
+        }),
+      });
+    });
+    const alert = await within(panel).findByRole("alert");
+    expect(alert).not.toHaveClass("border-y");
+    expect(
+      within(panel).getByRole("link", { name: /^reviewer/ }),
+    ).toBeVisible();
+    fake.client.desks.subagents.mockResolvedValue(subagents);
+    await user.click(within(alert).getByRole("button", { name: "Retry" }));
+    await waitFor(() => {
+      expect(within(panel).queryByRole("alert")).toBeNull();
+    });
+  });
+
+  it("shows identity, pool, live machine facts and attention before secondary facts", async () => {
     fake.client.agents.list.mockResolvedValue({
       agents: [agent],
       machines: [
@@ -280,7 +415,7 @@ describe("AgentPage", () => {
     expect(screen.getByText("1 / 4 GiB")).toBeVisible();
     const machine = screen.getByText("Machine");
     expect(
-      machine.compareDocumentPosition(banner) &
+      banner.compareDocumentPosition(machine) &
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
     expect(banner.className).not.toContain("bg-amber");
@@ -458,7 +593,9 @@ describe("AgentPage", () => {
     await user.click(within(panel).getByRole("button", { name: "Retry" }));
 
     await vi.waitFor(() => {
-      expect(screen.queryByRole("complementary")).toBeNull();
+      expect(
+        screen.getByRole("complementary", { name: "Subagents 0" }),
+      ).toHaveTextContent("No subagents yet");
     });
   });
 
@@ -468,7 +605,10 @@ describe("AgentPage", () => {
     expect(
       await screen.findByText("This subagent no longer exists."),
     ).toBeVisible();
-    expect(screen.queryByRole("button", { name: /^Subagents/ })).toBeNull();
+    expect(screen.getByRole("button", { name: "Subagents: 0" })).toBeVisible();
+    expect(
+      screen.getByRole("complementary", { name: "Subagents 0" }),
+    ).toHaveTextContent("No subagents yet");
   });
 
   it("resets the machine and keeps /work unless asked", async () => {

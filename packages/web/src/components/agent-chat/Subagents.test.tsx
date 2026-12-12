@@ -157,8 +157,9 @@ describe("SubagentList", () => {
     expect(reviewer).toHaveTextContent("reviewer");
     expect(reviewer).toHaveTextContent("Working");
     expect(reviewer).toHaveTextContent("Review the change");
-    expect(reviewer).toHaveTextContent("Started by Lead");
-    expect(reviewer).toHaveTextContent("Pool: Small");
+    expect(reviewer).toHaveAccessibleDescription("Started by Lead");
+    expect(reviewer?.parentElement).toHaveTextContent("Pool: Small");
+    expect(reviewer).not.toHaveTextContent("Started by Lead");
     expect(reviewer).toHaveAttribute("href", "/?subagent=2");
     expect(reviewer).not.toHaveAttribute("aria-current");
     expect(helper).toHaveTextContent("helper");

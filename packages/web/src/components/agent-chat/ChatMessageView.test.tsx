@@ -7,6 +7,43 @@ import { ComponentTestingProvider } from "@/components/testUtils";
 import { ChatMessageView } from "./ChatMessageView";
 
 describe("ChatMessageView", () => {
+  it.each(["Taylor Morgan", "taylor.morgan@example.com"])(
+    "keeps sender %s accessible and shows a relative timestamp",
+    async (name) => {
+      const user = userEvent.setup();
+      const sentAt = new Date().toISOString();
+      render(
+        <ComponentTestingProvider>
+          <ChatMessageView
+            agentLabel="Lead"
+            message={{
+              role: "user",
+              key: "user-message",
+              quotes: [],
+              attachments: [],
+              text: "Review the release checklist",
+              from: { type: "user", userId: "user-1", name },
+              sentAt,
+            }}
+          />
+        </ComponentTestingProvider>,
+      );
+      const sender = screen.getByRole("button", { name });
+      expect(sender).toHaveClass("max-w-40", "truncate");
+      await user.tab();
+      expect(sender).toHaveFocus();
+      expect(await screen.findAllByText(name)).toHaveLength(2);
+      const timestamp = screen.getByRole("button", { name: "just now" });
+      expect(timestamp.querySelector("time")).toHaveAttribute(
+        "datetime",
+        sentAt,
+      );
+      expect(timestamp).toHaveAccessibleDescription(
+        new RegExp(String(new Date(sentAt).getFullYear())),
+      );
+    },
+  );
+
   it("shows a subagent report with images as links", () => {
     render(
       <ComponentTestingProvider>

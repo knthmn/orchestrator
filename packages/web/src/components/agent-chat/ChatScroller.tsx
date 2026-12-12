@@ -83,7 +83,7 @@ export function ChatScroller({
   return (
     <MessageScrollerProvider autoScroll defaultScrollPosition="end">
       <KeepAnchor anchor={anchor} />
-      <MessageScroller className="min-h-0 flex-1">
+      <MessageScroller className="min-h-0 min-w-0 flex-1">
         <MessageScrollerViewport ref={viewport} aria-label={t`Messages`}>
           {earlier === undefined ? null : (
             <LoadEarlier
@@ -117,7 +117,7 @@ export function ChatScroller({
             <MessageScrollerContent
               role="list"
               aria-label={label}
-              className={cn(pageWidth, "gap-4 py-6")}
+              className={cn(pageWidth, "min-w-0 gap-4 pt-3 pb-6")}
             >
               {rows.map((row) => (
                 <MessageScrollerItem
