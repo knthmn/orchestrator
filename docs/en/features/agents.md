@@ -47,6 +47,9 @@ The app opens on Agents. The table refreshes every 5 seconds and shows 25 agents
 
 ## Chat
 
+- **Header:** avatar, name, address and state, followed by the role. Facts show the linked scope, manager/default markers, model pool, machine state and memory, and relative last-run time. Edit, reset, archive and revive remain in the actions menu.
+- **Composer:** click its background to focus the message field. Attach, send, queue and Stop keep their own actions.
+
 - **History:** the desk opens with its newest 50 entries. Scrolling to the top, or the "Load earlier messages" button, loads 50 more each time, back to the first message. The history also shows the messages from before a compaction.
 - **Streaming:** the answer being written shows as it streams. It reaches storage up to about a second later, so a crash loses at most about a second of it.
 - **Reconnect:** after a lost connection the chat connects again and starts from the newest entries.

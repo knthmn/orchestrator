@@ -14,7 +14,7 @@ export const SubagentReportData = z.object({
 });
 export type SubagentReportData = z.infer<typeof SubagentReportData>;
 
-export const SubagentStatus = z.enum(["working", "idle"]);
+export const SubagentStatus = z.enum(["working", "idle", "failed"]);
 export type SubagentStatus = z.infer<typeof SubagentStatus>;
 
 export const SubagentDto = z.object({

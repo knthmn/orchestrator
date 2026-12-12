@@ -20,7 +20,13 @@ function AgentRoute() {
   const { subagent } = Route.useSearch();
   const agent = useQuery(orpc.agents.get.queryOptions({ input: { agentId } }));
   return agent.data === undefined ? (
-    <AgentPageStatus failed={agent.isError} />
+    <AgentPageStatus
+      failed={agent.isError}
+      onRetry={() => {
+        void agent.refetch();
+      }}
+      isRetrying={agent.isFetching}
+    />
   ) : (
     <AgentPage agent={agent.data} subagent={subagent} />
   );

@@ -56,9 +56,11 @@ test.describe("Document cacheability", () => {
     const email = uniqueEmail("document", testInfo);
 
     await signIn(page, email);
-    await expect(page.getByRole("main").getByText(email)).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Agents", exact: true }),
+    ).toBeVisible();
 
-    const response = await page.request.get("/dashboard");
+    const response = await page.request.get("/agents");
     const document = await response.text();
 
     expect(response.status()).toBe(200);
