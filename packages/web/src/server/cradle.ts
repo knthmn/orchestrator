@@ -51,6 +51,7 @@ export type Cradle = {
   auth: Auth;
   modelCredentials: PostgresCredentialStore;
   dataDir: string;
+  experimentalGuestWorkspaceForNewAgents: boolean;
   claudeCommand: string;
   modelCatalog: ModelCatalogService;
   modelProviders: ModelProvidersService;

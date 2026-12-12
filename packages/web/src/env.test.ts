@@ -22,6 +22,20 @@ describe("getServerEnv", () => {
     vi.unstubAllEnvs();
   });
 
+  it.each([
+    [undefined, false],
+    ["false", false],
+    ["true", true],
+  ])(
+    "sets new-agent experimental workspace enrollment for %s",
+    (value, expected) => {
+      stub({ EXPERIMENTAL_GUEST_WORKSPACE_FOR_NEW_AGENTS: value });
+      expect(getServerEnv().EXPERIMENTAL_GUEST_WORKSPACE_FOR_NEW_AGENTS).toBe(
+        expected,
+      );
+    },
+  );
+
   it("reads DATA_DIR", () => {
     for (const [name, value] of Object.entries(required)) {
       vi.stubEnv(name, value);

@@ -856,6 +856,10 @@ function agentFailure(error: AgentError): ToolExecutionResult {
       return failure(
         "No scope has that slug. Use list_scopes to see the slugs.",
       );
+    case "EXPERIMENTAL_WORKSPACE_RESET_DISABLED":
+      return failure(
+        "Reset is disabled for this experimental workspace because it would delete its files.",
+      );
     case "AGENT_BUSY":
       return failure(
         "The agent or one of its subagents is working, or its machine is starting or being reset. Try again when it is idle.",
