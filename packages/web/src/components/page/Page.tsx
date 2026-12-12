@@ -2,6 +2,8 @@ import { Link } from "@tanstack/react-router";
 import { cn } from "cn";
 import type { ComponentProps, ReactNode } from "react";
 
+import { ActionsMenu } from "./ActionsMenu";
+
 export const pageWidth = "mx-auto w-full max-w-3xl px-4 md:px-6";
 
 export function Page({
@@ -20,16 +22,22 @@ export function Page({
 
 export function PageHeader({
   title,
+  count,
+  identifier,
   description,
   actions,
+  menu,
   above,
   headingProps,
   className,
   children,
 }: {
   title: ReactNode;
+  count?: ReactNode;
+  identifier?: ReactNode;
   description?: ReactNode;
   actions?: ReactNode;
+  menu?: ReactNode;
   above?: ReactNode;
   headingProps?: ComponentProps<"h1">;
   className?: string;
@@ -44,15 +52,27 @@ export function PageHeader({
     >
       <div className="min-w-0 flex-1 space-y-1">
         {above}
-        <h1
-          {...headingProps}
-          className={`text-title ${cn(
-            "text-balance break-words outline-none",
-            headingProps?.className,
-          )}`}
-        >
-          {title}
-        </h1>
+        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+          <h1
+            {...headingProps}
+            className={`text-title ${cn(
+              "text-balance break-words outline-none",
+              headingProps?.className,
+            )}`}
+          >
+            {title}
+          </h1>
+          {count === undefined ? null : (
+            <span className="text-sm text-muted-foreground tabular-nums">
+              {count}
+            </span>
+          )}
+          {identifier === undefined ? null : (
+            <span className="font-mono text-xs break-all text-muted-foreground">
+              {identifier}
+            </span>
+          )}
+        </div>
         {description === undefined ? null : (
           <p className="text-sm text-pretty break-words text-muted-foreground">
             {description}
@@ -60,8 +80,11 @@ export function PageHeader({
         )}
         {children}
       </div>
-      {actions === undefined ? null : (
-        <div className="flex shrink-0 flex-wrap gap-2">{actions}</div>
+      {actions === undefined && menu === undefined ? null : (
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
+          {actions}
+          {menu === undefined ? null : <ActionsMenu>{menu}</ActionsMenu>}
+        </div>
       )}
     </header>
   );

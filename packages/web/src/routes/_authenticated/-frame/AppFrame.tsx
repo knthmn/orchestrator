@@ -1,6 +1,7 @@
 import { Trans } from "@lingui/react/macro";
 import type { CSSProperties, ReactNode } from "react";
 
+import { RouteBreadcrumbs } from "@/components/page/Breadcrumbs";
 import {
   SidebarInset,
   SidebarProvider,
@@ -33,6 +34,7 @@ export function AppFrame({
               <Trans>Agent Orchestrator</Trans>
             </span>
           </header>
+          <RouteBreadcrumbs />
           <div className="flex flex-1 flex-col">{children}</div>
         </SidebarInset>
       </SidebarProvider>
