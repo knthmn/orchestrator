@@ -4,6 +4,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useBlocker, useNavigate } from "@tanstack/react-router";
 import { useId, useRef, useState } from "react";
 
+import { Fact, Facts } from "@/components/page/Facts";
+import { ErrorState, SkeletonRows } from "@/components/page/ListStates";
 import { Page, PageBackLink, PageHeader } from "@/components/page/Page";
 import { ScopeLink } from "@/components/scope/ScopeLink";
 import {
@@ -16,6 +18,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
+import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import {
@@ -37,20 +40,27 @@ function BackToSkills() {
   );
 }
 
-export function SkillPageStatus({ failed }: { failed: boolean }) {
+export function SkillPageStatus({
+  failed,
+  onRetry,
+  isRetrying,
+}: {
+  failed: boolean;
+  onRetry: () => void;
+  isRetrying: boolean;
+}) {
+  const { t } = useLingui();
   return (
     <Page>
       <BackToSkills />
       {failed ? (
-        <p role="alert" className="text-sm text-destructive">
-          <Trans>
-            The skill could not be loaded. It may have been deleted.
-          </Trans>
-        </p>
+        <ErrorState
+          message={t`The skill could not be loaded. It may have been deleted.`}
+          onRetry={onRetry}
+          isRetrying={isRetrying}
+        />
       ) : (
-        <p role="status" className="text-sm text-muted-foreground">
-          <Trans>Loading the skill</Trans>
-        </p>
+        <SkeletonRows label={t`Loading the skill`} />
       )}
     </Page>
   );
@@ -65,6 +75,7 @@ export function SkillPage({ skill }: { skill: SkillDto }) {
   const [deleting, setDeleting] = useState(false);
   const [moving, setMoving] = useState(false);
   const moved = useRef(false);
+  const formId = useId();
   const scopes = useQuery(orpc.scopes.list.queryOptions());
   const ref = { scope: skill.scope.slug, name: skill.name };
   const scopeName = skill.scope.name;
@@ -76,17 +87,20 @@ export function SkillPage({ skill }: { skill: SkillDto }) {
 
   const save = useMutation(
     orpc.skills.save.mutationOptions({
-      onSuccess: async (saved, sent) => {
+      onSuccess: async (saved) => {
         queryClient.setQueryData(
           orpc.skills.get.queryKey({
             input: { scope: saved.scope.slug, name: saved.name },
           }),
           saved,
         );
+        const savedText = new Map(
+          saved.files.map((file) => [file.path, file.text]),
+        );
         setEdits((current) =>
           Object.fromEntries(
             Object.entries(current).filter(
-              ([path, value]) => sent.textFiles[path] !== value,
+              ([path, value]) => savedText.get(path) !== value,
             ),
           ),
         );
@@ -126,39 +140,65 @@ export function SkillPage({ skill }: { skill: SkillDto }) {
         title={skill.name}
         description={skill.description === "" ? undefined : skill.description}
         actions={
+          <Button type="submit" form={formId} isPending={save.isPending}>
+            <Trans>Save skill</Trans>
+          </Button>
+        }
+        menu={
           <>
-            <Button
-              variant="outline"
+            <DropdownMenuItem
               disabled={scopes.data === undefined}
               onClick={() => {
                 setMoving(true);
               }}
             >
               <Trans>Move to scope</Trans>
-            </Button>
-            <Button
-              variant="outline"
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              disabled={!changed}
+              onClick={() => {
+                setEdits({});
+              }}
+            >
+              <Trans>Discard changes</Trans>
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              variant="destructive"
               onClick={() => {
                 remove.reset();
                 setDeleting(true);
               }}
             >
               <Trans>Delete skill</Trans>
-            </Button>
+            </DropdownMenuItem>
           </>
         }
-      >
-        <p className="text-sm text-muted-foreground">
-          <Trans>
-            Scope <ScopeLink scope={skill.scope} />. Agents of this scope and
-            the scopes below it see the skill; only agents of this scope can
-            change it.
-          </Trans>
-        </p>
-        <SkillUpdated skill={skill} />
-      </PageHeader>
+      />
+      <Facts>
+        <Fact label={t`Scope`}>
+          <ScopeLink scope={skill.scope} />
+        </Fact>
+        <Fact label={t`Last edited`}>
+          <SkillUpdated skill={skill} />
+        </Fact>
+      </Facts>
+      <p className="text-sm text-muted-foreground">
+        <Trans>
+          Visible to agents in this scope and below. Agents in this scope and
+          managers of this scope can edit the skill.
+        </Trans>
+      </p>
+      {scopes.isError ? (
+        <ErrorState
+          message={t`Scopes could not be loaded.`}
+          onRetry={() => {
+            void scopes.refetch();
+          }}
+          isRetrying={scopes.isFetching}
+        />
+      ) : null}
       {skill.problems.length === 0 ? null : (
-        <div className="space-y-1 rounded-md border border-destructive p-3 text-sm text-destructive">
+        <div className="space-y-1 border-y py-3 text-sm text-failed">
           {skill.problems.map((code) => (
             <p key={code}>{problem(code)}</p>
           ))}
@@ -168,10 +208,11 @@ export function SkillPage({ skill }: { skill: SkillDto }) {
         </div>
       )}
       <form
+        id={formId}
         className="space-y-4"
         onSubmit={(event) => {
           event.preventDefault();
-          save.mutate({ ...ref, textFiles: edits });
+          if (!save.isPending) save.mutate({ ...ref, textFiles: edits });
         }}
       >
         {textFiles.map((file) => (
@@ -180,7 +221,15 @@ export function SkillPage({ skill }: { skill: SkillDto }) {
             path={file.path}
             value={edits[file.path] ?? file.text ?? ""}
             onChange={(value) => {
-              setEdits((current) => ({ ...current, [file.path]: value }));
+              setEdits((current) => {
+                return !save.isPending && value === file.text
+                  ? Object.fromEntries(
+                      Object.entries(current).filter(
+                        ([path]) => path !== file.path,
+                      ),
+                    )
+                  : { ...current, [file.path]: value };
+              });
             }}
           />
         ))}
@@ -191,7 +240,7 @@ export function SkillPage({ skill }: { skill: SkillDto }) {
             </h2>
             <ul className="text-sm text-muted-foreground">
               {otherFiles.map((file) => (
-                <li key={file.path}>
+                <li key={file.path} className="break-all">
                   <FileSize path={file.path} size={file.size} />
                 </li>
               ))}
@@ -199,31 +248,19 @@ export function SkillPage({ skill }: { skill: SkillDto }) {
           </section>
         )}
         {saveError === undefined ? null : (
-          <p role="alert" className="text-sm text-destructive">
-            {saveError}
-          </p>
+          <ErrorState
+            message={saveError}
+            onRetry={() => {
+              save.mutate({ ...ref, textFiles: edits });
+            }}
+            isRetrying={save.isPending}
+          />
         )}
         <p role="status" className="text-sm text-muted-foreground">
           {save.isSuccess && !changed
             ? t`Saved. Agents see the change from their next request.`
             : ""}
         </p>
-        <div className="flex gap-2">
-          <Button type="submit" isPending={save.isPending}>
-            <Trans>Save skill</Trans>
-          </Button>
-          {changed ? (
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => {
-                setEdits({});
-              }}
-            >
-              <Trans>Discard changes</Trans>
-            </Button>
-          ) : null}
-        </div>
       </form>
       <AlertDialog
         open={deleting}
@@ -244,19 +281,23 @@ export function SkillPage({ skill }: { skill: SkillDto }) {
             </AlertDialogDescription>
           </AlertDialogHeader>
           {remove.isError ? (
-            <p role="alert" className="text-sm text-destructive">
-              <Trans>The skill could not be deleted. Try again.</Trans>
-            </p>
+            <ErrorState
+              message={t`The skill could not be deleted.`}
+              onRetry={() => {
+                remove.mutate(ref);
+              }}
+              isRetrying={remove.isPending}
+            />
           ) : null}
           <AlertDialogFooter>
             <AlertDialogCancel>
-              <Trans>Keep skill</Trans>
+              <Trans>Cancel</Trans>
             </AlertDialogCancel>
             <Button
               variant="destructive"
               isPending={remove.isPending}
               onClick={() => {
-                remove.mutate(ref);
+                if (!remove.isPending) remove.mutate(ref);
               }}
             >
               <Trans>Delete skill</Trans>
@@ -329,7 +370,7 @@ function TextFileField({
   const id = useId();
   return (
     <div className="space-y-1">
-      <Label htmlFor={id} className="font-mono">
+      <Label htmlFor={id} className="font-mono break-all">
         {path}
       </Label>
       <Textarea
@@ -337,7 +378,7 @@ function TextFileField({
         value={value}
         rows={path === SKILL_FILE ? 16 : 8}
         spellCheck={false}
-        className="font-mono text-sm"
+        className="font-mono text-base md:text-sm"
         onChange={(event) => {
           onChange(event.target.value);
         }}

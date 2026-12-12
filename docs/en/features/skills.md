@@ -51,10 +51,11 @@ A skill is a procedure for agents, stored as a folder in the [Agent Skills](http
 
 ## Dashboard
 
-- The Skills page lists skills per scope, in tree order, and marks a skill that overrides one of a scope above. A scope filter shows the skills of one scope only.
-- **Create skill** asks for a scope, the root by default.
+- The Skills page groups skills by scope with counts. Search matches names and descriptions; the scope filter includes child scopes. Search, scope, sort and page are kept in the URL.
+- Rows link to the skill and show which scope it overrides and where it is overridden. Sort by name or most recently updated, and use the page controls for more skills.
+- **Create skill** defaults to the filtered scope, or the root when no scope is selected.
 - A skill's page (`/skills/<scope-slug>/<name>`) edits its text files and deletes the skill. Other files are listed read-only. A save replaces only the edited files.
-- **Move to scope** moves the skill. The move is refused when the target scope has a skill with the same name.
+- The skill page has **Save skill** and an actions menu for **Move to scope** and **Delete skill**. **Move to scope** moves the skill. The move is refused when the target scope has a skill with the same name.
 
 ## Storage
 

@@ -16,7 +16,9 @@ Memory is a list of entries that agents share, managed under Memory (`/memory`).
 
 ## Dashboard
 
-- You search, add, edit and delete entries of every scope. Each entry shows its scope.
-- The scope filter shows the entries of one scope only, without the scopes above or below it.
+- You search, add, edit and delete entries of every scope. Rows show the text, scope, category, last author (person or agent) and update time. Hover over the time for its exact value.
+- Search filters while you type. Filter by category or scope; the scope filter includes all descendant scopes, but not parent scopes. Search, filters and sort are kept in the URL and restored on reload.
+- Sort by update date, newest first, or by scope name. More entries load as you scroll; **Load more entries** also loads the next page.
 - A new entry goes into the scope you choose, by default the filter's scope or the root.
-- To move an entry to another scope, change its scope in **Edit entry**.
+- Open a row's **Entry actions** menu to edit or delete it. To move an entry, change its scope in **Edit memory entry**.
+- After deleting, **Undo** is available for eight seconds. The server deletes the entry when that window ends; Undo preserves its creator, last author and timestamps. Navigating to another page keeps the pending deletion, but reloading or closing the browser during the window cancels it. A failed deletion restores the row and offers **Retry**.

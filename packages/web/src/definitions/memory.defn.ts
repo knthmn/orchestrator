@@ -4,7 +4,7 @@ import { ScopeId } from "./scope.defn";
 
 export const MEMORY_CONTENT_MAX_LENGTH = 4_000;
 export const MEMORY_SEARCH_MAX_LIMIT = 50;
-export const MEMORY_LIST_LIMIT = 500;
+export const MEMORY_LIST_LIMIT = 50;
 export const MEMORY_QUERY_MAX_LENGTH = 500;
 
 export const MemoryCategory = z.enum([
@@ -44,7 +44,12 @@ export const MemoryEntryListDto = z.object({
 });
 export type MemoryEntryListDto = z.infer<typeof MemoryEntryListDto>;
 
+export const MemorySort = z.enum(["date", "scope"]);
+export type MemorySort = z.infer<typeof MemorySort>;
+
 export const MemoryEntryQuery = z.object({
+  sort: MemorySort.optional(),
+  offset: z.number().int().min(0).max(1_000_000).optional(),
   query: z.string().trim().max(MEMORY_QUERY_MAX_LENGTH).optional(),
   category: MemoryCategory.optional(),
   scopeId: ScopeId.optional(),

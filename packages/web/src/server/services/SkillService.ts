@@ -7,6 +7,7 @@ import { and, asc, eq, inArray, type SQL, sql } from "drizzle-orm";
 import { err, ok, type Result } from "neverthrow";
 import * as z from "zod";
 
+import type { ScopeColor } from "@/definitions/scope.defn";
 import {
   SCOPES_GUEST_PATH,
   SKILL_FILE,
@@ -72,6 +73,7 @@ type SummaryRow = {
   scopeId: string;
   scopeSlug: string;
   scopeName: string;
+  scopeColor: ScopeColor;
   name: string;
   skillFile: SkillFile | null;
   updatedAt: Date;
@@ -395,6 +397,7 @@ export class SkillService {
               id: scopeTable.id,
               slug: scopeTable.slug,
               name: scopeTable.name,
+              color: scopeTable.color,
             })
             .from(scopeTable)
             .where(inArray(scopeTable.id, ids));
@@ -720,6 +723,7 @@ export class SkillService {
         scopeId: skillTable.scopeId,
         scopeSlug: scopeTable.slug,
         scopeName: scopeTable.name,
+        scopeColor: scopeTable.color,
         name: skillTable.name,
         skillFile: sql<SkillFile | null>`${skillTable.files} -> ${SKILL_FILE}`,
         updatedAt: skillTable.updatedAt,
@@ -738,7 +742,12 @@ export class SkillService {
 }
 
 function scopeOf(row: SummaryRow): SkillScope {
-  return { id: row.scopeId, slug: row.scopeSlug, name: row.scopeName };
+  return {
+    id: row.scopeId,
+    slug: row.scopeSlug,
+    name: row.scopeName,
+    color: row.scopeColor,
+  };
 }
 
 function toSummary(row: SummaryRow): SkillSummaryDto {

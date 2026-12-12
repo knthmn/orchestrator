@@ -42,6 +42,7 @@ describe("SkillService", () => {
     id: rootId,
     slug: "organization",
     name: "Organization",
+    color: "gray",
   });
 
   const skills = () => getContainer().cradle.skills;
@@ -74,7 +75,6 @@ describe("SkillService", () => {
         role: "",
         instructions: "",
         deskSessionId: randomUUID(),
-
         poolId: await getContainer().cradle.modelPools.defaultPoolId(),
         scopeId,
       });
@@ -93,7 +93,7 @@ describe("SkillService", () => {
     const { scopes } = getContainer().cradle;
     rootId = (await scopes.root()).id;
     projectId = (
-      await scopes.create({ parentId: rootId, name: "Project" })
+      await scopes.create({ parentId: rootId, name: "Project", color: "teal" })
     )._unsafeUnwrap().id;
     await skills().start();
   });
@@ -719,7 +719,12 @@ describe("SkillService", () => {
 
     expect(await skills().unsaved(projectId)).toEqual([
       {
-        scope: { id: projectId, slug: "project", name: "Project" },
+        scope: {
+          id: projectId,
+          slug: "project",
+          name: "Project",
+          color: "teal",
+        },
         name: "loose.md",
         problem: "NOT_A_FOLDER",
       },
