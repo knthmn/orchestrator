@@ -55,7 +55,7 @@ test.describe("Inbox", () => {
     await dialog.getByRole("button", { name: "Create agent" }).click();
     await expect(page.getByRole("heading", { name })).toBeVisible();
     await send(page, `please block ${stamp}`);
-    const banner = page.getByRole("region", { name: "Needs attention" });
+    const banner = page.getByRole("status", { name: "Attention status" });
     await expect(banner).toContainText(`Enter the key for ${stamp}`);
 
     const other = await browser.newPage();
