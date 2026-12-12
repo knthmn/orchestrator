@@ -55,8 +55,6 @@ The app opens on Agents. The table refreshes every 5 seconds and shows 25 agents
 - **Sender metadata:** the sender's display name and relative time stay compact. Focus or hover reveals the full name and exact time.
 - **Composer:** click its background to focus the message field. Attach, send, queue and Stop keep their own actions.
 
-![Agent workspace with compact View controls and a right-hand subagent list.](../../assets/agent-workspace.png)
-
 - **History:** the desk opens with its newest 50 entries. Scrolling to the top, or the "Load earlier messages" button, loads 50 more each time, back to the first message. The history also shows the messages from before a compaction.
 - **Streaming:** the answer being written shows as it streams. It reaches storage up to about a second later, so a crash loses at most about a second of it.
 - **Reconnect:** after a lost connection the chat connects again and starts from the newest entries.
