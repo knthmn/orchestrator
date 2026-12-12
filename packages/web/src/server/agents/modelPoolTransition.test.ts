@@ -1,6 +1,8 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import type { AssistantMessage } from "@earendil-works/pi-ai";
 import {
   AgentDoc,
+  AssistantEntry,
   configure,
   type ConversationId,
   createSession,
@@ -356,6 +358,116 @@ describe("model pool durable transition", () => {
     ).resolves.toEqual({ subagents: 0, conversations: 0 });
     await session.close(context);
   });
+
+  it.each([
+    "subagent",
+    "create_agent",
+    "update_agent",
+    "legacy-model",
+    "current-call",
+  ] as const)(
+    "inspects referenced model tool arguments for %s",
+    async (kind) => {
+      const f = await fixture();
+      const work = defineTask<JsonObject, { phase: "call" }, null>({
+        name: "pi.tool",
+        version: kind === "legacy-model" ? 1 : 4,
+        initial: () => ({ phase: "call" }),
+        phases: {
+          call: (_task, runtime, taskContext) =>
+            runtime.commit(
+              () => ({
+                status: "terminal",
+                outcome: { status: "completed", result: null },
+              }),
+              taskContext,
+            ),
+        },
+        abort: (_task, runtime, taskContext) =>
+          runtime.commit(
+            () => ({ status: "terminal", outcome: { status: "aborted" } }),
+            taskContext,
+          ),
+      });
+      await f.session.commit(async (tx) => {
+        const message: AssistantMessage = {
+          role: "assistant",
+          provider: "synthetic-provider",
+          model: "synthetic-model",
+          api: "openai-completions",
+          stopReason: "toolUse",
+          timestamp: 0,
+          usage: {
+            input: 0,
+            output: 0,
+            cacheRead: 0,
+            cacheWrite: 0,
+            totalTokens: 0,
+            cost: {
+              input: 0,
+              output: 0,
+              cacheRead: 0,
+              cacheWrite: 0,
+              total: 0,
+            },
+          },
+          content: [
+            {
+              type: "toolCall",
+              id: "previous-call",
+              name: kind === "legacy-model" ? "subagent" : kind,
+              arguments: {
+                action: "spawn",
+                name: "Synthetic worker",
+                task: "Synthetic task",
+                tier: "large",
+              },
+            },
+            {
+              type: "toolCall",
+              id: "current-call",
+              name: "create_agent",
+              arguments: {
+                name: "Synthetic current worker",
+                role: "",
+                instructions: "",
+                pool: "Renamed pool",
+              },
+            },
+          ],
+        };
+        const entry = await tx.appendEntry(AssistantEntry, f.parent, {
+          model: [message],
+        });
+        await tx.createTask(
+          work,
+          {
+            ...(kind === "legacy-model" ? {} : { kind: "model" }),
+            assistant: entry.id,
+            callId: kind === "current-call" ? "current-call" : "previous-call",
+          },
+          { ownership: { kind: "conversation" }, conversationId: f.parent },
+        );
+      }, context);
+      f.commits.mockClear();
+      if (kind === "current-call") {
+        await expect(
+          applyModelPoolTransition(f.session, mapping, context),
+        ).resolves.toEqual({ subagents: 2, conversations: 2 });
+      } else {
+        await expect(
+          applyModelPoolTransition(f.session, mapping, context),
+        ).rejects.toThrow("live task");
+        expect(f.commits).not.toHaveBeenCalled();
+        expect(
+          (await f.session.snapshot(SubagentsDoc, f.parent, context))?.agents[
+            "worker"
+          ],
+        ).not.toHaveProperty("poolId");
+      }
+      await f.session.close(context);
+    },
+  );
 
   it.each(["input", "checkpoint"] as const)(
     "rejects previous selections in live task %s before any writes",

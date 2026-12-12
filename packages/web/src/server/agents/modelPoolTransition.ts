@@ -1,11 +1,15 @@
 import { isDeepStrictEqual } from "node:util";
 
 import type { Context } from "@earendil-works/chord/context";
+import type { JsonValue } from "@earendil-works/chord/json";
 import {
   AgentDoc,
+  AssistantEntry,
   configure,
   type ConversationId,
   type Cursor,
+  type EntryId,
+  type TaskRecord,
   type JsonObject,
   type Session,
 } from "@earendil-works/pi-durable";
@@ -58,6 +62,47 @@ function hasPreviousSelection(value: unknown): boolean {
   return Object.values(value).some(hasPreviousSelection);
 }
 
+async function referencedToolSelection(
+  session: Session,
+  task: TaskRecord<JsonValue, JsonValue, JsonValue>,
+  context: Context,
+): Promise<boolean> {
+  if (task.kind !== "pi.tool") return false;
+  const input = task.input;
+  if (input === null || typeof input !== "object" || Array.isArray(input)) {
+    throw new Error("A live tool task has an unsupported input shape");
+  }
+  if (input["kind"] === "nested") return false;
+  if (input["kind"] !== undefined && input["kind"] !== "model") {
+    throw new Error("A live tool task has an unsupported input shape");
+  }
+  const assistant = input["assistant"];
+  const callId = input["callId"];
+  if (
+    typeof assistant !== "number" ||
+    !Number.isSafeInteger(assistant) ||
+    assistant <= 0 ||
+    typeof callId !== "string"
+  ) {
+    throw new Error("A live tool task has an invalid assistant call reference");
+  }
+  const entry = await session.commit(
+    (tx) => tx.entry(AssistantEntry, assistant as EntryId),
+    context,
+  );
+  const message = entry?.model?.[0];
+  const call =
+    message?.role === "assistant"
+      ? message.content.find(
+          (item) => item.type === "toolCall" && item.id === callId,
+        )
+      : undefined;
+  if (call?.type !== "toolCall") {
+    throw new Error("A live tool task has no resolvable assistant call");
+  }
+  return hasPreviousSelection(call.arguments);
+}
+
 async function planTransition(
   session: Session,
   mapping: Mapping,
@@ -71,7 +116,11 @@ async function planTransition(
       context,
     );
     for (const task of page.items) {
-      if (task.state.status !== "terminal" && hasPreviousSelection(task)) {
+      if (
+        task.state.status !== "terminal" &&
+        (hasPreviousSelection(task) ||
+          (await referencedToolSelection(session, task, context)))
+      ) {
         throw new Error(
           "A live task needs a separate model-selection transition",
         );
