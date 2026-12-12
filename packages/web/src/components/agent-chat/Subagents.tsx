@@ -19,8 +19,8 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import type { SubagentDto } from "@/definitions/subagent.defn";
+import { usePoolNames } from "@/hooks/usePoolNames";
 import { useSubagentChat } from "@/hooks/useSubagentChat";
-import { useTierLabels } from "@/hooks/useTierLabels";
 import { orpc } from "@/lib/orpc";
 
 const REFRESH_WHILE_WORKING_MS = 5000;
@@ -109,12 +109,12 @@ export function SubagentList({
   onNavigate?: (() => void) | undefined;
 }) {
   const { t } = useLingui();
-  const { tierName } = useTierLabels();
+  const { poolName } = usePoolNames();
   return (
     <ul className="flex flex-col gap-1" aria-label={t`Subagents`}>
       {subagentRows(subagents).map(({ subagent, depth, parent }) => {
-        const tier =
-          subagent.tier === null ? undefined : tierName(subagent.tier);
+        const pool =
+          subagent.poolId === null ? undefined : poolName(subagent.poolId);
         const starter = parent ?? agentName;
         const current = subagent.conversationId === selected;
         return (
@@ -152,7 +152,7 @@ export function SubagentList({
                   depth === 0
                     ? t`Started by ${starter}`
                     : t`Started by subagent ${starter}`,
-                  tier === undefined ? undefined : t`${tier} tier`,
+                  pool === undefined ? undefined : t`Pool: ${pool}`,
                 ]
                   .filter((part) => part !== undefined)
                   .join(" · ")}
@@ -177,7 +177,7 @@ export function SubagentTranscript({
   starter: string | undefined;
 }) {
   const { t } = useLingui();
-  const { tierName } = useTierLabels();
+  const { poolName } = usePoolNames();
   const queryClient = useQueryClient();
   const { state, connected, missing, loadEarlier } = useSubagentChat(
     agentId,
@@ -199,7 +199,7 @@ export function SubagentTranscript({
     keyOffset: windowOffset(state, messages),
   });
   const name = subagent.name;
-  const tier = subagent.tier === null ? undefined : tierName(subagent.tier);
+  const pool = subagent.poolId === null ? undefined : poolName(subagent.poolId);
   const heading = useRef<HTMLHeadingElement>(null);
   const stop = useMutation(
     orpc.desks.stopSubagent.mutationOptions({
@@ -238,7 +238,7 @@ export function SubagentTranscript({
                 starter === undefined
                   ? t`Started by ${startedBy}`
                   : t`Started by subagent ${startedBy}`,
-                tier === undefined ? undefined : t`${tier} tier`,
+                pool === undefined ? undefined : t`Pool: ${pool}`,
               ]
                 .filter((part) => part !== undefined)
                 .join(" · ")}

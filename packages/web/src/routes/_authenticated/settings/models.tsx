@@ -26,7 +26,7 @@ import { AddConnectionMenu } from "./-models/AddConnectionMenu";
 import { ClaudeCodeMissing } from "./-models/ClaudeCodeMissing";
 import { ConnectionRow } from "./-models/ConnectionRow";
 import { EndpointDialog } from "./-models/EndpointDialog";
-import { ModelTiersCard } from "./-models/ModelTiersCard";
+import { ModelPoolsSection } from "./-models/ModelPoolsSection";
 import { ProviderKeyDialog } from "./-models/ProviderKeyDialog";
 import { RemoveConnectionDialog } from "./-models/RemoveConnectionDialog";
 import { SubscriptionDialog } from "./-models/SubscriptionDialog";
@@ -135,7 +135,7 @@ function ModelSettingsPage() {
           )}
         </CardContent>
       </Card>
-      <ModelTiersCard />
+      <ModelPoolsSection />
 
       {dialog === undefined ? null : (
         <ConnectionDialog

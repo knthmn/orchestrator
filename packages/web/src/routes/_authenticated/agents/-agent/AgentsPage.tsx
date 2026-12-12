@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { FilterSelect, OptionSelect } from "@/components/ui/option-select";
 import type { AgentShow } from "@/definitions/agent.defn";
+import { usePoolNames } from "@/hooks/usePoolNames";
 import { orpc } from "@/lib/orpc";
 import { scopeOptionLabel, scopeTree } from "@/lib/scopeTree";
 
@@ -49,6 +50,7 @@ export function AgentsPage({
   });
   const scopes = useQuery(orpc.scopes.list.queryOptions());
   const attention = useAttention();
+  const { poolName } = usePoolNames();
   const now = list.dataUpdatedAt;
   const [draftQuery, setDraftQuery] = useState(search.query);
   const [shownQuery, setShownQuery] = useState(search.query);
@@ -65,7 +67,12 @@ export function AgentsPage({
   const allRows =
     list.data === undefined
       ? []
-      : agentRows(list.data, attention.data?.entries ?? [], scopesById);
+      : agentRows(
+          list.data,
+          attention.data?.entries ?? [],
+          scopesById,
+          poolName,
+        );
   const shown = sortRows(
     filterRows(allRows, {
       query: draftQuery,

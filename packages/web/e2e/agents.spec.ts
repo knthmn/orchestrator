@@ -5,7 +5,7 @@ import {
   lastUserText,
   startFakeEndpoint,
 } from "../src/server/testFakeEndpoint";
-import { send, signIn, useEndpointAsMediumTier } from "./helpers/chat";
+import { send, signIn, useEndpointAsPool } from "./helpers/chat";
 
 const expect = test.expect;
 
@@ -17,7 +17,7 @@ test.describe("Agents", () => {
       modelIds: ["echo"],
       answer: (body) => `Echo: ${lastUserText(body)}`,
     });
-    await useEndpointAsMediumTier(browser, endpoint.baseUrl);
+    await useEndpointAsPool(browser, endpoint.baseUrl);
   });
 
   test.afterAll(async () => {
@@ -35,6 +35,10 @@ test.describe("Agents", () => {
     const dialog = page.getByRole("dialog");
     await dialog.getByLabel("Name").fill(name);
     await dialog.getByLabel("Role").fill("Tests things");
+    const pool = dialog.getByLabel("Model pool");
+    await expect(pool).toBeEnabled();
+    const poolName = (await pool.innerText()).trim();
+    expect(poolName).not.toBe("");
     await dialog.getByRole("button", { name: "Create agent" }).click();
     await expect(page.getByRole("heading", { name })).toBeVisible();
 
@@ -70,7 +74,7 @@ test.describe("Agents", () => {
       .filter({ hasText: name });
     await expect(row).toContainText("Idle");
     await expect(row).toContainText("minute");
-    await row.getByRole("cell", { name: "Medium" }).click();
+    await row.getByRole("cell", { name: poolName, exact: true }).click();
     await expect(page.getByRole("heading", { name })).toBeVisible();
   });
 });

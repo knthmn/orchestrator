@@ -25,7 +25,7 @@ import {
   chatMessages,
   startFakeEndpoint,
   systemText,
-  useEndpointAsMediumTier,
+  useEndpointAsPool,
 } from "@/server/testFakeEndpoint";
 import {
   firstDeskUpdate,
@@ -38,7 +38,6 @@ const agentInput = {
   name: "Web Dev",
   role: "Implementer for the web app",
   instructions: "Always run the tests.",
-  tier: "medium",
 } as const;
 
 describe("addressCandidates", () => {
@@ -59,12 +58,14 @@ describe("AgentService", () => {
   const processes: ReturnType<typeof newAgentProcess>[] = [];
   let medium: FakeEndpoint;
   let small: FakeEndpoint;
+  let defaultPoolId: string;
+  let smallPoolId: string;
   let holdNext = false;
   let release = () => {};
 
-  const answer = (tier: string) => (body: unknown) => {
+  const answer = (pool: string) => (body: unknown) => {
     if (lastUserText(body) === "stay quiet") return "";
-    const text = `${tier}: ${lastUserText(body)}`;
+    const text = `${pool}: ${lastUserText(body)}`;
     if (!holdNext) return text;
     holdNext = false;
     return (async function* () {
@@ -80,8 +81,8 @@ describe("AgentService", () => {
     medium = await startFakeEndpoint({ answer: answer("medium") });
     small = await startFakeEndpoint({ answer: answer("small") });
     const { cradle } = getContainer();
-    await useEndpointAsMediumTier(cradle, medium);
-    await useEndpointAsMediumTier(cradle, small, "small");
+    defaultPoolId = await useEndpointAsPool(cradle, medium);
+    smallPoolId = await useEndpointAsPool(cradle, small, "small");
   });
 
   afterEach(async () => {
@@ -128,7 +129,7 @@ describe("AgentService", () => {
       expect(second.id).toBe(first.id);
       expect(first).toMatchObject({
         name: "Lead",
-        tier: "medium",
+        poolId: defaultPoolId,
         managesScope: true,
         archivedAt: null,
       });
@@ -227,6 +228,28 @@ describe("AgentService", () => {
       expect(duplicate._unsafeUnwrapErr()).toEqual({ type: "NAME_TAKEN" });
       expect(rename._unsafeUnwrapErr()).toEqual({ type: "NAME_TAKEN" });
       expect((await agents.get(first.id))._unsafeUnwrap().name).toBe("Web Dev");
+    });
+
+    it("rejects a missing pool without creating or changing an agent", async () => {
+      const { agents } = newProcess();
+      const existing = (await agents.create(agentInput))._unsafeUnwrap();
+      const before = await agents.listAll();
+      const poolId = randomUUID();
+
+      const created = await agents.create({
+        ...agentInput,
+        name: "Missing pool",
+        poolId,
+      });
+      const updated = await agents.update(existing.id, {
+        name: "Changed",
+        poolId,
+      });
+
+      expect(created._unsafeUnwrapErr()).toEqual({ type: "POOL_NOT_FOUND" });
+      expect(updated._unsafeUnwrapErr()).toEqual({ type: "POOL_NOT_FOUND" });
+      expect(await agents.listAll()).toEqual(before);
+      expect((await agents.get(existing.id))._unsafeUnwrap()).toEqual(existing);
     });
 
     it("gives a new agent the Team view and keeps a changed default view", async () => {
@@ -517,7 +540,7 @@ describe("AgentService", () => {
       expect(history).toEqual([]);
     });
 
-    it("answers with the agent's identity, instructions and tier", async () => {
+    it("answers with the agent's identity and instructions on the default pool", async () => {
       const cradle = newProcess();
       const agent = (await cradle.agents.create(agentInput))._unsafeUnwrap();
       const before = medium.bodies.length;
@@ -650,7 +673,7 @@ describe("AgentService", () => {
       (
         await cradle.agents.update(agent.id, {
           instructions: "Answer in French.",
-          tier: "small",
+          poolId: smallPoolId,
         })
       )._unsafeUnwrap();
       const smallBefore = small.bodies.length;
@@ -774,7 +797,7 @@ describe("AgentService", () => {
         await cradle.agents.update(agent.id, {
           name: "Renamed Dev",
           role: "Another role",
-          tier: "small",
+          poolId: smallPoolId,
         })
       )._unsafeUnwrap();
       expect(edited.archivedAt).not.toBeNull();

@@ -37,7 +37,7 @@ import {
   lastToolResult,
   lastUserText,
   startFakeEndpoint,
-  useEndpointAsMediumTier,
+  useEndpointAsPool,
 } from "@/server/testFakeEndpoint";
 import { useTestDependencies } from "@/server/testUtils";
 
@@ -113,7 +113,7 @@ describe("AgentSessionService", () => {
     const service = new AgentSessionService({
       database: cradle.database,
       logger: cradle.logger,
-      modelTiers: cradle.modelTiers,
+      modelPools: cradle.modelPools,
       runner: cradle.runner,
       agentExtensions: cradle.agentExtensions,
       durableStorage,
@@ -123,7 +123,7 @@ describe("AgentSessionService", () => {
     return service;
   }
 
-  describe("without a medium model", () => {
+  describe("without an available default pool", () => {
     it("leaves the input unanswered", async () => {
       const service = newService();
       const sessionId = await service.create();
@@ -162,8 +162,8 @@ describe("AgentSessionService", () => {
     });
   });
 
-  describe("with a medium model", () => {
-    beforeAll(() => useEndpointAsMediumTier(getContainer().cradle, endpoint));
+  describe("with a configured default pool", () => {
+    beforeAll(() => useEndpointAsPool(getContainer().cradle, endpoint));
 
     it("reports whether a desk works, and when its last run ran", async () => {
       const service = newService();

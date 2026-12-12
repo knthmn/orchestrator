@@ -8,7 +8,6 @@ import type {
   SortDirection,
 } from "@/definitions/agent.defn";
 import type { AttentionEntryDto } from "@/definitions/attention.defn";
-import type { ModelTierName } from "@/definitions/modelTier.defn";
 import type { ScopeDto } from "@/definitions/scope.defn";
 import { isWithin } from "@/lib/scopeTree";
 
@@ -20,6 +19,7 @@ export type AgentRow = {
   agent: AgentDto;
   scopeName: string;
   scopeSlug: string;
+  poolName: string;
   attention: AttentionEntryDto | undefined;
   work: WorkState;
   activity: AgentActivityDto | undefined;
@@ -30,6 +30,7 @@ export function agentRows(
   list: AgentListDto,
   attention: readonly AttentionEntryDto[],
   scopes: ReadonlyMap<string, { name: string; slug: string }>,
+  poolName: (poolId: string) => string | undefined = () => undefined,
 ): AgentRow[] {
   const needs = new Map(attention.map((item) => [item.agentId, item]));
   const activity = new Map(list.activity.map((item) => [item.agentId, item]));
@@ -44,6 +45,7 @@ export function agentRows(
       agent,
       scopeName: scopes.get(agent.scopeId)?.name ?? "",
       scopeSlug: scopes.get(agent.scopeId)?.slug ?? "",
+      poolName: poolName(agent.poolId) ?? "",
       attention: archived ? undefined : needs.get(agent.id),
       work: archived
         ? "archived"
@@ -96,12 +98,6 @@ export function filterRows(
   });
 }
 
-const TIER_ORDER: Record<ModelTierName, number> = {
-  small: 0,
-  medium: 1,
-  large: 2,
-};
-
 const WORK_ORDER: Record<WorkState, number> = {
   archived: 0,
   idle: 1,
@@ -114,7 +110,7 @@ export const GIB = 1024 ** 3;
 const FIRST_DIRECTION: Record<AgentSortKey, SortDirection> = {
   agent: "asc",
   scope: "asc",
-  tier: "desc",
+  pool: "asc",
   state: "desc",
   lastRun: "desc",
   memory: "desc",
@@ -127,8 +123,8 @@ function sortValue(row: AgentRow, key: AgentSortKey): string | number | null {
       return row.agent.name;
     case "scope":
       return row.scopeName;
-    case "tier":
-      return TIER_ORDER[row.agent.tier];
+    case "pool":
+      return row.poolName;
     case "state":
       return WORK_ORDER[row.work];
     case "lastRun":

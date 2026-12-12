@@ -24,7 +24,7 @@ import {
   lastUserText,
   startFakeEndpoint,
   systemText,
-  useEndpointAsMediumTier,
+  useEndpointAsPool,
 } from "@/server/testFakeEndpoint";
 import { useTestDependencies } from "@/server/testUtils";
 
@@ -52,7 +52,7 @@ describe("trigger tools", () => {
         return `Done: ${asked}`;
       },
     });
-    await useEndpointAsMediumTier(getContainer().cradle, endpoint);
+    await useEndpointAsPool(getContainer().cradle, endpoint);
   });
 
   afterEach(async () => {
@@ -94,7 +94,6 @@ describe("trigger tools", () => {
         name: "Web Dev",
         role: "",
         instructions: "",
-        tier: "medium",
       })
     )._unsafeUnwrap();
 
@@ -160,7 +159,6 @@ describe("trigger tools", () => {
         name: "Web Dev",
         role: "",
         instructions: "",
-        tier: "medium",
       })
     )._unsafeUnwrap();
     script.set("remind", [
@@ -225,7 +223,6 @@ describe("trigger tools", () => {
         name: "Ops",
         role: "",
         instructions: "",
-        tier: "medium",
       })
     )._unsafeUnwrap();
     script.set("clash", [
@@ -283,7 +280,6 @@ describe("trigger tools", () => {
         name: "Dev",
         role: "",
         instructions: "",
-        tier: "medium",
       })
     )._unsafeUnwrap();
     const ops = (
@@ -291,7 +287,6 @@ describe("trigger tools", () => {
         name: "Ops",
         role: "",
         instructions: "",
-        tier: "medium",
       })
     )._unsafeUnwrap();
     const opsOnly = (
@@ -344,7 +339,6 @@ describe("trigger tools", () => {
         name: "Dev",
         role: "",
         instructions: "",
-        tier: "medium",
       })
     )._unsafeUnwrap();
     script.set("hook", [
@@ -413,7 +407,6 @@ describe("trigger tools", () => {
         name: "Dev",
         role: "",
         instructions: "",
-        tier: "medium",
         scopeId: web.id,
       })
     )._unsafeUnwrap();
@@ -452,7 +445,6 @@ describe("trigger tools", () => {
         name: "Dev",
         role: "",
         instructions: "",
-        tier: "medium",
       })
     )._unsafeUnwrap();
     script.set("store", [

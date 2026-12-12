@@ -27,7 +27,7 @@ import {
   maskMessage,
   lastUserText,
   startFakeEndpoint,
-  useEndpointAsMediumTier,
+  useEndpointAsPool,
 } from "@/server/testFakeEndpoint";
 import { rootDefaultAgent, useTestDependencies } from "@/server/testUtils";
 
@@ -103,7 +103,7 @@ describe("DeskService", () => {
         })();
       },
     });
-    await useEndpointAsMediumTier(getContainer().cradle, endpoint);
+    await useEndpointAsPool(getContainer().cradle, endpoint);
   });
 
   afterEach(async () => {
@@ -191,7 +191,6 @@ describe("DeskService", () => {
         name: "Web Dev",
         role: "Builds the web app",
         instructions: "",
-        tier: "medium",
       })
     )._unsafeUnwrap();
     const watch = await watchDesk(desks, leadId);
@@ -248,7 +247,6 @@ describe("DeskService", () => {
         name: "Quiet",
         role: "",
         instructions: "",
-        tier: "medium",
       })
     )._unsafeUnwrap();
     const fromQuiet = (
@@ -376,7 +374,6 @@ describe("DeskService", () => {
         name: "Helper",
         role: "",
         instructions: "",
-        tier: "medium",
       })
     )._unsafeUnwrap();
     const forwarded = (
@@ -412,7 +409,6 @@ describe("DeskService", () => {
           name,
           role: "",
           instructions: "",
-          tier: "medium",
         })
       )._unsafeUnwrap();
       return {
@@ -693,7 +689,6 @@ describe("DeskService", () => {
         name: "Web Dev",
         role: "Builds the web app",
         instructions: "",
-        tier: "medium",
       })
     )._unsafeUnwrap();
     const watch = await watchDesk(desks, leadId);

@@ -23,7 +23,7 @@ const fake = vi.hoisted(() => ({
       signIn: vi.fn(),
       answerSignIn: vi.fn(),
     },
-    modelTiers: { list: vi.fn(), set: vi.fn() },
+    modelPools: { list: vi.fn() },
   },
 }));
 
@@ -65,13 +65,7 @@ function renderPage() {
 
 beforeEach(() => {
   for (const mock of Object.values(api)) mock.mockReset();
-  fake.client.modelTiers.list.mockResolvedValue({
-    tiers: (["small", "medium", "large"] as const).map((tier) => ({
-      tier,
-      model: null,
-      available: false,
-    })),
-  });
+  fake.client.modelPools.list.mockResolvedValue({ pools: [] });
   api.list.mockResolvedValue({
     connections: [],
     claudeCode: { found: false, version: null },

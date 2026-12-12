@@ -168,7 +168,7 @@ export function SubscriptionDialog({
         setKey("");
         queryClient.setQueryData(orpc.modelConnections.list.queryKey(), data);
         void queryClient.invalidateQueries({
-          queryKey: orpc.modelTiers.list.queryKey(),
+          queryKey: orpc.modelPools.list.queryKey(),
         });
         onClose();
       },
@@ -579,14 +579,14 @@ function SubscriptionDescription({ kind }: { kind: OAuthConnectionKind }) {
       return (
         <Trans>
           Sign in with a Claude Pro or Max account. Agents then use this account
-          when a tier picks this connection.
+          when a pool selects this connection.
         </Trans>
       );
     case "openai":
       return (
         <Trans>
           Sign in with a ChatGPT Plus or Pro account. Agents then use this
-          account when a tier picks this connection.
+          account when a pool selects this connection.
         </Trans>
       );
     case "openai-codex":
@@ -597,14 +597,14 @@ function SubscriptionDescription({ kind }: { kind: OAuthConnectionKind }) {
       return (
         <Trans>
           Sign in with a GitHub account that has a Copilot plan. Agents then use
-          this account when a tier picks this connection.
+          this account when a pool selects this connection.
         </Trans>
       );
     case "kimi-coding":
       return (
         <Trans>
           Sign in with your Kimi Code account, or enter an API key of your
-          coding plan. Agents then use this account when a tier picks this
+          coding plan. Agents then use this account when a pool selects this
           connection.
         </Trans>
       );

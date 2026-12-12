@@ -9,9 +9,11 @@ import { ComponentTestingProvider } from "@/components/testUtils";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import type { AgentDto, AgentListDto } from "@/definitions/agent.defn";
 import type { AttentionEntryDto } from "@/definitions/attention.defn";
+import { POOL_IDS, TEST_POOLS } from "@/testModelPools";
 
 const fake = vi.hoisted(() => ({
   client: {
+    modelPools: { list: vi.fn() },
     agents: { list: vi.fn() },
     desks: { attention: vi.fn() },
     scopes: { list: vi.fn() },
@@ -40,6 +42,8 @@ vi.mock("@tanstack/react-router", () => ({
   useNavigate: () => fake.navigate,
 }));
 
+const { orpc } = await import("@/lib/orpc");
+
 const { AgentsPage } = await import("./AgentsPage");
 
 const ROOT = "00000000-0000-4000-8000-000000000001";
@@ -58,7 +62,7 @@ const agent = (
   name,
   role: `${name} role`,
   instructions: "",
-  tier: "medium",
+  poolId: POOL_IDS.medium,
   viewLevel: "team",
   scopeId: ROOT,
   managesScope: false,
@@ -67,8 +71,8 @@ const agent = (
   ...extra,
 });
 
-const lead = agent(1, "Lead", { managesScope: true, tier: "large" });
-const web = agent(2, "Web", { scopeId: TEAM, tier: "small" });
+const lead = agent(1, "Lead", { managesScope: true, poolId: POOL_IDS.large });
+const web = agent(2, "Web", { scopeId: TEAM, poolId: POOL_IDS.small });
 const notes = agent(3, "Notes", { scopeId: TEAM });
 const old = agent(4, "Old", { archivedAt: new Date("2026-11-01T00:00:00Z") });
 
@@ -119,6 +123,12 @@ function renderPage(search: Partial<Search> = {}) {
   const onSearch = vi.fn();
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
+  });
+  queryClient.setQueryDefaults(orpc.modelPools.list.queryKey(), {
+    staleTime: Infinity,
+  });
+  queryClient.setQueryData(orpc.modelPools.list.queryKey(), {
+    pools: TEST_POOLS,
   });
   render(
     <QueryClientProvider client={queryClient}>
@@ -183,7 +193,7 @@ describe("AgentsPage", () => {
     });
   });
 
-  it("shows each active agent's scope, tier, state, last run and machine use, agents that need attention first", async () => {
+  it("shows each active agent's scope, pool, state, last run and machine use, agents that need attention first", async () => {
     renderPage();
 
     await vi.waitFor(async () => {
@@ -267,7 +277,7 @@ describe("AgentsPage", () => {
   });
 
   it("sorts by a column and reports the order on the header", async () => {
-    renderPage({ sort: { key: "tier", direction: "desc" } });
+    renderPage({ sort: { key: "pool", direction: "asc" } });
     await vi.waitFor(async () => {
       expect((await rows())[0]).toHaveTextContent("Lead");
     }, WAIT_MS);
@@ -276,9 +286,9 @@ describe("AgentsPage", () => {
       expect.stringContaining("Notes"),
       expect.stringContaining("Web"),
     ]);
-    expect(screen.getByRole("columnheader", { name: /Tier/ })).toHaveAttribute(
+    expect(screen.getByRole("columnheader", { name: /Pool/ })).toHaveAttribute(
       "aria-sort",
-      "descending",
+      "ascending",
     );
   });
 

@@ -24,7 +24,7 @@ export function newAgentProcess(
     claudeCommand: asValue(base.claudeCommand),
     runner: asValue(base.runner),
     modelProviders: asValue(base.modelProviders),
-    modelTiers: asValue(base.modelTiers),
+    modelPools: asValue(base.modelPools),
     secretCipher: asValue(base.secretCipher),
     ...overrides,
   });

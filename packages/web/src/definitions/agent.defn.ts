@@ -1,6 +1,6 @@
 import * as z from "zod";
 
-import { ModelTierName } from "@/definitions/modelTier.defn";
+import { ModelPoolId } from "@/definitions/modelPool.defn";
 import { ScopeId } from "@/definitions/scope.defn";
 
 export const AGENT_NAME_MAX_LENGTH = 60;
@@ -42,7 +42,7 @@ export const AgentDto = z.object({
   name: z.string(),
   role: z.string(),
   instructions: z.string(),
-  tier: ModelTierName,
+  poolId: ModelPoolId,
   viewLevel: ViewLevel,
   scopeId: ScopeId,
   managesScope: z.boolean(),
@@ -88,7 +88,7 @@ export const AgentCreateInput = z.object({
   name: AgentName,
   role: AgentRole,
   instructions: AgentInstructions,
-  tier: ModelTierName,
+  poolId: ModelPoolId.optional(),
   viewLevel: ViewLevel.optional(),
   scopeId: ScopeId.optional(),
 });
@@ -98,7 +98,7 @@ export const AgentUpdateInput = AgentRef.extend({
   name: AgentName.optional(),
   role: AgentRole.optional(),
   instructions: AgentInstructions.optional(),
-  tier: ModelTierName.optional(),
+  poolId: ModelPoolId.optional(),
   viewLevel: ViewLevel.optional(),
 });
 export type AgentUpdateInput = z.infer<typeof AgentUpdateInput>;
@@ -117,7 +117,7 @@ export type AgentManagesScopeInput = z.infer<typeof AgentManagesScopeInput>;
 export const AgentSortKey = z.enum([
   "agent",
   "scope",
-  "tier",
+  "pool",
   "state",
   "lastRun",
   "memory",

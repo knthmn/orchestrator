@@ -59,8 +59,9 @@ describe("secrets router", () => {
         name: "Dev",
         role: "",
         instructions: "",
-        tier: "medium",
         deskSessionId: randomUUID(),
+
+        poolId: await getContainer().cradle.modelPools.defaultPoolId(),
         scopeId: (await getContainer().cradle.scopes.root()).id,
       });
 

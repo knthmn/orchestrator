@@ -40,8 +40,9 @@ describe("triggers router", () => {
         name: "Dev",
         role: "",
         instructions: "",
-        tier: "medium",
         deskSessionId: randomUUID(),
+
+        poolId: await getContainer().cradle.modelPools.defaultPoolId(),
         scopeId: (await getContainer().cradle.scopes.root()).id,
       })
       .returning();
@@ -139,8 +140,9 @@ describe("triggers router", () => {
         name: "Ops",
         role: "",
         instructions: "",
-        tier: "medium",
         deskSessionId: randomUUID(),
+
+        poolId: await getContainer().cradle.modelPools.defaultPoolId(),
         scopeId: (await scopes.root()).id,
       })
       .returning();

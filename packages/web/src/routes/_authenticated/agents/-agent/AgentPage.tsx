@@ -46,7 +46,7 @@ import {
   SheetTrigger,
 } from "@/components/ui/sheet";
 import type { AgentDto } from "@/definitions/agent.defn";
-import { useTierLabels } from "@/hooks/useTierLabels";
+import { usePoolNames } from "@/hooks/usePoolNames";
 import { authClient } from "@/lib/authClient";
 import { orpc } from "@/lib/orpc";
 
@@ -61,7 +61,7 @@ export function AgentPage({
   subagent?: number | undefined;
 }) {
   const { t } = useLingui();
-  const { tierName } = useTierLabels();
+  const { poolName } = usePoolNames();
   const queryClient = useQueryClient();
   const scopes = useQuery(orpc.scopes.list.queryOptions());
   const scope = scopes.data?.scopes.find((item) => item.id === agent.scopeId);
@@ -71,8 +71,8 @@ export function AgentPage({
   const [resetting, setResetting] = useState(false);
   const archived = agent.archivedAt !== null;
   const agentName = agent.name;
-  const tier = tierName(agent.tier);
-  const details = [agent.role, t`${tier} tier`]
+  const pool = poolName(agent.poolId) ?? t`Unavailable`;
+  const details = [agent.role, t`Pool: ${pool}`]
     .filter((part) => part !== "")
     .join(" · ");
 

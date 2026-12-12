@@ -213,7 +213,6 @@ describe("notion integration", () => {
         name: "Dev",
         role: "",
         instructions: "",
-        tier: "medium",
         scopeId: team.id,
       })
     )._unsafeUnwrap();
@@ -564,7 +563,6 @@ describe("notion integration", () => {
         name: "Writer",
         role: "",
         instructions: "",
-        tier: "medium",
         scopeId: dev.scopeId,
       })
     )._unsafeUnwrap();
@@ -765,7 +763,6 @@ describe("notion integration", () => {
         name: "Writer",
         role: "",
         instructions: "",
-        tier: "medium",
         scopeId: dev.scopeId,
       })
     )._unsafeUnwrap();

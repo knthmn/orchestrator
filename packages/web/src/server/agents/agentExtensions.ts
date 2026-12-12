@@ -28,7 +28,7 @@ import {
   REQUIRE_ATTENTION_TOOL,
 } from "@/definitions/attention.defn";
 import { parseMessageId, SEND_MESSAGE_TOOL } from "@/definitions/desk.defn";
-import { ModelTierName } from "@/definitions/modelTier.defn";
+import { POOL_NAME_MAX_LENGTH } from "@/definitions/modelPool.defn";
 import {
   SCOPE_INSTRUCTIONS_MAX_LENGTH,
   ScopeInstructions,
@@ -96,11 +96,14 @@ type Deps = Pick<
   | "integrations"
   | "integrationKinds"
   | "attention"
+  | "modelPools"
 >;
 
-const TierSchema = Type.Union(
-  ModelTierName.options.map((tier) => Type.Literal(tier)),
-);
+const PoolSchema = Type.String({
+  minLength: 1,
+  maxLength: POOL_NAME_MAX_LENGTH,
+  description: "The name of a model pool.",
+});
 
 export function createAgentExtensions(deps: Deps): AgentExtensions {
   const agents = (): AgentService => deps.agents;
@@ -157,6 +160,21 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
       .join("\n");
   });
 
+  async function poolIdFor(
+    name: string | undefined,
+  ): Promise<string | undefined | null> {
+    if (name === undefined) return undefined;
+    const pool = await deps.modelPools.findByName(name);
+    return pool?.id ?? null;
+  }
+
+  async function unknownPool(name: string | undefined) {
+    const names = await deps.modelPools.names();
+    return failure(
+      `No pool is named ${name ?? ""}. Choose from: ${names.join(", ")}.`,
+    );
+  }
+
   const agentRef = Type.String({
     description:
       "The agent's address, for example #9a058e. Use list_agents to find it.",
@@ -165,7 +183,7 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
   const listAgents = defineTool({
     name: "list_agents",
     description:
-      "List the agents of the team with their address, name, role, scope, model tier, whether they are archived, when they were created and when their last turn ended (now while they work, absent if they never ran). Use the address to message or manage an agent.",
+      "List the agents of the team with their address, name, role, scope, model pool, whether they are archived, when they were created and when their last turn ended (now while they work, absent if they never ran). Use the address to message or manage an agent.",
     parameters: Type.Object({}),
     replay: "safe",
     execute: async (_args, api, context) => {
@@ -175,12 +193,13 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
         scopes().list(),
       ]);
       const slugs = scopeSlugs(scopeRows);
+      const pools = await deps.modelPools.nameOf();
       const lastTurns = await agents().lastTurnEnds(all);
       return json(
         all.map((agent) => {
           const lastTurn = lastTurns.get(agent.id);
           return {
-            ...summary(agent, slugs),
+            ...summary(agent, pools, slugs),
             created_at: agent.createdAt.toISOString(),
             ...(lastTurn === undefined
               ? {}
@@ -353,12 +372,12 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
   const createAgent = defineTool({
     name: "create_agent",
     description:
-      "Create a new agent with its own desk and machine. It gets an address, a short ID that never changes. It belongs to the scope you give, your own scope by default, and stays there.",
+      "Create a new agent with its own desk and machine. It gets an address, a short ID that never changes. It belongs to the scope you give, your own scope by default, and stays there. If you leave out pool, it uses the configured default model pool.",
     parameters: Type.Object({
       name: Type.String({ minLength: 1, maxLength: AGENT_NAME_MAX_LENGTH }),
       role: Type.String({ maxLength: AGENT_ROLE_MAX_LENGTH }),
       instructions: Type.String({ maxLength: AGENT_INSTRUCTIONS_MAX_LENGTH }),
-      tier: TierSchema,
+      pool: Type.Optional(PoolSchema),
       scope: Type.Optional(
         Type.String({
           description:
@@ -392,9 +411,12 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
         objects = [],
         default: makeDefault,
         manages: makeManager,
+        pool,
         ...fields
       } = args;
-      const input = AgentCreateInput.safeParse(fields);
+      const poolId = await poolIdFor(pool);
+      if (poolId === null) return await unknownPool(pool);
+      const input = AgentCreateInput.safeParse({ ...fields, poolId });
       if (!input.success) return invalidInput(input.error);
       const caller = await self(api, context);
       if (caller === undefined)
@@ -448,7 +470,11 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
         });
       }
       return json({
-        ...summary(created.value, scopeSlugs(await scopes().list())),
+        ...summary(
+          created.value,
+          await deps.modelPools.nameOf(),
+          scopeSlugs(await scopes().list()),
+        ),
         ...(handed.length === 0 ? {} : { objects: handed }),
       });
     },
@@ -457,7 +483,7 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
   const updateAgent = defineTool({
     name: "update_agent",
     description:
-      "Change an agent's name, role, instructions or model tier, also while it is archived; an archived agent stays archived and gets the changes when revived. Fields you leave out stay as they are. The address never changes.",
+      "Change an agent's name, role, instructions or model pool, also while it is archived; an archived agent stays archived and gets the changes when revived. Fields you leave out stay as they are. The address never changes.",
     parameters: Type.Object({
       agent: agentRef,
       name: Type.Optional(
@@ -467,12 +493,14 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
       instructions: Type.Optional(
         Type.String({ maxLength: AGENT_INSTRUCTIONS_MAX_LENGTH }),
       ),
-      tier: Type.Optional(TierSchema),
+      pool: Type.Optional(PoolSchema),
     }),
     replay: "safe",
     execute: async (args, api, context) => {
-      const { agent: ref, ...fields } = args;
-      const changes = AgentChanges.safeParse(fields);
+      const { agent: ref, pool, ...fields } = args;
+      const poolId = await poolIdFor(pool);
+      if (poolId === null) return await unknownPool(pool);
+      const changes = AgentChanges.safeParse({ ...fields, poolId });
       if (!changes.success) return invalidInput(changes.error);
       const agent = await agents().resolve(ref);
       if (agent.isErr()) return agentFailure(agent.error);
@@ -495,7 +523,7 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
             },
       );
       return updated.isOk()
-        ? json(summary(updated.value))
+        ? json(summary(updated.value, await deps.modelPools.nameOf()))
         : agentFailure(updated.error);
     },
   });
@@ -531,7 +559,7 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
             },
       );
       return archived.isOk()
-        ? json(summary(archived.value))
+        ? json(summary(archived.value, await deps.modelPools.nameOf()))
         : agentFailure(archived.error);
     },
   });
@@ -549,7 +577,7 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
         return outsideScope;
       const revived = await agents().revive(agent.value.id);
       return revived.isOk()
-        ? json(summary(revived.value))
+        ? json(summary(revived.value, await deps.modelPools.nameOf()))
         : agentFailure(revived.error);
     },
   });
@@ -672,7 +700,7 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
         },
       );
       return updated.isOk()
-        ? json(summary(updated.value))
+        ? json(summary(updated.value, await deps.modelPools.nameOf()))
         : agentFailure(updated.error);
     },
   });
@@ -818,6 +846,11 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
       objects,
     ],
     withheldTools: () => MEMORY_WRITE_TOOLS,
+    pools: () => ({
+      find: async (name) => (await deps.modelPools.findByName(name))?.id,
+      names: () => deps.modelPools.names(),
+      nameOf: () => deps.modelPools.nameOf(),
+    }),
   });
   const toolNames = [
     CodingTools,
@@ -859,13 +892,17 @@ function scopeManager(
   return undefined;
 }
 
-function summary(agent: AgentRow, slugs?: Map<string, string>) {
+function summary(
+  agent: AgentRow,
+  pools: Map<string, string>,
+  slugs?: Map<string, string>,
+) {
   return {
     address: `#${agent.address}`,
     name: agent.name,
     role: agent.role,
     ...(slugs === undefined ? {} : { scope: slugs.get(agent.scopeId) }),
-    tier: agent.tier,
+    pool: pools.get(agent.poolId),
     state: agent.archivedAt === null ? "active" : "archived",
     ...(agent.managesScope ? { manages_scope: true } : {}),
   };
@@ -907,6 +944,8 @@ function agentFailure(error: AgentError): ToolExecutionResult {
       );
     case "NAME_TAKEN":
       return failure("Another agent already has that name.");
+    case "POOL_NOT_FOUND":
+      return failure("That model pool no longer exists. Choose another pool.");
     case "AGENT_IS_DEFAULT":
       return failure(
         `That agent is the default agent of the scope ${error.data.scope}. A person must set another default agent on the Scopes page first.`,

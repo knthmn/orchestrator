@@ -17,7 +17,7 @@ import {
   type FakeEndpoint,
   lastUserText,
   startFakeEndpoint,
-  useEndpointAsMediumTier,
+  useEndpointAsPool,
 } from "@/server/testFakeEndpoint";
 import { useTestDependencies } from "@/server/testUtils";
 
@@ -61,7 +61,7 @@ describe("MessageLogService", () => {
         return `Re: ${asked}`;
       },
     });
-    await useEndpointAsMediumTier(getContainer().cradle, endpoint);
+    await useEndpointAsPool(getContainer().cradle, endpoint);
   });
 
   afterEach(async () => {
@@ -107,7 +107,6 @@ describe("MessageLogService", () => {
         name: "Web Dev",
         role: "",
         instructions: "",
-        tier: "medium",
       })
     )._unsafeUnwrap();
     const reviewer = (
@@ -115,7 +114,6 @@ describe("MessageLogService", () => {
         name: "Reviewer",
         role: "",
         instructions: "",
-        tier: "medium",
       })
     )._unsafeUnwrap();
     return { web, reviewer };

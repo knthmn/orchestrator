@@ -9,9 +9,11 @@ import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { chooseOption, ComponentTestingProvider } from "@/components/testUtils";
 import type { AgentDto } from "@/definitions/agent.defn";
 import type { SubagentListDto } from "@/definitions/subagent.defn";
+import { POOL_IDS, TEST_POOLS } from "@/testModelPools";
 
 const fake = vi.hoisted(() => ({
   client: {
+    modelPools: { list: vi.fn() },
     agents: {
       create: vi.fn(),
       update: vi.fn(),
@@ -86,6 +88,8 @@ vi.mock("@tanstack/react-router", () => ({
   },
 }));
 
+const { orpc } = await import("@/lib/orpc");
+
 const { AgentDialog } = await import("./AgentDialog");
 const { AgentPage } = await import("./AgentPage");
 
@@ -95,7 +99,7 @@ const agent: AgentDto = {
   name: "Web Dev",
   role: "Builds the web app",
   instructions: "Run the tests.",
-  tier: "medium",
+  poolId: POOL_IDS.medium,
   viewLevel: "team",
   scopeId: "00000000-0000-4000-8000-000000000001",
   managesScope: false,
@@ -104,8 +108,17 @@ const agent: AgentDto = {
 };
 
 function renderWithClient(children: ReactNode) {
+  if (fake.client.modelPools.list.getMockImplementation() === undefined) {
+    fake.client.modelPools.list.mockResolvedValue({ pools: TEST_POOLS });
+  }
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  queryClient.setQueryDefaults(orpc.modelPools.list.queryKey(), {
+    staleTime: Infinity,
+  });
+  queryClient.setQueryData(orpc.modelPools.list.queryKey(), {
+    pools: TEST_POOLS,
   });
   return {
     queryClient,
@@ -144,7 +157,7 @@ describe("AgentDialog", () => {
 
     await user.type(screen.getByLabelText("Name"), " Web Dev ");
     await user.type(screen.getByLabelText("Role"), "Builds the web app");
-    await chooseOption(user, screen.getByLabelText("Model tier"), "Large");
+    await chooseOption(user, screen.getByLabelText("Model pool"), "Large");
     await chooseOption(user, screen.getByLabelText("Default view"), "People");
     await vi.waitFor(() => {
       expect(screen.getByLabelText("Scope")).toBeEnabled();
@@ -158,7 +171,7 @@ describe("AgentDialog", () => {
         name: "Web Dev",
         role: "Builds the web app",
         instructions: "Run the tests.",
-        tier: "large",
+        poolId: POOL_IDS.large,
         viewLevel: "people",
         scopeId: "00000000-0000-4000-8000-000000000002",
       },
@@ -187,6 +200,42 @@ describe("AgentDialog", () => {
       screen.getByText("Shorten the role to 100 characters or fewer."),
     ).toBeVisible();
     expect(fake.client.agents.create).not.toHaveBeenCalled();
+  });
+
+  it("refreshes deleted pools and asks for another pool", async () => {
+    const user = userEvent.setup();
+    fake.client.agents.update.mockRejectedValueOnce(
+      new ORPCError("POOL_NOT_FOUND", { defined: true }),
+    );
+    fake.client.modelPools.list.mockResolvedValue({
+      pools: TEST_POOLS.filter((pool) => pool.id !== POOL_IDS.large),
+    });
+    renderWithClient(
+      <AgentDialog
+        agent={{ ...agent, poolId: POOL_IDS.large }}
+        onClose={() => {}}
+      />,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Save agent" }));
+
+    expect(
+      await screen.findByText(
+        "This pool no longer exists. Choose another pool.",
+      ),
+    ).toBeVisible();
+    expect(screen.getByLabelText("Model pool")).toHaveAttribute(
+      "aria-invalid",
+      "true",
+    );
+    expect(screen.getByLabelText("Model pool")).toHaveFocus();
+    await vi.waitFor(() => {
+      expect(fake.client.modelPools.list).toHaveBeenCalled();
+    });
+    await chooseOption(user, screen.getByLabelText("Model pool"), "Medium");
+    expect(
+      screen.queryByText("This pool no longer exists. Choose another pool."),
+    ).not.toBeInTheDocument();
   });
 
   it("shows a taken name next to the name field", async () => {
@@ -239,11 +288,13 @@ describe("AgentPage", () => {
     );
   });
 
-  it("shows the agent's details in the header", () => {
+  it("shows the agent's details in the header", async () => {
     renderWithClient(<AgentPage agent={agent} />);
 
     expect(screen.getByRole("heading", { name: "Web Dev" })).toBeVisible();
-    expect(screen.getByText("Builds the web app · Medium tier")).toBeVisible();
+    expect(
+      await screen.findByText("Builds the web app · Pool: Medium"),
+    ).toBeVisible();
   });
 
   it("opens the edit dialog from the agent actions", async () => {
@@ -327,7 +378,7 @@ describe("AgentPage", () => {
           conversationId: 2,
           parentConversationId: 1,
           name: "reviewer",
-          tier: "small",
+          poolId: POOL_IDS.small,
           tools: [],
           task: "Review the change",
           status: "working",

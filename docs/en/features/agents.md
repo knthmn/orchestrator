@@ -10,7 +10,7 @@ Agents are named members of the team, managed under Agents (`/agents`). Each age
 
 - a **name**, unique ignoring case, shown in the dashboard and changeable at any time. It is what people see, also in Notion and GitHub comments;
 - an **address**, a short ID set at creation that never changes, for example `#9a058e`. Agents address each other by address. The dashboard does not show it;
-- a one-line **role**, **instructions**, a **model tier** (`small`, `medium` or `large`) and a **default view** (People, Team or All, default Team);
+- a one-line **role**, **instructions**, a **model pool** (see [Model pools](../setup/models.md#model-pools)) and a **default view** (People, Team or All, default Team);
 - a **desk**: its one main session. Messages to the agent land there. All signed-in users share each desk;
 - its own **machine**, stored by agent ID. See [Agent machines](machines.md).
 
@@ -24,7 +24,7 @@ The Agents page lists agents in a table, refreshed every 5 seconds:
 | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
 | Agent    | Name, Needs attention and role, and the start of the attention reason                                                                          |
 | Scope    | The agent's scope, with "(manager)" when the agent manages it                                                                                  |
-| Tier     | Small, Medium or Large                                                                                                                         |
+| Pool     | The model pool name                                                                                                                            |
 | State    | Working while the desk answers, Last turn failed until the next turn starts, Idle, or Archived, and whether the machine is on, starting or off |
 | Last run | When the desk's last answer ended, "Now" while it answers, or "Never". Hover for the exact time and how long it took                           |
 | Memory   | Used and total memory of the running machine (see [Agent machines](machines.md#behavior))                                                      |
@@ -123,7 +123,7 @@ A message to an idle agent starts an answer at once. A message that arrives whil
 - Archiving stops the agent's answer, drops its waiting messages, closes its desk and stops its machine.
 - History and files stay. The chat is read-only and messages to the agent are refused.
 - Reviving continues on the same desk.
-- An archived agent can be edited (name, role, instructions, tier) from its page or with `update_agent`. It stays archived, and the changes apply when it is revived.
+- An archived agent can be edited (name, role, instructions, pool) from its page or with `update_agent`. It stays archived, and the changes apply when it is revived.
 - Agents cannot be deleted. Archiving keeps the machine folder; resetting the machine with `/work` frees it.
 - `list_agents` gives each agent's creation time and when its last turn ended, so a managing agent can find agents that are done.
 

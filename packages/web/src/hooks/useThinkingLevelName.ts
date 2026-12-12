@@ -1,23 +1,11 @@
 import { useLingui } from "@lingui/react/macro";
 
 import type { ThinkingLevel } from "@/definitions/modelConnection.defn";
-import type { ModelTierName } from "@/definitions/modelTier.defn";
 
-export function useTierLabels() {
+export function useThinkingLevelName() {
   const { t } = useLingui();
 
-  const tierName = (tier: ModelTierName): string => {
-    switch (tier) {
-      case "small":
-        return t`Small`;
-      case "medium":
-        return t`Medium`;
-      case "large":
-        return t`Large`;
-    }
-  };
-
-  const thinkingLevelName = (level: ThinkingLevel): string => {
+  return (level: ThinkingLevel): string => {
     switch (level) {
       case "off":
         return t`No thinking`;
@@ -35,6 +23,4 @@ export function useTierLabels() {
         return t`Maximum thinking`;
     }
   };
-
-  return { tierName, thinkingLevelName };
 }

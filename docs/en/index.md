@@ -16,7 +16,7 @@ These pages are for the people who run and use the app, and for the agents. Agen
 
 ## Pages
 
-- Setup: [Configuration](setup/configuration.md), [Sign-up](setup/sign-up.md), [Model providers and tiers](setup/models.md).
+- Setup: [Configuration](setup/configuration.md), [Sign-up](setup/sign-up.md), [Model providers and pools](setup/models.md).
 - Agents: [Agents](features/agents.md), [Scopes](features/scopes.md), [Subagents](features/subagents.md), [Agent machines](features/machines.md), [Attachments](features/attachments.md).
 - Shared knowledge: [Memory](features/memory.md), [Skills](features/skills.md).
 - Automation: [Agent secrets](features/secrets.md), [Triggers](features/triggers.md), [Webhooks](features/webhooks.md).

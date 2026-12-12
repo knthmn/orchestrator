@@ -645,7 +645,7 @@ describe("AgentChat", () => {
     expect(status()).toHaveTextContent("");
   });
 
-  it("explains a missing medium model", async () => {
+  it("explains a pool with no available model", async () => {
     renderChat();
     stream.push(snapshot([], true));
     stream.push(
@@ -655,7 +655,7 @@ describe("AgentChat", () => {
     );
 
     const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("the medium model tier has no model");
+    expect(alert).toHaveTextContent("the agent’s pool has no available model");
     expect(
       within(alert).getByRole("link", { name: "Model providers" }),
     ).toHaveAttribute("href", "/settings/models");

@@ -21,7 +21,7 @@ import {
   lastUserText,
   startFakeEndpoint,
   systemText,
-  useEndpointAsMediumTier,
+  useEndpointAsPool,
 } from "@/server/testFakeEndpoint";
 import { rootDefaultAgent, useTestDependencies } from "@/server/testUtils";
 
@@ -50,7 +50,7 @@ describe("secrets extension", () => {
         return `Done: ${asked}`;
       },
     });
-    await useEndpointAsMediumTier(getContainer().cradle, endpoint);
+    await useEndpointAsPool(getContainer().cradle, endpoint);
   });
 
   afterEach(async () => {
@@ -114,7 +114,6 @@ describe("secrets extension", () => {
         name: "Dev",
         role: "",
         instructions: "",
-        tier: "medium",
       })
     )._unsafeUnwrap();
     const secret = (
@@ -218,7 +217,6 @@ describe("secrets extension", () => {
         name: "Dev",
         role: "",
         instructions: "",
-        tier: "medium",
       })
     )._unsafeUnwrap();
     script.set("declare", [
@@ -277,7 +275,6 @@ describe("secrets extension", () => {
         name: "Web Dev",
         role: "",
         instructions: "",
-        tier: "medium",
         scopeId: web.id,
       })
     )._unsafeUnwrap();
@@ -286,7 +283,6 @@ describe("secrets extension", () => {
         name: "Api Dev",
         role: "",
         instructions: "",
-        tier: "medium",
         scopeId: api.id,
       })
     )._unsafeUnwrap();
@@ -400,7 +396,6 @@ describe("secrets extension", () => {
           name,
           role: "",
           instructions: "",
-          tier: "medium",
           scopeId: team.id,
         })
       )._unsafeUnwrap();
@@ -462,7 +457,6 @@ describe("secrets extension", () => {
           name,
           role: "",
           instructions: "",
-          tier: "medium",
           scopeId,
         })
       )._unsafeUnwrap();

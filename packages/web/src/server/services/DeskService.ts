@@ -39,7 +39,7 @@ import {
   renderMessage,
   stampLine,
 } from "@/server/messages/renderMessage";
-import { tierModel } from "@/server/models/tiers";
+import { poolModel } from "@/server/models/pools";
 import type { AgentError, AgentRow } from "@/server/services/AgentService";
 import type { AgentSessionError } from "@/server/services/AgentSessionService";
 import type { AttachmentLinkError } from "@/server/services/AttachmentService";
@@ -489,7 +489,7 @@ export class DeskService {
     });
     if (integrationExtensions.length > 0) integrationExtensions.push(objects);
     const configured = await this.deps.agentSessions.configure(sessionId, {
-      model: tierModel(agent.tier),
+      model: poolModel(agent.poolId),
       extensions: [
         ...(agent.managesScope
           ? [

@@ -25,7 +25,7 @@ import {
   lastUserText,
   startFakeEndpoint,
   systemText,
-  useEndpointAsMediumTier,
+  useEndpointAsPool,
 } from "@/server/testFakeEndpoint";
 import { rootDefaultAgent, useTestDependencies } from "@/server/testUtils";
 
@@ -60,7 +60,7 @@ describe("agent tools", () => {
         return `Done: ${asked}`;
       },
     });
-    await useEndpointAsMediumTier(getContainer().cradle, endpoint);
+    await useEndpointAsPool(getContainer().cradle, endpoint);
   });
 
   afterEach(async () => {
@@ -109,7 +109,6 @@ describe("agent tools", () => {
         name: "Web Dev",
         role: "Builds the web app",
         instructions: "Run the tests.",
-        tier: "medium",
       })
     )._unsafeUnwrap();
 
@@ -136,7 +135,6 @@ describe("agent tools", () => {
           name,
           role: `${name} role`,
           instructions: "",
-          tier: "medium",
           scopeId: team.id,
         })
       )._unsafeUnwrap();
@@ -164,7 +162,7 @@ describe("agent tools", () => {
     script.set("blank", [
       {
         name: "create_agent",
-        arguments: { name: "   ", role: "", instructions: "", tier: "small" },
+        arguments: { name: "   ", role: "", instructions: "" },
       },
     ]);
     script.set("two lines", [
@@ -187,6 +185,70 @@ describe("agent tools", () => {
     expect((await rootDefaultAgent(cradle)).role).toBe(lead.role);
   });
 
+  it("creates and moves agents by pool name and refuses an unknown pool", async () => {
+    const cradle = newProcess();
+    const lead = await rootDefaultAgent(cradle);
+    const fast = await useEndpointAsPool(cradle, endpoint, "Fast");
+    script.set("hire fast", [
+      {
+        name: "create_agent",
+        arguments: { name: "Quick", role: "", instructions: "", pool: "fast" },
+      },
+    ]);
+    script.set("hire huge", [
+      {
+        name: "create_agent",
+        arguments: { name: "Huge", role: "", instructions: "", pool: "Huge" },
+      },
+    ]);
+    script.set("list", [{ name: "list_agents", arguments: {} }]);
+
+    await ask(cradle, lead.id, "hire fast");
+    const quick = await byName(cradle, "Quick");
+    expect(quick.poolId).toBe(fast);
+    expect(JSON.parse(toolResults.at(-1) ?? "{}")).toMatchObject({
+      pool: "Fast",
+    });
+
+    await ask(cradle, lead.id, "hire huge");
+    expect(toolResults.at(-1)).toBe(
+      "No pool is named Huge. Choose from: Default, Fast.",
+    );
+    expect(
+      (await cradle.agents.listAll()).map((agent) => agent.name),
+    ).not.toContain("Huge");
+
+    script.set("rename quick", [
+      {
+        name: "update_agent",
+        arguments: { agent: `#${quick.address}`, name: "Quick renamed" },
+      },
+    ]);
+    await ask(cradle, lead.id, "rename quick");
+    expect((await cradle.agents.get(quick.id))._unsafeUnwrap().poolId).toBe(
+      fast,
+    );
+
+    script.set("move", [
+      {
+        name: "update_agent",
+        arguments: { agent: `#${quick.address}`, pool: "Default" },
+      },
+    ]);
+    await ask(cradle, lead.id, "move");
+    expect((await cradle.agents.get(quick.id))._unsafeUnwrap().poolId).toBe(
+      lead.poolId,
+    );
+
+    await ask(cradle, lead.id, "list");
+    expect(JSON.parse(toolResults.at(-1) ?? "[]")).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ name: "Quick renamed", pool: "Default" }),
+      ]),
+    );
+    expect(toolResults.at(-1)).not.toContain(lead.poolId);
+  });
+
   it("lets the lead create, update, archive and revive agents", async () => {
     const cradle = newProcess();
     const lead = await rootDefaultAgent(cradle);
@@ -197,7 +259,6 @@ describe("agent tools", () => {
           name: "Reviewer",
           role: "Reviews code",
           instructions: "Be strict.",
-          tier: "small",
         },
       },
     ]);
@@ -241,7 +302,7 @@ describe("agent tools", () => {
       name: "Reviewer",
       role: "Reviews code",
       instructions: "Be strict.",
-      tier: "small",
+      poolId: await cradle.modelPools.defaultPoolId(),
     });
     expect(offeredTools(endpoint.bodies.at(-1))).toEqual(
       expect.arrayContaining([
@@ -257,6 +318,10 @@ describe("agent tools", () => {
     await ask(cradle, lead.id, "rename");
     expect((await cradle.agents.get(created.id))._unsafeUnwrap().name).toBe(
       "Code Reviewer",
+    );
+
+    expect((await cradle.agents.get(created.id))._unsafeUnwrap().poolId).toBe(
+      created.poolId,
     );
 
     await ask(cradle, lead.id, "pause");
@@ -333,7 +398,6 @@ describe("agent tools", () => {
           name,
           role: "",
           instructions: "",
-          tier: "medium",
           ...(scope === undefined ? {} : { scope }),
         },
       },
@@ -433,7 +497,6 @@ describe("agent tools", () => {
         name,
         role,
         instructions: "",
-        tier: "medium",
       })
     )._unsafeUnwrap();
   }
@@ -636,7 +699,6 @@ describe("agent tools", () => {
           name: "Helper",
           role: "",
           instructions: "",
-          tier: "small",
         },
       },
     ];
@@ -683,7 +745,6 @@ describe("agent tools", () => {
           name: "Helper",
           role: "",
           instructions: "",
-          tier: "small",
         },
       },
     ]);
@@ -719,7 +780,6 @@ describe("agent tools", () => {
           name: "Project Manager",
           role: "Runs the project",
           instructions: "",
-          tier: "medium",
           scope: project.slug,
           default: true,
           manages: true,
@@ -777,7 +837,6 @@ describe("agent tools", () => {
       name,
       role: "",
       instructions: "",
-      tier: "medium" as const,
       scopeId: team.id,
     });
     const manager = (
@@ -871,7 +930,6 @@ describe("agent tools", () => {
         name: "Web C Dev",
         role: "",
         instructions: "Own rule.",
-        tier: "medium",
         scopeId: web.id,
       })
     )._unsafeUnwrap();
@@ -907,7 +965,6 @@ describe("agent tools", () => {
         name: "Team D PM",
         role: "",
         instructions: "",
-        tier: "medium",
         scopeId: team.id,
       })
     )._unsafeUnwrap();
@@ -993,7 +1050,6 @@ describe("agent tools", () => {
         name: "Team E Dev",
         role: "",
         instructions: "",
-        tier: "medium",
         scopeId: team.id,
       })
     )._unsafeUnwrap();
@@ -1054,7 +1110,6 @@ describe("agent tools", () => {
         name: "Bob",
         role: "",
         instructions: "",
-        tier: "medium",
         scopeId: team.id,
       })
     )._unsafeUnwrap();
@@ -1118,7 +1173,6 @@ describe("agent tools", () => {
         name: "Blocked Dev",
         role: "",
         instructions: "",
-        tier: "medium",
       })
     )._unsafeUnwrap();
     script.set("need key", [
@@ -1171,7 +1225,6 @@ describe("agent tools", () => {
         name: "Archived Dev",
         role: "",
         instructions: "",
-        tier: "medium",
       })
     )._unsafeUnwrap();
     const nul = await cradle.attention.require(agent.id, "Wait\u0000ing.");
