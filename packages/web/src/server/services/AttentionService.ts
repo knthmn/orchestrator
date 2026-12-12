@@ -1,9 +1,11 @@
+import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import { asc, eq, isNull, sql } from "drizzle-orm";
 
 import type {
   AttentionDto,
   AttentionEntryDto,
 } from "@/definitions/attention.defn";
+import { EMPTY_ANSWER_PLACEHOLDER } from "@/definitions/emptyAnswer.defn";
 import type { Cradle } from "@/server/cradle";
 import { agentTable } from "@/server/database/agent.schema";
 import {
@@ -89,11 +91,56 @@ export class AttentionService {
         { name: row.name, at: new Date(row.sent_at) },
       ]),
     );
+    const messages = await this.deps.database.execute<{
+      agent_id: string;
+      text: string;
+      at: string;
+    }>(sql`
+      SELECT a.agent_id, latest.text, latest.at
+      FROM ${agentAttentionTable} a
+      JOIN ${agentTable} agent ON agent.id = a.agent_id
+      JOIN durable_session s ON s.id = agent.desk_session_id
+      JOIN LATERAL (
+        SELECT content.text,
+          to_char(to_timestamp((r->'model'->0->>'timestamp')::double precision / 1000)
+            AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS at
+        FROM durable_entry e
+        CROSS JOIN LATERAL (
+          SELECT regexp_replace(e.record, ${NUL_ESCAPE}, '\\1', 'g')::jsonb AS r
+        ) parsed
+        CROSS JOIN LATERAL (
+          SELECT string_agg(block->>'text', E'\n' ORDER BY ordinal) AS text
+          FROM jsonb_array_elements(
+            CASE WHEN jsonb_typeof(r->'model'->0->'content') = 'array'
+              THEN r->'model'->0->'content' ELSE '[]'::jsonb END
+          ) WITH ORDINALITY AS blocks(block, ordinal)
+          WHERE block->>'type' = 'text'
+            AND block->>'text' ~ '[[:graph:]]'
+            AND regexp_replace(block->>'text', '^[[:space:]]+|[[:space:]]+$', '', 'g') <> ${EMPTY_ANSWER_PLACEHOLDER}
+        ) content
+        WHERE e.session_key = s.key
+          AND e.conversation_id = ${ROOT_CONVERSATION_ID as number}
+          AND r->>'kind' = 'pi.assistant'
+          AND r->'model'->0->>'stopReason' = 'stop'
+          AND content.text IS NOT NULL
+        ORDER BY e.id DESC
+        LIMIT 1
+      ) latest ON true
+    `);
+    const lastMessage = new Map(
+      messages.rows.map((row) => [
+        row.agent_id,
+        { text: row.text, at: new Date(row.at) },
+      ]),
+    );
     return rows.map((row) => ({
       ...row.attention,
       agentName: row.agentName,
       scopeId: row.scopeId,
+      lastMessage: lastMessage.get(row.attention.agentId) ?? null,
       lastReply: lastReply.get(row.attention.agentId) ?? null,
     }));
   }
 }
+
+const NUL_ESCAPE = String.raw`(?<!\\)((?:\\\\)*)\\u0000`;

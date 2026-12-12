@@ -1,4 +1,4 @@
-import { isNotNull } from "drizzle-orm";
+import { eq, isNotNull } from "drizzle-orm";
 import {
   afterAll,
   afterEach,
@@ -8,6 +8,7 @@ import {
   it,
 } from "vite-plus/test";
 
+import type { DeskMessageSender } from "@/definitions/desk.defn";
 import type { Cradle } from "@/server/cradle";
 import { agentTable } from "@/server/database/agent.schema";
 import { userTable } from "@/server/database/auth.schema";
@@ -87,7 +88,7 @@ describe("MessageLogService", () => {
     cradle: Cradle,
     agentId: string,
     content: string,
-    sender: typeof ann | typeof bob | typeof trigger = ann,
+    sender: DeskMessageSender = ann,
     attachmentIds: string[] = [],
   ) {
     const sent = (
@@ -158,6 +159,35 @@ describe("MessageLogService", () => {
       to: { type: "agent", id: web.id },
     });
     expect(log.entries[0]?.to).toMatchObject({ type: "trigger" });
+  });
+
+  it("filters integrations without losing their external identity", async () => {
+    const cradle = newProcess();
+    const { web } = await twoAgents(cradle);
+    await ask(cradle, web.id, "external request", {
+      type: "external",
+      integrationId: "github-1",
+      triggerId: "trigger-1",
+      kind: "github",
+      externalUser: { id: "42", displayName: "Sam" },
+      objectRef: "owner/repo#1",
+      eventKind: "issue_comment",
+    });
+    const log = await cradle.messageLog.list({
+      senderKind: "external",
+      limit: 50,
+    });
+    expect(log.entries).toHaveLength(1);
+    expect(log.entries[0]?.from).toMatchObject({
+      type: "external",
+      id: "42",
+      name: "Sam",
+      integration: "github",
+      known: false,
+    });
+    expect(
+      (await cradle.messageLog.list({ senderKind: "user", limit: 50 })).entries,
+    ).toEqual([]);
   });
 
   it("lists the files attached to a message", async () => {
@@ -290,6 +320,97 @@ describe("MessageLogService", () => {
     });
     expect(garbage.entries).toEqual(first.entries);
     expect(second.next).toBeNull();
+  });
+
+  it("combines sender, text, dates and multiple agents before paging", async () => {
+    const cradle = newProcess();
+    const { web, reviewer } = await twoAgents(cradle);
+    await ask(cradle, web.id, "needle %_ one");
+    await ask(cradle, reviewer.id, "needle %_ two", trigger);
+    await ask(cradle, web.id, "different");
+
+    const filters = {
+      agentIds: [web.id, reviewer.id],
+      search: "NEEDLE %_",
+      from: new Date(Date.now() - 60_000),
+      to: new Date(Date.now() + 60_000),
+      limit: 1,
+    };
+    const first = await cradle.messageLog.list(filters);
+    const second = await cradle.messageLog.list({
+      ...filters,
+      before: first.next ?? undefined,
+    });
+    expect(first.entries.map((entry) => entry.text)).toEqual([
+      "Re: needle %_ two",
+    ]);
+    expect(second.entries.map((entry) => entry.text)).toEqual([
+      "needle %_ two",
+    ]);
+    expect(
+      (
+        await cradle.messageLog.list({ ...filters, senderKind: "user" })
+      ).entries.map((entry) => entry.text),
+    ).toEqual(["needle %_ one"]);
+    expect(
+      (
+        await cradle.messageLog.list({ ...filters, senderKind: "trigger" })
+      ).entries.map((entry) => entry.text),
+    ).toEqual(["needle %_ two"]);
+    expect(
+      (await cradle.messageLog.list({ ...filters, to: new Date(0) })).entries,
+    ).toEqual([]);
+    expect(
+      (await cradle.messageLog.list({ ...filters, search: "Ann" })).entries,
+    ).toEqual([]);
+  });
+
+  it("includes descendant scopes and agents on either side of a message", async () => {
+    const cradle = newProcess();
+    const { web, reviewer } = await twoAgents(cradle);
+    const root = await cradle.scopes.root();
+    const parent = (
+      await cradle.scopes.create({ parentId: root.id, name: "Log parent" })
+    )._unsafeUnwrap();
+    const child = (
+      await cradle.scopes.create({ parentId: parent.id, name: "Log child" })
+    )._unsafeUnwrap();
+    await cradle.database
+      .update(agentTable)
+      .set({ scopeId: child.id })
+      .where(eq(agentTable.id, reviewer.id));
+    await ask(cradle, web.id, "outside");
+    const sent = (
+      await cradle.desks.send(web.id, {
+        content: "scoped request",
+        requestId: "scoped-request",
+        from: { type: "agent", agentId: reviewer.id, name: reviewer.name },
+      })
+    )._unsafeUnwrap();
+    (await cradle.desks.settled(web.id, sent.submissionId))._unsafeUnwrap();
+    const log = await cradle.messageLog.list({ scopeId: parent.id, limit: 50 });
+    expect(log.entries.map((entry) => entry.text)).toEqual([
+      "Re: scoped request",
+      "scoped request",
+    ]);
+    expect(
+      (
+        await cradle.messageLog.list({
+          scopeId: parent.id,
+          agentIds: [reviewer.id],
+          limit: 50,
+        })
+      ).entries,
+    ).toEqual(log.entries);
+    expect(
+      (
+        await cradle.messageLog.list({
+          scopeId: parent.id,
+          senderKind: "user",
+          limit: 50,
+        })
+      ).entries,
+    ).toEqual([]);
   });
 
   it("shows an agent's current name", async () => {
