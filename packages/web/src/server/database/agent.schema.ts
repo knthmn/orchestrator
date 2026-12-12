@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import {
+  type AnyPgColumn,
   boolean,
   index,
   snakeCase,
@@ -23,6 +24,11 @@ export const agentTable = snakeCase.table(
     name: text().notNull(),
     role: text().notNull(),
     icon: text().$type<AgentIcon>().notNull().default("general"),
+    tags: text()
+      .array()
+      .notNull()
+      .default(sql`'{}'::text[]`),
+    createdByAgentId: uuid().references((): AnyPgColumn => agentTable.id),
     instructions: text().notNull(),
     scopeId: uuid()
       .notNull()

@@ -69,6 +69,39 @@ describe("agents router", () => {
     await getContainer().cradle.durableStorage.close();
   });
 
+  it("replaces normalized tags and combines renamed tags across active and archived agents", async () => {
+    const input = { role: "", instructions: "", tier: "small" } as const;
+    const first = await call(
+      router.create,
+      { ...input, name: "First", tags: [" Old ", "old", "new"] },
+      context(),
+    );
+    const second = await call(
+      router.create,
+      { ...input, name: "Second" },
+      context(),
+    );
+    const forgedUpdate = { agentId: second.id, createdByAgentId: first.id };
+    expect(
+      (await call(router.update, forgedUpdate, context())).createdByAgentId,
+    ).toBeNull();
+    expect(first.tags).toEqual(["old", "new"]);
+    expect(second).toMatchObject({ tags: [], createdByAgentId: null });
+    await call(router.update, { agentId: second.id, tags: ["old"] }, context());
+    await call(router.archive, { agentId: second.id }, context());
+    await call(router.renameTag, { from: "OLD", to: "New" }, context());
+    expect(await call(router.listTags, undefined, context())).toEqual([
+      { tag: "new", count: 2 },
+    ]);
+    await call(router.deleteTag, { tag: "new" }, context());
+    expect(await call(router.listTags, undefined, context())).toEqual([]);
+    expect(
+      (await call(router.get, { agentId: second.id }, context())).tags,
+    ).toEqual([]);
+    await getContainer().cradle.agentSessions.close();
+    await getContainer().cradle.durableStorage.close();
+  });
+
   it("reports each agent's machine and activity", async () => {
     const { cradle } = getContainer();
     const busy = await call(

@@ -62,6 +62,8 @@ const agent = (
   id: `6f9619ff-8b86-4011-b42d-00c04fc964f${String(n)}`,
   address: name.toLowerCase().padEnd(6, "0"),
   name,
+  createdByAgentId: null,
+  tags: [],
   role: `${name} role`,
   icon: "general",
   instructions: "",

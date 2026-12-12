@@ -3,6 +3,8 @@ import { randomUUID } from "node:crypto";
 import {
   and,
   asc,
+  arrayContains,
+  sql,
   eq,
   inArray,
   isNotNull,
@@ -14,8 +16,10 @@ import { err, ok, type Result } from "neverthrow";
 import {
   AgentId,
   type AgentCreateInput,
-  type AgentChanges,
+  AgentChanges,
+  AgentTags,
   type AgentDto,
+  type AgentTagCountDto,
 } from "@/definitions/agent.defn";
 import type { DeskMessageSender } from "@/definitions/desk.defn";
 import type { ScopeActor } from "@/definitions/scope.defn";
@@ -107,6 +111,36 @@ export class AgentService {
           : isNull(agentTable.archivedAt),
       )
       .orderBy(asc(agentTable.createdAt));
+  }
+
+  async listTags(): Promise<AgentTagCountDto[]> {
+    return this.deps.database
+      .select({ tag: sql<string>`label`, count: sql<number>`count(*)::int` })
+      .from(agentTable)
+      .crossJoin(sql`unnest(${agentTable.tags}) as label`)
+      .groupBy(sql`label`)
+      .orderBy(sql`label`);
+  }
+
+  async renameTag(from: string, to: string): Promise<void> {
+    if (from === to) return;
+    await this.deps.database
+      .update(agentTable)
+      .set({
+        tags: sql`case when ${to} = any(${agentTable.tags}) then array_remove(${agentTable.tags}, ${from}) else array_replace(${agentTable.tags}, ${from}, ${to}) end`,
+        updatedAt: new Date(),
+      })
+      .where(arrayContains(agentTable.tags, [from]));
+  }
+
+  async deleteTag(tag: string): Promise<void> {
+    await this.deps.database
+      .update(agentTable)
+      .set({
+        tags: sql`array_remove(${agentTable.tags}, ${tag})`,
+        updatedAt: new Date(),
+      })
+      .where(arrayContains(agentTable.tags, [tag]));
   }
 
   async get(id: string): Promise<Result<AgentRow, AgentError>> {
@@ -240,6 +274,9 @@ export class AgentService {
               name: input.name,
               role: input.role,
               ...(input.icon === undefined ? {} : { icon: input.icon }),
+              tags: AgentTags.parse(input.tags ?? []),
+              createdByAgentId:
+                options.actor?.kind === "agent" ? options.actor.id : null,
               instructions: input.instructions,
               poolId,
               ...(input.viewLevel === undefined
@@ -306,7 +343,9 @@ export class AgentService {
     const agent = await this.get(id);
     if (agent.isErr()) return agent;
     const values = Object.fromEntries(
-      Object.entries(changes).filter(([, value]) => value !== undefined),
+      Object.entries(AgentChanges.parse(changes)).filter(
+        ([, value]) => value !== undefined,
+      ),
     );
     try {
       const result = await this.deps.database.transaction(async (tx) => {
@@ -565,6 +604,8 @@ export function toAgentDto(row: AgentRow): AgentDto {
     name: row.name,
     role: row.role,
     icon: row.icon,
+    tags: row.tags,
+    createdByAgentId: row.createdByAgentId,
     instructions: row.instructions,
     poolId: row.poolId,
     viewLevel: row.viewLevel,

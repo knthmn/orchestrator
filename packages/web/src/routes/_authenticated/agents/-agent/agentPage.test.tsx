@@ -107,6 +107,8 @@ const agent: AgentDto = {
   id: "6f9619ff-8b86-4011-b42d-00c04fc964ff",
   address: "6f9619",
   name: "Web Dev",
+  createdByAgentId: null,
+  tags: [],
   role: "Builds the web app",
   icon: "general",
   instructions: "Run the tests.",

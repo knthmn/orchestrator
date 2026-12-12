@@ -72,6 +72,8 @@ function agent(id: string, name: string, scopeId: string): AgentDto {
     id,
     name,
     address: name.toLowerCase().padEnd(6, "0"),
+    createdByAgentId: null,
+    tags: [],
     role: "",
     icon: "general",
     instructions: "",

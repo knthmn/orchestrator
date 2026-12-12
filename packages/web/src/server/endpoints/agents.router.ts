@@ -1,6 +1,8 @@
 import * as z from "zod";
 
 import {
+  AgentTag,
+  AgentTagCountDto,
   AgentCreateInput,
   AgentDto,
   AgentListDto,
@@ -27,6 +29,21 @@ const agentErrors = {
 };
 
 export const agentsRouter = {
+  listTags: authenticatedProcedure
+    .output(z.array(AgentTagCountDto))
+    .handler(({ context }) => context.cradle.agents.listTags()),
+  renameTag: authenticatedProcedure
+    .input(z.object({ from: AgentTag, to: AgentTag }))
+    .output(z.void())
+    .handler(({ context, input }) =>
+      context.cradle.agents.renameTag(input.from, input.to),
+    ),
+  deleteTag: authenticatedProcedure
+    .input(z.object({ tag: AgentTag }))
+    .output(z.void())
+    .handler(({ context, input }) =>
+      context.cradle.agents.deleteTag(input.tag),
+    ),
   list: authenticatedProcedure
     .output(AgentListDto)
     .handler(async ({ context }) => {

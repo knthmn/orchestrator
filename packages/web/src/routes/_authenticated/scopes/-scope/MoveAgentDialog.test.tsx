@@ -73,6 +73,8 @@ const wes: AgentDto = {
   id: "00000000-0000-4000-8000-0000000000a1",
   address: "wes000",
   name: "Wes",
+  createdByAgentId: null,
+  tags: [],
   role: "",
   icon: "general",
   instructions: "",

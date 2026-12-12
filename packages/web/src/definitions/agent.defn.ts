@@ -7,6 +7,25 @@ export const AGENT_NAME_MAX_LENGTH = 60;
 export const AGENT_ROLE_MAX_LENGTH = 100;
 export const AGENT_INSTRUCTIONS_MAX_LENGTH = 20_000;
 
+export const AGENT_TAG_MAX_LENGTH = 40;
+export const AGENT_TAG_LIMIT = 10;
+export const AgentTag = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .min(1)
+  .max(AGENT_TAG_MAX_LENGTH)
+  .regex(/^[a-z0-9_:/-]+$/);
+export const AgentTags = z
+  .array(AgentTag)
+  .max(AGENT_TAG_LIMIT)
+  .transform((tags) => [...new Set(tags)]);
+export const AgentTagCountDto = z.object({
+  tag: AgentTag,
+  count: z.number().int().nonnegative(),
+});
+export type AgentTagCountDto = z.infer<typeof AgentTagCountDto>;
+
 export const ViewLevel = z.enum(["people", "team", "all"]);
 export type ViewLevel = z.infer<typeof ViewLevel>;
 
@@ -79,6 +98,8 @@ export const AgentDto = z.object({
   name: z.string(),
   role: z.string(),
   icon: AgentIcon,
+  tags: z.array(z.string()),
+  createdByAgentId: AgentId.nullable(),
   instructions: z.string(),
   poolId: ModelPoolId,
   viewLevel: ViewLevel,
@@ -126,6 +147,7 @@ export const AgentCreateInput = z.object({
   name: AgentName,
   role: AgentRole,
   icon: AgentIcon.optional(),
+  tags: AgentTags.optional(),
   instructions: AgentInstructions,
   poolId: ModelPoolId.optional(),
   viewLevel: ViewLevel.optional(),
@@ -137,6 +159,7 @@ export const AgentUpdateInput = AgentRef.extend({
   name: AgentName.optional(),
   role: AgentRole.optional(),
   icon: AgentIcon.optional(),
+  tags: AgentTags.optional(),
   instructions: AgentInstructions.optional(),
   poolId: ModelPoolId.optional(),
   viewLevel: ViewLevel.optional(),

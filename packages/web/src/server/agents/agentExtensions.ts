@@ -20,6 +20,7 @@ import {
   AgentIcon,
   AGENT_NAME_MAX_LENGTH,
   AGENT_ROLE_MAX_LENGTH,
+  AGENT_TAG_LIMIT,
   AgentCreateInput,
   AgentChanges,
 } from "@/definitions/agent.defn";
@@ -193,6 +194,14 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
       "The agent's address, for example #9a058e. Use list_agents to find it.",
   });
 
+  const tags = Type.Optional(
+    Type.Array(Type.String(), {
+      maxItems: AGENT_TAG_LIMIT,
+      description:
+        "Replace the full tag list. Each tag is up to 40 letters, digits, hyphens, underscores, colons or slashes. Tags are trimmed and lowercased.",
+    }),
+  );
+
   const listAgents = defineTool({
     name: "list_agents",
     description:
@@ -208,12 +217,18 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
       const slugs = scopeSlugs(scopeRows);
       const pools = await deps.modelPools.nameOf();
       const lastTurns = await agents().lastTurnEnds(all);
+      const addresses = new Map(
+        all.map((agent) => [agent.id, `#${agent.address}`]),
+      );
       return json(
         all.map((agent) => {
           const lastTurn = lastTurns.get(agent.id);
           return {
             ...summary(agent, pools, slugs),
             created_at: agent.createdAt.toISOString(),
+            ...(agent.createdByAgentId === null
+              ? {}
+              : { created_by: addresses.get(agent.createdByAgentId) }),
             ...(lastTurn === undefined
               ? {}
               : { last_turn_ended_at: lastTurn.toISOString() }),
@@ -392,6 +407,7 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
       icon: Type.Optional(IconSchema),
       instructions: Type.String({ maxLength: AGENT_INSTRUCTIONS_MAX_LENGTH }),
       pool: Type.Optional(PoolSchema),
+      tags,
       scope: Type.Optional(
         Type.String({
           description:
@@ -509,6 +525,7 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
         Type.String({ maxLength: AGENT_INSTRUCTIONS_MAX_LENGTH }),
       ),
       pool: Type.Optional(PoolSchema),
+      tags,
     }),
     replay: "safe",
     execute: async (args, api, context) => {
@@ -917,6 +934,7 @@ function summary(
     name: agent.name,
     role: agent.role,
     icon: agent.icon,
+    tags: agent.tags,
     ...(slugs === undefined ? {} : { scope: slugs.get(agent.scopeId) }),
     pool: pools.get(agent.poolId),
     state: agent.archivedAt === null ? "active" : "archived",

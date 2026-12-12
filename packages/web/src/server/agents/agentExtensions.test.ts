@@ -260,6 +260,7 @@ describe("agent tools", () => {
           role: "Reviews code",
           icon: "review",
           instructions: "Be strict.",
+          tags: [" Review:API ", "review:api"],
         },
       },
     ]);
@@ -288,6 +289,7 @@ describe("agent tools", () => {
           agent: `#${created.address}`,
           name: "Code Reviewer",
           icon: "test",
+          tags: ["area:web"],
         },
       },
     ]);
@@ -307,6 +309,8 @@ describe("agent tools", () => {
       name: "Reviewer",
       role: "Reviews code",
       icon: "review",
+      tags: ["review:api"],
+      createdByAgentId: lead.id,
       instructions: "Be strict.",
       poolId: await cradle.modelPools.defaultPoolId(),
     });
@@ -345,7 +349,11 @@ describe("agent tools", () => {
     ).toEqual([]);
     opened.mockRestore();
     const renamed = (await cradle.agents.get(created.id))._unsafeUnwrap();
-    expect(renamed.name).toBe("Archived Reviewer");
+    expect(renamed).toMatchObject({
+      name: "Archived Reviewer",
+      tags: ["area:web"],
+      createdByAgentId: lead.id,
+    });
     expect(renamed.archivedAt).not.toBeNull();
 
     await ask(cradle, lead.id, "resume");

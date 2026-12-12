@@ -85,6 +85,8 @@ const lead: AgentDto = {
   id: "6f9619ff-8b86-4011-b42d-00c04fc964ff",
   address: "6f9619",
   name: "Lead",
+  createdByAgentId: null,
+  tags: [],
   role: "",
   icon: "general",
   instructions: "",
