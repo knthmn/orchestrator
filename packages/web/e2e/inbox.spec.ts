@@ -1,5 +1,6 @@
 import test from "@playwright/test";
 
+import { ATTENTION_REFRESH_MS } from "../src/definitions/attention.defn";
 import {
   chatMessages,
   type FakeEndpoint,
@@ -59,6 +60,7 @@ test.describe("Inbox", () => {
     await expect(banner).toContainText(`Enter the key for ${stamp}`);
 
     const other = await browser.newPage();
+    await other.clock.install();
     await signIn(other, "inbox-b", "inbox");
     const row = other.getByRole("listitem", {
       name: `${name} needs attention`,
@@ -79,6 +81,13 @@ test.describe("Inbox", () => {
 
     await send(page, `key entered ${stamp}`);
     await expect(banner).toBeHidden();
+    const refreshed = other.waitForResponse(
+      (response) =>
+        new URL(response.url()).pathname === "/api/rpc/desks/attention" &&
+        response.ok(),
+    );
+    await other.clock.fastForward(ATTENTION_REFRESH_MS);
+    await refreshed;
     await expect(row).toBeHidden();
     await other.close();
   });
