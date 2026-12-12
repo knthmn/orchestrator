@@ -2,6 +2,8 @@ import { Trans, useLingui } from "@lingui/react/macro";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useId, useState } from "react";
 
+import { EmptyState, ErrorState } from "@/components/page/ListStates";
+import { AgentPicker } from "@/components/ui/agent-picker";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -12,7 +14,6 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Field, FieldLabel } from "@/components/ui/field";
-import { OptionSelect } from "@/components/ui/option-select";
 import type { AgentDto } from "@/definitions/agent.defn";
 import type { ScopeDto } from "@/definitions/scope.defn";
 import { orpc } from "@/lib/orpc";
@@ -77,12 +78,10 @@ export function DefaultAgentDialog({
           </DialogDescription>
         </DialogHeader>
         {candidates.length === 0 ? (
-          <p className="text-sm text-muted-foreground">
-            <Trans>
-              This scope has no active agents. Move or create an agent in it
-              first.
-            </Trans>
-          </p>
+          <EmptyState
+            title={<Trans>This scope has no active agents.</Trans>}
+            description={<Trans>Move or create an agent in it first.</Trans>}
+          />
         ) : (
           <form
             id="default-agent-form"
@@ -96,22 +95,27 @@ export function DefaultAgentDialog({
               <FieldLabel htmlFor={selectId}>
                 <Trans>Agent</Trans>
               </FieldLabel>
-              <OptionSelect
+              <AgentPicker
                 id={selectId}
+                label={t`Agent`}
                 value={agentId}
-                options={candidates.map((agent) => ({
-                  value: agent.id,
-                  label: agent.name,
-                }))}
-                onValueChange={setAgentId}
+                agents={candidates}
+                scopes={[scope]}
+                onValueChange={(value) => {
+                  if (value !== null) setAgentId(value);
+                }}
               />
             </Field>
           </form>
         )}
         {save.isError ? (
-          <p role="alert" className="text-sm text-destructive">
-            <Trans>The default agent could not be saved. Try again.</Trans>
-          </p>
+          <ErrorState
+            message={<Trans>The default agent could not be saved.</Trans>}
+            onRetry={() => {
+              if (save.variables !== undefined) save.mutate(save.variables);
+            }}
+            isRetrying={save.isPending}
+          />
         ) : null}
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>
@@ -119,7 +123,7 @@ export function DefaultAgentDialog({
           </Button>
           {isRoot || scope.defaultAgentId === null ? null : (
             <Button
-              variant="outline"
+              variant="ghost"
               isPending={save.isPending && save.variables.agentId === null}
               onClick={() => {
                 save.mutate({ scopeId: scope.id, agentId: null });

@@ -1,10 +1,10 @@
 import { Trans } from "@lingui/react/macro";
 import { Link } from "@tanstack/react-router";
 
+import { Section } from "@/components/page/Section";
 import { Button } from "@/components/ui/button";
 import type { ScopeDto } from "@/definitions/scope.defn";
 
-import { Section } from "./parts";
 import { scopePath } from "./scopeDetails";
 import type { ScopeDialogState } from "./ScopesPage";
 import type { ScopesSearchParams } from "./scopesSearch";
@@ -25,11 +25,10 @@ export function ScopeInstructions({
   );
   return (
     <Section
-      id="scope-instructions"
       title={<Trans>Instructions</Trans>}
-      link={
+      action={
         <Button
-          variant="outline"
+          variant="ghost"
           size="sm"
           onClick={() => {
             onDialog({ kind: "instructions", scope });
@@ -39,11 +38,11 @@ export function ScopeInstructions({
         </Button>
       }
     >
-      <div className="space-y-4 text-sm">
+      <div className="space-y-4 border-t pt-3 text-sm">
         <div className="space-y-1">
-          <h4 className="text-xs font-medium text-muted-foreground uppercase">
+          <h3 className="text-xs text-muted-foreground">
             <Trans>This scope</Trans>
-          </h4>
+          </h3>
           {scope.instructions === "" ? (
             <p className="text-muted-foreground">
               <Trans>No instructions.</Trans>
@@ -58,9 +57,9 @@ export function ScopeInstructions({
           const name = item.name;
           return (
             <div key={item.id} className="space-y-1">
-              <h4 className="text-xs font-medium text-muted-foreground uppercase">
+              <h3 className="text-xs text-muted-foreground">
                 <Trans>
-                  From{" "}
+                  Inherited from{" "}
                   <Link
                     to="/scopes/$scope"
                     params={{ scope: item.slug }}
@@ -70,7 +69,7 @@ export function ScopeInstructions({
                     {name}
                   </Link>
                 </Trans>
-              </h4>
+              </h3>
               <p className="break-words whitespace-pre-wrap text-muted-foreground">
                 {item.instructions}
               </p>

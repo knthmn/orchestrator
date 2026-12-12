@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useId, useState } from "react";
 
 import { DefaultAgentError } from "@/components/DefaultAgentError";
+import { ErrorState, SkeletonRows } from "@/components/page/ListStates";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -14,16 +15,11 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Field, FieldError, FieldLabel } from "@/components/ui/field";
-import { OptionSelect } from "@/components/ui/option-select";
+import { ScopePicker } from "@/components/ui/scope-picker";
 import type { AgentDto } from "@/definitions/agent.defn";
 import type { ScopeDto } from "@/definitions/scope.defn";
 import { orpc } from "@/lib/orpc";
-import {
-  ancestorIds,
-  isWithin,
-  scopeOptionLabel,
-  scopeTree,
-} from "@/lib/scopeTree";
+import { ancestorIds, isWithin } from "@/lib/scopeTree";
 
 export function MoveAgentDialog({
   agent,
@@ -38,12 +34,12 @@ export function MoveAgentDialog({
 }) {
   const { t } = useLingui();
   const queryClient = useQueryClient();
-  const [scopeId, setScopeId] = useState(agent.scopeId);
+  const [scopeId, setScopeId] = useState<string | null>(null);
   const [unchanged, setUnchanged] = useState(false);
   const ids = { select: useId(), error: useId(), losses: useId() };
   const secrets = useQuery(orpc.secrets.list.queryOptions());
   const triggers = useQuery(orpc.triggers.list.queryOptions());
-  const visible = ancestorIds(scopes, scopeId);
+  const visible = ancestorIds(scopes, scopeId ?? agent.scopeId);
   const lostSecrets = (secrets.data?.secrets ?? []).filter(
     (secret) =>
       secret.agentIds.includes(agent.id) && !visible.includes(secret.scopeId),
@@ -51,7 +47,7 @@ export function MoveAgentDialog({
   const lostTriggers = (triggers.data?.triggers ?? []).filter(
     (trigger) =>
       trigger.targets.some((target) => target.agentId === agent.id) &&
-      !isWithin(scopes, scopeId, trigger.scopeId),
+      !isWithin(scopes, scopeId ?? agent.scopeId, trigger.scopeId),
   );
   const move = useMutation(
     orpc.agents.move.mutationOptions({
@@ -61,6 +57,7 @@ export function MoveAgentDialog({
           queryClient.invalidateQueries({ queryKey: orpc.scopes.key() }),
           queryClient.invalidateQueries({ queryKey: orpc.secrets.key() }),
           queryClient.invalidateQueries({ queryKey: orpc.triggers.key() }),
+          queryClient.invalidateQueries({ queryKey: orpc.skills.key() }),
         ]);
         const target = scopes.find((scope) => scope.id === moved.scopeId);
         onMoved(moved.name, target?.name ?? "");
@@ -92,8 +89,9 @@ export function MoveAgentDialog({
           noValidate
           onSubmit={(event) => {
             event.preventDefault();
-            if (scopeId === agent.scopeId) {
+            if (scopeId === null || scopeId === agent.scopeId) {
               setUnchanged(true);
+              document.getElementById(ids.select)?.focus();
               return;
             }
             if (!secrets.isSuccess || !triggers.isSuccess) return;
@@ -104,15 +102,14 @@ export function MoveAgentDialog({
             <FieldLabel htmlFor={ids.select}>
               <Trans>Scope</Trans>
             </FieldLabel>
-            <OptionSelect
+            <ScopePicker
               id={ids.select}
+              label={t`Scope`}
+              scopes={scopes}
+              excludeIds={[agent.scopeId]}
               value={scopeId}
               aria-invalid={unchanged}
               aria-describedby={unchanged ? ids.error : undefined}
-              options={scopeTree(scopes).map((node) => ({
-                value: node.scope.id,
-                label: scopeOptionLabel(node),
-              }))}
               onValueChange={(value) => {
                 setScopeId(value);
                 setUnchanged(false);
@@ -121,25 +118,29 @@ export function MoveAgentDialog({
             />
             {unchanged ? (
               <FieldError id={ids.error}>
-                <Trans>
-                  The agent is already in this scope. Choose another.
-                </Trans>
+                <Trans>Choose a destination scope.</Trans>
               </FieldError>
             ) : null}
           </Field>
           <div id={ids.losses} role="status" className="mt-4 space-y-1 text-sm">
             {secrets.isPending || triggers.isPending ? (
-              <p className="text-muted-foreground">
-                <Trans>Checking what the move removes…</Trans>
-              </p>
+              <SkeletonRows
+                label={t`Checking what the move removes`}
+                rows={2}
+              />
             ) : secrets.isError || triggers.isError ? (
-              <p className="text-destructive">
-                <Trans>
-                  What the move removes could not be checked. Close the dialog
-                  and try again.
-                </Trans>
-              </p>
-            ) : lostSecrets.length === 0 && lostTriggers.length === 0 ? null : (
+              <ErrorState
+                message={
+                  <Trans>What the move removes could not be checked.</Trans>
+                }
+                onRetry={() => {
+                  void secrets.refetch();
+                  void triggers.refetch();
+                }}
+                isRetrying={secrets.isFetching || triggers.isFetching}
+              />
+            ) : scopeId === null ||
+              (lostSecrets.length === 0 && lostTriggers.length === 0) ? null : (
               <>
                 <p>
                   <Trans>
@@ -163,17 +164,24 @@ export function MoveAgentDialog({
             )}
           </div>
           {move.isError ? (
-            <p role="alert" className="mt-4 text-sm text-destructive">
-              {isDefinedError(move.error) &&
-              move.error.code === "AGENT_IS_DEFAULT" ? (
-                <DefaultAgentError scope={move.error.data.scope} />
-              ) : isDefinedError(move.error) &&
-                move.error.code === "HAS_AGENT_INTEGRATION" ? (
-                <AgentIntegrationError kind={move.error.data.kind} />
-              ) : (
-                <Trans>The agent could not be moved. Try again.</Trans>
-              )}
-            </p>
+            <ErrorState
+              onRetry={() => {
+                if (scopeId !== null)
+                  move.mutate({ agentId: agent.id, scopeId });
+              }}
+              isRetrying={move.isPending}
+              message={
+                isDefinedError(move.error) &&
+                move.error.code === "AGENT_IS_DEFAULT" ? (
+                  <DefaultAgentError scope={move.error.data.scope} />
+                ) : isDefinedError(move.error) &&
+                  move.error.code === "HAS_AGENT_INTEGRATION" ? (
+                  <AgentIntegrationError kind={move.error.data.kind} />
+                ) : (
+                  <Trans>The agent could not be moved. Try again.</Trans>
+                )
+              }
+            />
           ) : null}
         </form>
         <DialogFooter>
@@ -185,6 +193,7 @@ export function MoveAgentDialog({
             form="move-agent-form"
             isPending={move.isPending}
             aria-describedby={ids.losses}
+            disabled={!secrets.isSuccess || !triggers.isSuccess}
           >
             <Trans>Move agent</Trans>
           </Button>
