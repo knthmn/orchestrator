@@ -1,13 +1,32 @@
 import { msg } from "@lingui/core/macro";
 import { Trans, useLingui } from "@lingui/react/macro";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { EllipsisIcon, PlusIcon } from "lucide-react";
 import { useRef, useState } from "react";
 import * as z from "zod";
 
+import {
+  DataTable,
+  PrimaryCell,
+  TableFooter,
+  type DataColumn,
+} from "@/components/page/DataTable";
+import {
+  clampPage,
+  listSearchSchema,
+  nextListSort,
+  readListSort,
+  writeListSort,
+} from "@/components/page/listSearch";
+import {
+  EmptyState,
+  ErrorState,
+  SkeletonRows,
+} from "@/components/page/ListStates";
+import { ListSearch, ListToolbar } from "@/components/page/ListToolbar";
 import { Page, PageHeader } from "@/components/page/Page";
-import { ScopeFilter } from "@/components/scope/ScopeFilter";
+import { useStableOrder } from "@/components/page/useStableOrder";
 import { ScopeLink } from "@/components/scope/ScopeLink";
 import { Button, buttonVariants } from "@/components/ui/button";
 import {
@@ -16,115 +35,391 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import type { ScopeDto } from "@/definitions/scope.defn";
+import { RelativeTime } from "@/components/ui/relative-time";
+import { ScopePicker } from "@/components/ui/scope-picker";
+import { MultiSelect } from "@/components/ui/searchable-select";
 import type { TriggerDto } from "@/definitions/trigger.defn";
 import { useRunStatusLabel } from "@/hooks/useRunStatusLabel";
 import { getI18n } from "@/lib/lingui";
 import { orpc } from "@/lib/orpc";
-import {
-  browserTimeZone,
-  describeSchedule,
-  waitsForResume,
-} from "@/lib/triggerSchedule";
+import { isWithin } from "@/lib/scopeTree";
+import { browserTimeZone, describeSchedule } from "@/lib/triggerSchedule";
 
 import { DeleteTriggerDialog } from "./-trigger/DeleteTriggerDialog";
 import { REFRESH_MS } from "./-trigger/refresh";
+import {
+  CopyAddress,
+  TriggerState,
+  TriggerToggle,
+} from "./-trigger/TriggerControls";
+
+const SORT_KEYS = ["next", "name", "last"] as const;
+const STATES = ["active", "paused", "failing", "done"] as const;
+type SortKey = (typeof SORT_KEYS)[number];
+const PAGE_SIZE = 20;
+const rowId = (trigger: TriggerDto) => trigger.id;
 
 export const Route = createFileRoute("/_authenticated/triggers/")({
   component: TriggersPage,
-  validateSearch: z.object({ scope: z.string().optional().catch(undefined) }),
+  validateSearch: listSearchSchema(SORT_KEYS).extend({
+    scope: z.string().optional().catch(undefined),
+    state: z.array(z.enum(STATES)).optional().catch(undefined),
+  }),
   head: () => ({ meta: [{ title: getI18n()._(msg`Triggers`) }] }),
 });
 
 function TriggersPage() {
-  const { t } = useLingui();
+  const { t, i18n } = useLingui();
   const list = useQuery({
     ...orpc.triggers.list.queryOptions(),
     refetchInterval: REFRESH_MS,
   });
+  const scopes = useQuery(orpc.scopes.list.queryOptions());
   const [deleting, setDeleting] = useState<TriggerDto>();
   const [notice, setNotice] = useState("");
   const newLinkRef = useRef<HTMLAnchorElement>(null);
+  const tableRef = useRef<HTMLTableElement>(null);
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
-  const scopes = useQuery(orpc.scopes.list.queryOptions());
   const scopeList = scopes.data?.scopes ?? [];
-  const scopesById = new Map(scopeList.map((scope) => [scope.id, scope]));
-  const filterScope = scopeList.find((scope) => scope.slug === search.scope);
+  const selectedScope = scopeList.find((scope) => scope.slug === search.scope);
   const all = list.data?.triggers ?? [];
-  const triggers =
-    search.scope === undefined
-      ? all
-      : all.filter((trigger) => trigger.scopeId === filterScope?.id);
-
+  const statusLabel = useRunStatusLabel();
+  const labels = {
+    active: t`Active`,
+    paused: t`Paused`,
+    failing: t`Failing`,
+    done: t`Done`,
+  };
+  const stateOf = (trigger: TriggerDto) =>
+    trigger.failing
+      ? "failing"
+      : trigger.paused
+        ? "paused"
+        : trigger.done
+          ? "done"
+          : "active";
+  const filtered = all.filter((trigger) => {
+    if (
+      search.scope !== undefined &&
+      (selectedScope === undefined ||
+        !isWithin(scopeList, trigger.scopeId, selectedScope.id))
+    )
+      return false;
+    if (
+      (search.state?.length ?? 0) > 0 &&
+      !search.state?.includes(stateOf(trigger))
+    )
+      return false;
+    const haystack = [
+      trigger.name,
+      trigger.webhook?.purpose ?? "",
+      ...trigger.targets.map((target) => target.name),
+    ]
+      .join(" ")
+      .toLocaleLowerCase();
+    return haystack.includes((search.q ?? "").trim().toLocaleLowerCase());
+  });
+  const sort = readListSort(search) ?? {
+    key: "next" as const,
+    direction: "asc" as const,
+  };
+  const ordered = useStableOrder({
+    rows: filtered,
+    getId: rowId,
+    orderKey: JSON.stringify(search),
+    sort: (rows) =>
+      rows.toSorted((a, b) => {
+        let result: number;
+        if (sort.key === "name") result = a.name.localeCompare(b.name);
+        else {
+          const av =
+            sort.key === "next" ? (a.paused ? null : a.nextRunAt) : a.lastRunAt;
+          const bv =
+            sort.key === "next" ? (b.paused ? null : b.nextRunAt) : b.lastRunAt;
+          if (av === null || bv === null)
+            return av === bv
+              ? a.name.localeCompare(b.name)
+              : av === null
+                ? 1
+                : -1;
+          result = av.getTime() - bv.getTime();
+        }
+        return (
+          (sort.direction === "asc" ? result : -result) ||
+          a.name.localeCompare(b.name)
+        );
+      }),
+  });
+  const page = clampPage(search.page, filtered.length, PAGE_SIZE);
+  const columns: DataColumn<TriggerDto, SortKey>[] = [
+    {
+      id: "name",
+      header: t`Name`,
+      sortKey: "name",
+      keepOnMobile: true,
+      cell: (trigger) => (
+        <div className="space-y-1">
+          <PrimaryCell
+            name={trigger.name}
+            link={{
+              to: "/triggers/$triggerId",
+              params: { triggerId: trigger.id },
+            }}
+            secondary={
+              trigger.kind === "webhook"
+                ? trigger.webhook?.purpose || t`Webhook`
+                : trigger.schedule === null
+                  ? t`Webhook`
+                  : describeSchedule(trigger.schedule, {
+                      locale: i18n.locale,
+                      timeZone: browserTimeZone(),
+                    })
+            }
+          />
+          {trigger.webhook === null ? null : (
+            <CopyAddress url={trigger.webhook.url} showAddress={false} />
+          )}
+        </div>
+      ),
+    },
+    {
+      id: "scope",
+      header: t`Scope`,
+      cell: (trigger) => (
+        <ScopeLink
+          scope={scopeList.find((scope) => scope.id === trigger.scopeId)}
+        />
+      ),
+    },
+    {
+      id: "targets",
+      header: t`Wakes`,
+      cell: (trigger) => (
+        <div className="space-y-1">
+          {trigger.targets.map((target) => (
+            <Link
+              key={target.agentId}
+              to="/agents/$agentId"
+              params={{ agentId: target.agentId }}
+              className="block text-sm hover:underline"
+            >
+              {target.name}
+            </Link>
+          ))}
+        </div>
+      ),
+    },
+    {
+      id: "next",
+      header: t`Next run`,
+      sortKey: "next",
+      cell: (trigger) =>
+        trigger.nextRunAt === null || trigger.paused || trigger.done ? (
+          <span className="text-muted-foreground">
+            {trigger.kind === "webhook" ? t`On request` : t`Not scheduled`}
+          </span>
+        ) : (
+          <RelativeTime date={trigger.nextRunAt} />
+        ),
+    },
+    {
+      id: "last",
+      header: t`Last run`,
+      sortKey: "last",
+      cell: (trigger) => (
+        <div className="space-y-1">
+          {trigger.lastRunAt === null ? (
+            <span className="text-muted-foreground">
+              <Trans>Never</Trans>
+            </span>
+          ) : (
+            <>
+              <RelativeTime date={trigger.lastRunAt} />
+              <p className="text-xs text-muted-foreground">
+                {statusLabel(trigger.lastRunStatus)}
+              </p>
+            </>
+          )}
+        </div>
+      ),
+    },
+    {
+      id: "state",
+      header: t`State`,
+      keepOnMobile: true,
+      cell: (trigger) => (
+        <div className="max-w-60 space-y-1">
+          <TriggerState trigger={trigger} />
+          {trigger.failing && trigger.lastRunError !== null ? (
+            <p className="line-clamp-2 text-xs break-words text-failed">
+              {trigger.lastRunError}
+            </p>
+          ) : null}
+          <TriggerToggle trigger={trigger} />
+        </div>
+      ),
+    },
+    {
+      id: "actions",
+      header: (
+        <span className="sr-only">
+          <Trans>Actions</Trans>
+        </span>
+      ),
+      cell: (trigger) => (
+        <DropdownMenu>
+          <DropdownMenuTrigger
+            render={
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label={t`Trigger actions`}
+              />
+            }
+          >
+            <EllipsisIcon aria-hidden />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuItem
+              variant="destructive"
+              onClick={() => {
+                setDeleting(trigger);
+              }}
+            >
+              <Trans>Delete trigger</Trans>
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      ),
+    },
+  ];
+  const create = (
+    <Link
+      ref={newLinkRef}
+      to="/triggers/new"
+      search={{ scope: selectedScope?.id }}
+      className={buttonVariants()}
+    >
+      <PlusIcon aria-hidden />
+      <Trans>New trigger</Trans>
+    </Link>
+  );
   return (
-    <Page>
+    <Page className="max-w-7xl">
       <PageHeader
         title={<Trans>Triggers</Trans>}
-        description={
-          <Trans>
-            Triggers wake agents with a message on their desk, once or on a
-            schedule. A handler can check a service first and decide whom to
-            wake.
-          </Trans>
-        }
-        actions={
-          <Link
-            ref={newLinkRef}
-            to="/triggers/new"
-            className={buttonVariants()}
-          >
-            <PlusIcon aria-hidden />
-            <Trans>New trigger</Trans>
-          </Link>
-        }
+        count={all.length}
+        actions={create}
       />
       <p role="status" className="sr-only">
         {notice}
       </p>
-      <ScopeFilter
-        scopes={scopeList}
-        value={search.scope}
-        onValueChange={(scope) => {
-          void navigate({ search: scope === undefined ? {} : { scope } });
-        }}
-      />
-      {list.isError ? (
-        <p role="alert" className="text-sm text-destructive">
-          <Trans>The triggers could not be loaded. Reload the page.</Trans>
-        </p>
-      ) : list.isPending ? (
-        <p role="status" className="text-sm text-muted-foreground">
-          <Trans>Loading the triggers</Trans>
-        </p>
-      ) : triggers.length === 0 && all.length > 0 ? (
-        <p className="text-sm text-muted-foreground">
-          <Trans>
-            No triggers in this scope. Choose another scope, or create one.
-          </Trans>
-        </p>
-      ) : triggers.length === 0 ? (
-        <p className="text-sm text-muted-foreground">
-          <Trans>
-            No triggers yet. Create one, or ask an agent to set a reminder for
-            itself.
-          </Trans>
-        </p>
+      <ListToolbar>
+        <ListSearch
+          label={t`Search triggers`}
+          value={search.q ?? ""}
+          onChange={(q) => {
+            void navigate({
+              search: { ...search, q: q || undefined, page: undefined },
+              replace: true,
+            });
+          }}
+        />
+        <ScopePicker
+          variant="filter"
+          scopes={scopeList}
+          value={selectedScope?.id ?? null}
+          onValueChange={(id) => {
+            void navigate({
+              search: {
+                ...search,
+                scope: scopeList.find((scope) => scope.id === id)?.slug,
+                page: undefined,
+              },
+            });
+          }}
+        />
+        <MultiSelect
+          label={t`State`}
+          options={STATES.map((value) => ({ value, label: labels[value] }))}
+          value={search.state ?? []}
+          onValueChange={(state) => {
+            void navigate({
+              search: {
+                ...search,
+                state: state as (typeof STATES)[number][],
+                page: undefined,
+              },
+            });
+          }}
+        />
+      </ListToolbar>
+      {list.isError || scopes.isError ? (
+        <ErrorState
+          message={t`The triggers could not be loaded.`}
+          onRetry={() => {
+            void list.refetch();
+            void scopes.refetch();
+          }}
+          isRetrying={list.isFetching || scopes.isFetching}
+        />
+      ) : list.isPending || scopes.isPending ? (
+        <SkeletonRows label={t`Loading triggers`} />
+      ) : filtered.length === 0 ? (
+        <EmptyState
+          title={
+            all.length === 0 ? t`No triggers yet` : t`No matching triggers`
+          }
+          description={
+            all.length === 0
+              ? t`Create a schedule or webhook to wake agents.`
+              : t`Change the search or filters to find a trigger.`
+          }
+          action={
+            all.length > 0 ? (
+              <Button
+                variant="outline"
+                onClick={() => {
+                  void navigate({ search: {} });
+                }}
+              >
+                <Trans>Clear filters</Trans>
+              </Button>
+            ) : undefined
+          }
+        />
       ) : (
-        <ul className="divide-y rounded-md border">
-          {triggers.map((trigger) => (
-            <TriggerRow
-              key={trigger.id}
-              trigger={trigger}
-              scope={scopesById.get(trigger.scopeId)}
-              onDelete={() => {
-                setNotice("");
-                setDeleting(trigger);
-              }}
-              onNotice={setNotice}
-            />
-          ))}
-        </ul>
+        <>
+          <DataTable
+            caption={t`Triggers`}
+            columns={columns}
+            rows={ordered.rows.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE)}
+            getRowId={rowId}
+            sort={sort}
+            onSort={(key) => {
+              void navigate({
+                search: {
+                  ...search,
+                  ...writeListSort(nextListSort(sort, key)),
+                  page: undefined,
+                },
+              });
+            }}
+            focusRef={tableRef}
+          />
+          <TableFooter
+            page={page}
+            pageSize={PAGE_SIZE}
+            total={filtered.length}
+            stale={ordered.stale}
+            onResort={ordered.resort}
+            tableRef={tableRef}
+            onPage={(page) => {
+              void navigate({ search: { ...search, page } });
+            }}
+          />
+        </>
       )}
       {deleting === undefined ? null : (
         <DeleteTriggerDialog
@@ -143,173 +438,5 @@ function TriggersPage() {
         />
       )}
     </Page>
-  );
-}
-
-function TriggerRow({
-  trigger,
-  scope,
-  onDelete,
-  onNotice,
-}: {
-  trigger: TriggerDto;
-  scope: ScopeDto | undefined;
-  onDelete: () => void;
-  onNotice: (notice: string) => void;
-}) {
-  const { t, i18n } = useLingui();
-  const queryClient = useQueryClient();
-  const statusLabel = useRunStatusLabel();
-  const name = trigger.name;
-  const onSuccess = async () => {
-    await queryClient.invalidateQueries({ queryKey: orpc.triggers.key() });
-  };
-  const pause = useMutation(
-    orpc.triggers.pause.mutationOptions({
-      onSuccess: async () => {
-        await onSuccess();
-        onNotice(t`Paused the trigger ${name}.`);
-      },
-      onError: async () => {
-        await onSuccess();
-      },
-    }),
-  );
-  const resume = useMutation(
-    orpc.triggers.resume.mutationOptions({
-      onSuccess: async () => {
-        await onSuccess();
-        onNotice(t`Resumed the trigger ${name}.`);
-      },
-    }),
-  );
-  const format = new Intl.DateTimeFormat(i18n.locale, {
-    dateStyle: "medium",
-    timeStyle: "short",
-  });
-  const url = trigger.webhook?.url ?? "";
-  const rule =
-    trigger.schedule === null
-      ? t`Webhook: ${url}`
-      : describeSchedule(trigger.schedule, {
-          locale: i18n.locale,
-          timeZone: browserTimeZone(),
-        });
-  const targets = trigger.targets.map((target) => target.name).join(", ");
-  const next =
-    trigger.nextRunAt === null || trigger.paused
-      ? undefined
-      : format.format(trigger.nextRunAt);
-  const lastStatus = statusLabel(trigger.lastRunStatus);
-  const last =
-    trigger.lastRunAt === null ? undefined : format.format(trigger.lastRunAt);
-
-  return (
-    <li className="flex items-start justify-between gap-4 px-4 py-3">
-      <div className="min-w-0 space-y-0.5">
-        <p className="flex flex-wrap items-center gap-2">
-          <Link
-            to="/triggers/$triggerId"
-            params={{ triggerId: trigger.id }}
-            className="font-mono font-medium underline-offset-4 hover:underline"
-          >
-            {name}
-          </Link>
-          {trigger.paused ? (
-            <span className="rounded bg-muted px-1.5 text-xs">
-              <Trans>Paused</Trans>
-            </span>
-          ) : null}
-          {trigger.done ? (
-            <span className="rounded bg-muted px-1.5 text-xs">
-              <Trans>Done</Trans>
-            </span>
-          ) : null}
-          {(pause.isError && !trigger.done) || resume.isError ? (
-            <span role="alert" className="text-xs text-destructive">
-              {pause.isError && !trigger.done ? (
-                <Trans>The trigger could not be paused. Try again.</Trans>
-              ) : (
-                <Trans>The trigger could not be resumed. Try again.</Trans>
-              )}
-            </span>
-          ) : null}
-          {trigger.failing ? (
-            <span className="rounded bg-destructive/10 px-1.5 text-xs text-destructive">
-              <Trans>Failing</Trans>
-            </span>
-          ) : null}
-        </p>
-        <p
-          className="text-sm break-words"
-          title={
-            trigger.schedule?.type === "cron"
-              ? trigger.schedule.cron
-              : undefined
-          }
-        >
-          {rule}
-        </p>
-        <p className="text-sm text-muted-foreground">
-          <Trans>
-            Scope <ScopeLink scope={scope} />
-          </Trans>
-          {" · "}
-          <Trans>Wakes {targets}</Trans>
-          {" · "}
-          {trigger.done ? (
-            <Trans>Done</Trans>
-          ) : next === undefined ? (
-            <Trans>No next run</Trans>
-          ) : (
-            <Trans>Next run {next}</Trans>
-          )}
-          {" · "}
-          {last === undefined ? (
-            lastStatus
-          ) : (
-            <Trans>
-              Last run {last}: {lastStatus}
-            </Trans>
-          )}
-        </p>
-      </div>
-      <DropdownMenu>
-        <DropdownMenuTrigger
-          render={
-            <Button
-              variant="ghost"
-              size="icon"
-              aria-label={t`Actions for ${name}`}
-            />
-          }
-        >
-          <EllipsisIcon aria-hidden />
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end">
-          {trigger.done && !trigger.paused ? null : trigger.paused ||
-            waitsForResume(trigger) ? (
-            <DropdownMenuItem
-              onClick={() => {
-                resume.mutate({ triggerId: trigger.id });
-              }}
-            >
-              <Trans>Resume</Trans>
-            </DropdownMenuItem>
-          ) : (
-            <DropdownMenuItem
-              onClick={() => {
-                pause.mutate({ triggerId: trigger.id });
-              }}
-            >
-              <Trans>Pause</Trans>
-            </DropdownMenuItem>
-          )}
-          <DropdownMenuItem variant="destructive" onClick={onDelete}>
-            <Trans>Delete trigger</Trans>
-          </DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
-    </li>
   );
 }

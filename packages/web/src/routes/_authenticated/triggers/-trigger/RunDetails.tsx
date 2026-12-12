@@ -1,5 +1,6 @@
 import { Trans } from "@lingui/react/macro";
 import { useQuery } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 
 import { matchesAgentRef } from "@/definitions/agent.defn";
 import type {
@@ -29,7 +30,6 @@ export function RunDetails({
   response?: TriggerResponse | null | undefined;
 }) {
   const status = response?.status ?? 0;
-  const recipient = useRecipientName();
   return (
     <div className="space-y-3 text-sm">
       {response === null || response === undefined ? null : (
@@ -64,9 +64,11 @@ export function RunDetails({
             {messages.map((message, index) => (
               <li
                 key={`${message.to}-${String(index)}`}
-                className="rounded-md bg-muted px-2 py-1 break-words whitespace-pre-wrap"
+                className="border-b py-2 break-words whitespace-pre-wrap"
               >
-                <span className="font-medium">{recipient(message.to)}</span>{" "}
+                <span className="font-medium">
+                  <Recipient to={message.to} />
+                </span>{" "}
                 {message.text}
               </li>
             ))}
@@ -190,4 +192,20 @@ function LogLine({ entry }: { entry: TriggerLogEntry }) {
       }
     }
   }
+}
+
+function Recipient({ to }: { to: string }) {
+  const agents = useQuery(orpc.agents.list.queryOptions());
+  const agent = agents.data?.agents.find((item) => matchesAgentRef(item, to));
+  return agent === undefined ? (
+    <>{to}</>
+  ) : (
+    <Link
+      to="/agents/$agentId"
+      params={{ agentId: agent.id }}
+      className="hover:underline"
+    >
+      {agent.name}
+    </Link>
+  );
 }

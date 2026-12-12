@@ -9,6 +9,8 @@ import {
   isNotNull,
   isNull,
   lte,
+  lt,
+  or,
   notExists,
   notInArray,
   sql,
@@ -30,6 +32,7 @@ import {
   type TriggerLogEntry,
   type TriggerMessage,
   type TriggerRunDto,
+  type TriggerRunCursor,
   type TriggerRunStatus,
   type TriggerSchedule,
   type TriggerTestDto,
@@ -101,6 +104,7 @@ export type TriggerIntegration = Pick<
 >;
 
 export type Trigger = TriggerRow & {
+  lastRunError: string | null;
   integration: TriggerIntegration | null;
   targets: AgentRow[];
   secretKeys: string[];
@@ -608,11 +612,32 @@ export class TriggerService {
     return this.get(id);
   }
 
-  async runs(triggerId: string, limit: number): Promise<TriggerRunRow[]> {
+  async runs(
+    triggerId: string,
+    limit: number,
+    before?: TriggerRunCursor,
+  ): Promise<TriggerRunRow[]> {
+    const beforeTime =
+      before === undefined
+        ? undefined
+        : sql`coalesce((select ${triggerRunTable.startedAt} from ${triggerRunTable} where ${triggerRunTable.id} = ${before.id} and ${triggerRunTable.triggerId} = ${triggerId}), ${before.startedAt.toISOString()}::timestamp)`;
     return this.deps.database
       .select()
       .from(triggerRunTable)
-      .where(eq(triggerRunTable.triggerId, triggerId))
+      .where(
+        and(
+          eq(triggerRunTable.triggerId, triggerId),
+          before === undefined || beforeTime === undefined
+            ? undefined
+            : or(
+                lt(triggerRunTable.startedAt, beforeTime),
+                and(
+                  eq(triggerRunTable.startedAt, beforeTime),
+                  lt(triggerRunTable.id, before.id),
+                ),
+              ),
+        ),
+      )
       .orderBy(desc(triggerRunTable.startedAt), desc(triggerRunTable.id))
       .limit(limit);
   }
@@ -1405,6 +1430,21 @@ export class TriggerService {
   async #withDetails(rows: TriggerRow[]): Promise<Trigger[]> {
     const ids = rows.map((row) => row.id);
     if (ids.length === 0) return [];
+    const latestRuns = await this.deps.database
+      .select({
+        triggerId: triggerTable.id,
+        error: sql<string | null>`(
+          select ${triggerRunTable.error}
+          from ${triggerRunTable}
+          where ${triggerRunTable.triggerId} = ${triggerTable.id}
+            and ${triggerRunTable.status} in ('failed', 'delivered', 'empty')
+          order by ${triggerRunTable.startedAt} desc, ${triggerRunTable.id} desc
+          limit 1
+        )`,
+      })
+      .from(triggerTable)
+      .where(inArray(triggerTable.id, ids));
+    const errors = new Map(latestRuns.map((run) => [run.triggerId, run.error]));
     const targets = await this.deps.database
       .select({ triggerId: triggerTargetTable.triggerId, agent: agentTable })
       .from(triggerTargetTable)
@@ -1477,6 +1517,7 @@ export class TriggerService {
     };
     return rows.map((row) => ({
       ...row,
+      lastRunError: errors.get(row.id) ?? null,
       integration:
         integrations.find((item) => item.id === row.integrationId) ?? null,
       webhook: (() => {
@@ -1570,6 +1611,8 @@ export function toTriggerDto(
     nextRunAt: trigger.nextRunAt,
     lastRunAt: trigger.lastRunAt,
     lastRunStatus: trigger.lastRunStatus,
+    lastRunError:
+      trigger.lastRunError === null ? null : redact(trigger.lastRunError),
     createdBy: trigger.createdBy,
     createdAt: trigger.createdAt,
   };

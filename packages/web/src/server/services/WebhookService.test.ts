@@ -75,7 +75,6 @@ describe("WebhookService", () => {
         role: "",
         instructions: "",
         deskSessionId: randomUUID(),
-
         poolId: await getContainer().cradle.modelPools.defaultPoolId(),
         scopeId: (await getContainer().cradle.scopes.root()).id,
       })
@@ -86,7 +85,7 @@ describe("WebhookService", () => {
 
   async function newWebhook(overrides: Partial<TriggerInput> = {}) {
     const { triggers, webhooks } = services();
-    const dev = await newAgent("dev");
+    const dev = await newAgent(`dev-${overrides.name ?? "github"}`);
     const trigger = (
       await triggers.create(
         {
@@ -120,6 +119,59 @@ describe("WebhookService", () => {
       });
     return { triggers, webhooks, trigger, dev, call };
   }
+
+  it("pages requests with timestamp ties without crossing webhooks", async () => {
+    const { webhooks, trigger } = await newWebhook();
+    const { trigger: other } = await newWebhook({ name: "other" });
+    const receivedAt = new Date("2026-01-02T00:00:00Z");
+    const ids = [
+      "00000000-0000-4000-8000-000000000001",
+      "00000000-0000-4000-8000-000000000002",
+      "00000000-0000-4000-8000-000000000003",
+    ] as const;
+    const request = {
+      method: "POST",
+      query: "",
+      headers: [],
+      body: Buffer.from("hello"),
+      bodySize: 5,
+    };
+    await getContainer()
+      .cradle.database.insert(webhookRequestTable)
+      .values([
+        ...ids.map((id) => ({
+          ...request,
+          id,
+          triggerId: trigger.id,
+          receivedAt,
+        })),
+        {
+          ...request,
+          id: randomUUID(),
+          triggerId: trigger.id,
+          receivedAt: new Date("2026-01-01T00:00:00Z"),
+        },
+        { ...request, id: randomUUID(), triggerId: other.id, receivedAt },
+      ]);
+    expect(
+      (await webhooks.requests(trigger.id, 2)).map((row) => row.id),
+    ).toEqual([ids[2], ids[1]]);
+    const next = await webhooks.requests(trigger.id, 2, {
+      receivedAt,
+      id: ids[1],
+    });
+    expect(next).toHaveLength(2);
+    expect(next[0]?.id).toBe(ids[0]);
+    expect(next[1]?.receivedAt).toEqual(new Date("2026-01-01T00:00:00Z"));
+    const last = next.at(-1);
+    if (last === undefined) throw new Error("No last row");
+    expect(
+      await webhooks.requests(trigger.id, 2, {
+        receivedAt: last.receivedAt,
+        id: last.id,
+      }),
+    ).toEqual([]);
+  });
 
   it("stores a request, runs the handler and wakes the targets with an untrusted block", async () => {
     const { webhooks, trigger, dev, call } = await newWebhook();

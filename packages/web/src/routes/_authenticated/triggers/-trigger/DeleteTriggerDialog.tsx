@@ -1,6 +1,7 @@
-import { Trans } from "@lingui/react/macro";
+import { Trans, useLingui } from "@lingui/react/macro";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 
+import { ErrorState } from "@/components/page/ListStates";
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -23,6 +24,7 @@ export function DeleteTriggerDialog({
   onClose: () => void;
   onDeleted: (name: string) => void;
 }) {
+  const { t } = useLingui();
   const queryClient = useQueryClient();
   const name = trigger.name;
   const remove = useMutation(
@@ -55,13 +57,17 @@ export function DeleteTriggerDialog({
           </AlertDialogDescription>
         </AlertDialogHeader>
         {remove.isError ? (
-          <p role="alert" className="text-sm text-destructive">
-            <Trans>The trigger could not be deleted. Try again.</Trans>
-          </p>
+          <ErrorState
+            message={t`The trigger could not be deleted.`}
+            onRetry={() => {
+              remove.mutate({ triggerId: trigger.id });
+            }}
+            isRetrying={remove.isPending}
+          />
         ) : null}
         <AlertDialogFooter>
           <AlertDialogCancel>
-            <Trans>Keep it</Trans>
+            <Trans>Cancel</Trans>
           </AlertDialogCancel>
           <Button
             variant="destructive"

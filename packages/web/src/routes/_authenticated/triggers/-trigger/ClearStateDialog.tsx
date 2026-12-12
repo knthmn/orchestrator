@@ -1,6 +1,7 @@
-import { Trans } from "@lingui/react/macro";
+import { Trans, useLingui } from "@lingui/react/macro";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 
+import { ErrorState } from "@/components/page/ListStates";
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -23,6 +24,7 @@ export function ClearStateDialog({
   onClose: () => void;
   onCleared: () => void;
 }) {
+  const { t } = useLingui();
   const queryClient = useQueryClient();
   const name = trigger.name;
   const clear = useMutation(
@@ -53,13 +55,17 @@ export function ClearStateDialog({
           </AlertDialogDescription>
         </AlertDialogHeader>
         {clear.isError ? (
-          <p role="alert" className="text-sm text-destructive">
-            <Trans>The state could not be cleared. Try again.</Trans>
-          </p>
+          <ErrorState
+            message={t`The state could not be cleared.`}
+            onRetry={() => {
+              clear.mutate({ triggerId: trigger.id });
+            }}
+            isRetrying={clear.isPending}
+          />
         ) : null}
         <AlertDialogFooter>
           <AlertDialogCancel>
-            <Trans>Keep it</Trans>
+            <Trans>Cancel</Trans>
           </AlertDialogCancel>
           <Button
             variant="destructive"

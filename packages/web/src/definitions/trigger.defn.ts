@@ -195,6 +195,7 @@ export const TriggerDto = z.object({
   nextRunAt: z.date().nullable(),
   lastRunAt: z.date().nullable(),
   lastRunStatus: TriggerRunStatus.nullable(),
+  lastRunError: z.string().nullable(),
   createdBy: TriggerCreator,
   createdAt: z.date(),
 });
@@ -251,10 +252,20 @@ export type TriggerRunDto = z.infer<typeof TriggerRunDto>;
 export const TriggerRunRef = z.object({ runId: z.uuid() });
 export type TriggerRunRef = z.infer<typeof TriggerRunRef>;
 
-export const TriggerRunListDto = z.object({ runs: z.array(TriggerRunDto) });
+export const TriggerRunCursor = z.object({
+  startedAt: z.date(),
+  id: z.uuid(),
+});
+export type TriggerRunCursor = z.infer<typeof TriggerRunCursor>;
+
+export const TriggerRunListDto = z.object({
+  runs: z.array(TriggerRunDto),
+  nextCursor: TriggerRunCursor.nullable(),
+});
 export type TriggerRunListDto = z.infer<typeof TriggerRunListDto>;
 
 export const TriggerRunsQuery = TriggerRef.extend({
+  before: TriggerRunCursor.optional(),
   limit: z.number().int().min(1).max(100).default(20),
 });
 export type TriggerRunsQuery = z.input<typeof TriggerRunsQuery>;
@@ -282,12 +293,20 @@ export const WebhookRequestDto = z.object({
 });
 export type WebhookRequestDto = z.infer<typeof WebhookRequestDto>;
 
+export const WebhookRequestCursor = z.object({
+  receivedAt: z.date(),
+  id: z.uuid(),
+});
+export type WebhookRequestCursor = z.infer<typeof WebhookRequestCursor>;
+
 export const WebhookRequestListDto = z.object({
   requests: z.array(WebhookRequestDto),
+  nextCursor: WebhookRequestCursor.nullable(),
 });
 export type WebhookRequestListDto = z.infer<typeof WebhookRequestListDto>;
 
 export const WebhookRequestsQuery = TriggerRef.extend({
+  before: WebhookRequestCursor.optional(),
   limit: z.number().int().min(1).max(100).default(20),
 });
 export type WebhookRequestsQuery = z.input<typeof WebhookRequestsQuery>;
