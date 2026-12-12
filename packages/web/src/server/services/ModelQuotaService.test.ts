@@ -7,6 +7,7 @@ import type {
 } from "@earendil-works/pi-ai";
 import { asValue } from "awilix";
 import { eq } from "drizzle-orm";
+import type { QuotaSnapshot } from "pi-quota";
 import { parseCodexHeaders } from "pi-quota/adapters";
 import {
   afterEach,
@@ -87,6 +88,176 @@ describe("ModelQuotaService", () => {
   });
 
   const newService = () => new ModelQuotaService(getContainer().cradle);
+
+  it("reads a supported plan without pulling quota or resolving network auth", async () => {
+    const service = newService();
+    const models = await getContainer().resolve("modelProviders").models();
+    const get = vi.spyOn(service.tracker, "get");
+    const auth = vi.spyOn(models, "getAuth");
+
+    expect(await service.planQuota(WORK)).toEqual({ snapshot: undefined });
+    expect(get).not.toHaveBeenCalled();
+    expect(auth).not.toHaveBeenCalled();
+    expect(usage).not.toHaveBeenCalled();
+  });
+
+  it("prefers a live cached reading without pulling quota", async () => {
+    const service = newService();
+    const snapshot = cachedSnapshot(WORK);
+    const peek = vi.spyOn(service.tracker, "peek").mockReturnValue(snapshot);
+    const get = vi.spyOn(service.tracker, "get");
+
+    expect(await service.planQuota(WORK)).toEqual({ snapshot });
+    expect(peek).toHaveBeenCalledWith(WORK);
+    expect(get).not.toHaveBeenCalled();
+    expect(usage).not.toHaveBeenCalled();
+  });
+
+  it("reads a persisted plan snapshot on a fresh instance without fetching", async () => {
+    const snapshot = cachedSnapshot(WORK);
+    await database().insert(modelQuotaTable).values({
+      connectionId: WORK,
+      entry: { snapshot },
+    });
+
+    expect(await newService().planQuota(WORK)).toEqual({ snapshot });
+    expect(usage).not.toHaveBeenCalled();
+  });
+
+  it("supports only Claude Code and dedicated Codex subscription plans", async () => {
+    await addCodex();
+    const service = newService();
+
+    expect(await service.planQuota(WORK)).toEqual({ snapshot: undefined });
+    expect(await service.planQuota(CODEX)).toEqual({ snapshot: undefined });
+    expect(await service.planQuota(OPENAI)).toBeUndefined();
+    expect(await service.planQuota(API)).toBeUndefined();
+    expect(await service.planQuota("conn-missing00000")).toBeUndefined();
+    expect(usage).not.toHaveBeenCalled();
+  });
+
+  function cachedSnapshot(account: string): QuotaSnapshot {
+    return {
+      account,
+      provider: account.split(":")[0] ?? account,
+      observedAt: Date.now(),
+      source: "headers",
+      windows: [
+        {
+          id: "5h",
+          kind: "rolling",
+          source: "headers",
+          observedAt: Date.now(),
+          used: 0.42,
+          status: "ok",
+          resetsAt: Date.now() + 60_000,
+        },
+      ],
+    };
+  }
+
+  it("uses the current persisted Codex account generation for cached reads", async () => {
+    await addCodex();
+    const snapshot = cachedSnapshot(`${CODEX}:current`);
+    await database()
+      .insert(modelQuotaTable)
+      .values({
+        connectionId: CODEX,
+        entry: { generation: "current", snapshot },
+      });
+    const service = newService();
+    const peek = vi.spyOn(service.tracker, "peek").mockReturnValue(undefined);
+
+    expect(await service.planQuota(CODEX)).toEqual({ snapshot });
+    expect(peek).toHaveBeenCalledWith(`${CODEX}:current`);
+    expect(usage).not.toHaveBeenCalled();
+  });
+
+  it("invalidates a cached Codex reading when the account changes during the read", async () => {
+    await addCodex();
+    const cachedRead =
+      Promise.withResolvers<
+        { entry: { generation: string; snapshot: QuotaSnapshot } }[]
+      >();
+    const where = vi
+      .fn()
+      .mockResolvedValueOnce([{ generation: "old" }])
+      .mockImplementationOnce(() => cachedRead.promise)
+      .mockResolvedValueOnce([{ generation: "new" }]);
+    const database = {
+      select: () => ({ from: () => ({ where }) }),
+    } as unknown as Drizzle;
+    const { logger, modelProviders } = getContainer().cradle;
+    const service = new ModelQuotaService({ database, logger, modelProviders });
+    vi.spyOn(service.tracker, "peek").mockReturnValue(undefined);
+    const reading = service.planQuota(CODEX);
+    await vi.waitFor(() => {
+      expect(where).toHaveBeenCalledTimes(2);
+    });
+    cachedRead.resolve([
+      {
+        entry: { generation: "old", snapshot: cachedSnapshot(`${CODEX}:old`) },
+      },
+    ]);
+
+    expect(await reading).toEqual({ snapshot: undefined });
+    expect(where).toHaveBeenCalledTimes(3);
+    expect(usage).not.toHaveBeenCalled();
+  });
+
+  it("does not expose a cached Codex snapshot while signed out", async () => {
+    await addCodex(false);
+    await database()
+      .insert(modelQuotaTable)
+      .values({
+        connectionId: CODEX,
+        entry: { snapshot: cachedSnapshot(CODEX) },
+      });
+
+    expect(await newService().planQuota(CODEX)).toEqual({
+      snapshot: undefined,
+    });
+    expect(usage).not.toHaveBeenCalled();
+  });
+
+  it("normalizes past Codex resets without changing the cached snapshot", async () => {
+    await addCodex();
+    const now = Date.now();
+    const snapshot = cachedSnapshot(CODEX);
+    const window = snapshot.windows[0];
+    if (window === undefined) throw new Error("No cached quota window");
+    snapshot.windows = [
+      {
+        ...window,
+        observedAt: now - 2000,
+        resetsAt: now - 1000,
+        status: "exhausted",
+      },
+      {
+        ...window,
+        id: "7d",
+        observedAt: now,
+        resetsAt: now - 1000,
+      },
+    ];
+    const original = structuredClone(snapshot);
+    const service = newService();
+    vi.spyOn(service.tracker, "peek").mockReturnValue(snapshot);
+
+    const result = await service.planQuota(CODEX);
+
+    expect(result?.snapshot?.windows).toEqual([
+      {
+        ...snapshot.windows[0],
+        used: undefined,
+        status: undefined,
+        resetsAt: undefined,
+      },
+      { ...snapshot.windows[1], resetsAt: undefined },
+    ]);
+    expect(snapshot).toEqual(original);
+    expect(usage).not.toHaveBeenCalled();
+  });
 
   it("lists the windows of a Claude subscription and nothing for an API key", async () => {
     const { quotas } = await newService().list();

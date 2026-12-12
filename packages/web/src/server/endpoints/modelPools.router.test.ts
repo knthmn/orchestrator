@@ -1,5 +1,6 @@
 import { call } from "@orpc/server";
 import { eq } from "drizzle-orm";
+import type { QuotaSnapshot } from "pi-quota";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import type {
@@ -432,6 +433,102 @@ describe("modelPools router", () => {
     expect(models.getModel(provider, modelId)).toMatchObject({
       api: "openai-completions",
     });
+  });
+
+  it("uses cached utilization only for a new pick", async () => {
+    const one = await startFakeEndpoint({ answer: () => "one" });
+    const two = await startFakeEndpoint({ answer: () => "two" });
+    const { modelProviders, modelPools, modelQuota } = getContainer().cradle;
+    const planQuota = vi.spyOn(modelQuota, "planQuota");
+    try {
+      const ids: ModelConnectionId[] = [];
+      for (const [name, endpoint] of [
+        ["First plan", one],
+        ["Second plan", two],
+      ] as const) {
+        const saved = (
+          await modelProviders.saveEndpoint({
+            name,
+            baseUrl: endpoint.baseUrl,
+            models: [qwen],
+          })
+        )._unsafeUnwrap();
+        const id = saved.connections.find(
+          (connection) => connection.name === name,
+        )?.id;
+        if (id === undefined) throw new Error("Connection missing");
+        ids.push(id);
+      }
+      const [firstId, secondId] = ids;
+      if (firstId === undefined || secondId === undefined)
+        throw new Error("Connections missing");
+      const now = Date.now();
+      const durationMs = 7 * 24 * 3_600_000;
+      const snapshot = (id: string, used: number): QuotaSnapshot => ({
+        account: id,
+        provider: id,
+        observedAt: now,
+        source: "headers",
+        windows: [
+          {
+            id: "weekly",
+            observedAt: now,
+            source: "headers",
+            kind: "rolling",
+            durationMs,
+            resetsAt: now + durationMs / 2,
+            used,
+          },
+        ],
+      });
+      const readings = new Map([
+        [firstId, { snapshot: snapshot(firstId, 0.8) }],
+        [secondId, { snapshot: snapshot(secondId, 0.2) }],
+      ]);
+      planQuota.mockImplementation((id) => Promise.resolve(readings.get(id)));
+      await create({
+        name: "Cached plans",
+        entries: ids.map((connectionId) => ({
+          target: { kind: "connection", connectionId },
+          modelId: "qwen",
+          thinkingLevel: "off",
+        })),
+      });
+      const pool = await poolNamed("Cached plans");
+      const models = await modelPools.models();
+      const ref = poolModel(pool.id);
+      const ask = async (sessionId: string) => {
+        const model = models.getModel(ref.provider, ref.modelId);
+        if (model === undefined) throw new Error("Model missing");
+        return models.completeSimple(
+          model,
+          { messages: [{ role: "user", content: "Hi", timestamp: 0 }] },
+          { sessionId },
+        );
+      };
+
+      expect(await ask("utilization-sticky")).toMatchObject({
+        provider: secondId,
+        stopReason: "stop",
+      });
+      expect(planQuota).toHaveBeenCalledTimes(2);
+      readings.set(firstId, { snapshot: snapshot(firstId, 0.1) });
+      readings.set(secondId, { snapshot: snapshot(secondId, 0.9) });
+      expect(await ask("utilization-sticky")).toMatchObject({
+        provider: secondId,
+        stopReason: "stop",
+      });
+      expect(planQuota).toHaveBeenCalledTimes(2);
+      expect(await ask("utilization-new")).toMatchObject({
+        provider: firstId,
+        stopReason: "stop",
+      });
+      expect(planQuota).toHaveBeenCalledTimes(4);
+    } finally {
+      planQuota.mockRestore();
+      await one.close();
+      await two.close();
+    }
   });
 
   it("keeps a session's pick in the database across requests and moves", async () => {
