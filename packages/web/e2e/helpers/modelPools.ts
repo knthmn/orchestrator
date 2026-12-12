@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 
 export function modelPoolRow(page: Page, name: string) {
   return page
@@ -18,4 +18,8 @@ export async function openNewPool(page: Page) {
     .getByRole("button", { name: "Model pool actions", exact: true })
     .click();
   await page.getByRole("menuitem", { name: "New pool", exact: true }).click();
+}
+
+export function poolEntry(dialog: Locator, position: number) {
+  return dialog.getByRole("group", { name: `Model ${position}`, exact: true });
 }

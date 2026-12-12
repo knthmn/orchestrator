@@ -62,6 +62,27 @@ beforeEach(() => {
 });
 
 describe("ProviderKeyDialog", () => {
+  it("keeps credentials in the body and save actions in the footer", () => {
+    renderWithProviders(
+      <ProviderKeyDialog
+        kind="minimax-cn"
+        connection={plan}
+        onClose={vi.fn()}
+      />,
+    );
+    const body = screen
+      .getByLabelText("API key")
+      .closest('[data-slot="dialog-body"]');
+    expect(body).not.toBeNull();
+    expect(body).toContainElement(
+      screen.getByRole("button", { name: "Test connection" }),
+    );
+    expect(body).not.toContainElement(
+      screen.getByRole("button", { name: "Save connection" }),
+    );
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeVisible();
+  });
+
   it("saves a new Anthropic API key and explains its billing", async () => {
     const user = userEvent.setup();
     const onClose = vi.fn();

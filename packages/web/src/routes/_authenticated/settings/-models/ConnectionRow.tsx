@@ -1,7 +1,9 @@
 import { Trans, useLingui } from "@lingui/react/macro";
-import { TriangleAlertIcon } from "lucide-react";
 
 import { ActionsMenu } from "@/components/page/ActionsMenu";
+import { Fact, Facts } from "@/components/page/Facts";
+import { StateIndicator } from "@/components/page/StateIndicator";
+import { Button } from "@/components/ui/button";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import {
   MODEL_CONNECTION_KINDS,
@@ -32,35 +34,55 @@ export function ConnectionRow({
     maximumSignificantDigits: 21,
   }).format(connection.capacityWeight);
 
+  const needsRecovery =
+    connection.status === "authenticationRequired" ||
+    connection.status === "credentialUnreadable";
+
   return (
-    <li className="flex items-start justify-between gap-4 py-3">
-      <div className="min-w-0 flex-1 space-y-0.5">
-        <p className="font-medium break-words">{name}</p>
-        <p className="text-sm text-muted-foreground">
-          {kindLabel(i18n, connection.kind)}
-        </p>
-        <p className="flex items-center gap-1 text-sm">
-          {connection.status === "authenticationRequired" ||
-          connection.status === "credentialUnreadable" ? (
-            <TriangleAlertIcon aria-hidden className="size-4 text-attention" />
-          ) : null}
-          <StatusText connection={connection} />
-        </p>
-        <p className="text-xs text-muted-foreground tabular-nums">
-          <Trans>Capacity weight {capacityWeight}</Trans>
-        </p>
+    <li className="relative py-5">
+      <div className="min-w-0 space-y-4">
+        <div className="space-y-1 pe-12">
+          <p className="font-medium break-words">{name}</p>
+          <p className="text-sm text-muted-foreground">
+            {kindLabel(i18n, connection.kind)}
+          </p>
+        </div>
+        <Facts className="grid-cols-[minmax(0,1fr)_auto] gap-x-6 gap-y-3">
+          <Fact label={<Trans>Authentication</Trans>}>
+            <div className="space-y-2">
+              <StateIndicator state={needsRecovery ? "attention" : "quiet"}>
+                <StatusText connection={connection} />
+              </StateIndicator>
+              {needsRecovery ? (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={onEdit}
+                  aria-label={t`Reconnect ${name}`}
+                >
+                  <Trans>Reconnect</Trans>
+                </Button>
+              ) : null}
+            </div>
+          </Fact>
+          <Fact label={<Trans>Capacity weight</Trans>}>
+            <span className="tabular-nums">{capacityWeight}</span>
+          </Fact>
+        </Facts>
         {quota === undefined ? null : (
           <ConnectionQuota quota={quota} now={now} />
         )}
       </div>
-      <ActionsMenu label={t`Actions for ${name}`}>
-        <DropdownMenuItem onClick={onEdit}>
-          <Trans>Edit</Trans>
-        </DropdownMenuItem>
-        <DropdownMenuItem variant="destructive" onClick={onRemove}>
-          <Trans>Remove</Trans>
-        </DropdownMenuItem>
-      </ActionsMenu>
+      <div className="absolute end-0 top-4">
+        <ActionsMenu label={t`Actions for ${name}`}>
+          <DropdownMenuItem onClick={onEdit}>
+            <Trans>Edit</Trans>
+          </DropdownMenuItem>
+          <DropdownMenuItem variant="destructive" onClick={onRemove}>
+            <Trans>Remove</Trans>
+          </DropdownMenuItem>
+        </ActionsMenu>
+      </div>
     </li>
   );
 }

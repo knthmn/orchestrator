@@ -6,6 +6,7 @@ import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -404,7 +405,7 @@ export function SubscriptionDialog({
         close();
       }}
     >
-      <DialogContent className="max-h-[calc(100svh-2rem)] overflow-y-auto sm:max-w-lg">
+      <DialogContent className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>
             {id === undefined ? <Trans>Connect {label}</Trans> : label}
@@ -414,193 +415,199 @@ export function SubscriptionDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <div className="space-y-6">
+        <DialogBody className="space-y-6">
           {info.requiresClaudeCode && list.data?.claudeCode.found === false ? (
             <ClaudeCodeMissing />
           ) : null}
-          <Field data-invalid={nameError !== undefined}>
-            <FieldLabel htmlFor={nameId}>
-              <Trans>Name</Trans>
-            </FieldLabel>
-            <div className="flex gap-2">
-              <Input
-                ref={nameInputRef}
-                id={nameId}
-                value={name}
-                autoComplete="off"
-                spellCheck={false}
-                aria-invalid={nameError !== undefined}
-                aria-describedby={
-                  nameError === undefined ? undefined : nameErrorId
-                }
-                onChange={(event) => {
-                  setName(event.target.value);
-                }}
-              />
-            </div>
-            {nameError === undefined ? null : (
-              <FieldError id={nameErrorId}>{nameError}</FieldError>
-            )}
-          </Field>
-
-          <Field data-invalid={capacityWeightError !== undefined}>
-            <FieldLabel htmlFor={capacityWeightId}>
-              <Trans>Capacity weight</Trans>
-            </FieldLabel>
-            <Input
-              id={capacityWeightId}
-              type="number"
-              step="any"
-              inputMode="decimal"
-              value={capacityWeight}
-              aria-invalid={capacityWeightError !== undefined}
-              aria-describedby={[
-                capacityWeightDescriptionId,
-                capacityWeightError === undefined
-                  ? null
-                  : capacityWeightErrorId,
-              ]
-                .filter(Boolean)
-                .join(" ")}
-              onChange={(event) => {
-                setCapacityWeight(event.target.value);
-              }}
-            />
-            <FieldDescription id={capacityWeightDescriptionId}>
-              <Trans>
-                Relative capacity. A weight of 5 handles about five times the
-                active-agent load of a weight of 1.
-              </Trans>
-            </FieldDescription>
-            {capacityWeightError === undefined ? null : (
-              <FieldError id={capacityWeightErrorId}>
-                {capacityWeightError}
-              </FieldError>
-            )}
-          </Field>
-
-          {offersKey ? (
-            <FieldSet>
-              <FieldLegend variant="label">
-                <Trans>Authentication</Trans>
-              </FieldLegend>
-              <div className="space-y-2">
-                <MethodOption
-                  name={methodName}
-                  value="oauth"
-                  checked={method === "oauth"}
-                  disabled={signIn.step === "running"}
-                  onSelect={setMethod}
-                >
-                  <Trans>Sign in with Kimi</Trans>
-                </MethodOption>
-                <MethodOption
-                  name={methodName}
-                  value="apiKey"
-                  checked={method === "apiKey"}
-                  disabled={signIn.step === "running"}
-                  onSelect={setMethod}
-                >
-                  <Trans>Enter a coding-plan API key</Trans>
-                </MethodOption>
+          <div className="space-y-4">
+            <Field data-invalid={nameError !== undefined}>
+              <FieldLabel htmlFor={nameId}>
+                <Trans>Name</Trans>
+              </FieldLabel>
+              <div className="flex gap-2">
+                <Input
+                  ref={nameInputRef}
+                  id={nameId}
+                  value={name}
+                  autoComplete="off"
+                  spellCheck={false}
+                  aria-invalid={nameError !== undefined}
+                  aria-describedby={
+                    nameError === undefined ? undefined : nameErrorId
+                  }
+                  onChange={(event) => {
+                    setName(event.target.value);
+                  }}
+                />
               </div>
-            </FieldSet>
-          ) : null}
+              {nameError === undefined ? null : (
+                <FieldError id={nameErrorId}>{nameError}</FieldError>
+              )}
+            </Field>
 
-          {method === "apiKey" && kind === "kimi-coding" ? (
-            <Field data-invalid={keyError !== undefined}>
-              <FieldLabel htmlFor={keyId}>
-                <Trans>API key</Trans>
+            <Field data-invalid={capacityWeightError !== undefined}>
+              <FieldLabel htmlFor={capacityWeightId}>
+                <Trans>Capacity weight</Trans>
               </FieldLabel>
               <Input
-                ref={keyInputRef}
-                id={keyId}
-                type="password"
-                value={key}
-                autoComplete="new-password"
-                spellCheck={false}
-                aria-invalid={keyError !== undefined}
-                aria-describedby={
-                  [keyDescriptionId, keyError === undefined ? null : keyErrorId]
-                    .filter(Boolean)
-                    .join(" ") || undefined
-                }
+                id={capacityWeightId}
+                type="number"
+                step="any"
+                inputMode="decimal"
+                value={capacityWeight}
+                aria-invalid={capacityWeightError !== undefined}
+                aria-describedby={[
+                  capacityWeightDescriptionId,
+                  capacityWeightError === undefined
+                    ? null
+                    : capacityWeightErrorId,
+                ]
+                  .filter(Boolean)
+                  .join(" ")}
                 onChange={(event) => {
-                  setKey(event.target.value);
-                }}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter") submitKey();
+                  setCapacityWeight(event.target.value);
                 }}
               />
-              {keyError === undefined ? null : (
-                <FieldError id={keyErrorId}>{keyError}</FieldError>
-              )}
-              <FieldDescription id={keyDescriptionId}>
-                {keyStored ? (
-                  <Trans>A key is stored. Leave this empty to keep it.</Trans>
-                ) : (
-                  <ProviderKeyDescription kind={kind} />
-                )}
-                {id === undefined ? null : (
-                  <span className="block">
-                    <Trans>
-                      A replacement key is tested before it is saved. This can
-                      use plan quota.
-                    </Trans>
-                  </span>
-                )}
+              <FieldDescription id={capacityWeightDescriptionId}>
+                <Trans>
+                  Relative capacity. A weight of 5 handles about five times the
+                  active-agent load of a weight of 1.
+                </Trans>
               </FieldDescription>
+              {capacityWeightError === undefined ? null : (
+                <FieldError id={capacityWeightErrorId}>
+                  {capacityWeightError}
+                </FieldError>
+              )}
             </Field>
-          ) : (
-            <SignInProgress
-              kind={kind}
-              signIn={signIn}
-              onAnswered={(flowId, promptId) => {
-                setSignIn((current) =>
-                  current.step === "running" &&
-                  current.flowId === flowId &&
-                  (current.prompt === undefined ||
-                    current.prompt.promptId === promptId)
-                    ? { ...current, prompt: undefined, answered: true }
-                    : current,
-                );
-              }}
-            />
-          )}
+          </div>
+          <div className="space-y-4 border-t pt-4">
+            {offersKey ? (
+              <FieldSet>
+                <FieldLegend variant="label">
+                  <Trans>Authentication</Trans>
+                </FieldLegend>
+                <div className="space-y-2">
+                  <MethodOption
+                    name={methodName}
+                    value="oauth"
+                    checked={method === "oauth"}
+                    disabled={signIn.step === "running"}
+                    onSelect={setMethod}
+                  >
+                    <Trans>Sign in with Kimi</Trans>
+                  </MethodOption>
+                  <MethodOption
+                    name={methodName}
+                    value="apiKey"
+                    checked={method === "apiKey"}
+                    disabled={signIn.step === "running"}
+                    onSelect={setMethod}
+                  >
+                    <Trans>Enter a coding-plan API key</Trans>
+                  </MethodOption>
+                </div>
+              </FieldSet>
+            ) : null}
 
-          {id !== undefined && method === "oauth" ? (
-            <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-4">
-              <p className="text-sm text-muted-foreground">
-                {connection?.status === "signedIn" ? (
-                  <Trans>Signed in</Trans>
-                ) : (
-                  <Trans>Sign-in required</Trans>
+            {method === "apiKey" && kind === "kimi-coding" ? (
+              <Field data-invalid={keyError !== undefined}>
+                <FieldLabel htmlFor={keyId}>
+                  <Trans>API key</Trans>
+                </FieldLabel>
+                <Input
+                  ref={keyInputRef}
+                  id={keyId}
+                  type="password"
+                  value={key}
+                  autoComplete="new-password"
+                  spellCheck={false}
+                  aria-invalid={keyError !== undefined}
+                  aria-describedby={
+                    [
+                      keyDescriptionId,
+                      keyError === undefined ? null : keyErrorId,
+                    ]
+                      .filter(Boolean)
+                      .join(" ") || undefined
+                  }
+                  onChange={(event) => {
+                    setKey(event.target.value);
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") submitKey();
+                  }}
+                />
+                {keyError === undefined ? null : (
+                  <FieldError id={keyErrorId}>{keyError}</FieldError>
                 )}
-              </p>
+                <FieldDescription id={keyDescriptionId}>
+                  {keyStored ? (
+                    <Trans>A key is stored. Leave this empty to keep it.</Trans>
+                  ) : (
+                    <ProviderKeyDescription kind={kind} />
+                  )}
+                  {id === undefined ? null : (
+                    <span className="block">
+                      <Trans>
+                        A replacement key is tested before it is saved. This can
+                        use plan quota.
+                      </Trans>
+                    </span>
+                  )}
+                </FieldDescription>
+              </Field>
+            ) : (
+              <SignInProgress
+                kind={kind}
+                signIn={signIn}
+                onAnswered={(flowId, promptId) => {
+                  setSignIn((current) =>
+                    current.step === "running" &&
+                    current.flowId === flowId &&
+                    (current.prompt === undefined ||
+                      current.prompt.promptId === promptId)
+                      ? { ...current, prompt: undefined, answered: true }
+                      : current,
+                  );
+                }}
+              />
+            )}
+
+            {id !== undefined && method === "oauth" ? (
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-4">
+                <p className="text-sm text-muted-foreground">
+                  {connection?.status === "signedIn" ? (
+                    <Trans>Signed in</Trans>
+                  ) : (
+                    <Trans>Sign-in required</Trans>
+                  )}
+                </p>
+                <Button
+                  variant="ghost"
+                  isPending={signIn.step === "running"}
+                  onClick={() => {
+                    void startSignIn();
+                  }}
+                >
+                  <Trans>Sign in again</Trans>
+                </Button>
+              </div>
+            ) : null}
+            {id === undefined ? null : (
               <Button
                 variant="ghost"
-                isPending={signIn.step === "running"}
+                isPending={test.isPending}
                 onClick={() => {
-                  void startSignIn();
+                  test.mutate({ id });
                 }}
               >
-                <Trans>Sign in again</Trans>
+                <Trans>Test connection</Trans>
               </Button>
-            </div>
-          ) : null}
-          {id === undefined ? null : (
-            <Button
-              variant="outline"
-              isPending={test.isPending}
-              onClick={() => {
-                test.mutate({ id });
-              }}
-            >
-              <Trans>Test connection</Trans>
-            </Button>
-          )}
-          {id === undefined ? null : <TestResult result={test.data} />}
-        </div>
+            )}
+            {id === undefined ? null : <TestResult result={test.data} />}
+          </div>
+        </DialogBody>
 
         <DialogFooter>
           <Button variant="outline" onClick={close}>

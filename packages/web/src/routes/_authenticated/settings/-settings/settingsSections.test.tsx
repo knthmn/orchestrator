@@ -8,14 +8,12 @@ import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import { ComponentTestingProvider } from "@/components/testUtils";
 
 const fake = vi.hoisted(() => ({
-  mobile: false,
   client: {
     modelPools: { list: vi.fn() },
     secrets: { list: vi.fn() },
     integrations: { list: vi.fn() },
   },
 }));
-vi.mock("@/hooks/useIsMobile", () => ({ useIsMobile: () => fake.mobile }));
 vi.mock("@/lib/orpc", () => ({
   orpc: createTanstackQueryUtils(fake.client as never),
 }));
@@ -29,7 +27,6 @@ const { SettingsSections } = await import("./SettingsSections");
 afterEach(cleanup);
 
 beforeEach(() => {
-  fake.mobile = false;
   fake.client.modelPools.list.mockReset().mockResolvedValue({ pools: [] });
   fake.client.secrets.list
     .mockReset()
@@ -95,11 +92,10 @@ it("offers a retry when attention status cannot be loaded", async () => {
 });
 
 it("opens the mobile section list from a menu button", async () => {
-  fake.mobile = true;
   const user = userEvent.setup();
   show();
   expect(
-    screen.queryByRole("navigation", { name: "Settings sections" }),
+    screen.queryByRole("dialog", { name: "Settings" }),
   ).not.toBeInTheDocument();
   expect(await screen.findByText("Settings need attention")).toBeVisible();
   await user.click(screen.getByRole("button", { name: "Settings sections" }));

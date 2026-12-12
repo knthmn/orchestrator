@@ -1,6 +1,6 @@
 import { createTanstackQueryUtils } from "@orpc/tanstack-query";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -24,7 +24,13 @@ const fake = vi.hoisted(() => ({
 }));
 
 vi.mock("@tanstack/react-router", () => ({
-  Link: ({ children }: { children: ReactNode }) => <span>{children}</span>,
+  Link: ({
+    children,
+    params,
+  }: {
+    children: ReactNode;
+    params: { agentId: string };
+  }) => <a href={`/agents/${params.agentId}`}>{children}</a>,
 }));
 
 vi.mock("@/lib/orpc", () => ({
@@ -179,9 +185,69 @@ describe("SecretDialog", () => {
         onClose={vi.fn()}
       />,
     );
-    expect(screen.getAllByText(/Granted by/)).toHaveLength(3);
-    expect(screen.getByText("Passed on: 1 grant")).toBeInTheDocument();
+    expect(screen.queryByText(/Granted by/)).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /Grant history/ }));
+    await user.click(
+      screen.getByRole("button", { name: "Grant details for Ann" }),
+    );
+    const annDetails = screen.getByRole("region", {
+      name: "Grant details for Ann",
+    });
+    expect(within(annDetails).getAllByText(/Granted by/)).toHaveLength(1);
+    expect(
+      within(annDetails).getByText("Passed on: 1 grant"),
+    ).toBeInTheDocument();
+    expect(annDetails.querySelector("time")).toHaveAttribute(
+      "datetime",
+      provenance.grantedAt.toISOString(),
+    );
+    expect(annDetails.querySelector("time")?.parentElement).toHaveAttribute(
+      "aria-description",
+      expect.stringContaining("2026"),
+    );
+    expect(
+      screen
+        .getByRole("button", { name: "Grant details for Bob" })
+        .closest("li"),
+    ).toHaveTextContent("2 grant sources");
+    expect(
+      screen
+        .getByRole("button", { name: "Grant details for Bob" })
+        .parentElement?.querySelector("time"),
+    ).toBeNull();
+    await user.click(
+      screen.getByRole("button", { name: "Grant details for Bob" }),
+    );
+    const bobDetails = screen.getByRole("region", {
+      name: "Grant details for Bob",
+    });
+    expect(within(bobDetails).getAllByText(/Granted by/)).toHaveLength(2);
+    expect(
+      within(bobDetails).getByRole("link", { name: "Ann" }),
+    ).toHaveAttribute("href", `/agents/${ann.id}`);
+    await user.click(
+      screen.getByRole("button", { name: "Close grant details" }),
+    );
+    expect(
+      screen.getByRole("button", { name: "Grant details for Bob" }),
+    ).toHaveFocus();
+    await user.click(screen.getByRole("button", { name: /Grant history/ }));
     await toggleAgent(user, "Ann");
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Saving also removes 1 passed-on grant.",
+    );
+    await user.click(screen.getByRole("button", { name: /Grant history/ }));
+    await user.click(
+      screen.getByRole("button", { name: "Grant details for Bob" }),
+    );
+    expect(
+      screen.getByText(/Removed with its issuing grant/),
+    ).toBeInTheDocument();
+    await user.type(
+      screen.getByRole("searchbox", { name: "Search grant history" }),
+      "no match",
+    );
+    expect(screen.getByText("No matching recipients")).toBeInTheDocument();
     expect(screen.getByRole("alert")).toHaveTextContent(
       "Saving also removes 1 passed-on grant.",
     );
@@ -195,6 +261,172 @@ describe("SecretDialog", () => {
     expect(fake.client.secrets.update.mock.calls[0]?.[0]).toMatchObject({
       revoke: [ann.id],
       grant: [],
+    });
+  });
+
+  it("keeps large grant history optional, searchable and paged without changing access", async () => {
+    const user = userEvent.setup();
+    const recipients = Array.from({ length: 81 }, (_, index) =>
+      agent(
+        `00000000-0000-4000-8000-${String(index + 10).padStart(12, "0")}`,
+        `Recipient ${String(index + 1).padStart(2, "0")}`,
+      ),
+    );
+    const grants = recipients.flatMap((recipient, index) => [
+      {
+        id: `grant-${index}`,
+        agentId: recipient.id,
+        grantedByAgentId: null,
+        grantedByUserId: "admin",
+        grantedByName: index === 80 ? "Special issuer" : "Workspace admin",
+        grantedAt: new Date("2026-12-01T12:00:00Z"),
+        delegated: false,
+      },
+    ]);
+    const large = {
+      ...secret,
+      agentIds: recipients.map((recipient) => recipient.id),
+      grants,
+    };
+    renderWithProviders(
+      <SecretDialog
+        secret={large}
+        agents={recipients}
+        scopes={scopes}
+        onSaved={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+    const disclosure = screen.getByRole("button", { name: /Grant history/ });
+    expect(disclosure).toHaveAttribute("aria-expanded", "false");
+    expect(
+      screen.queryByRole("list", { name: "Grant recipients" }),
+    ).not.toBeInTheDocument();
+    await user.click(disclosure);
+    const history = screen.getByRole("list", { name: "Grant recipients" });
+    expect(within(history).getAllByRole("listitem")).toHaveLength(20);
+    expect(
+      within(history).getByRole("link", { name: "Recipient 01" }),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Next page" }));
+    await waitFor(() => {
+      expect(
+        screen.getByRole("heading", { name: "Grant recipients" }),
+      ).toHaveFocus();
+    });
+    expect(within(history).getAllByRole("listitem")).toHaveLength(20);
+    expect(
+      within(history).getByRole("link", { name: "Recipient 21" }),
+    ).toBeInTheDocument();
+    expect(
+      within(history).queryByRole("link", { name: "Recipient 01" }),
+    ).not.toBeInTheDocument();
+    const search = screen.getByRole("searchbox", {
+      name: "Search grant history",
+    });
+    await user.type(search, "Recipient 81");
+    expect(screen.getByText("1–1 of 1")).toBeInTheDocument();
+    expect(within(history).getAllByRole("listitem")).toHaveLength(1);
+    expect(
+      within(history).getByRole("link", { name: "Recipient 81" }),
+    ).toHaveAttribute("href", `/agents/${recipients[80]?.id}`);
+    await user.clear(search);
+    await user.type(search, "Special issuer");
+    expect(
+      within(history).getByRole("link", { name: "Recipient 81" }),
+    ).toBeInTheDocument();
+    await user.clear(search);
+    expect(
+      within(history).getByRole("link", { name: "Recipient 01" }),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Page 5" }));
+    expect(within(history).getAllByRole("listitem")).toHaveLength(1);
+    expect(
+      within(history).getByRole("link", { name: "Recipient 81" }),
+    ).toBeInTheDocument();
+    await user.click(disclosure);
+    await user.click(screen.getByRole("button", { name: "Save secret" }));
+    await waitFor(() => {
+      expect(fake.client.secrets.update).toHaveBeenCalled();
+    });
+    expect(fake.client.secrets.update.mock.calls[0]?.[0]).toEqual({
+      secretId: secret.id,
+      description: secret.description,
+      grant: [],
+      revoke: [],
+    });
+  });
+
+  it("groups recipients by scope and announces missing history once per group", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(
+      <SecretDialog
+        secret={{ ...secret, agentIds: [ann.id, bob.id, wes.id] }}
+        agents={[ann, bob, wes]}
+        scopes={scopes}
+        onSaved={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: /Grant history/ }));
+    expect(
+      screen.getByRole("region", { name: "Organization" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Web" })).toBeInTheDocument();
+    expect(
+      screen.getAllByText("Some grants have no recorded issuer or date."),
+    ).toHaveLength(2);
+    expect(
+      screen.queryByText("Granted before grants were recorded"),
+    ).not.toBeInTheDocument();
+    await user.click(
+      screen.getByRole("button", { name: "Grant details for Ann" }),
+    );
+    expect(
+      within(
+        screen.getByRole("region", { name: "Grant details for Ann" }),
+      ).getByText("0 recorded grants"),
+    ).toBeInTheDocument();
+  });
+
+  it("opens grant audit and details with the keyboard and returns focus", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(
+      <SecretDialog
+        secret={secret}
+        agents={[ann]}
+        scopes={scopes}
+        onSaved={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+    const history = screen.getByRole("button", { name: /Grant history/ });
+    await user.click(screen.getByLabelText("Description"));
+    await user.tab();
+    history.focus();
+    expect(history).toHaveFocus();
+    await user.keyboard("{Enter}");
+    await waitFor(() => {
+      expect(history).toHaveAttribute("aria-expanded", "true");
+    });
+    const details = screen.getByRole("button", {
+      name: "Grant details for Ann",
+    });
+    details.focus();
+    await user.keyboard("{Enter}");
+    await waitFor(() => {
+      expect(
+        screen.getByRole("region", { name: "Grant details for Ann" }),
+      ).toHaveFocus();
+    });
+    const close = screen.getByRole("button", { name: "Close grant details" });
+    close.focus();
+    await user.keyboard(" ");
+    expect(details).toHaveFocus();
+    history.focus();
+    await user.keyboard(" ");
+    await waitFor(() => {
+      expect(history).toHaveAttribute("aria-expanded", "false");
     });
   });
 

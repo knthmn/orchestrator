@@ -1,13 +1,20 @@
 import { ORPCError } from "@orpc/client";
 import { createTanstackQueryUtils } from "@orpc/tanstack-query";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { chooseOption, ComponentTestingProvider } from "@/components/testUtils";
+import {
+  chooseOption,
+  ComponentTestingProvider,
+  mockElementSize,
+} from "@/components/testUtils";
 import type { ModelConnectionDto } from "@/definitions/modelConnection.defn";
 import type { ModelPoolDto, PoolEntry } from "@/definitions/modelPool.defn";
+import { orpc } from "@/lib/orpc";
+
+mockElementSize();
 
 const fake = vi.hoisted(() => ({
   client: {
@@ -96,13 +103,14 @@ function renderSection() {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
-  return render(
+  const rendered = render(
     <QueryClientProvider client={queryClient}>
       <ComponentTestingProvider>
         <ModelPoolsSection />
       </ComponentTestingProvider>
     </QueryClientProvider>,
   );
+  return { ...rendered, queryClient };
 }
 
 async function row(name: string) {
@@ -123,11 +131,67 @@ beforeEach(() => {
 });
 
 describe("ModelPoolsSection", () => {
+  it.each(["pools", "connections"] as const)(
+    "retains cached pools and creation controls when %s refetch fails",
+    async (resource) => {
+      const user = userEvent.setup();
+      const { queryClient } = renderSection();
+      await row("Strong");
+      const request =
+        resource === "pools" ? api.list : fake.client.modelConnections.list;
+      request.mockRejectedValueOnce(new Error("Refresh unavailable"));
+      await act(async () => {
+        await queryClient.refetchQueries({
+          queryKey:
+            resource === "pools"
+              ? orpc.modelPools.list.queryKey()
+              : orpc.modelConnections.list.queryKey(),
+          exact: true,
+        });
+      });
+
+      const error = await screen.findByText(
+        "The pools could not be refreshed.",
+      );
+      expect(await row("Strong")).toBeVisible();
+      expect(screen.getByText("Claude Sonnet")).toBeVisible();
+      expect(
+        screen.queryByText("The pools could not be loaded."),
+      ).not.toBeInTheDocument();
+      await user.click(
+        screen.getByRole("button", { name: "Model pool actions" }),
+      );
+      const create = await screen.findByRole("menuitem", { name: "New pool" });
+      expect(create).toBeEnabled();
+      await user.click(create);
+      const dialog = await screen.findByRole("dialog", { name: "New pool" });
+      await user.click(
+        within(dialog).getByRole("button", { name: "Add model" }),
+      );
+      const model = within(dialog).getByRole("group", { name: "Model 1" });
+      expect(within(model).getByLabelText("Model")).toHaveTextContent(
+        "Claude Haiku",
+      );
+      await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+
+      const state = error.closest('[role="alert"]');
+      if (!(state instanceof HTMLElement))
+        throw new Error("Missing refresh error");
+      await user.click(within(state).getByRole("button", { name: "Retry" }));
+      await waitFor(() => {
+        expect(
+          screen.queryByText("The pools could not be refreshed."),
+        ).not.toBeInTheDocument();
+      });
+      expect(await row("Strong")).toBeVisible();
+    },
+  );
+
   it("makes an unusable default actionable", async () => {
     const user = userEvent.setup();
     renderSection();
     await user.click(
-      await screen.findByRole("button", { name: "Configure default" }),
+      await screen.findByRole("button", { name: "Edit default pool" }),
     );
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByLabelText("Name")).toHaveValue("Default");
@@ -138,7 +202,7 @@ describe("ModelPoolsSection", () => {
     api.list.mockResolvedValue({ pools: [] });
     renderSection();
     await user.click(
-      await screen.findByRole("button", { name: "Configure default" }),
+      await screen.findByRole("button", { name: "Create default pool" }),
     );
     expect(
       await screen.findByRole("dialog", { name: "New pool" }),
@@ -150,7 +214,7 @@ describe("ModelPoolsSection", () => {
     renderSection();
     await row("Strong");
     expect(
-      screen.queryByRole("button", { name: "Configure default" }),
+      screen.queryByRole("button", { name: "Edit default pool" }),
     ).not.toBeInTheDocument();
   });
 
@@ -158,7 +222,7 @@ describe("ModelPoolsSection", () => {
     renderSection();
 
     const defaultRow = await row("Default");
-    expect(defaultRow).toHaveTextContent("Default");
+    expect(within(defaultRow).getAllByText("Default")).toHaveLength(1);
     expect(defaultRow).toHaveTextContent("No available model");
     expect(defaultRow).toHaveTextContent("No models");
     expect(defaultRow).toHaveTextContent("2");
@@ -169,8 +233,8 @@ describe("ModelPoolsSection", () => {
         .getAllByRole("listitem")
         .map((item) => item.textContent),
     ).toEqual([
-      "Claude SonnetConnection: WorkThinking level: High thinking",
-      "LlamaConnection: Any OpenAI-compatible connectionThinking level: No thinking",
+      "ModelClaude SonnetConnectionWorkThinking levelHigh thinking",
+      "ModelLlamaConnectionAny OpenAI-compatible connectionThinking levelNo thinking",
     ]);
   });
 
@@ -190,17 +254,23 @@ describe("ModelPoolsSection", () => {
     await user.click(within(dialog).getByRole("button", { name: "Add model" }));
     await chooseOption(
       user,
-      within(dialog).getByLabelText("Model 1"),
+      within(
+        within(dialog).getByRole("group", { name: "Model 1" }),
+      ).getByLabelText("Model"),
       "Claude Sonnet",
     );
     await chooseOption(
       user,
-      within(dialog).getByLabelText("Thinking level of model 1"),
+      within(
+        within(dialog).getByRole("group", { name: "Model 1" }),
+      ).getByLabelText("Thinking level"),
       "High thinking",
     );
     await chooseOption(
       user,
-      within(dialog).getByLabelText("Connection of model 2"),
+      within(
+        within(dialog).getByRole("group", { name: "Model 2" }),
+      ).getByLabelText("Connection"),
       "Any OpenAI-compatible connection",
     );
     await user.click(within(dialog).getByRole("button", { name: "Save pool" }));

@@ -1,7 +1,7 @@
 import test, { type Browser, type Page } from "@playwright/test";
 
 import { getOtpFromEmail } from "./mailpit";
-import { modelPoolRow } from "./modelPools";
+import { modelPoolRow, poolEntry } from "./modelPools";
 import { chooseOption } from "./select";
 import { uniqueSuffix } from "./uniqueSuffix";
 import { waitForHydration } from "./waitForHydration";
@@ -56,10 +56,17 @@ export async function useEndpointAsDefaultPool(
   const remove = dialog.getByRole("button", { name: /^Remove model/ });
   while ((await remove.count()) > 0) await remove.first().click();
   await dialog.getByRole("button", { name: "Add model" }).click();
-  await chooseOption(page, dialog.getByLabel("Connection of model 1"), name);
   await chooseOption(
     page,
-    dialog.getByLabel("Model 1", { exact: true }),
+    poolEntry(dialog, 1).getByRole("combobox", {
+      name: "Connection",
+      exact: true,
+    }),
+    name,
+  );
+  await chooseOption(
+    page,
+    poolEntry(dialog, 1).getByRole("combobox", { name: "Model", exact: true }),
     "echo",
   );
   await dialog.getByRole("button", { name: "Save pool" }).click();

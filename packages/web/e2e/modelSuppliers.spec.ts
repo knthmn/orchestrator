@@ -1,7 +1,7 @@
 import test, { type Page } from "@playwright/test";
 
 import { scanForA11yViolations, summarizeViolations } from "./helpers/a11y";
-import { modelPoolRow, openNewPool } from "./helpers/modelPools";
+import { modelPoolRow, openNewPool, poolEntry } from "./helpers/modelPools";
 import { chooseOption } from "./helpers/select";
 import { signIn, uniqueEmail } from "./helpers/signIn";
 
@@ -164,8 +164,17 @@ test.describe("Named model suppliers", () => {
     await openNewPool(page);
     await dialog.getByLabel("Name").fill(poolName);
     await dialog.getByRole("button", { name: "Add model" }).click();
-    await chooseOption(page, dialog.getByLabel("Connection of model 1"), name);
-    await dialog.getByLabel("Model 1", { exact: true }).click();
+    await chooseOption(
+      page,
+      poolEntry(dialog, 1).getByRole("combobox", {
+        name: "Connection",
+        exact: true,
+      }),
+      name,
+    );
+    await poolEntry(dialog, 1)
+      .getByRole("combobox", { name: "Model", exact: true })
+      .click();
     const option = page.getByRole("option").first();
     await expect(option).not.toHaveText("");
     await option.click();

@@ -6,7 +6,7 @@ import {
 } from "../src/server/testFakeEndpoint";
 import { scanForA11yViolations, summarizeViolations } from "./helpers/a11y";
 import { getOtpFromEmail } from "./helpers/mailpit";
-import { modelPoolRow, openNewPool } from "./helpers/modelPools";
+import { modelPoolRow, openNewPool, poolEntry } from "./helpers/modelPools";
 import { chooseOption } from "./helpers/select";
 import { uniqueSuffix } from "./helpers/uniqueSuffix";
 import { waitForHydration } from "./helpers/waitForHydration";
@@ -101,18 +101,40 @@ test.describe("Model providers", () => {
     await openNewPool(page);
     await dialog.getByLabel("Name").fill(poolName);
     await dialog.getByRole("button", { name: "Add model" }).click();
-    await chooseOption(page, dialog.getByLabel("Connection of model 1"), name);
     await chooseOption(
       page,
-      dialog.getByLabel("Model 1", { exact: true }),
+      poolEntry(dialog, 1).getByRole("combobox", {
+        name: "Connection",
+        exact: true,
+      }),
+      name,
+    );
+    await chooseOption(
+      page,
+      poolEntry(dialog, 1).getByRole("combobox", {
+        name: "Model",
+        exact: true,
+      }),
       "qwen",
     );
     await dialog.getByRole("button", { name: "Save pool" }).click();
     await expect(dialog).toBeHidden();
     const poolRow = modelPoolRow(page, poolName);
     await expect(poolRow.getByText("qwen", { exact: true })).toBeVisible();
-    await expect(poolRow).toContainText(`Connection: ${name}`);
-    await expect(poolRow).toContainText("Thinking level: No thinking");
+    await expect(
+      poolRow
+        .getByRole("term")
+        .filter({ hasText: /^Connection$/ })
+        .locator("..")
+        .getByRole("definition"),
+    ).toHaveText(name);
+    await expect(
+      poolRow
+        .getByRole("term")
+        .filter({ hasText: /^Thinking level$/ })
+        .locator("..")
+        .getByRole("definition"),
+    ).toHaveText("No thinking");
 
     const row = page.getByRole("listitem").filter({ hasText: name }).first();
     await row.getByRole("button", { name: `Actions for ${name}` }).click();

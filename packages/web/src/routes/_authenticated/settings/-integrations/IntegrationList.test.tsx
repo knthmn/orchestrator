@@ -1,7 +1,7 @@
 import { ORPCError } from "@orpc/client";
 import { createTanstackQueryUtils } from "@orpc/tanstack-query";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -52,8 +52,16 @@ vi.mock("@tanstack/react-router", () => ({
   }: {
     children: ReactNode;
     to: string;
-    params: { agentId?: string };
-  }) => <a href={to.replace("$agentId", params.agentId ?? "")}>{children}</a>,
+    params: { agentId?: string; scope?: string };
+  }) => (
+    <a
+      href={to
+        .replace("$agentId", params.agentId ?? "")
+        .replace("$scope", params.scope ?? "")}
+    >
+      {children}
+    </a>
+  ),
 }));
 
 const { IntegrationList } = await import("./IntegrationList");
@@ -70,6 +78,7 @@ function renderWithProviders(node: ReactNode) {
   const result = render(wrap(node));
   return {
     ...result,
+    queryClient,
     rerenderNode: (content: ReactNode) => {
       result.rerender(wrap(content));
     },
@@ -163,7 +172,7 @@ const settingsChange: IntegrationConfigChangeDto = {
 };
 
 async function renderWithHistory() {
-  renderWithProviders(
+  const view = renderWithProviders(
     <IntegrationList
       integrations={[{ ...integration, hasConfigChanges: true }]}
       scopes={scopes}
@@ -174,6 +183,7 @@ async function renderWithHistory() {
   await userEvent
     .setup()
     .click(screen.getByRole("button", { name: "Settings changes" }));
+  return view;
 }
 
 mockElementSize();
@@ -194,7 +204,7 @@ describe("IntegrationList", () => {
       "text-attention",
     );
   });
-  it("lists integrations per scope with their credential, handlers and tools", () => {
+  it("summarizes operations and discloses handler addresses and tools on request", async () => {
     renderWithProviders(
       <IntegrationList
         integrations={[integration]}
@@ -207,12 +217,67 @@ describe("IntegrationList", () => {
     expect(team).toHaveTextContent("Fake");
     expect(within(team).getByText("Credential")).toBeVisible();
     expect(within(team).getByText("fake-token")).toBeVisible();
+    expect(team).toHaveTextContent("Last run Not run yet");
+    expect(team).not.toHaveTextContent("https://app.test/api/webhooks/abc");
+    expect(team).not.toHaveTextContent("Post a comment.");
+    await userEvent
+      .setup()
+      .click(within(team).getByRole("button", { name: "Technical details" }));
     expect(team).toHaveTextContent("https://app.test/api/webhooks/abc");
     expect(team).toHaveTextContent("fake_post");
     expect(screen.queryByRole("region", { name: "Organization" })).toBeNull();
     expect(
       screen.queryByRole("table", { name: "Settings changes" }),
     ).toBeNull();
+  });
+
+  it("opens searchable paged ownership records with full references and scope links", async () => {
+    const user = userEvent.setup();
+    const refs = Array.from(
+      { length: 25 },
+      (_, index) => `example/project#${String(index + 101)}`,
+    );
+    renderWithProviders(
+      <IntegrationList
+        integrations={[
+          {
+            ...integration,
+            scopeObjects: refs.map((objectRef) => ({
+              objectRef,
+              ownedAt: new Date("2026-11-07T10:00:00Z"),
+              scope: { id: TEAM_ID, slug: "team", name: "Team" },
+            })),
+          },
+        ]}
+        scopes={scopes}
+        identities={[]}
+        onAction={vi.fn()}
+      />,
+    );
+    await user.click(
+      screen.getByRole("button", { name: "Configuration and ownership" }),
+    );
+    expect(screen.queryByText(refs[24] ?? "")).toBeNull();
+    await user.click(
+      screen.getByText("25 owned objects", { selector: "button" }),
+    );
+    const dialog = within(
+      screen.getByRole("dialog", { name: /^Objects owned by scopes/ }),
+    );
+    expect(dialog.getByRole("link", { name: "Team" })).toHaveAttribute(
+      "href",
+      "/scopes/team",
+    );
+    expect(dialog.getAllByRole("listitem")).toHaveLength(20);
+    await user.click(dialog.getByRole("button", { name: "Next page" }));
+    expect(dialog.getAllByRole("listitem")).toHaveLength(5);
+    expect(dialog.getByText("example/project#125")).toBeVisible();
+    await user.type(
+      dialog.getByLabelText("Search Objects owned by scopes"),
+      "#101",
+    );
+    expect(dialog.getByText("example/project#101")).toBeVisible();
+    expect(dialog.getAllByRole("listitem")).toHaveLength(1);
   });
 
   it("shows history newest first with labels and only links to available agents", async () => {
@@ -385,6 +450,29 @@ describe("IntegrationList", () => {
     ]);
   });
 
+  it("keeps cached history rows and paging focus when a background refresh fails", async () => {
+    fake.client.integrations.configHistory.mockResolvedValue({
+      changes: [settingsChange],
+      nextBeforeId: "change-1",
+    });
+    const view = await renderWithHistory();
+    const cachedRow = await screen.findByRole("row", {
+      name: new RegExp(settingsChange.actor.name),
+    });
+    const pager = await screen.findByRole("button", { name: "Load more" });
+    pager.focus();
+    fake.client.integrations.configHistory.mockRejectedValue(
+      new Error("offline"),
+    );
+    await act(async () => {
+      await view.queryClient.refetchQueries();
+    });
+    expect(await screen.findByRole("button", { name: "Retry" })).toBeVisible();
+    expect(cachedRow).toBeVisible();
+    expect(pager).toHaveFocus();
+    expect(pager).toHaveAttribute("aria-disabled", "true");
+  });
+
   it("shows a retry when the first history page cannot be loaded", async () => {
     fake.client.integrations.configHistory
       .mockRejectedValueOnce(new Error("request failed"))
@@ -426,6 +514,9 @@ describe("IntegrationList", () => {
       />,
     );
     const team = screen.getByRole("region", { name: "Team" });
+    await user.click(
+      within(team).getByRole("button", { name: "Connection and routing" }),
+    );
     expect(within(team).getByText("Signing secret")).toBeVisible();
     expect(within(team).getByText("fake-signing")).toBeVisible();
     expect(team).not.toHaveTextContent("secret_abc");
@@ -491,6 +582,9 @@ describe("IntegrationList", () => {
         onAction={vi.fn()}
       />,
     );
+    await user.click(
+      screen.getByRole("button", { name: "Connection and routing" }),
+    );
     expect(
       screen.getByText(/The service sent a new signing secret on/),
     ).toBeVisible();
@@ -542,6 +636,9 @@ describe("IntegrationList", () => {
       />
     );
     const view = renderWithProviders(row(true));
+    await user.click(
+      screen.getByRole("button", { name: "Connection and routing" }),
+    );
     await user.click(
       screen.getByRole("button", { name: "Reset signing secret of Fake" }),
     );
@@ -599,6 +696,9 @@ describe("IntegrationList", () => {
     );
 
     await user.click(
+      screen.getByRole("button", { name: "Connection and routing" }),
+    );
+    await user.click(
       screen.getByRole("checkbox", {
         name: "Wake the default agent for people not listed under People",
       }),
@@ -613,11 +713,19 @@ describe("IntegrationList", () => {
     expect(people).toHaveTextContent("alex");
     expect(people).toHaveTextContent("Ann");
     await user.click(within(people).getByRole("button", { name: "Remove u1" }));
+    expect(fake.client.integrations.removeIdentity).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Remove account" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+    });
     expect(fake.client.integrations.removeIdentity.mock.calls[0]?.[0]).toEqual({
       kind: "fake",
       externalUserId: "u1",
     });
 
+    await user.click(
+      within(people).getByRole("button", { name: "Link a Fake account" }),
+    );
     await user.click(
       within(people).getByRole("button", { name: "Enter account ID" }),
     );

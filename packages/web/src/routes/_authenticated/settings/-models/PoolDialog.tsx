@@ -7,6 +7,7 @@ import { useId, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -16,6 +17,7 @@ import {
 import { Field, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { OptionSelect } from "@/components/ui/option-select";
+import { SearchableSelect } from "@/components/ui/searchable-select";
 import {
   MODEL_CONNECTION_KINDS,
   MODEL_SUPPLIERS,
@@ -225,109 +227,113 @@ export function PoolDialog({
             </Trans>
           </DialogDescription>
         </DialogHeader>
-        <form
-          id="pool-form"
-          className="space-y-4"
-          noValidate
-          onSubmit={(event) => {
-            event.preventDefault();
-            submit();
-          }}
-        >
-          <Field data-invalid={nameError !== undefined}>
-            <FieldLabel htmlFor={ids.name}>
-              <Trans>Name</Trans>
-            </FieldLabel>
-            <Input
-              ref={nameRef}
-              id={ids.name}
-              value={name}
-              autoComplete="off"
-              aria-invalid={nameError !== undefined}
-              aria-describedby={
-                nameError === undefined ? undefined : ids.nameError
-              }
-              onChange={(event) => {
-                setName(event.target.value);
-                setNameInvalid(false);
-                save.reset();
-              }}
-            />
-            {nameError === undefined ? null : (
-              <FieldError id={ids.nameError}>{nameError}</FieldError>
-            )}
-          </Field>
-          <fieldset
-            className="space-y-1"
-            aria-describedby={
-              entriesError === undefined ? undefined : ids.entriesError
-            }
+        <DialogBody>
+          <form
+            id="pool-form"
+            className="space-y-4"
+            noValidate
+            onSubmit={(event) => {
+              event.preventDefault();
+              submit();
+            }}
           >
-            <legend className="text-sm font-medium">
-              <Trans>Models</Trans>
-            </legend>
-            {usable.length === 0 ? (
-              <p className="text-sm text-muted-foreground">
-                <Trans>
-                  No connection has a model yet. Add a connection under Model
-                  providers first.
-                </Trans>
-              </p>
-            ) : (
-              <ul className="divide-y">
-                {entries.map((entry, index) => (
-                  <EntryRow
-                    key={entry.key}
-                    index={index}
-                    entry={entry}
-                    connections={usable}
-                    onChange={(next) => {
-                      change(
-                        entries.map((item) =>
-                          item.key === entry.key
-                            ? { ...next, key: item.key }
-                            : item,
-                        ),
-                      );
-                    }}
-                    onRemove={() => {
-                      change(entries.filter((item) => item.key !== entry.key));
-                    }}
-                  />
-                ))}
-              </ul>
-            )}
-            {entriesError === undefined ? null : (
-              <p
-                id={ids.entriesError}
-                role="alert"
-                className="text-sm text-destructive"
-              >
-                {entriesError}
-              </p>
-            )}
-            {first === undefined ||
-            entries.length >= POOL_ENTRIES_MAX ? null : (
-              <Button
-                ref={addRef}
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => {
-                  change([...entries, keyed(first)]);
+            <Field data-invalid={nameError !== undefined}>
+              <FieldLabel htmlFor={ids.name}>
+                <Trans>Name</Trans>
+              </FieldLabel>
+              <Input
+                ref={nameRef}
+                id={ids.name}
+                value={name}
+                autoComplete="off"
+                aria-invalid={nameError !== undefined}
+                aria-describedby={
+                  nameError === undefined ? undefined : ids.nameError
+                }
+                onChange={(event) => {
+                  setName(event.target.value);
+                  setNameInvalid(false);
+                  save.reset();
                 }}
-              >
-                <PlusIcon aria-hidden />
-                <Trans>Add model</Trans>
-              </Button>
-            )}
-          </fieldset>
-        </form>
-        {otherError === undefined ? null : (
-          <p role="alert" className="text-sm text-destructive">
-            {otherError}
-          </p>
-        )}
+              />
+              {nameError === undefined ? null : (
+                <FieldError id={ids.nameError}>{nameError}</FieldError>
+              )}
+            </Field>
+            <fieldset
+              className="space-y-1"
+              aria-describedby={
+                entriesError === undefined ? undefined : ids.entriesError
+              }
+            >
+              <legend className="text-sm font-medium">
+                <Trans>Models</Trans>
+              </legend>
+              {usable.length === 0 ? (
+                <p className="text-sm text-muted-foreground">
+                  <Trans>
+                    No connection has a model yet. Add a connection under Model
+                    providers first.
+                  </Trans>
+                </p>
+              ) : (
+                <ul className="divide-y">
+                  {entries.map((entry, index) => (
+                    <EntryRow
+                      key={entry.key}
+                      index={index}
+                      entry={entry}
+                      connections={usable}
+                      onChange={(next) => {
+                        change(
+                          entries.map((item) =>
+                            item.key === entry.key
+                              ? { ...next, key: item.key }
+                              : item,
+                          ),
+                        );
+                      }}
+                      onRemove={() => {
+                        change(
+                          entries.filter((item) => item.key !== entry.key),
+                        );
+                      }}
+                    />
+                  ))}
+                </ul>
+              )}
+              {entriesError === undefined ? null : (
+                <p
+                  id={ids.entriesError}
+                  role="alert"
+                  className="text-sm text-destructive"
+                >
+                  {entriesError}
+                </p>
+              )}
+              {first === undefined ||
+              entries.length >= POOL_ENTRIES_MAX ? null : (
+                <Button
+                  ref={addRef}
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    change([...entries, keyed(first)]);
+                  }}
+                >
+                  <PlusIcon aria-hidden />
+                  <Trans>Add model</Trans>
+                </Button>
+              )}
+            </fieldset>
+          </form>
+          {otherError === undefined ? null : (
+            <p role="alert" className="text-sm text-destructive">
+              {otherError}
+            </p>
+          )}
+        </DialogBody>
         <DialogFooter>
           <Button variant="outline" disabled={save.isPending} onClick={onClose}>
             <Trans>Cancel</Trans>
@@ -357,6 +363,9 @@ function EntryRow({
   const { t } = useLingui();
   const { targetName, thinkingLevelName } = usePoolEntryLabels(connections);
   const position = index + 1;
+  const connectionId = useId();
+  const modelId = useId();
+  const levelId = useId();
   const models = modelsOf(connections, entry.target);
   const model = models.find((item) => item.id === entry.modelId);
   const targetOptions = [
@@ -391,66 +400,93 @@ function EntryRow({
   ).map((level) => ({ value: level, label: thinkingLevelName(level) }));
 
   return (
-    <li className="flex items-start gap-2 py-3">
-      <div className="grid min-w-0 flex-1 grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_8rem]">
-        <OptionSelect
-          aria-label={t`Connection of model ${position}`}
-          value={current}
-          options={targetOptions}
-          onValueChange={(value) => {
-            const target = parseTarget(value);
-            if (target === undefined) return;
-            const nextModels = modelsOf(connections, target);
-            const kept = nextModels.find((item) => item.id === entry.modelId);
-            const nextModel = kept ?? nextModels[0];
-            if (nextModel === undefined) return;
-            onChange({
-              target,
-              modelId: nextModel.id,
-              thinkingLevel: nextModel.thinkingLevels.includes(
-                entry.thinkingLevel,
-              )
-                ? entry.thinkingLevel
-                : (nextModel.thinkingLevels[0] ?? "off"),
-            });
-          }}
-        />
-        <OptionSelect
-          aria-label={t`Model ${position}`}
-          value={entry.modelId}
-          options={modelOptions}
-          onValueChange={(value) => {
-            const nextModel = models.find((item) => item.id === value);
-            if (nextModel === undefined) return;
-            onChange({
-              ...entry,
-              modelId: nextModel.id,
-              thinkingLevel: nextModel.thinkingLevels.includes(
-                entry.thinkingLevel,
-              )
-                ? entry.thinkingLevel
-                : (nextModel.thinkingLevels[0] ?? "off"),
-            });
-          }}
-        />
-        <OptionSelect
-          aria-label={t`Thinking level of model ${position}`}
-          value={entry.thinkingLevel}
-          options={levelOptions}
-          onValueChange={(value) => {
-            onChange({ ...entry, thinkingLevel: value });
-          }}
-        />
-      </div>
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon"
-        aria-label={t`Remove model ${position}`}
-        onClick={onRemove}
-      >
-        <XIcon aria-hidden />
-      </Button>
+    <li className="relative py-4 pe-10">
+      <fieldset className="min-w-0">
+        <legend className="mb-3 text-sm font-medium">
+          <Trans>Model {position}</Trans>
+        </legend>
+        <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
+          <Field className="sm:col-span-2">
+            <FieldLabel htmlFor={connectionId}>
+              <Trans>Connection</Trans>
+            </FieldLabel>
+            <SearchableSelect
+              id={connectionId}
+              label={t`Connection of model ${position}`}
+              value={current}
+              options={targetOptions}
+              onValueChange={(value) => {
+                if (value === null) return;
+                const target = parseTarget(value);
+                if (target === undefined) return;
+                const nextModels = modelsOf(connections, target);
+                const kept = nextModels.find(
+                  (item) => item.id === entry.modelId,
+                );
+                const nextModel = kept ?? nextModels[0];
+                if (nextModel === undefined) return;
+                onChange({
+                  target,
+                  modelId: nextModel.id,
+                  thinkingLevel: nextModel.thinkingLevels.includes(
+                    entry.thinkingLevel,
+                  )
+                    ? entry.thinkingLevel
+                    : (nextModel.thinkingLevels[0] ?? "off"),
+                });
+              }}
+            />
+          </Field>
+          <Field>
+            <FieldLabel htmlFor={modelId}>
+              <Trans>Model</Trans>
+            </FieldLabel>
+            <SearchableSelect
+              id={modelId}
+              label={t`Model ${position}`}
+              value={entry.modelId}
+              options={modelOptions}
+              onValueChange={(value) => {
+                const nextModel = models.find((item) => item.id === value);
+                if (nextModel === undefined) return;
+                onChange({
+                  ...entry,
+                  modelId: nextModel.id,
+                  thinkingLevel: nextModel.thinkingLevels.includes(
+                    entry.thinkingLevel,
+                  )
+                    ? entry.thinkingLevel
+                    : (nextModel.thinkingLevels[0] ?? "off"),
+                });
+              }}
+            />
+          </Field>
+          <Field>
+            <FieldLabel htmlFor={levelId}>
+              <Trans>Thinking level</Trans>
+            </FieldLabel>
+            <OptionSelect
+              id={levelId}
+              aria-label={t`Thinking level of model ${position}`}
+              value={entry.thinkingLevel}
+              options={levelOptions}
+              onValueChange={(value) => {
+                onChange({ ...entry, thinkingLevel: value });
+              }}
+            />
+          </Field>
+        </div>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          className="absolute end-0 top-3"
+          aria-label={t`Remove model ${position}`}
+          onClick={onRemove}
+        >
+          <XIcon aria-hidden />
+        </Button>
+      </fieldset>
     </li>
   );
 }

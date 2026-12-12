@@ -3,6 +3,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 
 import {
   AlertDialog,
+  AlertDialogBody,
   AlertDialogCancel,
   AlertDialogContent,
   AlertDialogDescription,
@@ -57,6 +58,8 @@ export function DeleteSecretDialog({
               <Trans>Delete the value of {key}?</Trans>
             )}
           </AlertDialogTitle>
+        </AlertDialogHeader>
+        <AlertDialogBody>
           <AlertDialogDescription>
             {what === "secret" ? (
               <Trans>
@@ -70,15 +73,15 @@ export function DeleteSecretDialog({
               </Trans>
             )}
           </AlertDialogDescription>
-        </AlertDialogHeader>
-        {mutation.isError ? (
-          <p role="alert" className="text-sm text-destructive">
-            <Trans>It could not be deleted. Try again.</Trans>
-          </p>
-        ) : null}
+          {mutation.isError ? (
+            <p role="alert" className="text-sm text-destructive">
+              <Trans>It could not be deleted. Try again.</Trans>
+            </p>
+          ) : null}
+        </AlertDialogBody>
         <AlertDialogFooter>
           <AlertDialogCancel>
-            <Trans>Keep it</Trans>
+            <Trans>Cancel</Trans>
           </AlertDialogCancel>
           <Button
             variant="destructive"

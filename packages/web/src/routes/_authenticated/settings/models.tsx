@@ -8,6 +8,7 @@ import type { BreadcrumbRendererProps } from "@/components/page/Breadcrumbs";
 import {
   EmptyState,
   ErrorState,
+  InlineError,
   SkeletonRows,
 } from "@/components/page/ListStates";
 import { PageHeader } from "@/components/page/Page";
@@ -71,7 +72,7 @@ function ModelSettingsPage() {
   );
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-8">
       <PageHeader
         title={<Trans>Model providers</Trans>}
         actions={
@@ -83,7 +84,11 @@ function ModelSettingsPage() {
           />
         }
       />
-      <Section title={<Trans>Connections</Trans>} count={connections.length}>
+      <Section
+        className="pt-0"
+        title={<Trans>Connections</Trans>}
+        count={connections.length}
+      >
         <p role="status" className="sr-only">
           {notice}
         </p>
@@ -94,9 +99,18 @@ function ModelSettingsPage() {
         ) ? (
           <ClaudeCodeMissing />
         ) : null}
+        {list.isError && list.data !== undefined ? (
+          <InlineError
+            message={<Trans>The connections could not be refreshed.</Trans>}
+            onRetry={() => {
+              void list.refetch();
+            }}
+            isRetrying={list.isFetching}
+          />
+        ) : null}
         {list.isPending ? (
-          <SkeletonRows label={t`Loading connections…`} />
-        ) : list.isError ? (
+          <SkeletonRows variant="prose" label={t`Loading connections…`} />
+        ) : list.isError && list.data === undefined ? (
           <ErrorState
             message={<Trans>The connections could not be loaded.</Trans>}
             onRetry={() => {
@@ -117,10 +131,14 @@ function ModelSettingsPage() {
         ) : (
           <>
             {quotas.isPending ? (
-              <SkeletonRows rows={1} label={t`Loading quotas…`} />
+              <SkeletonRows
+                variant="prose"
+                rows={1}
+                label={t`Loading quotas…`}
+              />
             ) : null}
             {quotas.isError ? (
-              <ErrorState
+              <InlineError
                 message={<Trans>The quotas could not be loaded.</Trans>}
                 onRetry={() => {
                   void quotas.refetch();

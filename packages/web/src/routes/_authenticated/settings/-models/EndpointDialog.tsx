@@ -18,6 +18,7 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -278,21 +279,21 @@ export function EndpointDialog({
   const watchedModels = useWatch({ control: form.control, name: "models" });
   const listedIds = new Set(watchedModels.map((model) => model.id.trim()));
 
+  const close = () => {
+    if (isDirty && !window.confirm(t`Discard your changes to this endpoint?`)) {
+      return;
+    }
+    onClose();
+  };
+
   return (
     <Dialog
       open
       onOpenChange={(open) => {
-        if (open) return;
-        if (
-          isDirty &&
-          !window.confirm(t`Discard your changes to this endpoint?`)
-        ) {
-          return;
-        }
-        onClose();
+        if (!open) close();
       }}
     >
-      <DialogContent className="max-h-[calc(100svh-2rem)] overflow-y-auto sm:max-w-2xl">
+      <DialogContent className="sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle>
             {connection === undefined ? (
@@ -309,150 +310,157 @@ export function EndpointDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <form
-          id="endpoint-form"
-          className="space-y-6"
-          noValidate
-          onSubmit={(event) => {
-            void form.handleSubmit((values) => {
-              save.mutate({
-                name: values.name.trim(),
-                capacityWeight: Number(values.capacityWeight),
-                ...draft(values),
-              });
-            })(event);
-          }}
-        >
-          <InputFormField
-            control={form.control}
-            name="name"
-            label={t`Name`}
-            autoComplete="off"
-          />
-          <InputFormField
-            control={form.control}
-            name="capacityWeight"
-            label={t`Capacity weight`}
-            type="number"
-            inputMode="decimal"
-            description={t`Relative capacity. A weight of 5 handles about five times the active-agent load of a weight of 1.`}
-          />
-          <InputFormField
-            control={form.control}
-            name="baseUrl"
-            label={t`Base URL`}
-            type="url"
-            autoComplete="off"
-            placeholder="http://192.168.1.10:11434/v1"
-            description={t`The address that /chat/completions and /models are relative to, usually ending in /v1.`}
-          />
-          <InputFormField
-            control={form.control}
-            name="key"
-            label={t`API key (optional)`}
-            type="password"
-            autoComplete="new-password"
-            description={
-              keyStored
-                ? t`A key is stored. Leave this empty to keep it. The key goes only to the origin of the saved base URL; saving another origin removes it unless you enter it again.`
-                : keyUnreadable
-                  ? t`The stored key can no longer be read. Enter the key again.`
-                  : t`Without a key, the server sends the placeholder key "${placeholderKey}".`
-            }
-          />
-          {keyStored ? (
-            <Controller
-              control={form.control}
-              name="clearKey"
-              render={({ field }) => (
-                <Field orientation="horizontal">
-                  <Checkbox
-                    id="endpoint-clear-key"
-                    checked={field.value}
-                    onCheckedChange={field.onChange}
-                  />
-                  <FieldLabel htmlFor="endpoint-clear-key">
-                    <Trans>Remove the stored key</Trans>
-                  </FieldLabel>
-                </Field>
-              )}
-            />
-          ) : null}
-
-          <FieldSet>
-            <FieldLegend>
-              <Trans>Models</Trans>
-            </FieldLegend>
-            <div className="flex flex-wrap gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                isPending={load.isPending}
-                onClick={() => {
-                  void loadModels();
-                }}
-              >
-                <Trans>Load models</Trans>
-              </Button>
-              <Button
-                ref={addModelRef}
-                type="button"
-                variant="outline"
-                onClick={() => {
-                  models.append(newRow(""));
-                }}
-              >
-                <PlusIcon aria-hidden />
-                <Trans>Add model</Trans>
-              </Button>
-            </div>
-            <LoadedModels
-              result={load.data}
-              listed={listedIds}
-              onAdd={(id) => {
-                models.append(newRow(id));
-              }}
-            />
-            {models.fields.map((field, index) => (
-              <ModelFields
-                key={field.id}
-                control={form.control}
-                index={index}
-                onRemove={() => {
-                  models.remove(index);
-                  addModelRef.current?.focus();
-                }}
-              />
-            ))}
-            {(form.formState.errors.models?.root?.message ??
-            form.formState.errors.models?.message) ? (
-              <FieldError>
-                {form.formState.errors.models.root?.message ??
-                  form.formState.errors.models.message}
-              </FieldError>
-            ) : null}
-          </FieldSet>
-
-          {form.formState.errors.root?.message === undefined ? null : (
-            <p role="alert" className="text-sm text-destructive">
-              {form.formState.errors.root.message}
-            </p>
-          )}
-          <TestResult result={test.data} />
-        </form>
-
-        <DialogFooter>
-          <Button
-            type="button"
-            variant="outline"
-            isPending={test.isPending}
-            onClick={() => {
+        <DialogBody>
+          <form
+            id="endpoint-form"
+            className="space-y-6"
+            noValidate
+            onSubmit={(event) => {
               void form.handleSubmit((values) => {
-                test.mutate(draft(values));
-              })();
+                save.mutate({
+                  name: values.name.trim(),
+                  capacityWeight: Number(values.capacityWeight),
+                  ...draft(values),
+                });
+              })(event);
             }}
           >
-            <Trans>Test endpoint</Trans>
+            <InputFormField
+              control={form.control}
+              name="name"
+              label={t`Name`}
+              autoComplete="off"
+            />
+            <InputFormField
+              control={form.control}
+              name="capacityWeight"
+              label={t`Capacity weight`}
+              type="number"
+              inputMode="decimal"
+              description={t`Relative capacity. A weight of 5 handles about five times the active-agent load of a weight of 1.`}
+            />
+            <InputFormField
+              control={form.control}
+              name="baseUrl"
+              label={t`Base URL`}
+              type="url"
+              autoComplete="off"
+              placeholder="http://192.168.1.10:11434/v1"
+              description={t`The address that /chat/completions and /models are relative to, usually ending in /v1.`}
+            />
+            <InputFormField
+              control={form.control}
+              name="key"
+              label={t`API key (optional)`}
+              type="password"
+              autoComplete="new-password"
+              description={
+                keyStored
+                  ? t`A key is stored. Leave this empty to keep it. The key goes only to the origin of the saved base URL; saving another origin removes it unless you enter it again.`
+                  : keyUnreadable
+                    ? t`The stored key can no longer be read. Enter the key again.`
+                    : t`Without a key, the server sends the placeholder key "${placeholderKey}".`
+              }
+            />
+            {keyStored ? (
+              <Controller
+                control={form.control}
+                name="clearKey"
+                render={({ field }) => (
+                  <Field orientation="horizontal">
+                    <Checkbox
+                      id="endpoint-clear-key"
+                      checked={field.value}
+                      onCheckedChange={field.onChange}
+                    />
+                    <FieldLabel htmlFor="endpoint-clear-key">
+                      <Trans>Remove the stored key</Trans>
+                    </FieldLabel>
+                  </Field>
+                )}
+              />
+            ) : null}
+
+            <FieldSet>
+              <FieldLegend>
+                <Trans>Models</Trans>
+              </FieldLegend>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  isPending={load.isPending}
+                  onClick={() => {
+                    void loadModels();
+                  }}
+                >
+                  <Trans>Load models</Trans>
+                </Button>
+                <Button
+                  ref={addModelRef}
+                  type="button"
+                  variant="ghost"
+                  onClick={() => {
+                    models.append(newRow(""));
+                  }}
+                >
+                  <PlusIcon aria-hidden />
+                  <Trans>Add model</Trans>
+                </Button>
+              </div>
+              <LoadedModels
+                result={load.data}
+                listed={listedIds}
+                onAdd={(id) => {
+                  models.append(newRow(id));
+                }}
+              />
+              {models.fields.map((field, index) => (
+                <ModelFields
+                  key={field.id}
+                  control={form.control}
+                  index={index}
+                  onRemove={() => {
+                    models.remove(index);
+                    addModelRef.current?.focus();
+                  }}
+                />
+              ))}
+              {(form.formState.errors.models?.root?.message ??
+              form.formState.errors.models?.message) ? (
+                <FieldError>
+                  {form.formState.errors.models.root?.message ??
+                    form.formState.errors.models.message}
+                </FieldError>
+              ) : null}
+            </FieldSet>
+
+            {form.formState.errors.root?.message === undefined ? null : (
+              <p role="alert" className="text-sm text-destructive">
+                {form.formState.errors.root.message}
+              </p>
+            )}
+            <div className="space-y-3 border-t pt-4">
+              <Button
+                type="button"
+                variant="ghost"
+                isPending={test.isPending}
+                onClick={() => {
+                  void form.handleSubmit((values) => {
+                    test.mutate(draft(values));
+                  })();
+                }}
+              >
+                <Trans>Test endpoint</Trans>
+              </Button>
+              <TestResult result={test.data} />
+            </div>
+          </form>
+        </DialogBody>
+
+        <DialogFooter>
+          <Button type="button" variant="outline" onClick={close}>
+            <Trans>Cancel</Trans>
           </Button>
           <Button type="submit" form="endpoint-form" isPending={save.isPending}>
             <Trans>Save endpoint</Trans>
@@ -508,18 +516,18 @@ function LoadedModels({
       </p>
       <ul className="flex flex-wrap gap-2">
         {available.map((id) => (
-          <li key={id}>
+          <li key={id} className="max-w-full min-w-0">
             <Button
               type="button"
               size="sm"
               variant="secondary"
-              className="max-w-full"
+              className="h-auto max-w-full py-1.5 whitespace-normal"
               onClick={() => {
                 onAdd(id);
               }}
             >
               <PlusIcon aria-hidden />
-              <span className="truncate">{id}</span>
+              <span className="min-w-0 break-all">{id}</span>
             </Button>
           </li>
         ))}
@@ -543,15 +551,15 @@ function ModelFields({
   const position = index + 1;
 
   return (
-    <fieldset className="relative space-y-4 rounded-lg border p-4">
-      <legend className="float-left text-sm font-medium">
+    <fieldset className="relative min-w-0 space-y-4 border-t pt-4">
+      <legend className="float-left pe-10 text-sm font-medium">
         <Trans>Model {position}</Trans>
       </legend>
       <Button
         type="button"
         size="icon-sm"
         variant="ghost"
-        className="absolute end-2 top-2"
+        className="absolute end-0 top-3"
         aria-label={t`Remove model ${position}`}
         onClick={onRemove}
       >

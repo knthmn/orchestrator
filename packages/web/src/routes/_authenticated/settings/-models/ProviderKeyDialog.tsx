@@ -8,6 +8,7 @@ import * as z from "zod";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -120,18 +121,21 @@ export function ProviderKeyDialog({
   );
   const test = useMutation(orpc.modelConnections.test.mutationOptions());
 
+  const close = () => {
+    if (
+      isDirty &&
+      !window.confirm(t`Discard your changes to this connection?`)
+    ) {
+      return;
+    }
+    onClose();
+  };
+
   return (
     <Dialog
       open
       onOpenChange={(open) => {
-        if (open) return;
-        if (
-          isDirty &&
-          !window.confirm(t`Discard your changes to this connection?`)
-        ) {
-          return;
-        }
-        onClose();
+        if (!open) close();
       }}
     >
       <DialogContent className="sm:max-w-lg">
@@ -144,73 +148,80 @@ export function ProviderKeyDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <form
-          id="provider-key-form"
-          className="space-y-6"
-          noValidate
-          onSubmit={(event) => {
-            void form.handleSubmit((values) => {
-              if (save.isPending) return;
-              const key = values.key.trim();
-              save.mutate({
-                ...(connection === undefined ? {} : { id: connection.id }),
-                kind,
-                name: values.name.trim(),
-                capacityWeight: Number(values.capacityWeight),
-                ...(key === "" ? {} : { key }),
-              });
-            })(event);
-          }}
-        >
-          <InputFormField
-            control={form.control}
-            name="name"
-            label={t`Name`}
-            autoComplete="off"
-          />
-          <InputFormField
-            control={form.control}
-            name="capacityWeight"
-            label={t`Capacity weight`}
-            type="number"
-            inputMode="decimal"
-            description={t`Relative capacity. A weight of 5 handles about five times the active-agent load of a weight of 1.`}
-          />
-          <InputFormField
-            control={form.control}
-            name="key"
-            label={t`API key`}
-            type="password"
-            autoComplete="new-password"
-            description={
-              keyStored
-                ? t`A key is stored. Leave this empty to keep it.`
-                : connection?.status === "credentialUnreadable"
-                  ? t`The stored key can no longer be read. Enter the key again.`
-                  : undefined
-            }
-          />
-          {form.formState.errors.root?.message === undefined ? null : (
-            <p role="alert" className="text-sm text-destructive">
-              {form.formState.errors.root.message}
-            </p>
-          )}
-          {connection === undefined ? null : <TestResult result={test.data} />}
-        </form>
+        <DialogBody>
+          <form
+            id="provider-key-form"
+            className="space-y-6"
+            noValidate
+            onSubmit={(event) => {
+              void form.handleSubmit((values) => {
+                if (save.isPending) return;
+                const key = values.key.trim();
+                save.mutate({
+                  ...(connection === undefined ? {} : { id: connection.id }),
+                  kind,
+                  name: values.name.trim(),
+                  capacityWeight: Number(values.capacityWeight),
+                  ...(key === "" ? {} : { key }),
+                });
+              })(event);
+            }}
+          >
+            <InputFormField
+              control={form.control}
+              name="name"
+              label={t`Name`}
+              autoComplete="off"
+            />
+            <InputFormField
+              control={form.control}
+              name="capacityWeight"
+              label={t`Capacity weight`}
+              type="number"
+              inputMode="decimal"
+              description={t`Relative capacity. A weight of 5 handles about five times the active-agent load of a weight of 1.`}
+            />
+            <InputFormField
+              control={form.control}
+              name="key"
+              label={t`API key`}
+              type="password"
+              autoComplete="new-password"
+              description={
+                keyStored
+                  ? t`A key is stored. Leave this empty to keep it.`
+                  : connection?.status === "credentialUnreadable"
+                    ? t`The stored key can no longer be read. Enter the key again.`
+                    : undefined
+              }
+            />
+            {form.formState.errors.root?.message === undefined ? null : (
+              <p role="alert" className="text-sm text-destructive">
+                {form.formState.errors.root.message}
+              </p>
+            )}
+            {connection === undefined ? null : (
+              <div className="space-y-3 border-t pt-4">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  isPending={test.isPending}
+                  onClick={() => {
+                    test.mutate({ id: connection.id });
+                  }}
+                >
+                  <Trans>Test connection</Trans>
+                </Button>
+                <TestResult result={test.data} />
+              </div>
+            )}
+          </form>
+        </DialogBody>
 
         <DialogFooter>
-          {connection === undefined ? null : (
-            <Button
-              type="button"
-              variant="outline"
-              isPending={test.isPending}
-              onClick={() => {
-                test.mutate({ id: connection.id });
-              }}
-            >
-              <Trans>Test connection</Trans>
-            </Button>
-          )}
+          <Button type="button" variant="outline" onClick={close}>
+            <Trans>Cancel</Trans>
+          </Button>
           <Button
             type="submit"
             form="provider-key-form"

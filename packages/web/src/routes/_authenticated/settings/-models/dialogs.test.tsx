@@ -86,6 +86,38 @@ beforeEach(() => {
 });
 
 describe("EndpointDialog", () => {
+  it("keeps endpoint actions outside the scrolling form", () => {
+    renderWithProviders(
+      <EndpointDialog connection={endpoint} onClose={vi.fn()} />,
+    );
+    const body = screen
+      .getByLabelText("Name")
+      .closest('[data-slot="dialog-body"]');
+    expect(body).not.toBeNull();
+    expect(body).toContainElement(
+      screen.getByRole("button", { name: "Test endpoint" }),
+    );
+    expect(body).not.toContainElement(
+      screen.getByRole("button", { name: "Save endpoint" }),
+    );
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeVisible();
+  });
+
+  it("keeps unsaved endpoint edits when Cancel is declined", async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    renderWithProviders(
+      <EndpointDialog connection={endpoint} onClose={onClose} />,
+    );
+    await user.type(screen.getByLabelText("Name"), " changed");
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(confirm).toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByLabelText("Name")).toHaveValue("Local changed");
+    confirm.mockRestore();
+  });
+
   it("adds a loaded model and saves the endpoint without a key", async () => {
     const user = userEvent.setup();
     const onClose = vi.fn();
