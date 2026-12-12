@@ -32,17 +32,17 @@ The Subagents panel shows each helper's model input and output tokens and its sh
 
 The app opens on Agents. The table refreshes every 5 seconds and shows 25 agents per page.
 
-| Column   | Shows                                                                                       |
-| -------- | ------------------------------------------------------------------------------------------- |
-| Agent    | Linked name, role, avatar and the start of the attention reason                             |
-| Scope    | Linked scope and Manager or Default agent markers where applicable                          |
-| State    | Needs attention, Working, Failed, Idle or Archived, and the machine state                   |
-| Tags | Current agent tags |
-| Created by | Linked creator, when known |
-| Pool     | The agent's model pool                                                                      |
-| Last run | The latest run's start while working, otherwise its end, or Never; hover for the exact time |
-| Memory   | Used and total memory while the machine is on                                               |
-| CPU      | CPU use while the machine is on                                                             |
+| Column     | Shows                                                                                       |
+| ---------- | ------------------------------------------------------------------------------------------- |
+| Agent      | Linked name, role, avatar and the start of the attention reason                             |
+| Scope      | Linked scope and Manager or Default agent markers where applicable                          |
+| State      | Needs attention, Working, Failed, Idle or Archived, and the machine state                   |
+| Tags       | Current agent tags                                                                          |
+| Created by | Linked creator, when known                                                                  |
+| Pool       | The agent's model pool                                                                      |
+| Last run   | The latest run's start while working, otherwise its end, or Never; hover for the exact time |
+| Memory     | Used and total memory while the machine is on                                               |
+| CPU        | CPU use while the machine is on                                                             |
 
 - **Order:** last run, newest first by default, with Never last. Every column sorts. Live values update in place without moving rows or changing filter membership. Re-sort applies the latest order and membership, keeping the current page, or the last available page if the result shrinks. Changing a filter, sort or page also refreshes the order.
 - **Filters:** search matches name, role and tags. Kind, Tag and Created by accept multiple values. Scope includes child scopes. State accepts several values, with counts; Needs attention can overlap Working or Failed. Last run accepts a preset, custom date/time range or Never ran. Archived agents are hidden unless selected.
