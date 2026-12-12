@@ -88,7 +88,7 @@ const lead: AgentDto = {
   createdByAgentId: null,
   tags: [],
   role: "",
-  icon: "general",
+  kind: "general",
   instructions: "",
   poolId: POOL_IDS.medium,
   viewLevel: "team",

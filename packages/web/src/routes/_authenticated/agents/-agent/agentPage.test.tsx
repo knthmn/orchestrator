@@ -110,7 +110,7 @@ const agent: AgentDto = {
   createdByAgentId: null,
   tags: [],
   role: "Builds the web app",
-  icon: "general",
+  kind: "general",
   instructions: "Run the tests.",
   poolId: POOL_IDS.medium,
   viewLevel: "team",

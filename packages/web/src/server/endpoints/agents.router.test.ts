@@ -70,7 +70,7 @@ describe("agents router", () => {
   });
 
   it("replaces normalized tags and combines renamed tags across active and archived agents", async () => {
-    const input = { role: "", instructions: "", tier: "small" } as const;
+    const input = { role: "", instructions: "" } as const;
     const first = await call(
       router.create,
       { ...input, name: "First", tags: [" Old ", "old", "new"] },

@@ -1,9 +1,9 @@
 import { useLingui } from "@lingui/react/macro";
 
-import type { AgentIcon } from "@/definitions/agent.defn";
+import type { AgentKind } from "@/definitions/agent.defn";
 
-export function useAgentIconLabels(): Record<
-  AgentIcon,
+export function useAgentKindLabels(): Record<
+  AgentKind,
   { label: string; meaning: string }
 > {
   const { t } = useLingui();

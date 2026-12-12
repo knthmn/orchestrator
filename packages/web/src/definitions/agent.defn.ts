@@ -46,7 +46,7 @@ export function matchesAgentRef(
 
 const oneLine = /^[^\r\n]*$/;
 
-export const AGENT_ICONS = {
+export const AGENT_KINDS = {
   lead: "Sets direction across teams or projects",
   coordinate: "Plans and routes work between agents",
   plan: "Breaks work into tasks and specs",
@@ -75,13 +75,13 @@ export const AGENT_ICONS = {
   general: "Fits no other meaning",
 } as const;
 
-export const AgentIcon = z.enum(
-  Object.keys(AGENT_ICONS) as [
-    keyof typeof AGENT_ICONS,
-    ...(keyof typeof AGENT_ICONS)[],
+export const AgentKind = z.enum(
+  Object.keys(AGENT_KINDS) as [
+    keyof typeof AGENT_KINDS,
+    ...(keyof typeof AGENT_KINDS)[],
   ],
 );
-export type AgentIcon = z.infer<typeof AgentIcon>;
+export type AgentKind = z.infer<typeof AgentKind>;
 
 const AgentName = z
   .string()
@@ -97,7 +97,7 @@ export const AgentDto = z.object({
   address: z.string(),
   name: z.string(),
   role: z.string(),
-  icon: AgentIcon,
+  kind: AgentKind,
   tags: z.array(z.string()),
   createdByAgentId: AgentId.nullable(),
   instructions: z.string(),
@@ -146,7 +146,7 @@ export type AgentResetMachineInput = z.infer<typeof AgentResetMachineInput>;
 export const AgentCreateInput = z.object({
   name: AgentName,
   role: AgentRole,
-  icon: AgentIcon.optional(),
+  kind: AgentKind.optional(),
   tags: AgentTags.optional(),
   instructions: AgentInstructions,
   poolId: ModelPoolId.optional(),
@@ -158,7 +158,7 @@ export type AgentCreateInput = z.infer<typeof AgentCreateInput>;
 export const AgentUpdateInput = AgentRef.extend({
   name: AgentName.optional(),
   role: AgentRole.optional(),
-  icon: AgentIcon.optional(),
+  kind: AgentKind.optional(),
   tags: AgentTags.optional(),
   instructions: AgentInstructions.optional(),
   poolId: ModelPoolId.optional(),

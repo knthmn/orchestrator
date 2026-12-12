@@ -77,7 +77,7 @@ function agent(id: string, name: string, scopeId = ROOT_ID): AgentDto {
     createdByAgentId: null,
     tags: [],
     role: "",
-    icon: "general",
+    kind: "general",
     instructions: "",
     poolId: POOL_IDS.medium,
     viewLevel: "team",

@@ -81,7 +81,7 @@ export function addressCandidates(id: string): string[] {
 const SEED_AGENT = {
   name: "Lead",
   role: "Team lead",
-  icon: "lead",
+  kind: "lead",
   instructions: [
     "You lead a team of AI agents that work for the user.",
     "Plan the work, split it into pieces, and give each piece to the agent that fits it best.",
@@ -273,7 +273,7 @@ export class AgentService {
               address,
               name: input.name,
               role: input.role,
-              ...(input.icon === undefined ? {} : { icon: input.icon }),
+              ...(input.kind === undefined ? {} : { kind: input.kind }),
               tags: AgentTags.parse(input.tags ?? []),
               createdByAgentId:
                 options.actor?.kind === "agent" ? options.actor.id : null,
@@ -603,7 +603,7 @@ export function toAgentDto(row: AgentRow): AgentDto {
     address: row.address,
     name: row.name,
     role: row.role,
-    icon: row.icon,
+    kind: row.kind,
     tags: row.tags,
     createdByAgentId: row.createdByAgentId,
     instructions: row.instructions,

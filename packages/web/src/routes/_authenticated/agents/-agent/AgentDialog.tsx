@@ -3,7 +3,7 @@ import { ORPCError, isDefinedError } from "@orpc/client";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState } from "react";
 
-import { AgentIconSelect } from "@/components/agent/AgentIconSelect";
+import { AgentKindSelect } from "@/components/agent/AgentKindSelect";
 import { FormDialog } from "@/components/page/FormDialog";
 import { ErrorState, SkeletonRows } from "@/components/page/ListStates";
 import {
@@ -22,7 +22,7 @@ import {
   AGENT_NAME_MAX_LENGTH,
   AGENT_ROLE_MAX_LENGTH,
   type AgentDto,
-  type AgentIcon,
+  type AgentKind,
   ViewLevel,
 } from "@/definitions/agent.defn";
 import { usePoolNames } from "@/hooks/usePoolNames";
@@ -33,7 +33,7 @@ import { scopeTree } from "@/lib/scopeTree";
 type Draft = {
   name: string;
   role: string;
-  icon: AgentIcon;
+  kind: AgentKind;
   instructions: string;
   poolId: string;
   viewLevel: ViewLevel;
@@ -62,7 +62,7 @@ export function AgentDialog({
   const [draft, setDraft] = useState<Draft>(() => ({
     name: agent?.name ?? "",
     role: agent?.role ?? "",
-    icon: agent?.icon ?? "general",
+    kind: agent?.kind ?? "general",
     instructions: agent?.instructions ?? "",
     poolId: agent?.poolId ?? "",
     viewLevel: agent?.viewLevel ?? "team",
@@ -92,7 +92,7 @@ export function AgentDialog({
     roleHint: useId(),
     pool: useId(),
     poolError: useId(),
-    icon: useId(),
+    kind: useId(),
     iconHint: useId(),
     viewLevel: useId(),
     viewLevelHint: useId(),
@@ -200,7 +200,7 @@ export function AgentDialog({
     const values = {
       name,
       role,
-      icon: draft.icon,
+      kind: draft.kind,
       instructions: draft.instructions,
       poolId,
       viewLevel: draft.viewLevel,
@@ -291,20 +291,20 @@ export function AgentDialog({
           )}
         </Field>
         <Field>
-          <FieldLabel htmlFor={ids.icon}>
-            <Trans>Icon</Trans>
+          <FieldLabel htmlFor={ids.kind}>
+            <Trans>Kind</Trans>
           </FieldLabel>
-          <AgentIconSelect
-            id={ids.icon}
+          <AgentKindSelect
+            id={ids.kind}
             aria-describedby={ids.iconHint}
-            value={draft.icon}
+            value={draft.kind}
             color={
               scopes.data?.scopes.find(
                 (item) => item.id === (agent?.scopeId ?? scopeId),
               )?.color
             }
-            onValueChange={(icon) => {
-              setDraft((current) => ({ ...current, icon }));
+            onValueChange={(kind) => {
+              setDraft((current) => ({ ...current, kind }));
             }}
           />
           <FieldDescription id={ids.iconHint}>

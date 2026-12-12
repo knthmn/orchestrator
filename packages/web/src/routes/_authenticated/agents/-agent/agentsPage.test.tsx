@@ -65,7 +65,7 @@ const agent = (
   createdByAgentId: null,
   tags: [],
   role: `${name} role`,
-  icon: "general",
+  kind: "general",
   instructions: "",
   poolId: POOL_IDS.medium,
   viewLevel: "team",

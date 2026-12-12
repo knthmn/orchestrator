@@ -258,7 +258,7 @@ describe("agent tools", () => {
         arguments: {
           name: "Reviewer",
           role: "Reviews code",
-          icon: "review",
+          kind: "review",
           instructions: "Be strict.",
           tags: [" Review:API ", "review:api"],
         },
@@ -288,7 +288,7 @@ describe("agent tools", () => {
         arguments: {
           agent: `#${created.address}`,
           name: "Code Reviewer",
-          icon: "test",
+          kind: "test",
           tags: ["area:web"],
         },
       },
@@ -308,7 +308,7 @@ describe("agent tools", () => {
     expect(created).toMatchObject({
       name: "Reviewer",
       role: "Reviews code",
-      icon: "review",
+      kind: "review",
       tags: ["review:api"],
       createdByAgentId: lead.id,
       instructions: "Be strict.",
@@ -334,7 +334,7 @@ describe("agent tools", () => {
       created.poolId,
     );
 
-    expect((await cradle.agents.get(created.id))._unsafeUnwrap().icon).toBe(
+    expect((await cradle.agents.get(created.id))._unsafeUnwrap().kind).toBe(
       "test",
     );
     await ask(cradle, lead.id, "pause");
@@ -716,7 +716,6 @@ describe("agent tools", () => {
           name: "Helper",
           role: "Reviews",
           instructions: "",
-          tier: "medium",
           tags: [" Project:Site "],
         },
       },
