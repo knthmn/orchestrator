@@ -39,6 +39,18 @@
   --color-sidebar-primary: var(--sidebar-primary);
   --color-sidebar-foreground: var(--sidebar-foreground);
   --color-sidebar: var(--sidebar);
+  --color-tint-gray: var(--tint-gray);
+  --color-tint-gray-soft: var(--tint-gray-soft);
+  --color-tint-violet: var(--tint-violet);
+  --color-tint-violet-soft: var(--tint-violet-soft);
+  --color-tint-pink: var(--tint-pink);
+  --color-tint-pink-soft: var(--tint-pink-soft);
+  --color-tint-teal: var(--tint-teal);
+  --color-tint-teal-soft: var(--tint-teal-soft);
+  --color-tint-olive: var(--tint-olive);
+  --color-tint-olive-soft: var(--tint-olive-soft);
+  --color-tint-sand: var(--tint-sand);
+  --color-tint-sand-soft: var(--tint-sand-soft);
   --color-chart-5: var(--chart-5);
   --color-chart-4: var(--chart-4);
   --color-chart-3: var(--chart-3);
@@ -114,6 +126,18 @@
   --sidebar-accent-foreground: oklch(0.2 0 0);
   --sidebar-border: oklch(0.92 0 0);
   --sidebar-ring: oklch(0.45 0 0);
+  --tint-gray: oklch(0.42 0 0);
+  --tint-gray-soft: oklch(0.95 0 0);
+  --tint-violet: oklch(0.45 0.13 300);
+  --tint-violet-soft: oklch(0.95 0.035 300);
+  --tint-pink: oklch(0.47 0.14 350);
+  --tint-pink-soft: oklch(0.95 0.035 350);
+  --tint-teal: oklch(0.44 0.08 195);
+  --tint-teal-soft: oklch(0.95 0.03 195);
+  --tint-olive: oklch(0.45 0.08 115);
+  --tint-olive-soft: oklch(0.95 0.035 115);
+  --tint-sand: oklch(0.46 0.06 75);
+  --tint-sand-soft: oklch(0.95 0.03 75);
 }
 
 .dark {

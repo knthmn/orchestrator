@@ -40,6 +40,7 @@ const root: ScopeDto = {
   slug: "organization",
   name: "Organization",
   instructions: "",
+  color: "gray",
   defaultAgentId: null,
   createdAt: new Date(0),
 };

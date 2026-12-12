@@ -307,15 +307,37 @@ describe("ScopeService", () => {
     await newScope(root.id, "Team B");
 
     const renamed = (
-      await scopes().rename(team.id, "Platform")
+      await scopes().update(team.id, { name: "Platform" })
     )._unsafeUnwrap();
     expect(renamed).toMatchObject({ name: "Platform", slug: "team-a" });
     expect(
-      (await scopes().rename(team.id, "team b"))._unsafeUnwrapErr(),
+      (await scopes().update(team.id, { name: "team b" }))._unsafeUnwrapErr(),
     ).toEqual({ type: "NAME_TAKEN" });
-    expect((await scopes().rename(root.id, "Acme"))._unsafeUnwrap().name).toBe(
-      "Acme",
-    );
+    expect(
+      (await scopes().update(root.id, { name: "Acme" }))._unsafeUnwrap().name,
+    ).toBe("Acme");
+  });
+
+  it("gives new scopes the least used color and lets it change", async () => {
+    const root = await scopes().root();
+    expect(root.color).toBe("gray");
+    const colors = [];
+    for (const name of ["A", "B", "C", "D", "E", "F"]) {
+      colors.push((await newScope(root.id, name)).color);
+    }
+    expect(colors).toEqual([
+      "violet",
+      "pink",
+      "teal",
+      "olive",
+      "sand",
+      "violet",
+    ]);
+    const team = await newScope(root.id, "Picked");
+    const changed = (
+      await scopes().update(team.id, { color: "teal" })
+    )._unsafeUnwrap();
+    expect(changed).toMatchObject({ name: "Picked", color: "teal" });
   });
 
   it("deletes only empty scopes and never the root", async () => {

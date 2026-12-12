@@ -16,6 +16,15 @@ Agents are named members of the team, managed under Agents (`/agents`). Each age
 
 The system prompt contains the agent's name, address and role, the name, address and role of its manager (the agent that manages its scope, or the nearest scope above), the [instructions of its scope and the scopes above it](scopes.md#scope-instructions), then its own instructions. Changes apply from the next model request.
 
+## Avatars
+
+The chat, agent page and agents table show an avatar: the agent's icon on its scope's color (see [Scopes](scopes.md)).
+
+- **Icons:** Lead, Coordinate, Plan, Build, Fix, Review, Test, Integrate, Operate, Monitor, Secure, Research, Analyze, Advise, Design, Write, Translate, Support, Assist, Schedule, Communicate, Data, Finance, Teach, Curate and General. The agent dialog lists each with its meaning.
+- **Default:** General, also for agents created before icons existed and for roles that fit no other icon.
+- **Agents:** `create_agent` and `update_agent` take an optional `icon`; the tool description lists the meaning of each. `list_agents` shows each agent's icon.
+- The avatar does not replace the name or the scope: the name always shows next to it, and the scope shows wherever it matters.
+
 ## Agent table
 
 The Agents page lists agents in a table, refreshed every 5 seconds:

@@ -8,6 +8,7 @@ const scope = (id: string, parentId: string | null, name: string) => ({
   name,
   slug: id,
   instructions: "",
+  color: "gray" as const,
   defaultAgentId: null,
   createdAt: new Date(0),
 });

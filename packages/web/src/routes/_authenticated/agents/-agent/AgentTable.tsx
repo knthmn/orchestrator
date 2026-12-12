@@ -4,6 +4,7 @@ import { cn } from "cn";
 import { ArrowDown, ArrowUp, ArrowUpDown } from "lucide-react";
 import type { ReactNode } from "react";
 
+import { AgentAvatarById } from "@/components/agent/AgentAvatar";
 import {
   Tooltip,
   TooltipContent,
@@ -130,6 +131,7 @@ function AgentTableRow({ row, now }: { row: AgentRow; now: number }) {
     >
       <td className="px-3 py-2.5 align-top">
         <div className="flex max-w-72 flex-wrap items-center gap-x-2 gap-y-1">
+          <AgentAvatarById agentId={agent.id} />
           <Link
             to="/agents/$agentId"
             params={{ agentId: agent.id }}

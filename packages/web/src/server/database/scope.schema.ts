@@ -9,6 +9,8 @@ import {
   uuid,
 } from "drizzle-orm/pg-core";
 
+import type { ScopeColor } from "@/definitions/scope.defn";
+
 import { agentTable } from "./agent.schema";
 
 export const scopeTable = snakeCase.table(
@@ -20,6 +22,7 @@ export const scopeTable = snakeCase.table(
     }),
     slug: text().notNull().unique(),
     name: text().notNull(),
+    color: text().$type<ScopeColor>().notNull().default("gray"),
     instructions: text().notNull(),
     defaultAgentId: uuid().references((): AnyPgColumn => agentTable.id, {
       onDelete: "set null",

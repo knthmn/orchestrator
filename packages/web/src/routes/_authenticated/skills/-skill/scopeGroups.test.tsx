@@ -39,6 +39,7 @@ const scope = (
   slug: name.toLowerCase(),
   name,
   instructions: "",
+  color: "gray",
   defaultAgentId: null,
   createdAt: new Date(0),
 });

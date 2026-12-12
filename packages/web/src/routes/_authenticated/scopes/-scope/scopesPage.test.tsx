@@ -79,6 +79,7 @@ const scope = (
   slug: name.toLowerCase(),
   name,
   instructions: "",
+  color: "gray",
   defaultAgentId,
   createdAt: new Date(0),
 });
@@ -93,6 +94,7 @@ const agent = (
   address: `6f9619f${String(n)}`,
   name,
   role: "",
+  icon: "general",
   instructions: "",
   poolId: POOL_IDS.medium,
   viewLevel: "team",

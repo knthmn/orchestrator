@@ -11,7 +11,7 @@ import type { ScopeDto } from "@/definitions/scope.defn";
 
 const fake = vi.hoisted(() => ({
   client: {
-    scopes: { list: vi.fn(), create: vi.fn(), rename: vi.fn() },
+    scopes: { list: vi.fn(), create: vi.fn(), update: vi.fn() },
   },
 }));
 
@@ -28,6 +28,7 @@ const root: ScopeDto = {
   slug: "organization",
   name: "Organization",
   instructions: "",
+  color: "gray",
   defaultAgentId: null,
   createdAt: new Date(0),
 };

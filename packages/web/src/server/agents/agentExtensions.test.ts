@@ -258,6 +258,7 @@ describe("agent tools", () => {
         arguments: {
           name: "Reviewer",
           role: "Reviews code",
+          icon: "review",
           instructions: "Be strict.",
         },
       },
@@ -283,7 +284,11 @@ describe("agent tools", () => {
     script.set("rename", [
       {
         name: "update_agent",
-        arguments: { agent: `#${created.address}`, name: "Code Reviewer" },
+        arguments: {
+          agent: `#${created.address}`,
+          name: "Code Reviewer",
+          icon: "test",
+        },
       },
     ]);
     script.set("pause", [
@@ -301,6 +306,7 @@ describe("agent tools", () => {
     expect(created).toMatchObject({
       name: "Reviewer",
       role: "Reviews code",
+      icon: "review",
       instructions: "Be strict.",
       poolId: await cradle.modelPools.defaultPoolId(),
     });
@@ -324,6 +330,9 @@ describe("agent tools", () => {
       created.poolId,
     );
 
+    expect((await cradle.agents.get(created.id))._unsafeUnwrap().icon).toBe(
+      "test",
+    );
     await ask(cradle, lead.id, "pause");
     expect(
       (await cradle.agents.get(created.id))._unsafeUnwrap().archivedAt,

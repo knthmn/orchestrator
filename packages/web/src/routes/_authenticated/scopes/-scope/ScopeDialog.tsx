@@ -3,6 +3,7 @@ import { isDefinedError } from "@orpc/client";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useId, useRef, useState } from "react";
 
+import { AgentAvatar } from "@/components/agent/AgentAvatar";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -14,7 +15,12 @@ import {
 } from "@/components/ui/dialog";
 import { Field, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { SCOPE_NAME_MAX_LENGTH, type ScopeDto } from "@/definitions/scope.defn";
+import {
+  SCOPE_COLORS,
+  SCOPE_NAME_MAX_LENGTH,
+  type ScopeColor,
+  type ScopeDto,
+} from "@/definitions/scope.defn";
 import { orpc } from "@/lib/orpc";
 
 export function ScopeDialog({
@@ -31,8 +37,22 @@ export function ScopeDialog({
   const { t } = useLingui();
   const queryClient = useQueryClient();
   const [name, setName] = useState(scope?.name ?? "");
+  const [color, setColor] = useState<ScopeColor | undefined>(scope?.color);
+  const colorLabels: Record<ScopeColor, string> = {
+    gray: t`Gray`,
+    violet: t`Violet`,
+    pink: t`Pink`,
+    teal: t`Teal`,
+    olive: t`Olive`,
+    sand: t`Sand`,
+  };
   const [invalid, setInvalid] = useState<string>();
-  const ids = { name: useId(), error: useId() };
+  const ids = {
+    name: useId(),
+    error: useId(),
+    color: useId(),
+    colorHint: useId(),
+  };
   const nameInput = useRef<HTMLInputElement>(null);
 
   const onSuccess = async (saved: ScopeDto) => {
@@ -41,7 +61,7 @@ export function ScopeDialog({
     onClose();
   };
   const create = useMutation(orpc.scopes.create.mutationOptions({ onSuccess }));
-  const rename = useMutation(orpc.scopes.rename.mutationOptions({ onSuccess }));
+  const rename = useMutation(orpc.scopes.update.mutationOptions({ onSuccess }));
   const save = scope === undefined ? create : rename;
 
   const nameTaken =
@@ -99,9 +119,9 @@ export function ScopeDialog({
               return;
             }
             if (scope !== undefined) {
-              rename.mutate({ scopeId: scope.id, name: trimmed });
+              rename.mutate({ scopeId: scope.id, name: trimmed, color });
             } else if (parent !== undefined) {
-              create.mutate({ parentId: parent.id, name: trimmed });
+              create.mutate({ parentId: parent.id, name: trimmed, color });
             }
           }}
         >
@@ -125,6 +145,43 @@ export function ScopeDialog({
               <FieldError id={ids.error}>{error}</FieldError>
             )}
           </Field>
+          <div className="mt-4">
+            <p id={ids.color} className="text-sm font-medium">
+              <Trans>Color</Trans>
+            </p>
+            <div
+              role="radiogroup"
+              aria-labelledby={ids.color}
+              aria-describedby={ids.colorHint}
+              className="mt-2 flex flex-wrap gap-2"
+            >
+              {SCOPE_COLORS.map((option) => (
+                <label
+                  key={option}
+                  className="flex cursor-pointer items-center gap-1.5 rounded-md border border-input px-2 py-1 text-sm has-checked:border-foreground has-focus-visible:ring-3 has-focus-visible:ring-ring/50"
+                >
+                  <input
+                    type="radio"
+                    name="scope-color"
+                    value={option}
+                    checked={color === option}
+                    onChange={() => {
+                      setColor(option);
+                    }}
+                    className="sr-only"
+                  />
+                  <AgentAvatar icon="general" color={option} size={20} />
+                  {colorLabels[option]}
+                </label>
+              ))}
+            </div>
+            <p
+              id={ids.colorHint}
+              className="mt-2 text-xs text-muted-foreground"
+            >
+              <Trans>Agents of this scope show this color.</Trans>
+            </p>
+          </div>
           {save.isError && !nameTaken ? (
             <p role="alert" className="mt-4 text-sm text-destructive">
               <Trans>The scope could not be saved. Try again.</Trans>

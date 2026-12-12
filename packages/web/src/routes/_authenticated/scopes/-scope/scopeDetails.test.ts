@@ -15,6 +15,7 @@ const scope = (
   slug: id,
   name,
   instructions: "",
+  color: "gray",
   defaultAgentId: null,
   createdAt: new Date(0),
 });

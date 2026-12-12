@@ -27,6 +27,43 @@ export function matchesAgentRef(
 
 const oneLine = /^[^\r\n]*$/;
 
+export const AGENT_ICONS = {
+  lead: "Sets direction across teams or projects",
+  coordinate: "Plans and routes work between agents",
+  plan: "Breaks work into tasks and specs",
+  build: "Implements features and changes",
+  fix: "Repairs and maintains existing work",
+  review: "Checks the work of others",
+  test: "Verifies that things behave as intended",
+  integrate: "Merges, releases and deploys",
+  operate: "Runs and administers infrastructure",
+  monitor: "Watches systems or sources and alerts",
+  secure: "Handles security and access",
+  research: "Finds and reads sources",
+  analyze: "Works with data and metrics",
+  advise: "Gives expert opinions",
+  design: "Designs UI, UX and visuals",
+  write: "Writes docs, posts and copy",
+  translate: "Translates languages and formats",
+  support: "Answers requests from people",
+  assist: "Does personal tasks and errands",
+  schedule: "Keeps time, reminders and routines",
+  communicate: "Announces and reports",
+  data: "Stores and moves data",
+  finance: "Handles money and accounts",
+  teach: "Explains and tutors",
+  curate: "Collects and organizes material",
+  general: "Fits no other meaning",
+} as const;
+
+export const AgentIcon = z.enum(
+  Object.keys(AGENT_ICONS) as [
+    keyof typeof AGENT_ICONS,
+    ...(keyof typeof AGENT_ICONS)[],
+  ],
+);
+export type AgentIcon = z.infer<typeof AgentIcon>;
+
 const AgentName = z
   .string()
   .trim()
@@ -41,6 +78,7 @@ export const AgentDto = z.object({
   address: z.string(),
   name: z.string(),
   role: z.string(),
+  icon: AgentIcon,
   instructions: z.string(),
   poolId: ModelPoolId,
   viewLevel: ViewLevel,
@@ -87,6 +125,7 @@ export type AgentResetMachineInput = z.infer<typeof AgentResetMachineInput>;
 export const AgentCreateInput = z.object({
   name: AgentName,
   role: AgentRole,
+  icon: AgentIcon.optional(),
   instructions: AgentInstructions,
   poolId: ModelPoolId.optional(),
   viewLevel: ViewLevel.optional(),
@@ -97,6 +136,7 @@ export type AgentCreateInput = z.infer<typeof AgentCreateInput>;
 export const AgentUpdateInput = AgentRef.extend({
   name: AgentName.optional(),
   role: AgentRole.optional(),
+  icon: AgentIcon.optional(),
   instructions: AgentInstructions.optional(),
   poolId: ModelPoolId.optional(),
   viewLevel: ViewLevel.optional(),
