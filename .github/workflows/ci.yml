@@ -60,6 +60,13 @@ jobs:
       - uses: ./.github/actions/setup
       - run: vp exec playwright install --with-deps chromium
       - run: vp run -r test-e2e
+      - name: Build and verify the maintenance entry
+        working-directory: packages/web
+        run: |
+          before=$(sha256sum .output/server/index.mjs)
+          ./node_modules/.bin/vp build --config maintenance.vite.config.ts
+          test "$before" = "$(sha256sum .output/server/index.mjs)"
+          node scripts/verify-maintenance-output.mjs
       - uses: actions/upload-artifact@v7
         if: always()
         with:
