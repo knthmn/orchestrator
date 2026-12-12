@@ -83,7 +83,10 @@ Under the connections, define named pools for agents. A pool has a name of 1 to 
 ### Model choice
 
 - Entries expand into connection/model pairs only where the connection lists the model and supports the entry's thinking level. Duplicate pairs count once, using the highest of those levels.
-- Each agent or subagent picks one pair uniformly at its first model request and keeps it across turns and restarts. It picks again only when it changes pool or its pair leaves the pool.
+- New picks prefer connections with an enabled subscription quota adapter: Claude subscriptions and OpenAI Codex. Other connections are considered only when the pool has no such pair.
+- Among supported plan pairs, choose the lowest utilization: the share of quota used divided by the share of its longest connection-wide window that has passed. For example, 20% used halfway through is 0.4. Equal values are chosen at random.
+- Selection reads cached quota without fetching. Missing readings and windows that reset since their reading count as unused. Exhausted windows rank after unspent ones, but an exhausted supported plan still precedes other connection kinds.
+- Each agent or subagent keeps its pair across turns and restarts. It picks again only when it changes pool or its pair leaves the pool.
 - Thinking-level edits apply from the next request without changing a retained pair. A pool advertises the smallest context and output limits of its available pairs.
 - With no available pair, the request fails with "The <pool> pool has no available model." Catalog compatibility does not guarantee successful authentication or remaining quota. Failed requests do not switch to another pair automatically.
 - Assistant messages record the actual connection and model that answered.

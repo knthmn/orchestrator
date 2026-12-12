@@ -21,7 +21,9 @@ import {
   modelPoolPickTable,
   modelPoolTable,
 } from "@/server/database/models.schema";
+import { chooseByUtilization } from "@/server/models/poolChoice";
 import {
+  type PoolCandidate,
   type PoolConnection,
   poolCandidates,
   type PoolPick,
@@ -76,11 +78,7 @@ export class ModelPoolsService {
         get: (sessionKey) => this.#pick(sessionKey),
         set: (sessionKey, pick) => this.#savePick(sessionKey, pick),
       },
-      (candidates) => {
-        const chosen = candidates[randomInt(candidates.length)];
-        if (chosen === undefined) throw new Error("The model pool is empty.");
-        return Promise.resolve(chosen);
-      },
+      (candidates) => this.#choose(candidates),
     );
     return this.#models;
   }
@@ -327,6 +325,20 @@ export class ModelPoolsService {
     }
     await this.reload();
     return ok(await this.list());
+  }
+
+  async #choose(candidates: readonly PoolCandidate[]): Promise<PoolCandidate> {
+    const connections = [
+      ...new Set(candidates.map((candidate) => candidate.connectionId)),
+    ];
+    const quotas = new Map(
+      await Promise.all(
+        connections.map(
+          async (id) => [id, await this.deps.modelQuota.planQuota(id)] as const,
+        ),
+      ),
+    );
+    return chooseByUtilization(candidates, quotas, randomInt, Date.now());
   }
 
   async #pick(sessionKey: string): Promise<PoolPick | undefined> {
