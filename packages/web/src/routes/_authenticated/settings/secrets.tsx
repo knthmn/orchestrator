@@ -1,43 +1,61 @@
 import { msg } from "@lingui/core/macro";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { useQuery } from "@tanstack/react-query";
-import { createFileRoute } from "@tanstack/react-router";
-import { EllipsisIcon, PlusIcon } from "lucide-react";
+import { createFileRoute, Link } from "@tanstack/react-router";
+import { AlertTriangleIcon, EllipsisIcon, PlusIcon } from "lucide-react";
 import { useRef, useState } from "react";
 import * as z from "zod";
 
-import { ScopeFilter } from "@/components/scope/ScopeFilter";
+import type { BreadcrumbRendererProps } from "@/components/page/Breadcrumbs";
+import {
+  EmptyState,
+  ErrorState,
+  SkeletonRows,
+} from "@/components/page/ListStates";
+import { ListSearch, ListToolbar } from "@/components/page/ListToolbar";
+import { PageHeader } from "@/components/page/Page";
+import { Section } from "@/components/page/Section";
 import { ScopeLink } from "@/components/scope/ScopeLink";
 import { Button } from "@/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { RelativeTime } from "@/components/ui/relative-time";
+import { ScopePicker } from "@/components/ui/scope-picker";
 import type { AgentDto } from "@/definitions/agent.defn";
-import type { ScopeDto } from "@/definitions/scope.defn";
 import type { SecretDto } from "@/definitions/secret.defn";
+import type { TriggerDto } from "@/definitions/trigger.defn";
 import { getI18n } from "@/lib/lingui";
 import { orpc } from "@/lib/orpc";
+import { scopeTree } from "@/lib/scopeTree";
 
 import { DeleteSecretDialog } from "./-secrets/DeleteSecretDialog";
+import { filterSecrets } from "./-secrets/filterSecrets";
 import { MoveSecretDialog } from "./-secrets/MoveSecretDialog";
 import { SecretDialog } from "./-secrets/SecretDialog";
 import { ValueDialog } from "./-secrets/ValueDialog";
 
 export const Route = createFileRoute("/_authenticated/settings/secrets")({
   component: SecretsPage,
-  validateSearch: z.object({ scope: z.string().optional().catch(undefined) }),
+  staticData: { Breadcrumb: SecretsBreadcrumb },
+  validateSearch: z.object({
+    scope: z.string().optional().catch(undefined),
+    q: z.string().optional().catch(undefined),
+    needsValue: z.boolean().optional().catch(undefined),
+  }),
   head: () => ({ meta: [{ title: getI18n()._(msg`Secrets`) }] }),
 });
+
+function SecretsBreadcrumb({ render }: BreadcrumbRendererProps) {
+  const { t } = useLingui();
+  return render({
+    label: t`Secrets`,
+    linkOptions: { to: "/settings/secrets" },
+  });
+}
 
 type OpenDialog =
   | { kind: "new" }
@@ -63,105 +81,138 @@ function SecretsPage() {
   const triggerList = triggers.data?.triggers ?? [];
   const filterScope = scopeList.find((scope) => scope.slug === search.scope);
   const all = secrets.data?.secrets ?? [];
-  const list =
-    search.scope === undefined
-      ? all
-      : all.filter((secret) => secret.scopeId === filterScope?.id);
+  const list = filterSecrets(all, scopeList, search);
 
   const close = () => {
     setDialog(undefined);
   };
 
   return (
-    <Card>
-      <CardHeader className="flex flex-wrap items-start justify-between gap-4">
-        <div className="space-y-1">
-          <CardTitle>
-            <h2>
-              <Trans>Secrets</Trans>
-            </h2>
-          </CardTitle>
-          <CardDescription>
-            <Trans>
-              Credentials, such as API tokens, that agents use in their
-              commands. Values are stored encrypted and never shown again.
-              Commands in the machines of agents get the real value and can copy
-              it.
-            </Trans>
-          </CardDescription>
-        </div>
-        <Button
-          ref={newButtonRef}
-          disabled={!agents.isSuccess || !scopes.isSuccess}
-          onClick={() => {
-            setNotice("");
-            setDialog({ kind: "new" });
-          }}
-        >
-          <PlusIcon aria-hidden />
-          <Trans>New secret</Trans>
-        </Button>
-      </CardHeader>
-      <CardContent className="space-y-4">
+    <div className="space-y-6">
+      <PageHeader
+        title={t`Secrets`}
+        count={all.length}
+        actions={
+          <Button
+            ref={newButtonRef}
+            disabled={!agents.isSuccess || !scopes.isSuccess}
+            onClick={() => {
+              setNotice("");
+              setDialog({ kind: "new" });
+            }}
+          >
+            <PlusIcon aria-hidden />
+            <Trans>New secret</Trans>
+          </Button>
+        }
+      />
+      <div className="space-y-4">
         <p role="status" className="sr-only">
           {notice}
         </p>
-        <ScopeFilter
-          scopes={scopeList}
-          value={search.scope}
-          onValueChange={(scope) => {
-            void navigate({ search: scope === undefined ? {} : { scope } });
-          }}
-        />
+        <ListToolbar>
+          <ListSearch
+            value={search.q ?? ""}
+            label={t`Search secrets`}
+            onChange={(q) => {
+              void navigate({ search: { ...search, q: q || undefined } });
+            }}
+          />
+          <ScopePicker
+            scopes={scopeList}
+            variant="filter"
+            value={filterScope?.id ?? null}
+            onValueChange={(id) => {
+              void navigate({
+                search: {
+                  ...search,
+                  scope: scopeList.find((scope) => scope.id === id)?.slug,
+                },
+              });
+            }}
+          />
+          <Button
+            variant="ghost"
+            aria-pressed={search.needsValue === true}
+            onClick={() => {
+              void navigate({
+                search: {
+                  ...search,
+                  needsValue: search.needsValue ? undefined : true,
+                },
+              });
+            }}
+          >
+            <Trans>Needs value</Trans>
+          </Button>
+        </ListToolbar>
         {secrets.isPending ||
         agents.isPending ||
         scopes.isPending ||
         triggers.isPending ? (
-          <p role="status" className="text-sm text-muted-foreground">
-            <Trans>Loading secrets…</Trans>
-          </p>
+          <SkeletonRows label={t`Loading secrets…`} />
         ) : secrets.isError ||
           agents.isError ||
           scopes.isError ||
           triggers.isError ? (
-          <p role="alert" className="text-sm text-destructive">
-            <Trans>The secrets could not be loaded. Reload the page.</Trans>
-          </p>
-        ) : list.length === 0 && all.length > 0 ? (
-          <p className="text-sm text-muted-foreground">
-            <Trans>
-              No secrets in this scope. Choose another scope, or create one.
-            </Trans>
-          </p>
+          <ErrorState
+            message={t`The secrets could not be loaded.`}
+            onRetry={() => {
+              void secrets.refetch();
+              void agents.refetch();
+              void scopes.refetch();
+              void triggers.refetch();
+            }}
+          />
         ) : list.length === 0 ? (
-          <p className="text-sm text-muted-foreground">
-            <Trans>
-              No secrets yet. Create one, or ask an agent that manages its scope
-              to declare the secrets your agents need.
-            </Trans>
-          </p>
+          <EmptyState
+            title={
+              all.length === 0 ? t`No secrets yet` : t`No matching secrets`
+            }
+            description={
+              all.length === 0
+                ? t`Create a secret to grant agents access.`
+                : t`Change the search or filters.`
+            }
+          />
         ) : (
-          <ul className="divide-y">
-            {list.map((secret) => (
-              <SecretRow
-                key={secret.id}
-                secret={secret}
-                agents={agentList}
-                scopes={scopeList}
-                onAction={(kind) => {
-                  setNotice("");
-                  setDialog({ kind, secret });
-                }}
-              />
-            ))}
-          </ul>
+          <div className="space-y-6">
+            {scopeTree(scopeList).map(({ scope }) => {
+              const group = list.filter(
+                (secret) => secret.scopeId === scope.id,
+              );
+              return group.length === 0 ? null : (
+                <Section
+                  key={scope.id}
+                  title={<ScopeLink scope={scope} />}
+                  count={group.length}
+                >
+                  <ul className="divide-y border-y">
+                    {group.map((secret) => (
+                      <SecretRow
+                        key={secret.id}
+                        secret={secret}
+                        agents={agentList}
+                        triggers={triggerList}
+                        onAction={(kind) => {
+                          setNotice("");
+                          setDialog({ kind, secret });
+                        }}
+                      />
+                    ))}
+                  </ul>
+                </Section>
+              );
+            })}
+          </div>
         )}
-      </CardContent>
+      </div>
 
       {dialog?.kind === "new" ? (
         <SecretDialog
           agents={agentList}
           scopes={scopeList}
+          defaultScopeId={filterScope?.id}
           onSaved={(key) => {
             setNotice(t`Saved the secret ${key}.`);
           }}
@@ -226,88 +277,88 @@ function SecretsPage() {
           }}
         />
       ) : null}
-    </Card>
+    </div>
   );
 }
 
 function SecretRow({
   secret,
   agents,
-  scopes,
+  triggers,
   onAction,
 }: {
   secret: SecretDto;
   agents: AgentDto[];
-  scopes: ScopeDto[];
+  triggers: TriggerDto[];
   onAction: (
     kind: "edit" | "value" | "move" | "deleteValue" | "delete",
   ) => void;
 }) {
-  const { t, i18n } = useLingui();
+  const { t } = useLingui();
   const key = secret.key;
-  const names = agents
-    .filter((agent) => secret.agentIds.includes(agent.id))
-    .map((agent) => agent.name)
-    .join(", ");
-  const triggers = secret.triggerNames.join(", ");
-  const scope = scopes.find((item) => item.id === secret.scopeId);
-  const setAt =
-    secret.valueSetAt === null
-      ? undefined
-      : new Intl.DateTimeFormat(i18n.locale, {
-          dateStyle: "medium",
-          timeStyle: "short",
-        }).format(secret.valueSetAt);
+  const usedAgents = agents.filter((agent) =>
+    secret.agentIds.includes(agent.id),
+  );
+  const usedTriggers = triggers.filter((trigger) =>
+    secret.triggerNames.includes(trigger.name),
+  );
+  const setAt = secret.valueSetAt ?? undefined;
 
   return (
     <li className="flex items-start justify-between gap-4 py-3">
       <div className="min-w-0 space-y-0.5">
         <p className="break-words">
           <span className="font-mono font-medium">{key}</span>
-          <span className="text-sm text-muted-foreground">
-            {" · "}
-            <Trans>
-              Scope <ScopeLink scope={scope} />
-            </Trans>
-          </span>
         </p>
         {secret.description === "" ? null : (
           <p className="text-sm break-words">{secret.description}</p>
         )}
-        <p className="text-sm text-muted-foreground">
+        <div className="space-y-1 text-sm text-muted-foreground">
           {setAt === undefined ? (
-            <Trans>No value</Trans>
+            <p className="flex items-center gap-1 text-attention">
+              <AlertTriangleIcon aria-hidden className="size-4" />
+              <Trans>Needs value</Trans>
+            </p>
           ) : (
-            <Trans>Value set on {setAt}</Trans>
+            <p>
+              <Trans>
+                Value set <RelativeTime date={setAt} />
+              </Trans>
+            </p>
           )}
-          {" · "}
-          {names === "" ? (
-            <Trans>No agent can use it</Trans>
-          ) : (
-            <Trans>Used by {names}</Trans>
-          )}
-          {triggers === "" ? null : (
-            <>
-              {" · "}
-              <Trans>Triggers: {triggers}</Trans>
-            </>
-          )}
-        </p>
+          <div className="flex flex-wrap gap-x-2 gap-y-1">
+            <span>
+              <Trans>Used by</Trans>
+            </span>
+            {usedAgents.length === 0 && usedTriggers.length === 0 ? (
+              <span>
+                <Trans>No agents or triggers</Trans>
+              </span>
+            ) : null}
+            {usedAgents.map((agent) => (
+              <Link
+                key={agent.id}
+                to="/agents/$agentId"
+                params={{ agentId: agent.id }}
+                className="break-all underline-offset-4 hover:underline"
+              >
+                {agent.name}
+              </Link>
+            ))}
+            {usedTriggers.map((trigger) => (
+              <Link
+                key={trigger.id}
+                to="/triggers/$triggerId"
+                params={{ triggerId: trigger.id }}
+                className="break-all underline-offset-4 hover:underline"
+              >
+                {trigger.name}
+              </Link>
+            ))}
+          </div>
+        </div>
       </div>
       <div className="flex shrink-0 items-center gap-1">
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={() => {
-            onAction("value");
-          }}
-        >
-          {setAt === undefined ? (
-            <Trans>Set value</Trans>
-          ) : (
-            <Trans>Replace value</Trans>
-          )}
-        </Button>
         <DropdownMenu>
           <DropdownMenuTrigger
             render={
@@ -321,6 +372,17 @@ function SecretRow({
             <EllipsisIcon aria-hidden />
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
+            <DropdownMenuItem
+              onClick={() => {
+                onAction("value");
+              }}
+            >
+              {setAt === undefined ? (
+                <Trans>Set value</Trans>
+              ) : (
+                <Trans>Replace value</Trans>
+              )}
+            </DropdownMenuItem>
             <DropdownMenuItem
               onClick={() => {
                 onAction("edit");

@@ -2,6 +2,7 @@ import { Trans, useLingui } from "@lingui/react/macro";
 import { PlusIcon, Trash2Icon } from "lucide-react";
 import { useEffect, useId, useRef } from "react";
 
+import { EmptyState } from "@/components/page/ListStates";
 import { Button } from "@/components/ui/button";
 import {
   Field,
@@ -208,9 +209,7 @@ function ConfigFieldRows({
         </p>
       ) : null}
       {rows.length === 0 ? (
-        <p className="text-sm text-muted-foreground">
-          <Trans>None yet.</Trans>
-        </p>
+        <EmptyState title={<Trans>No entries yet.</Trans>} />
       ) : (
         <ul ref={listRef} className="space-y-3">
           {rows.map((row, index) => {
@@ -237,6 +236,7 @@ function ConfigFieldRows({
                           </span>
                         </FieldLabel>
                         <Input
+                          spellCheck={false}
                           id={inputId}
                           value={row.cells[column.name] ?? ""}
                           aria-invalid={invalid}
@@ -271,6 +271,7 @@ function ConfigFieldRows({
                     type="button"
                     variant="ghost"
                     size="icon"
+                    className="pointer-coarse:size-11"
                     data-remove-row
                     aria-label={t`Remove entry ${number}`}
                     onClick={() => {
@@ -293,7 +294,7 @@ function ConfigFieldRows({
         <Button
           ref={addRef}
           type="button"
-          variant="outline"
+          variant="ghost"
           size="sm"
           disabled={rows.length >= field.maxRows}
           onClick={() => {

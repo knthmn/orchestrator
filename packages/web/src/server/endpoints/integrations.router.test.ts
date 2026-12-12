@@ -8,7 +8,7 @@ import { useTestDependencies } from "@/server/testUtils";
 describe("integrations router", () => {
   const { getContainer } = useTestDependencies();
 
-  const context = () => {
+  const context = (signedIn = true) => {
     const container = getContainer();
     const cradle = new Proxy({} as Cradle, {
       get: (_target, name: keyof Cradle) =>
@@ -16,16 +16,30 @@ describe("integrations router", () => {
           ? {
               api: {
                 getSession: () =>
-                  Promise.resolve({
-                    user: { id: "user-1", name: "Ann", email: "a@x.y" },
-                    session: { id: "session-1" },
-                  }),
+                  Promise.resolve(
+                    signedIn
+                      ? {
+                          user: { id: "user-1", name: "Ann", email: "a@x.y" },
+                          session: { id: "session-1" },
+                        }
+                      : null,
+                  ),
               },
             }
           : container.resolve(name),
     });
     return { context: { headers: new Headers(), cradle } };
   };
+
+  it("refuses anonymous recent-account reads and nonexistent integration targets", async () => {
+    const input = { integrationId: "00000000-0000-4000-8000-000000000000" };
+    await expect(
+      call(router.recentAccounts, input, context(false)),
+    ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+    await expect(
+      call(router.recentAccounts, input, context()),
+    ).rejects.toMatchObject({ code: "INTEGRATION_NOT_FOUND" });
+  });
 
   it("lists kinds, and creates, edits, reveals and deletes integrations", async () => {
     const { cradle } = getContainer();

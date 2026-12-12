@@ -75,6 +75,77 @@ beforeEach(() => {
 });
 
 describe("Model providers page", () => {
+  it("shows connection capacity as a quiet label and locale-formatted value", async () => {
+    api.list.mockResolvedValue({
+      connections: [
+        connection({
+          id: "conn-work00000000",
+          kind: "anthropic",
+          name: "Weighted",
+          capacityWeight: 1234.5,
+        }),
+      ],
+      claudeCode: { found: false, version: null },
+    });
+    renderPage();
+    expect(await screen.findByText("Capacity weight 1,234.5")).toHaveClass(
+      "text-muted-foreground",
+    );
+  });
+
+  it("keeps extreme positive capacity weights readable", async () => {
+    api.list.mockResolvedValue({
+      connections: [
+        connection({
+          id: "conn-tiny00000000",
+          kind: "anthropic-api",
+          name: "Tiny",
+          capacityWeight: 1e-100,
+        }),
+        connection({
+          id: "conn-large0000000",
+          kind: "anthropic-api",
+          name: "Large",
+          capacityWeight: 1e100,
+        }),
+      ],
+      claudeCode: { found: false, version: null },
+    });
+    renderPage();
+    expect(
+      await screen.findByText("Capacity weight 1E-100"),
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByText("Capacity weight 1E100"),
+    ).toBeInTheDocument();
+  });
+
+  it("shows skeletons while connections load", () => {
+    api.list.mockReturnValue(new Promise(() => {}));
+    renderPage();
+    expect(screen.getByText("Loading connections…")).toBeInTheDocument();
+    expect(
+      screen.queryByText("No provider is connected."),
+    ).not.toBeInTheDocument();
+  });
+
+  it("retries a failed connection request", async () => {
+    const user = userEvent.setup();
+    api.list.mockRejectedValueOnce(new Error("Unavailable"));
+    renderPage();
+    const error = await screen.findByText(
+      "The connections could not be loaded.",
+    );
+    const state = error.closest('[role="alert"]');
+    if (state === null) throw new Error("Missing error state");
+    await user.click(
+      within(state as HTMLElement).getByRole("button", { name: "Retry" }),
+    );
+    expect(
+      await screen.findByText("No provider is connected."),
+    ).toBeInTheDocument();
+  });
+
   it("groups every supplier in the add menu", async () => {
     const user = userEvent.setup();
     renderPage();
@@ -151,51 +222,6 @@ describe("Model providers page", () => {
     expect(within(dialog).queryByText(/Claude Code/)).not.toBeInTheDocument();
   });
 
-  it("shows connection capacity as a quiet label and locale-formatted value", async () => {
-    api.list.mockResolvedValue({
-      connections: [
-        connection({
-          id: "conn-work00000000",
-          kind: "anthropic",
-          name: "Weighted",
-          capacityWeight: 1234.5,
-        }),
-      ],
-      claudeCode: { found: false, version: null },
-    });
-    renderPage();
-    expect(await screen.findByText("Capacity weight 1,234.5")).toHaveClass(
-      "text-muted-foreground",
-    );
-  });
-
-  it("keeps extreme positive capacity weights readable", async () => {
-    api.list.mockResolvedValue({
-      connections: [
-        connection({
-          id: "conn-tiny00000000",
-          kind: "anthropic-api",
-          name: "Tiny",
-          capacityWeight: 1e-100,
-        }),
-        connection({
-          id: "conn-large0000000",
-          kind: "anthropic-api",
-          name: "Large",
-          capacityWeight: 1e100,
-        }),
-      ],
-      claudeCode: { found: false, version: null },
-    });
-    renderPage();
-    expect(
-      await screen.findByText("Capacity weight 1E-100"),
-    ).toBeInTheDocument();
-    expect(
-      await screen.findByText("Capacity weight 1E100"),
-    ).toBeInTheDocument();
-  });
-
   it("labels each connection with its supplier and status", async () => {
     api.list.mockResolvedValue({
       connections: [
@@ -203,11 +229,13 @@ describe("Model providers page", () => {
           id: "conn-qwen00000000",
           kind: "qwen-token-plan-individual",
           name: "Qwen",
+          capacityWeight: 5,
         }),
         connection({
           id: "conn-kimi00000000",
           kind: "kimi-coding",
           name: "Kimi",
+          capacityWeight: 1,
           status: "authenticationRequired",
           credential: null,
         }),
@@ -215,12 +243,14 @@ describe("Model providers page", () => {
           id: "conn-gemini000000",
           kind: "google",
           name: "Gemini",
+          capacityWeight: 1,
           status: "credentialUnreadable",
         }),
         connection({
           id: "conn-copilot00000",
           kind: "github-copilot",
           name: "Copilot",
+          capacityWeight: 1,
           status: "signedIn",
           credential: "oauth",
         }),
@@ -229,16 +259,18 @@ describe("Model providers page", () => {
     });
     renderPage();
 
-    expect(
-      await screen.findByText("Qwen Token Plan (individual) · API key stored"),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText("Kimi Code · Sign in or enter an API key"),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText("Google Gemini API key · Enter the API key again"),
-    ).toBeInTheDocument();
-    expect(screen.getByText("GitHub Copilot · Signed in")).toBeInTheDocument();
+    await screen.findByText("Qwen");
+    for (const [name, kind, status] of [
+      ["Qwen", "Qwen Token Plan (individual)", "API key stored"],
+      ["Kimi", "Kimi Code", "Sign in or enter an API key"],
+      ["Gemini", "Google Gemini API key", "Enter the API key again"],
+      ["Copilot", "GitHub Copilot", "Signed in"],
+    ]) {
+      const row = screen.getByText(name ?? "").closest("li");
+      expect(row).toHaveTextContent(kind ?? "");
+      expect(row).toHaveTextContent(status ?? "");
+    }
+    expect(screen.getByText("Capacity weight 5")).toBeInTheDocument();
     expect(
       screen.queryByText(/Claude Code is not installed/),
     ).not.toBeInTheDocument();
@@ -252,6 +284,7 @@ describe("Model providers page", () => {
           id: "conn-kimioauth000",
           kind: "kimi-coding",
           name: "Kimi sign-in",
+          capacityWeight: 1,
           status: "credentialUnreadable",
           credential: "oauth",
         }),
@@ -259,6 +292,7 @@ describe("Model providers page", () => {
           id: "conn-kimikey00000",
           kind: "kimi-coding",
           name: "Kimi key",
+          capacityWeight: 1,
           status: "credentialUnreadable",
           credential: "apiKey",
         }),
@@ -266,6 +300,7 @@ describe("Model providers page", () => {
           id: "conn-google00000",
           kind: "google",
           name: "Wrong credential",
+          capacityWeight: 1,
           status: "credentialUnreadable",
           credential: "oauth",
         }),
@@ -274,15 +309,8 @@ describe("Model providers page", () => {
     });
     renderPage();
 
-    expect(
-      await screen.findByText("Kimi Code · Sign in again"),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText("Kimi Code · Enter the API key again"),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText("Google Gemini API key · Enter the API key again"),
-    ).toBeInTheDocument();
+    expect(await screen.findByText("Sign in again")).toBeInTheDocument();
+    expect(screen.getAllByText("Enter the API key again")).toHaveLength(2);
     await user.click(
       screen.getByRole("button", { name: "Actions for Kimi sign-in" }),
     );
@@ -299,6 +327,7 @@ describe("Model providers page", () => {
           id: "conn-work00000000",
           kind: "anthropic",
           name: "Work",
+          capacityWeight: 1,
           status: "signedIn",
           credential: "oauth",
         }),
@@ -315,9 +344,7 @@ describe("Model providers page", () => {
     expect(
       await screen.findByText(/Claude Code is not installed/),
     ).toBeInTheDocument();
-    expect(
-      screen.getByText("Anthropic API key · API key stored"),
-    ).toBeInTheDocument();
+    expect(screen.getByText("API key stored")).toBeInTheDocument();
   });
 
   it("edits a key connection in the key dialog", async () => {
@@ -354,6 +381,7 @@ describe("Model providers page", () => {
           id: "conn-work00000000",
           kind: "anthropic",
           name: "Claude Max",
+          capacityWeight: 1,
           status: "signedIn",
           credential: "oauth",
         }),
@@ -375,6 +403,7 @@ describe("Model providers page", () => {
               used: 0.23,
               durationMs: 5 * 3_600_000,
               resetsAt: new Date(now + 2 * 3_600_000).toISOString(),
+              capacityWeight: 1,
               status: "ok",
             },
             {
@@ -382,6 +411,7 @@ describe("Model providers page", () => {
               used: 0.95,
               durationMs: 7 * 86_400_000,
               resetsAt: new Date(now + 3 * 86_400_000).toISOString(),
+              capacityWeight: 1,
               status: "warning",
             },
           ],

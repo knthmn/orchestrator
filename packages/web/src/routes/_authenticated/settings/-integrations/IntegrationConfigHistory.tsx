@@ -1,16 +1,21 @@
-import { Popover } from "@base-ui/react/popover";
 import { Plural, Trans, useLingui } from "@lingui/react/macro";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { ChevronRightIcon } from "lucide-react";
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 
+import {
+  EmptyState,
+  ErrorState,
+  SkeletonRows,
+} from "@/components/page/ListStates";
 import { Button } from "@/components/ui/button";
 import {
   Collapsible,
   CollapsibleContent,
   CollapsibleTrigger,
 } from "@/components/ui/collapsible";
+import { formatExactTime, RelativeTime } from "@/components/ui/relative-time";
 import {
   Table,
   TableBody,
@@ -56,7 +61,9 @@ function ConfigHistoryQuery({
   integrationId: string;
   headingId: string;
 }) {
+  const { t } = useLingui();
   const tableId = useId();
+  const pagingRef = useRef<HTMLButtonElement>(null);
   const history = useInfiniteQuery(
     orpc.integrations.configHistory.infiniteOptions({
       input: (beforeId: string | undefined) => ({
@@ -84,40 +91,41 @@ function ConfigHistoryQuery({
           .slice(pageCount)
           .flatMap((page) => page.changes);
         setAddedCount(newRows.length);
+        requestAnimationFrame(() => {
+          pagingRef.current?.focus();
+        });
       }
     });
   };
 
   if (history.isSuccess && changes.length === 0) {
-    return (
-      <p className="text-sm text-muted-foreground">
-        <Trans>No settings changes recorded.</Trans>
-      </p>
-    );
+    return <EmptyState title={<Trans>No settings changes recorded.</Trans>} />;
   }
 
   return (
     <div className="space-y-1">
-      {history.isPending || changes.length > 0 ? (
-        <HistoryTable
-          id={tableId}
-          headingId={headingId}
-          changes={changes}
-          now={history.dataUpdatedAt}
-          pending={history.isPending}
-        />
+      {history.isPending ? (
+        <SkeletonRows label={t`Loading settings changes…`} />
+      ) : null}
+      {changes.length > 0 ? (
+        <HistoryTable id={tableId} headingId={headingId} changes={changes} />
       ) : null}
       {history.isError ? (
-        <p role="alert" className="text-sm text-destructive">
-          {history.isFetchNextPageError ? (
-            <Trans>Older settings changes could not be loaded.</Trans>
-          ) : (
-            <Trans>Settings changes could not be loaded.</Trans>
-          )}
-        </p>
+        <ErrorState
+          message={
+            history.isFetchNextPageError ? (
+              <Trans>Older settings changes could not be loaded.</Trans>
+            ) : (
+              <Trans>Settings changes could not be loaded.</Trans>
+            )
+          }
+          onRetry={loadHistory}
+          isRetrying={history.isFetching}
+        />
       ) : null}
-      {showControl ? (
+      {showControl && !history.isError ? (
         <Button
+          ref={pagingRef}
           size="sm"
           variant="outline"
           className="pointer-coarse:min-h-11"
@@ -159,22 +167,14 @@ function HistoryTable({
   id,
   headingId,
   changes,
-  now,
-  pending,
 }: {
   id: string;
   headingId: string;
   changes: IntegrationConfigChangeDto[];
-  now: number;
-  pending: boolean;
 }) {
+  const { i18n } = useLingui();
   return (
-    <Table
-      id={id}
-      aria-labelledby={headingId}
-      aria-busy={pending}
-      className="table-fixed"
-    >
+    <Table id={id} aria-labelledby={headingId} className="table-fixed">
       <TableHeader>
         <TableRow>
           <TableHead scope="col" className="w-[23%] sm:w-[17%]">
@@ -195,26 +195,22 @@ function HistoryTable({
         </TableRow>
       </TableHeader>
       <TableBody>
-        {pending ? (
-          <TableRow>
-            <TableCell colSpan={4}>
-              <span className="sr-only" role="status">
-                <Trans>Loading settings changes…</Trans>
-              </span>
-              <span
-                aria-hidden
-                className="block h-3 w-2/3 rounded-sm bg-muted motion-safe:animate-pulse"
-              />
-            </TableCell>
-          </TableRow>
-        ) : null}
         {changes.map((change) => (
           <TableRow
             key={change.id}
             className="**:data-[slot=table-cell]:py-1.5 **:data-[slot=table-cell]:wrap-break-word"
           >
             <TableCell className="text-muted-foreground">
-              <ChangeTime changedAt={change.changedAt} now={now} />
+              <RelativeTime
+                date={change.changedAt}
+                className="min-h-6 text-start pointer-coarse:min-h-11"
+              />
+              <span
+                className="hidden text-xs tabular-nums pointer-coarse:block"
+                suppressHydrationWarning
+              >
+                {formatExactTime(i18n.locale, change.changedAt)}
+              </span>
             </TableCell>
             <TableCell>
               {change.actor.type === "agent" && change.actor.linkable ? (
@@ -243,56 +239,6 @@ function HistoryTable({
       </TableBody>
     </Table>
   );
-}
-
-function ChangeTime({ changedAt, now }: { changedAt: Date; now: number }) {
-  const { i18n } = useLingui();
-  const exact = new Intl.DateTimeFormat(i18n.locale, {
-    dateStyle: "medium",
-    timeStyle: "long",
-  }).format(changedAt);
-  const relative = formatRelative(i18n.locale, changedAt.getTime() - now);
-  return (
-    <Popover.Root>
-      <Popover.Trigger
-        openOnHover
-        className="min-h-6 rounded-sm text-start underline decoration-dotted underline-offset-2 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none pointer-coarse:min-h-11"
-      >
-        <time dateTime={changedAt.toISOString()}>
-          <span suppressHydrationWarning>{relative}</span>
-          <span
-            className="sr-only"
-            suppressHydrationWarning
-          >{` (${exact})`}</span>
-        </time>
-      </Popover.Trigger>
-      <Popover.Portal>
-        <Popover.Positioner sideOffset={4} className="z-50">
-          <Popover.Popup className="max-w-xs rounded-md bg-foreground px-2 py-1 text-xs text-background shadow-sm">
-            <Popover.Title>{exact}</Popover.Title>
-          </Popover.Popup>
-        </Popover.Positioner>
-      </Popover.Portal>
-    </Popover.Root>
-  );
-}
-
-function formatRelative(locale: string, deltaMs: number) {
-  const format = new Intl.RelativeTimeFormat(locale, {
-    numeric: "auto",
-    style: "short",
-  });
-  const abs = Math.abs(deltaMs);
-  if (abs < 60_000) return format.format(0, "second");
-  if (abs < 3_600_000)
-    return format.format(Math.trunc(deltaMs / 60_000), "minute");
-  if (abs < 86_400_000)
-    return format.format(Math.trunc(deltaMs / 3_600_000), "hour");
-  if (abs < 2_592_000_000)
-    return format.format(Math.trunc(deltaMs / 86_400_000), "day");
-  if (abs < 31_536_000_000)
-    return format.format(Math.trunc(deltaMs / 2_592_000_000), "month");
-  return format.format(Math.trunc(deltaMs / 31_536_000_000), "year");
 }
 
 function ChangeSummary({ change }: { change: IntegrationConfigChangeDto }) {

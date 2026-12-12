@@ -3,12 +3,9 @@ import { TriangleAlertIcon } from "lucide-react";
 
 export function ClaudeCodeMissing() {
   return (
-    <div
-      role="status"
-      className="flex items-start gap-2 rounded-lg border border-destructive/40 p-4 text-sm"
-    >
+    <div role="status" className="flex items-start gap-2 border-b py-4 text-sm">
       <TriangleAlertIcon
-        className="mt-0.5 size-4 shrink-0 text-destructive"
+        className="mt-0.5 size-4 shrink-0 text-attention"
         aria-hidden
       />
       <p>

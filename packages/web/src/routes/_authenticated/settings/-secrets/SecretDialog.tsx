@@ -4,8 +4,10 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useId, useState } from "react";
 
+import { AgentAvatar } from "@/components/agent/AgentAvatar";
+import { ScopeDot } from "@/components/scope/ScopeDot";
+import { MultiAgentPicker } from "@/components/ui/agent-picker";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog,
   DialogContent,
@@ -16,7 +18,6 @@ import {
 } from "@/components/ui/dialog";
 import {
   Field,
-  FieldContent,
   FieldDescription,
   FieldError,
   FieldLabel,
@@ -25,6 +26,7 @@ import {
 } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { OptionSelect } from "@/components/ui/option-select";
+import { RelativeTime } from "@/components/ui/relative-time";
 import type { AgentDto } from "@/definitions/agent.defn";
 import type { ScopeDto } from "@/definitions/scope.defn";
 import {
@@ -39,12 +41,14 @@ import { cascadingGrants } from "@/lib/secretGrants";
 
 export function SecretDialog({
   secret,
+  defaultScopeId,
   agents,
   scopes,
   onSaved,
   onClose,
 }: {
   secret?: SecretDto | undefined;
+  defaultScopeId?: string | undefined;
   agents: AgentDto[];
   scopes: ScopeDto[];
   onSaved: (key: string) => void;
@@ -57,12 +61,14 @@ export function SecretDialog({
   const [agentIds, setAgentIds] = useState<string[]>(secret?.agentIds ?? []);
   const [scopeId, setScopeId] = useState(
     secret?.scopeId ??
+      defaultScopeId ??
       scopes.find((scope) => scope.parentId === null)?.id ??
       "",
   );
   const allowedAgents = agents.filter((agent) =>
     isWithin(scopes, agent.scopeId, scopeId),
   );
+  const [showArchived, setShowArchived] = useState(false);
   const [keyInvalid, setKeyInvalid] = useState(false);
   const [descriptionInvalid, setDescriptionInvalid] = useState(false);
   const ids = {
@@ -188,6 +194,7 @@ export function SecretDialog({
                 options={scopeTree(scopes).map((node) => ({
                   value: node.scope.id,
                   label: scopeOptionLabel(node),
+                  leading: <ScopeDot color={node.scope.color} />,
                 }))}
                 onValueChange={(value) => {
                   setScopeId(value);
@@ -255,39 +262,73 @@ export function SecretDialog({
             <FieldLegend variant="label">
               <Trans>Agents that can use it</Trans>
             </FieldLegend>
-            <ul className="space-y-2">
-              {allowedAgents.length === 0 ? (
-                <li className="text-sm text-muted-foreground">
-                  <Trans>No agents are in this scope or below it.</Trans>
-                </li>
-              ) : null}
-              {allowedAgents.map((agent) => (
-                <AgentCheckbox
-                  key={agent.id}
-                  agent={agent}
-                  checked={
-                    agentIds.includes(agent.id) && !lostAgents.has(agent.id)
-                  }
-                  grants={
-                    secret?.grants.filter(
-                      (grant) => grant.agentId === agent.id,
-                    ) ?? []
-                  }
-                  agents={agents}
-                  passedOn={
-                    cascadingGrants(secret?.grants ?? [], [agent.id]).length
-                  }
-                  removedGrantIds={cascadingIds}
-                  disabled={lostAgents.has(agent.id)}
-                  onChange={(checked) => {
-                    setAgentIds((current) =>
-                      checked
-                        ? [...current, agent.id]
-                        : current.filter((id) => id !== agent.id),
-                    );
-                  }}
-                />
-              ))}
+            <MultiAgentPicker
+              agents={allowedAgents.filter(
+                (agent) => !lostAgents.has(agent.id),
+              )}
+              scopes={scopes}
+              label={t`Agents that can use it`}
+              value={agentIds.filter(
+                (id) =>
+                  allowedAgents.some((agent) => agent.id === id) &&
+                  !lostAgents.has(id),
+              )}
+              showArchived={showArchived}
+              onShowArchivedChange={setShowArchived}
+              onValueChange={(selected) => {
+                setAgentIds((current) => [
+                  ...selected,
+                  ...current.filter((id) => lostAgents.has(id)),
+                ]);
+              }}
+            />
+            <ul className="divide-y">
+              {allowedAgents
+                .filter((agent) => secret?.agentIds.includes(agent.id))
+                .map((agent) => (
+                  <li key={agent.id} className="space-y-1 py-2">
+                    <div className="flex items-center gap-2 text-sm">
+                      <AgentAvatar
+                        icon={agent.icon}
+                        color={
+                          scopes.find((scope) => scope.id === agent.scopeId)
+                            ?.color
+                        }
+                        size={20}
+                      />
+                      <Link
+                        to="/agents/$agentId"
+                        params={{ agentId: agent.id }}
+                        className="break-all hover:underline"
+                      >
+                        {agent.name}
+                      </Link>
+                    </div>
+                    {secret?.grants
+                      .filter((grant) => grant.agentId === agent.id)
+                      .map((grant) => (
+                        <GrantRecord
+                          key={grant.id}
+                          grant={grant}
+                          agents={agents}
+                          removed={cascadingIds.has(grant.id)}
+                        />
+                      ))}
+                    {cascadingGrants(secret?.grants ?? [], [agent.id])
+                      .length === 0 ? null : (
+                      <FieldDescription>
+                        <Plural
+                          value={
+                            cascadingGrants(secret?.grants ?? [], [agent.id])
+                              .length
+                          }
+                          one="Passed on: # grant"
+                          other="Passed on: # grants"
+                        />
+                      </FieldDescription>
+                    )}
+                  </li>
+                ))}
             </ul>
           </FieldSet>
           {count === 0 ? null : (
@@ -322,67 +363,6 @@ export function SecretDialog({
   );
 }
 
-function AgentCheckbox({
-  agent,
-  checked,
-  onChange,
-  grants,
-  agents,
-  passedOn,
-  removedGrantIds,
-  disabled,
-}: {
-  agent: AgentDto;
-  grants: SecretGrantDto[];
-  agents: AgentDto[];
-  passedOn: number;
-  removedGrantIds: Set<string>;
-  disabled: boolean;
-  checked: boolean;
-  onChange: (checked: boolean) => void;
-}) {
-  const id = useId();
-  const name = agent.name;
-  return (
-    <li>
-      <Field orientation="horizontal">
-        <Checkbox
-          id={id}
-          checked={checked}
-          onCheckedChange={onChange}
-          disabled={disabled}
-        />
-        <FieldContent>
-          <FieldLabel htmlFor={id}>
-            {agent.archivedAt === null ? (
-              name
-            ) : (
-              <Trans>{name} (archived)</Trans>
-            )}
-          </FieldLabel>
-          {grants.map((grant) => (
-            <GrantRecord
-              key={grant.id}
-              grant={grant}
-              agents={agents}
-              removed={removedGrantIds.has(grant.id)}
-            />
-          ))}
-          {passedOn === 0 ? null : (
-            <FieldDescription>
-              <Plural
-                value={passedOn}
-                one="Passed on: # grant"
-                other="Passed on: # grants"
-              />
-            </FieldDescription>
-          )}
-        </FieldContent>
-      </Field>
-    </li>
-  );
-}
-
 function GrantRecord({
   grant,
   agents,
@@ -392,11 +372,9 @@ function GrantRecord({
   agents: AgentDto[];
   removed: boolean;
 }) {
-  const { i18n } = useLingui();
   const issuer = agents.find((agent) => agent.id === grant.grantedByAgentId);
   const name = issuer?.name ?? grant.grantedByName;
   const when = grant.grantedAt;
-  const [now] = useState(() => Date.now());
   const granter =
     issuer === undefined ? (
       name
@@ -409,11 +387,6 @@ function GrantRecord({
         {name}
       </Link>
     );
-  const days =
-    when === null ? 0 : Math.round((when.getTime() - now) / 86_400_000);
-  const relative = new Intl.RelativeTimeFormat(i18n.locale, {
-    numeric: "auto",
-  }).format(days, "day");
   return (
     <FieldDescription className={removed ? "text-destructive" : undefined}>
       {name === null ? (
@@ -425,15 +398,7 @@ function GrantRecord({
         <>
           {" "}
           {"("}
-          <time
-            dateTime={when.toISOString()}
-            title={new Intl.DateTimeFormat(i18n.locale, {
-              dateStyle: "medium",
-              timeStyle: "short",
-            }).format(when)}
-          >
-            {relative}
-          </time>
+          <RelativeTime date={when} />
           {")"}
         </>
       )}

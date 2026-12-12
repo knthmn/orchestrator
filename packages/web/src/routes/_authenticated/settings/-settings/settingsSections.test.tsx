@@ -1,0 +1,111 @@
+import { createTanstackQueryUtils } from "@orpc/tanstack-query";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { cleanup, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import type { ReactNode } from "react";
+import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
+
+import { ComponentTestingProvider } from "@/components/testUtils";
+
+const fake = vi.hoisted(() => ({
+  mobile: false,
+  client: {
+    modelPools: { list: vi.fn() },
+    secrets: { list: vi.fn() },
+    integrations: { list: vi.fn() },
+  },
+}));
+vi.mock("@/hooks/useIsMobile", () => ({ useIsMobile: () => fake.mobile }));
+vi.mock("@/lib/orpc", () => ({
+  orpc: createTanstackQueryUtils(fake.client as never),
+}));
+vi.mock("@tanstack/react-router", () => ({
+  Link: ({ children, to }: { children: ReactNode; to: string }) => (
+    <a href={to}>{children}</a>
+  ),
+}));
+const { SettingsSections } = await import("./SettingsSections");
+
+afterEach(cleanup);
+
+beforeEach(() => {
+  fake.mobile = false;
+  fake.client.modelPools.list.mockReset().mockResolvedValue({ pools: [] });
+  fake.client.secrets.list
+    .mockReset()
+    .mockResolvedValue({ secrets: [{ valueSetAt: null }] });
+  fake.client.integrations.list
+    .mockReset()
+    .mockResolvedValue({ integrations: [{ credential: null }] });
+});
+
+function show() {
+  return render(
+    <QueryClientProvider
+      client={
+        new QueryClient({ defaultOptions: { queries: { retry: false } } })
+      }
+    >
+      <ComponentTestingProvider>
+        <SettingsSections />
+      </ComponentTestingProvider>
+    </QueryClientProvider>,
+  );
+}
+
+it("exposes missing values from the settings section navigation", async () => {
+  show();
+  expect(await screen.findByText("No default pool")).toBeVisible();
+  expect(
+    within(screen.getByRole("link", { name: /Secrets/ })).getByText(
+      "1 needs value",
+    ),
+  ).toBeVisible();
+  expect(
+    within(screen.getByRole("link", { name: /Integrations/ })).getByText(
+      "1 needs credential",
+    ),
+  ).toBeVisible();
+});
+
+it("warns for an unavailable default pool and keeps normal sections quiet", async () => {
+  fake.client.modelPools.list.mockResolvedValue({
+    pools: [{ isDefault: true, available: false }],
+  });
+  fake.client.secrets.list.mockResolvedValue({
+    secrets: [{ valueSetAt: new Date() }],
+  });
+  fake.client.integrations.list.mockResolvedValue({
+    integrations: [{ credential: { valueSet: true } }],
+  });
+  show();
+  expect(await screen.findByText("Default pool unavailable")).toBeVisible();
+  expect(
+    screen.queryByText(/needs value|needs credential/),
+  ).not.toBeInTheDocument();
+});
+
+it("offers a retry when attention status cannot be loaded", async () => {
+  fake.client.modelPools.list.mockRejectedValue(new Error("offline"));
+  show();
+  expect(await screen.findByText("Pool status unavailable")).toBeVisible();
+  expect(
+    within(screen.getByRole("alert")).getByRole("button", { name: "Retry" }),
+  ).toBeVisible();
+});
+
+it("opens the mobile section list from a menu button", async () => {
+  fake.mobile = true;
+  const user = userEvent.setup();
+  show();
+  expect(
+    screen.queryByRole("navigation", { name: "Settings sections" }),
+  ).not.toBeInTheDocument();
+  expect(await screen.findByText("Settings need attention")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Settings sections" }));
+  const sheet = await screen.findByRole("dialog", { name: "Settings" });
+  expect(
+    within(sheet).getByRole("navigation", { name: "Settings sections" }),
+  ).toBeVisible();
+  expect(within(sheet).getByRole("link", { name: /Secrets/ })).toBeVisible();
+});

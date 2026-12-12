@@ -1,8 +1,13 @@
 import { Trans, useLingui } from "@lingui/react/macro";
 import { isDefinedError } from "@orpc/client";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { useId, useState } from "react";
 
+import { ActionsMenu } from "@/components/page/ActionsMenu";
+import { Fact, Facts } from "@/components/page/Facts";
+import { EmptyState, ErrorState } from "@/components/page/ListStates";
+import { StateIndicator } from "@/components/page/StateIndicator";
 import { ScopeLink } from "@/components/scope/ScopeLink";
 import {
   AlertDialog,
@@ -15,7 +20,9 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { Field, FieldLabel } from "@/components/ui/field";
+import { RelativeTime } from "@/components/ui/relative-time";
 import type {
   ExternalIdentityDto,
   IntegrationDto,
@@ -25,7 +32,7 @@ import type { ScopeDto } from "@/definitions/scope.defn";
 import { TriggerRunStatus } from "@/definitions/trigger.defn";
 import { useRunStatusLabel } from "@/hooks/useRunStatusLabel";
 import { orpc } from "@/lib/orpc";
-import { scopeTree } from "@/lib/scopeTree";
+import { isWithin, scopeTree } from "@/lib/scopeTree";
 
 import { IntegrationConfigHistory } from "./IntegrationConfigHistory";
 import { PeopleList } from "./PeopleList";
@@ -46,17 +53,13 @@ export function IntegrationList({
   onAction: (action: IntegrationAction, integration: IntegrationDto) => void;
 }) {
   if (integrations.length === 0) {
-    return (
-      <p className="text-sm text-muted-foreground">
-        <Trans>
-          No integrations yet. Create one to connect a scope to a service such
-          as Notion.
-        </Trans>
-      </p>
-    );
+    return <EmptyState title={<Trans>No integrations yet.</Trans>} />;
   }
   const groups = scopeTree(scopes)
-    .filter(({ scope }) => scopeId === undefined || scope.id === scopeId)
+    .filter(
+      ({ scope }) =>
+        scopeId === undefined || isWithin(scopes, scope.id, scopeId),
+    )
     .map(({ scope }) => ({
       scope,
       items: integrations.filter((item) => item.scopeId === scope.id),
@@ -65,12 +68,7 @@ export function IntegrationList({
   return (
     <div className="space-y-6">
       {groups.length === 0 ? (
-        <p className="text-sm text-muted-foreground">
-          <Trans>
-            No integrations in this scope. Its agents use the integration of the
-            nearest scope above.
-          </Trans>
-        </p>
+        <EmptyState title={<Trans>No integrations in this scope.</Trans>} />
       ) : null}
       {groups.map(({ scope, items }) => (
         <section key={scope.id} aria-labelledby={`scope-${scope.id}`}>
@@ -90,7 +88,11 @@ export function IntegrationList({
           </ul>
         </section>
       ))}
-      <PeopleList integrations={integrations} identities={identities} />
+      <PeopleList
+        integrations={groups.flatMap((group) => group.items)}
+        identities={identities}
+        scopes={scopes}
+      />
     </div>
   );
 }
@@ -107,60 +109,65 @@ function IntegrationRow({
   const agentName = integration.agent?.name;
   const key = integration.credential?.key;
   return (
-    <li className="space-y-2 py-3">
+    <li className="space-y-2 py-3" data-integration-id={integration.id}>
       <div className="flex flex-wrap items-start justify-between gap-2">
-        <p className="break-words">
-          <span className="font-medium">{name}</span>
-          {agentName === undefined ? null : (
-            <span className="text-sm text-muted-foreground">
-              {" · "}
-              <Trans>Only for {agentName}</Trans>
-            </span>
-          )}
-        </p>
-        <div className="flex shrink-0 gap-1">
-          <Button
-            variant="outline"
-            size="sm"
-            aria-label={t`Edit the ${name} integration`}
-            data-edit-integration={integration.id}
+        <div className="min-w-0 space-y-1">
+          <p className="font-medium break-words">{name}</p>
+          <StateIndicator
+            state={
+              integration.credential?.valueSet === true ? "quiet" : "attention"
+            }
+          >
+            {integration.credential?.valueSet === true ? (
+              <Trans>Credential set</Trans>
+            ) : (
+              <Trans>Missing credential</Trans>
+            )}
+          </StateIndicator>
+        </div>
+        <ActionsMenu label={t`Actions for the ${name} integration`}>
+          <DropdownMenuItem
             onClick={() => {
               onAction("edit");
             }}
           >
             <Trans>Edit</Trans>
-          </Button>
-          <Button
-            variant="ghost"
-            size="sm"
-            aria-label={t`Delete the ${name} integration`}
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            variant="destructive"
             onClick={() => {
               onAction("delete");
             }}
           >
             <Trans>Delete</Trans>
-          </Button>
-        </div>
+          </DropdownMenuItem>
+        </ActionsMenu>
       </div>
-      <p className="text-sm text-muted-foreground">
-        {key === undefined ? (
-          <Trans>No credential</Trans>
-        ) : integration.credential?.valueSet === true ? (
-          <Trans>
-            Credential <span className="font-mono">{key}</span>
-          </Trans>
-        ) : (
-          <Trans>
-            Credential <span className="font-mono">{key}</span>, no value
-          </Trans>
+      <Facts>
+        <Fact label={<Trans>Credential</Trans>}>
+          {key === undefined ? (
+            <Trans>None</Trans>
+          ) : (
+            <span className="font-mono">{key}</span>
+          )}
+          {integration.credentialDescription === "" ? null : (
+            <p className="text-xs text-muted-foreground">
+              {integration.credentialDescription}
+            </p>
+          )}
+        </Fact>
+        {agentName === undefined || integration.agent === null ? null : (
+          <Fact label={<Trans>Only for agent</Trans>}>
+            <Link
+              to="/agents/$agentId"
+              params={{ agentId: integration.agent.id }}
+              className="underline underline-offset-2"
+            >
+              {agentName}
+            </Link>
+          </Fact>
         )}
-        {integration.credentialDescription === "" ? null : (
-          <>
-            {" · "}
-            {integration.credentialDescription}
-          </>
-        )}
-      </p>
+      </Facts>
       {integration.signingSecretDescription === null ? null : (
         <SigningSecret
           key={`${integration.signingSecret?.key ?? ""}:${String(integration.signingSecret?.recorded ?? false)}`}
@@ -175,9 +182,13 @@ function IntegrationRow({
             <ul className="space-y-1 text-muted-foreground">
               {field.rows.map((row, index) => (
                 <li key={index}>
-                  {field.columns
-                    .map((column) => row.labels[column.name] ?? "")
-                    .join(" · ")}
+                  <Facts>
+                    {field.columns.map((column) => (
+                      <Fact key={column.name} label={column.label}>
+                        {row.labels[column.name] ?? ""}
+                      </Fact>
+                    ))}
+                  </Facts>
                 </li>
               ))}
             </ul>
@@ -194,16 +205,18 @@ function IntegrationRow({
           </p>
           <ul className="space-y-1">
             {integration.scopeObjects.map((object) => {
-              const scopeName = object.scope.name;
               return (
                 <li key={object.objectRef}>
-                  <span className="font-mono break-all">
-                    {object.objectRef}
-                  </span>
-                  {" · "}
-                  <span className="text-muted-foreground">
-                    <Trans>scope {scopeName}</Trans>
-                  </span>
+                  <Facts>
+                    <Fact label={<Trans>Object</Trans>}>
+                      <span className="font-mono break-all">
+                        {object.objectRef}
+                      </span>
+                    </Fact>
+                    <Fact label={<Trans>Scope</Trans>}>
+                      <ScopeLink scope={object.scope} />
+                    </Fact>
+                  </Facts>
                 </li>
               );
             })}
@@ -231,10 +244,7 @@ function IntegrationRow({
             {integration.tools.map((tool) => (
               <li key={tool.name}>
                 <span className="font-mono">{tool.name}</span>
-                {" · "}
-                <span className="text-muted-foreground">
-                  {tool.description}
-                </span>
+                <p className="text-muted-foreground">{tool.description}</p>
               </li>
             ))}
           </ul>
@@ -245,55 +255,46 @@ function IntegrationRow({
 }
 
 function HandlerRow({ handler }: { handler: IntegrationHandlerDto }) {
-  const { i18n } = useLingui();
   const statusLabel = useRunStatusLabel();
   const status = handler.lastRunStatus;
-  const at =
-    handler.lastRunAt === null
-      ? undefined
-      : new Intl.DateTimeFormat(i18n.locale, {
-          dateStyle: "medium",
-          timeStyle: "short",
-        }).format(handler.lastRunAt);
   return (
-    <li className="space-y-0.5">
-      <p>
-        <span className="font-mono">{handler.name}</span>
-        {" · "}
-        {handler.type === "webhook" ? (
-          <Trans>Webhook</Trans>
-        ) : (
-          <Trans>Schedule</Trans>
+    <li className="space-y-2 py-2">
+      <p className="font-mono break-words">{handler.name}</p>
+      <p className="text-muted-foreground">{handler.purpose}</p>
+      <Facts>
+        <Fact label={<Trans>Type</Trans>}>
+          {handler.type === "webhook" ? (
+            <Trans>Webhook</Trans>
+          ) : (
+            <Trans>Schedule</Trans>
+          )}
+        </Fact>
+        <Fact label={<Trans>State</Trans>}>
+          <StateIndicator state="quiet">
+            {handler.paused ? <Trans>Paused</Trans> : <Trans>Active</Trans>}
+          </StateIndicator>
+        </Fact>
+        <Fact label={<Trans>Last run</Trans>}>
+          {handler.lastRunAt === null ? (
+            <Trans>Not run yet</Trans>
+          ) : (
+            <RelativeTime date={handler.lastRunAt} />
+          )}
+        </Fact>
+        {status === null ? null : (
+          <Fact label={<Trans>Result</Trans>}>
+            {statusLabel(TriggerRunStatus.nullable().catch(null).parse(status))}
+          </Fact>
         )}
-        {" · "}
-        <span className="text-muted-foreground">{handler.purpose}</span>
-      </p>
-      {handler.webhookUrl === null ? null : (
-        <p className="font-mono text-xs break-all text-muted-foreground">
-          {handler.webhookUrl}
-        </p>
-      )}
-      <p className="text-muted-foreground">
-        {status === null || at === undefined ? (
-          <Trans>Not run yet</Trans>
-        ) : (
-          <LastRun
-            at={at}
-            status={statusLabel(
-              TriggerRunStatus.nullable().catch(null).parse(status),
-            )}
-          />
+        {handler.webhookUrl === null ? null : (
+          <Fact label={<Trans>Webhook URL</Trans>}>
+            <span className="font-mono text-xs break-all">
+              {handler.webhookUrl}
+            </span>
+          </Fact>
         )}
-      </p>
+      </Facts>
     </li>
-  );
-}
-
-function LastRun({ at, status }: { at: string; status: string }) {
-  return (
-    <Trans>
-      Last run {at}: {status}
-    </Trans>
   );
 }
 
@@ -328,16 +329,20 @@ function UnknownSenders({ integration }: { integration: IntegrationDto }) {
         </FieldLabel>
       </Field>
       {save.isError ? (
-        <p role="alert" className="text-destructive">
-          <Trans>The setting could not be saved. Try again.</Trans>
-        </p>
+        <ErrorState
+          message={<Trans>The setting could not be saved.</Trans>}
+          onRetry={() => {
+            if (save.variables !== undefined) save.mutate(save.variables);
+          }}
+          isRetrying={save.isPending}
+        />
       ) : null}
     </div>
   );
 }
 
 function SigningSecret({ integration }: { integration: IntegrationDto }) {
-  const { t, i18n } = useLingui();
+  const { t } = useLingui();
   const name = integration.kindName;
   const queryClient = useQueryClient();
   const [shown, setShown] = useState<string>();
@@ -353,20 +358,13 @@ function SigningSecret({ integration }: { integration: IntegrationDto }) {
         requestAnimationFrame(() => {
           document
             .querySelector<HTMLElement>(
-              `[data-edit-integration="${integration.id}"]`,
+              `[data-integration-id="${integration.id}"] button[aria-haspopup="menu"]`,
             )
             ?.focus();
         });
       },
     }),
   );
-  const ignoredAt =
-    integration.signingSecretIgnoredAt === null
-      ? undefined
-      : new Intl.DateTimeFormat(i18n.locale, {
-          dateStyle: "medium",
-          timeStyle: "short",
-        }).format(integration.signingSecretIgnoredAt);
   const shared =
     reset.isError &&
     isDefinedError(reset.error) &&
@@ -382,63 +380,78 @@ function SigningSecret({ integration }: { integration: IntegrationDto }) {
   const key = signing?.key;
   return (
     <div className="space-y-1 text-sm text-muted-foreground">
-      <p>
-        {key === undefined ? (
-          <Trans>No signing secret</Trans>
-        ) : signing?.valueSet === true ? (
-          <Trans>
-            Signing secret <span className="font-mono">{key}</span>
-          </Trans>
-        ) : (
-          <Trans>
-            Signing secret <span className="font-mono">{key}</span>, no value
-          </Trans>
-        )}
-        {" · "}
-        {integration.signingSecretDescription}
-        {signing?.valueSet === true && signing.recorded ? (
-          <>
-            {" "}
-            <Button
-              variant="link"
-              size="sm"
-              className="h-auto p-0"
-              isPending={reveal.isPending}
-              aria-label={
-                shown === undefined
-                  ? t`Show the signing secret of ${name}`
-                  : t`Hide the signing secret of ${name}`
-              }
-              onClick={() => {
-                if (shown === undefined) {
-                  reveal.mutate({ integrationId: integration.id });
-                } else {
-                  setShown(undefined);
+      <Facts>
+        <Fact label={<Trans>Signing secret</Trans>}>
+          {key === undefined ? (
+            <Trans>None</Trans>
+          ) : (
+            <span className="font-mono">{key}</span>
+          )}
+          {signing?.valueSet === true ? null : (
+            <StateIndicator state="attention">
+              <Trans>Missing signing secret</Trans>
+            </StateIndicator>
+          )}
+          <p className="text-xs text-muted-foreground">
+            {integration.signingSecretDescription}
+          </p>
+          {signing?.valueSet === true && signing.recorded ? (
+            <>
+              {" "}
+              <Button
+                variant="link"
+                size="sm"
+                className="h-auto p-0"
+                isPending={reveal.isPending}
+                aria-label={
+                  shown === undefined
+                    ? t`Show the signing secret of ${name}`
+                    : t`Hide the signing secret of ${name}`
                 }
-              }}
-            >
-              {shown === undefined ? <Trans>Show</Trans> : <Trans>Hide</Trans>}
-            </Button>
-          </>
-        ) : null}
-      </p>
+                onClick={() => {
+                  if (shown === undefined) {
+                    reveal.mutate({ integrationId: integration.id });
+                  } else {
+                    setShown(undefined);
+                  }
+                }}
+              >
+                {shown === undefined ? (
+                  <Trans>Show</Trans>
+                ) : (
+                  <Trans>Hide</Trans>
+                )}
+              </Button>
+            </>
+          ) : null}
+        </Fact>
+      </Facts>
       <p role="status" className="font-mono break-all text-foreground">
         {shown}
       </p>
       {reveal.isError ? (
-        <p role="alert" className="text-destructive">
-          <Trans>The signing secret could not be shown. Try again.</Trans>
-        </p>
+        <ErrorState
+          message={<Trans>The signing secret could not be shown.</Trans>}
+          onRetry={() => {
+            reveal.mutate({ integrationId: integration.id });
+          }}
+          isRetrying={reveal.isPending}
+        />
       ) : null}
-      {ignoredAt === undefined ? null : (
-        <p className="text-destructive">
-          <Trans>
-            The service sent a new signing secret on {ignoredAt}. It was
-            ignored, because a signing secret is already set, so events signed
-            with the new one fail. Reset the signing secret, then send it again
-            from the service.
-          </Trans>
-        </p>
+      {integration.signingSecretIgnoredAt === null ? null : (
+        <div className="space-y-1">
+          <StateIndicator state="attention">
+            <Trans>New signing secret ignored</Trans>
+          </StateIndicator>
+          <p>
+            <Trans>
+              The service sent a new signing secret on{" "}
+              <RelativeTime date={integration.signingSecretIgnoredAt} />. Events
+              signed with the new secret fail. Reset the signing secret, then
+              send it again from the service.
+            </Trans>
+          </p>
+        </div>
       )}
       {signing?.valueSet === true ? (
         <Button

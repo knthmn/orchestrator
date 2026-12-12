@@ -3,6 +3,7 @@ import { isDefinedError } from "@orpc/client";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useId, useState } from "react";
 
+import { ScopeDot } from "@/components/scope/ScopeDot";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -154,6 +155,7 @@ export function MoveSecretDialog({
               options={scopeTree(scopes).map((node) => ({
                 value: node.scope.id,
                 label: scopeOptionLabel(node),
+                leading: <ScopeDot color={node.scope.color} />,
               }))}
               onValueChange={(value) => {
                 setScopeId(value);

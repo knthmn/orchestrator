@@ -7,7 +7,6 @@ import { Button } from "@/components/ui/button";
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -19,6 +18,8 @@ import {
   FieldLabel,
 } from "@/components/ui/field";
 import { OptionSelect } from "@/components/ui/option-select";
+import { ScopePicker } from "@/components/ui/scope-picker";
+import { SearchableSelect } from "@/components/ui/searchable-select";
 import type {
   IntegrationDto,
   IntegrationKindDto,
@@ -26,7 +27,7 @@ import type {
 import type { ScopeDto } from "@/definitions/scope.defn";
 import type { SecretDto } from "@/definitions/secret.defn";
 import { orpc } from "@/lib/orpc";
-import { ancestorIds, scopeOptionLabel, scopeTree } from "@/lib/scopeTree";
+import { ancestorIds } from "@/lib/scopeTree";
 
 import {
   ConfigFields,
@@ -40,6 +41,7 @@ const NO_SECRET = "__none__";
 
 export function IntegrationDialog({
   integration,
+  defaultScopeId,
   kinds,
   scopes,
   secrets,
@@ -47,6 +49,7 @@ export function IntegrationDialog({
   onClose,
 }: {
   integration?: IntegrationDto | undefined;
+  defaultScopeId?: string | undefined;
   kinds: IntegrationKindDto[];
   scopes: ScopeDto[];
   secrets: SecretDto[];
@@ -57,6 +60,7 @@ export function IntegrationDialog({
   const queryClient = useQueryClient();
   const [scopeId, setScopeId] = useState(
     integration?.scopeId ??
+      defaultScopeId ??
       scopes.find((scope) => scope.parentId === null)?.id ??
       "",
   );
@@ -227,13 +231,6 @@ export function IntegrationDialog({
               ? t`New integration`
               : t`Edit the ${name} integration`}
           </DialogTitle>
-          <DialogDescription>
-            <Trans>
-              Agents in the scope and below it use the integration, unless a
-              scope below has its own. Secrets come from the scope or a scope
-              above it.
-            </Trans>
-          </DialogDescription>
         </DialogHeader>
         <form
           id="integration-form"
@@ -241,7 +238,7 @@ export function IntegrationDialog({
           noValidate
           onSubmit={(event) => {
             event.preventDefault();
-            submit();
+            if (!save.isPending) submit();
           }}
         >
           {integration === undefined ? (
@@ -268,14 +265,12 @@ export function IntegrationDialog({
                 <FieldLabel htmlFor={ids.scope}>
                   <Trans>Scope</Trans>
                 </FieldLabel>
-                <OptionSelect
+                <ScopePicker
                   id={ids.scope}
                   value={scopeId}
-                  options={scopeTree(scopes).map((node) => ({
-                    value: node.scope.id,
-                    label: scopeOptionLabel(node),
-                  }))}
+                  scopes={scopes}
                   onValueChange={(value) => {
+                    if (value === null) return;
                     const next = value;
                     const visible = ancestorIds(scopes, next);
                     const reachable = (key: string) =>
@@ -297,7 +292,8 @@ export function IntegrationDialog({
             <FieldLabel htmlFor={ids.credential}>
               <Trans>Credential</Trans>
             </FieldLabel>
-            <OptionSelect
+            <SearchableSelect
+              label={t`Credential`}
               id={ids.credential}
               value={credentialKey || NO_SECRET}
               aria-invalid={missingIn === "credential"}
@@ -308,7 +304,9 @@ export function IntegrationDialog({
               }
               options={secretOptions(credentialKey)}
               onValueChange={(value) => {
-                setCredentialKey(value === NO_SECRET ? "" : value);
+                setCredentialKey(
+                  value === null || value === NO_SECRET ? "" : value,
+                );
                 save.reset();
               }}
             />
@@ -324,7 +322,8 @@ export function IntegrationDialog({
               <FieldLabel htmlFor={ids.signing}>
                 <Trans>Signing secret</Trans>
               </FieldLabel>
-              <OptionSelect
+              <SearchableSelect
+                label={t`Signing secret`}
                 id={ids.signing}
                 value={signingSecretKey || NO_SECRET}
                 aria-invalid={missingIn === "signing"}
@@ -335,7 +334,9 @@ export function IntegrationDialog({
                 }
                 options={secretOptions(signingSecretKey)}
                 onValueChange={(value) => {
-                  setSigningSecretKey(value === NO_SECRET ? "" : value);
+                  setSigningSecretKey(
+                    value === null || value === NO_SECRET ? "" : value,
+                  );
                   save.reset();
                 }}
               />

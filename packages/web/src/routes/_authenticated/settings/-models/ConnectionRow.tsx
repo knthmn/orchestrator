@@ -1,13 +1,8 @@
 import { Trans, useLingui } from "@lingui/react/macro";
-import { EllipsisIcon } from "lucide-react";
+import { TriangleAlertIcon } from "lucide-react";
 
-import { Button } from "@/components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
+import { ActionsMenu } from "@/components/page/ActionsMenu";
+import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import {
   MODEL_CONNECTION_KINDS,
   type ModelConnectionAuthMethod,
@@ -33,7 +28,7 @@ export function ConnectionRow({
 }) {
   const { t, i18n } = useLingui();
   const name = connection.name;
-  const weight = new Intl.NumberFormat(i18n.locale, {
+  const capacityWeight = new Intl.NumberFormat(i18n.locale, {
     maximumSignificantDigits: 21,
     notation:
       connection.capacityWeight < 0.001 ||
@@ -48,37 +43,29 @@ export function ConnectionRow({
         <p className="font-medium break-words">{name}</p>
         <p className="text-sm text-muted-foreground">
           {kindLabel(i18n, connection.kind)}
-          {" · "}
+        </p>
+        <p className="flex items-center gap-1 text-sm">
+          {connection.status === "authenticationRequired" ||
+          connection.status === "credentialUnreadable" ? (
+            <TriangleAlertIcon aria-hidden className="size-4 text-attention" />
+          ) : null}
           <StatusText connection={connection} />
         </p>
         <p className="text-xs text-muted-foreground tabular-nums">
-          <Trans>Capacity weight {weight}</Trans>
+          <Trans>Capacity weight {capacityWeight}</Trans>
         </p>
         {quota === undefined ? null : (
           <ConnectionQuota quota={quota} now={now} />
         )}
       </div>
-      <DropdownMenu>
-        <DropdownMenuTrigger
-          render={
-            <Button
-              variant="ghost"
-              size="icon"
-              aria-label={t`Actions for ${name}`}
-            />
-          }
-        >
-          <EllipsisIcon aria-hidden />
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end">
-          <DropdownMenuItem onClick={onEdit}>
-            <Trans>Edit</Trans>
-          </DropdownMenuItem>
-          <DropdownMenuItem variant="destructive" onClick={onRemove}>
-            <Trans>Remove</Trans>
-          </DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
+      <ActionsMenu label={t`Actions for ${name}`}>
+        <DropdownMenuItem onClick={onEdit}>
+          <Trans>Edit</Trans>
+        </DropdownMenuItem>
+        <DropdownMenuItem variant="destructive" onClick={onRemove}>
+          <Trans>Remove</Trans>
+        </DropdownMenuItem>
+      </ActionsMenu>
     </li>
   );
 }
