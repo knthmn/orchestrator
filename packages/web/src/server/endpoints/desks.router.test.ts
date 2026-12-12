@@ -77,6 +77,15 @@ describe("desks router", () => {
     await endpoint.close();
   });
 
+  it("reads usage without opening a session and rejects unauthenticated callers", async () => {
+    expect(
+      await call(router.subagentUsage, { agentId: leadId }, context()),
+    ).toEqual({ parentTotalTokens: 0, subagents: [] });
+    await expect(
+      call(router.subagentUsage, { agentId: leadId }, context(false)),
+    ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+  });
+
   async function watch(signal: AbortSignal) {
     const updates = await call(
       router.updates,

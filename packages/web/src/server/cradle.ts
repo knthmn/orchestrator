@@ -26,6 +26,7 @@ import type { ModelQuotaService } from "@/server/services/ModelQuotaService";
 import type { ScopeService } from "@/server/services/ScopeService";
 import type { SecretService } from "@/server/services/SecretService";
 import type { SkillService } from "@/server/services/SkillService";
+import type { SubagentUsageService } from "@/server/services/SubagentUsageService";
 import type { SubscriptionSignInService } from "@/server/services/SubscriptionSignInService";
 import type { TriggerScheduler } from "@/server/services/TriggerScheduler";
 import type { TriggerService } from "@/server/services/TriggerService";
@@ -49,6 +50,7 @@ export type Cradle = {
   modelProviders: ModelProvidersService;
   modelPools: ModelPoolsService;
   modelQuota: ModelQuotaService;
+  subagentUsage: SubagentUsageService;
   subscriptionSignIn: SubscriptionSignInService;
   durableStorage: DurableStorageService;
   agentSessions: AgentSessionService;

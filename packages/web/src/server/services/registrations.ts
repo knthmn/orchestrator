@@ -28,6 +28,7 @@ import { ModelQuotaService } from "@/server/services/ModelQuotaService";
 import { ScopeService } from "@/server/services/ScopeService";
 import { SecretService } from "@/server/services/SecretService";
 import { SkillService } from "@/server/services/SkillService";
+import { SubagentUsageService } from "@/server/services/SubagentUsageService";
 import { SubscriptionSignInService } from "@/server/services/SubscriptionSignInService";
 import { TriggerScheduler } from "@/server/services/TriggerScheduler";
 import { TriggerService } from "@/server/services/TriggerService";
@@ -41,6 +42,7 @@ export const serviceRegistrations: NameAndRegistrationPair<Cradle> = {
   modelProviders: asClass(ModelProvidersService).singleton(),
   modelPools: asClass(ModelPoolsService).singleton(),
   modelQuota: asClass(ModelQuotaService).singleton(),
+  subagentUsage: asClass(SubagentUsageService).singleton(),
   subscriptionSignIn: asClass(SubscriptionSignInService).singleton(),
   durableStorage: asFunction(
     (deps: Cradle) =>
