@@ -1,22 +1,30 @@
 import { msg, plural } from "@lingui/core/macro";
-import { Plural, Trans, useLingui } from "@lingui/react/macro";
+import { Trans, useLingui } from "@lingui/react/macro";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { CircleCheckIcon } from "lucide-react";
 import { useRef, useState } from "react";
 
+import { Fact, Facts } from "@/components/page/Facts";
+import {
+  EmptyState,
+  ErrorState,
+  SkeletonRows,
+} from "@/components/page/ListStates";
 import { Page, PageBackLink, PageHeader } from "@/components/page/Page";
+import { Section } from "@/components/page/Section";
 import { Button } from "@/components/ui/button";
-import type { TriggerDto, TriggerRunDto } from "@/definitions/trigger.defn";
-import { useRunStatusLabel } from "@/hooks/useRunStatusLabel";
+import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
+import { RelativeTime } from "@/components/ui/relative-time";
+import type { TriggerDto } from "@/definitions/trigger.defn";
 import { getI18n } from "@/lib/lingui";
 import { orpc } from "@/lib/orpc";
-import { waitsForResume } from "@/lib/triggerSchedule";
 
 import { ClearStateDialog } from "./-trigger/ClearStateDialog";
 import { DeleteTriggerDialog } from "./-trigger/DeleteTriggerDialog";
 import { REFRESH_MS } from "./-trigger/refresh";
 import { RunDetails } from "./-trigger/RunDetails";
+import { Runs } from "./-trigger/Runs";
+import { TriggerState, TriggerToggle } from "./-trigger/TriggerControls";
 import {
   STARTER_HANDLER,
   TriggerForm,
@@ -30,29 +38,29 @@ export const Route = createFileRoute("/_authenticated/triggers/$triggerId")({
 });
 
 function TriggerPage() {
+  const { t } = useLingui();
   const { triggerId } = Route.useParams();
   const query = useQuery({
     ...orpc.triggers.get.queryOptions({ input: { triggerId } }),
     refetchInterval: REFRESH_MS,
   });
-
   return (
     <Page>
       {query.isError ? (
         <>
           <BackToTriggers />
-          <p role="alert" className="text-sm text-destructive">
-            <Trans>
-              The trigger could not be loaded. It may have been deleted.
-            </Trans>
-          </p>
+          <ErrorState
+            message={t`The trigger could not be loaded. It may have been deleted.`}
+            onRetry={() => {
+              void query.refetch();
+            }}
+            isRetrying={query.isFetching}
+          />
         </>
       ) : query.isPending ? (
         <>
           <BackToTriggers />
-          <p role="status" className="text-sm text-muted-foreground">
-            <Trans>Loading the trigger</Trans>
-          </p>
+          <SkeletonRows label={t`Loading trigger`} />
         </>
       ) : (
         <TriggerDetails key={query.data.id} trigger={query.data} />
@@ -70,7 +78,7 @@ function BackToTriggers() {
 }
 
 function TriggerDetails({ trigger }: { trigger: TriggerDto }) {
-  const { t, i18n } = useLingui();
+  const { t } = useLingui();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [handler, setHandler] = useState(
@@ -81,113 +89,82 @@ function TriggerDetails({ trigger }: { trigger: TriggerDto }) {
   const [clearing, setClearing] = useState(false);
   const testButtonRef = useRef<HTMLButtonElement>(null);
   const [notice, setNotice] = useState("");
-  const name = trigger.name;
-  const onSuccess = async () => {
-    await queryClient.invalidateQueries({ queryKey: orpc.triggers.key() });
-  };
-  const pause = useMutation(
-    orpc.triggers.pause.mutationOptions({
-      onSuccess: async () => {
-        await onSuccess();
-        setNotice(t`Paused the trigger ${name}.`);
-      },
-      onError: async () => {
-        await onSuccess();
-      },
-    }),
-  );
-  const resume = useMutation(
-    orpc.triggers.resume.mutationOptions({
-      onSuccess: async () => {
-        await onSuccess();
-        setNotice(t`Resumed the trigger ${name}.`);
-      },
-    }),
-  );
   const test = useMutation(orpc.triggers.test.mutationOptions());
+  const name = trigger.name;
   const testCount = test.data?.messages.length ?? 0;
-  const lastRun =
-    trigger.lastRunAt === null
-      ? undefined
-      : new Intl.DateTimeFormat(i18n.locale, {
-          dateStyle: "medium",
-          timeStyle: "short",
-        }).format(trigger.lastRunAt);
+  const runTest = () => {
+    if (!test.isPending)
+      test.mutate({
+        triggerId: trigger.id,
+        ...(trigger.handler === null ? {} : { handler }),
+      });
+  };
   const testSummary =
     test.data?.error == null
-      ? t`${plural(testCount, {
-          one: "Test finished with # message.",
-          other: "Test finished with # messages.",
-        })}`
+      ? t`${plural(testCount, { one: "Test finished with # message.", other: "Test finished with # messages." })}`
       : t`Test failed.`;
 
   return (
     <>
       <PageHeader
         above={<BackToTriggers />}
-        title={name}
-        headingProps={{ className: "font-mono" }}
-        actions={
+        title={trigger.name}
+        menu={
           <>
-            {trigger.done && !trigger.paused ? null : trigger.paused ||
-              waitsForResume(trigger) ? (
-              <Button
-                variant="outline"
-                isPending={resume.isPending}
-                onClick={() => {
-                  resume.mutate({ triggerId: trigger.id });
-                }}
-              >
-                <Trans>Resume</Trans>
-              </Button>
-            ) : (
-              <Button
-                variant="outline"
-                isPending={pause.isPending}
-                onClick={() => {
-                  pause.mutate({ triggerId: trigger.id });
-                }}
-              >
-                <Trans>Pause</Trans>
-              </Button>
-            )}
-            <Button
+            <DropdownMenuItem
+              disabled={trigger.state === null}
+              onClick={() => {
+                setClearing(true);
+              }}
+            >
+              <Trans>Clear state</Trans>
+            </DropdownMenuItem>
+            <DropdownMenuItem
               variant="destructive"
               onClick={() => {
                 setDeleting(true);
               }}
             >
               <Trans>Delete trigger</Trans>
-            </Button>
+            </DropdownMenuItem>
           </>
         }
       />
       <p role="status" className="sr-only">
         {notice}
       </p>
-      {(pause.isError && !trigger.done) || resume.isError ? (
-        <p role="alert" className="text-sm text-destructive">
-          {pause.isError && !trigger.done ? (
-            <Trans>The trigger could not be paused. Try again.</Trans>
-          ) : (
-            <Trans>The trigger could not be resumed. Try again.</Trans>
-          )}
-        </p>
-      ) : null}
-      {trigger.done ? (
-        <p className="flex items-start gap-2 rounded-md border bg-muted/40 p-3 text-sm">
-          <CircleCheckIcon aria-hidden className="mt-0.5 size-4 shrink-0" />
-          <span>
-            {lastRun === undefined ? (
-              <Trans>
-                Done: this one-off trigger ran and will not run again.
-              </Trans>
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <Facts>
+          <Fact label={<Trans>State</Trans>}>
+            <TriggerState trigger={trigger} />
+          </Fact>
+          <Fact label={<Trans>Next run</Trans>}>
+            {trigger.nextRunAt === null || trigger.paused || trigger.done ? (
+              <span className="text-muted-foreground">
+                {trigger.kind === "webhook" ? t`On request` : t`Not scheduled`}
+              </span>
             ) : (
-              <Trans>
-                Done: this one-off trigger ran on {lastRun} and will not run
-                again.
-              </Trans>
-            )}{" "}
+              <RelativeTime date={trigger.nextRunAt} />
+            )}
+          </Fact>
+          <Fact label={<Trans>Last run</Trans>}>
+            {trigger.lastRunAt === null ? (
+              t`Never`
+            ) : (
+              <RelativeTime date={trigger.lastRunAt} />
+            )}
+          </Fact>
+        </Facts>
+        <TriggerToggle trigger={trigger} />
+      </div>
+      {trigger.done ? (
+        <div className="space-y-1 border-y py-3 text-sm">
+          <p>
+            <Trans>
+              Done: this one-off trigger ran and will not run again.
+            </Trans>
+          </p>
+          <p className="text-muted-foreground">
             {trigger.paused ? (
               <Trans>
                 To run it again, resume it, then set a new time below and save.
@@ -195,104 +172,91 @@ function TriggerDetails({ trigger }: { trigger: TriggerDto }) {
             ) : (
               <Trans>To run it again, set a new time below and save.</Trans>
             )}
-          </span>
-        </p>
+          </p>
+        </div>
       ) : null}
       {trigger.failing ? (
-        <p role="alert" className="text-sm text-destructive">
-          <Trans>
-            The last run failed. Read its error below, then fix the handler.
-          </Trans>
-        </p>
+        <div role="alert" className="space-y-2 border-y py-3">
+          <TriggerState trigger={trigger} />
+          <p className="text-sm break-words text-failed">
+            {trigger.lastRunError ??
+              t`The last run failed. Read its error in Runs.`}
+          </p>
+        </div>
       ) : null}
-
       {trigger.webhook === null ? null : (
         <WebhookPanel
           triggerId={trigger.id}
           webhook={trigger.webhook}
           onTest={(requestId) => {
-            test.mutate({ triggerId: trigger.id, handler, requestId });
+            if (!test.isPending)
+              test.mutate({ triggerId: trigger.id, handler, requestId });
           }}
         />
       )}
-
-      <TriggerForm
-        trigger={trigger}
-        triggerKind={trigger.kind}
-        handler={handler}
-        onHandlerChange={setHandler}
-        onSaved={(saved) => {
-          const savedName = saved.name;
-          setNotice(t`Saved the trigger ${savedName}.`);
-        }}
-      />
-
-      <section className="space-y-3 rounded-md border p-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 className="font-medium">
-            <Trans>Test</Trans>
-          </h2>
+      <Section title={<Trans>Configuration</Trans>}>
+        <TriggerForm
+          trigger={trigger}
+          triggerKind={trigger.kind}
+          handler={handler}
+          onHandlerChange={setHandler}
+          onSaved={(saved) => {
+            const savedName = saved.name;
+            setNotice(t`Saved the trigger ${savedName}.`);
+          }}
+        />
+      </Section>
+      <Section
+        title={<Trans>Test</Trans>}
+        action={
           <Button
             ref={testButtonRef}
-            variant="outline"
+            variant="ghost"
             isPending={test.isPending}
-            onClick={() => {
-              test.mutate({
-                triggerId: trigger.id,
-                ...(trigger.handler === null ? {} : { handler }),
-              });
-            }}
+            onClick={runTest}
           >
-            <Trans>Run a test</Trans>
+            <Trans>Run test</Trans>
           </Button>
-        </div>
+        }
+      >
         <p className="text-sm text-muted-foreground">
           <Trans>
-            Runs the handler in the editor now, with the saved state, hosts and
+            Runs the handler in the editor with the saved state, hosts and
             secrets. It delivers nothing and saves no state.
           </Trans>
         </p>
         {test.isError ? (
-          <p role="alert" className="text-sm text-destructive">
-            <Trans>The test could not run. Try again.</Trans>
-          </p>
+          <ErrorState
+            message={t`The test could not run.`}
+            onRetry={() => {
+              if (!test.isPending && test.variables !== undefined)
+                test.mutate(test.variables);
+            }}
+            isRetrying={test.isPending}
+          />
         ) : null}
         <p role="status" className="sr-only">
           {test.isSuccess ? testSummary : ""}
         </p>
-        {test.data === undefined ? null : <RunDetails {...test.data} />}
-      </section>
-
-      <section className="space-y-3 rounded-md border p-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 className="font-medium">
-            <Trans>State</Trans>
-          </h2>
-          <Button
-            variant="outline"
-            disabled={trigger.state === null}
-            onClick={() => {
-              setClearing(true);
-            }}
-          >
-            <Trans>Clear state</Trans>
-          </Button>
-        </div>
+        {test.data === undefined ? null : (
+          <div className="mt-4">
+            <RunDetails {...test.data} />
+          </div>
+        )}
+      </Section>
+      <Section title={<Trans>State</Trans>}>
         {trigger.state === null ? (
-          <p className="text-sm text-muted-foreground">
-            <Trans>
-              No state. A handler can return state to keep it for its next run.
-            </Trans>
-          </p>
+          <EmptyState
+            title={t`No saved state`}
+            description={t`A handler can return state to keep it for its next run.`}
+          />
         ) : (
-          <pre className="overflow-x-auto rounded-md bg-muted p-2 text-xs">
+          <pre className="overflow-x-auto rounded-md bg-muted p-3 text-xs">
             {JSON.stringify(trigger.state, null, 2)}
           </pre>
         )}
-      </section>
-
+      </Section>
       <Runs triggerId={trigger.id} />
-
       {clearing ? (
         <ClearStateDialog
           trigger={trigger}
@@ -315,76 +279,13 @@ function TriggerDetails({ trigger }: { trigger: TriggerDto }) {
             setDeleting(false);
           }}
           onDeleted={() => {
+            void queryClient.invalidateQueries({
+              queryKey: orpc.triggers.key(),
+            });
             void navigate({ to: "/triggers", ignoreBlocker: true });
           }}
         />
       ) : null}
     </>
-  );
-}
-
-function Runs({ triggerId }: { triggerId: string }) {
-  const runs = useQuery({
-    ...orpc.triggers.runs.queryOptions({ input: { triggerId, limit: 20 } }),
-    refetchInterval: REFRESH_MS,
-  });
-  const list = runs.data?.runs ?? [];
-  return (
-    <section className="space-y-3">
-      <h2 className="font-medium">
-        <Trans>Runs</Trans>
-      </h2>
-      {runs.isError ? (
-        <p role="alert" className="text-sm text-destructive">
-          <Trans>The runs could not be loaded. Reload the page.</Trans>
-        </p>
-      ) : list.length === 0 ? (
-        <p className="text-sm text-muted-foreground">
-          <Trans>
-            No runs yet. Runs appear here after the next scheduled time.
-          </Trans>
-        </p>
-      ) : (
-        <ul className="divide-y rounded-md border">
-          {list.map((run) => (
-            <RunItem key={run.id} run={run} />
-          ))}
-        </ul>
-      )}
-    </section>
-  );
-}
-
-function RunItem({ run }: { run: TriggerRunDto }) {
-  const { i18n } = useLingui();
-  const statusLabel = useRunStatusLabel();
-  const time = new Intl.DateTimeFormat(i18n.locale, {
-    dateStyle: "medium",
-    timeStyle: "medium",
-  }).format(run.startedAt);
-  const status = statusLabel(run.status);
-  const count = run.messages.length;
-  const runId = run.id;
-  return (
-    <li className="px-4 py-2">
-      <details>
-        <summary className="cursor-pointer text-sm">
-          <span className={run.status === "failed" ? "text-destructive" : ""}>
-            {status}
-          </span>{" "}
-          · {time} · <Plural value={count} one="# message" other="# messages" />{" "}
-          · <Trans>ID {runId}</Trans>
-        </summary>
-        <div className="pt-2">
-          <RunDetails
-            messages={run.messages}
-            newState={run.newState}
-            error={run.error}
-            log={run.log}
-            response={run.response}
-          />
-        </div>
-      </details>
-    </li>
   );
 }

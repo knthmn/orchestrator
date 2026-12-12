@@ -3,7 +3,11 @@ import { isDefinedError } from "@orpc/client";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useId, useState } from "react";
 
+import { ErrorState, SkeletonRows } from "@/components/page/ListStates";
+import { Section } from "@/components/page/Section";
+import { slugFromName } from "@/components/page/TextField";
 import { ScopeLink } from "@/components/scope/ScopeLink";
+import { MultiAgentPicker } from "@/components/ui/agent-picker";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -16,7 +20,10 @@ import {
 } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { OptionSelect } from "@/components/ui/option-select";
+import { RelativeTime } from "@/components/ui/relative-time";
+import { ScopePicker } from "@/components/ui/scope-picker";
 import { Textarea } from "@/components/ui/textarea";
+import { TimeZonePicker } from "@/components/ui/time-zone-picker";
 import {
   HANDLER_CPU_LIMIT_MS,
   HANDLER_MEMORY_LIMIT_BYTES,
@@ -35,12 +42,7 @@ import {
   WEBHOOK_RATE_MAX_PER_HOUR,
 } from "@/definitions/trigger.defn";
 import { orpc } from "@/lib/orpc";
-import {
-  ancestorIds,
-  isWithin,
-  scopeOptionLabel,
-  scopeTree,
-} from "@/lib/scopeTree";
+import { ancestorIds, isWithin } from "@/lib/scopeTree";
 import {
   browserTimeZone,
   checkSchedule,
@@ -105,12 +107,14 @@ function toLocalInput(iso: string): string {
 export function TriggerForm({
   trigger,
   triggerKind,
+  defaultScopeId,
   onSaved,
   handler,
   onHandlerChange,
 }: {
   trigger?: TriggerDto | undefined;
   triggerKind: TriggerKind;
+  defaultScopeId?: string | undefined;
   onSaved: (trigger: TriggerDto) => void;
   handler: string;
   onHandlerChange: (handler: string) => void;
@@ -125,6 +129,7 @@ export function TriggerForm({
   const scopeId =
     trigger?.scopeId ??
     chosenScopeId ??
+    defaultScopeId ??
     scopeList.find((scope) => scope.parentId === null)?.id ??
     "";
   const visibleScopeIds = ancestorIds(scopeList, scopeId);
@@ -149,6 +154,7 @@ export function TriggerForm({
   const [cron, setCron] = useState(
     schedule?.type === "cron" ? schedule.cron : "0 9 * * 1-5",
   );
+  const [customSchedule, setCustomSchedule] = useState(false);
   const [timeZone, setTimeZone] = useState(
     schedule?.type === "cron" ? schedule.timeZone : browserTimeZone(),
   );
@@ -158,6 +164,7 @@ export function TriggerForm({
   const content = triggerKind === "webhook" ? "handler" : chosenContent;
   const webhook = trigger?.webhook ?? null;
   const [purpose, setPurpose] = useState(webhook?.purpose ?? "");
+  const [nameEdited, setNameEdited] = useState(trigger !== undefined);
   const [maxBodyKb, setMaxBodyKb] = useState(
     String((webhook?.maxBodyBytes ?? WEBHOOK_BODY_DEFAULT_BYTES) / 1024),
   );
@@ -209,7 +216,7 @@ export function TriggerForm({
 
   const initialRunAt = runAtInitial(trigger);
   const snapshot = JSON.stringify([
-    scopeId,
+    trigger?.scopeId ?? chosenScopeId ?? defaultScopeId ?? null,
     name,
     targetIds,
     kind,
@@ -221,6 +228,10 @@ export function TriggerForm({
     hosts,
     secretKeys,
     handler,
+    purpose,
+    maxBodyKb,
+    maxRate,
+    signing,
   ]);
   const [savedSnapshot, setSavedSnapshot] = useState(snapshot);
   const dirty = snapshot !== savedSnapshot;
@@ -229,12 +240,7 @@ export function TriggerForm({
     const key = FIELD_ORDER.find((item) => found[item] !== undefined);
     if (key === undefined) return;
     requestAnimationFrame(() => {
-      const element =
-        key === "targets"
-          ? document
-              .getElementById(ids.targets)
-              ?.querySelector('[role="checkbox"]')
-          : document.getElementById(fieldId(key));
+      const element = document.getElementById(fieldId(key));
       if (element instanceof HTMLElement) element.focus();
     });
   };
@@ -359,16 +365,12 @@ export function TriggerForm({
     if (value === undefined || checkSchedule(value).type !== "ok") {
       return undefined;
     }
-    const format = new Intl.DateTimeFormat(i18n.locale, {
-      dateStyle: "medium",
-      timeStyle: "short",
-    });
     return {
       text: describeSchedule(value, {
         locale: i18n.locale,
         timeZone: browserTimeZone(),
       }),
-      next: nextRuns(value, 3).map((date) => format.format(date)),
+      next: nextRuns(value, 3),
     };
   })();
 
@@ -377,13 +379,13 @@ export function TriggerForm({
   const cpuSeconds = HANDLER_CPU_LIMIT_MS / 1000;
   const wallSeconds = HANDLER_WALL_LIMIT_MS / 1000;
   const memoryMb = HANDLER_MEMORY_LIMIT_BYTES / 1024 / 1024;
-  const nextList = preview?.next.join(" · ") ?? "";
 
   const allowedTargetIds = targetIds.filter((id) =>
     activeAgents.some((agent) => agent.id === id),
   );
 
   const submit = () => {
+    if (save.isPending) return;
     const next: Errors = {};
     const trimmedName = name.trim();
     if (
@@ -493,6 +495,25 @@ export function TriggerForm({
     }
   };
 
+  const failedQuery = [scopes, agents, secrets].find((query) => query.isError);
+  if (failedQuery !== undefined) {
+    return (
+      <>
+        <ErrorState
+          message={t`The trigger form could not be loaded.`}
+          onRetry={() => {
+            void failedQuery.refetch();
+          }}
+          isRetrying={failedQuery.isFetching}
+        />
+        <UnsavedChangesGuard dirty={dirty && !save.isPending} />
+      </>
+    );
+  }
+  if (scopes.isPending || agents.isPending || secrets.isPending) {
+    return <SkeletonRows label={t`Loading trigger form`} />;
+  }
+
   return (
     <form
       className="space-y-5"
@@ -502,458 +523,508 @@ export function TriggerForm({
         submit();
       }}
     >
-      {trigger === undefined ? (
-        <Field>
-          <FieldLabel htmlFor={ids.scope}>
-            <Trans>Scope</Trans>
-          </FieldLabel>
-          <OptionSelect
-            id={ids.scope}
-            value={scopeId}
-            options={scopeTree(scopeList).map((node) => ({
-              value: node.scope.id,
-              label: scopeOptionLabel(node),
-            }))}
-            onValueChange={(value) => {
-              const next = value;
-              const nextVisible = ancestorIds(scopeList, next);
-              const keys = new Set(
-                (secrets.data?.secrets ?? [])
-                  .filter((secret) => nextVisible.includes(secret.scopeId))
-                  .map((secret) => secret.key),
-              );
-              setScopeId(next);
-              setTargetIds((current) =>
-                current.filter((id) => {
-                  const agent = agents.data?.agents.find(
-                    (candidate) => candidate.id === id,
+      <Section title={t`Trigger`}>
+        <div className="space-y-5">
+          {trigger === undefined ? (
+            <Field>
+              <FieldLabel htmlFor={ids.scope}>
+                <Trans>Scope</Trans>
+              </FieldLabel>
+              <ScopePicker
+                id={ids.scope}
+                value={scopeId}
+                scopes={scopeList}
+                onValueChange={(value) => {
+                  if (value === null) return;
+                  const next = value;
+                  const nextVisible = ancestorIds(scopeList, next);
+                  const keys = new Set(
+                    (secrets.data?.secrets ?? [])
+                      .filter((secret) => nextVisible.includes(secret.scopeId))
+                      .map((secret) => secret.key),
                   );
-                  return (
-                    agent !== undefined &&
-                    isWithin(scopeList, agent.scopeId, next)
-                  );
-                }),
-              );
-              setSecretKeys((current) =>
-                current.filter((key) => keys.has(key)),
-              );
-              setSigning((current) =>
-                current.startsWith("existing:") &&
-                !keys.has(current.slice("existing:".length))
-                  ? "generate"
-                  : current,
-              );
-            }}
-          />
-          <FieldDescription>
-            <Trans>
-              The trigger can wake agents in this scope and below it, and use
-              the secrets of this scope and the scopes above it. It cannot move
-              later.
-            </Trans>
-          </FieldDescription>
-        </Field>
-      ) : (
-        <p className="text-sm text-muted-foreground">
-          <Trans>
-            Scope{" "}
-            <ScopeLink
-              scope={scopeList.find((scope) => scope.id === scopeId)}
-            />
-          </Trans>
-        </p>
-      )}
-
-      <Field data-invalid={shown.name !== undefined}>
-        <FieldLabel htmlFor={ids.name}>
-          <Trans>Name</Trans>
-        </FieldLabel>
-        <Input
-          id={ids.name}
-          value={name}
-          autoComplete="off"
-          spellCheck={false}
-          aria-invalid={shown.name !== undefined}
-          aria-describedby={describedBy("name", ids.nameHint)}
-          onChange={(event) => {
-            setName(event.target.value);
-          }}
-        />
-        <FieldDescription id={ids.nameHint}>
-          <Trans>
-            Lowercase letters, digits and dashes, such as notion-comments.
-            Agents see it in the message.
-          </Trans>
-        </FieldDescription>
-        {shown.name === undefined ? null : (
-          <FieldError id={errorIds.name}>{shown.name}</FieldError>
-        )}
-      </Field>
-
-      <FieldSet
-        id={ids.targets}
-        data-invalid={shown.targets !== undefined}
-        aria-describedby={describedBy("targets")}
-      >
-        <FieldLegend variant="label">
-          <Trans>Agents to wake</Trans>
-        </FieldLegend>
-        <ul className="space-y-2">
-          {activeAgents.length === 0 ? (
-            <li className="text-sm text-muted-foreground">
-              <Trans>No agents are in this scope or below it.</Trans>
-            </li>
-          ) : null}
-          {activeAgents.map((agent) => {
-            const agentName = agent.name;
-            return (
-              <CheckboxItem
-                key={agent.id}
-                label={
-                  agent.archivedAt === null
-                    ? agentName
-                    : t`${agentName} (archived)`
-                }
-                checked={targetIds.includes(agent.id)}
-                onChange={(checked) => {
+                  setScopeId(next);
                   setTargetIds((current) =>
-                    checked
-                      ? [...current, agent.id]
-                      : current.filter((id) => id !== agent.id),
+                    current.filter((id) => {
+                      const agent = agents.data?.agents.find(
+                        (candidate) => candidate.id === id,
+                      );
+                      return (
+                        agent !== undefined &&
+                        isWithin(scopeList, agent.scopeId, next)
+                      );
+                    }),
+                  );
+                  setSecretKeys((current) =>
+                    current.filter((key) => keys.has(key)),
+                  );
+                  setSigning((current) =>
+                    current.startsWith("existing:") &&
+                    !keys.has(current.slice("existing:".length))
+                      ? "generate"
+                      : current,
                   );
                 }}
               />
-            );
-          })}
-        </ul>
-        {shown.targets === undefined ? null : (
-          <FieldError id={errorIds.targets}>{shown.targets}</FieldError>
-        )}
-      </FieldSet>
-
-      {triggerKind === "webhook" ? (
-        <>
-          <Field>
-            <FieldLabel htmlFor={ids.purpose}>
-              <Trans>Purpose</Trans>
-            </FieldLabel>
-            <Input
-              id={ids.purpose}
-              value={purpose}
-              autoComplete="off"
-              onChange={(event) => {
-                setPurpose(event.target.value);
-              }}
-            />
-            <FieldDescription>
+              <FieldDescription>
+                <Trans>
+                  The trigger can wake agents in this scope and below it, and
+                  use the secrets of this scope and the scopes above it. It
+                  cannot move later.
+                </Trans>
+              </FieldDescription>
+            </Field>
+          ) : (
+            <p className="text-sm text-muted-foreground">
               <Trans>
-                What the webhook is for, such as pushes to the web repository.
-                Agents see it with each request.
+                Scope{" "}
+                <ScopeLink
+                  scope={scopeList.find((scope) => scope.id === scopeId)}
+                />
               </Trans>
-            </FieldDescription>
-          </Field>
-          <Field data-invalid={shown.maxBody !== undefined}>
-            <FieldLabel htmlFor={ids.maxBody}>
-              <Trans>Largest body in KB</Trans>
-            </FieldLabel>
-            <Input
-              id={ids.maxBody}
-              value={maxBodyKb}
-              inputMode="numeric"
-              aria-invalid={shown.maxBody !== undefined}
-              aria-describedby={describedBy("maxBody")}
-              onChange={(event) => {
-                setMaxBodyKb(event.target.value);
-              }}
-            />
-            {shown.maxBody === undefined ? null : (
-              <FieldError id={errorIds.maxBody}>{shown.maxBody}</FieldError>
-            )}
-          </Field>
-          <Field data-invalid={shown.maxRate !== undefined}>
-            <FieldLabel htmlFor={ids.maxRate}>
-              <Trans>Requests per hour</Trans>
-            </FieldLabel>
-            <Input
-              id={ids.maxRate}
-              value={maxRate}
-              inputMode="numeric"
-              aria-invalid={shown.maxRate !== undefined}
-              aria-describedby={describedBy("maxRate")}
-              onChange={(event) => {
-                setMaxRate(event.target.value);
-              }}
-            />
-            {shown.maxRate === undefined ? null : (
-              <FieldError id={errorIds.maxRate}>{shown.maxRate}</FieldError>
-            )}
-          </Field>
-          <Field>
-            <FieldLabel htmlFor={ids.signing}>
-              <Trans>Signing secret</Trans>
-            </FieldLabel>
-            <OptionSelect<SigningChoice>
-              id={ids.signing}
-              value={signing}
-              options={[
-                ...(trigger === undefined
-                  ? []
-                  : [
-                      {
-                        value: "keep" as const,
-                        label: t`Keep the current setting`,
-                      },
-                    ]),
-                { value: "generate", label: t`Generate a new secret` },
-                {
-                  value: "user",
-                  label: t`I will enter it in Settings, Secrets`,
-                },
-                { value: "none", label: t`No signing secret` },
-                ...visibleSecrets.map((secret) => {
-                  const secretKey = secret.key;
-                  return {
-                    value: `existing:${secretKey}` as const,
-                    label: t`Use the secret ${secretKey}`,
-                  };
-                }),
-              ]}
-              onValueChange={setSigning}
-            />
-            <FieldDescription>
-              <Trans>
-                The handler reads it as trigger.signingSecret to check
-                signatures. Its value is managed in Settings, Secrets.
-              </Trans>
-            </FieldDescription>
-          </Field>
-        </>
-      ) : (
-        <>
-          <Field>
-            <FieldLabel htmlFor={ids.kind}>
-              <Trans>Schedule</Trans>
-            </FieldLabel>
-            <OptionSelect
-              id={ids.kind}
-              value={kind}
-              options={[
-                { value: "cron", label: t`Repeat on a cron schedule` },
-                { value: "once", label: t`Run once` },
-              ]}
-              onValueChange={setKind}
-            />
-          </Field>
+            </p>
+          )}
 
-          {kind === "once" ? (
-            <Field data-invalid={shown.runAt !== undefined}>
-              <FieldLabel htmlFor={ids.runAt}>
-                <Trans>Date and time</Trans>
+          {triggerKind === "webhook" || trigger === undefined ? (
+            <Field>
+              <FieldLabel htmlFor={ids.purpose}>
+                {triggerKind === "webhook" ? (
+                  <Trans>Purpose</Trans>
+                ) : (
+                  <Trans>Name from purpose</Trans>
+                )}
               </FieldLabel>
               <Input
-                id={ids.runAt}
-                type="datetime-local"
-                value={runAt}
-                aria-invalid={shown.runAt !== undefined}
-                aria-describedby={describedBy("runAt", ids.runAtHint)}
+                id={ids.purpose}
+                value={purpose}
+                autoComplete="off"
+                aria-describedby={`${ids.purpose}-hint`}
                 onChange={(event) => {
-                  setRunAt(event.target.value);
+                  const next = event.target.value;
+                  if (!nameEdited) setName(slugFromName(next, purpose, name));
+                  setPurpose(next);
                 }}
               />
-              <FieldDescription id={ids.runAtHint}>
-                <Trans>In your time zone, {localZone}.</Trans>
+              <FieldDescription id={`${ids.purpose}-hint`}>
+                {triggerKind === "webhook" ? (
+                  <Trans>Agents see this purpose with each request.</Trans>
+                ) : (
+                  <Trans>Used to fill the identifier; not saved.</Trans>
+                )}
               </FieldDescription>
-              {shown.runAt === undefined ? null : (
-                <FieldError id={errorIds.runAt}>{shown.runAt}</FieldError>
+            </Field>
+          ) : null}
+
+          <Field data-invalid={shown.name !== undefined}>
+            <FieldLabel htmlFor={ids.name}>
+              <Trans>Identifier</Trans>
+            </FieldLabel>
+            <Input
+              id={ids.name}
+              value={name}
+              autoComplete="off"
+              spellCheck={false}
+              aria-invalid={shown.name !== undefined}
+              aria-describedby={describedBy("name", ids.nameHint)}
+              onChange={(event) => {
+                setNameEdited(true);
+                setName(event.target.value);
+              }}
+            />
+            <FieldDescription id={ids.nameHint}>
+              <Trans>
+                Lowercase letters, digits and dashes, such as notion-comments.
+                Agents see it in the message.
+              </Trans>
+            </FieldDescription>
+            {shown.name === undefined ? null : (
+              <FieldError id={errorIds.name}>{shown.name}</FieldError>
+            )}
+          </Field>
+
+          <Field
+            role="group"
+            aria-describedby={describedBy("targets")}
+            data-invalid={shown.targets !== undefined}
+          >
+            <FieldLabel htmlFor={ids.targets}>
+              <Trans>Agents to wake</Trans>
+            </FieldLabel>
+            <MultiAgentPicker
+              id={ids.targets}
+              label={t`Agents to wake`}
+              agents={activeAgents}
+              scopes={scopeList}
+              value={targetIds}
+              onValueChange={setTargetIds}
+              aria-invalid={shown.targets !== undefined}
+              aria-describedby={describedBy("targets")}
+            />
+            {activeAgents.length === 0 ? (
+              <FieldDescription>
+                <Trans>No agents are in this scope or below it.</Trans>
+              </FieldDescription>
+            ) : null}
+            {shown.targets === undefined ? null : (
+              <FieldError id={errorIds.targets}>{shown.targets}</FieldError>
+            )}
+          </Field>
+        </div>
+      </Section>
+
+      <Section title={triggerKind === "webhook" ? t`Webhook` : t`Schedule`}>
+        <div className="space-y-5">
+          {triggerKind === "webhook" ? (
+            <>
+              <Field data-invalid={shown.maxBody !== undefined}>
+                <FieldLabel htmlFor={ids.maxBody}>
+                  <Trans>Largest body in KB</Trans>
+                </FieldLabel>
+                <Input
+                  id={ids.maxBody}
+                  value={maxBodyKb}
+                  inputMode="numeric"
+                  aria-invalid={shown.maxBody !== undefined}
+                  aria-describedby={describedBy("maxBody")}
+                  onChange={(event) => {
+                    setMaxBodyKb(event.target.value);
+                  }}
+                />
+                {shown.maxBody === undefined ? null : (
+                  <FieldError id={errorIds.maxBody}>{shown.maxBody}</FieldError>
+                )}
+              </Field>
+              <Field data-invalid={shown.maxRate !== undefined}>
+                <FieldLabel htmlFor={ids.maxRate}>
+                  <Trans>Requests per hour</Trans>
+                </FieldLabel>
+                <Input
+                  id={ids.maxRate}
+                  value={maxRate}
+                  inputMode="numeric"
+                  aria-invalid={shown.maxRate !== undefined}
+                  aria-describedby={describedBy("maxRate")}
+                  onChange={(event) => {
+                    setMaxRate(event.target.value);
+                  }}
+                />
+                {shown.maxRate === undefined ? null : (
+                  <FieldError id={errorIds.maxRate}>{shown.maxRate}</FieldError>
+                )}
+              </Field>
+              <Field>
+                <FieldLabel htmlFor={ids.signing}>
+                  <Trans>Signing secret</Trans>
+                </FieldLabel>
+                <OptionSelect<SigningChoice>
+                  id={ids.signing}
+                  value={signing}
+                  options={[
+                    ...(trigger === undefined
+                      ? []
+                      : [
+                          {
+                            value: "keep" as const,
+                            label: t`Keep the current setting`,
+                          },
+                        ]),
+                    { value: "generate", label: t`Generate a new secret` },
+                    {
+                      value: "user",
+                      label: t`I will enter it in Settings, Secrets`,
+                    },
+                    { value: "none", label: t`No signing secret` },
+                    ...visibleSecrets.map((secret) => {
+                      const secretKey = secret.key;
+                      return {
+                        value: `existing:${secretKey}` as const,
+                        label: t`Use the secret ${secretKey}`,
+                      };
+                    }),
+                  ]}
+                  onValueChange={setSigning}
+                />
+                <FieldDescription>
+                  <Trans>
+                    The handler reads it as trigger.signingSecret to check
+                    signatures. Its value is managed in Settings, Secrets.
+                  </Trans>
+                </FieldDescription>
+              </Field>
+            </>
+          ) : (
+            <>
+              <Field>
+                <FieldLabel htmlFor={ids.kind}>
+                  <Trans>Schedule</Trans>
+                </FieldLabel>
+                <OptionSelect
+                  id={ids.kind}
+                  value={kind}
+                  options={[
+                    { value: "cron", label: t`Repeat on a cron schedule` },
+                    { value: "once", label: t`Run once` },
+                  ]}
+                  onValueChange={setKind}
+                />
+              </Field>
+
+              {kind === "once" ? (
+                <Field data-invalid={shown.runAt !== undefined}>
+                  <FieldLabel htmlFor={ids.runAt}>
+                    <Trans>Date and time</Trans>
+                  </FieldLabel>
+                  <Input
+                    id={ids.runAt}
+                    type="datetime-local"
+                    value={runAt}
+                    aria-invalid={shown.runAt !== undefined}
+                    aria-describedby={describedBy("runAt", ids.runAtHint)}
+                    onChange={(event) => {
+                      setRunAt(event.target.value);
+                    }}
+                  />
+                  <FieldDescription id={ids.runAtHint}>
+                    <Trans>In your time zone, {localZone}.</Trans>
+                  </FieldDescription>
+                  {shown.runAt === undefined ? null : (
+                    <FieldError id={errorIds.runAt}>{shown.runAt}</FieldError>
+                  )}
+                </Field>
+              ) : (
+                <>
+                  <Field>
+                    <FieldLabel htmlFor={`${ids.cron}-preset`}>
+                      <Trans>Repeat</Trans>
+                    </FieldLabel>
+                    <OptionSelect
+                      id={`${ids.cron}-preset`}
+                      value={
+                        !customSchedule &&
+                        [
+                          "0 * * * *",
+                          "0 9 * * *",
+                          "0 9 * * 1-5",
+                          "0 9 * * 1",
+                        ].includes(cron)
+                          ? cron
+                          : "custom"
+                      }
+                      options={[
+                        { value: "0 * * * *", label: t`Every hour` },
+                        { value: "0 9 * * *", label: t`Every day at 09:00` },
+                        { value: "0 9 * * 1-5", label: t`Weekdays at 09:00` },
+                        { value: "0 9 * * 1", label: t`Mondays at 09:00` },
+                        { value: "custom", label: t`Custom` },
+                      ]}
+                      onValueChange={(value) => {
+                        setCustomSchedule(value === "custom");
+                        if (value !== "custom") setCron(value);
+                      }}
+                    />
+                  </Field>
+                  <Field data-invalid={shown.cron !== undefined}>
+                    <FieldLabel htmlFor={ids.cron}>
+                      <Trans>Cron expression</Trans>
+                    </FieldLabel>
+                    <Input
+                      id={ids.cron}
+                      value={cron}
+                      className="font-mono"
+                      autoComplete="off"
+                      spellCheck={false}
+                      aria-invalid={shown.cron !== undefined}
+                      aria-describedby={describedBy("cron", ids.cronHint)}
+                      onChange={(event) => {
+                        setCustomSchedule(true);
+                        setCron(event.target.value);
+                      }}
+                    />
+                    <FieldDescription id={ids.cronHint}>
+                      <Trans>
+                        Minute, hour, day of month, month and day of week. For
+                        example 0 9 * * 1-5 runs at 09:00 on weekdays.
+                      </Trans>
+                    </FieldDescription>
+                    {shown.cron === undefined ? null : (
+                      <FieldError id={errorIds.cron}>{shown.cron}</FieldError>
+                    )}
+                  </Field>
+                  <Field data-invalid={shown.timeZone !== undefined}>
+                    <FieldLabel htmlFor={ids.timeZone}>
+                      <Trans>Time zone</Trans>
+                    </FieldLabel>
+                    <TimeZonePicker
+                      id={ids.timeZone}
+                      value={timeZone}
+                      onValueChange={setTimeZone}
+                      aria-invalid={shown.timeZone !== undefined}
+                      aria-describedby={describedBy("timeZone")}
+                    />
+                    {shown.timeZone === undefined ? null : (
+                      <FieldError id={errorIds.timeZone}>
+                        {shown.timeZone}
+                      </FieldError>
+                    )}
+                  </Field>
+                </>
+              )}
+              {preview === undefined ? null : (
+                <div className="space-y-2 text-sm" aria-live="polite">
+                  <p>{preview.text}</p>
+                  {preview.next.length === 0 ? null : (
+                    <div>
+                      <p className="text-muted-foreground">
+                        <Trans>Next runs</Trans>
+                      </p>
+                      <ul className="space-y-1 tabular-nums">
+                        {preview.next.map((date, index) => (
+                          <li key={index}>
+                            <RelativeTime date={date} />
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      </Section>
+      <Section title={t`Delivery`}>
+        <div className="space-y-5">
+          {triggerKind === "schedule" ? (
+            <Field>
+              <FieldLabel htmlFor={ids.content}>
+                <Trans>What it sends</Trans>
+              </FieldLabel>
+              <OptionSelect
+                id={ids.content}
+                value={content}
+                options={[
+                  { value: "message", label: t`A fixed message` },
+                  { value: "handler", label: t`The messages of a handler` },
+                ]}
+                onValueChange={setContent}
+              />
+            </Field>
+          ) : null}
+
+          {content === "message" ? (
+            <Field data-invalid={shown.content !== undefined}>
+              <FieldLabel htmlFor={ids.message}>
+                <Trans>Message</Trans>
+              </FieldLabel>
+              <Textarea
+                id={ids.message}
+                value={message}
+                rows={4}
+                aria-invalid={shown.content !== undefined}
+                aria-describedby={describedBy("content")}
+                onChange={(event) => {
+                  setMessage(event.target.value);
+                }}
+              />
+              {shown.content === undefined ? null : (
+                <FieldError id={errorIds.content}>{shown.content}</FieldError>
               )}
             </Field>
           ) : (
             <>
-              <Field data-invalid={shown.cron !== undefined}>
-                <FieldLabel htmlFor={ids.cron}>
-                  <Trans>Cron expression</Trans>
+              <Field data-invalid={shown.content !== undefined}>
+                <FieldLabel htmlFor={ids.handler}>
+                  <Trans>Handler</Trans>
                 </FieldLabel>
-                <Input
-                  id={ids.cron}
-                  value={cron}
-                  className="font-mono"
-                  autoComplete="off"
+                <Textarea
+                  id={ids.handler}
+                  value={handler}
+                  rows={14}
+                  className="font-mono text-sm"
                   spellCheck={false}
-                  aria-invalid={shown.cron !== undefined}
-                  aria-describedby={describedBy("cron", ids.cronHint)}
+                  aria-invalid={shown.content !== undefined}
+                  aria-describedby={describedBy("content", ids.handlerHint)}
                   onChange={(event) => {
-                    setCron(event.target.value);
+                    onHandlerChange(event.target.value);
                   }}
                 />
-                <FieldDescription id={ids.cronHint}>
+                <FieldDescription id={ids.handlerHint}>
                   <Trans>
-                    Minute, hour, day of month, month and day of week. For
-                    example 0 9 * * 1-5 runs at 09:00 on weekdays.
+                    JavaScript that defines async function handle(event,
+                    trigger) and returns {resultShape}. It runs in a sandbox
+                    with {cpuSeconds} second of CPU, {wallSeconds} seconds in
+                    total and {memoryMb} MB of memory. fetch() reaches only the
+                    allowed hosts.
                   </Trans>
                 </FieldDescription>
-                {shown.cron === undefined ? null : (
-                  <FieldError id={errorIds.cron}>{shown.cron}</FieldError>
+                {shown.content === undefined ? null : (
+                  <FieldError id={errorIds.content}>{shown.content}</FieldError>
                 )}
               </Field>
-              <Field data-invalid={shown.timeZone !== undefined}>
-                <FieldLabel htmlFor={ids.timeZone}>
-                  <Trans>Time zone</Trans>
+              <Field data-invalid={shown.hosts !== undefined}>
+                <FieldLabel htmlFor={ids.hosts}>
+                  <Trans>Allowed hosts</Trans>
                 </FieldLabel>
-                <Input
-                  id={ids.timeZone}
-                  value={timeZone}
-                  autoComplete="off"
+                <Textarea
+                  id={ids.hosts}
+                  value={hosts}
+                  rows={3}
+                  className="font-mono text-sm"
                   spellCheck={false}
-                  aria-invalid={shown.timeZone !== undefined}
-                  aria-describedby={describedBy("timeZone")}
+                  aria-invalid={shown.hosts !== undefined}
+                  aria-describedby={describedBy("hosts", ids.hostsHint)}
                   onChange={(event) => {
-                    setTimeZone(event.target.value);
+                    setHosts(event.target.value);
                   }}
                 />
-                {shown.timeZone === undefined ? null : (
-                  <FieldError id={errorIds.timeZone}>
-                    {shown.timeZone}
-                  </FieldError>
+                <FieldDescription id={ids.hostsHint}>
+                  <Trans>
+                    One host name per line, such as api.github.com. Only https.
+                  </Trans>
+                </FieldDescription>
+                {shown.hosts === undefined ? null : (
+                  <FieldError id={errorIds.hosts}>{shown.hosts}</FieldError>
                 )}
               </Field>
+              <FieldSet>
+                <FieldLegend variant="label">
+                  <Trans>Secrets the handler can read</Trans>
+                </FieldLegend>
+                {visibleSecrets.length === 0 ? (
+                  <p className="text-sm text-muted-foreground">
+                    <Trans>
+                      No secrets yet. Add them in Settings, Secrets.
+                    </Trans>
+                  </p>
+                ) : (
+                  <ul className="space-y-2">
+                    {visibleSecrets.map((secret) => (
+                      <CheckboxItem
+                        key={secret.id}
+                        label={secret.key}
+                        checked={secretKeys.includes(secret.key)}
+                        onChange={(checked) => {
+                          setSecretKeys((current) =>
+                            checked
+                              ? [...current, secret.key]
+                              : current.filter((key) => key !== secret.key),
+                          );
+                        }}
+                      />
+                    ))}
+                  </ul>
+                )}
+              </FieldSet>
             </>
           )}
-          {preview === undefined ? null : (
-            <div className="rounded-md border bg-muted/50 px-3 py-2 text-sm">
-              <p>{preview.text}</p>
-              {preview.next.length === 0 ? null : (
-                <p className="text-muted-foreground">
-                  <Trans>Next runs: {nextList}</Trans>
-                </p>
-              )}
-            </div>
-          )}
-
-          <Field>
-            <FieldLabel htmlFor={ids.content}>
-              <Trans>What it sends</Trans>
-            </FieldLabel>
-            <OptionSelect
-              id={ids.content}
-              value={content}
-              options={[
-                { value: "message", label: t`A fixed message` },
-                { value: "handler", label: t`The messages of a handler` },
-              ]}
-              onValueChange={setContent}
-            />
-          </Field>
-        </>
-      )}
-
-      {content === "message" ? (
-        <Field data-invalid={shown.content !== undefined}>
-          <FieldLabel htmlFor={ids.message}>
-            <Trans>Message</Trans>
-          </FieldLabel>
-          <Textarea
-            id={ids.message}
-            value={message}
-            rows={4}
-            aria-invalid={shown.content !== undefined}
-            aria-describedby={describedBy("content")}
-            onChange={(event) => {
-              setMessage(event.target.value);
-            }}
-          />
-          {shown.content === undefined ? null : (
-            <FieldError id={errorIds.content}>{shown.content}</FieldError>
-          )}
-        </Field>
-      ) : (
-        <>
-          <Field data-invalid={shown.content !== undefined}>
-            <FieldLabel htmlFor={ids.handler}>
-              <Trans>Handler</Trans>
-            </FieldLabel>
-            <Textarea
-              id={ids.handler}
-              value={handler}
-              rows={14}
-              className="font-mono text-sm"
-              spellCheck={false}
-              aria-invalid={shown.content !== undefined}
-              aria-describedby={describedBy("content", ids.handlerHint)}
-              onChange={(event) => {
-                onHandlerChange(event.target.value);
-              }}
-            />
-            <FieldDescription id={ids.handlerHint}>
-              <Trans>
-                JavaScript that defines async function handle(event, trigger)
-                and returns {resultShape}. It runs in a sandbox with{" "}
-                {cpuSeconds} second of CPU, {wallSeconds} seconds in total and{" "}
-                {memoryMb} MB of memory. fetch() reaches only the allowed hosts.
-              </Trans>
-            </FieldDescription>
-            {shown.content === undefined ? null : (
-              <FieldError id={errorIds.content}>{shown.content}</FieldError>
-            )}
-          </Field>
-          <Field data-invalid={shown.hosts !== undefined}>
-            <FieldLabel htmlFor={ids.hosts}>
-              <Trans>Allowed hosts</Trans>
-            </FieldLabel>
-            <Textarea
-              id={ids.hosts}
-              value={hosts}
-              rows={3}
-              className="font-mono text-sm"
-              spellCheck={false}
-              aria-invalid={shown.hosts !== undefined}
-              aria-describedby={describedBy("hosts", ids.hostsHint)}
-              onChange={(event) => {
-                setHosts(event.target.value);
-              }}
-            />
-            <FieldDescription id={ids.hostsHint}>
-              <Trans>
-                One host name per line, such as api.github.com. Only https.
-              </Trans>
-            </FieldDescription>
-            {shown.hosts === undefined ? null : (
-              <FieldError id={errorIds.hosts}>{shown.hosts}</FieldError>
-            )}
-          </Field>
-          <FieldSet>
-            <FieldLegend variant="label">
-              <Trans>Secrets the handler can read</Trans>
-            </FieldLegend>
-            {visibleSecrets.length === 0 ? (
-              <p className="text-sm text-muted-foreground">
-                <Trans>No secrets yet. Add them in Settings, Secrets.</Trans>
-              </p>
-            ) : (
-              <ul className="space-y-2">
-                {visibleSecrets.map((secret) => (
-                  <CheckboxItem
-                    key={secret.id}
-                    label={secret.key}
-                    checked={secretKeys.includes(secret.key)}
-                    onChange={(checked) => {
-                      setSecretKeys((current) =>
-                        checked
-                          ? [...current, secret.key]
-                          : current.filter((key) => key !== secret.key),
-                      );
-                    }}
-                  />
-                ))}
-              </ul>
-            )}
-          </FieldSet>
-        </>
-      )}
-
+        </div>
+      </Section>
       {serverErrors.other === undefined ? null : (
-        <p role="alert" className="text-sm text-destructive">
-          {serverErrors.other}
-        </p>
+        <ErrorState
+          message={serverErrors.other}
+          onRetry={submit}
+          isRetrying={save.isPending}
+        />
       )}
       <UnsavedChangesGuard dirty={dirty && !save.isPending} />
       <Button type="submit" isPending={save.isPending}>

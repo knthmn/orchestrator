@@ -14,6 +14,12 @@ vi.mock("@/lib/orpc", () => ({
   orpc: createTanstackQueryUtils(fake.client as never),
 }));
 
+vi.mock("@tanstack/react-router", () => ({
+  Link: ({ children }: { children: import("react").ReactNode }) => (
+    <a href="/agents/test">{children}</a>
+  ),
+}));
+
 const { RunDetails } = await import("./RunDetails");
 
 describe("RunDetails", () => {

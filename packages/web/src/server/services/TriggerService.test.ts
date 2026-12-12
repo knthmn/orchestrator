@@ -1,10 +1,12 @@
 import { randomUUID } from "node:crypto";
 
+import { sql } from "drizzle-orm";
 import { err, ok } from "neverthrow";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import type { DeskQueuedMessage } from "@/definitions/desk.defn";
 import { agentTable } from "@/server/database/agent.schema";
+import { triggerRunTable } from "@/server/database/trigger.schema";
 import type { DeskMessage, DeskService } from "@/server/services/DeskService";
 import { TriggerScheduler } from "@/server/services/TriggerScheduler";
 import {
@@ -91,7 +93,6 @@ describe("TriggerService", () => {
         role: "",
         instructions: "",
         deskSessionId: randomUUID(),
-
         poolId: await getContainer().cradle.modelPools.defaultPoolId(),
         scopeId: scopeId ?? (await getContainer().cradle.scopes.root()).id,
         archivedAt: archived ? new Date() : null,
@@ -117,6 +118,166 @@ describe("TriggerService", () => {
   }
 
   const at = (iso: string) => new Date(iso);
+
+  it("loads the latest run error for all triggers and redacts its DTO", async () => {
+    const triggers = service();
+    const dev = await newAgent("dev");
+    const first = (
+      await triggers.create(input({ targetIds: [dev.id] }), user)
+    )._unsafeUnwrap();
+    const second = (
+      await triggers.create(
+        input({ name: "second", targetIds: [dev.id] }),
+        user,
+      )
+    )._unsafeUnwrap();
+    expect(first.lastRunError).toBeNull();
+    await getContainer()
+      .cradle.database.insert(triggerRunTable)
+      .values([
+        {
+          id: "00000000-0000-4000-8000-000000000001",
+          triggerId: first.id,
+          runKey: "old",
+          status: "failed",
+          event: {},
+          messages: [],
+          log: [],
+          error: "old",
+          startedAt: new Date("2026-01-01T00:00:00Z"),
+        },
+        {
+          id: "00000000-0000-4000-8000-000000000002",
+          triggerId: first.id,
+          runKey: "new",
+          status: "failed",
+          event: {},
+          messages: [],
+          log: [],
+          error: "private failure",
+          startedAt: new Date("2026-01-01T00:00:00Z"),
+        },
+        {
+          id: randomUUID(),
+          triggerId: second.id,
+          runKey: "success",
+          status: "empty",
+          event: {},
+          messages: [],
+          log: [],
+          startedAt: new Date("2026-01-02T00:00:00Z"),
+        },
+      ]);
+    await getContainer()
+      .cradle.database.insert(triggerRunTable)
+      .values(
+        (["skipped", "pending"] as const).map((status, index) => ({
+          id: randomUUID(),
+          triggerId: first.id,
+          runKey: status,
+          status,
+          event: {},
+          messages: [],
+          log: [],
+          startedAt: new Date(`2026-01-02T0${String(index)}:00:00Z`),
+        })),
+      );
+    const listed = await triggers.list();
+    const failed = listed.find((trigger) => trigger.id === first.id);
+    if (failed === undefined) throw new Error("No failed trigger");
+    expect(failed.lastRunError).toBe("private failure");
+    expect(
+      listed.find((trigger) => trigger.id === second.id)?.lastRunError,
+    ).toBeNull();
+    expect(
+      toTriggerDto(
+        failed,
+        (text) => text.replace("private", "[redacted]"),
+        "https://app.test",
+      ).lastRunError,
+    ).toBe("[redacted] failure");
+    await getContainer()
+      .cradle.database.insert(triggerRunTable)
+      .values({
+        id: randomUUID(),
+        triggerId: first.id,
+        runKey: "success",
+        status: "empty",
+        event: {},
+        messages: [],
+        log: [],
+        startedAt: new Date("2026-01-03T00:00:00Z"),
+      });
+    expect(
+      (await triggers.get(first.id))._unsafeUnwrap().lastRunError,
+    ).toBeNull();
+  });
+
+  it("pages runs before a timestamp and ID without crossing triggers", async () => {
+    const triggers = service();
+    const dev = await newAgent("dev");
+    const first = (
+      await triggers.create(input({ targetIds: [dev.id] }), user)
+    )._unsafeUnwrap();
+    const second = (
+      await triggers.create(
+        input({ name: "second", targetIds: [dev.id] }),
+        user,
+      )
+    )._unsafeUnwrap();
+    const startedAt = new Date("2026-01-02T00:00:00Z");
+    const ids = [
+      "00000000-0000-4000-8000-000000000001",
+      "00000000-0000-4000-8000-000000000002",
+      "00000000-0000-4000-8000-000000000003",
+    ] as const;
+    await getContainer()
+      .cradle.database.insert(triggerRunTable)
+      .values([
+        ...ids.map((id) => ({
+          id,
+          triggerId: first.id,
+          runKey: id,
+          status: "empty" as const,
+          event: {},
+          messages: [],
+          log: [],
+          startedAt: sql`timestamp '2026-01-02 00:00:00.000123'`,
+        })),
+        {
+          id: randomUUID(),
+          triggerId: first.id,
+          runKey: "older",
+          status: "empty",
+          event: {},
+          messages: [],
+          log: [],
+          startedAt: new Date("2026-01-01T00:00:00Z"),
+        },
+        {
+          id: randomUUID(),
+          triggerId: second.id,
+          runKey: "other",
+          status: "empty",
+          event: {},
+          messages: [],
+          log: [],
+          startedAt,
+        },
+      ]);
+    const page = await triggers.runs(first.id, 2);
+    expect(page.map((run) => run.id)).toEqual([ids[2], ids[1]]);
+    const next = await triggers.runs(first.id, 2, { startedAt, id: ids[1] });
+    expect(next.map((run) => run.runKey)).toEqual([ids[0], "older"]);
+    const last = next.at(-1);
+    if (last === undefined) throw new Error("No last row");
+    expect(
+      await triggers.runs(first.id, 2, {
+        startedAt: last.startedAt,
+        id: last.id,
+      }),
+    ).toEqual([]);
+  });
 
   describe("rules", () => {
     it("validates the trigger", async () => {

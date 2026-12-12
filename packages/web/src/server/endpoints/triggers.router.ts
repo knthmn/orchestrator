@@ -211,13 +211,24 @@ export const triggersRouter = {
   runs: authenticatedProcedure
     .input(TriggerRunsQuery)
     .output(TriggerRunListDto)
-    .handler(async ({ context, input }) => ({
-      runs: (
-        await context.cradle.triggers.runs(input.triggerId, input.limit)
-      ).map((run) =>
-        toTriggerRunDto(run, (text) => context.cradle.triggers.redact(text)),
-      ),
-    })),
+    .handler(async ({ context, input }) => {
+      const rows = await context.cradle.triggers.runs(
+        input.triggerId,
+        input.limit + 1,
+        input.before,
+      );
+      const runs = rows.slice(0, input.limit);
+      const last = runs.at(-1);
+      return {
+        runs: runs.map((run) =>
+          toTriggerRunDto(run, (text) => context.cradle.triggers.redact(text)),
+        ),
+        nextCursor:
+          rows.length > input.limit && last !== undefined
+            ? { startedAt: last.startedAt, id: last.id }
+            : null,
+      };
+    }),
   run: authenticatedProcedure
     .errors(triggerErrors)
     .input(TriggerRunRef)
@@ -234,9 +245,22 @@ export const triggersRouter = {
   webhookRequests: authenticatedProcedure
     .input(WebhookRequestsQuery)
     .output(WebhookRequestListDto)
-    .handler(async ({ context, input }) => ({
-      requests: (
-        await context.cradle.webhooks.requests(input.triggerId, input.limit)
-      ).map((request) => requestDto(context.cradle, request)),
-    })),
+    .handler(async ({ context, input }) => {
+      const rows = await context.cradle.webhooks.requests(
+        input.triggerId,
+        input.limit + 1,
+        input.before,
+      );
+      const requests = rows.slice(0, input.limit);
+      const last = requests.at(-1);
+      return {
+        requests: requests.map((request) =>
+          requestDto(context.cradle, request),
+        ),
+        nextCursor:
+          rows.length > input.limit && last !== undefined
+            ? { receivedAt: last.receivedAt, id: last.id }
+            : null,
+      };
+    }),
 };

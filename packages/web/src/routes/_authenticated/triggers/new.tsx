@@ -2,6 +2,7 @@ import { msg } from "@lingui/core/macro";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useId, useState } from "react";
+import * as z from "zod";
 
 import { Page, PageBackLink, PageHeader } from "@/components/page/Page";
 import { Field, FieldLabel } from "@/components/ui/field";
@@ -17,12 +18,14 @@ import {
 
 export const Route = createFileRoute("/_authenticated/triggers/new")({
   component: NewTriggerPage,
+  validateSearch: z.object({ scope: z.uuid().optional().catch(undefined) }),
   head: () => ({ meta: [{ title: getI18n()._(msg`New trigger`) }] }),
 });
 
 function NewTriggerPage() {
   const { t } = useLingui();
   const navigate = useNavigate();
+  const search = Route.useSearch();
   const kindId = useId();
   const [kind, setKind] = useState<TriggerKind>("schedule");
   const [handler, setHandler] = useState(STARTER_HANDLER);
@@ -63,6 +66,7 @@ function NewTriggerPage() {
       </Field>
       <TriggerForm
         key={kind}
+        defaultScopeId={search.scope}
         triggerKind={kind}
         handler={handler}
         onHandlerChange={setHandler}
