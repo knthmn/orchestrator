@@ -1,6 +1,6 @@
 import * as z from "zod";
 
-import { ScopeId } from "@/definitions/scope.defn";
+import { ScopeColor, ScopeId } from "@/definitions/scope.defn";
 
 export const SKILL_NAME_MAX_LENGTH = 64;
 export const SKILL_DESCRIPTION_MAX_LENGTH = 1024;
@@ -63,6 +63,7 @@ export const SkillScope = z.object({
   id: ScopeId,
   slug: z.string(),
   name: z.string(),
+  color: ScopeColor,
 });
 export type SkillScope = z.infer<typeof SkillScope>;
 

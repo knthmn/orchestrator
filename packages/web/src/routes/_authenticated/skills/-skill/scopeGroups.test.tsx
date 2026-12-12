@@ -38,8 +38,8 @@ const scope = (
   parentId,
   slug: name.toLowerCase(),
   name,
-  instructions: "",
   color: "gray",
+  instructions: "",
   defaultAgentId: null,
   createdAt: new Date(0),
 });
@@ -59,7 +59,12 @@ const skill = (
   name: string,
 ): SkillSummaryDto => ({
   id,
-  scope: { id: scopeDto.id, slug: scopeDto.slug, name: scopeDto.name },
+  scope: {
+    id: scopeDto.id,
+    slug: scopeDto.slug,
+    name: scopeDto.name,
+    color: scopeDto.color,
+  },
   name,
   description: `About ${name}.`,
   problems: [],
@@ -85,20 +90,21 @@ describe("ScopeGroups", () => {
 
     const headings = screen.getAllByRole("heading", { level: 2 });
     expect(headings.map((heading) => heading.textContent)).toEqual([
-      "Organization",
-      "Web",
+      "Organization1",
+      "Web2",
     ]);
     const webGroup = within(headings[1]?.closest("section") as HTMLElement);
     expect(webGroup.getByRole("link", { name: /deploy/ })).toHaveAttribute(
       "href",
       "/skills/web/deploy",
     );
-    expect(
-      webGroup.getByText(
-        "Overrides the skill of Organization for this scope and the scopes below it.",
-      ),
-    ).toBeVisible();
+    expect(webGroup.getByText(/Overrides/)).toBeVisible();
     const rootGroup = within(headings[0]?.closest("section") as HTMLElement);
-    expect(rootGroup.queryByText(/Overrides/)).toBeNull();
+    expect(rootGroup.queryByText(/^Overrides/)).toBeNull();
+    expect(rootGroup.getByText("Overridden in")).toBeVisible();
+    expect(rootGroup.getByRole("link", { name: "Web" })).toHaveAttribute(
+      "href",
+      "/scopes/web",
+    );
   });
 });

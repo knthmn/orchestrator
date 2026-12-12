@@ -24,7 +24,6 @@ describe("MemoryService", () => {
       role: "",
       instructions: "",
       deskSessionId: randomUUID(),
-
       poolId: await getContainer().cradle.modelPools.defaultPoolId(),
       scopeId: (await getContainer().cradle.scopes.root()).id,
     });
@@ -173,7 +172,6 @@ describe("MemoryService", () => {
       role: "",
       instructions: "",
       deskSessionId: randomUUID(),
-
       poolId: await getContainer().cradle.modelPools.defaultPoolId(),
       scopeId: (await getContainer().cradle.scopes.root()).id,
     });

@@ -1,9 +1,11 @@
 import { Trans } from "@lingui/react/macro";
 import { Link } from "@tanstack/react-router";
 
+import { Section } from "@/components/page/Section";
+import { ScopeLink } from "@/components/scope/ScopeLink";
 import type { ScopeDto } from "@/definitions/scope.defn";
 import type { SkillScope, SkillSummaryDto } from "@/definitions/skill.defn";
-import { ancestorIds, scopeOptionLabel, scopeTree } from "@/lib/scopeTree";
+import { ancestorIds, scopeTree } from "@/lib/scopeTree";
 
 import { SkillUpdated } from "./SkillUpdated";
 import { useSkillProblemText } from "./useSkillProblemText";
@@ -34,31 +36,40 @@ export function ScopeGroups({
     const scope = id === undefined ? undefined : byId.get(id);
     return scope === undefined
       ? undefined
-      : { id: scope.id, slug: scope.slug, name: scope.name };
+      : {
+          id: scope.id,
+          slug: scope.slug,
+          name: scope.name,
+          color: scope.color,
+        };
   };
   return groups.map(({ node, skills: own }) => {
-    const label = scopeOptionLabel({ ...node, depth: 0 });
     return (
-      <section key={node.scope.id} className="space-y-2">
-        <h2 className="text-sm font-medium">
-          <Link
-            to="/scopes/$scope"
-            params={{ scope: node.scope.slug }}
-            className="underline-offset-4 hover:underline"
-          >
-            {label}
-          </Link>
-        </h2>
-        <ul className="divide-y rounded-md border">
+      <Section
+        key={node.scope.id}
+        title={<ScopeLink scope={node.scope} />}
+        count={own.length}
+      >
+        <ul className="divide-y border-y">
           {own.map((skill) => (
             <SkillItem
               key={skill.id}
               skill={skill}
               overrides={overridden(skill)}
+              overriddenIn={allSkills
+                .filter(
+                  (other) =>
+                    other.id !== skill.id &&
+                    other.name === skill.name &&
+                    ancestorIds(scopes, other.scope.id)
+                      .slice(1)
+                      .includes(skill.scope.id),
+                )
+                .map((other) => other.scope)}
             />
           ))}
         </ul>
-      </section>
+      </Section>
     );
   });
 }
@@ -66,38 +77,48 @@ export function ScopeGroups({
 function SkillItem({
   skill,
   overrides,
+  overriddenIn,
 }: {
   skill: SkillSummaryDto;
   overrides: SkillScope | undefined;
+  overriddenIn: SkillScope[];
 }) {
   const { problem } = useSkillProblemText();
-  const overriddenName = overrides?.name ?? "";
   return (
-    <li>
+    <li className="space-y-1 py-3">
       <Link
         to="/skills/$scope/$name"
         params={{ scope: skill.scope.slug, name: skill.name }}
-        className="block space-y-1 px-4 py-3 hover:bg-muted focus-visible:bg-muted focus-visible:outline-none"
+        className="block space-y-1 rounded-sm outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
       >
         <span className="font-medium break-words">{skill.name}</span>
         {skill.description === "" ? null : (
           <span className="block text-sm break-words">{skill.description}</span>
         )}
-        {overrides === undefined ? null : (
-          <span className="block text-sm text-muted-foreground">
-            <Trans>
-              Overrides the skill of {overriddenName} for this scope and the
-              scopes below it.
-            </Trans>
-          </span>
-        )}
-        {skill.problems.map((code) => (
-          <span key={code} className="block text-sm text-destructive">
-            {problem(code)}
-          </span>
-        ))}
-        <SkillUpdated skill={skill} />
       </Link>
+      {overrides === undefined ? null : (
+        <span className="block text-sm text-muted-foreground">
+          <Trans>
+            Overrides <ScopeLink scope={overrides} />
+          </Trans>
+        </span>
+      )}
+      {overriddenIn.length === 0 ? null : (
+        <div className="flex flex-wrap gap-x-1 text-xs text-muted-foreground">
+          <span>
+            <Trans>Overridden in</Trans>
+          </span>
+          {overriddenIn.map((scope) => (
+            <ScopeLink key={scope.id} scope={scope} />
+          ))}
+        </div>
+      )}
+      {skill.problems.map((code) => (
+        <span key={code} className="block text-sm text-destructive">
+          {problem(code)}
+        </span>
+      ))}
+      <SkillUpdated skill={skill} />
     </li>
   );
 }

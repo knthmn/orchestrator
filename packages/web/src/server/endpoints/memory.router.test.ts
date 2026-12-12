@@ -135,7 +135,9 @@ describe("memory router", () => {
       );
       expect(moved).toMatchObject({ scopeId: team.id, content: "Top entry." });
       const after = await call(router.list, { scopeId: root.id }, context());
-      expect(after.entries).toEqual([]);
+      expect(after.entries.map((entry) => entry.id).sort()).toEqual(
+        [top.id, low.id].sort(),
+      );
 
       await expect(
         call(
@@ -159,6 +161,65 @@ describe("memory router", () => {
     }
   });
 
+  it("sorts by scope name, then date, and keeps descendant filtering", async () => {
+    const { database, scopes } = getContainer().cradle;
+    await database
+      .delete(memoryEntryTable)
+      .where(isNotNull(memoryEntryTable.id));
+    const root = await scopes.root();
+    const alpha = (
+      await scopes.create({ name: "Alpha", parentId: root.id })
+    )._unsafeUnwrap();
+    const beta = (
+      await scopes.create({ name: "Beta", parentId: alpha.id })
+    )._unsafeUnwrap();
+    const sibling = (
+      await scopes.create({ name: "Sibling", parentId: root.id })
+    )._unsafeUnwrap();
+    try {
+      const a = await call(
+        router.create,
+        { scopeId: alpha.id, category: "fact", content: "Matching alpha." },
+        context(),
+      );
+      const b = await call(
+        router.create,
+        { scopeId: beta.id, category: "fact", content: "Matching beta." },
+        context(),
+      );
+      await call(
+        router.create,
+        { scopeId: sibling.id, category: "fact", content: "Matching sibling." },
+        context(),
+      );
+      const sorted = await call(
+        router.list,
+        { scopeId: alpha.id, query: "matching", sort: "scope" },
+        context(),
+      );
+      expect(sorted.entries.map((entry) => entry.id)).toEqual([a.id, b.id]);
+      const dated = await call(
+        router.list,
+        { scopeId: alpha.id, sort: "date" },
+        context(),
+      );
+      expect(dated.entries.map((entry) => entry.id)).toEqual([b.id, a.id]);
+      const missing = await call(
+        router.list,
+        { scopeId: randomUUID() },
+        context(),
+      );
+      expect(missing.entries).toEqual([]);
+    } finally {
+      await database
+        .delete(memoryEntryTable)
+        .where(isNotNull(memoryEntryTable.id));
+      await scopes.delete(beta.id);
+      await scopes.delete(alpha.id);
+      await scopes.delete(sibling.id);
+    }
+  });
+
   it("says when more entries exist than the list shows", async () => {
     const { database, scopes } = getContainer().cradle;
     const scopeId = (await scopes.root()).id;
@@ -174,6 +235,18 @@ describe("memory router", () => {
     const list = await call(router.list, {}, context());
     expect(list.entries).toHaveLength(MEMORY_LIST_LIMIT);
     expect(list.hasMore).toBe(true);
+    const next = await call(
+      router.list,
+      { offset: MEMORY_LIST_LIMIT },
+      context(),
+    );
+    expect(next.entries).toHaveLength(1);
+    expect(next.hasMore).toBe(false);
+    expect(
+      next.entries.some((entry) =>
+        list.entries.some((first) => first.id === entry.id),
+      ),
+    ).toBe(false);
     await database
       .delete(memoryEntryTable)
       .where(isNotNull(memoryEntryTable.id));

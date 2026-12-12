@@ -1,18 +1,29 @@
 import { randomUUID } from "node:crypto";
 
-import { and, desc, eq, inArray, type SQL, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  getTableColumns,
+  inArray,
+  type SQL,
+  sql,
+} from "drizzle-orm";
 import { err, ok, type Result } from "neverthrow";
 
 import type {
   MemoryCategory,
   MemoryEntryDto,
   MemoryWriterDto,
+  MemorySort,
 } from "@/definitions/memory.defn";
 import type { Cradle } from "@/server/cradle";
 import { agentTable } from "@/server/database/agent.schema";
 import { userTable } from "@/server/database/auth.schema";
 import { violatedConstraint } from "@/server/database/database";
 import { memoryEntryTable } from "@/server/database/memory.schema";
+import { scopeTable } from "@/server/database/scope.schema";
 
 type Deps = Pick<Cradle, "database">;
 
@@ -29,6 +40,8 @@ export type MemorySearch = {
   category?: MemoryCategory | undefined;
   scopeIds?: readonly string[] | undefined;
   limit: number;
+  offset?: number | undefined;
+  sort?: MemorySort | undefined;
 };
 
 export type MemoryChanges = {
@@ -53,16 +66,22 @@ export class MemoryService {
     if (search.scopeIds !== undefined)
       conditions.push(inArray(memoryEntryTable.scopeId, [...search.scopeIds]));
     const rows = await this.deps.database
-      .select()
+      .select(getTableColumns(memoryEntryTable))
       .from(memoryEntryTable)
+      .innerJoin(scopeTable, eq(memoryEntryTable.scopeId, scopeTable.id))
       .where(and(...conditions))
       .orderBy(
-        ...(query === undefined
+        ...(search.sort === "scope"
+          ? [asc(scopeTable.name), asc(scopeTable.id)]
+          : []),
+        ...(query === undefined || search.sort !== undefined
           ? []
           : [desc(sql`ts_rank(${memoryEntryTable.search}, ${query})`)]),
         desc(memoryEntryTable.updatedAt),
+        desc(memoryEntryTable.id),
       )
-      .limit(search.limit);
+      .limit(search.limit)
+      .offset(search.offset ?? 0);
     return this.#toDtos(rows);
   }
 

@@ -3,6 +3,7 @@ import { isDefinedError } from "@orpc/client";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState } from "react";
 
+import { ErrorState } from "@/components/page/ListStates";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -19,7 +20,7 @@ import {
   FieldLabel,
 } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { OptionSelect } from "@/components/ui/option-select";
+import { ScopePicker } from "@/components/ui/scope-picker";
 import { Textarea } from "@/components/ui/textarea";
 import type { ScopeDto } from "@/definitions/scope.defn";
 import {
@@ -30,14 +31,15 @@ import {
   SkillName,
 } from "@/definitions/skill.defn";
 import { orpc } from "@/lib/orpc";
-import { scopeOptionLabel, scopeTree } from "@/lib/scopeTree";
 
 export function CreateSkillDialog({
   scopes,
+  defaultScopeId,
   onClose,
   onCreated,
 }: {
   scopes: ScopeDto[];
+  defaultScopeId?: string;
   onClose: () => void;
   onCreated: (skill: SkillDto) => void;
 }) {
@@ -47,7 +49,9 @@ export function CreateSkillDialog({
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [scopeId, setScopeId] = useState(
-    scopes.find((scope) => scope.parentId === null)?.id ?? "",
+    scopes.find((scope) => scope.id === defaultScopeId)?.id ??
+      scopes.find((scope) => scope.parentId === null)?.id ??
+      "",
   );
   const [checked, setChecked] = useState(false);
   const ids = {
@@ -110,6 +114,7 @@ export function CreateSkillDialog({
   }, [nameTaken]);
 
   const submit = () => {
+    if (create.isPending) return;
     setChecked(true);
     if (!SkillName.safeParse(trimmedName).success) {
       nameRef.current?.focus();
@@ -136,17 +141,13 @@ export function CreateSkillDialog({
         if (!open) onClose();
       }}
     >
-      <DialogContent className="sm:max-w-xl">
+      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-xl">
         <DialogHeader>
           <DialogTitle>
             <Trans>Create skill</Trans>
           </DialogTitle>
           <DialogDescription>
-            <Trans>
-              The agents of the scope and the scopes below it see the skill in
-              their prompt from their next model request. You write the steps on
-              the next page.
-            </Trans>
+            <Trans>Write the steps after creating the skill.</Trans>
           </DialogDescription>
         </DialogHeader>
         <form
@@ -162,23 +163,21 @@ export function CreateSkillDialog({
             <FieldLabel htmlFor={ids.scope}>
               <Trans>Scope</Trans>
             </FieldLabel>
-            <OptionSelect
+            <ScopePicker
               id={ids.scope}
               value={scopeId}
               aria-describedby={ids.scopeHint}
-              options={scopeTree(scopes).map((node) => ({
-                value: node.scope.id,
-                label: scopeOptionLabel(node),
-              }))}
+              scopes={scopes}
               onValueChange={(value) => {
+                if (value === null) return;
                 setScopeId(value);
                 if (create.isError) create.reset();
               }}
             />
             <FieldDescription id={ids.scopeHint}>
               <Trans>
-                Only agents of this scope can change the skill. A scope below it
-                can have its own skill with the same name.
+                Agents in this scope and managers of this scope can edit the
+                skill.
               </Trans>
             </FieldDescription>
           </Field>
@@ -255,9 +254,11 @@ export function CreateSkillDialog({
             )}
           </Field>
           {otherError === undefined ? null : (
-            <p role="alert" className="text-sm text-destructive">
-              {otherError}
-            </p>
+            <ErrorState
+              message={otherError}
+              onRetry={submit}
+              isRetrying={create.isPending}
+            />
           )}
         </form>
         <DialogFooter>

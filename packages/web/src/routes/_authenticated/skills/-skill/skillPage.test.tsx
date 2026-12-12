@@ -1,14 +1,20 @@
 import { ORPCError } from "@orpc/client";
 import { createTanstackQueryUtils } from "@orpc/tanstack-query";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { chooseOption, ComponentTestingProvider } from "@/components/testUtils";
+import {
+  chooseOption,
+  ComponentTestingProvider,
+  mockElementSize,
+} from "@/components/testUtils";
 import type { ScopeDto } from "@/definitions/scope.defn";
 import type { SkillDto } from "@/definitions/skill.defn";
+
+mockElementSize();
 
 const fake = vi.hoisted(() => ({
   client: {
@@ -40,7 +46,7 @@ vi.mock("@tanstack/react-router", () => ({
   },
 }));
 
-const { SkillPage } = await import("./SkillPage");
+const { SkillPage, SkillPageStatus } = await import("./SkillPage");
 const { CreateSkillDialog } = await import("./CreateSkillDialog");
 
 const ROOT_ID = "00000000-0000-4000-8000-000000000001";
@@ -52,8 +58,8 @@ const scopes: ScopeDto[] = [
     parentId: null,
     slug: "organization",
     name: "Organization",
-    instructions: "",
     color: "gray",
+    instructions: "",
     defaultAgentId: null,
     createdAt: new Date(0),
   },
@@ -62,8 +68,8 @@ const scopes: ScopeDto[] = [
     parentId: ROOT_ID,
     slug: "web",
     name: "Web",
-    instructions: "",
     color: "gray",
+    instructions: "",
     defaultAgentId: null,
     createdAt: new Date(0),
   },
@@ -71,7 +77,12 @@ const scopes: ScopeDto[] = [
 
 const skill: SkillDto = {
   id: "00000000-0000-4000-8000-0000000000d1",
-  scope: { id: ROOT_ID, slug: "organization", name: "Organization" },
+  scope: {
+    id: ROOT_ID,
+    slug: "organization",
+    name: "Organization",
+    color: "gray",
+  },
   name: "deploy",
   description: "Deploy the web app.",
   problems: [],
@@ -93,11 +104,13 @@ function renderWithClient(children: ReactNode) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
-  return render(
-    <QueryClientProvider client={queryClient}>
-      <ComponentTestingProvider>{children}</ComponentTestingProvider>
-    </QueryClientProvider>,
-  );
+  return render(children, {
+    wrapper: ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={queryClient}>
+        <ComponentTestingProvider>{children}</ComponentTestingProvider>
+      </QueryClientProvider>
+    ),
+  });
 }
 
 describe("SkillPage", () => {
@@ -105,6 +118,45 @@ describe("SkillPage", () => {
     vi.resetAllMocks();
     fake.blocker.status = "idle";
     fake.client.scopes.list.mockResolvedValue({ scopes });
+  });
+
+  it("shows scope and relative edit facts", () => {
+    renderWithClient(<SkillPage skill={skill} />);
+    expect(screen.getByText("Last edited")).toBeVisible();
+    expect(screen.getByRole("link", { name: "Web Dev" })).toBeVisible();
+    expect(document.querySelector("time")).toHaveAttribute(
+      "dateTime",
+      skill.updatedAt.toISOString(),
+    );
+    expect(
+      screen.queryByRole("button", { name: "Move to scope" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("uses Person for an unnamed user", () => {
+    renderWithClient(
+      <SkillPage
+        skill={{ ...skill, updatedBy: { type: "user", id: "u", name: "" } }}
+      />,
+    );
+    expect(screen.getByText("by Person")).toBeVisible();
+  });
+
+  it("offers Retry when loading fails", async () => {
+    const user = userEvent.setup();
+    const onRetry = vi.fn();
+    renderWithClient(
+      <SkillPageStatus failed onRetry={onRetry} isRetrying={false} />,
+    );
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(onRetry).toHaveBeenCalled();
+  });
+
+  it("shows a loading skeleton", () => {
+    renderWithClient(
+      <SkillPageStatus failed={false} onRetry={() => {}} isRetrying={false} />,
+    );
+    expect(screen.getByRole("status")).toHaveTextContent("Loading the skill");
   });
 
   it("blocks leaving the page only with unsaved edits", async () => {
@@ -115,6 +167,16 @@ describe("SkillPage", () => {
     await user.type(screen.getByLabelText("run.sh"), "x");
 
     expect(fake.blocker.shouldBlock()).toBe(true);
+  });
+
+  it("clears the dirty state when edits are reverted", async () => {
+    const user = userEvent.setup();
+    renderWithClient(<SkillPage skill={skill} />);
+    const editor = screen.getByLabelText("run.sh");
+    await user.type(editor, "x");
+    await user.clear(editor);
+    await user.type(editor, "echo hi\n");
+    expect(fake.blocker.shouldBlock()).toBe(false);
   });
 
   it("asks before it discards unsaved edits", async () => {
@@ -150,6 +212,47 @@ describe("SkillPage", () => {
     );
   });
 
+  it("preserves a revert to the old text while a save is pending", async () => {
+    const user = userEvent.setup();
+    const initial = {
+      ...skill,
+      files: skill.files.map((file) =>
+        file.path === "run.sh" ? { ...file, text: "A" } : file,
+      ),
+    };
+    const saved = {
+      ...initial,
+      files: initial.files.map((file) =>
+        file.path === "run.sh" ? { ...file, text: "B" } : file,
+      ),
+    };
+    let resolveSave: (value: SkillDto) => void = () => {};
+    const pendingSave = new Promise<SkillDto>((resolve) => {
+      resolveSave = resolve;
+    });
+    fake.client.skills.save.mockReturnValue(pendingSave);
+    const view = renderWithClient(<SkillPage skill={initial} />);
+    const editor = screen.getByLabelText("run.sh");
+    await user.clear(editor);
+    await user.type(editor, "B");
+    await user.click(screen.getByRole("button", { name: "Save skill" }));
+    await user.clear(editor);
+    await user.type(editor, "A");
+    await act(async () => {
+      resolveSave(saved);
+      await pendingSave;
+    });
+    view.rerender(<SkillPage skill={saved} />);
+    expect(screen.getByLabelText("run.sh")).toHaveValue("A");
+    expect(fake.blocker.shouldBlock()).toBe(true);
+    await user.click(screen.getByRole("button", { name: "Save skill" }));
+    expect(fake.client.skills.save.mock.calls.at(-1)?.[0]).toEqual({
+      scope: "organization",
+      name: "deploy",
+      textFiles: { "run.sh": "A" },
+    });
+  });
+
   it("explains that a deleted skill cannot be saved", async () => {
     const user = userEvent.setup();
     fake.client.skills.save.mockRejectedValue(
@@ -170,7 +273,10 @@ describe("SkillPage", () => {
     fake.client.skills.delete.mockResolvedValue(undefined);
     renderWithClient(<SkillPage skill={skill} />);
 
-    await user.click(screen.getByRole("button", { name: "Delete skill" }));
+    await user.click(screen.getByRole("button", { name: "More actions" }));
+    await user.click(
+      await screen.findByRole("menuitem", { name: "Delete skill" }),
+    );
     expect(fake.client.skills.delete).not.toHaveBeenCalled();
     const buttons = screen.getAllByRole("button", { name: "Delete skill" });
     await user.click(buttons.at(-1) as HTMLElement);
@@ -189,12 +295,17 @@ describe("SkillPage", () => {
     renderWithClient(<SkillPage skill={skill} />);
     expect(screen.getByRole("link", { name: "Organization" })).toBeVisible();
 
-    const open = screen.getByRole("button", { name: "Move to scope" });
+    await user.click(screen.getByRole("button", { name: "More actions" }));
+    const open = await screen.findByRole("menuitem", { name: "Move to scope" });
     await waitFor(() => {
       expect(open).toBeEnabled();
     });
     await user.click(open);
-    await chooseOption(user, screen.getByLabelText("Scope"), "Web");
+    await chooseOption(
+      user,
+      screen.getByLabelText("Scope"),
+      "Web, Organization",
+    );
     await user.click(screen.getByRole("button", { name: "Move skill" }));
 
     await waitFor(() => {
@@ -218,7 +329,8 @@ describe("SkillPage", () => {
     renderWithClient(<SkillPage skill={skill} />);
     await user.type(screen.getByLabelText("run.sh"), "x");
 
-    const open = screen.getByRole("button", { name: "Move to scope" });
+    await user.click(screen.getByRole("button", { name: "More actions" }));
+    const open = await screen.findByRole("menuitem", { name: "Move to scope" });
     await waitFor(() => {
       expect(open).toBeEnabled();
     });
@@ -227,7 +339,11 @@ describe("SkillPage", () => {
     expect(
       screen.getByRole("button", { name: "Move skill" }),
     ).toHaveAccessibleDescription(/The move discards them/);
-    await chooseOption(user, screen.getByLabelText("Scope"), "Web");
+    await chooseOption(
+      user,
+      screen.getByLabelText("Scope"),
+      "Web, Organization",
+    );
     await user.click(screen.getByRole("button", { name: "Move skill" }));
 
     await waitFor(() => {
@@ -243,23 +359,49 @@ describe("SkillPage", () => {
     );
     renderWithClient(<SkillPage skill={skill} />);
 
-    const open = screen.getByRole("button", { name: "Move to scope" });
+    await user.click(screen.getByRole("button", { name: "More actions" }));
+    const open = await screen.findByRole("menuitem", { name: "Move to scope" });
     await waitFor(() => {
       expect(open).toBeEnabled();
     });
     await user.click(open);
-    await chooseOption(user, screen.getByLabelText("Scope"), "Web");
+    await chooseOption(
+      user,
+      screen.getByLabelText("Scope"),
+      "Web, Organization",
+    );
     await user.click(screen.getByRole("button", { name: "Move skill" }));
 
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "That scope already has a skill with this name.",
-    );
+    expect(
+      await screen.findByText(/That scope already has a skill with this name/),
+    ).toBeVisible();
   });
 });
 
 describe("CreateSkillDialog", () => {
   beforeEach(() => {
     vi.resetAllMocks();
+  });
+
+  it("defaults to the supplied scope and searches scopes", async () => {
+    const user = userEvent.setup();
+    renderWithClient(
+      <CreateSkillDialog
+        scopes={scopes}
+        defaultScopeId={WEB_ID}
+        onClose={() => {}}
+        onCreated={() => {}}
+      />,
+    );
+    expect(screen.getByLabelText("Scope")).toHaveTextContent("Web");
+    await user.click(screen.getByLabelText("Scope"));
+    await user.type(await screen.findByPlaceholderText("Search scopes"), "Web");
+    expect(
+      screen.getByRole("option", { name: "Web, Organization" }),
+    ).toBeVisible();
+    expect(
+      screen.queryByRole("option", { name: "Organization" }),
+    ).not.toBeInTheDocument();
   });
 
   it("checks the name before it creates a skill", async () => {
@@ -322,7 +464,11 @@ describe("CreateSkillDialog", () => {
     );
 
     expect(screen.getByLabelText("Scope")).toHaveTextContent("Organization");
-    await chooseOption(user, screen.getByLabelText("Scope"), "Web");
+    await chooseOption(
+      user,
+      screen.getByLabelText("Scope"),
+      "Web, Organization",
+    );
     await user.type(screen.getByLabelText("Name"), "deploy");
     await user.type(screen.getByLabelText("Description"), "Use it.");
     await user.click(screen.getByRole("button", { name: "Create skill" }));

@@ -1,51 +1,52 @@
 import { Plural, Trans, useLingui } from "@lingui/react/macro";
-import { isDefinedError } from "@orpc/client";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
+import { ActionsMenu } from "@/components/page/ActionsMenu";
+import {
+  EmptyState,
+  ErrorState,
+  SkeletonRows,
+} from "@/components/page/ListStates";
+import { ListSearch, ListToolbar } from "@/components/page/ListToolbar";
 import { Page, PageHeader } from "@/components/page/Page";
 import { ScopeLink } from "@/components/scope/ScopeLink";
-import {
-  AlertDialog,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { FilterSelect } from "@/components/ui/option-select";
+import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
+import { RelativeTime } from "@/components/ui/relative-time";
+import { ScopePicker } from "@/components/ui/scope-picker";
+import { SearchableSelect } from "@/components/ui/searchable-select";
 import {
+  MEMORY_LIST_LIMIT,
   MemoryCategory,
   type MemoryEntryDto,
+  type MemorySort,
   type MemoryWriterDto,
 } from "@/definitions/memory.defn";
 import type { ScopeDto } from "@/definitions/scope.defn";
 import { useCategoryLabels } from "@/hooks/useCategoryLabels";
-import { orpc } from "@/lib/orpc";
-import { scopeOptionLabel, scopeTree } from "@/lib/scopeTree";
+import { client, orpc } from "@/lib/orpc";
 
 import { MemoryEntryDialog } from "./MemoryEntryDialog";
+import { useMemoryDelete } from "./useMemoryDelete";
 
 type MemorySearch = {
   query: string;
   category: MemoryCategory | undefined;
   scope: string | undefined;
+  sort?: MemorySort;
 };
 
 export function MemoryPage({
   query,
   category,
   scope,
+  sort = "date",
   onSearch,
 }: MemorySearch & { onSearch: (search: MemorySearch) => void }) {
   const { t } = useLingui();
-  const { categoryName, categoryHeading } = useCategoryLabels();
-  const ids = { query: useId(), category: useId(), scope: useId() };
+  const { categoryName } = useCategoryLabels();
   const [draftQuery, setDraftQuery] = useState(query);
   const [shownQuery, setShownQuery] = useState(query);
   if (query !== shownQuery) {
@@ -53,54 +54,91 @@ export function MemoryPage({
     setDraftQuery(query);
   }
   const [editing, setEditing] = useState<MemoryEntryDto | "new" | undefined>();
-  const [deleting, setDeleting] = useState<MemoryEntryDto | undefined>();
-  const addButtonRef = useRef<HTMLButtonElement>(null);
   const scopes = useQuery(orpc.scopes.list.queryOptions());
   const scopeList = scopes.data?.scopes ?? [];
-  const scopeNodes = scopeTree(scopeList);
-  const scopeId =
-    scope === undefined
-      ? undefined
-      : scopeList.find((item) => item.slug === scope)?.id;
+  const scopeId = scopeList.find((item) => item.slug === scope)?.id;
   const unknownScope =
     scope !== undefined && scopes.isSuccess && scopeId === undefined;
   const listShown = scope === undefined || scopeId !== undefined;
-  const list = useQuery({
-    ...orpc.memory.list.queryOptions({
-      input: {
-        ...(query === "" ? {} : { query }),
-        ...(category === undefined ? {} : { category }),
-        ...(scopeId === undefined ? {} : { scopeId }),
-      },
-    }),
+  const input = {
+    ...(query.trim() === "" ? {} : { query: query.trim() }),
+    ...(category === undefined ? {} : { category }),
+    ...(scopeId === undefined ? {} : { scopeId }),
+    sort,
+  };
+  const list = useInfiniteQuery({
+    queryKey: orpc.memory.list.key({ input }),
+    queryFn: ({ pageParam, signal }) =>
+      client.memory.list({ ...input, offset: pageParam }, { signal }),
+    initialPageParam: 0,
+    getNextPageParam: (last, _pages, offset) =>
+      last.hasMore ? offset + MEMORY_LIST_LIMIT : undefined,
     enabled: listShown,
   });
-  const entries = list.data?.entries ?? [];
-  const entryCount = entries.length;
+  const { deletions, schedule, undo, retry } = useMemoryDelete();
+  const entries = (list.data?.pages.flatMap((page) => page.entries) ?? [])
+    .filter(
+      (entry, index, all) =>
+        all.findIndex((item) => item.id === entry.id) === index,
+    )
+    .filter(
+      (entry) =>
+        !deletions.some(
+          (item) => item.entry.id === entry.id && item.status !== "failed",
+        ),
+    );
   const filtered =
-    query !== "" || category !== undefined || scopeId !== undefined;
-  const groups = MemoryCategory.options
-    .map((item) => ({
-      category: item,
-      entries: entries.filter((entry) => entry.category === item),
-    }))
-    .filter((group) => group.entries.length > 0);
+    query !== "" || category !== undefined || scope !== undefined;
+  const change = (next: Partial<MemorySearch>) => {
+    onSearch({ query: draftQuery, category, scope, sort, ...next });
+  };
+  const clear = () => {
+    setDraftQuery("");
+    onSearch({ query: "", category: undefined, scope: undefined, sort });
+  };
+  const sentinel = useRef<HTMLDivElement>(null);
+  const {
+    hasNextPage,
+    isFetchingNextPage,
+    isFetchNextPageError,
+    fetchNextPage,
+  } = list;
+  useEffect(() => {
+    const node = sentinel.current;
+    if (
+      !listShown ||
+      node === null ||
+      !hasNextPage ||
+      isFetchingNextPage ||
+      isFetchNextPageError ||
+      typeof IntersectionObserver === "undefined"
+    )
+      return;
+    const observer = new IntersectionObserver(
+      (observed) => {
+        if (observed.some((item) => item.isIntersecting))
+          void fetchNextPage({ cancelRefetch: false });
+      },
+      { rootMargin: "200px" },
+    );
+    observer.observe(node);
+    return () => {
+      observer.disconnect();
+    };
+  }, [
+    listShown,
+    hasNextPage,
+    isFetchingNextPage,
+    isFetchNextPageError,
+    fetchNextPage,
+  ]);
 
   return (
     <Page>
       <PageHeader
         title={<Trans>Memory</Trans>}
-        description={
-          <Trans>
-            What agents remember: your preferences, conventions, lessons from
-            failures and other facts. Each entry belongs to a scope. The agents
-            of that scope and the scopes below it search it with their memory
-            tools.
-          </Trans>
-        }
         actions={
           <Button
-            ref={addButtonRef}
             disabled={!scopes.isSuccess}
             onClick={() => {
               setEditing("new");
@@ -110,180 +148,190 @@ export function MemoryPage({
           </Button>
         }
       />
-      <form
-        role="search"
-        className="flex flex-wrap items-end gap-2"
-        onSubmit={(event) => {
-          event.preventDefault();
-          onSearch({ query: draftQuery.trim(), category, scope });
-        }}
-      >
-        <div className="min-w-48 flex-1 space-y-1">
-          <Label htmlFor={ids.query}>
-            <Trans>Search</Trans>
-          </Label>
-          <Input
-            id={ids.query}
-            type="search"
-            value={draftQuery}
-            onChange={(event) => {
-              setDraftQuery(event.target.value);
-            }}
-          />
-        </div>
-        <div className="space-y-1">
-          <Label htmlFor={ids.category}>
-            <Trans>Category</Trans>
-          </Label>
-          <FilterSelect
-            id={ids.category}
-            className="w-auto min-w-40"
-            value={category}
-            allLabel={t`All categories`}
-            options={MemoryCategory.options.map((item) => ({
-              value: item,
-              label: categoryName(item),
-            }))}
-            onValueChange={(value) => {
-              onSearch({ query: draftQuery.trim(), category: value, scope });
-            }}
-          />
-        </div>
-        <div className="space-y-1">
-          <Label htmlFor={ids.scope}>
-            <Trans>Scope</Trans>
-          </Label>
-          <FilterSelect
-            id={ids.scope}
-            className="w-auto min-w-40"
-            value={scopeId === undefined && !unknownScope ? undefined : scope}
-            allLabel={t`All scopes`}
-            options={[
-              ...scopeNodes.map((node) => ({
-                value: node.scope.slug,
-                label: scopeOptionLabel(node),
-              })),
-              ...(unknownScope && scope !== undefined
-                ? [{ value: scope, label: t`Unknown scope ${scope}` }]
-                : []),
-            ]}
-            onValueChange={(value) => {
-              onSearch({ query: draftQuery.trim(), category, scope: value });
-            }}
-          />
-        </div>
-        <Button type="submit" variant="outline">
-          <Trans>Search memory</Trans>
-        </Button>
-      </form>
-      <p role="status" className="sr-only">
-        {listShown && list.isSuccess ? (
-          <Plural
-            value={entryCount}
-            _0="No entries"
-            one="# entry"
-            other="# entries"
-          />
-        ) : null}
-      </p>
-      {!listShown || list.data?.hasMore !== true ? null : query !== "" ? (
-        <p className="text-sm text-muted-foreground">
-          <Trans>
-            Only the {entryCount} best matches show. Use more specific words.
-          </Trans>
-        </p>
-      ) : (
-        <p className="text-sm text-muted-foreground">
-          <Trans>
-            Only the newest {entryCount} entries show. Search or choose a
-            category to find older ones.
-          </Trans>
-        </p>
-      )}
+      <ListToolbar>
+        <ListSearch
+          label={t`Search memory`}
+          value={draftQuery}
+          onChange={(value) => {
+            setDraftQuery(value);
+            change({ query: value });
+          }}
+        />
+        <ScopePicker
+          scopes={scopeList}
+          value={scopeId ?? null}
+          variant="filter"
+          disabled={!scopes.isSuccess}
+          onValueChange={(value) => {
+            change({
+              scope: scopeList.find((item) => item.id === value)?.slug,
+            });
+          }}
+        />
+        <SearchableSelect
+          label={t`Category`}
+          variant="filter"
+          value={category ?? null}
+          options={MemoryCategory.options.map((item) => ({
+            value: item,
+            label: categoryName(item),
+          }))}
+          onValueChange={(value) => {
+            change({
+              category: MemoryCategory.options.find((item) => item === value),
+            });
+          }}
+        />
+        <SearchableSelect
+          label={t`Sort`}
+          variant="filter"
+          value={sort}
+          options={[
+            { value: "date", label: t`Date` },
+            { value: "scope", label: t`Scope` },
+          ]}
+          onValueChange={(value) => {
+            change({ sort: value === "scope" ? "scope" : "date" });
+          }}
+        />
+      </ListToolbar>
       {scopes.isError ? (
-        <p role="alert" className="text-sm text-destructive">
-          <Trans>The scopes could not be loaded. Reload the page.</Trans>
-        </p>
+        <ErrorState
+          message={<Trans>The scopes could not be loaded.</Trans>}
+          onRetry={() => {
+            void scopes.refetch();
+          }}
+          isRetrying={scopes.isFetching}
+        />
       ) : null}
-      {list.isError ? (
-        <p role="alert" className="text-sm text-destructive">
-          <Trans>The memory could not be loaded. Reload the page.</Trans>
-        </p>
-      ) : scope !== undefined && scopes.isError ? null : unknownScope ? (
-        <p className="text-sm text-muted-foreground">
-          <Trans>No scope has the slug {scope}.</Trans>{" "}
-          <Button
-            variant="link"
-            className="h-auto p-0"
-            onClick={() => {
-              setDraftQuery("");
-              onSearch({ query: "", category: undefined, scope: undefined });
-            }}
+      {deletions.map((item) =>
+        item.status === "pending" ? (
+          <div
+            key={item.entry.id}
+            role="status"
+            className="flex flex-wrap items-center justify-between gap-2 border-b py-2 text-sm"
           >
-            <Trans>Show all entries</Trans>
-          </Button>
-        </p>
-      ) : list.isPending ? (
-        <p role="status" className="text-sm text-muted-foreground">
-          <Trans>Loading the memory</Trans>
-        </p>
-      ) : entries.length === 0 ? (
-        filtered ? (
-          <p className="text-sm text-muted-foreground">
-            <Trans>No entries match this search.</Trans>{" "}
+            <span>
+              <Trans>Entry deleted</Trans>
+            </span>
             <Button
-              variant="link"
-              className="h-auto p-0"
+              variant="outline"
+              size="sm"
               onClick={() => {
-                setDraftQuery("");
-                onSearch({ query: "", category: undefined, scope: undefined });
+                undo(item.entry.id);
               }}
             >
+              <Trans>Undo</Trans>
+            </Button>
+          </div>
+        ) : item.status === "failed" ? (
+          <ErrorState
+            key={item.entry.id}
+            message={<Trans>The entry could not be deleted.</Trans>}
+            onRetry={() => {
+              void retry(item.entry);
+            }}
+          />
+        ) : null,
+      )}
+      {unknownScope ? (
+        <EmptyState
+          title={<Trans>No scope has the slug {scope}.</Trans>}
+          action={
+            <Button variant="outline" onClick={clear}>
               <Trans>Show all entries</Trans>
             </Button>
-          </p>
-        ) : (
-          <p className="text-sm text-muted-foreground">
-            <Trans>
-              No memory yet. Agents save what they learn here as they work. Add
-              an entry to tell the agents of a scope something, such as a
-              preference.
-            </Trans>
-          </p>
-        )
+          }
+        />
+      ) : scope !== undefined && scopes.isError ? null : list.isPending ? (
+        <SkeletonRows label={t`Loading memory`} />
+      ) : list.isError && list.data === undefined ? (
+        <ErrorState
+          message={<Trans>The memory could not be loaded.</Trans>}
+          onRetry={() => {
+            void list.refetch();
+          }}
+          isRetrying={list.isFetching}
+        />
+      ) : entries.length === 0 ? (
+        <EmptyState
+          title={
+            filtered ? (
+              <Trans>No entries match this search.</Trans>
+            ) : (
+              <Trans>No memory yet</Trans>
+            )
+          }
+          description={
+            filtered ? undefined : (
+              <Trans>Agents save what they learn here as they work.</Trans>
+            )
+          }
+          action={
+            filtered ? (
+              <Button variant="outline" onClick={clear}>
+                <Trans>Show all entries</Trans>
+              </Button>
+            ) : undefined
+          }
+        />
       ) : (
-        groups.map((group) => (
-          <section
-            key={group.category}
-            aria-labelledby={`memory-${group.category}`}
-            className="space-y-2"
-          >
-            <h2
-              id={`memory-${group.category}`}
-              className="text-sm font-medium text-muted-foreground"
-            >
-              {categoryHeading(group.category)}
-            </h2>
-            <ul className="divide-y rounded-md border">
-              {group.entries.map((entry) => (
-                <li key={entry.id}>
-                  <MemoryEntry
-                    entry={entry}
-                    canEdit={scopes.isSuccess}
-                    scope={scopeList.find((item) => item.id === entry.scopeId)}
-                    onEdit={() => {
-                      setEditing(entry);
-                    }}
-                    onDelete={() => {
-                      setDeleting(entry);
-                    }}
-                  />
-                </li>
-              ))}
-            </ul>
-          </section>
-        ))
+        <ul className="divide-y border-y" aria-label={t`Memory entries`}>
+          {entries.map((entry) => (
+            <li key={entry.id}>
+              <MemoryEntry
+                entry={entry}
+                canEdit={scopes.isSuccess}
+                scope={scopeList.find((item) => item.id === entry.scopeId)}
+                onEdit={() => {
+                  setEditing(entry);
+                }}
+                onDelete={() => {
+                  schedule(entry);
+                }}
+              />
+            </li>
+          ))}
+        </ul>
       )}
+      {list.isFetchNextPageError ? (
+        <ErrorState
+          message={<Trans>More entries could not be loaded.</Trans>}
+          onRetry={() => {
+            void list.fetchNextPage();
+          }}
+          isRetrying={list.isFetchingNextPage}
+        />
+      ) : list.isError && list.data !== undefined ? (
+        <ErrorState
+          message={<Trans>The memory could not be refreshed.</Trans>}
+          onRetry={() => {
+            void list.refetch();
+          }}
+          isRetrying={list.isFetching}
+        />
+      ) : null}
+      <div ref={sentinel}>
+        {!listShown ? null : list.isFetchingNextPage ? (
+          <SkeletonRows rows={2} label={t`Loading more entries`} />
+        ) : list.hasNextPage && !list.isFetchNextPageError ? (
+          <Button
+            variant="outline"
+            onClick={() => {
+              void list.fetchNextPage();
+            }}
+          >
+            <Trans>Load more entries</Trans>
+          </Button>
+        ) : null}
+      </div>
+      <p role="status" className="sr-only">
+        <Plural
+          value={entries.length}
+          one="# entry loaded"
+          other="# entries loaded"
+        />
+      </p>
       {editing === undefined ? null : (
         <MemoryEntryDialog
           entry={editing === "new" ? undefined : editing}
@@ -291,20 +339,6 @@ export function MemoryPage({
           defaultScopeId={scopeId}
           onClose={() => {
             setEditing(undefined);
-          }}
-        />
-      )}
-      {deleting === undefined ? null : (
-        <DeleteEntryDialog
-          entry={deleting}
-          onClose={() => {
-            setDeleting(undefined);
-          }}
-          onDeleted={() => {
-            setDeleting(undefined);
-            requestAnimationFrame(() => {
-              addButtonRef.current?.focus();
-            });
           }}
         />
       )}
@@ -325,132 +359,94 @@ function MemoryEntry({
   onEdit: () => void;
   onDelete: () => void;
 }) {
-  const { i18n } = useLingui();
+  const { t } = useLingui();
+  const { categoryName } = useCategoryLabels();
   const contentId = useId();
-  const time = new Intl.DateTimeFormat(i18n.locale, {
-    dateStyle: "medium",
-    timeStyle: "short",
-  }).format(entry.updatedAt);
-  const updated =
-    entry.updatedBy === null ? (
-      <Trans>Updated {time}</Trans>
-    ) : (
-      <Trans>
-        Updated by <Writer writer={entry.updatedBy} />, {time}
-      </Trans>
-    );
   return (
-    <article className="flex flex-wrap items-start justify-between gap-3 px-4 py-3">
-      <div className="min-w-0 flex-1 space-y-1">
+    <article
+      className="flex items-start justify-between gap-3 py-4"
+      aria-labelledby={contentId}
+    >
+      <div className="min-w-0 flex-1 space-y-3">
         <p id={contentId} className="text-sm break-words whitespace-pre-wrap">
           {entry.content}
         </p>
-        <p className="text-xs text-muted-foreground">
-          {scope === undefined ? (
-            updated
-          ) : (
-            <Trans>
-              Scope <ScopeLink scope={scope} /> · {updated}
-            </Trans>
-          )}
-        </p>
+        <dl className="flex flex-wrap gap-x-6 gap-y-2 text-xs">
+          <div className="flex max-w-full min-w-0 gap-1.5">
+            <dt className="shrink-0 whitespace-nowrap text-muted-foreground">
+              <Trans>Scope</Trans>
+            </dt>
+            <dd className="min-w-0 break-words">
+              {scope === undefined ? (
+                <Trans>Unavailable</Trans>
+              ) : (
+                <ScopeLink scope={scope} />
+              )}
+            </dd>
+          </div>
+          <div className="flex max-w-full min-w-0 gap-1.5">
+            <dt className="shrink-0 whitespace-nowrap text-muted-foreground">
+              <Trans>Category</Trans>
+            </dt>
+            <dd className="min-w-0 break-words">
+              {categoryName(entry.category)}
+            </dd>
+          </div>
+          <div className="flex max-w-full min-w-0 gap-1.5">
+            <dt className="shrink-0 whitespace-nowrap text-muted-foreground">
+              <Trans>Last author</Trans>
+            </dt>
+            <dd className="min-w-0 break-words">
+              {entry.updatedBy === null ? (
+                <Trans>Deleted author</Trans>
+              ) : (
+                <Writer writer={entry.updatedBy} />
+              )}
+            </dd>
+          </div>
+          <div className="flex max-w-full min-w-0 gap-1.5">
+            <dt className="shrink-0 whitespace-nowrap text-muted-foreground">
+              <Trans>Updated</Trans>
+            </dt>
+            <dd className="min-w-0 break-words">
+              <RelativeTime date={entry.updatedAt} />
+            </dd>
+          </div>
+        </dl>
       </div>
-      <div className="flex gap-2">
-        <Button
-          variant="outline"
-          size="sm"
-          aria-describedby={contentId}
-          disabled={!canEdit}
-          onClick={onEdit}
-        >
+      <ActionsMenu label={t`Entry actions`}>
+        <DropdownMenuItem disabled={!canEdit} onClick={onEdit}>
           <Trans>Edit entry</Trans>
-        </Button>
-        <Button
-          variant="outline"
-          size="sm"
-          aria-describedby={contentId}
-          onClick={onDelete}
-        >
+        </DropdownMenuItem>
+        <DropdownMenuItem variant="destructive" onClick={onDelete}>
           <Trans>Delete entry</Trans>
-        </Button>
-      </div>
+        </DropdownMenuItem>
+      </ActionsMenu>
     </article>
   );
 }
 
 function Writer({ writer }: { writer: MemoryWriterDto }) {
+  const { t } = useLingui();
   return writer.type === "agent" ? (
-    <Link
-      to="/agents/$agentId"
-      params={{ agentId: writer.agentId }}
-      className="underline"
-    >
-      {writer.name}
-    </Link>
+    <span>
+      <Link
+        to="/agents/$agentId"
+        params={{ agentId: writer.agentId }}
+        className="underline"
+      >
+        {writer.name}
+      </Link>{" "}
+      <span className="text-muted-foreground">
+        (<Trans>agent</Trans>)
+      </span>
+    </span>
   ) : (
-    <span>{writer.name}</span>
-  );
-}
-
-function DeleteEntryDialog({
-  entry,
-  onClose,
-  onDeleted,
-}: {
-  entry: MemoryEntryDto;
-  onClose: () => void;
-  onDeleted: () => void;
-}) {
-  const queryClient = useQueryClient();
-  const done = async () => {
-    await queryClient.invalidateQueries({ queryKey: orpc.memory.key() });
-    onDeleted();
-  };
-  const remove = useMutation(
-    orpc.memory.remove.mutationOptions({
-      onSuccess: done,
-      onError: async (error) => {
-        if (isDefinedError(error) && error.code === "MEMORY_ENTRY_NOT_FOUND")
-          await done();
-      },
-    }),
-  );
-  return (
-    <AlertDialog
-      open
-      onOpenChange={(open) => {
-        if (!open) onClose();
-      }}
-    >
-      <AlertDialogContent>
-        <AlertDialogHeader>
-          <AlertDialogTitle>
-            <Trans>Delete this memory entry?</Trans>
-          </AlertDialogTitle>
-          <AlertDialogDescription className="max-h-60 overflow-y-auto break-words whitespace-pre-wrap">
-            {entry.content}
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        {remove.isError ? (
-          <p role="alert" className="text-sm text-destructive">
-            <Trans>The entry could not be deleted. Try again.</Trans>
-          </p>
-        ) : null}
-        <AlertDialogFooter>
-          <AlertDialogCancel>
-            <Trans>Keep entry</Trans>
-          </AlertDialogCancel>
-          <Button
-            variant="destructive"
-            isPending={remove.isPending}
-            onClick={() => {
-              remove.mutate({ entryId: entry.id });
-            }}
-          >
-            <Trans>Delete entry</Trans>
-          </Button>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
+    <span>
+      {writer.name.trim() === "" ? t`Person` : writer.name}{" "}
+      <span className="text-muted-foreground">
+        (<Trans>person</Trans>)
+      </span>
+    </span>
   );
 }
