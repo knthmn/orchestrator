@@ -19,6 +19,7 @@ export type AttentionDto = z.infer<typeof AttentionDto>;
 export const AttentionEntryDto = AttentionDto.extend({
   agentName: z.string(),
   scopeId: ScopeId,
+  lastMessage: z.object({ text: z.string(), at: z.date() }).nullable(),
   lastReply: z.object({ name: z.string(), at: z.date() }).nullable(),
 });
 export type AttentionEntryDto = z.infer<typeof AttentionEntryDto>;

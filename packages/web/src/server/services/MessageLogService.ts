@@ -16,6 +16,7 @@ import type {
   MessageLogDto,
   MessageLogEntryDto,
   MessageLogQuoteDto,
+  MessageLogQuery,
   MessageParty,
 } from "@/definitions/messageLog.defn";
 import type { Cradle } from "@/server/cradle";
@@ -38,19 +39,69 @@ type Row = {
 export class MessageLogService {
   constructor(private readonly deps: Deps) {}
 
-  async list(query: {
-    agentId?: string | undefined;
-    before?: string | undefined;
-    limit: number;
-  }): Promise<MessageLogDto> {
+  async list(
+    query: MessageLogQuery & { limit: number },
+  ): Promise<MessageLogDto> {
     const cursor = parseCursor(query.before);
     const root = ROOT_CONVERSATION_ID as number;
     const deskMessage = `%"kind":"${DESK_MESSAGE_KIND}"%`;
-    const agentId = query.agentId;
+    const agentIds = query.agentIds?.length
+      ? query.agentIds
+      : query.agentId === undefined
+        ? []
+        : [query.agentId];
+    const agentFilter =
+      agentIds.length === 0
+        ? sql``
+        : sql`AND (
+      m.agent_id IN (${sql.join(
+        agentIds.map((id) => sql`${id}`),
+        sql`, `,
+      )})
+      OR m.sender->>'agentId' IN (${sql.join(
+        agentIds.map((id) => sql`${id}`),
+        sql`, `,
+      )})
+      OR (m.kind = 'pi.assistant' AND m.previous_sender->>'agentId' IN (${sql.join(
+        agentIds.map((id) => sql`${id}`),
+        sql`, `,
+      )}))
+    )`;
+    const scopeFilter =
+      query.scopeId === undefined
+        ? sql``
+        : sql`AND EXISTS (
+      SELECT 1 FROM agent scoped_agent
+      WHERE scoped_agent.scope_id IN (SELECT id FROM selected_scopes)
+        AND (scoped_agent.id = m.agent_id
+          OR scoped_agent.id::text = m.sender->>'agentId'
+          OR (m.kind = 'pi.assistant' AND scoped_agent.id::text = m.previous_sender->>'agentId'))
+    )`;
+    const senderFilter =
+      query.senderKind === undefined
+        ? sql``
+        : sql`AND
+      (CASE WHEN m.kind = 'pi.assistant' THEN 'agent' ELSE m.sender->>'type' END) = ${query.senderKind}`;
+    const search = query.search?.trim();
+    const textFilter = !search
+      ? sql``
+      : sql`AND strpos(lower(
+      COALESCE(m.data->>'text',
+        CASE WHEN m.data->>'prefix' IS NOT NULL
+          AND starts_with(m.body, (m.data->>'prefix') || E'\\n\\n')
+          THEN substr(m.body, length(m.data->>'prefix') + 3)
+          ELSE m.body END)
+      ), lower(${search})) > 0`;
+
     const after =
       cursor === undefined
         ? sql``
         : sql`AND (m.time, m.session_key, m.entry_id) < (${cursor.time}::timestamptz, ${cursor.sessionKey}, ${cursor.entryId})`;
+    const timeFilter = sql`
+      ${query.from === undefined ? sql`` : sql`AND m.time >= ${query.from}::timestamptz`}
+      ${query.to === undefined ? sql`` : sql`AND m.time <= ${query.to}::timestamptz`}`;
+    const earlyPage =
+      agentIds.length === 0 && query.scopeId === undefined && !search;
     const order = sql`ORDER BY m.time DESC, m.session_key DESC, m.entry_id DESC`;
     const previous = sql`
       LEFT JOIN LATERAL (
@@ -65,7 +116,11 @@ export class MessageLogService {
         LIMIT 1
       ) previous ON true`;
     const result = await this.deps.database.execute<Row>(sql`
-      WITH entries AS (
+      WITH RECURSIVE selected_scopes AS (
+        SELECT id FROM scope WHERE id = ${query.scopeId ?? null}
+        UNION ALL
+        SELECT child.id FROM scope child JOIN selected_scopes parent ON child.parent_id = parent.id
+      ), entries AS (
         SELECT a.id AS agent_id, a.name AS agent_name, e.session_key, e.id AS entry_id,
           ${parsed(sql`e.record`)} AS r
         FROM durable_entry e
@@ -73,16 +128,7 @@ export class MessageLogService {
         JOIN agent a ON a.desk_session_id = s.id
         WHERE e.conversation_id = ${root}
           AND (e.record LIKE ${deskMessage} OR e.record LIKE '%"kind":"pi.assistant"%')
-          ${
-            agentId === undefined
-              ? sql``
-              : sql`AND (a.id = ${agentId} OR e.session_key IN (
-                  SELECT d.session_key FROM durable_entry d
-                  WHERE d.conversation_id = ${root}
-                    AND d.record LIKE ${deskMessage}
-                    AND d.record LIKE ${`%"agentId":"${agentId}"%`}
-                ))`
-          }
+
       ),
       messages AS (
         SELECT agent_id, agent_name, session_key, entry_id, r->>'kind' AS kind,
@@ -105,28 +151,28 @@ export class MessageLogService {
                 AND regexp_replace(block->>'text', '^[[:space:]]+|[[:space:]]+$', '', 'g') <> ${EMPTY_ANSWER_PLACEHOLDER}
             ))
       ),
-      ${
-        agentId === undefined
-          ? sql`
-            page AS (
-              SELECT * FROM messages m WHERE true ${after} ${order} LIMIT ${query.limit + 1}
-            )
-            SELECT m.*, previous.sender AS previous_sender
-            FROM page m ${previous}
-            ${order}`
-          : sql`
-            linked AS (
-              SELECT m.*, previous.sender AS previous_sender
-              FROM messages m ${previous}
-            )
-            SELECT m.* FROM linked m
-            WHERE (m.agent_id = ${agentId}
-              OR m.sender->>'agentId' = ${agentId}
-              OR m.previous_sender->>'agentId' = ${agentId})
-              ${after}
-            ${order}
-            LIMIT ${query.limit + 1}`
-      }
+      candidates AS (
+        SELECT * FROM messages m
+        ${earlyPage ? sql`WHERE true ${senderFilter} ${timeFilter} ${after} ${order} LIMIT ${query.limit + 1}` : sql``}
+      ),
+      linked AS (
+        SELECT m.*, previous.sender AS previous_sender,
+          CASE WHEN jsonb_typeof(m.message->'content') = 'string'
+            THEN m.message->>'content'
+            ELSE COALESCE((SELECT string_agg(block->>'text', '' ORDER BY ordinal)
+              FROM jsonb_array_elements(CASE WHEN jsonb_typeof(m.message->'content') = 'array'
+                THEN m.message->'content' ELSE '[]'::jsonb END) WITH ORDINALITY AS blocks(block, ordinal)
+              WHERE block->>'type' = 'text'
+                AND block->>'text' ~ '[[:graph:]]'
+                AND regexp_replace(block->>'text', '^[[:space:]]+|[[:space:]]+$', '', 'g') <> ${EMPTY_ANSWER_PLACEHOLDER}), '')
+          END AS body
+        FROM candidates m ${previous}
+      )
+      SELECT m.* FROM linked m
+      WHERE true ${agentFilter} ${scopeFilter} ${senderFilter} ${textFilter}
+        ${timeFilter} ${after}
+      ${order}
+      LIMIT ${query.limit + 1}
     `);
     const rows = result.rows.slice(0, query.limit);
     const entries = rows.map(toEntry);

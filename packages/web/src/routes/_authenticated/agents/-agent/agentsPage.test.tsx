@@ -86,6 +86,7 @@ const attention = (agentId: string): AttentionEntryDto => ({
   reason: "Enter the **openai** key.",
   since: new Date("2026-11-26T11:00:00Z"),
   updatedAt: new Date("2026-11-26T11:00:00Z"),
+  lastMessage: null,
   lastReply: null,
 });
 

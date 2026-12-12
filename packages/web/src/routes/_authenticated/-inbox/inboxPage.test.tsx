@@ -7,11 +7,13 @@ import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { ComponentTestingProvider } from "@/components/testUtils";
 import type { AttentionEntryDto } from "@/definitions/attention.defn";
+import { DeskSendInput } from "@/definitions/desk.defn";
 
 const fake = vi.hoisted(() => ({
   client: {
     desks: { attention: vi.fn(), send: vi.fn() },
     scopes: { list: vi.fn() },
+    agents: { list: vi.fn() },
   },
 }));
 
@@ -24,12 +26,23 @@ vi.mock("@tanstack/react-router", () => ({
   Link: ({
     children,
     params,
+    to,
     ...props
   }: Omit<ComponentProps<"a">, "href"> & {
     children: ReactNode;
-    params: { agentId: string };
+    params?: { agentId?: string; scope?: string };
+    to: string;
   }) => (
-    <a href={`/agents/${params.agentId}`} {...props}>
+    <a
+      href={
+        params?.agentId === undefined
+          ? params?.scope === undefined
+            ? to
+            : `/scopes/${params.scope}`
+          : `/agents/${params.agentId}`
+      }
+      {...props}
+    >
       {children}
     </a>
   ),
@@ -52,6 +65,7 @@ const entry = (
   reason: `${agentName} needs the **openai** key.`,
   since: new Date("2026-12-01T09:00:00Z"),
   updatedAt: new Date("2026-12-01T09:00:00Z"),
+  lastMessage: null,
   lastReply: null,
   ...extra,
 });
@@ -60,18 +74,24 @@ function renderInbox(scope?: string) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
-  return render(
+  const rendered = render(
     <QueryClientProvider client={queryClient}>
       <ComponentTestingProvider>
         <InboxPage scope={scope} onScopeChange={() => {}} />
       </ComponentTestingProvider>
     </QueryClientProvider>,
   );
+  return { ...rendered, queryClient };
 }
 
 describe("InboxPage", () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    fake.client.agents.list.mockResolvedValue({
+      agents: [],
+      machines: [],
+      activity: [],
+    });
     fake.client.scopes.list.mockResolvedValue({
       scopes: [
         {
@@ -94,6 +114,10 @@ describe("InboxPage", () => {
       entries: [
         entry(1, "Lead", ROOT),
         entry(2, "Merger", TEAM, {
+          lastMessage: {
+            text: "The last visible answer.",
+            at: new Date("2026-12-01T09:20:00Z"),
+          },
           lastReply: { name: "Ann", at: new Date("2026-12-01T09:30:00Z") },
         }),
       ],
@@ -115,7 +139,8 @@ describe("InboxPage", () => {
     expect(within(lead).getByText("Lead")).toBeVisible();
     expect(within(lead).getByText("openai")).toBeVisible();
     expect(within(lead).queryByText(/replied/)).toBeNull();
-    expect(within(merger).getByText(/^Ann replied /)).toBeVisible();
+    expect(within(merger).getByText(/^Ann replied/)).toBeVisible();
+    expect(within(merger).getByText("The last visible answer.")).toBeVisible();
     expect(
       within(lead).getByRole("link", { name: "Open the desk of Lead" }),
     ).toHaveAttribute("href", `/agents/${entry(1, "Lead", ROOT).agentId}`);
@@ -214,5 +239,104 @@ describe("InboxPage", () => {
     fake.client.desks.attention.mockResolvedValue({ entries: [] });
     renderInbox();
     expect(await screen.findByText("No agent needs attention.")).toBeVisible();
+  });
+  it("groups scopes by their oldest request and sorts requests oldest first", async () => {
+    fake.client.desks.attention.mockResolvedValue({
+      entries: [
+        entry(1, "Newer", ROOT, { since: new Date("2026-12-02T10:00:00Z") }),
+        entry(2, "Oldest", TEAM, { since: new Date("2026-12-01T08:00:00Z") }),
+        entry(3, "Older", ROOT, { since: new Date("2026-12-01T09:00:00Z") }),
+      ],
+    });
+    renderInbox();
+    await screen.findByText("3 agents need attention");
+    expect(
+      screen
+        .getAllByRole("listitem")
+        .map((item) => item.getAttribute("aria-label")),
+    ).toEqual([
+      "Oldest needs attention",
+      "Older needs attention",
+      "Newer needs attention",
+    ]);
+    expect(screen.getByRole("heading", { name: /Team\s*1/ })).toBeVisible();
+  });
+
+  it("offers Retry on a failed inbox load", async () => {
+    fake.client.desks.attention.mockRejectedValueOnce(new Error("offline"));
+    const user = userEvent.setup();
+    renderInbox();
+    expect(
+      await screen.findByText("The inbox could not be loaded."),
+    ).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("2 agents need attention")).toBeVisible();
+  });
+
+  it("retries the same reply idempotently without clearing attention", async () => {
+    fake.client.desks.send.mockRejectedValueOnce(new Error("offline"));
+    const user = userEvent.setup();
+    renderInbox();
+    const lead = await screen.findByRole("listitem", {
+      name: "Lead needs attention",
+    });
+    await user.type(
+      within(lead).getByLabelText("Reply on the desk of Lead"),
+      "Credential ready",
+    );
+    await user.click(within(lead).getByRole("button", { name: "Send" }));
+    await user.click(
+      await within(lead).findByRole("button", { name: "Retry" }),
+    );
+    await within(lead).findByText("Sent to the desk of Lead.");
+    expect(fake.client.desks.send.mock.calls[0]?.[0]).toEqual(
+      fake.client.desks.send.mock.calls[1]?.[0],
+    );
+    expect(lead).toBeVisible();
+  });
+  it("keeps a focused draft through a failed background refresh and Retry", async () => {
+    const user = userEvent.setup();
+    const { queryClient } = renderInbox();
+    const lead = await screen.findByRole("listitem", {
+      name: "Lead needs attention",
+    });
+    const box = within(lead).getByLabelText("Reply on the desk of Lead");
+    await user.type(box, "Keep this unsent reply");
+    fake.client.desks.attention.mockRejectedValueOnce(new Error("offline"));
+    await queryClient.invalidateQueries();
+    expect(
+      await screen.findByText("The inbox could not be loaded."),
+    ).toBeVisible();
+    expect(box).toHaveValue("Keep this unsent reply");
+    expect(box).toHaveFocus();
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("2 agents need attention")).toBeVisible();
+    expect(
+      within(lead).getByLabelText("Reply on the desk of Lead"),
+    ).toHaveValue("Keep this unsent reply");
+  });
+  it("sends an edited reply rather than the old text when Retry is clicked", async () => {
+    fake.client.desks.send.mockRejectedValueOnce(new Error("offline"));
+    const user = userEvent.setup();
+    renderInbox();
+    const lead = await screen.findByRole("listitem", {
+      name: "Lead needs attention",
+    });
+    const box = within(lead).getByLabelText("Reply on the desk of Lead");
+    await user.type(box, "Original reply");
+    await user.click(within(lead).getByRole("button", { name: "Send" }));
+    await within(lead).findByRole("button", { name: "Retry" });
+    await user.clear(box);
+    await user.type(box, "Updated reply");
+    await user.click(within(lead).getByRole("button", { name: "Retry" }));
+    await within(lead).findByText("Sent to the desk of Lead.");
+    const original = DeskSendInput.parse(
+      fake.client.desks.send.mock.calls[0]?.[0],
+    );
+    const updated = DeskSendInput.parse(
+      fake.client.desks.send.mock.calls[1]?.[0],
+    );
+    expect(updated.content).toBe("Updated reply");
+    expect(updated.requestId).not.toBe(original.requestId);
   });
 });

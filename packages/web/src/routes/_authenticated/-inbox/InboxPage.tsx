@@ -6,14 +6,26 @@ import { type SubmitEvent, useId, useRef, useState } from "react";
 
 import { useAttention } from "@/components/agent-attention/useAttention";
 import { ChatMarkdown } from "@/components/agent-chat/ChatMarkdown";
+import { AgentAvatar } from "@/components/agent/AgentAvatar";
+import {
+  EmptyState,
+  ErrorState,
+  SkeletonRows,
+} from "@/components/page/ListStates";
+import { ListToolbar } from "@/components/page/ListToolbar";
 import { Page, PageHeader } from "@/components/page/Page";
+import { Section } from "@/components/page/Section";
+import { StateIndicator } from "@/components/page/StateIndicator";
+import { ScopeDot } from "@/components/scope/ScopeDot";
 import { Button } from "@/components/ui/button";
-import { Label } from "@/components/ui/label";
-import { FilterSelect } from "@/components/ui/option-select";
+import { RelativeTime } from "@/components/ui/relative-time";
+import { ScopePicker } from "@/components/ui/scope-picker";
 import { Textarea } from "@/components/ui/textarea";
+import type { AgentDto } from "@/definitions/agent.defn";
 import type { AttentionEntryDto } from "@/definitions/attention.defn";
+import type { ScopeColor } from "@/definitions/scope.defn";
 import { orpc } from "@/lib/orpc";
-import { isWithin, scopeOptionLabel, scopeTree } from "@/lib/scopeTree";
+import { isWithin } from "@/lib/scopeTree";
 
 export function InboxPage({
   scope,
@@ -23,96 +35,155 @@ export function InboxPage({
   onScopeChange: (scope: string | undefined) => void;
 }) {
   const { t } = useLingui();
-  const scopeFieldId = useId();
   const attention = useAttention();
   const scopes = useQuery(orpc.scopes.list.queryOptions());
+  const agents = useQuery(orpc.agents.list.queryOptions());
   const scopeList = scopes.data?.scopes ?? [];
-  const scopeId =
-    scope === undefined
-      ? undefined
-      : scopeList.find((item) => item.slug === scope)?.id;
+  const selectedScope = scopeList.find((item) => item.slug === scope);
   const unknownScope =
-    scope !== undefined && scopes.isSuccess && scopeId === undefined;
-  const listShown = scope === undefined || scopeId !== undefined;
-  const scopeNames = new Map(scopeList.map((item) => [item.id, item.name]));
-  const entries = (attention.data?.entries ?? []).filter(
-    (entry) =>
-      scopeId === undefined || isWithin(scopeList, entry.scopeId, scopeId),
-  );
+    scope !== undefined && scopes.isSuccess && selectedScope === undefined;
+  const entries = (attention.data?.entries ?? [])
+    .filter(
+      (entry) =>
+        selectedScope === undefined ||
+        isWithin(scopeList, entry.scopeId, selectedScope.id),
+    )
+    .toSorted(
+      (a, b) =>
+        a.since.getTime() - b.since.getTime() ||
+        a.agentName.localeCompare(b.agentName),
+    );
+  const groups = Map.groupBy(entries, (entry) => entry.scopeId);
+  const failed = attention.isError || scopes.isError || agents.isError;
+  const unavailable =
+    (attention.isError && attention.data === undefined) ||
+    (scopes.isError && scopes.data === undefined) ||
+    (agents.isError && agents.data === undefined);
+  const pending = attention.isPending || scopes.isPending || agents.isPending;
 
   return (
     <Page>
       <PageHeader title={<Trans>Inbox</Trans>} />
-      <p className="text-sm text-muted-foreground">
-        <Trans>
-          Agents that are blocked and need a person. An agent clears its status
-          once it can continue; a reply does not clear it.
-        </Trans>
-      </p>
-      <div className="space-y-1">
-        <Label htmlFor={scopeFieldId}>
-          <Trans>Scope</Trans>
-        </Label>
-        <FilterSelect
-          id={scopeFieldId}
-          className="w-auto min-w-40"
-          value={scopeId === undefined && !unknownScope ? undefined : scope}
-          allLabel={t`All scopes`}
-          options={[
-            ...scopeTree(scopeList).map((node) => ({
-              value: node.scope.slug,
-              label: scopeOptionLabel(node),
-            })),
-            ...(unknownScope
-              ? [{ value: scope, label: t`Unknown scope ${scope}` }]
-              : []),
-          ]}
-          onValueChange={onScopeChange}
+      <ListToolbar>
+        <ScopePicker
+          variant="filter"
+          scopes={scopeList}
+          value={selectedScope?.id ?? scope ?? null}
+          onValueChange={(id) => {
+            onScopeChange(scopeList.find((item) => item.id === id)?.slug);
+          }}
         />
-      </div>
-      <p role="status" className="text-sm text-muted-foreground">
-        {attention.isSuccess && listShown ? (
-          <Plural
-            value={entries.length}
-            _0="No agent needs attention."
-            one="# agent needs attention"
-            other="# agents need attention"
-          />
-        ) : null}
-      </p>
-      {unknownScope ? (
-        <p className="text-sm text-muted-foreground">
-          <Trans>
-            There is no scope {scope}. Choose a scope or show all scopes.
-          </Trans>
-        </p>
+      </ListToolbar>
+      {failed ? (
+        <ErrorState
+          message={<Trans>The inbox could not be loaded.</Trans>}
+          onRetry={() => {
+            void attention.refetch();
+            void scopes.refetch();
+            void agents.refetch();
+          }}
+          isRetrying={
+            attention.isFetching || scopes.isFetching || agents.isFetching
+          }
+        />
       ) : null}
-      {attention.isError ? (
-        <p role="alert" className="text-sm text-destructive">
-          <Trans>The inbox could not be loaded. Reload the page.</Trans>
-        </p>
-      ) : null}
-      <ul className="divide-y rounded-md border empty:hidden">
-        {(listShown ? entries : []).map((entry) => (
-          <AttentionRow
-            key={entry.agentId}
-            entry={entry}
-            scopeName={scopeNames.get(entry.scopeId) ?? ""}
-          />
-        ))}
-      </ul>
+      {unavailable ? null : pending ? (
+        <SkeletonRows label={t`Loading the inbox`} />
+      ) : unknownScope ? (
+        <EmptyState
+          title={
+            <Trans>
+              There is no scope {scope}. Choose a scope or show all scopes.
+            </Trans>
+          }
+          action={
+            <Button
+              variant="outline"
+              onClick={() => {
+                onScopeChange(undefined);
+              }}
+            >
+              <Trans>Show all scopes</Trans>
+            </Button>
+          }
+        />
+      ) : entries.length === 0 ? (
+        <EmptyState
+          title={<Trans>No agent needs attention.</Trans>}
+          action={
+            scope === undefined ? (
+              <Link to="/agents" className="text-sm underline">
+                <Trans>View agents</Trans>
+              </Link>
+            ) : (
+              <Button
+                variant="outline"
+                onClick={() => {
+                  onScopeChange(undefined);
+                }}
+              >
+                <Trans>Show all scopes</Trans>
+              </Button>
+            )
+          }
+        />
+      ) : (
+        <div>
+          <p role="status" className="mb-4 text-sm text-muted-foreground">
+            <Plural
+              value={entries.length}
+              one="# agent needs attention"
+              other="# agents need attention"
+            />
+          </p>
+          {[...groups].map(([scopeId, items]) => {
+            const groupScope = scopeList.find((item) => item.id === scopeId);
+            return (
+              <Section
+                key={scopeId}
+                count={items.length}
+                title={
+                  <Link
+                    to="/scopes/$scope"
+                    params={{ scope: groupScope?.slug ?? "organization" }}
+                    className="inline-flex max-w-full items-center gap-2 [overflow-wrap:anywhere] hover:underline"
+                  >
+                    <ScopeDot color={groupScope?.color} />
+                    {groupScope?.name ?? t`Unknown scope`}
+                  </Link>
+                }
+              >
+                <ul className="divide-y border-y">
+                  {items.map((entry) => (
+                    <AttentionRow
+                      key={entry.agentId}
+                      entry={entry}
+                      agent={agents.data?.agents.find(
+                        (item) => item.id === entry.agentId,
+                      )}
+                      color={groupScope?.color}
+                    />
+                  ))}
+                </ul>
+              </Section>
+            );
+          })}
+        </div>
+      )}
     </Page>
   );
 }
 
 function AttentionRow({
   entry,
-  scopeName,
+  agent,
+  color,
 }: {
   entry: AttentionEntryDto;
-  scopeName: string;
+  agent: AgentDto | undefined;
+  color: ScopeColor | undefined;
 }) {
-  const { t, i18n } = useLingui();
+  const { t } = useLingui();
   const queryClient = useQueryClient();
   const replyId = useId();
   const replyStatusId = useId();
@@ -127,26 +198,17 @@ function AttentionRow({
         setSent(true);
       },
       onSettled: () =>
-        queryClient.invalidateQueries({
-          queryKey: orpc.desks.attention.key(),
-        }),
+        queryClient.invalidateQueries({ queryKey: orpc.desks.attention.key() }),
     }),
   );
-  const format = new Intl.DateTimeFormat(i18n.locale, {
-    dateStyle: "medium",
-    timeStyle: "short",
-  });
   const agentName = entry.agentName;
-  const since = format.format(entry.since);
   const repliedBy = entry.lastReply?.name ?? "";
-  const repliedAt =
-    entry.lastReply === null ? "" : format.format(entry.lastReply.at);
   const archived =
     reply.error !== null &&
     isDefinedError(reply.error) &&
     reply.error.code === "AGENT_ARCHIVED";
-  const onSubmit = (event: SubmitEvent<HTMLFormElement>) => {
-    event.preventDefault();
+  const sendReply = () => {
+    if (reply.isPending) return;
     const content = draft.trim();
     setSent(false);
     if (content === "") {
@@ -158,64 +220,81 @@ function AttentionRow({
     reply.mutate({
       agentId: entry.agentId,
       content,
-      requestId: crypto.randomUUID(),
+      requestId:
+        reply.isError && reply.variables?.content === content
+          ? reply.variables.requestId
+          : crypto.randomUUID(),
     });
+  };
+  const onSubmit = (event: SubmitEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    sendReply();
   };
   return (
     <li
       aria-label={t`${agentName} needs attention`}
-      className="space-y-2 px-4 py-3"
+      className="min-w-0 space-y-4 py-5"
     >
-      <p className="flex flex-wrap items-baseline gap-x-2 gap-y-1 text-sm">
-        <span className="font-medium">{agentName}</span>
-        <span className="text-xs text-muted-foreground">{scopeName}</span>
-        <Link
-          to="/agents/$agentId"
-          params={{ agentId: entry.agentId }}
-          className="ms-auto text-xs underline"
-        >
-          <Trans>Open the desk of {agentName}</Trans>
-        </Link>
-      </p>
-      <div className="max-w-full rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm sm:max-w-[80%] dark:border-amber-700 dark:bg-amber-950/30">
-        <p className="mb-1 flex flex-wrap gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
-          <span className="rounded bg-amber-100 px-1.5 py-0.5 font-medium text-amber-900 dark:bg-amber-900/40 dark:text-amber-100">
-            <Trans>Needs attention</Trans>
-          </span>
-          <span>
-            <Trans>Since {since}</Trans>
-          </span>
-          {entry.lastReply === null ? null : (
-            <span>
-              <Trans>
-                {repliedBy} replied {repliedAt}
-              </Trans>
-            </span>
-          )}
-        </p>
-        <ChatMarkdown text={entry.reason} />
-        <form onSubmit={onSubmit} className="mt-3 space-y-1">
-          <label
-            htmlFor={replyId}
-            className="block text-xs font-medium text-foreground"
+      <div className="flex items-start gap-3">
+        <AgentAvatar icon={agent?.icon} color={color} size={32} />
+        <div className="min-w-0 flex-1">
+          <Link
+            to="/agents/$agentId"
+            params={{ agentId: entry.agentId }}
+            aria-label={t`Open the desk of ${agentName}`}
+            className="text-sm font-medium break-words hover:underline"
           >
+            {agentName}
+          </Link>
+          <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1">
+            <StateIndicator state="attention">
+              <Trans>Needs attention</Trans>
+            </StateIndicator>
+            <span className="text-xs text-muted-foreground">
+              <RelativeTime date={entry.since} />
+            </span>
+          </div>
+        </div>
+      </div>
+      <div className="max-w-prose min-w-0 space-y-4 [overflow-wrap:anywhere]">
+        <ChatMarkdown text={entry.reason} />
+        {entry.lastReply === null ? null : (
+          <p className="text-xs text-muted-foreground">
+            <Trans>{repliedBy} replied</Trans>{" "}
+            <RelativeTime date={entry.lastReply.at} />
+          </p>
+        )}
+        {entry.lastMessage === null ? null : (
+          <div className="space-y-2 border-s-2 ps-4">
+            <p className="text-xs text-muted-foreground">
+              <Trans>Last message</Trans>{" "}
+              <RelativeTime date={entry.lastMessage.at} />
+            </p>
+            <ChatMarkdown text={entry.lastMessage.text} />
+          </div>
+        )}
+        <form onSubmit={onSubmit} className="space-y-2">
+          <label htmlFor={replyId} className="block text-sm font-medium">
             <Trans>Reply on the desk of {agentName}</Trans>
           </label>
-          <div className="flex flex-col gap-2 sm:flex-row">
-            <Textarea
-              ref={replyBox}
-              id={replyId}
-              aria-invalid={emptyHint || undefined}
-              aria-describedby={emptyHint ? replyStatusId : undefined}
-              rows={1}
-              value={draft}
-              className="min-h-9 flex-1 bg-background"
-              onChange={(event) => {
-                setDraft(event.target.value);
-                setSent(false);
-                setEmptyHint(false);
-              }}
-            />
+          <Textarea
+            ref={replyBox}
+            id={replyId}
+            aria-invalid={emptyHint || undefined}
+            aria-describedby={replyStatusId}
+            rows={2}
+            readOnly={reply.isPending}
+            value={draft}
+            onChange={(event) => {
+              setDraft(event.target.value);
+              setSent(false);
+              setEmptyHint(false);
+            }}
+          />
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <p className="text-xs text-muted-foreground">
+              <Trans>A reply does not clear the attention status.</Trans>
+            </p>
             <Button
               type="submit"
               size="sm"
@@ -226,11 +305,7 @@ function AttentionRow({
             </Button>
           </div>
         </form>
-        <p
-          id={replyStatusId}
-          role="status"
-          className="mt-1 text-xs empty:hidden"
-        >
+        <p id={replyStatusId} role="status" className="text-xs empty:hidden">
           {sent ? (
             <span className="text-muted-foreground">
               <Trans>Sent to the desk of {agentName}.</Trans>
@@ -242,13 +317,17 @@ function AttentionRow({
           ) : null}
         </p>
         {reply.isError ? (
-          <p role="alert" className="mt-1 text-xs text-destructive">
-            {archived ? (
+          archived ? (
+            <p role="alert" className="text-sm text-failed">
               <Trans>This agent is archived.</Trans>
-            ) : (
-              <Trans>The reply was not sent. Try again.</Trans>
-            )}
-          </p>
+            </p>
+          ) : (
+            <ErrorState
+              message={<Trans>The reply was not sent. Try again.</Trans>}
+              onRetry={sendReply}
+              isRetrying={reply.isPending}
+            />
+          )
         ) : null}
       </div>
     </li>

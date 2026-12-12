@@ -2,221 +2,320 @@ import { msg } from "@lingui/core/macro";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useState } from "react";
-import * as z from "zod";
+import { useEffect, useRef, useState } from "react";
 
-import { MessageAttachments } from "@/components/agent-chat/Attachments";
-import { QuotedMessages } from "@/components/agent-chat/QuotedMessages";
-import { Page, PageHeader } from "@/components/page/Page";
-import { Button } from "@/components/ui/button";
-import { Label } from "@/components/ui/label";
-import { FilterSelect } from "@/components/ui/option-select";
 import {
-  MESSAGE_LOG_PAGE_SIZE,
-  type MessageLogEntryDto,
-  type MessageParty,
-} from "@/definitions/messageLog.defn";
+  EmptyState,
+  ErrorState,
+  SkeletonRows,
+} from "@/components/page/ListStates";
+import { ListSearch, ListToolbar } from "@/components/page/ListToolbar";
+import { Page, PageHeader } from "@/components/page/Page";
+import { MultiAgentPicker } from "@/components/ui/agent-picker";
+import { Button } from "@/components/ui/button";
+import {
+  DateRangePicker,
+  isDateRangePresetId,
+} from "@/components/ui/date-range-picker";
+import { ScopePicker } from "@/components/ui/scope-picker";
+import { SearchableSelect } from "@/components/ui/searchable-select";
+import { MESSAGE_LOG_PAGE_SIZE } from "@/definitions/messageLog.defn";
 import { getI18n } from "@/lib/lingui";
-import { orpc } from "@/lib/orpc";
+import { client, orpc } from "@/lib/orpc";
 
-const LONG_TEXT = 600;
+import { LogEntry } from "./-messages/LogEntry";
+import {
+  messageDateRange,
+  messageFilters,
+  messagesSearch,
+  type MessagesSearch,
+} from "./-messages/search";
 
 export const Route = createFileRoute("/_authenticated/messages")({
   component: MessagesPage,
-  validateSearch: z.object({ agent: z.uuid().optional().catch(undefined) }),
+  validateSearch: messagesSearch,
   head: () => ({ meta: [{ title: getI18n()._(msg`Messages`) }] }),
 });
 
+type MessagePageParam = {
+  before: string;
+  from: Date | undefined;
+  to: Date | undefined;
+};
+
 function MessagesPage() {
-  const { t } = useLingui();
-  const { agent } = Route.useSearch();
+  const { t, i18n } = useLingui();
+  const search = Route.useSearch();
   const navigate = Route.useNavigate();
   const agents = useQuery(orpc.agents.list.queryOptions());
-  const log = useInfiniteQuery(
-    orpc.messages.list.infiniteOptions({
-      input: (before: string | undefined) => ({
-        agentId: agent,
-        before,
-        limit: MESSAGE_LOG_PAGE_SIZE,
-      }),
-      initialPageParam: undefined,
-      getNextPageParam: (page) => page.next ?? undefined,
-    }),
-  );
+  const scopes = useQuery(orpc.scopes.list.queryOptions());
+  const [showArchived, setShowArchived] = useState(false);
+  const agentIds = search.agents?.length
+    ? search.agents
+    : search.agent
+      ? [search.agent]
+      : [];
+  const update = (patch: Partial<MessagesSearch>, replace = false) => {
+    void navigate({
+      search: (previous) => ({ ...previous, ...patch }),
+      replace,
+    });
+  };
+  const searchTooLong = (search.q?.length ?? 0) > 1000;
+  const log = useInfiniteQuery({
+    queryKey: [...orpc.messages.list.key(), "log", search],
+    enabled: !searchTooLong,
+    initialPageParam: undefined as MessagePageParam | undefined,
+    queryFn: async ({ pageParam, signal }) => {
+      const current = messageFilters(search, new Date());
+      const range = pageParam === undefined ? current : pageParam;
+      const page = await client.messages.list(
+        {
+          ...current,
+          from: range.from,
+          to: range.to,
+          before: pageParam?.before,
+          limit: MESSAGE_LOG_PAGE_SIZE,
+        },
+        { signal },
+      );
+      return { ...page, from: range.from, to: range.to };
+    },
+    getNextPageParam: (page): MessagePageParam | undefined =>
+      page.next === null
+        ? undefined
+        : { before: page.next, from: page.from, to: page.to },
+  });
   const entries = log.data?.pages.flatMap((page) => page.entries) ?? [];
+  const entryCount = entries.length;
+  const sentinel = useRef<HTMLDivElement>(null);
+  const { hasNextPage, isFetching, isError, fetchNextPage } = log;
+  useEffect(() => {
+    const node = sentinel.current;
+    if (
+      !node ||
+      !hasNextPage ||
+      isFetching ||
+      isError ||
+      typeof IntersectionObserver === "undefined"
+    )
+      return;
+    const observer = new IntersectionObserver(
+      (items) => {
+        if (items.some((item) => item.isIntersecting)) {
+          observer.disconnect();
+          void fetchNextPage();
+        }
+      },
+      { rootMargin: "300px" },
+    );
+    observer.observe(node);
+    return () => {
+      observer.disconnect();
+    };
+  }, [hasNextPage, isFetching, isError, fetchNextPage]);
+  const filtered =
+    agentIds.length > 0 ||
+    Boolean(
+      search.scope || search.sender || search.q || messageDateRange(search),
+    );
 
   return (
     <Page>
-      <PageHeader
-        title={<Trans>Messages</Trans>}
-        description={
-          <Trans>
-            Every message to or from an agent, newest first. Open an agent to
-            see its whole conversation.
-          </Trans>
-        }
-      />
-      <div className="flex flex-wrap items-center gap-2">
-        <Label htmlFor="messages-agent">
-          <Trans>Agent</Trans>
-        </Label>
-        <FilterSelect
-          id="messages-agent"
-          className="w-auto min-w-40"
-          value={agent}
-          allLabel={t`All agents`}
-          options={(agents.data?.agents ?? []).map((item) => ({
-            value: item.id,
-            label: item.name,
-          }))}
+      <PageHeader title={<Trans>Messages</Trans>} />
+      <ListToolbar>
+        <div>
+          <ListSearch
+            id="messages-search"
+            aria-invalid={searchTooLong}
+            aria-describedby={
+              searchTooLong ? "messages-search-error" : undefined
+            }
+            label={t`Search messages`}
+            value={search.q ?? ""}
+            onChange={(q) => {
+              update({ q: q || undefined }, true);
+            }}
+          />
+          {searchTooLong ? (
+            <p
+              id="messages-search-error"
+              role="alert"
+              className="mt-1 text-xs text-failed"
+            >
+              <Trans>
+                Search must be 1,000 characters or fewer. Shorten the search to
+                load messages.
+              </Trans>
+            </p>
+          ) : null}
+        </div>
+        <MultiAgentPicker
+          agents={agents.data?.agents ?? []}
+          scopes={scopes.data?.scopes ?? []}
+          label={t`Agents`}
+          value={agentIds}
+          showArchived={showArchived}
+          onShowArchivedChange={setShowArchived}
           onValueChange={(value) => {
-            void navigate({
-              search: value === undefined ? {} : { agent: value },
+            update({
+              agents: value.length ? value : undefined,
+              agent: undefined,
             });
           }}
         />
-      </div>
-      {log.isError ? (
-        <p role="alert" className="text-sm text-destructive">
-          <Trans>The messages could not be loaded. Reload the page.</Trans>
-        </p>
+        <ScopePicker
+          variant="filter"
+          scopes={scopes.data?.scopes ?? []}
+          value={search.scope ?? null}
+          onValueChange={(scope) => {
+            update({ scope: scope ?? undefined });
+          }}
+        />
+        <SearchableSelect
+          variant="filter"
+          label={t`Sender`}
+          value={search.sender ?? null}
+          options={[
+            { value: "user", label: t`People` },
+            { value: "agent", label: t`Agents` },
+            { value: "trigger", label: t`Triggers` },
+            { value: "external", label: t`Integrations` },
+          ]}
+          onValueChange={(sender) => {
+            update({
+              sender: (sender as MessagesSearch["sender"]) ?? undefined,
+            });
+          }}
+        />
+        <DateRangePicker
+          label={t`Date`}
+          value={messageDateRange(search)}
+          presets={[
+            { id: "last-hour", label: t`Last hour` },
+            { id: "today", label: t`Today` },
+            { id: "last-24-hours", label: t`Last 24 hours` },
+            { id: "last-7-days", label: t`Last 7 days` },
+          ]}
+          onValueChange={(range) => {
+            update({
+              period:
+                range?.kind === "preset" && isDateRangePresetId(range.id)
+                  ? range.id
+                  : undefined,
+              from:
+                range?.kind === "range" ? range.from.toISOString() : undefined,
+              to: range?.kind === "range" ? range.to.toISOString() : undefined,
+            });
+          }}
+        />
+      </ListToolbar>
+      {agents.isError || scopes.isError ? (
+        <ErrorState
+          message={<Trans>The filters could not be loaded.</Trans>}
+          onRetry={() => {
+            void agents.refetch();
+            void scopes.refetch();
+          }}
+        />
+      ) : null}
+      {!searchTooLong &&
+      log.isError &&
+      log.data !== undefined &&
+      !log.isFetchNextPageError ? (
+        <ErrorState
+          message={<Trans>The messages could not be refreshed.</Trans>}
+          onRetry={() => {
+            void log.refetch();
+          }}
+          isRetrying={log.isFetching}
+        />
+      ) : null}
+      {searchTooLong ? null : log.isError && !log.data ? (
+        <ErrorState
+          message={<Trans>The messages could not be loaded.</Trans>}
+          onRetry={() => {
+            void log.refetch();
+          }}
+          isRetrying={log.isFetching}
+        />
       ) : log.isPending ? (
-        <p role="status" className="text-sm text-muted-foreground">
-          <Trans>Loading the messages</Trans>
-        </p>
+        <SkeletonRows label={t`Loading messages`} />
       ) : entries.length === 0 ? (
-        agent === undefined ? (
-          <p className="text-sm text-muted-foreground">
-            <Trans>
-              No messages yet. Messages show here once someone writes to an
-              agent.
-            </Trans>{" "}
-            <Link to="/agents" className="underline">
-              <Trans>Choose an agent to write to</Trans>
-            </Link>
-          </p>
-        ) : (
-          <p className="text-sm text-muted-foreground">
-            <Trans>No messages to or from this agent yet.</Trans>{" "}
-            <Link
-              to="/agents/$agentId"
-              params={{ agentId: agent }}
-              className="underline"
-            >
-              <Trans>Open its chat</Trans>
-            </Link>{" "}
-            <Link to="/messages" className="underline">
-              <Trans>Show all agents</Trans>
-            </Link>
-          </p>
-        )
+        <EmptyState
+          title={
+            filtered ? (
+              <Trans>No messages match these filters.</Trans>
+            ) : (
+              <Trans>No messages yet.</Trans>
+            )
+          }
+          action={
+            filtered ? (
+              <Button
+                variant="ghost"
+                onClick={() => {
+                  void navigate({ search: {} });
+                }}
+              >
+                <Trans>Clear filters</Trans>
+              </Button>
+            ) : (
+              <Link to="/agents" className="text-sm underline">
+                <Trans>Choose an agent to write to</Trans>
+              </Link>
+            )
+          }
+        />
       ) : (
-        <ol aria-label={t`Message log`} className="divide-y rounded-md border">
-          {entries.map((entry) => (
-            <li key={entry.id}>
-              <LogEntry entry={entry} />
-            </li>
-          ))}
+        <ol aria-label={t`Message log`} className="divide-y">
+          {entries.map((entry, index) => {
+            const newDate =
+              index === 0 ||
+              entry.time.toDateString() !==
+                entries[index - 1]?.time.toDateString();
+            return (
+              <li key={entry.id}>
+                {newDate ? (
+                  <h2 className="pt-6 pb-2 text-xs font-medium text-muted-foreground">
+                    {new Intl.DateTimeFormat(i18n.locale, {
+                      dateStyle: "long",
+                    }).format(entry.time)}
+                  </h2>
+                ) : null}
+                <LogEntry entry={entry} />
+              </li>
+            );
+          })}
         </ol>
       )}
-      {log.hasNextPage ? (
-        <Button
-          variant="outline"
-          isPending={log.isFetchingNextPage}
-          onClick={() => {
+      {log.isFetchNextPageError ? (
+        <ErrorState
+          message={<Trans>Older messages could not be loaded.</Trans>}
+          onRetry={() => {
             void log.fetchNextPage();
           }}
-        >
-          <Trans>Load older messages</Trans>
-        </Button>
+          isRetrying={log.isFetchingNextPage}
+        />
       ) : null}
-    </Page>
-  );
-}
-
-function LongText({ text }: { text: string }) {
-  const [open, setOpen] = useState(false);
-  return (
-    <div className="space-y-1 text-sm">
-      <p className="break-words whitespace-pre-wrap">
-        {open ? text : `${text.slice(0, LONG_TEXT)}…`}
-      </p>
-      <Button
-        variant="link"
-        size="xs"
-        className="px-0"
-        aria-expanded={open}
-        onClick={() => {
-          setOpen(!open);
-        }}
-      >
-        {open ? (
-          <Trans>Show less</Trans>
-        ) : (
-          <Trans>Show the whole message</Trans>
-        )}
-      </Button>
-    </div>
-  );
-}
-
-function LogEntry({ entry }: { entry: MessageLogEntryDto }) {
-  const { t, i18n } = useLingui();
-  const time = new Intl.DateTimeFormat(i18n.locale, {
-    dateStyle: "medium",
-    timeStyle: "short",
-  }).format(entry.time);
-  const partyName = (party: MessageParty): string => {
-    const name = party.name;
-    const human = party.actingFor;
-    const kind = party.integration ?? "";
-    if (party.type === "external") {
-      const id = party.id;
-      if (party.known === true) return t`${name} via ${kind}`;
-      return name === id
-        ? t`external user ${name} via ${kind}`
-        : t`external user ${name} (${id}) via ${kind}`;
-    }
-    return human === undefined ? name : t`${name} for ${human}`;
-  };
-  const fromName = partyName(entry.from);
-  const toName = entry.to.name;
-  const long = entry.text.length > LONG_TEXT;
-  return (
-    <article className="space-y-1 px-4 py-3">
-      <p className="flex flex-wrap items-baseline justify-between gap-2 text-sm">
-        <span className="font-medium">
-          <Trans>
-            {fromName} → {toName}
-          </Trans>
-        </span>
-        <span className="flex items-baseline gap-2 text-xs text-muted-foreground">
-          <time dateTime={entry.time.toISOString()}>{time}</time>
-          <Link
-            to="/agents/$agentId"
-            params={{ agentId: entry.agentId }}
-            className="underline"
+      <div ref={sentinel}>
+        {log.hasNextPage && !log.isFetchNextPageError ? (
+          <Button
+            variant="ghost"
+            isPending={log.isFetchingNextPage}
+            onClick={() => {
+              void log.fetchNextPage();
+            }}
           >
-            <Trans>Open the chat</Trans>
-          </Link>
-        </span>
+            <Trans>Load older messages</Trans>
+          </Button>
+        ) : null}
+      </div>
+      <p role="status" className="sr-only">
+        {log.isFetchingNextPage
+          ? t`Loading older messages`
+          : t`${entryCount} messages loaded`}
       </p>
-      {long ? (
-        <LongText text={entry.text} />
-      ) : (
-        <p className="text-sm break-words whitespace-pre-wrap">{entry.text}</p>
-      )}
-      <MessageAttachments attachments={entry.attachments} />
-      <QuotedMessages
-        quotes={entry.quotes.map((quote) => ({
-          id: quote.id,
-          sender: partyName(quote.from),
-          sentAt: quote.sentAt,
-          text: quote.text,
-          attachments: quote.attachments,
-          quotedIn: quote.quotedIn,
-        }))}
-      />
-    </article>
+    </Page>
   );
 }

@@ -41,6 +41,12 @@ export const MESSAGE_LOG_PAGE_SIZE = 50;
 
 export const MessageLogQuery = z.object({
   agentId: AgentId.optional(),
+  agentIds: z.array(AgentId).max(200).optional(),
+  scopeId: z.uuid().optional(),
+  senderKind: z.enum(["user", "agent", "trigger", "external"]).optional(),
+  from: z.date().optional(),
+  to: z.date().optional(),
+  search: z.string().max(1000).optional(),
   before: z.string().max(200).optional(),
   limit: z.number().int().min(1).max(200).default(MESSAGE_LOG_PAGE_SIZE),
 });

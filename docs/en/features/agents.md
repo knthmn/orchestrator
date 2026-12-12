@@ -85,10 +85,10 @@ The app opens on Agents. The table refreshes every 5 seconds and shows 25 agents
 - **One status:** an agent has at most one. A new call replaces the reason and keeps the time it was first set. An agent blocked on several things names them all in the reason.
 - **Clearing:** the agent clears it with `clear_attention` once it can continue. A person's reply reaches the agent like any desk message and does not clear it. Archiving clears it. People cannot clear it.
 - **Where else blocks go:** work from a Notion task, a GitHub issue or pull request, or another agent raises its blocks there. Subagents do not have the tools.
-- **Desk:** a "Needs attention" banner above the message box shows the reason and since when.
+- **Desk:** a neutral "Needs attention" section directly below the header facts shows the reason and relative time, with the exact time on hover.
 - **Badge:** Agents and Inbox in the sidebar show how many agents need attention, not counting archived agents. The inbox's scope filter does not change it.
-- **Agent table:** agents that need attention come first in the [agent table](#agent-table), with the start of the reason.
-- **Inbox:** the Inbox page lists agents that need attention, longest waiting first, with the reason, since when, and the last person who wrote on the desk since then. Each row has a reply box that sends an ordinary desk message, and a link to the desk. A scope filter narrows it to a scope and the scopes below it.
+- **Agent table:** the [agent table](#agent-table) shows the start of the reason and offers a Needs attention filter.
+- **Inbox:** the Inbox page groups agents by scope, with the oldest request first within each group and the oldest waiting group first. Each row shows the reason, relative time, last visible agent answer and last person to reply. Its reply box sends an ordinary desk message without clearing the attention status. Agent and scope names link to their pages. The scope filter includes child scopes.
 - **Refresh:** the badge and the inbox refresh every 5 seconds.
 
 ## Managing and default agents
@@ -142,4 +142,8 @@ A message to an idle agent starts an answer at once. A message that arrives whil
 
 ## Message log
 
-Messages (`/messages`) lists, newest first, each message that landed on an agent's desk, from any sender, and each reply. It has no view level. The agent filter matches messages to and from the agent.
+Messages (`/messages`) lists each desk message and reply, newest first, with date separators and relative times. Hover a time for the exact timestamp. It has no view level.
+
+- **Filters:** multiple agents grouped by scope, a scope including child scopes, sender kind (people, agents, triggers or integrations), date range and text search. The agent filter matches messages to and from the selected agents. Filters live in the URL and survive refresh and shared links.
+- **Older messages:** load as you scroll. The Load older messages button also works with a keyboard.
+- **Reading:** agent names link to their desks. Long messages expand in place; quotes and attachments keep their controls. Empty-answer placeholders stay hidden.
