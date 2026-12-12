@@ -22,10 +22,12 @@ import {
 import {
   EmptyState,
   ErrorState,
+  InlineError,
   SkeletonRows,
 } from "@/components/page/ListStates";
 import { ListSearch, ListToolbar } from "@/components/page/ListToolbar";
 import { Page, PageHeader } from "@/components/page/Page";
+import { RelatedRecordsSummary } from "@/components/page/RelatedRecordsSummary";
 import { useStableOrder } from "@/components/page/useStableOrder";
 import { ScopeLink } from "@/components/scope/ScopeLink";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -185,33 +187,40 @@ function TriggersPage() {
     },
     {
       id: "scope",
+      visibleFrom: "xl",
+      className: "w-28",
       header: t`Scope`,
       cell: (trigger) => (
         <ScopeLink
+          compact
           scope={scopeList.find((scope) => scope.id === trigger.scopeId)}
         />
       ),
     },
     {
       id: "targets",
+      visibleFrom: "xl",
+      className: "w-32",
       header: t`Wakes`,
       cell: (trigger) => (
-        <div className="space-y-1">
-          {trigger.targets.map((target) => (
-            <Link
-              key={target.agentId}
-              to="/agents/$agentId"
-              params={{ agentId: target.agentId }}
-              className="block text-sm hover:underline"
-            >
-              {target.name}
-            </Link>
-          ))}
-        </div>
+        <RelatedRecordsSummary
+          title={t`Agents woken by this trigger`}
+          maxVisible={1}
+          items={trigger.targets.map((target) => ({
+            id: target.agentId,
+            label: target.name,
+            link: {
+              to: "/agents/$agentId",
+              params: { agentId: target.agentId },
+            },
+          }))}
+        />
       ),
     },
     {
       id: "next",
+      visibleFrom: "lg",
+      className: "w-28",
       header: t`Next run`,
       sortKey: "next",
       cell: (trigger) =>
@@ -225,6 +234,8 @@ function TriggersPage() {
     },
     {
       id: "last",
+      visibleFrom: "lg",
+      className: "w-28",
       header: t`Last run`,
       sortKey: "last",
       cell: (trigger) => (
@@ -246,22 +257,27 @@ function TriggersPage() {
     },
     {
       id: "state",
+      className: "w-48",
       header: t`State`,
       keepOnMobile: true,
       cell: (trigger) => (
         <div className="max-w-60 space-y-1">
-          <TriggerState trigger={trigger} />
+          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+            <TriggerState trigger={trigger} />
+            <TriggerToggle trigger={trigger} />
+          </div>
           {trigger.failing && trigger.lastRunError !== null ? (
             <p className="line-clamp-2 text-xs break-words text-failed">
               {trigger.lastRunError}
             </p>
           ) : null}
-          <TriggerToggle trigger={trigger} />
         </div>
       ),
     },
     {
       id: "actions",
+      visibleFrom: "lg",
+      className: "w-12",
       header: (
         <span className="sr-only">
           <Trans>Actions</Trans>
@@ -355,7 +371,20 @@ function TriggersPage() {
           }}
         />
       </ListToolbar>
-      {list.isError || scopes.isError ? (
+      {(list.isError || scopes.isError) &&
+      list.data !== undefined &&
+      scopes.data !== undefined ? (
+        <InlineError
+          message={t`The triggers could not be refreshed.`}
+          onRetry={() => {
+            void list.refetch();
+            void scopes.refetch();
+          }}
+          isRetrying={list.isFetching || scopes.isFetching}
+        />
+      ) : null}
+      {(list.isError && list.data === undefined) ||
+      (scopes.isError && scopes.data === undefined) ? (
         <ErrorState
           message={t`The triggers could not be loaded.`}
           onRetry={() => {
@@ -365,7 +394,7 @@ function TriggersPage() {
           isRetrying={list.isFetching || scopes.isFetching}
         />
       ) : list.isPending || scopes.isPending ? (
-        <SkeletonRows label={t`Loading triggers`} />
+        <SkeletonRows variant="table" label={t`Loading triggers`} />
       ) : filtered.length === 0 ? (
         <EmptyState
           title={

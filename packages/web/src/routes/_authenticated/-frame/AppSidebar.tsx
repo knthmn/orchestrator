@@ -1,7 +1,6 @@
 import { plural } from "@lingui/core/macro";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { Link } from "@tanstack/react-router";
-import { cn } from "cn";
 import { WorkflowIcon } from "lucide-react";
 
 import { useAttention } from "@/components/agent-attention/useAttention";
@@ -19,7 +18,6 @@ import {
   mainPages,
   settingsPage,
   useIsPageActive,
-  useIsSubpageActive,
 } from "./navigation";
 import { type FrameUser, UserMenu } from "./UserMenu";
 
@@ -94,21 +92,18 @@ function NavItem({
 }) {
   const { t } = useLingui();
   const isPageActive = useIsPageActive();
-  const isSubpageActive = useIsSubpageActive();
   const badge = useAttentionCount(page);
   const name = t(page.label);
   const isActive = isPageActive(page);
-  const showSubpages = isActive && page.subpages !== undefined;
 
   return (
     <li>
       <Link
-        to={showSubpages ? page.activeFor : page.to}
-        activeOptions={{ exact: showSubpages }}
+        to={page.to}
         aria-label={badge.count === 0 ? undefined : `${name}, ${badge.label}`}
-        aria-current={isActive && !showSubpages ? "page" : undefined}
+        aria-current={isActive ? "page" : undefined}
         onClick={onNavigate}
-        className={cn(itemClass, showSubpages && "font-medium text-foreground")}
+        className={itemClass}
       >
         <page.icon aria-hidden className="size-4 shrink-0" strokeWidth={1.75} />
         <span className="truncate">{name}</span>
@@ -121,22 +116,6 @@ function NavItem({
           </span>
         )}
       </Link>
-      {showSubpages ? (
-        <ul className="mt-0.5 flex flex-col gap-0.5 ps-6.5">
-          {page.subpages?.map((subpage) => (
-            <li key={subpage.to}>
-              <Link
-                to={subpage.to}
-                aria-current={isSubpageActive(subpage) ? "page" : undefined}
-                onClick={onNavigate}
-                className={itemClass}
-              >
-                <span className="truncate">{t(subpage.label)}</span>
-              </Link>
-            </li>
-          ))}
-        </ul>
-      ) : null}
     </li>
   );
 }

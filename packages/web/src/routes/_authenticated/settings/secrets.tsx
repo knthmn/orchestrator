@@ -1,20 +1,22 @@
 import { msg } from "@lingui/core/macro";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { useQuery } from "@tanstack/react-query";
-import { createFileRoute, Link } from "@tanstack/react-router";
-import { AlertTriangleIcon, EllipsisIcon, PlusIcon } from "lucide-react";
-import { useRef, useState } from "react";
+import { createFileRoute } from "@tanstack/react-router";
+import { EllipsisIcon, PlusIcon } from "lucide-react";
+import { useId, useRef, useState } from "react";
 import * as z from "zod";
 
 import type { BreadcrumbRendererProps } from "@/components/page/Breadcrumbs";
 import {
   EmptyState,
   ErrorState,
+  InlineError,
   SkeletonRows,
 } from "@/components/page/ListStates";
 import { ListSearch, ListToolbar } from "@/components/page/ListToolbar";
 import { PageHeader } from "@/components/page/Page";
 import { Section } from "@/components/page/Section";
+import { StateIndicator } from "@/components/page/StateIndicator";
 import { ScopeLink } from "@/components/scope/ScopeLink";
 import { Button } from "@/components/ui/button";
 import {
@@ -26,6 +28,7 @@ import {
 import { RelativeTime } from "@/components/ui/relative-time";
 import { ScopePicker } from "@/components/ui/scope-picker";
 import type { AgentDto } from "@/definitions/agent.defn";
+import type { ScopeDto } from "@/definitions/scope.defn";
 import type { SecretDto } from "@/definitions/secret.defn";
 import type { TriggerDto } from "@/definitions/trigger.defn";
 import { getI18n } from "@/lib/lingui";
@@ -36,6 +39,7 @@ import { DeleteSecretDialog } from "./-secrets/DeleteSecretDialog";
 import { filterSecrets } from "./-secrets/filterSecrets";
 import { MoveSecretDialog } from "./-secrets/MoveSecretDialog";
 import { SecretDialog } from "./-secrets/SecretDialog";
+import { SecretUsageSummary } from "./-secrets/SecretUsageSummary";
 import { ValueDialog } from "./-secrets/ValueDialog";
 
 export const Route = createFileRoute("/_authenticated/settings/secrets")({
@@ -67,12 +71,23 @@ type OpenDialog =
 
 function SecretsPage() {
   const { t } = useLingui();
+  const searchId = useId();
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
   const secrets = useQuery(orpc.secrets.list.queryOptions());
   const agents = useQuery(orpc.agents.list.queryOptions());
   const scopes = useQuery(orpc.scopes.list.queryOptions());
   const triggers = useQuery(orpc.triggers.list.queryOptions());
+  const requests = [secrets, agents, scopes, triggers];
+  const initialError = requests.some(
+    (request) => request.isError && request.data === undefined,
+  );
+  const refreshError =
+    requests.some((request) => request.isError) &&
+    requests.every((request) => request.data !== undefined);
+  const retry = () => {
+    for (const request of requests) void request.refetch();
+  };
   const [dialog, setDialog] = useState<OpenDialog>();
   const [notice, setNotice] = useState("");
   const newButtonRef = useRef<HTMLButtonElement>(null);
@@ -95,7 +110,7 @@ function SecretsPage() {
         actions={
           <Button
             ref={newButtonRef}
-            disabled={!agents.isSuccess || !scopes.isSuccess}
+            disabled={agents.data === undefined || scopes.data === undefined}
             onClick={() => {
               setNotice("");
               setDialog({ kind: "new" });
@@ -112,6 +127,7 @@ function SecretsPage() {
         </p>
         <ListToolbar>
           <ListSearch
+            id={searchId}
             value={search.q ?? ""}
             label={t`Search secrets`}
             onChange={(q) => {
@@ -146,23 +162,23 @@ function SecretsPage() {
             <Trans>Needs value</Trans>
           </Button>
         </ListToolbar>
+        {refreshError ? (
+          <InlineError
+            message={t`The secrets could not be refreshed.`}
+            onRetry={retry}
+            isRetrying={requests.some((request) => request.isFetching)}
+          />
+        ) : null}
         {secrets.isPending ||
         agents.isPending ||
         scopes.isPending ||
         triggers.isPending ? (
-          <SkeletonRows label={t`Loading secrets…`} />
-        ) : secrets.isError ||
-          agents.isError ||
-          scopes.isError ||
-          triggers.isError ? (
+          <SkeletonRows variant="prose" label={t`Loading secrets…`} />
+        ) : initialError ? (
           <ErrorState
             message={t`The secrets could not be loaded.`}
-            onRetry={() => {
-              void secrets.refetch();
-              void agents.refetch();
-              void scopes.refetch();
-              void triggers.refetch();
-            }}
+            onRetry={retry}
+            isRetrying={requests.some((request) => request.isFetching)}
           />
         ) : list.length === 0 ? (
           <EmptyState
@@ -173,6 +189,19 @@ function SecretsPage() {
               all.length === 0
                 ? t`Create a secret to grant agents access.`
                 : t`Change the search or filters.`
+            }
+            action={
+              all.length === 0 ? undefined : (
+                <Button
+                  variant="outline"
+                  onClick={() => {
+                    void navigate({ search: {} });
+                    document.getElementById(searchId)?.focus();
+                  }}
+                >
+                  <Trans>Clear filters</Trans>
+                </Button>
+              )
             }
           />
         ) : (
@@ -194,6 +223,7 @@ function SecretsPage() {
                         secret={secret}
                         agents={agentList}
                         triggers={triggerList}
+                        scopes={scopeList}
                         onAction={(kind) => {
                           setNotice("");
                           setDialog({ kind, secret });
@@ -285,23 +315,19 @@ function SecretRow({
   secret,
   agents,
   triggers,
+  scopes,
   onAction,
 }: {
   secret: SecretDto;
   agents: AgentDto[];
   triggers: TriggerDto[];
+  scopes: ScopeDto[];
   onAction: (
     kind: "edit" | "value" | "move" | "deleteValue" | "delete",
   ) => void;
 }) {
   const { t } = useLingui();
   const key = secret.key;
-  const usedAgents = agents.filter((agent) =>
-    secret.agentIds.includes(agent.id),
-  );
-  const usedTriggers = triggers.filter((trigger) =>
-    secret.triggerNames.includes(trigger.name),
-  );
   const setAt = secret.valueSetAt ?? undefined;
 
   return (
@@ -315,47 +341,24 @@ function SecretRow({
         )}
         <div className="space-y-1 text-sm text-muted-foreground">
           {setAt === undefined ? (
-            <p className="flex items-center gap-1 text-attention">
-              <AlertTriangleIcon aria-hidden className="size-4" />
+            <StateIndicator state="attention">
               <Trans>Needs value</Trans>
-            </p>
+            </StateIndicator>
           ) : (
-            <p>
-              <Trans>
-                Value set <RelativeTime date={setAt} />
-              </Trans>
-            </p>
-          )}
-          <div className="flex flex-wrap gap-x-2 gap-y-1">
-            <span>
-              <Trans>Used by</Trans>
-            </span>
-            {usedAgents.length === 0 && usedTriggers.length === 0 ? (
+            <StateIndicator state="quiet">
               <span>
-                <Trans>No agents or triggers</Trans>
+                <Trans>
+                  Value set <RelativeTime date={setAt} />
+                </Trans>
               </span>
-            ) : null}
-            {usedAgents.map((agent) => (
-              <Link
-                key={agent.id}
-                to="/agents/$agentId"
-                params={{ agentId: agent.id }}
-                className="break-all underline-offset-4 hover:underline"
-              >
-                {agent.name}
-              </Link>
-            ))}
-            {usedTriggers.map((trigger) => (
-              <Link
-                key={trigger.id}
-                to="/triggers/$triggerId"
-                params={{ triggerId: trigger.id }}
-                className="break-all underline-offset-4 hover:underline"
-              >
-                {trigger.name}
-              </Link>
-            ))}
-          </div>
+            </StateIndicator>
+          )}
+          <SecretUsageSummary
+            secret={secret}
+            agents={agents}
+            triggers={triggers}
+            scopes={scopes}
+          />
         </div>
       </div>
       <div className="flex shrink-0 items-center gap-1">

@@ -7,6 +7,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import type { ComponentProps, ComponentType, ReactNode } from "react";
 import {
   afterEach,
@@ -123,6 +124,34 @@ describe("Messages page", () => {
     fake.client.agents.list.mockResolvedValue({ agents: [] });
     fake.client.scopes.list.mockResolvedValue({ scopes: [] });
     fake.client.messages.list.mockResolvedValue({ entries: [], next: null });
+  });
+
+  it("keeps From and To distinct and expands a bounded long preview", async () => {
+    const name = "Research assistant with an exceptionally long display name";
+    const text = "Review the complete synthetic regression notes. ".repeat(30);
+    fake.client.messages.list.mockResolvedValue({
+      entries: [{ ...entry, from: { type: "agent", id: agentId, name }, text }],
+      next: null,
+    });
+    renderMessages();
+    expect(await screen.findByText("From")).toBeVisible();
+    expect(screen.getByText("To")).toBeVisible();
+    expect(screen.getByRole("link", { name })).toHaveClass("line-clamp-2");
+    const expand = screen.getByRole("button", {
+      name: "Show the whole message",
+    });
+    expect(expand).toHaveAttribute("aria-expanded", "false");
+    expect(expand.parentElement?.querySelector("p")).toHaveClass(
+      "line-clamp-4",
+    );
+    await userEvent.click(expand);
+    expect(screen.getByRole("button", { name: "Show less" })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+    expect(expand.parentElement?.querySelector("p")).toHaveTextContent(
+      text.trim(),
+    );
   });
 
   it("sends people to the Agents page when there are no messages", async () => {

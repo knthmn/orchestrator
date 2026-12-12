@@ -1,6 +1,6 @@
 import { createTanstackQueryUtils } from "@orpc/tanstack-query";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -17,6 +17,10 @@ const fake = vi.hoisted(() => ({
     secrets: { list: vi.fn(), move: vi.fn() },
     triggers: { list: vi.fn() },
   },
+}));
+
+vi.mock("@tanstack/react-router", () => ({
+  Link: ({ children }: { children: ReactNode }) => <span>{children}</span>,
 }));
 
 vi.mock("@/lib/orpc", () => ({
@@ -169,8 +173,8 @@ describe("MoveSecretDialog", () => {
       />,
     );
     await chooseOption(user, screen.getByLabelText("Scope"), "Web / Nested");
-    expect(screen.getByText("Agent Wes")).toBeVisible();
-    expect(screen.getByText("Agent Worker")).toBeVisible();
+    expect(screen.getByText("Wes")).toBeVisible();
+    expect(screen.getByText("Worker")).toBeVisible();
     expect(
       screen.getByText("The move also removes 1 passed-on grant."),
     ).toBeVisible();
@@ -193,14 +197,63 @@ describe("MoveSecretDialog", () => {
 
     expect(screen.queryByText(/removes these grants/)).toBeNull();
     await chooseOption(user, screen.getByLabelText("Scope"), "Web");
-    expect(screen.getByText("Agent Amy")).toBeVisible();
-    expect(screen.getByText("Trigger api-check")).toBeVisible();
-    expect(screen.queryByText("Agent Wes")).toBeNull();
-    expect(screen.queryByText("Trigger web-check")).toBeNull();
+    expect(screen.getByText("Amy")).toBeVisible();
+    expect(screen.getByText("api-check")).toBeVisible();
+    expect(screen.queryByText("Wes")).toBeNull();
+    expect(screen.queryByText("web-check")).toBeNull();
 
     await user.click(screen.getByRole("button", { name: "Move secret" }));
     await waitFor(() => {
       expect(onMoved).toHaveBeenCalledWith("github", "Web");
+    });
+    expect(fake.client.secrets.move.mock.calls[0]?.[0]).toEqual({
+      secretId: secret.id,
+      scopeId: WEB_ID,
+    });
+  });
+  it("keeps large loss previews searchable and paged without changing the move", async () => {
+    const user = userEvent.setup();
+    const recipients = Array.from({ length: 26 }, (_, index) =>
+      agent(
+        `00000000-0000-4000-8000-${String(index + 100).padStart(12, "0")}`,
+        `R${String(index + 1).padStart(2, "0")}`,
+        API_ID,
+      ),
+    );
+    fake.client.secrets.move
+      .mockClear()
+      .mockResolvedValue({ ...secret, scopeId: WEB_ID });
+    renderWithProviders(
+      <MoveSecretDialog
+        secret={{
+          ...secret,
+          agentIds: recipients.map((recipient) => recipient.id),
+          triggerNames: [],
+        }}
+        scopes={scopes}
+        agents={recipients}
+        triggers={[]}
+        onClose={vi.fn()}
+        onMoved={vi.fn()}
+      />,
+    );
+    await chooseOption(user, screen.getByLabelText("Scope"), "Web");
+    const list = screen.getByRole("dialog", { name: "Move github" });
+    expect(within(list).getAllByRole("listitem")).toHaveLength(20);
+    expect(screen.queryByText("R26")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Next page" }));
+    expect(screen.getByText("R26")).toBeVisible();
+    await user.type(
+      screen.getByRole("searchbox", {
+        name: "Search Recipients losing access",
+      }),
+      "R01",
+    );
+    expect(within(list).getAllByRole("listitem")).toHaveLength(1);
+    expect(screen.getByText("R01")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Move secret" }));
+    await waitFor(() => {
+      expect(fake.client.secrets.move).toHaveBeenCalled();
     });
     expect(fake.client.secrets.move.mock.calls[0]?.[0]).toEqual({
       secretId: secret.id,

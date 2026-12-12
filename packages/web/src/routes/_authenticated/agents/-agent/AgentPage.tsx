@@ -9,7 +9,7 @@ import {
   RotateCcwIcon,
   WorkflowIcon,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import { AgentChat } from "@/components/agent-chat/AgentChat";
 import { AttentionBanner } from "@/components/agent-chat/AttentionBanner";
@@ -23,7 +23,11 @@ import { AgentAvatar } from "@/components/agent/AgentAvatar";
 import { DefaultAgentError } from "@/components/DefaultAgentError";
 import { ActionsMenu } from "@/components/page/ActionsMenu";
 import { Fact, Facts } from "@/components/page/Facts";
-import { ErrorState, SkeletonRows } from "@/components/page/ListStates";
+import {
+  EmptyState,
+  ErrorState,
+  SkeletonRows,
+} from "@/components/page/ListStates";
 import { PageHeader } from "@/components/page/Page";
 import { StateIndicator } from "@/components/page/StateIndicator";
 import { ScopeLink } from "@/components/scope/ScopeLink";
@@ -37,6 +41,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
+import { DialogBody } from "@/components/ui/dialog";
 import {
   DropdownMenuItem,
   DropdownMenuSeparator,
@@ -45,6 +50,7 @@ import { RelativeTime } from "@/components/ui/relative-time";
 import {
   Sheet,
   SheetContent,
+  SheetDescription,
   SheetHeader,
   SheetTitle,
   SheetTrigger,
@@ -166,36 +172,110 @@ export function AgentPage({
   );
   const listFailed =
     subagentsQuery.isError && subagentsQuery.data === undefined;
-  const subagentList = (onNavigate?: () => void) =>
-    listFailed ? (
-      <ErrorState
-        message={t`The subagents could not be loaded.`}
-        isRetrying={subagentsQuery.isFetching}
-        onRetry={() => {
-          void subagentsQuery.refetch();
-        }}
-      />
-    ) : (
-      <SubagentList
-        agentName={agent.name}
-        subagents={subagents}
-        selected={subagent}
-        onNavigate={onNavigate}
-      />
-    );
+  const subagentList = (onNavigate?: () => void) => (
+    <>
+      {subagentsQuery.isPending ? (
+        <SkeletonRows rows={3} variant="prose" label={t`Loading subagents`} />
+      ) : listFailed ? null : subagents.length === 0 ? (
+        <EmptyState title={t`No subagents yet`} />
+      ) : (
+        <SubagentList
+          agentName={agent.name}
+          subagents={subagents}
+          selected={subagent}
+          onNavigate={onNavigate}
+        />
+      )}
+      {subagentsQuery.isError ? (
+        <ErrorState
+          message={t`The subagents could not be loaded.`}
+          variant={listFailed ? "section" : "inline"}
+          isRetrying={subagentsQuery.isFetching}
+          onRetry={() => {
+            void subagentsQuery.refetch();
+          }}
+        />
+      ) : null}
+    </>
+  );
   const workingCount = subagents.filter(
     (item) => item.status === "working",
   ).length;
   const subagentCount = subagents.length;
-  const showSubagents = subagentCount > 0 || listFailed;
+  const hasSubagentCount = subagentsQuery.data !== undefined;
+
+  const facts = (
+    <>
+      {scopes.isPending || activityQuery.isPending || pools.isPending ? (
+        <SkeletonRows rows={1} label={t`Loading agent details`} />
+      ) : (
+        <Facts className="grid-cols-2 @min-[40rem]/workspace:grid-cols-4">
+          <Fact label={t`Scope`}>
+            {scope === undefined ? t`Unavailable` : <ScopeLink scope={scope} />}
+            {agent.managesScope ? (
+              <>
+                {" "}
+                <Trans>(manager)</Trans>
+              </>
+            ) : null}
+            {scope?.defaultAgentId === agent.id ? (
+              <>
+                {" "}
+                <Trans>(default)</Trans>
+              </>
+            ) : null}
+          </Fact>
+          <Fact label={t`Pool`}>{pool ?? t`Unavailable`}</Fact>
+          <Fact label={t`Machine`}>
+            {machine === undefined
+              ? t`Unavailable`
+              : machine.state === "on"
+                ? t`Running`
+                : machine.state === "starting"
+                  ? t`Starting`
+                  : t`Off`}
+            {memory === undefined ? null : (
+              <span className="block text-xs text-muted-foreground tabular-nums">
+                {memory}
+              </span>
+            )}
+          </Fact>
+          <Fact label={t`Last run`}>
+            {activityQuery.isError ? (
+              <Trans>Unavailable</Trans>
+            ) : activity?.working === true ? (
+              <Trans>Now</Trans>
+            ) : activity?.lastRunEndedAt === undefined ? (
+              <Trans>Never</Trans>
+            ) : (
+              <RelativeTime date={activity.lastRunEndedAt} />
+            )}
+          </Fact>
+        </Facts>
+      )}
+      {scopes.isError || activityQuery.isError || pools.isError ? (
+        <ErrorState
+          message={t`Agent details could not be loaded.`}
+          isRetrying={
+            scopes.isFetching || activityQuery.isFetching || pools.isFetching
+          }
+          onRetry={() => {
+            void scopes.refetch();
+            void activityQuery.refetch();
+            void pools.refetch();
+          }}
+        />
+      ) : null}
+    </>
+  );
 
   return (
-    <div className="flex h-[calc(100svh-3rem)] flex-col md:h-svh">
+    <div className="@container/workspace flex h-[calc(100svh-3rem)] w-full min-w-0 flex-col md:h-svh">
       <section
         aria-label={t`Agent details`}
         className="max-h-[45svh] shrink-0 overflow-y-auto border-b outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
       >
-        <div className="flex items-start gap-3 px-4 pt-5 pb-4 md:px-6">
+        <div className="flex items-start gap-3 px-4 pt-5 pb-4 md:px-6 [@media(max-height:700px)]:pt-3 [@media(max-height:700px)]:pb-3">
           <div className="min-w-0 flex-1">
             <PageHeader
               title={
@@ -214,10 +294,13 @@ export function AgentPage({
                 </span>
               }
               identifier={`#${agent.address}`}
-              count={<StateIndicator state={work}>{workLabel}</StateIndicator>}
+              status={<StateIndicator state={work}>{workLabel}</StateIndicator>}
               description={
                 agent.role === "" ? undefined : (
-                  <span className="line-clamp-2" title={agent.role}>
+                  <span
+                    className="hidden @min-[40rem]/workspace:[@media(min-height:701px)]:line-clamp-2"
+                    title={agent.role}
+                  >
                     {agent.role}
                   </span>
                 )
@@ -229,52 +312,53 @@ export function AgentPage({
               }}
             />
           </div>
-          {showSubagents ? (
-            <Sheet open={sheetOpen} onOpenChange={setSheetOpen}>
-              <SheetTrigger
-                render={
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="xl:hidden pointer-coarse:h-11"
-                    aria-label={
-                      listFailed
-                        ? t`Subagents`
-                        : workingCount > 0
-                          ? t`Subagents: ${subagentCount}, ${workingCount} working`
-                          : t`Subagents: ${subagentCount}`
-                    }
-                  />
-                }
-              >
-                <WorkflowIcon aria-hidden />
-                <span className="max-sm:sr-only">
+          <Sheet open={sheetOpen} onOpenChange={setSheetOpen}>
+            <SheetTrigger
+              render={
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="@min-[56rem]/workspace:hidden pointer-coarse:h-11"
+                  aria-label={
+                    !hasSubagentCount
+                      ? t`Subagents`
+                      : workingCount > 0
+                        ? t`Subagents: ${subagentCount}, ${workingCount} working`
+                        : t`Subagents: ${subagentCount}`
+                  }
+                />
+              }
+            >
+              <WorkflowIcon aria-hidden />
+              <span className="max-sm:sr-only">
+                <Trans>Subagents</Trans>
+              </span>
+              <span className="min-w-2.5 tabular-nums">
+                {hasSubagentCount ? subagentCount : null}
+              </span>
+              {workingCount > 0 ? (
+                <span
+                  aria-hidden
+                  className="size-1.5 animate-pulse rounded-full bg-working motion-reduce:animate-none"
+                />
+              ) : null}
+            </SheetTrigger>
+            <SheetContent className="w-full gap-2 sm:max-w-sm">
+              <SheetHeader>
+                <SheetTitle>
                   <Trans>Subagents</Trans>
-                </span>
-                {listFailed ? null : (
-                  <span className="tabular-nums">{subagentCount}</span>
-                )}
-                {workingCount > 0 ? (
-                  <span
-                    aria-hidden
-                    className="size-1.5 animate-pulse rounded-full bg-working motion-reduce:animate-none"
-                  />
-                ) : null}
-              </SheetTrigger>
-              <SheetContent className="w-full gap-2 sm:max-w-sm">
-                <SheetHeader>
-                  <SheetTitle>
-                    <Trans>Subagents</Trans>
-                  </SheetTitle>
-                </SheetHeader>
-                <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-4">
-                  {subagentList(() => {
-                    setSheetOpen(false);
-                  })}
-                </div>
-              </SheetContent>
-            </Sheet>
-          ) : null}
+                </SheetTitle>
+              </SheetHeader>
+              <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-4">
+                {subagentList(() => {
+                  setSheetOpen(false);
+                })}
+              </div>
+            </SheetContent>
+          </Sheet>
+          {subagent === undefined ? null : (
+            <AgentDetails agent={agent} facts={facts} />
+          )}
           <ActionsMenu label={t`Agent actions`}>
             {archived ? (
               <>
@@ -337,73 +421,10 @@ export function AgentPage({
           </ActionsMenu>
         </div>
         <div className="space-y-4 px-4 pb-4 md:px-6">
-          {scopes.isPending || activityQuery.isPending || pools.isPending ? (
-            <SkeletonRows rows={1} label={t`Loading agent details`} />
-          ) : (
-            <Facts>
-              <Fact label={t`Scope`}>
-                {scope === undefined ? (
-                  t`Unavailable`
-                ) : (
-                  <ScopeLink scope={scope} />
-                )}
-                {agent.managesScope ? (
-                  <>
-                    {" "}
-                    <Trans>(manager)</Trans>
-                  </>
-                ) : null}
-                {scope?.defaultAgentId === agent.id ? (
-                  <>
-                    {" "}
-                    <Trans>(default)</Trans>
-                  </>
-                ) : null}
-              </Fact>
-              <Fact label={t`Pool`}>{pool ?? t`Unavailable`}</Fact>
-              <Fact label={t`Machine`}>
-                {machine === undefined
-                  ? t`Unavailable`
-                  : machine.state === "on"
-                    ? t`Running`
-                    : machine.state === "starting"
-                      ? t`Starting`
-                      : t`Off`}
-                {memory === undefined ? null : (
-                  <span className="block text-xs text-muted-foreground tabular-nums">
-                    {memory}
-                  </span>
-                )}
-              </Fact>
-              <Fact label={t`Last run`}>
-                {activityQuery.isError ? (
-                  <Trans>Unavailable</Trans>
-                ) : activity?.working === true ? (
-                  <Trans>Now</Trans>
-                ) : activity?.lastRunEndedAt === undefined ? (
-                  <Trans>Never</Trans>
-                ) : (
-                  <RelativeTime date={activity.lastRunEndedAt} />
-                )}
-              </Fact>
-            </Facts>
-          )}
-          {scopes.isError || activityQuery.isError || pools.isError ? (
-            <ErrorState
-              message={t`Agent details could not be loaded.`}
-              isRetrying={
-                scopes.isFetching ||
-                activityQuery.isFetching ||
-                pools.isFetching
-              }
-              onRetry={() => {
-                void scopes.refetch();
-                void activityQuery.refetch();
-                void pools.refetch();
-              }}
-            />
-          ) : null}
           {archived ? null : <AttentionBanner agentId={agent.id} />}
+          <div className="hidden @min-[40rem]/workspace:[@media(min-height:701px)]:block">
+            {facts}
+          </div>
         </div>
         <p role="status" className="sr-only">
           {changed?.state === "archived" ? (
@@ -424,7 +445,7 @@ export function AgentPage({
           </div>
         ) : null}
       </section>
-      <div className="flex min-h-0 flex-1">
+      <div className="flex min-h-0 min-w-0 flex-1">
         <div className="relative flex min-w-0 flex-1 flex-col">
           <div
             ref={chatArea}
@@ -435,6 +456,11 @@ export function AgentPage({
             inert={subagent !== undefined}
           >
             <AgentChat
+              toolbarStart={
+                subagent === undefined ? (
+                  <AgentDetails agent={agent} facts={facts} />
+                ) : undefined
+              }
               key={agent.id}
               agentId={agent.id}
               agentName={agent.name}
@@ -468,29 +494,24 @@ export function AgentPage({
             />
           )}
         </div>
-        {showSubagents ? (
-          <aside
-            aria-labelledby="agent-subagents-heading"
-            className="hidden w-80 shrink-0 flex-col border-s xl:flex"
-          >
-            <div className="px-5 pt-4 pb-2">
-              <h2
-                id="agent-subagents-heading"
-                className="text-sm font-semibold"
-              >
-                <Trans>Subagents</Trans>{" "}
-                {listFailed ? null : (
-                  <span className="font-normal text-muted-foreground tabular-nums">
-                    {subagentCount}
-                  </span>
-                )}
-              </h2>
-            </div>
-            <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-4">
-              {subagentList()}
-            </div>
-          </aside>
-        ) : null}
+        <aside
+          aria-labelledby="agent-subagents-heading"
+          className="hidden w-64 shrink-0 flex-col border-s @min-[56rem]/workspace:flex"
+        >
+          <div className="px-5 pt-4 pb-2">
+            <h2 id="agent-subagents-heading" className="text-sm font-semibold">
+              <Trans>Subagents</Trans>{" "}
+              {!hasSubagentCount ? null : (
+                <span className="font-normal text-muted-foreground tabular-nums">
+                  {subagentCount}
+                </span>
+              )}
+            </h2>
+          </div>
+          <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-4">
+            {subagentList()}
+          </div>
+        </aside>
       </div>
       {editing ? (
         <AgentDialog
@@ -551,5 +572,43 @@ export function AgentPage({
         </AlertDialogContent>
       </AlertDialog>
     </div>
+  );
+}
+
+function AgentDetails({ agent, facts }: { agent: AgentDto; facts: ReactNode }) {
+  const { t } = useLingui();
+  return (
+    <Sheet>
+      <SheetTrigger
+        render={
+          <Button
+            variant="outline"
+            size="sm"
+            className="pointer-coarse:h-11 @min-[40rem]/workspace:[@media(min-height:701px)]:hidden"
+            aria-label={t`Agent details`}
+          />
+        }
+      >
+        <Trans>Details</Trans>
+      </SheetTrigger>
+      <SheetContent className="w-full gap-2 sm:max-w-sm">
+        <SheetHeader>
+          <SheetTitle>
+            <Trans>Agent details</Trans>
+          </SheetTitle>
+          <SheetDescription className="[overflow-wrap:anywhere]">
+            {agent.name}
+          </SheetDescription>
+        </SheetHeader>
+        <DialogBody className="min-h-0 flex-1 space-y-4 px-4 pb-4">
+          {agent.role === "" ? null : (
+            <Facts>
+              <Fact label={t`Role`}>{agent.role}</Fact>
+            </Facts>
+          )}
+          {facts}
+        </DialogBody>
+      </SheetContent>
+    </Sheet>
   );
 }

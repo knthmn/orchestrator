@@ -1,14 +1,23 @@
 import { createTanstackQueryUtils } from "@orpc/tanstack-query";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ComponentType } from "react";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { ComponentTestingProvider } from "@/components/testUtils";
 import type { ModelConnectionDto } from "@/definitions/modelConnection.defn";
+import { orpc } from "@/lib/orpc";
 
 const fake = vi.hoisted(() => ({
+  mobile: false,
   client: {
     modelConnections: {
       list: vi.fn(),
@@ -26,6 +35,8 @@ const fake = vi.hoisted(() => ({
     modelPools: { list: vi.fn() },
   },
 }));
+
+vi.mock("@/hooks/useIsMobile", () => ({ useIsMobile: () => fake.mobile }));
 
 vi.mock("@/lib/orpc", () => ({
   client: fake.client,
@@ -55,16 +66,18 @@ function renderPage() {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
-  return render(
+  const rendered = render(
     <QueryClientProvider client={queryClient}>
       <ComponentTestingProvider>
         <ModelSettingsPage />
       </ComponentTestingProvider>
     </QueryClientProvider>,
   );
+  return { ...rendered, queryClient };
 }
 
 beforeEach(() => {
+  fake.mobile = false;
   for (const mock of Object.values(api)) mock.mockReset();
   fake.client.modelPools.list.mockResolvedValue({ pools: [] });
   api.list.mockResolvedValue({
@@ -88,7 +101,8 @@ describe("Model providers page", () => {
       claudeCode: { found: false, version: null },
     });
     renderPage();
-    expect(await screen.findByText("Capacity weight 1,234.5")).toHaveClass(
+    expect(await screen.findByText("1,234.5")).toHaveClass("tabular-nums");
+    expect(screen.getByText("Capacity weight", { exact: true })).toHaveClass(
       "text-muted-foreground",
     );
   });
@@ -112,12 +126,8 @@ describe("Model providers page", () => {
       claudeCode: { found: false, version: null },
     });
     renderPage();
-    expect(
-      await screen.findByText("Capacity weight 1E-100"),
-    ).toBeInTheDocument();
-    expect(
-      await screen.findByText("Capacity weight 1E100"),
-    ).toBeInTheDocument();
+    expect(await screen.findByText("1E-100")).toBeInTheDocument();
+    expect(await screen.findByText("1E100")).toBeInTheDocument();
   });
 
   it("shows skeletons while connections load", () => {
@@ -144,6 +154,62 @@ describe("Model providers page", () => {
     expect(
       await screen.findByText("No provider is connected."),
     ).toBeInTheDocument();
+  });
+
+  it("retains cached connections and their controls after a refetch fails", async () => {
+    const user = userEvent.setup();
+    const cached = connection({
+      id: "conn-cached000000",
+      kind: "google",
+      name: "Cached key",
+      status: "credentialUnreadable",
+    });
+    api.list.mockResolvedValue({
+      connections: [cached],
+      claudeCode: { found: true, version: "2" },
+    });
+    const { queryClient } = renderPage();
+    await screen.findByText("Cached key");
+    api.list.mockRejectedValueOnce(new Error("Refresh unavailable"));
+
+    await act(async () => {
+      await queryClient.refetchQueries({
+        queryKey: orpc.modelConnections.list.queryKey(),
+        exact: true,
+      });
+    });
+
+    const error = await screen.findByText(
+      "The connections could not be refreshed.",
+    );
+    expect(screen.getByText("Cached key")).toBeVisible();
+    expect(
+      screen.queryByText("The connections could not be loaded."),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Add connection" }),
+    ).toBeEnabled();
+    await user.click(
+      screen.getByRole("button", { name: "Reconnect Cached key" }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByLabelText("Name")).toHaveValue("Cached key");
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+
+    api.list.mockResolvedValue({
+      connections: [{ ...cached, name: "Updated key" }],
+      claudeCode: { found: true, version: "2" },
+    });
+    const state = error.closest('[role="alert"]');
+    if (!(state instanceof HTMLElement))
+      throw new Error("Missing refresh error");
+    await user.click(within(state).getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("Updated key")).toBeVisible();
+    await waitFor(() => {
+      expect(
+        screen.queryByText("The connections could not be refreshed."),
+      ).not.toBeInTheDocument();
+    });
   });
 
   it("groups every supplier in the add menu", async () => {
@@ -181,6 +247,65 @@ describe("Model providers page", () => {
     expect(within(menu).getByText("Subscriptions")).toBeInTheDocument();
     expect(within(menu).getByText("Coding plans")).toBeInTheDocument();
     expect(within(menu).getByText("API keys")).toBeInTheDocument();
+  });
+
+  it("opens supplier variants on desktop hover", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(
+      await screen.findByRole("button", { name: "Add connection" }),
+    );
+    const qwen = await screen.findByRole("menuitem", {
+      name: "Qwen Token Plan",
+    });
+    await user.hover(qwen);
+    await screen.findByRole("menu", { name: "Qwen Token Plan" });
+    expect(qwen).toHaveAttribute("aria-expanded", "true");
+    const sibling = screen.getByRole("menuitem", {
+      name: "Xiaomi MiMo Token Plan",
+    });
+    await user.hover(sibling);
+    await screen.findByRole("menu", {
+      name: "Xiaomi MiMo Token Plan",
+    });
+    expect(qwen).toHaveAttribute("aria-expanded", "false");
+    expect(sibling).toHaveAttribute("aria-expanded", "true");
+  });
+
+  it("supports mobile keyboard dismissal and resets the active supplier", async () => {
+    fake.mobile = true;
+    const user = userEvent.setup();
+    renderPage();
+    const add = await screen.findByRole("button", { name: "Add connection" });
+    await user.click(add);
+    const qwen = await screen.findByRole("menuitem", {
+      name: "Qwen Token Plan",
+    });
+    await user.click(qwen);
+    await waitFor(() => {
+      expect(qwen).toHaveAttribute("aria-expanded", "true");
+    });
+    await user.keyboard("{Escape}");
+    await waitFor(() => {
+      expect(qwen).toHaveAttribute("aria-expanded", "false");
+    });
+    await waitFor(() => {
+      expect(add).toHaveAttribute("aria-expanded", "true");
+    });
+    await user.keyboard("{ArrowRight}");
+    await waitFor(() => {
+      expect(qwen).toHaveAttribute("aria-expanded", "true");
+    });
+    await user.keyboard("{Escape}{Escape}");
+    await waitFor(() => {
+      expect(add).toHaveAttribute("aria-expanded", "false");
+    });
+    await user.click(add);
+    expect(
+      await screen.findByRole("menuitem", {
+        name: "Qwen Token Plan",
+      }),
+    ).toHaveAttribute("aria-expanded", "false");
   });
 
   it("opens the key dialog for a regional variant", async () => {
@@ -270,7 +395,8 @@ describe("Model providers page", () => {
       expect(row).toHaveTextContent(kind ?? "");
       expect(row).toHaveTextContent(status ?? "");
     }
-    expect(screen.getByText("Capacity weight 5")).toBeInTheDocument();
+    const weight = screen.getByText("Qwen").closest("li");
+    expect(weight).toHaveTextContent("Capacity weight5");
     expect(
       screen.queryByText(/Claude Code is not installed/),
     ).not.toBeInTheDocument();
@@ -345,6 +471,30 @@ describe("Model providers page", () => {
       await screen.findByText(/Claude Code is not installed/),
     ).toBeInTheDocument();
     expect(screen.getByText("API key stored")).toBeInTheDocument();
+  });
+
+  it("opens credential recovery directly from a connection row", async () => {
+    const user = userEvent.setup();
+    api.list.mockResolvedValue({
+      connections: [
+        connection({
+          id: "conn-recover00000",
+          kind: "google",
+          name: "Research key",
+          status: "credentialUnreadable",
+        }),
+      ],
+      claudeCode: { found: true, version: "2" },
+    });
+    renderPage();
+    await user.click(
+      await screen.findByRole("button", { name: "Reconnect Research key" }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByLabelText("API key")).toBeVisible();
+    expect(
+      within(dialog).getByRole("button", { name: "Cancel" }),
+    ).toBeVisible();
   });
 
   it("edits a key connection in the key dialog", async () => {
@@ -427,13 +577,13 @@ describe("Model providers page", () => {
     const rows = within(quota).getAllByRole("listitem");
     expect(rows[0]).toHaveTextContent("5-hour");
     expect(rows[0]).toHaveTextContent("23%");
-    expect(rows[0]).toHaveTextContent("Resets in 2 hours");
+    expect(rows[0]).toHaveTextContent("Resets in 2h");
     expect(rows[0]).toHaveTextContent("3 hr of 5 hr passed");
     expect(rows[1]).toHaveTextContent("Weekly, Opus");
     expect(rows[1]).toHaveTextContent("95%");
     expect(rows[2]).toHaveTextContent("Extra usage");
     expect(rows[2]).toHaveTextContent("Off");
-    expect(screen.getByText(/Updated 2 minutes ago/)).toBeVisible();
+    expect(screen.getByText("2m ago")).toBeVisible();
     expect(screen.getAllByRole("list", { name: "Quota" })).toHaveLength(1);
   });
 });

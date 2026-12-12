@@ -41,6 +41,111 @@ test.describe("Model providers", () => {
     await endpoint.close();
   });
 
+  test("keeps section headings whole when space is available", async ({
+    page,
+  }) => {
+    await signIn(page, "headings");
+    const suffix = uniqueSuffix();
+    for (const label of ["Alpha", "Beta", "Gamma"]) {
+      const name = `${label} ${suffix}`;
+      await page.getByRole("button", { name: "Add connection" }).click();
+      await page
+        .getByRole("menuitem", { name: "OpenAI-compatible endpoint" })
+        .click();
+      const dialog = page.getByRole("dialog");
+      await dialog.getByLabel("Name").fill(name);
+      await dialog.getByLabel("Base URL").fill(endpoint.baseUrl);
+      await dialog.getByRole("button", { name: "Load models" }).click();
+      await dialog.getByRole("button", { name: "llama" }).click();
+      await dialog.getByRole("button", { name: "Save endpoint" }).click();
+      await expect(dialog).toBeHidden();
+    }
+    await page.evaluate(() => document.fonts.ready);
+    const heading = page.getByRole("heading", { name: /^Connections\s*\d+$/ });
+    const measure = () =>
+      heading.evaluate((element) => {
+        const title = element.firstElementChild;
+        const count = element.lastElementChild;
+        if (title === null || count === null || element.parentElement === null)
+          throw new Error("Missing section heading content");
+        const range = document.createRange();
+        range.selectNodeContents(title);
+        const titleRect = title.getBoundingClientRect();
+        const countRect = count.getBoundingClientRect();
+        const parentRect = element.parentElement.getBoundingClientRect();
+        return {
+          lines: range.getClientRects().length,
+          titleRight: titleRect.right,
+          titleBottom: titleRect.bottom,
+          countLeft: countRect.left,
+          countTop: countRect.top,
+          countRight: countRect.right,
+          parentRight: parentRect.right,
+          documentWidth: document.documentElement.scrollWidth,
+          viewportWidth: window.innerWidth,
+        };
+      });
+    for (const width of [390, 768, 900, 1024, 1280, 1440]) {
+      await page.setViewportSize({ width, height: 800 });
+      await expect(heading).toBeVisible();
+      const geometry = await measure();
+      expect(geometry.lines, JSON.stringify({ width, ...geometry })).toBe(1);
+      expect(geometry.titleRight).toBeLessThanOrEqual(geometry.countLeft);
+      expect(geometry.countRight).toBeLessThanOrEqual(geometry.parentRight);
+      expect(geometry.documentWidth).toBeLessThanOrEqual(
+        geometry.viewportWidth,
+      );
+    }
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.evaluate(() => {
+      document.body.style.zoom = "2";
+    });
+    const enlarged = await measure();
+    expect(enlarged.lines, JSON.stringify(enlarged)).toBe(1);
+    expect(enlarged.titleBottom).toBeLessThanOrEqual(enlarged.countTop);
+    expect(enlarged.countRight).toBeLessThanOrEqual(enlarged.parentRight);
+  });
+
+  test("moves header actions below the title at enlarged text sizes", async ({
+    page,
+  }) => {
+    await signIn(page, "enlarged-heading");
+    await page.evaluate(() => {
+      document.documentElement.style.fontSize = "32px";
+    });
+    await page.evaluate(() => document.fonts.ready);
+    for (const width of [390, 900]) {
+      await page.setViewportSize({ width, height: 900 });
+      const heading = page.getByRole("heading", {
+        name: "Model providers",
+        exact: true,
+      });
+      const geometry = await heading.evaluate((element) => {
+        const range = document.createRange();
+        range.selectNodeContents(element);
+        return {
+          lines: range.getClientRects().length,
+          bottom: element.getBoundingClientRect().bottom,
+        };
+      });
+      expect(
+        geometry.lines,
+        `Title lines at ${String(width)}px`,
+      ).toBeLessThanOrEqual(2);
+      const action = await page
+        .getByRole("button", { name: "Add connection" })
+        .evaluate((element) => {
+          const rect = element.getBoundingClientRect();
+          return { top: rect.top, right: rect.right };
+        });
+      expect(action.top).toBeGreaterThanOrEqual(geometry.bottom);
+      expect(action.right).toBeLessThanOrEqual(width);
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+      ).toBeLessThanOrEqual(width);
+    }
+  });
+
   test("adds, tests, edits and removes an endpoint", async ({
     page,
   }, testInfo) => {
@@ -110,8 +215,18 @@ test.describe("Model providers", () => {
     await expect(dialog).toBeHidden();
     const poolRow = modelPoolRow(page, poolName);
     await expect(poolRow.getByText("qwen", { exact: true })).toBeVisible();
-    await expect(poolRow).toContainText(`Connection: ${name}`);
-    await expect(poolRow).toContainText("Thinking level: No thinking");
+    await expect(
+      poolRow
+        .getByText("Connection", { exact: true })
+        .locator("..")
+        .locator("dd"),
+    ).toHaveText(name);
+    await expect(
+      poolRow
+        .getByText("Thinking level", { exact: true })
+        .locator("..")
+        .locator("dd"),
+    ).toHaveText("No thinking");
 
     const row = page.getByRole("listitem").filter({ hasText: name }).first();
     await row.getByRole("button", { name: `Actions for ${name}` }).click();

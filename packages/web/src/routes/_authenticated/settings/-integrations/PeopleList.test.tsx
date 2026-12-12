@@ -1,6 +1,6 @@
 import { createTanstackQueryUtils } from "@orpc/tanstack-query";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 
@@ -45,22 +45,25 @@ beforeEach(() => {
   fake.client.integrations.addIdentity.mockResolvedValue({});
 });
 function show() {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
   render(
-    <QueryClientProvider
-      client={
-        new QueryClient({ defaultOptions: { queries: { retry: false } } })
-      }
-    >
+    <QueryClientProvider client={queryClient}>
       <ComponentTestingProvider>
         <PeopleList integrations={[integration]} identities={[]} />
       </ComponentTestingProvider>
     </QueryClientProvider>,
   );
+  return queryClient;
 }
 
 it("links a recent sender without asking for an account ID", async () => {
   const user = userEvent.setup();
   show();
+  await user.click(
+    screen.getByRole("button", { name: "Link a GitHub account" }),
+  );
   await waitFor(() => {
     expect(fake.client.integrations.recentAccounts).toHaveBeenCalled();
   });
@@ -86,6 +89,9 @@ it("keeps manual linking available when recent accounts fail to load", async () 
     new Error("offline"),
   );
   show();
+  await user.click(
+    screen.getByRole("button", { name: "Link a GitHub account" }),
+  );
   expect(await screen.findByRole("button", { name: "Retry" })).toBeVisible();
   await user.click(screen.getByRole("button", { name: "Enter account ID" }));
   await user.type(screen.getByLabelText("Account ID"), "456");
@@ -96,4 +102,53 @@ it("keeps manual linking available when recent accounts fail to load", async () 
       externalUserId: "456",
     });
   });
+});
+
+it("does not suggest accounts from agent-only integrations", () => {
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <ComponentTestingProvider>
+        <PeopleList
+          integrations={[
+            { ...integration, agent: { id: "agent-1", name: "Example agent" } },
+          ]}
+          identities={[]}
+        />
+      </ComponentTestingProvider>
+    </QueryClientProvider>,
+  );
+  expect(screen.queryByRole("button", { name: /Link a/ })).toBeNull();
+  expect(fake.client.integrations.recentAccounts).not.toHaveBeenCalled();
+});
+
+it("retains cached account choices and a focused manual draft after a refresh failure", async () => {
+  const user = userEvent.setup();
+  const queryClient = show();
+  await user.click(
+    screen.getByRole("button", { name: "Link a GitHub account" }),
+  );
+  await chooseOption(
+    user,
+    screen.getByRole("combobox", { name: "Recent accounts" }),
+    "Ann, 123",
+  );
+  fake.client.integrations.recentAccounts.mockRejectedValue(
+    new Error("offline"),
+  );
+  const picker = screen.getByRole("combobox", { name: "Recent accounts" });
+  picker.focus();
+  await act(async () => {
+    await queryClient.refetchQueries();
+  });
+  expect(await screen.findByRole("button", { name: "Retry" })).toBeVisible();
+  expect(picker).toHaveFocus();
+  expect(picker).toHaveTextContent("Ann");
+  await user.click(screen.getByRole("button", { name: "Enter account ID" }));
+  const draft = screen.getByLabelText("Account ID");
+  await user.type(draft, "456");
+  await act(async () => {
+    await queryClient.refetchQueries();
+  });
+  expect(draft).toHaveValue("456");
+  expect(draft).toHaveFocus();
 });

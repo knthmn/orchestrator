@@ -15,17 +15,11 @@ import {
 
 type To = NonNullable<LinkProps["to"]>;
 
-interface FrameSubpage {
-  to: To;
-  label: MessageDescriptor;
-}
-
 export interface FramePage {
   to: To;
   activeFor: To;
   label: MessageDescriptor;
   icon: LucideIcon;
-  subpages?: FrameSubpage[];
 }
 
 export const mainPages: FramePage[] = [
@@ -78,21 +72,10 @@ export const settingsPage: FramePage = {
   activeFor: "/settings",
   label: msg`Settings`,
   icon: SettingsIcon,
-  subpages: [
-    { to: "/settings/models", label: msg`Model providers` },
-    { to: "/settings/integrations", label: msg`Integrations` },
-    { to: "/settings/secrets", label: msg`Secrets` },
-  ],
 };
 
 export function useIsPageActive() {
   const matchRoute = useMatchRoute();
   return (page: FramePage) =>
     matchRoute({ to: page.activeFor, fuzzy: true }) !== false;
-}
-
-export function useIsSubpageActive() {
-  const matchRoute = useMatchRoute();
-  return (subpage: FrameSubpage) =>
-    matchRoute({ to: subpage.to, fuzzy: true }) !== false;
 }

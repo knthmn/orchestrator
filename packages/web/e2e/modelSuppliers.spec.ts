@@ -91,6 +91,47 @@ test.describe("Named model suppliers", () => {
     }
   });
 
+  test("keeps a tapped supplier open when the pointer crosses another supplier @mobile", async ({
+    page,
+  }, testInfo) => {
+    await openModels(page, uniqueEmail("supplier-touch-lifecycle", testInfo));
+    await page.clock.install();
+    await page.getByRole("button", { name: "Add connection" }).tap();
+    const qwen = page.getByRole("menuitem", {
+      name: "Qwen Token Plan",
+      exact: true,
+    });
+    await qwen.tap();
+    const menu = page.getByRole("menu", {
+      name: "Qwen Token Plan",
+      exact: true,
+    });
+    await expect(menu).toBeVisible();
+    const sibling = page.getByRole("menuitem", {
+      name: "Xiaomi MiMo Token Plan",
+      exact: true,
+    });
+    await sibling.hover();
+    await page.clock.runFor(500);
+    await expect(menu).toBeVisible();
+    await expect(qwen).toHaveAttribute("aria-expanded", "true");
+    await expect(sibling).toHaveAttribute("aria-expanded", "false");
+    await sibling.tap();
+    await expect(sibling).toHaveAttribute("aria-expanded", "true");
+    await expect(qwen).toHaveAttribute("aria-expanded", "false");
+    await qwen.tap();
+    await expect(qwen).toHaveAttribute("aria-expanded", "true");
+    await expect(sibling).toHaveAttribute("aria-expanded", "false");
+    await menu
+      .getByRole("menuitem", { name: "Team and business", exact: true })
+      .tap();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toHaveAccessibleName(
+      "Connect Qwen Token Plan (team and business)",
+    );
+    await expect(dialog.getByLabel("API key", { exact: true })).toBeVisible();
+  });
+
   test("persists native API keys and exposes their catalogs @desktop", async ({
     page,
   }, testInfo) => {

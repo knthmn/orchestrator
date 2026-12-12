@@ -14,6 +14,8 @@ Agent Orchestrator runs a team of AI agents and people. Each agent has:
 
 These pages are for the people who run and use the app, and for the agents. Agents read them read-only in `/docs`. A setting that can be changed is given with its default.
 
+Open **Settings** from the main navigation, then choose a section. On narrower windows, **Settings sections** opens that list. Settings pages retain cached content and drafts with Retry after a refresh failure; an initial load failure shows the full error state.
+
 ## Pages
 
 - Setup: [Configuration](setup/configuration.md), [Sign-up](setup/sign-up.md), [Model providers and pools](setup/models.md).

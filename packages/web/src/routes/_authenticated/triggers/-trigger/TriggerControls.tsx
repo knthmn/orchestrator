@@ -1,9 +1,9 @@
 import { Trans, useLingui } from "@lingui/react/macro";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { CopyIcon } from "lucide-react";
+import { CopyIcon, PauseIcon, PlayIcon } from "lucide-react";
 import { useState } from "react";
 
-import { ErrorState } from "@/components/page/ListStates";
+import { InlineError } from "@/components/page/ListStates";
 import { StateIndicator } from "@/components/page/StateIndicator";
 import { Button } from "@/components/ui/button";
 import type { TriggerDto } from "@/definitions/trigger.defn";
@@ -50,16 +50,18 @@ export function TriggerToggle({ trigger }: { trigger: TriggerDto }) {
   return (
     <div className="space-y-2">
       <Button
-        variant="ghost"
+        variant="outline"
         size="sm"
+        className="pointer-coarse:h-11"
         aria-label={shouldResume ? t`Resume ${name}` : t`Pause ${name}`}
         isPending={mutation.isPending}
         onClick={act}
       >
+        {shouldResume ? <PlayIcon aria-hidden /> : <PauseIcon aria-hidden />}
         {shouldResume ? <Trans>Resume</Trans> : <Trans>Pause</Trans>}
       </Button>
       {mutation.isError ? (
-        <ErrorState
+        <InlineError
           message={
             shouldResume
               ? t`The trigger could not be resumed.`
@@ -114,7 +116,7 @@ export function CopyAddress({
         {notice}
       </span>
       {failed ? (
-        <ErrorState
+        <InlineError
           message={t`The address could not be copied.`}
           onRetry={copy}
         />

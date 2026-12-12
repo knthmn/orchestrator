@@ -3,6 +3,7 @@ import { isDefinedError } from "@orpc/client";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useId, useState } from "react";
 
+import { RelatedRecordsList } from "@/components/page/RelatedRecordsSummary";
 import { ScopeDot } from "@/components/scope/ScopeDot";
 import { Button } from "@/components/ui/button";
 import {
@@ -22,6 +23,8 @@ import type { TriggerDto } from "@/definitions/trigger.defn";
 import { orpc } from "@/lib/orpc";
 import { isWithin, scopeOptionLabel, scopeTree } from "@/lib/scopeTree";
 import { cascadingGrants } from "@/lib/secretGrants";
+
+import { secretRecipientRecords } from "./secretRecipientRecords";
 
 function secretMoveLosses(
   secret: SecretDto,
@@ -132,7 +135,7 @@ export function MoveSecretDialog({
         </DialogHeader>
         <form
           id="move-secret-form"
-          className="space-y-4"
+          className="shrink-0 space-y-4"
           noValidate
           onSubmit={(event) => {
             event.preventDefault();
@@ -171,32 +174,39 @@ export function MoveSecretDialog({
               </FieldError>
             ) : null}
           </Field>
-          <div id={ids.losses} role="status">
-            {losses.agents.length === 0 &&
-            losses.triggers.length === 0 ? null : (
-              <div className="space-y-1 text-sm">
+          <div className="space-y-3">
+            <div id={ids.losses} role="status" className="space-y-1 text-sm">
+              {losses.agents.length === 0 && losses.triggers.length === 0 ? (
                 <p>
-                  <Trans>The move removes these grants:</Trans>
+                  <Trans>No grants are removed.</Trans>
                 </p>
-                <ul className="list-disc pl-5">
-                  {losses.agents.map(({ id, name }) => (
-                    <li key={id}>{t`Agent ${name}`}</li>
-                  ))}
-                  {losses.triggers.map(({ id, name }) => (
-                    <li key={id}>{t`Trigger ${name}`}</li>
-                  ))}
-                </ul>
-              </div>
-            )}
-            {losses.passedOn === 0 ? null : (
-              <p className="text-sm text-destructive">
-                <Plural
-                  value={losses.passedOn}
-                  one="The move also removes # passed-on grant."
-                  other="The move also removes # passed-on grants."
-                />
-              </p>
-            )}
+              ) : (
+                <p>
+                  <Trans>The move removes access for</Trans>{" "}
+                  <Plural
+                    value={losses.agents.length}
+                    one="# agent"
+                    other="# agents"
+                  />
+                  {", "}
+                  <Plural
+                    value={losses.triggers.length}
+                    one="# trigger"
+                    other="# triggers"
+                  />
+                  .
+                </p>
+              )}
+              {losses.passedOn === 0 ? null : (
+                <p className="text-destructive">
+                  <Plural
+                    value={losses.passedOn}
+                    one="The move also removes # passed-on grant."
+                    other="The move also removes # passed-on grants."
+                  />
+                </p>
+              )}
+            </div>
           </div>
           {move.isError ? (
             <p role="alert" className="text-sm text-destructive">
@@ -216,6 +226,17 @@ export function MoveSecretDialog({
             </p>
           ) : null}
         </form>
+        {losses.agents.length === 0 && losses.triggers.length === 0 ? null : (
+          <RelatedRecordsList
+            key={scopeId}
+            title={t`Recipients losing access`}
+            items={secretRecipientRecords(
+              losses.agents,
+              losses.triggers,
+              scopes,
+            )}
+          />
+        )}
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>
             <Trans>Cancel</Trans>

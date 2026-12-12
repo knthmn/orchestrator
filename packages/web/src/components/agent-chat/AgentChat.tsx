@@ -72,6 +72,7 @@ export function AgentChat({
   userId,
   archived = false,
   reviveAction,
+  toolbarStart,
   defaultLevel = "team",
 }: {
   agentId: string;
@@ -81,6 +82,7 @@ export function AgentChat({
   userId: string;
   archived?: boolean;
   reviveAction?: ReactNode;
+  toolbarStart?: ReactNode;
 }) {
   const { t } = useLingui();
   const chat = useDeskChat(agentId, userId);
@@ -223,21 +225,34 @@ export function AgentChat({
 
   return (
     <AgentNamesContext.Provider value={agentNames}>
-      <div ref={setContainer} className="flex min-h-0 flex-1 flex-col">
-        <div className={cn(pageWidth, "pt-2")}>
-          <ViewLevelSwitch
-            level={view.level}
-            chosen={view.chosen}
-            resetLabel={t`Reset to the agent’s default`}
-            onChoose={(level) => {
-              beforeLevelChange();
-              view.choose(level);
-            }}
-            onReset={() => {
-              beforeLevelChange();
-              view.reset();
-            }}
-          />
+      <div ref={setContainer} className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <div className="shrink-0">
+          <div
+            className={cn(
+              pageWidth,
+              "flex min-h-12 items-center justify-between gap-2 py-1.5",
+            )}
+          >
+            <div className="flex min-w-0 items-center gap-2">
+              <h2 className="text-xs font-medium text-muted-foreground max-sm:sr-only">
+                <Trans>Conversation</Trans>
+              </h2>
+              {toolbarStart}
+            </div>
+            <ViewLevelSwitch
+              level={view.level}
+              chosen={view.chosen}
+              resetLabel={t`Reset to the agent’s default`}
+              onChoose={(level) => {
+                beforeLevelChange();
+                view.choose(level);
+              }}
+              onReset={() => {
+                beforeLevelChange();
+                view.reset();
+              }}
+            />
+          </div>
         </div>
         <ChatScroller
           label={t`Conversation`}
@@ -393,7 +408,7 @@ function ChatComposer({
         composerRef?.current?.focus();
       }}
       className="shrink-0"
-      aria-label={t`Write a message`}
+      aria-label={t`Write a message to ${agentName}`}
     >
       <div className={cn(pageWidth, "flex flex-col gap-2 pt-2 pb-4")}>
         {uploads.items.length === 0 ? null : (
@@ -409,6 +424,9 @@ function ChatComposer({
             dragging && "outline-2 outline-offset-2 outline-ring",
           )}
         >
+          <p id="agent-chat-recipient" className="sr-only">
+            <Trans>Message to {agentName}</Trans>
+          </p>
           <Label htmlFor="agent-chat-message" className="sr-only">
             <Trans>Your message</Trans>
           </Label>
@@ -441,10 +459,10 @@ function ChatComposer({
             onKeyDown={onKeyDown}
             onPaste={onPaste}
             rows={1}
-            placeholder={t`Message ${agentName}`}
+            placeholder={t`Write a message`}
             enterKeyHint="enter"
             className="max-h-48 min-h-11 px-2 py-2.5"
-            aria-describedby="agent-chat-hint"
+            aria-describedby="agent-chat-recipient agent-chat-hint"
           />
           <InputGroupAddon align="inline-end" className="gap-1">
             <p id="agent-chat-hint" className="sr-only">

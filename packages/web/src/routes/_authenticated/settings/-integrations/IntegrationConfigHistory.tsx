@@ -7,6 +7,7 @@ import { useId, useRef, useState } from "react";
 import {
   EmptyState,
   ErrorState,
+  InlineError,
   SkeletonRows,
 } from "@/components/page/ListStates";
 import { Button } from "@/components/ui/button";
@@ -74,6 +75,7 @@ function ConfigHistoryQuery({
       getNextPageParam: (page) => page.nextBeforeId ?? undefined,
     }),
   );
+  const HistoryError = history.data === undefined ? ErrorState : InlineError;
   const [addedCount, setAddedCount] = useState<number>();
   const changes = history.data?.pages.flatMap((page) => page.changes) ?? [];
   const pageCount = history.data?.pages.length ?? 0;
@@ -98,49 +100,46 @@ function ConfigHistoryQuery({
     });
   };
 
-  if (history.isSuccess && changes.length === 0) {
-    return <EmptyState title={<Trans>No settings changes recorded.</Trans>} />;
-  }
-
   return (
     <div className="space-y-1">
+      {history.data !== undefined && changes.length === 0 ? (
+        <EmptyState title={<Trans>No settings changes recorded.</Trans>} />
+      ) : null}
       {history.isPending ? (
-        <SkeletonRows label={t`Loading settings changes…`} />
+        <SkeletonRows variant="prose" label={t`Loading settings changes…`} />
       ) : null}
       {changes.length > 0 ? (
         <HistoryTable id={tableId} headingId={headingId} changes={changes} />
       ) : null}
       {history.isError ? (
-        <ErrorState
+        <HistoryError
           message={
             history.isFetchNextPageError ? (
               <Trans>Older settings changes could not be loaded.</Trans>
-            ) : (
+            ) : history.data === undefined ? (
               <Trans>Settings changes could not be loaded.</Trans>
+            ) : (
+              <Trans>Settings changes could not be refreshed.</Trans>
             )
           }
           onRetry={loadHistory}
           isRetrying={history.isFetching}
         />
       ) : null}
-      {showControl && !history.isError ? (
+      {showControl && history.data !== undefined ? (
         <Button
           ref={pagingRef}
           size="sm"
           variant="outline"
           className="pointer-coarse:min-h-11"
           aria-controls={changes.length > 0 ? tableId : undefined}
-          aria-disabled={finished || undefined}
+          aria-disabled={finished || history.isError || undefined}
           isPending={history.isFetching}
-          onClick={loadHistory}
+          onClick={() => {
+            if (!history.isError) loadHistory();
+          }}
         >
-          {finished ? (
-            <Trans>No more changes</Trans>
-          ) : history.isError ? (
-            <Trans>Retry</Trans>
-          ) : (
-            <Trans>Load more</Trans>
-          )}
+          {finished ? <Trans>No more changes</Trans> : <Trans>Load more</Trans>}
         </Button>
       ) : null}
       <p role="status" className="sr-only">

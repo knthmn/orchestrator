@@ -7,7 +7,11 @@ import { useRef, useState } from "react";
 import * as z from "zod";
 
 import type { BreadcrumbRendererProps } from "@/components/page/Breadcrumbs";
-import { ErrorState, SkeletonRows } from "@/components/page/ListStates";
+import {
+  ErrorState,
+  InlineError,
+  SkeletonRows,
+} from "@/components/page/ListStates";
 import { ListToolbar } from "@/components/page/ListToolbar";
 import { PageHeader } from "@/components/page/Page";
 import { Button } from "@/components/ui/button";
@@ -55,6 +59,14 @@ function IntegrationsPage() {
   const newButtonRef = useRef<HTMLButtonElement>(null);
   const scopeList = scopes.data?.scopes ?? [];
   const filterScope = scopeList.find((scope) => scope.slug === search.scope);
+  const initialReadFailed = [
+    integrations,
+    scopes,
+    identities,
+    kinds,
+    secrets,
+  ].some((query) => query.isError && query.data === undefined);
+  const ReadError = initialReadFailed ? ErrorState : InlineError;
   const close = () => {
     setDialog(undefined);
   };
@@ -77,9 +89,9 @@ function IntegrationsPage() {
           <Button
             ref={newButtonRef}
             disabled={
-              !kinds.isSuccess ||
-              !scopes.isSuccess ||
-              !secrets.isSuccess ||
+              kinds.data === undefined ||
+              scopes.data === undefined ||
+              secrets.data === undefined ||
               kinds.data.kinds.length === 0
             }
             onClick={() => {
@@ -97,6 +109,14 @@ function IntegrationsPage() {
           {notice}
         </p>
         <ListToolbar>
+          {(integrations.data?.integrations.length ?? 0) > 0 ? (
+            <a
+              href="#integration-people"
+              className="inline-flex min-h-8 items-center rounded-sm px-2 text-sm underline underline-offset-4 focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-11"
+            >
+              <Trans>People</Trans>
+            </a>
+          ) : null}
           <ScopePicker
             scopes={scopeList}
             value={filterScope?.id ?? null}
@@ -107,19 +127,19 @@ function IntegrationsPage() {
             }}
           />
         </ListToolbar>
-        {integrations.isPending ||
-        scopes.isPending ||
-        identities.isPending ||
-        kinds.isPending ||
-        secrets.isPending ? (
-          <SkeletonRows label={t`Loading integrations…`} />
-        ) : integrations.isError ||
-          scopes.isError ||
-          identities.isError ||
-          kinds.isError ||
-          secrets.isError ? (
-          <ErrorState
-            message={<Trans>Integrations could not be loaded.</Trans>}
+        {integrations.isError ||
+        scopes.isError ||
+        identities.isError ||
+        kinds.isError ||
+        secrets.isError ? (
+          <ReadError
+            message={
+              initialReadFailed ? (
+                <Trans>Integrations could not be loaded.</Trans>
+              ) : (
+                <Trans>Integrations could not be refreshed.</Trans>
+              )
+            }
             isRetrying={
               integrations.isFetching ||
               scopes.isFetching ||
@@ -135,7 +155,12 @@ function IntegrationsPage() {
               void secrets.refetch();
             }}
           />
-        ) : (
+        ) : null}
+        {integrations.data !== undefined &&
+        scopes.data !== undefined &&
+        identities.data !== undefined &&
+        kinds.data !== undefined &&
+        secrets.data !== undefined ? (
           <IntegrationList
             integrations={integrations.data.integrations}
             scopeId={
@@ -148,6 +173,8 @@ function IntegrationsPage() {
               setDialog({ kind, integration });
             }}
           />
+        ) : initialReadFailed ? null : (
+          <SkeletonRows variant="prose" label={t`Loading integrations…`} />
         )}
       </div>
 

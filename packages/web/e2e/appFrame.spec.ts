@@ -47,10 +47,7 @@ test.describe("App frame", () => {
     ).toBeVisible();
 
     await openSidebar(page, isMobile);
-    await expect(
-      mainNav(page).getByRole("link", { name: "Model providers" }),
-    ).toHaveAttribute("aria-current", "page");
-    await expect(settings).not.toHaveAttribute("aria-current");
+    await expect(settings).toHaveAttribute("aria-current", "page");
     await expect(mainNav(page).locator("[aria-current=page]")).toHaveCount(1);
     await expect(agents).not.toHaveAttribute("aria-current", "page");
   });
@@ -187,16 +184,34 @@ test.describe("App frame", () => {
       await expect(
         page.getByRole("heading", { level: 1, name: "Model providers" }),
       ).toBeVisible();
-      const models = mainNav(page).getByRole("link", {
-        name: "Model providers",
+      const settingsNav = page.getByRole("navigation", {
+        name: "Settings sections",
       });
-      const secrets = mainNav(page).getByRole("link", { name: "Secrets" });
+      const models = settingsNav.getByRole("link", {
+        name: /^Model providers/,
+      });
+      const secrets = settingsNav.getByRole("link", { name: /^Secrets/ });
       await expect(models).toHaveAttribute("aria-current", "page");
+      await expect(
+        mainNav(page).getByRole("link", { name: "Settings", exact: true }),
+      ).toHaveAttribute("aria-current", "page");
+      await expect(
+        mainNav(page).getByRole("link", { name: "Model providers" }),
+      ).toHaveCount(0);
 
       await secrets.click();
       await expect(page).toHaveURL(/\/settings\/secrets$/);
+      await expect(
+        page.getByRole("heading", { level: 1, name: "Secrets" }),
+      ).toBeVisible();
       await expect(secrets).toHaveAttribute("aria-current", "page");
       await expect(models).not.toHaveAttribute("aria-current", "page");
+      await expect(
+        mainNav(page).getByRole("link", { name: "Settings", exact: true }),
+      ).toHaveAttribute("aria-current", "page");
+      await expect(
+        mainNav(page).getByRole("link", { name: "Secrets", exact: true }),
+      ).toHaveCount(0);
 
       await mainNav(page).getByRole("link", { name: "Memory" }).click();
       await expect(page).toHaveURL(/\/memory$/);
@@ -205,7 +220,7 @@ test.describe("App frame", () => {
   );
 
   test(
-    "shows the settings pages in the sheet",
+    "keeps local settings links out of the main navigation sheet",
     { tag: "@mobile" },
     async ({ page }, testInfo) => {
       await signIn(page, uniqueEmail("frame-settings-sheet", testInfo));
@@ -215,14 +230,61 @@ test.describe("App frame", () => {
       await sidebarTrigger(page).click();
       const sheet = page.getByRole("dialog", { name: "Navigation" });
       await expect(
-        sheet.getByRole("link", { name: "Model providers" }),
+        sheet.getByRole("link", { name: "Settings", exact: true }),
       ).toHaveAttribute("aria-current", "page");
-
-      await sheet.getByRole("link", { name: "Secrets" }).click();
-      await expect(page).toHaveURL(/\/settings\/secrets$/);
+      await expect(
+        sheet.getByRole("link", { name: "Model providers", exact: true }),
+      ).toHaveCount(0);
+      await expect(
+        sheet.getByRole("link", { name: "Secrets", exact: true }),
+      ).toHaveCount(0);
+      await sheet.getByRole("link", { name: "Settings", exact: true }).tap();
       await expect(sheet).toBeHidden();
       await expect(
-        page.getByRole("heading", { name: "Secrets" }),
+        page.getByRole("heading", { name: "Model providers", exact: true }),
+      ).toBeVisible();
+    },
+  );
+
+  test(
+    "navigates settings sections from their mobile menu",
+    { tag: "@mobile" },
+    async ({ page }, testInfo) => {
+      await signIn(page, uniqueEmail("settings-section-menu", testInfo));
+      await page.goto("/settings/models");
+      await waitForHydration(page);
+      const trigger = page.getByRole("button", {
+        name: "Settings sections",
+        exact: true,
+      });
+      await expect(trigger).toBeVisible();
+      await expect(
+        page.getByRole("navigation", { name: "Settings sections" }),
+      ).toHaveCount(0);
+      await trigger.tap();
+      const sheet = page.getByRole("dialog", { name: "Settings", exact: true });
+      await expect(sheet).toBeVisible();
+      await expect(
+        sheet.getByRole("link", { name: /^Model providers/ }),
+      ).toHaveAttribute("aria-current", "page");
+      await sheet.getByRole("link", { name: /^Secrets/ }).tap();
+      await expect(sheet).toBeHidden();
+      await expect(page).toHaveURL(/\/settings\/secrets$/);
+      await expect(
+        page.getByRole("heading", { level: 1, name: "Secrets" }),
+      ).toBeVisible();
+      await trigger.tap();
+      await expect(
+        sheet.getByRole("link", { name: /^Secrets/ }),
+      ).toHaveAttribute("aria-current", "page");
+      await expect(
+        sheet.getByRole("link", { name: /^Model providers/ }),
+      ).not.toHaveAttribute("aria-current", "page");
+      await sheet.getByRole("link", { name: /^Integrations/ }).tap();
+      await expect(sheet).toBeHidden();
+      await expect(page).toHaveURL(/\/settings\/integrations$/);
+      await expect(
+        page.getByRole("heading", { level: 1, name: "Integrations" }),
       ).toBeVisible();
     },
   );
@@ -251,4 +313,31 @@ test.describe("App frame", () => {
       await expect(mainNav(page)).toHaveCount(0);
     }
   });
+});
+
+test("keeps Settings usable at intermediate widths @desktop", async ({
+  page,
+}, testInfo) => {
+  await page.setViewportSize({ width: 900, height: 800 });
+  await signIn(page, uniqueEmail("settings-intermediate", testInfo));
+  await page.goto("/settings/models");
+  await waitForHydration(page);
+  await expect(
+    page.getByRole("navigation", { name: "Settings sections" }),
+  ).toBeHidden();
+  await page
+    .getByRole("button", { name: "Settings sections", exact: true })
+    .click();
+  const sections = page.getByRole("dialog", { name: "Settings", exact: true });
+  await expect(sections).toBeVisible();
+  await sections.getByRole("link", { name: /Secrets/ }).click();
+  await expect(sections).toBeHidden();
+  await expect(
+    page.getByRole("heading", { name: "Secrets", exact: true }),
+  ).toBeVisible();
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBe(true);
 });

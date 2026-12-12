@@ -6,12 +6,23 @@ import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { ComponentTestingProvider } from "@/components/testUtils";
+import {
+  ComponentTestingProvider,
+  chooseOption,
+  mockElementSize,
+} from "@/components/testUtils";
+import type { AgentDto } from "@/definitions/agent.defn";
 import type { ScopeDto } from "@/definitions/scope.defn";
+import { POOL_IDS } from "@/testModelPools";
 
 const fake = vi.hoisted(() => ({
   client: {
-    scopes: { list: vi.fn(), create: vi.fn(), update: vi.fn() },
+    scopes: {
+      list: vi.fn(),
+      create: vi.fn(),
+      update: vi.fn(),
+      setDefaultAgent: vi.fn(),
+    },
   },
 }));
 
@@ -20,6 +31,9 @@ vi.mock("@/lib/orpc", () => ({
   orpc: createTanstackQueryUtils(fake.client as never),
 }));
 
+mockElementSize();
+
+const { DefaultAgentDialog } = await import("./DefaultAgentDialog");
 const { ScopeDialog } = await import("./ScopeDialog");
 
 const root: ScopeDto = {
@@ -111,5 +125,73 @@ describe("ScopeDialog", () => {
         color: "teal",
       });
     });
+  });
+});
+
+describe("edited failed scope forms", () => {
+  it.each(["name", "color"] as const)(
+    "discards stale retry values after changing %s",
+    async (field) => {
+      const user = userEvent.setup();
+      fake.client.scopes.update
+        .mockRejectedValueOnce(new Error("Unavailable"))
+        .mockResolvedValue(root);
+      renderWithProviders(
+        <ScopeDialog scope={root} onSaved={vi.fn()} onClose={vi.fn()} />,
+      );
+      await user.click(screen.getByRole("button", { name: "Save scope" }));
+      await screen.findByRole("button", { name: "Retry" });
+      if (field === "name") {
+        await user.clear(screen.getByLabelText("Name"));
+        await user.type(screen.getByLabelText("Name"), "Updated");
+      } else {
+        await user.click(screen.getByRole("radio", { name: "Teal" }));
+      }
+      expect(
+        screen.queryByRole("button", { name: "Retry" }),
+      ).not.toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Save scope" }));
+      expect(fake.client.scopes.update.mock.calls[1]?.[0]).toMatchObject(
+        field === "name" ? { name: "Updated" } : { color: "teal" },
+      );
+    },
+  );
+  it("discards a failed default-agent choice when the displayed agent changes", async () => {
+    const user = userEvent.setup();
+    const agents: AgentDto[] = ["A", "B"].map((name, index) => ({
+      id: `00000000-0000-4000-8000-00000000000${String(index + 3)}`,
+      address: `agent${String(index)}`,
+      name,
+      role: "",
+      icon: "general",
+      instructions: "",
+      poolId: POOL_IDS.medium,
+      viewLevel: "team",
+      scopeId: root.id,
+      managesScope: false,
+      archivedAt: null,
+      createdAt: new Date(0),
+    }));
+    fake.client.scopes.setDefaultAgent
+      .mockRejectedValueOnce(new Error("Unavailable"))
+      .mockResolvedValue(root);
+    renderWithProviders(
+      <DefaultAgentDialog
+        scope={root}
+        agents={agents}
+        onClose={vi.fn()}
+        onSaved={vi.fn()}
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: "Set default agent" }));
+    await screen.findByRole("button", { name: "Retry" });
+    await chooseOption(user, screen.getByLabelText("Agent"), "B, Organization");
+    expect(
+      screen.queryByRole("button", { name: "Retry" }),
+    ).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Set default agent" }));
+    expect(fake.client.scopes.setDefaultAgent.mock.calls[1]?.[0]).toMatchObject(
+      { agentId: agents[1]?.id },
+    );
   });
 });

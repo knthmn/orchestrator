@@ -156,7 +156,7 @@ export function ScopeDialog({
               aria-describedby={error === undefined ? undefined : ids.error}
               onChange={(event) => {
                 setName(event.target.value);
-                if (nameTaken) save.reset();
+                if (save.isError) save.reset();
               }}
             />
             {error === undefined ? null : (
@@ -203,6 +203,7 @@ export function ScopeDialog({
                     checked={color === option}
                     onChange={() => {
                       setPicked(option);
+                      if (save.isError) save.reset();
                     }}
                     className="sr-only"
                   />

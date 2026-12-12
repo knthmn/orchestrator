@@ -8,6 +8,7 @@ import { useState } from "react";
 import {
   EmptyState,
   ErrorState,
+  InlineError,
   SkeletonRows,
 } from "@/components/page/ListStates";
 import { Page } from "@/components/page/Page";
@@ -76,16 +77,30 @@ export function ScopesPage({
   return (
     <Page className="max-w-7xl">
       {slug === undefined ? (
-        <h1 className="text-title md:hidden">
+        <h1 className="text-title lg:hidden">
           <Trans>Scopes</Trans>
         </h1>
       ) : null}
       <p role="status" className="sr-only">
         {notice}
       </p>
+      {(scopes.isError || agents.isError) &&
+      scopes.data !== undefined &&
+      agents.data !== undefined ? (
+        <InlineError
+          message={t`The scopes could not be refreshed.`}
+          onRetry={() => {
+            void scopes.refetch();
+            void agents.refetch();
+          }}
+          isRetrying={scopes.isFetching || agents.isFetching}
+        />
+      ) : null}
       {scopes.isPending || agents.isPending ? (
         <SkeletonRows label={t`Loading scopes`} rows={6} />
-      ) : scopes.isError || agents.isError || root === undefined ? (
+      ) : (scopes.isError && scopes.data === undefined) ||
+        (agents.isError && agents.data === undefined) ||
+        root === undefined ? (
         <ErrorState
           message={<Trans>The scopes could not be loaded.</Trans>}
           onRetry={() => {
@@ -95,11 +110,11 @@ export function ScopesPage({
           isRetrying={scopes.isFetching || agents.isFetching}
         />
       ) : (
-        <div className="grid gap-6 md:grid-cols-[14rem_minmax(0,1fr)] md:gap-8">
+        <div className="grid gap-6 lg:grid-cols-[12rem_minmax(0,1fr)] lg:gap-8">
           <div
             className={cn(
-              "md:border-e md:pe-5",
-              slug !== undefined && "max-md:hidden",
+              "lg:border-e lg:pe-5",
+              slug !== undefined && "max-lg:hidden",
             )}
           >
             <ScopeTree
@@ -113,13 +128,13 @@ export function ScopesPage({
           <div
             className={cn(
               "min-w-0 space-y-4",
-              slug === undefined && "max-md:hidden",
+              slug === undefined && "max-lg:hidden",
             )}
           >
             <Link
               to="/scopes"
               search={{ ...search, historyPage: undefined }}
-              className="inline-flex items-center gap-1 text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline md:hidden"
+              className="inline-flex items-center gap-1 text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline lg:hidden"
             >
               <ArrowLeftIcon aria-hidden className="size-4" />
               <Trans>All scopes</Trans>

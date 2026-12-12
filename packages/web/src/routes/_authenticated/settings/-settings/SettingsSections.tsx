@@ -14,12 +14,10 @@ import {
   SheetTitle,
   SheetTrigger,
 } from "@/components/ui/sheet";
-import { useIsMobile } from "@/hooks/useIsMobile";
 import { orpc } from "@/lib/orpc";
 
 export function SettingsSections() {
   const { t } = useLingui();
-  const isMobile = useIsMobile();
   const [open, setOpen] = useState(false);
   const pools = useQuery(orpc.modelPools.list.queryOptions());
   const secrets = useQuery(orpc.secrets.list.queryOptions());
@@ -135,35 +133,45 @@ export function SettingsSections() {
       ) : null}
     </nav>
   );
-  if (!isMobile) return navigation;
   const needsAttention =
     missingValues > 0 ||
     missingCredentials > 0 ||
     (pools.isSuccess && (defaultPool === undefined || !defaultPool.available));
+  const statusUnavailable =
+    pools.isError || secrets.isError || integrations.isError;
   return (
-    <Sheet open={open} onOpenChange={setOpen}>
-      <div className="flex flex-wrap items-center gap-3">
-        <SheetTrigger
-          render={<Button variant="outline" className="min-h-11" />}
-        >
-          <MenuIcon aria-hidden />
-          <Trans>Settings sections</Trans>
-        </SheetTrigger>
-        {needsAttention ? (
-          <StateIndicator state="attention">
-            <Trans>Settings need attention</Trans>
-          </StateIndicator>
-        ) : null}
+    <>
+      <div className="hidden xl:block">{navigation}</div>
+      <div className="xl:hidden">
+        <Sheet open={open} onOpenChange={setOpen}>
+          <div className="flex flex-wrap items-center gap-3">
+            <SheetTrigger
+              render={<Button variant="outline" className="min-h-11" />}
+            >
+              <MenuIcon aria-hidden />
+              <Trans>Settings sections</Trans>
+            </SheetTrigger>
+            {statusUnavailable || needsAttention ? (
+              <StateIndicator state="attention">
+                {statusUnavailable ? (
+                  <Trans>Settings status unavailable</Trans>
+                ) : (
+                  <Trans>Settings need attention</Trans>
+                )}
+              </StateIndicator>
+            ) : null}
+          </div>
+          <SheetContent side="left" className="overflow-y-auto">
+            <SheetHeader>
+              <SheetTitle>
+                <Trans>Settings</Trans>
+              </SheetTitle>
+            </SheetHeader>
+            <div className="px-2">{navigation}</div>
+          </SheetContent>
+        </Sheet>
       </div>
-      <SheetContent side="left" className="overflow-y-auto">
-        <SheetHeader>
-          <SheetTitle>
-            <Trans>Settings</Trans>
-          </SheetTitle>
-        </SheetHeader>
-        <div className="px-2">{navigation}</div>
-      </SheetContent>
-    </Sheet>
+    </>
   );
 }
 

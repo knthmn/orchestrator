@@ -34,7 +34,18 @@ export interface DataColumn<Row, Key extends string> {
   sortKey?: Key;
   align?: "start" | "end";
   keepOnMobile?: boolean;
+  visibleFrom?: "lg" | "xl";
   className?: string;
+}
+
+function columnVisibility(column: {
+  keepOnMobile?: boolean;
+  visibleFrom?: "lg" | "xl";
+}) {
+  if (column.keepOnMobile === true) return undefined;
+  if (column.visibleFrom === "xl") return "@max-[60rem]:hidden";
+  if (column.visibleFrom === "lg") return "@max-[44rem]:hidden";
+  return "@max-[32rem]:hidden";
 }
 
 export function DataTable<Row, Key extends string>({
@@ -58,7 +69,7 @@ export function DataTable<Row, Key extends string>({
     <Table
       ref={focusRef}
       tabIndex={-1}
-      className="outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+      className="table-fixed outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
     >
       <caption className="sr-only">{caption}</caption>
       <TableHeader>
@@ -75,7 +86,7 @@ export function DataTable<Row, Key extends string>({
               }
               className={cn(
                 column.align === "end" && "text-end",
-                column.keepOnMobile !== true && "max-md:hidden",
+                columnVisibility(column),
                 column.className,
               )}
             >
@@ -105,7 +116,7 @@ export function DataTable<Row, Key extends string>({
                 key={column.id}
                 className={cn(
                   column.align === "end" && "text-end",
-                  column.keepOnMobile !== true && "max-md:hidden",
+                  columnVisibility(column),
                   column.className,
                 )}
               >
@@ -183,13 +194,11 @@ export function PrimaryCell({
     </>
   );
   return link === undefined ? (
-    <div className="flex max-w-[60vw] min-w-0 items-center gap-3 md:max-w-md">
-      {content}
-    </div>
+    <div className="flex w-full min-w-0 items-center gap-3">{content}</div>
   ) : (
     <Link
       {...link}
-      className="flex max-w-[60vw] min-w-0 items-center gap-3 rounded-sm outline-none hover:underline hover:decoration-input hover:underline-offset-4 focus-visible:ring-2 focus-visible:ring-ring md:max-w-md"
+      className="flex w-full min-w-0 items-center gap-3 rounded-sm outline-none hover:underline hover:decoration-input hover:underline-offset-4 focus-visible:ring-2 focus-visible:ring-ring"
     >
       {content}
     </Link>
@@ -263,9 +272,18 @@ export function TableFooter({
           >
             <ChevronLeftIcon aria-hidden className="rtl:rotate-180" />
           </Button>
+          <span className="px-2 sm:hidden" aria-current="page">
+            <Trans>
+              {page} of {pages}
+            </Trans>
+          </span>
           {pageNumbers(page, pages).map((item, index) =>
             item === "gap" ? (
-              <span key={`gap-${String(index)}`} aria-hidden className="px-1">
+              <span
+                key={`gap-${String(index)}`}
+                aria-hidden
+                className="hidden px-1 sm:inline"
+              >
                 …
               </span>
             ) : (
@@ -273,7 +291,7 @@ export function TableFooter({
                 key={item}
                 variant={item === page ? "secondary" : "ghost"}
                 size="icon-sm"
-                className="pointer-coarse:size-11"
+                className="hidden sm:inline-flex pointer-coarse:size-11"
                 aria-label={t`Page ${item}`}
                 aria-current={item === page ? "page" : undefined}
                 onClick={() => {

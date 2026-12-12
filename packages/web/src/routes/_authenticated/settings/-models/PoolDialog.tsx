@@ -7,6 +7,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -218,7 +219,7 @@ export function PoolDialog({
         if (!open && !save.isPending) onClose();
       }}
     >
-      <DialogContent className="max-h-[calc(100svh-2rem)] overflow-y-auto sm:max-w-2xl">
+      <DialogContent className="sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle>
             {pool === undefined ? t`New pool` : t`Edit ${poolName}`}
@@ -230,112 +231,114 @@ export function PoolDialog({
             </Trans>
           </DialogDescription>
         </DialogHeader>
-        <form
-          id="pool-form"
-          className="space-y-4"
-          noValidate
-          onSubmit={(event) => {
-            event.preventDefault();
-            submit();
-          }}
-        >
-          <Field data-invalid={nameError !== undefined}>
-            <FieldLabel htmlFor={ids.name}>
-              <Trans>Name</Trans>
-            </FieldLabel>
-            <Input
-              ref={nameRef}
-              id={ids.name}
-              value={name}
-              autoComplete="off"
-              aria-invalid={nameError !== undefined}
-              aria-describedby={
-                nameError === undefined ? undefined : ids.nameError
-              }
-              onChange={(event) => {
-                setName(event.target.value);
-                setNameInvalid(false);
-                save.reset();
-              }}
-            />
-            {nameError === undefined ? null : (
-              <FieldError id={ids.nameError}>{nameError}</FieldError>
-            )}
-          </Field>
-          <fieldset
-            className="space-y-1"
-            aria-describedby={
-              entriesError === undefined ? undefined : ids.entriesError
-            }
+        <DialogBody>
+          <form
+            id="pool-form"
+            className="space-y-4"
+            noValidate
+            onSubmit={(event) => {
+              event.preventDefault();
+              submit();
+            }}
           >
-            <legend className="text-sm font-medium">
-              <Trans>Models</Trans>
-            </legend>
-            {usable.length === 0 ? (
-              <p className="text-sm text-muted-foreground">
-                <Trans>
-                  No connection has a model yet. Add a connection under Model
-                  providers first.
-                </Trans>
-              </p>
-            ) : null}
-            <ul className="divide-y">
-              {entries.map((entry, index) => (
-                <EntryRow
-                  key={entry.key}
-                  index={index}
-                  entry={entry}
-                  connections={usable}
-                  onChange={(next) => {
-                    change(
-                      entries.map((item) =>
-                        item.key === entry.key
-                          ? { ...next, key: item.key }
-                          : item,
-                      ),
-                    );
-                  }}
-                  onRemove={() => {
-                    change(entries.filter((item) => item.key !== entry.key));
-                  }}
-                />
-              ))}
-            </ul>
-            {entriesError === undefined ? null : (
-              <p
-                id={ids.entriesError}
-                ref={entriesErrorRef}
-                tabIndex={-1}
-                role="alert"
-                className="text-sm text-destructive"
-              >
-                {entriesError}
-              </p>
-            )}
-            {entries.length >= POOL_ENTRIES_MAX ? (
-              <p className="text-xs text-muted-foreground">
-                <Trans>Up to 10 models per pool.</Trans>
-              </p>
-            ) : first === undefined ? null : (
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => {
-                  change([...entries, keyed(first)]);
+            <Field data-invalid={nameError !== undefined}>
+              <FieldLabel htmlFor={ids.name}>
+                <Trans>Name</Trans>
+              </FieldLabel>
+              <Input
+                ref={nameRef}
+                id={ids.name}
+                value={name}
+                autoComplete="off"
+                aria-invalid={nameError !== undefined}
+                aria-describedby={
+                  nameError === undefined ? undefined : ids.nameError
+                }
+                onChange={(event) => {
+                  setName(event.target.value);
+                  setNameInvalid(false);
+                  save.reset();
                 }}
-              >
-                <PlusIcon aria-hidden />
-                <Trans>Add model</Trans>
-              </Button>
-            )}
-          </fieldset>
-        </form>
-        {otherError === undefined ? null : (
-          <p role="alert" className="text-sm text-destructive">
-            {otherError}
-          </p>
-        )}
+              />
+              {nameError === undefined ? null : (
+                <FieldError id={ids.nameError}>{nameError}</FieldError>
+              )}
+            </Field>
+            <fieldset
+              className="space-y-1"
+              aria-describedby={
+                entriesError === undefined ? undefined : ids.entriesError
+              }
+            >
+              <legend className="text-sm font-medium">
+                <Trans>Models</Trans>
+              </legend>
+              {usable.length === 0 ? (
+                <p className="text-sm text-muted-foreground">
+                  <Trans>
+                    No connection has a model yet. Add a connection under Model
+                    providers first.
+                  </Trans>
+                </p>
+              ) : null}
+              <ul className="divide-y">
+                {entries.map((entry, index) => (
+                  <EntryRow
+                    key={entry.key}
+                    index={index}
+                    entry={entry}
+                    connections={usable}
+                    onChange={(next) => {
+                      change(
+                        entries.map((item) =>
+                          item.key === entry.key
+                            ? { ...next, key: item.key }
+                            : item,
+                        ),
+                      );
+                    }}
+                    onRemove={() => {
+                      change(entries.filter((item) => item.key !== entry.key));
+                    }}
+                  />
+                ))}
+              </ul>
+              {entriesError === undefined ? null : (
+                <p
+                  id={ids.entriesError}
+                  ref={entriesErrorRef}
+                  tabIndex={-1}
+                  role="alert"
+                  className="text-sm text-destructive"
+                >
+                  {entriesError}
+                </p>
+              )}
+              {entries.length >= POOL_ENTRIES_MAX ? (
+                <p className="text-xs text-muted-foreground">
+                  <Trans>Up to 10 models per pool.</Trans>
+                </p>
+              ) : first === undefined ? null : (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    change([...entries, keyed(first)]);
+                  }}
+                >
+                  <PlusIcon aria-hidden />
+                  <Trans>Add model</Trans>
+                </Button>
+              )}
+            </fieldset>
+          </form>
+          {otherError === undefined ? null : (
+            <p role="alert" className="text-sm text-destructive">
+              {otherError}
+            </p>
+          )}
+        </DialogBody>
         <DialogFooter>
           <Button variant="outline" disabled={save.isPending} onClick={onClose}>
             <Trans>Cancel</Trans>

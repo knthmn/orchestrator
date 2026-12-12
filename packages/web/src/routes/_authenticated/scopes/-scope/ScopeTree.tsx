@@ -6,6 +6,11 @@ import { useState } from "react";
 import { EmptyState } from "@/components/page/ListStates";
 import { ListSearch } from "@/components/page/ListToolbar";
 import { ScopeDot } from "@/components/scope/ScopeDot";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import type { AgentDto } from "@/definitions/agent.defn";
 import type { ScopeDto } from "@/definitions/scope.defn";
 import { effectiveDefault, scopeTree } from "@/lib/scopeTree";
@@ -73,6 +78,12 @@ export function ScopeTree({
                 ? undefined
                 : agentNames.get(inherited.agentId);
             const isInherited = inherited?.from.id !== scope.id;
+            const defaultText =
+              defaultName === undefined
+                ? t`No default agent`
+                : isInherited
+                  ? t`${defaultName}, inherited`
+                  : defaultName;
             const count = agents.filter(
               (agent) =>
                 agent.scopeId === scope.id && agent.archivedAt === null,
@@ -82,39 +93,51 @@ export function ScopeTree({
               (rootSelected && scope.parentId === null);
             return (
               <li key={scope.id}>
-                <Link
-                  to="/scopes/$scope"
-                  params={{ scope: scope.slug }}
-                  search={{ ...search, historyPage: undefined }}
-                  aria-current={current ? "page" : undefined}
-                  className={cn(
-                    "flex items-start justify-between gap-2 rounded-md py-1.5 pr-2 text-sm hover:bg-muted focus-visible:bg-muted focus-visible:outline-none",
-                    current && "bg-muted font-medium",
-                  )}
-                  style={{ paddingLeft: `${String(0.5 + node.depth)}rem` }}
-                >
-                  <span className="min-w-0">
-                    <span className="flex items-center gap-1.5 break-words">
-                      <ScopeDot color={scope.color} />
-                      {scope.name}
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <Link
+                        to="/scopes/$scope"
+                        params={{ scope: scope.slug }}
+                        search={{ ...search, historyPage: undefined }}
+                        aria-current={current ? "page" : undefined}
+                        className={cn(
+                          "grid w-full min-w-0 grid-cols-[minmax(0,1fr)_2rem] items-start gap-2 rounded-md py-1.5 pe-2 text-sm hover:bg-muted focus-visible:bg-muted focus-visible:outline-none",
+                          current && "bg-muted font-medium",
+                        )}
+                        style={{
+                          paddingInlineStart: `${String(0.5 + Math.min(node.depth, 2) * 0.5)}rem`,
+                        }}
+                      />
+                    }
+                  >
+                    <span className="min-w-0">
+                      <span className="flex min-w-0 items-start gap-1.5">
+                        <ScopeDot color={scope.color} className="mt-1.5" />
+                        <span className="line-clamp-2 min-w-0 [overflow-wrap:anywhere]">
+                          {scope.name}
+                        </span>
+                      </span>
+                      <span className="block truncate text-xs font-normal text-muted-foreground">
+                        {defaultText}
+                      </span>
                     </span>
-                    <span className="block text-xs font-normal break-words text-muted-foreground">
-                      {defaultName === undefined ? (
-                        <Trans>No default agent</Trans>
-                      ) : isInherited ? (
-                        <Trans>{defaultName}, inherited</Trans>
-                      ) : (
-                        defaultName
-                      )}
+                    <span className="text-end text-xs font-normal text-muted-foreground tabular-nums">
+                      <span aria-hidden>{count}</span>
+                      <span className="sr-only">
+                        <Plural value={count} one="# agent" other="# agents" />
+                      </span>
                     </span>
-                  </span>
-                  <span className="shrink-0 text-xs font-normal text-muted-foreground tabular-nums">
-                    <span aria-hidden>{count}</span>
-                    <span className="sr-only">
-                      <Plural value={count} one="# agent" other="# agents" />
-                    </span>
-                  </span>
-                </Link>
+                  </TooltipTrigger>
+                  <TooltipContent
+                    side="right"
+                    align="start"
+                    className="block max-w-80 [overflow-wrap:anywhere]"
+                  >
+                    <p>{scope.name}</p>
+                    <p className="mt-1 font-normal">{defaultText}</p>
+                  </TooltipContent>
+                </Tooltip>
               </li>
             );
           })}

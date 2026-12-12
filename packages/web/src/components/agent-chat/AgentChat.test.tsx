@@ -192,7 +192,9 @@ describe("AgentChat", () => {
     );
     expect(within(conversation).queryByText("Sending")).toBeNull();
     expect(within(conversation).getAllByText("hello")).toHaveLength(1);
-    expect(within(conversation).getByText(/^Ann · /)).toBeVisible();
+    expect(
+      within(conversation).getByRole("button", { name: "Ann" }),
+    ).toBeVisible();
   });
 
   it("attaches picked and pasted files and sends them", async () => {
@@ -333,7 +335,7 @@ describe("AgentChat", () => {
   it("offers to steer or queue only while an answer runs", async () => {
     renderChat();
     stream.push(snapshot());
-    expect(await screen.findByPlaceholderText("Message Lead")).toBeVisible();
+    expect(await screen.findByPlaceholderText("Write a message")).toBeVisible();
     expect(screen.getByRole("button", { name: "Send" })).toBeVisible();
     expect(
       screen.queryByRole("button", { name: "Queue for after this answer" }),
@@ -341,7 +343,7 @@ describe("AgentChat", () => {
 
     stream.push(snapshot([deskMessage(7, "one")], true));
 
-    expect(await screen.findByPlaceholderText("Message Lead")).toBeVisible();
+    expect(await screen.findByPlaceholderText("Write a message")).toBeVisible();
     expect(
       screen.getByRole("button", {
         name: "Send now, read after the current step",

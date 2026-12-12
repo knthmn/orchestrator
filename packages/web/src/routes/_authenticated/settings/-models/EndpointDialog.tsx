@@ -18,6 +18,8 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog,
+  DialogBody,
+  DialogClose,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -297,7 +299,7 @@ export function EndpointDialog({
         onClose();
       }}
     >
-      <DialogContent className="max-h-[calc(100svh-2rem)] overflow-y-auto sm:max-w-2xl">
+      <DialogContent className="sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle>
             {connection === undefined ? (
@@ -313,169 +315,172 @@ export function EndpointDialog({
             </Trans>
           </DialogDescription>
         </DialogHeader>
-
-        <form
-          id="endpoint-form"
-          className="space-y-6"
-          noValidate
-          onSubmit={(event) => {
-            void form.handleSubmit((values) => {
-              save.mutate({
-                name: values.name.trim(),
-                capacityWeight: Number(values.capacityWeight),
-                ...draft(values),
-              });
-            })(event);
-          }}
-        >
-          <InputFormField
-            control={form.control}
-            name="name"
-            label={t`Name`}
-            autoComplete="off"
-          />
-          <Controller
-            control={form.control}
-            name="capacityWeight"
-            render={({ field, fieldState }) => (
-              <Field data-invalid={fieldState.invalid}>
-                <FieldLabel htmlFor={capacityId}>
-                  <Trans>Capacity weight</Trans>
-                </FieldLabel>
-                <Input
-                  {...field}
-                  id={capacityId}
-                  type="number"
-                  step="any"
-                  inputMode="decimal"
-                  aria-invalid={fieldState.invalid}
-                  aria-describedby={[
-                    capacityHintId,
-                    fieldState.invalid ? capacityErrorId : null,
-                  ]
-                    .filter(Boolean)
-                    .join(" ")}
-                />
-                <FieldDescription id={capacityHintId}>
-                  <Trans>
-                    Relative capacity for model selection, not a quota or hard
-                    cap.
-                  </Trans>
-                </FieldDescription>
-                {fieldState.invalid ? (
-                  <FieldError
-                    id={capacityErrorId}
-                    errors={[fieldState.error]}
-                  />
-                ) : null}
-              </Field>
-            )}
-          />
-          <InputFormField
-            control={form.control}
-            name="baseUrl"
-            label={t`Base URL`}
-            type="url"
-            autoComplete="off"
-            placeholder="http://192.168.1.10:11434/v1"
-            description={t`The address that /chat/completions and /models are relative to, usually ending in /v1.`}
-          />
-          <InputFormField
-            control={form.control}
-            name="key"
-            label={t`API key (optional)`}
-            type="password"
-            autoComplete="new-password"
-            description={
-              keyStored
-                ? t`A key is stored. Leave this empty to keep it. The key goes only to the origin of the saved base URL; saving another origin removes it unless you enter it again.`
-                : keyUnreadable
-                  ? t`The stored key can no longer be read. Enter the key again.`
-                  : t`Without a key, the server sends the placeholder key "${placeholderKey}".`
-            }
-          />
-          {keyStored ? (
+        <DialogBody>
+          <form
+            id="endpoint-form"
+            className="space-y-6"
+            noValidate
+            onSubmit={(event) => {
+              void form.handleSubmit((values) => {
+                save.mutate({
+                  name: values.name.trim(),
+                  capacityWeight: Number(values.capacityWeight),
+                  ...draft(values),
+                });
+              })(event);
+            }}
+          >
+            <InputFormField
+              control={form.control}
+              name="name"
+              label={t`Name`}
+              autoComplete="off"
+            />
             <Controller
               control={form.control}
-              name="clearKey"
-              render={({ field }) => (
-                <Field orientation="horizontal">
-                  <Checkbox
-                    id="endpoint-clear-key"
-                    checked={field.value}
-                    onCheckedChange={field.onChange}
-                  />
-                  <FieldLabel htmlFor="endpoint-clear-key">
-                    <Trans>Remove the stored key</Trans>
+              name="capacityWeight"
+              render={({ field, fieldState }) => (
+                <Field data-invalid={fieldState.invalid}>
+                  <FieldLabel htmlFor={capacityId}>
+                    <Trans>Capacity weight</Trans>
                   </FieldLabel>
+                  <Input
+                    {...field}
+                    id={capacityId}
+                    type="number"
+                    step="any"
+                    inputMode="decimal"
+                    aria-invalid={fieldState.invalid}
+                    aria-describedby={[
+                      capacityHintId,
+                      fieldState.invalid ? capacityErrorId : null,
+                    ]
+                      .filter(Boolean)
+                      .join(" ")}
+                  />
+                  <FieldDescription id={capacityHintId}>
+                    <Trans>
+                      Relative capacity for model selection, not a quota or hard
+                      cap.
+                    </Trans>
+                  </FieldDescription>
+                  {fieldState.invalid ? (
+                    <FieldError
+                      id={capacityErrorId}
+                      errors={[fieldState.error]}
+                    />
+                  ) : null}
                 </Field>
               )}
             />
-          ) : null}
-
-          <FieldSet>
-            <FieldLegend>
-              <Trans>Models</Trans>
-            </FieldLegend>
-            <div className="flex flex-wrap gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                isPending={load.isPending}
-                onClick={() => {
-                  void loadModels();
-                }}
-              >
-                <Trans>Load models</Trans>
-              </Button>
-              <Button
-                ref={addModelRef}
-                type="button"
-                variant="outline"
-                onClick={() => {
-                  models.append(newRow(""));
-                }}
-              >
-                <PlusIcon aria-hidden />
-                <Trans>Add model</Trans>
-              </Button>
-            </div>
-            <LoadedModels
-              result={load.data}
-              listed={listedIds}
-              onAdd={(id) => {
-                models.append(newRow(id));
-              }}
+            <InputFormField
+              control={form.control}
+              name="baseUrl"
+              label={t`Base URL`}
+              type="url"
+              autoComplete="off"
+              placeholder="http://192.168.1.10:11434/v1"
+              description={t`The address that /chat/completions and /models are relative to, usually ending in /v1.`}
             />
-            {models.fields.map((field, index) => (
-              <ModelFields
-                key={field.id}
+            <InputFormField
+              control={form.control}
+              name="key"
+              label={t`API key (optional)`}
+              type="password"
+              autoComplete="new-password"
+              description={
+                keyStored
+                  ? t`A key is stored. Leave this empty to keep it. The key goes only to the origin of the saved base URL; saving another origin removes it unless you enter it again.`
+                  : keyUnreadable
+                    ? t`The stored key can no longer be read. Enter the key again.`
+                    : t`Without a key, the server sends the placeholder key "${placeholderKey}".`
+              }
+            />
+            {keyStored ? (
+              <Controller
                 control={form.control}
-                index={index}
-                onRemove={() => {
-                  models.remove(index);
-                  addModelRef.current?.focus();
+                name="clearKey"
+                render={({ field }) => (
+                  <Field orientation="horizontal">
+                    <Checkbox
+                      id="endpoint-clear-key"
+                      checked={field.value}
+                      onCheckedChange={field.onChange}
+                    />
+                    <FieldLabel htmlFor="endpoint-clear-key">
+                      <Trans>Remove the stored key</Trans>
+                    </FieldLabel>
+                  </Field>
+                )}
+              />
+            ) : null}
+
+            <FieldSet>
+              <FieldLegend>
+                <Trans>Models</Trans>
+              </FieldLegend>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  isPending={load.isPending}
+                  onClick={() => {
+                    void loadModels();
+                  }}
+                >
+                  <Trans>Load models</Trans>
+                </Button>
+                <Button
+                  ref={addModelRef}
+                  type="button"
+                  variant="outline"
+                  onClick={() => {
+                    models.append(newRow(""));
+                  }}
+                >
+                  <PlusIcon aria-hidden />
+                  <Trans>Add model</Trans>
+                </Button>
+              </div>
+              <LoadedModels
+                result={load.data}
+                listed={listedIds}
+                onAdd={(id) => {
+                  models.append(newRow(id));
                 }}
               />
-            ))}
-            {(form.formState.errors.models?.root?.message ??
-            form.formState.errors.models?.message) ? (
-              <FieldError>
-                {form.formState.errors.models.root?.message ??
-                  form.formState.errors.models.message}
-              </FieldError>
-            ) : null}
-          </FieldSet>
+              {models.fields.map((field, index) => (
+                <ModelFields
+                  key={field.id}
+                  control={form.control}
+                  index={index}
+                  onRemove={() => {
+                    models.remove(index);
+                    addModelRef.current?.focus();
+                  }}
+                />
+              ))}
+              {(form.formState.errors.models?.root?.message ??
+              form.formState.errors.models?.message) ? (
+                <FieldError>
+                  {form.formState.errors.models.root?.message ??
+                    form.formState.errors.models.message}
+                </FieldError>
+              ) : null}
+            </FieldSet>
 
-          {form.formState.errors.root?.message === undefined ? null : (
-            <p role="alert" className="text-sm text-destructive">
-              {form.formState.errors.root.message}
-            </p>
-          )}
-          <TestResult result={test.data} />
-        </form>
-
+            {form.formState.errors.root?.message === undefined ? null : (
+              <p role="alert" className="text-sm text-destructive">
+                {form.formState.errors.root.message}
+              </p>
+            )}
+            <TestResult result={test.data} />
+          </form>
+        </DialogBody>
         <DialogFooter>
+          <DialogClose render={<Button variant="outline" />}>
+            <Trans>Cancel</Trans>
+          </DialogClose>
           <Button
             type="button"
             variant="outline"

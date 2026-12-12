@@ -2,11 +2,11 @@ import type { I18n } from "@lingui/core";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { cn } from "cn";
 
+import { RelativeTime } from "@/components/ui/relative-time";
 import type {
   ConnectionQuotaDto,
   QuotaWindowDto,
 } from "@/definitions/modelQuota.defn";
-import { formatRelative } from "@/lib/relativeTime";
 
 const HOUR_MS = 3_600_000;
 const DAY_MS = 24 * HOUR_MS;
@@ -23,20 +23,16 @@ export function ConnectionQuota({
     quota.extraUsage?.used == null ? "" : money(i18n, quota.extraUsage.used);
   const extraLimit =
     quota.extraUsage?.limit == null ? "" : money(i18n, quota.extraUsage.limit);
-  const updated =
-    quota.observedAt === null
-      ? ""
-      : formatRelative(i18n.locale, Date.parse(quota.observedAt) - now);
   const hasReading = quota.windows.length > 0 || quota.extraUsage !== null;
   return (
-    <div className="mt-3 max-w-xl space-y-2 text-sm">
+    <div className="@container max-w-2xl space-y-3 border-t pt-3 text-sm">
       {hasReading ? (
-        <ul aria-label={t`Quota`} className="space-y-2 sm:space-y-1.5">
+        <ul aria-label={t`Quota`} className="space-y-2 @xl:space-y-1.5">
           {quota.windows.map((window) => (
             <WindowRow key={window.id} window={window} now={now} />
           ))}
           {quota.extraUsage === null ? null : (
-            <li className="grid grid-cols-[1fr_auto] gap-x-3 sm:grid-cols-[7.5rem_1fr]">
+            <li className="grid grid-cols-[1fr_auto] gap-x-3 @xl:grid-cols-[7.5rem_1fr]">
               <span className="text-muted-foreground">
                 <Trans>Extra usage</Trans>
               </span>
@@ -62,17 +58,15 @@ export function ConnectionQuota({
         ) : (
           <>
             {quota.windows.some((window) => elapsed(window, now) !== null) ? (
-              <>
+              <span className="block">
                 <Trans>Dashed line: time passed in the window</Trans>
-                {" · "}
-              </>
+              </span>
             ) : null}
-            <time
-              dateTime={quota.observedAt}
-              title={exactTime(i18n, quota.observedAt)}
-            >
-              <Trans>Updated {updated}</Trans>
-            </time>
+            <span className="block">
+              <Trans>
+                Updated <RelativeTime date={new Date(quota.observedAt)} />
+              </Trans>
+            </span>
           </>
         )}
       </p>
@@ -109,23 +103,20 @@ function WindowRow({ window, now }: { window: QuotaWindowDto; now: number }) {
       : duration(i18n, passed * window.durationMs);
   const windowLength =
     window.durationMs === null ? "" : duration(i18n, window.durationMs);
-  const resetsIn =
-    window.resetsAt === null
-      ? ""
-      : formatRelative(i18n.locale, Date.parse(window.resetsAt) - now);
   const passedText =
     passed === null || window.durationMs === null
       ? undefined
       : t`${passedTime} of ${windowLength} passed`;
   const resets =
     window.resetsAt === null ? null : (
-      <time dateTime={window.resetsAt} title={exactTime(i18n, window.resetsAt)}>
-        <Trans>Resets {resetsIn}</Trans>
-        <span className="sr-only">, {exactTime(i18n, window.resetsAt)}</span>
-      </time>
+      <span>
+        <Trans>
+          Resets <RelativeTime date={new Date(window.resetsAt)} />
+        </Trans>
+      </span>
     );
   return (
-    <li className="grid grid-cols-[1fr_auto] items-center gap-x-3 gap-y-1 sm:grid-cols-[7.5rem_1fr_3rem_9rem]">
+    <li className="grid grid-cols-[1fr_auto] items-center gap-x-3 gap-y-1 @xl:grid-cols-[7.5rem_minmax(3rem,1fr)_3rem_9rem]">
       <span className="text-muted-foreground">{label}</span>
       <span
         role={used === null ? undefined : "meter"}
@@ -145,7 +136,7 @@ function WindowRow({ window, now }: { window: QuotaWindowDto; now: number }) {
                 ? t`${percent} used, near the limit`
                 : t`${percent} used`
         }
-        className="relative order-3 col-span-2 block h-3 sm:order-none sm:col-span-1"
+        className="relative order-3 col-span-2 block h-3 @xl:order-none @xl:col-span-1"
         title={passedText}
       >
         <span className="absolute inset-x-0 top-1/2 block h-1.5 -translate-y-1/2 overflow-hidden rounded-full bg-muted">
@@ -198,13 +189,12 @@ function WindowRow({ window, now }: { window: QuotaWindowDto; now: number }) {
           </span>
         ) : null}
         {resets === null ? null : (
-          <span className="text-xs text-muted-foreground sm:hidden">
-            {" · "}
+          <span className="block text-xs text-muted-foreground @xl:hidden">
             {resets}
           </span>
         )}
       </span>
-      <span className="hidden text-xs text-muted-foreground sm:block">
+      <span className="hidden text-xs text-muted-foreground @xl:block">
         {resets}
       </span>
     </li>
@@ -242,13 +232,6 @@ function duration(i18n: I18n, ms: number): string {
   if (ms >= 2 * DAY_MS) return unit(Math.round(ms / DAY_MS), "day");
   if (ms >= HOUR_MS) return unit(Math.round(ms / HOUR_MS), "hour");
   return unit(Math.max(1, Math.round(ms / 60_000)), "minute");
-}
-
-function exactTime(i18n: I18n, iso: string): string {
-  return new Intl.DateTimeFormat(i18n.locale, {
-    dateStyle: "medium",
-    timeStyle: "short",
-  }).format(new Date(iso));
 }
 
 function money(i18n: I18n, amount: number): string {

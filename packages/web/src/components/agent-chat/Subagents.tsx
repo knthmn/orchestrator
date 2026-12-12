@@ -120,11 +120,18 @@ export function SubagentList({
         const pool =
           subagent.poolId === null ? undefined : poolName(subagent.poolId);
         const starter = parent ?? agentName;
+        const startedBy =
+          depth === 0
+            ? t`Started by ${starter}`
+            : t`Started by subagent ${starter}`;
         const current = subagent.conversationId === selected;
         return (
           <li
             key={subagent.conversationId}
-            style={{ paddingInlineStart: `${String(depth * 1)}rem` }}
+            className={cn("min-w-0 rounded-md", current && "bg-muted")}
+            style={{
+              paddingInlineStart: `${String(Math.min(depth, 3) * 0.5)}rem`,
+            }}
           >
             <Link
               to="."
@@ -133,17 +140,24 @@ export function SubagentList({
                 subagent: subagent.conversationId,
               })}
               aria-current={current ? "page" : undefined}
+              aria-description={startedBy}
+              title={startedBy}
               onClick={onNavigate}
               className={cn(
-                "flex w-full flex-col gap-1 rounded-lg px-3 py-2 text-start transition-colors outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50",
+                "flex w-full min-w-0 flex-col gap-1 rounded-md px-3 pt-2.5 pb-1 text-start transition-colors outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring",
                 current && "bg-muted",
               )}
             >
               <span className="flex w-full items-center justify-between gap-2">
-                <span className="min-w-0 font-mono text-sm [overflow-wrap:anywhere]">
+                <span
+                  className="min-w-0 flex-1 truncate font-mono text-[13px] font-medium"
+                  title={subagent.name}
+                >
                   {subagent.name}
                 </span>
-                <SubagentStatusBadge subagent={subagent} />
+                <span className="inline-flex w-20 shrink-0 justify-end">
+                  <SubagentStatusBadge subagent={subagent} />
+                </span>
               </span>
               <span
                 className="line-clamp-2 text-xs text-muted-foreground"
@@ -151,18 +165,21 @@ export function SubagentList({
               >
                 {subagent.task}
               </span>
-              <span className="text-xs text-muted-foreground">
-                {depth === 0
-                  ? t`Started by ${starter}`
-                  : t`Started by subagent ${starter}`}
-              </span>
-              {pool === undefined ? null : (
-                <span className="text-xs text-muted-foreground">{t`Pool: ${pool}`}</span>
+              {depth === 0 ? null : (
+                <span
+                  className="truncate text-xs text-muted-foreground"
+                  title={starter}
+                >
+                  {startedBy}
+                </span>
               )}
             </Link>
-            <span className="block px-3 pb-2 text-xs text-muted-foreground">
+            <div className="flex items-center justify-between gap-2 px-3 pb-2.5 text-xs text-muted-foreground">
+              <span className="min-w-0 truncate">
+                {pool === undefined ? null : t`Pool: ${pool}`}
+              </span>
               <RelativeTime date={new Date(subagent.spawnedAt)} />
-            </span>
+            </div>
           </li>
         );
       })}
@@ -225,7 +242,7 @@ export function SubagentTranscript({
         <div
           className={cn(
             pageWidth,
-            "flex flex-wrap items-center gap-x-3 gap-y-2 py-2",
+            "flex min-h-12 flex-wrap items-center gap-x-3 gap-y-2 py-1.5",
           )}
         >
           <ReturnToMainAgent />
@@ -247,6 +264,19 @@ export function SubagentTranscript({
               <span className="text-xs text-muted-foreground">{t`Pool: ${pool}`}</span>
             )}
           </div>
+          <ViewLevelSwitch
+            level={view.level}
+            chosen={view.chosen}
+            resetLabel={t`Reset view`}
+            onChoose={(level) => {
+              beforeLevelChange();
+              view.choose(level);
+            }}
+            onReset={() => {
+              beforeLevelChange();
+              view.reset();
+            }}
+          />
           {subagent.status === "working" ? (
             <Button
               variant="outline"
@@ -271,21 +301,6 @@ export function SubagentTranscript({
             </Button>
           ) : null}
         </div>
-      </div>
-      <div className={cn(pageWidth, "pt-2")}>
-        <ViewLevelSwitch
-          level={view.level}
-          chosen={view.chosen}
-          resetLabel={t`Reset view`}
-          onChoose={(level) => {
-            beforeLevelChange();
-            view.choose(level);
-          }}
-          onReset={() => {
-            beforeLevelChange();
-            view.reset();
-          }}
-        />
       </div>
       {!state.loaded && !missing ? (
         <div className={cn(pageWidth, "min-h-0 flex-1 py-4")}>
