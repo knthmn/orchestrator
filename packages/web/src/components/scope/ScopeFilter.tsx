@@ -7,6 +7,8 @@ import { FilterSelect } from "@/components/ui/option-select";
 import type { ScopeDto } from "@/definitions/scope.defn";
 import { scopeOptionLabel, scopeTree } from "@/lib/scopeTree";
 
+import { ScopeDot } from "./ScopeDot";
+
 export function ScopeFilter({
   scopes,
   value,
@@ -34,6 +36,7 @@ export function ScopeFilter({
             ...scopeTree(scopes).map((node) => ({
               value: node.scope.slug,
               label: scopeOptionLabel(node),
+              leading: <ScopeDot color={node.scope.color} />,
             })),
             ...(value !== undefined && known === undefined
               ? [{ value, label: t`Unknown scope ${value}` }]

@@ -1,15 +1,21 @@
 import type { ScopeDto } from "@/definitions/scope.defn";
 
-export type ScopeNode = { scope: ScopeDto; depth: number; path: string[] };
+type TreeScope = Pick<ScopeDto, "id" | "parentId" | "name">;
 
-export function scopeTree(scopes: ScopeDto[]): ScopeNode[] {
-  const children = new Map<string | null, ScopeDto[]>();
+export type ScopeNode<T extends TreeScope = ScopeDto> = {
+  scope: T;
+  depth: number;
+  path: string[];
+};
+
+export function scopeTree<T extends TreeScope>(scopes: T[]): ScopeNode<T>[] {
+  const children = new Map<string | null, T[]>();
   for (const scope of scopes) {
     const siblings = children.get(scope.parentId) ?? [];
     siblings.push(scope);
     children.set(scope.parentId, siblings);
   }
-  const nodes: ScopeNode[] = [];
+  const nodes: ScopeNode<T>[] = [];
   const visit = (parentId: string | null, depth: number, path: string[]) => {
     const siblings = (children.get(parentId) ?? []).toSorted((a, b) =>
       a.name.localeCompare(b.name),
