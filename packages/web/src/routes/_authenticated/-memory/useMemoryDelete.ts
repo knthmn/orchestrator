@@ -11,7 +11,7 @@ const deletionKey = ["memory-deletions"];
 export const MEMORY_UNDO_DELAY = 8_000;
 type Deletion = {
   entry: MemoryEntryDto;
-  token: string;
+  operationId: string;
   status: "pending" | "deleting" | "failed";
 };
 
@@ -58,10 +58,10 @@ export function useMemoryDelete() {
   const schedule = (entry: MemoryEntryDto) => {
     const items = queryClient.getQueryData<Deletion[]>(deletionKey) ?? [];
     if (items.some((item) => item.entry.id === entry.id)) return;
-    const token = randomUuid();
+    const operationId = randomUuid();
     queryClient.setQueryData(deletionKey, [
       ...items,
-      { entry, token, status: "pending" },
+      { entry, operationId, status: "pending" },
     ]);
     toast(t`Entry deleted`, {
       id: entry.id,
@@ -77,7 +77,8 @@ export function useMemoryDelete() {
       const current = queryClient.getQueryData<Deletion[]>(deletionKey);
       if (
         current?.some(
-          (item) => item.token === token && item.status === "pending",
+          (item) =>
+            item.operationId === operationId && item.status === "pending",
         ) === true
       ) {
         toast.dismiss(entry.id);
