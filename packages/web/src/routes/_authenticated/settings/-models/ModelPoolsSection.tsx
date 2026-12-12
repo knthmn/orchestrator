@@ -1,23 +1,17 @@
 import { Trans, useLingui } from "@lingui/react/macro";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { MoreHorizontalIcon, TriangleAlertIcon } from "lucide-react";
+import { TriangleAlertIcon } from "lucide-react";
 import { useState } from "react";
 
+import { ActionsMenu } from "@/components/page/ActionsMenu";
+import {
+  EmptyState,
+  ErrorState,
+  SkeletonRows,
+} from "@/components/page/ListStates";
+import { Section } from "@/components/page/Section";
 import { Button } from "@/components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
+import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import type { ModelConnectionDto } from "@/definitions/modelConnection.defn";
 import type { ModelPoolDto } from "@/definitions/modelPool.defn";
 import { orpc } from "@/lib/orpc";
@@ -42,52 +36,33 @@ export function ModelPoolsSection() {
   };
 
   return (
-    <section
-      aria-labelledby="model-pools-heading"
-      className="space-y-4 border-t pt-6"
-    >
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 id="model-pools-heading" className="text-heading">
-          <Trans>Model pools</Trans>
-        </h2>
-        <Button
-          variant="outline"
-          disabled={!pools.isSuccess || !list.isSuccess}
-          onClick={() => {
-            setDialog({ kind: "new" });
-          }}
-        >
-          <Trans>New pool</Trans>
-        </Button>
-      </div>
-      {pools.isPending || list.isPending ? (
-        <div role="status" aria-label={t`Loading pools…`} className="space-y-3">
-          <div
-            aria-hidden
-            className="h-12 w-full animate-pulse rounded-md bg-muted motion-reduce:animate-none"
-          />
-          <div
-            aria-hidden
-            className="h-12 w-full animate-pulse rounded-md bg-muted motion-reduce:animate-none"
-          />
-        </div>
-      ) : pools.isError || list.isError ? (
-        <div role="alert" className="flex flex-wrap items-center gap-2 text-sm">
-          <p>
-            <Trans>The pools could not be loaded.</Trans>
-          </p>
-          <Button
-            variant="outline"
-            size="sm"
-            isPending={pools.isFetching || list.isFetching}
+    <Section
+      title={<Trans>Model pools</Trans>}
+      count={pools.data?.pools.length}
+      action={
+        <ActionsMenu label={t`Model pool actions`}>
+          <DropdownMenuItem
+            disabled={!pools.isSuccess || !list.isSuccess}
             onClick={() => {
-              void pools.refetch();
-              void list.refetch();
+              setDialog({ kind: "new" });
             }}
           >
-            <Trans>Retry</Trans>
-          </Button>
-        </div>
+            <Trans>New pool</Trans>
+          </DropdownMenuItem>
+        </ActionsMenu>
+      }
+    >
+      {pools.isPending || list.isPending ? (
+        <SkeletonRows label={t`Loading pools…`} />
+      ) : pools.isError || list.isError ? (
+        <ErrorState
+          message={<Trans>The pools could not be loaded.</Trans>}
+          onRetry={() => {
+            void pools.refetch();
+            void list.refetch();
+          }}
+          isRetrying={pools.isFetching || list.isFetching}
+        />
       ) : (
         <>
           {!pools.data.pools.some(
@@ -124,48 +99,30 @@ export function ModelPoolsSection() {
             </div>
           ) : null}
           {pools.data.pools.length === 0 ? (
-            <p className="text-sm text-muted-foreground">
-              <Trans>No model pools. Use New pool to add one.</Trans>
-            </p>
+            <EmptyState
+              title={<Trans>No model pools</Trans>}
+              description={
+                <Trans>
+                  Create a pool to choose the models agents can use.
+                </Trans>
+              }
+            />
           ) : (
-            <Table
-              className="table-fixed"
-              aria-labelledby="model-pools-heading"
-            >
-              <TableHeader>
-                <TableRow>
-                  <TableHead scope="col" className="w-1/4">
-                    <Trans>Pool</Trans>
-                  </TableHead>
-                  <TableHead scope="col">
-                    <Trans>Models</Trans>
-                  </TableHead>
-                  <TableHead scope="col" className="hidden w-20 sm:table-cell">
-                    <Trans>Agents</Trans>
-                  </TableHead>
-                  <TableHead scope="col" className="w-11">
-                    <span className="sr-only">
-                      <Trans>Actions</Trans>
-                    </span>
-                  </TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {pools.data.pools.map((pool) => (
-                  <PoolRow
-                    key={pool.id}
-                    pool={pool}
-                    connections={connections}
-                    onEdit={() => {
-                      setDialog({ kind: "edit", pool });
-                    }}
-                    onDelete={() => {
-                      setDialog({ kind: "delete", pool });
-                    }}
-                  />
-                ))}
-              </TableBody>
-            </Table>
+            <ul className="divide-y border-y">
+              {pools.data.pools.map((pool) => (
+                <PoolRow
+                  key={pool.id}
+                  pool={pool}
+                  connections={connections}
+                  onEdit={() => {
+                    setDialog({ kind: "edit", pool });
+                  }}
+                  onDelete={() => {
+                    setDialog({ kind: "delete", pool });
+                  }}
+                />
+              ))}
+            </ul>
           )}
         </>
       )}
@@ -187,7 +144,7 @@ export function ModelPoolsSection() {
           onClose={close}
         />
       ) : null}
-    </section>
+    </Section>
   );
 }
 
@@ -217,12 +174,10 @@ function PoolRow({
   const agentCount = pool.agentCount;
 
   return (
-    <TableRow>
-      <TableCell className="space-y-2 py-4 align-top">
+    <li className="flex items-start justify-between gap-3 py-4">
+      <div className="min-w-0 flex-1 space-y-2">
         <div className="flex flex-wrap items-baseline gap-2">
-          <span className="max-w-full min-w-0 font-medium [overflow-wrap:anywhere]">
-            {name}
-          </span>
+          <span className="font-medium break-words">{name}</span>
           {pool.isDefault ? (
             <p className="text-xs text-muted-foreground">
               <Trans>Default</Trans>
@@ -231,15 +186,13 @@ function PoolRow({
         </div>
         {pool.available ? null : (
           <p className="flex items-center gap-1 text-sm">
-            <TriangleAlertIcon
-              aria-hidden
-              className="size-4 shrink-0 text-attention"
-            />
+            <TriangleAlertIcon aria-hidden className="size-4 text-attention" />
             <Trans>No available model</Trans>
           </p>
         )}
-      </TableCell>
-      <TableCell className="py-4 align-top">
+        <p className="text-xs text-muted-foreground tabular-nums">
+          <Trans>Agents: {agentCount}</Trans>
+        </p>
         {pool.entries.length === 0 ? (
           <p className="text-sm text-muted-foreground">
             <Trans>No models</Trans>
@@ -247,7 +200,7 @@ function PoolRow({
         ) : (
           <ul className="space-y-2 text-sm">
             {pool.entries.map((entry, index) => (
-              <li key={index} className="space-y-0.5 [overflow-wrap:anywhere]">
+              <li key={index} className="space-y-0.5 break-words">
                 <p>{modelName(entry)}</p>
                 <dl className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
                   <div>
@@ -270,64 +223,35 @@ function PoolRow({
           </ul>
         )}
         {makeDefault.isError ? (
-          <div
-            role="alert"
-            className="flex flex-wrap items-center gap-2 text-sm"
-          >
-            <p>
-              <Trans>The pool could not be made the default.</Trans>
-            </p>
-            <Button
-              variant="outline"
-              size="sm"
-              isPending={makeDefault.isPending}
-              onClick={() => {
-                makeDefault.mutate({ id: pool.id });
-              }}
-            >
-              <Trans>Retry</Trans>
-            </Button>
-          </div>
+          <ErrorState
+            message={<Trans>The pool could not be made the default.</Trans>}
+            onRetry={() => {
+              makeDefault.mutate({ id: pool.id });
+            }}
+            isRetrying={makeDefault.isPending}
+          />
         ) : null}
-      </TableCell>
-      <TableCell className="hidden py-4 align-top sm:table-cell">
-        {agentCount}
-      </TableCell>
-      <TableCell className="py-4 text-end align-top">
-        <DropdownMenu>
-          <DropdownMenuTrigger
-            render={
-              <Button
-                variant="outline"
-                size="icon"
-                aria-label={t`Actions for ${name}`}
-              />
-            }
+      </div>
+      <ActionsMenu label={t`Actions for ${name}`}>
+        <DropdownMenuItem onClick={onEdit}>
+          <Trans>Edit</Trans>
+        </DropdownMenuItem>
+        {pool.isDefault ? null : (
+          <DropdownMenuItem
+            disabled={makeDefault.isPending}
+            onClick={() => {
+              makeDefault.mutate({ id: pool.id });
+            }}
           >
-            <MoreHorizontalIcon aria-hidden />
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
-            <DropdownMenuItem onClick={onEdit}>
-              <Trans>Edit</Trans>
-            </DropdownMenuItem>
-            {pool.isDefault ? null : (
-              <DropdownMenuItem
-                disabled={makeDefault.isPending}
-                onClick={() => {
-                  makeDefault.mutate({ id: pool.id });
-                }}
-              >
-                <Trans>Make default</Trans>
-              </DropdownMenuItem>
-            )}
-            {pool.isDefault ? null : (
-              <DropdownMenuItem variant="destructive" onClick={onDelete}>
-                <Trans>Delete</Trans>
-              </DropdownMenuItem>
-            )}
-          </DropdownMenuContent>
-        </DropdownMenu>
-      </TableCell>
-    </TableRow>
+            <Trans>Make default</Trans>
+          </DropdownMenuItem>
+        )}
+        {pool.isDefault ? null : (
+          <DropdownMenuItem variant="destructive" onClick={onDelete}>
+            <Trans>Delete</Trans>
+          </DropdownMenuItem>
+        )}
+      </ActionsMenu>
+    </li>
   );
 }

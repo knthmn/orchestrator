@@ -51,9 +51,9 @@ export function RemoveConnectionDialog({
           </AlertDialogTitle>
           <AlertDialogDescription>
             <Trans>
-              The server deletes the connection and its stored credentials. Pool
-              entries that name this connection are removed. Supplier entries
-              remain and can use other connections from that supplier.
+              The server deletes the connection and its stored credentials.
+              Agents can no longer use its models, and model pools lose the
+              models that name it.
             </Trans>
           </AlertDialogDescription>
         </AlertDialogHeader>

@@ -1,16 +1,7 @@
 import { Trans } from "@lingui/react/macro";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 
-import {
-  AlertDialog,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
-import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/page/FormDialog";
 import type { IntegrationDto } from "@/definitions/integration.defn";
 import { orpc } from "@/lib/orpc";
 
@@ -39,47 +30,30 @@ export function DeleteIntegrationDialog({
   );
 
   return (
-    <AlertDialog
-      open
-      onOpenChange={(open) => {
-        if (!open) onClose();
+    <ConfirmDialog
+      title={
+        <Trans>
+          Delete the {name} integration of {scopeName}?
+        </Trans>
+      }
+      description={
+        <Trans>
+          Its webhook addresses stop working, agents lose its tools unless a
+          scope above has the same service, and object ownership records are
+          deleted. Its secrets stay.
+        </Trans>
+      }
+      confirmLabel={<Trans>Delete integration</Trans>}
+      onClose={onClose}
+      onConfirm={() => {
+        remove.mutate({ integrationId: integration.id });
       }}
-    >
-      <AlertDialogContent>
-        <AlertDialogHeader>
-          <AlertDialogTitle>
-            <Trans>
-              Delete the {name} integration of {scopeName}?
-            </Trans>
-          </AlertDialogTitle>
-          <AlertDialogDescription>
-            <Trans>
-              Its webhook addresses stop working, agents lose its tools unless a
-              scope above has the same service, and the records of which agent
-              owns which object are deleted. Its secrets stay.
-            </Trans>
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        {remove.isError ? (
-          <p role="alert" className="text-sm text-destructive">
-            <Trans>It could not be deleted. Try again.</Trans>
-          </p>
-        ) : null}
-        <AlertDialogFooter>
-          <AlertDialogCancel>
-            <Trans>Keep it</Trans>
-          </AlertDialogCancel>
-          <Button
-            variant="destructive"
-            isPending={remove.isPending}
-            onClick={() => {
-              remove.mutate({ integrationId: integration.id });
-            }}
-          >
-            <Trans>Delete integration</Trans>
-          </Button>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
+      isPending={remove.isPending}
+      error={
+        remove.isError ? (
+          <Trans>The integration could not be deleted. Try again.</Trans>
+        ) : undefined
+      }
+    />
   );
 }

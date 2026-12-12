@@ -6,7 +6,11 @@ import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { chooseOption, ComponentTestingProvider } from "@/components/testUtils";
+import {
+  chooseOption,
+  ComponentTestingProvider,
+  mockElementSize,
+} from "@/components/testUtils";
 import type {
   IntegrationDto,
   IntegrationKindDto,
@@ -60,8 +64,8 @@ const scopes: ScopeDto[] = [
     parentId: null,
     slug: "organization",
     name: "Organization",
-    instructions: "",
     color: "gray",
+    instructions: "",
     defaultAgentId: null,
     createdAt: new Date(),
   },
@@ -70,8 +74,8 @@ const scopes: ScopeDto[] = [
     parentId: ROOT_ID,
     slug: "team",
     name: "Team",
-    instructions: "",
     color: "gray",
+    instructions: "",
     defaultAgentId: null,
     createdAt: new Date(),
   },
@@ -107,7 +111,22 @@ const secret = (key: string, scopeId: string): SecretDto => ({
 });
 const secrets = [secret("org-token", ROOT_ID), secret("team-token", TEAM_ID)];
 
+mockElementSize();
+
 describe("IntegrationDialog", () => {
+  it("defaults new integrations to the viewed scope", () => {
+    renderWithProviders(
+      <IntegrationDialog
+        kinds={kinds}
+        scopes={scopes}
+        secrets={secrets}
+        defaultScopeId={scopes[1]?.id}
+        onSaved={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+    expect(screen.getByLabelText("Scope")).toHaveTextContent("Team");
+  });
   it("creates an integration of any kind, with a signing secret only where the kind has one", async () => {
     const user = userEvent.setup();
     const onSaved = vi.fn();
@@ -134,7 +153,8 @@ describe("IntegrationDialog", () => {
     expect(screen.getByText("Token of the plain service")).toBeVisible();
 
     await chooseOption(user, screen.getByLabelText("Service"), "Signed");
-    await chooseOption(user, screen.getByLabelText("Scope"), "Team");
+    await user.click(screen.getByLabelText("Scope"));
+    await user.click(await screen.findByRole("option", { name: /^Team/ }));
     await chooseOption(user, screen.getByLabelText("Credential"), "team-token");
     expect(
       screen.getByText("Webhook secret of the signed service"),
@@ -182,7 +202,8 @@ describe("IntegrationDialog", () => {
         onClose={vi.fn()}
       />,
     );
-    await chooseOption(user, screen.getByLabelText("Scope"), "Team");
+    await user.click(screen.getByLabelText("Scope"));
+    await user.click(await screen.findByRole("option", { name: /^Team/ }));
     await chooseOption(user, screen.getByLabelText("Credential"), "team-token");
     await chooseOption(user, screen.getByLabelText("Scope"), "Organization");
     expect(screen.getByLabelText("Credential")).toHaveTextContent("None");

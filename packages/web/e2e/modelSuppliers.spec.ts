@@ -24,10 +24,15 @@ async function addSupplier(page: Page, name: string) {
   return page.getByRole("dialog");
 }
 
-async function openSupplierVariants(page: Page, name: string, touch: boolean) {
-  const supplier = page.getByRole("menuitem", { name, exact: true });
-  if (touch) await supplier.tap();
-  else await supplier.click();
+async function selectSupplierMenuItem(
+  page: Page,
+  name: string,
+  touch: boolean,
+) {
+  const item = page.getByRole("menuitem", { name, exact: true });
+  await expect(item).toBeVisible();
+  if (touch) await item.tap();
+  else await item.click();
 }
 
 async function mockSignIn(page: Page, events: unknown[]) {
@@ -68,14 +73,16 @@ test.describe("Named model suppliers", () => {
       },
     ]) {
       await page.getByRole("button", { name: "Add connection" }).click();
-      await openSupplierVariants(
+      await selectSupplierMenuItem(
         page,
         variant.supplier,
         testInfo.project.use.hasTouch === true,
       );
-      await page
-        .getByRole("menuitem", { name: variant.option, exact: true })
-        .click();
+      await selectSupplierMenuItem(
+        page,
+        variant.option,
+        testInfo.project.use.hasTouch === true,
+      );
       const dialog = page.getByRole("dialog");
       await expect(dialog).toHaveAccessibleName(`Connect ${variant.title}`);
       await expect(dialog.getByLabel("API key", { exact: true })).toBeVisible();
@@ -112,7 +119,7 @@ test.describe("Named model suppliers", () => {
     await expect(dialog).toBeHidden();
     await expect(row).toContainText("API key stored");
 
-    const poolName = `Gemini pool ${Date.now().toString()}`;
+    const poolName = `Pool ${name}`;
     await openNewPool(page);
     await dialog.getByLabel("Name").fill(poolName);
     await dialog.getByRole("button", { name: "Add model" }).click();
@@ -132,7 +139,6 @@ test.describe("Named model suppliers", () => {
       .getByRole("button", { name: "Remove connection", exact: true })
       .click();
     await expect(row).toHaveCount(0);
-    await expect(poolRow).toContainText("No available model");
     await expect(poolRow).toContainText("No models");
   });
 

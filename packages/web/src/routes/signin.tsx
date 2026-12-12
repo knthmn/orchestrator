@@ -3,12 +3,12 @@ import { Trans, useLingui } from "@lingui/react/macro";
 import { useMutation } from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useId, useRef, useState } from "react";
-import { Controller, useForm, useWatch } from "react-hook-form";
+import { Controller, useForm } from "react-hook-form";
 import { toast } from "sonner";
 import * as z from "zod";
 
 import { BaseContainer } from "@/components/ui/base-container";
-import { Button, buttonVariants } from "@/components/ui/button";
+import { Button } from "@/components/ui/button";
 import {
   Field,
   FieldDescription,
@@ -25,7 +25,7 @@ import { authClient } from "@/lib/authClient";
 import { sharedEnv } from "@/shared-env";
 
 const RequestSignInFormSchema = z.object({
-  email: z.email(),
+  email: z.string().trim().pipe(z.email()),
 });
 
 const VerifySignInFormSchema = z.object({
@@ -80,7 +80,7 @@ function SignInRequestForm({
     resolver: zodResolver(RequestSignInFormSchema, {
       error: (iss) => {
         if (iss.path?.[0] === "email") {
-          return t`Please enter a valid email`;
+          return t`Enter an email address, like name@example.com`;
         }
         return iss.code;
       },
@@ -107,17 +107,20 @@ function SignInRequestForm({
       toast.success(t`Code sent successfully. Please check your email.`);
     },
     onError: () => {
-      form.setError("email", {
-        message: t`Failed to send code. Please try again later.`,
+      form.setError("root", {
+        message: t`Failed to send code. Try again.`,
       });
+      emailInputRef.current?.focus();
       toast.error(t`Failed to send code. Please try again later.`);
     },
   });
 
   return (
     <form
+      noValidate
       onSubmit={(event) => {
         void form.handleSubmit((data) => {
+          if (requestOtpMutation.isPending) return;
           requestOtpMutation.mutate(data);
         })(event);
       }}
@@ -132,6 +135,9 @@ function SignInRequestForm({
         autoComplete="email"
         inputMode="email"
       />
+      {form.formState.errors.root ? (
+        <FieldError>{form.formState.errors.root.message}</FieldError>
+      ) : null}
       <Button
         type="submit"
         isPending={requestOtpMutation.isPending}
@@ -139,15 +145,6 @@ function SignInRequestForm({
       >
         <Trans>Send Sign-In Code</Trans>
       </Button>
-      <Link
-        to="/"
-        className={buttonVariants({
-          variant: "secondary",
-          className: "flex w-full",
-        })}
-      >
-        <Trans>Return to Home</Trans>
-      </Link>
     </form>
   );
 }
@@ -172,15 +169,12 @@ function SignInVerifyForm({
   }, []);
 
   const form = useForm<VerifySignInForm>({
-    resolver: zodResolver(VerifySignInFormSchema),
+    resolver: zodResolver(VerifySignInFormSchema, {
+      error: () => t`Enter the 6-digit code from your email.`,
+    }),
     defaultValues: {
       otp: "",
     },
-  });
-
-  const otp = useWatch({
-    control: form.control,
-    name: "otp",
   });
 
   const resendOtpMutation = useMutation({
@@ -249,20 +243,25 @@ function SignInVerifyForm({
   return (
     <form
       onSubmit={(event) => {
-        void form.handleSubmit((data) => {
-          verifyOtpMutation.mutate(data);
-        })(event);
+        void form.handleSubmit(
+          (data) => {
+            if (verifyOtpMutation.isPending || resendOtpMutation.isPending)
+              return;
+            verifyOtpMutation.mutate(data);
+          },
+          () => otpInputRef.current?.focus(),
+        )(event);
       }}
-      className="space-y-2"
+      className="space-y-4"
     >
-      <Field className="my-4">
+      <Field>
         <FieldLabel htmlFor={otpId}>
           <Trans>Verification Code</Trans>
         </FieldLabel>
-        <FieldDescription id="otp-description">
+        <FieldDescription id="otp-description" className="break-words">
           <Trans>
             Enter the 6-digit code sent to{" "}
-            <span className="font-medium text-foreground">{email}</span>.
+            <span className="font-mono text-foreground">{email}</span>.
           </Trans>
         </FieldDescription>
         <Controller
@@ -281,6 +280,10 @@ function SignInVerifyForm({
                 }}
                 id={otpId}
                 maxLength={6}
+                name={field.name}
+                onBlur={field.onBlur}
+                autoComplete="one-time-code"
+                inputMode="numeric"
                 aria-invalid={fieldState.invalid || verifyError !== null}
                 aria-describedby={
                   [
@@ -316,37 +319,41 @@ function SignInVerifyForm({
       <Button
         type="submit"
         isPending={verifyOtpMutation.isPending}
-        disabled={otp.length !== 6}
+        disabled={resendOtpMutation.isPending}
         className="w-full"
       >
         <Trans>Verify and Sign In</Trans>
       </Button>
-      <Button
-        type="button"
-        variant="secondary"
-        isPending={resendOtpMutation.isPending}
-        onClick={() => {
-          setVerifyError(null);
-          form.reset({ otp: "" });
-          otpInputRef.current?.focus();
-          resendOtpMutation.mutate();
-        }}
-        className="w-full"
-      >
-        <Trans>Resend Code</Trans>
-      </Button>
-      <Button
-        type="button"
-        variant="ghost"
-        onClick={() => {
-          form.reset();
-          setVerifyError(null);
-          onSwitchToRequest();
-        }}
-        className="w-full"
-      >
-        <Trans>Use Another Email</Trans>
-      </Button>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <Button
+          type="button"
+          variant="ghost"
+          isPending={resendOtpMutation.isPending}
+          disabled={verifyOtpMutation.isPending}
+          onClick={() => {
+            setVerifyError(null);
+            form.reset({ otp: "" });
+            otpInputRef.current?.focus();
+            resendOtpMutation.mutate();
+          }}
+          className="text-muted-foreground"
+        >
+          <Trans>Resend Code</Trans>
+        </Button>
+        <Button
+          type="button"
+          variant="ghost"
+          disabled={verifyOtpMutation.isPending || resendOtpMutation.isPending}
+          onClick={() => {
+            form.reset();
+            setVerifyError(null);
+            onSwitchToRequest();
+          }}
+          className="text-muted-foreground"
+        >
+          <Trans>Use Another Email</Trans>
+        </Button>
+      </div>
     </form>
   );
 }
@@ -359,7 +366,7 @@ function SignInPage() {
   const validatedRedirect = normalizeRedirectUrl(redirectUrl);
   const callbackUrl = validatedRedirect
     ? `${sharedEnv.ORIGIN}${validatedRedirect}`
-    : `${sharedEnv.ORIGIN}/dashboard`;
+    : `${sharedEnv.ORIGIN}/agents`;
 
   const { data: authState, isPending } = authClient.useSession();
 
@@ -376,15 +383,14 @@ function SignInPage() {
 
   return (
     <BaseContainer className="flex min-h-svh items-center justify-center py-12">
-      <div className="w-full max-w-lg space-y-4 rounded-lg border bg-card p-6">
-        <h1 className="text-2xl font-semibold">
-          <Trans>Welcome</Trans>
+      <main className="w-full max-w-sm space-y-8">
+        <Link to="/" className="flex items-center gap-3 text-sm font-medium">
+          <img src="/logo.png" alt="" width={32} height={32} />
+          <Trans>Agent Orchestrator</Trans>
+        </Link>
+        <h1 className="text-title text-balance">
+          <Trans>Sign in</Trans>
         </h1>
-        <p className="text-sm text-muted-foreground">
-          {stage === "request" ? (
-            <Trans>Sign in with your email to receive a one-time code.</Trans>
-          ) : null}
-        </p>
         {stage === "request" ? (
           <SignInRequestForm
             onSwitchToVerify={(email) => {
@@ -402,7 +408,7 @@ function SignInPage() {
             }}
           />
         )}
-      </div>
+      </main>
     </BaseContainer>
   );
 }

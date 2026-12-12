@@ -106,7 +106,11 @@ function renderSection() {
 }
 
 async function row(name: string) {
-  return screen.findByRole("row", { name: new RegExp(`^${name}\\b`) });
+  const element = (
+    await screen.findByRole("button", { name: `Actions for ${name}` })
+  ).closest("li");
+  if (element === null) throw new Error(`Missing pool row ${name}`);
+  return element;
 }
 
 beforeEach(() => {
@@ -158,22 +162,8 @@ describe("ModelPoolsSection", () => {
     expect(defaultRow).toHaveTextContent("Default");
     expect(defaultRow).toHaveTextContent("No available model");
     expect(defaultRow).toHaveTextContent("No models");
-    expect(
-      within(defaultRow).getByRole("cell", { name: "2" }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole("table", { name: "Model pools" }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole("columnheader", { name: "Pool" }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole("columnheader", { name: "Models" }),
-    ).toBeInTheDocument();
-    expect(screen.getByRole("columnheader", { name: "Agents" })).toHaveClass(
-      "hidden",
-      "sm:table-cell",
-    );
+    expect(within(defaultRow).getByText("Agents: 2")).toBeVisible();
+    expect(screen.getByRole("region", { name: /^Model pools/ })).toBeVisible();
     const strongRow = await row("Strong");
     expect(strongRow).not.toHaveTextContent("No available model");
     expect(
@@ -192,7 +182,10 @@ describe("ModelPoolsSection", () => {
     renderSection();
     await row("Strong");
 
-    await user.click(screen.getByRole("button", { name: "New pool" }));
+    await user.click(
+      screen.getByRole("button", { name: "Model pool actions" }),
+    );
+    await user.click(await screen.findByRole("menuitem", { name: "New pool" }));
     const dialog = await screen.findByRole("dialog");
     await user.type(within(dialog).getByLabelText("Name"), " Fast ");
     await user.click(within(dialog).getByRole("button", { name: "Add model" }));
@@ -231,7 +224,10 @@ describe("ModelPoolsSection", () => {
     renderSection();
     await row("Strong");
 
-    await user.click(screen.getByRole("button", { name: "New pool" }));
+    await user.click(
+      screen.getByRole("button", { name: "Model pool actions" }),
+    );
+    await user.click(await screen.findByRole("menuitem", { name: "New pool" }));
     const dialog = await screen.findByRole("dialog");
     await user.click(within(dialog).getByRole("button", { name: "Save pool" }));
 
@@ -456,7 +452,10 @@ describe("ModelPoolsSection", () => {
     api.create.mockResolvedValue({ pools: [fallback, strong] });
     renderSection();
     await row("Strong");
-    await user.click(screen.getByRole("button", { name: "New pool" }));
+    await user.click(
+      screen.getByRole("button", { name: "Model pool actions" }),
+    );
+    await user.click(await screen.findByRole("menuitem", { name: "New pool" }));
     const dialog = await screen.findByRole("dialog");
     await user.type(within(dialog).getByLabelText("Name"), "Fast");
     for (let index = 0; index < 10; index++) {

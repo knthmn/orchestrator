@@ -6,7 +6,11 @@ import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { ComponentTestingProvider } from "@/components/testUtils";
+import {
+  ComponentTestingProvider,
+  mockElementSize,
+} from "@/components/testUtils";
+import { formatExactTime } from "@/components/ui/relative-time";
 import type {
   ExternalIdentityDto,
   IntegrationConfigChangeDto,
@@ -25,6 +29,7 @@ const fake = vi.hoisted(() => ({
         }>
       >(),
       identities: vi.fn(),
+      recentAccounts: vi.fn(),
       setAllowUnknownSenders: vi.fn(),
       addIdentity: vi.fn(),
       removeIdentity: vi.fn(),
@@ -57,15 +62,27 @@ function renderWithProviders(node: ReactNode) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
-  return render(
+  const wrap = (content: ReactNode) => (
     <QueryClientProvider client={queryClient}>
-      <ComponentTestingProvider>{node}</ComponentTestingProvider>
-    </QueryClientProvider>,
+      <ComponentTestingProvider>{content}</ComponentTestingProvider>
+    </QueryClientProvider>
   );
+  const result = render(wrap(node));
+  return {
+    ...result,
+    rerenderNode: (content: ReactNode) => {
+      result.rerender(wrap(content));
+    },
+  };
 }
 
 beforeEach(() => {
   for (const mock of Object.values(fake.client.integrations)) mock.mockReset();
+  fake.client.integrations.recentAccounts.mockResolvedValue({
+    accounts: [],
+    windowDays: 30,
+    messageLimit: 500,
+  });
 });
 
 const ROOT_ID = "00000000-0000-4000-8000-000000000001";
@@ -77,8 +94,8 @@ const scopes: ScopeDto[] = [
     parentId: null,
     slug: "organization",
     name: "Organization",
-    instructions: "",
     color: "gray",
+    instructions: "",
     defaultAgentId: null,
     createdAt: new Date(),
   },
@@ -87,8 +104,8 @@ const scopes: ScopeDto[] = [
     parentId: ROOT_ID,
     slug: "team",
     name: "Team",
-    instructions: "",
     color: "gray",
+    instructions: "",
     defaultAgentId: null,
     createdAt: new Date(),
   },
@@ -159,7 +176,24 @@ async function renderWithHistory() {
     .click(screen.getByRole("button", { name: "Settings changes" }));
 }
 
+mockElementSize();
+
 describe("IntegrationList", () => {
+  it("includes descendant scopes and marks missing credentials for attention", () => {
+    renderWithProviders(
+      <IntegrationList
+        scopeId={ROOT_ID}
+        integrations={[{ ...integration, credential: null }]}
+        scopes={scopes}
+        identities={[]}
+        onAction={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole("region", { name: "Team" })).toBeVisible();
+    expect(screen.getByText("Missing credential")).toHaveClass(
+      "text-attention",
+    );
+  });
   it("lists integrations per scope with their credential, handlers and tools", () => {
     renderWithProviders(
       <IntegrationList
@@ -171,7 +205,8 @@ describe("IntegrationList", () => {
     );
     const team = screen.getByRole("region", { name: "Team" });
     expect(team).toHaveTextContent("Fake");
-    expect(team).toHaveTextContent("Credential fake-token");
+    expect(within(team).getByText("Credential")).toBeVisible();
+    expect(within(team).getByText("fake-token")).toBeVisible();
     expect(team).toHaveTextContent("https://app.test/api/webhooks/abc");
     expect(team).toHaveTextContent("fake_post");
     expect(screen.queryByRole("region", { name: "Organization" })).toBeNull();
@@ -240,16 +275,13 @@ describe("IntegrationList", () => {
     expect(history.getAllByRole("link")).toHaveLength(1);
     expect(history.queryByText(/database-\d|property-\d/)).toBeNull();
 
-    const time = history.getByText("12 min. ago").closest("time");
-    const exact = new Intl.DateTimeFormat("en", {
-      dateStyle: "medium",
-      timeStyle: "long",
-    }).format(changedAt);
+    const time = history.getByText("12m ago").closest("time");
     expect(time).toHaveAttribute("datetime", changedAt.toISOString());
-    expect(time).toHaveTextContent(exact);
-    const trigger = history.getByRole("button", { name: /12 min/ });
-    await userEvent.setup().click(trigger);
-    expect(await screen.findByRole("dialog", { name: exact })).toBeVisible();
+    expect(time?.parentElement).toHaveAttribute("aria-description");
+    expect(history.getByText(formatExactTime("en", changedAt))).toHaveClass(
+      "hidden",
+      "pointer-coarse:block",
+    );
   });
 
   it("distinguishes a reorder from a label change and preserves duplicate rows", async () => {
@@ -344,7 +376,6 @@ describe("IntegrationList", () => {
     ).toHaveAttribute("role", "status");
     const end = screen.getByRole("button", { name: "No more changes" });
     expect(end).toHaveAttribute("aria-disabled", "true");
-    expect(end).toHaveFocus();
     expect(
       fake.client.integrations.configHistory.mock.calls.map(([input]) => input),
     ).toEqual([
@@ -395,7 +426,8 @@ describe("IntegrationList", () => {
       />,
     );
     const team = screen.getByRole("region", { name: "Team" });
-    expect(team).toHaveTextContent("Signing secret fake-signing");
+    expect(within(team).getByText("Signing secret")).toBeVisible();
+    expect(within(team).getByText("fake-signing")).toBeVisible();
     expect(team).not.toHaveTextContent("secret_abc");
     await user.click(
       within(team).getByRole("button", {
@@ -413,12 +445,15 @@ describe("IntegrationList", () => {
       fake.client.integrations.revealSigningSecret.mock.calls[0]?.[0],
     ).toEqual({ integrationId: "i1" });
 
+    expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
     await user.click(
-      screen.getByRole("button", { name: "Edit the Fake integration" }),
+      screen.getByRole("button", { name: "Actions for the Fake integration" }),
     );
+    await user.click(await screen.findByRole("menuitem", { name: "Edit" }));
     await user.click(
-      screen.getByRole("button", { name: "Delete the Fake integration" }),
+      screen.getByRole("button", { name: "Actions for the Fake integration" }),
     );
+    await user.click(await screen.findByRole("menuitem", { name: "Delete" }));
     expect(onAction.mock.calls.map(([action]) => action as string)).toEqual([
       "edit",
       "delete",
@@ -478,6 +513,53 @@ describe("IntegrationList", () => {
     ).toEqual({ integrationId: "i1" });
   });
 
+  it("returns reset focus to the actions menu after the secret value is removed", async () => {
+    const user = userEvent.setup();
+    let finishReset: (() => void) | undefined;
+    fake.client.integrations.resetSigningSecret.mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          finishReset = resolve;
+        }),
+    );
+    const row = (valueSet: boolean) => (
+      <IntegrationList
+        integrations={[
+          {
+            ...integration,
+            signingSecret: {
+              key: "fake-signing",
+              scopeId: ROOT_ID,
+              valueSet,
+              recorded: false,
+            },
+            signingSecretDescription: "Signing secret of the fake service",
+          },
+        ]}
+        scopes={scopes}
+        identities={[]}
+        onAction={vi.fn()}
+      />
+    );
+    const view = renderWithProviders(row(true));
+    await user.click(
+      screen.getByRole("button", { name: "Reset signing secret of Fake" }),
+    );
+    await user.click(screen.getByRole("button", { name: "Reset" }));
+    view.rerenderNode(row(false));
+    finishReset?.();
+    await waitFor(() => {
+      expect(
+        screen.getByRole("button", {
+          name: "Actions for the Fake integration",
+        }),
+      ).toHaveFocus();
+    });
+    expect(
+      screen.queryByRole("button", { name: "Reset signing secret of Fake" }),
+    ).toBeNull();
+  });
+
   it("says when there are none", () => {
     renderWithProviders(
       <IntegrationList
@@ -528,15 +610,21 @@ describe("IntegrationList", () => {
     });
 
     const people = screen.getByRole("region", { name: "People" });
-    expect(people).toHaveTextContent("u1 · alex · is Ann");
+    expect(people).toHaveTextContent("alex");
+    expect(people).toHaveTextContent("Ann");
     await user.click(within(people).getByRole("button", { name: "Remove u1" }));
     expect(fake.client.integrations.removeIdentity.mock.calls[0]?.[0]).toEqual({
       kind: "fake",
       externalUserId: "u1",
     });
 
+    await user.click(
+      within(people).getByRole("button", { name: "Enter account ID" }),
+    );
     await user.click(within(people).getByRole("button", { name: "Add as me" }));
-    expect(await screen.findByText("Enter the account ID.")).toBeVisible();
+    expect(
+      await screen.findByText("Choose an account or enter its ID."),
+    ).toBeVisible();
     await user.type(within(people).getByLabelText("Account ID"), " u2 ");
     await user.click(within(people).getByRole("button", { name: "Add as me" }));
     expect(

@@ -185,7 +185,7 @@ test.describe("App frame", () => {
       await page.goto("/settings");
       await expect(page).toHaveURL(/\/settings\/models$/);
       await expect(
-        page.getByRole("heading", { level: 1, name: "Settings" }),
+        page.getByRole("heading", { level: 1, name: "Model providers" }),
       ).toBeVisible();
       const models = mainNav(page).getByRole("link", {
         name: "Model providers",
