@@ -402,10 +402,7 @@ describe("ScopesPage", () => {
       within(objects).getByRole("link", {
         name: "acme/widgets#42",
       }),
-    ).toHaveAttribute(
-      "href",
-      "https://github.com/acme/widgets/issues/42",
-    );
+    ).toHaveAttribute("href", "https://github.com/acme/widgets/issues/42");
     expect(within(objects).getByRole("link", { name: "Team" })).toHaveAttribute(
       "href",
       "/scopes/team",
