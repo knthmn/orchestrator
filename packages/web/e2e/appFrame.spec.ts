@@ -185,18 +185,30 @@ test.describe("App frame", () => {
       await page.goto("/settings");
       await expect(page).toHaveURL(/\/settings\/models$/);
       await expect(
-        page.getByRole("heading", { level: 1, name: "Settings" }),
+        page.getByRole("heading", { level: 1, name: "Model providers" }),
       ).toBeVisible();
-      const models = mainNav(page).getByRole("link", {
-        name: "Model providers",
+      const settingsNav = page.getByRole("navigation", {
+        name: "Settings sections",
       });
-      const secrets = mainNav(page).getByRole("link", { name: "Secrets" });
+      const models = settingsNav.getByRole("link", {
+        name: /^Model providers/,
+      });
+      const secrets = settingsNav.getByRole("link", { name: /^Secrets/ });
       await expect(models).toHaveAttribute("aria-current", "page");
+      await expect(
+        mainNav(page).getByRole("link", { name: "Model providers" }),
+      ).toHaveAttribute("aria-current", "page");
 
       await secrets.click();
       await expect(page).toHaveURL(/\/settings\/secrets$/);
+      await expect(
+        page.getByRole("heading", { level: 1, name: "Secrets" }),
+      ).toBeVisible();
       await expect(secrets).toHaveAttribute("aria-current", "page");
       await expect(models).not.toHaveAttribute("aria-current", "page");
+      await expect(
+        mainNav(page).getByRole("link", { name: "Secrets" }),
+      ).toHaveAttribute("aria-current", "page");
 
       await mainNav(page).getByRole("link", { name: "Memory" }).click();
       await expect(page).toHaveURL(/\/memory$/);
@@ -223,6 +235,49 @@ test.describe("App frame", () => {
       await expect(sheet).toBeHidden();
       await expect(
         page.getByRole("heading", { name: "Secrets" }),
+      ).toBeVisible();
+    },
+  );
+
+  test(
+    "navigates settings sections from their mobile menu",
+    { tag: "@mobile" },
+    async ({ page }, testInfo) => {
+      await signIn(page, uniqueEmail("settings-section-menu", testInfo));
+      await page.goto("/settings/models");
+      await waitForHydration(page);
+      const trigger = page.getByRole("button", {
+        name: "Settings sections",
+        exact: true,
+      });
+      await expect(trigger).toBeVisible();
+      await expect(
+        page.getByRole("navigation", { name: "Settings sections" }),
+      ).toHaveCount(0);
+      await trigger.tap();
+      const sheet = page.getByRole("dialog", { name: "Settings", exact: true });
+      await expect(sheet).toBeVisible();
+      await expect(
+        sheet.getByRole("link", { name: /^Model providers/ }),
+      ).toHaveAttribute("aria-current", "page");
+      await sheet.getByRole("link", { name: /^Secrets/ }).tap();
+      await expect(sheet).toBeHidden();
+      await expect(page).toHaveURL(/\/settings\/secrets$/);
+      await expect(
+        page.getByRole("heading", { level: 1, name: "Secrets" }),
+      ).toBeVisible();
+      await trigger.tap();
+      await expect(
+        sheet.getByRole("link", { name: /^Secrets/ }),
+      ).toHaveAttribute("aria-current", "page");
+      await expect(
+        sheet.getByRole("link", { name: /^Model providers/ }),
+      ).not.toHaveAttribute("aria-current", "page");
+      await sheet.getByRole("link", { name: /^Integrations/ }).tap();
+      await expect(sheet).toBeHidden();
+      await expect(page).toHaveURL(/\/settings\/integrations$/);
+      await expect(
+        page.getByRole("heading", { level: 1, name: "Integrations" }),
       ).toBeVisible();
     },
   );

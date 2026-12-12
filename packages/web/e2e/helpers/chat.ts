@@ -1,6 +1,7 @@
 import test, { type Browser, type Page } from "@playwright/test";
 
 import { getOtpFromEmail } from "./mailpit";
+import { modelPoolRow } from "./modelPools";
 import { chooseOption } from "./select";
 import { uniqueSuffix } from "./uniqueSuffix";
 import { waitForHydration } from "./waitForHydration";
@@ -47,12 +48,10 @@ export async function useEndpointAsDefaultPool(
   await dialog.getByRole("button", { name: "echo" }).click();
   await dialog.getByRole("button", { name: "Save endpoint" }).click();
   await expect(dialog).toBeHidden();
-  const defaultRow = page
-    .getByRole("region", { name: "Model pools" })
-    .getByRole("row")
-    .filter({ has: page.getByText("Default", { exact: true }) })
-    .first();
-  await defaultRow.getByRole("button", { name: /^Actions for / }).click();
+  const defaultRow = modelPoolRow(page, "Default");
+  await defaultRow
+    .getByRole("button", { name: "Actions for Default", exact: true })
+    .click();
   await page.getByRole("menuitem", { name: "Edit" }).click();
   const remove = dialog.getByRole("button", { name: /^Remove model/ });
   while ((await remove.count()) > 0) await remove.first().click();
