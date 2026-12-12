@@ -64,6 +64,7 @@ Refresh does not run inference. A listing does not prove account access, and omi
 - Credentials are stored encrypted in PostgreSQL with a key derived from `AUTH_SECRET`. After `AUTH_SECRET` changes, sign in again or re-enter each key.
 - The server ignores provider environment variables such as `ANTHROPIC_API_KEY` and `GEMINI_API_KEY`.
 - Credentials and model calls stay on the server and never reach agent machines.
+- Anthropic API continuation state is isolated per connection and resolved credential. Switching connections or rotating credentials sends full history instead of another account’s continuation reference. Closing the agent session releases its connection-specific state.
 
 ## Anthropic subscriptions
 
