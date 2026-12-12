@@ -194,6 +194,55 @@ beforeEach(() => {
 });
 
 describe("ScopesPage", () => {
+  it("bounds deep tree labels, reserves counts and reveals full names on focus", async () => {
+    const longName =
+      "Internationalization and Platform Infrastructure Coordination";
+    const child = scope(
+      3,
+      "Platform Infrastructure and Internationalization",
+      team.id,
+    );
+    const leaf = scope(4, longName, child.id);
+    const defaultName =
+      "Default coordinator for international platform infrastructure";
+    fake.client.scopes.list.mockResolvedValue({
+      scopes: [root, team, child, leaf],
+    });
+    fake.client.agents.list.mockResolvedValue({
+      agents: [
+        { ...lead, name: defaultName },
+        ...Array.from({ length: 4 }, (_, i) =>
+          agent(i + 4, `Member ${i}`, leaf.id),
+        ),
+      ],
+      machines: [],
+      activity: [],
+    });
+    renderPage(leaf.slug);
+    const tree = await screen.findByRole("navigation", { name: "Scope tree" });
+    const link = await within(tree).findByRole("link", {
+      name: new RegExp(longName),
+    });
+    expect(link).toHaveClass("grid-cols-[minmax(0,1fr)_2rem]");
+    expect(link.style.paddingInlineStart).toBe("1.5rem");
+    expect(within(link).getByText(longName)).toHaveClass("line-clamp-2");
+    expect(within(link).getByText(`${defaultName}, inherited`)).toHaveClass(
+      "truncate",
+    );
+    expect(within(link).getByText("4")).toBeVisible();
+    const user = userEvent.setup();
+    for (let i = 0; i < 5; i++) await user.tab();
+    expect(link).toHaveFocus();
+    await vi.waitFor(() => {
+      const hint = document.querySelector(
+        "[data-slot=tooltip-content][data-open]",
+      );
+      expect(hint).toBeVisible();
+      expect(hint).toHaveTextContent(longName);
+      expect(hint).toHaveTextContent(defaultName);
+    });
+  });
+
   it("shows where an inherited default agent, manager and integration come from", async () => {
     renderPage("team");
 

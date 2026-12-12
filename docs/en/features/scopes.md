@@ -12,7 +12,7 @@ Scopes form a tree, such as teams and projects in an organization. See [Agents](
 
 The Scopes page (`/scopes`) shows the tree on the left and one scope on the right. `/scopes/<slug>` selects a scope; `/scopes` selects the root. On a narrow screen, `/scopes` shows the tree and a scope opens on its own.
 
-- **Tree:** each scope shows its default agent, marked "inherited" when it comes from a scope above, and its number of active agents. The filter matches names and slugs and keeps the scopes above each match.
+- **Tree:** each scope shows its default agent, marked "inherited" when it comes from a scope above, and its number of active agents. The filter matches names and slugs and keeps the scopes above each match. Long labels stay compact; focus or hover a tree link to read the full scope and default-agent names.
 - **Header:** the scope's path, name, color and slug. Add scope creates a child of the selected scope. The menu opens dialogs to rename the scope or change its color, set its default agent, or delete it. The root cannot be deleted.
 - **Facts:** linked default agent, managers and parent. An inherited default links to the scope it comes from. Managers of scopes above also manage this scope. The manager count opens a searchable, paged list of linked agents grouped by their scope, including inherited managers.
 - **Agents:** avatar, name, role, [model pool](../setup/models.md) and state for each agent. The first five show; Show more expands the list. The row menu opens the desk, gives or takes Manages scope, makes an active agent the default, or moves it. Archived agents show on request. Agents here and below opens the Agents page filtered to the scope and its descendants.
