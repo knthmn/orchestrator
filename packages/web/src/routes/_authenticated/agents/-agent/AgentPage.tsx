@@ -143,12 +143,20 @@ export function AgentPage({
   );
   const revive = useMutation(orpc.agents.revive.mutationOptions({ onSuccess }));
 
-  const usageQuery = useQuery({
-    ...orpc.desks.subagentUsage.queryOptions({ input: { agentId: agent.id } }),
-    refetchInterval: archived ? false : 5000,
-  });
   const subagentsQuery = useSubagents(agent.id);
   const subagents = subagentsQuery.data?.subagents ?? [];
+  const usageQuery = useLifetimeUsage({
+    agentId: agent.id,
+    working:
+      !archived &&
+      (activity?.working === true ||
+        subagents.some((item) => item.status === "working")),
+    endedAt:
+      activityQuery.data === undefined
+        ? undefined
+        : (activity?.lastRunEndedAt?.getTime() ?? null),
+    helperCount: subagentsQuery.data?.subagents.length,
+  });
   const current = subagents.find((item) => item.conversationId === subagent);
   const starter =
     current === undefined
@@ -624,6 +632,42 @@ export function AgentPage({
       </AlertDialog>
     </div>
   );
+}
+
+type UsageActivity = {
+  agentId: string;
+  working: boolean;
+  endedAt: number | null | undefined;
+  helperCount: number | undefined;
+};
+
+function useLifetimeUsage({
+  agentId,
+  working,
+  endedAt,
+  helperCount,
+}: UsageActivity) {
+  const query = useQuery({
+    ...orpc.desks.subagentUsage.queryOptions({ input: { agentId } }),
+    refetchInterval: working ? 5000 : false,
+  });
+  const { refetch } = query;
+  const previous = useRef<UsageActivity | undefined>(undefined);
+  useEffect(() => {
+    const last = previous.current;
+    previous.current = { agentId, working, endedAt, helperCount };
+    if (last?.agentId !== agentId || working) return;
+    const finishedTurn =
+      last.endedAt !== undefined &&
+      endedAt !== undefined &&
+      endedAt !== last.endedAt;
+    const newHelper =
+      last.helperCount !== undefined &&
+      helperCount !== undefined &&
+      helperCount > last.helperCount;
+    if (last.working || finishedTurn || newHelper) void refetch();
+  }, [agentId, working, endedAt, helperCount, refetch]);
+  return query;
 }
 
 function AgentDetails({ agent, facts }: { agent: AgentDto; facts: ReactNode }) {

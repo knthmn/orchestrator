@@ -88,8 +88,19 @@ describe("agents router", () => {
     expect(first.tags).toEqual(["old", "new"]);
     expect(second).toMatchObject({ tags: [], createdByAgentId: null });
     await call(router.update, { agentId: second.id, tags: ["old"] }, context());
-    await call(router.archive, { agentId: second.id }, context());
-    await call(router.renameTag, { from: "OLD", to: "New" }, context());
+    await call(router.archive, { agentId: first.id }, context());
+    await expect(
+      call(router.renameTag, { from: "OLD", to: " New " }, context()),
+    ).rejects.toMatchObject({ code: "TAG_MERGE_REQUIRED", status: 409 });
+    expect(await call(router.listTags, undefined, context())).toEqual([
+      { tag: "new", count: 1 },
+      { tag: "old", count: 2 },
+    ]);
+    await call(
+      router.renameTag,
+      { from: "OLD", to: " New ", allowMerge: true },
+      context(),
+    );
     expect(await call(router.listTags, undefined, context())).toEqual([
       { tag: "new", count: 2 },
     ]);
@@ -98,6 +109,37 @@ describe("agents router", () => {
     expect(
       (await call(router.get, { agentId: second.id }, context())).tags,
     ).toEqual([]);
+    await getContainer().cradle.agentSessions.close();
+    await getContainer().cradle.durableStorage.close();
+  });
+
+  it("does not silently merge concurrent renames to an unused name", async () => {
+    const input = { role: "", instructions: "" };
+    await call(
+      router.create,
+      { ...input, name: "Concurrent first", tags: ["first"] },
+      context(),
+    );
+    const archived = await call(
+      router.create,
+      { ...input, name: "Concurrent second", tags: ["second"] },
+      context(),
+    );
+    await call(router.archive, { agentId: archived.id }, context());
+    const renames = await Promise.allSettled(
+      ["first", "second"].map((from) =>
+        call(router.renameTag, { from, to: "target" }, context()),
+      ),
+    );
+    expect(
+      renames.filter((result) => result.status === "fulfilled"),
+    ).toHaveLength(1);
+    expect(
+      renames.find((result) => result.status === "rejected"),
+    ).toMatchObject({ reason: { code: "TAG_MERGE_REQUIRED", status: 409 } });
+    const labels = await call(router.listTags, undefined, context());
+    expect(labels).toHaveLength(2);
+    expect(labels).toContainEqual({ tag: "target", count: 1 });
     await getContainer().cradle.agentSessions.close();
     await getContainer().cradle.durableStorage.close();
   });

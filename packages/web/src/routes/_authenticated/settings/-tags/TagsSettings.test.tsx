@@ -1,3 +1,4 @@
+import { ORPCError } from "@orpc/client";
 import { createTanstackQueryUtils } from "@orpc/tanstack-query";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
@@ -168,6 +169,71 @@ describe("Settings tags", () => {
     });
     expect(client.getQueryState(agentsKey)?.isInvalidated).toBe(true);
   });
+  it.each(["cached", "stale"] as const)(
+    "requires explicit confirmation to merge a %s destination",
+    async (source) => {
+      const user = userEvent.setup();
+      if (source === "cached")
+        api.listTags.mockResolvedValue([
+          { tag: "project:web/shop", count: 12 },
+          { tag: "team:a", count: 2 },
+        ]);
+      else
+        api.renameTag.mockRejectedValueOnce(
+          new ORPCError("TAG_MERGE_REQUIRED", { defined: true, status: 409 }),
+        );
+      renderSettings("/settings/tags?q=project");
+      await user.click(
+        await screen.findByRole("button", {
+          name: "Actions for project:web/shop",
+        }),
+      );
+      await user.click(
+        await screen.findByRole("menuitem", { name: "Rename tag" }),
+      );
+      const rename = within(
+        await screen.findByRole("dialog", { name: "Rename project:web/shop" }),
+      );
+      const field = rename.getByLabelText("New tag name");
+      await user.clear(field);
+      await user.type(field, " Team:A ");
+      await user.click(rename.getByRole("button", { name: "Rename tag" }));
+      const findMerge = async () =>
+        within(
+          await screen.findByRole("alertdialog", {
+            name: "Merge project:web/shop into team:a?",
+          }),
+        );
+      const confirm = await findMerge();
+      expect(confirm.getByText(/cannot be undone/)).toHaveTextContent(
+        "including archived agents",
+      );
+      if (source === "cached") {
+        expect(api.renameTag).not.toHaveBeenCalled();
+        await user.click(confirm.getByRole("button", { name: "Cancel" }));
+        expect(screen.getByLabelText("New tag name")).toHaveValue(" Team:A ");
+        expect(api.renameTag).not.toHaveBeenCalled();
+        await user.click(screen.getByRole("button", { name: "Rename tag" }));
+      } else {
+        expect(api.renameTag).toHaveBeenCalledTimes(1);
+        expect(api.renameTag.mock.calls[0]?.[0]).toEqual({
+          from: "project:web/shop",
+          to: "team:a",
+        });
+      }
+      api.renameTag.mockResolvedValueOnce(undefined);
+      api.listTags.mockResolvedValue([{ tag: "team:a", count: 12 }]);
+      await user.click(
+        (await findMerge()).getByRole("button", { name: "Merge tags" }),
+      );
+      expect(await screen.findByText("Tags merged.")).toBeInTheDocument();
+      expect(api.renameTag.mock.lastCall?.[0]).toEqual({
+        from: "project:web/shop",
+        to: "team:a",
+        allowMerge: true,
+      });
+    },
+  );
   it("only deletes after confirmation and refetches the list", async () => {
     const user = userEvent.setup();
     renderSettings();

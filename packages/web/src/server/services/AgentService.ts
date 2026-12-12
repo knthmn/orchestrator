@@ -122,15 +122,32 @@ export class AgentService {
       .orderBy(sql`label`);
   }
 
-  async renameTag(from: string, to: string): Promise<void> {
-    if (from === to) return;
-    await this.deps.database
-      .update(agentTable)
-      .set({
-        tags: sql`case when ${to} = any(${agentTable.tags}) then array_remove(${agentTable.tags}, ${from}) else array_replace(${agentTable.tags}, ${from}, ${to}) end`,
-        updatedAt: new Date(),
-      })
-      .where(arrayContains(agentTable.tags, [from]));
+  async renameTag(
+    from: string,
+    to: string,
+    allowMerge = false,
+  ): Promise<Result<void, { type: "TAG_MERGE_REQUIRED" }>> {
+    if (from === to) return ok(undefined);
+    return this.deps.database.transaction(async (tx) => {
+      if (!allowMerge) {
+        await tx.execute(sql`lock table ${agentTable} in exclusive mode`);
+        const [existing] = await tx
+          .select({ id: agentTable.id })
+          .from(agentTable)
+          .where(arrayContains(agentTable.tags, [to]))
+          .limit(1);
+        if (existing !== undefined)
+          return err({ type: "TAG_MERGE_REQUIRED" as const });
+      }
+      await tx
+        .update(agentTable)
+        .set({
+          tags: sql`case when ${to} = any(${agentTable.tags}) then array_remove(${agentTable.tags}, ${from}) else array_replace(${agentTable.tags}, ${from}, ${to}) end`,
+          updatedAt: new Date(),
+        })
+        .where(arrayContains(agentTable.tags, [from]));
+      return ok(undefined);
+    });
   }
 
   async deleteTag(tag: string): Promise<void> {

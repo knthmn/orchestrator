@@ -33,11 +33,25 @@ export const agentsRouter = {
     .output(z.array(AgentTagCountDto))
     .handler(({ context }) => context.cradle.agents.listTags()),
   renameTag: authenticatedProcedure
-    .input(z.object({ from: AgentTag, to: AgentTag }))
+    .errors({ TAG_MERGE_REQUIRED: { status: 409 } })
+    .input(
+      z.object({
+        from: AgentTag,
+        to: AgentTag,
+        allowMerge: z.boolean().optional(),
+      }),
+    )
     .output(z.void())
-    .handler(({ context, input }) =>
-      context.cradle.agents.renameTag(input.from, input.to),
-    ),
+    .handler(async ({ context, input, errors }) => {
+      unwrapOrThrowORPC(
+        await context.cradle.agents.renameTag(
+          input.from,
+          input.to,
+          input.allowMerge,
+        ),
+        errors,
+      );
+    }),
   deleteTag: authenticatedProcedure
     .input(z.object({ tag: AgentTag }))
     .output(z.void())

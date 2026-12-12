@@ -236,11 +236,16 @@ export function TagsSettings() {
       {action ? (
         <TagDialog
           action={action}
+          knownTags={tags.data ?? []}
           onClose={close}
-          onSaved={async () => {
+          onSaved={async (kind) => {
             await client.invalidateQueries({ queryKey: orpc.agents.key() });
             setNotice(
-              action.kind === "delete" ? t`Tag deleted.` : t`Tag renamed.`,
+              kind === "delete"
+                ? t`Tag deleted.`
+                : kind === "merge"
+                  ? t`Tags merged.`
+                  : t`Tag renamed.`,
             );
             close();
           }}

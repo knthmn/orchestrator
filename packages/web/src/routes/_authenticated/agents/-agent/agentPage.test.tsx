@@ -518,6 +518,89 @@ describe("AgentPage", () => {
     );
   });
 
+  it("only polls lifetime usage while the desk or a helper works and refreshes after a completion between polls", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const usage = fake.client.desks.subagentUsage;
+    const helper = {
+      conversationId: 2,
+      parentConversationId: 1,
+      name: "reviewer",
+      poolId: null,
+      tools: [],
+      task: "Review",
+      status: "idle",
+      spawnedAt: "2026-10-31T00:00:00.000Z",
+    } as const;
+    let deskWorks = false;
+    let helperWorks = false;
+    let endedAt = 100;
+    const desk = () => ({
+      agents: [agent],
+      machines: [],
+      activity: [
+        {
+          agentId: agent.id,
+          working: deskWorks,
+          failed: false,
+          lastRunEndedAt: new Date(endedAt),
+        },
+      ],
+    });
+    const helpers = (): SubagentListDto => ({
+      subagents: [
+        { ...helper, tools: [], status: helperWorks ? "working" : "idle" },
+      ],
+    });
+    fake.client.agents.list.mockImplementation(() => Promise.resolve(desk()));
+    fake.client.desks.subagents.mockImplementation(() =>
+      Promise.resolve(helpers()),
+    );
+    const view = renderWithClient(<AgentPage agent={agent} />);
+    try {
+      await screen.findByRole("complementary", { name: "Subagents 1" });
+      await screen.findByLabelText("Lifetime token usage");
+      const tick = async () => {
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(5000);
+        });
+      };
+      const update = async () => {
+        await act(async () => {
+          view.queryClient.setQueryData(orpc.agents.list.queryKey(), desk());
+          view.queryClient.setQueryData(
+            orpc.desks.subagents.queryKey({ input: { agentId: agent.id } }),
+            helpers(),
+          );
+          await new Promise((resolve) => setTimeout(resolve, 0));
+        });
+      };
+      await tick();
+      expect(usage).toHaveBeenCalledTimes(1);
+      deskWorks = true;
+      await update();
+      await tick();
+      expect(usage).toHaveBeenCalledTimes(2);
+      deskWorks = false;
+      helperWorks = true;
+      await update();
+      await tick();
+      expect(usage).toHaveBeenCalledTimes(3);
+      helperWorks = false;
+      await update();
+      expect(usage).toHaveBeenCalledTimes(4);
+      await tick();
+      expect(usage).toHaveBeenCalledTimes(4);
+      endedAt = 200;
+      await update();
+      expect(usage).toHaveBeenCalledTimes(5);
+      await tick();
+      expect(usage).toHaveBeenCalledTimes(5);
+    } finally {
+      view.unmount();
+      vi.useRealTimers();
+    }
+  });
+
   it("keeps usage on refresh failure and shares the same snapshot between the rail and sheet", async () => {
     const user = userEvent.setup();
     fake.client.desks.subagents.mockResolvedValue({

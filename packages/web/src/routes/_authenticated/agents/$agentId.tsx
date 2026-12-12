@@ -28,6 +28,6 @@ function AgentRoute() {
       isRetrying={agent.isFetching}
     />
   ) : (
-    <AgentPage agent={agent.data} subagent={subagent} />
+    <AgentPage key={agentId} agent={agent.data} subagent={subagent} />
   );
 }
