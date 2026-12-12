@@ -9,6 +9,7 @@ import { memoryRouter } from "@/server/endpoints/memory.router";
 import { messagesRouter } from "@/server/endpoints/messages.router";
 import { modelConnectionsRouter } from "@/server/endpoints/modelConnections.router";
 import { modelPoolsRouter } from "@/server/endpoints/modelPools.router";
+import { monitoringRouter } from "@/server/endpoints/monitoring.router";
 import {
   authenticatedProcedure,
   commonProcedure,
@@ -37,6 +38,7 @@ export const appRouter = {
   scopes: scopesRouter,
   agents: agentsRouter,
   messages: messagesRouter,
+  monitoring: monitoringRouter,
   memory: memoryRouter,
   skills: skillsRouter,
   secrets: secretsRouter,

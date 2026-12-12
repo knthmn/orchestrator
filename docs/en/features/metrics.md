@@ -5,7 +5,7 @@ description: "Recorded machine and token metrics, retention, missing data and re
 
 # Metrics history
 
-The server records machine and model-result metrics in PostgreSQL. Collection does not start agent machines. This provides storage and an internal query interface; graphs and public query endpoints are separate features.
+The server records machine and model-result metrics in PostgreSQL. Collection does not start agent machines. [Monitoring](monitoring.md) graphs this history.
 
 ## Measurements
 

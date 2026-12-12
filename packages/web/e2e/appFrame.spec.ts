@@ -97,6 +97,7 @@ test.describe("App frame", () => {
       "Skills",
       "Memory",
       "Triggers",
+      "Monitoring",
       "Settings",
     ]) {
       await page.keyboard.press("Tab");
@@ -128,6 +129,7 @@ test.describe("App frame", () => {
         "Skills",
         "Memory",
         "Triggers",
+        "Monitoring",
       ]) {
         await page.keyboard.press("Tab");
         await expect(mainNav(page).getByRole("link", { name })).toBeFocused();

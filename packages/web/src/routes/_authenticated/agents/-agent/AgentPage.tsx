@@ -64,6 +64,7 @@ import { authClient } from "@/lib/authClient";
 import { orpc } from "@/lib/orpc";
 
 import { AgentDialog } from "./AgentDialog";
+import { AgentMetricFacts } from "./AgentMetricFacts";
 import { ResetMachineDialog } from "./ResetMachineDialog";
 
 export function AgentPage({
@@ -288,6 +289,7 @@ export function AgentPage({
               <RelativeTime date={activity.lastRunEndedAt} />
             )}
           </Fact>
+          <AgentMetricFacts agentId={agent.id} />
           <Fact label={t`Kind`}>{kindLabels[agent.kind].label}</Fact>
           <Fact label={t`Tags`}>
             {agent.tags.length === 0
