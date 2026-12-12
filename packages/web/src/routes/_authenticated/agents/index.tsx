@@ -29,6 +29,9 @@ function AgentsRoute() {
     <>
       <AgentsPage
         search={{
+          kind: search.kind,
+          tag: search.tag,
+          createdBy: search.createdBy,
           query: search.q ?? "",
           scope: search.scope,
           show: search.show ?? "active",
@@ -50,6 +53,9 @@ function AgentsRoute() {
             replace: true,
             search: {
               page: next.page,
+              kind: next.kind?.length ? next.kind : undefined,
+              tag: next.tag?.length ? next.tag : undefined,
+              createdBy: next.createdBy?.length ? next.createdBy : undefined,
               states: next.states.length === 0 ? undefined : next.states,
               last:
                 next.lastRun?.kind === "preset" ? next.lastRun.id : undefined,

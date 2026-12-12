@@ -47,7 +47,7 @@ export function AgentTable({
               secondary={row.agent.role || undefined}
               leading={
                 <AgentAvatar
-                  icon={row.agent.icon}
+                  kind={row.agent.kind}
                   color={row.scopeColor}
                   size={32}
                 />
@@ -68,7 +68,7 @@ export function AgentTable({
     {
       id: "scope",
       visibleFrom: "lg",
-      className: "w-32",
+      className: "w-28",
       header: t`Scope`,
       sortKey: "scope",
       cell: (row) => (
@@ -100,16 +100,48 @@ export function AgentTable({
     },
     {
       id: "state",
-      className: "w-40",
+      className: "w-40 @min-[60rem]:w-32",
       header: t`State`,
       sortKey: "state",
       keepOnMobile: true,
       cell: (row) => <StateCell row={row} />,
     },
     {
-      id: "pool",
+      id: "tags",
+      header: t`Tags`,
+      visibleFrom: "xl",
+      className: "w-24",
+      sortKey: "tags",
+      cell: ({ agent }) => (
+        <span className="block truncate text-xs" title={agent.tags.join(", ")}>
+          {agent.tags.join(", ") || "–"}
+        </span>
+      ),
+    },
+    {
+      id: "createdBy",
+      header: t`Created by`,
       visibleFrom: "xl",
       className: "w-28",
+      sortKey: "createdBy",
+      cell: ({ agent, creatorName }) =>
+        agent.createdByAgentId === null || creatorName === undefined ? (
+          "–"
+        ) : (
+          <Link
+            to="/agents/$agentId"
+            params={{ agentId: agent.createdByAgentId }}
+            title={creatorName}
+            className="block truncate hover:underline"
+          >
+            {creatorName}
+          </Link>
+        ),
+    },
+    {
+      id: "pool",
+      visibleFrom: "xl",
+      className: "w-20",
       header: t`Pool`,
       sortKey: "pool",
       cell: (row) => (
@@ -133,7 +165,7 @@ export function AgentTable({
     {
       id: "memory",
       visibleFrom: "xl",
-      className: "w-28",
+      className: "w-24",
       header: t`Memory`,
       sortKey: "memory",
       align: "end",

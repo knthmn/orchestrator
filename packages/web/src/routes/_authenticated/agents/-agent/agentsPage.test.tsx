@@ -77,7 +77,13 @@ const agent = (
 });
 
 const lead = agent(1, "Lead", { managesScope: true, poolId: POOL_IDS.large });
-const web = agent(2, "Web", { scopeId: TEAM, poolId: POOL_IDS.small });
+const web = agent(2, "Web", {
+  scopeId: TEAM,
+  poolId: POOL_IDS.small,
+  createdByAgentId: lead.id,
+  kind: "build",
+  tags: ["project:atlas", "team:web"],
+});
 const notes = agent(3, "Notes", { scopeId: TEAM });
 const old = agent(4, "Old", { archivedAt: new Date("2026-11-01T00:00:00Z") });
 
@@ -261,6 +267,24 @@ describe("AgentsPage", () => {
       expect(await rows()).toHaveLength(1);
     }, WAIT_MS);
     expect((await rows())[0]).toHaveTextContent("Web");
+  });
+
+  it("searches tag text and filters by current tag, kind and creator", async () => {
+    renderPage({
+      query: "ATLAS",
+      tag: ["team:web"],
+      kind: ["build"],
+      createdBy: [lead.id],
+    });
+    const visible = await rows();
+    expect(visible).toHaveLength(1);
+    const row = within(visible[0] as HTMLElement);
+    expect(row.getByRole("link", { name: "Web" })).toBeInTheDocument();
+    expect(row.getByRole("link", { name: "Lead" })).toHaveAttribute(
+      "href",
+      `#${lead.id}`,
+    );
+    expect(row.getByText("project:atlas, team:web")).toBeInTheDocument();
   });
 
   it("filters to a scope and the scopes below it", async () => {

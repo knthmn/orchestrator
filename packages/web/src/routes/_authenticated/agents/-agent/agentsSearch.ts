@@ -8,6 +8,8 @@ import {
 } from "@/components/ui/date-range-picker";
 import { AgentShow, AgentSortKey } from "@/definitions/agent.defn";
 
+import { AgentAnalyticsFilters } from "./agentAnalyticsFilters";
+
 const agentStateSchema = z.enum(["attention", "working", "failed", "idle"]);
 export type AgentStateFilter = z.infer<typeof agentStateSchema>;
 
@@ -16,6 +18,7 @@ export const agentsSearchSchema = listSearchSchema([
   firstSort,
   ...otherSorts,
 ]).extend({
+  ...AgentAnalyticsFilters.shape,
   scope: z.string().optional().catch(undefined),
   show: AgentShow.optional().catch(undefined),
   states: z.array(agentStateSchema).optional().catch(undefined),

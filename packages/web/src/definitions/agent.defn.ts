@@ -182,6 +182,8 @@ export const AgentSortKey = z.enum([
   "scope",
   "pool",
   "state",
+  "tags",
+  "createdBy",
   "lastRun",
   "memory",
   "cpu",

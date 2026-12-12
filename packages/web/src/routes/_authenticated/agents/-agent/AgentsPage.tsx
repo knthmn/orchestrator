@@ -4,6 +4,7 @@ import { AlertTriangleIcon, PlusIcon } from "lucide-react";
 import { useRef, useState } from "react";
 
 import { useAttention } from "@/components/agent-attention/useAttention";
+import { useAgentKindLabels } from "@/components/agent/agentKindLabels";
 import { TableFooter } from "@/components/page/DataTable";
 import { clampPage } from "@/components/page/listSearch";
 import {
@@ -25,10 +26,11 @@ import {
   MultiSelect,
   SearchableSelect,
 } from "@/components/ui/searchable-select";
-import type { AgentShow } from "@/definitions/agent.defn";
+import { AgentKind, type AgentShow } from "@/definitions/agent.defn";
 import { usePoolNames } from "@/hooks/usePoolNames";
 import { orpc } from "@/lib/orpc";
 
+import type { AnalyticsSelections } from "./agentAnalyticsFilters";
 import {
   agentRows,
   type AgentRow,
@@ -43,7 +45,7 @@ import { AgentTable } from "./AgentTable";
 const PAGE_SIZE = 25;
 const getId = (row: AgentRow) => row.agent.id;
 
-export type AgentsSearch = {
+export type AgentsSearch = AnalyticsSelections & {
   query: string;
   scope: string | undefined;
   show: AgentShow;
@@ -63,6 +65,7 @@ export function AgentsPage({
   onCreate: () => void;
 }) {
   const { t, i18n } = useLingui();
+  const kindLabels = useAgentKindLabels();
   const tableRef = useRef<HTMLTableElement>(null);
   const list = useQuery({
     ...orpc.agents.list.queryOptions(),
@@ -91,6 +94,9 @@ export function AgentsPage({
   const orderKey = JSON.stringify([search, revision, ready]);
   const sort = search.sort ?? { key: "lastRun", direction: "desc" };
   const base = filterRows(allRows, {
+    kind: search.kind,
+    tag: search.tag,
+    createdBy: search.createdBy,
     query: search.query,
     scopeId,
     show: search.show,
@@ -157,6 +163,13 @@ export function AgentsPage({
         : row.work === state.value,
     ).length,
   }));
+  const tagCounts = new Map<string, number>();
+  const creatorIds = new Set<string>();
+  for (const { agent } of allRows) {
+    for (const tag of agent.tags)
+      tagCounts.set(tag, (tagCounts.get(tag) ?? 0) + 1);
+    if (agent.createdByAgentId !== null) creatorIds.add(agent.createdByAgentId);
+  }
   const needs = states[0]?.count ?? 0;
   const dependencyError = scopes.isError || pools.isError || attention.isError;
 
@@ -176,7 +189,7 @@ export function AgentsPage({
         <ListSearch
           value={search.query}
           label={t`Search agents`}
-          placeholder={t`Search name or role`}
+          placeholder={t`Search name, role or tag`}
           onChange={(query) => {
             change({ query });
           }}
@@ -199,6 +212,46 @@ export function AgentsPage({
                 ["attention", "working", "failed", "idle"].includes(value),
               ),
             });
+          }}
+        />
+        <MultiSelect
+          label={t`Kind`}
+          options={AgentKind.options.map((kind) => ({
+            value: kind,
+            label: kindLabels[kind].label,
+            description: kindLabels[kind].meaning,
+          }))}
+          value={search.kind ?? []}
+          onValueChange={(values) => {
+            change({
+              kind: values.flatMap((value) => {
+                const parsed = AgentKind.safeParse(value);
+                return parsed.success ? [parsed.data] : [];
+              }),
+            });
+          }}
+        />
+        <MultiSelect
+          label={t`Tag`}
+          options={Array.from(tagCounts, ([tag, count]) => ({
+            value: tag,
+            label: tag,
+            count,
+          })).sort((a, b) => a.label.localeCompare(b.label, i18n.locale))}
+          value={search.tag ?? []}
+          onValueChange={(tag) => {
+            change({ tag });
+          }}
+        />
+        <MultiSelect
+          label={t`Created by`}
+          options={allRows
+            .filter(({ agent }) => creatorIds.has(agent.id))
+            .map(({ agent }) => ({ value: agent.id, label: agent.name }))
+            .sort((a, b) => a.label.localeCompare(b.label, i18n.locale))}
+          value={search.createdBy ?? []}
+          onValueChange={(createdBy) => {
+            change({ createdBy });
           }}
         />
         <DateRangePicker

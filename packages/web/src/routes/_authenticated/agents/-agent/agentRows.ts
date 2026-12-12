@@ -26,6 +26,7 @@ export type AgentRow = {
   scopeSlug: string;
   scopeColor: ScopeColor | undefined;
   poolName: string;
+  creatorName?: string | undefined;
   isDefault?: boolean;
   attention: AttentionEntryDto | undefined;
   work: WorkState;
@@ -47,6 +48,7 @@ export function agentRows(
   >,
   poolName: (poolId: string) => string | undefined = () => undefined,
 ): AgentRow[] {
+  const names = new Map(list.agents.map((agent) => [agent.id, agent.name]));
   const needs = new Map(attention.map((item) => [item.agentId, item]));
   const activity = new Map(list.activity.map((item) => [item.agentId, item]));
   const machines = new Map(list.machines.map((item) => [item.agentId, item]));
@@ -58,6 +60,10 @@ export function agentRows(
     const archived = agent.archivedAt !== null;
     return {
       agent,
+      creatorName:
+        agent.createdByAgentId === null
+          ? undefined
+          : names.get(agent.createdByAgentId),
       scopeName: scopes.get(agent.scopeId)?.name ?? "",
       scopeSlug: scopes.get(agent.scopeId)?.slug ?? "",
       scopeColor: scopes.get(agent.scopeId)?.color,
@@ -121,6 +127,8 @@ const FIRST_DIRECTION: Record<AgentSortKey, SortDirection> = {
   agent: "asc",
   scope: "asc",
   pool: "asc",
+  tags: "asc",
+  createdBy: "asc",
   state: "desc",
   lastRun: "desc",
   memory: "desc",
@@ -133,6 +141,10 @@ function sortValue(row: AgentRow, key: AgentSortKey): string | number | null {
       return row.agent.name;
     case "scope":
       return row.scopeName;
+    case "tags":
+      return row.agent.tags.length ? row.agent.tags.join(", ") : null;
+    case "createdBy":
+      return row.creatorName ?? null;
     case "pool":
       return row.poolName;
     case "state":

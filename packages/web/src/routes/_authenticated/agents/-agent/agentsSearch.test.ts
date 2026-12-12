@@ -6,6 +6,9 @@ describe("agents URL", () => {
   it("restores search, filters, sort and page", () => {
     const value = {
       q: "web",
+      kind: ["build"],
+      tag: ["project:atlas"],
+      createdBy: ["0ca815c6-7677-45e9-9ef6-a128ba2d2bd2"],
       scope: "team",
       show: "all",
       states: ["attention", "failed"],
