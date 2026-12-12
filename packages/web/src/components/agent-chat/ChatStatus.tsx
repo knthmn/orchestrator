@@ -61,7 +61,8 @@ export function ChatStatus({
           {failure.reason === "no_model" ? (
             transcript ? (
               <Trans>
-                No answer: the subagent’s model tier has no model. Choose one in{" "}
+                No answer: the subagent’s pool has no available model. Configure
+                it in{" "}
                 <Link to="/settings/models" className="underline">
                   Model providers
                 </Link>
@@ -69,7 +70,8 @@ export function ChatStatus({
               </Trans>
             ) : (
               <Trans>
-                No answer: the medium model tier has no model. Choose one in{" "}
+                No answer: the agent’s pool has no available model. Configure it
+                in{" "}
                 <Link to="/settings/models" className="underline">
                   Model providers
                 </Link>

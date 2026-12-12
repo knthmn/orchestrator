@@ -20,7 +20,7 @@ import {
   lastToolResult,
   lastUserText,
   startFakeEndpoint,
-  useEndpointAsMediumTier,
+  useEndpointAsPool,
 } from "@/server/testFakeEndpoint";
 import { rootDefaultAgent, useTestDependencies } from "@/server/testUtils";
 
@@ -48,7 +48,7 @@ describe("memory tools", () => {
         return `Done: ${asked}`;
       },
     });
-    await useEndpointAsMediumTier(getContainer().cradle, endpoint);
+    await useEndpointAsPool(getContainer().cradle, endpoint);
   });
 
   afterEach(async () => {
@@ -100,7 +100,6 @@ describe("memory tools", () => {
         name,
         role: "",
         instructions: "",
-        tier: "medium",
         ...(scopeId === undefined ? {} : { scopeId }),
       })
     )._unsafeUnwrap();

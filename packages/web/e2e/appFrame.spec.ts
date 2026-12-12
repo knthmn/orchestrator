@@ -239,9 +239,9 @@ test.describe("App frame", () => {
     ).toBeVisible();
     await expect(page).toHaveURL(/\/signin\?redirectUrl=settings%2Fmodels$/);
 
-    await page.goto("/settings/models?tab=tiers#small");
+    await page.goto("/settings/models?tab=pools#default");
     await expect(page).toHaveURL(
-      /\/signin\?redirectUrl=settings%2Fmodels%3Ftab%3Dtiers%23small$/,
+      /\/signin\?redirectUrl=settings%2Fmodels%3Ftab%3Dpools%23default$/,
     );
   });
 

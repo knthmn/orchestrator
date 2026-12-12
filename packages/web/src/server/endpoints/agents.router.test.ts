@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+
 import { call } from "@orpc/server";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -35,7 +37,7 @@ describe("agents router", () => {
   it("creates, lists, updates, archives and revives agents", async () => {
     const created = await call(
       router.create,
-      { name: "Web Dev", role: "Builds", instructions: "", tier: "small" },
+      { name: "Web Dev", role: "Builds", instructions: "" },
       context(),
     );
     const updated = await call(
@@ -71,7 +73,7 @@ describe("agents router", () => {
     const { cradle } = getContainer();
     const busy = await call(
       router.create,
-      { name: "Busy", role: "", instructions: "", tier: "small" },
+      { name: "Busy", role: "", instructions: "" },
       context(),
     );
     (cradle.runner as TestLocalRunner).statuses.set(busy.id, {
@@ -103,7 +105,7 @@ describe("agents router", () => {
   it("reports a taken name and refuses to archive a default agent", async () => {
     await call(
       router.create,
-      { name: "Twin", role: "", instructions: "", tier: "medium" },
+      { name: "Twin", role: "", instructions: "" },
       context(),
     );
     const lead = await rootDefaultAgent(getContainer().cradle);
@@ -111,7 +113,7 @@ describe("agents router", () => {
     await expect(
       call(
         router.create,
-        { name: "twin", role: "", instructions: "", tier: "medium" },
+        { name: "twin", role: "", instructions: "" },
         context(),
       ),
     ).rejects.toMatchObject({ code: "NAME_TAKEN" });
@@ -121,6 +123,36 @@ describe("agents router", () => {
       code: "AGENT_IS_DEFAULT",
       data: { scope: "Organization" },
     });
+    await getContainer().cradle.agentSessions.close();
+    await getContainer().cradle.durableStorage.close();
+  });
+
+  it("returns 404 for a missing pool without changing existing agents", async () => {
+    const existing = await call(
+      router.create,
+      { name: "Pool owner", role: "", instructions: "" },
+      context(),
+    );
+    const poolId = randomUUID();
+    const before = await call(router.list, undefined, context());
+
+    await expect(
+      call(
+        router.create,
+        { name: "Missing pool", role: "", instructions: "", poolId },
+        context(),
+      ),
+    ).rejects.toMatchObject({ code: "POOL_NOT_FOUND", status: 404 });
+    await expect(
+      call(
+        router.update,
+        { agentId: existing.id, name: "Changed", poolId },
+        context(),
+      ),
+    ).rejects.toMatchObject({ code: "POOL_NOT_FOUND", status: 404 });
+
+    const after = await call(router.list, undefined, context());
+    expect(after.agents).toEqual(before.agents);
     await getContainer().cradle.agentSessions.close();
     await getContainer().cradle.durableStorage.close();
   });

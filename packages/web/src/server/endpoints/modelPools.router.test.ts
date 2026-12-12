@@ -1,0 +1,499 @@
+import { call } from "@orpc/server";
+import { eq } from "drizzle-orm";
+import { afterAll, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+
+import type {
+  EndpointModel,
+  ModelConnectionId,
+} from "@/definitions/modelConnection.defn";
+import {
+  ModelPoolSaveInput,
+  type PoolEntry,
+} from "@/definitions/modelPool.defn";
+import type { Cradle } from "@/server/cradle";
+import {
+  modelConnectionTable,
+  modelPoolPickTable,
+  modelPoolTable,
+} from "@/server/database/models.schema";
+import { modelPoolsRouter as router } from "@/server/endpoints/modelPools.router";
+import { poolModel } from "@/server/models/pools";
+import { startFakeEndpoint } from "@/server/testFakeEndpoint";
+import { useTestDependencies } from "@/server/testUtils";
+
+const WORK: ModelConnectionId = "conn-work00000000";
+const LOCAL: ModelConnectionId = "conn-local0000000";
+const SPARE: ModelConnectionId = "conn-spare0000000";
+
+const llama: EndpointModel = {
+  id: "llama",
+  name: "Llama",
+  contextWindow: 32_768,
+  maxTokens: 4096,
+  images: false,
+  reasoning: false,
+};
+const qwen: EndpointModel = { ...llama, id: "qwen", name: "Qwen" };
+
+const sonnet: PoolEntry = {
+  target: { kind: "connection", connectionId: WORK },
+  modelId: "claude-sonnet-5-5",
+  thinkingLevel: "high",
+};
+const local: PoolEntry = {
+  target: { kind: "connection", connectionId: LOCAL },
+  modelId: "qwen",
+  thinkingLevel: "off",
+};
+const anyEndpoint: PoolEntry = {
+  target: { kind: "supplier", supplier: "endpoint" },
+  modelId: "qwen",
+  thinkingLevel: "off",
+};
+
+describe("modelPools router", () => {
+  const { getContainer, nukeAppState } = useTestDependencies();
+
+  const context = () => {
+    const container = getContainer();
+    const cradle = new Proxy({} as Cradle, {
+      get: (_target, name: keyof Cradle) =>
+        name === "auth"
+          ? {
+              api: {
+                getSession: () =>
+                  Promise.resolve({
+                    user: { id: "user-1" },
+                    session: { id: "session-1" },
+                  }),
+              },
+            }
+          : container.resolve(name),
+    });
+    return { context: { headers: new Headers(), cradle } };
+  };
+
+  const list = () => call(router.list, undefined, context());
+  const create = (input: ModelPoolSaveInput) =>
+    call(router.create, input, context());
+  const update = (id: string, input: ModelPoolSaveInput) =>
+    call(router.update, { id, ...input }, context());
+  const poolNamed = async (name: string) => {
+    const pool = (await list()).pools.find((item) => item.name === name);
+    if (pool === undefined) throw new Error(`No pool ${name}`);
+    return pool;
+  };
+
+  afterAll(async () => {
+    await getContainer().cradle.agentSessions.close();
+    await getContainer().cradle.durableStorage.close();
+  });
+
+  beforeEach(async () => {
+    await nukeAppState();
+    await getContainer()
+      .resolve("database")
+      .insert(modelConnectionTable)
+      .values([
+        { id: WORK, kind: "anthropic", name: "Work" },
+        {
+          id: LOCAL,
+          kind: "endpoint",
+          name: "Local",
+          baseUrl: "http://127.0.0.1:9/v1",
+          models: [llama, qwen],
+        },
+        {
+          id: SPARE,
+          kind: "endpoint",
+          name: "Spare",
+          baseUrl: "http://127.0.0.1:9/v1",
+          models: [qwen],
+        },
+      ]);
+    await getContainer().resolve("modelProviders").reload();
+    await getContainer().resolve("modelPools").reload();
+  });
+
+  it("starts with an empty default pool", async () => {
+    await expect(list()).resolves.toEqual({
+      pools: [
+        {
+          id: expect.any(String) as unknown,
+          name: "Default",
+          isDefault: true,
+          entries: [],
+          available: false,
+          agentCount: 0,
+        },
+      ],
+    });
+  });
+
+  it("saves and renames the initial empty default pool", async () => {
+    const initial = await poolNamed("Default");
+
+    await update(initial.id, { name: "Default", entries: [] });
+    await update(initial.id, { name: "Primary", entries: [] });
+
+    await expect(poolNamed("Primary")).resolves.toMatchObject({
+      id: initial.id,
+      isDefault: true,
+      entries: [],
+      available: false,
+    });
+  });
+
+  it("creates, renames and clears an empty pool", async () => {
+    await create({ name: "Empty", entries: [] });
+    const empty = await poolNamed("Empty");
+    expect(empty).toMatchObject({ entries: [], available: false });
+
+    await update(empty.id, { name: "Renamed", entries: [] });
+    await expect(poolNamed("Renamed")).resolves.toMatchObject({
+      id: empty.id,
+      entries: [],
+      available: false,
+    });
+
+    await update(empty.id, { name: "Renamed", entries: [local] });
+    await update(empty.id, { name: "Renamed", entries: [] });
+    await expect(poolNamed("Renamed")).resolves.toMatchObject({
+      id: empty.id,
+      entries: [],
+      available: false,
+    });
+  });
+
+  it("reports a missing pool for updates, default changes and removal", async () => {
+    const id = "00000000-0000-4000-8000-000000000099";
+    await expect(
+      update(id, { name: "Missing", entries: [local] }),
+    ).rejects.toMatchObject({ code: "POOL_NOT_FOUND" });
+    await expect(
+      call(router.makeDefault, { id }, context()),
+    ).rejects.toMatchObject({ code: "POOL_NOT_FOUND" });
+    await expect(call(router.remove, { id }, context())).rejects.toMatchObject({
+      code: "POOL_NOT_FOUND",
+    });
+  });
+
+  it("keeps the entries of a pool", async () => {
+    await create({ name: "Strong", entries: [local, sonnet, anyEndpoint] });
+    await getContainer().resolve("modelPools").reload();
+
+    await expect(poolNamed("Strong")).resolves.toMatchObject({
+      isDefault: false,
+      entries: [local, sonnet, anyEndpoint],
+      available: true,
+    });
+  });
+
+  it("renames a pool and keeps its agents on it", async () => {
+    await create({ name: "Strong", entries: [local] });
+    const pool = await poolNamed("Strong");
+    const agent = (
+      await getContainer()
+        .resolve("agents")
+        .create({ name: "Dev", role: "", instructions: "", poolId: pool.id })
+    )._unsafeUnwrap();
+
+    await update(pool.id, { name: "Stronger", entries: [sonnet] });
+
+    const after = (
+      await getContainer().resolve("agents").get(agent.id)
+    )._unsafeUnwrap();
+    expect(after.poolId).toBe(pool.id);
+    await expect(poolNamed("Stronger")).resolves.toMatchObject({
+      agentCount: 1,
+      entries: [sonnet],
+    });
+  });
+
+  it("looks up Unicode names using database case folding", async () => {
+    await create({ name: "İ", entries: [] });
+    await create({ name: "Équipe", entries: [] });
+    const pools = getContainer().resolve("modelPools");
+    const dotted = await poolNamed("İ");
+    const accented = await poolNamed("Équipe");
+
+    await expect(pools.findByName("İ")).resolves.toMatchObject({
+      id: dotted.id,
+    });
+    await expect(pools.findByName(" ÉQUIPE ")).resolves.toMatchObject({
+      id: accented.id,
+    });
+  });
+
+  it("refuses a name that another pool has, ignoring case", async () => {
+    await create({ name: "Strong", entries: [local] });
+
+    await expect(
+      create({ name: "strong", entries: [sonnet] }),
+    ).rejects.toMatchObject({ code: "NAME_TAKEN" });
+  });
+
+  it("refuses an unknown model and an unsupported thinking level", async () => {
+    await expect(
+      create({ name: "A", entries: [{ ...local, modelId: "missing" }] }),
+    ).rejects.toMatchObject({ code: "MODEL_NOT_FOUND" });
+    await expect(
+      create({
+        name: "B",
+        entries: [
+          {
+            ...local,
+            target: { kind: "connection", connectionId: "conn-gone00000000" },
+          },
+        ],
+      }),
+    ).rejects.toMatchObject({ code: "MODEL_NOT_FOUND" });
+    await expect(
+      create({
+        name: "C",
+        entries: [
+          {
+            ...anyEndpoint,
+            target: { kind: "supplier", supplier: "openai" },
+          },
+        ],
+      }),
+    ).rejects.toMatchObject({ code: "MODEL_NOT_FOUND" });
+    await expect(
+      create({ name: "D", entries: [{ ...local, thinkingLevel: "high" }] }),
+    ).rejects.toMatchObject({ code: "UNSUPPORTED_THINKING_LEVEL" });
+  });
+
+  it("accepts empty pools and rejects too many entries or invalid names", () => {
+    expect(
+      ModelPoolSaveInput.safeParse({ name: "A", entries: [] }).success,
+    ).toBe(true);
+    expect(
+      ModelPoolSaveInput.safeParse({ name: "A".repeat(41), entries: [] })
+        .success,
+    ).toBe(false);
+    expect(
+      ModelPoolSaveInput.safeParse({
+        name: "A",
+        entries: Array.from({ length: 11 }, () => local),
+      }).success,
+    ).toBe(false);
+    expect(
+      ModelPoolSaveInput.safeParse({ name: " ", entries: [local] }).success,
+    ).toBe(false);
+  });
+
+  it("makes another pool the default", async () => {
+    await create({ name: "Strong", entries: [local] });
+    const strong = await poolNamed("Strong");
+
+    await call(router.makeDefault, { id: strong.id }, context());
+
+    await expect(list()).resolves.toMatchObject({
+      pools: [
+        { name: "Default", isDefault: false },
+        { name: "Strong", isDefault: true },
+      ],
+    });
+  });
+
+  it("refuses to delete the default pool or a pool that agents use", async () => {
+    const fallback = await poolNamed("Default");
+    await create({ name: "Strong", entries: [local] });
+    const strong = await poolNamed("Strong");
+    await getContainer()
+      .resolve("agents")
+      .create({ name: "Dev", role: "", instructions: "", poolId: strong.id });
+
+    await expect(
+      call(router.remove, { id: fallback.id }, context()),
+    ).rejects.toMatchObject({ code: "POOL_IS_DEFAULT" });
+    await expect(
+      call(router.remove, { id: strong.id }, context()),
+    ).rejects.toMatchObject({ code: "POOL_IN_USE", data: { agents: 1 } });
+
+    await create({ name: "Spare", entries: [local] });
+    const spare = await poolNamed("Spare");
+    await call(router.remove, { id: spare.id }, context());
+    expect((await list()).pools.map((pool) => pool.name)).toEqual([
+      "Default",
+      "Strong",
+    ]);
+  });
+
+  it("drops the entries of a removed connection and keeps supplier entries working", async () => {
+    await create({ name: "Strong", entries: [local, anyEndpoint, sonnet] });
+    const pool = await poolNamed("Strong");
+
+    await getContainer().resolve("modelProviders").remove(LOCAL);
+
+    await expect(poolNamed("Strong")).resolves.toMatchObject({
+      entries: [anyEndpoint, sonnet],
+    });
+    const models = await getContainer().resolve("modelPools").models();
+    const { provider, modelId } = poolModel(pool.id);
+    expect(models.getModel(provider, modelId)).toMatchObject({
+      api: "openai-completions",
+      provider: "pool",
+      id: pool.id,
+    });
+  });
+
+  it("does not let a stale prune overwrite a concurrent pool edit", async () => {
+    await create({ name: "Changing", entries: [local, anyEndpoint] });
+    const pool = await poolNamed("Changing");
+    const database = getContainer().resolve("database");
+    await database
+      .delete(modelConnectionTable)
+      .where(eq(modelConnectionTable.id, LOCAL));
+
+    const pruning = Promise.withResolvers<undefined>();
+    const edited = Promise.withResolvers<undefined>();
+    const release = Promise.withResolvers<undefined>();
+    const client = database.$client as unknown as {
+      query: (...args: unknown[]) => Promise<unknown>;
+    };
+    const query = client.query.bind(client);
+    let held = false;
+    const intercept = vi
+      .spyOn(client, "query")
+      .mockImplementation((...args) => {
+        const config = args[0];
+        const text =
+          typeof config === "string"
+            ? config
+            : config !== null &&
+                typeof config === "object" &&
+                "text" in config &&
+                typeof config.text === "string"
+              ? config.text
+              : "";
+        const run = () => query(...args);
+        if (!held && text.startsWith('update "model_pool" set "entries"')) {
+          held = true;
+          pruning.resolve(undefined);
+          return release.promise.then(run);
+        }
+        const result = run();
+        if (text.startsWith('update "model_pool" set "name"')) {
+          void result.then(() => {
+            edited.resolve(undefined);
+          }, edited.reject);
+        }
+        return result;
+      });
+    const reload = getContainer().resolve("modelPools").reload();
+    let saving: ReturnType<typeof update> | undefined;
+    try {
+      await pruning.promise;
+      saving = update(pool.id, { name: "Replacement", entries: [sonnet] });
+      await edited.promise;
+      release.resolve(undefined);
+      await Promise.all([reload, saving]);
+    } finally {
+      release.resolve(undefined);
+      await Promise.allSettled([reload, saving]);
+      intercept.mockRestore();
+    }
+
+    const [stored] = await database
+      .select()
+      .from(modelPoolTable)
+      .where(eq(modelPoolTable.id, pool.id));
+    expect(stored).toMatchObject({ name: "Replacement", entries: [sonnet] });
+    await expect(poolNamed("Replacement")).resolves.toMatchObject({
+      entries: [sonnet],
+      available: true,
+    });
+  });
+
+  it("keeps a pool with no entries left and marks it unavailable", async () => {
+    await create({ name: "Local only", entries: [local] });
+
+    await getContainer().resolve("modelProviders").remove(LOCAL);
+
+    await expect(poolNamed("Local only")).resolves.toMatchObject({
+      entries: [],
+      available: false,
+    });
+  });
+
+  it("applies a change to the next request on the same models", async () => {
+    await create({ name: "Strong", entries: [sonnet] });
+    const pool = await poolNamed("Strong");
+    const models = await getContainer().resolve("modelPools").models();
+    const { provider, modelId } = poolModel(pool.id);
+    expect(models.getModel(provider, modelId)).toMatchObject({
+      api: "claude-code-stream-json",
+    });
+
+    await update(pool.id, { name: "Strong", entries: [local] });
+
+    expect(models.getModel(provider, modelId)).toMatchObject({
+      api: "openai-completions",
+    });
+  });
+
+  it("keeps a session's pick in the database across requests and moves", async () => {
+    const one = await startFakeEndpoint({ answer: () => "one" });
+    const two = await startFakeEndpoint({ answer: () => "two" });
+    try {
+      const providers = getContainer().resolve("modelProviders");
+      for (const [name, endpoint] of [
+        ["One", one],
+        ["Two", two],
+      ] as const) {
+        (
+          await providers.saveEndpoint({
+            name,
+            baseUrl: endpoint.baseUrl,
+            models: [qwen],
+          })
+        )._unsafeUnwrap();
+      }
+      await create({ name: "Spread", entries: [anyEndpoint] });
+      await create({ name: "Other", entries: [local] });
+      const spread = await poolNamed("Spread");
+      const other = await poolNamed("Other");
+      const models = await getContainer().resolve("modelPools").models();
+      const ask = async (poolId: string) => {
+        const { provider, modelId } = poolModel(poolId);
+        const model = models.getModel(provider, modelId);
+        if (model === undefined) throw new Error("model missing");
+        return models.completeSimple(
+          model,
+          { messages: [{ role: "user", content: "Hi", timestamp: 0 }] },
+          { sessionId: "session-1" },
+        );
+      };
+      const database = getContainer().resolve("database");
+      const stored = async () =>
+        (
+          await database
+            .select()
+            .from(modelPoolPickTable)
+            .where(eq(modelPoolPickTable.sessionKey, "session-1"))
+        )[0];
+
+      const first = await ask(spread.id);
+      const picked = await stored();
+      expect(picked?.poolId).toBe(spread.id);
+      for (let turn = 0; turn < 5; turn++) {
+        const next = await ask(spread.id);
+        expect(next.provider).toBe(first.provider);
+      }
+
+      await ask(other.id);
+      expect(await stored()).toMatchObject({
+        poolId: other.id,
+        connectionId: LOCAL,
+      });
+
+      await getContainer().resolve("modelProviders").remove(LOCAL);
+      expect(await stored()).toBeUndefined();
+    } finally {
+      await one.close();
+      await two.close();
+    }
+  });
+});

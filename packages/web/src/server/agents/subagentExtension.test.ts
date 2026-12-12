@@ -28,7 +28,7 @@ import {
   lastUserText,
   startFakeEndpoint,
   systemText,
-  useEndpointAsMediumTier,
+  useEndpointAsPool,
 } from "@/server/testFakeEndpoint";
 import {
   firstDeskUpdate,
@@ -88,12 +88,13 @@ describe("subagent tool", () => {
   const processes: ReturnType<typeof newAgentProcess>[] = [];
   let endpoint: FakeEndpoint;
   let smallEndpoint: FakeEndpoint;
+  let smallPoolId: string;
 
   beforeAll(async () => {
     endpoint = await startFakeEndpoint({ answer });
     smallEndpoint = await startFakeEndpoint({ answer });
-    await useEndpointAsMediumTier(getContainer().cradle, endpoint);
-    await useEndpointAsMediumTier(
+    await useEndpointAsPool(getContainer().cradle, endpoint);
+    smallPoolId = await useEndpointAsPool(
       getContainer().cradle,
       smallEndpoint,
       "small",
@@ -164,7 +165,7 @@ describe("subagent tool", () => {
           action: "spawn",
           name: "reviewer",
           task: "review the code",
-          tier: "small",
+          pool: "small",
           tools: ["read"],
         },
       },
@@ -247,7 +248,10 @@ describe("subagent tool", () => {
 
   it("lists, stops, resumes and reads a subagent", async () => {
     const cradle = newProcess();
-    const lead = await rootDefaultAgent(cradle);
+    const seeded = await rootDefaultAgent(cradle);
+    const lead = (
+      await cradle.agents.update(seeded.id, { poolId: smallPoolId })
+    )._unsafeUnwrap();
     holding.add("long task");
     script.set("start", [
       {
@@ -273,6 +277,11 @@ describe("subagent tool", () => {
     await eventually(() => held.has("long task")).toBe(true);
     await ask(cradle, lead.id, "status");
     expect(toolResults.at(-1)).toContain('"status": "working"');
+    expect(toolResults.at(-1)).toContain('"pool": "small"');
+    expect(toolResults.at(-1)).not.toContain(lead.poolId);
+    expect(
+      (await cradle.desks.subagents(lead.id))._unsafeUnwrap()[0]?.poolId,
+    ).toBe(lead.poolId);
     await ask(cradle, lead.id, "halt");
     expect(toolResults.at(-1)).toContain("Stopped worker");
     await ask(cradle, lead.id, "again");
@@ -573,7 +582,6 @@ describe("subagent tool", () => {
         name: "Other",
         role: "",
         instructions: "",
-        tier: "medium",
       })
     )._unsafeUnwrap();
     script.set("delegate", [
@@ -715,7 +723,6 @@ describe("subagent tool", () => {
         name: "Worker",
         role: "",
         instructions: "",
-        tier: "medium",
       })
     )._unsafeUnwrap();
     holding.add("endless");

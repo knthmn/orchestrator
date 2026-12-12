@@ -30,7 +30,7 @@ export function RemoveConnectionDialog({
       onSuccess: (data) => {
         queryClient.setQueryData(orpc.modelConnections.list.queryKey(), data);
         void queryClient.invalidateQueries({
-          queryKey: orpc.modelTiers.list.queryKey(),
+          queryKey: orpc.modelPools.list.queryKey(),
         });
         onRemoved(name);
       },
@@ -51,9 +51,9 @@ export function RemoveConnectionDialog({
           </AlertDialogTitle>
           <AlertDialogDescription>
             <Trans>
-              The server deletes the connection and its stored credentials.
-              Agents can no longer use its models, and model tiers that use it
-              lose their model.
+              The server deletes the connection and its stored credentials. Pool
+              entries that name this connection are removed. Supplier entries
+              remain and can use other connections from that supplier.
             </Trans>
           </AlertDialogDescription>
         </AlertDialogHeader>

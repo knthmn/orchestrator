@@ -90,8 +90,9 @@ describe("TriggerService", () => {
         name,
         role: "",
         instructions: "",
-        tier: "medium",
         deskSessionId: randomUUID(),
+
+        poolId: await getContainer().cradle.modelPools.defaultPoolId(),
         scopeId: scopeId ?? (await getContainer().cradle.scopes.root()).id,
         archivedAt: archived ? new Date() : null,
       })

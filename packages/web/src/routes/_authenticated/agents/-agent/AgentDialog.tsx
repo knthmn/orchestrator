@@ -1,5 +1,5 @@
 import { Trans, useLingui } from "@lingui/react/macro";
-import { isDefinedError } from "@orpc/client";
+import { isDefinedError, ORPCError } from "@orpc/client";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState } from "react";
 
@@ -28,8 +28,7 @@ import {
   type AgentDto,
   ViewLevel,
 } from "@/definitions/agent.defn";
-import { ModelTierName } from "@/definitions/modelTier.defn";
-import { useTierLabels } from "@/hooks/useTierLabels";
+import { usePoolNames } from "@/hooks/usePoolNames";
 import { useViewLevelLabels } from "@/hooks/useViewLevelLabels";
 import { orpc } from "@/lib/orpc";
 import { scopeOptionLabel, scopeTree } from "@/lib/scopeTree";
@@ -38,7 +37,7 @@ type Draft = {
   name: string;
   role: string;
   instructions: string;
-  tier: ModelTierName;
+  poolId: string;
   viewLevel: ViewLevel;
   scopeId: string;
 };
@@ -57,14 +56,14 @@ export function AgentDialog({
   onSaved?: (agent: AgentDto) => void;
 }) {
   const { t, i18n } = useLingui();
-  const { tierName } = useTierLabels();
+  const { pools, query: poolsQuery } = usePoolNames();
   const viewLevelName = useViewLevelLabels();
   const queryClient = useQueryClient();
   const [draft, setDraft] = useState<Draft>(() => ({
     name: agent?.name ?? "",
     role: agent?.role ?? "",
     instructions: agent?.instructions ?? "",
-    tier: agent?.tier ?? "medium",
+    poolId: agent?.poolId ?? "",
     viewLevel: agent?.viewLevel ?? "team",
     scopeId: agent?.scopeId ?? "",
   }));
@@ -75,17 +74,20 @@ export function AgentDialog({
   const scopeNodes = scopeTree(scopes.data?.scopes ?? []);
   const scopeId =
     draft.scopeId === "" ? scopeNodes[0]?.scope.id : draft.scopeId;
+  const poolId = draft.poolId || pools.find((pool) => pool.isDefault)?.id || "";
   const [errors, setErrors] = useState<FieldErrors>({});
   const nameInput = useRef<HTMLInputElement>(null);
   const roleInput = useRef<HTMLInputElement>(null);
   const instructionsInput = useRef<HTMLTextAreaElement>(null);
+  const poolField = useRef<HTMLDivElement>(null);
   const ids = {
     name: useId(),
     nameError: useId(),
     role: useId(),
     roleError: useId(),
     roleHint: useId(),
-    tier: useId(),
+    pool: useId(),
+    poolError: useId(),
     viewLevel: useId(),
     viewLevelHint: useId(),
     scope: useId(),
@@ -96,11 +98,27 @@ export function AgentDialog({
 
   const onSuccess = async (saved: AgentDto) => {
     await queryClient.invalidateQueries({ queryKey: orpc.agents.key() });
+    void queryClient.invalidateQueries({
+      queryKey: orpc.modelPools.list.queryKey(),
+    });
     onSaved?.(saved);
     onClose();
   };
-  const create = useMutation(orpc.agents.create.mutationOptions({ onSuccess }));
-  const update = useMutation(orpc.agents.update.mutationOptions({ onSuccess }));
+  const onError = (error: unknown) => {
+    if (
+      error instanceof ORPCError &&
+      error.defined &&
+      error.code === "POOL_NOT_FOUND"
+    ) {
+      void queryClient.invalidateQueries({ queryKey: orpc.modelPools.key() });
+    }
+  };
+  const create = useMutation(
+    orpc.agents.create.mutationOptions({ onSuccess, onError }),
+  );
+  const update = useMutation(
+    orpc.agents.update.mutationOptions({ onSuccess, onError }),
+  );
   const save = agent === undefined ? create : update;
 
   const nameTaken =
@@ -112,14 +130,20 @@ export function AgentDialog({
     (nameTaken
       ? t`Another agent already has this name. Choose another name.`
       : undefined);
+  const poolMissing =
+    save.isError &&
+    isDefinedError(save.error) &&
+    save.error.code === "POOL_NOT_FOUND";
   const otherError =
-    save.isError && !nameTaken
+    save.isError && !nameTaken && !poolMissing
       ? t`The agent could not be saved. Try again.`
       : undefined;
 
   useEffect(() => {
     if (nameTaken) nameInput.current?.focus();
-  }, [nameTaken]);
+    else if (poolMissing)
+      poolField.current?.querySelector<HTMLButtonElement>("button")?.focus();
+  }, [nameTaken, poolMissing]);
 
   const agentName = agent?.name ?? "";
   const formatNumber = (value: number) =>
@@ -165,9 +189,10 @@ export function AgentDialog({
       name,
       role,
       instructions: draft.instructions,
-      tier: draft.tier,
+      poolId: poolId || undefined,
       viewLevel: draft.viewLevel,
     };
+    if (save.isPending) return;
     if (agent === undefined) create.mutate({ ...values, scopeId });
     else update.mutate({ agentId: agent.id, ...values });
   };
@@ -299,21 +324,51 @@ export function AgentDialog({
               </FieldDescription>
             </Field>
           ) : null}
-          <Field>
-            <FieldLabel htmlFor={ids.tier}>
-              <Trans>Model tier</Trans>
+          <Field ref={poolField} data-invalid={poolMissing}>
+            <FieldLabel htmlFor={ids.pool}>
+              <Trans>Model pool</Trans>
             </FieldLabel>
             <OptionSelect
-              id={ids.tier}
-              value={draft.tier}
-              options={ModelTierName.options.map((tier) => ({
-                value: tier,
-                label: tierName(tier),
+              id={ids.pool}
+              value={poolId}
+              disabled={!poolsQuery.isSuccess}
+              aria-invalid={poolMissing}
+              aria-describedby={poolMissing ? ids.poolError : undefined}
+              options={pools.map((pool) => ({
+                value: pool.id,
+                label: pool.name,
               }))}
-              onValueChange={(tier) => {
-                setDraft({ ...draft, tier });
+              onValueChange={(value) => {
+                setDraft({ ...draft, poolId: value });
+                if (poolMissing) save.reset();
               }}
             />
+            {poolMissing ? (
+              <FieldError id={ids.poolError}>
+                <Trans>This pool no longer exists. Choose another pool.</Trans>
+              </FieldError>
+            ) : null}
+            {poolsQuery.isError ? (
+              <div
+                role="alert"
+                className="flex flex-wrap items-center gap-2 text-sm"
+              >
+                <p>
+                  <Trans>The pools could not be loaded.</Trans>
+                </p>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  isPending={poolsQuery.isFetching}
+                  onClick={() => {
+                    void poolsQuery.refetch();
+                  }}
+                >
+                  <Trans>Retry</Trans>
+                </Button>
+              </div>
+            ) : null}
           </Field>
           <Field>
             <FieldLabel htmlFor={ids.viewLevel}>

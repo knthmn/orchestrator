@@ -7,7 +7,7 @@ import {
   startFakeEndpoint,
   systemText,
 } from "../src/server/testFakeEndpoint";
-import { send, signIn, useEndpointAsMediumTier } from "./helpers/chat";
+import { send, signIn, useEndpointAsPool } from "./helpers/chat";
 
 const expect = test.expect;
 
@@ -106,7 +106,7 @@ test.describe("Agent page", () => {
         return `Echo: ${text}`;
       },
     });
-    await useEndpointAsMediumTier(browser, endpoint.baseUrl);
+    await useEndpointAsPool(browser, endpoint.baseUrl);
   });
 
   test.afterAll(async () => {

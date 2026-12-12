@@ -8,7 +8,7 @@ import { integrationsRouter } from "@/server/endpoints/integrations.router";
 import { memoryRouter } from "@/server/endpoints/memory.router";
 import { messagesRouter } from "@/server/endpoints/messages.router";
 import { modelConnectionsRouter } from "@/server/endpoints/modelConnections.router";
-import { modelTiersRouter } from "@/server/endpoints/modelTiers.router";
+import { modelPoolsRouter } from "@/server/endpoints/modelPools.router";
 import {
   authenticatedProcedure,
   commonProcedure,
@@ -30,7 +30,7 @@ export const appRouter = {
     )
     .handler(({ context }) => context.user),
   modelConnections: modelConnectionsRouter,
-  modelTiers: modelTiersRouter,
+  modelPools: modelPoolsRouter,
   agentSessions: agentSessionsRouter,
   desks: desksRouter,
   attachments: attachmentsRouter,

@@ -13,7 +13,6 @@ import { useTestDependencies } from "@/server/testUtils";
 const agentInput = {
   role: "",
   instructions: "",
-  tier: "medium",
 } as const;
 
 describe("SecretService", () => {
@@ -41,6 +40,7 @@ describe("SecretService", () => {
         address: randomUUID().replaceAll("-", "").slice(0, 8),
         name,
         deskSessionId: randomUUID(),
+        poolId: await getContainer().cradle.modelPools.defaultPoolId(),
         scopeId: scopeId ?? (await getContainer().cradle.scopes.root()).id,
         ...agentInput,
       })

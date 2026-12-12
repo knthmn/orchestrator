@@ -16,7 +16,7 @@ const fake = vi.hoisted(() => ({
       saveProviderKey: vi.fn(),
       test: vi.fn(),
     },
-    modelTiers: { list: vi.fn() },
+    modelPools: { list: vi.fn() },
   },
 }));
 

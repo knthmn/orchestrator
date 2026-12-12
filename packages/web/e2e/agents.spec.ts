@@ -5,7 +5,7 @@ import {
   lastUserText,
   startFakeEndpoint,
 } from "../src/server/testFakeEndpoint";
-import { send, signIn, useEndpointAsMediumTier } from "./helpers/chat";
+import { send, signIn, useEndpointAsPool } from "./helpers/chat";
 
 const expect = test.expect;
 
@@ -17,7 +17,7 @@ test.describe("Agents", () => {
       modelIds: ["echo"],
       answer: (body) => `Echo: ${lastUserText(body)}`,
     });
-    await useEndpointAsMediumTier(browser, endpoint.baseUrl);
+    await useEndpointAsPool(browser, endpoint.baseUrl);
   });
 
   test.afterAll(async () => {

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import type { AgentDto } from "@/definitions/agent.defn";
+import { POOL_IDS } from "@/testModelPools";
 
 import { type AgentRow, nextSort, sortRows, summarize } from "./agentRows";
 
@@ -9,7 +10,8 @@ const row = (
   machine: Partial<AgentRow["machine"]> = {},
   work: AgentRow["work"] = "idle",
 ): AgentRow => ({
-  agent: { id: name, name, tier: "medium" } as AgentDto,
+  agent: { id: name, name, poolId: POOL_IDS.medium } as AgentDto,
+  poolName: "Medium",
   scopeName: "",
   scopeSlug: "",
   attention: undefined,

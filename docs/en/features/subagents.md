@@ -8,7 +8,7 @@ order: 3
 
 Every agent has a `subagent` tool to hand work to an anonymous helper. Only the spawner can reach a subagent. The tool has these actions:
 
-- **spawn** starts a subagent with a name, a task, a model tier and a set of tools. The tier defaults to the agent's own. The tools are chosen from the agent's tools, all of them by default.
+- **spawn** starts a subagent with a name, a task, an optional model pool name and a set of tools. The pool defaults to the agent's own. The tools are chosen from the agent's tools, all of them by default.
 - **send** messages a subagent, to steer it while it works or to resume it when idle or stopped.
 - **stop** stops its current work and its own subagents.
 - **list** shows the spawner's subagents.
@@ -28,5 +28,5 @@ Every agent has a `subagent` tool to hand work to an anonymous helper. Only the 
 
 - The agent's chat shows each report as a message from the subagent.
 - A subagent's transcript loads its history like the desk: the newest 50 entries first, then more on scroll.
-- The agent page lists its subagents with who started each, its task, tier and status. The list is a side panel on wide screens, or behind the **Subagents** button.
+- The agent page lists its subagents with who started each, its task, pool and status. The list is a side panel on wide screens, or behind the **Subagents** button.
 - Opening a subagent shows its live, read-only transcript in place of the chat, with a Stop button while it works. The page URL names the open subagent (`?subagent=<id>`).

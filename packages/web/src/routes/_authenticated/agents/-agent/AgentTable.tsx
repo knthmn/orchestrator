@@ -10,7 +10,6 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import type { AgentSortKey } from "@/definitions/agent.defn";
-import { useTierLabels } from "@/hooks/useTierLabels";
 import { formatRelative } from "@/lib/relativeTime";
 
 import { type AgentRow, type AgentSort, plainPreview, GIB } from "./agentRows";
@@ -30,7 +29,7 @@ export function AgentTable({
   const columns: { key: AgentSortKey; label: string; className?: string }[] = [
     { key: "agent", label: t`Agent` },
     { key: "scope", label: t`Scope` },
-    { key: "tier", label: t`Tier` },
+    { key: "pool", label: t`Pool` },
     { key: "state", label: t`State` },
     { key: "lastRun", label: t`Last run` },
     { key: "memory", label: t`Memory`, className: "w-40" },
@@ -109,7 +108,6 @@ function SortHeader({
 
 function AgentTableRow({ row, now }: { row: AgentRow; now: number }) {
   const navigate = useNavigate();
-  const { tierName } = useTierLabels();
   const { agent, attention } = row;
   const archived = row.work === "archived";
   const preview =
@@ -168,7 +166,7 @@ function AgentTableRow({ row, now }: { row: AgentRow; now: number }) {
           </span>
         ) : null}
       </td>
-      <td className="px-3 py-2.5 whitespace-nowrap">{tierName(agent.tier)}</td>
+      <td className="px-3 py-2.5 whitespace-nowrap">{row.poolName || "—"}</td>
       <td className="px-3 py-2.5 whitespace-nowrap">
         <StateCell row={row} />
       </td>

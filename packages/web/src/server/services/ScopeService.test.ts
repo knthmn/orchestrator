@@ -56,9 +56,9 @@ describe("ScopeService", () => {
         name: randomUUID(),
         role: "",
         instructions: "",
-        tier: "medium",
         scopeId,
         deskSessionId: randomUUID(),
+        poolId: await getContainer().cradle.modelPools.defaultPoolId(),
         archivedAt: archived ? new Date() : null,
       });
     return id;
@@ -124,7 +124,6 @@ describe("ScopeService", () => {
       name: "Project Manager",
       role: "Manager",
       instructions: "",
-      tier: "large" as const,
       scopeId: scope.id,
     };
     const agent = (
@@ -163,7 +162,6 @@ describe("ScopeService", () => {
             name,
             role: "",
             instructions: "",
-            tier: "medium",
             scopeId: scope.id,
           },
           { default: true, actor },
@@ -229,7 +227,7 @@ describe("ScopeService", () => {
     const { agents } = newProcess();
     const root = await scopes().root();
     const scope = await newScope(root.id, "Ordered locks");
-    const input = { role: "", instructions: "", tier: "medium" as const };
+    const input = { role: "", instructions: "" };
     const caller = (
       await agents.create(
         { ...input, name: "Ordered caller", scopeId: root.id },

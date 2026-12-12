@@ -9,6 +9,7 @@ import { chooseOption, ComponentTestingProvider } from "@/components/testUtils";
 import type { AgentDto } from "@/definitions/agent.defn";
 import type { ScopeDto } from "@/definitions/scope.defn";
 import type { SecretDto } from "@/definitions/secret.defn";
+import { POOL_IDS } from "@/testModelPools";
 
 const fake = vi.hoisted(() => ({
   client: {
@@ -74,7 +75,7 @@ const lead: AgentDto = {
   name: "Lead",
   role: "",
   instructions: "",
-  tier: "medium",
+  poolId: POOL_IDS.medium,
   viewLevel: "team",
   scopeId: ROOT_ID,
   managesScope: true,

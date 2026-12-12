@@ -42,7 +42,7 @@ import {
 } from "@/server/database/durable.schema";
 import { assertValidOwner } from "@/server/machines/paths";
 import { AGENT_WORK_PATH } from "@/server/machines/Runner";
-import { tierModel } from "@/server/models/tiers";
+import { poolModel } from "@/server/models/pools";
 import type { DurableStorageOpenError } from "@/server/services/DurableStorageService";
 
 type Deps = Pick<
@@ -50,7 +50,7 @@ type Deps = Pick<
   | "database"
   | "logger"
   | "durableStorage"
-  | "modelTiers"
+  | "modelPools"
   | "runner"
   | "agentExtensions"
 >;
@@ -544,7 +544,7 @@ export class AgentSessionService {
       harness = await Harness.open(
         storage.value,
         {
-          models: await this.deps.modelTiers.models(),
+          models: await this.deps.modelPools.models(),
           registry: this.#registry,
           identity: { attribution: null },
           // Answer the messages queued behind a failed answer, as after a
@@ -562,7 +562,7 @@ export class AgentSessionService {
     try {
       root = await harness.root(context, {
         agent: {
-          model: tierModel("medium"),
+          model: poolModel(await this.deps.modelPools.defaultPoolId()),
           extensions: [CodingTools],
           cwd: AGENT_WORK_PATH,
         },

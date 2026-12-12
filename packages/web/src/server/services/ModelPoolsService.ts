@@ -1,0 +1,404 @@
+import { randomInt, randomUUID } from "node:crypto";
+
+import { getSupportedThinkingLevels, type Models } from "@earendil-works/pi-ai";
+import { and, asc, count, eq, sql } from "drizzle-orm";
+import { err, ok, type Result } from "neverthrow";
+
+import { ModelConnectionKind } from "@/definitions/modelConnection.defn";
+import {
+  DEFAULT_POOL_NAME,
+  type ModelPoolDto,
+  type ModelPoolId,
+  type ModelPoolListDto,
+  type ModelPoolSaveInput,
+  type PoolEntry,
+} from "@/definitions/modelPool.defn";
+import type { Cradle } from "@/server/cradle";
+import { agentTable } from "@/server/database/agent.schema";
+import { violatedConstraint } from "@/server/database/database";
+import {
+  modelConnectionTable,
+  modelPoolPickTable,
+  modelPoolTable,
+} from "@/server/database/models.schema";
+import {
+  type PoolConnection,
+  poolCandidates,
+  type PoolPick,
+  poolPairs,
+  type PoolSet,
+  withPools,
+} from "@/server/models/pools";
+
+type Deps = Pick<
+  Cradle,
+  "database" | "logger" | "modelProviders" | "modelQuota"
+>;
+
+export type ModelPoolRow = typeof modelPoolTable.$inferSelect;
+
+type PoolNotFound = { type: "POOL_NOT_FOUND" };
+
+export type ModelPoolSaveError =
+  | { type: "NAME_TAKEN" }
+  | { type: "MODEL_NOT_FOUND" }
+  | { type: "UNSUPPORTED_THINKING_LEVEL" };
+
+export type ModelPoolRemoveError =
+  | PoolNotFound
+  | { type: "POOL_IS_DEFAULT" }
+  | { type: "POOL_IN_USE"; data: { agents: number } };
+
+export class ModelPoolsService {
+  #set: PoolSet = { pools: new Map(), connections: [] };
+  #loaded: Promise<void> | undefined;
+  #models: Models | undefined;
+  #reloading: Promise<void> = Promise.resolve();
+
+  constructor(private deps: Deps) {
+    deps.modelProviders.onReload(async () => {
+      try {
+        await this.reload();
+      } catch (error) {
+        this.#loaded = undefined;
+        deps.logger.error({ err: error }, "The model pools could not reload");
+      }
+    });
+  }
+
+  async models(): Promise<Models> {
+    const providers = await this.deps.modelProviders.models();
+    await this.#load();
+    this.#models ??= withPools(
+      this.deps.modelQuota.wrap(providers),
+      () => this.#set,
+      {
+        get: (sessionKey) => this.#pick(sessionKey),
+        set: (sessionKey, pick) => this.#savePick(sessionKey, pick),
+      },
+      (candidates) => {
+        const chosen = candidates[randomInt(candidates.length)];
+        if (chosen === undefined) throw new Error("The model pool is empty.");
+        return Promise.resolve(chosen);
+      },
+    );
+    return this.#models;
+  }
+
+  reload(): Promise<void> {
+    const next = this.#reloading
+      .catch(() => undefined)
+      .then(() => this.#read());
+    this.#reloading = next;
+    return next;
+  }
+
+  async #read(): Promise<void> {
+    const { database } = this.deps;
+    const connections = await this.#connections();
+    const known = new Set<string>(connections.map((item) => item.id));
+    const rows = await database.select().from(modelPoolTable);
+    for (const row of rows) {
+      const kept = row.entries.filter(
+        (entry) =>
+          entry.target.kind !== "connection" ||
+          known.has(entry.target.connectionId),
+      );
+      if (kept.length !== row.entries.length) {
+        const updated = await database
+          .update(modelPoolTable)
+          .set({ entries: kept, updatedAt: new Date() })
+          .where(
+            and(
+              eq(modelPoolTable.id, row.id),
+              eq(modelPoolTable.entries, row.entries),
+            ),
+          )
+          .returning({ id: modelPoolTable.id });
+        if (updated.length === 0) return this.#read();
+        row.entries = kept;
+      }
+    }
+    this.#set = {
+      connections,
+      pools: new Map(
+        rows.map((row) => [row.id, { name: row.name, entries: row.entries }]),
+      ),
+    };
+  }
+
+  async #connections(): Promise<PoolConnection[]> {
+    const rows = await this.deps.database
+      .select({ id: modelConnectionTable.id, kind: modelConnectionTable.kind })
+      .from(modelConnectionTable)
+      .orderBy(asc(modelConnectionTable.createdAt));
+    return rows.flatMap((row) => {
+      const kind = ModelConnectionKind.safeParse(row.kind);
+      return kind.success ? [{ id: row.id, kind: kind.data }] : [];
+    });
+  }
+
+  async defaultPoolId(): Promise<ModelPoolId> {
+    const { database } = this.deps;
+    const created = await database.transaction(async (tx) => {
+      await tx.execute(
+        sql`select pg_advisory_xact_lock(hashtext('model_pool_default'))`,
+      );
+      const [found] = await tx
+        .select({ id: modelPoolTable.id })
+        .from(modelPoolTable)
+        .where(eq(modelPoolTable.isDefault, true));
+      if (found !== undefined) return { id: found.id, created: false };
+      const named = await tx
+        .select({ name: modelPoolTable.name })
+        .from(modelPoolTable);
+      const taken = new Set(named.map((row) => row.name.toLowerCase()));
+      let name = DEFAULT_POOL_NAME;
+      for (let suffix = 2; taken.has(name.toLowerCase()); suffix++) {
+        name = `${DEFAULT_POOL_NAME} ${String(suffix)}`;
+      }
+      const id = randomUUID();
+      await tx
+        .insert(modelPoolTable)
+        .values({ id, name, isDefault: true, entries: [] });
+      return { id, created: true };
+    });
+    if (created.created) await this.reload();
+    return created.id;
+  }
+
+  async findByName(name: string): Promise<ModelPoolRow | undefined> {
+    const [row] = await this.deps.database
+      .select()
+      .from(modelPoolTable)
+      .where(
+        eq(sql`lower(${modelPoolTable.name})`, sql`lower(${name.trim()})`),
+      );
+    return row;
+  }
+
+  async names(): Promise<string[]> {
+    const rows = await this.deps.database
+      .select({ name: modelPoolTable.name })
+      .from(modelPoolTable)
+      .orderBy(asc(sql`lower(${modelPoolTable.name})`));
+    return rows.map((row) => row.name);
+  }
+
+  async nameOf(): Promise<Map<ModelPoolId, string>> {
+    const rows = await this.deps.database
+      .select({ id: modelPoolTable.id, name: modelPoolTable.name })
+      .from(modelPoolTable);
+    return new Map(rows.map((row) => [row.id, row.name]));
+  }
+
+  async list(): Promise<ModelPoolListDto> {
+    await this.defaultPoolId();
+    const models = await this.models();
+    const { database } = this.deps;
+    const rows = await database
+      .select()
+      .from(modelPoolTable)
+      .orderBy(asc(sql`lower(${modelPoolTable.name})`));
+    const usage = await database
+      .select({ poolId: agentTable.poolId, agents: count() })
+      .from(agentTable)
+      .groupBy(agentTable.poolId);
+    const agents = new Map(usage.map((row) => [row.poolId, row.agents]));
+    const { connections } = this.#set;
+    return {
+      pools: rows.map((row): ModelPoolDto => ({
+        id: row.id,
+        name: row.name,
+        isDefault: row.isDefault,
+        entries: row.entries,
+        available: poolPairs(models, connections, row.entries).length > 0,
+        agentCount: agents.get(row.id) ?? 0,
+      })),
+    };
+  }
+
+  async create(
+    input: ModelPoolSaveInput,
+  ): Promise<Result<ModelPoolListDto, ModelPoolSaveError>> {
+    const checked = await this.#check(input.entries);
+    if (checked.isErr()) return err(checked.error);
+    await this.defaultPoolId();
+    try {
+      await this.deps.database.insert(modelPoolTable).values({
+        id: randomUUID(),
+        name: input.name,
+        isDefault: false,
+        entries: input.entries,
+      });
+    } catch (error) {
+      return this.#saveFailed(error);
+    }
+    await this.reload();
+    return ok(await this.list());
+  }
+
+  async update(
+    id: ModelPoolId,
+    input: ModelPoolSaveInput,
+  ): Promise<Result<ModelPoolListDto, ModelPoolSaveError | PoolNotFound>> {
+    const checked = await this.#check(input.entries);
+    if (checked.isErr()) return err(checked.error);
+    try {
+      const [row] = await this.deps.database
+        .update(modelPoolTable)
+        .set({
+          name: input.name,
+          entries: input.entries,
+          updatedAt: new Date(),
+        })
+        .where(eq(modelPoolTable.id, id))
+        .returning({ id: modelPoolTable.id });
+      if (row === undefined) return err({ type: "POOL_NOT_FOUND" });
+    } catch (error) {
+      return this.#saveFailed(error);
+    }
+    await this.reload();
+    return ok(await this.list());
+  }
+
+  async makeDefault(
+    id: ModelPoolId,
+  ): Promise<Result<ModelPoolListDto, PoolNotFound>> {
+    const found = await this.deps.database.transaction(async (tx) => {
+      await tx.execute(
+        sql`select pg_advisory_xact_lock(hashtext('model_pool_default'))`,
+      );
+      const [row] = await tx
+        .select({ id: modelPoolTable.id })
+        .from(modelPoolTable)
+        .where(eq(modelPoolTable.id, id))
+        .for("update");
+      if (row === undefined) return false;
+      await tx
+        .update(modelPoolTable)
+        .set({ isDefault: false, updatedAt: new Date() })
+        .where(eq(modelPoolTable.isDefault, true));
+      await tx
+        .update(modelPoolTable)
+        .set({ isDefault: true, updatedAt: new Date() })
+        .where(eq(modelPoolTable.id, id));
+      return true;
+    });
+    if (!found) return err({ type: "POOL_NOT_FOUND" });
+    return ok(await this.list());
+  }
+
+  async remove(
+    id: ModelPoolId,
+  ): Promise<Result<ModelPoolListDto, ModelPoolRemoveError>> {
+    try {
+      const removed = await this.deps.database.transaction(
+        async (tx): Promise<Result<void, ModelPoolRemoveError>> => {
+          await tx.execute(
+            sql`select pg_advisory_xact_lock(hashtext('model_pool_default'))`,
+          );
+          const [row] = await tx
+            .select()
+            .from(modelPoolTable)
+            .where(eq(modelPoolTable.id, id))
+            .for("update");
+          if (row === undefined) return err({ type: "POOL_NOT_FOUND" });
+          if (row.isDefault) return err({ type: "POOL_IS_DEFAULT" });
+          const [usage] = await tx
+            .select({ agents: count() })
+            .from(agentTable)
+            .where(eq(agentTable.poolId, id));
+          const agents = usage?.agents ?? 0;
+          if (agents > 0) return err({ type: "POOL_IN_USE", data: { agents } });
+          await tx.delete(modelPoolTable).where(eq(modelPoolTable.id, id));
+          return ok(undefined);
+        },
+      );
+      if (removed.isErr()) return err(removed.error);
+    } catch (error) {
+      if (violatedConstraint(error, "23503") !== undefined) {
+        return err({
+          type: "POOL_IN_USE",
+          data: { agents: await this.#agentCount(id) },
+        });
+      }
+      throw error;
+    }
+    await this.reload();
+    return ok(await this.list());
+  }
+
+  async #pick(sessionKey: string): Promise<PoolPick | undefined> {
+    const [row] = await this.deps.database
+      .select({
+        poolId: modelPoolPickTable.poolId,
+        connectionId: modelPoolPickTable.connectionId,
+        modelId: modelPoolPickTable.modelId,
+      })
+      .from(modelPoolPickTable)
+      .where(eq(modelPoolPickTable.sessionKey, sessionKey));
+    return row;
+  }
+
+  async #savePick(sessionKey: string, pick: PoolPick): Promise<void> {
+    const values = {
+      poolId: pick.poolId,
+      connectionId: pick.connectionId,
+      modelId: pick.modelId,
+      updatedAt: new Date(),
+    };
+    await this.deps.database
+      .insert(modelPoolPickTable)
+      .values({ sessionKey, ...values })
+      .onConflictDoUpdate({
+        target: modelPoolPickTable.sessionKey,
+        set: values,
+      });
+  }
+
+  async #agentCount(id: ModelPoolId): Promise<number> {
+    const [row] = await this.deps.database
+      .select({ agents: count() })
+      .from(agentTable)
+      .where(eq(agentTable.poolId, id));
+    return row?.agents ?? 0;
+  }
+
+  async #check(
+    entries: readonly PoolEntry[],
+  ): Promise<Result<void, ModelPoolSaveError>> {
+    const providers = await this.deps.modelProviders.models();
+    const connections = await this.#connections();
+    for (const entry of entries) {
+      const models = poolCandidates(connections, entry).flatMap((id) => {
+        const model = providers.getModel(id, entry.modelId);
+        return model === undefined ? [] : [model];
+      });
+      if (models.length === 0) return err({ type: "MODEL_NOT_FOUND" });
+      if (
+        !models.some((model) =>
+          getSupportedThinkingLevels(model).includes(entry.thinkingLevel),
+        )
+      ) {
+        return err({ type: "UNSUPPORTED_THINKING_LEVEL" });
+      }
+    }
+    return ok(undefined);
+  }
+
+  #saveFailed(error: unknown): Result<never, ModelPoolSaveError> {
+    if (violatedConstraint(error, "23505") === "model_pool_name_lower_index") {
+      return err({ type: "NAME_TAKEN" });
+    }
+    throw error;
+  }
+
+  async #load(): Promise<void> {
+    this.#loaded ??= this.reload().catch((error: unknown) => {
+      this.#loaded = undefined;
+      throw error;
+    });
+    await this.#loaded;
+  }
+}

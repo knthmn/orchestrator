@@ -10,8 +10,9 @@ import {
 } from "drizzle-orm/pg-core";
 
 import type { ViewLevel } from "@/definitions/agent.defn";
-import type { ModelTierName } from "@/definitions/modelTier.defn";
+import type { ModelPoolId } from "@/definitions/modelPool.defn";
 
+import { modelPoolTable } from "./models.schema";
 import { scopeTable } from "./scope.schema";
 
 export const agentTable = snakeCase.table(
@@ -25,7 +26,10 @@ export const agentTable = snakeCase.table(
     scopeId: uuid()
       .notNull()
       .references(() => scopeTable.id, { onDelete: "restrict" }),
-    tier: text().$type<ModelTierName>().notNull(),
+    poolId: uuid()
+      .$type<ModelPoolId>()
+      .notNull()
+      .references(() => modelPoolTable.id, { onDelete: "restrict" }),
     viewLevel: text().$type<ViewLevel>().notNull().default("team"),
     managesScope: boolean().notNull().default(false),
     deskSessionId: text().notNull().unique(),
@@ -35,6 +39,7 @@ export const agentTable = snakeCase.table(
   },
   (table) => [
     index("agent_scope_id_index").on(table.scopeId),
+    index("agent_pool_id_index").on(table.poolId),
     uniqueIndex("agent_name_lower_index").on(sql`lower(${table.name})`),
   ],
 );

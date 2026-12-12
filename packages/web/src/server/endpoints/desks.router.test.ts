@@ -8,7 +8,7 @@ import {
   type FakeEndpoint,
   lastUserText,
   startFakeEndpoint,
-  useEndpointAsMediumTier,
+  useEndpointAsPool,
 } from "@/server/testFakeEndpoint";
 import {
   firstDeskUpdate,
@@ -65,7 +65,7 @@ describe("desks router", () => {
         })();
       },
     });
-    await useEndpointAsMediumTier(getContainer().cradle, endpoint);
+    await useEndpointAsPool(getContainer().cradle, endpoint);
     leadId = (await rootDefaultAgent(getContainer().cradle)).id;
   });
 

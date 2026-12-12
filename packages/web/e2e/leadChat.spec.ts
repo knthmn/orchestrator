@@ -7,12 +7,7 @@ import {
   startFakeEndpoint,
 } from "../src/server/testFakeEndpoint";
 import { scanForA11yViolations, summarizeViolations } from "./helpers/a11y";
-import {
-  openAgent,
-  send,
-  signIn,
-  useEndpointAsMediumTier,
-} from "./helpers/chat";
+import { openAgent, send, signIn, useEndpointAsPool } from "./helpers/chat";
 
 const expect = test.expect;
 
@@ -47,7 +42,7 @@ test.describe("Chat with the lead", () => {
         })();
       },
     });
-    await useEndpointAsMediumTier(browser, endpoint.baseUrl);
+    await useEndpointAsPool(browser, endpoint.baseUrl);
   });
 
   test.afterAll(async () => {

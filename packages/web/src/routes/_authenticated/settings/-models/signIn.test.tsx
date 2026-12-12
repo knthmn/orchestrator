@@ -23,7 +23,7 @@ const fake = vi.hoisted(() => ({
       answerSignIn: vi.fn(),
       quotas: vi.fn(),
     },
-    modelTiers: { list: vi.fn() },
+    modelPools: { list: vi.fn() },
   },
 }));
 

@@ -1,10 +1,10 @@
 ---
-title: Model providers and tiers
-description: "Model connections in Settings > Model providers, Anthropic subscriptions through Claude Code, and the small, medium and large model tiers that agents use."
+title: Model providers and pools
+description: "Model connections in Settings > Model providers, Anthropic subscriptions through Claude Code, and the named model pools that agents use."
 order: 3
 ---
 
-# Model providers and tiers
+# Model providers and pools
 
 Agents use the connections in Settings > Model providers (`/settings/models`). Each connection has its own name, credentials and model catalog. One supplier can have several connections, for example for several accounts.
 
@@ -45,7 +45,7 @@ Gemini subscriptions are not supported. Connections cannot set custom request he
 
 - Add **OpenAI Codex** to use models from the Codex catalog. Existing OpenAI connections keep their models and sign-in.
 - Choose browser sign-in or device code. For browser sign-in on a remote server, paste the full final `http://localhost:1455/auth/callback` URL into Settings even if the page fails to load. For device code, follow the verification link; the account must allow device-code sign-in.
-- A catalog entry does not guarantee access on every plan. Test the connection and select one of its models in Model tiers.
+- A catalog entry does not guarantee access on every plan. Test the connection and add one of its models to a pool.
 
 ## Credentials
 
@@ -72,12 +72,28 @@ Anthropic subscription connections send requests through the Claude Code CLI (`c
 - **Updates:** every answer through Claude Code updates the windows from Anthropic's response. While the page is open it asks for fresh values every minute; the server then reads Anthropic's usage endpoint, at most every 3 minutes per connection, and waits longer when the endpoint asks it to.
 - **Codex updates:** quota uses window readings from Codex responses and the Codex usage endpoint. The regular ChatGPT connection and other providers do not show plan quota.
 
-## Model tiers
+## Model pools
 
-Agents ask for a tier, not a model. Under Model tiers on the same Settings page, pick a connection, one of its models and a thinking level for each of the `small`, `medium` and `large` tiers.
+Under the connections, define named pools for agents. A pool has a name of 1 to 40 characters, unique ignoring case, and up to 10 unordered entries. Each entry selects a model, a supported thinking level, and either one connection or all connections of a supplier.
 
-- `medium` is required and cannot be cleared once set. `small` and `large` can be cleared.
-- A tier without a model, or whose model its endpoint no longer lists, fails every request. Tiers have no fallback: an empty `small` or `large` tier does not use `medium`.
-- Removing a connection removes it from every tier that uses it.
-- A change applies from the next model request, in running sessions too.
-- Assistant messages record the connection and model that answered.
+- **Default:** a new installation starts with one empty pool named Default. Add an available model before requesting an answer. New agents use the configured default pool unless another is selected.
+- **Identity:** agents store the pool ID, so renaming a pool keeps its assignments. The default pool and pools used by agents, including archived agents, cannot be deleted.
+- **Connections:** removing a connection removes entries that name it. Supplier entries remain and can use other compatible connections. An empty pool remains but cannot answer requests.
+
+### Model choice
+
+- Entries expand into connection/model pairs only where the connection lists the model and supports the entry's thinking level. Duplicate pairs count once, using the highest of those levels.
+- Each agent or subagent picks one pair uniformly at its first model request and keeps it across turns and restarts. It picks again only when it changes pool or its pair leaves the pool.
+- Thinking-level edits apply from the next request without changing a retained pair. A pool advertises the smallest context and output limits of its available pairs.
+- With no available pair, the request fails with "The <pool> pool has no available model." Catalog compatibility does not guarantee successful authentication or remaining quota. Failed requests do not switch to another pair automatically.
+- Assistant messages record the actual connection and model that answered.
+
+### Agent tools
+
+Use a pool name, not an ID, in `create_agent`, `update_agent` and `subagent` spawn. Omit it to use the configured default when creating an agent, leave the pool unchanged when updating, or inherit the caller's pool when spawning a subagent. An unknown name fails with the list of pool names. `list_agents` shows each agent's pool.
+
+### Upgrading an existing installation
+
+**Stop workers before converting earlier fixed-selector configurations.** Preserve every connection, model, thinking level, default and agent assignment when creating the corresponding pools. Keep an explicit, verified selector-to-pool-ID mapping outside the repository; do not infer identities from mutable pool names.
+
+SQL conversion alone is insufficient. Convert durable subagent registries and root/child model references to the same pool IDs without changing provider-session identities or histories. There is no automatic conversion or compatibility path. Verify both database and durable session state before resuming workers. Restoring historical snapshots can restore old references; verify restored state before scheduling it.

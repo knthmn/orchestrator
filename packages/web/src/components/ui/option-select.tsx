@@ -24,6 +24,7 @@ export function OptionSelect<T extends string>({
   disabled,
   "aria-invalid": ariaInvalid,
   "aria-describedby": ariaDescribedBy,
+  "aria-label": ariaLabel,
 }: {
   id?: string | undefined;
   value: T;
@@ -34,6 +35,7 @@ export function OptionSelect<T extends string>({
   disabled?: boolean | undefined;
   "aria-invalid"?: boolean | undefined;
   "aria-describedby"?: string | undefined;
+  "aria-label"?: string | undefined;
 }) {
   return (
     <Select
@@ -48,6 +50,7 @@ export function OptionSelect<T extends string>({
         id={id}
         aria-invalid={ariaInvalid}
         aria-describedby={ariaDescribedBy}
+        aria-label={ariaLabel}
         className={cn("w-full", className)}
       >
         <SelectValue>

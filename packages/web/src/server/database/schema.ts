@@ -34,7 +34,8 @@ import {
   modelConnectionTable,
   modelCredentialTable,
   modelQuotaTable,
-  modelTierTable,
+  modelPoolTable,
+  modelPoolPickTable,
 } from "./models.schema";
 import { scopeTable } from "./scope.schema";
 import { scopeEventTable } from "./scopeEvent.schema";
@@ -59,7 +60,8 @@ export const schema = {
   rateLimit: rateLimitTable,
   modelConnection: modelConnectionTable,
   modelCredential: modelCredentialTable,
-  modelTier: modelTierTable,
+  modelPool: modelPoolTable,
+  modelPoolPick: modelPoolPickTable,
   modelQuota: modelQuotaTable,
   durableSession: durableSessionTable,
   durableRecordId: durableRecordIdTable,
