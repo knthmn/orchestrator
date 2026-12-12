@@ -508,7 +508,13 @@ export async function listSubagents(
       poolId: agent.poolId,
       tools: agent.tools,
       task: agent.task,
-      status: live?.run === undefined ? "idle" : "working",
+      status:
+        live?.run !== undefined
+          ? "working"
+          : live?.runFailure === undefined ||
+              live.runFailure.reason === "aborted"
+            ? "idle"
+            : "failed",
       spawnedAt: new Date(agent.spawnedAt).toISOString(),
     });
     if (nested) {

@@ -12,13 +12,17 @@ import { send, signIn, useEndpointAsPool } from "./helpers/chat";
 const expect = test.expect;
 
 const LONG = "[long]";
+const ATTENTION = "[attention]";
+const LONG_ATTENTION = "A decision is needed about the implementation. "
+  .repeat(12)
+  .slice(0, 500);
 const SPAWN = "[spawn]";
 const SPAWN_LONG = "[spawnlong]";
 const QUICK_TASK = "Count the files in the project";
 const SLOW_TASK = "Watch the build until it ends";
 
-async function createAgent(page: Page, slug: string) {
-  const name = `Pager ${slug} ${Date.now().toString()}`;
+async function createAgent(page: Page, slug: string, chosenName?: string) {
+  const name = chosenName ?? `Pager ${slug} ${Date.now().toString()}`;
   await signIn(page, slug, "agents");
   await page.getByRole("button", { name: "Create agent" }).click();
   const dialog = page.getByRole("dialog");
@@ -102,6 +106,15 @@ test.describe("Agent page", () => {
             ],
           };
         }
+        if (text.startsWith(ATTENTION))
+          return {
+            toolCalls: [
+              {
+                name: "require_attention",
+                arguments: { reason: LONG_ATTENTION },
+              },
+            ],
+          };
         if (text.startsWith(LONG)) return longAnswer();
         return `Echo: ${text}`;
       },
@@ -112,6 +125,37 @@ test.describe("Agent page", () => {
   test.afterAll(async () => {
     for (const release of [...holds, ...subagentHolds]) release();
     await endpoint.close();
+  });
+
+  test("keeps long identity and attention usable at 390px", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const name = await createAgent(
+      page,
+      "long-header",
+      "A".repeat(47) + String(Date.now()),
+    );
+    await send(page, ATTENTION);
+    await expect(
+      page.getByRole("status", { name: "Attention status" }),
+    ).toContainText(LONG_ATTENTION);
+    await expect(page.getByRole("heading", { name })).toBeVisible();
+    const dimensions = await page.evaluate(() => ({
+      width: document.documentElement.clientWidth,
+      content: document.documentElement.scrollWidth,
+      messages:
+        document.querySelector("[data-slot=message-scroller-viewport]")
+          ?.clientHeight ?? 0,
+    }));
+    expect(dimensions.content).toBeLessThanOrEqual(dimensions.width);
+    expect(dimensions.messages).toBeGreaterThan(150);
+    const details = page.getByRole("region", { name: "Agent details" });
+    await details.getByRole("link").first().focus();
+    await page.keyboard.press("PageDown");
+    await expect
+      .poll(() => details.evaluate((element) => element.scrollTop))
+      .toBeGreaterThan(0);
   });
 
   test("keeps the header and composer in place and scrolls the conversation on its own", async ({

@@ -28,6 +28,7 @@ import {
   ExternalMessage,
   OwnMessage,
 } from "@/components/agent-chat/ChatMessageView";
+import { EmptyState } from "@/components/page/ListStates";
 import { pageWidth } from "@/components/page/Page";
 import { Button } from "@/components/ui/button";
 import {
@@ -57,7 +58,6 @@ import { orpc } from "@/lib/orpc";
 
 import { AgentNamesContext, useCurrentAgentNames } from "./agentNamesContext";
 import { ComposerAttachments } from "./Attachments";
-import { AttentionBanner } from "./AttentionBanner";
 import { ChatScroller, type ChatScrollerRow } from "./ChatScroller";
 import { chatMessages, windowOffset } from "./chatState";
 import { ChatStatus } from "./ChatStatus";
@@ -205,6 +205,20 @@ export function AgentChat({
         />
       ),
     })),
+    ...(chat.state.running
+      ? [
+          {
+            key: "chat-working",
+            content: (
+              <ChatStatus
+                state={chat.state}
+                connected={chat.connected}
+                lastMessage={messages.at(-1)}
+              />
+            ),
+          },
+        ]
+      : []),
   ];
 
   return (
@@ -239,26 +253,24 @@ export function AgentChat({
           }
           empty={
             empty ? (
-              <p className="text-muted-foreground">
-                {archived ? (
-                  <Trans>No messages.</Trans>
-                ) : (
-                  <Trans>
-                    No messages yet. Write the first message below. Everyone who
-                    signs in to this dashboard shares this conversation.
-                  </Trans>
-                )}
-              </p>
+              <EmptyState
+                title={archived ? t`No messages.` : t`No messages yet.`}
+                description={
+                  archived ? undefined : t`Write the first message below.`
+                }
+              />
             ) : undefined
           }
         />
-        <div className={pageWidth}>
-          <ChatStatus
-            state={chat.state}
-            connected={chat.connected}
-            lastMessage={messages.at(-1)}
-          />
-        </div>
+        {chat.state.running ? null : (
+          <div className={pageWidth}>
+            <ChatStatus
+              state={chat.state}
+              connected={chat.connected}
+              lastMessage={messages.at(-1)}
+            />
+          </div>
+        )}
         {archived ? (
           <div
             className={cn(
@@ -275,7 +287,6 @@ export function AgentChat({
           </div>
         ) : (
           <>
-            <AttentionBanner agentId={agentId} />
             <ChatComposer
               formRef={form}
               composerRef={composer}
@@ -370,48 +381,38 @@ function ChatComposer({
     <form
       ref={formRef}
       onSubmit={onSubmit}
+      onPointerDown={(event) => {
+        if (
+          event.button !== 0 ||
+          event.defaultPrevented ||
+          !(event.target instanceof HTMLElement) ||
+          event.target.closest("button, a, input, textarea, [role=button]")
+        )
+          return;
+        event.preventDefault();
+        composerRef?.current?.focus();
+      }}
       className="shrink-0"
       aria-label={t`Write a message`}
     >
       <div className={cn(pageWidth, "flex flex-col gap-2 pt-2 pb-4")}>
+        {uploads.items.length === 0 ? null : (
+          <ComposerAttachments
+            items={uploads.items}
+            onRemove={uploads.remove}
+            onRetry={uploads.retry}
+          />
+        )}
         <InputGroup
           className={cn(
-            "rounded-2xl bg-background shadow-lg",
+            "rounded-md bg-background",
             dragging && "outline-2 outline-offset-2 outline-ring",
           )}
         >
           <Label htmlFor="agent-chat-message" className="sr-only">
             <Trans>Your message</Trans>
           </Label>
-          {uploads.items.length === 0 ? null : (
-            <InputGroupAddon align="block-start">
-              <ComposerAttachments
-                items={uploads.items}
-                onRemove={uploads.remove}
-                onRetry={uploads.retry}
-              />
-            </InputGroupAddon>
-          )}
-          <InputGroupTextarea
-            id="agent-chat-message"
-            ref={composerRef}
-            value={draft}
-            onChange={(event) => {
-              onDraftChange(event.target.value);
-            }}
-            onKeyDown={onKeyDown}
-            onPaste={onPaste}
-            rows={2}
-            placeholder={
-              running
-                ? t`Message ${agentName}. It reads it after its current step.`
-                : t`Message ${agentName}`
-            }
-            enterKeyHint="enter"
-            className="max-h-64 min-h-14 px-4 pt-3"
-            aria-describedby="agent-chat-hint"
-          />
-          <InputGroupAddon align="block-end" className="gap-1">
+          <InputGroupAddon align="inline-start">
             <input
               ref={filePicker}
               type="file"
@@ -429,6 +430,23 @@ function ChatComposer({
             >
               <PaperclipIcon aria-hidden />
             </ComposerButton>
+          </InputGroupAddon>
+          <InputGroupTextarea
+            id="agent-chat-message"
+            ref={composerRef}
+            value={draft}
+            onChange={(event) => {
+              onDraftChange(event.target.value);
+            }}
+            onKeyDown={onKeyDown}
+            onPaste={onPaste}
+            rows={1}
+            placeholder={t`Message ${agentName}`}
+            enterKeyHint="enter"
+            className="max-h-48 min-h-11 px-2 py-2.5"
+            aria-describedby="agent-chat-hint"
+          />
+          <InputGroupAddon align="inline-end" className="gap-1">
             <p id="agent-chat-hint" className="sr-only">
               {running ? (
                 <Trans>
@@ -441,7 +459,6 @@ function ChatComposer({
                 Enter adds a new line. Paste or drop files to attach them.
               </Trans>
             </p>
-            <span className="me-auto" />
             {running ? (
               <ComposerButton
                 label={t`Stop answer`}

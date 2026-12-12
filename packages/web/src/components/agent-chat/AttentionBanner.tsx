@@ -1,43 +1,46 @@
 import { Trans, useLingui } from "@lingui/react/macro";
-import { cn } from "cn";
 
 import { useAgentAttention } from "@/components/agent-attention/useAttention";
-import { pageWidth } from "@/components/page/Page";
+import { ErrorState, SkeletonRows } from "@/components/page/ListStates";
+import { StateIndicator } from "@/components/page/StateIndicator";
+import { RelativeTime } from "@/components/ui/relative-time";
 
 import { ChatMarkdown } from "./ChatMarkdown";
 
 export function AttentionBanner({ agentId }: { agentId: string }) {
-  const { t, i18n } = useLingui();
-  const attention = useAgentAttention(agentId).data;
-  const since =
-    attention === undefined || attention === null
-      ? ""
-      : new Intl.DateTimeFormat(i18n.locale, {
-          dateStyle: "medium",
-          timeStyle: "short",
-        }).format(attention.since);
+  const { t } = useLingui();
+  const query = useAgentAttention(agentId);
+  const attention = query.data;
+  if (query.isPending)
+    return <SkeletonRows rows={1} label={t`Loading attention status`} />;
+  const error = query.isError ? (
+    <ErrorState
+      message={t`The attention status could not be loaded.`}
+      isRetrying={query.isFetching}
+      onRetry={() => {
+        void query.refetch();
+      }}
+    />
+  ) : null;
+  if (attention === undefined || attention === null) return error;
   return (
-    <div
-      role="status"
-      aria-label={t`Attention status`}
-      className={cn(pageWidth, "pt-2 empty:hidden")}
-    >
-      {attention === undefined || attention === null ? null : (
-        <section
-          aria-label={t`Needs attention`}
-          className="flex flex-col gap-1 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm sm:flex-row sm:items-start sm:gap-3 dark:border-amber-700 dark:bg-amber-950/30"
-        >
-          <span className="w-fit shrink-0 rounded bg-amber-100 px-1.5 py-0.5 text-xs font-medium text-amber-900 dark:bg-amber-900/40 dark:text-amber-100">
-            <Trans>Needs attention</Trans>
-          </span>
-          <div className="min-w-0 flex-1">
-            <ChatMarkdown text={attention.reason} />
-            <p className="text-xs text-muted-foreground">
-              <Trans>Since {since}</Trans>
-            </p>
-          </div>
-        </section>
-      )}
+    <div className="space-y-2">
+      <section
+        role="status"
+        aria-label={t`Attention status`}
+        className="flex flex-col items-start gap-2 rounded-md border p-3 sm:flex-row sm:gap-4"
+      >
+        <StateIndicator state="attention">
+          <Trans>Needs attention</Trans>
+        </StateIndicator>
+        <div className="min-w-0 flex-1">
+          <ChatMarkdown text={attention.reason} />
+        </div>
+        <span className="text-xs text-muted-foreground">
+          <RelativeTime date={attention.since} />
+        </span>
+      </section>
+      {error}
     </div>
   );
 }

@@ -1,5 +1,8 @@
-import { Trans } from "@lingui/react/macro";
+import { Trans, useLingui } from "@lingui/react/macro";
 import { Link } from "@tanstack/react-router";
+
+import { SkeletonRows } from "@/components/page/ListStates";
+import { StateIndicator } from "@/components/page/StateIndicator";
 
 import type { ChatMessage, ChatState } from "./chatState";
 
@@ -18,7 +21,7 @@ export function ChatStatus({
   lastMessage: ChatMessage | undefined;
   transcript?: boolean;
 }) {
-  // How the run that just ended answered: its answer is the last message.
+  const { t } = useLingui();
   const ended =
     state.runEnded &&
     !state.running &&
@@ -37,23 +40,30 @@ export function ChatStatus({
         {!connected ? (
           <Trans>Connection lost. Reconnecting.</Trans>
         ) : !state.loaded ? (
-          transcript ? (
-            <Trans>Loading the transcript</Trans>
-          ) : (
-            <Trans>Loading the conversation</Trans>
-          )
+          <SkeletonRows
+            rows={3}
+            label={
+              transcript
+                ? t`Loading the transcript`
+                : t`Loading the conversation`
+            }
+          />
         ) : state.retry !== undefined ? (
           <Trans>
             The model did not answer. Trying again, attempt {retryAttempt}.
           </Trans>
         ) : state.running ? (
-          <Trans>Working on an answer</Trans>
+          <StateIndicator state="working">
+            <Trans>Working</Trans>
+          </StateIndicator>
         ) : ended === "done" ? (
           <Trans>Answer finished</Trans>
         ) : ended === "stopped" ? (
           <Trans>Answer stopped</Trans>
         ) : ended === "error" ? (
-          <Trans>The answer failed</Trans>
+          <StateIndicator state="failed">
+            <Trans>The answer failed</Trans>
+          </StateIndicator>
         ) : null}
       </div>
       {failure === undefined ? null : (
@@ -61,8 +71,8 @@ export function ChatStatus({
           {failure.reason === "no_model" ? (
             transcript ? (
               <Trans>
-                No answer: the subagent’s pool has no available model. Configure
-                it in{" "}
+                No answer: the subagent’s model pool has no available model.
+                Choose one in{" "}
                 <Link to="/settings/models" className="underline">
                   Model providers
                 </Link>
@@ -70,8 +80,8 @@ export function ChatStatus({
               </Trans>
             ) : (
               <Trans>
-                No answer: the agent’s pool has no available model. Configure it
-                in{" "}
+                No answer: the agent’s model pool has no available model. Choose
+                one in{" "}
                 <Link to="/settings/models" className="underline">
                   Model providers
                 </Link>

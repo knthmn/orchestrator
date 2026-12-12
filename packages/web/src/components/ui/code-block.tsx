@@ -1,11 +1,17 @@
 "use client";
 
+import { useLingui } from "@lingui/react/macro";
 import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "cn";
 import { CheckIcon, CopyIcon } from "lucide-react";
 import * as React from "react";
 
 import { Button } from "@/components/ui/button";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 
 const codeBlockVariants = cva(
   "group/code-block relative flex w-full min-w-0 flex-col overflow-hidden rounded-lg text-sm has-[>[data-slot=code-block-content]:focus-visible]:ring-3 has-[>[data-slot=code-block-content]:focus-visible]:ring-ring/50 data-[size=sm]:text-xs",
@@ -93,6 +99,8 @@ function CodeBlockCopyButton({
   ...props
 }: React.ComponentProps<typeof Button> & { value: string }) {
   const [copied, setCopied] = React.useState(false);
+  const { t } = useLingui();
+  const label = copied ? t`Copied` : t`Copy`;
 
   React.useEffect(() => {
     if (!copied) {
@@ -109,28 +117,35 @@ function CodeBlockCopyButton({
 
   return (
     <>
-      <Button
-        data-slot="code-block-copy-button"
-        data-copied={copied || undefined}
-        variant={variant}
-        size={size}
-        aria-label={copied ? "Copied" : "Copy"}
-        className={cn(className)}
-        onClick={(event) => {
-          onClick?.(event);
-          navigator.clipboard
-            .writeText(value)
-            .then(() => {
-              setCopied(true);
-            })
-            .catch(() => {});
-        }}
-        {...props}
-      >
-        {copied ? <CheckIcon /> : <CopyIcon />}
-      </Button>
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <Button
+              data-slot="code-block-copy-button"
+              data-copied={copied || undefined}
+              variant={variant}
+              size={size}
+              aria-label={label}
+              className={cn(className)}
+              onClick={(event) => {
+                onClick?.(event);
+                navigator.clipboard
+                  .writeText(value)
+                  .then(() => {
+                    setCopied(true);
+                  })
+                  .catch(() => {});
+              }}
+              {...props}
+            >
+              {copied ? <CheckIcon /> : <CopyIcon />}
+            </Button>
+          }
+        />
+        <TooltipContent>{label}</TooltipContent>
+      </Tooltip>
       <span aria-live="polite" className="sr-only">
-        {copied ? "Copied" : ""}
+        {copied ? label : ""}
       </span>
     </>
   );

@@ -6,6 +6,7 @@ import { ScopeId } from "@/definitions/scope.defn";
 export const REQUIRE_ATTENTION_TOOL = "require_attention";
 export const CLEAR_ATTENTION_TOOL = "clear_attention";
 export const ATTENTION_REASON_MAX_LENGTH = 500;
+export const ATTENTION_REFRESH_MS = 5_000;
 
 export const AttentionDto = z.object({
   agentId: AgentId,

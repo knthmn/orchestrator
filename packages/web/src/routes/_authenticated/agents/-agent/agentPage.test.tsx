@@ -11,7 +11,8 @@ import {
   ComponentTestingProvider,
   mockElementSize,
 } from "@/components/testUtils";
-import type { AgentDto } from "@/definitions/agent.defn";
+import type { AgentDto, AgentListDto } from "@/definitions/agent.defn";
+import type { AttentionDto } from "@/definitions/attention.defn";
 import type { SubagentListDto } from "@/definitions/subagent.defn";
 import { POOL_IDS, TEST_POOLS } from "@/testModelPools";
 
@@ -24,7 +25,9 @@ const fake = vi.hoisted(() => ({
       archive: vi.fn(),
       revive: vi.fn(),
       resetMachine: vi.fn(),
-      list: vi.fn(() => Promise.resolve({ agents: [] })),
+      list: vi.fn<() => Promise<AgentListDto>>(() =>
+        Promise.resolve({ agents: [], machines: [], activity: [] }),
+      ),
     },
     scopes: {
       list: vi.fn(() =>
@@ -49,7 +52,9 @@ const fake = vi.hoisted(() => ({
       ),
     },
     desks: {
-      agentAttention: vi.fn(() => Promise.resolve(null)),
+      agentAttention: vi.fn<() => Promise<AttentionDto | null>>(() =>
+        Promise.resolve(null),
+      ),
       updates: vi.fn(),
       history: vi.fn(),
       send: vi.fn(),
@@ -92,11 +97,10 @@ vi.mock("@tanstack/react-router", () => ({
   },
 }));
 
-const { orpc } = await import("@/lib/orpc");
-
 mockElementSize();
 
 const { AgentDialog } = await import("./AgentDialog");
+const { orpc } = await import("@/lib/orpc");
 const { AgentPage } = await import("./AgentPage");
 
 const agent: AgentDto = {
@@ -277,6 +281,42 @@ describe("AgentPage", () => {
     fake.client.desks.updates.mockReturnValue(new Promise(() => {}));
   });
 
+  it("shows identity, pool, live machine facts and attention below the facts", async () => {
+    fake.client.agents.list.mockResolvedValue({
+      agents: [agent],
+      machines: [
+        {
+          agentId: agent.id,
+          state: "on",
+          memoryUsedBytes: 1024 ** 3,
+          memoryTotalBytes: 4 * 1024 ** 3,
+        },
+      ],
+      activity: [{ agentId: agent.id, working: true, failed: false }],
+    });
+    fake.client.desks.agentAttention.mockResolvedValue({
+      agentId: agent.id,
+      reason: "Enter the `openai` key.",
+      since: new Date(),
+      updatedAt: new Date(),
+    });
+    renderWithClient(<AgentPage agent={{ ...agent, managesScope: true }} />);
+    const banner = await screen.findByRole("status", {
+      name: "Attention status",
+    });
+    expect(within(banner).getByText("openai")).toBeVisible();
+    expect(screen.getByText(`#${agent.address}`)).toBeVisible();
+    expect(screen.getByText("Pool")).toBeVisible();
+    expect(await screen.findByText("Medium")).toBeVisible();
+    expect(screen.getByText("1 / 4 GiB")).toBeVisible();
+    const machine = screen.getByText("Machine");
+    expect(
+      machine.compareDocumentPosition(banner) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(banner.className).not.toContain("bg-amber");
+  });
+
   it("archives an agent after confirmation", async () => {
     const user = userEvent.setup();
     fake.client.agents.archive.mockResolvedValue({
@@ -304,9 +344,8 @@ describe("AgentPage", () => {
     renderWithClient(<AgentPage agent={agent} />);
 
     expect(screen.getByRole("heading", { name: "Web Dev" })).toBeVisible();
-    expect(
-      await screen.findByText("Builds the web app · Pool: Medium"),
-    ).toBeVisible();
+    expect(screen.getByText("Builds the web app")).toBeVisible();
+    expect(await screen.findByText("Medium")).toBeVisible();
   });
 
   it("opens the edit dialog from the agent actions", async () => {
@@ -447,7 +486,7 @@ describe("AgentPage", () => {
       "The subagents could not be loaded.",
     );
     fake.client.desks.subagents.mockResolvedValue({ subagents: [] });
-    await user.click(within(panel).getByRole("button", { name: "Try again" }));
+    await user.click(within(panel).getByRole("button", { name: "Retry" }));
 
     await vi.waitFor(() => {
       expect(screen.queryByRole("complementary")).toBeNull();

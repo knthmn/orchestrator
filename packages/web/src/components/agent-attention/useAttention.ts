@@ -1,8 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 
+import { ATTENTION_REFRESH_MS } from "@/definitions/attention.defn";
 import { orpc } from "@/lib/orpc";
-
-const ATTENTION_REFRESH_MS = 5_000;
 
 export function useAttention() {
   return useQuery({
