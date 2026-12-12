@@ -35,7 +35,7 @@ export function isOverlayMount(mount: SharedMount): mount is OverlayMount {
   return "layers" in mount;
 }
 
-export type ResetResult = "reset" | "busy";
+export type ResetResult = "reset" | "busy" | "experimental-workspace";
 
 export interface Runner {
   env(owner: string, cwd: string): ExecutionEnv;

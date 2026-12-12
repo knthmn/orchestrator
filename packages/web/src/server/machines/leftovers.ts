@@ -79,7 +79,7 @@ export function removeOrphanedFiles(
 
 type ProcessInfo = { pid: number; command: string };
 
-function listProcesses(): ProcessInfo[] {
+export function listProcesses(strict = false): ProcessInfo[] {
   if (process.platform === "linux") {
     return readdirSync("/proc")
       .filter((name) => /^\d+$/.test(name))
@@ -90,7 +90,9 @@ function listProcesses(): ProcessInfo[] {
             .filter((arg) => arg !== "")
             .join(" ");
           return [{ pid: Number(name), command }];
-        } catch {
+        } catch (error) {
+          const code = (error as NodeJS.ErrnoException).code;
+          if (strict && code !== "ENOENT" && code !== "ESRCH") throw error;
           return [];
         }
       });
@@ -111,19 +113,25 @@ function escapeRegExp(text: string): string {
 
 export function stopOrphanedVms(
   imagesDir: string,
-  processes: ProcessInfo[] = listProcesses(),
+  processes?: ProcessInfo[],
   kill: (pid: number) => void = (pid) => process.kill(pid, "SIGKILL"),
+  conservative = false,
 ): number[] {
   const program = /^(?:\S*\/)?qemu-system-\S+(?:\s|$)/;
   const usesImages = new RegExp(`(?:^|[\\s=,])${escapeRegExp(imagesDir)}/`);
   const stopped: number[] = [];
-  for (const { pid, command } of processes) {
+  for (const { pid, command } of processes ?? listProcesses(conservative)) {
     if (
       pid === process.pid ||
       !program.test(command) ||
       !usesImages.test(command)
     ) {
       continue;
+    }
+    if (conservative) {
+      throw new Error(
+        "Possible VM writer is still alive; refusing experimental cleanup without signaling it",
+      );
     }
     try {
       kill(pid);
@@ -133,6 +141,20 @@ export function stopOrphanedVms(
     }
   }
   return stopped;
+}
+
+export async function waitForStoppedVms(
+  pids: readonly number[],
+  timeoutMs = 5000,
+): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (pids.some(isAlive)) {
+    if (Date.now() >= deadline)
+      throw new Error(
+        "VM writers did not exit; refusing disk recovery and cleanup",
+      );
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
 }
 
 function isAlive(pid: number): boolean {
@@ -157,6 +179,7 @@ export function claimDataDir(
   lockFile: string,
   pid: number = process.pid,
   alive: (pid: number) => boolean = isAlive,
+  conservative = false,
 ): number | undefined {
   for (let attempt = 0; ; attempt++) {
     try {
@@ -166,6 +189,7 @@ export function claimDataDir(
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
     }
     const holder = readHolder(lockFile);
+    if (conservative) return holder ?? -1;
     if (holder === pid) return undefined;
     if (holder !== undefined && alive(holder)) return holder;
     if (attempt > 0) return holder ?? -1;

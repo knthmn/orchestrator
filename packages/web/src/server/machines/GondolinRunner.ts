@@ -13,6 +13,7 @@ import {
   releaseDataDir,
   removeOrphanedFiles,
   stopOrphanedVms,
+  waitForStoppedVms,
 } from "./leftovers.ts";
 import {
   Machine,
@@ -30,6 +31,12 @@ import {
   type MachineStatus,
 } from "./machineStats.ts";
 import { type MachinePaths, ownerPaths } from "./paths.ts";
+import {
+  assertNoUnresolvedRootRecovery,
+  hasExperimentalRootState,
+  recoverRootDisks,
+  stopRootCheckpointWriters,
+} from "./rootRecovery.ts";
 import type { ResetResult, Runner, SharedMount } from "./Runner.ts";
 
 export type Leftovers = {
@@ -49,6 +56,7 @@ export type GondolinRunnerDeps = {
   daemonCommand?: DaemonCommand;
   leftovers?: Leftovers;
   settings?: MachineDeps["settings"];
+  experimentalWorkspace?: (owner: string) => Promise<boolean>;
   sampleIntervalMs?: number;
 };
 
@@ -67,7 +75,7 @@ export class GondolinRunner implements Runner {
   readonly #sharedMounts = new Map<string, SharedMount>();
   #driver: MachineDriver | undefined;
   readonly #stats = new Map<string, Stats>();
-  #claimed = false;
+  #claiming: Promise<void> | undefined;
   #closing: Promise<void> | undefined;
   #sampler: ReturnType<typeof setInterval> | undefined;
   readonly #sampling = new Set<string>();
@@ -102,7 +110,12 @@ export class GondolinRunner implements Runner {
     if (this.#machines.get(owner)?.machine.busy === true) return "busy";
     this.#resetting.add(owner);
     try {
+      if ((await this.deps.experimentalWorkspace?.(owner)) === true) {
+        return "experimental-workspace";
+      }
       const owned = this.#machines.get(owner);
+      if (owned?.machine.busy === true) return "busy";
+      assertNoUnresolvedRootRecovery(this.deps.paths, owner);
       this.#machines.delete(owner);
       this.#stats.delete(owner);
       if (owned !== undefined) {
@@ -209,13 +222,15 @@ export class GondolinRunner implements Runner {
           arch: machineArch(),
         }),
       sharedMounts: () => this.#sharedMounts,
+      experimentalWorkspace: () =>
+        this.deps.experimentalWorkspace?.(owner) ?? Promise.resolve(false),
       beforeBoot: () => {
         if (this.#resetting.has(owner)) {
           throw new MachineUnavailableError(
             "it is being reset. Try again in a moment.",
           );
         }
-        this.#claimDataDir();
+        return this.#claimDataDir();
       },
       ...(this.deps.settings === undefined
         ? {}
@@ -240,8 +255,19 @@ export class GondolinRunner implements Runner {
     this.#sampler.unref();
   }
 
-  #claimDataDir() {
-    if (this.#claimed) return;
+  async #claimDataDir(): Promise<void> {
+    if (this.#claiming !== undefined) return this.#claiming;
+    const claiming = this.#claimDataDirInternal();
+    this.#claiming = claiming;
+    try {
+      await claiming;
+    } catch (error) {
+      this.#claiming = undefined;
+      throw error;
+    }
+  }
+
+  async #claimDataDirInternal(): Promise<void> {
     const { paths } = this.deps;
     const leftovers = this.deps.leftovers ?? systemLeftovers(paths);
     const holder = leftovers.claim();
@@ -250,7 +276,6 @@ export class GondolinRunner implements Runner {
         `another server process (${String(holder)}) uses this DATA_DIR. If none runs, delete ${paths.lockFile}.`,
       );
     }
-    this.#claimed = true;
     leftovers.onExit(() => {
       try {
         leftovers.stopVms();
@@ -260,6 +285,7 @@ export class GondolinRunner implements Runner {
       }
     });
     try {
+      await stopRootCheckpointWriters(paths);
       const stopped = leftovers.stopVms();
       if (stopped.length > 0) {
         this.deps.logger.warn(
@@ -267,6 +293,8 @@ export class GondolinRunner implements Runner {
           "Stopped VMs left by an earlier crash",
         );
       }
+      await waitForStoppedVms(stopped);
+      await recoverRootDisks(paths, this.deps.logger);
       const removed = leftovers.removeFiles();
       if (removed.length > 0) {
         this.deps.logger.warn(
@@ -279,6 +307,10 @@ export class GondolinRunner implements Runner {
         { err: error },
         "Could not clean up after an earlier crash",
       );
+      throw new MachineUnavailableError(
+        "previous machine writers could not be recovered safely",
+        { cause: error },
+      );
     }
   }
 }
@@ -287,12 +319,23 @@ function systemLeftovers(paths: MachinePaths): Leftovers {
   return {
     claim: () => {
       mkdirSync(paths.root, { recursive: true });
-      return claimDataDir(paths.lockFile);
+      return claimDataDir(
+        paths.lockFile,
+        process.pid,
+        undefined,
+        hasExperimentalRootState(paths),
+      );
     },
     release: () => {
       releaseDataDir(paths.lockFile);
     },
-    stopVms: () => stopOrphanedVms(paths.images),
+    stopVms: () =>
+      stopOrphanedVms(
+        paths.images,
+        undefined,
+        undefined,
+        hasExperimentalRootState(paths),
+      ),
     removeFiles: () => removeOrphanedFiles(paths.root, paths.temp),
     onExit: (listener) => {
       process.once("exit", listener);
