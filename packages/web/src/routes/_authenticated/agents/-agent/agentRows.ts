@@ -11,6 +11,11 @@ import type { AttentionEntryDto } from "@/definitions/attention.defn";
 import type { ScopeColor, ScopeDto } from "@/definitions/scope.defn";
 import { isWithin } from "@/lib/scopeTree";
 
+import {
+  matchesAgentAnalyticsFilters,
+  type AnalyticsSelections,
+} from "./agentAnalyticsFilters";
+
 export type AgentSort = { key: AgentSortKey; direction: SortDirection };
 
 type WorkState = "working" | "failed" | "idle" | "archived";
@@ -75,7 +80,7 @@ export function agentRows(
 
 export function filterRows(
   rows: readonly AgentRow[],
-  filter: {
+  filter: AnalyticsSelections & {
     query: string;
     scopeId: string | undefined;
     show: AgentShow;
@@ -84,6 +89,7 @@ export function filterRows(
 ): AgentRow[] {
   const query = filter.query.trim().toLocaleLowerCase();
   return rows.filter(({ agent }) => {
+    if (!matchesAgentAnalyticsFilters(agent, filter)) return false;
     const archived = agent.archivedAt !== null;
     if (filter.show === "active" && archived) return false;
     if (filter.show === "archived" && !archived) return false;
@@ -95,7 +101,7 @@ export function filterRows(
     }
     return (
       query === "" ||
-      [agent.name, agent.role].some((text) =>
+      [agent.name, agent.role, ...agent.tags].some((text) =>
         text.toLocaleLowerCase().includes(query),
       )
     );

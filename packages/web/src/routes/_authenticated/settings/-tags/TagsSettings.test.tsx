@@ -1,0 +1,205 @@
+import { createTanstackQueryUtils } from "@orpc/tanstack-query";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  RouterProvider,
+} from "@tanstack/react-router";
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+
+import { ComponentTestingProvider } from "@/components/testUtils";
+import { orpc } from "@/lib/orpc";
+
+import { TagsSettings } from "./TagsSettings";
+
+const api = vi.hoisted(() => ({
+  list: vi.fn(),
+  listTags: vi.fn(),
+  renameTag: vi.fn(),
+  deleteTag: vi.fn(),
+}));
+vi.mock("@/lib/orpc", () => ({
+  orpc: createTanstackQueryUtils({ agents: api } as never),
+}));
+
+function renderSettings() {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  const root = createRootRoute();
+  const settings = createRoute({
+    path: "/settings/tags",
+    getParentRoute: () => root,
+    component: TagsSettings,
+  });
+  const agents = createRoute({ path: "/agents", getParentRoute: () => root });
+  const router = createRouter({
+    routeTree: root.addChildren([settings, agents]),
+    history: createMemoryHistory({ initialEntries: ["/settings/tags"] }),
+  });
+  render(
+    <ComponentTestingProvider>
+      <QueryClientProvider client={queryClient}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>
+    </ComponentTestingProvider>,
+  );
+  return queryClient;
+}
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  api.listTags.mockResolvedValue([{ tag: "project:web/shop", count: 12 }]);
+});
+
+describe("Settings tags", () => {
+  it("searches, sorts and pages the tag list", async () => {
+    const user = userEvent.setup();
+    api.listTags.mockResolvedValue(
+      Array.from({ length: 26 }, (_, i) => ({
+        tag: `team-${String(i).padStart(2, "0")}`,
+        count: i + 1,
+      })),
+    );
+    renderSettings();
+    const search = await screen.findByRole("searchbox", {
+      name: "Search tags",
+    });
+    expect(screen.queryByText("team-25")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Next" }));
+    expect(screen.getByText("team-25")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Agents" }));
+    expect(screen.getAllByRole("row")[1]).toHaveTextContent("team-25");
+    await user.type(search, "TEAM-01");
+    expect(screen.getAllByRole("link")).toHaveLength(1);
+    expect(screen.getByText("team-01")).toBeInTheDocument();
+  });
+  it("retries an initial load failure without showing an empty list", async () => {
+    const user = userEvent.setup();
+    api.listTags.mockRejectedValueOnce(new Error("Unavailable"));
+    renderSettings();
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Tags could not be loaded.",
+    );
+    expect(screen.queryByText(/No tags yet/)).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("project:web/shop")).toBeInTheDocument();
+  });
+  it("links the total count to active and archived agents with this tag", async () => {
+    renderSettings();
+    const link = await screen.findByRole("link", {
+      name: "View agents tagged project:web/shop: 12",
+    });
+    const url = new URL((link as HTMLAnchorElement).href);
+    expect(link).toHaveTextContent("12");
+    expect(url.pathname).toBe("/agents");
+    expect(url.searchParams.get("tag")).toBe('["project:web/shop"]');
+    expect(url.searchParams.get("show")).toBe("all");
+  });
+  it("validates the new name, keeps failed edits and refreshes agent queries after rename", async () => {
+    const user = userEvent.setup();
+    const client = renderSettings();
+    const agentsKey = orpc.agents.list.queryKey();
+    client.setQueryData(agentsKey, { agents: [], machines: [], activity: [] });
+    await user.click(
+      await screen.findByRole("button", {
+        name: "Actions for project:web/shop",
+      }),
+    );
+    await user.click(
+      await screen.findByRole("menuitem", { name: "Rename tag" }),
+    );
+    const dialog = within(
+      await screen.findByRole("dialog", { name: "Rename project:web/shop" }),
+    );
+    const input = dialog.getByLabelText("New tag name");
+    await user.clear(input);
+    await user.type(input, "!");
+    await user.click(dialog.getByRole("button", { name: "Rename tag" }));
+    expect(input).toHaveFocus();
+    expect(input).toHaveAttribute("aria-invalid", "true");
+    expect(api.renameTag).not.toHaveBeenCalled();
+    await user.clear(input);
+    await user.type(input, " Team:A ");
+    api.renameTag.mockRejectedValueOnce(new Error("Unavailable"));
+    await user.click(dialog.getByRole("button", { name: "Rename tag" }));
+    expect(await dialog.findByRole("alert")).toHaveTextContent(
+      "could not be renamed",
+    );
+    expect(input).toHaveValue(" Team:A ");
+    api.renameTag.mockResolvedValueOnce(undefined);
+    api.listTags.mockResolvedValue([{ tag: "team:a", count: 12 }]);
+    await user.click(dialog.getByRole("button", { name: "Rename tag" }));
+    expect(await screen.findByText("team:a")).toBeInTheDocument();
+    expect(api.renameTag.mock.calls[1]?.[0]).toEqual({
+      from: "project:web/shop",
+      to: "team:a",
+    });
+    expect(client.getQueryState(agentsKey)?.isInvalidated).toBe(true);
+  });
+  it("only deletes after confirmation and refetches the list", async () => {
+    const user = userEvent.setup();
+    renderSettings();
+    const openDelete = async () => {
+      await user.click(
+        await screen.findByRole("button", {
+          name: "Actions for project:web/shop",
+        }),
+      );
+      await user.click(
+        await screen.findByRole("menuitem", { name: "Delete tag" }),
+      );
+      return within(
+        await screen.findByRole("alertdialog", {
+          name: "Delete project:web/shop?",
+        }),
+      );
+    };
+    const first = await openDelete();
+    expect(first.getByText(/including archived agents/)).toBeInTheDocument();
+    await user.click(first.getByRole("button", { name: "Cancel" }));
+    expect(api.deleteTag).not.toHaveBeenCalled();
+    const second = await openDelete();
+    api.listTags.mockResolvedValue([]);
+    await user.click(second.getByRole("button", { name: "Delete tag" }));
+    expect(await screen.findByText(/No tags yet/)).toBeInTheDocument();
+    expect(api.deleteTag.mock.calls[0]?.[0]).toEqual({
+      tag: "project:web/shop",
+    });
+  });
+  it("retains rows and an open draft when a refresh fails", async () => {
+    const user = userEvent.setup();
+    const client = renderSettings();
+    await user.click(
+      await screen.findByRole("button", {
+        name: "Actions for project:web/shop",
+      }),
+    );
+    await user.click(
+      await screen.findByRole("menuitem", { name: "Rename tag" }),
+    );
+    const input = await screen.findByLabelText("New tag name");
+    await user.clear(input);
+    await user.type(input, "new");
+    api.listTags.mockRejectedValueOnce(new Error("Unavailable"));
+    await client.invalidateQueries({ queryKey: orpc.agents.key() });
+    expect(
+      await screen.findByText("Tags could not be loaded."),
+    ).toBeInTheDocument();
+    expect(input).toHaveValue("new");
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(
+      screen.getByRole("link", { name: /View agents tagged/ }),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => {
+      expect(
+        screen.queryByText("Tags could not be loaded."),
+      ).not.toBeInTheDocument();
+    });
+  });
+});
