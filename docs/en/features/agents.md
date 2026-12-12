@@ -92,7 +92,7 @@ The app opens on Agents. The table refreshes every 5 seconds and shows 25 agents
 - **Desk:** a neutral "Needs attention" section directly below the header facts shows the reason and relative time, with the exact time on hover.
 - **Badge:** Agents and Inbox in the sidebar show how many agents need attention, not counting archived agents. The inbox's scope filter does not change it.
 - **Agent table:** the [agent table](#agent-table) shows the start of the reason and offers a Needs attention filter.
-- **Inbox:** the Inbox page groups agents by scope, with the oldest request first within each group and the oldest waiting group first. Each row shows the reason, relative time, last visible agent answer and last person to reply. Its reply box sends an ordinary desk message without clearing the attention status. Agent and scope names link to their pages. The scope filter includes child scopes.
+- **Inbox:** the Inbox page groups agents by scope, with the oldest request first within each group and the oldest waiting group first. Each row shows the reason, relative time, last visible agent answer and last person to reply. Long reasons and last messages have expandable previews. Its reply box sends an ordinary desk message without clearing the attention status. Agent and scope names link to their pages. The scope filter includes child scopes.
 - **Refresh:** the badge and the inbox refresh every 5 seconds.
 
 ## Managing and default agents

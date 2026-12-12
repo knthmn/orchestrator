@@ -2,7 +2,13 @@ import { Plural, Trans, useLingui } from "@lingui/react/macro";
 import { isDefinedError } from "@orpc/client";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { type SubmitEvent, useId, useRef, useState } from "react";
+import {
+  type ReactNode,
+  type SubmitEvent,
+  useId,
+  useRef,
+  useState,
+} from "react";
 
 import { useAttention } from "@/components/agent-attention/useAttention";
 import { ChatMarkdown } from "@/components/agent-chat/ChatMarkdown";
@@ -259,7 +265,10 @@ function AttentionRow({
         </div>
       </div>
       <div className="max-w-prose min-w-0 space-y-3 [overflow-wrap:anywhere]">
-        <ChatMarkdown text={entry.reason} />
+        <InboxPreview
+          text={entry.reason}
+          expandLabel={<Trans>Show the whole reason</Trans>}
+        />
         {entry.lastReply === null ? null : (
           <p className="text-xs text-muted-foreground">
             <Trans>{repliedBy} replied</Trans>{" "}
@@ -272,7 +281,10 @@ function AttentionRow({
               <Trans>Last message</Trans>{" "}
               <RelativeTime date={entry.lastMessage.at} />
             </p>
-            <ChatMarkdown text={entry.lastMessage.text} />
+            <InboxPreview
+              text={entry.lastMessage.text}
+              expandLabel={<Trans>Show the whole message</Trans>}
+            />
           </div>
         )}
         <form onSubmit={onSubmit} className="space-y-2">
@@ -335,5 +347,44 @@ function AttentionRow({
         ) : null}
       </div>
     </li>
+  );
+}
+
+function InboxPreview({
+  text,
+  expandLabel,
+}: {
+  text: string;
+  expandLabel: ReactNode;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const id = useId();
+  if (text.length <= 240 && text.split("\n").length <= 4)
+    return <ChatMarkdown text={text} />;
+  return (
+    <div className="min-w-0 space-y-1">
+      {expanded ? null : <p className="sr-only">{text.slice(0, 160)}…</p>}
+      <div
+        id={id}
+        inert={!expanded}
+        aria-hidden={!expanded}
+        className={expanded ? undefined : "max-h-24 overflow-hidden"}
+      >
+        <ChatMarkdown text={text} />
+      </div>
+      <Button
+        type="button"
+        variant="link"
+        size="xs"
+        className="px-0 pointer-coarse:min-h-11"
+        aria-expanded={expanded}
+        aria-controls={id}
+        onClick={() => {
+          setExpanded((value) => !value);
+        }}
+      >
+        {expanded ? <Trans>Show less</Trans> : expandLabel}
+      </Button>
+    </div>
   );
 }
