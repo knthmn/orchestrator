@@ -9,10 +9,8 @@ import {
 
 function filterValues<T extends z.ZodType<string>>(item: T) {
   return z
-    .union([item, z.array(item)])
-    .transform((value) => [
-      ...new Set(typeof value === "string" ? [value] : value),
-    ])
+    .array(item)
+    .transform((value) => [...new Set(value)])
     .optional()
     .catch(undefined);
 }

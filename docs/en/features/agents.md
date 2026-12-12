@@ -16,15 +16,19 @@ Agents are named members of the team, managed under Agents (`/agents`). Each age
 
 The system prompt contains the agent's name, address and role, the name, address and role of its manager (the agent that manages its scope, or the nearest scope above), the [instructions of its scope and the scopes above it](scopes.md#scope-instructions), then its own instructions. Changes apply from the next model request.
 
-## Kind, tags and creator
+## Avatars
 
 **Kind** selects the icon in the agent's avatar. The icon uses the [scope's color](scopes.md). Role is still a free-text description. Agents without a selected kind use General. The agent dialog lists the 26 kinds with their meanings.
+
+## Tags and creator
 
 **Tags** are free labels. In the agent dialog, choose an existing tag or type a new tag and press Enter. Tags are trimmed and lowercased. Each agent can have up to 10 tags, each up to 40 characters using letters `a-z`, digits, `-`, `_`, `:` and `/`. In **Settings > Tags**, a count links to all matching agents, including archived agents. Renaming or deleting a tag affects every matching agent. Renaming to an existing tag combines the two without counting an agent twice. Reports use current tags, not the tags an agent had when usage was recorded.
 
 **Created by** links to the agent that called `create_agent`, even if that creator is archived. Agents created by a person or before creator tracking have no creator. The creator cannot be changed.
 
 `create_agent` and `update_agent` accept `kind` and `tags`. Supplying `tags` replaces the list; an empty list clears it. `list_agents` returns the kind, tags and, when present, the creator's address in `created_by`.
+
+## Subagent token usage
 
 The Subagents panel shows each helper's model input and output tokens and its share of the input and output used by the desk and all helpers combined. Cache tokens do not enter the share. Where the denominator is zero, no percentage is shown.
 
