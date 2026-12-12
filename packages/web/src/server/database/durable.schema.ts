@@ -67,6 +67,11 @@ export const durableEntryTable = snakeCase.table(
   },
   (table) => [
     primaryKey({ columns: [table.sessionKey, table.id] }),
+    index("durable_entry_commit_index").on(
+      table.sessionKey,
+      table.commitSeq,
+      table.id,
+    ),
     index().on(table.sessionKey, table.conversationId, table.id.desc()),
     index("durable_entry_head_index")
       .on(table.sessionKey, table.conversationId, table.id.desc())

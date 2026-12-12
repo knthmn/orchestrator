@@ -16,6 +16,10 @@ import { EmailAdapter } from "@/server/services/EmailAdapter";
 import type { IntegrationService } from "@/server/services/IntegrationService";
 import type { MemoryService } from "@/server/services/MemoryService";
 import type { MessageLogService } from "@/server/services/MessageLogService";
+import type { MetricsImportService } from "@/server/services/MetricsImportService";
+import type { MetricsRepository } from "@/server/services/MetricsRepository";
+import type { MetricsSampler } from "@/server/services/MetricsSampler";
+import type { MetricsService } from "@/server/services/MetricsService";
 import type { ModelPoolsService } from "@/server/services/ModelPoolsService";
 import type { ModelProvidersService } from "@/server/services/ModelProvidersService";
 import type { ModelQuotaService } from "@/server/services/ModelQuotaService";
@@ -31,6 +35,10 @@ import type { Auth } from "./auth";
 import type { Drizzle } from "./database/database";
 
 export type Cradle = {
+  metricsRepository: MetricsRepository;
+  metrics: MetricsService;
+  metricsSampler: MetricsSampler;
+  metricsImport: MetricsImportService;
   logger: Logger;
   database: Drizzle;
   email: EmailAdapter;

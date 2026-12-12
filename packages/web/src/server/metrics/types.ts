@@ -69,7 +69,7 @@ export function validateObservation(input: unknown): Observation {
     if (
       !definition.labels.includes(key) ||
       typeof value !== "string" ||
-      value.length > MAX_LABEL_LENGTH ||
+      new TextEncoder().encode(value).byteLength > MAX_LABEL_LENGTH ||
       value.includes("\u0000") ||
       (value === "" && key !== "subagent")
     ) {

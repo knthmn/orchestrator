@@ -18,6 +18,10 @@ import { DurableStorageService } from "@/server/services/DurableStorageService";
 import { IntegrationService } from "@/server/services/IntegrationService";
 import { MemoryService } from "@/server/services/MemoryService";
 import { MessageLogService } from "@/server/services/MessageLogService";
+import { MetricsImportService } from "@/server/services/MetricsImportService";
+import { MetricsRepository } from "@/server/services/MetricsRepository";
+import { MetricsSampler } from "@/server/services/MetricsSampler";
+import { MetricsService } from "@/server/services/MetricsService";
 import { ModelPoolsService } from "@/server/services/ModelPoolsService";
 import { ModelProvidersService } from "@/server/services/ModelProvidersService";
 import { ModelQuotaService } from "@/server/services/ModelQuotaService";
@@ -30,11 +34,20 @@ import { TriggerService } from "@/server/services/TriggerService";
 import { WebhookService } from "@/server/services/WebhookService";
 
 export const serviceRegistrations: NameAndRegistrationPair<Cradle> = {
+  metricsRepository: asClass(MetricsRepository).singleton(),
+  metrics: asClass(MetricsService).singleton(),
+  metricsSampler: asClass(MetricsSampler).singleton(),
+  metricsImport: asClass(MetricsImportService).singleton(),
   modelProviders: asClass(ModelProvidersService).singleton(),
   modelPools: asClass(ModelPoolsService).singleton(),
   modelQuota: asClass(ModelQuotaService).singleton(),
   subscriptionSignIn: asClass(SubscriptionSignInService).singleton(),
-  durableStorage: asClass(DurableStorageService).singleton(),
+  durableStorage: asFunction(
+    (deps: Cradle) =>
+      new DurableStorageService(deps, {
+        onEntryAppended: deps.metricsImport.enqueueEntry,
+      }),
+  ).singleton(),
   agentSessions: asClass(AgentSessionService).singleton(),
   desks: asClass(DeskService).singleton(),
   attachments: asClass(AttachmentService).singleton(),
