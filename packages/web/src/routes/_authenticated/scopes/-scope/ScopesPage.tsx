@@ -5,7 +5,13 @@ import { cn } from "cn";
 import { ArrowLeftIcon } from "lucide-react";
 import { useState } from "react";
 
-import { Page, PageHeader } from "@/components/page/Page";
+import {
+  EmptyState,
+  ErrorState,
+  SkeletonRows,
+} from "@/components/page/ListStates";
+import { Page } from "@/components/page/Page";
+import { Button } from "@/components/ui/button";
 import type { AgentDto } from "@/definitions/agent.defn";
 import type { ScopeDto } from "@/definitions/scope.defn";
 import { orpc } from "@/lib/orpc";
@@ -22,7 +28,7 @@ import { ScopeTree } from "./ScopeTree";
 export type ScopeDialogState =
   | { kind: "new"; parent: ScopeDto }
   | {
-      kind: "rename" | "delete" | "default" | "instructions";
+      kind: "edit" | "delete" | "default" | "instructions";
       scope: ScopeDto;
     }
   | { kind: "move"; agent: AgentDto }
@@ -63,37 +69,39 @@ export function ScopesPage({
     void navigate({
       to: "/scopes/$scope",
       params: { scope: scope.slug },
-      search,
+      search: { ...search, historyPage: undefined },
     });
   };
 
   return (
     <Page className="max-w-7xl">
-      <PageHeader
-        title={<Trans>Scopes</Trans>}
-        description={
-          <Trans>
-            Scopes form a tree, such as teams and projects. Every agent belongs
-            to one scope. Messages addressed to a scope reach its default agent,
-            or the one of the scope above. Agents see the secrets, skills,
-            memory and integrations of their scope and the scopes above it.
-          </Trans>
-        }
-      />
+      {slug === undefined ? (
+        <h1 className="text-title md:hidden">
+          <Trans>Scopes</Trans>
+        </h1>
+      ) : null}
       <p role="status" className="sr-only">
         {notice}
       </p>
       {scopes.isPending || agents.isPending ? (
-        <p role="status" className="text-sm text-muted-foreground">
-          <Trans>Loading scopes…</Trans>
-        </p>
+        <SkeletonRows label={t`Loading scopes`} rows={6} />
       ) : scopes.isError || agents.isError || root === undefined ? (
-        <p role="alert" className="text-sm text-destructive">
-          <Trans>The scopes could not be loaded. Reload the page.</Trans>
-        </p>
+        <ErrorState
+          message={<Trans>The scopes could not be loaded.</Trans>}
+          onRetry={() => {
+            void scopes.refetch();
+            void agents.refetch();
+          }}
+          isRetrying={scopes.isFetching || agents.isFetching}
+        />
       ) : (
-        <div className="grid gap-6 md:grid-cols-[16rem_minmax(0,1fr)]">
-          <div className={cn(slug !== undefined && "max-md:hidden")}>
+        <div className="grid gap-6 md:grid-cols-[14rem_minmax(0,1fr)] md:gap-8">
+          <div
+            className={cn(
+              "md:border-e md:pe-5",
+              slug !== undefined && "max-md:hidden",
+            )}
+          >
             <ScopeTree
               scopes={scopeList}
               agents={agentList}
@@ -117,18 +125,22 @@ export function ScopesPage({
               <Trans>All scopes</Trans>
             </Link>
             {selected === undefined ? (
-              <div role="alert" className="space-y-2 text-sm">
-                <p>
-                  <Trans>No scope has the slug {slug}.</Trans>
-                </p>
-                <Link
-                  to="/scopes"
-                  search={{ ...search, historyPage: undefined }}
-                  className="underline underline-offset-4"
-                >
-                  <Trans>Open the root scope</Trans>
-                </Link>
-              </div>
+              <EmptyState
+                title={<Trans>No scope has the slug {slug}.</Trans>}
+                action={
+                  <Button
+                    variant="outline"
+                    render={
+                      <Link
+                        to="/scopes"
+                        search={{ ...search, historyPage: undefined }}
+                      />
+                    }
+                  >
+                    <Trans>Open the root scope</Trans>
+                  </Button>
+                }
+              />
             ) : (
               <ScopeDetail
                 key={selected.id}
@@ -167,14 +179,14 @@ export function ScopesPage({
           }}
         />
       ) : null}
-      {dialog?.kind === "rename" ? (
+      {dialog?.kind === "edit" ? (
         <ScopeDialog
           key={dialog.scope.id}
           scope={dialog.scope}
           onClose={close}
           onSaved={(saved) => {
             const name = saved.name;
-            setNotice(t`Renamed the scope to ${name}.`);
+            setNotice(t`Saved the scope ${name}.`);
           }}
         />
       ) : null}
@@ -191,7 +203,7 @@ export function ScopesPage({
             close();
             setNotice(t`Deleted the scope ${name}.`);
             if (parent !== undefined) goTo(parent);
-            focusLater("[data-scope-heading]");
+            focusLater("#scope-heading");
           }}
         />
       ) : null}
@@ -219,7 +231,7 @@ export function ScopesPage({
           onClose={close}
           onMoved={(agentName, scopeName) => {
             setNotice(t`Moved ${agentName} to ${scopeName}.`);
-            focusLater("[data-scope-heading]");
+            focusLater("#scope-heading");
           }}
         />
       ) : null}

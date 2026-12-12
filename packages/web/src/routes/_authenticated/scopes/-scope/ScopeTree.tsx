@@ -1,10 +1,11 @@
 import { Plural, Trans, useLingui } from "@lingui/react/macro";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { cn } from "cn";
-import { useId, useState } from "react";
+import { useState } from "react";
 
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+import { EmptyState } from "@/components/page/ListStates";
+import { ListSearch } from "@/components/page/ListToolbar";
+import { ScopeDot } from "@/components/scope/ScopeDot";
 import type { AgentDto } from "@/definitions/agent.defn";
 import type { ScopeDto } from "@/definitions/scope.defn";
 import { effectiveDefault, scopeTree } from "@/lib/scopeTree";
@@ -27,7 +28,6 @@ export function ScopeTree({
 }) {
   const { t } = useLingui();
   const navigate = useNavigate();
-  const filterId = useId();
   const [draft, setDraft] = useState(search.q ?? "");
   const [seen, setSeen] = useState(search.q);
   const [pending, setPending] = useState<(string | undefined)[]>([]);
@@ -45,32 +45,24 @@ export function ScopeTree({
   const agentNames = new Map(agents.map((agent) => [agent.id, agent.name]));
 
   return (
-    <nav aria-label={t`Scope tree`} className="space-y-3">
-      <div className="space-y-1">
-        <Label htmlFor={filterId}>
-          <Trans>Filter scopes</Trans>
-        </Label>
-        <Input
-          id={filterId}
-          type="search"
-          value={draft}
-          onChange={(event) => {
-            const value = event.target.value;
-            const q = value.trim() === "" ? undefined : value;
-            setDraft(value);
-            setPending((previous) => [...previous, q]);
-            void navigate({
-              to: ".",
-              replace: true,
-              search: { ...search, q },
-            });
-          }}
-        />
-      </div>
+    <nav aria-label={t`Scope tree`} className="space-y-4 [&>search]:w-full">
+      <ListSearch
+        label={t`Filter scopes`}
+        placeholder={t`Filter scopes`}
+        value={draft}
+        onChange={(value) => {
+          const q = value.trim() === "" ? undefined : value;
+          setDraft(value);
+          setPending((previous) => [...previous, q]);
+          void navigate({
+            to: ".",
+            replace: true,
+            search: { ...search, q },
+          });
+        }}
+      />
       {nodes.length === 0 ? (
-        <p className="text-sm text-muted-foreground">
-          <Trans>No scope matches the filter.</Trans>
-        </p>
+        <EmptyState title={<Trans>No scope matches the filter.</Trans>} />
       ) : (
         <ul className="space-y-0.5">
           {nodes.map((node) => {
@@ -102,7 +94,10 @@ export function ScopeTree({
                   style={{ paddingLeft: `${String(0.5 + node.depth)}rem` }}
                 >
                   <span className="min-w-0">
-                    <span className="block break-words">{scope.name}</span>
+                    <span className="flex items-center gap-1.5 break-words">
+                      <ScopeDot color={scope.color} />
+                      {scope.name}
+                    </span>
                     <span className="block text-xs font-normal break-words text-muted-foreground">
                       {defaultName === undefined ? (
                         <Trans>No default agent</Trans>

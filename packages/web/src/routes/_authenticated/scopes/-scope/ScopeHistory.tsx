@@ -2,7 +2,14 @@ import { Trans, useLingui } from "@lingui/react/macro";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 
+import {
+  ErrorState,
+  EmptyState,
+  SkeletonRows,
+} from "@/components/page/ListStates";
+import { Section } from "@/components/page/Section";
 import { Button } from "@/components/ui/button";
+import { RelativeTime } from "@/components/ui/relative-time";
 import type {
   ScopeEventAgent,
   ScopeActor,
@@ -20,7 +27,7 @@ export function ScopeHistory({
   scope: ScopeDto;
   search: ScopesSearchParams;
 }) {
-  const { t, i18n } = useLingui();
+  const { t } = useLingui();
   const page = search.historyPage ?? 0;
   const history = useQuery({
     ...orpc.scopes.history.queryOptions({ input: { scopeId: scope.id, page } }),
@@ -28,47 +35,29 @@ export function ScopeHistory({
     refetchInterval: 30_000,
   });
   return (
-    <section
-      aria-labelledby="scope-history-title"
-      className="space-y-3 border-t pt-4"
-    >
-      <h3 id="scope-history-title" className="text-heading">
-        <Trans>History</Trans>
-      </h3>
+    <Section title={<Trans>History</Trans>}>
       {history.isError ? (
-        <div className="flex flex-wrap items-center gap-2">
-          <p role="status" className="text-sm">
-            <Trans>Could not load history for this scope.</Trans>
-          </p>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => {
-              void history.refetch();
-            }}
-          >
-            <Trans>Retry</Trans>
-          </Button>
-        </div>
+        <ErrorState
+          message={<Trans>Could not load history for this scope.</Trans>}
+          onRetry={() => {
+            void history.refetch();
+          }}
+          isRetrying={history.isFetching}
+        />
       ) : history.data === undefined ? (
-        <div
-          role="status"
-          aria-label={t`Loading history`}
-          className="space-y-3"
-        >
-          {[0, 1, 2].map((key) => (
-            <div key={key} className="h-10 animate-pulse rounded bg-muted" />
-          ))}
-        </div>
+        <SkeletonRows label={t`Loading history`} />
       ) : history.data.events.length === 0 ? (
-        <p className="text-sm text-muted-foreground">
-          <Trans>
-            Scope creation, manager changes and default agent changes will
-            appear here.
-          </Trans>
-        </p>
+        <EmptyState
+          title={<Trans>No history yet.</Trans>}
+          description={
+            <Trans>
+              Scope creation, manager changes and default agent changes will
+              appear here.
+            </Trans>
+          }
+        />
       ) : (
-        <ol className="divide-y">
+        <ol className="divide-y border-y">
           {history.data.events.map((event) => (
             <li key={event.id} className="space-y-1 py-3 text-sm break-words">
               <p>
@@ -78,19 +67,7 @@ export function ScopeHistory({
                 <span>
                   <Actor actor={event.actor} />
                 </span>
-                <time
-                  dateTime={event.createdAt.toISOString()}
-                  title={new Intl.DateTimeFormat(i18n.locale, {
-                    dateStyle: "full",
-                    timeStyle: "long",
-                  }).format(event.createdAt)}
-                >
-                  {relativeTime(
-                    i18n.locale,
-                    event.createdAt,
-                    history.dataUpdatedAt,
-                  )}
-                </time>
+                <RelativeTime date={event.createdAt} />
               </p>
             </li>
           ))}
@@ -130,7 +107,7 @@ export function ScopeHistory({
           ) : null}
         </nav>
       ) : null}
-    </section>
+    </Section>
   );
 }
 
@@ -171,17 +148,6 @@ function Change({ change }: { change: ScopeEventChange }) {
         </Trans>
       );
   }
-}
-
-function relativeTime(locale: string, date: Date, now: number) {
-  const seconds = Math.min(0, Math.round((date.getTime() - now) / 1000));
-  const formatter = new Intl.RelativeTimeFormat(locale, { numeric: "auto" });
-  if (Math.abs(seconds) < 60) return formatter.format(seconds, "second");
-  if (Math.abs(seconds) < 3600)
-    return formatter.format(Math.round(seconds / 60), "minute");
-  if (Math.abs(seconds) < 86400)
-    return formatter.format(Math.round(seconds / 3600), "hour");
-  return formatter.format(Math.round(seconds / 86400), "day");
 }
 
 function Actor({ actor }: { actor: ScopeActor }) {
