@@ -6,7 +6,6 @@ import {
   BrainIcon,
   CalendarClockIcon,
   InboxIcon,
-  LayoutDashboardIcon,
   type LucideIcon,
   MessageCircleQuestionIcon,
   NetworkIcon,
@@ -30,12 +29,6 @@ export interface FramePage {
 }
 
 export const mainPages: FramePage[] = [
-  {
-    to: "/dashboard",
-    activeFor: "/dashboard",
-    label: msg`Dashboard`,
-    icon: LayoutDashboardIcon,
-  },
   {
     to: "/agents",
     activeFor: "/agents",

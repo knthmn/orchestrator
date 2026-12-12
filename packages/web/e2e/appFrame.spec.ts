@@ -28,10 +28,9 @@ test.describe("App frame", () => {
     await signIn(page, uniqueEmail("frame-nav", testInfo));
 
     await openSidebar(page, isMobile);
-    const dashboard = mainNav(page).getByRole("link", { name: "Dashboard" });
     const agents = mainNav(page).getByRole("link", { name: "Agents" });
     const settings = mainNav(page).getByRole("link", { name: "Settings" });
-    await expect(dashboard).toHaveAttribute("aria-current", "page");
+    await expect(agents).toHaveAttribute("aria-current", "page");
     await expect(settings).not.toHaveAttribute("aria-current", "page");
 
     await agents.click();
@@ -53,7 +52,7 @@ test.describe("App frame", () => {
     ).toHaveAttribute("aria-current", "page");
     await expect(settings).not.toHaveAttribute("aria-current");
     await expect(mainNav(page).locator("[aria-current=page]")).toHaveCount(1);
-    await expect(dashboard).not.toHaveAttribute("aria-current", "page");
+    await expect(agents).not.toHaveAttribute("aria-current", "page");
   });
 
   test(
@@ -74,7 +73,7 @@ test.describe("App frame", () => {
         "data-state",
         "expanded",
       );
-      await expect(mainNav(page).getByText("Dashboard")).toBeVisible();
+      await expect(mainNav(page).getByText("Agents")).toBeVisible();
     },
   );
 
@@ -93,9 +92,8 @@ test.describe("App frame", () => {
     await sidebarTrigger(page).focus();
     await page.keyboard.press("Enter");
     await expect(sheet).toBeVisible();
-    await expect(sheet.getByRole("link", { name: "Dashboard" })).toBeFocused();
+    await expect(sheet.getByRole("link", { name: "Agents" })).toBeFocused();
     for (const name of [
-      "Agents",
       "Scopes",
       "Inbox",
       "Messages",
@@ -122,13 +120,11 @@ test.describe("App frame", () => {
     async ({ page }, testInfo) => {
       await signIn(page, uniqueEmail("frame-keyboard", testInfo));
 
-      const dashboard = mainNav(page).getByRole("link", { name: "Dashboard" });
       const settings = mainNav(page).getByRole("link", { name: "Settings" });
       const userMenu = page.getByRole("button", { name: /frame-keyboard/ });
 
-      await dashboard.focus();
+      await mainNav(page).getByRole("link", { name: "Agents" }).focus();
       for (const name of [
-        "Agents",
         "Scopes",
         "Inbox",
         "Messages",
@@ -156,7 +152,7 @@ test.describe("App frame", () => {
       await page.keyboard.press("ArrowDown");
       await expect(signOut).toBeFocused();
       await page.keyboard.press("Enter");
-      await expect(page).toHaveURL(/\/$/);
+      await expect(page).toHaveURL(/\/signin\?redirectUrl=agents$/);
     },
   );
 
@@ -170,14 +166,14 @@ test.describe("App frame", () => {
     await userMenu.click();
     await expect(page.getByRole("menu").getByText(email)).toBeVisible();
     await page.getByRole("menuitem", { name: "Sign out" }).click();
-    await expect(page).toHaveURL(/\/$/);
+    await expect(page).toHaveURL(/\/signin\?redirectUrl=agents$/);
 
     await page.goBack();
-    await expect(page).toHaveURL(/\/signin\?redirectUrl=dashboard$/);
+    await expect(page).toHaveURL(/\/signin\?redirectUrl=agents$/);
     await expect(
       page.getByRole("button", { name: "Send Sign-In Code" }),
     ).toBeVisible();
-    await expect(page).toHaveURL(/\/signin\?redirectUrl=dashboard$/);
+    await expect(page).toHaveURL(/\/signin\?redirectUrl=agents$/);
   });
 
   test(
@@ -239,9 +235,9 @@ test.describe("App frame", () => {
     ).toBeVisible();
     await expect(page).toHaveURL(/\/signin\?redirectUrl=settings%2Fmodels$/);
 
-    await page.goto("/settings/models?tab=pools#default");
+    await page.goto("/settings/models?tab=pools#strong");
     await expect(page).toHaveURL(
-      /\/signin\?redirectUrl=settings%2Fmodels%3Ftab%3Dpools%23default$/,
+      /\/signin\?redirectUrl=settings%2Fmodels%3Ftab%3Dpools%23strong$/,
     );
   });
 

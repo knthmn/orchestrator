@@ -27,22 +27,23 @@ The chat, agent page and agents table show an avatar: the agent's icon on its sc
 
 ## Agent table
 
-The Agents page lists agents in a table, refreshed every 5 seconds:
+The app opens on Agents. The table refreshes every 5 seconds and shows 25 agents per page.
 
-| Column   | Shows                                                                                                                                          |
-| -------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| Agent    | Name, Needs attention and role, and the start of the attention reason                                                                          |
-| Scope    | The agent's scope, with "(manager)" when the agent manages it                                                                                  |
-| Pool     | The model pool name                                                                                                                            |
-| State    | Working while the desk answers, Last turn failed until the next turn starts, Idle, or Archived, and whether the machine is on, starting or off |
-| Last run | When the desk's last answer ended, "Now" while it answers, or "Never". Hover for the exact time and how long it took                           |
-| Memory   | Used and total memory of the running machine (see [Agent machines](machines.md#behavior))                                                      |
-| CPU      | CPU use of the running machine                                                                                                                 |
+| Column   | Shows                                                                                       |
+| -------- | ------------------------------------------------------------------------------------------- |
+| Agent    | Linked name, role, avatar and the start of the attention reason                             |
+| Scope    | Linked scope and Manager or Default agent markers where applicable                          |
+| State    | Needs attention, Working, Failed, Idle or Archived, and the machine state                   |
+| Pool     | The agent's model pool                                                                      |
+| Last run | The latest run's start while working, otherwise its end, or Never; hover for the exact time |
+| Memory   | Used and total memory while the machine is on                                               |
+| CPU      | CPU use while the machine is on                                                             |
 
-- **Order:** agents that need attention come first, longest waiting first, then the others in creation order. A click on a column header sorts by it; a second click reverses the order, and a third returns to the default order.
-- **Filters:** a text filter matches name and role. A scope filter narrows the table to a scope and the scopes below it. Show picks active agents (the default), archived agents or all agents.
-- **Summary:** a line above the table counts the agents shown, their running machines, the memory those use and the agents working now.
-- **Links:** a click on a row opens the agent's desk. Filters and sort are kept in the page address.
+- **Order:** last run, newest first by default, with Never last. Every column sorts. Live values update in place without moving rows or changing filter membership. Re-sort applies the latest order and membership, keeping the current page, or the last available page if the result shrinks. Changing a filter, sort or page also refreshes the order.
+- **Filters:** search matches name or role. Scope includes child scopes. State accepts several values, with counts; Needs attention can overlap Working or Failed. Last run accepts a preset, custom date/time range or Never ran. Archived agents are hidden unless selected.
+- **Attention:** a Needs attention quick filter appears when agents need help, without a reload. Click it again to clear the state filter; the button stays while its count is nonzero.
+- **Links:** names open their records. Search, filters, sort and page stay in the URL. Create agent defaults to the selected scope.
+- **Mobile:** the table keeps the agent and state columns; other facts are on the agent's page.
 
 ## Chat
 

@@ -6,7 +6,11 @@ import userEvent from "@testing-library/user-event";
 import type { ComponentProps, ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { chooseOption, ComponentTestingProvider } from "@/components/testUtils";
+import {
+  chooseOption,
+  ComponentTestingProvider,
+  mockElementSize,
+} from "@/components/testUtils";
 import type { AgentDto } from "@/definitions/agent.defn";
 import type { SubagentListDto } from "@/definitions/subagent.defn";
 import { POOL_IDS, TEST_POOLS } from "@/testModelPools";
@@ -90,6 +94,8 @@ vi.mock("@tanstack/react-router", () => ({
 
 const { orpc } = await import("@/lib/orpc");
 
+mockElementSize();
+
 const { AgentDialog } = await import("./AgentDialog");
 const { AgentPage } = await import("./AgentPage");
 
@@ -163,7 +169,11 @@ describe("AgentDialog", () => {
     await vi.waitFor(() => {
       expect(screen.getByLabelText("Scope")).toBeEnabled();
     });
-    await chooseOption(user, screen.getByLabelText("Scope"), "Team A");
+    await chooseOption(
+      user,
+      screen.getByLabelText("Scope"),
+      "Team A, Organization",
+    );
     await user.type(screen.getByLabelText("Instructions"), "Run the tests.");
     await user.click(screen.getByRole("button", { name: "Create agent" }));
 

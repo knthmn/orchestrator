@@ -130,7 +130,10 @@ describe("AppSidebar", () => {
         { timeout: 5000 },
       ),
     ).toHaveAttribute("aria-current", "page");
-    expect(screen.getByRole("link", { name: "Dashboard" })).not.toHaveAttribute(
+    expect(
+      screen.queryByRole("link", { name: "Dashboard" }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Scopes" })).not.toHaveAttribute(
       "aria-current",
     );
   });

@@ -8,7 +8,7 @@ import type {
   SortDirection,
 } from "@/definitions/agent.defn";
 import type { AttentionEntryDto } from "@/definitions/attention.defn";
-import type { ScopeDto } from "@/definitions/scope.defn";
+import type { ScopeColor, ScopeDto } from "@/definitions/scope.defn";
 import { isWithin } from "@/lib/scopeTree";
 
 export type AgentSort = { key: AgentSortKey; direction: SortDirection };
@@ -19,7 +19,9 @@ export type AgentRow = {
   agent: AgentDto;
   scopeName: string;
   scopeSlug: string;
+  scopeColor: ScopeColor | undefined;
   poolName: string;
+  isDefault?: boolean;
   attention: AttentionEntryDto | undefined;
   work: WorkState;
   activity: AgentActivityDto | undefined;
@@ -29,7 +31,15 @@ export type AgentRow = {
 export function agentRows(
   list: AgentListDto,
   attention: readonly AttentionEntryDto[],
-  scopes: ReadonlyMap<string, { name: string; slug: string }>,
+  scopes: ReadonlyMap<
+    string,
+    {
+      name: string;
+      slug: string;
+      color: ScopeColor;
+      defaultAgentId?: string | null;
+    }
+  >,
   poolName: (poolId: string) => string | undefined = () => undefined,
 ): AgentRow[] {
   const needs = new Map(attention.map((item) => [item.agentId, item]));
@@ -45,7 +55,9 @@ export function agentRows(
       agent,
       scopeName: scopes.get(agent.scopeId)?.name ?? "",
       scopeSlug: scopes.get(agent.scopeId)?.slug ?? "",
+      scopeColor: scopes.get(agent.scopeId)?.color,
       poolName: poolName(agent.poolId) ?? "",
+      isDefault: scopes.get(agent.scopeId)?.defaultAgentId === agent.id,
       attention: archived ? undefined : needs.get(agent.id),
       work: archived
         ? "archived"
@@ -58,15 +70,7 @@ export function agentRows(
       machine: machines.get(agent.id) ?? { agentId: agent.id, state: "off" },
     };
   });
-  return attentionFirst(rows);
-}
-
-function attentionFirst(rows: readonly AgentRow[]): AgentRow[] {
-  return rows.toSorted(
-    (a, b) =>
-      (a.attention?.since.getTime() ?? Infinity) -
-      (b.attention?.since.getTime() ?? Infinity),
-  );
+  return rows;
 }
 
 export function filterRows(
@@ -126,14 +130,22 @@ function sortValue(row: AgentRow, key: AgentSortKey): string | number | null {
     case "pool":
       return row.poolName;
     case "state":
-      return WORK_ORDER[row.work];
+      return row.attention === undefined ? WORK_ORDER[row.work] : 4;
     case "lastRun":
-      if (row.work === "working") return Infinity;
-      return row.activity?.lastRunEndedAt?.getTime() ?? null;
+      return (
+        (row.work === "working"
+          ? row.activity?.lastRunStartedAt
+          : (row.activity?.lastRunEndedAt ?? row.activity?.lastRunStartedAt)
+        )?.getTime() ?? null
+      );
     case "memory":
-      return row.machine.memoryUsedBytes ?? null;
+      return row.machine.state === "on"
+        ? (row.machine.memoryUsedBytes ?? null)
+        : null;
     case "cpu":
-      return row.machine.cpuPercent ?? null;
+      return row.machine.state === "on"
+        ? (row.machine.cpuPercent ?? null)
+        : null;
   }
 }
 
@@ -169,31 +181,6 @@ export function nextSort(
     return { key, direction: first === "asc" ? "desc" : "asc" };
   }
   return undefined;
-}
-
-type AgentSummary = {
-  agents: number;
-  machinesOn: number;
-  memoryUsedBytes: number;
-  memoryTotalBytes: number;
-  working: number;
-};
-
-export function summarize(rows: readonly AgentRow[]): AgentSummary {
-  const summary: AgentSummary = {
-    agents: rows.length,
-    machinesOn: 0,
-    memoryUsedBytes: 0,
-    memoryTotalBytes: 0,
-    working: 0,
-  };
-  for (const { machine, work } of rows) {
-    if (machine.state === "on") summary.machinesOn++;
-    summary.memoryUsedBytes += machine.memoryUsedBytes ?? 0;
-    summary.memoryTotalBytes += machine.memoryTotalBytes ?? 0;
-    if (work === "working") summary.working++;
-  }
-  return summary;
 }
 
 export function plainPreview(text: string): string {

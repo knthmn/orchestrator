@@ -24,5 +24,5 @@ export async function signIn(page: Page, email: string) {
   await page.locator("input[data-slot='input-otp']").fill(otp);
   await page.getByRole("button", { name: /verify and sign in/i }).click();
 
-  await expect(page).toHaveURL(/\/dashboard/);
+  await expect(page).toHaveURL(/\/agents/);
 }

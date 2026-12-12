@@ -26,6 +26,6 @@ test.describe("User Sign In Flow", () => {
     await page.locator("input[data-slot='input-otp']").fill(otp);
 
     await page.getByRole("button", { name: /verify and sign in/i }).click();
-    await expect(page).toHaveURL(/\/dashboard/);
+    await expect(page).toHaveURL(/\/agents/);
   });
 });

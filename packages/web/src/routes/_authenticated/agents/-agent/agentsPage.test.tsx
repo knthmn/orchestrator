@@ -13,10 +13,10 @@ import { POOL_IDS, TEST_POOLS } from "@/testModelPools";
 
 const fake = vi.hoisted(() => ({
   client: {
-    modelPools: { list: vi.fn() },
     agents: { list: vi.fn() },
     desks: { attention: vi.fn() },
     scopes: { list: vi.fn() },
+    modelPools: { list: vi.fn() },
   },
   navigate: vi.fn(),
 }));
@@ -30,19 +30,21 @@ vi.mock("@tanstack/react-router", () => ({
   Link: ({
     children,
     params,
+    to,
+    search: _search,
     ...props
   }: Omit<ComponentProps<"a">, "href"> & {
     children: ReactNode;
-    params: { agentId: string };
+    params?: { agentId?: string; scope?: string };
+    to?: string;
+    search?: unknown;
   }) => (
-    <a href={`#${params.agentId}`} {...props}>
+    <a href={`#${params?.agentId ?? params?.scope ?? to ?? ""}`} {...props}>
       {children}
     </a>
   ),
   useNavigate: () => fake.navigate,
 }));
-
-const { orpc } = await import("@/lib/orpc");
 
 const { AgentsPage } = await import("./AgentsPage");
 
@@ -125,12 +127,6 @@ function renderPage(search: Partial<Search> = {}) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
-  queryClient.setQueryDefaults(orpc.modelPools.list.queryKey(), {
-    staleTime: Infinity,
-  });
-  queryClient.setQueryData(orpc.modelPools.list.queryKey(), {
-    pools: TEST_POOLS,
-  });
   render(
     <QueryClientProvider client={queryClient}>
       <ComponentTestingProvider>
@@ -141,6 +137,9 @@ function renderPage(search: Partial<Search> = {}) {
               scope: undefined,
               show: "active",
               sort: undefined,
+              states: [],
+              lastRun: null,
+              page: 1,
               ...search,
             }}
             onSearch={onSearch}
@@ -150,7 +149,7 @@ function renderPage(search: Partial<Search> = {}) {
       </ComponentTestingProvider>
     </QueryClientProvider>,
   );
-  return { onSearch };
+  return { onSearch, queryClient };
 }
 
 async function rows() {
@@ -167,6 +166,7 @@ describe("AgentsPage", () => {
     vi.resetAllMocks();
     vi.useFakeTimers({ now: NOW, toFake: ["Date"] });
     fake.client.agents.list.mockResolvedValue(list);
+    fake.client.modelPools.list.mockResolvedValue({ pools: TEST_POOLS });
     fake.client.desks.attention.mockResolvedValue({
       entries: [attention(notes.id)],
     });
@@ -177,6 +177,7 @@ describe("AgentsPage", () => {
           parentId: null,
           slug: "organization",
           name: "Organization",
+          color: "gray",
           instructions: "",
           defaultAgentId: null,
           createdAt: new Date(0),
@@ -186,6 +187,7 @@ describe("AgentsPage", () => {
           parentId: ROOT,
           slug: "team",
           name: "Team",
+          color: "gray",
           instructions: "",
           defaultAgentId: null,
           createdAt: new Date(0),
@@ -194,37 +196,31 @@ describe("AgentsPage", () => {
     });
   });
 
-  it("shows each active agent's scope, pool, state, last run and machine use, agents that need attention first", async () => {
+  it("sorts by last run and preserves scope, pool, state and machine readings", async () => {
     renderPage();
-
     await vi.waitFor(async () => {
-      expect(within((await rows())[0] as HTMLElement).getByText("Notes"));
+      expect((await rows())[0]).toHaveTextContent("Lead");
     }, WAIT_MS);
     const [first, second, third] = await rows();
     expect(await rows()).toHaveLength(3);
-    expect(first).toHaveTextContent("Needs attention");
-    expect(first).toHaveTextContent("Enter the openai key.");
-    expect(first).toHaveTextContent("Machine off");
-    expect(first).toHaveTextContent("Never");
-    expect(second).toHaveTextContent("Lead");
-    expect(second).not.toHaveTextContent("Needs attention");
-    expect(second).toHaveTextContent("Organization(manager)");
-    expect(second).toHaveTextContent("Large");
-    expect(second).toHaveTextContent("Working");
-    expect(second).toHaveTextContent("Machine on");
-    expect(second).toHaveTextContent("Now");
-    expect(second).toHaveTextContent("1.5 / 2.0 GiB");
-    expect(second).toHaveTextContent("40%");
-    expect(third).toHaveTextContent("Web");
-    expect(third).toHaveTextContent("Last turn failed");
-    expect(third).toHaveTextContent("Machine starting");
-    expect(third).toHaveTextContent("3 hours ago");
-    expect(third).toHaveTextContent("No reading");
+    expect(first).toHaveTextContent("OrganizationManager");
+    expect(first).toHaveTextContent("Large");
     expect(
-      within(screen.getByRole("list", { name: "Summary" }))
-        .getAllByRole("listitem")
-        .map((item) => item.textContent),
-    ).toEqual(["3 agents", "1 machine running", "1.5 of 2 GiB", "1 working"]);
+      within(first as HTMLElement).getByRole("link", {
+        name: "Lead",
+      }),
+    ).toHaveAttribute("href", `#${lead.id}`);
+    expect(first).toHaveTextContent("Working");
+    expect(first).toHaveTextContent("1.5 / 2.0 GiB");
+    expect(first).toHaveTextContent("40%");
+    expect(second).toHaveTextContent("Web");
+    expect(second).toHaveTextContent("Failed");
+    expect(third).toHaveTextContent("Needs attention");
+    expect(third).toHaveTextContent("Enter the openai key.");
+    expect(third).toHaveTextContent("Never");
+    expect(
+      screen.queryByRole("list", { name: "Summary" }),
+    ).not.toBeInTheDocument();
   });
 
   it("filters by text", async () => {
@@ -241,8 +237,8 @@ describe("AgentsPage", () => {
       expect(await rows()).toHaveLength(2);
     }, WAIT_MS);
     expect((await rows()).map((row) => row.cells[0]?.textContent)).toEqual([
-      expect.stringContaining("Notes"),
       expect.stringContaining("Web"),
+      expect.stringContaining("Notes"),
     ]);
   });
 
@@ -262,7 +258,7 @@ describe("AgentsPage", () => {
     });
     renderPage({ show: "archived" });
     await vi.waitFor(() => {
-      expect(screen.getByText("No agent is archived.")).toBeVisible();
+      expect(screen.getByText("No agents match these filters.")).toBeVisible();
     }, WAIT_MS);
   });
 
@@ -312,15 +308,170 @@ describe("AgentsPage", () => {
     const { onSearch } = renderPage({ query: "nobody" });
 
     expect(
-      await screen.findByText("No agent matches these filters."),
+      await screen.findByText("No agents match these filters."),
     ).toBeVisible();
-    await user.click(screen.getByRole("button", { name: "Clear the filters" }));
+    await user.click(screen.getByRole("button", { name: "Clear filters" }));
 
     expect(onSearch).toHaveBeenLastCalledWith({
       query: "",
       scope: undefined,
       show: "active",
       sort: undefined,
+      states: [],
+      lastRun: null,
+      page: 1,
     });
+  });
+  it("filters state and last run, including never ran", async () => {
+    renderPage({
+      states: ["attention"],
+      lastRun: { kind: "preset", id: "never" },
+    });
+    await vi.waitFor(async () => {
+      expect(await rows()).toHaveLength(1);
+    }, WAIT_MS);
+    expect((await rows())[0]).toHaveTextContent("Notes");
+  });
+
+  it("pages at 25 rows and keeps the current page on Re-sort", async () => {
+    vi.useRealTimers();
+    const user = userEvent.setup();
+    fake.client.agents.list.mockResolvedValue({
+      ...list,
+      agents: Array.from({ length: 60 }, (_, i) =>
+        agent(i, `Agent ${String(i).padStart(2, "0")}`),
+      ),
+      machines: [],
+      activity: [],
+    });
+    const { onSearch } = renderPage({
+      page: 2,
+      sort: { key: "agent", direction: "asc" },
+    });
+    await vi.waitFor(async () => {
+      expect(await rows()).toHaveLength(25);
+    }, WAIT_MS);
+    expect((await rows())[0]).toHaveTextContent("Agent 25");
+    expect(screen.getByText("26–50 of 60")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Page 3" }));
+    expect(onSearch).toHaveBeenLastCalledWith(
+      expect.objectContaining({ page: 3 }),
+    );
+  });
+
+  it("updates values in place, offers Re-sort and reacts to new attention", async () => {
+    vi.useRealTimers();
+    const user = userEvent.setup();
+    fake.client.desks.attention.mockResolvedValue({ entries: [] });
+    const { queryClient } = renderPage();
+    await vi.waitFor(async () => {
+      expect((await rows())[0]).toHaveTextContent("Lead");
+    }, WAIT_MS);
+    fake.client.agents.list.mockResolvedValue({
+      ...list,
+      activity: [
+        ...list.activity.filter((activity) => activity.agentId !== web.id),
+        {
+          agentId: web.id,
+          working: true,
+          failed: false,
+          lastRunStartedAt: new Date(),
+        },
+      ],
+    });
+    fake.client.desks.attention.mockResolvedValue({
+      entries: [attention(notes.id)],
+    });
+    await queryClient.invalidateQueries();
+    await vi.waitFor(async () => {
+      expect((await rows())[1]).toHaveTextContent("Working");
+    }, WAIT_MS);
+    expect((await rows())[0]).toHaveTextContent("Lead");
+    expect(
+      await screen.findByRole("button", { name: "Needs attention 1" }),
+    ).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Re-sort" }));
+    expect((await rows())[0]).toHaveTextContent("Web");
+  });
+
+  it("updates search while typing and resets paging", async () => {
+    vi.useRealTimers();
+    const user = userEvent.setup();
+    const { onSearch } = renderPage({ page: 2 });
+    await rows();
+    await user.type(
+      screen.getByRole("searchbox", { name: "Search agents" }),
+      "x",
+    );
+    expect(onSearch).toHaveBeenLastCalledWith(
+      expect.objectContaining({ query: "x", page: 1 }),
+    );
+  });
+  it("keeps filtered membership until Re-sort", async () => {
+    vi.useRealTimers();
+    const user = userEvent.setup();
+    const { queryClient } = renderPage({ states: ["attention"] });
+    await vi.waitFor(async () => {
+      expect(await rows()).toHaveLength(1);
+    }, WAIT_MS);
+    fake.client.desks.attention.mockResolvedValue({ entries: [] });
+    await queryClient.invalidateQueries();
+    expect(await rows()).toHaveLength(1);
+    expect((await rows())[0]).toHaveTextContent("Notes");
+    await user.click(await screen.findByRole("button", { name: "Re-sort" }));
+    expect(
+      await screen.findByText("No agents match these filters."),
+    ).toBeVisible();
+  });
+
+  it("actually re-sorts page 2 without returning to page 1", async () => {
+    vi.useRealTimers();
+    const user = userEvent.setup();
+    const agents = Array.from({ length: 60 }, (_, i) =>
+      agent(i, `Agent ${String(i).padStart(2, "0")}`),
+    );
+    fake.client.agents.list.mockResolvedValue({
+      ...list,
+      agents,
+      machines: [],
+      activity: [],
+    });
+    const { queryClient, onSearch } = renderPage({
+      page: 2,
+      sort: { key: "agent", direction: "asc" },
+    });
+    await vi.waitFor(async () => {
+      expect((await rows())[0]).toHaveTextContent("Agent 25");
+    }, WAIT_MS);
+    fake.client.agents.list.mockResolvedValue({
+      ...list,
+      agents: agents.map((agent, index) =>
+        index === 59 ? { ...agent, name: "AAA" } : agent,
+      ),
+      machines: [],
+      activity: [],
+    });
+    await queryClient.invalidateQueries();
+    expect((await rows())[0]).toHaveTextContent("Agent 25");
+    await user.click(await screen.findByRole("button", { name: "Re-sort" }));
+    expect((await rows())[0]).toHaveTextContent("Agent 24");
+    expect(screen.getByText("26–50 of 60")).toBeVisible();
+    expect(screen.getByRole("table")).toHaveFocus();
+    expect(onSearch).not.toHaveBeenCalled();
+  });
+
+  it("offers Retry for a failed list", async () => {
+    vi.useRealTimers();
+    const user = userEvent.setup();
+    fake.client.agents.list.mockRejectedValue(new Error("offline"));
+    renderPage();
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "The agents could not be loaded.",
+    );
+    fake.client.agents.list.mockResolvedValue(list);
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    await vi.waitFor(async () => {
+      expect(await rows()).toHaveLength(3);
+    }, WAIT_MS);
   });
 });
