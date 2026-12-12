@@ -32,6 +32,7 @@ import { memoryEntryTable } from "./memory.schema";
 import { agentAttentionTable, deskMessageTable } from "./message.schema";
 import {
   modelConnectionTable,
+  modelConnectionActivityTable,
   modelCredentialTable,
   modelQuotaTable,
   modelPoolTable,
@@ -59,6 +60,7 @@ export const schema = {
   session: sessionTable,
   rateLimit: rateLimitTable,
   modelConnection: modelConnectionTable,
+  modelConnectionActivity: modelConnectionActivityTable,
   modelCredential: modelCredentialTable,
   modelPool: modelPoolTable,
   modelPoolPick: modelPoolPickTable,

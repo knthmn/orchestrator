@@ -42,6 +42,7 @@ function connection(
     Pick<ModelConnectionDto, "id" | "kind" | "name">,
 ): ModelConnectionDto {
   return {
+    capacityWeight: 1,
     status: "keyStored",
     credential: "apiKey",
     endpoint: null,
@@ -148,6 +149,51 @@ describe("Model providers page", () => {
       within(dialog).getByRole("button", { name: "Sign in" }),
     ).toBeInTheDocument();
     expect(within(dialog).queryByText(/Claude Code/)).not.toBeInTheDocument();
+  });
+
+  it("shows connection capacity as a quiet label and locale-formatted value", async () => {
+    api.list.mockResolvedValue({
+      connections: [
+        connection({
+          id: "conn-work00000000",
+          kind: "anthropic",
+          name: "Weighted",
+          capacityWeight: 1234.5,
+        }),
+      ],
+      claudeCode: { found: false, version: null },
+    });
+    renderPage();
+    expect(await screen.findByText("Capacity weight 1,234.5")).toHaveClass(
+      "text-muted-foreground",
+    );
+  });
+
+  it("keeps extreme positive capacity weights readable", async () => {
+    api.list.mockResolvedValue({
+      connections: [
+        connection({
+          id: "conn-tiny00000000",
+          kind: "anthropic-api",
+          name: "Tiny",
+          capacityWeight: 1e-100,
+        }),
+        connection({
+          id: "conn-large0000000",
+          kind: "anthropic-api",
+          name: "Large",
+          capacityWeight: 1e100,
+        }),
+      ],
+      claudeCode: { found: false, version: null },
+    });
+    renderPage();
+    expect(
+      await screen.findByText("Capacity weight 1E-100"),
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByText("Capacity weight 1E100"),
+    ).toBeInTheDocument();
   });
 
   it("labels each connection with its supplier and status", async () => {

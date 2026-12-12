@@ -4,7 +4,7 @@ import {
   fauxProvider,
   type FauxResponseFactory,
 } from "@earendil-works/pi-ai";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import type { PoolEntry } from "@/definitions/modelPool.defn";
 import {
@@ -30,11 +30,13 @@ function setup(
     { id: WORK, kind: "anthropic" },
     { id: HOME, kind: "endpoint" },
   ],
+  activity?: () => Promise<void>,
 ) {
   let pools = initial;
   const picks = new Map<string, PoolPick>();
   let nextChoice = 0;
   const chooseCalls: number[] = [];
+  const requests: { connectionId: string; sessionKey: string }[] = [];
   const work = fauxProvider({
     provider: WORK,
     models: [
@@ -80,8 +82,17 @@ function setup(
       if (chosen === undefined) throw new Error("No candidate");
       return Promise.resolve(chosen);
     },
+    (candidate, sessionKey) => {
+      requests.push({ connectionId: candidate.connectionId, sessionKey });
+      return activity?.() ?? Promise.resolve();
+    },
   );
-  const ask = (poolId: string, reasoning?: "low", sessionId?: string) => {
+  const ask = (
+    poolId: string,
+    reasoning?: "low",
+    sessionId?: string,
+    signal?: AbortSignal,
+  ) => {
     const { provider, modelId } = poolModel(poolId);
     const model = models.getModel(provider, modelId) ?? {
       ...work.getModel(),
@@ -94,6 +105,7 @@ function setup(
       {
         ...(reasoning === undefined ? {} : { reasoning }),
         ...(sessionId === undefined ? {} : { sessionId }),
+        ...(signal === undefined ? {} : { signal }),
       },
     );
   };
@@ -106,6 +118,7 @@ function setup(
     ask,
     picks,
     chooseCalls,
+    requests,
     setChoice: (value: number) => {
       nextChoice = value;
     },
@@ -137,6 +150,47 @@ const small: PoolEntry = {
 };
 
 describe("withPools", () => {
+  it("records each issued pooled request, including sticky requests, but not metadata or cancelled requests", async () => {
+    const f = setup({ [STRONG]: [big] });
+    const ref = poolModel(STRONG);
+    f.models.getModel(ref.provider, ref.modelId);
+    f.models.getModels();
+    expect(f.requests).toEqual([]);
+    await f.ask(STRONG, undefined, "root");
+    await f.ask(STRONG, undefined, "root");
+    expect(f.requests).toEqual([
+      { connectionId: WORK, sessionKey: "root" },
+      { connectionId: WORK, sessionKey: "root" },
+    ]);
+    await f.ask(STRONG);
+    await f.ask(STRONG, undefined, "cancelled", AbortSignal.abort());
+    expect(f.requests).toHaveLength(2);
+    const empty = setup({ [STRONG]: [] });
+    await empty.ask(STRONG, undefined, "unavailable");
+    expect(empty.requests).toEqual([]);
+  });
+
+  it("dispatches before awaiting activity so cancellation during a write follows the request boundary", async () => {
+    const started = Promise.withResolvers<undefined>();
+    const pending = Promise.withResolvers<undefined>();
+    const f = setup({ [STRONG]: [big] }, undefined, () => {
+      started.resolve(undefined);
+      return pending.promise;
+    });
+    const dispatch = vi.spyOn(f.raw, "streamSimple");
+    const controller = new AbortController();
+    const completion = f.ask(STRONG, undefined, "in-flight", controller.signal);
+    await started.promise;
+    expect(dispatch).toHaveBeenCalledOnce();
+    controller.abort();
+    pending.resolve(undefined);
+    await completion;
+    expect(f.requests).toEqual([
+      { connectionId: WORK, sessionKey: "in-flight" },
+    ]);
+    dispatch.mockRestore();
+  });
+
   it("keeps dedicated Codex connections distinct from OpenAI suppliers", () => {
     const connections: PoolConnection[] = [
       { id: WORK, kind: "openai" },

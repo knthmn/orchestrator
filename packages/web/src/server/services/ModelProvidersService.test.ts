@@ -89,6 +89,82 @@ describe("ModelProvidersService", () => {
     delete process.env["OPENAI_API_KEY"];
   });
 
+  it("saves decimal endpoint capacity and preserves it on omitted edits", async () => {
+    const created = await service().saveEndpoint({
+      name: "Weighted endpoint",
+      baseUrl: "http://127.0.0.1:9/v1",
+      models: [endpointModel],
+      capacityWeight: 2.5,
+    });
+    if (created.isErr()) throw new Error(created.error.type);
+    const connection = created.value.connections.find(
+      (row) => row.name === "Weighted endpoint",
+    );
+    if (connection === undefined) throw new Error("missing connection");
+    expect(connection.capacityWeight).toBe(2.5);
+    const edited = await service().saveEndpoint({
+      id: connection.id,
+      name: "Renamed endpoint",
+      baseUrl: "http://127.0.0.1:9/v1",
+      models: [endpointModel],
+    });
+    if (edited.isErr()) throw new Error(edited.error.type);
+    expect(
+      edited.value.connections.find((row) => row.id === connection.id)
+        ?.capacityWeight,
+    ).toBe(2.5);
+    const renamed = await service().rename({
+      id: connection.id,
+      name: "Details",
+      capacityWeight: 0.75,
+    });
+    if (renamed.isErr()) throw new Error(renamed.error.type);
+    expect(
+      renamed.value.connections.find((row) => row.id === connection.id)
+        ?.capacityWeight,
+    ).toBe(0.75);
+    await service().rename({ id: connection.id, name: "Name only" });
+    expect(
+      (await service().list()).connections.find(
+        (row) => row.id === connection.id,
+      )?.capacityWeight,
+    ).toBe(0.75);
+  });
+
+  it("defaults provider capacity to one and preserves decimal capacity without replacing its key", async () => {
+    const created = await service().saveProviderKey({
+      kind: "google",
+      name: "Weighted API",
+      key: "synthetic-key",
+    });
+    if (created.isErr()) throw new Error(created.error.type);
+    const connection = created.value.connections.find(
+      (row) => row.name === "Weighted API",
+    );
+    if (connection === undefined) throw new Error("missing connection");
+    expect(connection.capacityWeight).toBe(1);
+    await service().saveProviderKey({
+      id: connection.id,
+      kind: "google",
+      name: "Weighted API",
+      capacityWeight: 3.25,
+    });
+    await service().saveProviderKey({
+      id: connection.id,
+      kind: "google",
+      name: "Edited API",
+    });
+    expect(
+      (await service().list()).connections.find(
+        (row) => row.id === connection.id,
+      )?.capacityWeight,
+    ).toBe(3.25);
+    expect(await credentials().read(connection.id)).toEqual({
+      type: "api_key",
+      key: "synthetic-key",
+    });
+  });
+
   it("registers one provider per connection and nothing else", async () => {
     const models = await service().models();
 

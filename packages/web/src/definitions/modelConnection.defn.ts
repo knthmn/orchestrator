@@ -305,9 +305,15 @@ export const EndpointTestInput = EndpointConfig.extend({
 });
 export type EndpointTestInput = z.infer<typeof EndpointTestInput>;
 
+export const ModelConnectionCapacityWeight = z.number().positive();
+export type ModelConnectionCapacityWeight = z.infer<
+  typeof ModelConnectionCapacityWeight
+>;
+
 export const EndpointSaveInput = EndpointConfig.extend({
   id: ModelConnectionId.optional(),
   name: ModelConnectionName,
+  capacityWeight: ModelConnectionCapacityWeight.optional(),
   key: EndpointKey.optional(),
   clearKey: z.boolean().optional(),
 });
@@ -368,6 +374,7 @@ export const ModelConnectionDto = z.object({
   id: ModelConnectionId,
   kind: ModelConnectionKind,
   name: z.string(),
+  capacityWeight: ModelConnectionCapacityWeight,
   status: ModelConnectionStatus,
   credential: ModelConnectionAuthMethod.nullable(),
   endpoint: EndpointConfig.nullable(),
@@ -393,6 +400,7 @@ export type ModelConnectionRef = z.infer<typeof ModelConnectionRef>;
 export const ModelConnectionRenameInput = z.object({
   id: ModelConnectionId,
   name: ModelConnectionName,
+  capacityWeight: ModelConnectionCapacityWeight.optional(),
 });
 export type ModelConnectionRenameInput = z.infer<
   typeof ModelConnectionRenameInput
@@ -424,6 +432,7 @@ export const ProviderKeySaveInput = z
     id: ModelConnectionId.optional(),
     kind: ProviderKeyConnectionKind,
     name: ModelConnectionName,
+    capacityWeight: ModelConnectionCapacityWeight.optional(),
     key: ProviderKey.optional(),
   })
   .refine((input) => input.id !== undefined || input.key !== undefined, {
@@ -436,6 +445,7 @@ export const SubscriptionSignInInput = z.discriminatedUnion("mode", [
     mode: z.literal("create"),
     kind: OAuthConnectionKind,
     name: ModelConnectionName,
+    capacityWeight: ModelConnectionCapacityWeight.optional(),
   }),
   z.object({ mode: z.literal("replace"), id: ModelConnectionId }),
 ]);

@@ -37,6 +37,7 @@ const plan: ModelConnectionDto = {
   id: "conn-plan00000000",
   kind: "minimax-cn",
   name: "Plan",
+  capacityWeight: 1,
   status: "keyStored",
   credential: "apiKey",
   endpoint: null,
@@ -90,9 +91,51 @@ describe("ProviderKeyDialog", () => {
       expect(onClose).toHaveBeenCalled();
     });
     expect(api.saveProviderKey.mock.calls[0]?.[0]).toEqual({
+      capacityWeight: 1,
       kind: "anthropic-api",
       name: "Billing",
       key: "sk-test",
+    });
+  });
+
+  it("validates capacity on submit and saves a decimal without replacing the stored key", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(
+      <ProviderKeyDialog
+        kind="minimax-cn"
+        connection={plan}
+        onClose={vi.fn()}
+      />,
+    );
+    const weight = screen.getByLabelText("Capacity weight");
+    expect(weight).toHaveValue(1);
+    expect(weight).toHaveAttribute("step", "any");
+    await user.clear(weight);
+    await user.type(weight, "0");
+    expect(
+      screen.queryByText("Enter a capacity weight greater than 0."),
+    ).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Save connection" }));
+    expect(
+      await screen.findByText("Enter a capacity weight greater than 0."),
+    ).toBeInTheDocument();
+    expect(weight).toHaveFocus();
+    expect(weight).toHaveAttribute("aria-invalid", "true");
+    expect(weight).toHaveAccessibleDescription(
+      /Enter a capacity weight greater than 0/,
+    );
+    expect(api.saveProviderKey).not.toHaveBeenCalled();
+    await user.clear(weight);
+    await user.type(weight, "2.5");
+    await user.click(screen.getByRole("button", { name: "Save connection" }));
+    await waitFor(() => {
+      expect(api.saveProviderKey).toHaveBeenCalled();
+    });
+    expect(api.saveProviderKey.mock.calls[0]?.[0]).toEqual({
+      id: plan.id,
+      kind: "minimax-cn",
+      name: plan.name,
+      capacityWeight: 2.5,
     });
   });
 
@@ -162,6 +205,7 @@ describe("ProviderKeyDialog", () => {
       expect(onClose).toHaveBeenCalled();
     });
     expect(api.saveProviderKey.mock.calls[0]?.[0]).toEqual({
+      capacityWeight: 1,
       id: plan.id,
       kind: "minimax-cn",
       name: "Team plan",

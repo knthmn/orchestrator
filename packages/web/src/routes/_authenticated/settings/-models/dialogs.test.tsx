@@ -43,6 +43,7 @@ const endpoint: ModelConnectionDto = {
   id: "conn-local0000000",
   kind: "endpoint",
   name: "Local",
+  capacityWeight: 1,
   status: "keyStored",
   credential: "apiKey",
   endpoint: {
@@ -85,6 +86,37 @@ beforeEach(() => {
 });
 
 describe("EndpointDialog", () => {
+  it("validates endpoint capacity and saves decimals", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(
+      <EndpointDialog connection={endpoint} onClose={vi.fn()} />,
+    );
+    const weight = screen.getByLabelText("Capacity weight");
+    expect(weight).toHaveValue(1);
+    expect(weight).toHaveAttribute("step", "any");
+    await user.clear(weight);
+    await user.type(weight, "-1");
+    await user.click(screen.getByRole("button", { name: "Save endpoint" }));
+    expect(
+      await screen.findByText("Enter a capacity weight greater than 0."),
+    ).toBeInTheDocument();
+    expect(weight).toHaveFocus();
+    expect(weight).toHaveAccessibleDescription(
+      /Enter a capacity weight greater than 0/,
+    );
+    expect(api.saveEndpoint).not.toHaveBeenCalled();
+    await user.clear(weight);
+    await user.type(weight, "0.25");
+    await user.click(screen.getByRole("button", { name: "Save endpoint" }));
+    await waitFor(() => {
+      expect(api.saveEndpoint).toHaveBeenCalled();
+    });
+    expect(api.saveEndpoint.mock.calls[0]?.[0]).toMatchObject({
+      id: endpoint.id,
+      capacityWeight: 0.25,
+    });
+  });
+
   it("adds a loaded model and saves the endpoint without a key", async () => {
     const user = userEvent.setup();
     const onClose = vi.fn();
@@ -109,6 +141,7 @@ describe("EndpointDialog", () => {
       baseUrl: "http://127.0.0.1:11434/v1/",
     });
     expect(api.saveEndpoint.mock.calls[0]?.[0]).toEqual({
+      capacityWeight: 1,
       name: "Local",
       baseUrl: "http://127.0.0.1:11434/v1/",
       models: [
@@ -265,6 +298,7 @@ describe("SubscriptionDialog", () => {
 
     expect(await screen.findByText(/Signed in\./)).toBeInTheDocument();
     expect(api.signIn.mock.calls[0]?.[0]).toEqual({
+      capacityWeight: 1,
       mode: "create",
       kind: "anthropic",
       name: "Work",

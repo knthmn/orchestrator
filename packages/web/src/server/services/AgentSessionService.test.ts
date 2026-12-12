@@ -2,10 +2,11 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import type {
-  EntryRecord,
-  SubmissionId,
-  SubmissionRecord,
+import {
+  type EntryRecord,
+  Harness,
+  type SubmissionId,
+  type SubmissionRecord,
 } from "@earendil-works/pi-durable";
 import { and, eq, sql } from "drizzle-orm";
 import {
@@ -122,6 +123,106 @@ describe("AgentSessionService", () => {
     storages.push(durableStorage);
     return service;
   }
+
+  describe("activity owner binding", () => {
+    it("binds a standalone root to its session and releases it on close", async () => {
+      const release = vi.fn();
+      const bind = vi
+        .spyOn(getContainer().cradle.modelPools, "bindActivityOwner")
+        .mockReturnValue(release);
+      try {
+        const service = newService();
+        const sessionId = await service.create();
+
+        expect(bind).toHaveBeenCalledExactlyOnceWith(
+          expect.any(String),
+          sessionId,
+        );
+        expect(release).not.toHaveBeenCalled();
+
+        await service.closeSession(sessionId);
+
+        expect(release).toHaveBeenCalledTimes(1);
+        await service.close();
+        expect(release).toHaveBeenCalledTimes(1);
+      } finally {
+        bind.mockRestore();
+      }
+    });
+
+    it("keeps one owner across desks and restores it when reopening", async () => {
+      const releases = [vi.fn(), vi.fn(), vi.fn()] as const;
+      const bind = vi
+        .spyOn(getContainer().cradle.modelPools, "bindActivityOwner")
+        .mockReturnValueOnce(releases[0])
+        .mockReturnValueOnce(releases[1])
+        .mockReturnValueOnce(releases[2]);
+      try {
+        const service = newService();
+        const owner = randomUUID();
+        const first = await service.create({ owner });
+        await service.create({ owner });
+        const firstProviderSessionId = bind.mock.calls[0]?.[0];
+        const secondProviderSessionId = bind.mock.calls[1]?.[0];
+
+        expect(firstProviderSessionId).toEqual(expect.any(String));
+        expect(secondProviderSessionId).not.toBe(firstProviderSessionId);
+        expect(bind.mock.calls.map(([, value]) => value)).toEqual([
+          owner,
+          owner,
+        ]);
+        await service.closeSession(first);
+        expect(releases[0]).toHaveBeenCalledTimes(1);
+        expect(releases[1]).not.toHaveBeenCalled();
+
+        (await service.open(first))._unsafeUnwrap();
+
+        expect(bind).toHaveBeenLastCalledWith(firstProviderSessionId, owner);
+        await service.close();
+        for (const release of releases) {
+          expect(release).toHaveBeenCalledTimes(1);
+        }
+      } finally {
+        bind.mockRestore();
+      }
+    });
+
+    it("releases a binding when setup fails after the root is ready", async () => {
+      const release = vi.fn();
+      const bind = vi
+        .spyOn(getContainer().cradle.modelPools, "bindActivityOwner")
+        .mockReturnValue(release);
+      const originalOpen = Harness.open.bind(Harness);
+      const failure = new Error("Root setup failed");
+      const open = vi
+        .spyOn(Harness, "open")
+        .mockImplementationOnce(async (...args) => {
+          const harness = await originalOpen(...args);
+          const originalRoot = harness.root.bind(harness);
+          vi.spyOn(harness, "root").mockImplementationOnce(
+            async (...rootArgs) => {
+              const conversation = await originalRoot(...rootArgs);
+              vi.spyOn(conversation, "agent").mockRejectedValueOnce(failure);
+              return conversation;
+            },
+          );
+          return harness;
+        });
+      try {
+        const service = newService();
+        await expect(service.create({ owner: randomUUID() })).rejects.toThrow(
+          failure,
+        );
+        expect(bind).toHaveBeenCalledTimes(1);
+        expect(release).toHaveBeenCalledTimes(1);
+        await service.close();
+        expect(release).toHaveBeenCalledTimes(1);
+      } finally {
+        open.mockRestore();
+        bind.mockRestore();
+      }
+    });
+  });
 
   describe("without an available default pool", () => {
     it("leaves the input unanswered", async () => {

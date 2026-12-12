@@ -31,6 +31,7 @@ Gemini subscriptions are not supported. Connections cannot set custom request he
 - **Catalogs:** named suppliers use pi-ai's model catalogs.
 - **Plans:** use the plan and region that match the key. A valid API key does not guarantee subscription billing or access to every listed model.
 - **Cost:** using or testing a connection can consume provider quota or incur API charges.
+- **Capacity weight:** each connection starts at 1 and accepts any positive finite decimal. Edit it in the connection details. Values such as 1, 5 and 10 express relative capacity, not quota, concurrency limits or guaranteed traffic shares.
 - **Kimi keys:** a replacement key for an existing Kimi connection is tested before it is saved. If the test fails, the old credentials stay.
 - **Device sign-in:** Copilot and Kimi show a user code and a verification link while the server waits for authorization. Copilot accepts an optional GitHub Enterprise domain.
 
@@ -83,13 +84,15 @@ Under the connections, define named pools for agents. A pool has a name of 1 to 
 ### Model choice
 
 - Entries expand into connection/model pairs only where the connection lists the model and supports the entry's thinking level. Duplicate pairs count once, using the highest of those levels.
-- New picks prefer connections with an enabled subscription quota adapter: Claude subscriptions and OpenAI Codex. Other connections are considered only when the pool has no such pair.
-- Among supported plan pairs, choose the lowest utilization: the share of quota used divided by the share of its longest connection-wide window that has passed. For example, 20% used halfway through is 0.4. Equal values are chosen at random.
-- Selection reads cached quota without fetching. Missing readings and windows that reset since their reading count as unused. Exhausted windows rank after unspent ones, but an exhausted supported plan still precedes other connection kinds.
+- For a new pick, avoid a pair when any applicable connection-wide or matching model window is at least 90% used or exhausted. Feature-scoped and unrelated model windows do not apply. If every pair is near its limit, keep them all rather than reject or queue the request.
+- Among the retained pairs, prefer connections with an enabled subscription quota adapter: Claude subscriptions and OpenAI Codex. Consider other connections only when no retained supported plan pair remains.
+- Choose a connection first, then choose one of its retained models uniformly. Adding more models to a connection does not give it more lottery tickets.
+- Connection tickets are `w * (1 - q) / (1 + 0.1 * N / (w / mean(w)))`. Here `w` is its capacity weight, `q` is the used share of its longest finite connection-wide window, and `N` counts distinct agents or subagents that requested that connection in the preceding hour. Repeated requests from the same agent count once; `mean(w)` uses the distinct eligible connections.
+- Selection reads cached quota without fetching. Missing readings and windows that reset since their reading count as unused; exhausted windows count as fully used. If every ticket is zero, use weights and recent load without the remaining-quota factor. Recent load is a heuristic, not a concurrency limit.
 - Each agent or subagent keeps its pair across turns and restarts. It picks again only when it changes pool or its pair leaves the pool.
 - Thinking-level edits apply from the next request without changing a retained pair. A pool advertises the smallest context and output limits of its available pairs.
 - With no available pair, the request fails with "The <pool> pool has no available model." Catalog compatibility does not guarantee successful authentication or remaining quota. Failed requests do not switch to another pair automatically.
-- Assistant messages record the actual connection and model that answered.
+- Assistant messages retain the answering connection and catalog model ID. A provider alias such as Claude CLI's `default` can remain an alias; quota-scope matching resolves it separately.
 
 ### Agent tools
 

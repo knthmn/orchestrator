@@ -62,7 +62,12 @@ type Flow = {
 };
 
 type Target =
-  | { mode: "create"; kind: OAuthConnectionKind; name: string }
+  | {
+      mode: "create";
+      kind: OAuthConnectionKind;
+      name: string;
+      capacityWeight: number;
+    }
   | { mode: "replace"; kind: OAuthConnectionKind; id: ModelConnectionId };
 
 class SignInFailure extends Error {
@@ -272,7 +277,12 @@ export class SubscriptionSignInService {
     return (
       failed ?? {
         type: "checked",
-        target: { mode: "create", kind: input.kind, name: input.name },
+        target: {
+          mode: "create",
+          kind: input.kind,
+          name: input.name,
+          capacityWeight: input.capacityWeight ?? 1,
+        },
       }
     );
   }
@@ -311,9 +321,12 @@ export class SubscriptionSignInService {
           if ((await countKind(tx, target.kind)) >= CONNECTIONS_PER_KIND_MAX) {
             return new SignInFailure("tooMany");
           }
-          await tx
-            .insert(modelConnectionTable)
-            .values({ id: created, kind: target.kind, name: target.name });
+          await tx.insert(modelConnectionTable).values({
+            id: created,
+            kind: target.kind,
+            name: target.name,
+            capacityWeight: target.capacityWeight,
+          });
           await modelCredentials.put(tx, created, credential);
           if (!current()) throw new Superseded();
           return undefined;

@@ -17,6 +17,7 @@ import {
   type InboxState,
   type InputEntry,
   type LiveState,
+  ProviderDoc,
   type SettledSubmissionRecord,
   type SubmissionId,
 } from "@earendil-works/pi-durable";
@@ -559,6 +560,7 @@ export class AgentSessionService {
       throw error;
     }
     let root: Conversation;
+    let unbindActivityOwner: (() => void) | undefined;
     try {
       root = await harness.root(context, {
         agent: {
@@ -571,6 +573,17 @@ export class AgentSessionService {
           machine.owner = owner ?? sessionId;
         },
       });
+      const machine = await harness.snapshot(MachineDoc, context);
+      const activityOwner = owner ?? machine?.owner;
+      const providerSessionId = await root.commit(async (tx) => {
+        return (await tx.doc(ProviderDoc, root.id)).sessionId;
+      }, context);
+      unbindActivityOwner = this.deps.modelPools.bindActivityOwner(
+        providerSessionId,
+        activityOwner === undefined || activityOwner === ""
+          ? sessionId
+          : activityOwner,
+      );
       const agent = await root.agent(context);
       if (!agent.extensions.some(({ name }) => name === CodingTools.name)) {
         await root.configure(
@@ -579,6 +592,7 @@ export class AgentSessionService {
         );
       }
     } catch (error) {
+      unbindActivityOwner?.();
       await harness.close(context).catch(() => undefined);
       throw error;
     }
@@ -589,6 +603,7 @@ export class AgentSessionService {
       })
       .catch(() => undefined);
     void harness.closed.then((end) => {
+      unbindActivityOwner?.();
       if (end.kind === "failed") {
         this.#rescanSoon();
         this.deps.logger.error(

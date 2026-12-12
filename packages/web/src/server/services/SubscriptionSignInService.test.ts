@@ -138,8 +138,17 @@ describe("SubscriptionSignInService", () => {
     }
   }
 
-  async function signInNew(name: string, code: string) {
-    const run = await start({ mode: "create", kind: "anthropic", name });
+  async function signInNew(
+    name: string,
+    code: string,
+    capacityWeight?: number,
+  ) {
+    const run = await start({
+      mode: "create",
+      kind: "anthropic",
+      name,
+      ...(capacityWeight === undefined ? {} : { capacityWeight }),
+    });
     const promptId = await untilCode(run);
     expect(service().answer("user-1", run.flowId, promptId, code)).toBe(
       "accepted",
@@ -186,6 +195,7 @@ describe("SubscriptionSignInService", () => {
         id,
         kind: "anthropic",
         name: "Work",
+        capacityWeight: 1,
         status: "signedIn",
         credential: "oauth",
       }),
@@ -193,6 +203,20 @@ describe("SubscriptionSignInService", () => {
     expect(await storedAccess(id)).toBe("sk-ant-oat01-work");
     const models = await providers().models();
     expect(models.getProvider(id)?.name).toBe("Work");
+  });
+
+  it("persists decimal capacity through sign-in and preserves it on replacement", async () => {
+    const id = await signInNew("Weighted", "first", 2.5);
+    expect((await rows()).find((row) => row.id === id)?.capacityWeight).toBe(
+      2.5,
+    );
+    const run = await start({ mode: "replace", id });
+    const promptId = await untilCode(run);
+    service().answer("user-1", run.flowId, promptId, "second");
+    expect(await finish(run)).toEqual({ type: "done", id });
+    expect((await rows()).find((row) => row.id === id)?.capacityWeight).toBe(
+      2.5,
+    );
   });
 
   it("connects several accounts", async () => {

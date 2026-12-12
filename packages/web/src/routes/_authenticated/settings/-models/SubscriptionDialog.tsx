@@ -27,6 +27,7 @@ import {
   type ModelConnectionAuthMethod,
   type ModelConnectionId,
   ModelConnectionName,
+  ModelConnectionCapacityWeight,
   type OAuthConnectionKind,
   ProviderKey,
   type SubscriptionSignInEvent,
@@ -108,6 +109,14 @@ export function SubscriptionDialog({
   const offersKey = info.authMethods.length > 1;
 
   const [name, setName] = useState(connection?.name ?? "");
+  const [capacityWeight, setCapacityWeight] = useState(
+    String(connection?.capacityWeight ?? 1),
+  );
+  const [capacityError, setCapacityError] = useState<string | undefined>();
+  const capacityId = useId();
+  const capacityHintId = useId();
+  const capacityErrorId = useId();
+  const capacityRef = useRef<HTMLInputElement>(null);
   const [nameError, setNameError] = useState<string | undefined>();
   const [method, setMethod] = useState<ModelConnectionAuthMethod>(
     offersKey
@@ -149,14 +158,14 @@ export function SubscriptionDialog({
     orpc.modelConnections.rename.mutationOptions({
       onSuccess: (data) => {
         queryClient.setQueryData(orpc.modelConnections.list.queryKey(), data);
-        setNotice(t`Name saved.`);
+        setNotice(t`Connection details saved.`);
       },
       onError: (error) => {
         document.getElementById(nameId)?.focus();
         setNameError(
           isDefinedError(error) && error.code === "DUPLICATE_NAME"
             ? t`Another connection is named ${name}. Choose another name.`
-            : t`The name could not be saved. Try again.`,
+            : t`The connection details could not be saved. Try again.`,
         );
       },
     }),
@@ -212,10 +221,25 @@ export function SubscriptionDialog({
     return undefined;
   }
 
+  function validCapacity(): number | undefined {
+    const parsed = ModelConnectionCapacityWeight.safeParse(
+      Number(capacityWeight),
+    );
+    if (parsed.success) {
+      setCapacityError(undefined);
+      return parsed.data;
+    }
+    setCapacityError(t`Enter a capacity weight greater than 0.`);
+    capacityRef.current?.focus();
+    return undefined;
+  }
+
   function submitKey() {
     if (saveKey.isPending) return;
     const checkedName = validName();
     if (checkedName === undefined) return;
+    const weight = validCapacity();
+    if (weight === undefined) return;
     const trimmed = key.trim();
     if (trimmed === "" && !keyStored) {
       setKeyError(t`Enter the API key.`);
@@ -233,6 +257,7 @@ export function SubscriptionDialog({
       ...(id === undefined ? {} : { id }),
       kind,
       name: checkedName,
+      capacityWeight: weight,
       ...(trimmed === "" ? {} : { key: trimmed }),
     });
   }
@@ -254,9 +279,15 @@ export function SubscriptionDialog({
       id === undefined
         ? (() => {
             const checked = validName();
-            return checked === undefined
+            const weight = checked === undefined ? undefined : validCapacity();
+            return checked === undefined || weight === undefined
               ? undefined
-              : ({ mode: "create", kind, name: checked } as const);
+              : ({
+                  mode: "create",
+                  kind,
+                  name: checked,
+                  capacityWeight: weight,
+                } as const);
           })()
         : ({ mode: "replace", id } as const);
     if (input === undefined) return;
@@ -346,9 +377,13 @@ export function SubscriptionDialog({
       open
       onOpenChange={(open) => {
         if (open) return;
-        if (
-          signIn.step === "running" &&
-          !window.confirm(t`Cancel the sign-in?`)
+        if (signIn.step === "running") {
+          if (!window.confirm(t`Cancel the sign-in?`)) return;
+        } else if (
+          (name.trim() !== (connection?.name ?? "") ||
+            Number(capacityWeight) !== (connection?.capacityWeight ?? 1) ||
+            key !== "") &&
+          !window.confirm(t`Discard your changes to this connection?`)
         ) {
           return;
         }
@@ -389,20 +424,6 @@ export function SubscriptionDialog({
                   setNotice("");
                 }}
               />
-              {id === undefined ? null : (
-                <Button
-                  variant="outline"
-                  isPending={rename.isPending}
-                  onClick={() => {
-                    const checked = validName();
-                    if (checked !== undefined) {
-                      rename.mutate({ id, name: checked });
-                    }
-                  }}
-                >
-                  <Trans>Save name</Trans>
-                </Button>
-              )}
             </div>
             {nameError === undefined ? null : (
               <FieldError id={nameErrorId}>{nameError}</FieldError>
@@ -411,6 +432,56 @@ export function SubscriptionDialog({
               {notice}
             </p>
           </Field>
+
+          <Field data-invalid={capacityError !== undefined}>
+            <FieldLabel htmlFor={capacityId}>
+              <Trans>Capacity weight</Trans>
+            </FieldLabel>
+            <Input
+              ref={capacityRef}
+              id={capacityId}
+              type="number"
+              step="any"
+              inputMode="decimal"
+              value={capacityWeight}
+              aria-invalid={capacityError !== undefined}
+              aria-describedby={[
+                capacityHintId,
+                capacityError === undefined ? null : capacityErrorId,
+              ]
+                .filter(Boolean)
+                .join(" ")}
+              onChange={(event) => {
+                setCapacityWeight(event.target.value);
+                setNotice("");
+              }}
+            />
+            <FieldDescription id={capacityHintId}>
+              <Trans>
+                Relative capacity for model selection, not a quota or hard cap.
+              </Trans>
+            </FieldDescription>
+            {capacityError === undefined ? null : (
+              <FieldError id={capacityErrorId}>{capacityError}</FieldError>
+            )}
+          </Field>
+          {id === undefined ? null : (
+            <Button
+              variant="outline"
+              isPending={rename.isPending}
+              onClick={() => {
+                if (rename.isPending) return;
+                const checked = validName();
+                if (checked === undefined) return;
+                const weight = validCapacity();
+                if (weight !== undefined) {
+                  rename.mutate({ id, name: checked, capacityWeight: weight });
+                }
+              }}
+            >
+              <Trans>Save</Trans>
+            </Button>
+          )}
 
           {offersKey ? (
             <FieldSet>
