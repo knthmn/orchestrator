@@ -208,9 +208,15 @@ describe("ScopesPage", () => {
     expect(screen.getByText("Default agent").closest("div")).toHaveTextContent(
       "Leadinherited from Organization",
     );
-    expect(screen.getByText("Managers").closest("div")).toHaveTextContent(
-      "Leadfrom Organization",
+    await userEvent.click(screen.getByRole("button", { name: "1 manager" }));
+    const managerDialog = screen.getByRole("dialog");
+    expect(
+      within(managerDialog).getByRole("link", { name: "Lead" }),
+    ).toBeVisible();
+    expect(within(managerDialog).getByText(/from/)).toHaveTextContent(
+      "from Organization",
     );
+    await userEvent.keyboard("{Escape}");
     const resources = screen.getByRole("region", { name: "Resources" });
     expect(
       await within(resources).findByRole("link", { name: /^Integrations/ }),

@@ -155,7 +155,7 @@ describe("related record summaries", () => {
       />,
     );
     const user = userEvent.setup();
-    const trigger = screen.getByRole("button", { name: "Show Secret usage" });
+    const trigger = screen.getByRole("button", { name: "Used by 43 agents" });
     await user.click(trigger);
     const dialog = screen.getByRole("dialog");
     expect(within(dialog).getAllByRole("listitem")).toHaveLength(20);

@@ -13,13 +13,19 @@ import type {
   MessageParty,
 } from "@/definitions/messageLog.defn";
 
-const LONG_TEXT = 600;
+const LONG_TEXT = 160;
 
 function LongText({ text }: { text: string }) {
   const [open, setOpen] = useState(false);
   return (
     <div className="space-y-1 text-sm">
-      <p className="break-words whitespace-pre-wrap">
+      <p
+        className={
+          open
+            ? "break-words whitespace-pre-wrap"
+            : "line-clamp-4 break-words whitespace-pre-wrap"
+        }
+      >
         {open ? text : `${text.slice(0, LONG_TEXT)}…`}
       </p>
       <Button
@@ -58,22 +64,35 @@ export function LogEntry({ entry }: { entry: MessageLogEntryDto }) {
   };
   const fromName = partyName(entry.from);
   const toName = partyName(entry.to);
-  const long = entry.text.length > LONG_TEXT;
+  const long =
+    entry.text.length > LONG_TEXT || entry.text.split("\n").length > 4;
   return (
     <article className="group space-y-2 py-4">
-      <p className="flex flex-wrap items-baseline justify-between gap-2 text-sm">
-        <span className="flex min-w-0 flex-wrap items-center gap-1.5 font-medium [overflow-wrap:anywhere]">
+      <div className="flex items-start justify-between gap-3 text-sm">
+        <div className="flex min-w-0 flex-1 items-start gap-2">
           {entry.from.type === "agent" ? (
-            <AgentAvatarById agentId={entry.from.id} size={20} />
+            <AgentAvatarById
+              agentId={entry.from.id}
+              size={24}
+              className="mt-0.5 shrink-0"
+            />
           ) : null}
-          <PartyLink party={entry.from} name={fromName} />
-          <span aria-hidden>→</span>
-          <span className="sr-only">
-            <Trans>to</Trans>
-          </span>
-          <PartyLink party={entry.to} name={toName} />
-        </span>
-        <span className="flex items-baseline gap-2 text-xs text-muted-foreground">
+          <dl className="grid min-w-0 flex-1 grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-2 gap-y-1">
+            <dt className="text-xs text-muted-foreground">
+              <Trans>From</Trans>
+            </dt>
+            <dd className="min-w-0 font-medium">
+              <PartyLink party={entry.from} name={fromName} />
+            </dd>
+            <dt className="text-xs text-muted-foreground">
+              <Trans>To</Trans>
+            </dt>
+            <dd className="min-w-0">
+              <PartyLink party={entry.to} name={toName} />
+            </dd>
+          </dl>
+        </div>
+        <span className="flex shrink-0 items-center gap-2 text-xs text-muted-foreground">
           <RelativeTime date={entry.time} />
           <Link
             to="/agents/$agentId"
@@ -85,7 +104,7 @@ export function LogEntry({ entry }: { entry: MessageLogEntryDto }) {
             <ArrowUpRightIcon aria-hidden className="size-4" />
           </Link>
         </span>
-      </p>
+      </div>
       {long ? (
         <LongText text={entry.text} />
       ) : (
@@ -111,7 +130,8 @@ function PartyLink({ party, name }: { party: MessageParty; name: string }) {
     <Link
       to="/agents/$agentId"
       params={{ agentId: party.id }}
-      className="min-w-0 [overflow-wrap:anywhere] hover:underline"
+      className="line-clamp-2 min-w-0 [overflow-wrap:anywhere] hover:underline"
+      title={name}
     >
       {name}
     </Link>

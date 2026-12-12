@@ -20,11 +20,11 @@ export function Section({
       <div className="flex min-h-8 flex-wrap items-center justify-between gap-2">
         <h2
           id={headingId}
-          className="min-w-0 text-heading text-balance [overflow-wrap:anywhere]"
+          className="flex max-w-full min-w-0 items-start gap-2 text-heading text-balance [overflow-wrap:anywhere]"
         >
-          {title}
+          <span className="min-w-0">{title}</span>
           {count === undefined ? null : (
-            <span className="ms-2 text-sm font-normal text-muted-foreground tabular-nums">
+            <span className="shrink-0 text-sm font-normal text-muted-foreground tabular-nums">
               {count}
             </span>
           )}

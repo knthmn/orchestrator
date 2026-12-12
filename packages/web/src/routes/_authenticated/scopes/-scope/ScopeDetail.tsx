@@ -1,4 +1,4 @@
-import { Trans, useLingui } from "@lingui/react/macro";
+import { Plural, Trans, useLingui } from "@lingui/react/macro";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { ChevronRightIcon, EllipsisIcon, PlusIcon } from "lucide-react";
@@ -194,11 +194,20 @@ function Summary({
           <span className="text-muted-foreground">
             <Trans>No manager</Trans>
           </span>
-        ) : managers.length > 2 ? (
+        ) : (
           <RelatedRecordsSummary
             title={t`Managers`}
+            maxVisible={0}
+            summary={
+              <Plural
+                value={managers.length}
+                one="# manager"
+                other="# managers"
+              />
+            }
             items={managers.map((agent) => {
               const owner = scopes.find((item) => item.id === agent.scopeId);
+              const ownerName = owner?.name ?? "";
               return {
                 id: agent.id,
                 label: agent.name,
@@ -209,43 +218,21 @@ function Summary({
                     : {
                         id: owner.id,
                         label: (
-                          <Link
-                            to="/scopes/$scope"
-                            params={{ scope: owner.slug }}
-                          >
-                            {owner.name}
-                          </Link>
+                          <Trans>
+                            from{" "}
+                            <Link
+                              to="/scopes/$scope"
+                              params={{ scope: owner.slug }}
+                            >
+                              {ownerName}
+                            </Link>
+                          </Trans>
                         ),
                         searchText: owner.name,
                       },
               };
             })}
           />
-        ) : (
-          <ul className="space-y-1">
-            {managers.map((agent) => {
-              const owner = scopes.find((item) => item.id === agent.scopeId);
-              const ownerName = owner?.name ?? "";
-              return (
-                <li key={agent.id}>
-                  <AgentLink agent={agent} />
-                  {owner === undefined || owner.id === scope.id ? null : (
-                    <span className="ms-1 text-xs text-muted-foreground">
-                      <Trans>
-                        from{" "}
-                        <Link
-                          to="/scopes/$scope"
-                          params={{ scope: owner.slug }}
-                        >
-                          {ownerName}
-                        </Link>
-                      </Trans>
-                    </span>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
         )}
       </Fact>
       <Fact label={<Trans>Parent</Trans>}>
@@ -272,7 +259,8 @@ function AgentLink({ agent }: { agent: AgentDto }) {
     <Link
       to="/agents/$agentId"
       params={{ agentId: agent.id }}
-      className="max-w-full min-w-0 font-medium [overflow-wrap:anywhere] underline-offset-4 hover:underline"
+      className="line-clamp-2 max-w-full min-w-0 font-medium [overflow-wrap:anywhere] underline-offset-4 hover:underline"
+      title={agent.name}
     >
       {agent.name}
     </Link>

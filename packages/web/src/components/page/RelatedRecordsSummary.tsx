@@ -1,5 +1,6 @@
 import { Trans, useLingui } from "@lingui/react/macro";
 import { Link, type LinkProps } from "@tanstack/react-router";
+import { ChevronRightIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -67,18 +68,28 @@ export function RelatedRecordsSummary({
               <Button
                 variant="ghost"
                 size="xs"
-                className="h-auto min-h-6 max-w-full text-start whitespace-normal"
-                aria-label={t`Show ${title}`}
+                className="h-auto min-h-6 max-w-full gap-1 text-start whitespace-normal underline decoration-input underline-offset-4 pointer-coarse:min-h-11"
+                aria-label={
+                  summary === undefined
+                    ? t`${remaining} more: ${title}`
+                    : undefined
+                }
               />
             }
           >
             {summary ?? <Trans>{remaining} more</Trans>}
+            <ChevronRightIcon aria-hidden className="size-3 shrink-0" />
           </DialogTrigger>
         )}
       </div>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>{title}</DialogTitle>
+          <DialogTitle>
+            {title}
+            <span className="ms-2 text-sm font-normal text-muted-foreground tabular-nums">
+              {count}
+            </span>
+          </DialogTitle>
         </DialogHeader>
         <RelatedRecordsList title={title} items={items} />
         <DialogFooter>

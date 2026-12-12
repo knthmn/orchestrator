@@ -146,7 +146,7 @@ A message to an idle agent starts an answer at once. A message that arrives whil
 
 ## Message log
 
-Messages (`/messages`) lists each desk message and reply, newest first, with date separators and relative times. Hover a time for the exact timestamp. It has no view level.
+Messages (`/messages`) lists each desk message and reply, newest first, with date separators and relative times. Hover a time for the exact timestamp. It has no view level. From and To use separate identity fields. Long messages have a preview of up to four lines with an action to show the whole message.
 
 - **Filters:** multiple agents grouped by scope, a scope including child scopes, sender kind (people, agents, triggers or integrations), date range and text search. The agent filter matches messages to and from the selected agents. Filters live in the URL and survive refresh and shared links.
 - **Older messages:** load as you scroll. The Load older messages button also works with a keyboard.

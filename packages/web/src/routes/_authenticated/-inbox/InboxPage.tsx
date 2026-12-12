@@ -10,6 +10,7 @@ import { AgentAvatar } from "@/components/agent/AgentAvatar";
 import {
   EmptyState,
   ErrorState,
+  InlineError,
   SkeletonRows,
 } from "@/components/page/ListStates";
 import { ListToolbar } from "@/components/page/ListToolbar";
@@ -76,6 +77,7 @@ export function InboxPage({
       </ListToolbar>
       {failed ? (
         <ErrorState
+          variant={unavailable ? "section" : "inline"}
           message={<Trans>The inbox could not be loaded.</Trans>}
           onRetry={() => {
             void attention.refetch();
@@ -233,7 +235,7 @@ function AttentionRow({
   return (
     <li
       aria-label={t`${agentName} needs attention`}
-      className="min-w-0 space-y-4 py-5"
+      className="min-w-0 space-y-3 py-4"
     >
       <div className="flex items-start gap-3">
         <AgentAvatar icon={agent?.icon} color={color} size={32} />
@@ -256,7 +258,7 @@ function AttentionRow({
           </div>
         </div>
       </div>
-      <div className="max-w-prose min-w-0 space-y-4 [overflow-wrap:anywhere]">
+      <div className="max-w-prose min-w-0 space-y-3 [overflow-wrap:anywhere]">
         <ChatMarkdown text={entry.reason} />
         {entry.lastReply === null ? null : (
           <p className="text-xs text-muted-foreground">
@@ -275,14 +277,16 @@ function AttentionRow({
         )}
         <form onSubmit={onSubmit} className="space-y-2">
           <label htmlFor={replyId} className="block text-sm font-medium">
-            <Trans>Reply on the desk of {agentName}</Trans>
+            <Trans>Reply</Trans>
           </label>
           <Textarea
             ref={replyBox}
             id={replyId}
             aria-invalid={emptyHint || undefined}
             aria-describedby={replyStatusId}
-            rows={2}
+            rows={1}
+            className="max-h-40 min-h-11"
+            aria-label={t`Reply on the desk of ${agentName}`}
             readOnly={reply.isPending}
             value={draft}
             onChange={(event) => {
@@ -322,7 +326,7 @@ function AttentionRow({
               <Trans>This agent is archived.</Trans>
             </p>
           ) : (
-            <ErrorState
+            <InlineError
               message={<Trans>The reply was not sent. Try again.</Trans>}
               onRetry={sendReply}
               isRetrying={reply.isPending}
