@@ -14,7 +14,7 @@ This maintenance operation converts persisted model-tier selectors to explicit m
 Use `createSession(storage)`, not a running Harness. The public maintenance helpers are `inspectModelPoolTransition` and `applyModelPoolTransition` in `server/agents/modelPoolTransition`.
 
 1. Inspect every session with the same verified mapping before applying changes to any session. Inspection reconstructs current document values through the durable API, including stored deltas, and writes nothing.
-2. Stop if a selector is unmapped, malformed state is found, or a live task retains a previous selection. Such tasks need a separate versioned task transition; they must not silently resume with a different model.
+2. Stop if a selector is unmapped, malformed state is found, or a live task retains a previous selection. For live model-issued tool tasks, inspection follows the assistant-entry and call-ID reference, including old subagent and agent-creation arguments that are not embedded in the task itself. Unrelated selected calls remain eligible even when another historical call in the same entry used a previous selector. Such tasks need a separate versioned task transition; they must not silently resume with a different model.
 3. Apply the transition. One atomic durable commit per session updates subagent registry entries and uses `configure` to replace root and child model references. Tools, instructions, reported entries, provider session IDs and other configuration remain unchanged.
 4. Inspect again. Both reported counts must be zero. Repeating application is a no-op, so an interrupted multi-session operation can resume with the same mapping.
 5. Close maintenance sessions and release storage ownership before resuming normal workers.
