@@ -34,6 +34,7 @@ const api = vi.hoisted(() => ({
   },
   desks: { subagentUsage: vi.fn(), subagents: vi.fn() },
   modelPools: { list: vi.fn() },
+  monitoring: { read: vi.fn(() => new Promise(() => {})) },
   scopes: { list: vi.fn() },
 }));
 vi.mock("@/lib/orpc", () => ({
