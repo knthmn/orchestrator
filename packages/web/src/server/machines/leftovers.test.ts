@@ -11,6 +11,7 @@ import {
   releaseDataDir,
   removeOrphanedFiles,
   stopOrphanedVms,
+  waitForStoppedVms,
 } from "@/server/machines/leftovers";
 
 function qcow2(backing: string | undefined): Buffer {
@@ -35,6 +36,13 @@ describe("leftovers", () => {
 
   afterEach(async () => {
     await rm(dir, { recursive: true, force: true });
+  });
+
+  it("fails closed while a signaled writer is still alive", async () => {
+    await expect(waitForStoppedVms([process.pid], 0)).rejects.toThrow(
+      "VM writers did not exit",
+    );
+    await expect(waitForStoppedVms([])).resolves.toBeUndefined();
   });
 
   it("reads the backing file of a qcow2 overlay", async () => {
@@ -123,6 +131,40 @@ describe("leftovers", () => {
 
     expect(stopped).toEqual([11, 12]);
     expect(killed).toEqual([11, 12]);
+  });
+
+  it("never signals a command-matching process in experimental conservative mode", () => {
+    const killed: number[] = [];
+    expect(() =>
+      stopOrphanedVms(
+        "/owned/images",
+        [
+          {
+            pid: 12345,
+            command: "qemu-system-x86_64 -kernel /owned/images/a/kernel",
+          },
+        ],
+        (pid) => killed.push(pid),
+        true,
+      ),
+    ).toThrow("without signaling");
+    expect(killed).toEqual([]);
+    expect(
+      stopOrphanedVms("/owned/images", [], (pid) => killed.push(pid), true),
+    ).toEqual([]);
+  });
+
+  it("does not adopt a reused PID or remove any existing experimental lock", async () => {
+    const lock = join(dir, "experimental.pid");
+    expect(claimDataDir(lock, 100, () => false, true)).toBeUndefined();
+    expect(claimDataDir(lock, 100, () => false, true)).toBe(100);
+    expect(await readFile(lock, "utf8")).toBe("100\n");
+    await writeFile(lock, "200\n");
+    expect(claimDataDir(lock, 100, () => false, true)).toBe(200);
+    expect(await readFile(lock, "utf8")).toBe("200\n");
+    await writeFile(lock, "malformed");
+    expect(claimDataDir(lock, 100, () => false, true)).toBe(-1);
+    expect(await readFile(lock, "utf8")).toBe("malformed");
   });
 
   it("claims the data folder unless another live process holds it", async () => {

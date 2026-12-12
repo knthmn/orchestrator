@@ -27,6 +27,7 @@ export type MachineVmSettings = {
   cpus: number;
   diskSize: string;
   accel: string | undefined;
+  experimentalWorkspace?: boolean;
   mounts: MachineMounts;
   services: Readonly<Record<string, string>>;
 };
@@ -57,6 +58,7 @@ export interface MachineDriver {
   boot(
     source: MachineBootSource,
     settings: MachineVmSettings,
+    owner: string,
   ): Promise<MachineVm>;
 }
 

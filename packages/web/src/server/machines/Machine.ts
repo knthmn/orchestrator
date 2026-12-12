@@ -31,6 +31,10 @@ import {
   SAMPLE_COMMAND,
 } from "./machineStats.ts";
 import type { MachinePaths, OwnerPaths } from "./paths.ts";
+import {
+  assertExperimentalRootRecoveryAvailable,
+  assertNoUnresolvedRootRecovery,
+} from "./rootRecovery.ts";
 import { AGENT_WORK_PATH, isOverlayMount, type SharedMount } from "./Runner.ts";
 import { type MachineSettings, readMachineSettings } from "./settings.ts";
 
@@ -74,7 +78,8 @@ export type MachineDeps = {
   daemonFile: string;
   settings?: () => ReturnType<typeof readMachineSettings>;
   sharedMounts?: () => ReadonlyMap<string, SharedMount>;
-  beforeBoot?: () => void;
+  experimentalWorkspace?: () => Promise<boolean>;
+  beforeBoot?: () => void | Promise<void>;
   closeTimeoutMs?: number;
   platform?: NodeJS.Platform;
 };
@@ -457,25 +462,48 @@ export class Machine {
       );
     }
     this.#checkSocketPaths();
-    this.deps.beforeBoot?.();
-    mkdirSync(ownerPaths.work, { recursive: true });
-    const source = await this.#bootSource();
+    const experimentalWorkspace =
+      (await this.deps.experimentalWorkspace?.()) ?? false;
+    if (experimentalWorkspace) assertExperimentalRootRecoveryAvailable();
+    await this.deps.beforeBoot?.();
+    assertNoUnresolvedRootRecovery(this.deps.paths, owner);
+    if (experimentalWorkspace) {
+      if (existsSync(ownerPaths.work)) {
+        throw new MachineUnavailableError(
+          "a host workspace already exists for this experimental agent. Verify its storage before starting this machine.",
+        );
+      }
+    } else {
+      mkdirSync(ownerPaths.work, { recursive: true });
+    }
+    const source = await this.#bootSource(experimentalWorkspace);
     const shared: ReadonlyMap<string, SharedMount> =
       this.deps.sharedMounts?.() ?? new Map();
     for (const mount of shared.values()) {
       if (isOverlayMount(mount)) await mount.prepare(owner);
     }
     const started = Date.now();
-    const vm = await this.deps.driver.boot(source, {
-      memory: settings.value.memory,
-      cpus: settings.value.cpus,
-      diskSize: settings.value.diskSize,
-      accel: accelerator.available ? accelerator.accel : undefined,
-      mounts: guestMounts(settings.value, ownerPaths, owner, shared),
-      services: settings.value.services,
-    });
+    const vm = await this.deps.driver.boot(
+      source,
+      {
+        memory: settings.value.memory,
+        cpus: settings.value.cpus,
+        diskSize: settings.value.diskSize,
+        accel: accelerator.available ? accelerator.accel : undefined,
+        ...(experimentalWorkspace ? { experimentalWorkspace } : {}),
+        mounts: guestMounts(
+          settings.value,
+          ownerPaths,
+          owner,
+          shared,
+          experimentalWorkspace,
+        ),
+        services: settings.value.services,
+      },
+      owner,
+    );
     try {
-      await this.#prepare(vm, source);
+      await this.#prepare(vm, source, experimentalWorkspace);
       const ssh = await vm.enableSsh();
       this.deps.logger.info(
         { owner, source: source.kind, durationMs: Date.now() - started },
@@ -506,7 +534,9 @@ export class Machine {
     }
   }
 
-  async #bootSource(): Promise<MachineBootSource> {
+  async #bootSource(
+    experimentalWorkspace: boolean,
+  ): Promise<MachineBootSource> {
     const { driver, owner, ownerPaths, paths } = this.deps;
     if (existsSync(ownerPaths.rootDisk)) {
       let buildId: string | undefined;
@@ -525,6 +555,11 @@ export class Machine {
           imageDir: imageDirectory(paths, buildId),
         };
       }
+      if (experimentalWorkspace) {
+        throw new MachineUnavailableError(
+          "the experimental workspace checkpoint or its backing image could not be read. Restore it before starting this machine.",
+        );
+      }
       renameSync(ownerPaths.rootDisk, ownerPaths.orphanedRootDisk);
       this.deps.logger.warn(
         { owner, buildId, movedTo: ownerPaths.orphanedRootDisk },
@@ -540,7 +575,11 @@ export class Machine {
     return { kind: "image", imageDir: imageDirectory(paths, current) };
   }
 
-  async #prepare(vm: MachineVm, source: MachineBootSource) {
+  async #prepare(
+    vm: MachineVm,
+    source: MachineBootSource,
+    experimentalWorkspace: boolean,
+  ) {
     const modes =
       source.kind === "image" ? readSpecialModes(source.imageDir) : [];
     const script = [
@@ -552,6 +591,7 @@ export class Machine {
       `echo ${MACHINE_HOSTNAME} > /etc/hostname`,
       `grep -q ' ${MACHINE_HOSTNAME}$' /etc/hosts || echo '127.0.1.1 ${MACHINE_HOSTNAME}' >> /etc/hosts`,
       `mkdir -p ${dirname(MACHINE_DAEMON_PATH)}`,
+      ...(experimentalWorkspace ? [`mkdir -p ${AGENT_WORK_PATH}`] : []),
       "echo 1 > /proc/sys/vm/overcommit_memory",
     ].join("\n");
     await checkedExec(vm, ["/bin/sh", "-c", script]);
@@ -576,9 +616,12 @@ function guestMounts(
   ownerPaths: Pick<OwnerPaths, "work">,
   owner: string,
   shared: ReadonlyMap<string, SharedMount>,
+  experimentalWorkspace: boolean,
 ): MachineMounts {
   return {
-    [AGENT_WORK_PATH]: { hostPath: ownerPaths.work, readOnly: false },
+    ...(experimentalWorkspace
+      ? {}
+      : { [AGENT_WORK_PATH]: { hostPath: ownerPaths.work, readOnly: false } }),
     ...Object.fromEntries(
       [...shared].map(([guestPath, mount]): [string, MachineMount] => {
         if ("scopes" in mount) {

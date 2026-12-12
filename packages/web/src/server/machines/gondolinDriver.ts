@@ -18,6 +18,12 @@ import { configureGondolinState } from "./gondolinState.ts";
 import { machineArch } from "./images.ts";
 import { createOverlayProvider } from "./overlayProvider.ts";
 import type { MachinePaths } from "./paths.ts";
+import {
+  prepareActiveRoot,
+  publishRootCheckpoint,
+  recordRootWriter,
+  recoveryPaths,
+} from "./rootRecovery.ts";
 import { createScopeSkillsProvider } from "./scopeSkillsProvider.ts";
 
 type Gondolin = typeof import("@earendil-works/gondolin");
@@ -41,12 +47,23 @@ export function createGondolinDriver(paths: MachinePaths): MachineDriver {
       const { VmCheckpoint } = await loadSdk();
       return VmCheckpoint.load(path).guestAssetBuildId;
     },
-    async boot(source, settings) {
+    async boot(source, settings, owner) {
       const gondolin = await loadSdk();
       const { VM, VmCheckpoint, RealFSProvider, ReadonlyProvider } = gondolin;
+      const active =
+        settings.experimentalWorkspace === true
+          ? await prepareActiveRoot(paths, owner, source)
+          : undefined;
       const options = {
         sandbox: {
           imagePath: source.imageDir,
+          ...(active === undefined
+            ? {}
+            : {
+                rootDiskPath: active,
+                rootDiskFormat: "qcow2" as const,
+                rootDiskDeleteOnClose: false,
+              }),
           qemuPath,
           mitmCertDir: paths.gondolin.certs,
           ...(settings.accel === undefined ? {} : { accel: settings.accel }),
@@ -83,16 +100,19 @@ export function createGondolinDriver(paths: MachinePaths): MachineDriver {
           : { tcp: { hosts: { ...settings.services } } }),
         sessionLabel: "agent-orchestrator",
       };
-      const vm: Vm =
-        source.kind === "checkpoint"
+      const vm =
+        active === undefined && source.kind === "checkpoint"
           ? await VmCheckpoint.load(source.path).resume<Vm>(options)
           : await VM.create(options);
-      return wrapVm(vm);
+      return wrapVm(vm, active === undefined ? undefined : { paths, owner });
     },
   };
 }
 
-function wrapVm(vm: Vm): MachineVm {
+function wrapVm(
+  vm: Vm,
+  recovery: { paths: MachinePaths; owner: string } | undefined,
+): MachineVm {
   let closeSsh: (() => Promise<void>) | undefined;
   const releaseSsh = async () => {
     const close = closeSsh;
@@ -115,6 +135,8 @@ function wrapVm(vm: Vm): MachineVm {
       await vm.fs.writeFile(path, data);
     },
     async enableSsh() {
+      if (recovery)
+        recordRootWriter(recovery.paths, recovery.owner, vm.getHostPid());
       const access = await vm.enableSsh({ user: "root" });
       closeSsh = () => access.close();
       return {
@@ -136,7 +158,13 @@ function wrapVm(vm: Vm): MachineVm {
     },
     async checkpoint(path) {
       await releaseSsh();
-      await vm.checkpoint(path);
+      if (recovery === undefined) {
+        await vm.checkpoint(path);
+        return;
+      }
+      const { paths, owner } = recovery;
+      await vm.checkpoint(recoveryPaths(paths, owner).next);
+      await publishRootCheckpoint(paths, owner);
     },
     async close() {
       await releaseSsh().catch(() => undefined);
