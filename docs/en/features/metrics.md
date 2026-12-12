@@ -20,11 +20,11 @@ The server records machine and model-result metrics in PostgreSQL. Collection do
 Each observation updates every applicable resolution immediately. Older data does not wait for a roll-up job.
 
 | Resolution | Retention |
-| --- | --- |
-| 10 seconds | 1 hour |
-| 1 minute | 1 day |
-| 10 minutes | 30 days |
-| 1 hour | 365 days |
+| ---------- | --------- |
+| 10 seconds | 1 hour    |
+| 1 minute   | 1 day     |
+| 10 minutes | 30 days   |
+| 1 hour     | 365 days  |
 
 Cleanup runs hourly in bounded batches. Expired rows can remain until cleanup catches up. Archiving an agent does not erase its retained metrics.
 
