@@ -4,6 +4,7 @@ import { Link } from "@tanstack/react-router";
 import { useEffect, useId, useRef, useState } from "react";
 
 import { ActionsMenu } from "@/components/page/ActionsMenu";
+import { Metadata, MetadataItem } from "@/components/page/Facts";
 import {
   EmptyState,
   ErrorState,
@@ -244,7 +245,7 @@ export function MemoryPage({
           }
         />
       ) : scope !== undefined && scopes.isError ? null : list.isPending ? (
-        <SkeletonRows label={t`Loading memory`} />
+        <SkeletonRows variant="prose" label={t`Loading memory`} />
       ) : list.isError && list.data === undefined ? (
         <ErrorState
           message={<Trans>The memory could not be loaded.</Trans>}
@@ -313,7 +314,11 @@ export function MemoryPage({
       ) : null}
       <div ref={sentinel}>
         {!listShown ? null : list.isFetchingNextPage ? (
-          <SkeletonRows rows={2} label={t`Loading more entries`} />
+          <SkeletonRows
+            variant="prose"
+            rows={2}
+            label={t`Loading more entries`}
+          />
         ) : list.hasNextPage && !list.isFetchNextPageError ? (
           <Button
             variant="outline"
@@ -367,52 +372,32 @@ function MemoryEntry({
       className="flex items-start justify-between gap-3 py-4"
       aria-labelledby={contentId}
     >
-      <div className="min-w-0 flex-1 space-y-3">
+      <div className="min-w-0 flex-1 space-y-2">
         <p id={contentId} className="text-sm break-words whitespace-pre-wrap">
           {entry.content}
         </p>
-        <dl className="flex flex-wrap gap-x-6 gap-y-2 text-xs">
-          <div className="flex max-w-full min-w-0 gap-1.5">
-            <dt className="shrink-0 whitespace-nowrap text-muted-foreground">
-              <Trans>Scope</Trans>
-            </dt>
-            <dd className="min-w-0 break-words">
-              {scope === undefined ? (
-                <Trans>Unavailable</Trans>
-              ) : (
-                <ScopeLink scope={scope} />
-              )}
-            </dd>
-          </div>
-          <div className="flex max-w-full min-w-0 gap-1.5">
-            <dt className="shrink-0 whitespace-nowrap text-muted-foreground">
-              <Trans>Category</Trans>
-            </dt>
-            <dd className="min-w-0 break-words">
-              {categoryName(entry.category)}
-            </dd>
-          </div>
-          <div className="flex max-w-full min-w-0 gap-1.5">
-            <dt className="shrink-0 whitespace-nowrap text-muted-foreground">
-              <Trans>Last author</Trans>
-            </dt>
-            <dd className="min-w-0 break-words">
-              {entry.updatedBy === null ? (
-                <Trans>Deleted author</Trans>
-              ) : (
-                <Writer writer={entry.updatedBy} />
-              )}
-            </dd>
-          </div>
-          <div className="flex max-w-full min-w-0 gap-1.5">
-            <dt className="shrink-0 whitespace-nowrap text-muted-foreground">
-              <Trans>Updated</Trans>
-            </dt>
-            <dd className="min-w-0 break-words">
-              <RelativeTime date={entry.updatedAt} />
-            </dd>
-          </div>
-        </dl>
+        <Metadata>
+          <MetadataItem label={<Trans>Scope</Trans>}>
+            {scope === undefined ? (
+              <Trans>Unavailable</Trans>
+            ) : (
+              <ScopeLink scope={scope} />
+            )}
+          </MetadataItem>
+          <MetadataItem label={<Trans>Category</Trans>}>
+            {categoryName(entry.category)}
+          </MetadataItem>
+          <MetadataItem label={<Trans>Last author</Trans>}>
+            {entry.updatedBy === null ? (
+              <Trans>Deleted author</Trans>
+            ) : (
+              <Writer writer={entry.updatedBy} />
+            )}
+          </MetadataItem>
+          <MetadataItem label={<Trans>Updated</Trans>}>
+            <RelativeTime date={entry.updatedAt} />
+          </MetadataItem>
+        </Metadata>
       </div>
       <ActionsMenu label={t`Entry actions`}>
         <DropdownMenuItem disabled={!canEdit} onClick={onEdit}>

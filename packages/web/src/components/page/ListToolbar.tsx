@@ -13,7 +13,12 @@ export function ListToolbar({
   children: ReactNode;
 }) {
   return (
-    <div className={cn("flex flex-wrap items-center gap-2", className)}>
+    <div
+      className={cn(
+        "flex flex-wrap items-center gap-2 [&>search]:flex-[1_1_16rem]",
+        className,
+      )}
+    >
       {children}
     </div>
   );
@@ -36,7 +41,7 @@ export function ListSearch({
 >) {
   const { t } = useLingui();
   return (
-    <search className="relative block w-full sm:w-72">
+    <search className="relative block w-full min-w-0 shrink-0 sm:max-w-80">
       <SearchIcon
         aria-hidden
         className="pointer-events-none absolute start-2.5 top-1/2 size-4 -translate-y-1/2 text-faint"

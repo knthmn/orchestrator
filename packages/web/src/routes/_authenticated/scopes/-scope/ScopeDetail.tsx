@@ -12,6 +12,7 @@ import {
   SkeletonRows,
 } from "@/components/page/ListStates";
 import { PageHeader } from "@/components/page/Page";
+import { RelatedRecordsSummary } from "@/components/page/RelatedRecordsSummary";
 import { Section } from "@/components/page/Section";
 import { StateIndicator } from "@/components/page/StateIndicator";
 import { ScopeDot } from "@/components/scope/ScopeDot";
@@ -56,7 +57,7 @@ export function ScopeDetail({
   const name = scope.name;
   const scopeSearch = { ...search, historyPage: undefined };
   return (
-    <div>
+    <div className="space-y-6">
       <PageHeader
         className="max-sm:[&>div:first-child]:basis-full"
         title={
@@ -127,7 +128,7 @@ export function ScopeDetail({
           </>
         }
       />
-      <div className="mt-6">
+      <div>
         <Summary scope={scope} scopes={scopes} agents={agents} />
       </div>
       <AgentsSection
@@ -160,6 +161,7 @@ function Summary({
   scopes: ScopeDto[];
   agents: AgentDto[];
 }) {
+  const { t } = useLingui();
   const inherited = effectiveDefault(scopes, scope.id);
   const defaultAgent = agents.find((agent) => agent.id === inherited?.agentId);
   const from = inherited?.from;
@@ -192,6 +194,33 @@ function Summary({
           <span className="text-muted-foreground">
             <Trans>No manager</Trans>
           </span>
+        ) : managers.length > 2 ? (
+          <RelatedRecordsSummary
+            title={t`Managers`}
+            items={managers.map((agent) => {
+              const owner = scopes.find((item) => item.id === agent.scopeId);
+              return {
+                id: agent.id,
+                label: agent.name,
+                link: { to: "/agents/$agentId", params: { agentId: agent.id } },
+                group:
+                  owner === undefined
+                    ? undefined
+                    : {
+                        id: owner.id,
+                        label: (
+                          <Link
+                            to="/scopes/$scope"
+                            params={{ scope: owner.slug }}
+                          >
+                            {owner.name}
+                          </Link>
+                        ),
+                        searchText: owner.name,
+                      },
+              };
+            })}
+          />
         ) : (
           <ul className="space-y-1">
             {managers.map((agent) => {
@@ -287,7 +316,7 @@ function AgentsSection({
   const activity = new Map(list?.activity.map((item) => [item.agentId, item]));
   const scopeName = scope.name;
   return (
-    <div id="scope-agents" className="scroll-mt-4 pt-8">
+    <div id="scope-agents" className="scroll-mt-4">
       <Section
         title={<Trans>Agents</Trans>}
         count={shown.length}
@@ -469,12 +498,9 @@ function AgentRow({
               {agent.role}
             </p>
           )}
-          <p className="mt-1 text-xs text-muted-foreground sm:hidden">
+          <p className="mt-1 text-xs break-words text-muted-foreground">
             <Trans>Pool</Trans> {poolName}
           </p>
-        </div>
-        <div className="hidden max-w-32 min-w-0 truncate text-xs text-muted-foreground sm:block">
-          <Trans>Pool</Trans> {poolName}
         </div>
         <StateIndicator
           state={

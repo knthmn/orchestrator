@@ -9,6 +9,7 @@ import { clampPage } from "@/components/page/listSearch";
 import {
   EmptyState,
   ErrorState,
+  InlineError,
   SkeletonRows,
 } from "@/components/page/ListStates";
 import { ListSearch, ListToolbar } from "@/components/page/ListToolbar";
@@ -252,6 +253,13 @@ export function AgentsPage({
       </ListToolbar>
       {dependencyError ? (
         <ErrorState
+          variant={
+            scopes.data !== undefined &&
+            pools.data !== undefined &&
+            attention.data !== undefined
+              ? "inline"
+              : "section"
+          }
           message={
             <Trans>The scopes, pools or attention could not be loaded.</Trans>
           }
@@ -265,7 +273,16 @@ export function AgentsPage({
           }}
         />
       ) : null}
-      {list.isError ? (
+      {list.isError && list.data !== undefined ? (
+        <InlineError
+          message={<Trans>The agents could not be refreshed.</Trans>}
+          onRetry={() => {
+            void list.refetch();
+          }}
+          isRetrying={list.isFetching}
+        />
+      ) : null}
+      {list.isError && list.data === undefined ? (
         <ErrorState
           message={<Trans>The agents could not be loaded.</Trans>}
           onRetry={() => {
@@ -274,7 +291,7 @@ export function AgentsPage({
           isRetrying={list.isFetching}
         />
       ) : list.isPending || (!ready && !dependencyError) ? (
-        <SkeletonRows rows={6} label={t`Loading agents`} />
+        <SkeletonRows variant="table" rows={6} label={t`Loading agents`} />
       ) : stable.rows.length === 0 ? (
         <EmptyState
           title={<Trans>No agents match these filters.</Trans>}
@@ -307,7 +324,7 @@ export function AgentsPage({
           }}
         />
       )}
-      {list.isSuccess ? (
+      {list.data !== undefined ? (
         <TableFooter
           page={page}
           pageSize={PAGE_SIZE}

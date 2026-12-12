@@ -13,6 +13,7 @@ import {
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
+  DialogBody,
   DialogClose,
   DialogContent,
   DialogFooter,
@@ -47,7 +48,7 @@ export function FormDialog({
       <DialogContent>
         <form
           noValidate
-          className="grid gap-5"
+          className="flex min-h-0 flex-col gap-5"
           onSubmit={(event) => {
             event.preventDefault();
             if (isPending !== true) onSubmit();
@@ -56,12 +57,14 @@ export function FormDialog({
           <DialogHeader>
             <DialogTitle>{title}</DialogTitle>
           </DialogHeader>
-          <div className="grid gap-4">{children}</div>
-          {error === undefined ? null : (
-            <p role="alert" className="text-sm text-destructive">
-              {error}
-            </p>
-          )}
+          <DialogBody className="space-y-4">
+            <div className="grid gap-4">{children}</div>
+            {error === undefined ? null : (
+              <p role="alert" className="text-sm text-destructive">
+                {error}
+              </p>
+            )}
+          </DialogBody>
           <DialogFooter>
             <DialogClose render={<Button type="button" variant="outline" />}>
               <Trans>Cancel</Trans>

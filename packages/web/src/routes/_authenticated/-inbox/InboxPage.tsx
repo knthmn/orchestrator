@@ -88,7 +88,7 @@ export function InboxPage({
         />
       ) : null}
       {unavailable ? null : pending ? (
-        <SkeletonRows label={t`Loading the inbox`} />
+        <SkeletonRows variant="prose" label={t`Loading the inbox`} />
       ) : unknownScope ? (
         <EmptyState
           title={

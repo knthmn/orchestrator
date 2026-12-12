@@ -194,7 +194,7 @@ export function AgentDialog({
       isPending={save.isPending}
       error={otherError}
     >
-      <div className="max-h-[65svh] space-y-5 overflow-y-auto px-1 pb-1">
+      <div className="space-y-5 px-1 pb-1">
         {agent === undefined ? null : (
           <p className="text-sm text-muted-foreground">
             {agent.archivedAt !== null ? (

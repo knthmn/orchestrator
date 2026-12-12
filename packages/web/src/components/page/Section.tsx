@@ -16,12 +16,12 @@ export function Section({
 }) {
   const headingId = useId();
   return (
-    <section
-      aria-labelledby={headingId}
-      className={cn("pt-8 first:pt-0", className)}
-    >
+    <section aria-labelledby={headingId} className={cn("min-w-0", className)}>
       <div className="flex min-h-8 flex-wrap items-center justify-between gap-2">
-        <h2 id={headingId} className="text-heading">
+        <h2
+          id={headingId}
+          className="min-w-0 text-heading text-balance [overflow-wrap:anywhere]"
+        >
           {title}
           {count === undefined ? null : (
             <span className="ms-2 text-sm font-normal text-muted-foreground tabular-nums">

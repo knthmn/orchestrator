@@ -10,6 +10,7 @@ import { clampPage, listSearchSchema } from "@/components/page/listSearch";
 import {
   EmptyState,
   ErrorState,
+  InlineError,
   SkeletonRows,
 } from "@/components/page/ListStates";
 import { ListSearch, ListToolbar } from "@/components/page/ListToolbar";
@@ -133,7 +134,20 @@ function SkillsPage() {
           }}
         />
       </ListToolbar>
-      {list.isError || scopeList.isError ? (
+      {(list.isError || scopeList.isError) &&
+      list.data !== undefined &&
+      scopes !== undefined ? (
+        <InlineError
+          message={<Trans>The skills could not be refreshed.</Trans>}
+          onRetry={() => {
+            void list.refetch();
+            void scopeList.refetch();
+          }}
+          isRetrying={list.isFetching || scopeList.isFetching}
+        />
+      ) : null}
+      {(list.isError && list.data === undefined) ||
+      (scopeList.isError && scopes === undefined) ? (
         <ErrorState
           message={<Trans>The skills could not be loaded.</Trans>}
           onRetry={() => {

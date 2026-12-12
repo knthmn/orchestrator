@@ -1,6 +1,7 @@
-import { Trans } from "@lingui/react/macro";
+import { Trans, useLingui } from "@lingui/react/macro";
 import { Link } from "@tanstack/react-router";
 
+import { RelatedRecordsSummary } from "@/components/page/RelatedRecordsSummary";
 import { Section } from "@/components/page/Section";
 import { ScopeLink } from "@/components/scope/ScopeLink";
 import type { ScopeDto } from "@/definitions/scope.defn";
@@ -84,6 +85,8 @@ function SkillItem({
   overriddenIn: SkillScope[];
 }) {
   const { problem } = useSkillProblemText();
+  const { t } = useLingui();
+  const name = skill.name;
   return (
     <li className="space-y-1 py-3">
       <Link
@@ -108,9 +111,14 @@ function SkillItem({
           <span>
             <Trans>Overridden in</Trans>
           </span>
-          {overriddenIn.map((scope) => (
-            <ScopeLink key={scope.id} scope={scope} />
-          ))}
+          <RelatedRecordsSummary
+            title={t`Scopes overriding ${name}`}
+            items={overriddenIn.map((scope) => ({
+              id: scope.id,
+              label: scope.name,
+              link: { to: "/scopes/$scope", params: { scope: scope.slug } },
+            }))}
+          />
         </div>
       )}
       {skill.problems.map((code) => (

@@ -163,6 +163,32 @@ async function rows() {
 }
 
 describe("AgentsPage", () => {
+  it("keeps cached rows, pagination and search focus after a refresh fails", async () => {
+    const { queryClient } = renderPage();
+    const table = await screen.findByRole(
+      "table",
+      { name: "Agents" },
+      { timeout: WAIT_MS },
+    );
+    const search = screen.getByRole("searchbox");
+    search.focus();
+    fake.client.agents.list.mockRejectedValue(new Error("Unavailable"));
+    await queryClient.invalidateQueries();
+    expect(
+      await screen.findByText("The agents could not be refreshed."),
+    ).toBeVisible();
+    expect(screen.getByRole("table", { name: "Agents" })).toBe(table);
+    expect(search).toHaveFocus();
+    expect(await rows()).toHaveLength(3);
+    fake.client.agents.list.mockResolvedValue(list);
+    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await vi.waitFor(() => {
+      expect(
+        screen.queryByText("The agents could not be refreshed."),
+      ).toBeNull();
+    }, WAIT_MS);
+  });
+
   beforeEach(() => {
     vi.resetAllMocks();
     vi.useFakeTimers({ now: NOW, toFake: ["Date"] });
@@ -205,6 +231,9 @@ describe("AgentsPage", () => {
     const [first, second, third] = await rows();
     expect(await rows()).toHaveLength(3);
     expect(first).toHaveTextContent("OrganizationManager");
+    expect(within(first as HTMLElement).getByText("Organization")).toHaveClass(
+      "truncate",
+    );
     expect(first).toHaveTextContent("Large");
     expect(
       within(first as HTMLElement).getByRole("link", {

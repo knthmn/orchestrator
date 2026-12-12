@@ -7,6 +7,7 @@ import { ErrorState } from "@/components/page/ListStates";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -141,7 +142,7 @@ export function CreateSkillDialog({
         if (!open) onClose();
       }}
     >
-      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-xl">
+      <DialogContent className="sm:max-w-xl">
         <DialogHeader>
           <DialogTitle>
             <Trans>Create skill</Trans>
@@ -150,117 +151,121 @@ export function CreateSkillDialog({
             <Trans>Write the steps after creating the skill.</Trans>
           </DialogDescription>
         </DialogHeader>
-        <form
-          id="skill-form"
-          className="space-y-4"
-          noValidate
-          onSubmit={(event) => {
-            event.preventDefault();
-            submit();
-          }}
-        >
-          <Field>
-            <FieldLabel htmlFor={ids.scope}>
-              <Trans>Scope</Trans>
-            </FieldLabel>
-            <ScopePicker
-              id={ids.scope}
-              value={scopeId}
-              aria-describedby={ids.scopeHint}
-              scopes={scopes}
-              onValueChange={(value) => {
-                if (value === null) return;
-                setScopeId(value);
-                if (create.isError) create.reset();
-              }}
-            />
-            <FieldDescription id={ids.scopeHint}>
-              <Trans>
-                Agents in this scope and managers of this scope can edit the
-                skill.
-              </Trans>
-            </FieldDescription>
-          </Field>
-          <Field data-invalid={nameError !== undefined}>
-            <FieldLabel htmlFor={ids.name}>
-              <Trans>Name</Trans>
-            </FieldLabel>
-            <Input
-              ref={nameRef}
-              id={ids.name}
-              value={name}
-              autoComplete="off"
-              spellCheck={false}
-              aria-invalid={nameError !== undefined}
-              aria-describedby={
-                nameError === undefined
-                  ? ids.nameHint
-                  : `${ids.nameHint} ${ids.nameError}`
-              }
-              onChange={(event) => {
-                setName(event.target.value);
-                if (create.isError) create.reset();
-              }}
-            />
-            <FieldDescription id={ids.nameHint}>
-              <Trans>
-                Lowercase letters, digits and hyphens, for example deploy-web.
-                It is also the folder name in {mount}.
-              </Trans>
-            </FieldDescription>
-            {nameError === undefined ? null : (
-              <FieldError id={ids.nameError}>{nameError}</FieldError>
-            )}
-          </Field>
-          <Field data-invalid={descriptionError !== undefined}>
-            <FieldLabel htmlFor={ids.description}>
-              <Trans>Description</Trans>
-            </FieldLabel>
-            <Textarea
-              ref={descriptionRef}
-              id={ids.description}
-              value={description}
-              rows={3}
-              aria-invalid={descriptionError !== undefined}
-              aria-describedby={
-                descriptionError === undefined
-                  ? ids.descriptionHint
-                  : `${ids.descriptionHint} ${ids.descriptionError}`
-              }
-              onChange={(event) => {
-                setDescription(event.target.value);
-              }}
-            />
-            <FieldDescription id={ids.descriptionHint}>
-              <Trans>What the skill does and when agents should use it.</Trans>{" "}
-              {remaining >= 0 ? (
-                <Plural
-                  value={remaining}
-                  one="# character left"
-                  other="# characters left"
-                />
-              ) : (
-                <Plural
-                  value={-remaining}
-                  one="# character too many"
-                  other="# characters too many"
-                />
+        <DialogBody>
+          <form
+            id="skill-form"
+            className="space-y-4"
+            noValidate
+            onSubmit={(event) => {
+              event.preventDefault();
+              submit();
+            }}
+          >
+            <Field>
+              <FieldLabel htmlFor={ids.scope}>
+                <Trans>Scope</Trans>
+              </FieldLabel>
+              <ScopePicker
+                id={ids.scope}
+                value={scopeId}
+                aria-describedby={ids.scopeHint}
+                scopes={scopes}
+                onValueChange={(value) => {
+                  if (value === null) return;
+                  setScopeId(value);
+                  if (create.isError) create.reset();
+                }}
+              />
+              <FieldDescription id={ids.scopeHint}>
+                <Trans>
+                  Agents in this scope and managers of this scope can edit the
+                  skill.
+                </Trans>
+              </FieldDescription>
+            </Field>
+            <Field data-invalid={nameError !== undefined}>
+              <FieldLabel htmlFor={ids.name}>
+                <Trans>Name</Trans>
+              </FieldLabel>
+              <Input
+                ref={nameRef}
+                id={ids.name}
+                value={name}
+                autoComplete="off"
+                spellCheck={false}
+                aria-invalid={nameError !== undefined}
+                aria-describedby={
+                  nameError === undefined
+                    ? ids.nameHint
+                    : `${ids.nameHint} ${ids.nameError}`
+                }
+                onChange={(event) => {
+                  setName(event.target.value);
+                  if (create.isError) create.reset();
+                }}
+              />
+              <FieldDescription id={ids.nameHint}>
+                <Trans>
+                  Lowercase letters, digits and hyphens, for example deploy-web.
+                  It is also the folder name in {mount}.
+                </Trans>
+              </FieldDescription>
+              {nameError === undefined ? null : (
+                <FieldError id={ids.nameError}>{nameError}</FieldError>
               )}
-            </FieldDescription>
-            {descriptionError === undefined ? null : (
-              <FieldError id={ids.descriptionError}>
-                {descriptionError}
-              </FieldError>
+            </Field>
+            <Field data-invalid={descriptionError !== undefined}>
+              <FieldLabel htmlFor={ids.description}>
+                <Trans>Description</Trans>
+              </FieldLabel>
+              <Textarea
+                ref={descriptionRef}
+                id={ids.description}
+                value={description}
+                rows={3}
+                aria-invalid={descriptionError !== undefined}
+                aria-describedby={
+                  descriptionError === undefined
+                    ? ids.descriptionHint
+                    : `${ids.descriptionHint} ${ids.descriptionError}`
+                }
+                onChange={(event) => {
+                  setDescription(event.target.value);
+                }}
+              />
+              <FieldDescription id={ids.descriptionHint}>
+                <Trans>
+                  What the skill does and when agents should use it.
+                </Trans>{" "}
+                {remaining >= 0 ? (
+                  <Plural
+                    value={remaining}
+                    one="# character left"
+                    other="# characters left"
+                  />
+                ) : (
+                  <Plural
+                    value={-remaining}
+                    one="# character too many"
+                    other="# characters too many"
+                  />
+                )}
+              </FieldDescription>
+              {descriptionError === undefined ? null : (
+                <FieldError id={ids.descriptionError}>
+                  {descriptionError}
+                </FieldError>
+              )}
+            </Field>
+            {otherError === undefined ? null : (
+              <ErrorState
+                message={otherError}
+                onRetry={submit}
+                isRetrying={create.isPending}
+              />
             )}
-          </Field>
-          {otherError === undefined ? null : (
-            <ErrorState
-              message={otherError}
-              onRetry={submit}
-              isRetrying={create.isPending}
-            />
-          )}
-        </form>
+          </form>
+        </DialogBody>
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>
             <Trans>Cancel</Trans>
