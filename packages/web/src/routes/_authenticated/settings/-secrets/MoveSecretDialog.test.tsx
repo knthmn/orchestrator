@@ -37,6 +37,7 @@ const scopes: ScopeDto[] = [
     slug: "organization",
     name: "Organization",
     instructions: "",
+    color: "gray" as const,
     defaultAgentId: null,
     createdAt: new Date(),
   },
@@ -46,6 +47,7 @@ const scopes: ScopeDto[] = [
     slug: "web",
     name: "Web",
     instructions: "",
+    color: "gray" as const,
     defaultAgentId: null,
     createdAt: new Date(),
   },
@@ -55,6 +57,7 @@ const scopes: ScopeDto[] = [
     slug: "api",
     name: "Api",
     instructions: "",
+    color: "gray" as const,
     defaultAgentId: null,
     createdAt: new Date(),
   },
@@ -66,6 +69,7 @@ function agent(id: string, name: string, scopeId: string): AgentDto {
     name,
     address: name.toLowerCase().padEnd(6, "0"),
     role: "",
+    icon: "general",
     instructions: "",
     poolId: POOL_IDS.medium,
     viewLevel: "team",
@@ -119,6 +123,7 @@ describe("MoveSecretDialog", () => {
   it("previews passed-on losses inside the destination scope", async () => {
     const user = userEvent.setup();
     const nested = {
+      color: "gray" as const,
       defaultAgentId: null,
       createdAt: new Date(),
       id: "00000000-0000-4000-8000-000000000004",

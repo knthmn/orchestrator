@@ -19,6 +19,7 @@ import {
   SubagentUnavailable,
   useSubagents,
 } from "@/components/agent-chat/Subagents";
+import { AgentAvatarById } from "@/components/agent/AgentAvatar";
 import { DefaultAgentError } from "@/components/DefaultAgentError";
 import { ScopeLink } from "@/components/scope/ScopeLink";
 import {
@@ -169,6 +170,7 @@ export function AgentPage({
         <div className="flex items-center gap-2 px-4 py-2.5 md:px-6">
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2">
+              <AgentAvatarById agentId={agent.id} size={32} />
               <h1
                 ref={heading}
                 tabIndex={-1}

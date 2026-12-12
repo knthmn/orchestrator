@@ -24,6 +24,7 @@ const team: ScopeDto = {
   slug: "team",
   name: "Team",
   instructions: "Old rule.",
+  color: "gray",
   defaultAgentId: null,
   createdAt: new Date(0),
 };

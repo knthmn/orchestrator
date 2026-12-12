@@ -16,6 +16,8 @@ import type * as z from "zod";
 
 import {
   AGENT_INSTRUCTIONS_MAX_LENGTH,
+  AGENT_ICONS,
+  AgentIcon,
   AGENT_NAME_MAX_LENGTH,
   AGENT_ROLE_MAX_LENGTH,
   AgentCreateInput,
@@ -104,6 +106,17 @@ const PoolSchema = Type.String({
   maxLength: POOL_NAME_MAX_LENGTH,
   description: "The name of a model pool.",
 });
+
+const IconSchema = Type.Union(
+  AgentIcon.options.map((icon) => Type.Literal(icon)),
+  {
+    description: `The icon people see for the agent, by what it does: ${Object.entries(
+      AGENT_ICONS,
+    )
+      .map(([icon, meaning]) => `${icon} (${meaning.toLowerCase()})`)
+      .join(", ")}. Use general when none fits.`,
+  },
+);
 
 export function createAgentExtensions(deps: Deps): AgentExtensions {
   const agents = (): AgentService => deps.agents;
@@ -376,6 +389,7 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
     parameters: Type.Object({
       name: Type.String({ minLength: 1, maxLength: AGENT_NAME_MAX_LENGTH }),
       role: Type.String({ maxLength: AGENT_ROLE_MAX_LENGTH }),
+      icon: Type.Optional(IconSchema),
       instructions: Type.String({ maxLength: AGENT_INSTRUCTIONS_MAX_LENGTH }),
       pool: Type.Optional(PoolSchema),
       scope: Type.Optional(
@@ -483,13 +497,14 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
   const updateAgent = defineTool({
     name: "update_agent",
     description:
-      "Change an agent's name, role, instructions or model pool, also while it is archived; an archived agent stays archived and gets the changes when revived. Fields you leave out stay as they are. The address never changes.",
+      "Change an agent's name, role, icon, instructions or model pool, also while it is archived; an archived agent stays archived and gets the changes when revived. Fields you leave out stay as they are. The address never changes.",
     parameters: Type.Object({
       agent: agentRef,
       name: Type.Optional(
         Type.String({ minLength: 1, maxLength: AGENT_NAME_MAX_LENGTH }),
       ),
       role: Type.Optional(Type.String({ maxLength: AGENT_ROLE_MAX_LENGTH })),
+      icon: Type.Optional(IconSchema),
       instructions: Type.Optional(
         Type.String({ maxLength: AGENT_INSTRUCTIONS_MAX_LENGTH }),
       ),
@@ -901,6 +916,7 @@ function summary(
     address: `#${agent.address}`,
     name: agent.name,
     role: agent.role,
+    icon: agent.icon,
     ...(slugs === undefined ? {} : { scope: slugs.get(agent.scopeId) }),
     pool: pools.get(agent.poolId),
     state: agent.archivedAt === null ? "active" : "archived",

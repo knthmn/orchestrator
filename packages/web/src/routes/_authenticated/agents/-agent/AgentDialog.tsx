@@ -3,6 +3,7 @@ import { isDefinedError, ORPCError } from "@orpc/client";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState } from "react";
 
+import { AgentIconSelect } from "@/components/agent/AgentIconSelect";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -26,6 +27,7 @@ import {
   AGENT_NAME_MAX_LENGTH,
   AGENT_ROLE_MAX_LENGTH,
   type AgentDto,
+  type AgentIcon,
   ViewLevel,
 } from "@/definitions/agent.defn";
 import { usePoolNames } from "@/hooks/usePoolNames";
@@ -36,6 +38,7 @@ import { scopeOptionLabel, scopeTree } from "@/lib/scopeTree";
 type Draft = {
   name: string;
   role: string;
+  icon: AgentIcon;
   instructions: string;
   poolId: string;
   viewLevel: ViewLevel;
@@ -62,6 +65,7 @@ export function AgentDialog({
   const [draft, setDraft] = useState<Draft>(() => ({
     name: agent?.name ?? "",
     role: agent?.role ?? "",
+    icon: agent?.icon ?? "general",
     instructions: agent?.instructions ?? "",
     poolId: agent?.poolId ?? "",
     viewLevel: agent?.viewLevel ?? "team",
@@ -84,6 +88,7 @@ export function AgentDialog({
     name: useId(),
     nameError: useId(),
     role: useId(),
+    icon: useId(),
     roleError: useId(),
     roleHint: useId(),
     pool: useId(),
@@ -188,6 +193,7 @@ export function AgentDialog({
     const values = {
       name,
       role,
+      icon: draft.icon,
       instructions: draft.instructions,
       poolId: poolId || undefined,
       viewLevel: draft.viewLevel,
@@ -292,6 +298,21 @@ export function AgentDialog({
             {errors.role === undefined ? null : (
               <FieldError id={ids.roleError}>{errors.role}</FieldError>
             )}
+          </Field>
+          <Field>
+            <FieldLabel htmlFor={ids.icon}>
+              <Trans>Icon</Trans>
+            </FieldLabel>
+            <AgentIconSelect
+              id={ids.icon}
+              value={draft.icon}
+              color={
+                scopes.data?.scopes.find((scope) => scope.id === scopeId)?.color
+              }
+              onValueChange={(icon) => {
+                setDraft({ ...draft, icon });
+              }}
+            />
           </Field>
           {agent === undefined ? (
             <Field>

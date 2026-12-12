@@ -98,6 +98,7 @@ const agent: AgentDto = {
   address: "6f9619",
   name: "Web Dev",
   role: "Builds the web app",
+  icon: "general",
   instructions: "Run the tests.",
   poolId: POOL_IDS.medium,
   viewLevel: "team",
@@ -170,6 +171,7 @@ describe("AgentDialog", () => {
       {
         name: "Web Dev",
         role: "Builds the web app",
+        icon: "general",
         instructions: "Run the tests.",
         poolId: POOL_IDS.large,
         viewLevel: "people",

@@ -61,6 +61,7 @@ const agent = (
   address: name.toLowerCase().padEnd(6, "0"),
   name,
   role: `${name} role`,
+  icon: "general",
   instructions: "",
   poolId: POOL_IDS.medium,
   viewLevel: "team",

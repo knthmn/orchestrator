@@ -9,7 +9,7 @@ import {
   ScopeListDto,
   ScopeOwnedObjectsDto,
   ScopeRef,
-  ScopeRenameInput,
+  ScopeUpdateInput,
 } from "@/definitions/scope.defn";
 import { authenticatedProcedure } from "@/server/endpoints/procedure";
 import { unwrapOrThrowORPC } from "@/server/resultUtils";
@@ -72,14 +72,17 @@ export const scopesRouter = {
         ),
       ),
     ),
-  rename: authenticatedProcedure
+  update: authenticatedProcedure
     .errors(scopeErrors)
-    .input(ScopeRenameInput)
+    .input(ScopeUpdateInput)
     .output(ScopeDto)
     .handler(async ({ context, input, errors }) =>
       toScopeDto(
         unwrapOrThrowORPC(
-          await context.cradle.scopes.rename(input.scopeId, input.name),
+          await context.cradle.scopes.update(input.scopeId, {
+            name: input.name,
+            color: input.color,
+          }),
           errors,
         ),
       ),
