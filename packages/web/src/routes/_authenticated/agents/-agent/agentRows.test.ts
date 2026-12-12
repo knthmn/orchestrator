@@ -3,7 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import type { AgentDto } from "@/definitions/agent.defn";
 import { POOL_IDS } from "@/testModelPools";
 
-import { type AgentRow, nextSort, sortRows, summarize } from "./agentRows";
+import { type AgentRow, agentRows, nextSort, sortRows } from "./agentRows";
 
 const row = (
   name: string,
@@ -14,6 +14,7 @@ const row = (
   poolName: "Medium",
   scopeName: "",
   scopeSlug: "",
+  scopeColor: undefined,
   attention: undefined,
   work,
   activity: undefined,
@@ -38,9 +39,9 @@ describe("sortRows", () => {
   it("keeps rows without a value last in both directions, and ties in order", () => {
     const rows = [
       row("a"),
-      row("b", { memoryUsedBytes: 1 }),
+      row("b", { state: "on", memoryUsedBytes: 1 }),
       row("c"),
-      row("d", { memoryUsedBytes: 5 }),
+      row("d", { state: "on", memoryUsedBytes: 5 }),
     ];
     const names = (direction: "asc" | "desc") =>
       sortRows(rows, { key: "memory", direction }, "en").map(
@@ -51,20 +52,26 @@ describe("sortRows", () => {
   });
 });
 
-describe("summarize", () => {
-  it("counts machines on, their memory, and agents at work", () => {
-    expect(
-      summarize([
-        row("a", { state: "on", memoryUsedBytes: 1, memoryTotalBytes: 4 }),
-        row("b", { state: "starting" }, "working"),
-        row("c"),
+describe("agentRows", () => {
+  it("gives each row its scope's name and color", () => {
+    const [built] = agentRows(
+      {
+        agents: [
+          {
+            ...row("a").agent,
+            scopeId: "s1",
+            archivedAt: null,
+            createdAt: new Date(0),
+          },
+        ],
+        machines: [],
+        activity: [],
+      },
+      [],
+      new Map([
+        ["s1", { name: "Web Shop", slug: "web-shop", color: "teal" as const }],
       ]),
-    ).toEqual({
-      agents: 3,
-      machinesOn: 1,
-      memoryUsedBytes: 1,
-      memoryTotalBytes: 4,
-      working: 1,
-    });
+    );
+    expect(built).toMatchObject({ scopeName: "Web Shop", scopeColor: "teal" });
   });
 });

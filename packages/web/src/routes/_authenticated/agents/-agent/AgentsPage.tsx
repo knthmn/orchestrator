@@ -1,36 +1,55 @@
-import { Plural, Trans, useLingui } from "@lingui/react/macro";
+import { Trans, useLingui } from "@lingui/react/macro";
 import { useQuery } from "@tanstack/react-query";
-import { useId, useState } from "react";
+import { AlertTriangleIcon, PlusIcon } from "lucide-react";
+import { useRef, useState } from "react";
 
 import { useAttention } from "@/components/agent-attention/useAttention";
+import { TableFooter } from "@/components/page/DataTable";
+import { clampPage } from "@/components/page/listSearch";
+import {
+  EmptyState,
+  ErrorState,
+  SkeletonRows,
+} from "@/components/page/ListStates";
+import { ListSearch, ListToolbar } from "@/components/page/ListToolbar";
 import { Page, PageHeader } from "@/components/page/Page";
+import { useStableOrder } from "@/components/page/useStableOrder";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { FilterSelect, OptionSelect } from "@/components/ui/option-select";
+import {
+  DateRangePicker,
+  type DateRangeValue,
+} from "@/components/ui/date-range-picker";
+import { ScopePicker } from "@/components/ui/scope-picker";
+import {
+  MultiSelect,
+  SearchableSelect,
+} from "@/components/ui/searchable-select";
 import type { AgentShow } from "@/definitions/agent.defn";
 import { usePoolNames } from "@/hooks/usePoolNames";
 import { orpc } from "@/lib/orpc";
-import { scopeOptionLabel, scopeTree } from "@/lib/scopeTree";
 
 import {
   agentRows,
+  type AgentRow,
   type AgentSort,
   filterRows,
-  GIB,
   nextSort,
   sortRows,
-  summarize,
 } from "./agentRows";
+import { type AgentStateFilter, lastRunBounds } from "./agentsSearch";
 import { AgentTable } from "./AgentTable";
 
-const AGENTS_REFRESH_MS = 5_000;
+const PAGE_SIZE = 25;
+const getId = (row: AgentRow) => row.agent.id;
 
 export type AgentsSearch = {
   query: string;
   scope: string | undefined;
   show: AgentShow;
   sort: AgentSort | undefined;
+  states: AgentStateFilter[];
+  lastRun: DateRangeValue | null;
+  page: number;
 };
 
 export function AgentsPage({
@@ -43,210 +62,265 @@ export function AgentsPage({
   onCreate: () => void;
 }) {
   const { t, i18n } = useLingui();
-  const ids = { query: useId(), scope: useId(), show: useId() };
+  const tableRef = useRef<HTMLTableElement>(null);
   const list = useQuery({
     ...orpc.agents.list.queryOptions(),
-    refetchInterval: AGENTS_REFRESH_MS,
+    refetchInterval: 5_000,
   });
   const scopes = useQuery(orpc.scopes.list.queryOptions());
   const attention = useAttention();
-  const { poolName } = usePoolNames();
-  const now = list.dataUpdatedAt;
-  const [draftQuery, setDraftQuery] = useState(search.query);
-  const [shownQuery, setShownQuery] = useState(search.query);
-  if (search.query !== shownQuery) {
-    setShownQuery(search.query);
-    setDraftQuery(search.query);
-  }
+  const { poolName, query: pools } = usePoolNames();
   const scopeList = scopes.data?.scopes ?? [];
-  const scopeId =
-    search.scope === undefined
-      ? undefined
-      : scopeList.find((item) => item.slug === search.scope)?.id;
-  const scopesById = new Map(scopeList.map((item) => [item.id, item]));
+  const scopeId = scopeList.find((scope) => scope.slug === search.scope)?.id;
   const allRows =
     list.data === undefined
       ? []
       : agentRows(
           list.data,
           attention.data?.entries ?? [],
-          scopesById,
+          new Map(scopeList.map((scope) => [scope.id, scope])),
           poolName,
         );
-  const shown = sortRows(
-    filterRows(allRows, {
-      query: draftQuery,
-      scopeId,
-      show: search.show,
-      scopes: scopeList,
-    }),
-    search.sort,
-    i18n.locale,
-  );
-  const summary = summarize(shown);
-  const memoryFormat = new Intl.NumberFormat(i18n.locale, {
-    maximumFractionDigits: 1,
+  const ready =
+    list.data !== undefined &&
+    scopes.data !== undefined &&
+    pools.data !== undefined &&
+    attention.data !== undefined;
+  const [revision, setRevision] = useState(0);
+  const orderKey = JSON.stringify([search, revision, ready]);
+  const sort = search.sort ?? { key: "lastRun", direction: "desc" };
+  const base = filterRows(allRows, {
+    query: search.query,
+    scopeId,
+    show: search.show,
+    scopes: scopeList,
   });
-  const memoryUsed = memoryFormat.format(summary.memoryUsedBytes / GIB);
-  const memoryTotal = memoryFormat.format(summary.memoryTotalBytes / GIB);
-  const working = summary.working;
-  const activeCount = allRows.filter((row) => row.work !== "archived").length;
-  const narrowed = draftQuery.trim() !== "" || scopeId !== undefined;
+  const bounds = lastRunBounds(search.lastRun, new Date(list.dataUpdatedAt));
+  const selected = base.filter((row) => {
+    if (search.scope !== undefined && scopeId === undefined) return false;
+    if (
+      search.states.length > 0 &&
+      !search.states.some((state) =>
+        state === "attention"
+          ? row.attention !== undefined
+          : row.work === state,
+      )
+    )
+      return false;
+    const last =
+      row.work === "working"
+        ? row.activity?.lastRunStartedAt
+        : (row.activity?.lastRunEndedAt ?? row.activity?.lastRunStartedAt);
+    if (search.lastRun?.kind === "preset" && search.lastRun.id === "never")
+      return last === undefined;
+    return (
+      bounds === undefined ||
+      (last !== undefined && last >= bounds.from && last <= bounds.to)
+    );
+  });
+  const fresh = sortRows(selected, sort, i18n.locale);
+  const [snapshot, setSnapshot] = useState({
+    key: orderKey,
+    ids: fresh.map(getId),
+  });
+  const ids = snapshot.key === orderKey ? snapshot.ids : fresh.map(getId);
+  if (snapshot.key !== orderKey) setSnapshot({ key: orderKey, ids });
+  const byId = new Map(allRows.map((row) => [row.agent.id, row]));
+  const live = ids.flatMap((id) => {
+    const row = byId.get(id);
+    return row === undefined ? [] : [row];
+  });
+  const stable = useStableOrder({
+    rows: live,
+    getId,
+    sort: (rows) => sortRows(rows, sort, i18n.locale),
+    orderKey,
+  });
+  const stale =
+    fresh.length !== ids.length ||
+    fresh.some((row, index) => row.agent.id !== stable.rows[index]?.agent.id);
+  const page = clampPage(search.page, stable.rows.length, PAGE_SIZE);
+  const change = (next: Partial<AgentsSearch>) => {
+    onSearch({ ...search, page: 1, ...next });
+  };
+  const states = [
+    { value: "attention", label: t`Needs attention` },
+    { value: "working", label: t`Working` },
+    { value: "failed", label: t`Failed` },
+    { value: "idle", label: t`Idle` },
+  ].map((state) => ({
+    ...state,
+    count: base.filter((row) =>
+      state.value === "attention"
+        ? row.attention !== undefined
+        : row.work === state.value,
+    ).length,
+  }));
+  const needs = states[0]?.count ?? 0;
+  const dependencyError = scopes.isError || pools.isError || attention.isError;
 
   return (
-    <Page className="max-w-6xl">
+    <Page className="max-w-7xl">
       <PageHeader
         title={<Trans>Agents</Trans>}
+        count={list.data?.agents.length}
         actions={
           <Button onClick={onCreate}>
+            <PlusIcon aria-hidden />
             <Trans>Create agent</Trans>
           </Button>
         }
       />
-      <form
-        role="search"
-        className="flex flex-wrap items-end gap-2"
-        onSubmit={(event) => {
-          event.preventDefault();
-          onSearch({ ...search, query: draftQuery.trim() });
-        }}
-      >
-        <div className="w-64 space-y-1">
-          <Label htmlFor={ids.query}>
-            <Trans>Filter by name or role</Trans>
-          </Label>
-          <Input
-            id={ids.query}
-            type="search"
-            value={draftQuery}
-            onChange={(event) => {
-              setDraftQuery(event.target.value);
-            }}
-            onBlur={() => {
-              if (draftQuery.trim() !== search.query) {
-                onSearch({ ...search, query: draftQuery.trim() });
-              }
-            }}
-          />
-        </div>
-        <div className="space-y-1">
-          <Label htmlFor={ids.scope}>
-            <Trans>Scope</Trans>
-          </Label>
-          <FilterSelect
-            id={ids.scope}
-            className="w-auto min-w-40"
-            value={scopeId === undefined ? undefined : search.scope}
-            allLabel={t`All scopes`}
-            options={scopeTree(scopeList).map((node) => ({
-              value: node.scope.slug,
-              label: scopeOptionLabel(node),
-            }))}
-            onValueChange={(scope) => {
-              onSearch({ ...search, query: draftQuery.trim(), scope });
-            }}
-          />
-        </div>
-        <div className="space-y-1">
-          <Label htmlFor={ids.show}>
-            <Trans>Show</Trans>
-          </Label>
-          <OptionSelect<AgentShow>
-            id={ids.show}
-            className="w-auto min-w-36"
-            value={search.show}
-            options={[
-              { value: "active", label: t`Active agents` },
-              { value: "archived", label: t`Archived agents` },
-              { value: "all", label: t`All agents` },
-            ]}
-            onValueChange={(show) => {
-              onSearch({ ...search, query: draftQuery.trim(), show });
-            }}
-          />
-        </div>
-        {list.isSuccess ? (
-          <ul
-            aria-label={t`Summary`}
-            className="ms-auto flex flex-wrap pb-2 text-sm text-muted-foreground [&>li+li]:before:px-1.5 [&>li+li]:before:content-['·']"
-          >
-            <li>
-              <Plural value={summary.agents} one="# agent" other="# agents" />
-            </li>
-            <li>
-              <Plural
-                value={summary.machinesOn}
-                one="# machine running"
-                other="# machines running"
-              />
-            </li>
-            {summary.memoryTotalBytes === 0 ? null : (
-              <li>
-                <Trans>
-                  {memoryUsed} of {memoryTotal} GiB
-                </Trans>
-              </li>
-            )}
-            <li>
-              <Trans>{working} working</Trans>
-            </li>
-          </ul>
-        ) : null}
-      </form>
-      {list.isError ? (
-        <p role="alert" className="text-sm text-destructive">
-          <Trans>The agents could not be loaded. Reload the page.</Trans>
-        </p>
-      ) : list.isPending ? (
-        <p role="status" className="text-sm text-muted-foreground">
-          <Trans>Loading the agents</Trans>
-        </p>
-      ) : shown.length === 0 ? (
-        <div className="space-y-2 rounded-md border px-4 py-6 text-sm">
-          <p>
-            {search.show === "archived" && !narrowed ? (
-              <Trans>No agent is archived.</Trans>
-            ) : (
-              <Trans>No agent matches these filters.</Trans>
-            )}
-          </p>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => {
-              setDraftQuery("");
-              onSearch({
-                query: "",
-                scope: undefined,
-                show: "active",
-                sort: search.sort,
-              });
-            }}
-          >
-            <Trans>Clear the filters</Trans>
-          </Button>
-        </div>
-      ) : (
-        <AgentTable
-          rows={shown}
-          sort={search.sort}
-          now={now}
-          onSort={(key) => {
-            onSearch({
-              ...search,
-              query: draftQuery.trim(),
-              sort: nextSort(search.sort, key),
+      <ListToolbar>
+        <ListSearch
+          value={search.query}
+          label={t`Search agents`}
+          placeholder={t`Search name or role`}
+          onChange={(query) => {
+            change({ query });
+          }}
+        />
+        <ScopePicker
+          scopes={scopeList}
+          variant="filter"
+          value={scopeId ?? null}
+          onValueChange={(id) => {
+            change({ scope: scopeList.find((scope) => scope.id === id)?.slug });
+          }}
+        />
+        <MultiSelect
+          label={t`State`}
+          value={search.states}
+          options={states}
+          onValueChange={(values) => {
+            change({
+              states: values.filter((value): value is AgentStateFilter =>
+                ["attention", "working", "failed", "idle"].includes(value),
+              ),
             });
           }}
         />
+        <DateRangePicker
+          label={t`Last run`}
+          value={search.lastRun}
+          onValueChange={(lastRun) => {
+            change({ lastRun });
+          }}
+          presets={[
+            { id: "last-hour", label: t`Last hour` },
+            { id: "today", label: t`Today` },
+            { id: "last-24-hours", label: t`Last 24 hours` },
+            { id: "last-7-days", label: t`Last 7 days` },
+          ]}
+          extras={[{ id: "never", label: t`Never ran` }]}
+        />
+        <SearchableSelect
+          label={t`Agents`}
+          variant="filter"
+          value={search.show === "active" ? null : search.show}
+          options={[
+            { value: "archived", label: t`Archived` },
+            { value: "all", label: t`Include archived` },
+          ]}
+          onValueChange={(show) => {
+            change({
+              show: show === "archived" || show === "all" ? show : "active",
+            });
+          }}
+        />
+        {needs === 0 ? null : (
+          <Button
+            variant="ghost"
+            size="sm"
+            className="text-attention"
+            aria-pressed={
+              search.states.length === 1 && search.states[0] === "attention"
+            }
+            onClick={() => {
+              change({
+                states:
+                  search.states.length === 1 && search.states[0] === "attention"
+                    ? []
+                    : ["attention"],
+              });
+            }}
+          >
+            <AlertTriangleIcon aria-hidden />
+            <Trans>Needs attention {needs}</Trans>
+          </Button>
+        )}
+      </ListToolbar>
+      {dependencyError ? (
+        <ErrorState
+          message={
+            <Trans>The scopes, pools or attention could not be loaded.</Trans>
+          }
+          isRetrying={
+            scopes.isFetching || pools.isFetching || attention.isFetching
+          }
+          onRetry={() => {
+            void scopes.refetch();
+            void pools.refetch();
+            void attention.refetch();
+          }}
+        />
+      ) : null}
+      {list.isError ? (
+        <ErrorState
+          message={<Trans>The agents could not be loaded.</Trans>}
+          onRetry={() => {
+            void list.refetch();
+          }}
+          isRetrying={list.isFetching}
+        />
+      ) : list.isPending || (!ready && !dependencyError) ? (
+        <SkeletonRows rows={6} label={t`Loading agents`} />
+      ) : stable.rows.length === 0 ? (
+        <EmptyState
+          title={<Trans>No agents match these filters.</Trans>}
+          action={
+            <Button
+              variant="ghost"
+              onClick={() => {
+                onSearch({
+                  query: "",
+                  scope: undefined,
+                  show: "active",
+                  sort: search.sort,
+                  states: [],
+                  lastRun: null,
+                  page: 1,
+                });
+              }}
+            >
+              <Trans>Clear filters</Trans>
+            </Button>
+          }
+        />
+      ) : (
+        <AgentTable
+          rows={stable.rows.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE)}
+          sort={sort}
+          focusRef={tableRef}
+          onSort={(key) => {
+            change({ sort: nextSort(sort, key) });
+          }}
+        />
       )}
-      {list.isSuccess && activeCount === 1 && search.show === "active" ? (
-        <p className="text-sm text-muted-foreground">
-          <Trans>
-            Only one agent is here yet. Create an agent for each role your team
-            needs, or ask an agent that manages its scope to create them.
-          </Trans>
-        </p>
+      {list.isSuccess ? (
+        <TableFooter
+          page={page}
+          pageSize={PAGE_SIZE}
+          total={stable.rows.length}
+          tableRef={tableRef}
+          stale={stale}
+          onResort={() => {
+            setRevision((value) => value + 1);
+          }}
+          onPage={(next) => {
+            change({ page: next });
+          }}
+        />
       ) : null}
     </Page>
   );

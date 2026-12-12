@@ -35,10 +35,6 @@ test.describe("Agents", () => {
     const dialog = page.getByRole("dialog");
     await dialog.getByLabel("Name").fill(name);
     await dialog.getByLabel("Role").fill("Tests things");
-    const pool = dialog.getByLabel("Model pool");
-    await expect(pool).toBeEnabled();
-    const poolName = (await pool.innerText()).trim();
-    expect(poolName).not.toBe("");
     await dialog.getByRole("button", { name: "Create agent" }).click();
     await expect(page.getByRole("heading", { name })).toBeVisible();
 
@@ -67,14 +63,14 @@ test.describe("Agents", () => {
     await expect(conversation.getByText(`Echo: ${text}`)).toBeVisible();
 
     await page.goto("/agents");
-    await page.getByLabel("Filter by name or role").fill(name);
+    await page.getByRole("searchbox", { name: "Search agents" }).fill(name);
     const row = page
       .getByRole("table", { name: "Agents" })
       .getByRole("row")
       .filter({ hasText: name });
     await expect(row).toContainText("Idle");
-    await expect(row).toContainText("minute");
-    await row.getByRole("cell", { name: poolName, exact: true }).click();
+    await expect(row.locator("time")).toBeVisible();
+    await row.getByRole("link", { name, exact: true }).click();
     await expect(page.getByRole("heading", { name })).toBeVisible();
   });
 });
