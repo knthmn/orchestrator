@@ -888,7 +888,9 @@ export class IntegrationService {
     args: Record<string, unknown>,
   ): Promise<Record<string, ToolFile[]> | string> {
     const folders = {
-      work: this.deps.runner.workFolder(agent.id),
+      work: agent.experimentalGuestWorkspace
+        ? undefined
+        : this.deps.runner.workFolder(agent.id),
       attachments: this.deps.attachments.hostDir,
     };
     const read: Record<string, ToolFile[]> = {};

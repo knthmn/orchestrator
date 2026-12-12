@@ -23,6 +23,7 @@ const agentErrors = {
   NO_DEFAULT_AGENT: { status: 404 },
   HAS_AGENT_INTEGRATION: { status: 409, data: z.object({ kind: z.string() }) },
   AGENT_BUSY: { status: 409 },
+  EXPERIMENTAL_WORKSPACE_RESET_DISABLED: { status: 409 },
 };
 
 export const agentsRouter = {

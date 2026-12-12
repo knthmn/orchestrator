@@ -43,7 +43,7 @@ const SIGNATURES: {
 
 export async function readToolFile(
   path: string,
-  folders: { work: string; attachments: string },
+  folders: { work: string | undefined; attachments: string },
 ): Promise<ToolFile | string> {
   const guest = posix.normalize(path.trim());
   const base = [
@@ -53,7 +53,10 @@ export async function readToolFile(
   if (base === undefined) {
     return `${path} is not under ${AGENT_WORK_PATH} or ${ATTACHMENTS_GUEST_PATH}.`;
   }
-  const [prefix = "", hostBase = ""] = base;
+  const [prefix = "", hostBase] = base;
+  if (hostBase === undefined) {
+    return `${path} is in an experimental guest workspace. This tool can only read files under ${ATTACHMENTS_GUEST_PATH} for this agent.`;
+  }
   const outside = `${path} is not under ${prefix}.`;
   let realBase: string;
   let real: string;

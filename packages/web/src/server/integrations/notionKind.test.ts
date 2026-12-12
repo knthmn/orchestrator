@@ -998,7 +998,9 @@ describe("notion integration", () => {
     mkdirSync(attached, { recursive: true });
     writeFileSync(join(attached, "photo.png"), PNG);
     writeFileSync(join(work, "notes.txt"), "not an image");
-    symlinkSync("/etc/hostname", join(work, "escape.png"));
+    const outsideWork = join(cradle.dataDir, "outside-work.png");
+    writeFileSync(outsideWork, PNG);
+    symlinkSync(outsideWork, join(work, "escape.png"));
     const shot = `${AGENT_WORK_PATH}/shots/a.jpg`;
 
     const posted = await cradle.integrations.callTool(
@@ -1074,6 +1076,16 @@ describe("notion integration", () => {
       );
       expect(refused._unsafeUnwrapErr()).toContain(error);
     }
+    const experimental = { ...dev, experimentalGuestWorkspace: true };
+    const guestFile = await cradle.integrations.callTool(
+      experimental,
+      "notion",
+      "comment",
+      { page: PAGE, body: "Look", images: [shot] },
+    );
+    expect(guestFile._unsafeUnwrapErr()).toContain(
+      "experimental guest workspace",
+    );
     const badMention = await cradle.integrations.callTool(
       dev,
       "notion",
@@ -1140,6 +1152,14 @@ describe("notion integration", () => {
       parent: { page_id: PAGE },
       position: { type: "page_start" },
     });
+
+    const attachedFile = await cradle.integrations.callTool(
+      experimental,
+      "notion",
+      "comment",
+      { page: PAGE, body: "Look", images: ["/attachments/att-1/photo.png"] },
+    );
+    expect(attachedFile._unsafeUnwrap().result).toMatchObject({ images: 1 });
   });
 
   it("reads and edits pages", async () => {

@@ -29,6 +29,7 @@ export const agentTable = snakeCase.table(
     viewLevel: text().$type<ViewLevel>().notNull().default("team"),
     managesScope: boolean().notNull().default(false),
     deskSessionId: text().notNull().unique(),
+    experimentalGuestWorkspace: boolean().notNull().default(false),
     archivedAt: timestamp(),
     createdAt: timestamp().notNull().defaultNow(),
     updatedAt: timestamp().notNull().defaultNow(),

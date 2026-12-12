@@ -39,6 +39,7 @@ type Deps = Pick<
   Cradle,
   | "agentSessions"
   | "database"
+  | "experimentalGuestWorkspaceForNewAgents"
   | "desks"
   | "scopes"
   | "secrets"
@@ -58,7 +59,8 @@ export type AgentError =
   | { type: "AGENT_IS_DEFAULT"; data: { scope: string } }
   | { type: "NO_DEFAULT_AGENT" }
   | { type: "HAS_AGENT_INTEGRATION"; data: { kind: string } }
-  | { type: "AGENT_BUSY" };
+  | { type: "AGENT_BUSY" }
+  | { type: "EXPERIMENTAL_WORKSPACE_RESET_DISABLED" };
 
 const ADDRESS_MIN_LENGTH = 6;
 const ADDRESS_PATTERN = /^#?([0-9a-f]{6,32})$/i;
@@ -241,6 +243,8 @@ export class AgentService {
               scopeId,
               managesScope: options.manages ?? false,
               deskSessionId: randomUUID(),
+              experimentalGuestWorkspace:
+                this.deps.experimentalGuestWorkspaceForNewAgents,
             })
             .returning();
           if (row === undefined) throw new Error("The agent was not created");
@@ -468,6 +472,9 @@ export class AgentService {
   ): Promise<Result<AgentRow, AgentError>> {
     const agent = await this.get(id);
     if (agent.isErr()) return agent;
+    if (agent.value.experimentalGuestWorkspace) {
+      return err({ type: "EXPERIMENTAL_WORKSPACE_RESET_DISABLED" });
+    }
     const sessionId = agent.value.deskSessionId;
     const [activity] = await this.deps.agentSessions.activity([sessionId]);
     if (activity?.working === true) return err({ type: "AGENT_BUSY" });
@@ -480,6 +487,9 @@ export class AgentService {
       return err({ type: "AGENT_BUSY" });
     }
     const reset = await this.deps.runner.reset(id, options);
+    if (reset === "experimental-workspace") {
+      return err({ type: "EXPERIMENTAL_WORKSPACE_RESET_DISABLED" });
+    }
     return reset === "busy" ? err({ type: "AGENT_BUSY" }) : ok(agent.value);
   }
 
