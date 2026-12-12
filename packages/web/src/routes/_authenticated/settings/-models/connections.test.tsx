@@ -1,6 +1,12 @@
 import { createTanstackQueryUtils } from "@orpc/tanstack-query";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ComponentType } from "react";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -9,6 +15,7 @@ import { ComponentTestingProvider } from "@/components/testUtils";
 import type { ModelConnectionDto } from "@/definitions/modelConnection.defn";
 
 const fake = vi.hoisted(() => ({
+  mobile: false,
   client: {
     modelConnections: {
       list: vi.fn(),
@@ -26,6 +33,8 @@ const fake = vi.hoisted(() => ({
     modelPools: { list: vi.fn() },
   },
 }));
+
+vi.mock("@/hooks/useIsMobile", () => ({ useIsMobile: () => fake.mobile }));
 
 vi.mock("@/lib/orpc", () => ({
   client: fake.client,
@@ -65,6 +74,7 @@ function renderPage() {
 }
 
 beforeEach(() => {
+  fake.mobile = false;
   for (const mock of Object.values(api)) mock.mockReset();
   fake.client.modelPools.list.mockResolvedValue({ pools: [] });
   api.list.mockResolvedValue({
@@ -136,6 +146,65 @@ describe("Model providers page", () => {
     expect(within(menu).getByText("Subscriptions")).toBeInTheDocument();
     expect(within(menu).getByText("Coding plans")).toBeInTheDocument();
     expect(within(menu).getByText("API keys")).toBeInTheDocument();
+  });
+
+  it("opens supplier variants on desktop hover", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(
+      await screen.findByRole("button", { name: "Add connection" }),
+    );
+    const qwen = await screen.findByRole("menuitem", {
+      name: "Qwen Token Plan",
+    });
+    await user.hover(qwen);
+    await screen.findByRole("menu", { name: "Qwen Token Plan" });
+    expect(qwen).toHaveAttribute("aria-expanded", "true");
+    const sibling = screen.getByRole("menuitem", {
+      name: "Xiaomi MiMo Token Plan",
+    });
+    await user.hover(sibling);
+    await screen.findByRole("menu", {
+      name: "Xiaomi MiMo Token Plan",
+    });
+    expect(qwen).toHaveAttribute("aria-expanded", "false");
+    expect(sibling).toHaveAttribute("aria-expanded", "true");
+  });
+
+  it("supports mobile keyboard dismissal and resets the active supplier", async () => {
+    fake.mobile = true;
+    const user = userEvent.setup();
+    renderPage();
+    const add = await screen.findByRole("button", { name: "Add connection" });
+    await user.click(add);
+    const qwen = await screen.findByRole("menuitem", {
+      name: "Qwen Token Plan",
+    });
+    await user.click(qwen);
+    await waitFor(() => {
+      expect(qwen).toHaveAttribute("aria-expanded", "true");
+    });
+    await user.keyboard("{Escape}");
+    await waitFor(() => {
+      expect(qwen).toHaveAttribute("aria-expanded", "false");
+    });
+    await waitFor(() => {
+      expect(add).toHaveAttribute("aria-expanded", "true");
+    });
+    await user.keyboard("{ArrowRight}");
+    await waitFor(() => {
+      expect(qwen).toHaveAttribute("aria-expanded", "true");
+    });
+    await user.keyboard("{Escape}{Escape}");
+    await waitFor(() => {
+      expect(add).toHaveAttribute("aria-expanded", "false");
+    });
+    await user.click(add);
+    expect(
+      await screen.findByRole("menuitem", {
+        name: "Qwen Token Plan",
+      }),
+    ).toHaveAttribute("aria-expanded", "false");
   });
 
   it("opens the key dialog for a regional variant", async () => {
