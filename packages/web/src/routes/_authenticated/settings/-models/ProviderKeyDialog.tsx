@@ -9,6 +9,8 @@ import * as z from "zod";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
+  DialogBody,
+  DialogClose,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -156,91 +158,96 @@ export function ProviderKeyDialog({
             <ProviderKeyDescription kind={kind} />
           </DialogDescription>
         </DialogHeader>
-
-        <form
-          id="provider-key-form"
-          className="space-y-6"
-          noValidate
-          onSubmit={(event) => {
-            void form.handleSubmit((values) => {
-              if (save.isPending) return;
-              const key = values.key.trim();
-              save.mutate({
-                ...(connection === undefined ? {} : { id: connection.id }),
-                kind,
-                name: values.name.trim(),
-                capacityWeight: Number(values.capacityWeight),
-                ...(key === "" ? {} : { key }),
-              });
-            })(event);
-          }}
-        >
-          <InputFormField
-            control={form.control}
-            name="name"
-            label={t`Name`}
-            autoComplete="off"
-          />
-          <Controller
-            control={form.control}
-            name="capacityWeight"
-            render={({ field, fieldState }) => (
-              <Field data-invalid={fieldState.invalid}>
-                <FieldLabel htmlFor={capacityId}>
-                  <Trans>Capacity weight</Trans>
-                </FieldLabel>
-                <Input
-                  {...field}
-                  id={capacityId}
-                  type="number"
-                  step="any"
-                  inputMode="decimal"
-                  aria-invalid={fieldState.invalid}
-                  aria-describedby={[
-                    capacityHintId,
-                    fieldState.invalid ? capacityErrorId : null,
-                  ]
-                    .filter(Boolean)
-                    .join(" ")}
-                />
-                <FieldDescription id={capacityHintId}>
-                  <Trans>
-                    Relative capacity for model selection, not a quota or hard
-                    cap.
-                  </Trans>
-                </FieldDescription>
-                {fieldState.invalid ? (
-                  <FieldError
-                    id={capacityErrorId}
-                    errors={[fieldState.error]}
+        <DialogBody>
+          <form
+            id="provider-key-form"
+            className="space-y-6"
+            noValidate
+            onSubmit={(event) => {
+              void form.handleSubmit((values) => {
+                if (save.isPending) return;
+                const key = values.key.trim();
+                save.mutate({
+                  ...(connection === undefined ? {} : { id: connection.id }),
+                  kind,
+                  name: values.name.trim(),
+                  capacityWeight: Number(values.capacityWeight),
+                  ...(key === "" ? {} : { key }),
+                });
+              })(event);
+            }}
+          >
+            <InputFormField
+              control={form.control}
+              name="name"
+              label={t`Name`}
+              autoComplete="off"
+            />
+            <Controller
+              control={form.control}
+              name="capacityWeight"
+              render={({ field, fieldState }) => (
+                <Field data-invalid={fieldState.invalid}>
+                  <FieldLabel htmlFor={capacityId}>
+                    <Trans>Capacity weight</Trans>
+                  </FieldLabel>
+                  <Input
+                    {...field}
+                    id={capacityId}
+                    type="number"
+                    step="any"
+                    inputMode="decimal"
+                    aria-invalid={fieldState.invalid}
+                    aria-describedby={[
+                      capacityHintId,
+                      fieldState.invalid ? capacityErrorId : null,
+                    ]
+                      .filter(Boolean)
+                      .join(" ")}
                   />
-                ) : null}
-              </Field>
+                  <FieldDescription id={capacityHintId}>
+                    <Trans>
+                      Relative capacity for model selection, not a quota or hard
+                      cap.
+                    </Trans>
+                  </FieldDescription>
+                  {fieldState.invalid ? (
+                    <FieldError
+                      id={capacityErrorId}
+                      errors={[fieldState.error]}
+                    />
+                  ) : null}
+                </Field>
+              )}
+            />
+            <InputFormField
+              control={form.control}
+              name="key"
+              label={t`API key`}
+              type="password"
+              autoComplete="new-password"
+              description={
+                keyStored
+                  ? t`A key is stored. Leave this empty to keep it.`
+                  : connection?.status === "credentialUnreadable"
+                    ? t`The stored key can no longer be read. Enter the key again.`
+                    : undefined
+              }
+            />
+            {form.formState.errors.root?.message === undefined ? null : (
+              <p role="alert" className="text-sm text-destructive">
+                {form.formState.errors.root.message}
+              </p>
             )}
-          />
-          <InputFormField
-            control={form.control}
-            name="key"
-            label={t`API key`}
-            type="password"
-            autoComplete="new-password"
-            description={
-              keyStored
-                ? t`A key is stored. Leave this empty to keep it.`
-                : connection?.status === "credentialUnreadable"
-                  ? t`The stored key can no longer be read. Enter the key again.`
-                  : undefined
-            }
-          />
-          {form.formState.errors.root?.message === undefined ? null : (
-            <p role="alert" className="text-sm text-destructive">
-              {form.formState.errors.root.message}
-            </p>
-          )}
-          {connection === undefined ? null : <TestResult result={test.data} />}
-        </form>
-
+            {connection === undefined ? null : (
+              <TestResult result={test.data} />
+            )}
+          </form>
+        </DialogBody>
         <DialogFooter>
+          <DialogClose render={<Button variant="outline" />}>
+            <Trans>Cancel</Trans>
+          </DialogClose>
           {connection === undefined ? null : (
             <Button
               type="button"

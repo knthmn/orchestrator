@@ -20,7 +20,7 @@ export const Route = createFileRoute("/_authenticated/settings")({
 function SettingsLayout() {
   return (
     <Page className="max-w-6xl">
-      <div className="grid gap-6 md:grid-cols-[13rem_minmax(0,1fr)] md:gap-8">
+      <div className="grid gap-6 xl:grid-cols-[13rem_minmax(0,1fr)] xl:gap-8">
         <SettingsSections />
         <div className="min-w-0">
           <Outlet />

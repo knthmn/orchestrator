@@ -11,7 +11,7 @@ export function Facts({
   return (
     <dl
       className={cn(
-        "grid grid-cols-2 gap-x-10 gap-y-4 sm:flex sm:flex-wrap",
+        "grid w-full min-w-0 flex-1 grid-cols-[repeat(auto-fit,minmax(min(100%,10rem),1fr))] gap-x-6 gap-y-4",
         className,
       )}
     >
@@ -28,9 +28,32 @@ export function Fact({
   children: ReactNode;
 }) {
   return (
-    <div className="min-w-0">
+    <div className="max-w-full min-w-0">
       <dt className="text-xs text-muted-foreground">{label}</dt>
       <dd className="mt-0.5 text-sm break-words">{children}</dd>
+    </div>
+  );
+}
+
+export function Metadata({ children }: { children: ReactNode }) {
+  return (
+    <dl className="flex min-w-0 flex-wrap items-baseline gap-x-4 gap-y-1 text-xs text-muted-foreground">
+      {children}
+    </dl>
+  );
+}
+
+export function MetadataItem({
+  label,
+  children,
+}: {
+  label: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <div className="max-w-full min-w-0">
+      <dt className="sr-only">{label}</dt>
+      <dd className="min-w-0 break-words">{children}</dd>
     </div>
   );
 }

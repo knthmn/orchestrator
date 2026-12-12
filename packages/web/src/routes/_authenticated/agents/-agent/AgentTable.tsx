@@ -3,13 +3,13 @@ import { Link } from "@tanstack/react-router";
 import type { RefObject } from "react";
 
 import { AgentAvatar } from "@/components/agent/AgentAvatar";
+import { AgentStatus } from "@/components/agent/AgentStatus";
 import {
   DataTable,
   PrimaryCell,
   type DataColumn,
 } from "@/components/page/DataTable";
-import { StateIndicator } from "@/components/page/StateIndicator";
-import { ScopeDot } from "@/components/scope/ScopeDot";
+import { ScopeLink } from "@/components/scope/ScopeLink";
 import { RelativeTime } from "@/components/ui/relative-time";
 import type { AgentSortKey } from "@/definitions/agent.defn";
 
@@ -33,7 +33,6 @@ export function AgentTable({
       header: t`Agent`,
       sortKey: "agent",
       keepOnMobile: true,
-      className: "w-full max-w-0 md:w-auto md:max-w-sm",
       cell: (row) => (
         <div className="space-y-1">
           <Link
@@ -68,33 +67,40 @@ export function AgentTable({
     },
     {
       id: "scope",
+      visibleFrom: "lg",
+      className: "w-32",
       header: t`Scope`,
       sortKey: "scope",
       cell: (row) => (
         <div className="space-y-1">
-          <Link
-            to="/scopes/$scope"
-            params={{ scope: row.scopeSlug }}
-            className="inline-flex items-center gap-1.5 whitespace-nowrap hover:underline"
-          >
-            <ScopeDot color={row.scopeColor} />
-            {row.scopeName}
-          </Link>
-          {row.agent.managesScope ? (
-            <p className="text-xs text-muted-foreground">
-              <Trans>Manager</Trans>
-            </p>
-          ) : null}
-          {row.isDefault === true ? (
-            <p className="text-xs text-muted-foreground">
-              <Trans>Default agent</Trans>
-            </p>
-          ) : null}
+          <ScopeLink
+            compact
+            scope={{
+              slug: row.scopeSlug,
+              name: row.scopeName,
+              ...(row.scopeColor === undefined
+                ? {}
+                : { color: row.scopeColor }),
+            }}
+          />
+          <div className="flex flex-wrap gap-x-2 text-xs text-muted-foreground">
+            {row.agent.managesScope ? (
+              <span>
+                <Trans>Manager</Trans>
+              </span>
+            ) : null}
+            {row.isDefault === true ? (
+              <span aria-label={t`Default agent`}>
+                <Trans>Default</Trans>
+              </span>
+            ) : null}
+          </div>
         </div>
       ),
     },
     {
       id: "state",
+      className: "w-40",
       header: t`State`,
       sortKey: "state",
       keepOnMobile: true,
@@ -102,12 +108,15 @@ export function AgentTable({
     },
     {
       id: "pool",
+      visibleFrom: "xl",
+      className: "w-28",
       header: t`Pool`,
       sortKey: "pool",
       cell: (row) => (
         <Link
           to="/settings/models"
-          className="whitespace-nowrap hover:underline"
+          title={row.poolName}
+          className="block truncate hover:underline"
         >
           {row.poolName || t`Unavailable`}
         </Link>
@@ -115,12 +124,16 @@ export function AgentTable({
     },
     {
       id: "lastRun",
+      visibleFrom: "lg",
+      className: "w-24",
       header: t`Last run`,
       sortKey: "lastRun",
       cell: (row) => <LastRunCell row={row} />,
     },
     {
       id: "memory",
+      visibleFrom: "xl",
+      className: "w-28",
       header: t`Memory`,
       sortKey: "memory",
       align: "end",
@@ -128,6 +141,8 @@ export function AgentTable({
     },
     {
       id: "cpu",
+      visibleFrom: "xl",
+      className: "w-16",
       header: t`CPU`,
       sortKey: "cpu",
       align: "end",
@@ -148,35 +163,12 @@ export function AgentTable({
 }
 
 function StateCell({ row }: { row: AgentRow }) {
-  const work = {
-    working: <Trans>Working</Trans>,
-    failed: <Trans>Failed</Trans>,
-    idle: <Trans>Idle</Trans>,
-    archived: <Trans>Archived</Trans>,
-  }[row.work];
-  const machine = {
-    on: <Trans>Machine on</Trans>,
-    starting: <Trans>Machine starting</Trans>,
-    off: <Trans>Machine off</Trans>,
-  }[row.machine.state];
   return (
-    <div className="flex flex-col items-start gap-1">
-      {row.attention === undefined ? null : (
-        <StateIndicator state="attention">
-          <Trans>Needs attention</Trans>
-        </StateIndicator>
-      )}
-      <StateIndicator
-        state={
-          row.work === "working" || row.work === "failed" ? row.work : "quiet"
-        }
-      >
-        {work}
-      </StateIndicator>
-      <p className="text-xs whitespace-nowrap text-muted-foreground">
-        {machine}
-      </p>
-    </div>
+    <AgentStatus
+      work={row.work}
+      machine={row.machine.state}
+      needsAttention={row.attention !== undefined}
+    />
   );
 }
 

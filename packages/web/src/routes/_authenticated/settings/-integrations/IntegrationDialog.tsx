@@ -6,6 +6,7 @@ import { useId, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogFooter,
   DialogHeader,
@@ -232,148 +233,150 @@ export function IntegrationDialog({
               : t`Edit the ${name} integration`}
           </DialogTitle>
         </DialogHeader>
-        <form
-          id="integration-form"
-          className="space-y-4"
-          noValidate
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (!save.isPending) submit();
-          }}
-        >
-          {integration === undefined ? (
-            <>
-              <Field>
-                <FieldLabel htmlFor={ids.kind}>
-                  <Trans>Service</Trans>
-                </FieldLabel>
-                <OptionSelect
-                  id={ids.kind}
-                  value={kindName}
-                  options={kinds.map((item) => ({
-                    value: item.kind,
-                    label: item.name,
-                  }))}
-                  onValueChange={(value) => {
-                    setKindName(value);
-                    setConfig(initial);
-                    save.reset();
-                  }}
-                />
-              </Field>
-              <Field>
-                <FieldLabel htmlFor={ids.scope}>
-                  <Trans>Scope</Trans>
-                </FieldLabel>
-                <ScopePicker
-                  id={ids.scope}
-                  value={scopeId}
-                  scopes={scopes}
-                  onValueChange={(value) => {
-                    if (value === null) return;
-                    const next = value;
-                    const visible = ancestorIds(scopes, next);
-                    const reachable = (key: string) =>
-                      secrets.some(
-                        (secret) =>
-                          secret.key === key &&
-                          visible.includes(secret.scopeId),
-                      );
-                    setScopeId(next);
-                    if (!reachable(credentialKey)) setCredentialKey("");
-                    if (!reachable(signingSecretKey)) setSigningSecretKey("");
-                    save.reset();
-                  }}
-                />
-              </Field>
-            </>
-          ) : null}
-          <Field data-invalid={missingIn === "credential"}>
-            <FieldLabel htmlFor={ids.credential}>
-              <Trans>Credential</Trans>
-            </FieldLabel>
-            <SearchableSelect
-              label={t`Credential`}
-              id={ids.credential}
-              value={credentialKey || NO_SECRET}
-              aria-invalid={missingIn === "credential"}
-              aria-describedby={
-                missingIn === "credential"
-                  ? `${ids.credentialHint} ${ids.keyError}`
-                  : ids.credentialHint
-              }
-              options={secretOptions(credentialKey)}
-              onValueChange={(value) => {
-                setCredentialKey(
-                  value === null || value === NO_SECRET ? "" : value,
-                );
-                save.reset();
-              }}
-            />
-            <FieldDescription id={ids.credentialHint}>
-              {kind?.credentialDescription}
-            </FieldDescription>
-            {missingIn === "credential" ? (
-              <FieldError id={ids.keyError}>{keyError}</FieldError>
+        <DialogBody>
+          <form
+            id="integration-form"
+            className="space-y-4"
+            noValidate
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (!save.isPending) submit();
+            }}
+          >
+            {integration === undefined ? (
+              <>
+                <Field>
+                  <FieldLabel htmlFor={ids.kind}>
+                    <Trans>Service</Trans>
+                  </FieldLabel>
+                  <OptionSelect
+                    id={ids.kind}
+                    value={kindName}
+                    options={kinds.map((item) => ({
+                      value: item.kind,
+                      label: item.name,
+                    }))}
+                    onValueChange={(value) => {
+                      setKindName(value);
+                      setConfig(initial);
+                      save.reset();
+                    }}
+                  />
+                </Field>
+                <Field>
+                  <FieldLabel htmlFor={ids.scope}>
+                    <Trans>Scope</Trans>
+                  </FieldLabel>
+                  <ScopePicker
+                    id={ids.scope}
+                    value={scopeId}
+                    scopes={scopes}
+                    onValueChange={(value) => {
+                      if (value === null) return;
+                      const next = value;
+                      const visible = ancestorIds(scopes, next);
+                      const reachable = (key: string) =>
+                        secrets.some(
+                          (secret) =>
+                            secret.key === key &&
+                            visible.includes(secret.scopeId),
+                        );
+                      setScopeId(next);
+                      if (!reachable(credentialKey)) setCredentialKey("");
+                      if (!reachable(signingSecretKey)) setSigningSecretKey("");
+                      save.reset();
+                    }}
+                  />
+                </Field>
+              </>
             ) : null}
-          </Field>
-          {signing === null ? null : (
-            <Field data-invalid={missingIn === "signing"}>
-              <FieldLabel htmlFor={ids.signing}>
-                <Trans>Signing secret</Trans>
+            <Field data-invalid={missingIn === "credential"}>
+              <FieldLabel htmlFor={ids.credential}>
+                <Trans>Credential</Trans>
               </FieldLabel>
               <SearchableSelect
-                label={t`Signing secret`}
-                id={ids.signing}
-                value={signingSecretKey || NO_SECRET}
-                aria-invalid={missingIn === "signing"}
+                label={t`Credential`}
+                id={ids.credential}
+                value={credentialKey || NO_SECRET}
+                aria-invalid={missingIn === "credential"}
                 aria-describedby={
-                  missingIn === "signing"
-                    ? `${ids.signingHint} ${ids.keyError}`
-                    : ids.signingHint
+                  missingIn === "credential"
+                    ? `${ids.credentialHint} ${ids.keyError}`
+                    : ids.credentialHint
                 }
-                options={secretOptions(signingSecretKey)}
+                options={secretOptions(credentialKey)}
                 onValueChange={(value) => {
-                  setSigningSecretKey(
+                  setCredentialKey(
                     value === null || value === NO_SECRET ? "" : value,
                   );
                   save.reset();
                 }}
               />
-              <FieldDescription id={ids.signingHint}>
-                {signing}
+              <FieldDescription id={ids.credentialHint}>
+                {kind?.credentialDescription}
               </FieldDescription>
-              {missingIn === "signing" ? (
+              {missingIn === "credential" ? (
                 <FieldError id={ids.keyError}>{keyError}</FieldError>
               ) : null}
             </Field>
-          )}
-          {configFields.length === 0 ? null : (
-            <ConfigFields
-              fields={configFields}
-              value={config}
-              problem={
-                problemField === undefined || configProblem === undefined
-                  ? undefined
-                  : {
-                      message: configProblem.message,
-                      field: problemField.name,
-                      rowKey: problemRowKey,
-                      column: configProblem.column,
-                    }
-              }
-              onChange={(next) => {
-                setConfig(next);
-                save.reset();
-              }}
-            />
-          )}
-          {error === undefined ? null : (
-            <p role="alert" className="text-sm text-destructive">
-              {error}
-            </p>
-          )}
-        </form>
+            {signing === null ? null : (
+              <Field data-invalid={missingIn === "signing"}>
+                <FieldLabel htmlFor={ids.signing}>
+                  <Trans>Signing secret</Trans>
+                </FieldLabel>
+                <SearchableSelect
+                  label={t`Signing secret`}
+                  id={ids.signing}
+                  value={signingSecretKey || NO_SECRET}
+                  aria-invalid={missingIn === "signing"}
+                  aria-describedby={
+                    missingIn === "signing"
+                      ? `${ids.signingHint} ${ids.keyError}`
+                      : ids.signingHint
+                  }
+                  options={secretOptions(signingSecretKey)}
+                  onValueChange={(value) => {
+                    setSigningSecretKey(
+                      value === null || value === NO_SECRET ? "" : value,
+                    );
+                    save.reset();
+                  }}
+                />
+                <FieldDescription id={ids.signingHint}>
+                  {signing}
+                </FieldDescription>
+                {missingIn === "signing" ? (
+                  <FieldError id={ids.keyError}>{keyError}</FieldError>
+                ) : null}
+              </Field>
+            )}
+            {configFields.length === 0 ? null : (
+              <ConfigFields
+                fields={configFields}
+                value={config}
+                problem={
+                  problemField === undefined || configProblem === undefined
+                    ? undefined
+                    : {
+                        message: configProblem.message,
+                        field: problemField.name,
+                        rowKey: problemRowKey,
+                        column: configProblem.column,
+                      }
+                }
+                onChange={(next) => {
+                  setConfig(next);
+                  save.reset();
+                }}
+              />
+            )}
+            {error === undefined ? null : (
+              <p role="alert" className="text-sm text-destructive">
+                {error}
+              </p>
+            )}
+          </form>
+        </DialogBody>
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>
             <Trans>Cancel</Trans>

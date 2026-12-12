@@ -138,18 +138,15 @@ describe("AppSidebar", () => {
     );
   });
 
-  it("shows the Settings pages under Settings while a Settings page is open", async () => {
+  it("keeps Settings as one global link while a Settings page is open", async () => {
     fake.mobile = false;
     fake.matched = ["/settings/secrets"];
     renderSidebar();
-
     expect(
-      await screen.findByRole("link", { name: "Secrets" }),
+      await screen.findByRole("link", { name: "Settings" }),
     ).toHaveAttribute("aria-current", "page");
-    expect(screen.getByRole("link", { name: "Integrations" })).toBeVisible();
-    expect(screen.getByRole("link", { name: "Settings" })).not.toHaveAttribute(
-      "aria-current",
-    );
+    expect(screen.queryByRole("link", { name: "Secrets" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Integrations" })).toBeNull();
   });
 
   it("hides the Settings pages elsewhere", async () => {

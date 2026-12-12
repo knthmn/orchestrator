@@ -1,9 +1,15 @@
-import { Trans, useLingui } from "@lingui/react/macro";
+import { Plural, Trans, useLingui } from "@lingui/react/macro";
 import { isDefinedError } from "@orpc/client";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useId, useRef, useState } from "react";
 
-import { ErrorState, SkeletonRows } from "@/components/page/ListStates";
+import { ConfirmDialog } from "@/components/page/FormDialog";
+import {
+  EmptyState,
+  ErrorState,
+  InlineError,
+  SkeletonRows,
+} from "@/components/page/ListStates";
 import { Section } from "@/components/page/Section";
 import { Button } from "@/components/ui/button";
 import { Field, FieldError, FieldLabel } from "@/components/ui/field";
@@ -16,6 +22,8 @@ import {
 } from "@/definitions/integration.defn";
 import type { ScopeDto } from "@/definitions/scope.defn";
 import { orpc } from "@/lib/orpc";
+
+import { IntegrationDisclosure } from "./IntegrationDisclosure";
 
 export function PeopleList({
   integrations,
@@ -34,7 +42,12 @@ export function PeopleList({
   ];
   return (
     <Section title={<Trans>People</Trans>}>
-      <div className="space-y-6">
+      {kinds.length === 0 ? (
+        <EmptyState
+          title={<Trans>No scope integrations to link accounts.</Trans>}
+        />
+      ) : null}
+      <div className="grid gap-x-8 gap-y-6 xl:grid-cols-2">
         {kinds.map(([kind, kindName]) => (
           <KindPeople
             key={`${kind}:${scopeIntegrations
@@ -76,6 +89,7 @@ function KindPeople({
   const [handle, setHandle] = useState("");
   const [invalid, setInvalid] = useState<string>();
   const [notice, setNotice] = useState("");
+  const [removing, setRemoving] = useState<ExternalIdentityDto>();
   const inputId = useId();
   const accountInput = useRef<HTMLInputElement>(null);
   const handleId = useId();
@@ -86,6 +100,7 @@ function KindPeople({
     }),
     enabled: integrationId !== "",
   });
+  const AccountsError = accounts.data === undefined ? ErrorState : InlineError;
   const choices = new Map(
     (accounts.data?.accounts ?? []).map((account) => [account.id, account]),
   );
@@ -115,10 +130,12 @@ function KindPeople({
     orpc.integrations.removeIdentity.mutationOptions({
       onSuccess: async (_data, { externalUserId: account }) => {
         await refresh();
+        setRemoving(undefined);
         setNotice(t`Removed the account ${account}.`);
       },
     }),
   );
+  const removingName = removing?.handle ?? removing?.externalUserId ?? "";
   const removeLabel = (account: string) => t`Remove ${account}`;
   const exists =
     add.isError &&
@@ -152,7 +169,16 @@ function KindPeople({
   };
   return (
     <div className="space-y-3 text-sm">
-      <h3 className="font-medium">{kindName}</h3>
+      <div className="flex flex-wrap items-baseline justify-between gap-2 border-b pb-2">
+        <h3 className="font-medium">{kindName}</h3>
+        <span className="text-xs text-muted-foreground">
+          <Plural
+            value={identities.length}
+            one="# linked account"
+            other="# linked accounts"
+          />
+        </span>
+      </div>
       <p role="status" className="sr-only">
         {notice}
       </p>
@@ -184,10 +210,8 @@ function KindPeople({
                   remove.variables.externalUserId === identity.externalUserId
                 }
                 onClick={() => {
-                  remove.mutate({
-                    kind,
-                    externalUserId: identity.externalUserId,
-                  });
+                  remove.reset();
+                  setRemoving(identity);
                 }}
               >
                 <Trans>Remove</Trans>
@@ -196,156 +220,191 @@ function KindPeople({
           ))}
         </ul>
       )}
-      <form
-        className="space-y-3"
-        noValidate
-        onSubmit={(event) => {
-          event.preventDefault();
-          save();
-        }}
-      >
-        {integrations.length > 1 ? (
-          <Field>
-            <FieldLabel htmlFor={`${inputId}-integration`}>
-              <Trans>Integration</Trans>
-            </FieldLabel>
-            <SearchableSelect
-              id={`${inputId}-integration`}
-              label={t`Integration`}
-              value={integrationId}
-              options={integrations.map((item) => ({
-                value: item.id,
-                label: item.kindName,
-                description:
-                  scopes.find((scope) => scope.id === item.scopeId)?.name ??
-                  item.kindName,
-              }))}
-              onValueChange={(value) => {
-                if (value !== null) {
-                  setIntegrationId(value);
-                  setExternalUserId("");
-                  setHandle("");
-                }
-              }}
-            />
-          </Field>
-        ) : null}
-        {manual ? (
-          <div className="grid gap-3 sm:grid-cols-2">
-            <Field data-invalid={error !== undefined}>
-              <FieldLabel htmlFor={inputId}>
-                <Trans>Account ID</Trans>
-              </FieldLabel>
-              <Input
-                ref={accountInput}
-                id={inputId}
-                value={externalUserId}
-                autoComplete="off"
-                aria-invalid={error !== undefined}
-                aria-describedby={error === undefined ? undefined : errorId}
-                onChange={(event) => {
-                  setExternalUserId(event.target.value);
-                  setInvalid(undefined);
-                  add.reset();
-                }}
-              />
-            </Field>
+      <IntegrationDisclosure title={t`Link a ${kindName} account`}>
+        <form
+          className="space-y-3"
+          noValidate
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (!add.isPending) save();
+          }}
+        >
+          {integrations.length > 1 ? (
             <Field>
-              <FieldLabel htmlFor={handleId}>
-                <Trans>Handle (optional)</Trans>
-              </FieldLabel>
-              <Input
-                id={handleId}
-                value={handle}
-                autoComplete="off"
-                onChange={(event) => {
-                  setHandle(event.target.value);
-                }}
-              />
-            </Field>
-          </div>
-        ) : (
-          <>
-            {accounts.isPending ? (
-              <SkeletonRows rows={1} label={t`Loading recent accounts…`} />
-            ) : accounts.isError ? (
-              <ErrorState
-                message={<Trans>Recent accounts could not be loaded.</Trans>}
-                isRetrying={accounts.isFetching}
-                onRetry={() => {
-                  void accounts.refetch();
-                }}
-              />
-            ) : null}
-            <Field data-invalid={error !== undefined}>
-              <FieldLabel htmlFor={inputId}>
-                <Trans>Recent accounts</Trans>
+              <FieldLabel htmlFor={`${inputId}-integration`}>
+                <Trans>Integration</Trans>
               </FieldLabel>
               <SearchableSelect
-                id={inputId}
-                aria-invalid={error !== undefined}
-                aria-describedby={error === undefined ? undefined : errorId}
-                label={t`Recent accounts`}
-                value={externalUserId || null}
-                options={[...choices.values()].map((account) => ({
-                  value: account.id,
-                  label: account.label,
-                  description: account.id,
+                id={`${inputId}-integration`}
+                label={t`Integration`}
+                value={integrationId}
+                options={integrations.map((item) => ({
+                  value: item.id,
+                  label: item.kindName,
+                  description:
+                    scopes.find((scope) => scope.id === item.scopeId)?.name ??
+                    item.kindName,
                 }))}
-                placeholder={t`Choose an account`}
                 onValueChange={(value) => {
-                  setExternalUserId(value ?? "");
-                  setHandle(choices.get(value ?? "")?.handle ?? "");
-                  setInvalid(undefined);
-                  add.reset();
+                  if (value !== null) {
+                    setIntegrationId(value);
+                    setExternalUserId("");
+                    setHandle("");
+                  }
                 }}
               />
             </Field>
-            <p className="text-xs text-muted-foreground">
-              <Trans>
-                Linked accounts and senders from the latest 500 messages in the
-                last 30 days. Rejected or missing messages are not included.
-              </Trans>
-            </p>
-          </>
-        )}
-        {error === undefined ? null : (
-          <FieldError id={errorId}>{error}</FieldError>
-        )}
-        <div className="flex flex-wrap gap-2">
-          <Button type="submit" variant="outline" isPending={add.isPending}>
-            <Trans>Add as me</Trans>
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            onClick={() => {
-              setManual(!manual);
-              setExternalUserId("");
-              setHandle("");
-              setInvalid(undefined);
-              add.reset();
-            }}
-          >
-            {manual ? (
-              <Trans>Choose recent account</Trans>
-            ) : (
-              <Trans>Enter account ID</Trans>
-            )}
-          </Button>
-        </div>
-      </form>
-      {(add.isError && !exists) || remove.isError ? (
-        <ErrorState
+          ) : null}
+          {manual ? (
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field data-invalid={error !== undefined}>
+                <FieldLabel htmlFor={inputId}>
+                  <Trans>Account ID</Trans>
+                </FieldLabel>
+                <Input
+                  ref={accountInput}
+                  id={inputId}
+                  value={externalUserId}
+                  autoComplete="off"
+                  aria-invalid={error !== undefined}
+                  aria-describedby={error === undefined ? undefined : errorId}
+                  onChange={(event) => {
+                    setExternalUserId(event.target.value);
+                    setInvalid(undefined);
+                    add.reset();
+                  }}
+                />
+              </Field>
+              <Field>
+                <FieldLabel htmlFor={handleId}>
+                  <Trans>Handle (optional)</Trans>
+                </FieldLabel>
+                <Input
+                  id={handleId}
+                  value={handle}
+                  autoComplete="off"
+                  onChange={(event) => {
+                    setHandle(event.target.value);
+                  }}
+                />
+              </Field>
+            </div>
+          ) : (
+            <>
+              {accounts.isPending ? (
+                <SkeletonRows
+                  variant="prose"
+                  rows={1}
+                  label={t`Loading recent accounts…`}
+                />
+              ) : accounts.isError ? (
+                <AccountsError
+                  message={
+                    accounts.data === undefined ? (
+                      <Trans>Recent accounts could not be loaded.</Trans>
+                    ) : (
+                      <Trans>Recent accounts could not be refreshed.</Trans>
+                    )
+                  }
+                  isRetrying={accounts.isFetching}
+                  onRetry={() => {
+                    void accounts.refetch();
+                  }}
+                />
+              ) : null}
+              <Field data-invalid={error !== undefined}>
+                <FieldLabel htmlFor={inputId}>
+                  <Trans>Recent accounts</Trans>
+                </FieldLabel>
+                <SearchableSelect
+                  id={inputId}
+                  aria-invalid={error !== undefined}
+                  aria-describedby={error === undefined ? undefined : errorId}
+                  label={t`Recent accounts`}
+                  value={externalUserId || null}
+                  options={[...choices.values()].map((account) => ({
+                    value: account.id,
+                    label: account.label,
+                    description: account.id,
+                  }))}
+                  placeholder={t`Choose an account`}
+                  onValueChange={(value) => {
+                    setExternalUserId(value ?? "");
+                    setHandle(choices.get(value ?? "")?.handle ?? "");
+                    setInvalid(undefined);
+                    add.reset();
+                  }}
+                />
+              </Field>
+              <p className="text-xs text-muted-foreground">
+                <Trans>
+                  Linked accounts and senders from the latest 500 messages in
+                  the last 30 days. Rejected or missing messages are not
+                  included.
+                </Trans>
+              </p>
+            </>
+          )}
+          {error === undefined ? null : (
+            <FieldError id={errorId}>{error}</FieldError>
+          )}
+          <div className="flex flex-wrap gap-2">
+            <Button type="submit" isPending={add.isPending}>
+              <Trans>Add as me</Trans>
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={() => {
+                setManual(!manual);
+                setExternalUserId("");
+                setHandle("");
+                setInvalid(undefined);
+                add.reset();
+              }}
+            >
+              {manual ? (
+                <Trans>Choose recent account</Trans>
+              ) : (
+                <Trans>Enter account ID</Trans>
+              )}
+            </Button>
+          </div>
+        </form>
+      </IntegrationDisclosure>
+      {add.isError && !exists ? (
+        <InlineError
           message={<Trans>The account change could not be saved.</Trans>}
           onRetry={() => {
-            if (remove.isError && remove.variables !== undefined)
-              remove.mutate(remove.variables);
-            else save();
+            save();
           }}
-          isRetrying={add.isPending || remove.isPending}
+          isRetrying={add.isPending}
         />
       ) : null}
+      {removing === undefined ? null : (
+        <ConfirmDialog
+          title={t`Remove the account ${removingName}?`}
+          description={
+            <Trans>
+              This unlinks the service account from its person. You can link it
+              again.
+            </Trans>
+          }
+          confirmLabel={<Trans>Remove account</Trans>}
+          onClose={() => {
+            setRemoving(undefined);
+          }}
+          onConfirm={() => {
+            remove.mutate({ kind, externalUserId: removing.externalUserId });
+          }}
+          isPending={remove.isPending}
+          error={
+            remove.isError ? (
+              <Trans>The account could not be removed. Try again.</Trans>
+            ) : undefined
+          }
+        />
+      )}
     </div>
   );
 }

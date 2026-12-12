@@ -32,14 +32,38 @@ Use the tokens, never raw palette classes such as `text-gray-500` or `bg-blue-50
 | Needs attention                           | `text-attention`, `bg-attention-soft`         |
 | Failed                                    | `text-failed`, `bg-failed-soft`               |
 | Destructive action                        | `bg-destructive`, `text-destructive`          |
+| Scope color (`AgentAvatar`, `ScopeDot`)   | `tint-<color>`, `tint-<color>-soft`           |
 
 ## Components
 
 Use the shared components in `components/ui` instead of styling elements by hand.
 
+- **Agent and scope marks:** `AgentAvatar` for an agent (its role icon on its scope's color) and `ScopeDot` next to a scope's name. Scope colors are the one use of color that is not state; they never replace the agent's or scope's name.
 - **Button:** `default` (black) for the one primary action; `outline` for secondary actions such as Cancel, Retry or the "..." menu trigger; `ghost` for actions inside a toolbar, row or text, such as a quick filter or Re-sort; `destructive` only to confirm a destructive action; `icon` sizes need an `aria-label`.
 - **Badge:** states that need attention or show work in progress, with a tone: `working`, `success`, `attention`, `failed`, `neutral`.
 - **Table:** lists of records. No outer border; rows are divided by lines.
 - **Inputs:** `Input`, `Textarea`, `Select`, `Checkbox`, with `Field` for labels, hints and errors.
-- **Overlays:** `Dialog`, `AlertDialog` for destructive confirmation, `DropdownMenu` for the "..." menu, `Tooltip`, `Sheet`.
+- **Selection:** `SearchableSelect` for one value from a long list; `MultiSelect` for several values, with optional counts per option. Both search label, secondary text and group, and draw only the visible rows, so long lists stay fast. Give options a `group` to group them and a `description` for a secondary line.
+- **Pickers:** `ScopePicker` and `MultiScopePicker` over the scope tree, `AgentPicker` and `MultiAgentPicker` grouped by scope (archived agents hidden unless the page passes `onShowArchivedChange`), `TimeZonePicker` with the browser's zone first, `DateRangePicker` with presets from the page, a custom range and extra options such as "Never ran". A `DateRangeValue` preset stays relative; resolve it with `resolvePreset` when the query runs, after checking the id with `isDateRangePresetId`.
+- **Filters:** every filter uses the filter style: pass `variant="filter"` to the single-value selects and pickers (multi-selects and `DateRangePicker` use it by default). An empty filter shows its name with a dashed border; a set filter shows the name and values with a clear button. Filter values are controlled by the page so they can live in the URL.
+- **Time:** `RelativeTime` for every date and time shown to people.
+- **Avatar:** `AgentAvatar` for agents, with a stable tint per agent.
+- **Overlays:** `Dialog`, `AlertDialog` for destructive confirmation, `DropdownMenu` for the "..." menu, `Popover` for custom panels, `Tooltip`, `Sheet`.
 - **Card:** only on pages not yet redesigned. New UI separates content without cards.
+
+## Page patterns
+
+Build pages from the shared patterns in `components/page`:
+
+- **`PageHeader`:** title, optional numeric `count`, `status` and `identifier`, the primary action in `actions`, other actions as `DropdownMenuItem`s in `menu`.
+- **Breadcrumbs:** each route declares its own crumb as `staticData: { Breadcrumb }`, a component that calls `render({ label, linkOptions })` and may use hooks, for example to load a record's name. `RouteBreadcrumbs` collects the crumbs of the matched routes; the last one is the current page.
+- **`ListToolbar` with `ListSearch`:** search and filters in one row, without labels above the fields.
+- **`DataTable`, `PrimaryCell` and `TableFooter`:** sortable columns, a primary cell with the name, a secondary line and the link to the record, the range and total, page numbers and Re-sort. Mark the primary and state columns `keepOnMobile`. Give secondary columns width budgets and `visibleFrom` thresholds; these use table container width, not viewport width: default 32rem, `lg` 44rem and `xl` 60rem. Identity uses the space left over. Declare search, sort, direction and page in the route's search schema with `listSearchSchema`, extended with the page's filters, and keep the row order with `useStableOrder` so live values do not move rows, and pass the same ref to `DataTable` `focusRef` and `TableFooter` `tableRef` so focus returns to the table after Re-sort.
+- **`Facts` and `Fact`:** label and value pairs in container-aware tracks. Use `Metadata` and `MetadataItem` for compact secondary facts below prose; labels remain available to screen readers.
+- **`StateIndicator`:** working, attention, failed, done, or quiet text for normal states, all with a 24px line box. `AgentStatus` combines work and machine status on separate lines.
+- **`Section`:** a heading with an optional count and action. The parent owns spacing between sections; do not add section padding on top of a parent gap. Its list, empty, error and loading content draws the dividers.
+- **`ResourceList` and `ResourceRow`:** full-row links with a label, a wrapping summary and a chevron. Exceptional states must stay visible.
+- **`EmptyState`, `ErrorState` and `SkeletonRows`:** empty, failed and loading lists. Use `InlineError` for mutation or refresh failures, retaining cached content. Skeleton variants `compact`, `table` and `prose` match the loaded row structure.
+- **`RelatedRecordsSummary`:** count and at most two linked names, with a searchable, grouped, paged disclosure for larger collections. Use `RelatedRecordsList` inside an existing bounded dialog instead of nesting dialogs.
+- **`DialogBody` and `AlertDialogBody`:** scrollable bodies between fixed headers and footers. Popups stay within the viewport; legacy callers without a body can scroll the whole popup. A form wrapping the header, body and footer needs `flex min-h-0 flex-col` and a gap; prefer `FormDialog` or keep the form inside `DialogBody` with an external submit button.
+- **`FormDialog`, `ConfirmDialog` and `TextField`:** forms with labels above fields and errors at the field. Forms with react-hook-form use `InputFormField` instead of `TextField`. The confirm button names the action. `slugFromName` fills a slug from the name until the user edits it.

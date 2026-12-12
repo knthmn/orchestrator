@@ -10,7 +10,8 @@ An integration connects a scope to an outside service, such as [Notion](notion.m
 
 ## Settings
 
-- Settings > Integrations (`/settings/integrations`) lists integrations per scope with their credential, signing secret, settings, objects owned by scopes, inbound handlers and tools. The scope filter includes child scopes. Missing credentials also appear in the Settings section list.
+- Settings > Integrations (`/settings/integrations`) summarizes credential and signing-secret state, sender handling and inbound activity per scope. The scope filter includes child scopes. Missing credentials also appear in the Settings section list.
+- **Connection and routing** contains setup and sender controls; **Technical details** contains webhook addresses and tool descriptions. **Configuration and ownership** contains kind settings and a searchable, paged disclosure of scope-owned objects. People account controls remain below the integrations.
 - **New integration** creates one for a scope, the root by default. It takes a credential and, when the kind has one, a signing secret. Both are chosen from the [secrets](secrets.md) of the scope and the scopes above it.
 - **Edit** changes both secrets and the kind's settings, such as Notion's parent relations.
 - **Delete** stops the integration's webhooks and deletes its ownership records. The secrets stay.

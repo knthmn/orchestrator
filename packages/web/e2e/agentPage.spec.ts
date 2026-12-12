@@ -1,5 +1,6 @@
 import test, { type Page } from "@playwright/test";
 
+import { ATTENTION_REFRESH_MS } from "../src/definitions/attention.defn";
 import {
   chatMessages,
   type FakeEndpoint,
@@ -139,7 +140,7 @@ test.describe("Agent page", () => {
     await send(page, ATTENTION);
     await expect(
       page.getByRole("status", { name: "Attention status" }),
-    ).toContainText(LONG_ATTENTION);
+    ).toContainText(LONG_ATTENTION, { timeout: ATTENTION_REFRESH_MS * 3 });
     await expect(page.getByRole("heading", { name })).toBeVisible();
     const dimensions = await page.evaluate(() => ({
       width: document.documentElement.clientWidth,
@@ -150,12 +151,30 @@ test.describe("Agent page", () => {
     }));
     expect(dimensions.content).toBeLessThanOrEqual(dimensions.width);
     expect(dimensions.messages).toBeGreaterThan(150);
+    await page.getByRole("button", { name: "Show full reason" }).click();
     const details = page.getByRole("region", { name: "Agent details" });
-    await details.getByRole("link").first().focus();
+    await page.getByRole("button", { name: "Collapse reason" }).focus();
     await page.keyboard.press("PageDown");
     await expect
       .poll(() => details.evaluate((element) => element.scrollTop))
       .toBeGreaterThan(0);
+    await page
+      .getByRole("button", { name: "Agent details", exact: true })
+      .click();
+    const fullDetails = page.getByRole("dialog", {
+      name: "Agent details",
+      exact: true,
+    });
+    await expect(
+      fullDetails.getByRole("link", { name: "Organization" }),
+    ).toBeVisible();
+    await expect(
+      fullDetails.getByText("Machine", { exact: true }),
+    ).toBeVisible();
+    await fullDetails
+      .getByRole("button", { name: "Close", exact: true })
+      .click();
+    await expect(page.getByLabel("Your message")).toBeVisible();
   });
 
   test("keeps the header and composer in place and scrolls the conversation on its own", async ({
@@ -254,7 +273,7 @@ test.describe("Agent page", () => {
     const quick = panel.getByRole("link", { name: /^quick/ });
     const slow = panel.getByRole("link", { name: /^slow/ });
     await expect(quick).toContainText(QUICK_TASK);
-    await expect(quick).toContainText(`Started by ${name}`);
+    await expect(quick).toHaveAccessibleDescription(`Started by ${name}`);
     await expect(slow).toContainText("Working");
     await expect(
       page

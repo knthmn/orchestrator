@@ -47,7 +47,8 @@ The app opens on Agents. The table refreshes every 5 seconds and shows 25 agents
 
 ## Chat
 
-- **Header:** avatar, name, address and state, followed by the role. Facts show the linked scope, manager/default markers, model pool, machine state and memory, and relative last-run time. Edit, reset, archive and revive remain in the actions menu.
+- **Header:** avatar, name, address and state, followed by the role. Facts show the linked scope, manager/default markers, model pool, machine state and memory, and relative last-run time. On narrow or short screens, Details opens the full role and facts in a side panel. Edit, reset, archive and revive remain in the actions menu.
+- **Sender metadata:** the sender's display name and relative time stay compact. Focus or hover reveals the full name and exact time.
 - **Composer:** click its background to focus the message field. Attach, send, queue and Stop keep their own actions.
 
 - **History:** the desk opens with its newest 50 entries. Scrolling to the top, or the "Load earlier messages" button, loads 50 more each time, back to the first message. The history also shows the messages from before a compaction.
@@ -73,7 +74,7 @@ The app opens on Agents. The table refreshes every 5 seconds and shows 25 agents
 | All    | Adds narration, thinking and tool calls                                                                |
 
 - **Classification:** each entry gets its level from its own type, never from the run it belongs to, so a transcript shows the same rows however its messages arrived. Text from a step that an error or Stop cut off counts as narration.
-- **Switch:** People, Team and All sit at the top right of the desk. A choice applies to that desk in that browser and survives a reload. "Reset to the agent's default" removes it.
+- **Switch:** People, Team and All sit in the conversation toolbar. A choice applies to that desk in that browser and survives a reload. The reset icon returns to the agent's default. View changes affect the display, not the session.
 - **Default:** the agent's default view, set in its settings, applies until a person picks another level.
 - **Folding:** entries the level hides fold into one row between visible entries, with the senders of the hidden messages, the number of tool calls and the time range. Opening the row shows its entries as All does. While the agent works, the last row shows the tool that runs.
 - **Place on screen:** opening a row or changing the level keeps the row in view.
@@ -85,10 +86,10 @@ The app opens on Agents. The table refreshes every 5 seconds and shows 25 agents
 - **One status:** an agent has at most one. A new call replaces the reason and keeps the time it was first set. An agent blocked on several things names them all in the reason.
 - **Clearing:** the agent clears it with `clear_attention` once it can continue. A person's reply reaches the agent like any desk message and does not clear it. Archiving clears it. People cannot clear it.
 - **Where else blocks go:** work from a Notion task, a GitHub issue or pull request, or another agent raises its blocks there. Subagents do not have the tools.
-- **Desk:** a neutral "Needs attention" section directly below the header facts shows the reason and relative time, with the exact time on hover.
+- **Desk:** Needs attention appears before secondary facts, with relative time and the exact time on hover. Long reasons show a two-line preview; Show full reason expands it without hiding the conversation controls.
 - **Badge:** Agents and Inbox in the sidebar show how many agents need attention, not counting archived agents. The inbox's scope filter does not change it.
 - **Agent table:** the [agent table](#agent-table) shows the start of the reason and offers a Needs attention filter.
-- **Inbox:** the Inbox page groups agents by scope, with the oldest request first within each group and the oldest waiting group first. Each row shows the reason, relative time, last visible agent answer and last person to reply. Its reply box sends an ordinary desk message without clearing the attention status. Agent and scope names link to their pages. The scope filter includes child scopes.
+- **Inbox:** the Inbox page groups agents by scope, with the oldest request first within each group and the oldest waiting group first. Each row shows the reason, relative time, last visible agent answer and last person to reply. Long reasons and last messages have expandable previews. Its reply box sends an ordinary desk message without clearing the attention status. Agent and scope names link to their pages. The scope filter includes child scopes.
 - **Refresh:** the badge and the inbox refresh every 5 seconds.
 
 ## Managing and default agents
@@ -142,7 +143,7 @@ A message to an idle agent starts an answer at once. A message that arrives whil
 
 ## Message log
 
-Messages (`/messages`) lists each desk message and reply, newest first, with date separators and relative times. Hover a time for the exact timestamp. It has no view level.
+Messages (`/messages`) lists each desk message and reply, newest first, with date separators and relative times. Hover a time for the exact timestamp. It has no view level. From and To use separate identity fields. Long messages have a preview of up to four lines with an action to show the whole message.
 
 - **Filters:** multiple agents grouped by scope, a scope including child scopes, sender kind (people, agents, triggers or integrations), date range and text search. The agent filter matches messages to and from the selected agents. Filters live in the URL and survive refresh and shared links.
 - **Older messages:** load as you scroll. The Load older messages button also works with a keyboard.

@@ -4,7 +4,7 @@ import type { ComponentProps, ReactNode } from "react";
 
 import { ActionsMenu } from "./ActionsMenu";
 
-export const pageWidth = "mx-auto w-full max-w-3xl px-4 md:px-6";
+export const pageWidth = "mx-auto w-full min-w-0 max-w-3xl px-4 md:px-6";
 
 export function Page({
   className,
@@ -23,6 +23,7 @@ export function Page({
 export function PageHeader({
   title,
   count,
+  status,
   identifier,
   description,
   actions,
@@ -34,6 +35,7 @@ export function PageHeader({
 }: {
   title: ReactNode;
   count?: ReactNode;
+  status?: ReactNode;
   identifier?: ReactNode;
   description?: ReactNode;
   actions?: ReactNode;
@@ -50,13 +52,13 @@ export function PageHeader({
         className,
       )}
     >
-      <div className="min-w-0 flex-1 space-y-1">
+      <div className="min-w-0 grow basis-64 space-y-1">
         {above}
-        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
           <h1
             {...headingProps}
             className={`text-title ${cn(
-              "text-balance break-words outline-none",
+              "min-w-0 max-w-full text-balance break-words outline-none",
               headingProps?.className,
             )}`}
           >
@@ -67,6 +69,7 @@ export function PageHeader({
               {count}
             </span>
           )}
+          {status}
           {identifier === undefined ? null : (
             <span className="font-mono text-xs break-all text-muted-foreground">
               {identifier}

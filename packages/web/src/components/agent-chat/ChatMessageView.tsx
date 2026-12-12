@@ -20,6 +20,7 @@ import {
   MessageFooter,
   MessageHeader,
 } from "@/components/ui/message";
+import { RelativeTime } from "@/components/ui/relative-time";
 import {
   Tooltip,
   TooltipContent,
@@ -83,18 +84,10 @@ export function ChatMessageView({
   }
 }
 
-function useSentAt(sentAt: string | undefined): string | undefined {
-  const { i18n } = useLingui();
-  return sentAt === undefined
-    ? undefined
-    : new Intl.DateTimeFormat(i18n.locale, {
-        dateStyle: "medium",
-        timeStyle: "short",
-      }).format(new Date(sentAt));
-}
-
 function SentAt({ sentAt }: { sentAt: string | undefined }) {
-  return <>{useSentAt(sentAt)}</>;
+  return sentAt === undefined ? null : (
+    <RelativeTime date={new Date(sentAt)} className="shrink-0" />
+  );
 }
 
 export function AgentMessage({
@@ -255,24 +248,40 @@ function UserMessage({
 }: {
   message: Extract<ChatMessage, { role: "user" }>;
 }) {
-  const sentAt = useSentAt(message.sentAt);
   const senderName = useSenderName();
   if (message.from?.type === "external") {
     return (
       <ExternalMessage
         sender={senderName(message.from)}
         text={message.text}
-        note={sentAt ?? ""}
+        note={
+          message.sentAt === undefined ? "" : <SentAt sentAt={message.sentAt} />
+        }
         attachments={message.attachments}
       />
     );
   }
-  const note = [
-    message.from === undefined ? undefined : senderName(message.from),
-    sentAt,
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  const sender =
+    message.from === undefined ? undefined : senderName(message.from);
+  const note =
+    sender === undefined && message.sentAt === undefined ? (
+      ""
+    ) : (
+      <span className="flex min-w-0 flex-wrap items-center justify-end gap-x-2 gap-y-1">
+        {sender === undefined ? null : (
+          <Tooltip>
+            <TooltipTrigger
+              aria-label={sender}
+              className="max-w-40 truncate rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              {sender}
+            </TooltipTrigger>
+            <TooltipContent>{sender}</TooltipContent>
+          </Tooltip>
+        )}
+        <SentAt sentAt={message.sentAt} />
+      </span>
+    );
   return (
     <OwnMessage
       text={message.text}

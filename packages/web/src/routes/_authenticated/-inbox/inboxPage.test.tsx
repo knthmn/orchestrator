@@ -128,6 +128,52 @@ describe("InboxPage", () => {
     });
   });
 
+  it("bounds long reason and last-message content without remounting a reply draft", async () => {
+    const text =
+      "Long synthetic response with complete details available on expansion. ".repeat(
+        25,
+      );
+    fake.client.desks.attention.mockResolvedValue({
+      entries: [
+        entry(1, "Lead", ROOT, {
+          reason: text,
+          lastMessage: { text, at: new Date() },
+        }),
+      ],
+    });
+    renderInbox();
+    const row = await screen.findByRole("listitem", {
+      name: "Lead needs attention",
+    });
+    const reply = within(row).getByRole("textbox", {
+      name: "Reply on the desk of Lead",
+    });
+    const user = userEvent.setup();
+    await user.type(reply, "Keep this draft");
+    const expand = within(row).getByRole("button", {
+      name: "Show the whole message",
+    });
+    const id = expand.getAttribute("aria-controls");
+    const preview = document.getElementById(id ?? "");
+    expect(preview).toHaveAttribute("inert");
+    expect(preview).toHaveAttribute("aria-hidden", "true");
+    expect(preview).toHaveClass("max-h-24");
+    await user.click(expand);
+    expect(preview).not.toHaveAttribute("inert");
+    expect(preview).toHaveAttribute("aria-hidden", "false");
+    expect(preview).not.toHaveClass("max-h-24");
+    expect(reply).toHaveValue("Keep this draft");
+    await user.click(within(row).getByRole("button", { name: "Show less" }));
+    expect(
+      within(row).getByRole("textbox", { name: "Reply on the desk of Lead" }),
+    ).toBe(reply);
+    expect(reply).toHaveValue("Keep this draft");
+    expect(preview).toHaveAttribute("inert");
+    expect(
+      within(row).getByRole("button", { name: "Show the whole reason" }),
+    ).toHaveAttribute("aria-expanded", "false");
+  });
+
   it("lists agents that need attention with their reason, the last reply and a link to the desk", async () => {
     renderInbox();
 

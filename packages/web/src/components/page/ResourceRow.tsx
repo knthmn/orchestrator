@@ -36,9 +36,10 @@ export function ResourceRow({
         <span className="shrink-0 text-sm font-medium sm:w-28">{label}</span>
         <span
           className={cn(
-            "min-w-0 flex-1 truncate text-sm text-muted-foreground",
+            "min-w-0 flex-1 text-sm break-words text-muted-foreground",
             summaryClassName,
           )}
+          title={typeof summary === "string" ? summary : undefined}
         >
           {summary}
         </span>

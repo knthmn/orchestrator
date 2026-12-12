@@ -6,6 +6,8 @@ import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
+  DialogBody,
+  DialogClose,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -399,183 +401,195 @@ export function SubscriptionDialog({
             <SubscriptionDescription kind={kind} />
           </DialogDescription>
         </DialogHeader>
+        <DialogBody>
+          <div className="space-y-6">
+            {info.requiresClaudeCode &&
+            list.data?.claudeCode.found === false ? (
+              <ClaudeCodeMissing />
+            ) : null}
+            <Field data-invalid={nameError !== undefined}>
+              <FieldLabel htmlFor={nameId}>
+                <Trans>Name</Trans>
+              </FieldLabel>
+              <div className="flex gap-2">
+                <Input
+                  ref={nameInputRef}
+                  id={nameId}
+                  value={name}
+                  autoComplete="off"
+                  spellCheck={false}
+                  aria-invalid={nameError !== undefined}
+                  aria-describedby={
+                    nameError === undefined ? undefined : nameErrorId
+                  }
+                  onChange={(event) => {
+                    setName(event.target.value);
+                    setNotice("");
+                  }}
+                />
+              </div>
+              {nameError === undefined ? null : (
+                <FieldError id={nameErrorId}>{nameError}</FieldError>
+              )}
+              <p role="status" className="text-sm text-muted-foreground">
+                {notice}
+              </p>
+            </Field>
 
-        <div className="space-y-6">
-          {info.requiresClaudeCode && list.data?.claudeCode.found === false ? (
-            <ClaudeCodeMissing />
-          ) : null}
-          <Field data-invalid={nameError !== undefined}>
-            <FieldLabel htmlFor={nameId}>
-              <Trans>Name</Trans>
-            </FieldLabel>
-            <div className="flex gap-2">
+            <Field data-invalid={capacityError !== undefined}>
+              <FieldLabel htmlFor={capacityId}>
+                <Trans>Capacity weight</Trans>
+              </FieldLabel>
               <Input
-                ref={nameInputRef}
-                id={nameId}
-                value={name}
-                autoComplete="off"
-                spellCheck={false}
-                aria-invalid={nameError !== undefined}
-                aria-describedby={
-                  nameError === undefined ? undefined : nameErrorId
-                }
+                ref={capacityRef}
+                id={capacityId}
+                type="number"
+                step="any"
+                inputMode="decimal"
+                value={capacityWeight}
+                aria-invalid={capacityError !== undefined}
+                aria-describedby={[
+                  capacityHintId,
+                  capacityError === undefined ? null : capacityErrorId,
+                ]
+                  .filter(Boolean)
+                  .join(" ")}
                 onChange={(event) => {
-                  setName(event.target.value);
+                  setCapacityWeight(event.target.value);
                   setNotice("");
                 }}
               />
-            </div>
-            {nameError === undefined ? null : (
-              <FieldError id={nameErrorId}>{nameError}</FieldError>
-            )}
-            <p role="status" className="text-sm text-muted-foreground">
-              {notice}
-            </p>
-          </Field>
-
-          <Field data-invalid={capacityError !== undefined}>
-            <FieldLabel htmlFor={capacityId}>
-              <Trans>Capacity weight</Trans>
-            </FieldLabel>
-            <Input
-              ref={capacityRef}
-              id={capacityId}
-              type="number"
-              step="any"
-              inputMode="decimal"
-              value={capacityWeight}
-              aria-invalid={capacityError !== undefined}
-              aria-describedby={[
-                capacityHintId,
-                capacityError === undefined ? null : capacityErrorId,
-              ]
-                .filter(Boolean)
-                .join(" ")}
-              onChange={(event) => {
-                setCapacityWeight(event.target.value);
-                setNotice("");
-              }}
-            />
-            <FieldDescription id={capacityHintId}>
-              <Trans>
-                Relative capacity for model selection, not a quota or hard cap.
-              </Trans>
-            </FieldDescription>
-            {capacityError === undefined ? null : (
-              <FieldError id={capacityErrorId}>{capacityError}</FieldError>
-            )}
-          </Field>
-          {id === undefined ? null : (
-            <Button
-              variant="outline"
-              isPending={rename.isPending}
-              onClick={() => {
-                if (rename.isPending) return;
-                const checked = validName();
-                if (checked === undefined) return;
-                const weight = validCapacity();
-                if (weight !== undefined) {
-                  rename.mutate({ id, name: checked, capacityWeight: weight });
-                }
-              }}
-            >
-              <Trans>Save</Trans>
-            </Button>
-          )}
-
-          {offersKey ? (
-            <FieldSet>
-              <FieldLegend variant="label">
-                <Trans>Authentication</Trans>
-              </FieldLegend>
-              <div className="space-y-2">
-                <MethodOption
-                  name={methodName}
-                  value="oauth"
-                  checked={method === "oauth"}
-                  disabled={signIn.step === "running"}
-                  onSelect={setMethod}
-                >
-                  <Trans>Sign in with Kimi</Trans>
-                </MethodOption>
-                <MethodOption
-                  name={methodName}
-                  value="apiKey"
-                  checked={method === "apiKey"}
-                  disabled={signIn.step === "running"}
-                  onSelect={setMethod}
-                >
-                  <Trans>Enter a coding-plan API key</Trans>
-                </MethodOption>
-              </div>
-            </FieldSet>
-          ) : null}
-
-          {method === "apiKey" && kind === "kimi-coding" ? (
-            <Field data-invalid={keyError !== undefined}>
-              <FieldLabel htmlFor={keyId}>
-                <Trans>API key</Trans>
-              </FieldLabel>
-              <Input
-                ref={keyInputRef}
-                id={keyId}
-                type="password"
-                value={key}
-                autoComplete="new-password"
-                spellCheck={false}
-                aria-invalid={keyError !== undefined}
-                aria-describedby={
-                  [keyDescriptionId, keyError === undefined ? null : keyErrorId]
-                    .filter(Boolean)
-                    .join(" ") || undefined
-                }
-                onChange={(event) => {
-                  setKey(event.target.value);
+              <FieldDescription id={capacityHintId}>
+                <Trans>
+                  Relative capacity for model selection, not a quota or hard
+                  cap.
+                </Trans>
+              </FieldDescription>
+              {capacityError === undefined ? null : (
+                <FieldError id={capacityErrorId}>{capacityError}</FieldError>
+              )}
+            </Field>
+            {id === undefined ? null : (
+              <Button
+                variant="outline"
+                isPending={rename.isPending}
+                onClick={() => {
+                  if (rename.isPending) return;
+                  const checked = validName();
+                  if (checked === undefined) return;
+                  const weight = validCapacity();
+                  if (weight !== undefined) {
+                    rename.mutate({
+                      id,
+                      name: checked,
+                      capacityWeight: weight,
+                    });
+                  }
                 }}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter") submitKey();
+              >
+                <Trans>Save</Trans>
+              </Button>
+            )}
+
+            {offersKey ? (
+              <FieldSet>
+                <FieldLegend variant="label">
+                  <Trans>Authentication</Trans>
+                </FieldLegend>
+                <div className="space-y-2">
+                  <MethodOption
+                    name={methodName}
+                    value="oauth"
+                    checked={method === "oauth"}
+                    disabled={signIn.step === "running"}
+                    onSelect={setMethod}
+                  >
+                    <Trans>Sign in with Kimi</Trans>
+                  </MethodOption>
+                  <MethodOption
+                    name={methodName}
+                    value="apiKey"
+                    checked={method === "apiKey"}
+                    disabled={signIn.step === "running"}
+                    onSelect={setMethod}
+                  >
+                    <Trans>Enter a coding-plan API key</Trans>
+                  </MethodOption>
+                </div>
+              </FieldSet>
+            ) : null}
+
+            {method === "apiKey" && kind === "kimi-coding" ? (
+              <Field data-invalid={keyError !== undefined}>
+                <FieldLabel htmlFor={keyId}>
+                  <Trans>API key</Trans>
+                </FieldLabel>
+                <Input
+                  ref={keyInputRef}
+                  id={keyId}
+                  type="password"
+                  value={key}
+                  autoComplete="new-password"
+                  spellCheck={false}
+                  aria-invalid={keyError !== undefined}
+                  aria-describedby={
+                    [
+                      keyDescriptionId,
+                      keyError === undefined ? null : keyErrorId,
+                    ]
+                      .filter(Boolean)
+                      .join(" ") || undefined
+                  }
+                  onChange={(event) => {
+                    setKey(event.target.value);
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") submitKey();
+                  }}
+                />
+                {keyError === undefined ? null : (
+                  <FieldError id={keyErrorId}>{keyError}</FieldError>
+                )}
+                <FieldDescription id={keyDescriptionId}>
+                  {keyStored ? (
+                    <Trans>A key is stored. Leave this empty to keep it.</Trans>
+                  ) : (
+                    <ProviderKeyDescription kind={kind} />
+                  )}
+                  {id === undefined ? null : (
+                    <span className="block">
+                      <Trans>
+                        A replacement key is tested before it is saved. This can
+                        use plan quota.
+                      </Trans>
+                    </span>
+                  )}
+                </FieldDescription>
+              </Field>
+            ) : (
+              <SignInProgress
+                kind={kind}
+                signIn={signIn}
+                onAnswered={(flowId, promptId) => {
+                  setSignIn((current) =>
+                    current.step === "running" &&
+                    current.flowId === flowId &&
+                    (current.prompt === undefined ||
+                      current.prompt.promptId === promptId)
+                      ? { ...current, prompt: undefined, answered: true }
+                      : current,
+                  );
                 }}
               />
-              {keyError === undefined ? null : (
-                <FieldError id={keyErrorId}>{keyError}</FieldError>
-              )}
-              <FieldDescription id={keyDescriptionId}>
-                {keyStored ? (
-                  <Trans>A key is stored. Leave this empty to keep it.</Trans>
-                ) : (
-                  <ProviderKeyDescription kind={kind} />
-                )}
-                {id === undefined ? null : (
-                  <span className="block">
-                    <Trans>
-                      A replacement key is tested before it is saved. This can
-                      use plan quota.
-                    </Trans>
-                  </span>
-                )}
-              </FieldDescription>
-            </Field>
-          ) : (
-            <SignInProgress
-              kind={kind}
-              signIn={signIn}
-              onAnswered={(flowId, promptId) => {
-                setSignIn((current) =>
-                  current.step === "running" &&
-                  current.flowId === flowId &&
-                  (current.prompt === undefined ||
-                    current.prompt.promptId === promptId)
-                    ? { ...current, prompt: undefined, answered: true }
-                    : current,
-                );
-              }}
-            />
-          )}
+            )}
 
-          {id === undefined ? null : <TestResult result={test.data} />}
-        </div>
-
+            {id === undefined ? null : <TestResult result={test.data} />}
+          </div>
+        </DialogBody>
         <DialogFooter>
+          <DialogClose render={<Button variant="outline" />}>
+            <Trans>Cancel</Trans>
+          </DialogClose>
           {id === undefined ? null : (
             <Button
               variant="outline"

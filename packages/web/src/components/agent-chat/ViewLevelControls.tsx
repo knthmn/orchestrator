@@ -4,9 +4,16 @@ import {
   ChevronDownIcon,
   ChevronRightIcon,
   LoaderCircleIcon,
+  RotateCcwIcon,
 } from "lucide-react";
 import { type ReactNode, useId, useRef } from "react";
 
+import { Button } from "@/components/ui/button";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import { ViewLevel } from "@/definitions/agent.defn";
 import { useViewLevelLabels } from "@/hooks/useViewLevelLabels";
 
@@ -30,29 +37,16 @@ export function ViewLevelSwitch({
   const { t } = useLingui();
   const levelName = useViewLevelLabels();
   return (
-    <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1">
-      {chosen ? (
-        <button
-          type="button"
-          className="text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground pointer-coarse:min-h-11"
-          onClick={() => {
-            onReset();
-            requestAnimationFrame(() => {
-              group.current
-                ?.querySelector<HTMLElement>("[aria-checked=true]")
-                ?.focus();
-            });
-          }}
-        >
-          {resetLabel}
-        </button>
-      ) : null}
+    <div className="flex shrink-0 items-center gap-1.5">
+      <span className="text-xs text-muted-foreground">
+        <Trans>View</Trans>
+      </span>
       <div
         ref={group}
         role="radiogroup"
         tabIndex={-1}
         aria-label={t`View`}
-        className="inline-flex rounded-md border p-0.5 text-xs"
+        className="inline-flex items-center gap-0.5 rounded-md bg-muted p-0.5 text-xs"
         onKeyDown={(event) => {
           const options = ViewLevel.options;
           const index = options.indexOf(level);
@@ -86,9 +80,9 @@ export function ViewLevelSwitch({
               onChoose(option);
             }}
             className={cn(
-              "rounded px-2.5 py-1 pointer-coarse:min-h-11",
+              "min-w-12 rounded px-2.5 py-1.5 outline-none focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-11",
               level === option
-                ? "bg-foreground font-medium text-background"
+                ? "bg-background font-medium text-foreground ring-1 ring-border ring-inset"
                 : "text-muted-foreground hover:bg-muted",
             )}
           >
@@ -96,6 +90,33 @@ export function ViewLevelSwitch({
           </button>
         ))}
       </div>
+      <span className="inline-flex size-8 shrink-0 items-center justify-center pointer-coarse:size-11">
+        {chosen ? (
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  className="pointer-coarse:size-11"
+                  aria-label={resetLabel}
+                  onClick={() => {
+                    onReset();
+                    requestAnimationFrame(() => {
+                      group.current
+                        ?.querySelector<HTMLElement>("[aria-checked=true]")
+                        ?.focus();
+                    });
+                  }}
+                >
+                  <RotateCcwIcon aria-hidden />
+                </Button>
+              }
+            />
+            <TooltipContent>{resetLabel}</TooltipContent>
+          </Tooltip>
+        ) : null}
+      </span>
     </div>
   );
 }

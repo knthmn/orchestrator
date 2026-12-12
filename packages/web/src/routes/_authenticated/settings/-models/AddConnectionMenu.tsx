@@ -1,6 +1,6 @@
 import { Trans, useLingui } from "@lingui/react/macro";
 import { ChevronDownIcon } from "lucide-react";
-import type { ReactNode, Ref } from "react";
+import { useState, type ReactNode, type Ref } from "react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -20,6 +20,7 @@ import {
   MODEL_SUPPLIERS,
   ModelConnectionKind,
 } from "@/definitions/modelConnection.defn";
+import { useIsMobile } from "@/hooks/useIsMobile";
 
 import { kindLabel, variantLabel } from "./connectionLabels";
 
@@ -81,27 +82,40 @@ export function AddConnectionMenu({
   triggerRef: Ref<HTMLButtonElement>;
   onAdd: (kind: ModelConnectionKind) => void;
 }) {
+  const isMobile = useIsMobile();
+  const [activeSupplier, setActiveSupplier] = useState<string | null>(null);
+  const menuProps = {
+    onAdd,
+    isMobile,
+    activeSupplier,
+    onActiveSupplierChange: setActiveSupplier,
+  };
   return (
-    <DropdownMenu>
+    <DropdownMenu
+      highlightItemOnHover={!isMobile}
+      onOpenChange={(open) => {
+        if (!open) setActiveSupplier(null);
+      }}
+    >
       <DropdownMenuTrigger render={<Button ref={triggerRef} />}>
         <Trans>Add connection</Trans>
         <ChevronDownIcon aria-hidden />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-auto">
         <MenuSection label={<Trans>Subscriptions</Trans>}>
-          <MenuEntries group="subscriptions" onAdd={onAdd} />
+          <MenuEntries group="subscriptions" {...menuProps} />
         </MenuSection>
         <DropdownMenuSeparator />
         <MenuSection label={<Trans>Coding plans</Trans>}>
-          <MenuEntries group="codingPlans" onAdd={onAdd} />
+          <MenuEntries group="codingPlans" {...menuProps} />
         </MenuSection>
         <DropdownMenuSeparator />
         <MenuSection label={<Trans>API keys</Trans>}>
-          <MenuEntries group="apiKeys" onAdd={onAdd} />
+          <MenuEntries group="apiKeys" {...menuProps} />
         </MenuSection>
         <DropdownMenuSeparator />
         <MenuSection label={<Trans>Custom server</Trans>}>
-          <MenuEntries group="custom" onAdd={onAdd} />
+          <MenuEntries group="custom" {...menuProps} />
         </MenuSection>
       </DropdownMenuContent>
     </DropdownMenu>
@@ -126,24 +140,47 @@ function MenuSection({
 function MenuEntries({
   group,
   onAdd,
+  isMobile,
+  activeSupplier,
+  onActiveSupplierChange,
 }: {
   group: MenuGroup;
   onAdd: (kind: ModelConnectionKind) => void;
+  isMobile: boolean;
+  activeSupplier: string | null;
+  onActiveSupplierChange: (supplier: string | null) => void;
 }) {
   const { i18n } = useLingui();
-  return entriesOf(group).map((entry) =>
-    entry.type === "kind" ? (
-      <DropdownMenuItem
-        key={entry.kind}
-        onClick={() => {
-          onAdd(entry.kind);
+  return entriesOf(group).map((entry) => {
+    if (entry.type === "kind") {
+      return (
+        <DropdownMenuItem
+          key={entry.kind}
+          onClick={() => {
+            onAdd(entry.kind);
+          }}
+        >
+          {kindLabel(i18n, entry.kind)}
+        </DropdownMenuItem>
+      );
+    }
+    const supplierKey = `${group}:${entry.brand}`;
+    return (
+      <DropdownMenuSub
+        key={entry.brand}
+        open={isMobile ? activeSupplier === supplierKey : undefined}
+        onOpenChange={(open, details) => {
+          if (!isMobile) return;
+          if (!open && details.reason === "sibling-open") {
+            details.cancel();
+            return;
+          }
+          onActiveSupplierChange(open ? supplierKey : null);
         }}
       >
-        {kindLabel(i18n, entry.kind)}
-      </DropdownMenuItem>
-    ) : (
-      <DropdownMenuSub key={entry.brand}>
-        <DropdownMenuSubTrigger>{entry.brand}</DropdownMenuSubTrigger>
+        <DropdownMenuSubTrigger openOnHover={!isMobile}>
+          {entry.brand}
+        </DropdownMenuSubTrigger>
         <DropdownMenuSubContent>
           {entry.kinds.map((kind) => (
             <DropdownMenuItem
@@ -157,6 +194,6 @@ function MenuEntries({
           ))}
         </DropdownMenuSubContent>
       </DropdownMenuSub>
-    ),
-  );
+    );
+  });
 }

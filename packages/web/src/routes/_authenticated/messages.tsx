@@ -7,6 +7,7 @@ import { useEffect, useRef, useState } from "react";
 import {
   EmptyState,
   ErrorState,
+  InlineError,
   SkeletonRows,
 } from "@/components/page/ListStates";
 import { ListSearch, ListToolbar } from "@/components/page/ListToolbar";
@@ -212,6 +213,11 @@ function MessagesPage() {
       </ListToolbar>
       {agents.isError || scopes.isError ? (
         <ErrorState
+          variant={
+            agents.data !== undefined && scopes.data !== undefined
+              ? "inline"
+              : "section"
+          }
           message={<Trans>The filters could not be loaded.</Trans>}
           onRetry={() => {
             void agents.refetch();
@@ -223,7 +229,7 @@ function MessagesPage() {
       log.isError &&
       log.data !== undefined &&
       !log.isFetchNextPageError ? (
-        <ErrorState
+        <InlineError
           message={<Trans>The messages could not be refreshed.</Trans>}
           onRetry={() => {
             void log.refetch();
@@ -290,7 +296,7 @@ function MessagesPage() {
         </ol>
       )}
       {log.isFetchNextPageError ? (
-        <ErrorState
+        <InlineError
           message={<Trans>Older messages could not be loaded.</Trans>}
           onRetry={() => {
             void log.fetchNextPage();
