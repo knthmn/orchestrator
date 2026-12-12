@@ -72,6 +72,7 @@ export function AgentChat({
   userId,
   archived = false,
   reviveAction,
+  toolbarStart,
   defaultLevel = "team",
 }: {
   agentId: string;
@@ -81,6 +82,7 @@ export function AgentChat({
   userId: string;
   archived?: boolean;
   reviveAction?: ReactNode;
+  toolbarStart?: ReactNode;
 }) {
   const { t } = useLingui();
   const chat = useDeskChat(agentId, userId);
@@ -231,9 +233,12 @@ export function AgentChat({
               "flex min-h-12 items-center justify-between gap-2 py-1.5",
             )}
           >
-            <h2 className="text-xs font-medium text-muted-foreground max-sm:sr-only">
-              <Trans>Conversation</Trans>
-            </h2>
+            <div className="flex min-w-0 items-center gap-2">
+              <h2 className="text-xs font-medium text-muted-foreground max-sm:sr-only">
+                <Trans>Conversation</Trans>
+              </h2>
+              {toolbarStart}
+            </div>
             <ViewLevelSwitch
               level={view.level}
               chosen={view.chosen}

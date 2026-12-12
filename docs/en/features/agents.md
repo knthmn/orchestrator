@@ -51,7 +51,7 @@ The app opens on Agents. The table refreshes every 5 seconds and shows 25 agents
 
 ## Chat
 
-- **Header:** avatar, name, address and state, followed by the role. Facts show the linked scope, manager/default markers, model pool, machine state and memory, and relative last-run time. On short screens, Details opens the full role and facts in a side panel. Edit, reset, archive and revive remain in the actions menu.
+- **Header:** avatar, name, address and state, followed by the role. Facts show the linked scope, manager/default markers, model pool, machine state and memory, and relative last-run time. On narrow or short screens, Details opens the full role and facts in a side panel. Edit, reset, archive and revive remain in the actions menu.
 - **Sender metadata:** the sender's display name and relative time stay compact. Focus or hover reveals the full name and exact time.
 - **Composer:** click its background to focus the message field. Attach, send, queue and Stop keep their own actions.
 

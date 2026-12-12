@@ -9,7 +9,7 @@ import {
   RotateCcwIcon,
   WorkflowIcon,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import { AgentChat } from "@/components/agent-chat/AgentChat";
 import { AttentionBanner } from "@/components/agent-chat/AttentionBanner";
@@ -202,6 +202,7 @@ export function AgentPage({
     (item) => item.status === "working",
   ).length;
   const subagentCount = subagents.length;
+  const hasSubagentCount = subagentsQuery.data !== undefined;
 
   const facts = (
     <>
@@ -297,7 +298,7 @@ export function AgentPage({
               description={
                 agent.role === "" ? undefined : (
                   <span
-                    className="line-clamp-2 [@media(max-height:700px)]:hidden"
+                    className="hidden @min-[40rem]/workspace:[@media(min-height:701px)]:line-clamp-2"
                     title={agent.role}
                   >
                     {agent.role}
@@ -319,7 +320,7 @@ export function AgentPage({
                   size="sm"
                   className="@min-[56rem]/workspace:hidden pointer-coarse:h-11"
                   aria-label={
-                    listFailed
+                    !hasSubagentCount
                       ? t`Subagents`
                       : workingCount > 0
                         ? t`Subagents: ${subagentCount}, ${workingCount} working`
@@ -332,9 +333,9 @@ export function AgentPage({
               <span className="max-sm:sr-only">
                 <Trans>Subagents</Trans>
               </span>
-              {listFailed ? null : (
-                <span className="tabular-nums">{subagentCount}</span>
-              )}
+              <span className="min-w-2.5 tabular-nums">
+                {hasSubagentCount ? subagentCount : null}
+              </span>
               {workingCount > 0 ? (
                 <span
                   aria-hidden
@@ -355,38 +356,9 @@ export function AgentPage({
               </div>
             </SheetContent>
           </Sheet>
-          <Sheet>
-            <SheetTrigger
-              render={
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="hidden pointer-coarse:h-11 [@media(max-height:700px)]:inline-flex"
-                  aria-label={t`Agent details`}
-                />
-              }
-            >
-              <Trans>Details</Trans>
-            </SheetTrigger>
-            <SheetContent className="w-full gap-2 sm:max-w-sm">
-              <SheetHeader>
-                <SheetTitle>
-                  <Trans>Agent details</Trans>
-                </SheetTitle>
-                <SheetDescription className="[overflow-wrap:anywhere]">
-                  {agent.name}
-                </SheetDescription>
-              </SheetHeader>
-              <DialogBody className="min-h-0 flex-1 space-y-4 px-4 pb-4">
-                {agent.role === "" ? null : (
-                  <Facts>
-                    <Fact label={t`Role`}>{agent.role}</Fact>
-                  </Facts>
-                )}
-                {facts}
-              </DialogBody>
-            </SheetContent>
-          </Sheet>
+          {subagent === undefined ? null : (
+            <AgentDetails agent={agent} facts={facts} />
+          )}
           <ActionsMenu label={t`Agent actions`}>
             {archived ? (
               <>
@@ -450,7 +422,9 @@ export function AgentPage({
         </div>
         <div className="space-y-4 px-4 pb-4 md:px-6">
           {archived ? null : <AttentionBanner agentId={agent.id} />}
-          <div className="[@media(max-height:700px)]:hidden">{facts}</div>
+          <div className="hidden @min-[40rem]/workspace:[@media(min-height:701px)]:block">
+            {facts}
+          </div>
         </div>
         <p role="status" className="sr-only">
           {changed?.state === "archived" ? (
@@ -482,6 +456,11 @@ export function AgentPage({
             inert={subagent !== undefined}
           >
             <AgentChat
+              toolbarStart={
+                subagent === undefined ? (
+                  <AgentDetails agent={agent} facts={facts} />
+                ) : undefined
+              }
               key={agent.id}
               agentId={agent.id}
               agentName={agent.name}
@@ -522,7 +501,7 @@ export function AgentPage({
           <div className="px-5 pt-4 pb-2">
             <h2 id="agent-subagents-heading" className="text-sm font-semibold">
               <Trans>Subagents</Trans>{" "}
-              {listFailed ? null : (
+              {!hasSubagentCount ? null : (
                 <span className="font-normal text-muted-foreground tabular-nums">
                   {subagentCount}
                 </span>
@@ -593,5 +572,43 @@ export function AgentPage({
         </AlertDialogContent>
       </AlertDialog>
     </div>
+  );
+}
+
+function AgentDetails({ agent, facts }: { agent: AgentDto; facts: ReactNode }) {
+  const { t } = useLingui();
+  return (
+    <Sheet>
+      <SheetTrigger
+        render={
+          <Button
+            variant="outline"
+            size="sm"
+            className="pointer-coarse:h-11 @min-[40rem]/workspace:[@media(min-height:701px)]:hidden"
+            aria-label={t`Agent details`}
+          />
+        }
+      >
+        <Trans>Details</Trans>
+      </SheetTrigger>
+      <SheetContent className="w-full gap-2 sm:max-w-sm">
+        <SheetHeader>
+          <SheetTitle>
+            <Trans>Agent details</Trans>
+          </SheetTitle>
+          <SheetDescription className="[overflow-wrap:anywhere]">
+            {agent.name}
+          </SheetDescription>
+        </SheetHeader>
+        <DialogBody className="min-h-0 flex-1 space-y-4 px-4 pb-4">
+          {agent.role === "" ? null : (
+            <Facts>
+              <Fact label={t`Role`}>{agent.role}</Fact>
+            </Facts>
+          )}
+          {facts}
+        </DialogBody>
+      </SheetContent>
+    </Sheet>
   );
 }

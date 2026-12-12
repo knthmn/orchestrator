@@ -1,4 +1,4 @@
-import test from "@playwright/test";
+import test, { type Page } from "@playwright/test";
 
 import {
   ATTENTION_REASON_MAX_LENGTH,
@@ -15,6 +15,11 @@ import { send, signIn, useEndpointAsDefaultPool } from "./helpers/chat";
 
 const expect = test.expect;
 const NAME = "Workspace coordinator";
+const LONG_NAME = "ReleaseCoordinator".repeat(4).slice(0, 60);
+const LONG_ROLE =
+  "Coordinates the release checks and records the remaining decisions for the team. "
+    .repeat(2)
+    .slice(0, 100);
 const ATTENTION = (
   "A release decision is needed. " +
   "Confirm the remaining checks before proceeding. ".repeat(30)
@@ -24,6 +29,15 @@ async function* hold(text: string, releases: (() => void)[]) {
   yield text;
   await new Promise<void>((resolve) => {
     releases.push(resolve);
+  });
+}
+
+async function overrideAttentionReason(page: Page, reason: string) {
+  await page.route("**/api/rpc/desks/agentAttention**", async (route) => {
+    const response = await route.fetch();
+    const body = (await response.json()) as { json: { reason: string } };
+    body.json.reason = reason;
+    await route.fulfill({ response, json: body });
   });
 }
 
@@ -138,6 +152,19 @@ test.describe("Agent workspace @desktop", () => {
       content:
         '[aria-label="Open TanStack Devtools"] { display: none !important; }',
     });
+    await expect(
+      page.getByText("Loading attention status", { exact: true }),
+    ).toHaveCount(0);
+    await expect(
+      page
+        .getByRole("region", { name: "Agent details" })
+        .getByText("Never", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      page.getByText("Code sent successfully. Please check your email.", {
+        exact: true,
+      }),
+    ).toHaveCount(0);
     const messages = page.getByRole("region", {
       name: "Messages",
       exact: true,
@@ -212,6 +239,37 @@ test.describe("Agent workspace @desktop", () => {
         path: testInfo.outputPath(`workspace-${String(width)}.png`),
       });
     }
+    await page.setViewportSize({ width: 768, height: 844 });
+    await page.getByRole("button", { name: /^Subagents:/ }).click();
+    const subagents = page.getByRole("dialog", {
+      name: "Subagents",
+      exact: true,
+    });
+    await subagents.getByRole("link", { name: /^review-api/ }).click();
+    await expect(
+      page.getByRole("heading", { name: "review-api" }),
+    ).toBeVisible();
+    const detailsControl = page.getByRole("button", {
+      name: "Agent details",
+      exact: true,
+    });
+    await expect(detailsControl).toBeVisible();
+    await detailsControl.click();
+    const details = page.getByRole("dialog", {
+      name: "Agent details",
+      exact: true,
+    });
+    await expect(
+      details.getByRole("link", { name: "Organization" }),
+    ).toBeVisible();
+    await expect(details.getByText("Machine", { exact: true })).toBeVisible();
+    await expect(details).toHaveCSS("opacity", "1");
+    await page.screenshot({
+      path: testInfo.outputPath("subagent-details-768.png"),
+    });
+    await details.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(detailsControl).toBeFocused();
+    await page.getByRole("link", { name: "Return to main agent" }).click();
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.screenshot({ path: testInfo.outputPath("populated-1440.png") });
     await page
@@ -231,18 +289,10 @@ test.describe("Agent workspace @desktop", () => {
       .click();
     await page.getByRole("button", { name: "Create agent" }).click();
     const attentionDialog = page.getByRole("dialog");
-    await attentionDialog
-      .getByLabel("Name")
-      .fill("ReleaseCoordinator".repeat(3));
-    await attentionDialog
-      .getByLabel("Role")
-      .fill(
-        "Coordinates the release checks and records the remaining decisions for the team",
-      );
+    await attentionDialog.getByLabel("Name").fill(LONG_NAME);
+    await attentionDialog.getByLabel("Role").fill(LONG_ROLE);
     await attentionDialog.getByRole("button", { name: "Create agent" }).click();
-    await expect(
-      page.getByRole("heading", { name: "ReleaseCoordinator".repeat(3) }),
-    ).toBeVisible();
+    await expect(page.getByRole("heading", { name: LONG_NAME })).toBeVisible();
     await send(page, "Flag the release decision");
     await expect
       .poll(
@@ -256,6 +306,59 @@ test.describe("Agent workspace @desktop", () => {
     await expect(
       page.getByRole("status", { name: "Attention status" }),
     ).toContainText(ATTENTION, { timeout: ATTENTION_REFRESH_MS * 3 });
+    const medium = await browser.newContext({
+      viewport: { width: 768, height: 800 },
+      storageState: await page.context().storageState(),
+    });
+    try {
+      const constrained = await medium.newPage();
+      await overrideAttentionReason(constrained, ATTENTION.slice(0, 130));
+      await constrained.goto(page.url());
+      await expect(
+        constrained.getByRole("heading", { name: LONG_NAME }),
+      ).toBeVisible();
+      const header = constrained.getByRole("region", { name: "Agent details" });
+      await expect(header.getByText("Machine", { exact: true })).toBeHidden();
+      const control = constrained.getByRole("button", {
+        name: "Agent details",
+        exact: true,
+      });
+      await expect(control).toBeVisible();
+      await constrained.addStyleTag({
+        content:
+          '[aria-label="Open TanStack Devtools"] { display: none !important; }',
+      });
+      const dimensions = await constrained.evaluate(() => ({
+        width: document.documentElement.clientWidth,
+        content: document.documentElement.scrollWidth,
+        log:
+          document.querySelector("[data-slot=message-scroller-viewport]")
+            ?.clientHeight ?? 0,
+      }));
+      expect(dimensions.content).toBeLessThanOrEqual(dimensions.width);
+      expect(dimensions.log).toBeGreaterThan(160);
+      await constrained.screenshot({
+        path: testInfo.outputPath("constrained-long-header-768.png"),
+      });
+      await control.click();
+      const details = constrained.getByRole("dialog", {
+        name: "Agent details",
+        exact: true,
+      });
+      await expect(details.getByText(LONG_ROLE)).toBeVisible();
+      await expect(details.getByText("Machine", { exact: true })).toBeVisible();
+      await expect(
+        details.getByText("Last run", { exact: true }),
+      ).toBeVisible();
+      await expect(details).toHaveCSS("opacity", "1");
+      await constrained.screenshot({
+        path: testInfo.outputPath("constrained-long-details-768.png"),
+      });
+      await details.getByRole("button", { name: "Close", exact: true }).click();
+      await expect(control).toBeFocused();
+    } finally {
+      await medium.close();
+    }
     const touch = await browser.newContext({
       viewport: { width: 390, height: 600 },
       isMobile: true,
@@ -330,11 +433,7 @@ test.describe("Agent workspace @desktop", () => {
         name: "Agent details",
         exact: true,
       });
-      await expect(
-        details.getByText(
-          "Coordinates the release checks and records the remaining decisions for the team",
-        ),
-      ).toBeVisible();
+      await expect(details.getByText(LONG_ROLE)).toBeVisible();
       await expect(
         details.getByRole("link", { name: "Organization" }),
       ).toBeVisible();
@@ -353,12 +452,7 @@ test.describe("Agent workspace @desktop", () => {
           (_, index) => `check${String(index)}();`,
         ).join("\n") +
         "\n```";
-      await mobile.route("**/api/rpc/desks/agentAttention**", async (route) => {
-        const response = await route.fetch();
-        const body = (await response.json()) as { json: { reason: string } };
-        body.json.reason = codeReason;
-        await route.fulfill({ response, json: body });
-      });
+      await overrideAttentionReason(mobile, codeReason);
       await mobile.reload();
       await mobile.addStyleTag({
         content:

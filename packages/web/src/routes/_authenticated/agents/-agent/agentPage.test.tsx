@@ -558,6 +558,15 @@ describe("AgentPage", () => {
       screen.getByLabelText("Your message").closest("[inert]"),
     ).not.toBeNull();
     expect(screen.getByRole("button", { name: "Stop subagent" })).toBeVisible();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Agent details" }));
+    const details = screen.getByRole("dialog", { name: "Agent details" });
+    expect(
+      within(details).getByRole("link", { name: "Organization" }),
+    ).toBeVisible();
+    expect(within(details).getByText("Machine")).toBeVisible();
+    await user.click(within(details).getByRole("button", { name: "Close" }));
+    expect(screen.getByRole("button", { name: "Agent details" })).toHaveFocus();
   });
 
   it("focuses the conversation when the transcript closes", async () => {
@@ -586,7 +595,7 @@ describe("AgentPage", () => {
     const panel = await screen.findByRole("complementary", {
       name: "Subagents",
     });
-    expect(within(panel).getByRole("alert")).toHaveTextContent(
+    expect(await within(panel).findByRole("alert")).toHaveTextContent(
       "The subagents could not be loaded.",
     );
     fake.client.desks.subagents.mockResolvedValue({ subagents: [] });

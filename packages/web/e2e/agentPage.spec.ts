@@ -153,11 +153,28 @@ test.describe("Agent page", () => {
     expect(dimensions.messages).toBeGreaterThan(150);
     await page.getByRole("button", { name: "Show full reason" }).click();
     const details = page.getByRole("region", { name: "Agent details" });
-    await details.getByRole("link").first().focus();
+    await page.getByRole("button", { name: "Collapse reason" }).focus();
     await page.keyboard.press("PageDown");
     await expect
       .poll(() => details.evaluate((element) => element.scrollTop))
       .toBeGreaterThan(0);
+    await page
+      .getByRole("button", { name: "Agent details", exact: true })
+      .click();
+    const fullDetails = page.getByRole("dialog", {
+      name: "Agent details",
+      exact: true,
+    });
+    await expect(
+      fullDetails.getByRole("link", { name: "Organization" }),
+    ).toBeVisible();
+    await expect(
+      fullDetails.getByText("Machine", { exact: true }),
+    ).toBeVisible();
+    await fullDetails
+      .getByRole("button", { name: "Close", exact: true })
+      .click();
+    await expect(page.getByLabel("Your message")).toBeVisible();
   });
 
   test("keeps the header and composer in place and scrolls the conversation on its own", async ({
