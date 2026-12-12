@@ -1,7 +1,7 @@
 import { randomInt, randomUUID } from "node:crypto";
 
 import { getSupportedThinkingLevels, type Models } from "@earendil-works/pi-ai";
-import { and, asc, count, eq, sql } from "drizzle-orm";
+import { and, asc, count, eq, gt, inArray, lt, sql } from "drizzle-orm";
 import { err, ok, type Result } from "neverthrow";
 
 import { ModelConnectionKind } from "@/definitions/modelConnection.defn";
@@ -18,10 +18,11 @@ import { agentTable } from "@/server/database/agent.schema";
 import { violatedConstraint } from "@/server/database/database";
 import {
   modelConnectionTable,
+  modelConnectionActivityTable,
   modelPoolPickTable,
   modelPoolTable,
 } from "@/server/database/models.schema";
-import { chooseByUtilization } from "@/server/models/poolChoice";
+import { chooseByLottery } from "@/server/models/poolLottery";
 import {
   type PoolCandidate,
   type PoolConnection,
@@ -51,7 +52,11 @@ export type ModelPoolRemoveError =
   | { type: "POOL_IS_DEFAULT" }
   | { type: "POOL_IN_USE"; data: { agents: number } };
 
+const ACTIVITY_WINDOW_MS = 3_600_000;
+
 export class ModelPoolsService {
+  #activityOwners = new Map<string, { owner: string }>();
+  #lastActivityCleanup = 0;
   #set: PoolSet = { pools: new Map(), connections: [] };
   #loaded: Promise<void> | undefined;
   #models: Models | undefined;
@@ -79,8 +84,65 @@ export class ModelPoolsService {
         set: (sessionKey, pick) => this.#savePick(sessionKey, pick),
       },
       (candidates) => this.#choose(candidates),
+      (candidate, sessionKey) => this.#recordActivity(candidate, sessionKey),
     );
     return this.#models;
+  }
+
+  bindActivityOwner(providerSessionId: string, owner: string): () => void {
+    const binding = { owner };
+    this.#activityOwners.set(providerSessionId, binding);
+    return () => {
+      if (this.#activityOwners.get(providerSessionId) === binding) {
+        this.#activityOwners.delete(providerSessionId);
+      }
+    };
+  }
+
+  async #recordActivity(
+    candidate: PoolCandidate,
+    sessionKey: string,
+  ): Promise<void> {
+    const now = new Date();
+    const binding = this.#activityOwners.get(sessionKey);
+    const activityKey =
+      binding === undefined
+        ? `conversation:${sessionKey}`
+        : `agent:${binding.owner}`;
+    try {
+      await this.deps.database
+        .insert(modelConnectionActivityTable)
+        .values({
+          connectionId: candidate.connectionId,
+          sessionKey: activityKey,
+          lastRequestedAt: now,
+        })
+        .onConflictDoUpdate({
+          target: [
+            modelConnectionActivityTable.connectionId,
+            modelConnectionActivityTable.sessionKey,
+          ],
+          set: {
+            lastRequestedAt: sql`greatest(${modelConnectionActivityTable.lastRequestedAt}, ${now})`,
+          },
+        });
+      if (now.getTime() - this.#lastActivityCleanup >= 60_000) {
+        this.#lastActivityCleanup = now.getTime();
+        await this.deps.database
+          .delete(modelConnectionActivityTable)
+          .where(
+            lt(
+              modelConnectionActivityTable.lastRequestedAt,
+              new Date(now.getTime() - ACTIVITY_WINDOW_MS),
+            ),
+          );
+      }
+    } catch (error) {
+      this.deps.logger.warn(
+        { err: error },
+        "Recent model connection activity could not be recorded",
+      );
+    }
   }
 
   reload(): Promise<void> {
@@ -328,17 +390,59 @@ export class ModelPoolsService {
   }
 
   async #choose(candidates: readonly PoolCandidate[]): Promise<PoolCandidate> {
-    const connections = [
-      ...new Set(candidates.map((candidate) => candidate.connectionId)),
-    ];
-    const quotas = new Map(
-      await Promise.all(
-        connections.map(
+    const now = Date.now();
+    const ids = [...new Set(candidates.map((item) => item.connectionId))];
+    const [connections, counts, quotas] = await Promise.all([
+      this.deps.database
+        .select({
+          id: modelConnectionTable.id,
+          weight: modelConnectionTable.capacityWeight,
+        })
+        .from(modelConnectionTable)
+        .where(inArray(modelConnectionTable.id, ids)),
+      this.deps.database
+        .select({
+          id: modelConnectionActivityTable.connectionId,
+          count: count(),
+        })
+        .from(modelConnectionActivityTable)
+        .where(
+          and(
+            inArray(modelConnectionActivityTable.connectionId, ids),
+            gt(
+              modelConnectionActivityTable.lastRequestedAt,
+              new Date(now - ACTIVITY_WINDOW_MS),
+            ),
+          ),
+        )
+        .groupBy(modelConnectionActivityTable.connectionId),
+      Promise.all(
+        ids.map(
           async (id) => [id, await this.deps.modelQuota.planQuota(id)] as const,
         ),
       ),
+    ]);
+    const activity = new Map(counts.map((row) => [row.id, row.count]));
+    const quotaFor = new Map(quotas);
+    return chooseByLottery(
+      candidates,
+      new Map(
+        connections.map((connection) => {
+          const quota = quotaFor.get(connection.id);
+          return [
+            connection.id,
+            {
+              supportedPlan: quota !== undefined,
+              snapshot: quota?.snapshot,
+              weight: connection.weight,
+              recentRequesterCount: activity.get(connection.id) ?? 0,
+            },
+          ];
+        }),
+      ),
+      () => randomInt(0x1_0000_0000) / 0x1_0000_0000,
+      now,
     );
-    return chooseByUtilization(candidates, quotas, randomInt, Date.now());
   }
 
   async #pick(sessionKey: string): Promise<PoolPick | undefined> {

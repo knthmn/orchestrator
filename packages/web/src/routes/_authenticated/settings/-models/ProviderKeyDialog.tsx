@@ -2,7 +2,8 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { isDefinedError } from "@orpc/client";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useForm, useFormState } from "react-hook-form";
+import { useId } from "react";
+import { Controller, useForm, useFormState } from "react-hook-form";
 import * as z from "zod";
 
 import { Button } from "@/components/ui/button";
@@ -14,11 +15,19 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import {
+  Field,
+  FieldDescription,
+  FieldError,
+  FieldLabel,
+} from "@/components/ui/field";
 import { InputFormField } from "@/components/ui/form-fields";
+import { Input } from "@/components/ui/input";
 import {
   CONNECTION_NAME_MAX_LENGTH,
   type ModelConnectionDto,
   ModelConnectionName,
+  ModelConnectionCapacityWeight,
   ProviderKey,
   type ProviderKeyConnectionKind,
 } from "@/definitions/modelConnection.defn";
@@ -33,6 +42,12 @@ function keyForm(editing: boolean) {
     name: z
       .string()
       .refine((value) => ModelConnectionName.safeParse(value).success),
+    capacityWeight: z
+      .string()
+      .refine(
+        (value) =>
+          ModelConnectionCapacityWeight.safeParse(Number(value)).success,
+      ),
     key: z
       .string()
       .refine((value) =>
@@ -57,10 +72,17 @@ export function ProviderKeyDialog({
   const editing = connection !== undefined;
   const keyStored = connection?.status === "keyStored";
 
+  const capacityId = useId();
+  const capacityHintId = useId();
+  const capacityErrorId = useId();
+
   const form = useForm<KeyFormValues>({
     resolver: zodResolver(keyForm(editing), {
       error: (issue) => {
         const max = CONNECTION_NAME_MAX_LENGTH;
+        if (issue.path?.[0] === "capacityWeight") {
+          return t`Enter a capacity weight greater than 0.`;
+        }
         if (issue.path?.[0] === "name") {
           return t`Enter a name of 1 to ${max} characters.`;
         }
@@ -70,7 +92,11 @@ export function ProviderKeyDialog({
           : t`Enter a shorter API key.`;
       },
     }),
-    defaultValues: { name: connection?.name ?? "", key: "" },
+    defaultValues: {
+      name: connection?.name ?? "",
+      key: "",
+      capacityWeight: String(connection?.capacityWeight ?? 1),
+    },
   });
   const { isDirty } = useFormState({ control: form.control });
 
@@ -143,6 +169,7 @@ export function ProviderKeyDialog({
                 ...(connection === undefined ? {} : { id: connection.id }),
                 kind,
                 name: values.name.trim(),
+                capacityWeight: Number(values.capacityWeight),
                 ...(key === "" ? {} : { key }),
               });
             })(event);
@@ -153,6 +180,43 @@ export function ProviderKeyDialog({
             name="name"
             label={t`Name`}
             autoComplete="off"
+          />
+          <Controller
+            control={form.control}
+            name="capacityWeight"
+            render={({ field, fieldState }) => (
+              <Field data-invalid={fieldState.invalid}>
+                <FieldLabel htmlFor={capacityId}>
+                  <Trans>Capacity weight</Trans>
+                </FieldLabel>
+                <Input
+                  {...field}
+                  id={capacityId}
+                  type="number"
+                  step="any"
+                  inputMode="decimal"
+                  aria-invalid={fieldState.invalid}
+                  aria-describedby={[
+                    capacityHintId,
+                    fieldState.invalid ? capacityErrorId : null,
+                  ]
+                    .filter(Boolean)
+                    .join(" ")}
+                />
+                <FieldDescription id={capacityHintId}>
+                  <Trans>
+                    Relative capacity for model selection, not a quota or hard
+                    cap.
+                  </Trans>
+                </FieldDescription>
+                {fieldState.invalid ? (
+                  <FieldError
+                    id={capacityErrorId}
+                    errors={[fieldState.error]}
+                  />
+                ) : null}
+              </Field>
+            )}
           />
           <InputFormField
             control={form.control}

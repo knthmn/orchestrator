@@ -159,6 +159,7 @@ export class ModelProvidersService {
         id: row.id,
         kind: kind.data,
         name: row.name,
+        capacityWeight: row.capacityWeight,
         status: status(kind.data, type, isUnreadable),
         credential: authMethod(type),
         endpoint:
@@ -221,6 +222,7 @@ export class ModelProvidersService {
           id,
           kind: "endpoint",
           name: input.name,
+          capacityWeight: input.capacityWeight ?? 1,
           baseUrl: input.baseUrl,
           models: input.models,
         });
@@ -229,6 +231,9 @@ export class ModelProvidersService {
           .update(modelConnectionTable)
           .set({
             name: input.name,
+            ...(input.capacityWeight === undefined
+              ? {}
+              : { capacityWeight: input.capacityWeight }),
             baseUrl: input.baseUrl,
             models: input.models,
             updatedAt: new Date(),
@@ -286,13 +291,22 @@ export class ModelProvidersService {
         if ((await countKind(tx, input.kind)) >= CONNECTIONS_PER_KIND_MAX) {
           return err({ type: "TOO_MANY_CONNECTIONS" });
         }
-        await tx
-          .insert(modelConnectionTable)
-          .values({ id, kind: input.kind, name: input.name });
+        await tx.insert(modelConnectionTable).values({
+          id,
+          kind: input.kind,
+          name: input.name,
+          capacityWeight: input.capacityWeight ?? 1,
+        });
       } else {
         await tx
           .update(modelConnectionTable)
-          .set({ name: input.name, updatedAt: new Date() })
+          .set({
+            name: input.name,
+            ...(input.capacityWeight === undefined
+              ? {}
+              : { capacityWeight: input.capacityWeight }),
+            updatedAt: new Date(),
+          })
           .where(eq(modelConnectionTable.id, id));
       }
       if (input.key !== undefined) {
@@ -314,7 +328,13 @@ export class ModelProvidersService {
       }
       const updated = await tx
         .update(modelConnectionTable)
-        .set({ name: input.name, updatedAt: new Date() })
+        .set({
+          name: input.name,
+          ...(input.capacityWeight === undefined
+            ? {}
+            : { capacityWeight: input.capacityWeight }),
+          updatedAt: new Date(),
+        })
         .where(eq(modelConnectionTable.id, input.id))
         .returning({ id: modelConnectionTable.id });
       return updated.length === 0

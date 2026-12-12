@@ -158,6 +158,7 @@ export function withPools(
   poolSet: () => PoolSet,
   picks: PoolPicks,
   choose: (candidates: readonly PoolCandidate[]) => Promise<PoolCandidate>,
+  onRequest?: (candidate: PoolCandidate, sessionKey: string) => Promise<void>,
 ): Models {
   function candidatesOf(
     poolId: string,
@@ -274,11 +275,17 @@ export function withPools(
           });
           return;
         }
+        const activitySession = options?.signal?.aborted
+          ? undefined
+          : options?.sessionId;
         const inner = models.streamSimple(
           resolved.candidate.model,
           context,
           entryOptions(options, resolved.candidate),
         );
+        if (activitySession !== undefined) {
+          await onRequest?.(resolved.candidate, activitySession);
+        }
         for await (const event of inner) out.push(event);
         out.end(await inner.result());
       } catch (error) {

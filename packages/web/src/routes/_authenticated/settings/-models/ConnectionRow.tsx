@@ -33,6 +33,14 @@ export function ConnectionRow({
 }) {
   const { t, i18n } = useLingui();
   const name = connection.name;
+  const weight = new Intl.NumberFormat(i18n.locale, {
+    maximumSignificantDigits: 21,
+    notation:
+      connection.capacityWeight < 0.001 ||
+      connection.capacityWeight >= 1_000_000
+        ? "scientific"
+        : "standard",
+  }).format(connection.capacityWeight);
 
   return (
     <li className="flex items-start justify-between gap-4 py-3">
@@ -42,6 +50,9 @@ export function ConnectionRow({
           {kindLabel(i18n, connection.kind)}
           {" · "}
           <StatusText connection={connection} />
+        </p>
+        <p className="text-xs text-muted-foreground tabular-nums">
+          <Trans>Capacity weight {weight}</Trans>
         </p>
         {quota === undefined ? null : (
           <ConnectionQuota quota={quota} now={now} />

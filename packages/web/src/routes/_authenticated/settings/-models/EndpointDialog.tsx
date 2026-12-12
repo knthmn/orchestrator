@@ -33,6 +33,7 @@ import {
   FieldSet,
 } from "@/components/ui/field";
 import { InputFormField } from "@/components/ui/form-fields";
+import { Input } from "@/components/ui/input";
 import {
   CONNECTION_NAME_MAX_LENGTH,
   ENDPOINT_CONTEXT_WINDOW_MAX,
@@ -47,6 +48,7 @@ import {
   EndpointKey,
   type ModelConnectionDto,
   ModelConnectionName,
+  ModelConnectionCapacityWeight,
 } from "@/definitions/modelConnection.defn";
 import { orpc } from "@/lib/orpc";
 
@@ -73,6 +75,11 @@ const ModelRow = z.object({
 });
 
 const EndpointForm = z.object({
+  capacityWeight: z
+    .string()
+    .refine(
+      (value) => ModelConnectionCapacityWeight.safeParse(Number(value)).success,
+    ),
   name: z
     .string()
     .refine((value) => ModelConnectionName.safeParse(value).success),
@@ -161,6 +168,10 @@ export function EndpointDialog({
   const placeholderKey = ENDPOINT_KEYLESS_API_KEY;
   const addModelRef = useRef<HTMLButtonElement>(null);
 
+  const capacityId = useId();
+  const capacityHintId = useId();
+  const capacityErrorId = useId();
+
   const form = useForm<EndpointFormValues>({
     resolver: zodResolver(EndpointForm, {
       error: (issue) => {
@@ -170,6 +181,9 @@ export function EndpointDialog({
             ? (issue.params as { problem?: string } | undefined)?.problem
             : undefined;
         const max = CONNECTION_NAME_MAX_LENGTH;
+        if (field === "capacityWeight") {
+          return t`Enter a capacity weight greater than 0.`;
+        }
         if (field === "name") {
           return t`Enter a name of 1 to ${max} characters.`;
         }
@@ -200,6 +214,7 @@ export function EndpointDialog({
     }),
     defaultValues: {
       name: connection?.name ?? "",
+      capacityWeight: String(connection?.capacityWeight ?? 1),
       baseUrl: connection?.endpoint?.baseUrl ?? "",
       key: "",
       clearKey: false,
@@ -305,7 +320,11 @@ export function EndpointDialog({
           noValidate
           onSubmit={(event) => {
             void form.handleSubmit((values) => {
-              save.mutate({ name: values.name.trim(), ...draft(values) });
+              save.mutate({
+                name: values.name.trim(),
+                capacityWeight: Number(values.capacityWeight),
+                ...draft(values),
+              });
             })(event);
           }}
         >
@@ -314,6 +333,43 @@ export function EndpointDialog({
             name="name"
             label={t`Name`}
             autoComplete="off"
+          />
+          <Controller
+            control={form.control}
+            name="capacityWeight"
+            render={({ field, fieldState }) => (
+              <Field data-invalid={fieldState.invalid}>
+                <FieldLabel htmlFor={capacityId}>
+                  <Trans>Capacity weight</Trans>
+                </FieldLabel>
+                <Input
+                  {...field}
+                  id={capacityId}
+                  type="number"
+                  step="any"
+                  inputMode="decimal"
+                  aria-invalid={fieldState.invalid}
+                  aria-describedby={[
+                    capacityHintId,
+                    fieldState.invalid ? capacityErrorId : null,
+                  ]
+                    .filter(Boolean)
+                    .join(" ")}
+                />
+                <FieldDescription id={capacityHintId}>
+                  <Trans>
+                    Relative capacity for model selection, not a quota or hard
+                    cap.
+                  </Trans>
+                </FieldDescription>
+                {fieldState.invalid ? (
+                  <FieldError
+                    id={capacityErrorId}
+                    errors={[fieldState.error]}
+                  />
+                ) : null}
+              </Field>
+            )}
           />
           <InputFormField
             control={form.control}

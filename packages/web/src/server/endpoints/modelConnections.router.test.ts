@@ -8,10 +8,13 @@ import {
   vi,
 } from "vite-plus/test";
 
-import type {
-  EndpointModel,
+import {
+  type EndpointModel,
   EndpointSaveInput,
-  SubscriptionSignInEvent,
+  ModelConnectionRenameInput,
+  ProviderKeySaveInput,
+  SubscriptionSignInInput,
+  type SubscriptionSignInEvent,
 } from "@/definitions/modelConnection.defn";
 import type { Cradle } from "@/server/cradle";
 import { modelConnectionsRouter as router } from "@/server/endpoints/modelConnections.router";
@@ -73,6 +76,93 @@ describe("modelConnections router, endpoints", () => {
     await other.close();
   });
 
+  it.each([
+    0,
+    -1,
+    Number.NaN,
+    Number.POSITIVE_INFINITY,
+    Number.NEGATIVE_INFINITY,
+  ])("rejects capacity weight %s on every write input", (capacityWeight) => {
+    expect(
+      EndpointSaveInput.safeParse({
+        name: "Endpoint",
+        baseUrl: endpoint.baseUrl,
+        models: [model],
+        capacityWeight,
+      }).success,
+    ).toBe(false);
+    expect(
+      ProviderKeySaveInput.safeParse({
+        name: "API",
+        kind: "google",
+        key: "synthetic-key",
+        capacityWeight,
+      }).success,
+    ).toBe(false);
+    expect(
+      SubscriptionSignInInput.safeParse({
+        mode: "create",
+        kind: "anthropic",
+        name: "OAuth",
+        capacityWeight,
+      }).success,
+    ).toBe(false);
+    expect(
+      ModelConnectionRenameInput.safeParse({
+        id: "conn-weight000000",
+        name: "Details",
+        capacityWeight,
+      }).success,
+    ).toBe(false);
+  });
+
+  it.each([
+    0,
+    -1,
+    Number.NaN,
+    Number.POSITIVE_INFINITY,
+    Number.NEGATIVE_INFINITY,
+  ])(
+    "rejects endpoint capacity %s at the API boundary",
+    async (capacityWeight) => {
+      await expect(
+        save({ name: "Rejected", baseUrl: endpoint.baseUrl, capacityWeight }),
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+      expect(
+        (await call(router.list, undefined, context())).connections,
+      ).toEqual([]);
+    },
+  );
+
+  it("persists decimal capacity through the API and preserves omitted edits", async () => {
+    const created = await save({
+      name: "Weighted",
+      baseUrl: endpoint.baseUrl,
+      capacityWeight: 1.75,
+    });
+    const connection = created.connections[0];
+    if (connection === undefined) throw new Error("missing connection");
+    expect(connection.capacityWeight).toBe(1.75);
+    const edited = await save({
+      id: connection.id,
+      name: "Renamed",
+      baseUrl: endpoint.baseUrl,
+    });
+    expect(edited.connections[0]?.capacityWeight).toBe(1.75);
+    const details = await call(
+      router.rename,
+      { id: connection.id, name: "Details", capacityWeight: 2.25 },
+      context(),
+    );
+    expect(details.connections[0]?.capacityWeight).toBe(2.25);
+    const omitted = await call(
+      router.rename,
+      { id: connection.id, name: "Name only" },
+      context(),
+    );
+    expect(omitted.connections[0]?.capacityWeight).toBe(2.25);
+  });
+
   it("saves an endpoint without a key and lists it", async () => {
     const { connections } = await save({
       name: "Local",
@@ -83,6 +173,7 @@ describe("modelConnections router, endpoints", () => {
       expect.objectContaining({
         kind: "endpoint",
         name: "Local",
+        capacityWeight: 1,
         status: "noKey",
         endpoint: { baseUrl: endpoint.baseUrl, models: [model] },
       }),

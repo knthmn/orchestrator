@@ -14,10 +14,12 @@ import {
 import type { Cradle } from "@/server/cradle";
 import {
   modelConnectionTable,
+  modelConnectionActivityTable,
   modelPoolPickTable,
   modelPoolTable,
 } from "@/server/database/models.schema";
 import { modelPoolsRouter as router } from "@/server/endpoints/modelPools.router";
+import * as poolLottery from "@/server/models/poolLottery";
 import { poolModel } from "@/server/models/pools";
 import { startFakeEndpoint } from "@/server/testFakeEndpoint";
 import { useTestDependencies } from "@/server/testUtils";
@@ -435,7 +437,7 @@ describe("modelPools router", () => {
     });
   });
 
-  it("uses cached utilization only for a new pick", async () => {
+  it("uses cached near-limit penalties only for a new pick", async () => {
     const one = await startFakeEndpoint({ answer: () => "one" });
     const two = await startFakeEndpoint({ answer: () => "two" });
     const { modelProviders, modelPools, modelQuota } = getContainer().cradle;
@@ -482,7 +484,7 @@ describe("modelPools router", () => {
         ],
       });
       const readings = new Map([
-        [firstId, { snapshot: snapshot(firstId, 0.8) }],
+        [firstId, { snapshot: snapshot(firstId, 0.95) }],
         [secondId, { snapshot: snapshot(secondId, 0.2) }],
       ]);
       planQuota.mockImplementation((id) => Promise.resolve(readings.get(id)));
@@ -591,6 +593,162 @@ describe("modelPools router", () => {
     } finally {
       await one.close();
       await two.close();
+    }
+  });
+
+  it("counts distinct recent requesters across root sessions and refreshes capacity for new choices", async () => {
+    const endpoints = await Promise.all(
+      ["busy", "calm", "key"].map((name) =>
+        startFakeEndpoint({ answer: () => name }),
+      ),
+    );
+    const { modelProviders, modelPools, modelQuota, database } =
+      getContainer().cradle;
+    const choose = vi.spyOn(poolLottery, "chooseByLottery");
+    const planQuota = vi.spyOn(modelQuota, "planQuota");
+    const releases: (() => void)[] = [];
+    try {
+      const ids = new Map<string, ModelConnectionId>();
+      for (const [index, name] of ["Busy", "Calm", "Key"].entries()) {
+        const endpoint = endpoints[index];
+        if (endpoint === undefined) throw new Error("Endpoint missing");
+        const saved = (
+          await modelProviders.saveEndpoint({
+            name,
+            baseUrl: endpoint.baseUrl,
+            models: [qwen],
+          })
+        )._unsafeUnwrap();
+        const id = saved.connections.find(
+          (connection) => connection.name === name,
+        )?.id;
+        if (id === undefined) throw new Error("Connection missing");
+        ids.set(name, id);
+      }
+      const busy = ids.get("Busy");
+      const calm = ids.get("Calm");
+      if (busy === undefined || calm === undefined)
+        throw new Error("Connections missing");
+      const weekly = (used: number): { snapshot: QuotaSnapshot } => ({
+        snapshot: {
+          account: "generic-account",
+          provider: "generic-provider",
+          observedAt: Date.now(),
+          source: "headers",
+          windows: [
+            {
+              id: "weekly",
+              observedAt: Date.now(),
+              source: "headers",
+              kind: "rolling",
+              durationMs: 7 * 86_400_000,
+              resetsAt: Date.now() + 3.5 * 86_400_000,
+              used,
+            },
+          ],
+        },
+      });
+      planQuota.mockImplementation((id) =>
+        Promise.resolve(
+          id === busy ? weekly(0.95) : id === calm ? weekly(0.1) : undefined,
+        ),
+      );
+      await create({
+        name: "Activity",
+        entries: [...ids.values()].map((connectionId) => ({
+          target: { kind: "connection", connectionId },
+          modelId: "qwen",
+          thinkingLevel: "off",
+        })),
+      });
+      const pool = await poolNamed("Activity");
+      const models = await modelPools.models();
+      const ref = poolModel(pool.id);
+      const model = models.getModel(ref.provider, ref.modelId);
+      if (model === undefined) throw new Error("Model missing");
+      const ask = (sessionId: string) =>
+        models.completeSimple(
+          model,
+          { messages: [{ role: "user", content: "Hi", timestamp: 0 }] },
+          { sessionId },
+        );
+      releases.push(
+        modelPools.bindActivityOwner("a", "shared-root"),
+        modelPools.bindActivityOwner("b", "shared-root"),
+      );
+      const staleRelease = modelPools.bindActivityOwner("c", "old-root");
+      releases.push(modelPools.bindActivityOwner("c", "new-root"));
+      staleRelease();
+      for (const key of ["first", "a", "b", "c", "d", "e"]) {
+        expect(await ask(key)).toMatchObject({
+          provider: calm,
+          stopReason: "stop",
+        });
+      }
+      const future = new Date(Date.now() + 60_000);
+      await database
+        .update(modelConnectionActivityTable)
+        .set({ lastRequestedAt: future })
+        .where(
+          eq(modelConnectionActivityTable.sessionKey, "conversation:first"),
+        );
+      planQuota.mockImplementation((id) =>
+        Promise.resolve(
+          id === busy ? weekly(0.1) : id === calm ? weekly(0.9) : undefined,
+        ),
+      );
+      expect(await ask("first")).toMatchObject({
+        provider: calm,
+        stopReason: "stop",
+      });
+      const rows = await database.select().from(modelConnectionActivityTable);
+      expect(rows).toHaveLength(5);
+      expect(
+        rows.filter((row) => row.sessionKey === "agent:shared-root"),
+      ).toHaveLength(1);
+      expect(
+        rows.filter((row) => row.sessionKey === "agent:new-root"),
+      ).toHaveLength(1);
+      expect(rows.some((row) => row.sessionKey === "agent:old-root")).toBe(
+        false,
+      );
+      expect(
+        rows
+          .find((row) => row.sessionKey === "conversation:first")
+          ?.lastRequestedAt.getTime(),
+      ).toBe(future.getTime());
+      expect(await ask("second")).toMatchObject({
+        provider: busy,
+        stopReason: "stop",
+      });
+      expect(
+        choose.mock.calls.at(-1)?.[1].get(calm)?.recentRequesterCount,
+      ).toBe(5);
+      await database
+        .update(modelConnectionActivityTable)
+        .set({ lastRequestedAt: new Date(Date.now() - 3_600_001) })
+        .where(eq(modelConnectionActivityTable.connectionId, calm));
+      await database
+        .update(modelConnectionTable)
+        .set({ capacityWeight: 2.5 })
+        .where(eq(modelConnectionTable.id, calm));
+      planQuota.mockImplementation(() => Promise.resolve(undefined));
+      expect(await ask("third")).toMatchObject({ stopReason: "stop" });
+      expect(choose.mock.calls.at(-1)?.[1].get(calm)).toMatchObject({
+        recentRequesterCount: 0,
+        weight: 2.5,
+      });
+      await modelProviders.remove(calm);
+      expect(
+        (await database.select().from(modelConnectionActivityTable)).filter(
+          (row) => row.connectionId === calm,
+        ),
+      ).toEqual([]);
+    } finally {
+      for (const release of releases) release();
+      choose.mockRestore();
+      planQuota.mockRestore();
+      await Promise.all(endpoints.map((endpoint) => endpoint.close()));
     }
   });
 });

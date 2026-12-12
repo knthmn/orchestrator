@@ -76,6 +76,188 @@ beforeEach(() => {
 });
 
 describe("SubscriptionDialog for new suppliers", () => {
+  it("validates capacity before creating an OAuth flow", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(
+      <SubscriptionDialog
+        kind="openai"
+        connectionId={undefined}
+        onClose={vi.fn()}
+      />,
+    );
+    await user.type(screen.getByLabelText("Name"), "Weighted");
+    const weight = screen.getByLabelText("Capacity weight");
+    expect(weight).toHaveValue(1);
+    await user.clear(weight);
+    await user.type(weight, "0");
+    expect(
+      screen.queryByText("Enter a capacity weight greater than 0."),
+    ).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
+    expect(
+      screen.getByText("Enter a capacity weight greater than 0."),
+    ).toBeInTheDocument();
+    expect(weight).toHaveFocus();
+    expect(weight).toHaveAccessibleDescription(
+      /Enter a capacity weight greater than 0/,
+    );
+    expect(api.signIn).not.toHaveBeenCalled();
+    api.signIn.mockImplementation(
+      async function* (): AsyncGenerator<SubscriptionSignInEvent> {
+        yield await Promise.resolve<SubscriptionSignInEvent>({
+          type: "failed",
+          reason: "failed",
+          detail: null,
+        });
+      },
+    );
+    await user.clear(weight);
+    await user.type(weight, "1.75");
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
+    await waitFor(() => {
+      expect(api.signIn).toHaveBeenCalled();
+    });
+    expect(api.signIn.mock.calls[0]?.[0]).toEqual({
+      mode: "create",
+      kind: "openai",
+      name: "Weighted",
+      capacityWeight: 1.75,
+    });
+  });
+
+  it("saves subscription name and capacity together without reauthenticating", async () => {
+    const user = userEvent.setup();
+    const connection: ModelConnectionDto = {
+      id: "conn-work00000000",
+      kind: "openai",
+      name: "Work",
+      capacityWeight: 2.5,
+      status: "signedIn",
+      credential: "oauth",
+      endpoint: null,
+      models: [],
+    };
+    const queryClient = newQueryClient();
+    api.list.mockResolvedValue(list([connection]));
+    queryClient.setQueryData(
+      orpc.modelConnections.list.queryKey(),
+      list([connection]),
+    );
+    api.rename.mockResolvedValue(
+      list([{ ...connection, name: "Team", capacityWeight: 3.75 }]),
+    );
+    renderWithProviders(
+      <SubscriptionDialog
+        kind="openai"
+        connectionId={connection.id}
+        onClose={vi.fn()}
+      />,
+      queryClient,
+    );
+    const weight = screen.getByLabelText("Capacity weight");
+    expect(weight).toHaveValue(2.5);
+    await user.clear(screen.getByLabelText("Name"));
+    await user.type(screen.getByLabelText("Name"), "Team");
+    await user.clear(weight);
+    await user.type(weight, "3.75");
+    await user.click(screen.getByRole("button", { name: /^Save$/ }));
+    expect(
+      await screen.findByText("Connection details saved."),
+    ).toBeInTheDocument();
+    expect(api.rename.mock.calls[0]?.[0]).toEqual({
+      id: connection.id,
+      name: "Team",
+      capacityWeight: 3.75,
+    });
+    expect(api.signIn).not.toHaveBeenCalled();
+    api.signIn.mockImplementation(
+      async function* (): AsyncGenerator<SubscriptionSignInEvent> {
+        yield await Promise.resolve<SubscriptionSignInEvent>({
+          type: "failed",
+          reason: "failed",
+          detail: null,
+        });
+      },
+    );
+    await user.clear(weight);
+    await user.type(weight, "9");
+    await user.click(screen.getByRole("button", { name: "Sign in again" }));
+    await waitFor(() => {
+      expect(api.signIn).toHaveBeenCalled();
+    });
+    expect(api.signIn.mock.calls[0]?.[0]).toEqual({
+      mode: "replace",
+      id: connection.id,
+    });
+  });
+
+  it("warns before discarding an unsaved subscription capacity", async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    renderWithProviders(
+      <SubscriptionDialog
+        kind="openai"
+        connectionId={undefined}
+        onClose={onClose}
+      />,
+    );
+    await user.clear(screen.getByLabelText("Capacity weight"));
+    await user.type(screen.getByLabelText("Capacity weight"), "2.5");
+    await user.keyboard("{Escape}");
+    expect(confirm).toHaveBeenCalledWith(
+      "Discard your changes to this connection?",
+    );
+    expect(onClose).not.toHaveBeenCalled();
+    confirm.mockRestore();
+  });
+
+  it("asks only to cancel an active sign-in when details are dirty", async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    let finish: (() => void) | undefined;
+    const finished = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    api.signIn.mockImplementation(
+      async function* (): AsyncGenerator<SubscriptionSignInEvent> {
+        yield { type: "started", flowId: "flow-active", kind: "openai" };
+        yield { type: "progress", message: "Waiting for authorization" };
+        await finished;
+      },
+    );
+    renderWithProviders(
+      <SubscriptionDialog
+        kind="openai"
+        connectionId={undefined}
+        onClose={onClose}
+      />,
+    );
+    try {
+      await user.type(screen.getByLabelText("Name"), "Weighted");
+      await user.clear(screen.getByLabelText("Capacity weight"));
+      await user.type(screen.getByLabelText("Capacity weight"), "2.5");
+      await user.click(screen.getByRole("button", { name: "Sign in" }));
+      expect(
+        await screen.findByText("Waiting for authorization"),
+      ).toBeInTheDocument();
+      await user.keyboard("{Escape}");
+      expect(confirm).toHaveBeenCalledTimes(1);
+      expect(confirm).toHaveBeenCalledWith("Cancel the sign-in?");
+      expect(onClose).not.toHaveBeenCalled();
+      confirm.mockClear();
+      confirm.mockReturnValue(true);
+      await user.keyboard("{Escape}");
+      expect(confirm).toHaveBeenCalledTimes(1);
+      expect(confirm).toHaveBeenCalledWith("Cancel the sign-in?");
+      expect(onClose).toHaveBeenCalledOnce();
+    } finally {
+      finish?.();
+      confirm.mockRestore();
+    }
+  });
+
   it("accepts a blank Copilot domain and shows the device code", async () => {
     const user = userEvent.setup();
     const writeText = vi
@@ -145,6 +327,7 @@ describe("SubscriptionDialog for new suppliers", () => {
     expect(await screen.findByText(/Signed in\./)).toBeInTheDocument();
     expect(screen.queryByText("ABCD-1234")).not.toBeInTheDocument();
     expect(api.signIn.mock.calls[0]?.[0]).toEqual({
+      capacityWeight: 1,
       mode: "create",
       kind: "github-copilot",
       name: "Copilot",
@@ -443,6 +626,7 @@ describe("SubscriptionDialog for new suppliers", () => {
     });
     expect(api.signIn).not.toHaveBeenCalled();
     expect(api.saveProviderKey.mock.calls[0]?.[0]).toEqual({
+      capacityWeight: 1,
       kind: "kimi-coding",
       name: "Kimi plan",
       key: "sk-kimi",
@@ -454,6 +638,7 @@ describe("SubscriptionDialog for new suppliers", () => {
       id: "conn-kimi00000000",
       kind: "kimi-coding",
       name: "Kimi",
+      capacityWeight: 1,
       status: "credentialUnreadable",
       credential: "apiKey",
       endpoint: null,
@@ -488,6 +673,7 @@ describe("SubscriptionDialog for new suppliers", () => {
       id: "conn-kimi00000000",
       kind: "kimi-coding",
       name: "Kimi",
+      capacityWeight: 1,
       status: "signedIn",
       credential: "oauth",
       endpoint: null,
@@ -531,6 +717,7 @@ describe("SubscriptionDialog for new suppliers", () => {
       id: "conn-kimi00000000",
       kind: "kimi-coding",
       name: "Kimi",
+      capacityWeight: 1,
       status: "keyStored",
       credential: "apiKey",
       endpoint: null,
@@ -564,6 +751,7 @@ describe("SubscriptionDialog for new suppliers", () => {
       expect(onClose).toHaveBeenCalled();
     });
     expect(api.saveProviderKey.mock.calls[0]?.[0]).toEqual({
+      capacityWeight: 1,
       id: kimi.id,
       kind: "kimi-coding",
       name: "Kimi",
