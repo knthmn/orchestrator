@@ -705,6 +705,36 @@ describe("agent tools", () => {
     expect(systemText(endpoint.bodies.at(-1))).toContain("send_message");
   });
 
+  it("lists a tool-created agent's tags and the address of its archived creator", async () => {
+    const cradle = newProcess();
+    const manager = await newAgent(cradle, "Builder");
+    (await cradle.agents.setManagesScope(manager.id, true))._unsafeUnwrap();
+    script.set("create helper", [
+      {
+        name: "create_agent",
+        arguments: {
+          name: "Helper",
+          role: "Reviews",
+          instructions: "",
+          tier: "medium",
+          tags: [" Project:Site "],
+        },
+      },
+    ]);
+    await ask(cradle, manager.id, "create helper");
+    const child = await byName(cradle, "Helper");
+    (await cradle.agents.archive(manager.id))._unsafeUnwrap();
+    script.set("list team", [{ name: "list_agents", arguments: {} }]);
+    await ask(cradle, child.id, "list team");
+    expect(JSON.parse(toolResults.at(-1) ?? "[]")).toContainEqual(
+      expect.objectContaining({
+        address: `#${child.address}`,
+        tags: ["project:site"],
+        created_by: `#${manager.address}`,
+      }),
+    );
+  });
+
   it("offers the managing tools only while an agent has the capability", async () => {
     const cradle = newProcess();
     const lead = await rootDefaultAgent(cradle);
