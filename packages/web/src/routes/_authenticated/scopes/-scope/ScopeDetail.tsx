@@ -243,7 +243,7 @@ function AgentLink({ agent }: { agent: AgentDto }) {
     <Link
       to="/agents/$agentId"
       params={{ agentId: agent.id }}
-      className="font-medium underline-offset-4 hover:underline"
+      className="max-w-full min-w-0 font-medium [overflow-wrap:anywhere] underline-offset-4 hover:underline"
     >
       {agent.name}
     </Link>
