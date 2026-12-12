@@ -107,7 +107,16 @@ test("opens scope details and keeps actions usable on narrow screens @mobile", a
   page,
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await signIn(page, "scopes-mobile", "scopes");
+  await signIn(page, "scopes-mobile", "agents");
+  const longAgentName = `${"A".repeat(47)}${Date.now().toString()}`;
+  await page.getByRole("button", { name: "Create agent" }).tap();
+  const agentDialog = page.getByRole("dialog");
+  await agentDialog.getByLabel("Name", { exact: true }).fill(longAgentName);
+  await agentDialog.getByRole("button", { name: "Create agent" }).tap();
+  await expect(
+    page.getByRole("heading", { name: longAgentName, exact: true }),
+  ).toBeVisible();
+  await page.goto("/scopes");
   await page
     .getByRole("navigation", { name: "Scope tree" })
     .getByRole("link", { name: /Organization/ })
@@ -115,12 +124,23 @@ test("opens scope details and keeps actions usable on narrow screens @mobile", a
   await expect(
     page.getByRole("heading", { name: "Organization", level: 1 }),
   ).toBeVisible();
-  await page.getByRole("button", { name: "Add scope", exact: true }).click();
+  await expect(
+    page
+      .getByRole("list", { name: "Agents in Organization", exact: true })
+      .getByRole("link", { name: longAgentName, exact: true }),
+  ).toBeVisible();
+  await expect
+    .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
+    .toBeLessThanOrEqual(390);
+  await page.getByRole("button", { name: "Add scope", exact: true }).tap();
   const name = `Mobile ${uniqueSuffix()}`;
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Name", { exact: true }).fill(name);
   await expect(dialog.getByLabel("Slug", { exact: true })).not.toHaveValue("");
-  await dialog.getByRole("button", { name: "Create scope" }).click();
+  await expect
+    .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
+    .toBeLessThanOrEqual(390);
+  await dialog.getByRole("button", { name: "Create scope" }).tap();
   await expect(page.getByRole("heading", { name, level: 1 })).toBeVisible();
   await page.getByRole("button", { name: "More actions" }).click();
   await expect(
@@ -132,11 +152,9 @@ test("opens scope details and keeps actions usable on narrow screens @mobile", a
       .getByRole("region", { name: "Resources" })
       .getByRole("link", { name: /^Secrets/ }),
   ).toBeVisible();
-  expect(
-    await page.evaluate(
-      () => document.documentElement.scrollWidth <= window.innerWidth,
-    ),
-  ).toBe(true);
+  await expect
+    .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
+    .toBeLessThanOrEqual(390);
   await page.getByRole("link", { name: "All scopes", exact: true }).click();
   await expect(
     page.getByRole("navigation", { name: "Scope tree" }),
