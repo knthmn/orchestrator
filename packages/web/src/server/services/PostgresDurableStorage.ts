@@ -70,7 +70,7 @@ import {
   durableTaskTable,
 } from "@/server/database/durable.schema";
 
-type Deps = Pick<Cradle, "database" | "logger">;
+type Deps = Pick<Cradle, "logger"> & { database: Omit<Drizzle, "$client"> };
 
 export type RetryPolicy = {
   readonly attempts: number;
