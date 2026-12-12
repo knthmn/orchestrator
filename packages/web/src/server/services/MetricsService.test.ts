@@ -24,10 +24,10 @@ describe("MetricsService", () => {
   it("merges time samples within series then sums series, and does not duplicate a flush", async () => {
     const { metrics } = getContainer().cradle;
     const now = Date.now();
-    const from = Math.floor((now - 120_000) / 60_000) * 60_000;
-    metrics.recordGauge(gauge(now - 30_000, 0.2, "first", "first-a"));
-    metrics.recordGauge(gauge(now - 20_000, 0.4, "first", "first-b"));
-    metrics.recordGauge(gauge(now - 10_000, 0.8, "second", "second-a"));
+    const from = Math.floor((now - 60_000) / 600_000) * 600_000;
+    metrics.recordGauge(gauge(from + 1000, 0.2, "first", "first-a"));
+    metrics.recordGauge(gauge(from + 2000, 0.4, "first", "first-b"));
+    metrics.recordGauge(gauge(from + 3000, 0.8, "second", "second-a"));
     const input = {
       metric: "quota_used",
       from,
