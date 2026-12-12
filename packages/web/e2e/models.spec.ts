@@ -6,6 +6,7 @@ import {
 } from "../src/server/testFakeEndpoint";
 import { scanForA11yViolations, summarizeViolations } from "./helpers/a11y";
 import { getOtpFromEmail } from "./helpers/mailpit";
+import { modelPoolRow, openNewPool } from "./helpers/modelPools";
 import { chooseOption } from "./helpers/select";
 import { uniqueSuffix } from "./helpers/uniqueSuffix";
 import { waitForHydration } from "./helpers/waitForHydration";
@@ -97,7 +98,7 @@ test.describe("Model providers", () => {
     await dialog.getByRole("button", { name: "Save endpoint" }).click();
     await expect(dialog).toBeHidden();
 
-    await page.getByRole("button", { name: "New pool" }).click();
+    await openNewPool(page);
     await dialog.getByLabel("Name").fill(poolName);
     await dialog.getByRole("button", { name: "Add model" }).click();
     await chooseOption(page, dialog.getByLabel("Connection of model 1"), name);
@@ -108,11 +109,10 @@ test.describe("Model providers", () => {
     );
     await dialog.getByRole("button", { name: "Save pool" }).click();
     await expect(dialog).toBeHidden();
-    const poolRow = page
-      .getByRole("region", { name: "Model pools" })
-      .getByRole("row")
-      .filter({ hasText: poolName });
-    await expect(poolRow).toContainText(`qwen, No thinking on ${name}`);
+    const poolRow = modelPoolRow(page, poolName);
+    await expect(poolRow.getByText("qwen", { exact: true })).toBeVisible();
+    await expect(poolRow).toContainText(`Connection: ${name}`);
+    await expect(poolRow).toContainText("Thinking level: No thinking");
 
     const row = page.getByRole("listitem").filter({ hasText: name }).first();
     await row.getByRole("button", { name: `Actions for ${name}` }).click();

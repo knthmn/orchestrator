@@ -1,6 +1,7 @@
 import test, { type Page } from "@playwright/test";
 
 import { scanForA11yViolations, summarizeViolations } from "./helpers/a11y";
+import { modelPoolRow, openNewPool } from "./helpers/modelPools";
 import { chooseOption } from "./helpers/select";
 import { signIn, uniqueEmail } from "./helpers/signIn";
 
@@ -23,10 +24,15 @@ async function addSupplier(page: Page, name: string) {
   return page.getByRole("dialog");
 }
 
-async function openSupplierVariants(page: Page, name: string, touch: boolean) {
-  const supplier = page.getByRole("menuitem", { name, exact: true });
-  if (touch) await supplier.tap();
-  else await supplier.click();
+async function selectSupplierMenuItem(
+  page: Page,
+  name: string,
+  touch: boolean,
+) {
+  const item = page.getByRole("menuitem", { name, exact: true });
+  await expect(item).toBeVisible();
+  if (touch) await item.tap();
+  else await item.click();
 }
 
 async function mockSignIn(page: Page, events: unknown[]) {
@@ -67,14 +73,16 @@ test.describe("Named model suppliers", () => {
       },
     ]) {
       await page.getByRole("button", { name: "Add connection" }).click();
-      await openSupplierVariants(
+      await selectSupplierMenuItem(
         page,
         variant.supplier,
         testInfo.project.use.hasTouch === true,
       );
-      await page
-        .getByRole("menuitem", { name: variant.option, exact: true })
-        .click();
+      await selectSupplierMenuItem(
+        page,
+        variant.option,
+        testInfo.project.use.hasTouch === true,
+      );
       const dialog = page.getByRole("dialog");
       await expect(dialog).toHaveAccessibleName(`Connect ${variant.title}`);
       await expect(dialog.getByLabel("API key", { exact: true })).toBeVisible();
@@ -112,7 +120,7 @@ test.describe("Named model suppliers", () => {
     await expect(row).toContainText("API key stored");
 
     const poolName = `Pool ${name}`;
-    await page.getByRole("button", { name: "New pool" }).click();
+    await openNewPool(page);
     await dialog.getByLabel("Name").fill(poolName);
     await dialog.getByRole("button", { name: "Add model" }).click();
     await chooseOption(page, dialog.getByLabel("Connection of model 1"), name);
@@ -122,10 +130,7 @@ test.describe("Named model suppliers", () => {
     await option.click();
     await dialog.getByRole("button", { name: "Save pool" }).click();
     await expect(dialog).toBeHidden();
-    const poolRow = page
-      .getByRole("region", { name: "Model pools" })
-      .getByRole("row")
-      .filter({ hasText: poolName });
+    const poolRow = modelPoolRow(page, poolName);
     await expect(poolRow).toContainText(name);
 
     await row.getByRole("button", { name: `Actions for ${name}` }).click();
