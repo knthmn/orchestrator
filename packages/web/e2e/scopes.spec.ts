@@ -1,7 +1,6 @@
 import test from "@playwright/test";
 
 import { signIn } from "./helpers/chat";
-import { chooseOption } from "./helpers/select";
 import { uniqueSuffix } from "./helpers/uniqueSuffix";
 
 const expect = test.expect;
@@ -49,7 +48,12 @@ test("builds a scope tree, moves an agent and deletes an empty scope @desktop", 
   const create = page.getByRole("dialog");
   await create.getByLabel("Name").fill(agent);
   await expect(create.getByLabel("Scope")).toBeEnabled();
-  await chooseOption(page, create.getByLabel("Scope"), renamed);
+  await create.getByLabel("Scope").click();
+  await page.getByLabel("Search scopes", { exact: true }).fill(renamed);
+  await page
+    .getByRole("option", { name: `${renamed}, Organization`, exact: true })
+    .click();
+  await expect(create.getByLabel("Scope")).toContainText(renamed);
   await create.getByRole("button", { name: "Create agent" }).click();
   await expect(page.getByRole("heading", { name: agent })).toBeVisible();
 
