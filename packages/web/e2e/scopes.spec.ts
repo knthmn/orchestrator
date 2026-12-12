@@ -47,13 +47,19 @@ test("builds a scope tree, moves an agent and deletes an empty scope @desktop", 
   await page.getByRole("button", { name: "Create agent" }).click();
   const create = page.getByRole("dialog");
   await create.getByLabel("Name").fill(agent);
-  await expect(create.getByLabel("Scope")).toBeEnabled();
-  await create.getByLabel("Scope").click();
-  await page.getByLabel("Search scopes", { exact: true }).fill(renamed);
+  await expect(
+    create.getByRole("combobox", { name: "Scope", exact: true }),
+  ).toBeEnabled();
+  await create.getByRole("combobox", { name: "Scope", exact: true }).click();
+  await page
+    .getByRole("combobox", { name: "Search scopes", exact: true })
+    .fill(renamed);
   await page
     .getByRole("option", { name: `${renamed}, Organization`, exact: true })
     .click();
-  await expect(create.getByLabel("Scope")).toContainText(renamed);
+  await expect(
+    create.getByRole("combobox", { name: "Scope", exact: true }),
+  ).toContainText(renamed);
   await create.getByRole("button", { name: "Create agent" }).click();
   await expect(page.getByRole("heading", { name: agent })).toBeVisible();
 
@@ -84,7 +90,10 @@ test("builds a scope tree, moves an agent and deletes an empty scope @desktop", 
 
   await members.getByRole("button", { name: `Actions for ${agent}` }).click();
   await page.getByRole("menuitem", { name: "Move to scope…" }).click();
-  await page.getByRole("dialog").getByLabel("Scope").click();
+  await page
+    .getByRole("dialog")
+    .getByRole("combobox", { name: "Scope", exact: true })
+    .click();
   await page.getByRole("option", { name: "Organization", exact: true }).click();
   await page.getByRole("button", { name: "Move agent" }).click();
   await expect(members).toBeHidden();
