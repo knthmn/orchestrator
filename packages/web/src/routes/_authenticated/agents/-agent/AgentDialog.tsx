@@ -1,11 +1,18 @@
 import { Trans, useLingui } from "@lingui/react/macro";
 import { ORPCError, isDefinedError } from "@orpc/client";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { useEffect, useId, useRef, useState } from "react";
 
+import { AgentTagsEditor } from "@/components/agent-tags/AgentTagsEditor";
 import { AgentKindSelect } from "@/components/agent/AgentKindSelect";
+import { Fact, Facts } from "@/components/page/Facts";
 import { FormDialog } from "@/components/page/FormDialog";
-import { ErrorState, SkeletonRows } from "@/components/page/ListStates";
+import {
+  ErrorState,
+  InlineError,
+  SkeletonRows,
+} from "@/components/page/ListStates";
 import {
   Field,
   FieldDescription,
@@ -34,6 +41,7 @@ type Draft = {
   name: string;
   role: string;
   kind: AgentKind;
+  tags: string[];
   instructions: string;
   poolId: string;
   viewLevel: ViewLevel;
@@ -59,15 +67,18 @@ export function AgentDialog({
   const { pools, query: poolsQuery } = usePoolNames();
   const viewLevelName = useViewLevelLabels();
   const queryClient = useQueryClient();
+  const [originalTags] = useState(() => agent?.tags ?? []);
   const [draft, setDraft] = useState<Draft>(() => ({
     name: agent?.name ?? "",
     role: agent?.role ?? "",
     kind: agent?.kind ?? "general",
+    tags: originalTags,
     instructions: agent?.instructions ?? "",
     poolId: agent?.poolId ?? "",
     viewLevel: agent?.viewLevel ?? "team",
     scopeId: agent?.scopeId ?? "",
   }));
+  const suggestions = useQuery(orpc.agents.listTags.queryOptions());
   const scopes = useQuery(orpc.scopes.list.queryOptions());
   const scopeNodes = scopeTree(scopes.data?.scopes ?? []);
   const scopeId =
@@ -93,7 +104,7 @@ export function AgentDialog({
     pool: useId(),
     poolError: useId(),
     kind: useId(),
-    iconHint: useId(),
+    kindHint: useId(),
     viewLevel: useId(),
     viewLevelHint: useId(),
     scope: useId(),
@@ -205,8 +216,18 @@ export function AgentDialog({
       poolId,
       viewLevel: draft.viewLevel,
     };
-    if (agent === undefined) create.mutate({ ...values, scopeId });
-    else update.mutate({ agentId: agent.id, ...values });
+    if (agent === undefined) {
+      create.mutate({ ...values, scopeId, tags: draft.tags });
+    } else {
+      const tagsChanged =
+        draft.tags.length !== originalTags.length ||
+        draft.tags.some((tag) => !originalTags.includes(tag));
+      update.mutate({
+        agentId: agent.id,
+        ...values,
+        ...(tagsChanged ? { tags: draft.tags } : {}),
+      });
+    }
   };
 
   return (
@@ -296,7 +317,7 @@ export function AgentDialog({
           </FieldLabel>
           <AgentKindSelect
             id={ids.kind}
-            aria-describedby={ids.iconHint}
+            aria-describedby={ids.kindHint}
             value={draft.kind}
             color={
               scopes.data?.scopes.find(
@@ -307,10 +328,41 @@ export function AgentDialog({
               setDraft((current) => ({ ...current, kind }));
             }}
           />
-          <FieldDescription id={ids.iconHint}>
+          <FieldDescription id={ids.kindHint}>
             <Trans>What the agent does. Its scope sets the color.</Trans>
           </FieldDescription>
         </Field>
+        <div className="space-y-2">
+          <AgentTagsEditor
+            value={draft.tags}
+            onChange={(tags) => {
+              setDraft((current) => ({ ...current, tags }));
+            }}
+            suggestions={suggestions.data ?? []}
+          />
+          {suggestions.isPending ? (
+            <SkeletonRows rows={1} label={t`Loading tag suggestions`} />
+          ) : suggestions.isError ? (
+            <InlineError
+              message={t`Tag suggestions could not be loaded.`}
+              isRetrying={suggestions.isFetching}
+              onRetry={() => {
+                void suggestions.refetch();
+              }}
+            />
+          ) : null}
+        </div>
+        {agent === undefined ? null : (
+          <Facts>
+            <Fact label={t`Created by`}>
+              {agent.createdByAgentId === null ? (
+                <Trans>None</Trans>
+              ) : (
+                <CreatorLink agentId={agent.createdByAgentId} />
+              )}
+            </Fact>
+          </Facts>
+        )}
         {agent === undefined ? (
           <Field>
             <FieldLabel htmlFor={ids.scope}>
@@ -436,5 +488,36 @@ export function AgentDialog({
         </Field>
       </div>
     </FormDialog>
+  );
+}
+
+function CreatorLink({ agentId }: { agentId: string }) {
+  const { t } = useLingui();
+  const creator = useQuery(
+    orpc.agents.get.queryOptions({ input: { agentId } }),
+  );
+  if (creator.isPending)
+    return <SkeletonRows rows={1} label={t`Loading creator`} />;
+  return (
+    <>
+      {creator.data === undefined ? null : (
+        <Link
+          to="/agents/$agentId"
+          params={{ agentId }}
+          className="underline underline-offset-4"
+        >
+          {creator.data.name}
+        </Link>
+      )}
+      {creator.isError ? (
+        <InlineError
+          message={t`The creator could not be loaded.`}
+          isRetrying={creator.isFetching}
+          onRetry={() => {
+            void creator.refetch();
+          }}
+        />
+      ) : null}
+    </>
   );
 }

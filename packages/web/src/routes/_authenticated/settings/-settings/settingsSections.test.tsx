@@ -53,6 +53,10 @@ function show() {
 it("exposes missing values from the settings section navigation", async () => {
   show();
   expect(await screen.findByText("No default pool")).toBeVisible();
+  expect(screen.getByRole("link", { name: "Tags" })).toHaveAttribute(
+    "href",
+    "/settings/tags",
+  );
   expect(
     within(screen.getByRole("link", { name: /Secrets/ })).getByText(
       "1 needs value",
@@ -104,4 +108,8 @@ it("opens the mobile section list from a menu button", async () => {
     within(sheet).getByRole("navigation", { name: "Settings sections" }),
   ).toBeVisible();
   expect(within(sheet).getByRole("link", { name: /Secrets/ })).toBeVisible();
+  expect(within(sheet).getByRole("link", { name: "Tags" })).toHaveAttribute(
+    "href",
+    "/settings/tags",
+  );
 });

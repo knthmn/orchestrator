@@ -13,7 +13,10 @@ import {
 } from "@/components/testUtils";
 import type { AgentDto, AgentListDto } from "@/definitions/agent.defn";
 import type { AttentionDto } from "@/definitions/attention.defn";
-import type { SubagentListDto } from "@/definitions/subagent.defn";
+import type {
+  SubagentListDto,
+  SubagentUsageDto,
+} from "@/definitions/subagent.defn";
 import { POOL_IDS, TEST_POOLS } from "@/testModelPools";
 
 const fake = vi.hoisted(() => ({
@@ -21,6 +24,7 @@ const fake = vi.hoisted(() => ({
     modelPools: { list: vi.fn() },
     agents: {
       create: vi.fn(),
+      listTags: vi.fn(() => Promise.resolve([])),
       update: vi.fn(),
       archive: vi.fn(),
       revive: vi.fn(),
@@ -62,6 +66,9 @@ const fake = vi.hoisted(() => ({
       subagents: vi.fn((): Promise<SubagentListDto> =>
         Promise.resolve({ subagents: [] }),
       ),
+      subagentUsage: vi.fn<() => Promise<SubagentUsageDto>>(() =>
+        Promise.resolve({ parentTotalTokens: 0, subagents: [] }),
+      ),
       subagentUpdates: vi.fn(),
       subagentHistory: vi.fn(),
       stopSubagent: vi.fn(),
@@ -77,18 +84,24 @@ vi.mock("@/lib/orpc", () => ({
 vi.mock("@tanstack/react-router", () => ({
   Link: ({
     to,
+    params,
     search,
     children,
     ...props
   }: Omit<ComponentProps<"a">, "href"> & {
     to: string;
+    params?: { agentId?: string };
     search?: (previous: object) => { subagent?: number };
     children: ReactNode;
   }) => {
     const subagent = search?.({}).subagent;
     return (
       <a
-        href={subagent === undefined ? to : `?subagent=${String(subagent)}`}
+        href={
+          subagent === undefined
+            ? to.replace("$agentId", params?.agentId ?? "")
+            : `?subagent=${String(subagent)}`
+        }
         {...props}
       >
         {children}
@@ -172,13 +185,13 @@ describe("AgentDialog", () => {
     await user.type(screen.getByLabelText("Role"), "Builds the web app");
     await chooseOption(user, screen.getByLabelText("Model pool"), "Large");
     await chooseOption(user, screen.getByLabelText("Default view"), "People");
-    await user.clear(screen.getByLabelText("Icon"));
-    await user.type(screen.getByLabelText("Icon"), "deploy");
+    await user.clear(screen.getByLabelText("Kind"));
+    await user.type(screen.getByLabelText("Kind"), "deploy");
     expect(
       (await screen.findAllByRole("option")).map((item) => item.textContent),
     ).toEqual([expect.stringMatching(/^Integrate/)]);
-    await user.clear(screen.getByLabelText("Icon"));
-    await user.type(screen.getByLabelText("Icon"), "build");
+    await user.clear(screen.getByLabelText("Kind"));
+    await user.type(screen.getByLabelText("Kind"), "build");
     await user.click(await screen.findByRole("option", { name: /^Build/ }));
 
     await vi.waitFor(() => {
@@ -196,7 +209,8 @@ describe("AgentDialog", () => {
       {
         name: "Web Dev",
         role: "Builds the web app",
-        icon: "build",
+        kind: "build",
+        tags: [],
         instructions: "Run the tests.",
         poolId: POOL_IDS.large,
         viewLevel: "people",
@@ -461,6 +475,104 @@ describe("AgentPage", () => {
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
     expect(banner.className).not.toContain("bg-amber");
+  });
+
+  it("shows the kind, tags and linked archived creator in the header and narrow details sheet", async () => {
+    const creator = {
+      ...agent,
+      id: "00000000-0000-4000-8000-000000000099",
+      name: "Original lead",
+      archivedAt: new Date(0),
+    };
+    fake.client.agents.list.mockResolvedValue({
+      agents: [creator],
+      machines: [],
+      activity: [],
+    });
+    renderWithClient(
+      <AgentPage
+        agent={{
+          ...agent,
+          kind: "research",
+          tags: ["docs", "review"],
+          createdByAgentId: creator.id,
+        }}
+      />,
+    );
+    const details = await screen.findByRole("region", {
+      name: "Agent details",
+    });
+    const checkFacts = async (container: HTMLElement) => {
+      expect(
+        await within(container).findByRole("link", { name: creator.name }),
+      ).toHaveAttribute("href", `/agents/${creator.id}`);
+      expect(within(container).getByText("Research")).toBeVisible();
+      expect(within(container).getByText("docs, review")).toBeVisible();
+    };
+    await checkFacts(details);
+    await userEvent
+      .setup()
+      .click(screen.getByRole("button", { name: "Agent details" }));
+    await checkFacts(
+      await screen.findByRole("dialog", { name: "Agent details" }),
+    );
+  });
+
+  it("keeps usage on refresh failure and shares the same snapshot between the rail and sheet", async () => {
+    const user = userEvent.setup();
+    fake.client.desks.subagents.mockResolvedValue({
+      subagents: [
+        {
+          conversationId: 2,
+          parentConversationId: 1,
+          name: "reviewer",
+          poolId: null,
+          tools: [],
+          task: "Review the change",
+          status: "idle",
+          spawnedAt: "2026-10-31T00:00:00.000Z",
+        },
+      ],
+    });
+    const usage = {
+      parentTotalTokens: 100,
+      subagents: [
+        { conversationId: 2, inputTokens: 15, outputTokens: 5, share: 0.2 },
+      ],
+    };
+    fake.client.desks.subagentUsage.mockResolvedValue(usage);
+    const view = renderWithClient(<AgentPage agent={agent} />);
+    const panel = await screen.findByRole("complementary", {
+      name: "Subagents 1",
+    });
+    const checkUsage = async (container: HTMLElement) => {
+      expect(
+        await within(container).findByLabelText("Lifetime token usage"),
+      ).toHaveTextContent("100");
+      const line = within(
+        await within(container).findByLabelText("Subagent token usage"),
+      );
+      expect(line.getByText("15")).toBeVisible();
+      expect(line.getByText("20%")).toBeVisible();
+    };
+    await checkUsage(panel);
+    fake.client.desks.subagentUsage.mockRejectedValueOnce(new Error("offline"));
+    await act(async () => {
+      await view.queryClient.invalidateQueries({
+        queryKey: orpc.desks.subagentUsage.queryKey({
+          input: { agentId: agent.id },
+        }),
+      });
+    });
+    const alert = await within(panel).findByRole("alert");
+    expect(alert).toHaveTextContent("Token usage could not be loaded.");
+    await checkUsage(panel);
+    await user.click(within(alert).getByRole("button", { name: "Retry" }));
+    await waitFor(() => {
+      expect(within(panel).queryByRole("alert")).toBeNull();
+    });
+    await user.click(screen.getByRole("button", { name: "Subagents: 1" }));
+    await checkUsage(await screen.findByRole("dialog", { name: "Subagents" }));
   });
 
   it("archives an agent after confirmation", async () => {

@@ -1,6 +1,7 @@
 import { Trans, useLingui } from "@lingui/react/macro";
 import { isDefinedError } from "@orpc/client";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { cn } from "cn";
 import {
   ArchiveIcon,
@@ -19,7 +20,9 @@ import {
   SubagentUnavailable,
   useSubagents,
 } from "@/components/agent-chat/Subagents";
+import { SubagentUsageSummary } from "@/components/agent-chat/SubagentUsage";
 import { AgentAvatar } from "@/components/agent/AgentAvatar";
+import { useAgentKindLabels } from "@/components/agent/agentKindLabels";
 import { DefaultAgentError } from "@/components/DefaultAgentError";
 import { ActionsMenu } from "@/components/page/ActionsMenu";
 import { Fact, Facts } from "@/components/page/Facts";
@@ -76,6 +79,10 @@ export function AgentPage({
     ...orpc.agents.list.queryOptions(),
     refetchInterval: 5000,
   });
+  const kindLabels = useAgentKindLabels();
+  const creator = activityQuery.data?.agents.find(
+    (item) => item.id === agent.createdByAgentId,
+  );
   const activity = activityQuery.data?.activity.find(
     (item) => item.agentId === agent.id,
   );
@@ -136,6 +143,10 @@ export function AgentPage({
   );
   const revive = useMutation(orpc.agents.revive.mutationOptions({ onSuccess }));
 
+  const usageQuery = useQuery({
+    ...orpc.desks.subagentUsage.queryOptions({ input: { agentId: agent.id } }),
+    refetchInterval: archived ? false : 5000,
+  });
   const subagentsQuery = useSubagents(agent.id);
   const subagents = subagentsQuery.data?.subagents ?? [];
   const current = subagents.find((item) => item.conversationId === subagent);
@@ -174,6 +185,23 @@ export function AgentPage({
     subagentsQuery.isError && subagentsQuery.data === undefined;
   const subagentList = (onNavigate?: () => void) => (
     <>
+      <div className="px-3 pb-2">
+        {usageQuery.isPending ? (
+          <SkeletonRows rows={1} label={t`Loading token usage`} />
+        ) : usageQuery.data !== undefined ? (
+          <SubagentUsageSummary usage={usageQuery.data} />
+        ) : null}
+        {usageQuery.isError ? (
+          <ErrorState
+            message={t`Token usage could not be loaded.`}
+            variant="inline"
+            isRetrying={usageQuery.isFetching}
+            onRetry={() => {
+              void usageQuery.refetch();
+            }}
+          />
+        ) : null}
+      </div>
       {subagentsQuery.isPending ? (
         <SkeletonRows rows={3} variant="prose" label={t`Loading subagents`} />
       ) : listFailed ? null : subagents.length === 0 ? (
@@ -182,6 +210,7 @@ export function AgentPage({
         <SubagentList
           agentName={agent.name}
           subagents={subagents}
+          usage={usageQuery.data}
           selected={subagent}
           onNavigate={onNavigate}
         />
@@ -251,6 +280,28 @@ export function AgentPage({
               <RelativeTime date={activity.lastRunEndedAt} />
             )}
           </Fact>
+          <Fact label={t`Kind`}>{kindLabels[agent.kind].label}</Fact>
+          <Fact label={t`Tags`}>
+            {agent.tags.length === 0
+              ? t`None`
+              : new Intl.ListFormat(i18n.locale, {
+                  style: "short",
+                  type: "unit",
+                }).format(agent.tags)}
+          </Fact>
+          <Fact label={t`Created by`}>
+            {agent.createdByAgentId === null ? (
+              t`None`
+            ) : (
+              <Link
+                to="/agents/$agentId"
+                params={{ agentId: agent.createdByAgentId }}
+                className="underline underline-offset-4"
+              >
+                {creator?.name ?? agent.createdByAgentId}
+              </Link>
+            )}
+          </Fact>
         </Facts>
       )}
       {scopes.isError || activityQuery.isError || pools.isError ? (
@@ -281,7 +332,7 @@ export function AgentPage({
               title={
                 <span className="flex max-w-full min-w-0 items-center gap-3">
                   <AgentAvatar
-                    icon={agent.icon}
+                    kind={agent.kind}
                     color={scope?.color}
                     size={40}
                   />

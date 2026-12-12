@@ -127,6 +127,18 @@ export function SettingsSections() {
             />
           ) : null}
         </li>
+        <li>
+          <Link
+            onClick={() => {
+              setOpen(false);
+            }}
+            to="/settings/tags"
+            activeProps={{ className: "bg-accent" }}
+            className="flex min-h-11 flex-col gap-1 rounded-md px-3 py-2 text-sm font-medium hover:bg-subtle"
+          >
+            <Trans>Tags</Trans>
+          </Link>
+        </li>
       </ul>
       {pools.isPending || secrets.isPending || integrations.isPending ? (
         <SkeletonRows rows={1} label={t`Loading settings status…`} />

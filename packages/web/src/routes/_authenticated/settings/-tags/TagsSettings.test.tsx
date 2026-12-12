@@ -14,7 +14,7 @@ import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { ComponentTestingProvider } from "@/components/testUtils";
 import { orpc } from "@/lib/orpc";
 
-import { TagsSettings } from "./TagsSettings";
+import { Route } from "../tags";
 
 const api = vi.hoisted(() => ({
   list: vi.fn(),
@@ -26,20 +26,28 @@ vi.mock("@/lib/orpc", () => ({
   orpc: createTanstackQueryUtils({ agents: api } as never),
 }));
 
-function renderSettings() {
+function renderSettings(entry = "/settings/tags") {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   const root = createRootRoute();
+  const auth = createRoute({
+    id: "_authenticated",
+    getParentRoute: () => root,
+  });
+  const { validateSearch, component } = Route.options;
+  if (!validateSearch || !component)
+    throw new Error("Missing tags route configuration");
   const settings = createRoute({
     path: "/settings/tags",
-    getParentRoute: () => root,
-    component: TagsSettings,
+    getParentRoute: () => auth,
+    validateSearch,
+    component,
   });
   const agents = createRoute({ path: "/agents", getParentRoute: () => root });
   const router = createRouter({
-    routeTree: root.addChildren([settings, agents]),
-    history: createMemoryHistory({ initialEntries: ["/settings/tags"] }),
+    routeTree: root.addChildren([auth.addChildren([settings]), agents]),
+    history: createMemoryHistory({ initialEntries: [entry] }),
   });
   render(
     <ComponentTestingProvider>
@@ -57,6 +65,22 @@ beforeEach(() => {
 });
 
 describe("Settings tags", () => {
+  it("restores search, sort and page from the Settings Tags URL", async () => {
+    api.listTags.mockResolvedValue([
+      { tag: "other", count: 100 },
+      ...Array.from({ length: 26 }, (_, index) => ({
+        tag: `team-${String(index).padStart(2, "0")}`,
+        count: index + 1,
+      })),
+    ]);
+    renderSettings("/settings/tags?q=team&sort=count&dir=desc&page=2");
+    expect(await screen.findByText("team-00")).toBeInTheDocument();
+    expect(screen.getAllByRole("link")).toHaveLength(1);
+    expect(screen.getByRole("searchbox")).toHaveValue("team");
+    expect(
+      screen.getByRole("columnheader", { name: "Agents" }),
+    ).toHaveAttribute("aria-sort", "descending");
+  });
   it("searches, sorts and pages the tag list", async () => {
     const user = userEvent.setup();
     api.listTags.mockResolvedValue(
@@ -70,10 +94,13 @@ describe("Settings tags", () => {
       name: "Search tags",
     });
     expect(screen.queryByText("team-25")).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Next" }));
-    expect(screen.getByText("team-25")).toBeInTheDocument();
+    await user.click(await screen.findByRole("button", { name: "Next page" }));
+    expect(await screen.findByText("team-25")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Agents" }));
-    expect(screen.getAllByRole("row")[1]).toHaveTextContent("team-25");
+    await user.click(screen.getByRole("button", { name: "Agents" }));
+    await waitFor(() => {
+      expect(screen.getAllByRole("row")[1]).toHaveTextContent("team-25");
+    });
     await user.type(search, "TEAM-01");
     expect(screen.getAllByRole("link")).toHaveLength(1);
     expect(screen.getByText("team-01")).toBeInTheDocument();
@@ -171,6 +198,26 @@ describe("Settings tags", () => {
       tag: "project:web/shop",
     });
   });
+  it("holds refreshed rows in place until Re-sort and returns focus to the table", async () => {
+    const user = userEvent.setup();
+    api.listTags.mockResolvedValue([
+      { tag: "a", count: 1 },
+      { tag: "b", count: 2 },
+    ]);
+    const client = renderSettings("/settings/tags?sort=count&dir=desc");
+    expect(await screen.findByText("b")).toBeVisible();
+    expect(screen.getAllByRole("row")[1]).toHaveTextContent("b");
+    api.listTags.mockResolvedValue([
+      { tag: "a", count: 3 },
+      { tag: "b", count: 2 },
+    ]);
+    await client.invalidateQueries({ queryKey: orpc.agents.key() });
+    const resort = await screen.findByRole("button", { name: "Re-sort" });
+    expect(screen.getAllByRole("row")[1]).toHaveTextContent("b");
+    await user.click(resort);
+    expect(screen.getAllByRole("row")[1]).toHaveTextContent("a");
+    expect(screen.getByRole("table")).toHaveFocus();
+  });
   it("retains rows and an open draft when a refresh fails", async () => {
     const user = userEvent.setup();
     const client = renderSettings();
@@ -188,7 +235,7 @@ describe("Settings tags", () => {
     api.listTags.mockRejectedValueOnce(new Error("Unavailable"));
     await client.invalidateQueries({ queryKey: orpc.agents.key() });
     expect(
-      await screen.findByText("Tags could not be loaded."),
+      await screen.findByText("Tags could not be refreshed."),
     ).toBeInTheDocument();
     expect(input).toHaveValue("new");
     await user.click(screen.getByRole("button", { name: "Cancel" }));
@@ -198,7 +245,7 @@ describe("Settings tags", () => {
     await user.click(screen.getByRole("button", { name: "Retry" }));
     await waitFor(() => {
       expect(
-        screen.queryByText("Tags could not be loaded."),
+        screen.queryByText("Tags could not be refreshed."),
       ).not.toBeInTheDocument();
     });
   });
