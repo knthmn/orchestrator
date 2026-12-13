@@ -22,9 +22,11 @@ import {
 import type { ModelConnectionId } from "@/definitions/modelConnection.defn";
 import type { Drizzle } from "@/server/database/database";
 import {
+  modelCatalogTable,
   modelConnectionTable,
   modelQuotaTable,
 } from "@/server/database/models.schema";
+import { catalogKey } from "@/server/models/catalogSnapshot";
 import { POOL_PROVIDER } from "@/server/models/pools";
 import { ModelQuotaService } from "@/server/services/ModelQuotaService";
 import { createFakeClaude } from "@/server/testFakeClaude";
@@ -278,6 +280,60 @@ describe("ModelQuotaService", () => {
     const [request] = usage.mock.calls[0] as unknown as [string, RequestInit];
     expect(request).toBe("https://api.anthropic.com/api/oauth/usage");
   });
+
+  it.each([
+    { name: "empty", incomplete: [] },
+    { name: "incomplete-only", incomplete: ["synthetic-unknown"] },
+  ])(
+    "keeps polling Claude quota and preserves prior history with an $name catalog",
+    async ({ incomplete }) => {
+      const observedAt = Date.now() - 240_000;
+      let now = observedAt;
+      vi.spyOn(Date, "now").mockImplementation(() => now);
+      await newService().list();
+      await getContainer().cradle.metrics.flush();
+      await vi.waitFor(async () => {
+        const [row] = await database().select().from(modelQuotaTable);
+        expect(row?.entry.snapshot?.observedAt).toBe(observedAt);
+      });
+      now += 240_000;
+      await database()
+        .insert(modelCatalogTable)
+        .values({
+          key: catalogKey({ id: WORK, kind: "anthropic", name: "Work" }),
+          connectionId: WORK,
+          snapshot: {
+            checkedAt: new Date(now).toISOString(),
+            version: "1.0.0",
+            etag: null,
+            models: [],
+            routes: {},
+            incomplete,
+            retained: {},
+          },
+        });
+      const providers = getContainer().cradle.modelProviders;
+      await providers.reload();
+      expect((await providers.models()).getModels(WORK)).toEqual([]);
+
+      const restarted = newService();
+      const { quotas } = await restarted.list();
+      expect(usage).toHaveBeenCalledTimes(2);
+      expect(quotas.map((quota) => quota.connectionId)).toEqual([WORK]);
+      const window = quotas[0]?.windows.find(({ id }) => id === "5h");
+      expect(window?.used).toBe(0.62);
+      expect(
+        (
+          await restarted.history({
+            connectionId: WORK,
+            window: "5h",
+            generation: null,
+            reset: window?.resetsAt ?? null,
+          })
+        ).points,
+      ).toContainEqual({ at: observedAt, used: 62 });
+    },
+  );
 
   async function addCodex(signedIn = true) {
     await database()

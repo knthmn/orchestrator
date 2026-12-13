@@ -22,7 +22,10 @@ import {
   type SubscriptionSignInInput,
 } from "@/definitions/modelConnection.defn";
 import type { Cradle } from "@/server/cradle";
-import { modelConnectionTable } from "@/server/database/models.schema";
+import {
+  modelConnectionTable,
+  modelCatalogTable,
+} from "@/server/database/models.schema";
 import { oauthFor } from "@/server/models/builtinSuppliers";
 import { newConnectionId } from "@/server/models/connectionProviders";
 import { errorText, redact } from "@/server/models/errorText";
@@ -301,9 +304,14 @@ export class SubscriptionSignInService {
         id,
         credential,
         current,
-        target.kind === "openai-codex" || target.kind === "anthropic"
-          ? (tx) => modelQuota.resetAccount(tx, target.id)
-          : undefined,
+        async (tx) => {
+          if (target.kind === "openai-codex" || target.kind === "anthropic")
+            await modelQuota.resetAccount(tx, target.id);
+          if (target.kind === "anthropic")
+            await tx
+              .delete(modelCatalogTable)
+              .where(eq(modelCatalogTable.connectionId, target.id));
+        },
       );
       if (!stored) {
         throw new SignInFailure(current() ? "notFound" : "cancelled");

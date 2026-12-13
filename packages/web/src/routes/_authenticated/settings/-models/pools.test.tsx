@@ -182,6 +182,112 @@ describe("ModelPoolsSection", () => {
     },
   );
 
+  it("keeps a saved retained entry but excludes retained and incomplete models from new selections", async () => {
+    const user = userEvent.setup();
+    fake.client.modelConnections.list.mockResolvedValue({
+      connections: connections.map((connection) =>
+        connection.kind !== "anthropic"
+          ? connection
+          : {
+              ...connection,
+              models: connection.models.filter((model) => model.id !== "haiku"),
+              catalog: {
+                source: "claude",
+                checkedAt: null,
+                version: null,
+                error: null,
+                empty: false,
+                retained: ["sonnet"],
+                incomplete: ["haiku"],
+              },
+            },
+      ),
+      claudeCode: { found: true, version: "2" },
+    });
+    renderSection();
+    const strongRow = await row("Strong");
+    await user.click(
+      within(strongRow).getByRole("button", { name: "Actions for Strong" }),
+    );
+    await user.click(await screen.findByRole("menuitem", { name: "Edit" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByLabelText("Model 1")).toHaveTextContent(
+      "Claude Sonnet",
+    );
+    await user.click(within(dialog).getByRole("button", { name: "Add model" }));
+    expect(within(dialog).getByLabelText("Model 3")).toHaveTextContent("Llama");
+    await user.click(within(dialog).getByLabelText("Connection of model 3"));
+    expect(
+      screen.queryByRole("option", { name: "Work" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("option", { name: "Any Anthropic connection" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("excludes only supplier levels that would route to a retained connection", async () => {
+    const user = userEvent.setup();
+    const healthy = connections.find((item) => item.kind === "anthropic");
+    if (!healthy) throw new Error("Missing subscription fixture");
+    const retained: ModelConnectionDto = {
+      ...healthy,
+      id: "conn-other0000000",
+      name: "Other",
+      models: healthy.models.map((model) => ({
+        ...model,
+        thinkingLevels: ["off", "low"],
+      })),
+      catalog: {
+        source: "claude",
+        checkedAt: null,
+        version: null,
+        empty: false,
+        error: null,
+        incomplete: [],
+        retained: ["haiku", "sonnet"],
+      },
+    };
+    fake.client.modelConnections.list.mockResolvedValue({
+      connections: [healthy, retained],
+      claudeCode: { found: true, version: "2" },
+    });
+    renderSection();
+    await user.click(
+      await screen.findByRole("button", { name: "Edit default pool" }),
+    );
+    const dialog = within(await screen.findByRole("dialog"));
+    await user.click(dialog.getByRole("button", { name: "Add model" }));
+    await chooseOption(
+      user,
+      dialog.getByLabelText("Connection of model 1"),
+      "Any Anthropic connection",
+    );
+    expect(dialog.getByLabelText("Model 1")).toHaveTextContent("Claude Sonnet");
+    await user.click(dialog.getByLabelText("Model 1"));
+    expect(
+      screen.queryByRole("option", { name: "Claude Haiku" }),
+    ).not.toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    await user.click(dialog.getByLabelText("Thinking level of model 1"));
+    expect(
+      screen.getAllByRole("option").map((option) => option.textContent),
+    ).toEqual(["High thinking"]);
+    await user.keyboard("{Escape}");
+    await chooseOption(
+      user,
+      dialog.getByLabelText("Connection of model 1"),
+      "Work",
+    );
+    await chooseOption(
+      user,
+      dialog.getByLabelText("Thinking level of model 1"),
+      "Low thinking",
+    );
+    expect(
+      dialog.getByLabelText("Thinking level of model 1"),
+    ).toHaveTextContent("Low thinking");
+  });
+
   it("makes an unusable default actionable", async () => {
     const user = userEvent.setup();
     renderSection();

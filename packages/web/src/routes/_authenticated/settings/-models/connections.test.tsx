@@ -23,6 +23,7 @@ const fake = vi.hoisted(() => ({
       list: vi.fn(),
       quotas: vi.fn(),
       quotaHistory: vi.fn(),
+      refreshCatalog: vi.fn(),
       saveEndpoint: vi.fn(),
       saveProviderKey: vi.fn(),
       rename: vi.fn(),
@@ -33,7 +34,7 @@ const fake = vi.hoisted(() => ({
       signIn: vi.fn(),
       answerSignIn: vi.fn(),
     },
-    modelPools: { list: vi.fn() },
+    modelPools: { list: vi.fn(), create: vi.fn(), update: vi.fn() },
   },
 }));
 
@@ -102,6 +103,219 @@ beforeEach(() => {
 });
 
 describe("Model providers page", () => {
+  it("refreshes only on request, retains the successful check on failure and retries without showing raw errors", async () => {
+    const user = userEvent.setup();
+    const checkedAt = "2026-03-05T12:00:00Z";
+    const cached = connection({
+      id: "conn-work00000000",
+      kind: "anthropic",
+      name: "Work",
+      catalog: {
+        source: "claude",
+        checkedAt,
+        version: null,
+        incomplete: ["preview"],
+        retained: ["former"],
+        empty: false,
+        error: null,
+      },
+    });
+    const list = {
+      connections: [cached],
+      claudeCode: { found: true, version: "2" },
+    };
+    api.list.mockResolvedValue(list);
+    const gate = Promise.withResolvers<never>();
+    api.refreshCatalog.mockReturnValueOnce(gate.promise).mockResolvedValueOnce({
+      ...list,
+      connections: [
+        {
+          ...cached,
+          catalog: { ...cached.catalog, empty: true, incomplete: [] },
+        },
+      ],
+    });
+    renderPage();
+    expect(await screen.findByText("Claude Code CLI")).toBeVisible();
+    expect(screen.getByText("Metadata incomplete")).toBeVisible();
+    expect(screen.getByText("preview")).toBeVisible();
+    expect(screen.getByText("Retained for existing selections")).toBeVisible();
+    expect(api.refreshCatalog).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Actions for Work" }));
+    await user.click(
+      await screen.findByRole("menuitem", { name: "Refresh models" }),
+    );
+    expect(await screen.findByText("Refreshing")).toBeVisible();
+    expect(api.refreshCatalog).toHaveBeenCalledWith(
+      { id: cached.id },
+      expect.anything(),
+    );
+    gate.reject(new Error("private response body"));
+    const failure = await screen.findByRole("alert");
+    expect(failure).toHaveTextContent(
+      "The model catalog could not be refreshed.",
+    );
+    expect(screen.queryByText(/private response body/)).not.toBeInTheDocument();
+    expect(screen.getByText("Last successful catalog")).toBeVisible();
+    expect(document.querySelector("time")).toHaveAttribute(
+      "datetime",
+      new Date(checkedAt).toISOString(),
+    );
+    await user.click(within(failure).getByRole("button", { name: "Retry" }));
+    expect(
+      await screen.findByText("The source returned no models."),
+    ).toBeVisible();
+    expect(screen.queryByText("preview")).not.toBeInTheDocument();
+    expect(screen.queryByText("Refreshing")).not.toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["signIn", "Sign in to refresh Claude Code models."],
+    ["missingCli", "Install Claude Code on the server to refresh models."],
+    ["unsupported", "Refresh not supported."],
+  ] as const)(
+    "explains %s discovery failures returned in the catalog",
+    async (error, text) => {
+      api.list.mockResolvedValue({
+        connections: [
+          connection({
+            id: "conn-work00000000",
+            name: "Subscription",
+            kind: "anthropic",
+            catalog: {
+              source: "claude",
+              checkedAt: null,
+              version: null,
+              incomplete: [],
+              retained: [],
+              empty: false,
+              error,
+            },
+          }),
+        ],
+        claudeCode: { found: true, version: "2" },
+      });
+      renderPage();
+      expect(await screen.findByText(text)).toBeVisible();
+      expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled();
+      expect(screen.getByText("Never")).toBeVisible();
+    },
+  );
+
+  it.each([
+    ["pi", "google"],
+    ["claude", "anthropic"],
+  ] as const)(
+    "uses the refreshed %s catalog in the pool picker",
+    async (source, kind) => {
+      const user = userEvent.setup();
+      const catalog = {
+        source,
+        checkedAt: null,
+        version: null,
+        empty: false,
+        error: null,
+        retained: [],
+        incomplete: [],
+      };
+      const initial = connection({
+        id: "conn-work00000000",
+        name: "Example",
+        kind,
+        catalog,
+      });
+      const list = {
+        connections: [initial],
+        claudeCode: { found: true, version: "2" },
+      };
+      api.list.mockResolvedValue(list);
+      api.refreshCatalog.mockResolvedValue({
+        ...list,
+        connections: [
+          {
+            ...initial,
+            catalog: { ...catalog, checkedAt: "2026-03-05T12:00:00Z" },
+            models: [
+              {
+                id: "model-example",
+                name: "New example model",
+                thinkingLevels: ["off"],
+              },
+            ],
+          },
+        ],
+      });
+      renderPage();
+      await user.click(
+        await screen.findByRole("button", { name: "Actions for Example" }),
+      );
+      await user.click(
+        await screen.findByRole("menuitem", { name: "Refresh models" }),
+      );
+      expect(
+        await screen.findByText(
+          source === "pi" ? "Refreshed and bundled" : "Refreshed",
+        ),
+      ).toBeVisible();
+      await user.click(
+        screen.getByRole("button", { name: "Create default pool" }),
+      );
+      const dialog = await screen.findByRole("dialog");
+      await user.click(
+        within(dialog).getByRole("button", { name: "Add model" }),
+      );
+      expect(within(dialog).getByLabelText("Model 1")).toHaveTextContent(
+        "New example model",
+      );
+    },
+  );
+
+  it("offers public catalog refresh without credentials but not for manual endpoints", async () => {
+    const user = userEvent.setup();
+    api.list.mockResolvedValue({
+      connections: [
+        connection({
+          id: "conn-work00000000",
+          name: "Public",
+          kind: "google",
+          status: "authenticationRequired",
+          credential: null,
+          catalog: {
+            source: "pi",
+            checkedAt: null,
+            version: null,
+            empty: false,
+            error: null,
+            retained: [],
+            incomplete: [],
+          },
+        }),
+        connection({
+          id: "conn-local0000000",
+          name: "Manual",
+          kind: "endpoint",
+        }),
+      ],
+      claudeCode: { found: false, version: null },
+    });
+    renderPage();
+    expect(await screen.findByText("pi catalog")).toBeVisible();
+    await user.click(
+      screen.getByRole("button", { name: "Actions for Public" }),
+    );
+    expect(
+      await screen.findByRole("menuitem", { name: "Refresh models" }),
+    ).toBeEnabled();
+    await user.keyboard("{Escape}");
+    await user.click(
+      screen.getByRole("button", { name: "Actions for Manual" }),
+    );
+    expect(
+      screen.queryByRole("menuitem", { name: "Refresh models" }),
+    ).not.toBeInTheDocument();
+  });
+
   it("shows connection capacity as a quiet label and locale-formatted value", async () => {
     api.list.mockResolvedValue({
       connections: [
@@ -537,14 +751,23 @@ describe("Model providers page", () => {
     expect(within(dialog).getByLabelText("API key")).toHaveValue("");
   });
 
-  it("shows the quota windows of a subscription and requests history only for the expanded window", async () => {
+  it("keeps quota history open across a catalog refresh and only loads the expanded window", async () => {
     const now = Date.now();
-    api.list.mockResolvedValue({
+    const list = {
       connections: [
         connection({
           id: "conn-work00000000",
           kind: "anthropic",
           name: "Claude Max",
+          catalog: {
+            source: "claude",
+            checkedAt: null,
+            version: null,
+            empty: false,
+            error: null,
+            retained: [],
+            incomplete: [],
+          },
           capacityWeight: 1,
           status: "signedIn",
           credential: "oauth",
@@ -556,6 +779,21 @@ describe("Model providers page", () => {
         }),
       ],
       claudeCode: { found: true, version: "2.1.341" },
+    };
+    api.list.mockResolvedValue(list);
+    api.refreshCatalog.mockResolvedValue({
+      ...list,
+      connections: list.connections.map((item) =>
+        item.catalog === undefined
+          ? item
+          : {
+              ...item,
+              catalog: {
+                ...item.catalog,
+                checkedAt: new Date(now).toISOString(),
+              },
+            },
+      ),
     });
     api.quotas.mockResolvedValue({
       quotas: [
@@ -614,6 +852,18 @@ describe("Model providers page", () => {
     expect(
       screen.getByRole("button", { name: "Show Weekly, Opus history" }),
     ).toHaveAttribute("aria-expanded", "false");
+    expect(api.refreshCatalog).not.toHaveBeenCalled();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Actions for Claude Max" }),
+    );
+    await userEvent.click(
+      await screen.findByRole("menuitem", { name: "Refresh models" }),
+    );
+    expect(await screen.findByText("Refreshed")).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: "Hide 5-hour history" }),
+    ).toHaveAttribute("aria-expanded", "true");
+    expect(api.quotaHistory).toHaveBeenCalledTimes(1);
     const bounds = { start: now - 300000, end: now + 300000 };
     const points = [
       { at: now - 240000, used: 0 },

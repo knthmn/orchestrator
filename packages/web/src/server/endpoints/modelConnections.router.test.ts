@@ -163,6 +163,16 @@ describe("modelConnections router, endpoints", () => {
     expect(omitted.connections[0]?.capacityWeight).toBe(2.25);
   });
 
+  it("rejects provider catalog refresh for a manually configured endpoint", async () => {
+    const saved = await save({ name: "Endpoint", baseUrl: endpoint.baseUrl });
+    const connection = saved.connections[0];
+    if (!connection) throw new Error("Missing endpoint");
+    await expect(
+      call(router.refreshCatalog, { id: connection.id }, context()),
+    ).rejects.toMatchObject({ code: "CATALOG_REFRESH_UNSUPPORTED" });
+    expect(endpoint.requests).toHaveLength(0);
+  });
+
   it("saves an endpoint without a key and lists it", async () => {
     const { connections } = await save({
       name: "Local",

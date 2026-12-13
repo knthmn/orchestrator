@@ -52,6 +52,24 @@ export type ModelPoolRemoveError =
   | { type: "POOL_IS_DEFAULT" }
   | { type: "POOL_IN_USE"; data: { agents: number } };
 
+function sameSelection(left: PoolEntry, right: PoolEntry): boolean {
+  if (
+    left.modelId !== right.modelId ||
+    left.thinkingLevel !== right.thinkingLevel
+  )
+    return false;
+  if (left.target.kind === "connection") {
+    return (
+      right.target.kind === "connection" &&
+      left.target.connectionId === right.target.connectionId
+    );
+  }
+  return (
+    right.target.kind === "supplier" &&
+    left.target.supplier === right.target.supplier
+  );
+}
+
 const ACTIVITY_WINDOW_MS = 3_600_000;
 
 export class ModelPoolsService {
@@ -281,28 +299,44 @@ export class ModelPoolsService {
   async create(
     input: ModelPoolSaveInput,
   ): Promise<Result<ModelPoolListDto, ModelPoolSaveError>> {
-    const checked = await this.#check(input.entries);
-    if (checked.isErr()) return err(checked.error);
-    await this.defaultPoolId();
-    try {
-      await this.deps.database.insert(modelPoolTable).values({
-        id: randomUUID(),
-        name: input.name,
-        isDefault: false,
-        entries: input.entries,
-      });
-    } catch (error) {
-      return this.#saveFailed(error);
-    }
-    await this.reload();
-    return ok(await this.list());
+    return this.deps.modelProviders.withCatalogWrite(async () => {
+      const checked = await this.#check(input.entries);
+      if (checked.isErr()) return err(checked.error);
+      await this.defaultPoolId();
+      try {
+        await this.deps.database.insert(modelPoolTable).values({
+          id: randomUUID(),
+          name: input.name,
+          isDefault: false,
+          entries: input.entries,
+        });
+      } catch (error) {
+        return this.#saveFailed(error);
+      }
+      await this.reload();
+      return ok(await this.list());
+    });
   }
 
   async update(
     id: ModelPoolId,
     input: ModelPoolSaveInput,
   ): Promise<Result<ModelPoolListDto, ModelPoolSaveError | PoolNotFound>> {
-    const checked = await this.#check(input.entries);
+    return this.deps.modelProviders.withCatalogWrite(() =>
+      this.#update(id, input),
+    );
+  }
+
+  async #update(
+    id: ModelPoolId,
+    input: ModelPoolSaveInput,
+  ): Promise<Result<ModelPoolListDto, ModelPoolSaveError | PoolNotFound>> {
+    const [previous] = await this.deps.database
+      .select({ entries: modelPoolTable.entries })
+      .from(modelPoolTable)
+      .where(eq(modelPoolTable.id, id));
+    if (previous === undefined) return err({ type: "POOL_NOT_FOUND" });
+    const checked = await this.#check(input.entries, previous.entries);
     if (checked.isErr()) return err(checked.error);
     try {
       const [row] = await this.deps.database
@@ -312,9 +346,14 @@ export class ModelPoolsService {
           entries: input.entries,
           updatedAt: new Date(),
         })
-        .where(eq(modelPoolTable.id, id))
+        .where(
+          and(
+            eq(modelPoolTable.id, id),
+            eq(modelPoolTable.entries, previous.entries),
+          ),
+        )
         .returning({ id: modelPoolTable.id });
-      if (row === undefined) return err({ type: "POOL_NOT_FOUND" });
+      if (row === undefined) return await this.#update(id, input);
     } catch (error) {
       return this.#saveFailed(error);
     }
@@ -442,6 +481,8 @@ export class ModelPoolsService {
       ),
       () => randomInt(0x1_0000_0000) / 0x1_0000_0000,
       now,
+      (connectionId, id) =>
+        this.deps.modelProviders.resolvedClaudeModel(connectionId, id),
     );
   }
 
@@ -483,21 +524,31 @@ export class ModelPoolsService {
 
   async #check(
     entries: readonly PoolEntry[],
+    previous: readonly PoolEntry[] = [],
   ): Promise<Result<void, ModelPoolSaveError>> {
     const providers = await this.deps.modelProviders.models();
     const connections = await this.#connections();
+    const remaining = [...previous];
     for (const entry of entries) {
+      const index = remaining.findIndex((old) => sameSelection(old, entry));
+      if (index !== -1) remaining.splice(index, 1);
       const models = poolCandidates(connections, entry).flatMap((id) => {
         const model = providers.getModel(id, entry.modelId);
-        return model === undefined ? [] : [model];
+        return model === undefined ? [] : [{ id, model }];
       });
       if (models.length === 0) return err({ type: "MODEL_NOT_FOUND" });
+      const supported = models.filter(({ model }) =>
+        getSupportedThinkingLevels(model).includes(entry.thinkingLevel),
+      );
+      if (supported.length === 0)
+        return err({ type: "UNSUPPORTED_THINKING_LEVEL" });
       if (
-        !models.some((model) =>
-          getSupportedThinkingLevels(model).includes(entry.thinkingLevel),
+        index === -1 &&
+        supported.some(({ id }) =>
+          this.deps.modelProviders.isRetained(id, entry.modelId),
         )
       ) {
-        return err({ type: "UNSUPPORTED_THINKING_LEVEL" });
+        return err({ type: "MODEL_NOT_FOUND" });
       }
     }
     return ok(undefined);

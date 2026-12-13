@@ -29,17 +29,10 @@ function usedFraction(window: QuotaWindow, now: number): number {
     : Math.max(0, Math.min(1, window.used));
 }
 
-function appliesToModel(
-  window: QuotaWindow,
-  candidate: PoolCandidate,
-): boolean {
+function appliesToModel(window: QuotaWindow, id: string): boolean {
   const scope = window.scope;
   if (scope === undefined) return true;
   if (scope.feature !== undefined || scope.models === undefined) return false;
-  const id =
-    candidate.model.api === API_ID
-      ? resolvedModelId(candidate.modelId)
-      : candidate.model.id;
   const normalized = id.replace(/\[1m\]$/u, "");
   const family = normalized.startsWith("claude-")
     ? normalized.match(/(?:^|-)(sonnet|opus|haiku|fable)(?:-|$)/u)?.[1]
@@ -52,13 +45,12 @@ function appliesToModel(
 }
 
 function nearFull(
-  candidate: PoolCandidate,
+  id: string,
   snapshot: QuotaSnapshot | undefined,
   now: number,
 ): boolean {
   return (snapshot?.windows ?? []).some(
-    (window) =>
-      appliesToModel(window, candidate) && usedFraction(window, now) >= 0.9,
+    (window) => appliesToModel(window, id) && usedFraction(window, now) >= 0.9,
   );
 }
 
@@ -105,15 +97,23 @@ export function chooseByLottery(
   factsMap: ReadonlyMap<ModelConnectionId, PoolLotteryFacts | undefined>,
   random0to1: () => number,
   now: number,
+  resolvedClaudeModel?: (
+    connectionId: ModelConnectionId,
+    id: string,
+  ) => string | undefined,
 ): PoolCandidate {
   const valid = candidates.filter((candidate) => {
     const weight = factsMap.get(candidate.connectionId)?.weight ?? 1;
     return Number.isFinite(weight) && weight > 0;
   });
-  const healthy = valid.filter(
-    (candidate) =>
-      !nearFull(candidate, factsMap.get(candidate.connectionId)?.snapshot, now),
-  );
+  const healthy = valid.filter((candidate) => {
+    const id =
+      candidate.model.api === API_ID
+        ? (resolvedClaudeModel?.(candidate.connectionId, candidate.modelId) ??
+          resolvedModelId(candidate.modelId))
+        : candidate.model.id;
+    return !nearFull(id, factsMap.get(candidate.connectionId)?.snapshot, now);
+  });
   const available = healthy.length > 0 ? healthy : valid;
   const plans = available.filter(
     (candidate) => factsMap.get(candidate.connectionId)?.supportedPlan === true,

@@ -10,7 +10,6 @@ import {
 import type { PoolCandidate } from "@/server/models/pools";
 import {
   API_ID,
-  modelFromDiscovery,
   resolvedModelId,
 } from "@/server/vendor/pi-claude-code/model-catalog";
 
@@ -320,50 +319,50 @@ describe("chooseByLottery", () => {
     ).toBe(opus);
   });
 
-  it("uses discovered resolved metadata rather than the default alias label", () => {
-    const original = resolvedModelId("default");
-    try {
-      for (const id of ["claude-sonnet-4-6", "claude-opus-4-6"]) {
-        const discovered = modelFromDiscovery({
-          value: "default",
-          resolvedModel: id,
-          displayName: "Synthetic default",
-          description: "Synthetic discovered model",
-        });
-        const selected = { ...first, modelId: "default", model: discovered };
-        expect(resolvedModelId("default")).toBe(id);
-        expect(
-          pick(
-            readings(facts({}, [window({ used: 1, scope: { models: [id] } })])),
-            0,
-            [selected, second],
-          ),
-        ).toBe(second);
-        expect(
-          pick(
-            readings(
-              facts({}, [
-                window({
-                  used: 1,
-                  scope: {
-                    models: [id.includes("sonnet") ? "opus" : "sonnet"],
-                  },
-                }),
-              ]),
-            ),
-            0,
-            [selected, second],
-          ),
-        ).toBe(selected);
-      }
-    } finally {
-      modelFromDiscovery({
-        value: "default",
-        resolvedModel: original,
-        displayName: "Default",
-        description: "Default model",
-      });
+  it("matches quota scopes to each connection's refreshed default", () => {
+    const sonnet = claude(first, "default");
+    const opus = claude(second, "default");
+    const models = new Map([
+      [first.connectionId, "claude-sonnet-4-6"],
+      [second.connectionId, "claude-opus-4-6"],
+    ]);
+    for (const [scope, healthy, draw] of [
+      ["sonnet", opus, 0],
+      ["claude-opus-4-6", sonnet, 0.99],
+    ] as const) {
+      const quota = facts({}, [
+        window({ status: "exhausted", scope: { models: [scope] } }),
+      ]);
+      expect(
+        chooseByLottery(
+          [sonnet, opus],
+          readings(quota, quota),
+          () => draw,
+          NOW,
+          (connectionId, id) =>
+            id === "default" ? models.get(connectionId) : undefined,
+        ),
+      ).toBe(healthy);
     }
+  });
+
+  it("uses the bundled default when no refreshed identity is available", () => {
+    const selected = claude(first, "default");
+    const quota = facts({}, [
+      window({
+        status: "exhausted",
+        scope: { models: [resolvedModelId("default")] },
+      }),
+    ]);
+    expect(
+      chooseByLottery(
+        [selected, second],
+        readings(quota),
+        () => 0,
+        NOW,
+        () => undefined,
+      ),
+    ).toBe(second);
   });
 
   it("prefers supported plans only after healthy filtering", () => {

@@ -9,7 +9,6 @@ import { registerSessionResourceCleanup } from "@earendil-works/pi-ai";
 import { TurnRelay } from "./turn-relay.ts";
 import { usageCreditsAllowed, usageCreditsChargeError, type RateLimitInfo } from "./billing.ts";
 import { envFlagEnabled } from "./env.ts";
-import type { DiscoveredClaudeModel } from "./model-catalog.ts";
 import type {
   AnthropicStreamEvent,
   NativeFrame,
@@ -340,27 +339,18 @@ async function readyClaudeCommand(
   return status.command;
 }
 
-function isDiscoveredModel(value: unknown): value is DiscoveredClaudeModel {
-  if (!value || typeof value !== "object") return false;
-  const model = value as Partial<DiscoveredClaudeModel>;
-  return (
-    typeof model.value === "string" &&
-    typeof model.displayName === "string" &&
-    typeof model.description === "string" &&
-    (model.resolvedModel === undefined || typeof model.resolvedModel === "string")
-  );
-}
+export class ClaudeDiscoveryError extends Error {}
+export class ClaudeCatalogMissingCliError extends ClaudeDiscoveryError {}
+export class ClaudeCatalogUnsupportedError extends ClaudeDiscoveryError {}
 
-/** Ask the installed Claude Code process for the account's selectable model catalog. */
 export async function discoverClaudeModels(
-  envInput: Record<string, string | undefined> = process.env,
-  signal?: AbortSignal,
+  envInput: Record<string, string | undefined>,
+  cwd: string,
   timeoutMs = 20_000,
-): Promise<DiscoveredClaudeModel[]> {
-  signal?.throwIfAborted();
-  const env = processEnvironment(envInput, {}, "discovery");
+): Promise<{ models: unknown[]; version?: string }> {
+  const env = processEnvironment(envInput, {}, "discovery", {});
   const command = await resolveClaudeExecutable(env);
-  if (!command) throw new Error(INSTALL_HINT);
+  if (!command) throw new ClaudeCatalogMissingCliError("Claude Code is not installed.");
 
   const args = [
     "-p",
@@ -386,66 +376,60 @@ export async function discoverClaudeModels(
     JSON.stringify({ mcpServers: {} }),
   ];
   const child = spawnCommand(command, args, {
-    cwd: process.cwd(),
+    cwd,
     env,
     detached: process.platform !== "win32",
     windowsHide: true,
     stdio: ["pipe", "pipe", "pipe"],
   });
-  let stderr = "";
-  child.stderr?.setEncoding("utf8");
-  child.stderr?.on("data", (chunk: string) => (stderr = (stderr + chunk).slice(-65_536)));
-
-  const abort = () => killProcessTree(child);
-  signal?.addEventListener("abort", abort, { once: true });
+  child.stderr?.resume();
+  child.stdin?.on("error", () => {});
+  const exit = childExit(child).catch(() => -1);
   let timedOut = false;
   const timer = setTimeout(() => {
     timedOut = true;
     killProcessTree(child);
+    child.stdout?.destroy();
   }, timeoutMs);
+  const requestId = randomUUID();
+  const frames = [
+    { type: "control_request", request_id: requestId, request: { subtype: "initialize" } },
+    { type: "user", message: { role: "user", content: [{ type: "text", text: "model-catalog-probe" }] }, shouldQuery: false },
+  ];
+  child.stdin?.end(frames.map((frame) => JSON.stringify(frame)).join("\n") + "\n");
 
-  const requestId = `pi-models-${Date.now()}`;
-  child.stdin?.write(
-    `${JSON.stringify({ type: "control_request", request_id: requestId, request: { subtype: "initialize" } })}\n`,
-  );
-  child.stdin?.end(
-    `${JSON.stringify({
-      type: "user",
-      message: { role: "user", content: [{ type: "text", text: "model-catalog-probe" }] },
-      shouldQuery: false,
-    })}\n`,
-  );
-
-  let models: DiscoveredClaudeModel[] | undefined;
   try {
-    const reader = createInterface({ input: child.stdout!, crlfDelay: Infinity });
-    for await (const line of reader) {
-      if (!line.trim()) continue;
-      let event: Record<string, unknown>;
-      try {
-        event = JSON.parse(line) as Record<string, unknown>;
-      } catch {
-        continue;
-      }
-      if (event["type"] !== "control_response") continue;
-      const envelope = event["response"] as Record<string, unknown> | undefined;
-      if (envelope?.["request_id"] !== requestId || envelope["subtype"] !== "success") continue;
-      const response = envelope["response"] as Record<string, unknown> | undefined;
-      if (Array.isArray(response?.["models"])) models = response["models"].filter(isDiscoveredModel);
+    const chunks: Buffer[] = [];
+    let size = 0;
+    for await (const chunk of child.stdout!) {
+      size += chunk.length;
+      if (size > 1024 * 1024) throw new ClaudeDiscoveryError("Invalid Claude Code catalog.");
+      chunks.push(chunk);
     }
-    const exitCode = await childExit(child);
-    signal?.throwIfAborted();
-    if (timedOut) throw new Error("Claude Code model discovery timed out");
-    if (exitCode !== 0) throw new Error(`Claude Code model discovery failed${stderr ? `: ${stderr.trim().slice(-500)}` : ""}`);
-    if (!models?.length) throw new Error("Claude Code returned no selectable models");
-    return models;
+    const code = await exit;
+    if (timedOut) throw new ClaudeDiscoveryError("Claude Code catalog request timed out.");
+    if (code !== 0) throw new ClaudeDiscoveryError("Claude Code catalog request failed.");
+    let catalog: { models: unknown[]; version?: string } | undefined;
+    for (const line of Buffer.concat(chunks).toString("utf8").split("\n")) {
+      if (!line.trim()) continue;
+      const event = JSON.parse(line);
+      if (event?.type === "assistant" || event?.type === "stream_event" || (event?.type === "result" && (event.num_turns !== 0 || event.is_error))) throw new ClaudeDiscoveryError("Unexpected Claude Code discovery response.");
+      if (event?.type !== "control_response" || event.response?.request_id !== requestId) continue;
+      if (event.response.subtype !== "success") throw new ClaudeDiscoveryError("Claude Code catalog request failed.");
+      const payload = event.response.response;
+      if (payload?.models === undefined) continue;
+      if (catalog || !Array.isArray(payload.models)) throw new ClaudeDiscoveryError("Invalid Claude Code catalog.");
+      catalog = { models: payload.models };
+      if (typeof payload.claude_code_version === "string" && /^\d+\.\d+\.\d+$/u.test(payload.claude_code_version) && payload.claude_code_version.length < 40) catalog.version = payload.claude_code_version;
+    }
+    if (!catalog) throw new ClaudeCatalogUnsupportedError("Refresh not supported by this Claude Code CLI.");
+    return catalog;
   } catch (error) {
-    if (timedOut) throw new Error("Claude Code model discovery timed out", { cause: error });
+    if (timedOut) throw new ClaudeDiscoveryError("Claude Code catalog request timed out.");
     throw error;
   } finally {
     clearTimeout(timer);
-    signal?.removeEventListener("abort", abort);
-    if (child.exitCode === null) killProcessTree(child);
+    killProcessTree(child);
   }
 }
 

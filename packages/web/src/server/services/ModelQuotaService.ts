@@ -218,6 +218,7 @@ export class ModelQuotaService {
     const rows = await this.deps.database
       .select({
         id: modelConnectionTable.id,
+        kind: modelConnectionTable.kind,
         generation: quotaGeneration,
       })
       .from(modelConnectionTable)
@@ -227,16 +228,17 @@ export class ModelQuotaService {
       )
       .orderBy(modelConnectionTable.createdAt);
     const quotas = await Promise.all(
-      rows.map(async ({ id, generation }) => {
+      rows.map(async ({ id, kind, generation }) => {
         const model = models.getModels(id)[0];
-        if (model === undefined) return undefined;
+        if (model === undefined && kind !== "anthropic") return undefined;
         const authType = (await models.checkAuth(id).catch(() => undefined))
           ?.type;
         const account = accountKey(id, generation);
         const target = {
           account,
           provider: id,
-          model,
+          connectionKind: kind,
+          ...(model === undefined ? {} : { model }),
           ...(authType === undefined ? {} : { authType }),
           auth: () => models.getAuth(id),
         };

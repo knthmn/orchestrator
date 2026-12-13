@@ -53,6 +53,7 @@ function connectionAuth(
 export function builtinConnectionProvider(
   connection: BuiltinConnection,
   native: Provider = BUILTIN_SUPPLIERS[connection.kind].factory(),
+  models?: readonly Model<Api>[],
 ): Provider {
   const { id } = connection;
   const nativeId = native.id;
@@ -125,7 +126,7 @@ export function builtinConnectionProvider(
       native.auth,
       MODEL_CONNECTION_KINDS[connection.kind].authMethods,
     ),
-    getModels: () => native.getModels().map(toPublic),
+    getModels: () => (models ?? native.getModels()).map(toPublic),
     filterModels: (models, credential) => {
       if (native.filterModels === undefined) return models;
       return native

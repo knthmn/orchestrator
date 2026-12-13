@@ -22,6 +22,7 @@ import { MetricsImportService } from "@/server/services/MetricsImportService";
 import { MetricsRepository } from "@/server/services/MetricsRepository";
 import { MetricsSampler } from "@/server/services/MetricsSampler";
 import { MetricsService } from "@/server/services/MetricsService";
+import { ModelCatalogService } from "@/server/services/ModelCatalogService";
 import { ModelPoolsService } from "@/server/services/ModelPoolsService";
 import { ModelProvidersService } from "@/server/services/ModelProvidersService";
 import { ModelQuotaService } from "@/server/services/ModelQuotaService";
@@ -41,6 +42,7 @@ export const serviceRegistrations: NameAndRegistrationPair<Cradle> = {
   metrics: asClass(MetricsService).singleton(),
   metricsSampler: asClass(MetricsSampler).singleton(),
   metricsImport: asClass(MetricsImportService).singleton(),
+  modelCatalog: asClass(ModelCatalogService).singleton(),
   modelProviders: asClass(ModelProvidersService).singleton(),
   modelPools: asClass(ModelPoolsService).singleton(),
   modelQuota: asClass(ModelQuotaService).singleton(),

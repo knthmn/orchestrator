@@ -7,6 +7,7 @@ import type {
   OAuthCredential,
   ProviderAuthInteraction,
 } from "@earendil-works/pi-ai";
+import type { QuotaSnapshot } from "pi-quota";
 import {
   afterEach,
   beforeEach,
@@ -23,7 +24,13 @@ import {
   type SubscriptionSignInEvent,
   type SubscriptionSignInInput,
 } from "@/definitions/modelConnection.defn";
-import { modelConnectionTable } from "@/server/database/models.schema";
+import {
+  modelConnectionTable,
+  modelCatalogTable,
+  modelQuotaTable,
+} from "@/server/database/models.schema";
+import { catalogKey } from "@/server/models/catalogSnapshot";
+import { recordQuota } from "@/server/models/quotaHistory";
 import { useTestDependencies } from "@/server/testUtils";
 
 function oauth(
@@ -331,17 +338,88 @@ describe("SubscriptionSignInService", () => {
     });
   });
 
-  it("replaces only the credential of the connection signed in again", async () => {
+  it("resets quota history and catalog only for the replaced Claude account", async () => {
     const work = await signInNew("Work", "work");
     const home = await signInNew("Home", "home");
-
+    const { database, metrics, modelQuota } = getContainer().cradle;
+    const observedAt = Date.now() - 60_000;
+    const history = (connectionId: ModelConnectionId) =>
+      modelQuota.history({
+        connectionId,
+        window: "5h",
+        generation: null,
+        reset: null,
+      });
+    const catalog = async (id: ModelConnectionId) =>
+      (await providers().list()).connections.find((item) => item.id === id)
+        ?.catalog;
+    for (const id of [work, home]) {
+      const snapshot: QuotaSnapshot = {
+        account: id,
+        provider: id,
+        source: "headers",
+        observedAt,
+        windows: [
+          {
+            id: "5h",
+            kind: "rolling",
+            source: "headers",
+            observedAt,
+            used: 0.25,
+          },
+        ],
+      };
+      await database
+        .insert(modelQuotaTable)
+        .values({ connectionId: id, entry: { snapshot } });
+      recordQuota(metrics, id, id, snapshot);
+      await database.insert(modelCatalogTable).values({
+        key: catalogKey({ id, kind: "anthropic", name: id }),
+        connectionId: id,
+        snapshot: {
+          checkedAt: new Date(observedAt).toISOString(),
+          version: "1.0.0",
+          etag: null,
+          models: [],
+          routes: {},
+          incomplete: [`synthetic-${id}`],
+          retained: {},
+        },
+      });
+    }
+    await providers().reload();
+    for (const id of [work, home]) {
+      expect((await history(id)).points).toContainEqual({
+        at: observedAt,
+        used: 25,
+      });
+      expect(await catalog(id)).toMatchObject({
+        incomplete: [`synthetic-${id}`],
+      });
+    }
     const run = await start({ mode: "replace", id: work });
     const promptId = await untilCode(run);
     service().answer("user-1", run.flowId, promptId, "work2");
-
     expect(await finish(run)).toEqual({ type: "done", id: work });
     expect(await storedAccess(work)).toBe("sk-ant-oat01-work2");
     expect(await storedAccess(home)).toBe("sk-ant-oat01-home");
+    expect((await history(work)).points).toEqual([]);
+    const quotaRows = await database.select().from(modelQuotaTable);
+    expect(
+      quotaRows.find((row) => row.connectionId === work)?.entry.generation,
+    ).toEqual(expect.any(String));
+    expect((await history(home)).points).toContainEqual({
+      at: observedAt,
+      used: 25,
+    });
+    expect(await catalog(work)).toMatchObject({
+      checkedAt: null,
+      incomplete: [],
+    });
+    expect(await catalog(home)).toMatchObject({
+      checkedAt: new Date(observedAt).toISOString(),
+      incomplete: [`synthetic-${home}`],
+    });
   });
 
   it("keeps the old credential when signing in again fails", async () => {

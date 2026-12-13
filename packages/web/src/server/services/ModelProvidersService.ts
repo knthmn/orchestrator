@@ -39,6 +39,7 @@ import {
 } from "@/server/database/database";
 import { modelConnectionTable } from "@/server/database/models.schema";
 import { pickTestModel, testModelIds } from "@/server/models/builtinSuppliers";
+import type { RuntimeCatalog } from "@/server/models/catalogSnapshot";
 import {
   type ClaudeCodeRuntime,
   claudeConfigDir,
@@ -54,6 +55,7 @@ import { runConnectionTest } from "@/server/models/connectionTest";
 import { fetchEndpointModelIds } from "@/server/models/endpointModelList";
 import { redact } from "@/server/models/errorText";
 import { isSameOrigin } from "@/server/models/sameOrigin";
+import type { ModelCatalogService } from "@/server/services/ModelCatalogService";
 
 export type ConnectionNotFound = { type: "CONNECTION_NOT_FOUND" };
 export type ConnectionWriteError =
@@ -69,6 +71,8 @@ type ConnectionRow = typeof modelConnectionTable.$inferSelect;
 
 export class ModelProvidersService {
   readonly #models: MutableModels;
+  readonly #catalogs: ModelCatalogService;
+  #reloading: Promise<void> = Promise.resolve();
   #loaded: Promise<void> | undefined;
   #claudeStatus:
     | { expires: number; status: Promise<ClaudeCodeStatusDto> }
@@ -76,6 +80,7 @@ export class ModelProvidersService {
   readonly #reloadListeners: (() => Promise<void>)[] = [];
 
   constructor(private deps: Cradle) {
+    this.#catalogs = deps.modelCatalog;
     this.#models = createModels({
       credentials: deps.modelCredentials,
       authContext: storedCredentialsOnly,
@@ -91,10 +96,21 @@ export class ModelProvidersService {
     return this.#models;
   }
 
-  async reload(): Promise<void> {
+  reload(): Promise<void> {
+    const next = this.#reloading
+      .catch(() => undefined)
+      .then(() => this.#reload());
+    this.#reloading = next;
+    return next;
+  }
+
+  async #reload(): Promise<void> {
     const rows = await this.deps.database.select().from(modelConnectionTable);
     await this.deps.modelQuota.reloadAccounts();
-    syncProviders(this.#models, this.#specs(rows), this.#runtime());
+    await this.#catalogs.restore();
+    syncProviders(this.#models, this.#specs(rows), this.#runtime(), (spec) =>
+      this.#catalogs.runtime(spec),
+    );
     for (const listener of this.#reloadListeners) await listener();
   }
 
@@ -112,6 +128,48 @@ export class ModelProvidersService {
       }
     }
     return specs;
+  }
+
+  withCatalogWrite<T>(work: () => Promise<T>): Promise<T> {
+    return this.#catalogs.withWrite(work);
+  }
+
+  resolvedClaudeModel(
+    id: ModelConnectionId,
+    modelId: string,
+  ): string | undefined {
+    return this.#catalogs.resolvedClaudeModel(id, modelId);
+  }
+
+  isRetained(id: ModelConnectionId, modelId: string) {
+    return this.#catalogs.isRetained(id, modelId);
+  }
+
+  async refreshCatalog(
+    id: ModelConnectionId,
+  ): Promise<
+    Result<
+      ModelConnectionListDto,
+      ConnectionNotFound | { type: "CATALOG_REFRESH_UNSUPPORTED" }
+    >
+  > {
+    const row = await this.#row(id);
+    const spec = row === undefined ? undefined : toSpec(row);
+    if (spec === undefined) return err({ type: "CONNECTION_NOT_FOUND" });
+    if (spec.kind === "endpoint")
+      return err({ type: "CATALOG_REFRESH_UNSUPPORTED" });
+    await this.#catalogs.refresh(
+      spec,
+      await this.models(),
+      this.#runtime(),
+      () => this.#claudeCodeStatus(),
+      async () =>
+        this.#specs(
+          await this.deps.database.select().from(modelConnectionTable),
+        ),
+      () => this.reload(),
+    );
+    return ok(await this.list());
   }
 
   onReload(listener: () => Promise<void>) {
@@ -151,19 +209,20 @@ export class ModelProvidersService {
     const unreadable = await this.deps.modelCredentials.unreadable();
     const connections: ModelConnectionDto[] = [];
     for (const row of rows) {
-      const kind = ModelConnectionKind.safeParse(row.kind);
-      if (!kind.success) continue;
+      const spec = toSpec(row);
+      if (spec === undefined) continue;
       const type = stored.get(row.id);
       const isUnreadable = unreadable.has(row.id);
       connections.push({
         id: row.id,
-        kind: kind.data,
+        kind: spec.kind,
         name: row.name,
         capacityWeight: row.capacityWeight,
-        status: status(kind.data, type, isUnreadable),
+        status: status(spec.kind, type, isUnreadable),
+        catalog: this.#catalogs.status(spec),
         credential: authMethod(type),
         endpoint:
-          kind.data === "endpoint" &&
+          spec.kind === "endpoint" &&
           row.baseUrl !== null &&
           row.models !== null
             ? { baseUrl: row.baseUrl, models: row.models }
@@ -439,7 +498,9 @@ export class ModelProvidersService {
       credentials,
       authContext: storedCredentialsOnly,
     });
-    models.setProvider(connectionProvider(spec, this.#runtime()));
+    models.setProvider(
+      connectionProvider(spec, this.#runtime(), this.#catalogs.runtime(spec)),
+    );
     const model = pickTestModel(
       await this.#catalog(models, id),
       testModelIds(spec.kind),
@@ -623,6 +684,7 @@ export function syncProviders(
   models: MutableModels,
   connections: readonly ConnectionSpec[],
   runtime: ClaudeCodeRuntime,
+  catalog?: (spec: ConnectionSpec) => RuntimeCatalog | undefined,
 ) {
   const wanted = new Set(connections.map((connection) => connection.id));
   for (const provider of models.getProviders()) {
@@ -634,6 +696,8 @@ export function syncProviders(
     }
   }
   for (const connection of connections) {
-    models.setProvider(connectionProvider(connection, runtime));
+    models.setProvider(
+      connectionProvider(connection, runtime, catalog?.(connection)),
+    );
   }
 }

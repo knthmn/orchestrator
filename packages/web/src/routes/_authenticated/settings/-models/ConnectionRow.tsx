@@ -1,4 +1,5 @@
 import { Trans, useLingui } from "@lingui/react/macro";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 
 import { ActionsMenu } from "@/components/page/ActionsMenu";
 import { Fact, Facts } from "@/components/page/Facts";
@@ -11,7 +12,9 @@ import {
   type ModelConnectionDto,
 } from "@/definitions/modelConnection.defn";
 import type { ConnectionQuotaDto } from "@/definitions/modelQuota.defn";
+import { orpc } from "@/lib/orpc";
 
+import { ConnectionCatalog } from "./ConnectionCatalog";
 import { kindLabel } from "./connectionLabels";
 import { ConnectionQuota } from "./ConnectionQuota";
 
@@ -27,6 +30,20 @@ export function ConnectionRow({
   onRemove: () => void;
 }) {
   const { t, i18n } = useLingui();
+  const queryClient = useQueryClient();
+  const refresh = useMutation(
+    orpc.modelConnections.refreshCatalog.mutationOptions({
+      onSuccess: (data) => {
+        queryClient.setQueryData(orpc.modelConnections.list.queryKey(), data);
+        void queryClient.invalidateQueries({
+          queryKey: orpc.modelPools.list.queryKey(),
+        });
+      },
+    }),
+  );
+  const refreshModels = () => {
+    if (!refresh.isPending) refresh.mutate({ id: connection.id });
+  };
   const name = connection.name;
   const capacityWeight = new Intl.NumberFormat(i18n.locale, {
     maximumSignificantDigits: 21,
@@ -72,10 +89,26 @@ export function ConnectionRow({
             <span className="tabular-nums">{capacityWeight}</span>
           </Fact>
         </Facts>
+        {connection.catalog === undefined ? null : (
+          <ConnectionCatalog
+            catalog={connection.catalog}
+            pending={refresh.isPending}
+            failed={refresh.isError}
+            onRetry={refreshModels}
+          />
+        )}
         {quota === undefined ? null : <ConnectionQuota quota={quota} />}
       </div>
       <div className="absolute end-0 top-4">
         <ActionsMenu label={t`Actions for ${name}`}>
+          {connection.catalog === undefined ? null : (
+            <DropdownMenuItem
+              onClick={refreshModels}
+              disabled={refresh.isPending}
+            >
+              <Trans>Refresh models</Trans>
+            </DropdownMenuItem>
+          )}
           <DropdownMenuItem onClick={onEdit}>
             <Trans>Edit</Trans>
           </DropdownMenuItem>
