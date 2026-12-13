@@ -1,58 +1,27 @@
-import type {
-  CommandPermission,
-  PermissionName,
-} from "@/server/integrations/githubApp";
+import { posix } from "node:path";
 
-export type CommandKind = "github" | "notion";
+export type CommandKind = "gh" | "git" | "notion";
 export type CommandRequest = {
   connectionId?: string;
   args?: string[];
   repository?: string;
-  permission?: string;
+  cwd?: string;
 };
 
-type Invocation = {
-  argv: string[];
-  operation: "api" | "pages" | "repo" | "release" | "issue" | "pr";
-  permission?: CommandPermission;
-};
+type Invocation =
+  | { argv: string[]; operation: "api" | "pages" }
+  | {
+      argv: string[];
+      operation: "gh" | "git";
+      repository: string;
+      cwd: string | undefined;
+    };
 
-const gh = "/usr/bin/gh";
 const ntn = "/usr/local/bin/ntn";
 const repoPattern = /^[a-zA-Z0-9][a-zA-Z0-9-]{0,38}\/[a-zA-Z0-9_.-]{1,100}$/;
 const idPattern = /^(?:[a-f\d]{32}|[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12})$/i;
 
-function apiOptions(kind: CommandKind, flags: string[]) {
-  let method: string | undefined;
-  let hasData = false;
-  for (let i = 0; i < flags.length; i++) {
-    const key = flags[i];
-    const value = flags[++i];
-    if (value === undefined) return;
-    if (key === "-X" || key === "--method") {
-      if (method || !["GET", "POST", "PATCH", "PUT", "DELETE"].includes(value))
-        return;
-      method = value;
-    } else if (kind === "github" && (key === "-f" || key === "--raw-field")) {
-      if (!/^[a-zA-Z_][a-zA-Z0-9_[\]-]*=/.test(value)) return;
-      hasData = true;
-    } else if (kind === "notion" && (key === "-d" || key === "--data")) {
-      try {
-        if (!value.startsWith("{") || !JSON.parse(value)) return;
-      } catch {
-        return;
-      }
-      hasData = true;
-    } else return;
-  }
-  return method ?? (hasData ? "POST" : "GET");
-}
-
-function apiInvocation(
-  kind: CommandKind,
-  input: CommandRequest,
-  args: string[],
-): Invocation | undefined {
+function notionApi(args: string[]): Invocation | undefined {
   const endpoint = args[1]?.replace(/^\//, "");
   if (
     !endpoint ||
@@ -62,75 +31,58 @@ function apiInvocation(
   )
     return;
   const parts = (endpoint.split("?")[0] ?? "").split("/");
-  if (parts.some((p) => p === "." || p === "..")) return;
-  const method = apiOptions(kind, args.slice(2));
-  if (!method) return;
-  if (kind === "notion")
-    return parts[0] === "v1" && parts[1] !== "oauth" && parts.length > 1
-      ? { operation: "api", argv: [ntn, "api", endpoint, ...args.slice(2)] }
-      : undefined;
   if (
-    parts[0] !== "repos" ||
-    `${parts[1]}/${parts[2]}`.toLowerCase() !== input.repository?.toLowerCase()
+    parts[0] !== "v1" ||
+    parts[1] === "oauth" ||
+    parts.length < 2 ||
+    parts.some((p) => p === "." || p === "..")
   )
     return;
-  const family = parts[3];
-  let name: PermissionName;
-  switch (family) {
-    case undefined:
-    case "languages":
-    case "topics":
-    case "contributors":
-      name = "metadata";
-      break;
-    case "issues":
-    case "milestones":
-    case "labels":
-      name = "issues";
-      break;
-    case "pulls":
-      name = "pull_requests";
-      break;
-    case "actions":
-      name = "actions";
-      break;
-    case "check-runs":
-    case "check-suites":
-      name = "checks";
-      break;
-    case "tags":
-    case "contents":
-    case "git":
-    case "branches":
-    case "releases":
-    case "commits":
-    case "compare":
-      name = "contents";
-      break;
-    default:
-      return;
+  let hasMethod = false;
+  for (let i = 2; i < args.length; i += 2) {
+    const flag = args[i];
+    const value = args[i + 1];
+    if (value === undefined) return;
+    if (flag === "-X" || flag === "--method") {
+      if (
+        hasMethod ||
+        !["GET", "POST", "PATCH", "PUT", "DELETE"].includes(value)
+      )
+        return;
+      hasMethod = true;
+    } else if (flag === "-d" || flag === "--data") {
+      try {
+        if (!value.startsWith("{") || !JSON.parse(value)) return;
+      } catch {
+        return;
+      }
+    } else return;
   }
-  const level = method === "GET" ? "read" : "write";
-  if (name === "metadata" && level !== "read") return;
-  const permission: CommandPermission = `${name}:${level}`;
-  if (input.permission !== undefined && input.permission !== permission) return;
-  return {
-    operation: "api",
-    permission,
-    argv: [gh, "api", endpoint, ...args.slice(2)],
-  };
+  return { operation: "api", argv: [ntn, "api", endpoint, ...args.slice(2)] };
 }
 
 export function commandInvocation(
   kind: CommandKind,
   input: CommandRequest,
 ): Invocation | undefined {
-  const args = input.args ?? [];
-  if (args.length > 40 || args.some((arg) => arg.includes("\0"))) return;
+  const { args, repository, cwd } = input;
+  if (
+    !Array.isArray(args) ||
+    args.length > (kind === "notion" ? 40 : 256) ||
+    args.some(
+      (arg) =>
+        typeof arg !== "string" ||
+        arg.includes("\0") ||
+        arg.length > (kind === "notion" ? 8192 : 32768),
+    )
+  )
+    return;
   if (kind === "notion") {
-    if (input.repository !== undefined || input.permission !== undefined)
+    if (
+      Object.keys(input).some((key) => key !== "args" && key !== "connectionId")
+    )
       return;
-    if (args[0] === "api") return apiInvocation(kind, input, args);
+    if (args[0] === "api") return notionApi(args);
     if (
       args.length === 3 &&
       args[0] === "pages" &&
@@ -140,52 +92,22 @@ export function commandInvocation(
       return { operation: "pages", argv: [ntn, ...args, "--json"] };
     return;
   }
-  const repo = input.repository;
-  if (!repo || !repoPattern.test(repo) || /\/(?:\.|\.\.)$/.test(repo)) return;
-  if (args[0] === "api") return apiInvocation(kind, input, args);
-  if (input.permission !== undefined) return;
-  if (args[0] === "release" && args[1] === "list" && args.length === 2)
-    return {
-      operation: "release",
-      argv: [gh, ...args, "--repo", repo],
-      permission: "contents:read",
-    };
-  const [group, action, number] = args;
-  if (group === "repo" && action === "view" && args.length === 2)
-    return {
-      argv: [
-        gh,
-        "repo",
-        "view",
-        repo,
-        "--json",
-        "nameWithOwner,description,url",
-      ],
-      operation: "repo",
-      permission: "metadata:read",
-    };
-  if (group !== "issue" && group !== "pr") return;
   if (
-    !(action === "list" && args.length === 2) &&
-    !(
-      action === "view" &&
-      args.length === 3 &&
-      /^[1-9]\d{0,9}$/.test(number ?? "")
-    )
+    !repository ||
+    !repoPattern.test(repository) ||
+    /\/(?:\.|\.\.)$/.test(repository)
   )
     return;
+  if (
+    cwd !== undefined &&
+    (!posix.isAbsolute(cwd) || cwd.includes("\0") || cwd.length > 4096)
+  )
+    return;
+  if (kind === "git" && cwd === undefined) return;
   return {
-    argv: [
-      gh,
-      ...args,
-      "--repo",
-      repo,
-      "--json",
-      action === "view"
-        ? "number,title,url,state,body"
-        : "number,title,url,state",
-    ],
-    operation: group,
-    permission: group === "issue" ? "issues:read" : "pull_requests:read",
+    operation: kind,
+    repository,
+    cwd,
+    argv: [kind === "gh" ? "/usr/bin/gh" : "/usr/bin/git", ...args],
   };
 }

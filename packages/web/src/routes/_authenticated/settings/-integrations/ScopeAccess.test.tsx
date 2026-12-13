@@ -160,9 +160,18 @@ describe("Scope access", () => {
         /this scope and its descendants that use this connection/,
       ),
     ).toBeVisible();
-    expect(
-      dialog.getByText(/A command can copy it or print it into the transcript/),
-    ).toBeVisible();
+    const warning = dialog.getByText(/gh and Git share access/);
+    expect(warning).toBeVisible();
+    expect(warning).toHaveTextContent(
+      "all repositories and GitHub permissions available to this connection",
+    );
+    expect(warning).toHaveTextContent(
+      "short-lived token for the selected repository",
+    );
+    expect(warning).not.toHaveTextContent("personal access token");
+    expect(warning).toHaveTextContent(
+      "A process can still copy the token even when its output is redacted.",
+    );
     expect(fake.integrations.update).not.toHaveBeenCalled();
     await user.click(
       dialog.getByRole("button", { name: "Grant direct access" }),
@@ -174,6 +183,21 @@ describe("Scope access", () => {
         commandScopeIds: ["Docs"],
       });
     });
+  });
+  it("warns that a GitHub personal access token keeps its permissions", async () => {
+    const user = userEvent.setup();
+    mount({ ...project, authMode: "token", commandScopeIds: [] }, integrations);
+    await user.click(
+      await screen.findByRole("button", { name: "Add direct grant for Docs" }),
+    );
+    const dialog = screen.getByRole("dialog");
+    expect(dialog).toHaveTextContent(
+      "The personal access token keeps its full permissions.",
+    );
+    expect(dialog).not.toHaveTextContent("short-lived token");
+    expect(dialog).toHaveTextContent(
+      "copy the token even when its output is redacted",
+    );
   });
   it("shows an agent override only in the current scope of its agent", async () => {
     mount({ ...agentOnly, commandScopeIds: ["Platform"] }, integrations);
@@ -236,7 +260,9 @@ describe("Scope access", () => {
     expect(button.closest("li")).toHaveTextContent("Inherited from Platform");
     await user.click(button);
     expect(screen.getByText(/Access from other grants remains/)).toBeVisible();
-    expect(screen.queryByText(/copy it or print it/)).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(/gh and Git share access/),
+    ).not.toBeInTheDocument();
     await user.click(
       screen.getByRole("button", { name: "Revoke direct grant" }),
     );

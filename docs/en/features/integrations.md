@@ -26,22 +26,23 @@ For example, a grant at Engineering covers its Build child if Build uses Enginee
 
 To run a command from an agent desk:
 
-1. Call [`github_command`](github.md#running-gh) or [`notion_command`](notion.md#command-access) with `{}`. The response gives the effective `connectionId`, name and `commandAccess` state. A known ID is not a grant.
-2. Pass that UUID as `connectionId` and supply `args` as individual strings, without the executable name. Use only the forms listed for the provider, not a shell command or a native tool's object reference. The command runs in the agent machine with a temporary home and no inherited environment.
+1. Call [`github_gh` or `github_git`](github.md#running-gh-and-git), or [`notion_command`](notion.md#command-access), with `{}`. The response gives the effective `connectionId`, name and `commandAccess` state. A known ID is not a grant.
+2. Pass that UUID as `connectionId` and supply `args` as individual strings, without the executable name. Supply the other fields listed for that tool, not a shell command or a native tool’s object reference. For GitHub, the same grant covers both `gh` and `git`; Notion keeps its own command forms.
 
-**Warning:** an authorized command runs with the permissions of the credential it receives. Its process can copy, retain, transmit or print the token. Command access adds no redaction guarantee: never rely on output filtering to keep credentials out of logs, transcripts or files. Limit access at the provider and grant command access only to trusted scopes.
+**Warning:** an authorized command runs with the permissions of the credential it receives. Its process can copy, retain, transmit or print the token. Never rely on output filtering to keep credentials out of logs, transcripts or files. Limit access at the provider and grant command access only to trusted scopes.
 
 - Revoking a direct grant blocks the next command for agents that relied on it, including descendants. An independent grant for the same connection at the agent’s scope or an ancestor still applies. To remove inherited access, change the grant at its source; removing a direct child grant does not cancel a parent grant. Revocation does not affect native access, stop running processes or recall copied credentials. Revoke or rotate exposed credentials at the provider.
 - The server logs command discovery, authorization and client success or failure with the provider, agent, scope, connection and operation when known. These records omit the token, arguments and output. A successful client exit does not prove a particular provider action; check the provider’s records.
 
-## Before upgrading from exact-scope command grants
+## Review command grants before upgrading
 
-Review grants before deploying: a grant that used to authorize one scope will also authorize descendants using that connection as soon as the upgrade takes effect.
+Before rollout, review every existing GitHub command grant: it will authorize both clients with all arguments, including writes. A grant issued for a narrow `gh` read is not limited to that use. If upgrading from the exact-scope prototype, review every provider’s grants for newly covered descendants too.
 
 1. In Settings > Integrations, list each connection ID and every scope with a direct command grant on it. Each such scope is the root of a potentially affected subtree.
 2. For each root, use the [scope tree](scopes.md) to list the root, its descendants (including empty scopes) and their agents. Record which connection ID each agent uses. Check nearer scope connections and agent-specific overrides, not just the provider name. Mark agents using the granted connection as covered; note any independent direct grant that would still cover them if this root grant were removed.
-3. Approve the subtrees, not just their current agents: agents added or moved there can inherit access too. Remove unnecessary grants or replace a broad root grant with grants on narrower approved subtrees. A grant on a parent cannot exclude a child using the same connection. If no grant placement gives the intended coverage, remove the broad grant and leave command access off until the scopes or connections are separated.
-4. Recheck the resulting coverage for each connection before rollout, including branches with independent grants. This review changes neither native tool access nor raw-secret grants.
+3. For each GitHub connection, inventory all eligible repositories and the operations its credential permits. For an App, check the installation’s repository selection and write permissions. For a PAT, check the account, token scopes or fine-grained permissions and accessible repositories. Assess full `gh` and `git` arguments, including API writes and pushes, for every covered subtree. The repository named on one call is not a limit on what a grantee can request next.
+4. Approve the subtrees, not just their current agents: agents added or moved there can inherit access too. Remove unnecessary grants or replace a broad root grant with grants on narrower approved subtrees. A grant on a parent cannot exclude a child using the same connection. If no grant placement gives the intended coverage, remove the broad grant and leave command access off until the scopes or connections are separated.
+5. Restrict repository access or write rights at GitHub, or use a separate, narrower connection if different grantees need different provider authority. Recheck the resulting coverage before rollout, including branches with independent grants. Changing a command grant does not change native access or raw-secret grants. If you narrow the shared credential at GitHub, check that its remaining permissions still cover the native operations you need.
 
 ## How it works
 

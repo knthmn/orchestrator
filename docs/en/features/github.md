@@ -1,6 +1,6 @@
 ---
 title: GitHub
-description: "The GitHub integration: setup, gh in the machine, inbound events and the github_ tools. Read to connect a repository or to work on issues and pull requests."
+description: "The GitHub integration: setup, gh and git in the machine, inbound events and the github_ tools. Read to connect a repository or to work on issues and pull requests."
 order: 12
 ---
 
@@ -35,31 +35,30 @@ A GitHub integration accepts up to 3,600 webhook requests per hour. One created 
 
 Native tools and commands use the same connection but require [different access](integrations.md#native-and-command-access).
 
-- **App:** the server exchanges the App credential for a short-lived installation token. Native tools, handlers and authorized commands use the installation token, never the private key. For command access, the server requests a token limited to the requested repository and the permission and access level needed for the operation. GitHub enforces the installation’s repository and permission limits.
-- **PAT:** the connection acts as the token’s account. Commands receive the PAT itself, not a short-lived derivative. Check its expiration date and revoke it at GitHub if exposed.
+- **App:** for each command, the server requests a short-lived installation token limited to the named repository, with the installation’s permissions there, including write access if granted. The App private key never enters the agent machine.
+- **PAT:** the command uses the PAT itself, with its existing repository access and permissions. Naming a repository does not narrow a PAT. Revoke it at GitHub if exposed.
 
-## Running `gh`
+## Running gh and git
 
-Install `gh` at `/usr/bin/gh` in the [agent machine](machines.md). After [discovering the connection](integrations.md#native-and-command-access), call `github_command` with its `connectionId`, a `repository` such as `owner/repo`, and one of these `args` arrays. The tool supplies `GH_TOKEN` to this invocation only.
+`github_gh` and `github_git` run the corresponding client in the [agent machine](machines.md). Install `gh` at `/usr/bin/gh` and Git at `/usr/bin/git` for the clients you need. One [command grant](integrations.md#native-and-command-access) authorizes both tools and their full command lines, not just reads. There is no per-grantee repository list or permission selector. An authorized agent can request any repository accessible to the connection.
 
-- `["repo", "view"]` or `["release", "list"]` inspects the repository or its releases.
-- `["issue", "list"]`, `["pr", "list"]`, `["issue", "view", "42"]` or `["pr", "view", "42"]` lists or reads issues or PRs. Use the number as a string, not `owner/repo#42`.
-- `["api", "repos/owner/repo/releases"]` calls the repository REST API. The endpoint must target `repository`, not a URL. Pass `-X` or `--method` with `GET`, `POST`, `PATCH`, `PUT` or `DELETE`. Pass string fields as separate `"-f", "key=value"` pairs (`--raw-field` also works). Without a method, the client uses GET, or POST if fields are present.
+Call either tool with `{}` to discover the effective `connectionId`, name and command-access state. To execute, pass that `connectionId`, `repository` as `owner/repo`, and `args` as literal strings without the executable name. Give each argument its own array element; the tool does not parse a shell command.
 
-For App-backed `api` calls, also pass `permission` as a tool field, not a CLI flag. For example:
+- **`github_gh`:** `cwd` is optional. It defaults to the machine’s working directory (normally `/work`); pass an absolute path to select another directory. The tool sets `GH_REPO` to the named repository as the client's default and supplies `GH_TOKEN` for this invocation. For example, use `repository: "owner/repo"` and `args: ["pr", "list", "--state", "open"]` with the discovered ID. Pass the checkout directory as `cwd` for commands that need local files or branches.
+- **`github_git`:** `cwd` must be an absolute directory in the agent machine. Git uses the checkout and remotes in that directory; the `repository` field does not select a checkout or rewrite `origin`. To fetch a private repository, pass the following fields to `github_git` (replace the ID and paths):
 
 ```json
 {
-  "connectionId": "<UUID returned by github_command>",
+  "connectionId": "<discovered UUID>",
   "repository": "owner/repo",
-  "permission": "contents:read",
-  "args": ["api", "repos/owner/repo/releases"]
+  "cwd": "/work/repo",
+  "args": ["fetch", "origin"]
 }
 ```
 
-The endpoint determines the permission family: `issues` for issues, labels and milestones; `pull_requests` for pulls; `actions` for actions; `checks` for check runs and suites; `contents` for releases, contents, Git data, branches, tags, commits and comparisons; `metadata` for the repository itself, languages, topics and contributors. Use `:read` for GET or `:write` for other methods; metadata is read-only. Other families and arbitrary flags are not accepted.
+For that fetch, `origin` must point to the matching GitHub HTTPS repository. The Git credential helper supplies the credential only for the requested GitHub host and repository path, for this invocation. It does not configure subsequent `bash` commands. For a clone, set `cwd` to the destination’s existing parent directory and pass `clone` and the HTTPS URL as separate arguments.
 
-The server checks the installation, requests a fresh token for that repository and permission, and verifies GitHub's response before starting `gh`. GitHub may also grant `metadata:read`. A PAT is not narrowed; `permission` is optional for PAT-backed `api` calls and, if given, must match. Omit it for non-API commands, which select the permission automatically.
+Both clients return `exitCode`, `stdout` and `stderr`. Check `exitCode` before treating output as success. Each stream is capped at 50,000 characters and marked if truncated. Known token values in the returned output are redacted on a best-effort basis. Trust the client, checkout and programs they can run: they may retain or transmit a credential, and output filtering cannot recall a copy.
 
 ## Inbound
 

@@ -1,46 +1,53 @@
 import { describe, it, expect } from "vite-plus/test";
 
 import { commandInvocation } from "./integrationCommandArgs";
-
 const repository = "example/repo";
-const endpoint = "repos/example/repo/issues";
-describe("supported integration commands", () => {
-  it("constructs a release listing and a repository-bound REST API write", () => {
-    expect(
-      commandInvocation("github", { repository, args: ["release", "list"] }),
-    ).toEqual({
-      argv: ["/usr/bin/gh", "release", "list", "--repo", repository],
-      permission: "contents:read",
-      operation: "release",
-    });
+
+describe("integration client arguments", () => {
+  it("passes literal arguments to fixed executables without interpreting options or shell syntax", () => {
     const args = [
-      "api",
-      endpoint,
-      "-X",
-      "POST",
-      "-f",
-      "title=Example issue with spaces",
+      "--custom-flag",
+      "alias.name=!example",
+      "a b",
+      "",
+      "$(fixture)",
     ];
+    for (const client of ["git", "gh"] as const) {
+      expect(
+        commandInvocation(client, { repository, cwd: "/work/example", args })
+          ?.argv,
+      ).toEqual([`/usr/bin/${client}`, ...args]);
+      expect(
+        commandInvocation(client, { repository, cwd: "/work", args: [] })?.argv,
+      ).toEqual([`/usr/bin/${client}`]);
+      expect(
+        commandInvocation(client, { repository, args, cwd: "relative" }),
+      ).toBeUndefined();
+      expect(
+        commandInvocation(client, {
+          repository: "../elsewhere",
+          args,
+          cwd: "/work",
+        }),
+      ).toBeUndefined();
+    }
+    expect(commandInvocation("git", { repository, args })).toBeUndefined();
+    expect(commandInvocation("gh", { repository, args })).toBeDefined();
+    expect(commandInvocation("gh", { repository })).toBeUndefined();
     expect(
-      commandInvocation("github", {
-        repository,
-        permission: "issues:write",
-        args,
-      }),
-    ).toEqual({
-      argv: ["/usr/bin/gh", ...args],
-      permission: "issues:write",
-      operation: "api",
-    });
+      commandInvocation("gh", { repository, args: ["a\0b"] }),
+    ).toBeUndefined();
     expect(
-      commandInvocation("github", {
+      commandInvocation("gh", { repository, args: ["a".repeat(32769)] }),
+    ).toBeUndefined();
+    expect(
+      commandInvocation("gh", {
         repository,
-        permission: "issues:read",
-        args,
+        args: Array<string>(257).fill(""),
       }),
     ).toBeUndefined();
   });
-  it("passes inline JSON to the public Notion API as one argument", () => {
+  it("keeps Notion paths, methods and inline JSON restricted to the public API", () => {
     const args = [
       "api",
       "v1/search",
@@ -49,27 +56,17 @@ describe("supported integration commands", () => {
       "--data",
       '{"query":"a page"}',
     ];
-    expect(commandInvocation("notion", { args })).toEqual({
-      argv: ["/usr/local/bin/ntn", ...args],
-      operation: "api",
-    });
-  });
-  it("rejects auth management, host overrides, arbitrary headers, paths, and mismatched repository references", () => {
-    for (const args of [
-      ["auth", "status"],
-      ["api", "https://example.com"],
-      ["api", endpoint, "--hostname", "example.com"],
-      ["api", endpoint, "-H", "X-Test: true"],
-      ["api", "repos/example/other/issues"],
-      ["api", "repos/example/repo/issues/../contents"],
-    ])
-      expect(commandInvocation("github", { repository, args })).toBeUndefined();
-    for (const args of [
+    expect(commandInvocation("notion", { args })?.argv).toEqual([
+      "/usr/local/bin/ntn",
+      ...args,
+    ]);
+    for (const invalid of [
       ["login"],
-      ["api", "v1/oauth/token"],
       ["api", "//example.com"],
+      ["api", "v1/oauth/token"],
       ["api", "v1/pages", "--data", "@file"],
     ])
-      expect(commandInvocation("notion", { args })).toBeUndefined();
+      expect(commandInvocation("notion", { args: invalid })).toBeUndefined();
+    expect(commandInvocation("notion", { args, cwd: "/work" })).toBeUndefined();
   });
 });

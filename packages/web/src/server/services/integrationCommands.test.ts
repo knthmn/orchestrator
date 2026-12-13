@@ -11,6 +11,7 @@ import {
   integrationTable,
   integrationCommandGrantTable,
 } from "@/server/database/integration.schema";
+import { Redactor } from "@/server/secrets/Redactor";
 import {
   integrationCredentialContext,
   runIntegrationCommand,
@@ -96,29 +97,32 @@ describe("integration commands", () => {
     const run = (
       args = ["pr", "list"],
       id: string = connectionId,
-      caller: string | undefined = agent.id,
+      client: "gh" | "git" = "gh",
     ) =>
       runIntegrationCommand(
         cradle,
-        caller,
-        "github",
-        { connectionId: id, repository: "example/repo", args },
+        agent.id,
+        client,
+        {
+          connectionId: id,
+          repository: "example/repo",
+          args,
+          ...(client === "git" ? { cwd: "/work/project" } : {}),
+        },
         env,
         context,
       );
-    const inspect = async () =>
-      JSON.parse(
-        (
-          await runIntegrationCommand(
-            cradle,
-            agent.id,
-            "github",
-            {},
-            env,
-            context,
-          )
-        )._unsafeUnwrap(),
-      ) as { connectionId: string; commandAccess: boolean };
+    const inspect = async () => {
+      const result = (
+        await runIntegrationCommand(cradle, agent.id, "gh", {}, env, context)
+      )._unsafeUnwrap();
+      if (typeof result !== "string")
+        throw new Error("Expected discovery response");
+      return JSON.parse(result) as {
+        connectionId: string;
+        commandAccess: boolean;
+      };
+    };
     expect(await inspect()).toMatchObject({
       connectionId,
       commandAccess: false,
@@ -129,18 +133,11 @@ describe("integration commands", () => {
       connectionId,
       commandAccess: true,
     });
-    expect((await run(["auth", "token"])).isErr()).toBe(true);
+    expect((await run(["invalid\0arg"])).isErr()).toBe(true);
     expect((await run(undefined, randomUUID())).isErr()).toBe(true);
     expect(
       (
-        await runIntegrationCommand(
-          cradle,
-          undefined,
-          "github",
-          {},
-          env,
-          context,
-        )
+        await runIntegrationCommand(cradle, undefined, "gh", {}, env, context)
       ).isErr(),
     ).toBe(true);
     for (const binding of [
@@ -161,6 +158,8 @@ describe("integration commands", () => {
       });
       expect((await run()).isErr()).toBe(true);
       expect((await run(undefined, shadowId)).isErr()).toBe(true);
+      expect((await run(undefined, connectionId, "git")).isErr()).toBe(true);
+      expect((await run(undefined, shadowId, "git")).isErr()).toBe(true);
       expect(await inspect()).toMatchObject({
         connectionId: shadowId,
         commandAccess: false,
@@ -198,17 +197,40 @@ describe("integration commands", () => {
     expect(launch).toHaveBeenCalledTimes(1);
     expect(launch.mock.calls[0]?.[1]).toMatchObject({
       inheritEnv: false,
-      env: { GH_TOKEN: token, GH_HOST: "github.com" },
+      env: {
+        GH_TOKEN: token,
+        GH_HOST: "github.com",
+        ORCHESTRATOR_GIT_REPOSITORY: "example/repo",
+        GIT_CONFIG_VALUE_0: "",
+      },
     });
-    expect(launch.mock.calls[0]?.[0]).toEqual([
-      "/usr/bin/gh",
-      "pr",
-      "list",
-      "--repo",
-      "example/repo",
-      "--json",
-      "number,title,url,state",
+    expect(
+      launch.mock.calls[0]?.[1]?.env?.["ORCHESTRATOR_GIT_TOKEN"] === token,
+    ).toBe(true);
+    expect(launch.mock.calls[0]?.[0]).toEqual(["/usr/bin/gh", "pr", "list"]);
+    expect(launch.mock.calls[0]?.[1]).toMatchObject({
+      cwd: env.cwd,
+      env: { GH_REPO: "example/repo" },
+    });
+    expect(
+      (await run(["status", "--porcelain"], connectionId, "git")).isOk(),
+    ).toBe(true);
+    expect(launch.mock.calls[1]?.[0]).toEqual([
+      "/usr/bin/git",
+      "status",
+      "--porcelain",
     ]);
+    const gitOptions = launch.mock.calls[1]?.[1];
+    expect(gitOptions?.cwd).toBe("/work/project");
+    expect(gitOptions?.env?.["ORCHESTRATOR_GIT_TOKEN"] === token).toBe(true);
+    expect(gitOptions?.env?.["GH_TOKEN"]).toBeUndefined();
+    const home = gitOptions?.env?.["HOME"];
+    expect(home).toBeDefined();
+    if (home)
+      expect(await env.exists(home, context)).toMatchObject({
+        ok: true,
+        value: false,
+      });
     const original = cradle.integrations.credential.bind(cradle.integrations);
     credential.mockImplementationOnce(async (row) => {
       await revoke();
@@ -216,7 +238,8 @@ describe("integration commands", () => {
     });
     expect((await run()).isErr()).toBe(true);
     expect((await run()).isErr()).toBe(true);
-    expect(launch).toHaveBeenCalledTimes(1);
+    expect((await run([], connectionId, "git")).isErr()).toBe(true);
+    expect(launch).toHaveBeenCalledTimes(2);
     expect(await inspect()).toMatchObject({
       connectionId,
       commandAccess: false,
@@ -236,7 +259,7 @@ describe("integration commands", () => {
       commandAccess: true,
     });
     expect((await run()).isOk()).toBe(true);
-    expect(launch).toHaveBeenCalledTimes(2);
+    expect(launch).toHaveBeenCalledTimes(3);
     credential.mockRestore();
   });
 
@@ -268,54 +291,82 @@ describe("integration commands", () => {
       .insert(integrationCommandGrantTable)
       .values({ integrationId: id, scopeId: root.id });
     const env = cradle.runner.env(agent.id, "/work");
-    const head = "x".repeat(49_999);
-    let suffix = "y";
-    let exitCode = 0;
+    const prefix = "x".repeat(49_995);
     const audit = vi.spyOn(cradle.logger, "info");
+    let status = 0;
+    const secretPart = token.slice(0, 10);
     vi.spyOn(env, "exec").mockImplementation((_argv, options) => {
-      options?.onOutput?.(head, context, { stream: "stdout" });
-      options?.onOutput?.(suffix, context, { stream: "stderr" });
-      return Promise.resolve(executed({ exitCode }));
+      options?.onOutput?.(prefix + secretPart, context, { stream: "stdout" });
+      options?.onOutput?.("diagnostic:" + secretPart, context, {
+        stream: "stderr",
+      });
+      options?.onOutput?.(token.slice(10), context, { stream: "stdout" });
+      options?.onOutput?.(token.slice(10), context, { stream: "stderr" });
+      return Promise.resolve(executed({ exitCode: status }));
     });
-    const run = () =>
-      runIntegrationCommand(
-        cradle,
-        agent.id,
-        "github",
-        {
-          connectionId: id,
-          repository: "example/repo",
-          args: ["release", "list"],
-        },
-        env,
-        context,
-      );
+    const run = async () => {
+      const output = (
+        await runIntegrationCommand(
+          cradle,
+          agent.id,
+          "gh",
+          {
+            connectionId: id,
+            repository: "example/repo",
+            args: ["arbitrary", "operation"],
+          },
+          env,
+          context,
+        )
+      )._unsafeUnwrap();
+      if (typeof output === "string")
+        throw new Error("Expected a command result");
+      return output;
+    };
     try {
-      expect((await run())._unsafeUnwrap().length).toBe(50_000);
-      suffix = "yz";
-      const success = (await run())._unsafeUnwrap();
-      expect(
-        success.startsWith(
-          "Output truncated at 50,000 characters. The output below is incomplete.",
-        ),
-      ).toBe(true);
-      expect(success.endsWith(head + "y")).toBe(true);
-      expect(audit.mock.lastCall?.[0]).toMatchObject({ outcome: "succeeded" });
-      exitCode = 1;
-      const failure = (await run())._unsafeUnwrapErr();
-      expect(
-        failure.startsWith(
-          "Client exited with status 1.\nOutput truncated at 50,000 characters.",
-        ),
-      ).toBe(true);
-      expect(failure.endsWith(head + "y")).toBe(true);
-      expect(audit.mock.lastCall?.[0]).toMatchObject({ outcome: "failed" });
+      for (const code of [0, 7]) {
+        status = code;
+        const { stdout, stderr, exitCode } = await run();
+        expect(exitCode).toBe(code);
+        expect(stdout.startsWith("Output truncated at 50,000 characters")).toBe(
+          true,
+        );
+        expect(
+          stdout.includes(secretPart.slice(0, 5)) ||
+            stdout.includes("diagnostic"),
+        ).toBe(false);
+        expect(stderr === "diagnostic:[secret connection credential]").toBe(
+          true,
+        );
+        expect(audit.mock.lastCall?.[0]).toMatchObject({
+          outcome: code === 0 ? "succeeded" : "failed",
+        });
+      }
+      const redact = vi
+        .spyOn(Redactor.prototype, "stream")
+        .mockImplementationOnce(() => ({
+          push() {
+            throw new Error(token);
+          },
+          flush() {},
+        }));
+      try {
+        const fallback = await run();
+        expect(fallback.exitCode).toBe(7);
+        expect(
+          fallback.stdout ===
+            "Output withheld because credential redaction failed.",
+        ).toBe(true);
+        expect(JSON.stringify(fallback).includes(token)).toBe(false);
+      } finally {
+        redact.mockRestore();
+      }
     } finally {
       audit.mockRestore();
     }
   });
 
-  it("never reuses the native credential for App commands and requires an explicit matching API permission", async () => {
+  it("mints fresh per-repository App credentials for both clients and never reuses one after grant removal", async () => {
     const cradle = processCradle();
     const agent = await rootDefaultAgent(cradle);
     const connectionId = randomUUID();
@@ -377,30 +428,26 @@ describe("integration commands", () => {
     const launch = vi
       .spyOn(env, "exec")
       .mockResolvedValue(executed({ exitCode: 0 }));
-    const run = (permission?: string) =>
+    const run = (client: "gh" | "git") =>
       runIntegrationCommand(
         cradle,
         agent.id,
-        "github",
-        {
-          connectionId,
-          repository: "example/repo",
-          args: ["api", "repos/example/repo/issues", "-f", "title=Fixture"],
-          ...(permission ? { permission } : {}),
-        },
+        client,
+        { connectionId, repository: "example/repo", args: [], cwd: "/work" },
         env,
         context,
       );
-    expect((await run()).isErr()).toBe(true);
-    expect((await run("contents:write")).isErr()).toBe(true);
-    expect(provider).not.toHaveBeenCalled();
-    expect((await run("issues:write")).isOk()).toBe(true);
-    expect(provider.mock.calls.at(-1)?.[1]?.body).toBe(
-      JSON.stringify({
-        repositories: ["repo"],
-        permissions: { issues: "write" },
-      }),
+    expect((await run("gh")).isOk()).toBe(true);
+    expect((await run("git")).isOk()).toBe(true);
+    const mints = provider.mock.calls.filter(
+      ([, init]) => init?.method === "POST",
     );
+    expect(mints.length).toBe(2);
+    expect(
+      mints.every(
+        ([, init]) => init?.body === JSON.stringify({ repositories: ["repo"] }),
+      ),
+    ).toBe(true);
     const issued = launch.mock.calls[0]?.[1]?.env?.["GH_TOKEN"];
     expect(issued === token).toBe(true);
     const headers = { authorization: `Bearer ${issued ?? ""}` };
@@ -408,9 +455,10 @@ describe("integration commands", () => {
       .delete(integrationCommandGrantTable)
       .where(eq(integrationCommandGrantTable.integrationId, connectionId));
     const before = provider.mock.calls.length;
-    expect((await run("issues:write")).isErr()).toBe(true);
+    expect((await run("gh")).isErr()).toBe(true);
+    expect((await run("git")).isErr()).toBe(true);
     expect(provider.mock.calls.length).toBe(before);
-    expect(launch.mock.calls.length).toBe(1);
+    expect(launch.mock.calls.length).toBe(2);
     expect(credential.mock.calls.length).toBe(0);
     const resource = "https://api.github.com/repos/example/repo/issues";
     expect((await provider(resource, { headers })).status).toBe(204);
@@ -570,7 +618,7 @@ describe("integration commands", () => {
         ),
       );
     const githubCall = {
-      name: "github_command",
+      name: "github_gh",
       arguments: {
         connectionId: githubId,
         repository: "example/repo",
@@ -658,12 +706,11 @@ describe("integration commands", () => {
         .where(eq(integrationTable.id, githubId));
       results.push(await ask());
       expect(
-        results.every(
-          (result) =>
-            result.includes("Client exited with status 1") &&
-            result.includes("Provider rejected the request"),
+        results.every((result) =>
+          result.includes("Provider rejected the request"),
         ),
       ).toBe(true);
+      expect(results[1]?.includes("Client exited with status 1")).toBe(true);
       expect(isolated).toEqual([true, true, true]);
       const plain = await env.exec(
         [

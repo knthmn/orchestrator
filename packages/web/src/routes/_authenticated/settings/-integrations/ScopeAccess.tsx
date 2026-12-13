@@ -447,10 +447,25 @@ function CommandDialog({
       ) : null}
       <p className="text-sm text-muted-foreground">
         {integration.kind === "github" ? (
-          <Trans>
-            Commands can use any permission on the issued GitHub token. A
-            command can copy it or print it into the transcript.
-          </Trans>
+          <>
+            <Trans>
+              gh and Git share access to all repositories and GitHub permissions
+              available to this connection.
+            </Trans>{" "}
+            {integration.authMode === "github_app" ? (
+              <Trans>
+                GitHub issues a short-lived token for the selected repository.
+              </Trans>
+            ) : (
+              <Trans>
+                The personal access token keeps its full permissions.
+              </Trans>
+            )}{" "}
+            <Trans>
+              A process can still copy the token even when its output is
+              redacted.
+            </Trans>
+          </>
         ) : (
           <Trans>
             Commands can use any permission on the Notion token. A command can

@@ -884,7 +884,8 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
     ],
     withheldTools: () => [
       ...MEMORY_WRITE_TOOLS,
-      "github_command",
+      "github_gh",
+      "github_git",
       "notion_command",
     ],
     pools: () => ({

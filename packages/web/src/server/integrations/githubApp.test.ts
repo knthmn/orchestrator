@@ -102,7 +102,7 @@ describe("githubAppMinted", () => {
         Response.json(response),
     });
     const mint = (authorized = true) =>
-      mintGithubCommandToken(credential(), fetch, repo, "issues:read", () =>
+      mintGithubCommandToken(credential(), fetch, repo, () =>
         Promise.resolve(authorized),
       );
     expect((await mint(false)).isErr()).toBe(true);
@@ -110,11 +110,9 @@ describe("githubAppMinted", () => {
     expect((await mint())._unsafeUnwrap()).toBe("synthetic");
     expect(calls.at(-1)?.body).toEqual({
       repositories: ["repo"],
-      permissions: { issues: "read" },
     });
     response.permissions.issues = "write";
-    expect((await mint()).isErr()).toBe(true);
-    response.permissions.issues = "read";
+    expect((await mint())._unsafeUnwrap()).toBe("synthetic");
     response.repositories.push({ full_name: "example/other" });
     expect((await mint()).isErr()).toBe(true);
     expect(calls.filter((c) => c.method === "POST")).toHaveLength(3);

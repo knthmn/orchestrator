@@ -73,7 +73,14 @@ test("opens a named connection on its own page and keeps entered credentials wri
     exact: true,
   });
   await add(scope).click();
-  await expect(dialog.getByText(/print it into the transcript/)).toBeVisible();
+  await expect(dialog).toContainText("gh and Git share access");
+  await expect(dialog).toContainText(
+    "personal access token keeps its full permissions",
+  );
+  await expect(dialog).not.toContainText("short-lived");
+  await expect(dialog).toContainText(
+    "copy the token even when its output is redacted",
+  );
   await expect(dialog.getByText(/descendants.*this connection/i)).toBeVisible();
   await grant.click();
   await expect(childRow).toContainText(`Inherited from ${scope}`);
@@ -88,9 +95,7 @@ test("opens a named connection on its own page and keeps entered credentials wri
   await expect(confirm).toContainText(scope);
   await expect(confirm).toContainText(name);
   await expect(confirm).toContainText(/descendants.*this connection/i);
-  await expect(confirm.getByText(/print it into the transcript/)).toHaveCount(
-    0,
-  );
+  await expect(confirm.getByText(/copy the token/)).toHaveCount(0);
   await confirm
     .getByRole("button", { name: "Revoke direct grant", exact: true })
     .click();

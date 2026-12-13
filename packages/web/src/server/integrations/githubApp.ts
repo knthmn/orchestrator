@@ -165,24 +165,12 @@ async function call<T>(
     : err(`GitHub answered ${method} ${path} with an unexpected body.`);
 }
 
-export type PermissionName =
-  | "metadata"
-  | "issues"
-  | "pull_requests"
-  | "contents"
-  | "actions"
-  | "checks";
-export type CommandPermission = `${PermissionName}:${"read" | "write"}`;
-
 export async function mintGithubCommandToken(
   value: string,
   fetch: typeof globalThis.fetch,
   repository: string,
-  permission: CommandPermission,
   authorized: () => Promise<boolean>,
 ): Promise<Result<string, string>> {
-  const [name, level] = permission.split(":");
-  if (!name || !level) return err("Invalid command permission.");
   const parsed = parse(value);
   if (parsed.isErr()) return err(parsed.error);
   const { appId, installationId, key } = parsed.value;
@@ -204,27 +192,19 @@ export async function mintGithubCommandToken(
     `/app/installations/${installationId}/access_tokens`,
     jwt,
     AccessToken.extend({
-      permissions: z.record(z.string(), z.string()),
       repositories: z.array(z.object({ full_name: z.string() })),
     }),
     {
       repositories: [repository.split("/")[1]],
-      permissions: { [name]: level },
     },
   );
   if (minted.isErr()) return err(minted.error);
-  const { token, permissions, repositories } = minted.value;
+  const { token, repositories } = minted.value;
   if (
     repositories.length !== 1 ||
-    repositories[0]?.full_name.toLowerCase() !== repository.toLowerCase() ||
-    permissions[name] !== level ||
-    Object.entries(permissions).some(
-      ([key, access]) =>
-        !(key === name && access === level) &&
-        !(key === "metadata" && access === "read"),
-    )
+    repositories[0]?.full_name.toLowerCase() !== repository.toLowerCase()
   )
-    return err("The issued token did not match the requested command scope.");
+    return err("The issued token did not match the requested repository.");
   return ok(token);
 }
 

@@ -55,41 +55,60 @@ export function createIntegrationExtensions(
               },
             }),
           ),
-          ...(kind.kind === "github" || kind.kind === "notion"
-            ? [commandTool(deps, kind.kind)]
-            : []),
+          ...(kind.kind === "github"
+            ? [commandTool(deps, "gh"), commandTool(deps, "git")]
+            : kind.kind === "notion"
+              ? [commandTool(deps, "notion")]
+              : []),
         ],
       }),
     ]),
   );
 }
 
-function commandTool(deps: Deps, kind: "github" | "notion") {
+const commandDescriptions = {
+  gh: "Run gh with literal args in your machine. Pass repository as owner/repo to set GH_REPO, and optionally cwd. Returns exitCode, stdout and stderr.",
+  git: "Run Git with literal args in the required agent-machine cwd. Pass repository as owner/repo for HTTPS credentials; the checkout or remote selects the actual destination. Returns exitCode, stdout and stderr.",
+  notion:
+    'Supports pages get PAGE_ID and api v1/... with -X METHOD and -d inline JSON. Example: ["api","v1/search","-X","POST","-d","{}"].',
+};
+
+function commandTool(deps: Deps, client: "gh" | "git" | "notion") {
+  const github = client !== "notion";
+  const common =
+    "Call with {} to discover the effective connection. Execution requires connectionId and a command grant for that connection on your scope or an ancestor.";
   return defineTool({
-    name: `${kind}_command`,
-    description: `Call without parameters to discover the effective connection. To run in your machine, provide its connectionId and client args. Command access must be granted for that connection on your scope or one of its ancestors. Grants for a different connection do not apply. ${kind === "github" ? "Supply owner/repo as repository. Supports release list, repo view, issue/pr list or view NUMBER, and api repos/OWNER/REPO/... with -X METHOD and -f key=value. App-backed api calls require permission matching the endpoint and method, e.g. contents:read for releases or issues:write for creating issues." : 'Supports pages get PAGE_ID and api v1/... with -X METHOD and -d inline JSON. Example: ["api","v1/search","-X","POST","-d","{}"].'}`,
+    name: github ? `github_${client}` : "notion_command",
+    description: `${common} ${commandDescriptions[client]}`,
     parameters: Type.Object(
       {
         connectionId: Type.Optional(Type.String({ format: "uuid" })),
         args: Type.Optional(
-          Type.Array(Type.String({ maxLength: 8192 }), {
-            minItems: 2,
-            maxItems: 40,
+          Type.Array(Type.String({ maxLength: github ? 32768 : 8192 }), {
+            minItems: github ? 0 : 2,
+            maxItems: github ? 256 : 40,
           }),
         ),
-        permission: Type.Optional(
-          Type.String({
-            maxLength: 32,
-            description:
-              "GitHub REST API only: permission:read or permission:write for the requested repository.",
-          }),
-        ),
-        repository: Type.Optional(
-          Type.String({
-            maxLength: 140,
-            description: "GitHub only, as owner/repo.",
-          }),
-        ),
+        ...(github
+          ? {
+              repository: Type.Optional(
+                Type.String({
+                  maxLength: 140,
+                  description:
+                    "GitHub repository, as owner/repo. Required to execute.",
+                }),
+              ),
+              cwd: Type.Optional(
+                Type.String({
+                  maxLength: 4096,
+                  description:
+                    client === "git"
+                      ? "Absolute directory in your agent machine. Required to execute Git."
+                      : "Absolute directory in your agent machine. Defaults to the current working directory.",
+                }),
+              ),
+            }
+          : {}),
       },
       { additionalProperties: false },
     ),
@@ -102,12 +121,24 @@ function commandTool(deps: Deps, kind: "github" | "notion") {
       const result = await runIntegrationCommand(
         deps,
         agent?.id,
-        kind,
-        args,
+        client,
+        {
+          ...(args.args !== undefined && { args: args.args }),
+          ...(args.connectionId !== undefined && {
+            connectionId: args.connectionId,
+          }),
+          ...(typeof args.repository === "string" && {
+            repository: args.repository,
+          }),
+          ...(typeof args.cwd === "string" && { cwd: args.cwd }),
+        },
         api.env,
         context,
       );
-      return result.isOk() ? text(result.value) : failure(result.error);
+      if (result.isErr()) return failure(result.error);
+      return typeof result.value === "string"
+        ? text(result.value)
+        : json(result.value);
     },
   });
 }
