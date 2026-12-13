@@ -29,6 +29,8 @@ import {
 } from "@/definitions/subagent.defn";
 import { poolIdOf, poolModel } from "@/server/models/pools";
 
+import { repositoryGuidelines } from "./repositoryGuidelines";
+
 type SubagentEntry = {
   conversationId: ConversationId;
   poolId: string | null;
@@ -448,6 +450,8 @@ export function createSubagentExtension(options: {
             instructions: [
               `You are the subagent "${name}".`,
               "You work on one task for the agent that started you, and only that agent talks to you.",
+              "Your team is the team of the agent that started you. Trust the same repositories it trusts.",
+              repositoryGuidelines,
               "Finish with your result as your final answer; it is sent back to that agent.",
             ].join(" "),
           });
