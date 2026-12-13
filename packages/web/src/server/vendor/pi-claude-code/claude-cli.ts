@@ -1147,7 +1147,10 @@ class ClaudeProcess {
     // result. Our inert MCP response is therefore part of its hidden history,
     // while Pi will append the real tool result. That state is not a faithful
     // continuation and must be discarded; the next request replays from Pi.
-    if (message.content.some((block) => block.type === "tool_use")) {
+    if (
+      message.content.some((block) => block.type === "tool_use") ||
+      message.content.every((block) => block.type === "thinking" || block.type === "redacted_thinking")
+    ) {
       this.tipHash = undefined;
       return false;
     }
