@@ -47,6 +47,19 @@ describe("integration client arguments", () => {
       }),
     ).toBeUndefined();
   });
+  it.each(["gh", "git"] as const)(
+    "accepts an Enterprise Managed User repository for %s",
+    (client) => {
+      const repository = "alice_acme/project";
+      expect(
+        commandInvocation(client, {
+          repository,
+          cwd: "/work/project",
+          args: [],
+        }),
+      ).toMatchObject({ repository });
+    },
+  );
   it("keeps Notion paths, methods and inline JSON restricted to the public API", () => {
     const args = [
       "api",

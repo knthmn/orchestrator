@@ -2,11 +2,11 @@ const helper = `!f() {
   [ "$1" = get ] || return 0
   LC_ALL=C /usr/bin/awk '
     /^protocol=/ { protocol = substr($0, 10) }
-    /^host=/ { host = substr($0, 6) }
+    /^host=/ { host = tolower(substr($0, 6)) }
     /^path=/ { path = tolower(substr($0, 6)) }
     END {
       repo = ENVIRON["ORCHESTRATOR_GIT_REPOSITORY"]
-      if (protocol == "https" && host == "github.com" && (path == repo || path == repo ".git")) {
+      if (protocol == "https" && (host == "github.com" || host == "github.com:443") && (path == repo || path == repo ".git")) {
         print "username=x-access-token"
         print "password=" ENVIRON["ORCHESTRATOR_GIT_TOKEN"]
       }

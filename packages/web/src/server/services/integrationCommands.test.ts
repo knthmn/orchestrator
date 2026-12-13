@@ -2,7 +2,11 @@ import { generateKeyPairSync, randomUUID } from "node:crypto";
 import process from "node:process";
 
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { ok as executed } from "@earendil-works/pi-durable/env";
+import {
+  ok as executed,
+  err as runnerError,
+  ExecutionError,
+} from "@earendil-works/pi-durable/env";
 import { and, eq } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -263,12 +267,12 @@ describe("integration commands", () => {
     credential.mockRestore();
   });
 
-  it("reports truncated output across streams even when the client exits successfully", async () => {
+  async function githubRunnerFixture(name: string) {
     const cradle = processCradle();
     const root = await cradle.scopes.root();
     const agent = (
       await cradle.agents.create({
-        name: "Output fixture",
+        name,
         role: "",
         instructions: "",
         scopeId: root.id,
@@ -291,6 +295,46 @@ describe("integration commands", () => {
       .insert(integrationCommandGrantTable)
       .values({ integrationId: id, scopeId: root.id });
     const env = cradle.runner.env(agent.id, "/work");
+    return { cradle, agent, id, env };
+  }
+
+  it("distinguishes GitHub command timeouts from launch failures without exposing runner details", async () => {
+    const { cradle, agent, id, env } =
+      await githubRunnerFixture("Timed out client");
+    const exec = vi.spyOn(env, "exec");
+    for (const client of ["git", "gh"] as const) {
+      const run = () =>
+        runIntegrationCommand(
+          cradle,
+          agent.id,
+          client,
+          {
+            connectionId: id,
+            repository: "example/repo",
+            cwd: "/work",
+            args: [],
+          },
+          env,
+          context,
+        );
+      exec.mockResolvedValueOnce(
+        runnerError(new ExecutionError("timeout", token)),
+      );
+      const timeout = (await run())._unsafeUnwrapErr();
+      expect(timeout).toContain("Check the remote state before retrying.");
+      expect(timeout.includes(token)).toBe(false);
+      exec.mockResolvedValueOnce(
+        runnerError(new ExecutionError("spawn_error", token)),
+      );
+      expect((await run())._unsafeUnwrapErr()).toBe(
+        "The integration client could not run. Check it is installed in your machine.",
+      );
+    }
+  });
+
+  it("reports truncated output across streams even when the client exits successfully", async () => {
+    const { cradle, agent, id, env } =
+      await githubRunnerFixture("Output fixture");
     const prefix = "x".repeat(49_995);
     const audit = vi.spyOn(cradle.logger, "info");
     let status = 0;

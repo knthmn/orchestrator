@@ -189,6 +189,10 @@ export async function runIntegrationCommand(
         context,
       );
       audit(result.ok && result.value.exitCode === 0 ? "succeeded" : "failed");
+      if (!result.ok && kind === "github" && result.error.code === "timeout")
+        return err(
+          "The GitHub command timed out. A write may have reached GitHub. Check the remote state before retrying.",
+        );
       if (!result.ok)
         return err(
           "The integration client could not run. Check it is installed in your machine.",

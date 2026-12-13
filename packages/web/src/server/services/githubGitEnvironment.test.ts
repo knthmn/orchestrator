@@ -47,19 +47,18 @@ describe("command-scoped Git credentials", () => {
     rmSync(cwd, { recursive: true, force: true });
   });
 
-  it.each(["Example/Project", "EXAMPLE/project.GIT"])(
-    "fills %s over HTTPS",
-    (path) => {
-      const result = credential("fill", `https://github.com/${path}`);
-      expect(result.status).toBe(0);
-      expect(result.stdout.split("\n")).toEqual(
-        expect.arrayContaining([
-          "username=x-access-token",
-          `password=${token}`,
-        ]),
-      );
-    },
-  );
+  it.each([
+    "https://github.com/Example/Project",
+    "https://github.com/EXAMPLE/project.GIT",
+    "https://GITHUB.COM/example/project",
+    "https://github.com:443/example/project",
+  ])("fills %s", (url) => {
+    const result = credential("fill", url);
+    expect(result.status).toBe(0);
+    expect(result.stdout.split("\n")).toEqual(
+      expect.arrayContaining(["username=x-access-token", `password=${token}`]),
+    );
+  });
 
   it.each([
     "http://github.com/example/project",

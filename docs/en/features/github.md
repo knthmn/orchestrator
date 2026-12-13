@@ -58,6 +58,8 @@ Call either tool with `{}` to discover the effective `connectionId`, name and co
 
 For that fetch, `origin` must point to the matching GitHub HTTPS repository. The Git credential helper supplies the credential only for the requested GitHub host and repository path, for this invocation. It does not configure subsequent `bash` commands. For a clone, set `cwd` to the destination’s existing parent directory and pass `clone` and the HTTPS URL as separate arguments.
 
+Both `github_gh` and `github_git` have a 60-second process timeout. If a write times out, check the remote state before retrying: GitHub may already have applied it.
+
 Both clients return `exitCode`, `stdout` and `stderr`. Check `exitCode` before treating output as success. Each stream is capped at 50,000 characters and marked if truncated. Known token values in the returned output are redacted on a best-effort basis. Trust the client, checkout and programs they can run: they may retain or transmit a credential, and output filtering cannot recall a copy.
 
 ## Inbound
