@@ -100,8 +100,11 @@ const containerInjectionMiddleware = createMiddleware().server(
     if (!shutdownHookAdded) {
       shutdownHookAdded = true;
       container.cradle.attachments.start();
+      container.cradle.metrics.start();
+      container.cradle.metricsSampler.start();
       onShutdown(container.cradle.logger, async () => {
         container.cradle.attachments.stop();
+        await container.cradle.metricsSampler.stop();
         await container.cradle.triggerScheduler.stop();
         try {
           await container.cradle.agentSessions.close();
@@ -109,7 +112,11 @@ const containerInjectionMiddleware = createMiddleware().server(
           try {
             await container.cradle.skills.flush();
           } finally {
-            await container.cradle.runner.close();
+            try {
+              await container.cradle.metrics.stop();
+            } finally {
+              await container.cradle.runner.close();
+            }
           }
         }
       });

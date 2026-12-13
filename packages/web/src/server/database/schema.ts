@@ -31,6 +31,12 @@ import {
 import { memoryEntryTable } from "./memory.schema";
 import { agentAttentionTable, deskMessageTable } from "./message.schema";
 import {
+  metricSeriesTable,
+  metricBucketTable,
+  metricSourceTable,
+  metricImportCursorTable,
+} from "./metrics.schema";
+import {
   modelConnectionTable,
   modelConnectionActivityTable,
   modelCredentialTable,
@@ -54,6 +60,10 @@ import {
 import { webhookRequestTable, webhookTable } from "./webhook.schema";
 
 export const schema = {
+  metricSeries: metricSeriesTable,
+  metricBucket: metricBucketTable,
+  metricSource: metricSourceTable,
+  metricImportCursor: metricImportCursorTable,
   user: userTable,
   account: accountTable,
   verification: verificationTable,

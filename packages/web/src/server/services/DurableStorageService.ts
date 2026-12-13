@@ -6,6 +6,7 @@ import type { Cradle } from "@/server/cradle";
 import {
   claimDurableSession,
   createDurableSession,
+  type DurableEntryAppend,
   type OpenedDurableSession,
   PostgresDurableStorage,
   type RetryPolicy,
@@ -34,7 +35,10 @@ export class DurableStorageService {
 
   constructor(
     private readonly deps: Deps,
-    private readonly options: { retryPolicy?: RetryPolicy } = {},
+    private readonly options: {
+      retryPolicy?: RetryPolicy;
+      onEntryAppended?: DurableEntryAppend;
+    } = {},
   ) {}
 
   async open(
@@ -81,6 +85,9 @@ export class DurableStorageService {
         session,
         {
           retryPolicy: this.retryPolicy(),
+          ...(this.options.onEntryAppended === undefined
+            ? {}
+            : { onEntryAppended: this.options.onEntryAppended }),
           onClose: () =>
             this.release(sessionId, storage, connection, sessionKey),
         },

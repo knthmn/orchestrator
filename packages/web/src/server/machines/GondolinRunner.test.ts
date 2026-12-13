@@ -240,10 +240,12 @@ describe("GondolinRunner", () => {
     await runner.sampleAll();
     expect(runner.status("agent-1")).toEqual({
       state: "on",
+      sampledAt: runner.status("agent-1").sampledAt,
       memoryUsedBytes: 1536 * 1024,
       memoryTotalBytes: 2048 * 1024,
     });
 
+    expect(typeof runner.status("agent-1").sampledAt).toBe("number");
     vm.stdout = "MemTotal: 2048 kB\nMemAvailable: 512 kB\ncpu  60 0 0 140 0\n";
     await runner.sampleAll();
     expect(runner.status("agent-1").cpuPercent).toBe(50);

@@ -78,7 +78,13 @@ export type RetryPolicy = {
   readonly maxDelayMs: number;
 };
 
+export type DurableEntryAppend = (
+  tx: Transaction,
+  source: { sessionKey: number; sessionId: string; entry: EntryRecord },
+) => Promise<void>;
+
 type PostgresDurableStorageOptions = {
+  readonly onEntryAppended?: DurableEntryAppend;
   readonly retryPolicy: RetryPolicy;
   readonly onClose?: () => Promise<void>;
 };
@@ -123,6 +129,7 @@ export class PostgresDurableStorage implements Storage {
     private readonly deps: Deps,
     private readonly retryPolicy: RetryPolicy,
     private readonly onClose: (() => Promise<void>) | undefined,
+    private readonly onEntryAppended: DurableEntryAppend | undefined,
     readonly sessionId: string,
     readonly sessionKey: number,
     private readonly epoch: number,
@@ -140,6 +147,7 @@ export class PostgresDurableStorage implements Storage {
       deps,
       options.retryPolicy,
       options.onClose,
+      options.onEntryAppended,
       session.id,
       session.key,
       session.epoch,
@@ -1052,6 +1060,11 @@ export class PostgresDurableStorage implements Storage {
           head: write.value.head ?? null,
           commitSeq: seq,
           record: encodeJson(write.value),
+        });
+        await this.onEntryAppended?.(tx, {
+          sessionKey,
+          sessionId: this.sessionId,
+          entry: write.value,
         });
         break;
       }

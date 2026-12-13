@@ -56,7 +56,11 @@ const SAMPLE_INTERVAL_MS = 5_000;
 
 type OwnedMachine = { machine: Machine; connection: MachineConnection };
 
-type Stats = { sample: MachineSample; cpuPercent: number | undefined };
+type Stats = {
+  sample: MachineSample;
+  cpuPercent: number | undefined;
+  sampledAt: number;
+};
 
 export class GondolinRunner implements Runner {
   readonly #machines = new Map<string, OwnedMachine>();
@@ -132,6 +136,7 @@ export class GondolinRunner implements Runner {
     if (stats === undefined) return { state: "on" };
     return {
       state: "on",
+      sampledAt: stats.sampledAt,
       memoryUsedBytes: stats.sample.memoryUsedBytes,
       memoryTotalBytes: stats.sample.memoryTotalBytes,
       ...(stats.cpuPercent === undefined
@@ -163,6 +168,7 @@ export class GondolinRunner implements Runner {
       const previous = this.#stats.get(owner)?.sample.cpu;
       this.#stats.set(owner, {
         sample,
+        sampledAt: Date.now(),
         cpuPercent: cpuPercent(previous, sample.cpu),
       });
     } finally {
