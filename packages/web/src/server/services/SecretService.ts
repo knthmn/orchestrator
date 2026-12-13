@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { randomUUID, timingSafeEqual } from "node:crypto";
 
 import {
   and,
@@ -267,7 +267,7 @@ export class SecretService {
           );
           if (
             (input.previewToken !== undefined || plan.requiresPreview) &&
-            input.previewToken !== plan.preview.previewToken
+            !matchesPreview(input.previewToken, plan.preview.previewToken)
           )
             return { type: "STALE_PREVIEW" } as const;
         }
@@ -367,7 +367,7 @@ export class SecretService {
           grant,
           revoke,
         });
-        if (changes.previewToken !== plan.previewToken)
+        if (!matchesPreview(changes.previewToken, plan.previewToken))
           return { type: "STALE_PREVIEW" } as const;
       }
       const outside = await this.#checkAgents(
@@ -1132,6 +1132,18 @@ export class SecretService {
       );
     return nearestOf(visible, rows);
   }
+}
+
+function matchesPreview(
+  provided: string | undefined,
+  expected: string,
+): boolean {
+  if (provided === undefined) return false;
+  const candidate = Buffer.from(provided);
+  const revision = Buffer.from(expected);
+  return (
+    candidate.length === revision.length && timingSafeEqual(candidate, revision)
+  );
 }
 
 function nearestOf<T extends { scopeId: string }>(

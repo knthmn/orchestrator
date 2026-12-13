@@ -242,6 +242,7 @@ describe("notion integration", () => {
     const integration = (
       await cradle.integrations.create({
         scopeId: root.id,
+        includeDescendants: true,
         kind: "notion",
         credentialValue: "ntn_token",
       })
