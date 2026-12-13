@@ -13,6 +13,8 @@ import {
   type Tool,
   type ToolResultMessage,
 } from "@earendil-works/pi-ai";
+import { isBlankAnswerText } from "@/definitions/emptyAnswer.defn";
+
 import { supportsAdaptiveThinking, supportsDisabledThinking, type ClaudeCatalogRoute } from "./model-catalog.ts";
 import type { NativeContentBlock, NativeFrame, NativeMessage } from "./native-types.ts";
 
@@ -206,12 +208,9 @@ function assistantContent(message: AssistantMessage): NativeContentBlock[] {
   return canonicalAssistantContent(message);
 }
 
-const EMPTY_ANSWER_TEXT = "(no content)";
-
 function isPlaceholderText(block: Record<string, unknown>): boolean {
   if (block["type"] !== "text" || typeof block["text"] !== "string") return false;
-  const text = block["text"].trim();
-  return text === "" || text === EMPTY_ANSWER_TEXT;
+  return isBlankAnswerText(block["text"]);
 }
 
 function replayedAssistantContent(message: AssistantMessage): NativeContentBlock[] {
