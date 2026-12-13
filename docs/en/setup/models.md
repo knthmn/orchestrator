@@ -6,7 +6,7 @@ order: 3
 
 # Model providers and pools
 
-Agents use the connections in Settings > Model providers (`/settings/models`). Each connection has its own name, credentials and model catalog. One supplier can have several connections, for example for several accounts.
+Agents use the connections in Settings > Model providers (`/settings/models`). Each connection has its own name and credentials. One supplier can have several connections, for example for several accounts.
 
 | Supplier                   | Authentication                                                          |
 | -------------------------- | ----------------------------------------------------------------------- |
@@ -24,16 +24,27 @@ Agents use the connections in Settings > Model providers (`/settings/models`). E
 | Xiaomi MiMo Token Plan     | Plan API key; China, Amsterdam, and Singapore variants                  |
 | OpenAI-compatible endpoint | Optional API key, custom URL and model definitions                      |
 
-Gemini subscriptions are not supported. Connections cannot set custom request headers, routing or payloads, or discover models from an endpoint.
+Gemini subscriptions are not supported. Connections cannot set custom request headers, routing or payloads.
 
 ## Connections
 
-- **Catalogs:** named suppliers use pi-ai's model catalogs.
 - **Plans:** use the plan and region that match the key. A valid API key does not guarantee subscription billing or access to every listed model.
 - **Cost:** using or testing a connection can consume provider quota or incur API charges.
 - **Capacity weight:** each connection starts at 1 and accepts any positive finite decimal. Edit it in the connection details. Values such as 1, 5 and 10 express relative capacity, not quota, concurrency limits or guaranteed traffic shares.
 - **Kimi keys:** a replacement key for an existing Kimi connection is tested before it is saved. If the test fails, the old credentials stay.
 - **Device sign-in:** Copilot and Kimi show a user code and a verification link while the server waits for authorization. Copilot accepts an optional GitHub Enterprise domain.
+
+## Refresh models
+
+In Settings > Model providers, open a connection’s actions menu and choose **Refresh models**. Opening Settings or a model picker does not refresh a catalog.
+
+- **pi catalog:** connections of the same supplier share a public catalog from pi.dev that matches the installed client version. The request does not use connection credentials. Bundled models remain available even when the latest catalog omits them.
+- **Claude Code CLI:** Anthropic subscription connections discover the installed CLI’s models using that connection’s sign-in. Models marked **Metadata incomplete** cannot be added to a pool until their runtime details are known.
+- **Compatible endpoints:** in the endpoint editor, choose **Load models** to list model IDs, then select the IDs to add. Configure and save each model’s runtime settings manually. These connections do not use **Refresh models**.
+- **Failures:** Retry checks the same source. A failed check keeps the previous catalog and last successful check time. If a source returns no models, the check time advances and Settings reports the empty result. Only bundled models and definitions retained for existing selections remain.
+- **Existing selections:** refresh does not edit pools or switch running sessions. When the catalog drops a model or stops supporting a configured thinking level, the app keeps the prior definition for existing selections, not new pool entries. If the CLI reassigns a saved alias to a different model, requests through that selection stop rather than silently using the replacement.
+
+Refresh does not run inference. A listing does not prove account access, and omission does not prove a model is unavailable. A connection test does not verify every model.
 
 ## ChatGPT sign-in
 

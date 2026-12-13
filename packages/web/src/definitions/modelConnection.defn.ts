@@ -370,6 +370,17 @@ export const ModelDto = z.object({
 });
 export type ModelDto = z.infer<typeof ModelDto>;
 
+export const ModelCatalogStatus = z.object({
+  source: z.enum(["pi", "claude"]),
+  checkedAt: z.string().nullable(),
+  version: z.string().nullable(),
+  incomplete: z.array(z.string()),
+  retained: z.array(z.string()),
+  empty: z.boolean(),
+  error: z.enum(["failed", "unsupported", "signIn", "missingCli"]).nullable(),
+});
+export type ModelCatalogStatus = z.infer<typeof ModelCatalogStatus>;
+
 export const ModelConnectionDto = z.object({
   id: ModelConnectionId,
   kind: ModelConnectionKind,
@@ -379,6 +390,7 @@ export const ModelConnectionDto = z.object({
   credential: ModelConnectionAuthMethod.nullable(),
   endpoint: EndpointConfig.nullable(),
   models: z.array(ModelDto),
+  catalog: ModelCatalogStatus.optional(),
 });
 export type ModelConnectionDto = z.infer<typeof ModelConnectionDto>;
 

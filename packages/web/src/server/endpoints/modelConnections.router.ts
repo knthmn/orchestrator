@@ -44,6 +44,19 @@ export const modelConnectionsRouter = {
     .input(QuotaHistoryInput)
     .output(QuotaHistoryDto)
     .handler(({ context, input }) => context.cradle.modelQuota.history(input)),
+  refreshCatalog: authenticatedProcedure
+    .errors({
+      CONNECTION_NOT_FOUND,
+      CATALOG_REFRESH_UNSUPPORTED: { status: 400 },
+    })
+    .input(ModelConnectionRef)
+    .output(ModelConnectionListDto)
+    .handler(async ({ context, input, errors }) =>
+      unwrapOrThrowORPC(
+        await context.cradle.modelProviders.refreshCatalog(input.id),
+        errors,
+      ),
+    ),
   quotas: authenticatedProcedure
     .output(ModelQuotaListDto)
     .handler(({ context }) => context.cradle.modelQuota.list()),

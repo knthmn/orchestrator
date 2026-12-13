@@ -16,6 +16,7 @@ import {
   type ModelConnectionId,
 } from "@/definitions/modelConnection.defn";
 import { builtinConnectionProvider } from "@/server/models/builtinConnectionProvider";
+import type { RuntimeCatalog } from "@/server/models/catalogSnapshot";
 import {
   type ClaudeCodeRuntime,
   claudeCodeProvider,
@@ -50,14 +51,20 @@ export type ConnectionSpec =
 export function connectionProvider(
   connection: ConnectionSpec,
   runtime: ClaudeCodeRuntime,
+  catalog?: RuntimeCatalog,
 ): Provider {
   switch (connection.kind) {
     case "anthropic":
-      return claudeCodeProvider(connection.id, connection.name, runtime);
+      return claudeCodeProvider(
+        connection.id,
+        connection.name,
+        runtime,
+        catalog,
+      );
     case "endpoint":
       return endpointConnectionProvider(connection);
     default:
-      return builtinConnectionProvider(connection);
+      return builtinConnectionProvider(connection, undefined, catalog?.models);
   }
 }
 

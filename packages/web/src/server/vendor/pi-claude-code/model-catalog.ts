@@ -1,4 +1,4 @@
-import type { Model } from "@earendil-works/pi-ai";
+import { getSupportedThinkingLevels, type Model } from "@earendil-works/pi-ai";
 import { getBuiltinModels } from "@earendil-works/pi-ai/providers/all";
 
 export const PROVIDER_ID = "claude-code";
@@ -288,4 +288,23 @@ export function modelForDiscoveredRoute(route: string, label?: string): ClaudeCo
   const canonical = withoutContextSuffix(ALIASES[withoutContextSuffix(route)] ?? route);
   const known = CLAUDE_CODE_MODELS.find((model) => model.id === canonical);
   return known ? { ...known, name: label ? `${label} (Claude Code)` : known.name } : undefined;
+}
+
+export interface ClaudeCatalogRoute {
+  unavailable?: true;
+  value: string;
+  resolvedModel: string;
+  adaptive: boolean;
+  disabled: boolean;
+  nativeToolChanges: boolean;
+  efforts: string[];
+}
+
+export function getBundledClaudeCatalogRoutes(): Record<string, ClaudeCatalogRoute> {
+  return Object.fromEntries(CLAUDE_CODE_MODELS.map((model) => [model.id, {
+    value: nativeModel(model.id), resolvedModel: resolvedModelId(model.id),
+    adaptive: supportsAdaptiveThinking(model.id), disabled: supportsDisabledThinking(model.id),
+    nativeToolChanges: supportsNativeToolChanges(model.id),
+    efforts: getSupportedThinkingLevels(model).filter((level) => level !== "off"),
+  }]));
 }

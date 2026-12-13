@@ -20,6 +20,7 @@ import type { MetricsImportService } from "@/server/services/MetricsImportServic
 import type { MetricsRepository } from "@/server/services/MetricsRepository";
 import type { MetricsSampler } from "@/server/services/MetricsSampler";
 import type { MetricsService } from "@/server/services/MetricsService";
+import type { ModelCatalogService } from "@/server/services/ModelCatalogService";
 import type { ModelPoolsService } from "@/server/services/ModelPoolsService";
 import type { ModelProvidersService } from "@/server/services/ModelProvidersService";
 import type { ModelQuotaService } from "@/server/services/ModelQuotaService";
@@ -49,6 +50,7 @@ export type Cradle = {
   modelCredentials: PostgresCredentialStore;
   dataDir: string;
   claudeCommand: string;
+  modelCatalog: ModelCatalogService;
   modelProviders: ModelProvidersService;
   modelPools: ModelPoolsService;
   modelQuota: ModelQuotaService;

@@ -2,7 +2,7 @@ import { Trans, useLingui } from "@lingui/react/macro";
 import { isDefinedError } from "@orpc/client";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { PlusIcon, XIcon } from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -19,18 +19,18 @@ import { Input } from "@/components/ui/input";
 import { OptionSelect } from "@/components/ui/option-select";
 import {
   MODEL_CONNECTION_KINDS,
-  MODEL_SUPPLIERS,
   type ModelConnectionDto,
   type ModelDto,
-  type ModelSupplier,
+  type ThinkingLevel,
 } from "@/definitions/modelConnection.defn";
 import {
   type ModelPoolDto,
   POOL_ENTRIES_MAX,
   POOL_NAME_MAX_LENGTH,
   type PoolEntry,
-  PoolEntryTarget,
+  type PoolEntryTarget,
 } from "@/definitions/modelPool.defn";
+import { useThinkingLevelName } from "@/hooks/useThinkingLevelName";
 import { orpc } from "@/lib/orpc";
 import { randomUuid } from "@/lib/randomUuid";
 
@@ -48,23 +48,25 @@ function targetValue(target: PoolEntryTarget): string {
     : `supplier:${target.supplier}`;
 }
 
-function parseTarget(value: string): PoolEntryTarget | undefined {
-  const [kind, id] = value.split(":");
-  const parsed = PoolEntryTarget.safeParse(
-    kind === "supplier"
-      ? { kind, supplier: id }
-      : { kind: "connection", connectionId: id },
-  );
-  return parsed.success ? parsed.data : undefined;
-}
+type TargetCatalog = { target: PoolEntryTarget; models: ModelDto[] };
 
-function modelsOf(
+function selectableModels(
   connections: readonly ModelConnectionDto[],
   target: PoolEntryTarget,
 ): ModelDto[] {
   const byId = new Map<string, ModelDto>();
+  const excluded = new Map<string, Set<ThinkingLevel>>();
   for (const connection of targetConnections(connections, target)) {
+    const retained = new Set(connection.catalog?.retained);
+    const incomplete = new Set(connection.catalog?.incomplete);
     for (const model of connection.models) {
+      if (retained.has(model.id)) {
+        const levels = excluded.get(model.id) ?? new Set<ThinkingLevel>();
+        for (const level of model.thinkingLevels) levels.add(level);
+        excluded.set(model.id, levels);
+        continue;
+      }
+      if (incomplete.has(model.id)) continue;
       const known = byId.get(model.id);
       byId.set(
         model.id,
@@ -79,17 +81,39 @@ function modelsOf(
       );
     }
   }
-  return [...byId.values()].sort((a, b) => a.name.localeCompare(b.name));
+  return [...byId.values()]
+    .map((model) => ({
+      ...model,
+      thinkingLevels: model.thinkingLevels.filter(
+        (level) => !excluded.get(model.id)?.has(level),
+      ),
+    }))
+    .filter((model) => model.thinkingLevels.length > 0)
+    .sort((a, b) => a.name.localeCompare(b.name));
 }
 
-function suppliers(connections: readonly ModelConnectionDto[]) {
-  return [
-    ...new Set(
-      connections
-        .filter((item) => item.models.length > 0)
-        .map((item) => MODEL_CONNECTION_KINDS[item.kind].supplier),
-    ),
+function selectableCatalogs(
+  connections: readonly ModelConnectionDto[],
+): TargetCatalog[] {
+  const suppliers = new Set(
+    connections.map((item) => MODEL_CONNECTION_KINDS[item.kind].supplier),
+  );
+  const targets: PoolEntryTarget[] = [
+    ...[...suppliers].map((supplier) => ({
+      kind: "supplier" as const,
+      supplier,
+    })),
+    ...connections.map((item) => ({
+      kind: "connection" as const,
+      connectionId: item.id,
+    })),
   ];
+  return targets
+    .map((target) => ({
+      target,
+      models: selectableModels(connections, target),
+    }))
+    .filter((item) => item.models.length > 0);
 }
 
 export function PoolDialog({
@@ -103,7 +127,11 @@ export function PoolDialog({
 }) {
   const { t } = useLingui();
   const queryClient = useQueryClient();
-  const usable = connections.filter((item) => item.models.length > 0);
+  const catalogs = useMemo(
+    () => selectableCatalogs(connections),
+    [connections],
+  );
+  const { targetName, modelName } = usePoolEntryLabels(connections);
   const [name, setName] = useState(pool?.name ?? "");
   const [entries, setEntries] = useState<DraftEntry[]>(() =>
     (pool?.entries ?? []).map(keyed),
@@ -182,11 +210,13 @@ export function PoolDialog({
   };
 
   const firstEntry = (): PoolEntry | undefined => {
-    const connection = usable[0];
+    const connection = catalogs.find(
+      (item) => item.target.kind === "connection",
+    );
     const model = connection?.models[0];
     if (connection === undefined || model === undefined) return undefined;
     return {
-      target: { kind: "connection", connectionId: connection.id },
+      target: connection.target,
       modelId: model.id,
       thinkingLevel: model.thinkingLevels[0] ?? "off",
     };
@@ -273,11 +303,11 @@ export function PoolDialog({
               <legend className="text-sm font-medium">
                 <Trans>Models</Trans>
               </legend>
-              {usable.length === 0 ? (
+              {catalogs.length === 0 ? (
                 <p className="text-sm text-muted-foreground">
                   <Trans>
-                    No connection has a model yet. Add a connection under Model
-                    providers first.
+                    No models are available for new selections. Add a connection
+                    or refresh its models.
                   </Trans>
                 </p>
               ) : null}
@@ -287,7 +317,9 @@ export function PoolDialog({
                     key={entry.key}
                     index={index}
                     entry={entry}
-                    connections={usable}
+                    catalogs={catalogs}
+                    targetName={targetName}
+                    currentModelLabel={modelName(entry)}
                     onChange={(next) => {
                       change(
                         entries.map((item) =>
@@ -355,36 +387,32 @@ export function PoolDialog({
 function EntryRow({
   index,
   entry,
-  connections,
+  catalogs,
+  targetName,
+  currentModelLabel,
   onChange,
   onRemove,
 }: {
   index: number;
   entry: PoolEntry;
-  connections: readonly ModelConnectionDto[];
+  catalogs: readonly TargetCatalog[];
+  targetName: (target: PoolEntryTarget) => string;
+  currentModelLabel: string;
   onChange: (entry: PoolEntry) => void;
   onRemove: () => void;
 }) {
   const { t } = useLingui();
-  const { targetName, thinkingLevelName } = usePoolEntryLabels(connections);
+  const thinkingLevelName = useThinkingLevelName();
   const ids = { connection: useId(), model: useId(), level: useId() };
   const position = index + 1;
-  const models = modelsOf(connections, entry.target);
-  const model = models.find((item) => item.id === entry.modelId);
-  const targetOptions = [
-    ...suppliers(connections).map((supplier: ModelSupplier) => {
-      const brand = MODEL_SUPPLIERS[supplier].brand;
-      return {
-        value: `supplier:${supplier}`,
-        label: t`Any ${brand} connection`,
-      };
-    }),
-    ...connections.map((item) => ({
-      value: `connection:${item.id}`,
-      label: item.name,
-    })),
-  ];
   const current = targetValue(entry.target);
+  const models =
+    catalogs.find((item) => targetValue(item.target) === current)?.models ?? [];
+  const model = models.find((item) => item.id === entry.modelId);
+  const targetOptions = catalogs.map(({ target }) => ({
+    value: targetValue(target),
+    label: targetName(target),
+  }));
   if (!targetOptions.some((option) => option.value === current)) {
     targetOptions.push({ value: current, label: targetName(entry.target) });
   }
@@ -393,7 +421,7 @@ function EntryRow({
     label: item.name,
   }));
   if (model === undefined) {
-    modelOptions.push({ value: entry.modelId, label: entry.modelId });
+    modelOptions.push({ value: entry.modelId, label: currentModelLabel });
   }
   const levels = model?.thinkingLevels ?? [entry.thinkingLevel];
   const levelOptions = (
@@ -415,9 +443,11 @@ function EntryRow({
             value={current}
             options={targetOptions}
             onValueChange={(value) => {
-              const target = parseTarget(value);
-              if (target === undefined) return;
-              const nextModels = modelsOf(connections, target);
+              const selected = catalogs.find(
+                (item) => targetValue(item.target) === value,
+              );
+              if (selected === undefined) return;
+              const { target, models: nextModels } = selected;
               const kept = nextModels.find((item) => item.id === entry.modelId);
               const nextModel = kept ?? nextModels[0];
               if (nextModel === undefined) return;

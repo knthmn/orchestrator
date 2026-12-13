@@ -26,7 +26,10 @@ function quotaHeaders(
 export const claudeCodeQuota: QuotaAdapter = {
   id: "claude-code",
   minFetchIntervalMs: 180_000,
-  matches: ({ model }) => model?.api === API_ID,
+  matches: (target) =>
+    target.model === undefined
+      ? "connectionKind" in target && target.connectionKind === "anthropic"
+      : target.model.api === API_ID,
   fromMessage(message) {
     const headers = quotaHeaders(message);
     return headers === undefined

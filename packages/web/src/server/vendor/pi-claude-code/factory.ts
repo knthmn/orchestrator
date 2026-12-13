@@ -2,6 +2,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import {
   createProvider,
+  type Api,
   type Model,
   type OAuthAuth,
   type Provider,
@@ -10,7 +11,7 @@ import {
 } from "@earendil-works/pi-ai";
 import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
 import { inheritedEnvironment, type ClaudeCodeHints } from "./claude-cli.ts";
-import { API_ID, CLAUDE_CODE_MODELS } from "./model-catalog.ts";
+import { API_ID, CLAUDE_CODE_MODELS, type ClaudeCatalogRoute } from "./model-catalog.ts";
 import { withoutEnvironmentSections, withoutUserEmailContext, type RequestFilter } from "./request-filters.ts";
 import { streamClaudeCode } from "./stream.ts";
 
@@ -21,6 +22,7 @@ export interface ClaudeCodeProviderOptions {
   command?: string | undefined;
   /** Claude Code's config folder (CLAUDE_CONFIG_DIR), so `~/.claude` is not used. */
   configDir: string;
+  catalog?: { models: Model<Api>[]; routes: Record<string, ClaudeCatalogRoute> } | undefined;
   /** Working directory of Claude Code, which it reports to the model. Created with mode 0700. Defaults to `<configDir>/workspace`. */
   cwd?: string | undefined;
   /** Environment that Claude Code inherits. Defaults to `inheritedEnvironment()`, which leaves out server secrets. */
@@ -53,6 +55,7 @@ export function claudeCodeProvider(options: ClaudeCodeProviderOptions): Provider
     mkdirSync(cwd, { recursive: true, mode: 0o700 });
     return streamClaudeCode(model, context, streamOptions, {
       cwd,
+      routes: options.catalog?.routes,
       baseEnv,
       env: {
         CLAUDE_CODE_OAUTH_TOKEN: streamOptions?.apiKey,
@@ -65,11 +68,16 @@ export function claudeCodeProvider(options: ClaudeCodeProviderOptions): Provider
     });
   };
 
-  return createProvider({
+  const models = options.catalog?.models ?? CLAUDE_CODE_MODELS;
+  if (!models.every((model): model is Model<typeof API_ID> => model.api === API_ID && model.compat === undefined)) {
+    throw new Error("Invalid Claude Code model API.");
+  }
+
+  return createProvider<typeof API_ID>({
     id: options.id,
     name: options.name,
     auth: { oauth: anthropicSubscriptionOAuth() },
-    models: CLAUDE_CODE_MODELS.map((model) => ({ ...model, provider: options.id })),
+    models: models.map((model) => ({ ...model, provider: options.id })),
     api: { stream, streamSimple: stream },
   });
 }

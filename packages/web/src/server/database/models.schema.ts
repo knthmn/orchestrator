@@ -20,6 +20,7 @@ import type {
   ModelConnectionKind,
 } from "@/definitions/modelConnection.defn";
 import type { ModelPoolId, PoolEntry } from "@/definitions/modelPool.defn";
+import type { CatalogSnapshot } from "@/server/models/catalogSnapshot";
 
 export const modelConnectionTable = snakeCase.table(
   "model_connection",
@@ -43,6 +44,14 @@ export const modelConnectionTable = snakeCase.table(
     ),
   ],
 );
+
+export const modelCatalogTable = snakeCase.table("model_catalog", {
+  key: text().primaryKey(),
+  connectionId: text()
+    .$type<ModelConnectionId>()
+    .references(() => modelConnectionTable.id, { onDelete: "cascade" }),
+  snapshot: jsonb().$type<CatalogSnapshot>().notNull(),
+});
 
 export const modelConnectionActivityTable = snakeCase.table(
   "model_connection_activity",

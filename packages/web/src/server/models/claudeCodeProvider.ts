@@ -3,6 +3,7 @@ import { join } from "node:path";
 import type { Provider } from "@earendil-works/pi-ai";
 
 import type { ModelConnectionId } from "@/definitions/modelConnection.defn";
+import type { ClaudeCatalog } from "@/server/models/claudeCatalog";
 import { claudeCodeProvider as vendoredClaudeCodeProvider } from "@/server/vendor/pi-claude-code/factory";
 import type { API_ID } from "@/server/vendor/pi-claude-code/model-catalog";
 
@@ -28,6 +29,7 @@ export function claudeCodeProvider(
   id: ModelConnectionId,
   name: string,
   runtime: ClaudeCodeRuntime,
+  catalog?: Pick<ClaudeCatalog, "models" | "routes">,
 ): Provider<typeof API_ID> {
   return vendoredClaudeCodeProvider({
     id,
@@ -35,5 +37,6 @@ export function claudeCodeProvider(
     command: runtime.command,
     configDir: claudeConfigDir(runtime, id),
     hints: HINTS,
+    catalog,
   });
 }

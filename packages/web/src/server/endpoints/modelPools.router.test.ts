@@ -267,6 +267,34 @@ describe("modelPools router", () => {
     ).rejects.toMatchObject({ code: "UNSUPPORTED_THINKING_LEVEL" });
   });
 
+  it("allows existing retained selections but not additional direct or supplier selections", async () => {
+    await create({ name: "Existing", entries: [local] });
+    const pool = await poolNamed("Existing");
+    const retained = vi
+      .spyOn(getContainer().resolve("modelProviders"), "isRetained")
+      .mockImplementation(
+        (id, model) => id === LOCAL && model === local.modelId,
+      );
+    try {
+      await update(pool.id, { name: "Renamed", entries: [sonnet, local] });
+      await expect(
+        create({ name: "New", entries: [local] }),
+      ).rejects.toMatchObject({ code: "MODEL_NOT_FOUND" });
+      await expect(
+        update(pool.id, { name: "Renamed", entries: [local, local] }),
+      ).rejects.toMatchObject({ code: "MODEL_NOT_FOUND" });
+      await expect(
+        update(pool.id, { name: "Renamed", entries: [anyEndpoint] }),
+      ).rejects.toMatchObject({ code: "MODEL_NOT_FOUND" });
+      await update(pool.id, { name: "Cleared", entries: [] });
+      await expect(
+        update(pool.id, { name: "Renamed", entries: [local] }),
+      ).rejects.toMatchObject({ code: "MODEL_NOT_FOUND" });
+    } finally {
+      retained.mockRestore();
+    }
+  });
+
   it("accepts empty pools and rejects too many entries or invalid names", () => {
     expect(
       ModelPoolSaveInput.safeParse({ name: "A", entries: [] }).success,

@@ -38,6 +38,7 @@ import {
 } from "./metrics.schema";
 import {
   modelConnectionTable,
+  modelCatalogTable,
   modelConnectionActivityTable,
   modelCredentialTable,
   modelQuotaTable,
@@ -70,6 +71,7 @@ export const schema = {
   session: sessionTable,
   rateLimit: rateLimitTable,
   modelConnection: modelConnectionTable,
+  modelCatalog: modelCatalogTable,
   modelConnectionActivity: modelConnectionActivityTable,
   modelCredential: modelCredentialTable,
   modelPool: modelPoolTable,

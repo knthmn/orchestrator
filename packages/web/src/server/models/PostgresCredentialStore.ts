@@ -111,6 +111,16 @@ export class PostgresCredentialStore implements CredentialStore {
     await lock(executor, providerId);
   }
 
+  async lockCurrentOAuth(
+    tx: Transaction,
+    id: ModelConnectionId,
+    access: string,
+  ): Promise<boolean> {
+    await lock(tx, id);
+    const credential = this.#readable(await this.#load(tx, id));
+    return credential?.type === "oauth" && credential.access === access;
+  }
+
   async put(
     executor: Executor,
     providerId: string,
