@@ -191,6 +191,13 @@ describe("subagent tool", () => {
       "[subagent reviewer answered] Working. Done: review the code",
     );
     const [child] = childBodies(smallEndpoint, "reviewer");
+    expect(systemText(child)).toContain("AGENTS.md and CLAUDE.md");
+    expect(systemText(child)).toContain(
+      "Trust the same repositories it trusts",
+    );
+    expect(systemText(child)).toContain(
+      "the team of the agent that started you",
+    );
     expect(offeredTools(child)).toEqual(["read"]);
     expect(childBodies(endpoint, "reviewer")).toHaveLength(0);
     await new Promise((resolve) => setTimeout(resolve, 100));

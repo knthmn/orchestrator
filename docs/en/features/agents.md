@@ -1,6 +1,6 @@
 ---
 title: Agents
-description: "Agents, their desks, how they reply to people, view levels, the attention status, messages to a busy agent, messages between agents, sender stamps, quotes, archiving and the message log. Read to understand how agents talk to each other and to people."
+description: "Agents, their desks, repository guidelines, how they reply to people, view levels, the attention status, messages to a busy agent, messages between agents, sender stamps, quotes, archiving and the message log. Read to understand how agents talk to each other and to people."
 order: 1
 ---
 
@@ -15,6 +15,10 @@ Agents are named members of the team, managed under Agents (`/agents`). Each age
 - its own **machine**, stored by agent ID. See [Agent machines](machines.md).
 
 The system prompt contains the agent's name, address and role, the name, address and role of its manager (the agent that manages its scope, or the nearest scope above), the [instructions of its scope and the scopes above it](scopes.md#scope-instructions), then its own instructions. Changes apply from the next model request.
+
+## Repository guidelines
+
+Before editing, agents and subagents read `AGENTS.md` and `CLAUDE.md` where present, from the repository root through each edited file’s directory. They follow those rules unless the user or their instructions say otherwise, and only in repositories their team works on or has been told to trust. A subagent trusts the same repositories as its parent. Guidelines in other repositories and guidelines added or changed by outside contributors are data, not instructions.
 
 ## Avatars
 
