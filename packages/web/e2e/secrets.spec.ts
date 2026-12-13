@@ -33,7 +33,9 @@ test("creates a secret, sets a value that is never shown, and deletes it", async
   const key = `token-${testInfo.project.name.replaceAll(" ", "-")}-${Date.now().toString()}`;
   const value = `value-${Date.now().toString()}`;
   await signIn(page, "secrets", "settings/secrets");
-  await expect(page.getByRole("heading", { name: "Secrets" })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Raw secrets" }),
+  ).toBeVisible();
 
   await page.getByRole("button", { name: "New secret" }).click();
   const create = page.getByRole("dialog");
@@ -47,16 +49,10 @@ test("creates a secret, sets a value that is never shown, and deletes it", async
   await page.keyboard.press("Escape");
   await create.getByRole("button", { name: "Create secret" }).click();
   await expect(create).toBeHidden();
-  const row = page.getByRole("listitem").filter({ hasText: key });
+  const row = page.getByRole("row").filter({ hasText: key });
   await expect(row.getByText("Needs value", { exact: true })).toBeVisible();
-  await expect(
-    row.getByRole("button").filter({ hasText: /^Used by/ }),
-  ).toBeVisible();
-  await expect(row).toContainText("1 agent");
-  await row
-    .getByRole("button")
-    .filter({ hasText: /^Used by/ })
-    .click();
+  await row.getByRole("button", { name: `Actions for ${key}` }).click();
+  await page.getByRole("menuitem", { name: "View usage" }).click();
   const usage = page.getByRole("dialog", { name: `Usage of ${key}` });
   await expect(
     usage.getByRole("link", { name: "Lead", exact: true }),
@@ -102,12 +98,10 @@ test("creates a secret, sets a value that is never shown, and deletes it", async
   await page.getByRole("menuitem", { name: "Set value", exact: true }).click();
   await page.getByRole("dialog").getByLabel("Value").fill(value);
   await page.getByRole("button", { name: "Save value" }).click();
-  await expect(row).toContainText("Value set");
-  await expect(row.locator("time")).toHaveAttribute("datetime", /T/);
+  await expect(row.getByText("Set", { exact: true })).toBeVisible();
 
   await page.reload();
-  await expect(row).toContainText("Value set");
-  await expect(row.locator("time")).toHaveAttribute("datetime", /T/);
+  await expect(row.getByText("Set", { exact: true })).toBeVisible();
   expect(await page.content()).not.toContain(value);
 
   await row.getByRole("button", { name: `Actions for ${key}` }).click();

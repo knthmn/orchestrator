@@ -17,7 +17,6 @@ import type { StoredConfig } from "@/server/integrations/config";
 import { agentTable } from "./agent.schema";
 import { userTable } from "./auth.schema";
 import { scopeTable } from "./scope.schema";
-import { secretTable } from "./secret.schema";
 
 export const integrationTable = snakeCase.table(
   "integration",
@@ -28,12 +27,10 @@ export const integrationTable = snakeCase.table(
       .references(() => scopeTable.id, { onDelete: "restrict" }),
     agentId: uuid().references(() => agentTable.id, { onDelete: "cascade" }),
     kind: text().notNull(),
-    credentialSecretId: uuid().references(() => secretTable.id, {
-      onDelete: "set null",
-    }),
-    signingSecretId: uuid().references(() => secretTable.id, {
-      onDelete: "set null",
-    }),
+    name: text().notNull(),
+    authMode: text({ enum: ["token", "github_app"] }).notNull(),
+    credentialCiphertext: text(),
+    signingCiphertext: text(),
     signingSecretIgnoredAt: timestamp(),
     signingSecretRecordedAt: timestamp(),
     allowUnknownSenders: boolean().notNull().default(false),
@@ -48,9 +45,20 @@ export const integrationTable = snakeCase.table(
     uniqueIndex("integration_agent_kind_index")
       .on(table.agentId, table.kind)
       .where(isNotNull(table.agentId)),
-    index("integration_credential_index").on(table.credentialSecretId),
-    index("integration_signing_secret_index").on(table.signingSecretId),
   ],
+);
+
+export const integrationCommandGrantTable = snakeCase.table(
+  "integration_command_grant",
+  {
+    integrationId: uuid()
+      .notNull()
+      .references(() => integrationTable.id, { onDelete: "cascade" }),
+    scopeId: uuid()
+      .notNull()
+      .references(() => scopeTable.id, { onDelete: "cascade" }),
+  },
+  (table) => [primaryKey({ columns: [table.integrationId, table.scopeId] })],
 );
 
 export const integrationConfigChangeTable = snakeCase.table(

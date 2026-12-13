@@ -8,6 +8,18 @@ import * as z from "zod";
 
 import type { BreadcrumbRendererProps } from "@/components/page/Breadcrumbs";
 import {
+  DataTable,
+  PrimaryCell,
+  TableFooter,
+} from "@/components/page/DataTable";
+import {
+  clampPage,
+  listSearchSchema,
+  readListSort,
+  nextListSort,
+  writeListSort,
+} from "@/components/page/listSearch";
+import {
   EmptyState,
   ErrorState,
   InlineError,
@@ -15,8 +27,8 @@ import {
 } from "@/components/page/ListStates";
 import { ListSearch, ListToolbar } from "@/components/page/ListToolbar";
 import { PageHeader } from "@/components/page/Page";
-import { Section } from "@/components/page/Section";
 import { StateIndicator } from "@/components/page/StateIndicator";
+import { useStableOrder } from "@/components/page/useStableOrder";
 import { ScopeLink } from "@/components/scope/ScopeLink";
 import { Button } from "@/components/ui/button";
 import {
@@ -25,38 +37,35 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { RelativeTime } from "@/components/ui/relative-time";
 import { ScopePicker } from "@/components/ui/scope-picker";
-import type { AgentDto } from "@/definitions/agent.defn";
-import type { ScopeDto } from "@/definitions/scope.defn";
 import type { SecretDto } from "@/definitions/secret.defn";
-import type { TriggerDto } from "@/definitions/trigger.defn";
 import { getI18n } from "@/lib/lingui";
 import { orpc } from "@/lib/orpc";
-import { scopeTree } from "@/lib/scopeTree";
 
 import { DeleteSecretDialog } from "./-secrets/DeleteSecretDialog";
 import { filterSecrets } from "./-secrets/filterSecrets";
 import { MoveSecretDialog } from "./-secrets/MoveSecretDialog";
 import { SecretDialog } from "./-secrets/SecretDialog";
-import { SecretUsageSummary } from "./-secrets/SecretUsageSummary";
+import {
+  SecretUsageDialog,
+  SecretUsageSummary,
+} from "./-secrets/SecretUsageSummary";
 import { ValueDialog } from "./-secrets/ValueDialog";
 
 export const Route = createFileRoute("/_authenticated/settings/secrets")({
   component: SecretsPage,
   staticData: { Breadcrumb: SecretsBreadcrumb },
-  validateSearch: z.object({
+  validateSearch: listSearchSchema(["key", "scope", "state"] as const).extend({
     scope: z.string().optional().catch(undefined),
-    q: z.string().optional().catch(undefined),
     needsValue: z.boolean().optional().catch(undefined),
   }),
-  head: () => ({ meta: [{ title: getI18n()._(msg`Secrets`) }] }),
+  head: () => ({ meta: [{ title: getI18n()._(msg`Raw secrets`) }] }),
 });
 
 function SecretsBreadcrumb({ render }: BreadcrumbRendererProps) {
   const { t } = useLingui();
   return render({
-    label: t`Secrets`,
+    label: t`Raw secrets`,
     linkOptions: { to: "/settings/secrets" },
   });
 }
@@ -64,7 +73,7 @@ function SecretsBreadcrumb({ render }: BreadcrumbRendererProps) {
 type OpenDialog =
   | { kind: "new" }
   | {
-      kind: "edit" | "value" | "move" | "deleteValue" | "delete";
+      kind: "usage" | "edit" | "value" | "move" | "deleteValue" | "delete";
       secret: SecretDto;
     }
   | undefined;
@@ -98,6 +107,40 @@ function SecretsPage() {
   const all = secrets.data?.secrets ?? [];
   const list = filterSecrets(all, scopeList, search);
 
+  const tableRef = useRef<HTMLTableElement>(null);
+  const sort = readListSort(search) ?? {
+    key: "key" as const,
+    direction: "asc" as const,
+  };
+  const scopeById = new Map(scopeList.map((scope) => [scope.id, scope]));
+  const ordered = useStableOrder({
+    rows: list,
+    getId: (secret) => secret.id,
+    orderKey: JSON.stringify([
+      search.q,
+      search.scope,
+      search.needsValue,
+      sort.key,
+      sort.direction,
+    ]),
+    sort: (rows) =>
+      rows.toSorted((a, b) => {
+        const comparison =
+          sort.key === "scope"
+            ? (scopeById.get(a.scopeId)?.name ?? "").localeCompare(
+                scopeById.get(b.scopeId)?.name ?? "",
+              )
+            : sort.key === "state"
+              ? Number(a.valueSetAt !== null) - Number(b.valueSetAt !== null)
+              : a.key.localeCompare(b.key);
+        return (
+          (sort.direction === "asc" ? comparison : -comparison) ||
+          a.key.localeCompare(b.key)
+        );
+      }),
+  });
+  const pageSize = 20;
+  const page = clampPage(search.page, list.length, pageSize);
   const close = () => {
     setDialog(undefined);
   };
@@ -105,7 +148,7 @@ function SecretsPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title={t`Secrets`}
+        title={t`Raw secrets`}
         count={all.length}
         actions={
           <Button
@@ -125,13 +168,16 @@ function SecretsPage() {
         <p role="status" className="sr-only">
           {notice}
         </p>
-        <ListToolbar>
+        <ListToolbar className="[&>search]:sm:max-w-none">
           <ListSearch
             id={searchId}
             value={search.q ?? ""}
-            label={t`Search secrets`}
+            label={t`Search raw secrets`}
+            placeholder={t`Search raw secrets`}
             onChange={(q) => {
-              void navigate({ search: { ...search, q: q || undefined } });
+              void navigate({
+                search: { ...search, q: q || undefined, page: undefined },
+              });
             }}
           />
           <ScopePicker
@@ -142,6 +188,7 @@ function SecretsPage() {
               void navigate({
                 search: {
                   ...search,
+                  page: undefined,
                   scope: scopeList.find((scope) => scope.id === id)?.slug,
                 },
               });
@@ -154,6 +201,7 @@ function SecretsPage() {
               void navigate({
                 search: {
                   ...search,
+                  page: undefined,
                   needsValue: search.needsValue ? undefined : true,
                 },
               });
@@ -173,7 +221,7 @@ function SecretsPage() {
         agents.isPending ||
         scopes.isPending ||
         triggers.isPending ? (
-          <SkeletonRows variant="prose" label={t`Loading secrets…`} />
+          <SkeletonRows variant="table" label={t`Loading secrets…`} />
         ) : initialError ? (
           <ErrorState
             message={t`The secrets could not be loaded.`}
@@ -205,39 +253,124 @@ function SecretsPage() {
             }
           />
         ) : (
-          <div className="space-y-6">
-            {scopeTree(scopeList).map(({ scope }) => {
-              const group = list.filter(
-                (secret) => secret.scopeId === scope.id,
-              );
-              return group.length === 0 ? null : (
-                <Section
-                  key={scope.id}
-                  title={<ScopeLink scope={scope} />}
-                  count={group.length}
-                >
-                  <ul className="divide-y border-y">
-                    {group.map((secret) => (
-                      <SecretRow
-                        key={secret.id}
-                        secret={secret}
-                        agents={agentList}
-                        triggers={triggerList}
-                        scopes={scopeList}
-                        onAction={(kind) => {
-                          setNotice("");
-                          setDialog({ kind, secret });
-                        }}
-                      />
-                    ))}
-                  </ul>
-                </Section>
-              );
-            })}
+          <div>
+            <DataTable
+              caption={t`Raw secrets`}
+              rows={ordered.rows.slice((page - 1) * pageSize, page * pageSize)}
+              getRowId={(row) => row.id}
+              sort={sort}
+              onSort={(key) => {
+                void navigate({
+                  search: {
+                    ...search,
+                    ...writeListSort(nextListSort(sort, key)),
+                    page: undefined,
+                  },
+                });
+              }}
+              focusRef={tableRef}
+              columns={[
+                {
+                  id: "key",
+                  header: t`Secret`,
+                  sortKey: "key",
+                  keepOnMobile: true,
+                  cell: (secret) => (
+                    <PrimaryCell
+                      name={
+                        <span className="font-mono text-xs" title={secret.key}>
+                          {secret.key}
+                        </span>
+                      }
+                      secondary={secret.description || undefined}
+                    />
+                  ),
+                },
+                {
+                  id: "scope",
+                  header: t`Owner scope`,
+                  sortKey: "scope",
+                  className: "w-1/5",
+                  cell: (secret) => (
+                    <ScopeLink compact scope={scopeById.get(secret.scopeId)} />
+                  ),
+                },
+                {
+                  id: "usage",
+                  header: t`Used by`,
+                  className: "w-1/5",
+                  cell: (secret) => (
+                    <SecretUsageSummary
+                      secret={secret}
+                      agents={agentList}
+                      scopes={scopeList}
+                      triggers={triggerList}
+                    />
+                  ),
+                },
+                {
+                  id: "state",
+                  header: t`State`,
+                  sortKey: "state",
+                  keepOnMobile: true,
+                  className: "w-32",
+                  cell: (secret) =>
+                    secret.valueSetAt === null ? (
+                      <StateIndicator state="attention">
+                        <Trans>Needs value</Trans>
+                      </StateIndicator>
+                    ) : (
+                      <StateIndicator state="quiet">
+                        <Trans>Set</Trans>
+                      </StateIndicator>
+                    ),
+                },
+                {
+                  id: "actions",
+                  header: (
+                    <span className="sr-only">
+                      <Trans>Actions</Trans>
+                    </span>
+                  ),
+                  keepOnMobile: true,
+                  className: "w-14",
+                  align: "end",
+                  cell: (secret) => (
+                    <SecretActions
+                      secret={secret}
+                      onAction={(kind) => {
+                        setNotice("");
+                        setDialog({ kind, secret });
+                      }}
+                    />
+                  ),
+                },
+              ]}
+            />
+            <TableFooter
+              tableRef={tableRef}
+              stale={ordered.stale}
+              onResort={ordered.resort}
+              page={page}
+              pageSize={pageSize}
+              total={list.length}
+              onPage={(next) => {
+                void navigate({ search: { ...search, page: next } });
+              }}
+            />
           </div>
         )}
       </div>
 
+      {dialog?.kind === "usage" ? (
+        <SecretUsageDialog
+          secret={dialog.secret}
+          agents={agentList}
+          triggers={triggerList}
+          scopes={scopeList}
+          onClose={close}
+        />
+      ) : null}
       {dialog?.kind === "new" ? (
         <SecretDialog
           agents={agentList}
@@ -311,19 +444,13 @@ function SecretsPage() {
   );
 }
 
-function SecretRow({
+function SecretActions({
   secret,
-  agents,
-  triggers,
-  scopes,
   onAction,
 }: {
   secret: SecretDto;
-  agents: AgentDto[];
-  triggers: TriggerDto[];
-  scopes: ScopeDto[];
   onAction: (
-    kind: "edit" | "value" | "move" | "deleteValue" | "delete",
+    kind: "usage" | "edit" | "value" | "move" | "deleteValue" | "delete",
   ) => void;
 }) {
   const { t } = useLingui();
@@ -331,96 +458,71 @@ function SecretRow({
   const setAt = secret.valueSetAt ?? undefined;
 
   return (
-    <li className="flex items-start justify-between gap-4 py-3">
-      <div className="min-w-0 space-y-0.5">
-        <p className="break-words">
-          <span className="font-mono font-medium">{key}</span>
-        </p>
-        {secret.description === "" ? null : (
-          <p className="text-sm break-words">{secret.description}</p>
-        )}
-        <div className="space-y-1 text-sm text-muted-foreground">
-          {setAt === undefined ? (
-            <StateIndicator state="attention">
-              <Trans>Needs value</Trans>
-            </StateIndicator>
-          ) : (
-            <StateIndicator state="quiet">
-              <span>
-                <Trans>
-                  Value set <RelativeTime date={setAt} />
-                </Trans>
-              </span>
-            </StateIndicator>
-          )}
-          <SecretUsageSummary
-            secret={secret}
-            agents={agents}
-            triggers={triggers}
-            scopes={scopes}
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        render={
+          <Button
+            variant="ghost"
+            size="icon"
+            className="pointer-coarse:size-11"
+            aria-label={t`Actions for ${key}`}
           />
-        </div>
-      </div>
-      <div className="flex shrink-0 items-center gap-1">
-        <DropdownMenu>
-          <DropdownMenuTrigger
-            render={
-              <Button
-                variant="ghost"
-                size="icon"
-                aria-label={t`Actions for ${key}`}
-              />
-            }
+        }
+      >
+        <EllipsisIcon aria-hidden />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        <DropdownMenuItem
+          onClick={() => {
+            onAction("usage");
+          }}
+        >
+          <Trans>View usage</Trans>
+        </DropdownMenuItem>
+        <DropdownMenuItem
+          onClick={() => {
+            onAction("value");
+          }}
+        >
+          {setAt === undefined ? (
+            <Trans>Set value</Trans>
+          ) : (
+            <Trans>Replace value</Trans>
+          )}
+        </DropdownMenuItem>
+        <DropdownMenuItem
+          onClick={() => {
+            onAction("edit");
+          }}
+        >
+          <Trans>Edit</Trans>
+        </DropdownMenuItem>
+        <DropdownMenuItem
+          onClick={() => {
+            onAction("move");
+          }}
+        >
+          <Trans>Move to scope</Trans>
+        </DropdownMenuItem>
+        {setAt === undefined ? null : (
+          <DropdownMenuItem
+            variant="destructive"
+            onClick={() => {
+              onAction("deleteValue");
+            }}
           >
-            <EllipsisIcon aria-hidden />
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
-            <DropdownMenuItem
-              onClick={() => {
-                onAction("value");
-              }}
-            >
-              {setAt === undefined ? (
-                <Trans>Set value</Trans>
-              ) : (
-                <Trans>Replace value</Trans>
-              )}
-            </DropdownMenuItem>
-            <DropdownMenuItem
-              onClick={() => {
-                onAction("edit");
-              }}
-            >
-              <Trans>Edit</Trans>
-            </DropdownMenuItem>
-            <DropdownMenuItem
-              onClick={() => {
-                onAction("move");
-              }}
-            >
-              <Trans>Move to scope</Trans>
-            </DropdownMenuItem>
-            {setAt === undefined ? null : (
-              <DropdownMenuItem
-                variant="destructive"
-                onClick={() => {
-                  onAction("deleteValue");
-                }}
-              >
-                <Trans>Delete value</Trans>
-              </DropdownMenuItem>
-            )}
-            <DropdownMenuItem
-              variant="destructive"
-              onClick={() => {
-                onAction("delete");
-              }}
-            >
-              <Trans>Delete secret</Trans>
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
-      </div>
-    </li>
+            <Trans>Delete value</Trans>
+          </DropdownMenuItem>
+        )}
+        <DropdownMenuItem
+          variant="destructive"
+          onClick={() => {
+            onAction("delete");
+          }}
+        >
+          <Trans>Delete secret</Trans>
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }

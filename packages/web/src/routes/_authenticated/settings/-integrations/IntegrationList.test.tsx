@@ -52,10 +52,11 @@ vi.mock("@tanstack/react-router", () => ({
   }: {
     children: ReactNode;
     to: string;
-    params: { agentId?: string; scope?: string };
+    params: { agentId?: string; scope?: string; integrationId?: string };
   }) => (
     <a
       href={to
+        .replace("$integrationId", params.integrationId ?? "")
         .replace("$agentId", params.agentId ?? "")
         .replace("$scope", params.scope ?? "")}
     >
@@ -64,6 +65,8 @@ vi.mock("@tanstack/react-router", () => ({
   ),
 }));
 
+const { IntegrationDetail } = await import("./IntegrationDetail");
+const { PeopleList } = await import("./PeopleList");
 const { IntegrationList } = await import("./IntegrationList");
 
 function renderWithProviders(node: ReactNode) {
@@ -126,7 +129,10 @@ const integration: IntegrationDto = {
   kind: "fake",
   kindName: "Fake",
   agent: null,
-  credential: { key: "fake-token", scopeId: ROOT_ID, valueSet: true },
+  name: "Fake connection",
+  authMode: "token",
+  commandScopeIds: [],
+  credential: { valueSet: true },
   credentialDescription: "Token of the fake service",
   signingSecret: null,
   signingSecretDescription: null,
@@ -173,10 +179,8 @@ const settingsChange: IntegrationConfigChangeDto = {
 
 async function renderWithHistory() {
   const view = renderWithProviders(
-    <IntegrationList
-      integrations={[{ ...integration, hasConfigChanges: true }]}
-      scopes={scopes}
-      identities={[]}
+    <IntegrationDetail
+      integration={{ ...integration, hasConfigChanges: true }}
       onAction={vi.fn()}
     />,
   );
@@ -196,27 +200,108 @@ describe("IntegrationList", () => {
         integrations={[{ ...integration, credential: null }]}
         scopes={scopes}
         identities={[]}
-        onAction={vi.fn()}
+        onPage={vi.fn()}
+        onSort={vi.fn()}
       />,
     );
-    expect(screen.getByRole("region", { name: "Team" })).toBeVisible();
-    expect(screen.getByText("Missing credential")).toHaveClass(
-      "text-attention",
+    expect(
+      screen.getByRole("link", { name: /Fake connection/ }),
+    ).toHaveAttribute("href", "/settings/integrations/i1");
+    expect(
+      screen.queryByRole("button", { name: "Connection and routing" }),
+    ).toBeNull();
+    expect(
+      screen.getByText("Needs credential").closest(".text-attention"),
+    ).toBeVisible();
+  });
+  it("sorts by the visible state and keeps all signing alerts in the mobile state column", () => {
+    const needs = {
+      ...integration,
+      id: "1",
+      name: "Mirror",
+      signingSecretDescription: "Webhook signing secret",
+      credential: null,
+    };
+    const ignored = {
+      ...integration,
+      id: "2",
+      name: "Handbook",
+      signingSecret: { valueSet: true, recorded: true },
+      signingSecretDescription: "Webhook verification",
+      signingSecretIgnoredAt: new Date(),
+    };
+    renderWithProviders(
+      <IntegrationList
+        integrations={[ignored, needs, integration]}
+        scopes={scopes}
+        identities={[]}
+        sort={{ key: "state", direction: "asc" }}
+        onPage={vi.fn()}
+        onSort={vi.fn()}
+      />,
     );
+    const rows = within(
+      screen.getByRole("table", { name: "Integrations" }),
+    ).getAllByRole("row");
+    expect(
+      rows
+        .slice(1)
+        .map((row) => within(row).getAllByRole("cell").at(-1)?.textContent),
+    ).toEqual([
+      "Credential set",
+      "Needs credentialMissing signing secret",
+      "New signing secret ignored",
+    ]);
+    for (const label of [
+      "Needs credential",
+      "Missing signing secret",
+      "New signing secret ignored",
+    ]) {
+      const indicator = screen.getByText(label).closest(".text-attention");
+      expect(indicator).toBeVisible();
+      expect(indicator?.closest("td")?.className).not.toContain(":hidden");
+    }
+  });
+  it("searches connections by authentication mode and pages names independently of details", () => {
+    const items = Array.from({ length: 22 }, (_, i) => ({
+      ...integration,
+      id: `connection-${String(i)}`,
+      name: `Connection ${String(i + 1).padStart(2, "0")}`,
+      kind: i === 0 ? "notion" : "github",
+      kindName: i === 0 ? "Notion" : "GitHub",
+      authMode: "token" as const,
+    }));
+    const list = (query: string, page: number) => (
+      <IntegrationList
+        integrations={items}
+        scopes={scopes}
+        identities={[]}
+        query={query}
+        page={page}
+        onPage={vi.fn()}
+        onSort={vi.fn()}
+      />
+    );
+    const view = renderWithProviders(list("personal access", 2));
+    const table = within(screen.getByRole("table", { name: "Integrations" }));
+    expect(table.getByRole("link", { name: /Connection 22/ })).toHaveAttribute(
+      "href",
+      "/settings/integrations/connection-21",
+    );
+    expect(table.queryByRole("link", { name: /Connection 01/ })).toBeNull();
+    view.rerenderNode(list("internal connection", 1));
+    expect(table.getByRole("link", { name: /Connection 01/ })).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: "Technical details" }),
+    ).toBeNull();
   });
   it("summarizes operations and discloses handler addresses and tools on request", async () => {
     renderWithProviders(
-      <IntegrationList
-        integrations={[integration]}
-        scopes={scopes}
-        identities={[]}
-        onAction={vi.fn()}
-      />,
+      <IntegrationDetail integration={integration} onAction={vi.fn()} />,
     );
-    const team = screen.getByRole("region", { name: "Team" });
-    expect(team).toHaveTextContent("Fake");
+    const team = screen.getByRole("region", { name: "Connection details" });
     expect(within(team).getByText("Credential")).toBeVisible();
-    expect(within(team).getByText("fake-token")).toBeVisible();
+    expect(within(team).getByText("Set")).toBeVisible();
     expect(team).toHaveTextContent("Last run Not run yet");
     expect(team).not.toHaveTextContent("https://app.test/api/webhooks/abc");
     expect(team).not.toHaveTextContent("Post a comment.");
@@ -238,19 +323,15 @@ describe("IntegrationList", () => {
       (_, index) => `example/project#${String(index + 101)}`,
     );
     renderWithProviders(
-      <IntegrationList
-        integrations={[
-          {
-            ...integration,
-            scopeObjects: refs.map((objectRef) => ({
-              objectRef,
-              ownedAt: new Date("2026-11-07T10:00:00Z"),
-              scope: { id: TEAM_ID, slug: "team", name: "Team" },
-            })),
-          },
-        ]}
-        scopes={scopes}
-        identities={[]}
+      <IntegrationDetail
+        integration={{
+          ...integration,
+          scopeObjects: refs.map((objectRef) => ({
+            objectRef,
+            ownedAt: new Date("2026-11-07T10:00:00Z"),
+            scope: { id: TEAM_ID, slug: "team", name: "Team" },
+          })),
+        }}
         onAction={vi.fn()}
       />,
     );
@@ -403,20 +484,8 @@ describe("IntegrationList", () => {
         nextBeforeId: null,
       });
     renderWithProviders(
-      <IntegrationList
-        scopeId={TEAM_ID}
-        integrations={[
-          { ...integration, hasConfigChanges: true },
-          {
-            ...integration,
-            id: "i2",
-            scopeId: ROOT_ID,
-            hasConfigChanges: true,
-          },
-          { ...integration, id: "i3" },
-        ]}
-        scopes={scopes}
-        identities={[]}
+      <IntegrationDetail
+        integration={{ ...integration, hasConfigChanges: true }}
         onAction={vi.fn()}
       />,
     );
@@ -487,48 +556,41 @@ describe("IntegrationList", () => {
     expect(await screen.findByRole("row", { name: /Alex/ })).toBeVisible();
   });
 
-  it("offers edit and delete, and shows the signing secret on request", async () => {
+  it("offers deletion and shows the signing secret on request", async () => {
     const user = userEvent.setup();
     const onAction = vi.fn();
     fake.client.integrations.revealSigningSecret.mockResolvedValue({
-      key: "fake-signing",
       value: "secret_abc",
     });
     renderWithProviders(
-      <IntegrationList
-        integrations={[
-          {
-            ...integration,
-            signingSecret: {
-              key: "fake-signing",
-              scopeId: ROOT_ID,
-              valueSet: true,
-              recorded: true,
-            },
-            signingSecretDescription: "Signing secret of the fake service",
+      <IntegrationDetail
+        integration={{
+          ...integration,
+          signingSecret: {
+            valueSet: true,
+            recorded: true,
           },
-        ]}
-        scopes={scopes}
-        identities={[]}
+          signingSecretDescription: "Signing secret of the fake service",
+        }}
         onAction={onAction}
       />,
     );
-    const team = screen.getByRole("region", { name: "Team" });
+    const team = screen.getByRole("region", { name: "Connection details" });
     await user.click(
       within(team).getByRole("button", { name: "Connection and routing" }),
     );
     expect(within(team).getByText("Signing secret")).toBeVisible();
-    expect(within(team).getByText("fake-signing")).toBeVisible();
+    expect(within(team).getAllByText("Set")).toHaveLength(2);
     expect(team).not.toHaveTextContent("secret_abc");
     await user.click(
       within(team).getByRole("button", {
-        name: "Show the signing secret of Fake",
+        name: "Show the signing secret of Fake connection",
       }),
     );
     expect(await within(team).findByText("secret_abc")).toBeVisible();
     await user.click(
       within(team).getByRole("button", {
-        name: "Hide the signing secret of Fake",
+        name: "Hide the signing secret of Fake connection",
       }),
     );
     expect(team).not.toHaveTextContent("secret_abc");
@@ -538,15 +600,12 @@ describe("IntegrationList", () => {
 
     expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
     await user.click(
-      screen.getByRole("button", { name: "Actions for the Fake integration" }),
-    );
-    await user.click(await screen.findByRole("menuitem", { name: "Edit" }));
-    await user.click(
-      screen.getByRole("button", { name: "Actions for the Fake integration" }),
+      screen.getByRole("button", {
+        name: "Actions for the Fake connection integration",
+      }),
     );
     await user.click(await screen.findByRole("menuitem", { name: "Delete" }));
     expect(onAction.mock.calls.map(([action]) => action as string)).toEqual([
-      "edit",
       "delete",
     ]);
   });
@@ -554,31 +613,19 @@ describe("IntegrationList", () => {
   it("says when a new signing secret was ignored, and resets it", async () => {
     const user = userEvent.setup();
     fake.client.integrations.resetSigningSecret
-      .mockRejectedValueOnce(
-        new ORPCError("SIGNING_SECRET_SHARED", {
-          defined: true,
-          status: 409,
-          data: { kind: "other" },
-        }),
-      )
+      .mockRejectedValueOnce(new Error("offline"))
       .mockResolvedValueOnce(undefined);
     renderWithProviders(
-      <IntegrationList
-        integrations={[
-          {
-            ...integration,
-            signingSecret: {
-              key: "fake-signing",
-              scopeId: ROOT_ID,
-              valueSet: true,
-              recorded: false,
-            },
-            signingSecretDescription: "Signing secret of the fake service",
-            signingSecretIgnoredAt: new Date("2026-11-07T10:00:00Z"),
+      <IntegrationDetail
+        integration={{
+          ...integration,
+          signingSecret: {
+            valueSet: true,
+            recorded: false,
           },
-        ]}
-        scopes={scopes}
-        identities={[]}
+          signingSecretDescription: "Signing secret of the fake service",
+          signingSecretIgnoredAt: new Date("2026-11-07T10:00:00Z"),
+        }}
         onAction={vi.fn()}
       />,
     );
@@ -590,12 +637,12 @@ describe("IntegrationList", () => {
     ).toBeVisible();
     expect(screen.queryByRole("button", { name: /^Show/ })).toBeNull();
     await user.click(
-      screen.getByRole("button", { name: "Reset signing secret of Fake" }),
+      screen.getByRole("button", {
+        name: "Reset signing secret of Fake connection",
+      }),
     );
     await user.click(screen.getByRole("button", { name: "Reset" }));
-    expect(
-      await screen.findByText(/Another integration uses this secret/),
-    ).toBeVisible();
+    expect(await screen.findByText(/It could not be reset/)).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Reset" }));
     await waitFor(() => {
       expect(fake.client.integrations.resetSigningSecret).toHaveBeenCalledTimes(
@@ -617,21 +664,15 @@ describe("IntegrationList", () => {
         }),
     );
     const row = (valueSet: boolean) => (
-      <IntegrationList
-        integrations={[
-          {
-            ...integration,
-            signingSecret: {
-              key: "fake-signing",
-              scopeId: ROOT_ID,
-              valueSet,
-              recorded: false,
-            },
-            signingSecretDescription: "Signing secret of the fake service",
+      <IntegrationDetail
+        integration={{
+          ...integration,
+          signingSecret: {
+            valueSet,
+            recorded: false,
           },
-        ]}
-        scopes={scopes}
-        identities={[]}
+          signingSecretDescription: "Signing secret of the fake service",
+        }}
         onAction={vi.fn()}
       />
     );
@@ -640,7 +681,9 @@ describe("IntegrationList", () => {
       screen.getByRole("button", { name: "Connection and routing" }),
     );
     await user.click(
-      screen.getByRole("button", { name: "Reset signing secret of Fake" }),
+      screen.getByRole("button", {
+        name: "Reset signing secret of Fake connection",
+      }),
     );
     await user.click(screen.getByRole("button", { name: "Reset" }));
     view.rerenderNode(row(false));
@@ -648,12 +691,14 @@ describe("IntegrationList", () => {
     await waitFor(() => {
       expect(
         screen.getByRole("button", {
-          name: "Actions for the Fake integration",
+          name: "Actions for the Fake connection integration",
         }),
       ).toHaveFocus();
     });
     expect(
-      screen.queryByRole("button", { name: "Reset signing secret of Fake" }),
+      screen.queryByRole("button", {
+        name: "Reset signing secret of Fake connection",
+      }),
     ).toBeNull();
   });
 
@@ -663,7 +708,8 @@ describe("IntegrationList", () => {
         integrations={[]}
         scopes={scopes}
         identities={[]}
-        onAction={vi.fn()}
+        onPage={vi.fn()}
+        onSort={vi.fn()}
       />,
     );
     expect(screen.getByText(/No integrations yet\./)).toBeInTheDocument();
@@ -687,12 +733,14 @@ describe("IntegrationList", () => {
       )
       .mockResolvedValueOnce({ ...alex, externalUserId: "u2", handle: null });
     renderWithProviders(
-      <IntegrationList
-        integrations={[integration]}
-        scopes={scopes}
-        identities={[alex]}
-        onAction={vi.fn()}
-      />,
+      <>
+        <IntegrationDetail integration={integration} onAction={vi.fn()} />
+        <PeopleList
+          integrations={[integration]}
+          scopes={scopes}
+          identities={[alex]}
+        />
+      </>,
     );
 
     await user.click(

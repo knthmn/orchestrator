@@ -13,26 +13,19 @@ The `github` kind connects repositories through a GitHub App or a token, and a w
 
 ## App setup
 
-1. Create the root scope's GitHub integration, so it has a webhook address. It needs the app credential of step 5 before it handles events.
-2. On GitHub, under Settings > Developer settings > GitHub Apps of the organization or account, create an app:
-   - **Webhook URL:** the root integration's webhook address.
-   - **Webhook secret:** a random value. Store it as a secret too.
-   - **Repository permissions:** Contents, Issues and Pull requests read and write; Metadata read.
-   - **Events:** Issues, Issue comment, Pull request, Pull request review and Pull request review comment.
-3. Generate a private key and download the `.pem` file. Note the app ID.
-4. Install the app on the organization or the repositories. The installation ID is the number at the end of the installation's settings URL.
-5. Store the credential as one secret whose value is JSON, for example built with `jq -c -n --arg key "$(cat my-app.private-key.pem)" '{appId: 123, installationId: 456, privateKey: $key}'`. A key pasted on one line is accepted.
-6. Edit the integration: choose that secret as its credential and the webhook secret as its signing secret.
-7. **Another scope:** install the same app on that scope's organization or repositories, and create the scope's GitHub integration with a credential for that installation. It needs no webhook of its own: events are routed by installation, see [Inbound](#inbound).
+1. Create a GitHub App in the organization’s or account’s GitHub developer settings. Grant **Contents**, **Issues** and **Pull requests** read and write, and **Metadata** read. Install it on only the repositories it needs. If commands need Actions or Checks, grant those permissions at GitHub too; a tool call cannot add permissions to an installation.
+2. Generate a private key. Note the App ID and the installation ID (the number at the end of the installation’s settings URL).
+3. In Settings > Integrations, create a GitHub connection and choose **GitHub App**. Enter the App ID, installation ID, private key and a random webhook signing secret.
+4. In the GitHub App’s webhook settings, enable the webhook, enter the connection’s webhook address and the same signing secret. Subscribe to Issues, Issue comment, Pull request, Pull request review and Pull request review comment.
+5. For another installation of the same app, create a connection in the appropriate scope with that installation’s ID. It needs no separate webhook; see [Inbound](#inbound).
 
 A GitHub integration accepts up to 3,600 webhook requests per hour. One created before this limit keeps 60. Re-creating it raises the limit, but deleting drops its ownership records, and the new integration has a new webhook address that must be entered in the app's settings.
 
 ## Token setup
 
-1. Create a secret with a token that has access to issues, pull requests and contents.
-2. Create a secret with a random value for the signing secret.
-3. Create the integration with these two secrets.
-4. In the repository or organization settings on GitHub, add a webhook:
+1. Create a personal access token (PAT) for an account with access to the repositories. Prefer a fine-grained PAT restricted to the required repositories and permissions. A classic PAT uses GitHub’s broader scopes; neither mode grants more than the account can do.
+2. In Settings > Integrations, create a GitHub connection with personal access token authentication. Enter the PAT and a random webhook signing secret.
+3. In the repository or organization settings on GitHub, add a webhook:
    - **Address:** the integration's webhook address.
    - **Content type:** `application/json`.
    - **Secret:** the signing secret's value.
@@ -40,9 +33,33 @@ A GitHub integration accepts up to 3,600 webhook requests per hour. One created 
 
 ## Credentials
 
-- **Minting:** the server turns the app credential into an installation token (an RS256 JWT, then `POST /app/installations/{id}/access_tokens`). It keeps the token in memory until 5 minutes before it expires or the secret's value changes, and hides it from agents like a secret value. Tools and handlers get only the token, never the private key.
-- **Errors:** a malformed credential, a key that is not the app's RSA key, or a GitHub error fails the tool call or the run with a message that names the field or GitHub's answer. After a failure, the server tries again only after a minute or when the secret's value changes.
-- **`gh` in the machine:** grant agents a token secret, which they pass as `GH_TOKEN` in the `bash` `secrets` parameter, for example `{"GH_TOKEN": "github"}`. `gh` then uses that token's account, also with an app. Never grant the app credential: it is not a token. The default image has no `gh`; add it to a custom image (see [Agent machines](machines.md)).
+Native tools and commands use the same connection but require [different access](integrations.md#native-and-command-access).
+
+- **App:** the server exchanges the App credential for a short-lived installation token. Native tools, handlers and authorized commands use the installation token, never the private key. For command access, the server requests a token limited to the requested repository and the permission and access level needed for the operation. GitHub enforces the installation’s repository and permission limits.
+- **PAT:** the connection acts as the token’s account. Commands receive the PAT itself, not a short-lived derivative. Check its expiration date and revoke it at GitHub if exposed.
+
+## Running `gh`
+
+Install `gh` at `/usr/bin/gh` in the [agent machine](machines.md). After [discovering the connection](integrations.md#native-and-command-access), call `github_command` with its `connectionId`, a `repository` such as `owner/repo`, and one of these `args` arrays. The tool supplies `GH_TOKEN` to this invocation only.
+
+- `["repo", "view"]` or `["release", "list"]` inspects the repository or its releases.
+- `["issue", "list"]`, `["pr", "list"]`, `["issue", "view", "42"]` or `["pr", "view", "42"]` lists or reads issues or PRs. Use the number as a string, not `owner/repo#42`.
+- `["api", "repos/owner/repo/releases"]` calls the repository REST API. The endpoint must target `repository`, not a URL. Pass `-X` or `--method` with `GET`, `POST`, `PATCH`, `PUT` or `DELETE`. Pass string fields as separate `"-f", "key=value"` pairs (`--raw-field` also works). Without a method, the client uses GET, or POST if fields are present.
+
+For App-backed `api` calls, also pass `permission` as a tool field, not a CLI flag. For example:
+
+```json
+{
+  "connectionId": "<UUID returned by github_command>",
+  "repository": "owner/repo",
+  "permission": "contents:read",
+  "args": ["api", "repos/owner/repo/releases"]
+}
+```
+
+The endpoint determines the permission family: `issues` for issues, labels and milestones; `pull_requests` for pulls; `actions` for actions; `checks` for check runs and suites; `contents` for releases, contents, Git data, branches, tags, commits and comparisons; `metadata` for the repository itself, languages, topics and contributors. Use `:read` for GET or `:write` for other methods; metadata is read-only. Other families and arbitrary flags are not accepted.
+
+The server checks the installation, requests a fresh token for that repository and permission, and verifies GitHub's response before starting `gh`. GitHub may also grant `metadata:read`. A PAT is not narrowed; `permission` is optional for PAT-backed `api` calls and, if given, must match. Omit it for non-API commands, which select the permission automatically.
 
 ## Inbound
 

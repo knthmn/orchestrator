@@ -2,7 +2,11 @@ import { createPublicKey, generateKeyPairSync, verify } from "node:crypto";
 
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { githubAppMinted } from "@/server/integrations/githubApp";
+import {
+  githubAppMinted,
+  mintGithubCommandToken,
+  validateGithubAppCredential,
+} from "@/server/integrations/githubApp";
 
 const { privateKey, publicKey } = generateKeyPairSync("rsa", {
   modulusLength: 2048,
@@ -17,7 +21,12 @@ const credential = (fields: Record<string, unknown> = {}) =>
     ...fields,
   });
 
-type Call = { url: string; method: string; authorization: string | null };
+type Call = {
+  body: unknown;
+  url: string;
+  method: string;
+  authorization: string | null;
+};
 
 function fakeGitHub(answers: Record<string, () => Response> = {}): {
   calls: Call[];
@@ -34,6 +43,10 @@ function fakeGitHub(answers: Record<string, () => Response> = {}): {
     const method = init?.method ?? "GET";
     calls.push({
       url,
+      body:
+        typeof init?.body === "string"
+          ? (JSON.parse(init.body) as unknown)
+          : undefined,
       method,
       authorization: new Headers(init?.headers).get("authorization"),
     });
@@ -64,15 +77,47 @@ function decode(part: string | undefined): unknown {
 }
 
 describe("githubAppMinted", () => {
-  it("passes a token value through", async () => {
+  it("rejects non-App credentials", async () => {
     const { calls, fetch } = fakeGitHub();
     expect(
-      (
-        await githubAppMinted.mint("ghp_token", fetch, undefined)
-      )._unsafeUnwrap(),
-    ).toBeNull();
+      (await githubAppMinted.mint("ghp_token", fetch, undefined)).isErr(),
+    ).toBe(true);
+    expect(validateGithubAppCredential("fake")).toBe(false);
+    expect(validateGithubAppCredential(credential())).toBe(true);
     expect(githubAppMinted.routingKey("ghp_token")).toBeUndefined();
     expect(calls).toEqual([]);
+  });
+
+  it("requests and verifies a fresh single-repository command token", async () => {
+    const repo = "example/repo";
+    const response = {
+      token: "synthetic",
+      expires_at: "2028-01-01T00:00:00Z",
+      permissions: { issues: "read", metadata: "read" },
+      repositories: [{ full_name: repo }],
+    };
+    const { calls, fetch } = fakeGitHub({
+      "GET /repos/example/repo/installation": () => Response.json({ id: 456 }),
+      "POST /app/installations/456/access_tokens": () =>
+        Response.json(response),
+    });
+    const mint = (authorized = true) =>
+      mintGithubCommandToken(credential(), fetch, repo, "issues:read", () =>
+        Promise.resolve(authorized),
+      );
+    expect((await mint(false)).isErr()).toBe(true);
+    expect(calls).toHaveLength(1);
+    expect((await mint())._unsafeUnwrap()).toBe("synthetic");
+    expect(calls.at(-1)?.body).toEqual({
+      repositories: ["repo"],
+      permissions: { issues: "read" },
+    });
+    response.permissions.issues = "write";
+    expect((await mint()).isErr()).toBe(true);
+    response.permissions.issues = "read";
+    response.repositories.push({ full_name: "example/other" });
+    expect((await mint()).isErr()).toBe(true);
+    expect(calls.filter((c) => c.method === "POST")).toHaveLength(3);
   });
 
   it("mints an installation token and reads the bot account", async () => {

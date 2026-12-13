@@ -67,7 +67,10 @@ export class CredentialMinter {
       input.typeName === undefined
         ? undefined
         : this.#types.get(input.typeName);
-    if (type === undefined) return ok({ token: input.value });
+    if (type === undefined)
+      return input.typeName === undefined
+        ? ok({ token: input.value })
+        : err("Unknown minted credential type.");
     const now = input.now ?? Date.now();
     this.#dropExpired(now, input.redaction);
     const valueHash = createHash("sha256").update(input.value).digest("hex");
@@ -114,7 +117,9 @@ export class CredentialMinter {
     this.#failures.delete(input.integrationId);
     if (minted.value === null) {
       this.forget(input.integrationId);
-      return ok({ token: input.value });
+      return err(
+        `The ${type.name} credential could not be turned into a token.`,
+      );
     }
     const stored = this.#cache.get(input.integrationId);
     if (stored?.minted !== minted.value) {

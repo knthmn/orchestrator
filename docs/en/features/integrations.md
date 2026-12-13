@@ -10,21 +10,34 @@ An integration connects a scope to an outside service, such as [Notion](notion.m
 
 ## Settings
 
-- Settings > Integrations (`/settings/integrations`) summarizes credential and signing-secret state, sender handling and inbound activity per scope. The scope filter includes child scopes. Missing credentials also appear in the Settings section list.
-- **Connection and routing** contains setup and sender controls; **Technical details** contains webhook addresses and tool descriptions. **Configuration and ownership** contains kind settings and a searchable, paged disclosure of scope-owned objects. People account controls remain below the integrations.
-- **New integration** creates one for a scope, the root by default. It takes a credential and, when the kind has one, a signing secret. Both are chosen from the [secrets](secrets.md) of the scope and the scopes above it.
-- **Edit** changes both secrets and the kind's settings, such as Notion's parent relations.
-- **Delete** stops the integration's webhooks and deletes its ownership records. The secrets stay.
+Settings > Integrations (`/settings/integrations`) manages connections, their credentials, scope access, webhooks and routing. Use [Raw secrets](secrets.md) for values agents or triggers need independently of a connection.
+
+- Use **New integration** to choose the provider, name the connection and choose its owner scope. Enter the provider credentials on the connection, not under Raw secrets. Stored credentials are encrypted. Editing a connection does not reveal its saved credential.
+- Select a connection to open its detail page (`/settings/integrations/<connection-id>`), inspect access, change credentials and configure routing. Deleting it removes its local credentials, grants, webhooks and ownership records. It does not revoke a credential at the provider.
+- When upgrading from raw-secret references, the local operator must reconfigure credentials and signing secrets manually. There is no automatic credential migration or fallback to a raw secret. If you no longer have a value, issue a replacement at the provider. Verify a native read and webhook delivery, then remove obsolete raw-secret grants and revoke superseded credentials at the provider.
+
+## Native and command access
+
+Native tools run on the server. An agent uses the nearest connection of the requested kind in its scope or a scope above it, unless it has an agent-specific integration. For example, a child scope can use a parent’s `github_review` without giving any command in its machine a token.
+
+Command access is separate and off unless granted. In the connection’s scope access settings, allow commands for the exact scope that needs them. A grant for a parent does not authorize its children or siblings. Granting command access does not give agents a raw-secret key or configure `bash` with an ambient token.
+
+To run a command from an agent desk:
+
+1. Call [`github_command`](github.md#running-gh) or [`notion_command`](notion.md#command-access) with `{}`. The response gives the effective `connectionId`, name and `commandAccess` state. A known ID is not a grant.
+2. Pass that UUID as `connectionId` and supply `args` as individual strings, without the executable name. Use only the forms listed for the provider, not a shell command or a native tool's object reference. The command runs in the agent machine with a temporary home and no inherited environment.
+
+**Warning:** an authorized command runs with the permissions of the credential it receives. Its process can copy, retain, transmit or print the token. Command access adds no redaction guarantee: never rely on output filtering to keep credentials out of logs, transcripts or files. Limit access at the provider and grant command access only to trusted scopes.
+
+- Revoking a command grant blocks new command launches without changing native access. It cannot stop a running process or recall a copied credential. Revoke or rotate exposed credentials at the provider.
+- The server logs command discovery, authorization and client success or failure with the provider, agent, scope, connection and operation when known. These records omit the token, arguments and output. A successful client exit does not prove a particular provider action; check the provider’s records.
 
 ## How it works
 
-- **Kinds:** a kind is built into the server. It names its credential, its allowed hosts, its settings, its inbound handlers and its outbound tools. The built-in kinds are `notion` and `github`.
+- **Kinds:** a kind is built into the server. It defines its allowed hosts, its settings, its inbound handlers and its outbound tools. The built-in kinds are `notion` and `github`.
 - **Settings of a kind:** a kind can declare settings, each a list of entries with named columns, which Settings > Integrations edits. On save, the kind's `resolve(config, ctx)` checks the entries against the service with the integration's credential, and returns for each entry the stored values (such as IDs) and the labels Settings shows (such as names). A failed check refuses the save with the kind's message, on the entry and column it names. Handlers get the stored values as `integration.config`, from the integration that received the event, also when a `routingKey` routes the events through another integration. The names Settings shows are those found at the last save. Columns are ordered so that a later one may depend on an earlier one: when editing, a cell you did not edit keeps its stored value only while you did not edit the cells before it, so changing a Notion entry's database makes its property be looked up again by name. A cell you edit is always looked up again, even when you type the name it showed. A save that leaves a setting out keeps it.
-- **Minted credentials:** a kind's credential can name a minted type, such as `github_app`. The server then derives a short-lived token from the secret's value, caches it until shortly before it expires, hides it from agents like a secret value, and passes only the token to handlers and tools. A value the type does not recognize, such as a plain token, is passed as it is.
-- **Sandbox:** handlers and tools are JavaScript that runs in the [trigger](triggers.md) handler sandbox, with the same limits. They read only the integration's credential and signing secret, no other secret.
-- **One per scope:** a scope has at most one integration of each kind. An agent uses the integration of its kind in its own scope or the nearest scope above. One integration at the root serves every scope until a scope gets its own.
-- **Agent integrations:** an integration can belong to a single agent in the integration's scope or below. That agent uses it instead of the scope's integration. Settings does not show or create these.
-- **Credential moves:** moving a credential secret to a scope where its integration cannot read it is refused.
+- **Sandbox:** inbound handlers and native tools run JavaScript in the [trigger](triggers.md) sandbox. Handlers receive the connection’s provider credential and, when configured, its webhook signing secret. Native tools receive only the provider credential.
+- **One per scope:** a scope has at most one scope connection of each kind. An agent-specific integration overrides it for that agent. Settings does not create agent-specific integrations.
 
 ## Inbound
 
@@ -58,13 +71,14 @@ An integration connects a scope to an outside service, such as [Notion](notion.m
 
 ## Signing secret
 
-- A kind can declare a signing secret for its webhooks. The integration then names a secret of its scope or a scope above, like the credential.
+- A kind can declare a signing secret for its webhooks. It belongs to that connection and cannot be granted to an agent or selected from Raw secrets.
 - `handle` gets the value as `integration.signingSecret`, or no field when the secret has no value. It verifies the request itself, for example with `crypto.subtle`.
-- Tools and agents never see the signing secret.
-- **Secret in the first request:** some services, such as Notion, send their secret in the first request. `handle` returns it as `signingSecret`. The server stores it only when the integration's signing secret has no value yet. If no secret is chosen, the server creates `<kind>-signing` in the integration's scope. The run log records the save.
+- Native tools and command tools do not receive the signing secret.
+- **Secret in the first request:** some services, such as Notion, send their secret in the first request. `handle` returns it as `signingSecret`. The server stores it only when the integration's signing secret has no value yet. The run log records the save.
+- **Notion verification history:** new stored requests and failure reports omit the verification body. If verification stops before the secret is recorded, have Notion resend it. Older plaintext request history is retained. Rotate any signing secret that appears in that history rather than reusing it. See [Webhook requests and handlers](webhooks.md#requests-and-handlers).
 - **Later secrets:** a later returned secret is ignored. The run log records it, and Settings shows a notice on the integration.
-- **Reset signing secret** deletes the value of the linked secret, so the next secret the service sends is stored. It is refused when another integration uses the same secret.
-- **Show** reveals a value that the server stored this way, for example to paste it into the service. It does not reveal a secret you chose in Settings, or a value you entered after the server stored one.
+- **Reset signing secret** clears this connection’s signing secret so it can record the next one the service sends.
+- **Show** reveals a value that the server stored this way, for example to paste it into the service. It does not reveal a value you entered yourself.
 - A test run of the handler does not store a signing secret.
 
 ## Routing

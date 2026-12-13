@@ -17,7 +17,10 @@ import { getAuth } from "@/server/auth";
 import type { Cradle } from "@/server/cradle";
 import { getDatabase } from "@/server/database/database";
 import { getSharedRunner } from "@/server/machines/sharedRunner";
-import { CredentialCipher } from "@/server/models/CredentialCipher";
+import {
+  CredentialCipher,
+  CredentialUnreadableError,
+} from "@/server/models/CredentialCipher";
 import { PostgresCredentialStore } from "@/server/models/PostgresCredentialStore";
 import { EmailAdapter } from "@/server/services/EmailAdapter";
 import { serviceRegistrations } from "@/server/services/registrations";
@@ -121,10 +124,16 @@ const containerInjectionMiddleware = createMiddleware().server(
         }
       });
     }
-    secretsChecked ??= container.cradle.secrets
-      .loadRedactions()
+    secretsChecked ??= Promise.all([
+      container.cradle.secrets.loadRedactions(),
+      container.cradle.integrations.verifyCredentialKey(),
+    ])
+      .then(() => undefined)
       .catch((error: unknown) => {
-        if (error instanceof SecretKeyError) {
+        if (
+          error instanceof SecretKeyError ||
+          error instanceof CredentialUnreadableError
+        ) {
           container.cradle.logger.fatal(
             error,
             "The stored secrets cannot be read. Check SECRETS_ENCRYPTION_KEY",

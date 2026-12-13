@@ -18,7 +18,11 @@ import {
 import { deskMessageTable } from "@/server/database/message.schema";
 import { scopeTable } from "@/server/database/scope.schema";
 import { secretTable } from "@/server/database/secret.schema";
-import { triggerTable } from "@/server/database/trigger.schema";
+import {
+  triggerRunTable,
+  triggerTable,
+} from "@/server/database/trigger.schema";
+import { webhookRequestTable } from "@/server/database/webhook.schema";
 import { AGENT_WORK_PATH } from "@/server/machines/Runner";
 import { newAgentProcess } from "@/server/testAgents";
 import { rootDefaultAgent, useTestDependencies } from "@/server/testUtils";
@@ -235,19 +239,11 @@ describe("notion integration", () => {
         scopeId: team.id,
       })
     )._unsafeUnwrap();
-    const token = (
-      await cradle.secrets.create({
-        key: "notion",
-        description: "",
-        agentIds: [],
-      })
-    )._unsafeUnwrap();
-    await cradle.secrets.setValue(token.id, "ntn_token");
     const integration = (
       await cradle.integrations.create({
         scopeId: root.id,
         kind: "notion",
-        credentialKey: "notion",
+        credentialValue: "ntn_token",
       })
     )._unsafeUnwrap();
     const [dto] = await cradle.integrations.list("https://app.test");
@@ -461,7 +457,7 @@ describe("notion integration", () => {
       (
         await cradle.integrations.revealSigningSecret(integration.id)
       )._unsafeUnwrap(),
-    ).toEqual({ key: "notion-signing", value: SIGNING });
+    ).toEqual({ value: SIGNING });
     const ignored = async () =>
       (await cradle.integrations.list("https://app.test"))[0]
         ?.signingSecretIgnoredAt;
@@ -475,9 +471,24 @@ describe("notion integration", () => {
       (
         await cradle.integrations.revealSigningSecret(integration.id)
       )._unsafeUnwrap(),
-    ).toEqual({ key: "notion-signing", value: "secret_other" });
+    ).toEqual({ value: "secret_other" });
     await cradle.integrations.resetSigningSecret(integration.id);
     await receive({ verification_token: SIGNING }, "");
+
+    const history = await cradle.database.select().from(webhookRequestTable);
+    expect(history).toHaveLength(4);
+    for (const request of history) {
+      expect(request.body).toHaveLength(0);
+      expect(request.bodySize).toBeGreaterThan(0);
+    }
+    const runs = await cradle.database.select().from(triggerRunTable);
+    const connections = await cradle.database.select().from(integrationTable);
+    const messages = await cradle.database.select().from(deskMessageTable);
+    for (const token of [SIGNING, "secret_other"]) {
+      expect(JSON.stringify({ connections, runs, messages })).not.toContain(
+        token,
+      );
+    }
 
     comments = {
       c1: {
@@ -496,7 +507,44 @@ describe("notion integration", () => {
     expect(await receive(commentEvent("c1"), `sha256=${forged}`)).toMatchObject(
       { status: 401 },
     );
+    const requests = await cradle.database.select().from(webhookRequestTable);
+    expect(requests.map((row) => row.body.toString())).toContain(
+      JSON.stringify(commentEvent("c1")),
+    );
     expect(await received(cradle, lead.id)).toEqual([]);
+  });
+
+  it("omits a failed verification body from history and the agent notification, including after restart", async () => {
+    const cradle = newProcess();
+    const { integration, receive, lead } = await setup(cradle);
+    await cradle.database
+      .update(integrationTable)
+      .set({ credentialCiphertext: null })
+      .where(eq(integrationTable.id, integration.id));
+    const payload = {
+      verification_token: SIGNING,
+      note: "synthetic private verification body",
+    };
+    expect(await receive(payload, "")).toBeNull();
+    const [request] = await cradle.database.select().from(webhookRequestTable);
+    expect(request?.body).toHaveLength(0);
+    const [run] = await cradle.database.select().from(triggerRunTable);
+    expect(run?.status).toBe("failed");
+    const messages = await cradle.database
+      .select()
+      .from(deskMessageTable)
+      .where(eq(deskMessageTable.recipientAgentId, lead.id));
+    expect(messages.map((message) => message.text).join(" ")).toContain(
+      "has no credential",
+    );
+    for (const value of Object.values(payload)) {
+      expect(JSON.stringify({ run, messages })).not.toContain(value);
+    }
+    await cradle.database
+      .delete(triggerRunTable)
+      .where(eq(triggerRunTable.status, "failed"));
+    await newProcess().webhooks.recover(new Date(Date.now() + 120_000));
+    expect(await cradle.database.select().from(triggerRunTable)).toEqual([]);
   });
 
   it("wakes the agent that created a page or thread, and ignores its own posts", async () => {
@@ -855,7 +903,7 @@ describe("notion integration", () => {
     expect(
       (
         await cradle.integrations.update(integration.id, {
-          credentialKey: "notion",
+          credentialValue: "ntn_token",
         })
       ).isOk(),
     ).toBe(true);

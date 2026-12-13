@@ -65,7 +65,7 @@ describe("CredentialMinter", () => {
     now,
   });
 
-  it("passes the value through without a minted type or for a plain value", async () => {
+  it("passes a value through only without a minted type", async () => {
     const minter = new CredentialMinter([fakeType().type]);
     expect(
       (
@@ -75,9 +75,7 @@ describe("CredentialMinter", () => {
         })
       )._unsafeUnwrap(),
     ).toEqual({ token: "plain" });
-    expect(
-      (await minter.credential(input("plain", start)))._unsafeUnwrap(),
-    ).toEqual({ token: "plain" });
+    expect((await minter.credential(input("plain", start))).isErr()).toBe(true);
   });
 
   it("caches a token until shortly before it expires, and redacts it until it expires", async () => {

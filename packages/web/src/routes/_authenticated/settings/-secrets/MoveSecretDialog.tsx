@@ -108,12 +108,6 @@ export function MoveSecretDialog({
     move.isError &&
     isDefinedError(move.error) &&
     move.error.code === "KEY_TAKEN";
-  const usedBy =
-    move.isError &&
-    isDefinedError(move.error) &&
-    move.error.code === "USED_BY_INTEGRATION"
-      ? move.error.data.kind
-      : undefined;
   const key = secret.key;
 
   return (
@@ -210,12 +204,7 @@ export function MoveSecretDialog({
           </div>
           {move.isError ? (
             <p role="alert" className="text-sm text-destructive">
-              {usedBy !== undefined ? (
-                <Trans>
-                  The {usedBy} integration uses this secret as its credential
-                  and could no longer read it from that scope.
-                </Trans>
-              ) : keyTaken ? (
+              {keyTaken ? (
                 <Trans>
                   A secret in that scope already has this key. Choose another
                   scope.

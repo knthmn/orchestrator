@@ -131,7 +131,6 @@ function LogLine({ entry }: { entry: TriggerLogEntry }) {
       );
     }
     case "signing secret": {
-      const key = entry.key ?? "";
       if (entry.outcome === "not recorded in a test") {
         return (
           <Trans>
@@ -140,11 +139,13 @@ function LogLine({ entry }: { entry: TriggerLogEntry }) {
         );
       }
       return entry.outcome === "recorded" ? (
-        <Trans>Recorded the signing secret sent by the service as {key}.</Trans>
+        <Trans>
+          Recorded the webhook verification secret on the connection.
+        </Trans>
       ) : (
         <Trans>
-          Ignored a signing secret sent by the service: {key} already has a
-          value.
+          Ignored a new webhook verification secret because the connection
+          already has one.
         </Trans>
       );
     }

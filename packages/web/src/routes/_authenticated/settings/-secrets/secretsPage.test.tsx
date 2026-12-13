@@ -10,7 +10,7 @@ import type { ScopeDto } from "@/definitions/scope.defn";
 import type { SecretDto } from "@/definitions/secret.defn";
 
 const fake = vi.hoisted(() => ({
-  search: {} as { q?: string },
+  search: {} as { q?: string; page?: number; sort?: string; dir?: string },
   navigate: vi.fn(),
   client: {
     secrets: { list: vi.fn() },
@@ -83,7 +83,7 @@ it("keeps cached rows and search focus when refresh fails", async () => {
   const queryClient = show();
   const user = userEvent.setup();
   expect(await screen.findByText("repo-read")).toBeVisible();
-  const search = screen.getByRole("searchbox", { name: "Search secrets" });
+  const search = screen.getByRole("searchbox", { name: "Search raw secrets" });
   await user.click(search);
   fake.client.secrets.list.mockRejectedValue(new Error("offline"));
   await act(async () => {
@@ -117,6 +117,30 @@ it("clears a filtered no-results view without changing stored secrets", async ()
   await user.click(screen.getByRole("button", { name: "Clear filters" }));
   expect(fake.navigate).toHaveBeenCalledWith({ search: {} });
   expect(
-    screen.getByRole("searchbox", { name: "Search secrets" }),
+    screen.getByRole("searchbox", { name: "Search raw secrets" }),
   ).toHaveFocus();
+});
+
+it("uses URL sort and pagination for the raw inventory", async () => {
+  fake.search = { page: 2, sort: "key", dir: "desc" };
+  fake.client.secrets.list.mockResolvedValue({
+    secrets: Array.from({ length: 21 }, (_, i) => ({
+      ...secret,
+      id: String(i),
+      key: `record-${String(i).padStart(2, "0")}`,
+    })),
+  });
+  const user = userEvent.setup();
+  show();
+  expect(await screen.findByText("record-00")).toBeVisible();
+  expect(screen.queryByText("record-20")).not.toBeInTheDocument();
+  expect(screen.getByText("21–21 of 21")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Previous page" }));
+  expect(fake.navigate).toHaveBeenCalledWith({
+    search: { ...fake.search, page: 1 },
+  });
+  await user.click(screen.getByRole("button", { name: "Secret" }));
+  expect(fake.navigate).toHaveBeenCalledWith({
+    search: { page: undefined, sort: "key", dir: "asc" },
+  });
 });

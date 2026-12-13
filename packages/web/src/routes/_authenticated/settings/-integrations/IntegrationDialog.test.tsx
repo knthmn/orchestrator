@@ -16,7 +16,6 @@ import type {
   IntegrationKindDto,
 } from "@/definitions/integration.defn";
 import type { ScopeDto } from "@/definitions/scope.defn";
-import type { SecretDto } from "@/definitions/secret.defn";
 import { orpc } from "@/lib/orpc";
 
 const fake = vi.hoisted(() => ({
@@ -83,33 +82,20 @@ const scopes: ScopeDto[] = [
 
 const kinds: IntegrationKindDto[] = [
   {
-    kind: "plain",
-    name: "Plain",
-    credentialDescription: "Token of the plain service",
-    signingSecretDescription: null,
+    kind: "github",
+    name: "GitHub",
+    credentialDescription: "",
+    signingSecretDescription: "Webhook signing secret",
     configFields: [],
   },
   {
-    kind: "signed",
-    name: "Signed",
-    credentialDescription: "Token of the signed service",
-    signingSecretDescription: "Webhook secret of the signed service",
+    kind: "notion",
+    name: "Notion",
+    credentialDescription: "",
+    signingSecretDescription: "Notion verification token",
     configFields: [],
   },
 ];
-
-const secret = (key: string, scopeId: string): SecretDto => ({
-  id: `s-${key}`,
-  scopeId,
-  key,
-  description: "",
-  valueSetAt: null,
-  agentIds: [],
-  grants: [],
-  triggerNames: [],
-  createdAt: new Date(),
-});
-const secrets = [secret("org-token", ROOT_ID), secret("team-token", TEAM_ID)];
 
 mockElementSize();
 
@@ -119,142 +105,211 @@ describe("IntegrationDialog", () => {
       <IntegrationDialog
         kinds={kinds}
         scopes={scopes}
-        secrets={secrets}
         defaultScopeId={scopes[1]?.id}
         onSaved={vi.fn()}
         onClose={vi.fn()}
       />,
     );
-    expect(screen.getByLabelText("Scope")).toHaveTextContent("Team");
+    expect(
+      screen.getByRole("combobox", { name: "Owner scope" }),
+    ).toHaveTextContent("Team");
   });
-  it("creates an integration of any kind, with a signing secret only where the kind has one", async () => {
+  it("validates GitHub App fields together, preserves a pasted multiline private key, and keeps credentials out of mutation variables", async () => {
     const user = userEvent.setup();
+    const queryClient = new QueryClient();
     const onSaved = vi.fn();
+    renderWithProviders(
+      <IntegrationDialog
+        kinds={kinds}
+        scopes={scopes}
+        defaultScopeId={TEAM_ID}
+        onSaved={onSaved}
+        onClose={vi.fn()}
+      />,
+      queryClient,
+    );
+    await user.type(
+      screen.getByLabelText("Connection name"),
+      "Release engineering",
+    );
+    await user.type(screen.getByLabelText("App ID"), "123");
+    const create = screen.getByRole("button", { name: "Create integration" });
+    await user.click(create);
+    expect(fake.client.integrations.create).not.toHaveBeenCalled();
+    await user.type(screen.getByLabelText("Installation ID"), "456");
+    const key = screen.getByLabelText("App private key");
+    expect(key).toHaveAttribute("type", "password");
+    await user.click(key);
+    await user.paste("synthetic\nmultiline");
+    await user.type(
+      screen.getByLabelText("Webhook signing secret"),
+      "sample-signing",
+    );
+    await user.click(create);
+    await waitFor(() => {
+      expect(onSaved).toHaveBeenCalledWith("Release engineering");
+    });
+    expect(fake.client.integrations.create.mock.calls[0]?.[0]).toEqual({
+      kind: "github",
+      scopeId: TEAM_ID,
+      name: "Release engineering",
+      authMode: "github_app",
+      credentialValue: JSON.stringify({
+        appId: "123",
+        installationId: "456",
+        privateKey: "synthetic\nmultiline",
+      }),
+      signingSecretValue: "sample-signing",
+    });
+    const variables = queryClient.getMutationCache().getAll()[0]
+      ?.state.variables;
+    expect(variables).not.toHaveProperty("credentialValue");
+    expect(variables).not.toHaveProperty("signingSecretValue");
+  });
+  it("saves a PAT, reports duplicate connections, and discards credential drafts when switching services", async () => {
+    const user = userEvent.setup();
     fake.client.integrations.create
       .mockRejectedValueOnce(
         new ORPCError("INTEGRATION_EXISTS", { defined: true, status: 409 }),
       )
-      .mockResolvedValueOnce({ integrationId: "i1" });
+      .mockResolvedValue(undefined);
     renderWithProviders(
       <IntegrationDialog
         kinds={kinds}
         scopes={scopes}
-        secrets={secrets}
-        onSaved={onSaved}
-        onClose={vi.fn()}
-      />,
-    );
-    expect(screen.queryByLabelText("Signing secret")).toBeNull();
-    await user.click(screen.getByLabelText("Credential"));
-    expect(
-      (await screen.findAllByRole("option")).map((o) => o.textContent),
-    ).toEqual(["None", "org-token"]);
-    await user.keyboard("{Escape}");
-    expect(screen.getByText("Token of the plain service")).toBeVisible();
-
-    await chooseOption(user, screen.getByLabelText("Service"), "Signed");
-    await user.click(screen.getByLabelText("Scope"));
-    await user.click(await screen.findByRole("option", { name: /^Team/ }));
-    await chooseOption(user, screen.getByLabelText("Credential"), "team-token");
-    expect(
-      screen.getByText("Webhook secret of the signed service"),
-    ).toBeVisible();
-    await chooseOption(
-      user,
-      screen.getByLabelText("Signing secret"),
-      "org-token",
-    );
-    await user.click(
-      screen.getByRole("button", { name: "Create integration" }),
-    );
-    expect(
-      await screen.findByText("This scope already has a Signed integration."),
-    ).toBeVisible();
-    await user.click(
-      screen.getByRole("button", { name: "Create integration" }),
-    );
-    await waitFor(() => {
-      expect(onSaved).toHaveBeenCalledWith("Signed");
-    });
-    expect(fake.client.integrations.create.mock.calls[1]?.[0]).toEqual({
-      scopeId: TEAM_ID,
-      kind: "signed",
-      credentialKey: "team-token",
-      signingSecretKey: "org-token",
-    });
-  });
-
-  it("drops secrets the new scope cannot see and names a missing secret", async () => {
-    const user = userEvent.setup();
-    fake.client.integrations.create.mockRejectedValueOnce(
-      new ORPCError("SECRET_NOT_FOUND", {
-        defined: true,
-        status: 400,
-        data: { key: "org-token" },
-      }),
-    );
-    renderWithProviders(
-      <IntegrationDialog
-        kinds={kinds}
-        scopes={scopes}
-        secrets={secrets}
         onSaved={vi.fn()}
         onClose={vi.fn()}
       />,
     );
-    await user.click(screen.getByLabelText("Scope"));
-    await user.click(await screen.findByRole("option", { name: /^Team/ }));
-    await chooseOption(user, screen.getByLabelText("Credential"), "team-token");
-    await chooseOption(user, screen.getByLabelText("Scope"), "Organization");
-    expect(screen.getByLabelText("Credential")).toHaveTextContent("None");
-
-    await chooseOption(user, screen.getByLabelText("Credential"), "org-token");
-    await user.click(
-      screen.getByRole("button", { name: "Create integration" }),
+    await user.type(screen.getByLabelText("Connection name"), "Mirror");
+    await chooseOption(
+      user,
+      screen.getByLabelText("Authentication"),
+      "Personal access token",
     );
-    const credential = screen.getByLabelText("Credential");
-    await waitFor(() => {
-      expect(credential).toHaveAttribute("aria-invalid", "true");
+    expect(screen.getByText(/fine-grained or classic/)).toBeVisible();
+    await user.type(
+      screen.getByLabelText("Personal access token"),
+      "sample-pat",
+    );
+    await user.type(
+      screen.getByLabelText("Webhook signing secret"),
+      "sample-signing",
+    );
+    const create = screen.getByRole("button", { name: "Create integration" });
+    await user.click(create);
+    expect(
+      await screen.findByText("This scope already has a GitHub integration."),
+    ).toBeVisible();
+    expect(fake.client.integrations.create.mock.calls[0]?.[0]).toMatchObject({
+      authMode: "token",
+      credentialValue: "sample-pat",
+      signingSecretValue: "sample-signing",
     });
-    expect(credential).toHaveAccessibleDescription(
-      /The secret org-token does not belong to this scope/,
+    await chooseOption(user, screen.getByLabelText("Service"), "Notion");
+    expect(screen.queryByLabelText("Webhook signing secret")).toBeNull();
+    expect(screen.getByLabelText("Internal connection token")).toHaveValue("");
+    expect(screen.getByText("Webhook verification")).toBeVisible();
+    await user.type(
+      screen.getByLabelText("Internal connection token"),
+      "sample-notion",
     );
+    await user.click(create);
+    await waitFor(() => {
+      expect(fake.client.integrations.create.mock.calls[1]?.[0]).toEqual({
+        kind: "notion",
+        scopeId: ROOT_ID,
+        name: "Mirror",
+        authMode: "token",
+        credentialValue: "sample-notion",
+      });
+    });
   });
-
-  it("edits the secrets of an integration", async () => {
+  it("renames a connection without submitting untouched credentials, and rotates only the supplied token", async () => {
     const user = userEvent.setup();
-    fake.client.integrations.update.mockResolvedValue(undefined);
     const integration = {
       id: "i1",
-      scopeId: ROOT_ID,
-      kind: "signed",
-      kindName: "Signed",
-      credential: { key: "org-token", scopeId: ROOT_ID, valueSet: true },
-      signingSecret: null,
+      name: "Library",
+      kind: "notion",
+      authMode: "token",
+      credential: { valueSet: true },
+      signingSecret: { valueSet: true, recorded: true },
     } as IntegrationDto;
     renderWithProviders(
       <IntegrationDialog
         integration={integration}
         kinds={kinds}
         scopes={scopes}
-        secrets={secrets}
         onSaved={vi.fn()}
         onClose={vi.fn()}
       />,
     );
-    expect(screen.queryByLabelText("Scope")).toBeNull();
-    await chooseOption(user, screen.getByLabelText("Credential"), "None");
-    await chooseOption(
-      user,
-      screen.getByLabelText("Signing secret"),
-      "org-token",
-    );
+    expect(screen.queryByRole("combobox", { name: "Owner scope" })).toBeNull();
+    expect(screen.getByLabelText("Internal connection token")).toHaveValue("");
+    await user.type(screen.getByLabelText("Connection name"), " notes");
     await user.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => {
       expect(fake.client.integrations.update.mock.calls[0]?.[0]).toEqual({
         integrationId: "i1",
-        credentialKey: null,
-        signingSecretKey: "org-token",
+        name: "Library notes",
+      });
+    });
+    await user.type(
+      screen.getByLabelText("Internal connection token"),
+      "replacement-notion",
+    );
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => {
+      expect(fake.client.integrations.update.mock.calls[1]?.[0]).toEqual({
+        integrationId: "i1",
+        name: "Library notes",
+        credentialValue: "replacement-notion",
+      });
+    });
+  });
+
+  it("clears a replacement draft when removal is selected and removes only the credential on save", async () => {
+    const user = userEvent.setup();
+    const integration = {
+      id: "i1",
+      name: "Mirror",
+      kind: "github",
+      authMode: "token",
+      credential: { valueSet: true },
+      signingSecret: { valueSet: true, recorded: false },
+    } as IntegrationDto;
+    renderWithProviders(
+      <IntegrationDialog
+        integration={integration}
+        kinds={kinds}
+        scopes={scopes}
+        onSaved={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+    const remove = screen.getByRole("checkbox", {
+      name: "Remove stored credential",
+    });
+    await user.type(
+      screen.getByLabelText("Personal access token"),
+      "discarded-sample",
+    );
+    await user.click(remove);
+    expect(screen.queryByLabelText("Personal access token")).toBeNull();
+    await user.click(remove);
+    expect(screen.getByLabelText("Personal access token")).toHaveValue("");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => {
+      expect(fake.client.integrations.update.mock.calls[0]?.[0]).toEqual({
+        integrationId: "i1",
+      });
+    });
+    await user.click(remove);
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => {
+      expect(fake.client.integrations.update.mock.calls[1]?.[0]).toEqual({
+        integrationId: "i1",
+        credentialValue: null,
       });
     });
   });
@@ -300,8 +355,10 @@ describe("IntegrationDialog", () => {
           ...({
             id: "i1",
             scopeId: ROOT_ID,
+            name: "Sample",
+            authMode: "token",
             kindName: "Plain",
-            credential: { key: "org-token", scopeId: ROOT_ID, valueSet: true },
+            credential: { valueSet: true },
             signingSecret: null,
           } as IntegrationDto),
           kind: "plain",
@@ -319,7 +376,6 @@ describe("IntegrationDialog", () => {
         }}
         kinds={[]}
         scopes={scopes}
-        secrets={secrets}
         onSaved={vi.fn()}
         onClose={vi.fn()}
       />,
@@ -336,7 +392,6 @@ describe("IntegrationDialog", () => {
       "Projects",
     );
 
-    await chooseOption(user, screen.getByLabelText("Credential"), "None");
     await user.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => {
       expect(fake.client.integrations.update).toHaveBeenCalledTimes(1);
@@ -434,8 +489,10 @@ describe("IntegrationDialog", () => {
             id: "i1",
             configRevision: "a".repeat(64),
             scopeId: ROOT_ID,
+            name: "Sample",
+            authMode: "token",
             kindName: "Plain",
-            credential: { key: "org-token", scopeId: ROOT_ID, valueSet: true },
+            credential: { valueSet: true },
             signingSecret: null,
           } as IntegrationDto),
           kind: "plain",
@@ -453,7 +510,6 @@ describe("IntegrationDialog", () => {
         }}
         kinds={[]}
         scopes={scopes}
-        secrets={secrets}
         onSaved={vi.fn()}
         onClose={vi.fn()}
       />,
@@ -491,6 +547,8 @@ describe("IntegrationDialog", () => {
         id: "i1",
         scopeId: ROOT_ID,
         kind: "plain",
+        name: "Sample",
+        authMode: "token",
         kindName: "Plain",
         credential: null,
         signingSecret: null,
@@ -527,7 +585,6 @@ describe("IntegrationDialog", () => {
           integration={integration}
           kinds={kinds}
           scopes={scopes}
-          secrets={[]}
           onSaved={vi.fn()}
           onClose={vi.fn()}
         />,
@@ -566,7 +623,7 @@ describe("IntegrationDialog", () => {
     fake.client.integrations.delete.mockResolvedValue(undefined);
     renderWithProviders(
       <DeleteIntegrationDialog
-        integration={{ id: "i1", kindName: "Signed" } as IntegrationDto}
+        integration={{ id: "i1", name: "Signed" } as IntegrationDto}
         scopeName="Team"
         onClose={vi.fn()}
         onDeleted={onDeleted}

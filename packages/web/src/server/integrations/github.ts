@@ -182,7 +182,7 @@ export const githubKind: IntegrationKind = {
   name: "GitHub",
   credential: {
     description:
-      'A GitHub App credential as JSON, {"appId": …, "installationId": …, "privateKey": "<contents of the .pem key>"}, so posts appear as the app\'s bot; or a GitHub token with access to the repositories (issues, pull requests, contents). gh in the VM needs a token: grant a token secret to agents as GH_TOKEN, never the app credential.',
+      "Use a GitHub App installation or a fine-grained or classic personal access token. Command access is granted separately.",
     minted: "github_app",
   },
   signingSecret: {

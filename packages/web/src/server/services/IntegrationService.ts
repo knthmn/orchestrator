@@ -14,7 +14,6 @@ import {
   or,
   sql,
 } from "drizzle-orm";
-import { alias } from "drizzle-orm/pg-core";
 import { err, ok, type Result } from "neverthrow";
 
 import type {
@@ -32,16 +31,19 @@ import { ancestorIds, isWithin, managesScope } from "@/lib/scopeTree";
 import type { Cradle } from "@/server/cradle";
 import { agentTable } from "@/server/database/agent.schema";
 import { userTable } from "@/server/database/auth.schema";
-import { violatedConstraint } from "@/server/database/database";
+import {
+  type Transaction,
+  violatedConstraint,
+} from "@/server/database/database";
 import {
   externalIdentityTable,
   integrationConfigChangeTable,
+  integrationCommandGrantTable,
   integrationObjectTable,
   integrationTable,
 } from "@/server/database/integration.schema";
 import { deskMessageTable } from "@/server/database/message.schema";
 import { scopeTable } from "@/server/database/scope.schema";
-import { secretTable } from "@/server/database/secret.schema";
 import {
   type ConfigRows,
   configValues,
@@ -50,6 +52,7 @@ import {
   type StoredConfig,
   storedConfig,
 } from "@/server/integrations/config";
+import { validateGithubAppCredential } from "@/server/integrations/githubApp";
 import type { InboundEvent } from "@/server/integrations/inbound";
 import { type IntegrationKind, toolName } from "@/server/integrations/kinds";
 import { builtInMintedTypes } from "@/server/integrations/mintedTypes";
@@ -77,12 +80,13 @@ import {
 } from "@/server/triggers/handlerSandbox";
 import { publicFetch } from "@/server/triggers/hosts";
 
-const signingSecretTable = alias(secretTable, "signing_secret");
+type AuthMode = "token" | "github_app";
 
 type Deps = Pick<
   Cradle,
   | "database"
   | "scopes"
+  | "secretCipher"
   | "secrets"
   | "triggers"
   | "desks"
@@ -97,8 +101,11 @@ export type IntegrationRow = typeof integrationTable.$inferSelect;
 export type IntegrationInput = {
   scopeId: string;
   kind: string;
-  credentialKey?: string | null | undefined;
-  signingSecretKey?: string | null | undefined;
+  name?: string | undefined;
+  authMode?: AuthMode | undefined;
+  credentialValue?: string | null | undefined;
+  signingSecretValue?: string | null | undefined;
+  commandScopeIds?: string[] | undefined;
   agentId?: string | null | undefined;
   config?: ConfigInput | undefined;
 };
@@ -108,7 +115,6 @@ export type IntegrationError =
   | { type: "UNKNOWN_KIND" }
   | { type: "SCOPE_NOT_FOUND" }
   | { type: "INTEGRATION_EXISTS" }
-  | { type: "SECRET_NOT_FOUND"; data: { key: string } }
   | { type: "AGENT_NOT_FOUND" }
   | { type: "AGENT_OUTSIDE_SCOPE" }
   | { type: "CONFIG_INVALID"; data: ConfigProblem }
@@ -123,8 +129,12 @@ type ConfigActor = typeof integrationConfigChangeTable.$inferInsert.actor;
 type Person = Pick<ConfigActor, "id" | "name">;
 
 type IntegrationChanges = {
-  credentialKey?: string | null | undefined;
-  signingSecretKey?: string | null | undefined;
+  name?: string | undefined;
+  authMode?: AuthMode | undefined;
+  credentialValue?: string | null | undefined;
+  signingSecretValue?: string | null | undefined;
+  expectedCommandScopeIds?: string[] | undefined;
+  commandScopeIds?: string[] | undefined;
   config?: ConfigInput | undefined;
 };
 
@@ -210,20 +220,29 @@ export class IntegrationService {
       }
       agentAddress = agent.address;
     }
-    const credential = await this.#credentialId(
-      scope.id,
-      input.credentialKey ?? null,
-    );
-    if (credential.isErr()) return err(credential.error);
-    const signingSecret = await this.#credentialId(
-      scope.id,
-      input.signingSecretKey ?? null,
-    );
-    if (signingSecret.isErr()) return err(signingSecret.error);
     const id = randomUUID();
+    const authMode = input.authMode ?? "token";
+    const invalid = this.#invalidConnection(
+      kind,
+      authMode,
+      input,
+      scopes,
+      scope.id,
+    );
+    if (invalid) return err(invalid);
+    const credentialCiphertext = this.#seal(
+      id,
+      "credential",
+      input.credentialValue,
+    );
+    const signingCiphertext = this.#seal(
+      id,
+      "signing",
+      input.signingSecretValue,
+    );
     const config = await this.#resolveConfig(
       kind,
-      { id, kind: kind.kind, credentialSecretId: credential.value },
+      { id, kind: kind.kind, authMode, credentialCiphertext },
       input.config ?? {},
       {},
     );
@@ -235,10 +254,13 @@ export class IntegrationService {
           scopeId: scope.id,
           agentId,
           kind: kind.kind,
-          credentialSecretId: credential.value,
-          signingSecretId: signingSecret.value,
+          name: input.name?.trim() ?? kind.name,
+          authMode,
+          credentialCiphertext,
+          signingCiphertext,
           config: config.value,
         });
+        await this.#setCommandGrants(tx, id, input.commandScopeIds ?? []);
         const changes = configChanges(
           id,
           kind,
@@ -273,6 +295,8 @@ export class IntegrationService {
         return err({ type: "SCOPE_NOT_FOUND" });
       }
     }
+    if (input.commandScopeIds?.length)
+      this.#auditGrants(id, person?.id, input.commandScopeIds);
     await this.#reconfigure(scope.id, agentId);
     return this.get(id);
   }
@@ -411,17 +435,32 @@ export class IntegrationService {
     const { id, scopeId } = existing;
     const kind = this.kind(existing.kind);
     if (kind === undefined) return err({ type: "UNKNOWN_KIND" });
-    const credential =
-      changes.credentialKey === undefined
-        ? ok(existing.credentialSecretId)
-        : await this.#credentialId(scopeId, changes.credentialKey);
-    if (credential.isErr()) return err(credential.error);
-    const signing =
-      changes.signingSecretKey === undefined
-        ? ok(existing.signingSecretId)
-        : await this.#credentialId(scopeId, changes.signingSecretKey);
-    if (signing.isErr()) return err(signing.error);
-    if (credential.value !== existing.credentialSecretId)
+    const authMode = changes.authMode ?? existing.authMode;
+    const invalid = this.#invalidConnection(
+      kind,
+      authMode,
+      changes,
+      await this.deps.scopes.list(),
+      scopeId,
+    );
+    if (invalid) return err(invalid);
+    if (authMode !== existing.authMode && changes.credentialValue === undefined)
+      return err({
+        type: "CONFIG_INVALID",
+        data: {
+          message:
+            "Enter a replacement credential when switching authentication modes.",
+        },
+      });
+    const credentialCiphertext =
+      changes.credentialValue === undefined
+        ? existing.credentialCiphertext
+        : this.#seal(id, "credential", changes.credentialValue);
+    const signingCiphertext =
+      changes.signingSecretValue === undefined
+        ? existing.signingCiphertext
+        : this.#seal(id, "signing", changes.signingSecretValue);
+    if (credentialCiphertext !== existing.credentialCiphertext)
       this.minter.forget(id);
     const before = storedConfig(kind, existing.config);
     const config =
@@ -429,64 +468,89 @@ export class IntegrationService {
         ? ok(before)
         : await this.#resolveConfig(
             kind,
-            { id, kind: kind.kind, credentialSecretId: credential.value },
+            { id, kind: kind.kind, authMode, credentialCiphertext },
             changes.config,
             before,
           );
     if (config.isErr()) return err(config.error);
     const history = configChanges(id, kind, before, config.value, actor);
     const changedAt = new Date();
-    return this.deps.database.transaction(async (tx) => {
-      if (actor?.type === "agent" && managerScopeId !== undefined) {
-        const [manager] = await tx
-          .select({ name: agentTable.name })
-          .from(agentTable)
+    const result = await this.deps.database.transaction(
+      async (tx): Promise<Result<IntegrationRow, IntegrationError>> => {
+        if (actor?.type === "agent" && managerScopeId !== undefined) {
+          const [manager] = await tx
+            .select({ name: agentTable.name })
+            .from(agentTable)
+            .where(
+              and(
+                eq(agentTable.id, actor.id),
+                eq(agentTable.scopeId, managerScopeId),
+                eq(agentTable.managesScope, true),
+                isNull(agentTable.archivedAt),
+              ),
+            )
+            .for("share");
+          if (manager === undefined) return err({ type: "SETTINGS_FORBIDDEN" });
+        }
+        if (changes.commandScopeIds !== undefined) {
+          const [locked] = await tx
+            .select({ id: integrationTable.id })
+            .from(integrationTable)
+            .where(eq(integrationTable.id, id))
+            .for("update");
+          if (!locked) return err({ type: "INTEGRATION_NOT_FOUND" });
+          const current = await tx
+            .select({ scopeId: integrationCommandGrantTable.scopeId })
+            .from(integrationCommandGrantTable)
+            .where(eq(integrationCommandGrantTable.integrationId, id));
+          if (
+            !changes.expectedCommandScopeIds ||
+            !isDeepStrictEqual(
+              [...new Set(changes.expectedCommandScopeIds)].toSorted(),
+              current.map((row) => row.scopeId).toSorted(),
+            )
+          )
+            return err({ type: "INTEGRATION_CHANGED" });
+        }
+        const [row] = await tx
+          .update(integrationTable)
+          .set({
+            ...(changes.name === undefined
+              ? {}
+              : { name: changes.name.trim() }),
+            authMode,
+            credentialCiphertext,
+            signingCiphertext,
+            ...(changes.config === undefined ? {} : { config: config.value }),
+            ...(changes.signingSecretValue === undefined
+              ? {}
+              : {
+                  signingSecretIgnoredAt: null,
+                  signingSecretRecordedAt: null,
+                }),
+            updatedAt: changedAt,
+          })
           .where(
             and(
-              eq(agentTable.id, actor.id),
-              eq(agentTable.scopeId, managerScopeId),
-              eq(agentTable.managesScope, true),
-              isNull(agentTable.archivedAt),
+              eq(integrationTable.id, id),
+              eq(integrationTable.config, existing.config),
+              eq(integrationTable.authMode, existing.authMode),
+              sql`${integrationTable.credentialCiphertext} is not distinct from ${existing.credentialCiphertext}`,
+              sql`${integrationTable.signingCiphertext} is not distinct from ${existing.signingCiphertext}`,
             ),
           )
-          .for("share");
-        if (manager === undefined) return err({ type: "SETTINGS_FORBIDDEN" });
-      }
-      const [row] = await tx
-        .update(integrationTable)
-        .set({
-          ...(changes.credentialKey === undefined
-            ? {}
-            : { credentialSecretId: credential.value }),
-          ...(changes.signingSecretKey === undefined
-            ? {}
-            : { signingSecretId: signing.value }),
-          ...(changes.config === undefined ? {} : { config: config.value }),
-          ...(signing.value === existing.signingSecretId
-            ? {}
-            : { signingSecretIgnoredAt: null, signingSecretRecordedAt: null }),
-          updatedAt: changedAt,
-        })
-        .where(
-          and(
-            eq(integrationTable.id, id),
-            changes.config === undefined
-              ? undefined
-              : and(
-                  eq(integrationTable.config, existing.config),
-                  sql`${integrationTable.credentialSecretId} is not distinct from ${existing.credentialSecretId}`,
-                ),
-            changes.signingSecretKey === undefined
-              ? undefined
-              : sql`${integrationTable.signingSecretId} is not distinct from ${existing.signingSecretId}`,
-          ),
-        )
-        .returning();
-      if (row === undefined) return err({ type: "INTEGRATION_CHANGED" });
-      if (history.length > 0)
-        await tx.insert(integrationConfigChangeTable).values(history);
-      return ok(row);
-    });
+          .returning();
+        if (row === undefined) return err({ type: "INTEGRATION_CHANGED" });
+        if (changes.commandScopeIds !== undefined)
+          await this.#setCommandGrants(tx, id, changes.commandScopeIds);
+        if (history.length > 0)
+          await tx.insert(integrationConfigChangeTable).values(history);
+        return ok(row);
+      },
+    );
+    if (result.isOk() && changes.commandScopeIds !== undefined)
+      this.#auditGrants(id, actor?.id, changes.commandScopeIds);
+    return result;
   }
 
   async setAllowUnknownSenders(
@@ -650,27 +714,34 @@ export class IntegrationService {
   }
 
   async credential(
-    integration: Pick<TriggerIntegration, "id" | "kind" | "credentialSecretId">,
+    integration: Pick<
+      TriggerIntegration,
+      "id" | "kind" | "authMode" | "credentialCiphertext"
+    >,
   ): Promise<Result<IntegrationCredential, string>> {
-    if (integration.credentialSecretId === null) {
+    if (integration.credentialCiphertext === null)
       return err(
-        `The ${integration.kind} integration has no credential. Choose one in Settings > Integrations.`,
+        `The ${integration.kind} integration has no credential. Enter it in Settings > Integrations.`,
       );
-    }
-    const secret = await this.deps.secrets.valueOf(
-      integration.credentialSecretId,
+    const value = this.deps.secretCipher.decrypt(
+      integration.credentialCiphertext,
+      `${integration.id}:credential`,
     );
-    if (secret?.value == null) {
-      return err(
-        `The credential of the ${integration.kind} integration has no value. Enter it in Settings > Secrets.`,
-      );
+    if (integration.authMode === "token") {
+      this.deps.secrets.redactor.add(integration.kind, value);
+      return ok({ token: value });
     }
-    const { key } = secret;
+    if (
+      integration.authMode !== "github_app" ||
+      this.kind(integration.kind)?.credential.minted !== "github_app"
+    )
+      return err("Unsupported integration authentication mode.");
+    const key = integration.kind;
     const { redactor } = this.deps.secrets;
     const minted = await this.minter.credential({
       integrationId: integration.id,
-      typeName: this.kind(integration.kind)?.credential.minted,
-      value: secret.value,
+      typeName: "github_app",
+      value,
       fetch: this.fetch ?? publicFetch,
       redaction: {
         add: (token) => {
@@ -716,11 +787,14 @@ export class IntegrationService {
       )
       .orderBy(asc(integrationTable.createdAt), asc(integrationTable.id));
     for (const row of rows) {
-      if (row.credentialSecretId === null) continue;
+      if (row.credentialCiphertext === null || row.authMode !== "github_app")
+        continue;
       if (!isWithin(scopes, row.scopeId, receiving.scopeId)) continue;
-      const secret = await this.deps.secrets.valueOf(row.credentialSecretId);
-      if (secret?.value == null) continue;
-      if (this.minter.routingKey(typeName, secret.value) !== routingKey) {
+      const value = this.deps.secretCipher.decrypt(
+        row.credentialCiphertext,
+        `${row.id}:credential`,
+      );
+      if (this.minter.routingKey(typeName, value) !== routingKey) {
         continue;
       }
       const credential = await this.credential(row);
@@ -741,82 +815,67 @@ export class IntegrationService {
     return { type: "no match" };
   }
 
-  async signingSecretValue(
-    integration: Pick<TriggerIntegration, "signingSecretId">,
-  ): Promise<string | undefined> {
-    if (integration.signingSecretId === null) return undefined;
-    const secret = await this.deps.secrets.valueOf(integration.signingSecretId);
-    return secret?.value ?? undefined;
+  async verifyCredentialKey(): Promise<void> {
+    const rows = await this.deps.database
+      .select({
+        id: integrationTable.id,
+        credentialCiphertext: integrationTable.credentialCiphertext,
+        signingCiphertext: integrationTable.signingCiphertext,
+      })
+      .from(integrationTable);
+    for (const row of rows) {
+      if (row.credentialCiphertext !== null)
+        this.deps.secretCipher.decrypt(
+          row.credentialCiphertext,
+          `${row.id}:credential`,
+        );
+      if (row.signingCiphertext !== null)
+        this.deps.secretCipher.decrypt(
+          row.signingCiphertext,
+          `${row.id}:signing`,
+        );
+    }
+  }
+
+  signingSecretValue(
+    integration: Pick<TriggerIntegration, "id" | "signingCiphertext">,
+  ): string | undefined {
+    return integration.signingCiphertext === null
+      ? undefined
+      : this.deps.secretCipher.decrypt(
+          integration.signingCiphertext,
+          `${integration.id}:signing`,
+        );
   }
 
   async recordSigningSecret(
-    integration: Pick<
-      TriggerIntegration,
-      "id" | "kind" | "scopeId" | "signingSecretId"
-    >,
+    integration: Pick<TriggerIntegration, "id">,
     value: string,
-  ): Promise<
-    Result<{ outcome: "recorded" | "already set"; key: string }, string>
-  > {
-    const { secrets } = this.deps;
-    if (integration.signingSecretId !== null) {
-      const current = await secrets.valueOf(integration.signingSecretId);
-      if (current !== undefined) {
-        if (current.value !== null) {
-          await this.deps.database
-            .update(integrationTable)
-            .set({ signingSecretIgnoredAt: new Date() })
-            .where(eq(integrationTable.id, integration.id));
-          return ok({ outcome: "already set", key: current.key });
-        }
-        const set = await secrets.setValue(integration.signingSecretId, value);
-        if (set.isErr()) {
-          return err(
-            "The signing secret sent by the service is not a valid value.",
-          );
-        }
-        await this.deps.database
-          .update(integrationTable)
-          .set({
-            signingSecretIgnoredAt: null,
-            signingSecretRecordedAt: set.value.valueSetAt,
-          })
-          .where(eq(integrationTable.id, integration.id));
-        return ok({ outcome: "recorded", key: current.key });
-      }
-    }
-    let key = `${integration.kind}-signing`;
-    for (
-      let n = 2;
-      (await secrets.find(integration.scopeId, key)).isOk();
-      n++
-    ) {
-      key = `${integration.kind}-signing-${String(n)}`;
-    }
-    const created = await secrets.create({
-      scopeId: integration.scopeId,
-      key,
-      description: `Signing secret of the ${this.kind(integration.kind)?.name ?? integration.kind} integration, sent by the service`,
-      agentIds: [],
-    });
-    if (created.isErr()) return err("The signing secret could not be stored.");
-    const set = await secrets.setValue(created.value.id, value);
-    if (set.isErr()) {
-      await secrets.delete(created.value.id);
-      return err(
-        "The signing secret sent by the service is not a valid value.",
-      );
-    }
-    await this.deps.database
+  ): Promise<Result<{ outcome: "recorded" | "already set" }, string>> {
+    if (!value.trim() || value.length > 8192)
+      return err("The verification secret is invalid.");
+    const now = new Date();
+    const [saved] = await this.deps.database
       .update(integrationTable)
       .set({
-        signingSecretId: created.value.id,
+        signingCiphertext: this.#seal(integration.id, "signing", value),
+        signingSecretRecordedAt: now,
         signingSecretIgnoredAt: null,
-        signingSecretRecordedAt: set.value.valueSetAt,
-        updatedAt: new Date(),
+        updatedAt: now,
       })
+      .where(
+        and(
+          eq(integrationTable.id, integration.id),
+          isNull(integrationTable.signingCiphertext),
+        ),
+      )
+      .returning({ id: integrationTable.id });
+    if (saved) return ok({ outcome: "recorded" });
+    await this.deps.database
+      .update(integrationTable)
+      .set({ signingSecretIgnoredAt: now })
       .where(eq(integrationTable.id, integration.id));
-    return ok({ outcome: "recorded", key });
+    return ok({ outcome: "already set" });
   }
 
   async resetSigningSecret(
@@ -824,34 +883,21 @@ export class IntegrationService {
   ): Promise<
     Result<
       void,
-      | { type: "INTEGRATION_NOT_FOUND" }
-      | { type: "SIGNING_SECRET_NOT_SET" }
-      | { type: "SIGNING_SECRET_SHARED"; data: { kind: string } }
+      { type: "INTEGRATION_NOT_FOUND" } | { type: "SIGNING_SECRET_NOT_SET" }
     >
   > {
     const existing = await this.get(id);
     if (existing.isErr()) return err({ type: "INTEGRATION_NOT_FOUND" });
-    const secretId = existing.value.signingSecretId;
-    if (secretId === null) return err({ type: "SIGNING_SECRET_NOT_SET" });
-    const [other] = await this.deps.database
-      .select({ kind: integrationTable.kind })
-      .from(integrationTable)
-      .where(
-        and(
-          ne(integrationTable.id, id),
-          or(
-            eq(integrationTable.signingSecretId, secretId),
-            eq(integrationTable.credentialSecretId, secretId),
-          ),
-        ),
-      );
-    if (other !== undefined) {
-      return err({ type: "SIGNING_SECRET_SHARED", data: { kind: other.kind } });
-    }
-    await this.deps.secrets.deleteValue(secretId);
+    if (existing.value.signingCiphertext === null)
+      return err({ type: "SIGNING_SECRET_NOT_SET" });
     await this.deps.database
       .update(integrationTable)
-      .set({ signingSecretIgnoredAt: null, signingSecretRecordedAt: null })
+      .set({
+        signingCiphertext: null,
+        signingSecretIgnoredAt: null,
+        signingSecretRecordedAt: null,
+        updatedAt: new Date(),
+      })
       .where(eq(integrationTable.id, id));
     return ok(undefined);
   }
@@ -860,26 +906,18 @@ export class IntegrationService {
     id: string,
   ): Promise<
     Result<
-      { key: string; value: string },
+      { value: string },
       { type: "INTEGRATION_NOT_FOUND" } | { type: "SIGNING_SECRET_NOT_SET" }
     >
   > {
     const existing = await this.get(id);
     if (existing.isErr()) return err({ type: "INTEGRATION_NOT_FOUND" });
-    const { signingSecretId: secretId, signingSecretRecordedAt } =
-      existing.value;
-    if (secretId === null) return err({ type: "SIGNING_SECRET_NOT_SET" });
-    const [row] = await this.deps.database
-      .select({ valueSetAt: secretTable.valueSetAt })
-      .from(secretTable)
-      .where(eq(secretTable.id, secretId));
-    if (!recordedByServer(signingSecretRecordedAt, row?.valueSetAt ?? null)) {
+    if (existing.value.signingSecretRecordedAt === null)
       return err({ type: "SIGNING_SECRET_NOT_SET" });
-    }
-    const secret = await this.deps.secrets.valueOf(secretId);
-    return secret?.value == null
+    const value = this.signingSecretValue(existing.value);
+    return value === undefined
       ? err({ type: "SIGNING_SECRET_NOT_SET" })
-      : ok({ key: secret.key, value: secret.value });
+      : ok({ value });
   }
 
   async callTool(
@@ -894,15 +932,57 @@ export class IntegrationService {
       return err(`The server has no ${kindName} tool named ${toolName}.`);
     }
     const integration = await this.resolve(agent, kind.kind);
-    if (integration === undefined) {
+    const audit = (outcome: "allowed" | "denied" | "failed" | "succeeded") => {
+      this.deps.logger.info(
+        {
+          actorId: agent.id,
+          scopeId: agent.scopeId,
+          integrationId: integration?.id,
+          operation: tool.name,
+          kind: kind.kind,
+          mode: "native",
+          outcome,
+        },
+        "Integration native tool request",
+      );
+    };
+    if (integration === undefined || agent.archivedAt !== null) {
+      audit("denied");
       return err(
         `Your scope has no ${kind.name} integration. Ask the user to add one.`,
       );
     }
+    audit("allowed");
     const files = await this.#readFiles(agent, tool.files ?? {}, args);
-    if (typeof files === "string") return err(files);
+    if (typeof files === "string") {
+      audit("failed");
+      return err(files);
+    }
+    const stillAuthorized = async () => {
+      const [liveAgent] = await this.deps.database
+        .select({ id: agentTable.id, scopeId: agentTable.scopeId })
+        .from(agentTable)
+        .where(and(eq(agentTable.id, agent.id), isNull(agentTable.archivedAt)));
+      if (!liveAgent || liveAgent.scopeId !== agent.scopeId) return false;
+      const current = await this.resolve(liveAgent, kind.kind);
+      return (
+        current?.id === integration.id &&
+        current.authMode === integration.authMode &&
+        current.credentialCiphertext === integration.credentialCiphertext
+      );
+    };
+    const accessChanged = () => {
+      audit("denied");
+      return err("Integration access changed while preparing this tool call.");
+    };
+    if (!(await stillAuthorized())) return accessChanged();
     const credential = await this.credential(integration);
-    if (credential.isErr()) return err(credential.error);
+    if (credential.isErr()) {
+      audit("failed");
+      return err(credential.error);
+    }
+    if (integration.authMode === "github_app" && !(await stillAuthorized()))
+      return accessChanged();
     const redact = (text: string) => this.deps.secrets.redactor.redact(text);
     const outcome = await callTool(
       tool.source,
@@ -918,6 +998,7 @@ export class IntegrationService {
       },
     );
     if (outcome.type === "error") {
+      audit("failed");
       const log = outcome.log
         .map((entry) =>
           entry.type === "console"
@@ -943,6 +1024,7 @@ export class IntegrationService {
     const result = JSON.parse(
       redact(JSON.stringify(outcome.value.result ?? null)),
     ) as unknown;
+    audit("succeeded");
     return ok({ result, owned });
   }
 
@@ -1284,7 +1366,23 @@ export class IntegrationService {
   async list(origin: string): Promise<IntegrationDto[]> {
     const rows = await this.deps.database
       .select({
-        integration: integrationTable,
+        integration: {
+          id: integrationTable.id,
+          name: integrationTable.name,
+          kind: integrationTable.kind,
+          scopeId: integrationTable.scopeId,
+          authMode: integrationTable.authMode,
+          config: integrationTable.config,
+          createdAt: integrationTable.createdAt,
+          allowUnknownSenders: integrationTable.allowUnknownSenders,
+          signingSecretIgnoredAt: integrationTable.signingSecretIgnoredAt,
+          signingSecretRecordedAt: integrationTable.signingSecretRecordedAt,
+          credentialSet: sql<boolean>`${integrationTable.credentialCiphertext} is not null`,
+          signingSet: sql<boolean>`${integrationTable.signingCiphertext} is not null`,
+        },
+        commandScopeIds: sql<
+          string[]
+        >`array(select ${integrationCommandGrantTable.scopeId} from ${integrationCommandGrantTable} where ${integrationCommandGrantTable.integrationId} = ${integrationTable.id} order by ${integrationCommandGrantTable.scopeId})`,
         hasConfigChanges: sql<boolean>`${exists(
           this.deps.database
             .select({ id: integrationConfigChangeTable.id })
@@ -1300,27 +1398,9 @@ export class IntegrationService {
           id: agentTable.id,
           name: agentTable.name,
         },
-        secret: {
-          key: secretTable.key,
-          scopeId: secretTable.scopeId,
-          valueSetAt: secretTable.valueSetAt,
-        },
-        signing: {
-          key: signingSecretTable.key,
-          scopeId: signingSecretTable.scopeId,
-          valueSetAt: signingSecretTable.valueSetAt,
-        },
       })
       .from(integrationTable)
       .leftJoin(agentTable, eq(agentTable.id, integrationTable.agentId))
-      .leftJoin(
-        secretTable,
-        eq(secretTable.id, integrationTable.credentialSecretId),
-      )
-      .leftJoin(
-        signingSecretTable,
-        eq(signingSecretTable.id, integrationTable.signingSecretId),
-      )
       .orderBy(asc(integrationTable.kind), asc(integrationTable.createdAt));
     const triggers = await this.deps.triggers.forIntegrations(
       rows.map((row) => row.integration.id),
@@ -1352,7 +1432,7 @@ export class IntegrationService {
             )
             .orderBy(asc(integrationObjectTable.objectRef));
     return rows.map((row) => {
-      const { integration, agent, secret, signing, hasConfigChanges } = row;
+      const { integration, agent, hasConfigChanges } = row;
       const kind = this.kind(integration.kind);
       const config = storedConfig(kind, integration.config);
       return {
@@ -1361,27 +1441,17 @@ export class IntegrationService {
         kind: integration.kind,
         kindName: kind?.name ?? integration.kind,
         agent,
-        credential:
-          secret === null
-            ? null
-            : {
-                key: secret.key,
-                scopeId: secret.scopeId,
-                valueSet: secret.valueSetAt !== null,
-              },
+        name: integration.name,
+        authMode: integration.authMode,
+        commandScopeIds: row.commandScopeIds,
+        credential: { valueSet: integration.credentialSet },
         credentialDescription: kind?.credential.description ?? "",
-        signingSecret:
-          signing === null
-            ? null
-            : {
-                key: signing.key,
-                scopeId: signing.scopeId,
-                valueSet: signing.valueSetAt !== null,
-                recorded: recordedByServer(
-                  integration.signingSecretRecordedAt,
-                  signing.valueSetAt,
-                ),
-              },
+        signingSecret: kind?.signingSecret
+          ? {
+              valueSet: integration.signingSet,
+              recorded: integration.signingSecretRecordedAt !== null,
+            }
+          : null,
         signingSecretDescription: kind?.signingSecret?.description ?? null,
         signingSecretIgnoredAt: integration.signingSecretIgnoredAt,
         allowUnknownSenders: integration.allowUnknownSenders,
@@ -1439,7 +1509,12 @@ export class IntegrationService {
       this.deps.database
         .select()
         .from(integrationTable)
-        .where(eq(integrationTable.agentId, agent.id)),
+        .where(
+          and(
+            eq(integrationTable.agentId, agent.id),
+            inArray(integrationTable.scopeId, chain),
+          ),
+        ),
       this.deps.database
         .select()
         .from(integrationTable)
@@ -1571,7 +1646,10 @@ export class IntegrationService {
 
   async #resolveConfig(
     kind: IntegrationKind,
-    integration: Pick<TriggerIntegration, "id" | "kind" | "credentialSecretId">,
+    integration: Pick<
+      TriggerIntegration,
+      "id" | "kind" | "authMode" | "credentialCiphertext"
+    >,
     input: ConfigInput,
     existing: StoredConfig,
   ): Promise<Result<StoredConfig, IntegrationError>> {
@@ -1628,15 +1706,86 @@ export class IntegrationService {
     );
   }
 
-  async #credentialId(
-    scopeId: string,
-    key: string | null,
-  ): Promise<Result<string | null, IntegrationError>> {
-    if (key === null) return ok(null);
-    const secret = await this.deps.secrets.nearest(scopeId, key);
-    return secret.isOk()
-      ? ok(secret.value.id)
-      : err({ type: "SECRET_NOT_FOUND", data: { key } });
+  #invalidConnection(
+    kind: IntegrationKind,
+    authMode: AuthMode,
+    changes: IntegrationChanges,
+    scopes: ScopeRow[],
+    ownerScopeId: string,
+  ): IntegrationError | undefined {
+    const invalid = (message: string): IntegrationError => ({
+      type: "CONFIG_INVALID",
+      data: { message },
+    });
+    if (authMode === "github_app" && kind.credential.minted !== "github_app")
+      return invalid(
+        "GitHub App authentication is not supported by this service.",
+      );
+    if (
+      changes.credentialValue != null &&
+      (authMode === "github_app"
+        ? !validateGithubAppCredential(changes.credentialValue)
+        : !/^[^\s{}]+$/.test(changes.credentialValue))
+    )
+      return invalid(
+        "Enter a valid credential for the selected authentication mode.",
+      );
+    if (changes.signingSecretValue && !kind.signingSecret)
+      return invalid("This service does not use a webhook signing secret.");
+    if (
+      changes.commandScopeIds?.length &&
+      kind.kind !== "github" &&
+      kind.kind !== "notion"
+    )
+      return invalid("Command access is not supported by this service.");
+    if (
+      changes.commandScopeIds?.some(
+        (id) =>
+          !scopes.some((s) => s.id === id) ||
+          !isWithin(scopes, id, ownerScopeId),
+      )
+    )
+      return invalid(
+        "Command access requires a scope in the connection's subtree.",
+      );
+    return undefined;
+  }
+
+  #seal(
+    id: string,
+    purpose: "credential" | "signing",
+    value: string | null | undefined,
+  ): string | null {
+    return value == null
+      ? null
+      : this.deps.secretCipher.encrypt(value, `${id}:${purpose}`);
+  }
+
+  async #setCommandGrants(
+    tx: Transaction,
+    integrationId: string,
+    scopeIds: string[],
+  ) {
+    await tx
+      .delete(integrationCommandGrantTable)
+      .where(eq(integrationCommandGrantTable.integrationId, integrationId));
+    if (scopeIds.length > 0)
+      await tx
+        .insert(integrationCommandGrantTable)
+        .values(
+          [...new Set(scopeIds)].map((scopeId) => ({ integrationId, scopeId })),
+        );
+  }
+
+  #auditGrants(
+    integrationId: string,
+    actorId: string | undefined,
+    commandScopeIds: string[],
+  ) {
+    this.deps.logger.info(
+      { integrationId, actorId, commandScopeIds },
+      "Updated integration command grants",
+    );
   }
 
   async #reconfigure(scopeId: string, agentId: string | null): Promise<void> {
@@ -1663,17 +1812,6 @@ export class IntegrationService {
 
 function unique<T>(values: T[]): T[] {
   return [...new Set(values)];
-}
-
-function recordedByServer(
-  recordedAt: Date | null,
-  valueSetAt: Date | null,
-): boolean {
-  return (
-    recordedAt !== null &&
-    valueSetAt !== null &&
-    valueSetAt.getTime() === recordedAt.getTime()
-  );
 }
 
 function markedConfig(kind: IntegrationKind, value: unknown): StoredConfig {

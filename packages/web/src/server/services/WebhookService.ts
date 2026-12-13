@@ -110,7 +110,9 @@ export class WebhookService {
       method: input.method,
       query: input.query,
       headers,
-      body: Buffer.from(body),
+      body: isNotionVerification(trigger, body)
+        ? Buffer.alloc(0)
+        : Buffer.from(body),
       bodySize: body.byteLength,
     });
     await database
@@ -193,7 +195,13 @@ export class WebhookService {
       .where(
         and(
           lt(webhookRequestTable.receivedAt, before),
-          or(isNull(triggerRunTable.id), eq(triggerRunTable.status, "pending")),
+          or(
+            and(
+              isNull(triggerRunTable.id),
+              sql`octet_length(${webhookRequestTable.body}) = ${webhookRequestTable.bodySize}`,
+            ),
+            eq(triggerRunTable.status, "pending"),
+          ),
         ),
       )
       .orderBy(webhookRequestTable.receivedAt)
@@ -255,6 +263,23 @@ export class WebhookService {
         runStatus: run?.status ?? null,
       };
     });
+  }
+}
+
+export function isNotionVerification(
+  trigger: Trigger,
+  body: Uint8Array,
+): boolean {
+  if (trigger.integration?.kind !== "notion") return false;
+  try {
+    const payload: unknown = JSON.parse(new TextDecoder().decode(body));
+    return (
+      typeof payload === "object" &&
+      payload !== null &&
+      "verification_token" in payload
+    );
+  } catch {
+    return false;
   }
 }
 

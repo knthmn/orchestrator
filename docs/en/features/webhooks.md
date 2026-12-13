@@ -33,12 +33,13 @@ A webhook is a [trigger](triggers.md) that outside services call over HTTP.
 - Messages from a webhook reach agents in a block marked as untrusted data from an outside sender, with the webhook's purpose and the request ID.
 - The first failure notice of a failing handler carries the request in the same block.
 - After a restart, the scheduler delivers requests that have no finished run.
+- **Notion verification:** the server omits the verification body from new stored requests and failure notices. If processing stops before the signing secret is recorded, ask Notion to resend verification; the stored request cannot recover the token. Other webhook requests retain their normal history and recovery behavior.
 - Requests are kept without a limit. A deleted webhook's requests and runs stay.
 
 ## Signing secret
 
 - The signing secret is a normal [secret](secrets.md) granted to the webhook, `webhook-NAME` by default.
-- The server can generate it, an agent can record it, or you enter it in Settings > Secrets.
+- The server can generate it, an agent can record it, or you enter it in Settings > Raw secrets.
 - The handler reads it as `trigger.signingSecret`.
 - Agents use a generated secret in commands through the `secrets` parameter of `bash`, for example to register the webhook with a service's API.
 

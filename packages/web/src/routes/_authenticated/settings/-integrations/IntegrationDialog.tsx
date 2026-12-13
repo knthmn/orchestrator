@@ -1,8 +1,9 @@
 import { Trans, useLingui } from "@lingui/react/macro";
 import { isDefinedError } from "@orpc/client";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 
+import { TextField } from "@/components/page/TextField";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -12,23 +13,17 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import {
-  Field,
-  FieldDescription,
-  FieldError,
-  FieldLabel,
-} from "@/components/ui/field";
+import { Field, FieldLabel } from "@/components/ui/field";
 import { OptionSelect } from "@/components/ui/option-select";
 import { ScopePicker } from "@/components/ui/scope-picker";
-import { SearchableSelect } from "@/components/ui/searchable-select";
 import type {
+  IntegrationCreateInput,
+  IntegrationUpdateInput,
   IntegrationDto,
   IntegrationKindDto,
 } from "@/definitions/integration.defn";
 import type { ScopeDto } from "@/definitions/scope.defn";
-import type { SecretDto } from "@/definitions/secret.defn";
-import { orpc } from "@/lib/orpc";
-import { ancestorIds } from "@/lib/scopeTree";
+import { client, orpc } from "@/lib/orpc";
 
 import {
   ConfigFields,
@@ -37,15 +32,17 @@ import {
   sameConfig,
   submittedRowKey,
 } from "./ConfigFields";
-
-const NO_SECRET = "__none__";
+import {
+  CredentialFields,
+  credentialsFromForm,
+  type AuthMode,
+} from "./CredentialFields";
 
 export function IntegrationDialog({
   integration,
   defaultScopeId,
   kinds,
   scopes,
-  secrets,
   onSaved,
   onClose,
 }: {
@@ -53,7 +50,6 @@ export function IntegrationDialog({
   defaultScopeId?: string | undefined;
   kinds: IntegrationKindDto[];
   scopes: ScopeDto[];
-  secrets: SecretDto[];
   onSaved: (name: string) => void;
   onClose: () => void;
 }) {
@@ -68,21 +64,13 @@ export function IntegrationDialog({
   const [kindName, setKindName] = useState(
     integration?.kind ?? kinds[0]?.kind ?? "",
   );
-  const [credentialKey, setCredentialKey] = useState(
-    integration?.credential?.key ?? "",
+  const [name, setName] = useState(integration?.name ?? "");
+  const [removeCredential, setRemoveCredential] = useState(false);
+  const [mode, setMode] = useState<AuthMode>(
+    integration?.authMode ?? (kindName === "github" ? "github_app" : "token"),
   );
-  const [signingSecretKey, setSigningSecretKey] = useState(
-    integration?.signingSecret?.key ?? "",
-  );
-  const ids = {
-    scope: useId(),
-    kind: useId(),
-    credential: useId(),
-    credentialHint: useId(),
-    signing: useId(),
-    signingHint: useId(),
-    keyError: useId(),
-  };
+  const form = useRef<HTMLFormElement>(null);
+  const ids = { scope: useId(), kind: useId(), mode: useId() };
   const [noKind, setNoKind] = useState(false);
   const kind = kinds.find((item) => item.kind === kindName);
   const configFields = integration?.configFields ?? kind?.configFields ?? [];
@@ -91,26 +79,25 @@ export function IntegrationDialog({
   );
   const [config, setConfig] = useState(initial);
   const [expectedConfigRevision] = useState(integration?.configRevision);
-  const name = kind?.name ?? kindName;
-  const visibleScopes = ancestorIds(scopes, scopeId);
-  const keys = [
-    ...new Set(
-      secrets
-        .filter((secret) => visibleScopes.includes(secret.scopeId))
-        .map((secret) => secret.key),
-    ),
-  ].sort();
-
+  const serviceName = kind?.name ?? integration?.kindName ?? kindName;
+  const readCredentials = () => {
+    if (form.current === null) throw new Error("Form closed");
+    return credentialsFromForm(form.current);
+  };
   const onSuccess = async () => {
     await queryClient.invalidateQueries({ queryKey: orpc.integrations.key() });
-    onSaved(name);
+    onSaved(name.trim());
     onClose();
   };
-  const create = useMutation(
-    orpc.integrations.create.mutationOptions({ onSuccess }),
-  );
-  const update = useMutation(
-    orpc.integrations.update.mutationOptions({
+  const create = useMutation({
+    ...orpc.integrations.create.mutationOptions({ onSuccess }),
+    mutationFn: (input: IntegrationCreateInput) =>
+      client.integrations.create({ ...input, ...readCredentials() }),
+    retry: false,
+    networkMode: "always",
+  });
+  const update = useMutation({
+    ...orpc.integrations.update.mutationOptions({
       onSuccess,
       onError: async (error) => {
         if (isDefinedError(error) && error.code === "INTEGRATION_CHANGED") {
@@ -120,24 +107,12 @@ export function IntegrationDialog({
         }
       },
     }),
-  );
+    mutationFn: (input: IntegrationUpdateInput) =>
+      client.integrations.update({ ...input, ...readCredentials() }),
+    retry: false,
+    networkMode: "always",
+  });
   const save = integration === undefined ? create : update;
-  const missingKey =
-    save.isError &&
-    isDefinedError(save.error) &&
-    save.error.code === "SECRET_NOT_FOUND"
-      ? save.error.data.key
-      : undefined;
-  const missingIn =
-    missingKey === undefined
-      ? undefined
-      : missingKey === credentialKey
-        ? "credential"
-        : "signing";
-  const keyError =
-    missingKey === undefined
-      ? undefined
-      : t`The secret ${missingKey} does not belong to this scope or a scope above it. Choose another secret.`;
   const staleConfig =
     save.isError &&
     isDefinedError(save.error) &&
@@ -171,20 +146,21 @@ export function IntegrationDialog({
           : problemRowKey === undefined
             ? t`Check ${fieldLabel}.`
             : t`Check entry ${entryNumber} of ${fieldLabel}.`
-        : save.isError && missingKey === undefined
+        : save.isError
           ? isDefinedError(save.error) &&
             save.error.code === "INTEGRATION_EXISTS"
-            ? t`This scope already has a ${name} integration.`
+            ? t`This scope already has a ${serviceName} integration.`
             : t`The integration could not be saved. Try again.`
           : undefined;
-  const signing = kind?.signingSecretDescription ?? null;
+  const signing =
+    kind?.signingSecretDescription ?? integration?.signingSecretDescription;
 
   const submit = () => {
     if (kindName === "") {
       setNoKind(true);
       return;
     }
-    const signingKey = signing === null ? null : signingSecretKey || null;
+
     const changed = !sameConfig(configFields, config, initial);
     const configChange = changed
       ? { config: configInput(configFields, config) }
@@ -193,59 +169,51 @@ export function IntegrationDialog({
       create.mutate({
         scopeId,
         kind: kindName,
-        credentialKey: credentialKey || null,
-        signingSecretKey: signingKey,
+        name: name.trim(),
+        authMode: mode,
         ...configChange,
       });
     } else {
       update.mutate({
         integrationId: integration.id,
+        ...(removeCredential ? { credentialValue: null } : {}),
         ...(changed && expectedConfigRevision !== undefined
           ? { expectedConfigRevision }
           : {}),
-        credentialKey: credentialKey || null,
-        signingSecretKey: signingKey,
+        ...(name.trim() === integration.name ? {} : { name: name.trim() }),
+        ...(mode === integration.authMode ? {} : { authMode: mode }),
         ...configChange,
       });
     }
   };
 
-  const secretOptions = (current: string) => [
-    { value: NO_SECRET, label: t`None` },
-    ...(current !== "" && !keys.includes(current)
-      ? [{ value: current, label: current }]
-      : []),
-    ...keys.map((key) => ({ value: key, label: key })),
-  ];
-
   return (
     <Dialog
       open
       onOpenChange={(open) => {
-        if (!open) onClose();
+        if (!open && !save.isPending) onClose();
       }}
     >
-      <DialogContent className="sm:max-w-xl">
+      <DialogContent showCloseButton={false}>
         <DialogHeader>
           <DialogTitle>
             {integration === undefined
               ? t`New integration`
-              : t`Edit the ${name} integration`}
+              : t`Edit connection`}
           </DialogTitle>
         </DialogHeader>
         <DialogBody>
           <form
             id="integration-form"
-            className="space-y-4"
-            noValidate
+            ref={form}
             onSubmit={(event) => {
               event.preventDefault();
               if (!save.isPending) submit();
             }}
           >
-            {integration === undefined ? (
-              <>
-                <Field>
+            <fieldset className="space-y-3" disabled={save.isPending}>
+              {integration === undefined ? (
+                <Field className="gap-1.5">
                   <FieldLabel htmlFor={ids.kind}>
                     <Trans>Service</Trans>
                   </FieldLabel>
@@ -258,127 +226,109 @@ export function IntegrationDialog({
                     }))}
                     onValueChange={(value) => {
                       setKindName(value);
+                      setMode(value === "github" ? "github_app" : "token");
+                      setNoKind(false);
                       setConfig(initial);
                       save.reset();
                     }}
                   />
                 </Field>
-                <Field>
+              ) : null}
+              <TextField
+                required
+                pattern=".*\S.*"
+                maxLength={200}
+                className="gap-1.5"
+                label={t`Connection name`}
+                value={name}
+                onChange={(event) => {
+                  setName(event.target.value);
+                }}
+              />
+              {integration === undefined ? (
+                <Field className="gap-1.5">
                   <FieldLabel htmlFor={ids.scope}>
-                    <Trans>Scope</Trans>
+                    <Trans>Owner scope</Trans>
                   </FieldLabel>
                   <ScopePicker
+                    label={t`Owner scope`}
                     id={ids.scope}
                     value={scopeId}
                     scopes={scopes}
                     onValueChange={(value) => {
                       if (value === null) return;
-                      const next = value;
-                      const visible = ancestorIds(scopes, next);
-                      const reachable = (key: string) =>
-                        secrets.some(
-                          (secret) =>
-                            secret.key === key &&
-                            visible.includes(secret.scopeId),
-                        );
-                      setScopeId(next);
-                      if (!reachable(credentialKey)) setCredentialKey("");
-                      if (!reachable(signingSecretKey)) setSigningSecretKey("");
+                      setScopeId(value);
                       save.reset();
                     }}
                   />
                 </Field>
-              </>
-            ) : null}
-            <Field data-invalid={missingIn === "credential"}>
-              <FieldLabel htmlFor={ids.credential}>
-                <Trans>Credential</Trans>
-              </FieldLabel>
-              <SearchableSelect
-                label={t`Credential`}
-                id={ids.credential}
-                value={credentialKey || NO_SECRET}
-                aria-invalid={missingIn === "credential"}
-                aria-describedby={
-                  missingIn === "credential"
-                    ? `${ids.credentialHint} ${ids.keyError}`
-                    : ids.credentialHint
-                }
-                options={secretOptions(credentialKey)}
-                onValueChange={(value) => {
-                  setCredentialKey(
-                    value === null || value === NO_SECRET ? "" : value,
-                  );
-                  save.reset();
-                }}
-              />
-              <FieldDescription id={ids.credentialHint}>
-                {kind?.credentialDescription}
-              </FieldDescription>
-              {missingIn === "credential" ? (
-                <FieldError id={ids.keyError}>{keyError}</FieldError>
               ) : null}
-            </Field>
-            {signing === null ? null : (
-              <Field data-invalid={missingIn === "signing"}>
-                <FieldLabel htmlFor={ids.signing}>
-                  <Trans>Signing secret</Trans>
-                </FieldLabel>
-                <SearchableSelect
-                  label={t`Signing secret`}
-                  id={ids.signing}
-                  value={signingSecretKey || NO_SECRET}
-                  aria-invalid={missingIn === "signing"}
-                  aria-describedby={
-                    missingIn === "signing"
-                      ? `${ids.signingHint} ${ids.keyError}`
-                      : ids.signingHint
+              {kindName === "github" && (
+                <Field className="gap-1.5">
+                  <FieldLabel htmlFor={ids.mode}>
+                    <Trans>Authentication</Trans>
+                  </FieldLabel>
+                  <OptionSelect
+                    disabled={removeCredential}
+                    id={ids.mode}
+                    value={mode}
+                    options={[
+                      { value: "github_app", label: t`GitHub App` },
+                      { value: "token", label: t`Personal access token` },
+                    ]}
+                    onValueChange={(value: AuthMode) => {
+                      setMode(value);
+                      save.reset();
+                    }}
+                  />
+                </Field>
+              )}
+              <CredentialFields
+                key={`${kindName}:${mode}`}
+                kind={kindName}
+                remove={removeCredential}
+                onRemoveChange={setRemoveCredential}
+                mode={mode}
+                signing={signing != null || kindName === "github"}
+                replace={
+                  integration?.authMode === mode &&
+                  integration?.credential?.valueSet === true
+                }
+                signingSet={integration?.signingSecret?.valueSet === true}
+                modeChanged={
+                  integration !== undefined && integration.authMode !== mode
+                }
+              />
+              {configFields.length === 0 ? null : (
+                <ConfigFields
+                  fields={configFields}
+                  value={config}
+                  problem={
+                    problemField === undefined || configProblem === undefined
+                      ? undefined
+                      : {
+                          message: configProblem.message,
+                          field: problemField.name,
+                          rowKey: problemRowKey,
+                          column: configProblem.column,
+                        }
                   }
-                  options={secretOptions(signingSecretKey)}
-                  onValueChange={(value) => {
-                    setSigningSecretKey(
-                      value === null || value === NO_SECRET ? "" : value,
-                    );
+                  onChange={(next) => {
+                    setConfig(next);
                     save.reset();
                   }}
                 />
-                <FieldDescription id={ids.signingHint}>
-                  {signing}
-                </FieldDescription>
-                {missingIn === "signing" ? (
-                  <FieldError id={ids.keyError}>{keyError}</FieldError>
-                ) : null}
-              </Field>
-            )}
-            {configFields.length === 0 ? null : (
-              <ConfigFields
-                fields={configFields}
-                value={config}
-                problem={
-                  problemField === undefined || configProblem === undefined
-                    ? undefined
-                    : {
-                        message: configProblem.message,
-                        field: problemField.name,
-                        rowKey: problemRowKey,
-                        column: configProblem.column,
-                      }
-                }
-                onChange={(next) => {
-                  setConfig(next);
-                  save.reset();
-                }}
-              />
-            )}
-            {error === undefined ? null : (
-              <p role="alert" className="text-sm text-destructive">
-                {error}
-              </p>
-            )}
+              )}
+              {error === undefined ? null : (
+                <p role="alert" className="text-sm text-destructive">
+                  {error}
+                </p>
+              )}
+            </fieldset>
           </form>
         </DialogBody>
         <DialogFooter>
-          <Button variant="outline" onClick={onClose}>
+          <Button variant="outline" disabled={save.isPending} onClick={onClose}>
             <Trans>Cancel</Trans>
           </Button>
           <Button

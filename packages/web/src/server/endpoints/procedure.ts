@@ -56,6 +56,20 @@ export const authMiddleware = baseProcedure.middleware(
 
 export const commonProcedure = baseProcedure.use(loggingMiddleware);
 export const authenticatedProcedure = commonProcedure.use(authMiddleware);
+export const credentialProcedure = baseProcedure
+  .use(async ({ next, context, path }) => {
+    try {
+      return await next();
+    } catch (error) {
+      const status = error instanceof ORPCError ? error.status : 500;
+      context.cradle.logger.warn(
+        { path, status },
+        "Credential operation failed",
+      );
+      throw error;
+    }
+  })
+  .use(authMiddleware);
 
 /** The oRPC errors of `AgentSessionError`, for procedures that use agent sessions. */
 export const sessionErrors = {

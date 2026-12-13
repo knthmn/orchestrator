@@ -58,7 +58,7 @@ it("exposes missing values from the settings section navigation", async () => {
     "/settings/tags",
   );
   expect(
-    within(screen.getByRole("link", { name: /Secrets/ })).getByText(
+    within(screen.getByRole("link", { name: /Raw secrets/ })).getByText(
       "1 needs value",
     ),
   ).toBeVisible();
@@ -107,7 +107,9 @@ it("opens the mobile section list from a menu button", async () => {
   expect(
     within(sheet).getByRole("navigation", { name: "Settings sections" }),
   ).toBeVisible();
-  expect(within(sheet).getByRole("link", { name: /Secrets/ })).toBeVisible();
+  expect(
+    within(sheet).getByRole("link", { name: /Raw secrets/ }),
+  ).toBeVisible();
   expect(within(sheet).getByRole("link", { name: "Tags" })).toHaveAttribute(
     "href",
     "/settings/tags",

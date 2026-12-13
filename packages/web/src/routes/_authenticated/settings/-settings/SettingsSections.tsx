@@ -1,7 +1,7 @@
 import { Plural, Trans, useLingui } from "@lingui/react/macro";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { MenuIcon } from "lucide-react";
+import { MenuIcon, KeyRoundIcon, BoxesIcon, PlugIcon } from "lucide-react";
 import { useState } from "react";
 
 import { SkeletonRows } from "@/components/page/ListStates";
@@ -43,9 +43,12 @@ export function SettingsSections() {
             }}
             to="/settings/models"
             activeProps={{ className: "bg-accent" }}
-            className="flex min-h-11 flex-col gap-1 rounded-md px-3 py-2 text-sm font-medium hover:bg-subtle"
+            className="flex min-h-11 flex-col justify-center gap-1 rounded-md px-3 py-2 text-sm font-medium hover:bg-subtle"
           >
-            <Trans>Model providers</Trans>
+            <span className="inline-flex items-center gap-2">
+              <BoxesIcon aria-hidden className="size-4" />
+              <Trans>Model providers</Trans>
+            </span>
             {pools.isSuccess &&
             (defaultPool === undefined || !defaultPool.available) ? (
               <StateIndicator state="attention">
@@ -74,9 +77,12 @@ export function SettingsSections() {
             }}
             to="/settings/secrets"
             activeProps={{ className: "bg-accent" }}
-            className="flex min-h-11 flex-col gap-1 rounded-md px-3 py-2 text-sm font-medium hover:bg-subtle"
+            className="flex min-h-11 flex-col justify-center gap-1 rounded-md px-3 py-2 text-sm font-medium hover:bg-subtle"
           >
-            <Trans>Secrets</Trans>
+            <span className="inline-flex items-center gap-2">
+              <KeyRoundIcon aria-hidden className="size-4" />
+              <Trans>Raw secrets</Trans>
+            </span>
             {missingValues > 0 ? (
               <StateIndicator state="attention">
                 <Plural
@@ -104,9 +110,12 @@ export function SettingsSections() {
             }}
             to="/settings/integrations"
             activeProps={{ className: "bg-accent" }}
-            className="flex min-h-11 flex-col gap-1 rounded-md px-3 py-2 text-sm font-medium hover:bg-subtle"
+            className="flex min-h-11 flex-col justify-center gap-1 rounded-md px-3 py-2 text-sm font-medium hover:bg-subtle"
           >
-            <Trans>Integrations</Trans>
+            <span className="inline-flex items-center gap-2">
+              <PlugIcon aria-hidden className="size-4" />
+              <Trans>Integrations</Trans>
+            </span>
             {missingCredentials > 0 ? (
               <StateIndicator state="attention">
                 <Plural

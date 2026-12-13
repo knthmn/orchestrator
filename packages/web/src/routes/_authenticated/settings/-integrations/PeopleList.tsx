@@ -240,7 +240,7 @@ function KindPeople({
                 value={integrationId}
                 options={integrations.map((item) => ({
                   value: item.id,
-                  label: item.kindName,
+                  label: item.name,
                   description:
                     scopes.find((scope) => scope.id === item.scopeId)?.name ??
                     item.kindName,
