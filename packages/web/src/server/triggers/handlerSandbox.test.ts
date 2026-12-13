@@ -300,6 +300,19 @@ describe("runHandler", () => {
     });
   });
 
+  it("reserves the smaller response budget only for best-effort requests", async () => {
+    const fetch = fakeFetch(() => new Response(new Uint8Array(256 * 1024 + 1)));
+    const run = (bestEffort: boolean) =>
+      runHandler(
+        `async function handle() { await fetch("https://api.example.com/", { bestEffort: ${String(bestEffort)} }); return {}; }`,
+        event,
+        trigger,
+        { allowedHosts: ["api.example.com"], fetch },
+      );
+    expect(await run(true)).toMatchObject({ type: "error", message: /256 KB/ });
+    expect(await run(false)).toMatchObject({ type: "ok" });
+  });
+
   it("limits the number of fetches and the body size", async () => {
     const small = fakeFetch(() => new Response("ok"));
     const many = await runHandler(

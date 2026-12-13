@@ -54,7 +54,7 @@ const PRELUDE = `
       throw new TypeError("fetch body must be a string, URLSearchParams, Uint8Array or ArrayBuffer.");
     }
     const method = String(init.method ?? "GET").toUpperCase();
-    const response = await hostFetch({ url, method, headers }, body);
+    const response = await hostFetch({ url, method, headers, bestEffort: init.bestEffort === true }, body);
     const bytes = response.body;
     const text = () => new TextDecoder().decode(bytes);
     return Object.freeze({
@@ -529,6 +529,7 @@ function installHost(
       url: string;
       method: string;
       headers: [string, string][];
+      bestEffort: boolean;
     };
     const rawBody = args[1] === undefined ? null : vm.dump(args[1]);
     const body = rawBody instanceof Uint8Array ? rawBody : null;
@@ -541,12 +542,20 @@ function installHost(
       durationMs: 0,
     };
     push(entry);
+    const remaining = Math.min(1500, budget.wallDeadline - started - 500);
+    const signal = meta.bestEffort
+      ? AbortSignal.any([
+          context.abort.signal,
+          remaining <= 0 ? AbortSignal.abort() : AbortSignal.timeout(remaining),
+        ])
+      : context.abort.signal;
     const work = fetchAllowed(
       doFetch,
       allowed,
       meta,
       body,
-      context.abort.signal,
+      signal,
+      meta.bestEffort ? 256 * 1024 : HANDLER_FETCH_BODY_MAX_BYTES,
     );
     const pending: Pending = {
       done: work.then(
@@ -586,7 +595,9 @@ async function fetchAllowed(
   meta: { url: string; method: string; headers: [string, string][] },
   body: Uint8Array | null,
   signal: AbortSignal,
+  byteLimit: number,
 ) {
+  signal.throwIfAborted();
   let url = checkUrl(meta.url, allowed);
   let method = meta.method;
   let requestBody: Uint8Array | null = body;
@@ -623,7 +634,7 @@ async function fetchAllowed(
       url: url.href,
       redirected: redirects > 0,
       headers: [...response.headers],
-      body: await readLimited(response),
+      body: await readLimited(response, byteLimit),
     };
   }
 }
@@ -646,7 +657,10 @@ function checkUrl(value: string, allowed: Set<string>): URL {
   return url;
 }
 
-async function readLimited(response: Response): Promise<Uint8Array> {
+async function readLimited(
+  response: Response,
+  byteLimit: number,
+): Promise<Uint8Array> {
   if (response.body === null) return new Uint8Array();
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
@@ -655,10 +669,10 @@ async function readLimited(response: Response): Promise<Uint8Array> {
     const { done, value } = await reader.read();
     if (done) break;
     size += value.byteLength;
-    if (size > HANDLER_FETCH_BODY_MAX_BYTES) {
+    if (size > byteLimit) {
       await reader.cancel();
       throw new HandlerError(
-        `The response body is larger than ${String(HANDLER_FETCH_BODY_MAX_BYTES / 1024 / 1024)} MB.`,
+        `The response body is larger than ${String(byteLimit / 1024)} KB.`,
       );
     }
     chunks.push(value);
