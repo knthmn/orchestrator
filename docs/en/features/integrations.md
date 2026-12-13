@@ -20,7 +20,9 @@ Settings > Integrations (`/settings/integrations`) manages connections, their cr
 
 Native tools run on the server. An agent uses the nearest connection of the requested kind in its scope or a scope above it, unless it has an agent-specific integration. For example, a child scope can use a parent’s `github_review` without giving any command in its machine a token.
 
-Command access is separate and off unless granted. In the connection’s scope access settings, allow commands for the exact scope that needs them. A grant for a parent does not authorize its children or siblings. Granting command access does not give agents a raw-secret key or configure `bash` with an ambient token.
+Native access alone never authorizes commands. In the connection’s scope access settings, grant command access at the narrowest scope that needs it. The grant covers that scope and its descendants only for agents using that same connection. It does not extend to the grant scope’s parent or siblings.
+
+For example, a grant at Engineering covers its Build child if Build uses Engineering’s connection. If Build has its own connection of that kind, the Engineering grant does not authorize Build’s connection. Likewise, an agent-specific override needs command access for that override, not the scope’s usual connection. The grant rule is the same for all authentication modes; it neither changes raw-secret grants nor supplies an ambient token to `bash`.
 
 To run a command from an agent desk:
 
@@ -29,8 +31,17 @@ To run a command from an agent desk:
 
 **Warning:** an authorized command runs with the permissions of the credential it receives. Its process can copy, retain, transmit or print the token. Command access adds no redaction guarantee: never rely on output filtering to keep credentials out of logs, transcripts or files. Limit access at the provider and grant command access only to trusted scopes.
 
-- Revoking a command grant blocks new command launches without changing native access. It cannot stop a running process or recall a copied credential. Revoke or rotate exposed credentials at the provider.
+- Revoking a direct grant blocks the next command for agents that relied on it, including descendants. An independent grant for the same connection at the agent’s scope or an ancestor still applies. To remove inherited access, change the grant at its source; removing a direct child grant does not cancel a parent grant. Revocation does not affect native access, stop running processes or recall copied credentials. Revoke or rotate exposed credentials at the provider.
 - The server logs command discovery, authorization and client success or failure with the provider, agent, scope, connection and operation when known. These records omit the token, arguments and output. A successful client exit does not prove a particular provider action; check the provider’s records.
+
+## Before upgrading from exact-scope command grants
+
+Review grants before deploying: a grant that used to authorize one scope will also authorize descendants using that connection as soon as the upgrade takes effect.
+
+1. In Settings > Integrations, list each connection ID and every scope with a direct command grant on it. Each such scope is the root of a potentially affected subtree.
+2. For each root, use the [scope tree](scopes.md) to list the root, its descendants (including empty scopes) and their agents. Record which connection ID each agent uses. Check nearer scope connections and agent-specific overrides, not just the provider name. Mark agents using the granted connection as covered; note any independent direct grant that would still cover them if this root grant were removed.
+3. Approve the subtrees, not just their current agents: agents added or moved there can inherit access too. Remove unnecessary grants or replace a broad root grant with grants on narrower approved subtrees. A grant on a parent cannot exclude a child using the same connection. If no grant placement gives the intended coverage, remove the broad grant and leave command access off until the scopes or connections are separated.
+4. Recheck the resulting coverage for each connection before rollout, including branches with independent grants. This review changes neither native tool access nor raw-secret grants.
 
 ## How it works
 

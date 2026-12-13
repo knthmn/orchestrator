@@ -704,13 +704,20 @@ export class IntegrationService {
     agent: Pick<AgentRow, "id" | "scopeId">,
     kind: string,
   ): Promise<IntegrationRow | undefined> {
-    return (await this.#resolveAll(agent)).get(kind);
+    return (await this.resolveWithAncestors(agent, kind)).connection;
+  }
+
+  async resolveWithAncestors(
+    agent: Pick<AgentRow, "id" | "scopeId">,
+    kind: string,
+  ) {
+    const { resolved, ancestors } = await this.#resolveAll(agent);
+    return { connection: resolved.get(kind), ancestors };
   }
 
   async kindsFor(agent: Pick<AgentRow, "id" | "scopeId">): Promise<string[]> {
-    return [...(await this.#resolveAll(agent)).keys()].filter(
-      (kind) => this.kind(kind) !== undefined,
-    );
+    const { resolved } = await this.#resolveAll(agent);
+    return [...resolved.keys()].filter((kind) => this.kind(kind) !== undefined);
   }
 
   async credential(
@@ -1501,9 +1508,7 @@ export class IntegrationService {
     });
   }
 
-  async #resolveAll(
-    agent: Pick<AgentRow, "id" | "scopeId">,
-  ): Promise<Map<string, IntegrationRow>> {
+  async #resolveAll(agent: Pick<AgentRow, "id" | "scopeId">) {
     const chain = ancestorIds(await this.deps.scopes.list(), agent.scopeId);
     const [own, inherited] = await Promise.all([
       this.deps.database
@@ -1534,7 +1539,7 @@ export class IntegrationService {
         }
       }
     }
-    return resolved;
+    return { resolved, ancestors: chain };
   }
 
   async #resolveForScope(

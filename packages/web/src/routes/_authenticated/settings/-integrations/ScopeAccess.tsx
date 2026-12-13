@@ -2,12 +2,12 @@ import { Trans, useLingui } from "@lingui/react/macro";
 import { isDefinedError } from "@orpc/client";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { PencilIcon } from "lucide-react";
-import { useId, useState } from "react";
+import { MinusIcon, PlusIcon } from "lucide-react";
+import { useState } from "react";
 
 import { TableFooter } from "@/components/page/DataTable";
 import { Fact, Facts } from "@/components/page/Facts";
-import { FormDialog } from "@/components/page/FormDialog";
+import { ConfirmDialog, FormDialog } from "@/components/page/FormDialog";
 import { clampPage } from "@/components/page/listSearch";
 import {
   EmptyState,
@@ -18,13 +18,12 @@ import { ListSearch } from "@/components/page/ListToolbar";
 import { Section } from "@/components/page/Section";
 import { ScopeLink } from "@/components/scope/ScopeLink";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
-import { Field, FieldLabel } from "@/components/ui/field";
 import type { IntegrationDto } from "@/definitions/integration.defn";
 import type { ScopeDto } from "@/definitions/scope.defn";
 import { orpc } from "@/lib/orpc";
 import { scopeTree } from "@/lib/scopeTree";
 
+import { commandGrantSources, scopeLineageReader } from "./commandGrantSources";
 import { effectiveConnectionScopes } from "./effectiveConnectionScopes";
 
 const pageSize = 10;
@@ -69,6 +68,51 @@ function NativeAccess({
   );
 }
 
+function GrantSources({
+  scope,
+  sources,
+  effective,
+  descendantTarget,
+}: {
+  scope: ScopeDto;
+  sources: readonly ScopeDto[];
+  effective: boolean;
+  descendantTarget: boolean;
+}) {
+  const direct = sources.some((source) => source.id === scope.id);
+  const ancestors = sources.filter((source) => source.id !== scope.id);
+  if (!effective && !descendantTarget && direct)
+    return <Trans>Inactive grant</Trans>;
+  if (sources.length === 0 || (!effective && !descendantTarget))
+    return <Trans>Not granted</Trans>;
+  return (
+    <>
+      {direct ? (
+        <p>
+          {effective ? (
+            <Trans>Granted directly</Trans>
+          ) : (
+            <Trans>Direct grant for descendants</Trans>
+          )}
+        </p>
+      ) : null}
+      {ancestors.map((source) => (
+        <p key={source.id}>
+          {effective ? (
+            <Trans>
+              Inherited from <ScopeLink scope={source} />
+            </Trans>
+          ) : (
+            <Trans>
+              Descendants inherit from <ScopeLink scope={source} />
+            </Trans>
+          )}
+        </p>
+      ))}
+    </>
+  );
+}
+
 export function ScopeAccess({
   integration,
   integrations,
@@ -81,6 +125,7 @@ export function ScopeAccess({
   const { t } = useLingui();
   const [editing, setEditing] = useState<{
     scope: ScopeDto;
+    inheritedOnly: boolean;
     integration: IntegrationDto;
   }>();
   const [conflict, setConflict] = useState(false);
@@ -99,17 +144,40 @@ export function ScopeAccess({
       .filter((agent) => agent.archivedAt === null)
       .map((agent) => [agent.id, agent.scopeId]),
   );
+  const overridesByScope = new Map<string, Agent[]>();
+  let agentChain: string[] = [];
+  const lineage = scopeLineageReader(scopes);
+  for (const item of overrides) {
+    if (!item.agent) continue;
+    const current = agentScopes.get(item.agent.id);
+    if (!current) continue;
+    const chain = lineage(current);
+    const ownerIndex = chain.indexOf(item.scopeId);
+    if (ownerIndex < 0) continue;
+    const agentsHere = overridesByScope.get(current) ?? [];
+    agentsHere.push(item.agent);
+    overridesByScope.set(current, agentsHere);
+    if (item.id === integration.id) agentChain = chain.slice(0, ownerIndex + 1);
+  }
+  const agentTargets = new Set(agentChain);
   const effective = new Set(
     integration.agent
-      ? [agentScopes.get(integration.agent.id)]
+      ? agentChain.slice(0, 1)
       : effectiveConnectionScopes(integration, integrations, scopes).map(
           (scope) => scope.id,
         ),
   );
   const granted = new Set(integration.commandScopeIds);
-  const available = scopeTree(scopes)
+  const tree = scopeTree(scopes);
+  const sourceMap = commandGrantSources(tree, granted);
+  const available = tree
     .map((node) => node.scope)
-    .filter((scope) => effective.has(scope.id) || granted.has(scope.id));
+    .filter(
+      (scope) =>
+        effective.has(scope.id) ||
+        granted.has(scope.id) ||
+        agentTargets.has(scope.id),
+    );
   const filtered = available.filter((scope) =>
     scope.name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()),
   );
@@ -166,18 +234,16 @@ export function ScopeAccess({
                 .slice((current - 1) * pageSize, current * pageSize)
                 .map((scope) => {
                   const scopeName = scope.name;
+                  const sources = sourceMap.get(scope.id) ?? [];
+                  const direct = granted.has(scope.id);
+                  const inheritedOnly = sources.length > 0 && !direct;
                   const exceptions = integration.agent
                     ? []
-                    : overrides.flatMap((item) =>
-                        item.agent &&
-                        agentScopes.get(item.agent.id) === scope.id
-                          ? [item.agent]
-                          : [],
-                      );
+                    : (overridesByScope.get(scope.id) ?? []);
                   return (
                     <li
                       key={scope.id}
-                      className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 py-3 text-sm"
+                      className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] items-center gap-3 py-3 text-sm"
                     >
                       <div className="min-w-0 space-y-0.5">
                         <ScopeLink scope={scope} className="font-medium" />
@@ -200,31 +266,40 @@ export function ScopeAccess({
                         ))}
                       </div>
                       {supported ? (
-                        <div className="flex items-center gap-1">
-                          <div className="text-end">
+                        <div className="flex min-w-0 items-center justify-end gap-1">
+                          <div className="min-w-0 text-end [overflow-wrap:anywhere]">
                             <p className="text-xs text-muted-foreground">
                               <Trans>Command access</Trans>
                             </p>
-                            {granted.has(scope.id) ? (
-                              effective.has(scope.id) ? (
-                                <Trans>Granted directly</Trans>
-                              ) : (
-                                <Trans>Inactive grant</Trans>
-                              )
-                            ) : (
-                              <Trans>Not granted</Trans>
-                            )}
+                            <GrantSources
+                              scope={scope}
+                              sources={sources}
+                              effective={effective.has(scope.id)}
+                              descendantTarget={agentTargets.has(scope.id)}
+                            />
                           </div>
                           <Button
                             variant="ghost"
                             size="icon-sm"
-                            aria-label={t`Edit command access for ${scopeName}`}
+                            aria-label={
+                              direct
+                                ? t`Revoke direct grant for ${scopeName}`
+                                : t`Add direct grant for ${scopeName}`
+                            }
                             onClick={() => {
                               setConflict(false);
-                              setEditing({ scope, integration });
+                              setEditing({
+                                scope,
+                                inheritedOnly,
+                                integration,
+                              });
                             }}
                           >
-                            <PencilIcon aria-hidden />
+                            {direct ? (
+                              <MinusIcon aria-hidden />
+                            ) : (
+                              <PlusIcon aria-hidden />
+                            )}
                           </Button>
                         </div>
                       ) : null}
@@ -246,8 +321,11 @@ export function ScopeAccess({
               key={editing.scope.id}
               integration={editing.integration}
               scope={editing.scope}
-              owner={owner}
-              effective={effective.has(editing.scope.id)}
+              inheritedOnly={editing.inheritedOnly}
+              eligible={
+                effective.has(editing.scope.id) ||
+                agentTargets.has(editing.scope.id)
+              }
               onConflict={() => {
                 setConflict(true);
                 setEditing(undefined);
@@ -266,21 +344,19 @@ export function ScopeAccess({
 function CommandDialog({
   integration,
   scope,
-  owner,
-  effective,
+  eligible,
+  inheritedOnly,
   onConflict,
   onClose,
 }: {
   integration: IntegrationDto;
   scope: ScopeDto;
-  owner: ScopeDto | undefined;
-  effective: boolean;
+  eligible: boolean;
+  inheritedOnly: boolean;
   onConflict: () => void;
   onClose: () => void;
 }) {
-  const initiallyGranted = integration.commandScopeIds.includes(scope.id);
-  const [enabled, setEnabled] = useState(initiallyGranted);
-  const id = useId();
+  const revoke = integration.commandScopeIds.includes(scope.id);
   const client = useQueryClient();
   const update = useMutation(
     orpc.integrations.update.mutationOptions({
@@ -300,62 +376,76 @@ function CommandDialog({
       },
     }),
   );
+  const close = () => {
+    if (!update.isPending) onClose();
+  };
+  const save = () => {
+    if (!revoke && !eligible) {
+      onConflict();
+      return;
+    }
+    update.mutate({
+      integrationId: integration.id,
+      expectedCommandScopeIds: integration.commandScopeIds,
+      commandScopeIds: revoke
+        ? integration.commandScopeIds.filter((id) => id !== scope.id)
+        : [...integration.commandScopeIds, scope.id],
+    });
+  };
+  const error = update.isError ? (
+    <Trans>Command access could not be saved. Try again.</Trans>
+  ) : undefined;
+  if (revoke) {
+    const connectionName = integration.name;
+    const scopeName = scope.name;
+    return (
+      <ConfirmDialog
+        title={
+          <Trans>
+            Revoke the {connectionName} grant at {scopeName}?
+          </Trans>
+        }
+        description={
+          <Trans>
+            This removes the direct grant for this scope and its descendants
+            using this connection. Access from other grants remains.
+          </Trans>
+        }
+        confirmLabel={<Trans>Revoke direct grant</Trans>}
+        onConfirm={save}
+        onClose={close}
+        isPending={update.isPending}
+        error={error}
+      />
+    );
+  }
   return (
     <FormDialog
-      title={<Trans>Edit command access</Trans>}
-      submitLabel={<Trans>Save access</Trans>}
+      title={<Trans>Grant direct command access?</Trans>}
+      submitLabel={<Trans>Grant direct access</Trans>}
       isPending={update.isPending}
-      onClose={() => {
-        if (!update.isPending) onClose();
-      }}
-      onSubmit={() => {
-        if (initiallyGranted === enabled) {
-          onClose();
-          return;
-        }
-        if (enabled && !effective) {
-          onConflict();
-          return;
-        }
-        update.mutate({
-          integrationId: integration.id,
-          expectedCommandScopeIds: integration.commandScopeIds,
-          commandScopeIds: enabled
-            ? [...integration.commandScopeIds, scope.id]
-            : integration.commandScopeIds.filter((id) => id !== scope.id),
-        });
-      }}
-      error={
-        update.isError ? (
-          <Trans>Command access could not be saved. Try again.</Trans>
-        ) : undefined
-      }
+      onClose={close}
+      onSubmit={save}
+      error={error}
     >
       <Facts className="max-sm:grid-cols-1">
         <Fact label={<Trans>Connection</Trans>}>{integration.name}</Fact>
         <Fact label={<Trans>Scope</Trans>}>{scope.name}</Fact>
       </Facts>
-      <div className="space-y-1 border-t pt-3">
-        <p className="text-sm font-medium">
-          <Trans>Native tools</Trans>
+      <p className="text-sm">
+        <Trans>
+          This grants command access to agents in this scope and its descendants
+          that use this connection.
+        </Trans>
+      </p>
+      {inheritedOnly ? (
+        <p className="text-sm">
+          <Trans>
+            This direct grant remains if the inherited grant is revoked.
+          </Trans>
         </p>
-        <p className="text-xs text-muted-foreground">
-          <NativeAccess {...{ integration, scope, owner, effective }} />
-        </p>
-      </div>
-      <Field orientation="horizontal">
-        <Checkbox
-          id={id}
-          aria-describedby={`${id}-risk`}
-          checked={enabled}
-          disabled={update.isPending}
-          onCheckedChange={setEnabled}
-        />
-        <FieldLabel htmlFor={id}>
-          <Trans>Allow command access</Trans>
-        </FieldLabel>
-      </Field>
-      <p id={`${id}-risk`} className="text-sm text-muted-foreground">
+      ) : null}
+      <p className="text-sm text-muted-foreground">
         {integration.kind === "github" ? (
           <Trans>
             Commands can use any permission on the issued GitHub token. A

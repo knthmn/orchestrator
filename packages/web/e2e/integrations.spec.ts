@@ -10,15 +10,16 @@ test("opens a named connection on its own page and keeps entered credentials wri
   page,
 }) => {
   const scope = `Connections ${uniqueSuffix()}`;
+  const child = `Build ${uniqueSuffix()}`;
   const name = `Release ${uniqueSuffix()}`;
   await signIn(page, "connections", "scopes/organization");
-  await page.getByRole("button", { name: "Add scope", exact: true }).click();
   const dialog = page.getByRole("dialog");
-  await dialog.getByLabel("Name", { exact: true }).fill(scope);
-  await dialog.getByRole("button", { name: "Create scope" }).click();
-  await expect(
-    page.getByRole("heading", { name: scope, level: 1 }),
-  ).toBeVisible();
+  for (const name of [scope, child]) {
+    await page.getByRole("button", { name: "Add scope", exact: true }).click();
+    await dialog.getByLabel("Name", { exact: true }).fill(name);
+    await dialog.getByRole("button", { name: "Create scope" }).click();
+    await expect(page.getByRole("heading", { name, level: 1 })).toBeVisible();
+  }
   await page.goto("/settings/integrations");
   await page.getByRole("button", { name: "New integration" }).click();
   await chooseOption(
@@ -28,7 +29,7 @@ test("opens a named connection on its own page and keeps entered credentials wri
   );
   await dialog.getByLabel("Connection name").fill(name);
   await dialog.getByLabel("Owner scope").click();
-  await page.getByRole("option", { name: new RegExp(scope) }).click();
+  await page.getByRole("option", { name: new RegExp(`^${scope}`) }).click();
   await chooseOption(
     page,
     dialog.getByLabel("Authentication"),
@@ -53,16 +54,50 @@ test("opens a named connection on its own page and keeps entered credentials wri
   await expect(
     page.getByRole("heading", { name: "Scope access" }),
   ).toBeVisible();
-  await page
-    .getByRole("button", { name: `Edit command access for ${scope}` })
-    .click();
+  const access = page.getByRole("region", { name: "Scope access" });
+  const add = (scopeName: string) =>
+    access.getByRole("button", {
+      name: `Add direct grant for ${scopeName}`,
+      exact: true,
+    });
+  const remove = (scopeName: string) =>
+    access.getByRole("button", {
+      name: `Revoke direct grant for ${scopeName}`,
+      exact: true,
+    });
+  const childRow = access
+    .getByRole("listitem")
+    .filter({ has: page.getByRole("link", { name: child, exact: true }) });
+  const grant = dialog.getByRole("button", {
+    name: "Grant direct access",
+    exact: true,
+  });
+  await add(scope).click();
   await expect(dialog.getByText(/print it into the transcript/)).toBeVisible();
-  await dialog.getByRole("checkbox", { name: "Allow command access" }).check();
-  await dialog.getByRole("button", { name: "Save access" }).click();
-  await expect(dialog).toBeHidden();
-  await expect(
-    page.getByRole("region", { name: "Scope access" }),
-  ).toContainText("Granted directly");
+  await expect(dialog.getByText(/descendants.*this connection/i)).toBeVisible();
+  await grant.click();
+  await expect(childRow).toContainText(`Inherited from ${scope}`);
+  await expect(childRow).not.toContainText("Granted directly");
+  await expect(remove(child)).toHaveCount(0);
+  await add(child).click();
+  await grant.click();
+  await expect(childRow).toContainText("Granted directly");
+  await expect(childRow).toContainText(`Inherited from ${scope}`);
+  await remove(scope).click();
+  const confirm = page.getByRole("alertdialog");
+  await expect(confirm).toContainText(scope);
+  await expect(confirm).toContainText(name);
+  await expect(confirm).toContainText(/descendants.*this connection/i);
+  await expect(confirm.getByText(/print it into the transcript/)).toHaveCount(
+    0,
+  );
+  await confirm
+    .getByRole("button", { name: "Revoke direct grant", exact: true })
+    .click();
+  await expect(confirm).toBeHidden();
+  await expect(add(scope)).toBeVisible();
+  await expect(childRow).toContainText("Granted directly");
+  await expect(childRow).not.toContainText(`Inherited from ${scope}`);
   await page
     .getByRole("button", { name: "Edit connection", exact: true })
     .click();

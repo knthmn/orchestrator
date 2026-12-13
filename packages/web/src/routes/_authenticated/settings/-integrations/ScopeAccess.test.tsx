@@ -10,6 +10,7 @@ import { ComponentTestingProvider } from "@/components/testUtils";
 import type { IntegrationDto } from "@/definitions/integration.defn";
 import type { ScopeDto } from "@/definitions/scope.defn";
 
+import { scopeLineageReader } from "./commandGrantSources";
 import { effectiveConnectionScopes } from "./effectiveConnectionScopes";
 
 const fake = vi.hoisted(() => ({
@@ -107,6 +108,7 @@ function mount(integration: IntegrationDto, rows: IntegrationDto[]) {
       view.rerender(body(connection));
     },
     queryClient,
+    unmount: view.unmount,
   };
 }
 beforeEach(() => {
@@ -137,28 +139,135 @@ describe("Scope access", () => {
       [],
     );
   });
-  it("keeps grants exact and presents the token risk before saving a child scope", async () => {
+  it("shows inherited access and presents subtree impact before adding a direct grant", async () => {
     const user = userEvent.setup();
-    mount(project, integrations);
+    mount({ ...project, commandScopeIds: [] }, integrations);
     const edit = await screen.findByRole("button", {
-      name: "Edit command access for Docs",
+      name: "Add direct grant for Docs",
     });
     const row = edit.closest("li");
     expect(row).toHaveTextContent("Native tools inherited from Platform");
     expect(row).toHaveTextContent("Builder uses an agent-specific connection.");
     expect(row).toHaveTextContent("Not granted");
     expect(
-      screen.queryByRole("button", { name: "Edit command access for Build" }),
+      screen.queryByRole("button", { name: "Add direct grant for Build" }),
     ).not.toBeInTheDocument();
     await user.click(edit);
     const dialog = within(screen.getByRole("dialog"));
-    expect(dialog.getByRole("checkbox")).not.toBeChecked();
+    expect(dialog.queryByRole("checkbox")).not.toBeInTheDocument();
+    expect(
+      dialog.getByText(
+        /this scope and its descendants that use this connection/,
+      ),
+    ).toBeVisible();
     expect(
       dialog.getByText(/A command can copy it or print it into the transcript/),
     ).toBeVisible();
-    await user.click(dialog.getByRole("checkbox"));
     expect(fake.integrations.update).not.toHaveBeenCalled();
-    await user.click(dialog.getByRole("button", { name: "Save access" }));
+    await user.click(
+      dialog.getByRole("button", { name: "Grant direct access" }),
+    );
+    await waitFor(() => {
+      expect(fake.integrations.update.mock.calls[0]?.[0]).toEqual({
+        integrationId: "parent",
+        expectedCommandScopeIds: [],
+        commandScopeIds: ["Docs"],
+      });
+    });
+  });
+  it("shows an agent override only in the current scope of its agent", async () => {
+    mount({ ...agentOnly, commandScopeIds: ["Platform"] }, integrations);
+    const agentRow = (
+      await screen.findByRole("link", { name: "Docs" })
+    ).closest("li");
+    expect(
+      screen.queryByRole("button", { name: "Revoke direct grant for Docs" }),
+    ).not.toBeInTheDocument();
+    expect(agentRow).toHaveTextContent("Native tools only for Builder");
+    expect(agentRow).toHaveTextContent("Inherited from Platform");
+    expect(
+      screen
+        .getByRole("button", { name: "Revoke direct grant for Platform" })
+        .closest("li"),
+    ).toHaveTextContent("Direct grant for descendants");
+    expect(
+      screen.queryByRole("button", { name: "Add direct grant for Root" }),
+    ).not.toBeInTheDocument();
+  });
+  it("ignores an agent override after its agent moves outside the owner subtree", async () => {
+    fake.agents.list.mockResolvedValue({
+      agents: [{ id: "agent", scopeId: "Design", archivedAt: null }],
+    });
+    const stale = { ...agentOnly, commandScopeIds: ["Platform"] };
+    const fallback = {
+      ...project,
+      scopeId: "Root",
+      id: "fallback",
+      commandScopeIds: ["Root"],
+    };
+    const first = mount(stale, [fallback, stale]);
+    expect(
+      (
+        await screen.findByRole("button", {
+          name: "Revoke direct grant for Platform",
+        })
+      ).closest("li"),
+    ).toHaveTextContent("Inactive grant");
+    expect(
+      screen.queryByRole("link", { name: "Design" }),
+    ).not.toBeInTheDocument();
+    first.unmount();
+    mount(fallback, [fallback, stale]);
+    const row = (await screen.findByRole("link", { name: "Design" })).closest(
+      "li",
+    );
+    expect(row).toHaveTextContent("Native tools inherited from Root");
+    expect(row).toHaveTextContent("Inherited from Root");
+    expect(row).not.toHaveTextContent("agent-specific");
+  });
+  it("shows both grant sources and preserves the ancestor when revoking the direct grant", async () => {
+    const user = userEvent.setup();
+    const both = { ...project, commandScopeIds: ["Platform", "Docs"] };
+    const { refresh } = mount(both, [both]);
+    const button = screen.getByRole("button", {
+      name: "Revoke direct grant for Docs",
+    });
+    expect(button.closest("li")).toHaveTextContent("Granted directly");
+    expect(button.closest("li")).toHaveTextContent("Inherited from Platform");
+    await user.click(button);
+    expect(screen.getByText(/Access from other grants remains/)).toBeVisible();
+    expect(screen.queryByText(/copy it or print it/)).not.toBeInTheDocument();
+    await user.click(
+      screen.getByRole("button", { name: "Revoke direct grant" }),
+    );
+    await waitFor(() => {
+      expect(fake.integrations.update.mock.calls[0]?.[0]).toEqual({
+        integrationId: "parent",
+        expectedCommandScopeIds: ["Platform", "Docs"],
+        commandScopeIds: ["Platform"],
+      });
+    });
+    refresh(project);
+    const inherited = screen.getByRole("link", { name: "Docs" }).closest("li");
+    expect(inherited).not.toHaveTextContent("Granted directly");
+    expect(inherited).toHaveTextContent("Inherited from Platform");
+    expect(
+      screen.queryByRole("button", { name: "Revoke direct grant for Docs" }),
+    ).not.toBeInTheDocument();
+  });
+  it("adds a child grant under an existing parent grant, then revokes the parent without changing the child", async () => {
+    const user = userEvent.setup();
+    const { refresh } = mount(project, [project]);
+    const child = screen.getByRole("button", {
+      name: "Add direct grant for Docs",
+    });
+    expect(child.closest("li")).toHaveTextContent("Inherited from Platform");
+    await user.click(child);
+    const grant = within(screen.getByRole("dialog"));
+    expect(grant.getByText(/direct grant remains/)).toBeVisible();
+    await user.click(
+      grant.getByRole("button", { name: "Grant direct access" }),
+    );
     await waitFor(() => {
       expect(fake.integrations.update.mock.calls[0]?.[0]).toEqual({
         integrationId: "parent",
@@ -166,36 +275,71 @@ describe("Scope access", () => {
         commandScopeIds: ["Platform", "Docs"],
       });
     });
-  });
-  it("shows an agent override only in the current scope of its agent", async () => {
-    mount(agentOnly, integrations);
-    expect(
-      await screen.findByRole("button", {
-        name: "Edit command access for Docs",
-      }),
-    ).toBeVisible();
-    expect(screen.getByRole("listitem")).toHaveTextContent(
-      "Native tools only for Builder",
+    refresh({ ...project, commandScopeIds: ["Platform", "Docs"] });
+    const both = screen
+      .getByRole("button", { name: "Revoke direct grant for Docs" })
+      .closest("li");
+    expect(both).toHaveTextContent("Granted directly");
+    expect(both).toHaveTextContent("Inherited from Platform");
+    await user.click(
+      screen.getByRole("button", { name: "Revoke direct grant for Platform" }),
     );
-    expect(
-      screen.queryByRole("button", {
-        name: "Edit command access for Platform",
+    const revoke = within(
+      screen.getByRole("alertdialog", {
+        name: "Revoke the Release engineering grant at Platform?",
       }),
-    ).not.toBeInTheDocument();
+    );
+    expect(revoke.getByText(/Access from other grants remains/)).toBeVisible();
+    await user.click(
+      revoke.getByRole("button", { name: "Revoke direct grant" }),
+    );
+    await waitFor(() => {
+      expect(fake.integrations.update.mock.calls[1]?.[0]).toEqual({
+        integrationId: "parent",
+        expectedCommandScopeIds: ["Platform", "Docs"],
+        commandScopeIds: ["Docs"],
+      });
+    });
+    refresh({ ...project, commandScopeIds: ["Docs"] });
+    const remaining = screen
+      .getByRole("button", { name: "Revoke direct grant for Docs" })
+      .closest("li");
+    expect(remaining).toHaveTextContent("Granted directly");
+    expect(remaining).not.toHaveTextContent("Inherited from Platform");
+  });
+  it("stops lineage traversal at cycles and missing scopes", () => {
+    const lineage = scopeLineageReader([
+      { id: "a", parentId: "b" },
+      { id: "b", parentId: "a" },
+      { id: "c", parentId: "missing" },
+    ]);
+    expect(lineage("a")).toEqual(["a", "b"]);
+    expect(lineage("c")).toEqual(["c"]);
+    expect(lineage("missing")).toEqual([]);
+  });
+  it("does not inherit another connection's grant, even for the same provider", () => {
+    mount(build, [build, project]);
+    expect(
+      screen
+        .getByRole("button", { name: "Add direct grant for Deploy" })
+        .closest("li"),
+    ).toHaveTextContent("Not granted");
   });
   it("can revoke a stored grant that a nearer connection has made inactive", async () => {
     const user = userEvent.setup();
     const stale = { ...project, commandScopeIds: ["Build", "Platform"] };
     mount(stale, [stale, build]);
     const edit = screen.getByRole("button", {
-      name: "Edit command access for Build",
+      name: "Revoke direct grant for Build",
     });
     expect(edit.closest("li")).toHaveTextContent("Inactive grant");
     await user.click(edit);
-    const checkbox = screen.getByRole("checkbox");
-    expect(checkbox).toBeChecked();
-    await user.click(checkbox);
-    await user.click(screen.getByRole("button", { name: "Save access" }));
+    expect(
+      screen.getByText(/this scope and its descendants using this connection/),
+    ).toBeVisible();
+    await user.click(
+      screen.getByRole("button", { name: "Revoke direct grant" }),
+    );
     await waitFor(() => {
       expect(fake.integrations.update.mock.calls[0]?.[0]).toEqual({
         integrationId: "parent",
@@ -206,32 +350,37 @@ describe("Scope access", () => {
   });
   it("cannot silently restore a concurrent revocation and requires reopening after a conflict", async () => {
     const user = userEvent.setup();
-    const { refresh, queryClient } = mount(project, [project]);
+    const { refresh, queryClient } = mount(
+      { ...project, commandScopeIds: ["Build"] },
+      [project],
+    );
     const invalidate = vi.spyOn(queryClient, "invalidateQueries");
     const open = () =>
       user.click(
-        screen.getByRole("button", { name: "Edit command access for Docs" }),
+        screen.getByRole("button", { name: "Add direct grant for Docs" }),
       );
     await open();
-    await user.click(screen.getByRole("checkbox"));
     refresh({ ...project, commandScopeIds: [] });
     fake.integrations.update.mockRejectedValueOnce(
       new ORPCError("INTEGRATION_CHANGED", { defined: true, status: 409 }),
     );
-    await user.click(screen.getByRole("button", { name: "Save access" }));
+    await user.click(
+      screen.getByRole("button", { name: "Grant direct access" }),
+    );
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Access changed",
     );
     expect(invalidate).toHaveBeenCalled();
     expect(fake.integrations.update.mock.calls[0]?.[0]).toEqual({
       integrationId: "parent",
-      expectedCommandScopeIds: ["Platform"],
-      commandScopeIds: ["Platform", "Docs"],
+      expectedCommandScopeIds: ["Build"],
+      commandScopeIds: ["Build", "Docs"],
     });
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     await open();
-    await user.click(screen.getByRole("checkbox"));
-    await user.click(screen.getByRole("button", { name: "Save access" }));
+    await user.click(
+      screen.getByRole("button", { name: "Grant direct access" }),
+    );
     await waitFor(() => {
       expect(fake.integrations.update.mock.calls[1]?.[0]).toEqual({
         integrationId: "parent",

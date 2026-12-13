@@ -3,7 +3,7 @@ import {
   type Context,
 } from "@earendil-works/chord/context";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { err, ok, type Result } from "neverthrow";
 
 import type { Cradle } from "@/server/cradle";
@@ -60,7 +60,8 @@ export async function runIntegrationCommand(
     if (!agentId) return;
     const agent = await deps.agents.get(agentId);
     if (agent.isErr() || agent.value.archivedAt !== null) return;
-    const connection = await deps.integrations.resolve(agent.value, kind);
+    const { connection, ancestors } =
+      await deps.integrations.resolveWithAncestors(agent.value, kind);
     scopeId = agent.value.scopeId;
     connectionId = connection?.id;
     if (!connection) return;
@@ -69,10 +70,11 @@ export async function runIntegrationCommand(
       .from(integrationCommandGrantTable)
       .where(
         and(
-          eq(integrationCommandGrantTable.scopeId, scopeId),
+          inArray(integrationCommandGrantTable.scopeId, ancestors),
           eq(integrationCommandGrantTable.integrationId, connection.id),
         ),
-      );
+      )
+      .limit(1);
     return { connection, granted: grant !== undefined, scopeId };
   }
   try {
@@ -95,7 +97,7 @@ export async function runIntegrationCommand(
     }
     if (!access.granted || input.connectionId !== connection.id)
       return denied(
-        "Command access requires the effective connection and a grant on your exact scope.",
+        "Command access requires a grant for the effective connection on your scope or one of its ancestors.",
       );
     if (!command || !env)
       return denied("Unsupported command or unavailable machine.");

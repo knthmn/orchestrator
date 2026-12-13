@@ -3,7 +3,7 @@ import process from "node:process";
 
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { ok as executed } from "@earendil-works/pi-durable/env";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { agentTable } from "@/server/database/agent.schema";
@@ -41,12 +41,24 @@ describe("integration commands", () => {
     await Promise.all(processes.splice(0).map((process) => process.close()));
   });
 
-  it("requires a fresh exact-scope grant and the effective ID, even during credential resolution", async () => {
+  it("inherits command grants only for the effective connection and rechecks them before running", async () => {
     const cradle = processCradle();
     await rootDefaultAgent(cradle);
     const root = await cradle.scopes.root();
+    const ancestor = (
+      await cradle.scopes.create({
+        name: "Granted command tree",
+        parentId: root.id,
+      })
+    )._unsafeUnwrap();
+    const parent = (
+      await cradle.scopes.create({
+        name: "Intermediate command scope",
+        parentId: ancestor.id,
+      })
+    )._unsafeUnwrap();
     const child = (
-      await cradle.scopes.create({ name: "Command scope", parentId: root.id })
+      await cradle.scopes.create({ name: "Command scope", parentId: parent.id })
     )._unsafeUnwrap();
     const agent = (
       await cradle.agents.create({
@@ -94,9 +106,29 @@ describe("integration commands", () => {
         env,
         context,
       );
-    await grant(root.id);
+    const inspect = async () =>
+      JSON.parse(
+        (
+          await runIntegrationCommand(
+            cradle,
+            agent.id,
+            "github",
+            {},
+            env,
+            context,
+          )
+        )._unsafeUnwrap(),
+      ) as { connectionId: string; commandAccess: boolean };
+    expect(await inspect()).toMatchObject({
+      connectionId,
+      commandAccess: false,
+    });
     expect((await run()).isErr()).toBe(true);
-    await grant(child.id);
+    await grant(ancestor.id);
+    expect(await inspect()).toMatchObject({
+      connectionId,
+      commandAccess: true,
+    });
     expect((await run(["auth", "token"])).isErr()).toBe(true);
     expect((await run(undefined, randomUUID())).isErr()).toBe(true);
     expect(
@@ -111,20 +143,32 @@ describe("integration commands", () => {
         )
       ).isErr(),
     ).toBe(true);
-    const shadowId = randomUUID();
-    await cradle.database.insert(integrationTable).values({
-      id: shadowId,
-      scopeId: child.id,
-      agentId: agent.id,
-      kind: "github",
-      name: "Nearer connection",
-      authMode: "token",
-    });
-    expect((await run()).isErr()).toBe(true);
-    expect((await run(undefined, shadowId)).isErr()).toBe(true);
-    await cradle.database
-      .delete(integrationTable)
-      .where(eq(integrationTable.id, shadowId));
+    for (const binding of [
+      { scopeId: parent.id },
+      { scopeId: child.id, agentId: agent.id },
+    ]) {
+      const shadowId = randomUUID();
+      await cradle.database.insert(integrationTable).values({
+        id: shadowId,
+        ...binding,
+        kind: "github",
+        name: "Overriding connection",
+        authMode: "token",
+        credentialCiphertext: cradle.secretCipher.encrypt(
+          token,
+          integrationCredentialContext(shadowId),
+        ),
+      });
+      expect((await run()).isErr()).toBe(true);
+      expect((await run(undefined, shadowId)).isErr()).toBe(true);
+      expect(await inspect()).toMatchObject({
+        connectionId: shadowId,
+        commandAccess: false,
+      });
+      await cradle.database
+        .delete(integrationTable)
+        .where(eq(integrationTable.id, shadowId));
+    }
     const sibling = (
       await cradle.scopes.create({
         name: "Other command scope",
@@ -135,6 +179,10 @@ describe("integration commands", () => {
       .update(agentTable)
       .set({ scopeId: sibling.id })
       .where(eq(agentTable.id, agent.id));
+    expect(await inspect()).toMatchObject({
+      connectionId,
+      commandAccess: false,
+    });
     expect((await run()).isErr()).toBe(true);
     await cradle.database
       .update(agentTable)
@@ -169,6 +217,26 @@ describe("integration commands", () => {
     expect((await run()).isErr()).toBe(true);
     expect((await run()).isErr()).toBe(true);
     expect(launch).toHaveBeenCalledTimes(1);
+    expect(await inspect()).toMatchObject({
+      connectionId,
+      commandAccess: false,
+    });
+    await grant(parent.id);
+    await grant(child.id);
+    await cradle.database
+      .delete(integrationCommandGrantTable)
+      .where(
+        and(
+          eq(integrationCommandGrantTable.integrationId, connectionId),
+          eq(integrationCommandGrantTable.scopeId, parent.id),
+        ),
+      );
+    expect(await inspect()).toMatchObject({
+      connectionId,
+      commandAccess: true,
+    });
+    expect((await run()).isOk()).toBe(true);
+    expect(launch).toHaveBeenCalledTimes(2);
     credential.mockRestore();
   });
 

@@ -67,7 +67,7 @@ export function createIntegrationExtensions(
 function commandTool(deps: Deps, kind: "github" | "notion") {
   return defineTool({
     name: `${kind}_command`,
-    description: `Call without parameters to discover the effective connection. To run in your machine, provide its connectionId and client args. A separate exact-scope command grant is required. ${kind === "github" ? "Supply owner/repo as repository. Supports release list, repo view, issue/pr list or view NUMBER, and api repos/OWNER/REPO/... with -X METHOD and -f key=value. App-backed api calls require permission matching the endpoint and method, e.g. contents:read for releases or issues:write for creating issues." : 'Supports pages get PAGE_ID and api v1/... with -X METHOD and -d inline JSON. Example: ["api","v1/search","-X","POST","-d","{}"].'}`,
+    description: `Call without parameters to discover the effective connection. To run in your machine, provide its connectionId and client args. Command access must be granted for that connection on your scope or one of its ancestors. Grants for a different connection do not apply. ${kind === "github" ? "Supply owner/repo as repository. Supports release list, repo view, issue/pr list or view NUMBER, and api repos/OWNER/REPO/... with -X METHOD and -f key=value. App-backed api calls require permission matching the endpoint and method, e.g. contents:read for releases or issues:write for creating issues." : 'Supports pages get PAGE_ID and api v1/... with -X METHOD and -d inline JSON. Example: ["api","v1/search","-X","POST","-d","{}"].'}`,
     parameters: Type.Object(
       {
         connectionId: Type.Optional(Type.String({ format: "uuid" })),
