@@ -1,6 +1,8 @@
 import * as z from "zod";
 
 import {
+  AgentTag,
+  AgentTagCountDto,
   AgentCreateInput,
   AgentDto,
   AgentListDto,
@@ -27,6 +29,35 @@ const agentErrors = {
 };
 
 export const agentsRouter = {
+  listTags: authenticatedProcedure
+    .output(z.array(AgentTagCountDto))
+    .handler(({ context }) => context.cradle.agents.listTags()),
+  renameTag: authenticatedProcedure
+    .errors({ TAG_MERGE_REQUIRED: { status: 409 } })
+    .input(
+      z.object({
+        from: AgentTag,
+        to: AgentTag,
+        allowMerge: z.boolean().optional(),
+      }),
+    )
+    .output(z.void())
+    .handler(async ({ context, input, errors }) => {
+      unwrapOrThrowORPC(
+        await context.cradle.agents.renameTag(
+          input.from,
+          input.to,
+          input.allowMerge,
+        ),
+        errors,
+      );
+    }),
+  deleteTag: authenticatedProcedure
+    .input(z.object({ tag: AgentTag }))
+    .output(z.void())
+    .handler(({ context, input }) =>
+      context.cradle.agents.deleteTag(input.tag),
+    ),
   list: authenticatedProcedure
     .output(AgentListDto)
     .handler(async ({ context }) => {

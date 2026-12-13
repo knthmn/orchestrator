@@ -8,6 +8,7 @@ import { useRef } from "react";
 import { ChatScroller } from "@/components/agent-chat/ChatScroller";
 import { chatMessages, windowOffset } from "@/components/agent-chat/chatState";
 import { ChatStatus } from "@/components/agent-chat/ChatStatus";
+import { SubagentUsageLine } from "@/components/agent-chat/SubagentUsage";
 import { useLeveledRows } from "@/components/agent-chat/useLeveledRows";
 import { useViewLevel } from "@/components/agent-chat/useViewLevel";
 import { ViewLevelSwitch } from "@/components/agent-chat/ViewLevelControls";
@@ -25,7 +26,10 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
-import type { SubagentDto } from "@/definitions/subagent.defn";
+import type {
+  SubagentDto,
+  SubagentUsageDto,
+} from "@/definitions/subagent.defn";
 import { usePoolNames } from "@/hooks/usePoolNames";
 import { useSubagentChat } from "@/hooks/useSubagentChat";
 import { orpc } from "@/lib/orpc";
@@ -105,15 +109,20 @@ export function SubagentList({
   agentName,
   subagents,
   selected,
+  usage,
   onNavigate,
 }: {
   agentName: string;
   subagents: SubagentDto[];
+  usage?: SubagentUsageDto | undefined;
   selected: number | undefined;
   onNavigate?: (() => void) | undefined;
 }) {
   const { t } = useLingui();
   const { poolName } = usePoolNames();
+  const usageById = new Map(
+    usage?.subagents.map((row) => [row.conversationId, row]),
+  );
   return (
     <ul className="flex flex-col gap-1" aria-label={t`Subagents`}>
       {subagentRows(subagents).map(({ subagent, depth, parent }) => {
@@ -180,6 +189,13 @@ export function SubagentList({
               </span>
               <RelativeTime date={new Date(subagent.spawnedAt)} />
             </div>
+            {usage === undefined ? null : (
+              <div className="px-3 pb-2.5">
+                <SubagentUsageLine
+                  usage={usageById.get(subagent.conversationId)}
+                />
+              </div>
+            )}
           </li>
         );
       })}

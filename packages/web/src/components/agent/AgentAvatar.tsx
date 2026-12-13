@@ -30,11 +30,11 @@ import {
   WrenchIcon,
 } from "lucide-react";
 
-import type { AgentIcon } from "@/definitions/agent.defn";
+import type { AgentKind } from "@/definitions/agent.defn";
 import type { ScopeColor } from "@/definitions/scope.defn";
 import { orpc } from "@/lib/orpc";
 
-const AGENT_ICON_COMPONENTS: Record<AgentIcon, LucideIcon> = {
+const AGENT_ICON_COMPONENTS: Record<AgentKind, LucideIcon> = {
   lead: CompassIcon,
   coordinate: NetworkIcon,
   plan: ListTodoIcon,
@@ -80,17 +80,17 @@ const SIZES = {
 } as const;
 
 export function AgentAvatar({
-  icon,
+  kind,
   color,
   size = 24,
   className,
 }: {
-  icon: AgentIcon | undefined;
+  kind: AgentKind | undefined;
   color: ScopeColor | undefined;
   size?: keyof typeof SIZES | undefined;
   className?: string | undefined;
 }) {
-  const Icon = AGENT_ICON_COMPONENTS[icon ?? "general"];
+  const Icon = AGENT_ICON_COMPONENTS[kind ?? "general"];
   return (
     <span
       data-slot="agent-avatar"
@@ -108,7 +108,7 @@ export function AgentAvatar({
 }
 
 function useAgentAvatar(): (agentId: string) => {
-  icon: AgentIcon | undefined;
+  kind: AgentKind | undefined;
   color: ScopeColor | undefined;
 } {
   const agents = useQuery(orpc.agents.list.queryOptions());
@@ -118,7 +118,7 @@ function useAgentAvatar(): (agentId: string) => {
     const scope = scopes.data?.scopes.find(
       (item) => item.id === agent?.scopeId,
     );
-    return { icon: agent?.icon, color: scope?.color };
+    return { kind: agent?.kind, color: scope?.color };
   };
 }
 
@@ -134,7 +134,7 @@ export function AgentAvatarById({
   const look = useAgentAvatar()(agentId);
   return (
     <AgentAvatar
-      icon={look.icon}
+      kind={look.kind}
       color={look.color}
       size={size}
       className={className}

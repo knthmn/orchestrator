@@ -14,6 +14,7 @@ import {
   SubagentHistoryInput,
   SubagentListDto,
   SubagentRef,
+  SubagentUsageDto,
 } from "@/definitions/subagent.defn";
 import {
   authenticatedProcedure,
@@ -89,6 +90,16 @@ export const desksRouter = {
     .handler(async ({ context, input, errors }) =>
       unwrapOrThrowORPC(
         await context.cradle.desks.history(input.agentId, input.before),
+        errors,
+      ),
+    ),
+  subagentUsage: authenticatedProcedure
+    .errors({ AGENT_NOT_FOUND: { status: 404 } })
+    .input(DeskRef)
+    .output(SubagentUsageDto)
+    .handler(async ({ context, input, errors }) =>
+      unwrapOrThrowORPC(
+        await context.cradle.subagentUsage.read(input.agentId),
         errors,
       ),
     ),

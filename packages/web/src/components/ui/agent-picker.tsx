@@ -16,7 +16,7 @@ type AgentLike = Pick<
   AgentDto,
   "id" | "name" | "role" | "scopeId" | "archivedAt"
 > &
-  Partial<Pick<AgentDto, "icon">>;
+  Partial<Pick<AgentDto, "kind">>;
 type ScopeLike = Pick<ScopeDto, "id" | "parentId" | "name"> &
   Partial<Pick<ScopeDto, "color">>;
 
@@ -48,7 +48,7 @@ export function agentOptions(
       group: names.get(agent.scopeId),
       leading: (
         <AgentAvatar
-          icon={agent.icon}
+          kind={agent.kind}
           color={colors.get(agent.scopeId)}
           size={20}
         />

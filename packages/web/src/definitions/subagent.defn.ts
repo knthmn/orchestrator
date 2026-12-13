@@ -42,3 +42,16 @@ export const SubagentHistoryInput = SubagentRef.extend({
   before: z.number().int().positive(),
 });
 export type SubagentHistoryInput = z.infer<typeof SubagentHistoryInput>;
+
+export const SubagentUsageDto = z.object({
+  parentTotalTokens: z.int().nonnegative(),
+  subagents: z.array(
+    z.object({
+      conversationId: z.int().positive(),
+      inputTokens: z.int().nonnegative(),
+      outputTokens: z.int().nonnegative(),
+      share: z.number().min(0).max(1).nullable(),
+    }),
+  ),
+});
+export type SubagentUsageDto = z.infer<typeof SubagentUsageDto>;

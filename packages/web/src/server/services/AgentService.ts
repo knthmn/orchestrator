@@ -3,6 +3,8 @@ import { randomUUID } from "node:crypto";
 import {
   and,
   asc,
+  arrayContains,
+  sql,
   eq,
   inArray,
   isNotNull,
@@ -14,8 +16,10 @@ import { err, ok, type Result } from "neverthrow";
 import {
   AgentId,
   type AgentCreateInput,
-  type AgentChanges,
+  AgentChanges,
+  AgentTags,
   type AgentDto,
+  type AgentTagCountDto,
 } from "@/definitions/agent.defn";
 import type { DeskMessageSender } from "@/definitions/desk.defn";
 import type { ScopeActor } from "@/definitions/scope.defn";
@@ -77,7 +81,7 @@ export function addressCandidates(id: string): string[] {
 const SEED_AGENT = {
   name: "Lead",
   role: "Team lead",
-  icon: "lead",
+  kind: "lead",
   instructions: [
     "You lead a team of AI agents that work for the user.",
     "Plan the work, split it into pieces, and give each piece to the agent that fits it best.",
@@ -107,6 +111,53 @@ export class AgentService {
           : isNull(agentTable.archivedAt),
       )
       .orderBy(asc(agentTable.createdAt));
+  }
+
+  async listTags(): Promise<AgentTagCountDto[]> {
+    return this.deps.database
+      .select({ tag: sql<string>`label`, count: sql<number>`count(*)::int` })
+      .from(agentTable)
+      .crossJoin(sql`unnest(${agentTable.tags}) as label`)
+      .groupBy(sql`label`)
+      .orderBy(sql`label`);
+  }
+
+  async renameTag(
+    from: string,
+    to: string,
+    allowMerge = false,
+  ): Promise<Result<void, { type: "TAG_MERGE_REQUIRED" }>> {
+    if (from === to) return ok(undefined);
+    return this.deps.database.transaction(async (tx) => {
+      if (!allowMerge) {
+        await tx.execute(sql`lock table ${agentTable} in exclusive mode`);
+        const [existing] = await tx
+          .select({ id: agentTable.id })
+          .from(agentTable)
+          .where(arrayContains(agentTable.tags, [to]))
+          .limit(1);
+        if (existing !== undefined)
+          return err({ type: "TAG_MERGE_REQUIRED" as const });
+      }
+      await tx
+        .update(agentTable)
+        .set({
+          tags: sql`case when ${to} = any(${agentTable.tags}) then array_remove(${agentTable.tags}, ${from}) else array_replace(${agentTable.tags}, ${from}, ${to}) end`,
+          updatedAt: new Date(),
+        })
+        .where(arrayContains(agentTable.tags, [from]));
+      return ok(undefined);
+    });
+  }
+
+  async deleteTag(tag: string): Promise<void> {
+    await this.deps.database
+      .update(agentTable)
+      .set({
+        tags: sql`array_remove(${agentTable.tags}, ${tag})`,
+        updatedAt: new Date(),
+      })
+      .where(arrayContains(agentTable.tags, [tag]));
   }
 
   async get(id: string): Promise<Result<AgentRow, AgentError>> {
@@ -239,7 +290,10 @@ export class AgentService {
               address,
               name: input.name,
               role: input.role,
-              ...(input.icon === undefined ? {} : { icon: input.icon }),
+              ...(input.kind === undefined ? {} : { kind: input.kind }),
+              tags: AgentTags.parse(input.tags ?? []),
+              createdByAgentId:
+                options.actor?.kind === "agent" ? options.actor.id : null,
               instructions: input.instructions,
               poolId,
               ...(input.viewLevel === undefined
@@ -306,7 +360,9 @@ export class AgentService {
     const agent = await this.get(id);
     if (agent.isErr()) return agent;
     const values = Object.fromEntries(
-      Object.entries(changes).filter(([, value]) => value !== undefined),
+      Object.entries(AgentChanges.parse(changes)).filter(
+        ([, value]) => value !== undefined,
+      ),
     );
     try {
       const result = await this.deps.database.transaction(async (tx) => {
@@ -564,7 +620,9 @@ export function toAgentDto(row: AgentRow): AgentDto {
     address: row.address,
     name: row.name,
     role: row.role,
-    icon: row.icon,
+    kind: row.kind,
+    tags: row.tags,
+    createdByAgentId: row.createdByAgentId,
     instructions: row.instructions,
     poolId: row.poolId,
     viewLevel: row.viewLevel,

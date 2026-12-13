@@ -207,7 +207,7 @@ export function ScopeDialog({
                     }}
                     className="sr-only"
                   />
-                  <AgentAvatar icon="general" color={option} size={20} />
+                  <AgentAvatar kind="general" color={option} size={20} />
                   {colorLabels[option]}
                 </label>
               ))}

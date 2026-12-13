@@ -2,13 +2,13 @@ import { Combobox } from "@base-ui/react/combobox";
 import { Trans } from "@lingui/react/macro";
 import { CheckIcon, ChevronDownIcon } from "lucide-react";
 
-import { AgentIcon } from "@/definitions/agent.defn";
+import { AgentKind } from "@/definitions/agent.defn";
 import type { ScopeColor } from "@/definitions/scope.defn";
 
 import { AgentAvatar } from "./AgentAvatar";
-import { useAgentIconLabels } from "./agentIconLabels";
+import { useAgentKindLabels } from "./agentKindLabels";
 
-export function AgentIconSelect({
+export function AgentKindSelect({
   id,
   value,
   color,
@@ -16,22 +16,22 @@ export function AgentIconSelect({
   "aria-describedby": ariaDescribedBy,
 }: {
   id?: string | undefined;
-  value: AgentIcon;
+  value: AgentKind;
   color: ScopeColor | undefined;
-  onValueChange: (value: AgentIcon) => void;
+  onValueChange: (value: AgentKind) => void;
   "aria-describedby"?: string | undefined;
 }) {
-  const labels = useAgentIconLabels();
+  const labels = useAgentKindLabels();
   return (
-    <Combobox.Root<AgentIcon>
-      items={AgentIcon.options}
+    <Combobox.Root<AgentKind>
+      items={AgentKind.options}
       value={value}
       autoHighlight
-      itemToStringLabel={(icon) => labels[icon].label}
-      filter={(icon, query) => {
+      itemToStringLabel={(kind) => labels[kind].label}
+      filter={(kind, query) => {
         const needle = query.trim().toLowerCase();
         if (needle === "") return true;
-        const { label, meaning } = labels[icon];
+        const { label, meaning } = labels[kind];
         return `${label} ${meaning}`.toLowerCase().includes(needle);
       }}
       onValueChange={(next) => {
@@ -40,7 +40,7 @@ export function AgentIconSelect({
     >
       <div className="relative flex h-9 w-full items-center rounded-md border border-input bg-transparent shadow-xs focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50">
         <AgentAvatar
-          icon={value}
+          kind={value}
           color={color}
           size={20}
           className="pointer-events-none absolute start-2"
@@ -62,19 +62,19 @@ export function AgentIconSelect({
         <Combobox.Positioner sideOffset={4} className="isolate z-50">
           <Combobox.Popup className="max-h-80 w-(--anchor-width) min-w-72 overflow-y-auto rounded-md bg-popover p-1 text-popover-foreground shadow-md ring-1 ring-foreground/10">
             <Combobox.Empty className="px-2 py-1.5 text-sm text-muted-foreground empty:hidden">
-              <Trans>No icon matches.</Trans>
+              <Trans>No kind matches.</Trans>
             </Combobox.Empty>
             <Combobox.List>
-              {(icon: AgentIcon) => (
+              {(kind: AgentKind) => (
                 <Combobox.Item
-                  key={icon}
-                  value={icon}
+                  key={kind}
+                  value={kind}
                   className="relative flex cursor-default items-center gap-2 rounded-sm py-1.5 ps-2 pe-8 text-sm outline-hidden select-none data-highlighted:bg-accent"
                 >
-                  <AgentAvatar icon={icon} color={color} size={20} />
-                  <span>{labels[icon].label}</span>
+                  <AgentAvatar kind={kind} color={color} size={20} />
+                  <span>{labels[kind].label}</span>
                   <span className="truncate text-muted-foreground">
-                    {labels[icon].meaning}
+                    {labels[kind].meaning}
                   </span>
                   <Combobox.ItemIndicator className="absolute end-2 flex size-4 items-center justify-center">
                     <CheckIcon className="size-4" />

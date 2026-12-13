@@ -244,7 +244,7 @@ function AttentionRow({
       className="min-w-0 space-y-3 py-4"
     >
       <div className="flex items-start gap-3">
-        <AgentAvatar icon={agent?.icon} color={color} size={32} />
+        <AgentAvatar kind={agent?.kind} color={color} size={32} />
         <div className="min-w-0 flex-1">
           <Link
             to="/agents/$agentId"

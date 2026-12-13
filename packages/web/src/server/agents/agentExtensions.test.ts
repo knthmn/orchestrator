@@ -258,8 +258,9 @@ describe("agent tools", () => {
         arguments: {
           name: "Reviewer",
           role: "Reviews code",
-          icon: "review",
+          kind: "review",
           instructions: "Be strict.",
+          tags: [" Review:API ", "review:api"],
         },
       },
     ]);
@@ -287,7 +288,8 @@ describe("agent tools", () => {
         arguments: {
           agent: `#${created.address}`,
           name: "Code Reviewer",
-          icon: "test",
+          kind: "test",
+          tags: ["area:web"],
         },
       },
     ]);
@@ -306,7 +308,9 @@ describe("agent tools", () => {
     expect(created).toMatchObject({
       name: "Reviewer",
       role: "Reviews code",
-      icon: "review",
+      kind: "review",
+      tags: ["review:api"],
+      createdByAgentId: lead.id,
       instructions: "Be strict.",
       poolId: await cradle.modelPools.defaultPoolId(),
     });
@@ -330,7 +334,7 @@ describe("agent tools", () => {
       created.poolId,
     );
 
-    expect((await cradle.agents.get(created.id))._unsafeUnwrap().icon).toBe(
+    expect((await cradle.agents.get(created.id))._unsafeUnwrap().kind).toBe(
       "test",
     );
     await ask(cradle, lead.id, "pause");
@@ -345,7 +349,11 @@ describe("agent tools", () => {
     ).toEqual([]);
     opened.mockRestore();
     const renamed = (await cradle.agents.get(created.id))._unsafeUnwrap();
-    expect(renamed.name).toBe("Archived Reviewer");
+    expect(renamed).toMatchObject({
+      name: "Archived Reviewer",
+      tags: ["area:web"],
+      createdByAgentId: lead.id,
+    });
     expect(renamed.archivedAt).not.toBeNull();
 
     await ask(cradle, lead.id, "resume");
@@ -695,6 +703,35 @@ describe("agent tools", () => {
       "last_turn_ended_at",
     );
     expect(systemText(endpoint.bodies.at(-1))).toContain("send_message");
+  });
+
+  it("lists a tool-created agent's tags and the address of its archived creator", async () => {
+    const cradle = newProcess();
+    const manager = await newAgent(cradle, "Builder");
+    (await cradle.agents.setManagesScope(manager.id, true))._unsafeUnwrap();
+    script.set("create helper", [
+      {
+        name: "create_agent",
+        arguments: {
+          name: "Helper",
+          role: "Reviews",
+          instructions: "",
+          tags: [" Project:Site "],
+        },
+      },
+    ]);
+    await ask(cradle, manager.id, "create helper");
+    const child = await byName(cradle, "Helper");
+    (await cradle.agents.archive(manager.id))._unsafeUnwrap();
+    script.set("list team", [{ name: "list_agents", arguments: {} }]);
+    await ask(cradle, child.id, "list team");
+    expect(JSON.parse(toolResults.at(-1) ?? "[]")).toContainEqual(
+      expect.objectContaining({
+        address: `#${child.address}`,
+        tags: ["project:site"],
+        created_by: `#${manager.address}`,
+      }),
+    );
   });
 
   it("offers the managing tools only while an agent has the capability", async () => {

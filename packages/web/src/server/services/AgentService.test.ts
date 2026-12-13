@@ -147,7 +147,7 @@ describe("AgentService", () => {
       )._unsafeUnwrap();
 
       expect(first.address).toBe(id.replaceAll("-", "").slice(0, 6));
-      expect(first.icon).toBe("general");
+      expect(first.kind).toBe("general");
       expect(renamed).toMatchObject({
         name: "Frontend",
         address: first.address,

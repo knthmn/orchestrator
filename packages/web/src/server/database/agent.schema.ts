@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import {
+  type AnyPgColumn,
   boolean,
   index,
   snakeCase,
@@ -9,7 +10,7 @@ import {
   uuid,
 } from "drizzle-orm/pg-core";
 
-import type { AgentIcon, ViewLevel } from "@/definitions/agent.defn";
+import type { AgentKind, ViewLevel } from "@/definitions/agent.defn";
 import type { ModelPoolId } from "@/definitions/modelPool.defn";
 
 import { modelPoolTable } from "./models.schema";
@@ -22,7 +23,12 @@ export const agentTable = snakeCase.table(
     address: text().notNull().unique(),
     name: text().notNull(),
     role: text().notNull(),
-    icon: text().$type<AgentIcon>().notNull().default("general"),
+    kind: text().$type<AgentKind>().notNull().default("general"),
+    tags: text()
+      .array()
+      .notNull()
+      .default(sql`'{}'::text[]`),
+    createdByAgentId: uuid().references((): AnyPgColumn => agentTable.id),
     instructions: text().notNull(),
     scopeId: uuid()
       .notNull()

@@ -18,29 +18,38 @@ The system prompt contains the agent's name, address and role, the name, address
 
 ## Avatars
 
-The chat, agent page and agents table show an avatar: the agent's icon on its scope's color (see [Scopes](scopes.md)).
+**Kind** selects the icon in the agent's avatar. The icon uses the [scope's color](scopes.md). Role is still a free-text description. Agents without a selected kind use General. The agent dialog lists the 26 kinds with their meanings.
 
-- **Icons:** Lead, Coordinate, Plan, Build, Fix, Review, Test, Integrate, Operate, Monitor, Secure, Research, Analyze, Advise, Design, Write, Translate, Support, Assist, Schedule, Communicate, Data, Finance, Teach, Curate and General. The agent dialog lists each with its meaning.
-- **Default:** General, also for agents created before icons existed and for roles that fit no other icon.
-- **Agents:** `create_agent` and `update_agent` take an optional `icon`; the tool description lists the meaning of each. `list_agents` shows each agent's icon.
-- The avatar does not replace the name or the scope: the name always shows next to it, and the scope shows wherever it matters.
+## Tags and creator
+
+**Tags** are free labels. In the agent dialog, choose an existing tag or type a new tag and press Enter. Tags are trimmed and lowercased. Each agent can have up to 10 tags, each up to 40 characters using letters `a-z`, digits, `-`, `_`, `:` and `/`. In **Settings > Tags**, a count links to all matching agents, including archived agents. Renaming or deleting a tag affects every matching agent. Renaming to an existing tag combines the two without counting an agent twice. Reports use current tags, not the tags an agent had when usage was recorded.
+
+**Created by** links to the agent that called `create_agent`, even if that creator is archived. Agents created by a person or before creator tracking have no creator. The creator cannot be changed.
+
+`create_agent` and `update_agent` accept `kind` and `tags`. Supplying `tags` replaces the list; an empty list clears it. `list_agents` returns the kind, tags and, when present, the creator's address in `created_by`.
+
+## Subagent token usage
+
+The Subagents panel shows each helper's model input and output tokens and its share of the input and output used by the desk and all helpers combined. Cache tokens do not enter the share. Where the denominator is zero, no percentage is shown.
 
 ## Agent table
 
 The app opens on Agents. The table refreshes every 5 seconds and shows 25 agents per page.
 
-| Column   | Shows                                                                                       |
-| -------- | ------------------------------------------------------------------------------------------- |
-| Agent    | Linked name, role, avatar and the start of the attention reason                             |
-| Scope    | Linked scope and Manager or Default agent markers where applicable                          |
-| State    | Needs attention, Working, Failed, Idle or Archived, and the machine state                   |
-| Pool     | The agent's model pool                                                                      |
-| Last run | The latest run's start while working, otherwise its end, or Never; hover for the exact time |
-| Memory   | Used and total memory while the machine is on                                               |
-| CPU      | CPU use while the machine is on                                                             |
+| Column     | Shows                                                                                       |
+| ---------- | ------------------------------------------------------------------------------------------- |
+| Agent      | Linked name, role, avatar and the start of the attention reason                             |
+| Scope      | Linked scope and Manager or Default agent markers where applicable                          |
+| State      | Needs attention, Working, Failed, Idle or Archived, and the machine state                   |
+| Tags       | Current agent tags                                                                          |
+| Created by | Linked creator, when known                                                                  |
+| Pool       | The agent's model pool                                                                      |
+| Last run   | The latest run's start while working, otherwise its end, or Never; hover for the exact time |
+| Memory     | Used and total memory while the machine is on                                               |
+| CPU        | CPU use while the machine is on                                                             |
 
 - **Order:** last run, newest first by default, with Never last. Every column sorts. Live values update in place without moving rows or changing filter membership. Re-sort applies the latest order and membership, keeping the current page, or the last available page if the result shrinks. Changing a filter, sort or page also refreshes the order.
-- **Filters:** search matches name or role. Scope includes child scopes. State accepts several values, with counts; Needs attention can overlap Working or Failed. Last run accepts a preset, custom date/time range or Never ran. Archived agents are hidden unless selected.
+- **Filters:** search matches name, role and tags. Kind, Tag and Created by accept multiple values. Scope includes child scopes. State accepts several values, with counts; Needs attention can overlap Working or Failed. Last run accepts a preset, custom date/time range or Never ran. Archived agents are hidden unless selected.
 - **Attention:** a Needs attention quick filter appears when agents need help, without a reload. Click it again to clear the state filter; the button stays while its count is nonzero.
 - **Links:** names open their records. Search, filters, sort and page stay in the URL. Create agent defaults to the selected scope.
 - **Mobile:** the table keeps the agent and state columns; other facts are on the agent's page.

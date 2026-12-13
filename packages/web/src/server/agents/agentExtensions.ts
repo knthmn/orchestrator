@@ -16,10 +16,11 @@ import type * as z from "zod";
 
 import {
   AGENT_INSTRUCTIONS_MAX_LENGTH,
-  AGENT_ICONS,
-  AgentIcon,
+  AGENT_KINDS,
+  AgentKind,
   AGENT_NAME_MAX_LENGTH,
   AGENT_ROLE_MAX_LENGTH,
+  AGENT_TAG_LIMIT,
   AgentCreateInput,
   AgentChanges,
 } from "@/definitions/agent.defn";
@@ -107,13 +108,13 @@ const PoolSchema = Type.String({
   description: "The name of a model pool.",
 });
 
-const IconSchema = Type.Union(
-  AgentIcon.options.map((icon) => Type.Literal(icon)),
+const KindSchema = Type.Union(
+  AgentKind.options.map((kind) => Type.Literal(kind)),
   {
-    description: `The icon people see for the agent, by what it does: ${Object.entries(
-      AGENT_ICONS,
+    description: `What the agent does; its avatar shows the matching icon: ${Object.entries(
+      AGENT_KINDS,
     )
-      .map(([icon, meaning]) => `${icon} (${meaning.toLowerCase()})`)
+      .map(([kind, meaning]) => `${kind} (${meaning.toLowerCase()})`)
       .join(", ")}. Use general when none fits.`,
   },
 );
@@ -193,10 +194,18 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
       "The agent's address, for example #9a058e. Use list_agents to find it.",
   });
 
+  const tags = Type.Optional(
+    Type.Array(Type.String(), {
+      maxItems: AGENT_TAG_LIMIT,
+      description:
+        "Replace the full tag list. Each tag is up to 40 letters, digits, hyphens, underscores, colons or slashes. Tags are trimmed and lowercased.",
+    }),
+  );
+
   const listAgents = defineTool({
     name: "list_agents",
     description:
-      "List the agents of the team with their address, name, role, scope, model pool, whether they are archived, when they were created and when their last turn ended (now while they work, absent if they never ran). Use the address to message or manage an agent.",
+      "List the agents of the team with their address, name, role, kind, tags, creator, scope, model pool, whether they are archived, when they were created and when their last turn ended (now while they work, absent if they never ran). Use the address to message or manage an agent.",
     parameters: Type.Object({}),
     replay: "safe",
     execute: async (_args, api, context) => {
@@ -208,12 +217,18 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
       const slugs = scopeSlugs(scopeRows);
       const pools = await deps.modelPools.nameOf();
       const lastTurns = await agents().lastTurnEnds(all);
+      const addresses = new Map(
+        all.map((agent) => [agent.id, `#${agent.address}`]),
+      );
       return json(
         all.map((agent) => {
           const lastTurn = lastTurns.get(agent.id);
           return {
             ...summary(agent, pools, slugs),
             created_at: agent.createdAt.toISOString(),
+            ...(agent.createdByAgentId === null
+              ? {}
+              : { created_by: addresses.get(agent.createdByAgentId) }),
             ...(lastTurn === undefined
               ? {}
               : { last_turn_ended_at: lastTurn.toISOString() }),
@@ -389,9 +404,10 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
     parameters: Type.Object({
       name: Type.String({ minLength: 1, maxLength: AGENT_NAME_MAX_LENGTH }),
       role: Type.String({ maxLength: AGENT_ROLE_MAX_LENGTH }),
-      icon: Type.Optional(IconSchema),
+      kind: Type.Optional(KindSchema),
       instructions: Type.String({ maxLength: AGENT_INSTRUCTIONS_MAX_LENGTH }),
       pool: Type.Optional(PoolSchema),
+      tags,
       scope: Type.Optional(
         Type.String({
           description:
@@ -497,18 +513,19 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
   const updateAgent = defineTool({
     name: "update_agent",
     description:
-      "Change an agent's name, role, icon, instructions or model pool, also while it is archived; an archived agent stays archived and gets the changes when revived. Fields you leave out stay as they are. The address never changes.",
+      "Change an agent's name, role, kind, tags, instructions or model pool, also while it is archived; an archived agent stays archived and gets the changes when revived. Fields you leave out stay as they are. The address never changes.",
     parameters: Type.Object({
       agent: agentRef,
       name: Type.Optional(
         Type.String({ minLength: 1, maxLength: AGENT_NAME_MAX_LENGTH }),
       ),
       role: Type.Optional(Type.String({ maxLength: AGENT_ROLE_MAX_LENGTH })),
-      icon: Type.Optional(IconSchema),
+      kind: Type.Optional(KindSchema),
       instructions: Type.Optional(
         Type.String({ maxLength: AGENT_INSTRUCTIONS_MAX_LENGTH }),
       ),
       pool: Type.Optional(PoolSchema),
+      tags,
     }),
     replay: "safe",
     execute: async (args, api, context) => {
@@ -916,7 +933,8 @@ function summary(
     address: `#${agent.address}`,
     name: agent.name,
     role: agent.role,
-    icon: agent.icon,
+    kind: agent.kind,
+    tags: agent.tags,
     ...(slugs === undefined ? {} : { scope: slugs.get(agent.scopeId) }),
     pool: pools.get(agent.poolId),
     state: agent.archivedAt === null ? "active" : "archived",

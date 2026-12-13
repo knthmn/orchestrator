@@ -69,6 +69,81 @@ describe("agents router", () => {
     await getContainer().cradle.durableStorage.close();
   });
 
+  it("replaces normalized tags and combines renamed tags across active and archived agents", async () => {
+    const input = { role: "", instructions: "" } as const;
+    const first = await call(
+      router.create,
+      { ...input, name: "First", tags: [" Old ", "old", "new"] },
+      context(),
+    );
+    const second = await call(
+      router.create,
+      { ...input, name: "Second" },
+      context(),
+    );
+    const forgedUpdate = { agentId: second.id, createdByAgentId: first.id };
+    expect(
+      (await call(router.update, forgedUpdate, context())).createdByAgentId,
+    ).toBeNull();
+    expect(first.tags).toEqual(["old", "new"]);
+    expect(second).toMatchObject({ tags: [], createdByAgentId: null });
+    await call(router.update, { agentId: second.id, tags: ["old"] }, context());
+    await call(router.archive, { agentId: first.id }, context());
+    await expect(
+      call(router.renameTag, { from: "OLD", to: " New " }, context()),
+    ).rejects.toMatchObject({ code: "TAG_MERGE_REQUIRED", status: 409 });
+    expect(await call(router.listTags, undefined, context())).toEqual([
+      { tag: "new", count: 1 },
+      { tag: "old", count: 2 },
+    ]);
+    await call(
+      router.renameTag,
+      { from: "OLD", to: " New ", allowMerge: true },
+      context(),
+    );
+    expect(await call(router.listTags, undefined, context())).toEqual([
+      { tag: "new", count: 2 },
+    ]);
+    await call(router.deleteTag, { tag: "new" }, context());
+    expect(await call(router.listTags, undefined, context())).toEqual([]);
+    expect(
+      (await call(router.get, { agentId: second.id }, context())).tags,
+    ).toEqual([]);
+    await getContainer().cradle.agentSessions.close();
+    await getContainer().cradle.durableStorage.close();
+  });
+
+  it("does not silently merge concurrent renames to an unused name", async () => {
+    const input = { role: "", instructions: "" };
+    await call(
+      router.create,
+      { ...input, name: "Concurrent first", tags: ["first"] },
+      context(),
+    );
+    const archived = await call(
+      router.create,
+      { ...input, name: "Concurrent second", tags: ["second"] },
+      context(),
+    );
+    await call(router.archive, { agentId: archived.id }, context());
+    const renames = await Promise.allSettled(
+      ["first", "second"].map((from) =>
+        call(router.renameTag, { from, to: "target" }, context()),
+      ),
+    );
+    expect(
+      renames.filter((result) => result.status === "fulfilled"),
+    ).toHaveLength(1);
+    expect(
+      renames.find((result) => result.status === "rejected"),
+    ).toMatchObject({ reason: { code: "TAG_MERGE_REQUIRED", status: 409 } });
+    const labels = await call(router.listTags, undefined, context());
+    expect(labels).toHaveLength(2);
+    expect(labels).toContainEqual({ tag: "target", count: 1 });
+    await getContainer().cradle.agentSessions.close();
+    await getContainer().cradle.durableStorage.close();
+  });
+
   it("reports each agent's machine and activity", async () => {
     const { cradle } = getContainer();
     const busy = await call(

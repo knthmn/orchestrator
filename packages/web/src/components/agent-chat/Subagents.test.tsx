@@ -130,6 +130,37 @@ describe("SubagentList", () => {
     );
   });
 
+  it("matches usage by conversation ID rather than name or row position", () => {
+    renderWithClient(
+      <SubagentList
+        agentName="Lead"
+        selected={undefined}
+        subagents={[
+          subagent({ conversationId: 2 }),
+          subagent({ conversationId: 5, parentConversationId: 2 }),
+        ]}
+        usage={{
+          parentTotalTokens: 100,
+          subagents: [
+            {
+              conversationId: 5,
+              inputTokens: 30,
+              outputTokens: 10,
+              share: 0.4,
+            },
+          ],
+        }}
+      />,
+    );
+    const rows = within(
+      screen.getByRole("list", { name: "Subagents" }),
+    ).getAllByRole("listitem");
+    expect(rows[0]).toHaveTextContent("Token usage unavailable");
+    expect(rows[1]).toHaveTextContent("Input tokens30");
+    expect(rows[1]).toHaveTextContent("Output tokens10");
+    expect(rows[1]).toHaveTextContent("Share of total40%");
+  });
+
   it("lists subagents under the one that started them, with status and links", () => {
     renderWithClient(
       <SubagentList

@@ -514,7 +514,7 @@ function GrantHistory({
                               <div className="flex min-w-0 items-center gap-2 text-sm">
                                 {agent === undefined ? null : (
                                   <AgentAvatar
-                                    icon={agent.icon}
+                                    kind={agent.kind}
                                     color={
                                       scopes.find(
                                         (scope) => scope.id === agent.scopeId,
