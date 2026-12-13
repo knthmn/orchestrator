@@ -412,6 +412,7 @@ describe("trigger tools", () => {
     )._unsafeUnwrap();
     await cradle.secrets.create({
       scopeId: root.id,
+      includeChildScopes: true,
       key: "github",
       description: "",
       agentIds: [],

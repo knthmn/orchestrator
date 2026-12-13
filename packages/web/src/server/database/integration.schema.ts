@@ -12,6 +12,7 @@ import {
   uuid,
 } from "drizzle-orm/pg-core";
 
+import type { IntegrationCommandGrant } from "@/definitions/integration.defn";
 import type { StoredConfig } from "@/server/integrations/config";
 
 import { agentTable } from "./agent.schema";
@@ -22,6 +23,7 @@ export const integrationTable = snakeCase.table(
   "integration",
   {
     id: uuid().primaryKey(),
+    includeDescendants: boolean().notNull().default(true),
     scopeId: uuid()
       .notNull()
       .references(() => scopeTable.id, { onDelete: "restrict" }),
@@ -54,11 +56,28 @@ export const integrationCommandGrantTable = snakeCase.table(
     integrationId: uuid()
       .notNull()
       .references(() => integrationTable.id, { onDelete: "cascade" }),
+    includeDescendants: boolean().notNull().default(true),
     scopeId: uuid()
       .notNull()
       .references(() => scopeTable.id, { onDelete: "cascade" }),
   },
   (table) => [primaryKey({ columns: [table.integrationId, table.scopeId] })],
+);
+
+export const integrationReachChangeTable = snakeCase.table(
+  "integration_reach_change",
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    integrationId: uuid()
+      .notNull()
+      .references(() => integrationTable.id, { onDelete: "cascade" }),
+    actorId: text().notNull(),
+    actorName: text().notNull(),
+    includeDescendants: boolean().notNull(),
+    commandGrants: jsonb().$type<IntegrationCommandGrant[]>().notNull(),
+    changedAt: timestamp().notNull().defaultNow(),
+  },
+  (table) => [index().on(table.integrationId, table.changedAt)],
 );
 
 export const integrationConfigChangeTable = snakeCase.table(

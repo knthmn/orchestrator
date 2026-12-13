@@ -42,7 +42,10 @@ export function MoveAgentDialog({
   const visible = ancestorIds(scopes, scopeId ?? agent.scopeId);
   const lostSecrets = (secrets.data?.secrets ?? []).filter(
     (secret) =>
-      secret.agentIds.includes(agent.id) && !visible.includes(secret.scopeId),
+      secret.agentIds.includes(agent.id) &&
+      (!visible.includes(secret.scopeId) ||
+        (!secret.includeChildScopes &&
+          secret.scopeId !== (scopeId ?? agent.scopeId))),
   );
   const lostTriggers = (triggers.data?.triggers ?? []).filter(
     (trigger) =>
@@ -144,8 +147,8 @@ export function MoveAgentDialog({
               <>
                 <p>
                   <Trans>
-                    The move removes these, because they belong to scopes
-                    outside the new one:
+                    The move removes these, because they belong to scopes that
+                    no longer allow access:
                   </Trans>
                 </p>
                 <ul className="list-disc pl-5">

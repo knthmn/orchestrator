@@ -22,6 +22,7 @@ const fake = vi.hoisted(() => ({
   client: {
     integrations: {
       create: vi.fn(),
+      previewAccess: vi.fn(),
       update: vi.fn(),
       delete: vi.fn(),
       list: vi.fn(),
@@ -34,6 +35,9 @@ vi.mock("@/lib/orpc", () => ({
   orpc: createTanstackQueryUtils(fake.client as never),
 }));
 
+vi.mock("@tanstack/react-router", () => ({
+  Link: ({ children }: { children: ReactNode }) => <a href="/">{children}</a>,
+}));
 const { IntegrationDialog } = await import("./IntegrationDialog");
 const { DeleteIntegrationDialog } = await import("./DeleteIntegrationDialog");
 
@@ -52,6 +56,18 @@ function renderWithProviders(
 
 beforeEach(() => {
   for (const mock of Object.values(fake.client.integrations)) mock.mockReset();
+  fake.client.integrations.previewAccess.mockResolvedValue({
+    revision: "review",
+    gainedScopeIds: [],
+    lostScopeIds: [],
+    commandGainedScopeIds: [],
+    commandLostScopeIds: [],
+    commandRetainedScopeIds: [],
+    shadowedScopeIds: [],
+    blockedScopeIds: [],
+    displacedAccess: [],
+    agents: [],
+  });
 });
 
 const ROOT_ID = "00000000-0000-4000-8000-000000000001";
@@ -113,6 +129,100 @@ describe("IntegrationDialog", () => {
     expect(
       screen.getByRole("combobox", { name: "Owner scope" }),
     ).toHaveTextContent("Team");
+    expect(
+      screen.getByText("Native tools do not grant gh or Git command access."),
+    ).toBeVisible();
+  });
+  it("discloses the new credential permissions when existing gh and Git grants switch to a PAT", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(
+      <IntegrationDialog
+        integration={
+          {
+            id: "i1",
+            kind: "github",
+            name: "Release",
+            scopeId: ROOT_ID,
+            authMode: "github_app",
+            commandGrants: [{ scopeId: ROOT_ID, includeDescendants: false }],
+          } as IntegrationDto
+        }
+        kinds={kinds}
+        scopes={scopes}
+        onSaved={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+    await chooseOption(
+      user,
+      screen.getByLabelText("Authentication"),
+      "Personal access token",
+    );
+    const warning = screen.getByText(/gh and Git share access/);
+    expect(warning).toHaveTextContent(
+      "The personal access token keeps its full permissions.",
+    );
+    expect(warning).not.toHaveTextContent("short-lived");
+  });
+  it("requires review of a new local shadow even when its descendants lose their former connection", async () => {
+    const user = userEvent.setup();
+    let finish: (() => void) | undefined;
+    fake.client.integrations.previewAccess.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = () => {
+            resolve({
+              revision: "shadow-review",
+              gainedScopeIds: [ROOT_ID],
+              lostScopeIds: [],
+              commandGainedScopeIds: [],
+              commandLostScopeIds: [],
+              commandRetainedScopeIds: [],
+              shadowedScopeIds: [],
+              blockedScopeIds: [],
+              agents: [],
+              displacedAccess: [
+                {
+                  scopeId: ROOT_ID,
+                  agentId: null,
+                  agentName: null,
+                  previous: { id: "old", name: "Former", command: true },
+                  replacement: { name: "proposed", command: false },
+                },
+                {
+                  scopeId: TEAM_ID,
+                  agentId: null,
+                  agentName: null,
+                  previous: { id: "old", name: "Former", command: true },
+                  replacement: null,
+                },
+              ],
+            });
+          };
+        }),
+    );
+    renderWithProviders(
+      <IntegrationDialog
+        kinds={kinds}
+        scopes={scopes}
+        onSaved={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+    await user.type(screen.getByLabelText("Connection name"), "Release");
+    const submit = screen.getByRole("button", { name: "Create integration" });
+    expect(submit).toBeDisabled();
+    expect(fake.client.integrations.create).not.toHaveBeenCalled();
+    finish?.();
+    expect(
+      await screen.findByText(/Switches to Release without command access/),
+    ).toBeVisible();
+    expect(
+      screen.getByText(
+        /Previously used Former with command access.*No replacement/,
+      ),
+    ).toBeVisible();
+    expect(submit).toBeEnabled();
   });
   it("validates GitHub App fields together, preserves a pasted multiline private key, and keeps credentials out of mutation variables", async () => {
     const user = userEvent.setup();
@@ -150,6 +260,9 @@ describe("IntegrationDialog", () => {
       expect(onSaved).toHaveBeenCalledWith("Release engineering");
     });
     expect(fake.client.integrations.create.mock.calls[0]?.[0]).toEqual({
+      expectedAccessRevision: "review",
+      commandGrants: [],
+      includeDescendants: false,
       kind: "github",
       scopeId: TEAM_ID,
       name: "Release engineering",
@@ -217,6 +330,9 @@ describe("IntegrationDialog", () => {
     await user.click(create);
     await waitFor(() => {
       expect(fake.client.integrations.create.mock.calls[1]?.[0]).toEqual({
+        expectedAccessRevision: "review",
+        commandGrants: [],
+        includeDescendants: false,
         kind: "notion",
         scopeId: ROOT_ID,
         name: "Mirror",

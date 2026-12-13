@@ -44,6 +44,8 @@ describe("integration commands", () => {
   }
   afterEach(async () => {
     await Promise.all(processes.splice(0).map((process) => process.close()));
+    await getContainer().cradle.agentSessions.close();
+    await getContainer().cradle.durableStorage.close();
   });
 
   it("inherits command grants only for the effective connection and rechecks them before running", async () => {
@@ -97,6 +99,7 @@ describe("integration commands", () => {
     const launch = vi
       .spyOn(env, "exec")
       .mockResolvedValue(executed({ exitCode: 0 }));
+    const original = cradle.integrations.credential.bind(cradle.integrations);
     const credential = vi.spyOn(cradle.integrations, "credential");
     const run = (
       args = ["pr", "list"],
@@ -235,7 +238,6 @@ describe("integration commands", () => {
         ok: true,
         value: false,
       });
-    const original = cradle.integrations.credential.bind(cradle.integrations);
     credential.mockImplementationOnce(async (row) => {
       await revoke();
       return original(row);
@@ -249,21 +251,124 @@ describe("integration commands", () => {
       commandAccess: false,
     });
     await grant(parent.id);
+    const proposal = {
+      integrationId: connectionId,
+      kind: "github",
+      scopeId: root.id,
+      includeDescendants: true,
+      commandGrants: [
+        { scopeId: parent.id, includeDescendants: false },
+        { scopeId: child.id, includeDescendants: false },
+      ],
+    };
+    const inherited = { scopeId: parent.id, includeDescendants: true };
+    const direct = { scopeId: child.id, includeDescendants: false };
+    const adding = (
+      await cradle.integrations.previewAccess({
+        ...proposal,
+        commandGrants: [inherited, direct],
+      })
+    )._unsafeUnwrap();
+    expect(adding.commandRetainedScopeIds).toEqual([child.id]);
+    expect(adding.commandGainedScopeIds).toEqual([]);
     await grant(child.id);
+    const removing = (
+      await cradle.integrations.previewAccess({
+        ...proposal,
+        commandGrants: [inherited],
+      })
+    )._unsafeUnwrap();
+    expect(removing.commandRetainedScopeIds).toEqual([child.id]);
+    expect(removing.commandLostScopeIds).toEqual([]);
+    const narrow = (
+      await cradle.integrations.previewAccess(proposal)
+    )._unsafeUnwrap();
+    expect(narrow.commandRetainedScopeIds.toSorted()).toEqual(
+      [parent.id, child.id].toSorted(),
+    );
+    expect(narrow.commandLostScopeIds).not.toContain(child.id);
+    (
+      await cradle.integrations.update(connectionId, {
+        ...proposal,
+        expectedAccessRevision: narrow.revision,
+      })
+    )._unsafeUnwrap();
+    const clients = ["gh", "git"] as const;
+    const read = (client: (typeof clients)[number]) =>
+      run(client === "gh" ? ["pr", "list"] : ["status"], connectionId, client);
+    for (const client of clients)
+      expect((await read(client)).isOk()).toBe(true);
+    expect(launch).toHaveBeenCalledTimes(4);
     await cradle.database
       .delete(integrationCommandGrantTable)
       .where(
         and(
           eq(integrationCommandGrantTable.integrationId, connectionId),
-          eq(integrationCommandGrantTable.scopeId, parent.id),
+          eq(integrationCommandGrantTable.scopeId, child.id),
         ),
       );
     expect(await inspect()).toMatchObject({
       connectionId,
-      commandAccess: true,
+      commandAccess: false,
     });
-    expect((await run()).isOk()).toBe(true);
-    expect(launch).toHaveBeenCalledTimes(3);
+    credential.mockClear();
+    for (const client of clients)
+      expect((await read(client)).isErr()).toBe(true);
+    expect(credential).not.toHaveBeenCalled();
+    const setParentReach = (includeDescendants: boolean) =>
+      cradle.database
+        .update(integrationCommandGrantTable)
+        .set({ includeDescendants })
+        .where(
+          and(
+            eq(integrationCommandGrantTable.integrationId, connectionId),
+            eq(integrationCommandGrantTable.scopeId, parent.id),
+          ),
+        );
+    const createTempDir = env.createTempDir.bind(env);
+    const prepare = vi.spyOn(env, "createTempDir");
+    for (const client of clients) {
+      await setParentReach(true);
+      prepare.mockImplementationOnce(async (...args) => {
+        await setParentReach(false);
+        return createTempDir(...args);
+      });
+      credential.mockClear();
+      expect((await read(client)).isErr()).toBe(true);
+      expect(credential).not.toHaveBeenCalled();
+      await setParentReach(true);
+      credential.mockImplementationOnce(async (row) => {
+        const issued = await original(row);
+        await setParentReach(false);
+        return issued;
+      });
+      expect((await read(client)).isErr()).toBe(true);
+      expect(credential).toHaveBeenCalledTimes(1);
+      expect(launch).toHaveBeenCalledTimes(4);
+    }
+    prepare.mockRestore();
+    await grant(child.id);
+    const local = { ...proposal, includeDescendants: false };
+    const inactive = (
+      await cradle.integrations.previewAccess(local)
+    )._unsafeUnwrap();
+    expect(inactive.commandLostScopeIds).toContain(child.id);
+    (
+      await cradle.integrations.update(connectionId, {
+        ...local,
+        expectedAccessRevision: inactive.revision,
+      })
+    )._unsafeUnwrap();
+    credential.mockClear();
+    for (const client of clients)
+      expect((await read(client)).isErr()).toBe(true);
+    expect(credential).not.toHaveBeenCalled();
+    expect(launch).toHaveBeenCalledTimes(4);
+    const restore = (
+      await cradle.integrations.previewAccess(proposal)
+    )._unsafeUnwrap();
+    expect(restore.commandGainedScopeIds).toContain(child.id);
+    expect(restore.gainedScopeIds).toContain(child.id);
     credential.mockRestore();
   });
 

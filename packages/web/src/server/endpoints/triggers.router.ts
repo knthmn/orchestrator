@@ -17,7 +17,10 @@ import {
   WebhookRequestsQuery,
 } from "@/definitions/trigger.defn";
 import type { Cradle } from "@/server/cradle";
-import { authenticatedProcedure } from "@/server/endpoints/procedure";
+import {
+  authenticatedProcedure,
+  credentialProcedure,
+} from "@/server/endpoints/procedure";
 import { unwrapOrThrowORPC } from "@/server/resultUtils";
 import {
   type Trigger,
@@ -107,7 +110,7 @@ export const triggersRouter = {
         ),
       ),
     ),
-  create: authenticatedProcedure
+  create: credentialProcedure
     .errors(triggerErrors)
     .input(TriggerCreateInput)
     .output(TriggerDto)
@@ -124,7 +127,7 @@ export const triggersRouter = {
         ),
       ),
     ),
-  update: authenticatedProcedure
+  update: credentialProcedure
     .errors(triggerErrors)
     .input(TriggerUpdateInput)
     .output(TriggerDto)
@@ -186,7 +189,7 @@ export const triggersRouter = {
         errors,
       );
     }),
-  test: authenticatedProcedure
+  test: credentialProcedure
     .errors(triggerErrors)
     .input(TriggerTestInput)
     .output(TriggerTestDto)

@@ -87,7 +87,7 @@ export function createSecretsExtensions(
     const found = await shadowed(scopeId, key);
     return found === undefined
       ? undefined
-      : `The key ${key} belongs to the secret of the scope @${found.above} above yours, which your commands use. Only an agent that manages your scope can create a secret with the same key in it. Use another key.`;
+      : `The key ${key} belongs to the secret of the scope @${found.above} above yours. Only an agent that manages your scope can create a secret with the same key in it. Use another key.`;
   };
 
   const shadowNote = async (scopeId: string, key: string) => {
@@ -179,7 +179,7 @@ export function createSecretsExtensions(
       );
       const shown = all.filter(
         (secret) =>
-          above.includes(secret.scopeId) ||
+          (above.includes(secret.scopeId) && secret.includeChildScopes) ||
           isWithin(scopeRows, secret.scopeId, agent.scopeId),
       );
       return text(
@@ -383,7 +383,7 @@ export function createSecretsExtensions(
       "Raw secrets are values that the user enters in Settings > Raw secrets. The secret tools do not reveal their values.",
       'To give a bash command secrets, map environment variable names to secret keys in its secrets parameter, for example {"REGISTRY_TOKEN": "registry-publish"}. Only that command gets the values.',
       "Use list_secrets to see the raw secrets granted to you. Connection credentials are separate: use native integration tools or the authorized command tool for that connection.",
-      "Secrets belong to scopes. You can use the secrets of your scope and the scopes above it. When two of them have the same key, the one in the nearest scope is used.",
+      "You can use a granted secret in its own scope, or in a child scope if its owner allows child scopes. The nearest secret with the requested key wins; an unavailable secret does not expose a farther one.",
       "Never print, echo or write values to files that you later read. Output that contains a value shows [secret KEY] instead.",
       "When a secret has no value, ask the user to enter it in Settings > Raw secrets and to tell you when it is done. Never ask for a value in chat.",
       "When a service gives you a token or signing secret, store it with set_secret_value instead of keeping it in the conversation.",
@@ -393,7 +393,7 @@ export function createSecretsExtensions(
   const manageUsage = section(
     "secrets-manage",
     () =>
-      "As an agent that manages a scope, you manage the secrets of your scope and the scopes below it: list them with list_all_secrets, declare them with declare_secret, and grant or revoke them for agents with grant_secret and revoke_secret. A secret can be granted only to agents in its scope or below. You may also pass on a secret from a scope above yours if that exact secret is granted to you, only within your managed tree. Losing your grant removes unsupported grants passed on from it recursively. A direct revoke removes all sources for the named recipient, including grants made by others. Independent grants protect downstream recipients during recursive cleanup, not the directly revoked recipient. Grant a secret only to the agents that need it.",
+      "As an agent that manages a scope, you manage the secrets of your scope and the scopes below it: list them with list_all_secrets, declare them with declare_secret, and grant or revoke them for agents with grant_secret and revoke_secret. New secrets allow grants only in their own scope. A person can include child scopes in Settings > Raw secrets. You may also pass on a secret from a scope above yours if that exact secret is granted to you, only within your managed tree. Losing your grant removes unsupported grants passed on from it recursively. A direct revoke removes all sources for the named recipient, including grants made by others. Independent grants protect downstream recipients during recursive cleanup, not the directly revoked recipient. Grant a secret only to the agents that need it.",
   );
 
   const bashWrap = (tool: ToolRegistration): ToolRegistration => {
@@ -554,6 +554,7 @@ function describe(
   return [
     `Key: ${secret.key}`,
     `Scope: ${slugs.get(secret.scopeId) ?? "unknown"}`,
+    `Grant eligibility: ${secret.includeChildScopes ? "scope and descendants" : "this scope only"}`,
     ...(secret.description === ""
       ? []
       : [`Description: ${secret.description}`]),
@@ -586,6 +587,8 @@ function resolveText(error: SecretResolveError): string {
 
 function secretFailure(error: SecretError): ToolExecutionResult {
   switch (error.type) {
+    case "STALE_PREVIEW":
+      return failure("Secret access changed. Review it again before saving.");
     case "GRANT_FORBIDDEN":
       return failure(
         "You may grant or revoke secrets only within your managed tree. A secret from a scope above yours must be granted to you first.",

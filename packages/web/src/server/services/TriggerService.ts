@@ -37,7 +37,7 @@ import {
   type TriggerSchedule,
   type TriggerTestDto,
 } from "@/definitions/trigger.defn";
-import { isWithin, effectiveDefault } from "@/lib/scopeTree";
+import { ancestorIds, isWithin, effectiveDefault } from "@/lib/scopeTree";
 import {
   checkSchedule,
   describeSchedule,
@@ -47,6 +47,7 @@ import {
 import type { Cradle } from "@/server/cradle";
 import { agentTable } from "@/server/database/agent.schema";
 import { integrationTable } from "@/server/database/integration.schema";
+import { scopeTable } from "@/server/database/scope.schema";
 import {
   secretTable,
   secretTriggerTable,
@@ -281,9 +282,11 @@ export class TriggerService {
           });
         }
         await setTargets(tx, id, input.targetIds);
-        await setGrants(tx, id, checked.value.secretIds);
+        await setGrants(tx, id, scopeId, checked.value.secretIds);
       });
     } catch (error) {
+      if (error instanceof SecretGrantChanged)
+        return err({ type: "SECRET_NOT_FOUND", data: { key: error.key } });
       if (uniqueViolation(error) === "trigger_name_live_index") {
         return err({ type: "NAME_TAKEN" });
       }
@@ -345,7 +348,11 @@ export class TriggerService {
     if (signingKey.isErr()) return err(signingKey.error);
     const grantsChanged =
       changes.secretKeys !== undefined || signingKey.value !== undefined;
-    merged.secretKeys = withKey(merged.secretKeys, signingKey.value);
+    const requestedKeys = withKey(merged.secretKeys, signingKey.value);
+    const keepKeys = requestedKeys.filter(
+      (key) => current.secretKeys.includes(key) && key !== signingKey.value,
+    );
+    merged.secretKeys = requestedKeys.filter((key) => !keepKeys.includes(key));
     const checked = await this.#check(
       current.scopeId,
       merged,
@@ -397,10 +404,18 @@ export class TriggerService {
           await setTargets(tx, id, changes.targetIds);
         }
         if (grantsChanged) {
-          await setGrants(tx, id, checked.value.secretIds);
+          await setGrants(
+            tx,
+            id,
+            current.scopeId,
+            checked.value.secretIds,
+            keepKeys,
+          );
         }
       });
     } catch (error) {
+      if (error instanceof SecretGrantChanged)
+        return err({ type: "SECRET_NOT_FOUND", data: { key: error.key } });
       if (uniqueViolation(error) === "trigger_name_live_index") {
         return err({ type: "NAME_TAKEN" });
       }
@@ -765,9 +780,9 @@ export class TriggerService {
         handler: trigger.handler,
         dryRun: false,
       });
-    } catch (error) {
+    } catch {
       this.deps.logger.error(
-        { err: error, triggerId: trigger.id },
+        { triggerId: trigger.id },
         "A trigger run failed in the server",
       );
       computed = {
@@ -808,9 +823,9 @@ export class TriggerService {
         response: computed.response,
         finishedAt: null,
       });
-    } catch (error) {
+    } catch {
       this.deps.logger.error(
-        { err: error, triggerId: trigger.id },
+        { triggerId: trigger.id },
         "A trigger run could not be stored",
       );
       const failed = await this.#record(trigger, {
@@ -904,7 +919,8 @@ export class TriggerService {
         log,
       };
     }
-    const secrets = await this.deps.secrets.resolveForTrigger(trigger.id);
+    const { secrets, signingSecret } =
+      await this.deps.secrets.resolveForTrigger(trigger.id);
     const outcome = await runHandler(
       options.handler,
       event,
@@ -913,10 +929,7 @@ export class TriggerService {
         targets: addresses,
         state: trigger.state,
         secrets,
-        signingSecret:
-          trigger.webhook?.signingSecretKey == null
-            ? undefined
-            : secrets[trigger.webhook.signingSecretKey],
+        signingSecret,
       },
       {
         allowedHosts: trigger.allowedHosts,
@@ -1352,7 +1365,11 @@ export class TriggerService {
     options: { targetsChanged?: boolean } = { targetsChanged: true },
   ): Promise<
     Result<
-      { nextRunAt: Date | null; hosts: string[]; secretIds: string[] },
+      {
+        nextRunAt: Date | null;
+        hosts: string[];
+        secretIds: { id: string; key: string }[];
+      },
       TriggerError
     >
   > {
@@ -1420,13 +1437,13 @@ export class TriggerService {
       }
       hosts.push(checkedHost);
     }
-    const secretIds: string[] = [];
+    const secretIds: { id: string; key: string }[] = [];
     for (const key of unique(input.secretKeys)) {
       const secret = await this.deps.secrets.nearest(scopeId, key);
       if (secret.isErr()) {
         return err({ type: "SECRET_NOT_FOUND", data: { key } });
       }
-      secretIds.push(secret.value.id);
+      secretIds.push({ id: secret.value.id, key });
     }
     return ok({ nextRunAt, hosts: unique(hosts), secretIds });
   }
@@ -1718,18 +1735,76 @@ async function setTargets(
     .values(unique(agentIds).map((agentId) => ({ triggerId, agentId })));
 }
 
+class SecretGrantChanged extends Error {
+  constructor(readonly key: string) {
+    super("Secret grant changed");
+  }
+}
+
 async function setGrants(
   tx: Transaction,
   triggerId: string,
-  secretIds: string[],
+  scopeId: string,
+  secretIds: { id: string; key: string }[],
+  keepKeys: string[] = [],
 ): Promise<void> {
+  if (secretIds.length > 0) {
+    const scopes = await tx
+      .select({ id: scopeTable.id, parentId: scopeTable.parentId })
+      .from(scopeTable);
+    const visible = ancestorIds(scopes, scopeId);
+    const rows = await tx
+      .select({
+        id: secretTable.id,
+        key: secretTable.key,
+        scopeId: secretTable.scopeId,
+        includeChildScopes: secretTable.includeChildScopes,
+      })
+      .from(secretTable)
+      .where(
+        and(
+          inArray(
+            secretTable.key,
+            secretIds.map((row) => row.key),
+          ),
+          inArray(secretTable.scopeId, visible),
+        ),
+      )
+      .orderBy(asc(secretTable.id))
+      .for("share");
+    for (const binding of secretIds) {
+      const nearestScope = visible.find((scope) =>
+        rows.some((row) => row.scopeId === scope && row.key === binding.key),
+      );
+      const row = rows.find(
+        (row) => row.scopeId === nearestScope && row.key === binding.key,
+      );
+      if (
+        !row ||
+        row.id !== binding.id ||
+        (!row.includeChildScopes && row.scopeId !== scopeId)
+      )
+        throw new SecretGrantChanged(binding.key);
+    }
+  }
   await tx
     .delete(secretTriggerTable)
-    .where(eq(secretTriggerTable.triggerId, triggerId));
+    .where(
+      and(
+        eq(secretTriggerTable.triggerId, triggerId),
+        notInArray(
+          secretTriggerTable.secretId,
+          tx
+            .select({ id: secretTable.id })
+            .from(secretTable)
+            .where(inArray(secretTable.key, keepKeys)),
+        ),
+      ),
+    );
   if (secretIds.length === 0) return;
   await tx
     .insert(secretTriggerTable)
-    .values(unique(secretIds).map((secretId) => ({ secretId, triggerId })));
+    .values(secretIds.map(({ id: secretId }) => ({ secretId, triggerId })));
 }
 
 type Computed = {

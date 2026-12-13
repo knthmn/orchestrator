@@ -107,6 +107,9 @@ const secret: SecretDto = {
   scopeId: ROOT_ID,
   key: "github",
   description: "",
+  includeChildScopes: true,
+  reachChangedAt: null,
+  reachChangedBy: null,
   valueSetAt: null,
   agentIds: [wes.id, amy.id],
   grants: [],
@@ -180,6 +183,46 @@ describe("MoveSecretDialog", () => {
     expect(
       screen.getByText("The move also removes 1 passed-on grant."),
     ).toBeVisible();
+  });
+
+  it("removes grants below a local-only secret's destination", async () => {
+    const user = userEvent.setup();
+    const web = scopes.find((scope) => scope.id === WEB_ID);
+    const check = triggers.find((trigger) => trigger.scopeId === WEB_ID);
+    if (!web || !check) throw new Error("Missing Web fixture");
+    const nested = {
+      ...web,
+      id: "nested",
+      parentId: WEB_ID,
+      slug: "nested",
+      name: "Nested",
+    };
+    const worker = agent("nested-agent", "Worker", nested.id);
+    const trigger = {
+      ...check,
+      id: "nested-trigger",
+      name: "Nested trigger",
+      scopeId: nested.id,
+    };
+    renderWithProviders(
+      <MoveSecretDialog
+        secret={{
+          ...secret,
+          includeChildScopes: false,
+          agentIds: [worker.id, wes.id],
+          triggerNames: [trigger.name],
+        }}
+        scopes={[...scopes, nested]}
+        agents={[worker, wes]}
+        triggers={[trigger]}
+        onClose={vi.fn()}
+        onMoved={vi.fn()}
+      />,
+    );
+    await chooseOption(user, screen.getByLabelText("Scope"), "Web");
+    expect(screen.getByText("Worker")).toBeVisible();
+    expect(screen.getByText("Nested trigger")).toBeVisible();
+    expect(screen.queryByText("Wes")).not.toBeInTheDocument();
   });
 
   it("lists the grants the move removes and moves the secret", async () => {

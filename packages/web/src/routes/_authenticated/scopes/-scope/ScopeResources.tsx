@@ -23,6 +23,7 @@ import { RelativeTime } from "@/components/ui/relative-time";
 import type { AgentDto } from "@/definitions/agent.defn";
 import type { IntegrationDto } from "@/definitions/integration.defn";
 import type { ScopeDto } from "@/definitions/scope.defn";
+import { eligibleSecrets } from "@/lib/eligibleSecrets";
 import { orpc } from "@/lib/orpc";
 import { ancestorIds } from "@/lib/scopeTree";
 
@@ -48,12 +49,10 @@ export function ScopeResources({
     orpc.scopes.ownedObjects.queryOptions({ input: { scopeId: scope.id } }),
   );
   const chain = ancestorIds(scopes, scope.id);
-  const secretLayers = layered(
+  const visibleSecrets = eligibleSecrets(
+    secrets.data?.secrets ?? [],
     scopes,
     scope.id,
-    secrets.data?.secrets ?? [],
-    (item) => item.scopeId,
-    (item) => item.key,
   );
   const skillLayers = layered(
     scopes,
@@ -62,12 +61,9 @@ export function ScopeResources({
     (item) => item.scope.id,
     (item) => item.name,
   );
-  const inheritedSecrets = secretLayers.inherited.flatMap(
-    (layer) => layer.items,
-  );
   const inheritedSkills = skillLayers.inherited.flatMap((layer) => layer.items);
-  const missingValues = [...secretLayers.own, ...inheritedSecrets].filter(
-    (item) => !secretLayers.overridden(item) && item.valueSetAt === null,
+  const missingValues = visibleSecrets.filter(
+    (item) => item.valueSetAt === null,
   ).length;
   const ownTriggers =
     triggers.data?.triggers.filter((item) => item.scopeId === scope.id) ?? [];
@@ -80,9 +76,9 @@ export function ScopeResources({
     .toSorted((a, b) => chain.indexOf(a.scopeId) - chain.indexOf(b.scopeId))) {
     if (!effective.has(item.kind)) effective.set(item.kind, item);
   }
-  const used = [...effective.values()].toSorted((a, b) =>
-    a.kindName.localeCompare(b.kindName),
-  );
+  const used = [...effective.values()]
+    .filter((item) => item.scopeId === scope.id || item.includeDescendants)
+    .toSorted((a, b) => a.kindName.localeCompare(b.kindName));
   const missingCredentials = used.filter(
     (item) => item.credential === null || !item.credential.valueSet,
   ).length;
@@ -105,8 +101,10 @@ export function ScopeResources({
   const queries = [secrets, skills, triggers, integrations, contents];
   const failed = queries.filter((query) => query.isError);
   const isPending = queries.some((query) => query.isPending);
-  const ownSecretCount = secretLayers.own.length;
-  const inheritedSecretCount = inheritedSecrets.length;
+  const ownSecretCount = visibleSecrets.filter(
+    (secret) => secret.scopeId === scope.id,
+  ).length;
+  const inheritedSecretCount = visibleSecrets.length - ownSecretCount;
   const ownSkillCount = skillLayers.own.length;
   const inheritedSkillCount = inheritedSkills.length;
   const status = (query: { isError: boolean }, summary: ReactNode) =>

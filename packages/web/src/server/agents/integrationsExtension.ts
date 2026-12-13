@@ -76,7 +76,7 @@ const commandDescriptions = {
 function commandTool(deps: Deps, client: "gh" | "git" | "notion") {
   const github = client !== "notion";
   const common =
-    "Call with {} to discover the effective connection. Execution requires connectionId and a command grant for that connection on your scope or an ancestor.";
+    "Call with {} to discover the effective connection. Execution requires connectionId and a command grant for that connection on your scope or an ancestor grant that includes child scopes.";
   return defineTool({
     name: github ? `github_${client}` : "notion_command",
     description: `${common} ${commandDescriptions[client]}`,

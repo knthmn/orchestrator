@@ -1,13 +1,11 @@
 import { Trans, useLingui } from "@lingui/react/macro";
-import { isDefinedError } from "@orpc/client";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { MinusIcon, PlusIcon } from "lucide-react";
+import { PlusIcon } from "lucide-react";
 import { useState } from "react";
 
+import { ActionsMenu } from "@/components/page/ActionsMenu";
 import { TableFooter } from "@/components/page/DataTable";
-import { Fact, Facts } from "@/components/page/Facts";
-import { ConfirmDialog, FormDialog } from "@/components/page/FormDialog";
 import { clampPage } from "@/components/page/listSearch";
 import {
   EmptyState,
@@ -18,11 +16,13 @@ import { ListSearch } from "@/components/page/ListToolbar";
 import { Section } from "@/components/page/Section";
 import { ScopeLink } from "@/components/scope/ScopeLink";
 import { Button } from "@/components/ui/button";
+import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import type { IntegrationDto } from "@/definitions/integration.defn";
 import type { ScopeDto } from "@/definitions/scope.defn";
 import { orpc } from "@/lib/orpc";
 import { scopeTree } from "@/lib/scopeTree";
 
+import { AccessDialog, type AccessEdit } from "./AccessDialog";
 import { commandGrantSources, scopeLineageReader } from "./commandGrantSources";
 import { effectiveConnectionScopes } from "./effectiveConnectionScopes";
 
@@ -45,13 +45,49 @@ function NativeAccess({
   integration,
   scope,
   owner,
+  instead,
   effective,
 }: {
   integration: IntegrationDto;
   scope: ScopeDto;
   owner: ScopeDto | undefined;
+  instead: IntegrationDto | undefined;
   effective: boolean;
 }) {
+  const insteadName = instead?.name;
+  if (
+    !effective &&
+    instead &&
+    instead.scopeId !== scope.id &&
+    !instead.includeDescendants
+  )
+    return (
+      <Trans>
+        Native tools not available here.{" "}
+        <Link
+          className="underline underline-offset-2"
+          to="/settings/integrations/$integrationId"
+          params={{ integrationId: instead.id }}
+        >
+          {insteadName}
+        </Link>{" "}
+        is local-only.
+      </Trans>
+    );
+  if (!effective && instead)
+    return (
+      <Trans>
+        Uses{" "}
+        <Link
+          className="underline underline-offset-2"
+          to="/settings/integrations/$integrationId"
+          params={{ integrationId: instead.id }}
+        >
+          {insteadName}
+        </Link>{" "}
+        instead
+      </Trans>
+    );
   if (!effective) return <Trans>Native tools not available here</Trans>;
   if (integration.agent)
     return (
@@ -73,11 +109,13 @@ function GrantSources({
   sources,
   effective,
   descendantTarget,
+  includeDescendants,
 }: {
   scope: ScopeDto;
   sources: readonly ScopeDto[];
   effective: boolean;
   descendantTarget: boolean;
+  includeDescendants: boolean;
 }) {
   const direct = sources.some((source) => source.id === scope.id);
   const ancestors = sources.filter((source) => source.id !== scope.id);
@@ -90,9 +128,15 @@ function GrantSources({
       {direct ? (
         <p>
           {effective ? (
-            <Trans>Granted directly</Trans>
-          ) : (
+            includeDescendants ? (
+              <Trans>Direct · includes child scopes</Trans>
+            ) : (
+              <Trans>Direct · this scope only</Trans>
+            )
+          ) : includeDescendants ? (
             <Trans>Direct grant for descendants</Trans>
+          ) : (
+            <Trans>Inactive grant</Trans>
           )}
         </p>
       ) : null}
@@ -123,11 +167,7 @@ export function ScopeAccess({
   scopes: ScopeDto[];
 }) {
   const { t } = useLingui();
-  const [editing, setEditing] = useState<{
-    scope: ScopeDto;
-    inheritedOnly: boolean;
-    integration: IntegrationDto;
-  }>();
+  const [editing, setEditing] = useState<AccessEdit>();
   const [conflict, setConflict] = useState(false);
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(1);
@@ -144,7 +184,10 @@ export function ScopeAccess({
       .filter((agent) => agent.archivedAt === null)
       .map((agent) => [agent.id, agent.scopeId]),
   );
-  const overridesByScope = new Map<string, Agent[]>();
+  const overridesByScope = new Map<
+    string,
+    { agent: Agent; blocked: boolean }[]
+  >();
   let agentChain: string[] = [];
   const lineage = scopeLineageReader(scopes);
   for (const item of overrides) {
@@ -154,10 +197,12 @@ export function ScopeAccess({
     const chain = lineage(current);
     const ownerIndex = chain.indexOf(item.scopeId);
     if (ownerIndex < 0) continue;
+    const blocked = current !== item.scopeId && !item.includeDescendants;
     const agentsHere = overridesByScope.get(current) ?? [];
-    agentsHere.push(item.agent);
+    agentsHere.push({ agent: item.agent, blocked });
     overridesByScope.set(current, agentsHere);
-    if (item.id === integration.id) agentChain = chain.slice(0, ownerIndex + 1);
+    if (!blocked && item.id === integration.id)
+      agentChain = chain.slice(0, ownerIndex + 1);
   }
   const agentTargets = new Set(agentChain);
   const effective = new Set(
@@ -167,17 +212,29 @@ export function ScopeAccess({
           (scope) => scope.id,
         ),
   );
-  const granted = new Set(integration.commandScopeIds);
+  const granted = new Map(
+    integration.commandGrants.map((grant) => [grant.scopeId, grant]),
+  );
   const tree = scopeTree(scopes);
-  const sourceMap = commandGrantSources(tree, granted);
+  const sourceMap = commandGrantSources(tree, integration.commandGrants);
+  const ordinary = new Map(
+    integrations
+      .filter((item) => item.agent === null && item.kind === integration.kind)
+      .map((item) => [item.scopeId, item]),
+  );
   const available = tree
     .map((node) => node.scope)
     .filter(
       (scope) =>
-        effective.has(scope.id) ||
         granted.has(scope.id) ||
-        agentTargets.has(scope.id),
+        (integration.agent
+          ? agentTargets.has(scope.id)
+          : lineage(scope.id).includes(integration.scopeId)),
     );
+  const open = (edit: AccessEdit) => {
+    setConflict(false);
+    setEditing(edit);
+  };
   const filtered = available.filter((scope) =>
     scope.name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()),
   );
@@ -186,7 +243,36 @@ export function ScopeAccess({
     integration.kind === "github" || integration.kind === "notion";
   const overrideReadNeeded = overrides.length > 0 && !agents.data;
   return (
-    <Section title={<Trans>Scope access</Trans>}>
+    <Section
+      title={<Trans>Scope access</Trans>}
+      action={
+        owner && (
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => {
+              open({ mode: "native", integration, scope: owner });
+            }}
+          >
+            <Trans>Edit native access</Trans>
+          </Button>
+        )
+      }
+    >
+      <div className="flex flex-wrap items-baseline gap-x-3 py-3 text-sm">
+        <span className="text-muted-foreground">
+          <Trans>Native tools</Trans>
+        </span>
+        {integration.includeDescendants ? (
+          <Trans>
+            <ScopeLink scope={owner} /> and child scopes
+          </Trans>
+        ) : (
+          <Trans>
+            <ScopeLink scope={owner} /> only
+          </Trans>
+        )}
+      </div>
       {conflict ? (
         <p role="alert" className="mb-3 text-sm text-failed">
           <Trans>
@@ -235,8 +321,19 @@ export function ScopeAccess({
                 .map((scope) => {
                   const scopeName = scope.name;
                   const sources = sourceMap.get(scope.id) ?? [];
-                  const direct = granted.has(scope.id);
-                  const inheritedOnly = sources.length > 0 && !direct;
+                  const grant = granted.get(scope.id);
+                  const direct = grant !== undefined;
+                  const eligible =
+                    effective.has(scope.id) || agentTargets.has(scope.id);
+                  const nearest = lineage(scope.id)
+                    .map((id) => ordinary.get(id))
+                    .find(Boolean);
+                  const instead =
+                    !integration.agent &&
+                    nearest &&
+                    nearest.id !== integration.id
+                      ? nearest
+                      : undefined;
                   const exceptions = integration.agent
                     ? []
                     : (overridesByScope.get(scope.id) ?? []);
@@ -249,19 +346,26 @@ export function ScopeAccess({
                         <ScopeLink scope={scope} className="font-medium" />
                         <p className="text-xs text-muted-foreground">
                           <NativeAccess
-                            {...{ integration, scope, owner }}
+                            {...{ integration, scope, owner, instead }}
                             effective={effective.has(scope.id)}
                           />
                         </p>
-                        {exceptions.map((agent) => (
+                        {exceptions.map(({ agent, blocked }) => (
                           <p
                             key={agent.id}
                             className="text-xs text-muted-foreground"
                           >
-                            <Trans>
-                              <AgentLink agent={agent} /> uses an agent-specific
-                              connection.
-                            </Trans>
+                            {blocked ? (
+                              <Trans>
+                                <AgentLink agent={agent} /> cannot use its
+                                local-only agent connection here.
+                              </Trans>
+                            ) : (
+                              <Trans>
+                                <AgentLink agent={agent} /> uses an
+                                agent-specific connection.
+                              </Trans>
+                            )}
                           </p>
                         ))}
                       </div>
@@ -275,32 +379,54 @@ export function ScopeAccess({
                               scope={scope}
                               sources={sources}
                               effective={effective.has(scope.id)}
+                              includeDescendants={
+                                granted.get(scope.id)?.includeDescendants ??
+                                false
+                              }
                               descendantTarget={agentTargets.has(scope.id)}
                             />
                           </div>
-                          <Button
-                            variant="ghost"
-                            size="icon-sm"
-                            aria-label={
-                              direct
-                                ? t`Revoke direct grant for ${scopeName}`
-                                : t`Add direct grant for ${scopeName}`
-                            }
-                            onClick={() => {
-                              setConflict(false);
-                              setEditing({
-                                scope,
-                                inheritedOnly,
-                                integration,
-                              });
-                            }}
-                          >
-                            {direct ? (
-                              <MinusIcon aria-hidden />
-                            ) : (
-                              <PlusIcon aria-hidden />
-                            )}
-                          </Button>
+                          {direct ? (
+                            <ActionsMenu
+                              label={t`Command grant actions for ${scopeName}`}
+                            >
+                              {(eligible || grant.includeDescendants) && (
+                                <DropdownMenuItem
+                                  onClick={() => {
+                                    open({
+                                      mode: "edit",
+                                      integration,
+                                      scope,
+                                      inactive: !eligible,
+                                    });
+                                  }}
+                                >
+                                  <Trans>Edit command grant</Trans>
+                                </DropdownMenuItem>
+                              )}
+                              <DropdownMenuItem
+                                variant="destructive"
+                                onClick={() => {
+                                  open({ mode: "revoke", integration, scope });
+                                }}
+                              >
+                                <Trans>Revoke direct grant</Trans>
+                              </DropdownMenuItem>
+                            </ActionsMenu>
+                          ) : (
+                            eligible && (
+                              <Button
+                                variant="ghost"
+                                size="icon-sm"
+                                aria-label={t`Add direct grant for ${scopeName}`}
+                                onClick={() => {
+                                  open({ mode: "add", integration, scope });
+                                }}
+                              >
+                                <PlusIcon aria-hidden />
+                              </Button>
+                            )
+                          )}
                         </div>
                       ) : null}
                     </li>
@@ -316,163 +442,21 @@ export function ScopeAccess({
               onPage={setPage}
             />
           ) : null}
-          {editing && supported ? (
-            <CommandDialog
-              key={editing.scope.id}
-              integration={editing.integration}
-              scope={editing.scope}
-              inheritedOnly={editing.inheritedOnly}
-              eligible={
-                effective.has(editing.scope.id) ||
-                agentTargets.has(editing.scope.id)
-              }
-              onConflict={() => {
-                setConflict(true);
-                setEditing(undefined);
-              }}
-              onClose={() => {
-                setEditing(undefined);
-              }}
-            />
-          ) : null}
         </>
       )}
-    </Section>
-  );
-}
-
-function CommandDialog({
-  integration,
-  scope,
-  eligible,
-  inheritedOnly,
-  onConflict,
-  onClose,
-}: {
-  integration: IntegrationDto;
-  scope: ScopeDto;
-  eligible: boolean;
-  inheritedOnly: boolean;
-  onConflict: () => void;
-  onClose: () => void;
-}) {
-  const revoke = integration.commandScopeIds.includes(scope.id);
-  const client = useQueryClient();
-  const update = useMutation(
-    orpc.integrations.update.mutationOptions({
-      onError: async (error) => {
-        if (isDefinedError(error) && error.code === "INTEGRATION_CHANGED") {
-          await client.invalidateQueries({
-            queryKey: orpc.integrations.list.key(),
-          });
-          onConflict();
-        }
-      },
-      onSuccess: async () => {
-        await client.invalidateQueries({
-          queryKey: orpc.integrations.list.key(),
-        });
-        onClose();
-      },
-    }),
-  );
-  const close = () => {
-    if (!update.isPending) onClose();
-  };
-  const save = () => {
-    if (!revoke && !eligible) {
-      onConflict();
-      return;
-    }
-    update.mutate({
-      integrationId: integration.id,
-      expectedCommandScopeIds: integration.commandScopeIds,
-      commandScopeIds: revoke
-        ? integration.commandScopeIds.filter((id) => id !== scope.id)
-        : [...integration.commandScopeIds, scope.id],
-    });
-  };
-  const error = update.isError ? (
-    <Trans>Command access could not be saved. Try again.</Trans>
-  ) : undefined;
-  if (revoke) {
-    const connectionName = integration.name;
-    const scopeName = scope.name;
-    return (
-      <ConfirmDialog
-        title={
-          <Trans>
-            Revoke the {connectionName} grant at {scopeName}?
-          </Trans>
-        }
-        description={
-          <Trans>
-            This removes the direct grant for this scope and its descendants
-            using this connection. Access from other grants remains.
-          </Trans>
-        }
-        confirmLabel={<Trans>Revoke direct grant</Trans>}
-        onConfirm={save}
-        onClose={close}
-        isPending={update.isPending}
-        error={error}
-      />
-    );
-  }
-  return (
-    <FormDialog
-      title={<Trans>Grant direct command access?</Trans>}
-      submitLabel={<Trans>Grant direct access</Trans>}
-      isPending={update.isPending}
-      onClose={close}
-      onSubmit={save}
-      error={error}
-    >
-      <Facts className="max-sm:grid-cols-1">
-        <Fact label={<Trans>Connection</Trans>}>{integration.name}</Fact>
-        <Fact label={<Trans>Scope</Trans>}>{scope.name}</Fact>
-      </Facts>
-      <p className="text-sm">
-        <Trans>
-          This grants command access to agents in this scope and its descendants
-          that use this connection.
-        </Trans>
-      </p>
-      {inheritedOnly ? (
-        <p className="text-sm">
-          <Trans>
-            This direct grant remains if the inherited grant is revoked.
-          </Trans>
-        </p>
+      {editing ? (
+        <AccessDialog
+          edit={editing}
+          scopes={scopes}
+          onConflict={() => {
+            setConflict(true);
+            setEditing(undefined);
+          }}
+          onClose={() => {
+            setEditing(undefined);
+          }}
+        />
       ) : null}
-      <p className="text-sm text-muted-foreground">
-        {integration.kind === "github" ? (
-          <>
-            <Trans>
-              gh and Git share access to all repositories and GitHub permissions
-              available to this connection.
-            </Trans>{" "}
-            {integration.authMode === "github_app" ? (
-              <Trans>
-                GitHub issues a short-lived token for the selected repository.
-              </Trans>
-            ) : (
-              <Trans>
-                The personal access token keeps its full permissions.
-              </Trans>
-            )}{" "}
-            <Trans>
-              A process can still copy the token even when its output is
-              redacted.
-            </Trans>
-          </>
-        ) : (
-          <Trans>
-            Commands can use any permission on the Notion token. A command can
-            copy it or print it into the transcript.
-          </Trans>
-        )}
-      </p>
-    </FormDialog>
+    </Section>
   );
 }

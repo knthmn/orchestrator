@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
+import { inspect } from "node:util";
 
 import { call } from "@orpc/server";
-import { beforeEach, describe, expect, it } from "vite-plus/test";
+import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import type { Cradle } from "@/server/cradle";
 import { agentTable } from "@/server/database/agent.schema";
@@ -48,6 +49,29 @@ describe("secrets router", () => {
     });
     return { context: { headers: new Headers(), cradle } };
   };
+
+  it("does not log request inputs when a value write is rejected", async () => {
+    const warn = vi
+      .spyOn(getContainer().cradle.logger, "warn")
+      .mockImplementation(() => undefined);
+    const value = "synthetic-secret-invalid-input";
+    try {
+      await expect(
+        call(router.setValue, { secretId: "invalid", value }, context()),
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+      expect(warn.mock.calls).toEqual([
+        [
+          { path: expect.any(Array) as unknown, status: 400 },
+          "Credential operation failed",
+        ],
+      ]);
+      expect(
+        inspect(warn.mock.calls, { depth: null, showHidden: true }),
+      ).not.toContain(value);
+    } finally {
+      warn.mockRestore();
+    }
+  });
 
   it("creates, grants, sets and deletes values without returning them", async () => {
     const agentId = randomUUID();

@@ -139,7 +139,8 @@ const notion: IntegrationDto = {
   kindName: "Notion",
   name: "Handbook",
   authMode: "token",
-  commandScopeIds: [],
+  includeDescendants: true,
+  commandGrants: [],
   scopeObjects: [],
   agent: null,
   credential: { valueSet: true },
@@ -278,6 +279,51 @@ describe("ScopesPage", () => {
     expect(within(resources).getByText(/inherited from/)).toHaveTextContent(
       "Notion inherited from Organization",
     );
+  });
+
+  it("does not count an ancestor hidden by a nearer local-only resource", async () => {
+    const leaf = scope(3, "Build", team.id);
+    fake.client.scopes.list.mockResolvedValue({ scopes: [root, team, leaf] });
+    fake.client.integrations.list.mockResolvedValue({
+      integrations: [
+        notion,
+        {
+          ...notion,
+          id: "team-notion",
+          scopeId: team.id,
+          includeDescendants: false,
+        },
+      ],
+    });
+    fake.client.secrets.list.mockResolvedValue({
+      secrets: [
+        {
+          id: "root-key",
+          key: "release",
+          scopeId: root.id,
+          includeChildScopes: true,
+          valueSetAt: null,
+        },
+        {
+          id: "team-key",
+          key: "release",
+          scopeId: team.id,
+          includeChildScopes: false,
+          valueSetAt: null,
+        },
+      ],
+    });
+    renderPage("build");
+    const resources = within(
+      await screen.findByRole("region", { name: "Resources" }),
+    );
+    expect(
+      await resources.findByRole("link", { name: /^Secrets/ }),
+    ).toHaveTextContent("0 own, 0 inherited");
+    expect(
+      resources.getByRole("link", { name: /^Integrations/ }),
+    ).toHaveTextContent("None");
+    expect(resources.queryByText(/missing value/)).not.toBeInTheDocument();
   });
 
   it("shows the scope's instructions and those it inherits", async () => {

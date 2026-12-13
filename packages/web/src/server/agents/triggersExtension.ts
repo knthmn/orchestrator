@@ -742,7 +742,7 @@ function triggerFailure(error: TriggerError): ToolExecutionResult {
       return failure("The scope of the trigger does not exist.");
     case "SECRET_NOT_FOUND":
       return failure(
-        `No secret with the key ${error.data.key} belongs to the trigger's scope or a scope above it. Check the key with the user or an agent that manages your scope.`,
+        `No secret with the key ${error.data.key} is available to this trigger's scope. Check the key with the user or an agent that manages your scope.`,
       );
     case "RUN_NOT_FOUND":
       return failure("No run has that ID.");
