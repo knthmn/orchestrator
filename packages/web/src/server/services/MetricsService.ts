@@ -38,6 +38,8 @@ export type MetricsPoint = {
   sum: number | null;
   min: number | null;
   max: number | null;
+  lastSourceKey: string | null;
+  lastAt: number | null;
   lastValue: number | null;
   sampleCount: number;
   reportedCount: number;
@@ -415,6 +417,8 @@ export class MetricsService {
                   sum: aggregate.sum,
                   min: aggregate.min,
                   max: aggregate.max,
+                  lastSourceKey: aggregate.lastSourceKey,
+                  lastAt: aggregate.lastAt,
                   lastValue: aggregate.lastValue,
                   sampleCount: aggregate.sampleCount,
                   reportedCount: aggregate.reportedCount,

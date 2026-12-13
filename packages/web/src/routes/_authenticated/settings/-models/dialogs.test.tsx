@@ -15,6 +15,7 @@ const fake = vi.hoisted(() => ({
   client: {
     modelConnections: {
       list: vi.fn(),
+      quotas: vi.fn(),
       saveEndpoint: vi.fn(),
       saveProviderKey: vi.fn(),
       rename: vi.fn(),

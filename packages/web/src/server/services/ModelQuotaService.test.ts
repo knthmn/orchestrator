@@ -188,7 +188,12 @@ describe("ModelQuotaService", () => {
       select: () => ({ from: () => ({ where }) }),
     } as unknown as Drizzle;
     const { logger, modelProviders } = getContainer().cradle;
-    const service = new ModelQuotaService({ database, logger, modelProviders });
+    const service = new ModelQuotaService({
+      database,
+      logger,
+      modelProviders,
+      metrics: getContainer().cradle.metrics,
+    });
     vi.spyOn(service.tracker, "peek").mockReturnValue(undefined);
     const reading = service.planQuota(CODEX);
     await vi.waitFor(() => {
@@ -422,7 +427,12 @@ describe("ModelQuotaService", () => {
       select: () => ({ from: () => ({ where }) }),
     } as unknown as Drizzle;
     const { logger, modelProviders } = getContainer().cradle;
-    const service = new ModelQuotaService({ database, logger, modelProviders });
+    const service = new ModelQuotaService({
+      database,
+      logger,
+      modelProviders,
+      metrics: getContainer().cradle.metrics,
+    });
     const first = service.reloadAccounts();
     await vi.waitFor(() => {
       expect(where).toHaveBeenCalledOnce();
@@ -618,12 +628,13 @@ describe("ModelQuotaService", () => {
   });
 
   it("pulls at most once every 3 minutes, also across a restart", async () => {
+    const record = vi.spyOn(getContainer().cradle.metrics, "recordGauge");
     const first = newService();
     await first.list();
     await first.list();
     await vi.waitFor(async () => {
       const rows = await database().select().from(modelQuotaTable);
-      expect(rows[0]?.entry.lastFetchAt).toBeDefined();
+      expect(rows[0]?.entry.snapshot?.windows).toHaveLength(3);
     });
 
     const restarted = newService();
@@ -631,6 +642,7 @@ describe("ModelQuotaService", () => {
 
     expect(usage).toHaveBeenCalledOnce();
     expect(quotas[0]?.windows).toHaveLength(3);
+    expect(record).toHaveBeenCalledTimes(3);
   });
 
   it("removes the stored quota with its connection", async () => {

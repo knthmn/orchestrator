@@ -301,7 +301,7 @@ export class SubscriptionSignInService {
         id,
         credential,
         current,
-        target.kind === "openai-codex"
+        target.kind === "openai-codex" || target.kind === "anthropic"
           ? (tx) => modelQuota.resetAccount(tx, target.id)
           : undefined,
       );

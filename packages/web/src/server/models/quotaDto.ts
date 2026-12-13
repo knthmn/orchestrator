@@ -6,8 +6,8 @@ import type { ConnectionQuotaDto } from "@/definitions/modelQuota.defn";
 const OVERAGE_WINDOW = "overage";
 const EXTRA_USAGE_BALANCE = "extra_usage";
 
-function isoTime(ms: number | undefined): string | null {
-  if (ms === undefined) return null;
+export function isoTime(ms: number | undefined): string | null {
+  if (ms === undefined || !Number.isSafeInteger(ms)) return null;
   const date = new Date(ms);
   return Number.isFinite(date.getTime()) ? date.toISOString() : null;
 }
@@ -31,7 +31,7 @@ export function quotaDto(
       return {
         id: window.id,
         used: expired ? expiredUsage : (window.used ?? null),
-        durationMs: window.durationMs ?? null,
+        durationMs: positiveDuration(window.durationMs),
         resetsAt: reset ? null : isoTime(window.resetsAt),
         status: expired ? null : (window.status ?? null),
       };
@@ -55,4 +55,10 @@ export function quotaDto(
           },
     observedAt: isoTime(snapshot?.observedAt),
   };
+}
+
+export function positiveDuration(value: number | undefined) {
+  return value !== undefined && Number.isSafeInteger(value) && value > 0
+    ? value
+    : null;
 }

@@ -321,9 +321,28 @@ export function SubscriptionDialog({
           clearTimeout(expiryRef.current);
           setId(event.id);
           setSignIn({ step: "done" });
+          const plan = kind === "openai-codex" || kind === "anthropic";
+          if (plan && input.mode === "replace") {
+            const key = orpc.modelConnections.quotas.queryKey();
+            await queryClient.cancelQueries({ queryKey: key });
+            queryClient.setQueryData(
+              key,
+              (previous) =>
+                previous && {
+                  quotas: previous.quotas.filter(
+                    (q) => q.connectionId !== event.id,
+                  ),
+                },
+            );
+            queryClient.removeQueries({
+              queryKey: orpc.modelConnections.quotaHistory.key({
+                input: { connectionId: event.id },
+              }),
+            });
+          }
           await Promise.all([
             refreshList(),
-            kind === "openai-codex"
+            plan
               ? queryClient.invalidateQueries({
                   queryKey: orpc.modelConnections.quotas.queryKey(),
                 })

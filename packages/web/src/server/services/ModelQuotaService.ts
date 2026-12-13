@@ -4,6 +4,9 @@ import type { Models } from "@earendil-works/pi-ai";
 import { eq, isNotNull, sql } from "drizzle-orm";
 import {
   createQuotaTracker,
+  type QuotaAdapter,
+  type QuotaObservation,
+  type QuotaTarget,
   type QuotaCache,
   type QuotaSnapshot,
   type QuotaTracker,
@@ -12,7 +15,10 @@ import { codex } from "pi-quota/adapters";
 import { withQuota } from "pi-quota/with-quota";
 
 import type { ModelConnectionId } from "@/definitions/modelConnection.defn";
-import type { ModelQuotaListDto } from "@/definitions/modelQuota.defn";
+import type {
+  ModelQuotaListDto,
+  QuotaHistoryInput,
+} from "@/definitions/modelQuota.defn";
 import type { Cradle } from "@/server/cradle";
 import type { Transaction } from "@/server/database/database";
 import {
@@ -20,12 +26,12 @@ import {
   modelQuotaTable,
 } from "@/server/database/models.schema";
 import { claudeCodeQuota } from "@/server/models/claudeCodeQuota";
-import { quotaDto } from "@/server/models/quotaDto";
+import { quotaDto, isoTime } from "@/server/models/quotaDto";
+import { readQuotaHistory, recordQuota } from "@/server/models/quotaHistory";
 import { API_ID } from "@/server/vendor/pi-claude-code/model-catalog";
 
 const QUOTA_MAX_AGE_MS = 60_000;
 const PULL_TIMEOUT_MS = 10_000;
-const PLAN_QUOTA_ADAPTERS = [claudeCodeQuota, codex];
 const quotaGeneration = sql<
   string | null
 >`${modelQuotaTable.entry}->>'generation'`;
@@ -38,13 +44,42 @@ export class ModelQuotaService {
   #wrapped: { source: Models; models: Models } | undefined;
 
   constructor(
-    private deps: Pick<Cradle, "database" | "modelProviders" | "logger">,
+    private deps: Pick<
+      Cradle,
+      "database" | "modelProviders" | "logger" | "metrics"
+    >,
   ) {
     this.#cache = postgresQuotaCache(deps);
-    this.tracker = createQuotaTracker({
-      cache: this.#cache,
-      adapters: [claudeCodeQuota],
-    });
+    const record = (target: QuotaTarget, observation: QuotaObservation) => {
+      if (
+        target.account !==
+        accountKey(target.provider, this.#generations.get(target.provider))
+      )
+        return;
+      recordQuota(
+        this.deps.metrics,
+        target.provider,
+        target.account,
+        observation,
+      );
+    };
+    const adapters = [claudeCodeQuota, codex].map((adapter): QuotaAdapter => ({
+      ...adapter,
+      async fetch(target, signal) {
+        const observation = await adapter.fetch?.(target, signal);
+        if (observation) record(target, observation);
+        return observation;
+      },
+    }));
+    const tracker = createQuotaTracker({ cache: this.#cache, adapters });
+    this.tracker = {
+      ...tracker,
+      observe(target, observation) {
+        tracker.observe(target, observation);
+        if (adapters.some((adapter) => adapter.matches(target)))
+          record(target, observation);
+      },
+    };
   }
 
   reloadAccounts(): Promise<void> {
@@ -86,14 +121,12 @@ export class ModelQuotaService {
         source: models,
         models: withQuota(models, this.tracker, {
           account: (model) =>
-            model.api === API_ID
-              ? model.provider
-              : model.api === "openai-codex-responses"
-                ? accountKey(
-                    model.provider,
-                    this.#generations.get(model.provider),
-                  )
-                : undefined,
+            model.api === API_ID || model.api === "openai-codex-responses"
+              ? accountKey(
+                  model.provider,
+                  this.#generations.get(model.provider),
+                )
+              : undefined,
         }),
       };
     }
@@ -112,9 +145,12 @@ export class ModelQuotaService {
       model,
       ...(authType === undefined ? {} : { authType }),
     });
-    if (adapter === undefined || !PLAN_QUOTA_ADAPTERS.includes(adapter))
+    if (
+      adapter === undefined ||
+      ![claudeCodeQuota.id, codex.id].includes(adapter.id)
+    )
       return undefined;
-    if (adapter === codex && authType !== "oauth") {
+    if (adapter.id === codex.id && authType !== "oauth") {
       return { snapshot: undefined };
     }
     const [row] = await this.deps.database
@@ -125,7 +161,6 @@ export class ModelQuotaService {
     const account = accountKey(id, generation);
     const snapshot =
       this.tracker.peek(account) ?? (await this.#cache.read(account))?.snapshot;
-    if (adapter !== codex) return { snapshot };
     const [latest] = await this.deps.database
       .select({ generation: quotaGeneration })
       .from(modelQuotaTable)
@@ -133,13 +168,58 @@ export class ModelQuotaService {
     if (generation !== (latest?.generation ?? null)) {
       return { snapshot: undefined };
     }
-    return { snapshot: codexSnapshot(snapshot, Date.now()) };
+    return {
+      snapshot:
+        adapter.id === codex.id
+          ? codexSnapshot(snapshot, Date.now())
+          : snapshot,
+    };
+  }
+
+  async history(input: QuotaHistoryInput) {
+    const [row] = await this.deps.database
+      .select({ entry: modelQuotaTable.entry })
+      .from(modelConnectionTable)
+      .leftJoin(
+        modelQuotaTable,
+        eq(modelQuotaTable.connectionId, modelConnectionTable.id),
+      )
+      .where(eq(modelConnectionTable.id, input.connectionId));
+    const entry = row?.entry;
+    const account = accountKey(input.connectionId, entry?.generation);
+    const now = Date.now();
+    const snapshot = this.tracker.peek(account) ?? entry?.snapshot;
+    const window = snapshot?.windows.find(
+      (w) =>
+        w.id === input.window &&
+        w.id !== "overage" &&
+        w.kind !== "token-bucket",
+    );
+    const generation = entry?.generation ?? null;
+    const reset =
+      window?.resetsAt !== undefined && window.resetsAt > now
+        ? isoTime(window.resetsAt)
+        : null;
+    const matches =
+      row !== undefined &&
+      generation === input.generation &&
+      reset === input.reset;
+    return readQuotaHistory(
+      this.deps.metrics,
+      input.connectionId,
+      matches ? window : undefined,
+      account,
+      now,
+    );
   }
 
   async list(): Promise<ModelQuotaListDto> {
     const models = await this.deps.modelProviders.models();
     const rows = await this.deps.database
-      .select({ id: modelConnectionTable.id, generation: quotaGeneration })
+      .select({
+        id: modelConnectionTable.id,
+        generation: quotaGeneration,
+      })
       .from(modelConnectionTable)
       .leftJoin(
         modelQuotaTable,
@@ -161,9 +241,12 @@ export class ModelQuotaService {
           auth: () => models.getAuth(id),
         };
         const adapter = this.tracker.adapterFor(target);
-        if (adapter === undefined || !PLAN_QUOTA_ADAPTERS.includes(adapter))
+        if (
+          adapter === undefined ||
+          ![claudeCodeQuota.id, codex.id].includes(adapter.id)
+        )
           return undefined;
-        if (adapter === codex && authType !== "oauth") {
+        if (adapter.id === codex.id && authType !== "oauth") {
           return quotaDto(id, undefined, Date.now());
         }
         const snapshot = await this.tracker
@@ -178,7 +261,7 @@ export class ModelQuotaService {
             );
             return this.tracker.peek(account);
           });
-        if (adapter === codex) {
+        {
           const [latest] = await this.deps.database
             .select({ generation: quotaGeneration })
             .from(modelQuotaTable)
@@ -186,7 +269,15 @@ export class ModelQuotaService {
           if (generation !== (latest?.generation ?? null))
             return quotaDto(id, undefined, Date.now());
         }
-        return quotaDto(id, snapshot, Date.now(), adapter === codex ? null : 0);
+        return {
+          ...quotaDto(
+            id,
+            snapshot,
+            Date.now(),
+            adapter.id === codex.id ? null : 0,
+          ),
+          ...(generation ? { generation } : {}),
+        };
       }),
     );
     return { quotas: quotas.filter((quota) => quota !== undefined) };
@@ -251,7 +342,10 @@ function postgresQuotaCache(deps: Pick<Cradle, "database">): QuotaCache {
         .values({ connectionId, entry })
         .onConflictDoUpdate({
           target: modelQuotaTable.connectionId,
-          set: { entry, updatedAt: new Date() },
+          set: {
+            entry,
+            updatedAt: new Date(),
+          },
           setWhere: sql`coalesce(${quotaGeneration}, '') = ${generation ?? ""}`,
         });
     },

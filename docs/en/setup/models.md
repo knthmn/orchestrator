@@ -68,7 +68,7 @@ Anthropic subscription connections send requests through the Claude Code CLI (`c
 ## Plan quota
 
 - **Where:** Settings > Model providers lists the quota windows reported for Claude subscriptions and OpenAI Codex connections. Each shows the percent used and when it resets. If the provider has not returned a reading, the connection does not show a usage percentage.
-- **Pace:** a dashed line on each bar marks how much of the window has passed. A bar that reaches past its line is using quota faster than the window allows.
+- **History:** expand a window to see measured usage. Dots show the last reading in each time bucket. Gaps mean no reading, not zero. The shaded slope runs from 0% at window start to 100% at reset: halfway through, its height is 50% regardless of usage. Inspect the graph for local time and percentages. Without known bounds, the chart shows available readings from the last 24 hours as separate dots, without shading.
 - **Claude extra usage:** shows as Off, or as the amount spent of its limit when it is on.
 - **Updates:** every answer through Claude Code updates the windows from Anthropic's response. While the page is open it asks for fresh values every minute; the server then reads Anthropic's usage endpoint, at most every 3 minutes per connection, and waits longer when the endpoint asks it to.
 - **Codex updates:** quota uses window readings from Codex responses and the Codex usage endpoint. The regular ChatGPT connection and other providers do not show plan quota.

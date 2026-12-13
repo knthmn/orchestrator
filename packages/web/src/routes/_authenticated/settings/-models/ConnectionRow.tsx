@@ -18,13 +18,11 @@ import { ConnectionQuota } from "./ConnectionQuota";
 export function ConnectionRow({
   connection,
   quota,
-  now,
   onEdit,
   onRemove,
 }: {
   connection: ModelConnectionDto;
   quota: ConnectionQuotaDto | undefined;
-  now: number;
   onEdit: () => void;
   onRemove: () => void;
 }) {
@@ -74,9 +72,7 @@ export function ConnectionRow({
             <span className="tabular-nums">{capacityWeight}</span>
           </Fact>
         </Facts>
-        {quota === undefined ? null : (
-          <ConnectionQuota quota={quota} now={now} />
-        )}
+        {quota === undefined ? null : <ConnectionQuota quota={quota} />}
       </div>
       <div className="absolute end-0 top-4">
         <ActionsMenu label={t`Actions for ${name}`}>

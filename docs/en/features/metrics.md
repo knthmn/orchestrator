@@ -5,7 +5,7 @@ description: "Recorded machine and token metrics, retention, missing data and re
 
 # Metrics history
 
-The server records machine and model-result metrics in PostgreSQL. Collection does not start agent machines. [Monitoring](monitoring.md) graphs this history.
+The server records machine, model-result and plan quota metrics in PostgreSQL. Collection does not start agent machines. [Monitoring](monitoring.md) graphs this history.
 
 ## Measurements
 
@@ -14,6 +14,8 @@ The server records machine and model-result metrics in PostgreSQL. Collection do
 - Container memory requires a readable Linux cgroup v2. Host swap is `SwapTotal - SwapFree` from the server's `/proc/meminfo`, not an active swapping rate. Unavailable sources leave gaps.
 - Each persisted assistant result contributes separate input, output, cache-read and cache-write token values, recorded list-price cost, result count and model-error count. These are not completed desk turns. Unrecorded provider retries and compaction summary requests are not included.
 - Usage belongs to the owning agent and, where available, child conversation name, recorded model and connection. Model aliases are preserved; the server does not infer the concrete historical model from a connection's present settings. Recorded list-price cost is not a subscription charge or quota measurement.
+
+- Plan quota records the fraction used from each new provider observation, per connection and window. Reopening Settings or reading cached quota does not add samples. There is no backfill from the latest value. See [Plan quota](../setup/models.md#plan-quota).
 
 ## Retention
 
