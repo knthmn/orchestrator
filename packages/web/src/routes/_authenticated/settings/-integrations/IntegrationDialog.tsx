@@ -340,8 +340,7 @@ export function IntegrationDialog({
               )}
               {kindName === "github" &&
                 integration &&
-                mode !== integration.authMode &&
-                integration.commandGrants.length > 0 && (
+                mode !== integration.authMode && (
                   <p className="text-sm text-muted-foreground">
                     <GitHubCommandDisclosure mode={mode} />
                   </p>

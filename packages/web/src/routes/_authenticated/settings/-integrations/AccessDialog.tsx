@@ -52,16 +52,18 @@ export function AccessDialog({
           : [{ scopeId: scope.id, includeDescendants: children }]),
       ];
   const changed = mode === "add" || mode === "revoke" || before !== children;
+  const expectedAccess = {
+    authMode: integration.authMode,
+    includeDescendants: integration.includeDescendants,
+    commandGrants: integration.commandGrants,
+  };
   const preview = useQuery({
     ...orpc.integrations.previewAccess.queryOptions({
       input: {
         integrationId: integration.id,
         scopeId: integration.scopeId,
         kind: integration.kind,
-        expectedAccess: {
-          includeDescendants: integration.includeDescendants,
-          commandGrants: integration.commandGrants,
-        },
+        expectedAccess,
         includeDescendants,
         commandGrants,
       },

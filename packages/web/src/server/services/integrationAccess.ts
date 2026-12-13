@@ -71,6 +71,7 @@ export async function integrationAccessPreview(
     .select({
       id: integrationTable.id,
       name: integrationTable.name,
+      authMode: integrationTable.authMode,
       scopeId: integrationTable.scopeId,
       agentId: integrationTable.agentId,
       includeDescendants: integrationTable.includeDescendants,
@@ -124,7 +125,8 @@ export async function integrationAccessPreview(
   const beforeGrants = grantRows.filter((row) => row.integrationId === id);
   if (
     input.expectedAccess &&
-    (existing?.includeDescendants !== input.expectedAccess.includeDescendants ||
+    (existing?.authMode !== input.expectedAccess.authMode ||
+      existing.includeDescendants !== input.expectedAccess.includeDescendants ||
       beforeGrants.length !== input.expectedAccess.commandGrants.length ||
       beforeGrants.some(
         (grant) =>
@@ -153,7 +155,10 @@ export async function integrationAccessPreview(
     name: existing?.name ?? input.kind,
     includeDescendants: input.includeDescendants,
   };
-  function reader(rows: typeof bindings, grants: IntegrationCommandGrant[]) {
+  function reader(
+    rows: Omit<(typeof bindings)[number], "authMode">[],
+    grants: IntegrationCommandGrant[],
+  ) {
     const lookup = integrationBinding(rows);
     const bySource = new Map(
       grants.map((grant) => [grant.scopeId, grant.includeDescendants]),

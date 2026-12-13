@@ -42,7 +42,9 @@ describe("GitHub command tools on the agent desk", () => {
           kind: "github",
           name: "Local client fixture",
           credentialValue: token,
-          commandScopeIds: [agent.scopeId],
+          commandGrants: [
+            { scopeId: agent.scopeId, includeDescendants: false },
+          ],
         })
       )._unsafeUnwrap();
       const provider = vi.fn(() =>

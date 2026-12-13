@@ -555,6 +555,7 @@ export class IntegrationService {
           changes.commandGrants !== undefined
         ) {
           if (
+            authMode !== existing.authMode ||
             !changes.expectedAccessRevision ||
             changes.includeDescendants === undefined ||
             !changes.commandGrants

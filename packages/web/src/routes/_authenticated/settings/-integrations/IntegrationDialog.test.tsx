@@ -133,37 +133,43 @@ describe("IntegrationDialog", () => {
       screen.getByText("Native tools do not grant gh or Git command access."),
     ).toBeVisible();
   });
-  it("discloses the new credential permissions when existing gh and Git grants switch to a PAT", async () => {
-    const user = userEvent.setup();
-    renderWithProviders(
-      <IntegrationDialog
-        integration={
-          {
-            id: "i1",
-            kind: "github",
-            name: "Release",
-            scopeId: ROOT_ID,
-            authMode: "github_app",
-            commandGrants: [{ scopeId: ROOT_ID, includeDescendants: false }],
-          } as IntegrationDto
-        }
-        kinds={kinds}
-        scopes={scopes}
-        onSaved={vi.fn()}
-        onClose={vi.fn()}
-      />,
-    );
-    await chooseOption(
-      user,
-      screen.getByLabelText("Authentication"),
-      "Personal access token",
-    );
-    const warning = screen.getByText(/gh and Git share access/);
-    expect(warning).toHaveTextContent(
-      "The personal access token keeps its full permissions.",
-    );
-    expect(warning).not.toHaveTextContent("short-lived");
-  });
+  it.each([
+    { commandGrants: [] },
+    { commandGrants: [{ scopeId: ROOT_ID, includeDescendants: false }] },
+  ])(
+    "discloses the PAT exposure before saving even when the open editor has no command grants (%j)",
+    async ({ commandGrants }) => {
+      const user = userEvent.setup();
+      renderWithProviders(
+        <IntegrationDialog
+          integration={
+            {
+              id: "i1",
+              kind: "github",
+              name: "Release",
+              scopeId: ROOT_ID,
+              authMode: "github_app",
+              commandGrants,
+            } as IntegrationDto
+          }
+          kinds={kinds}
+          scopes={scopes}
+          onSaved={vi.fn()}
+          onClose={vi.fn()}
+        />,
+      );
+      await chooseOption(
+        user,
+        screen.getByLabelText("Authentication"),
+        "Personal access token",
+      );
+      const warning = screen.getByText(/gh and Git share access/);
+      expect(warning).toHaveTextContent(
+        "The personal access token keeps its full permissions.",
+      );
+      expect(warning).not.toHaveTextContent("short-lived");
+    },
+  );
   it("requires review of a new local shadow even when its descendants lose their former connection", async () => {
     const user = userEvent.setup();
     let finish: (() => void) | undefined;

@@ -318,16 +318,14 @@ describe("Scope access", () => {
       commandRetainedScopeIds: ["Docs"],
       commandLostScopeIds: ["Deploy"],
     });
-    mount(
-      {
-        ...project,
-        commandGrants: [
-          ...project.commandGrants,
-          { scopeId: "Docs", includeDescendants: false },
-        ],
-      },
-      [project],
-    );
+    const original = {
+      ...project,
+      commandGrants: [
+        ...project.commandGrants,
+        { scopeId: "Docs", includeDescendants: false },
+      ],
+    };
+    mount(original, [original]);
     const actions = screen.getByRole("button", {
       name: "Command grant actions for Platform",
     });
@@ -429,7 +427,7 @@ describe("Scope access", () => {
     await user.click(
       screen.getByRole("button", { name: "Edit native access" }),
     );
-    refresh({ ...project, commandGrants: [] });
+    refresh({ ...project, authMode: "token", commandGrants: [] });
     const d = within(screen.getByRole("dialog"));
     await chooseOption(
       user,
@@ -439,6 +437,7 @@ describe("Scope access", () => {
     expect(await d.findByRole("alert")).toHaveTextContent("Close and reopen");
     expect(fake.integrations.previewAccess.mock.calls[0]?.[0]).toMatchObject({
       expectedAccess: {
+        authMode: "github_app",
         includeDescendants: true,
         commandGrants: project.commandGrants,
       },

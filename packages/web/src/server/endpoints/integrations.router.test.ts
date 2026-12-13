@@ -139,6 +139,67 @@ describe("integrations router", () => {
     await call(router.delete, { integrationId }, context());
   });
 
+  it("rejects an access editor's old preview when another editor changes authentication mode", async () => {
+    const root = await getContainer().cradle.scopes.root();
+    const target = { scopeId: root.id, kind: "github" };
+    const { integrationId } = await call(
+      router.create,
+      { ...target, authMode: "github_app" },
+      context(),
+    );
+    const expectedAccess = {
+      authMode: "github_app" as const,
+      includeDescendants: false,
+      commandGrants: [],
+    };
+    const changes = {
+      integrationId,
+      includeDescendants: true,
+      commandGrants: [{ scopeId: root.id, includeDescendants: true }],
+    };
+    const proposal = { ...target, ...changes, expectedAccess };
+    const reviewed = await call(router.previewAccess, proposal, context());
+    const switching = {
+      integrationId,
+      authMode: "token" as const,
+      credentialValue: "synthetic-mode-change",
+    };
+    const save = { ...changes, expectedAccessRevision: reviewed.revision };
+    await expect(
+      call(router.update, { ...save, ...switching }, context()),
+    ).rejects.toMatchObject({ code: "INTEGRATION_CHANGED" });
+    await call(router.update, switching, context());
+    await expect(
+      call(router.previewAccess, proposal, context()),
+    ).rejects.toMatchObject({ code: "INTEGRATION_CHANGED" });
+    await expect(call(router.update, save, context())).rejects.toMatchObject({
+      code: "INTEGRATION_CHANGED",
+    });
+    const current = (
+      await call(router.list, undefined, context())
+    ).integrations.find((row) => row.id === integrationId);
+    expect(current).toMatchObject({
+      authMode: "token",
+      includeDescendants: false,
+      commandGrants: [],
+    });
+    const refreshed = await call(
+      router.previewAccess,
+      {
+        ...proposal,
+        expectedAccess: { ...proposal.expectedAccess, authMode: "token" },
+      },
+      context(),
+    );
+    expect(refreshed.revision).not.toBe(reviewed.revision);
+    await call(
+      router.update,
+      { ...save, expectedAccessRevision: refreshed.revision },
+      context(),
+    );
+    await call(router.delete, { integrationId }, context());
+  });
+
   it("previews displaced ancestor identities, checks changes to their grants and records only access metadata", async () => {
     const { cradle } = getContainer();
     const root = await cradle.scopes.root();
@@ -226,6 +287,7 @@ describe("integrations router", () => {
           ...shared,
           ...parent,
           expectedAccess: {
+            authMode: "token",
             includeDescendants: true,
             commandGrants: shared.commandGrants,
           },

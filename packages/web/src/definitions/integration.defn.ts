@@ -99,6 +99,8 @@ export const ConfigInput = z.record(
 );
 export type ConfigInput = z.infer<typeof ConfigInput>;
 
+const IntegrationAuthMode = z.enum(["token", "github_app"]);
+
 export const IntegrationCommandGrant = z.object({
   scopeId: ScopeId,
   includeDescendants: z.boolean(),
@@ -113,6 +115,7 @@ export const IntegrationAccessPreviewInput = z.object({
   integrationId: z.uuid().optional(),
   expectedAccess: z
     .object({
+      authMode: IntegrationAuthMode,
       includeDescendants: z.boolean(),
       commandGrants: z.array(IntegrationCommandGrant).max(1000),
     })
@@ -170,7 +173,7 @@ export const IntegrationDto = z.object({
   kind: z.string(),
   kindName: z.string(),
   name: Field,
-  authMode: z.enum(["token", "github_app"]),
+  authMode: IntegrationAuthMode,
   includeDescendants: z.boolean(),
   commandGrants: z.array(IntegrationCommandGrant),
   agent: z.object({ id: z.string(), name: z.string() }).nullable(),
@@ -258,7 +261,7 @@ export const IntegrationRef = z.object({ integrationId: z.uuid() });
 
 const connectionFields = {
   name: Field.optional(),
-  authMode: z.enum(["token", "github_app"]).optional(),
+  authMode: IntegrationAuthMode.optional(),
   includeDescendants: z.boolean().optional(),
   commandGrants: z.array(IntegrationCommandGrantInput).max(1000).optional(),
   expectedAccessRevision: z.string().length(64).optional(),
