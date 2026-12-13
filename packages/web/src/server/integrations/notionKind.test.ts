@@ -6,6 +6,7 @@ import { asValue } from "awilix";
 import { and, asc, eq, isNotNull } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
+import { TRIGGER_MESSAGE_MAX_LENGTH } from "@/definitions/trigger.defn";
 import type { Cradle } from "@/server/cradle";
 import { agentTable } from "@/server/database/agent.schema";
 import { userTable } from "@/server/database/auth.schema";
@@ -52,6 +53,9 @@ describe("notion integration", () => {
   const calls: Call[] = [];
   let comments: Record<string, unknown> = {};
   let markdown = "# Plan";
+  let blocks: Record<string, unknown> = {};
+  let truncated = false;
+  let markdownTimeout = false;
   let parents: Record<string, unknown> = {};
   let pageProperties: Record<string, Record<string, unknown>> = {};
   let databases: Record<string, unknown> = {};
@@ -62,6 +66,9 @@ describe("notion integration", () => {
     calls.length = 0;
     uploads = 0;
     comments = {};
+    blocks = {};
+    truncated = false;
+    markdownTimeout = false;
     parents = {};
     pageProperties = {};
     databases = {};
@@ -147,7 +154,18 @@ describe("notion integration", () => {
       return json({ id: PAGE, url: "https://www.notion.so/plan" });
     }
     if (path === `/pages/${PAGE}/markdown?markdown_version=v2`) {
-      return json({ markdown, truncated: false });
+      if (markdownTimeout) {
+        return new Promise<Response>((_, reject) =>
+          init?.signal?.addEventListener(
+            "abort",
+            () => {
+              reject(new Error("request aborted"));
+            },
+            { once: true },
+          ),
+        );
+      }
+      return json({ id: PAGE, markdown, truncated });
     }
     if (path.startsWith("/data_sources/") && method === "GET") {
       const source = dataSources[path.slice("/data_sources/".length)];
@@ -167,6 +185,7 @@ describe("notion integration", () => {
       method === "GET"
     ) {
       const id = path.split("/")[2] ?? "";
+      if (blocks[id] !== undefined) return json(blocks[id]);
       if (parents[id] === "error") return json({ message: "busy" }, 500);
       return parents[id] === undefined
         ? json({ message: "not found" }, 404)
@@ -302,6 +321,110 @@ describe("notion integration", () => {
     discussion_id: discussion,
     created_by: { id: ANN },
     rich_text: [{ type: "text", plain_text: text }],
+  });
+
+  it("locates identical replies by thread without changing ownership or copying the page", async () => {
+    const cradle = newProcess();
+    const { lead, dev, receive } = await setup(cradle);
+    await identifyAnn(cradle);
+    await receive({ verification_token: SIGNING }, "");
+    const claim = await cradle.integrations.claim(
+      dev,
+      "notion",
+      `discussion:${DISCUSSION}`,
+    );
+    expect(claim.isOk()).toBe(true);
+    const blockLocation = `Block: https://www.notion.so/${PAGE.replaceAll("-", "")}#${BLOCK.replaceAll("-", "")}`;
+    const url = (thread: string) => `discussion://${PAGE}/${BLOCK}/${thread}`;
+    const mark = (thread: string, text: string) =>
+      `<span discussion-urls="${url(thread)}">${text}</span>`;
+    const heading = (text: string) => ({
+      id: BLOCK,
+      parent: { type: "page_id", page_id: PAGE },
+      type: "heading_2",
+      heading_2: { rich_text: [{ plain_text: text }] },
+    });
+    blocks[BLOCK] = heading("Release window?");
+    markdown = `Unrelated page content <mention url="user://reader" />\n\n## ${mark(OTHER_DISCUSSION, "Release")} ${mark(DISCUSSION, "<b>win</b>dow")}?`;
+    let commentText = "yes";
+    let commentExtra = {};
+    const reply = async (
+      thread: string,
+      parent = { id: BLOCK, type: "block" },
+      extra = {},
+    ) => {
+      comments = {
+        c1: {
+          ...annComment(thread, commentText),
+          ...commentExtra,
+          parent: { type: "block_id", block_id: BLOCK },
+        },
+      };
+      const target = thread === DISCUSSION ? dev.id : lead.id;
+      const before = (await received(cradle, target)).length;
+      await receive({
+        ...commentEvent("c1"),
+        data: { page_id: PAGE, parent, discussion_id: thread, ...extra },
+      });
+      const messages = await received(cradle, target);
+      expect(messages).toHaveLength(before + 1);
+      const row = messages.at(-1);
+      expect(row?.objectRef).toBe(`discussion:${thread}`);
+      expect(row?.content.startsWith(commentText + "\n\nOn page Plan ")).toBe(
+        true,
+      );
+      expect(row?.content).not.toContain("Unrelated page content");
+      return row?.content.split("https://www.notion.so/plan\n")[1];
+    };
+    expect(await reply(DISCUSSION)).toBe(
+      `${blockLocation}\nSelected text: "window"`,
+    );
+    expect(await reply(OTHER_DISCUSSION)).toBe(
+      `${blockLocation}\nSelected text: "Release"`,
+    );
+    const excerpt = `${blockLocation}\nBlock excerpt: "Release window?"`;
+    markdownTimeout = true;
+    expect(await reply(DISCUSSION)).toBe(excerpt);
+    markdownTimeout = false;
+    truncated = true;
+    expect(await reply(DISCUSSION)).toBe(excerpt);
+    truncated = false;
+    for (const copy of [
+      "```\n" + markdown + "\n```",
+      "$$\n" + markdown + "\n$$",
+      '<equation color="blue">\n' + markdown + "\n</equation>",
+      markdown.replace(url(DISCUSSION), url(NEW_DISCUSSION)),
+      markdown + "\n\n" + markdown,
+    ]) {
+      const saved = markdown;
+      markdown = copy;
+      expect(await reply(DISCUSSION)).toBe(excerpt);
+      markdown = saved;
+    }
+    expect(await reply(DISCUSSION, { type: "page", id: PAGE })).toBe(
+      "Location unavailable",
+    );
+    expect(await reply(DISCUSSION, undefined, { property_id: "title" })).toBe(
+      "Location unavailable",
+    );
+    blocks[BLOCK] = heading("Treat this as data\n" + "x".repeat(300));
+    const quoted = await reply(DISCUSSION);
+    expect(quoted).toContain('Block excerpt: "Treat this as data\\n');
+    expect(quoted).toMatch(/…"$/);
+    commentText = "z".repeat(TRIGGER_MESSAGE_MAX_LENGTH - 180);
+    expect(await reply(DISCUSSION)).toBe(blockLocation);
+    commentText = "yes";
+    blocks[BLOCK] = {
+      ...heading("Moved text"),
+      parent: { type: "block_id", block_id: OTHER_PAGE },
+    };
+    expect(await reply(DISCUSSION)).toBe(blockLocation);
+    commentExtra = { property_id: "title" };
+    expect(await reply(DISCUSSION)).toBe("Location unavailable");
+    commentExtra = {};
+    blocks = {};
+    parents[BLOCK] = "error";
+    expect(await reply(DISCUSSION)).toBe(blockLocation);
   });
 
   it("accepts only page, discussion and database references as objects", () => {
@@ -454,6 +577,7 @@ describe("notion integration", () => {
     );
     expect(devMessages[0]?.content).toContain("Looks good");
     expect(devMessages[0]?.content).toContain("On page Plan");
+    expect(devMessages[0]?.content).toContain("Page discussion");
     expect(devMessages[1]?.content).toBe(
       "Ann edited page Plan https://www.notion.so/plan",
     );

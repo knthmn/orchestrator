@@ -1,8 +1,13 @@
 import { Type } from "typebox";
 
 import { INTEGRATION_ANCESTORS_MAX } from "@/definitions/integration.defn";
-import { WEBHOOK_RATE_MAX_PER_HOUR } from "@/definitions/trigger.defn";
+import {
+  TRIGGER_MESSAGE_MAX_LENGTH,
+  WEBHOOK_RATE_MAX_PER_HOUR,
+} from "@/definitions/trigger.defn";
 import type { IntegrationKind } from "@/server/integrations/kinds";
+
+import { NOTION_COMMENT_LOCATION } from "./notionCommentLocation";
 
 const NOTION_VERSION = "2026-03-11";
 export const NOTION_PAGE_MARKDOWN_MAX = 100_000;
@@ -23,9 +28,9 @@ function notionId(value, label) {
   return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join("-");
 }
 
-async function api(token, method, path, body) {
+async function api(token, method, path, body, bestEffort = false) {
   const response = await fetch("https://api.notion.com/v1" + path, {
-    method,
+    method, bestEffort,
     headers: {
       authorization: "Bearer " + token,
       "notion-version": NOTION_VERSION,
@@ -142,6 +147,7 @@ function propertyText(property) {
 `;
 
 const HANDLER = String.raw`${HELPERS}
+${NOTION_COMMENT_LOCATION}
 const ANCESTOR_STEPS_MAX = 12;
 const RELATED_PAGES_MAX = 5;
 const ANCESTORS_MAX = ${String(INTEGRATION_ANCESTORS_MAX)};
@@ -281,6 +287,11 @@ async function handle(event, integration) {
     const mention = (comment.rich_text ?? []).some((item) => item.type === "mention" && item.mention?.type === "user" && item.mention.user?.id === state.botId);
     const where = parent === null ? "" : "\n\nOn page " + (titleOf(parent) || "(untitled)") + " " + parent.url;
     const ancestorRefs = await ancestors(parent);
+    const original = (plainText(comment.rich_text) || "(empty comment)") + where;
+    let location = "Location unavailable";
+    try { location = await commentLocation(token, body.data, comment, pageId); } catch {}
+    const room = ${String(TRIGGER_MESSAGE_MAX_LENGTH)} - original.length - 1;
+    const label = location.length <= room ? location : location.split("\n", 1)[0];
     return {
       events: [{
         externalUser,
@@ -288,7 +299,7 @@ async function handle(event, integration) {
         ...(pageId ? { parentRef: "page:" + pageId } : {}),
         ...(ancestorRefs.length > 0 ? { ancestorRefs } : {}),
         kind: "comment",
-        text: (plainText(comment.rich_text) || "(empty comment)") + where,
+        text: label.length <= room ? original + "\n" + label : original,
         ...(mention ? { mention: true } : {}),
       }],
       state,

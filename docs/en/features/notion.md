@@ -31,6 +31,8 @@ The `notion` kind reads and writes pages and comments with the token of an inter
 - **Page event kinds:** `page.created`, `page.content_updated`, `page.properties_updated`, `page.moved`, `page.deleted`, `page.undeleted`, `page.locked` and `page.unlocked` become `kind: "page.<event>"` on `page:<id>`, with `ownedOnly`.
 - **Bots:** events by bots are dropped, including the connection's own posts.
 
+Comment notifications keep the page link and identify the discussion location when Notion supplies attachment evidence. For inline comments they link the block and quote the thread's selected text when it can be verified against current block text. Otherwise they label current block text as an excerpt or show only the block link. Quotes longer than 240 characters are shortened. Page discussions have no inline anchor. Missing or conflicting evidence shows “Location unavailable”. Location reads use the receiving connection. An optional lookup failure does not change routing or suppress the reply.
+
 ## Parent relations
 
 A Notion page often belongs to a project through a relation property, not through its place in the page tree. Parent relations make that link count for routing.
