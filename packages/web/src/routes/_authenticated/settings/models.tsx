@@ -60,7 +60,6 @@ function ModelSettingsPage() {
   const quotaFor = new Map(
     (quotas.data?.quotas ?? []).map((quota) => [quota.connectionId, quota]),
   );
-  const now = quotas.dataUpdatedAt;
   const [dialog, setDialog] = useState<OpenDialog>();
   const { t } = useLingui();
   const [removing, setRemoving] = useState<ModelConnectionDto | undefined>();
@@ -152,7 +151,6 @@ function ModelSettingsPage() {
                   key={connection.id}
                   connection={connection}
                   quota={quotaFor.get(connection.id)}
-                  now={now}
                   onEdit={() => {
                     setDialog({ kind: connection.kind, id: connection.id });
                   }}

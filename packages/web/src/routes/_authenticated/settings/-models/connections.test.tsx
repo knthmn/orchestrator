@@ -22,6 +22,7 @@ const fake = vi.hoisted(() => ({
     modelConnections: {
       list: vi.fn(),
       quotas: vi.fn(),
+      quotaHistory: vi.fn(),
       saveEndpoint: vi.fn(),
       saveProviderKey: vi.fn(),
       rename: vi.fn(),
@@ -36,6 +37,19 @@ const fake = vi.hoisted(() => ({
   },
 }));
 
+vi.mock("@/components/ui/chart", async (importOriginal) => {
+  const original =
+    await importOriginal<typeof import("@/components/ui/chart")>();
+  const { cloneElement } = await import("react");
+  return {
+    ...original,
+    ChartContainer: ({
+      children,
+    }: {
+      children: import("react").ReactElement<{ width: number; height: number }>;
+    }) => cloneElement(children, { width: 400, height: 160 }),
+  };
+});
 vi.mock("@/hooks/useIsMobile", () => ({ useIsMobile: () => fake.mobile }));
 
 vi.mock("@/lib/orpc", () => ({
@@ -523,7 +537,7 @@ describe("Model providers page", () => {
     expect(within(dialog).getByLabelText("API key")).toHaveValue("");
   });
 
-  it("shows the quota windows of a subscription with the time passed in each", async () => {
+  it("shows the quota windows of a subscription and requests history only for the expanded window", async () => {
     const now = Date.now();
     api.list.mockResolvedValue({
       connections: [
@@ -571,14 +585,79 @@ describe("Model providers page", () => {
       ],
     });
 
-    renderPage();
+    const { queryClient, container } = renderPage();
 
     const quota = await screen.findByRole("list", { name: "Quota" });
     const rows = within(quota).getAllByRole("listitem");
     expect(rows[0]).toHaveTextContent("5-hour");
     expect(rows[0]).toHaveTextContent("23%");
     expect(rows[0]).toHaveTextContent("Resets in 2h");
-    expect(rows[0]).toHaveTextContent("3 hr of 5 hr passed");
+    expect(quota).not.toHaveTextContent("time passed");
+    expect(api.quotaHistory).not.toHaveBeenCalled();
+    api.quotaHistory.mockResolvedValue({
+      start: now - 3600000,
+      end: now,
+      known: false,
+      points: [],
+    });
+    await userEvent.click(
+      screen.getByRole("button", { name: "Show 5-hour history" }),
+    );
+    expect(
+      await screen.findByText("No recorded usage in this window."),
+    ).toBeVisible();
+    expect(screen.getByText("Window bounds unavailable.")).toBeVisible();
+    expect(api.quotaHistory.mock.calls[0]?.[0]).toMatchObject({
+      connectionId: "conn-work00000000",
+      window: "5h",
+    });
+    expect(
+      screen.getByRole("button", { name: "Show Weekly, Opus history" }),
+    ).toHaveAttribute("aria-expanded", "false");
+    const bounds = { start: now - 300000, end: now + 300000 };
+    const points = [
+      { at: now - 240000, used: 0 },
+      { at: now - 200000, used: 5 },
+      { at: now - 160000, used: null },
+      { at: now - 120000, used: 15 },
+      { at: now - 1000, used: 23 },
+    ];
+    const update = (known: boolean) => {
+      queryClient.setQueryData(
+        orpc.modelConnections.quotaHistory.queryKey({
+          input: {
+            connectionId: "conn-work00000000",
+            window: "5h",
+            reset: new Date(now + 2 * 3600000).toISOString(),
+            generation: null,
+          },
+        }),
+        { ...bounds, known, points },
+      );
+    };
+    act(() => {
+      update(true);
+    });
+    await waitFor(() => {
+      expect(container.querySelector(".recharts-area-area")).not.toBeNull();
+    });
+    expect(
+      container
+        .querySelector(".recharts-line-curve")
+        ?.getAttribute("d")
+        ?.match(/M/g),
+    ).toHaveLength(2);
+    act(() => {
+      update(false);
+    });
+    await waitFor(() => {
+      expect(container.querySelector(".recharts-area-area")).toBeNull();
+    });
+    expect(container.querySelector(".recharts-line-curve")).toHaveAttribute(
+      "stroke-width",
+      "0",
+    );
+    expect(container.querySelectorAll(".recharts-line-dot")).toHaveLength(4);
     expect(rows[1]).toHaveTextContent("Weekly, Opus");
     expect(rows[1]).toHaveTextContent("95%");
     expect(rows[2]).toHaveTextContent("Extra usage");

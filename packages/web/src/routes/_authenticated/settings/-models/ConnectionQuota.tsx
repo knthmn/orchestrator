@@ -1,23 +1,23 @@
 import type { I18n } from "@lingui/core";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { cn } from "cn";
+import { ChevronRightIcon } from "lucide-react";
+import { lazy, Suspense, useId, useState } from "react";
 
+import { SkeletonRows } from "@/components/page/ListStates";
+import { Button } from "@/components/ui/button";
 import { RelativeTime } from "@/components/ui/relative-time";
+import type { ModelConnectionId } from "@/definitions/modelConnection.defn";
 import type {
   ConnectionQuotaDto,
   QuotaWindowDto,
 } from "@/definitions/modelQuota.defn";
+const QuotaHistory = lazy(() => import("./QuotaHistory"));
 
 const HOUR_MS = 3_600_000;
 const DAY_MS = 24 * HOUR_MS;
 
-export function ConnectionQuota({
-  quota,
-  now,
-}: {
-  quota: ConnectionQuotaDto;
-  now: number;
-}) {
+export function ConnectionQuota({ quota }: { quota: ConnectionQuotaDto }) {
   const { t, i18n } = useLingui();
   const extraUsed =
     quota.extraUsage?.used == null ? "" : money(i18n, quota.extraUsage.used);
@@ -29,7 +29,12 @@ export function ConnectionQuota({
       {hasReading ? (
         <ul aria-label={t`Quota`} className="space-y-2 @xl:space-y-1.5">
           {quota.windows.map((window) => (
-            <WindowRow key={window.id} window={window} now={now} />
+            <WindowRow
+              key={`${window.id}:${quota.generation ?? null}`}
+              window={window}
+              connectionId={quota.connectionId}
+              generation={quota.generation ?? null}
+            />
           ))}
           {quota.extraUsage === null ? null : (
             <li className="grid grid-cols-[1fr_auto] gap-x-3 @xl:grid-cols-[7.5rem_1fr]">
@@ -57,11 +62,6 @@ export function ConnectionQuota({
           <Trans>No quota reading yet</Trans>
         ) : (
           <>
-            {quota.windows.some((window) => elapsed(window, now) !== null) ? (
-              <span className="block">
-                <Trans>Dashed line: time passed in the window</Trans>
-              </span>
-            ) : null}
             <span className="block">
               <Trans>
                 Updated <RelativeTime date={new Date(quota.observedAt)} />
@@ -74,7 +74,17 @@ export function ConnectionQuota({
   );
 }
 
-function WindowRow({ window, now }: { window: QuotaWindowDto; now: number }) {
+function WindowRow({
+  window,
+  connectionId,
+  generation,
+}: {
+  window: QuotaWindowDto;
+  connectionId: ModelConnectionId;
+  generation: string | null;
+}) {
+  const [open, setOpen] = useState(false);
+  const panelId = useId();
   const { t, i18n } = useLingui();
   const { period, scope } = windowName(window.id);
   const periodLabel =
@@ -87,7 +97,6 @@ function WindowRow({ window, now }: { window: QuotaWindowDto; now: number }) {
           : duration(i18n, window.durationMs);
   const label = scope === undefined ? periodLabel : t`${periodLabel}, ${scope}`;
   const used = window.used;
-  const passed = elapsed(window, now);
   const full = window.status === "exhausted" || (used !== null && used >= 1);
   const near = !full && (window.status === "warning" || (used ?? 0) >= 0.9);
   const percent =
@@ -97,16 +106,6 @@ function WindowRow({ window, now }: { window: QuotaWindowDto; now: number }) {
           style: "percent",
           maximumFractionDigits: 0,
         }).format(used);
-  const passedTime =
-    passed === null || window.durationMs === null
-      ? ""
-      : duration(i18n, passed * window.durationMs);
-  const windowLength =
-    window.durationMs === null ? "" : duration(i18n, window.durationMs);
-  const passedText =
-    passed === null || window.durationMs === null
-      ? undefined
-      : t`${passedTime} of ${windowLength} passed`;
   const resets =
     window.resetsAt === null ? null : (
       <span>
@@ -117,7 +116,24 @@ function WindowRow({ window, now }: { window: QuotaWindowDto; now: number }) {
     );
   return (
     <li className="grid grid-cols-[1fr_auto] items-center gap-x-3 gap-y-1 @xl:grid-cols-[7.5rem_minmax(3rem,1fr)_3rem_9rem]">
-      <span className="text-muted-foreground">{label}</span>
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        className="-ms-1 h-auto min-h-8 max-w-full justify-self-start px-1 text-start whitespace-normal"
+        aria-expanded={open}
+        aria-controls={panelId}
+        aria-label={open ? t`Hide ${label} history` : t`Show ${label} history`}
+        onClick={() => {
+          setOpen((v) => !v);
+        }}
+      >
+        <ChevronRightIcon
+          aria-hidden
+          className={open ? "rotate-90" : undefined}
+        />
+        {label}
+      </Button>
       <span
         role={used === null ? undefined : "meter"}
         aria-hidden={used === null || undefined}
@@ -137,7 +153,6 @@ function WindowRow({ window, now }: { window: QuotaWindowDto; now: number }) {
                 : t`${percent} used`
         }
         className="relative order-3 col-span-2 block h-3 @xl:order-none @xl:col-span-1"
-        title={passedText}
       >
         <span className="absolute inset-x-0 top-1/2 block h-1.5 -translate-y-1/2 overflow-hidden rounded-full bg-muted">
           <span
@@ -150,16 +165,6 @@ function WindowRow({ window, now }: { window: QuotaWindowDto; now: number }) {
             }}
           />
         </span>
-        {passed === null ? null : (
-          <span
-            aria-hidden
-            className="absolute inset-y-0 border-l border-dashed border-foreground"
-            style={{ left: `${String(Math.round(passed * 100))}%` }}
-          />
-        )}
-        {passedText === undefined ? null : (
-          <span className="sr-only">{passedText}</span>
-        )}
       </span>
       <span
         className={cn(
@@ -197,6 +202,32 @@ function WindowRow({ window, now }: { window: QuotaWindowDto; now: number }) {
       <span className="hidden text-xs text-muted-foreground @xl:block">
         {resets}
       </span>
+      <div
+        id={panelId}
+        hidden={!open}
+        className="order-last col-span-full min-w-0 pb-3"
+      >
+        {open ? (
+          <Suspense
+            fallback={
+              <SkeletonRows
+                rows={1}
+                variant="compact"
+                label={t`Loading quota history…`}
+              />
+            }
+          >
+            <QuotaHistory
+              input={{
+                connectionId,
+                generation,
+                window: window.id,
+                reset: window.resetsAt,
+              }}
+            />
+          </Suspense>
+        ) : null}
+      </div>
     </li>
   );
 }
@@ -214,12 +245,6 @@ function windowName(id: string): { period: string; scope?: string } {
       .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
       .join(" "),
   };
-}
-
-function elapsed(window: QuotaWindowDto, now: number): number | null {
-  if (window.durationMs === null || window.resetsAt === null) return null;
-  const left = Date.parse(window.resetsAt) - now;
-  return Math.min(1, Math.max(0, 1 - left / window.durationMs));
 }
 
 function duration(i18n: I18n, ms: number): string {
