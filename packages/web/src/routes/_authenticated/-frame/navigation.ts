@@ -5,6 +5,7 @@ import {
   BookOpenIcon,
   BrainIcon,
   CalendarClockIcon,
+  ChartNoAxesCombinedIcon,
   InboxIcon,
   type LucideIcon,
   MessageCircleQuestionIcon,
@@ -64,6 +65,12 @@ export const mainPages: FramePage[] = [
     activeFor: "/triggers",
     label: msg`Triggers`,
     icon: CalendarClockIcon,
+  },
+  {
+    to: "/monitoring",
+    activeFor: "/monitoring",
+    label: msg`Monitoring`,
+    icon: ChartNoAxesCombinedIcon,
   },
 ];
 

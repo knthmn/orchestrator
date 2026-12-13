@@ -22,6 +22,7 @@ import { POOL_IDS, TEST_POOLS } from "@/testModelPools";
 const fake = vi.hoisted(() => ({
   client: {
     modelPools: { list: vi.fn() },
+    monitoring: { read: vi.fn(() => new Promise(() => {})) },
     agents: {
       create: vi.fn(),
       listTags: vi.fn(() => Promise.resolve([])),

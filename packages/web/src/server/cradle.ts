@@ -23,6 +23,7 @@ import type { MetricsService } from "@/server/services/MetricsService";
 import type { ModelPoolsService } from "@/server/services/ModelPoolsService";
 import type { ModelProvidersService } from "@/server/services/ModelProvidersService";
 import type { ModelQuotaService } from "@/server/services/ModelQuotaService";
+import type { MonitoringService } from "@/server/services/MonitoringService";
 import type { ScopeService } from "@/server/services/ScopeService";
 import type { SecretService } from "@/server/services/SecretService";
 import type { SkillService } from "@/server/services/SkillService";
@@ -36,6 +37,7 @@ import type { Auth } from "./auth";
 import type { Drizzle } from "./database/database";
 
 export type Cradle = {
+  monitoring: MonitoringService;
   metricsRepository: MetricsRepository;
   metrics: MetricsService;
   metricsSampler: MetricsSampler;

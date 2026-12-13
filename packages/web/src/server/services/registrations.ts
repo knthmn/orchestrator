@@ -25,6 +25,7 @@ import { MetricsService } from "@/server/services/MetricsService";
 import { ModelPoolsService } from "@/server/services/ModelPoolsService";
 import { ModelProvidersService } from "@/server/services/ModelProvidersService";
 import { ModelQuotaService } from "@/server/services/ModelQuotaService";
+import { MonitoringService } from "@/server/services/MonitoringService";
 import { ScopeService } from "@/server/services/ScopeService";
 import { SecretService } from "@/server/services/SecretService";
 import { SkillService } from "@/server/services/SkillService";
@@ -35,6 +36,7 @@ import { TriggerService } from "@/server/services/TriggerService";
 import { WebhookService } from "@/server/services/WebhookService";
 
 export const serviceRegistrations: NameAndRegistrationPair<Cradle> = {
+  monitoring: asClass(MonitoringService).singleton(),
   metricsRepository: asClass(MetricsRepository).singleton(),
   metrics: asClass(MetricsService).singleton(),
   metricsSampler: asClass(MetricsSampler).singleton(),
