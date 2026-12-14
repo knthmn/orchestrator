@@ -240,7 +240,9 @@ export function ScopeAccess({
   );
   const current = clampPage(page, filtered.length, pageSize);
   const supported =
-    integration.kind === "github" || integration.kind === "notion";
+    integration.kind === "github" ||
+    integration.kind === "notion" ||
+    integration.kind === "oauth";
   const overrideReadNeeded = overrides.length > 0 && !agents.data;
   return (
     <Section

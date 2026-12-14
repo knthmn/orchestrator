@@ -10,11 +10,13 @@ import type {
   OAuthAppUpdateInput,
   OAuthCompleteInput,
   OAuthEndpoints,
+  OAuthMoveInput,
 } from "@/definitions/oauth.defn";
 import type { Cradle } from "@/server/cradle";
 import { userTable } from "@/server/database/auth.schema";
 import { violatedConstraint } from "@/server/database/database";
 import {
+  integrationCommandGrantTable,
   integrationTable,
   oauthAccountTable,
   oauthAppTable,
@@ -1002,6 +1004,57 @@ export class OAuthService {
     if (row.account.ownerId !== userId)
       return err({ type: "NOT_ACCOUNT_OWNER", data: { owner: row.ownerName } });
     await this.#unlink(integrationId);
+    return ok(undefined);
+  }
+
+  async move(
+    input: OAuthMoveInput,
+    userId: string,
+  ): Promise<
+    Result<
+      void,
+      | { type: "INTEGRATION_NOT_FOUND" }
+      | { type: "SCOPE_NOT_FOUND" }
+      | { type: "INTEGRATION_CHANGED" }
+      | { type: "NOT_ACCOUNT_OWNER"; data: { owner: string } }
+    >
+  > {
+    const row = await this.#account(input.integrationId);
+    if (row === undefined) return err({ type: "INTEGRATION_NOT_FOUND" });
+    if (row.account.ownerId !== userId)
+      return err({ type: "NOT_ACCOUNT_OWNER", data: { owner: row.ownerName } });
+    const from = row.integration.scopeId;
+    const moved = await this.deps.database.transaction(async (tx) => {
+      await lockIntegrationAccess(tx);
+      const preview = await integrationAccessPreview(tx, {
+        scopeId: input.scopeId,
+        kind: OAUTH_KIND,
+        includeDescendants: input.includeDescendants,
+        commandGrants: [],
+      });
+      if (preview.isErr())
+        return preview.error.type === "SCOPE_NOT_FOUND"
+          ? ("SCOPE_NOT_FOUND" as const)
+          : ("INTEGRATION_CHANGED" as const);
+      if (preview.value.revision !== input.expectedAccessRevision)
+        return "INTEGRATION_CHANGED" as const;
+      await tx
+        .delete(integrationCommandGrantTable)
+        .where(
+          eq(integrationCommandGrantTable.integrationId, input.integrationId),
+        );
+      await tx
+        .update(integrationTable)
+        .set({
+          scopeId: input.scopeId,
+          includeDescendants: input.includeDescendants,
+        })
+        .where(eq(integrationTable.id, input.integrationId));
+      return undefined;
+    });
+    if (moved !== undefined) return err({ type: moved });
+    await this.deps.integrations.reconfigureScope(from);
+    await this.deps.integrations.reconfigureScope(input.scopeId);
     return ok(undefined);
   }
 

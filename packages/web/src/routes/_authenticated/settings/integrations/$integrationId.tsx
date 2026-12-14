@@ -17,6 +17,10 @@ import { ScopeLink } from "@/components/scope/ScopeLink";
 import { Button } from "@/components/ui/button";
 import { orpc } from "@/lib/orpc";
 
+import {
+  AccountConnectionFacts,
+  AccountConnectionHeader,
+} from "../-integrations/AccountConnection";
 import { DeleteIntegrationDialog } from "../-integrations/DeleteIntegrationDialog";
 import {
   IntegrationDetail,
@@ -91,6 +95,33 @@ function ConnectionPage() {
   const close = () => {
     setAction(undefined);
   };
+  const ownAccess =
+    integration.account === null
+      ? connections.data.integrations
+      : [integration];
+  if (integration.account !== null)
+    return (
+      <div className="space-y-6">
+        <AccountConnectionHeader
+          integration={integration}
+          account={integration.account}
+          above={back}
+          onUnlinked={() => void navigate({ to: "/settings/integrations" })}
+        />
+        {error}
+        <AccountConnectionFacts
+          integration={integration}
+          account={integration.account}
+          owner={owner}
+        />
+        <ScopeAccess
+          key={integration.id}
+          integration={integration}
+          integrations={ownAccess}
+          scopes={scopes.data.scopes}
+        />
+      </div>
+    );
   return (
     <div className="space-y-6">
       <PageHeader

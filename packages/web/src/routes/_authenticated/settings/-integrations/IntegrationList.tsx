@@ -49,6 +49,7 @@ export function IntegrationList({
   const { t } = useLingui();
   const ref = useRef<HTMLTableElement>(null);
   const byId = new Map(scopes.map((scope) => [scope.id, scope]));
+  const oauthMode = (appName: string) => t`OAuth account, ${appName}`;
   const mode = (item: IntegrationDto) =>
     item.kind === "github"
       ? item.authMode === "github_app"
@@ -56,7 +57,9 @@ export function IntegrationList({
         : t`GitHub personal access token`
       : item.kind === "notion"
         ? t`Notion internal connection`
-        : item.kindName;
+        : item.account !== null
+          ? oauthMode(item.account.appName)
+          : item.kindName;
   const needle = query.trim().toLocaleLowerCase();
   const matches = integrations.filter(
     (item) =>
@@ -69,6 +72,10 @@ export function IntegrationList({
       ].some((value) => value?.toLocaleLowerCase().includes(needle)),
   );
   const states = (item: IntegrationDto) => {
+    if (item.account !== null)
+      return item.account.reconnectRequiredAt === null
+        ? [{ label: t`Connected`, tone: "quiet" as const }]
+        : [{ label: t`Reconnect required`, tone: "attention" as const }];
     const attention = [];
     if (!item.credential?.valueSet) attention.push(t`Needs credential`);
     if (item.signingSecretDescription !== null && !item.signingSecret?.valueSet)

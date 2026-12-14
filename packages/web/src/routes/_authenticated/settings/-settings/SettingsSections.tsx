@@ -1,7 +1,13 @@
 import { Plural, Trans, useLingui } from "@lingui/react/macro";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { MenuIcon, KeyRoundIcon, BoxesIcon, PlugIcon } from "lucide-react";
+import {
+  MenuIcon,
+  KeyRoundIcon,
+  KeySquareIcon,
+  BoxesIcon,
+  PlugIcon,
+} from "lucide-react";
 import { useState } from "react";
 
 import { SkeletonRows } from "@/components/page/ListStates";
@@ -28,7 +34,13 @@ export function SettingsSections() {
       .length ?? 0;
   const missingCredentials =
     integrations.data?.integrations.filter(
-      (integration) => integration.credential?.valueSet !== true,
+      (integration) =>
+        integration.kind !== "oauth" &&
+        integration.credential?.valueSet !== true,
+    ).length ?? 0;
+  const reconnects =
+    integrations.data?.integrations.filter(
+      (integration) => integration.account?.reconnectRequiredAt != null,
     ).length ?? 0;
   const navigation = (
     <nav aria-label={t`Settings sections`} className="min-w-0">
@@ -125,6 +137,15 @@ export function SettingsSections() {
                 />
               </StateIndicator>
             ) : null}
+            {reconnects > 0 ? (
+              <StateIndicator state="attention">
+                <Plural
+                  value={reconnects}
+                  one="# needs reconnect"
+                  other="# need reconnect"
+                />
+              </StateIndicator>
+            ) : null}
           </Link>
           {integrations.isError ? (
             <NavError
@@ -135,6 +156,21 @@ export function SettingsSections() {
               label={t`Integration status unavailable`}
             />
           ) : null}
+        </li>
+        <li>
+          <Link
+            onClick={() => {
+              setOpen(false);
+            }}
+            to="/settings/oauth-apps"
+            activeProps={{ className: "bg-accent" }}
+            className="flex min-h-11 flex-col justify-center gap-1 rounded-md px-3 py-2 text-sm font-medium hover:bg-subtle"
+          >
+            <span className="inline-flex items-center gap-2">
+              <KeySquareIcon aria-hidden className="size-4" />
+              <Trans>OAuth apps</Trans>
+            </span>
+          </Link>
         </li>
         <li>
           <Link
@@ -157,6 +193,7 @@ export function SettingsSections() {
   const needsAttention =
     missingValues > 0 ||
     missingCredentials > 0 ||
+    reconnects > 0 ||
     (pools.isSuccess && (defaultPool === undefined || !defaultPool.available));
   const statusUnavailable =
     pools.isError || secrets.isError || integrations.isError;

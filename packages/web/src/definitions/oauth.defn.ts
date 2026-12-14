@@ -8,7 +8,7 @@ export const OAUTH_URL_MAX_LENGTH = 2000;
 const HttpsUrl = z
   .url({ protocol: /^https$/ })
   .max(OAUTH_URL_MAX_LENGTH)
-  .refine((value) => !new URL(value).hash, {
+  .refine((value) => !URL.canParse(value) || !new URL(value).hash, {
     message: "Remove the fragment from the URL.",
   });
 
@@ -117,6 +117,14 @@ export const OAuthLinkInput = z.union([
   z.strictObject({ integrationId: z.uuid() }),
 ]);
 export type OAuthLinkInput = z.infer<typeof OAuthLinkInput>;
+
+export const OAuthMoveInput = z.strictObject({
+  integrationId: z.uuid(),
+  scopeId: ScopeId,
+  includeDescendants: z.boolean(),
+  expectedAccessRevision: z.string().length(64),
+});
+export type OAuthMoveInput = z.infer<typeof OAuthMoveInput>;
 
 export const OAuthCompleteInput = z.object({
   state: z.string().min(1).max(200),

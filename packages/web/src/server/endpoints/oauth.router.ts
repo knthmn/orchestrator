@@ -11,6 +11,7 @@ import {
   OAuthEndpoints,
   OAuthLinkInput,
   OAuthLinkProblem,
+  OAuthMoveInput,
 } from "@/definitions/oauth.defn";
 import {
   authenticatedProcedure,
@@ -121,6 +122,15 @@ export const oauthRouter = {
     .handler(async ({ context, input, errors }) => {
       unwrapOrThrowORPC(
         await context.cradle.oauth.unlink(input.integrationId, context.user.id),
+        errors,
+      );
+    }),
+  move: credentialProcedure
+    .errors(linkErrors)
+    .input(OAuthMoveInput)
+    .handler(async ({ context, input, errors }) => {
+      unwrapOrThrowORPC(
+        await context.cradle.oauth.move(input, context.user.id),
         errors,
       );
     }),
