@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 
+import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import {
   and,
   asc,
@@ -69,7 +70,12 @@ import {
   type Route,
   routeEvent,
 } from "@/server/integrations/routing";
-import { readToolFile, type ToolFile } from "@/server/integrations/toolFiles";
+import {
+  reachMachine,
+  readToolFile,
+  type ToolFile,
+} from "@/server/integrations/toolFiles";
+import { AGENT_WORK_PATH } from "@/server/machines/Runner";
 import type { AgentRow } from "@/server/services/AgentService";
 import type { ScopeRow } from "@/server/services/ScopeService";
 import {
@@ -102,7 +108,6 @@ type Deps = Pick<
   | "integrationKinds"
   | "logger"
   | "runner"
-  | "attachments"
 >;
 
 export type IntegrationRow = typeof integrationTable.$inferSelect;
@@ -1121,10 +1126,7 @@ export class IntegrationService {
     spec: Readonly<Record<string, number>>,
     args: Record<string, unknown>,
   ): Promise<Record<string, ToolFile[]> | string> {
-    const folders = {
-      work: this.deps.runner.workFolder(agent.id),
-      attachments: this.deps.attachments.hostDir,
-    };
+    let env: ExecutionEnv | undefined;
     const read: Record<string, ToolFile[]> = {};
     for (const [name, max] of Object.entries(spec)) {
       const paths = args[name];
@@ -1140,7 +1142,12 @@ export class IntegrationService {
       }
       const files: ToolFile[] = [];
       for (const path of paths) {
-        const file = await readToolFile(path, folders);
+        if (env === undefined) {
+          env = this.deps.runner.env(agent.id, AGENT_WORK_PATH);
+          const unreachable = await reachMachine(env);
+          if (unreachable !== undefined) return unreachable;
+        }
+        const file = await readToolFile(path, env);
         if (typeof file === "string") return file;
         files.push(file);
       }

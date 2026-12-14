@@ -1,13 +1,28 @@
-import { constants, existsSync, type Stats } from "node:fs";
-import { open, realpath, stat } from "node:fs/promises";
-import { join, parse, posix, relative, sep } from "node:path";
+import { posix } from "node:path";
+
+import {
+  awaitWithContext,
+  BACKGROUND_CONTEXT,
+  type Context,
+  withAbortSignal,
+} from "@earendil-works/chord/context";
+import type {
+  BinaryReader,
+  ExecutionEnv,
+  FileError,
+} from "@earendil-works/pi-durable/env";
+import { isConnectionLost, RemoteError } from "@earendil-works/pi-env";
 
 import { ATTACHMENTS_GUEST_PATH } from "@/definitions/attachment.defn";
 import { AGENT_WORK_PATH } from "@/server/machines/Runner";
 
 export const TOOL_FILE_MAX_BYTES = 5 * 1024 * 1024;
+export const TOOL_FILE_READ_TIMEOUT_MS = 30_000;
+export const MACHINE_START_TIMEOUT_MS = 120_000;
 
 export type ToolFile = { name: string; type: string; bytes: Uint8Array };
+
+const FOLDERS = [AGENT_WORK_PATH, ATTACHMENTS_GUEST_PATH];
 
 const SIGNATURES: {
   type: string;
@@ -41,83 +56,163 @@ const SIGNATURES: {
   },
 ];
 
+class Refused extends Error {}
+
+export async function reachMachine(
+  env: ExecutionEnv,
+  timeoutMs = MACHINE_START_TIMEOUT_MS,
+): Promise<string | undefined> {
+  const context = withAbortSignal(
+    AbortSignal.timeout(timeoutMs),
+    BACKGROUND_CONTEXT,
+  );
+  try {
+    const reached = await awaitWithContext(
+      env.canonicalPath("/", context),
+      context,
+    );
+    if (reached.ok) return undefined;
+    throw reached.error;
+  } catch (error) {
+    if (context.abortSignal?.aborted === true) {
+      return `Your machine did not start within ${String(timeoutMs / 1000)} seconds, so its files could not be read.`;
+    }
+    return `Your machine could not be reached, so its files could not be read: ${error instanceof Error ? error.message : String(error)}`;
+  }
+}
+
 export async function readToolFile(
   path: string,
-  folders: { work: string; attachments: string },
+  env: ExecutionEnv,
+  timeoutMs = TOOL_FILE_READ_TIMEOUT_MS,
 ): Promise<ToolFile | string> {
   const guest = posix.normalize(path.trim());
-  const base = [
-    [AGENT_WORK_PATH, folders.work],
-    [ATTACHMENTS_GUEST_PATH, folders.attachments],
-  ].find(([prefix]) => guest.startsWith(`${prefix ?? ""}/`));
-  if (base === undefined) {
+  const prefix = FOLDERS.find((folder) => guest.startsWith(`${folder}/`));
+  if (prefix === undefined) {
     return `${path} is not under ${AGENT_WORK_PATH} or ${ATTACHMENTS_GUEST_PATH}.`;
   }
-  const [prefix = "", hostBase = ""] = base;
-  const outside = `${path} is not under ${prefix}.`;
-  let realBase: string;
-  let real: string;
+  const context = withAbortSignal(
+    AbortSignal.timeout(timeoutMs),
+    BACKGROUND_CONTEXT,
+  );
   try {
-    realBase = await realpath(hostBase);
-    real = await realpath(join(realBase, guest.slice(prefix.length + 1)));
-  } catch {
-    return `${path} does not exist.`;
-  }
-  if (!within(realBase, real)) return outside;
-  const handle = await open(
-    real,
-    constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW,
-  ).catch(() => undefined);
-  if (handle === undefined) return `${path} does not exist.`;
-  try {
-    const held = await handle.stat();
-    const confined = await openedWithin(handle.fd, realBase, real, held);
-    if (confined === undefined) return `${path} does not exist.`;
-    if (!confined) return outside;
-    if (!held.isFile()) return `${path} is not a file.`;
-    if (held.size > TOOL_FILE_MAX_BYTES) {
-      return `${path} is larger than ${String(TOOL_FILE_MAX_BYTES / 1024 / 1024)} MB.`;
+    return await awaitWithContext(
+      readConfined(path, guest, prefix, env, context),
+      context,
+    );
+  } catch (error) {
+    if (error instanceof Refused) return error.message;
+    if (context.abortSignal?.aborted === true) {
+      return `${path} could not be read from your machine within ${String(timeoutMs / 1000)} seconds.`;
     }
-    const bytes = new Uint8Array(held.size);
-    await handle.read(bytes, 0, held.size, 0);
+    return `${path} could not be read from your machine: ${error instanceof Error ? error.message : String(error)}`;
+  }
+}
+
+async function readConfined(
+  path: string,
+  guest: string,
+  prefix: string,
+  env: ExecutionEnv,
+  context: Context,
+): Promise<ToolFile> {
+  const refuse = (error: FileError | string): never => {
+    throw new Refused(
+      typeof error === "string" ? error : describe(path, prefix, error),
+    );
+  };
+  const base = await env.canonicalPath(prefix, context);
+  if (!base.ok) return refuse(base.error);
+  const real = await env.canonicalPath(guest, context);
+  if (!real.ok) return refuse(real.error);
+  if (!within(base.value, real.value)) {
+    return refuse(`${path} is not under ${prefix}.`);
+  }
+  const opened = await env.openBinaryReader(
+    real.value,
+    { noFollow: true },
+    context,
+  );
+  if (!opened.ok) return refuse(opened.error);
+  const reader = opened.value;
+  try {
+    const again = await env.canonicalPath(real.value, context);
+    if (!again.ok) return refuse(again.error);
+    if (again.value !== real.value) {
+      return refuse(`${path} is not under ${prefix}.`);
+    }
+    const info = await reader.info(context);
+    if (!info.ok) return refuse(info.error);
+    if (info.value.kind !== "file") return refuse(`${path} is not a file.`);
+    const tooLarge = `${path} is larger than ${String(TOOL_FILE_MAX_BYTES / 1024 / 1024)} MB.`;
+    if (info.value.size > TOOL_FILE_MAX_BYTES) return refuse(tooLarge);
+    const read = await reader.read(0, TOOL_FILE_MAX_BYTES + 1, context);
+    if (!read.ok) return refuse(read.error);
+    const bytes = read.value;
+    if (bytes.byteLength > TOOL_FILE_MAX_BYTES) return refuse(tooLarge);
     const signature = SIGNATURES.find((item) =>
       item.matches(bytes.subarray(0, 12)),
     );
     if (signature === undefined) {
-      return `${path} is not a PNG, JPEG, GIF or WebP image.`;
+      return refuse(`${path} is not a PNG, JPEG, GIF or WebP image.`);
     }
     return {
-      name: `${parse(real).name || "image"}.${signature.extension}`,
+      name: `${posix.parse(real.value).name || "image"}.${signature.extension}`,
       type: signature.type,
       bytes,
     };
   } finally {
-    await handle.close();
+    void close(reader);
   }
 }
 
-const FD_LINKS = existsSync("/proc/self/fd") ? "/proc/self/fd" : undefined;
+async function close(reader: BinaryReader): Promise<void> {
+  await reader
+    .close(
+      withAbortSignal(
+        AbortSignal.timeout(TOOL_FILE_READ_TIMEOUT_MS),
+        BACKGROUND_CONTEXT,
+      ),
+    )
+    .catch(() => undefined);
+}
 
-async function openedWithin(
-  fd: number,
-  base: string,
-  real: string,
-  held: Stats,
-): Promise<boolean | undefined> {
-  try {
-    if (FD_LINKS !== undefined) {
-      return within(base, await realpath(`${FD_LINKS}/${String(fd)}`));
-    }
-    const again = await realpath(real);
-    if (!within(base, again)) return false;
-    const named = await stat(again);
-    return named.dev === held.dev && named.ino === held.ino;
-  } catch {
-    return undefined;
+function describe(path: string, prefix: string, error: FileError): string {
+  switch (error.code) {
+    case "not_found":
+    case "not_directory":
+      return `${path} does not exist.`;
+    case "permission_denied":
+      return `${path} cannot be read: permission denied.`;
+    case "is_directory":
+      return `${path} is not a file.`;
+    case "invalid":
+      return error.message.includes("symbolic link")
+        ? `${path} is not under ${prefix}.`
+        : `${path} is not a file.`;
+    case "aborted":
+      throw error;
+    case "not_supported":
+    case "unknown":
+      if (!fromGuestFileSystem(error)) throw error;
+      return `${path} cannot be read: ${error.message}`;
   }
+}
+
+function fromGuestFileSystem(error: FileError): boolean {
+  const cause = error.cause;
+  if (cause instanceof RemoteError) {
+    return !isConnectionLost(cause) && /^E[A-Z]+$/.test(cause.code);
+  }
+  return (
+    cause instanceof Error &&
+    "code" in cause &&
+    typeof cause.code === "string" &&
+    /^E[A-Z]+$/.test(cause.code)
+  );
 }
 
 function within(base: string, path: string): boolean {
-  const inside = relative(base, path);
-  return inside !== "" && inside !== ".." && !inside.startsWith(`..${sep}`);
+  const inside = posix.relative(base, path);
+  return inside !== "" && inside !== ".." && !inside.startsWith("../");
 }

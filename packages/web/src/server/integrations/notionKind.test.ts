@@ -1,11 +1,14 @@
 import { createHmac } from "node:crypto";
-import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { Connection, RemoteExecutionEnv } from "@earendil-works/pi-env";
 import { asValue } from "awilix";
 import { and, asc, eq, isNotNull } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
+import { ATTACHMENTS_GUEST_PATH } from "@/definitions/attachment.defn";
 import { TRIGGER_MESSAGE_MAX_LENGTH } from "@/definitions/trigger.defn";
 import type { Cradle } from "@/server/cradle";
 import { agentTable } from "@/server/database/agent.schema";
@@ -24,6 +27,8 @@ import {
 } from "@/server/database/trigger.schema";
 import { webhookRequestTable } from "@/server/database/webhook.schema";
 import { AGENT_WORK_PATH } from "@/server/machines/Runner";
+import { testGuestEnv } from "@/server/machines/testGuestEnv";
+import type { TestLocalRunner } from "@/server/machines/testLocalRunner";
 import { newAgentProcess } from "@/server/testAgents";
 import { rootDefaultAgent, useTestDependencies } from "@/server/testUtils";
 import { callHandle } from "@/server/triggers/handlerSandbox";
@@ -34,6 +39,7 @@ import { NOTION_PAGE_MARKDOWN_MAX, notionKind } from "./notionKind";
 const PNG = Uint8Array.from([
   0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0,
 ]);
+const GIF = Uint8Array.from([0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0, 0]);
 
 const BOT = "bbbbbbbb-0000-0000-0000-000000000000";
 const ANN = "aaaaaaaa-0000-0000-0000-000000000000";
@@ -1161,14 +1167,21 @@ describe("notion integration", () => {
   it("mentions people inline, attaches images and adds them to pages", async () => {
     const cradle = newProcess();
     const { dev } = await setup(cradle);
-    const work = cradle.runner.workFolder(dev.id);
+    const work = (cradle.runner as TestLocalRunner).workFolder(dev.id);
     mkdirSync(join(work, "shots"), { recursive: true });
     writeFileSync(join(work, "shots", "a.jpg"), PNG);
     const attached = join(cradle.attachments.hostDir, "att-1");
     mkdirSync(attached, { recursive: true });
     writeFileSync(join(attached, "photo.png"), PNG);
     writeFileSync(join(work, "notes.txt"), "not an image");
-    symlinkSync("/etc/hostname", join(work, "escape.png"));
+    const guestRoot = mkdtempSync(join(tmpdir(), "notion-guest-"));
+    writeFileSync(join(work, "..", "outside.png"), PNG);
+    symlinkSync("../outside.png", join(work, "escape.png"));
+    const hostBacked = testGuestEnv(guestRoot, {
+      [AGENT_WORK_PATH]: work,
+      [ATTACHMENTS_GUEST_PATH]: cradle.attachments.hostDir,
+    });
+    const machine = vi.spyOn(cradle.runner, "env").mockReturnValue(hostBacked);
     const shot = `${AGENT_WORK_PATH}/shots/a.jpg`;
 
     const posted = await cradle.integrations.callTool(
@@ -1231,6 +1244,7 @@ describe("notion integration", () => {
     for (const [images, error] of [
       [["/etc/hostname"], "is not under /work or /attachments"],
       [[`${AGENT_WORK_PATH}/../../etc/hostname`], "is not under /work"],
+      [[`${AGENT_WORK_PATH}/shots`], "is not a file"],
       [[`${AGENT_WORK_PATH}/escape.png`], "is not under /work"],
       [[`${AGENT_WORK_PATH}/missing.png`], "does not exist"],
       [[`${AGENT_WORK_PATH}/notes.txt`], "is not a PNG, JPEG, GIF or WebP"],
@@ -1310,6 +1324,66 @@ describe("notion integration", () => {
       parent: { page_id: PAGE },
       position: { type: "page_start" },
     });
+
+    const guestWork = join(guestRoot, "work");
+    mkdirSync(join(guestWork, "shots"), { recursive: true });
+    writeFileSync(join(guestWork, "shots", "a.jpg"), GIF);
+    machine.mockReturnValue(
+      testGuestEnv(guestRoot, {
+        [ATTACHMENTS_GUEST_PATH]: cradle.attachments.hostDir,
+      }),
+    );
+    const guestSent = calls.length;
+    const guestPosted = await cradle.integrations.callTool(
+      dev,
+      "notion",
+      "comment",
+      {
+        page: PAGE,
+        body: "Guest",
+        images: [shot, "/attachments/att-1/photo.png"],
+      },
+    );
+    expect(guestPosted._unsafeUnwrap().result).toMatchObject({ images: 2 });
+    const guestAdded = await cradle.integrations.callTool(
+      dev,
+      "notion",
+      "add_images",
+      { page: `page:${PAGE}`, images: [shot] },
+    );
+    expect(guestAdded._unsafeUnwrap().result).toMatchObject({ images: 1 });
+    expect(
+      calls
+        .slice(guestSent)
+        .filter((call) => call.path.endsWith("/send"))
+        .map((call) => call.body),
+    ).toEqual([
+      { name: "a.gif", type: "image/gif", bytes: [...GIF] },
+      { name: "photo.png", type: "image/png", bytes: [...PNG] },
+      { name: "a.gif", type: "image/gif", bytes: [...GIF] },
+    ]);
+
+    machine.mockReturnValue(
+      new RemoteExecutionEnv({
+        connection: new Connection({
+          command: () => Promise.reject(new Error("machine stopped")),
+        }),
+        id: "stopped",
+        cwd: AGENT_WORK_PATH,
+      }),
+    );
+    const unreachableSent = calls.length;
+    const unreachable = await cradle.integrations.callTool(
+      dev,
+      "notion",
+      "comment",
+      { page: PAGE, body: "Look", images: [shot] },
+    );
+    expect(unreachable._unsafeUnwrapErr()).toBe(
+      "Your machine could not be reached, so its files could not be read: machine stopped",
+    );
+    expect(calls.slice(unreachableSent)).toEqual([]);
+    expect(machine).toHaveBeenCalledWith(dev.id, AGENT_WORK_PATH);
   });
 
   it("reads and edits pages", async () => {

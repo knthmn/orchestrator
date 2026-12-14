@@ -77,6 +77,6 @@ The tool supplies `NOTION_API_TOKEN` for this invocation only. This is the inter
 
 ## Images
 
-- `images` takes paths in the agent's machine under `/work` or `/attachments`. The server reads the files from the agent's folders and gives the tool their content, so a tool never sees other files. Symbolic links that point outside the folder are refused.
+- `images` takes paths in the agent's machine under `/work` or `/attachments`. The server reads the files through the agent's own machine, starting it if it is off, and gives the tool their content, so a tool never sees other files. Symbolic links that point outside the folder are refused.
 - Each image is a PNG, JPEG, GIF or WebP file of at most 5 MB, the limit of Notion's single-part upload. The server checks the file's content, not its name.
-- A path outside the folders, a missing file, another type, a larger file or too many files fails the call before anything is posted.
+- A path outside the folders, a missing or unreadable file, a folder, another type, a larger file or too many files fails the call before anything is posted. So does a machine that cannot be reached, does not start within 2 minutes or takes more than 30 seconds for one file; the server never reads the file from another place instead.
