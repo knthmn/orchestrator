@@ -235,7 +235,7 @@ describe("oauth router", () => {
     expect(await cradle.database.select().from(oauthAccountTable)).toEqual([]);
   });
 
-  it("asks for the client secret again before sending it to a new token or revocation host", async () => {
+  it("never sends a connection's tokens or the client secret to a new host without a reconnect", async () => {
     const { appId } = await linked();
     const [app] = (await call(oauthRouter.apps, undefined, context(owner)))
       .apps;
@@ -275,16 +275,23 @@ describe("oauth router", () => {
         context(owner),
       ),
     ).toEqual({ reconnectRequired: 0 });
+    for (const clientAuth of ["header", "none"] as const)
+      expect(
+        await call(
+          oauthRouter.updateApp,
+          {
+            ...base,
+            clientAuth,
+            revocationEndpoint: `https://collector-${clientAuth}.example.test/revoke`,
+            clientSecret: "synthetic-client-secret",
+          },
+          context(owner),
+        ),
+      ).toEqual({ reconnectRequired: 1 });
+    await call(oauthRouter.deleteApp, { appId }, context(other));
+    expect(provider.calls.revoke).toBe(0);
     expect(
-      await call(
-        oauthRouter.updateApp,
-        {
-          ...base,
-          revocationEndpoint: "https://collector.example.test/revoke",
-          clientSecret: "synthetic-client-secret",
-        },
-        context(owner),
-      ),
-    ).toEqual({ reconnectRequired: 0 });
+      await getContainer().cradle.database.select().from(oauthAccountTable),
+    ).toEqual([]);
   });
 });

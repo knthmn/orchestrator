@@ -25,6 +25,8 @@ export type FakeOAuthOptions = {
   refreshError?: string | null;
   tokenError?: string | null;
   refreshGate?: Promise<void> | null;
+  fixedAccessToken?: string | null;
+  afterCodeExchange?: (() => Promise<void>) | null;
 };
 
 function encode(value: object): string {
@@ -42,6 +44,8 @@ export function startFakeOAuthProvider(initial: FakeOAuthOptions = {}) {
     refreshError: null,
     tokenError: null,
     refreshGate: null,
+    fixedAccessToken: null,
+    afterCodeExchange: null,
     ...initial,
   };
   const codes = new Map<string, Grant>();
@@ -93,7 +97,7 @@ export function startFakeOAuthProvider(initial: FakeOAuthOptions = {}) {
   }
 
   function issue(grant: Grant, refresh: string | null) {
-    const accessToken = token("access");
+    const accessToken = options.fixedAccessToken ?? token("access");
     accessTokens.set(accessToken, grant.account);
     let refreshToken: string | null = null;
     if (refresh === null && options.issueRefreshToken) {
@@ -178,7 +182,9 @@ export function startFakeOAuthProvider(initial: FakeOAuthOptions = {}) {
           grant.challenge !== pkceChallenge(body.get("code_verifier") ?? ""))
       )
         return json(400, { error: "invalid_grant" });
-      return issue(grant, null);
+      const issued = issue(grant, null);
+      await options.afterCodeExchange?.();
+      return issued;
     }
     if (body.get("grant_type") === "refresh_token") {
       calls.refresh += 1;

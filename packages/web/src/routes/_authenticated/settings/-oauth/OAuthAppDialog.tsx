@@ -39,6 +39,10 @@ const BASIC_FIELDS = new Set<OAuthAppField>([
   "scopes",
 ]);
 
+function urlOrigin(value: string) {
+  return URL.canParse(value) ? new URL(value).origin : value;
+}
+
 export function OAuthAppDialog({
   app,
   redirectUri,
@@ -106,6 +110,8 @@ export function OAuthAppDialog({
       (identity === "id_token" && issuer !== (app.issuerUrl ?? "")) ||
       (!discovering &&
         (endpoints.authorizationEndpoint.trim() !== app.authorizationEndpoint ||
+          urlOrigin(endpoints.revocationEndpoint.trim()) !==
+            urlOrigin(app.revocationEndpoint ?? "") ||
           endpoints.tokenEndpoint.trim() !== app.tokenEndpoint ||
           (identity === "userinfo" &&
             endpoints.userinfoEndpoint.trim() !==

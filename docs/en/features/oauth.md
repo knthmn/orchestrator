@@ -33,7 +33,7 @@ The client secret is write-only and encrypted. Editing an app keeps the saved se
 ### Editing and deleting apps
 
 - A new client secret, name or scopes keeps every connection. Connections granted fewer scopes than the app now asks for show the missing scopes until their owner reconnects.
-- A new client ID, authorization or token endpoint, account identity or account ID field sets every connection of the app to **Reconnect required**. So does a new issuer for ID token claims, or a new userinfo endpoint for userinfo fields. The dialog shows how many connections this affects before you save.
+- A new client ID, authorization or token endpoint, account identity or account ID field sets every connection of the app to **Reconnect required**. So does a new issuer for ID token claims, a new userinfo endpoint for userinfo fields, or a revocation endpoint on another host. The dialog shows how many connections this affects before you save.
 - Endpoints you leave unchanged are kept. A new issuer runs discovery again, and the dialog warns that connections may need to reconnect.
 - When the provider rejects the client credentials during a refresh, the app shows **Credentials rejected**. Enter a new client secret to clear it.
 - Deleting an app unlinks all its connections, after a confirmation that names them. See [Unlink](#unlink).
@@ -74,7 +74,7 @@ Only the owner can change native reach and command grants of an account connecti
 
 ## Unlink
 
-Unlink revokes the tokens at the provider when the app has a revocation endpoint, then deletes the tokens, command grants and ownership records here. Access tokens already given to commands stay valid until they expire at the provider.
+Unlink revokes the tokens at the provider when the app has a revocation endpoint and the connection is not **Reconnect required**, then deletes the tokens, command grants and ownership records here. Access tokens already given to commands stay valid until they expire at the provider.
 
 ## Running commands
 

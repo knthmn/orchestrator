@@ -373,6 +373,24 @@ describe("OAuthService", () => {
     expect((await account(other.integrationId))?.accountId).toBeNull();
   });
 
+  it("fails a reconnect whose connection was unlinked during the sign-in", async () => {
+    const appId = await createApp();
+    const root = await cradle.scopes.root();
+    const { integrationId } = (await link(appId, root.id, ann))._unsafeUnwrap();
+    provider.options.afterCodeExchange = async () => {
+      await cradle.database
+        .delete(integrationTable)
+        .where(eq(integrationTable.id, integrationId));
+    };
+    expect(
+      (await reconnect(integrationId, ann))._unsafeUnwrapErr().data,
+    ).toMatchObject({
+      reason: "exchange",
+      message: "The connection was deleted.",
+    });
+    expect(await account(integrationId)).toBeUndefined();
+  });
+
   it("redacts only the current access token of each connection", async () => {
     const appId = await createApp();
     const root = await cradle.scopes.root();
@@ -381,7 +399,7 @@ describe("OAuthService", () => {
     const original = (
       await cradle.oauth.accessToken(integrationId)
     )._unsafeUnwrap().token;
-    expect(redactor.redact(original)).not.toContain(first);
+    expect(redactor.redact(original)).not.toContain(original);
     await cradle.database
       .update(oauthAccountTable)
       .set({ accessTokenExpiresAt: new Date() })
@@ -393,6 +411,24 @@ describe("OAuthService", () => {
     expect(redactor.redact(original)).toBe(original);
     (await cradle.oauth.unlink(integrationId, first.id))._unsafeUnwrap();
     expect(redactor.redact(next)).toBe(next);
+    const shared = "access-shared-synthetic";
+    provider.options.fixedAccessToken = shared;
+    const plain = await createApp({ name: "Plain", identity: "none" });
+    const one = (await link(plain, root.id, ann))._unsafeUnwrap().integrationId;
+    const two = (await link(plain, root.id, ann))._unsafeUnwrap().integrationId;
+    (await reconnect(one, ann))._unsafeUnwrap();
+    expect(redactor.redact(shared)).not.toContain(shared);
+    await cradle.database
+      .update(oauthAccountTable)
+      .set({ reconnectRequiredAt: new Date(), refreshTokenCiphertext: null })
+      .where(eq(oauthAccountTable.integrationId, one));
+    provider.options.issueRefreshToken = false;
+    expect((await reconnect(one, ann)).isErr()).toBe(true);
+    expect(redactor.redact(shared)).not.toContain(shared);
+    (await cradle.oauth.unlink(one, first.id))._unsafeUnwrap();
+    expect(redactor.redact(shared)).not.toContain(shared);
+    (await cradle.oauth.unlink(two, first.id))._unsafeUnwrap();
+    expect(redactor.redact(shared)).toBe(shared);
   });
 
   it("refreshes once for concurrent callers and saves rotated refresh tokens", async () => {

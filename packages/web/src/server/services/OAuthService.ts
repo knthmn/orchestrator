@@ -343,6 +343,7 @@ export class OAuthService {
       });
     const breaking =
       next.clientId !== app.clientId ||
+      origin(next.revocationEndpoint) !== origin(app.revocationEndpoint) ||
       (next.identity === "id_token" && next.issuerUrl !== app.issuerUrl) ||
       next.authorizationEndpoint !== app.authorizationEndpoint ||
       next.tokenEndpoint !== app.tokenEndpoint ||
@@ -412,7 +413,8 @@ export class OAuthService {
     await Promise.all(
       removed.map(async ({ account }) => {
         this.#forget(account.integrationId);
-        await this.#revoke(app, this.#storedTokens(account));
+        if (account.reconnectRequiredAt === null)
+          await this.#revoke(app, this.#storedTokens(account));
         this.deps.logger.info(
           { integrationId: account.integrationId },
           "Unlinked OAuth account",
@@ -772,8 +774,9 @@ export class OAuthService {
       );
     };
     if (target !== null && existing !== undefined) {
+      let updated: { id: string }[];
       try {
-        await this.deps.database
+        updated = await this.deps.database
           .update(oauthAccountTable)
           .set({
             accessTokenCiphertext: this.#seal(
@@ -797,11 +800,14 @@ export class OAuthService {
             refreshedAt: now,
             generation: sql`${oauthAccountTable.generation} + 1`,
           })
-          .where(eq(oauthAccountTable.integrationId, target));
+          .where(eq(oauthAccountTable.integrationId, target))
+          .returning({ id: oauthAccountTable.integrationId });
       } catch (error) {
         return alreadyLinked(error);
       }
       discard();
+      if (updated.length === 0)
+        return fail("exchange", "The connection was deleted.", null);
       this.#remember(target, tokens.value.accessToken);
       this.#logRefresh(target, "reconnected");
       return ok({ integrationId: target });
@@ -884,11 +890,8 @@ export class OAuthService {
   }
 
   #remember(key: string, accessToken: string) {
-    const { redactor } = this.deps.secrets;
-    const previous = this.#redacted.get(key);
-    if (previous === accessToken) return;
-    if (previous !== undefined) redactor.remove(previous);
-    redactor.add(OAUTH_KIND, accessToken);
+    this.#forget(key);
+    this.deps.secrets.redactor.add(OAUTH_KIND, accessToken);
     this.#redacted.set(key, accessToken);
   }
 
@@ -910,8 +913,10 @@ export class OAuthService {
 
   #forget(key: string) {
     const previous = this.#redacted.get(key);
-    if (previous !== undefined) this.deps.secrets.redactor.remove(previous);
+    if (previous === undefined) return;
     this.#redacted.delete(key);
+    if (![...this.#redacted.values()].includes(previous))
+      this.deps.secrets.redactor.remove(previous);
   }
 
   async #revoke(
@@ -1196,7 +1201,7 @@ export class OAuthService {
       () => undefined,
     );
     this.#forget(integrationId);
-    if (app === undefined) return;
+    if (app === undefined || row.account.reconnectRequiredAt !== null) return;
     await this.#revoke(app, this.#storedTokens(row.account));
     this.deps.logger.info({ integrationId }, "Unlinked OAuth account");
   }
