@@ -156,9 +156,7 @@ describe("SubagentList", () => {
       screen.getByRole("list", { name: "Subagents" }),
     ).getAllByRole("listitem");
     expect(rows[0]).toHaveTextContent("Token usage unavailable");
-    expect(rows[1]).toHaveTextContent("Input tokens30");
-    expect(rows[1]).toHaveTextContent("Output tokens10");
-    expect(rows[1]).toHaveTextContent("Share of total40%");
+    expect(rows[1]).toHaveTextContent("Input 30 tokens, output 10 tokens");
   });
 
   it("lists subagents under the one that started them, with status and links", () => {

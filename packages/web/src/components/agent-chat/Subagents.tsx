@@ -11,7 +11,10 @@ import { ChatStatus } from "@/components/agent-chat/ChatStatus";
 import { SubagentUsageLine } from "@/components/agent-chat/SubagentUsage";
 import { useLeveledRows } from "@/components/agent-chat/useLeveledRows";
 import { useViewLevel } from "@/components/agent-chat/useViewLevel";
-import { ViewLevelSwitch } from "@/components/agent-chat/ViewLevelControls";
+import {
+  ResetViewButton,
+  ViewLevelSwitch,
+} from "@/components/agent-chat/ViewLevelControls";
 import {
   EmptyState,
   ErrorState,
@@ -110,11 +113,13 @@ export function SubagentList({
   subagents,
   selected,
   usage,
+  agentPoolId,
   onNavigate,
 }: {
   agentName: string;
   subagents: SubagentDto[];
   usage?: SubagentUsageDto | undefined;
+  agentPoolId?: string | undefined;
   selected: number | undefined;
   onNavigate?: (() => void) | undefined;
 }) {
@@ -127,7 +132,9 @@ export function SubagentList({
     <ul className="flex flex-col gap-1" aria-label={t`Subagents`}>
       {subagentRows(subagents).map(({ subagent, depth, parent }) => {
         const pool =
-          subagent.poolId === null ? undefined : poolName(subagent.poolId);
+          subagent.poolId === null || subagent.poolId === agentPoolId
+            ? undefined
+            : poolName(subagent.poolId);
         const starter = parent ?? agentName;
         const startedBy =
           depth === 0
@@ -169,7 +176,7 @@ export function SubagentList({
                 </span>
               </span>
               <span
-                className="line-clamp-2 text-xs text-muted-foreground"
+                className="truncate text-xs text-muted-foreground"
                 title={subagent.task}
               >
                 {subagent.task}
@@ -183,19 +190,21 @@ export function SubagentList({
                 </span>
               )}
             </Link>
-            <div className="flex items-center justify-between gap-2 px-3 pb-2.5 text-xs text-muted-foreground">
-              <span className="min-w-0 truncate">
-                {pool === undefined ? null : t`Pool: ${pool}`}
-              </span>
-              <RelativeTime date={new Date(subagent.spawnedAt)} />
-            </div>
-            {usage === undefined ? null : (
-              <div className="px-3 pb-2.5">
+            <div className="flex items-center justify-between gap-2 px-3 pb-2 text-xs text-muted-foreground">
+              {usage === undefined ? (
+                <span />
+              ) : (
                 <SubagentUsageLine
                   usage={usageById.get(subagent.conversationId)}
                 />
-              </div>
-            )}
+              )}
+              <span className="inline-flex min-w-0 items-center gap-2">
+                {pool === undefined ? null : (
+                  <span className="min-w-0 truncate">{t`Pool: ${pool}`}</span>
+                )}
+                <RelativeTime date={new Date(subagent.spawnedAt)} />
+              </span>
+            </div>
           </li>
         );
       })}
@@ -282,17 +291,21 @@ export function SubagentTranscript({
           </div>
           <ViewLevelSwitch
             level={view.level}
-            chosen={view.chosen}
-            resetLabel={t`Reset view`}
             onChoose={(level) => {
               beforeLevelChange();
               view.choose(level);
             }}
-            onReset={() => {
-              beforeLevelChange();
-              view.reset();
-            }}
-          />
+          >
+            {view.chosen ? (
+              <ResetViewButton
+                label={t`Reset view`}
+                onReset={() => {
+                  beforeLevelChange();
+                  view.reset();
+                }}
+              />
+            ) : null}
+          </ViewLevelSwitch>
           {subagent.status === "working" ? (
             <Button
               variant="outline"
