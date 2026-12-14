@@ -25,6 +25,7 @@ const fake = vi.hoisted(() => ({
     monitoring: { read: vi.fn(() => new Promise(() => {})) },
     agents: {
       create: vi.fn(),
+      get: vi.fn(),
       listTags: vi.fn(() => Promise.resolve([])),
       update: vi.fn(),
       archive: vi.fn(),
@@ -419,7 +420,7 @@ describe("AgentPage", () => {
     fake.client.desks.subagents.mockResolvedValue(subagents);
     const view = renderWithClient(<AgentPage agent={agent} />);
     const panel = await screen.findByRole("complementary", {
-      name: "Subagents 1",
+      name: "Subagents and details",
     });
     await within(panel).findByRole("link", { name: /^reviewer/ });
     fake.client.desks.subagents.mockRejectedValue(new Error("offline"));
@@ -442,7 +443,7 @@ describe("AgentPage", () => {
     });
   });
 
-  it("shows identity, pool, live machine facts and attention before secondary facts", async () => {
+  it("shows identity, status, pool, machine and attention above the conversation", async () => {
     fake.client.agents.list.mockResolvedValue({
       agents: [agent],
       machines: [
@@ -466,19 +467,88 @@ describe("AgentPage", () => {
       name: "Attention status",
     });
     expect(within(banner).getByText("openai")).toBeVisible();
-    expect(screen.getByText(`#${agent.address}`)).toBeVisible();
-    expect(screen.getByText("Pool")).toBeVisible();
-    expect(await screen.findByText("Medium")).toBeVisible();
-    expect(screen.getByText("1 / 4 GiB")).toBeVisible();
-    const machine = screen.getByText("Machine");
+    const header = screen.getByRole("region", { name: "Agent header" });
+    expect(within(header).getByText("Manager")).toBeVisible();
+    expect(within(header).getByText("Working")).toHaveAttribute(
+      "data-state",
+      "working",
+    );
+    expect(screen.getByText("Machine on")).toBeVisible();
+    expect(await screen.findAllByText("Medium")).not.toHaveLength(0);
+    const machine = screen.getByText("Machine on");
     expect(
       banner.compareDocumentPosition(machine) &
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
-    expect(banner.className).not.toContain("bg-amber");
   });
 
-  it("shows the kind, tags and linked archived creator in the header and narrow details sheet", async () => {
+  it("folds the last run into the idle or failed status", async () => {
+    const ended = new Date(Date.now() - 2 * 3_600_000);
+    fake.client.agents.list.mockResolvedValue({
+      agents: [agent],
+      machines: [],
+      activity: [
+        {
+          agentId: agent.id,
+          working: false,
+          failed: false,
+          lastRunEndedAt: ended,
+        },
+      ],
+    });
+    const view = renderWithClient(<AgentPage agent={agent} />);
+    const header = screen.getByRole("region", { name: "Agent header" });
+    await vi.waitFor(() => {
+      expect(header.querySelector('[data-state="quiet"]')?.textContent).toBe(
+        "Idle, last run 2h ago",
+      );
+    });
+    fake.client.agents.list.mockResolvedValue({
+      agents: [agent],
+      machines: [],
+      activity: [
+        {
+          agentId: agent.id,
+          working: false,
+          failed: true,
+          lastRunEndedAt: ended,
+        },
+      ],
+    });
+    await act(async () => {
+      await view.queryClient.invalidateQueries({
+        queryKey: orpc.agents.list.queryKey(),
+      });
+    });
+    expect(await within(header).findByText(/^Last turn failed/)).toBeVisible();
+  });
+
+  it("shows Working while only a subagent works", async () => {
+    fake.client.agents.list.mockResolvedValue({
+      agents: [agent],
+      machines: [],
+      activity: [{ agentId: agent.id, working: false, failed: false }],
+    });
+    fake.client.desks.subagents.mockResolvedValue({
+      subagents: [
+        {
+          conversationId: 2,
+          parentConversationId: 1,
+          name: "reviewer",
+          poolId: null,
+          tools: [],
+          task: "Review the change",
+          status: "working",
+          spawnedAt: "2026-10-31T00:00:00.000Z",
+        },
+      ],
+    });
+    renderWithClient(<AgentPage agent={agent} />);
+    const header = screen.getByRole("region", { name: "Agent header" });
+    expect(await within(header).findByText("Working")).toBeVisible();
+  });
+
+  it("shows the kind, tags and linked archived creator in the Details tab of the panel and the narrow sheet", async () => {
     const creator = {
       ...agent,
       id: "00000000-0000-4000-8000-000000000099",
@@ -500,9 +570,11 @@ describe("AgentPage", () => {
         }}
       />,
     );
-    const details = await screen.findByRole("region", {
-      name: "Agent details",
+    const user = userEvent.setup();
+    const panel = await screen.findByRole("complementary", {
+      name: "Subagents and details",
     });
+    await user.click(within(panel).getByRole("tab", { name: "Details" }));
     const checkFacts = async (container: HTMLElement) => {
       expect(
         await within(container).findByRole("link", { name: creator.name }),
@@ -510,13 +582,13 @@ describe("AgentPage", () => {
       expect(within(container).getByText("Research")).toBeVisible();
       expect(within(container).getByText("docs, review")).toBeVisible();
     };
-    await checkFacts(details);
-    await userEvent
-      .setup()
-      .click(screen.getByRole("button", { name: "Agent details" }));
-    await checkFacts(
-      await screen.findByRole("dialog", { name: "Agent details" }),
-    );
+    await checkFacts(panel);
+    await user.click(screen.getByRole("button", { name: "Subagents: 0" }));
+    const sheet = await screen.findByRole("dialog", {
+      name: "Subagents and details",
+    });
+    await user.click(within(sheet).getByRole("tab", { name: "Details" }));
+    await checkFacts(sheet);
   });
 
   it("only polls lifetime usage while the desk or a helper works and refreshes after a completion between polls", async () => {
@@ -558,8 +630,10 @@ describe("AgentPage", () => {
     );
     const view = renderWithClient(<AgentPage agent={agent} />);
     try {
-      await screen.findByRole("complementary", { name: "Subagents 1" });
-      await screen.findByLabelText("Lifetime token usage");
+      await screen.findByRole("complementary", {
+        name: "Subagents and details",
+      });
+      await screen.findByText("0 tokens in total, 0 by subagents");
       const tick = async () => {
         await act(async () => {
           await vi.advanceTimersByTimeAsync(5000);
@@ -627,17 +701,17 @@ describe("AgentPage", () => {
     fake.client.desks.subagentUsage.mockResolvedValue(usage);
     const view = renderWithClient(<AgentPage agent={agent} />);
     const panel = await screen.findByRole("complementary", {
-      name: "Subagents 1",
+      name: "Subagents and details",
     });
     const checkUsage = async (container: HTMLElement) => {
       expect(
-        await within(container).findByLabelText("Lifetime token usage"),
-      ).toHaveTextContent("100");
-      const line = within(
-        await within(container).findByLabelText("Subagent token usage"),
-      );
-      expect(line.getByText("15")).toBeVisible();
-      expect(line.getByText("20%")).toBeVisible();
+        await within(container).findByText(
+          "100 tokens in total, 20 by subagents",
+        ),
+      ).toBeVisible();
+      expect(
+        within(container).getByText("Input 15 tokens, output 5 tokens"),
+      ).toBeInTheDocument();
     };
     await checkUsage(panel);
     fake.client.desks.subagentUsage.mockRejectedValueOnce(new Error("offline"));
@@ -656,7 +730,9 @@ describe("AgentPage", () => {
       expect(within(panel).queryByRole("alert")).toBeNull();
     });
     await user.click(screen.getByRole("button", { name: "Subagents: 1" }));
-    await checkUsage(await screen.findByRole("dialog", { name: "Subagents" }));
+    await checkUsage(
+      await screen.findByRole("dialog", { name: "Subagents and details" }),
+    );
   });
 
   it("archives an agent after confirmation", async () => {
@@ -688,6 +764,31 @@ describe("AgentPage", () => {
     expect(screen.getByRole("heading", { name: "Web Dev" })).toBeVisible();
     expect(screen.getByText("Builds the web app")).toBeVisible();
     expect(await screen.findByText("Medium")).toBeVisible();
+  });
+
+  it("makes the shown view the agent's default from the pin", async () => {
+    const user = userEvent.setup();
+    window.localStorage.clear();
+    fake.client.agents.update.mockResolvedValue({
+      ...agent,
+      viewLevel: "people",
+    });
+    renderWithClient(<AgentPage agent={agent} />);
+
+    expect(
+      await screen.findByRole("img", { name: "Team is the default view" }),
+    ).toBeInTheDocument();
+    await user.click(await screen.findByRole("radio", { name: "People" }));
+    await user.click(
+      screen.getByRole("button", { name: "Make People the default view" }),
+    );
+    expect(fake.client.agents.update).toHaveBeenCalledWith(
+      { agentId: agent.id, viewLevel: "people" },
+      expect.anything(),
+    );
+    await vi.waitFor(() => {
+      expect(screen.getByRole("radio", { checked: true })).toHaveFocus();
+    });
   });
 
   it("opens the edit dialog from the agent actions", async () => {
@@ -788,7 +889,9 @@ describe("AgentPage", () => {
     expect(
       screen.getByRole("button", { name: "Subagents: 1, 1 working" }),
     ).toBeVisible();
-    const panel = screen.getByRole("complementary", { name: "Subagents 1" });
+    const panel = screen.getByRole("complementary", {
+      name: "Subagents and details",
+    });
     expect(
       within(panel).getByRole("link", { name: /^reviewer/ }),
     ).toHaveAttribute("aria-current", "page");
@@ -797,14 +900,8 @@ describe("AgentPage", () => {
     ).not.toBeNull();
     expect(screen.getByRole("button", { name: "Stop subagent" })).toBeVisible();
     const user = userEvent.setup();
-    await user.click(screen.getByRole("button", { name: "Agent details" }));
-    const details = screen.getByRole("dialog", { name: "Agent details" });
-    expect(
-      within(details).getByRole("link", { name: "Organization" }),
-    ).toBeVisible();
-    expect(within(details).getByText("Machine")).toBeVisible();
-    await user.click(within(details).getByRole("button", { name: "Close" }));
-    expect(screen.getByRole("button", { name: "Agent details" })).toHaveFocus();
+    await user.click(within(panel).getByRole("tab", { name: "Details" }));
+    expect(within(panel).getByText("Machine")).toBeVisible();
   });
 
   it("focuses the conversation when the transcript closes", async () => {
@@ -831,7 +928,7 @@ describe("AgentPage", () => {
     renderWithClient(<AgentPage agent={agent} />);
 
     const panel = await screen.findByRole("complementary", {
-      name: "Subagents",
+      name: "Subagents and details",
     });
     expect(await within(panel).findByRole("alert")).toHaveTextContent(
       "The subagents could not be loaded.",
@@ -841,7 +938,7 @@ describe("AgentPage", () => {
 
     await vi.waitFor(() => {
       expect(
-        screen.getByRole("complementary", { name: "Subagents 0" }),
+        screen.getByRole("complementary", { name: "Subagents and details" }),
       ).toHaveTextContent("No subagents yet");
     });
   });
@@ -854,7 +951,7 @@ describe("AgentPage", () => {
     ).toBeVisible();
     expect(screen.getByRole("button", { name: "Subagents: 0" })).toBeVisible();
     expect(
-      screen.getByRole("complementary", { name: "Subagents 0" }),
+      screen.getByRole("complementary", { name: "Subagents and details" }),
     ).toHaveTextContent("No subagents yet");
   });
 

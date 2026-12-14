@@ -16,6 +16,7 @@ export type ViewRow =
       key: string;
       members: FoldMember[];
       senders: FoldSender[];
+      messages: number;
       toolCalls: number;
       first: string | undefined;
       last: string | undefined;
@@ -98,18 +99,18 @@ function foldRow(
   after: string,
   running: boolean,
 ): Extract<ViewRow, { type: "fold" }> {
-  const senders: FoldSender[] = [];
-  const seen = new Set<string>();
+  const counts = new Map<string, { sender: FoldSender; count: number }>();
+  let messages = 0;
   let toolCalls = 0;
   const times: string[] = [];
   for (const { message } of members) {
     const sender = foldSender(message);
     if (sender !== undefined) {
+      messages++;
       const id = JSON.stringify(sender);
-      if (!seen.has(id)) {
-        seen.add(id);
-        senders.push(sender);
-      }
+      const counted = counts.get(id);
+      if (counted === undefined) counts.set(id, { sender, count: 1 });
+      else counted.count++;
     }
     if (message.role === "assistant") toolCalls += message.toolCalls;
     if ("sentAt" in message && message.sentAt !== undefined) {
@@ -128,7 +129,10 @@ function foldRow(
     type: "fold",
     key: `fold-after-${after}`,
     members,
-    senders,
+    senders: [...counts.values()]
+      .sort((a, b) => b.count - a.count)
+      .map((item) => item.sender),
+    messages,
     toolCalls,
     first: times[0],
     last: times.at(-1),

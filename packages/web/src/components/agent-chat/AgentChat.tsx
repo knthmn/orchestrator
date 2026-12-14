@@ -22,13 +22,14 @@ import {
   useRef,
   useState,
 } from "react";
+import { createPortal } from "react-dom";
 
 import {
   AgentMessage,
   ExternalMessage,
   OwnMessage,
 } from "@/components/agent-chat/ChatMessageView";
-import { EmptyState } from "@/components/page/ListStates";
+import { EmptyState, InlineError } from "@/components/page/ListStates";
 import { pageWidth } from "@/components/page/Page";
 import { Button } from "@/components/ui/button";
 import {
@@ -53,7 +54,7 @@ import {
   type AttachmentUploads,
   useAttachmentUploads,
 } from "@/hooks/useAttachmentUploads";
-import { type PendingMessage, useDeskChat } from "@/hooks/useDeskChat";
+import { type DeskChat, type PendingMessage } from "@/hooks/useDeskChat";
 import { orpc } from "@/lib/orpc";
 
 import { AgentNamesContext, useCurrentAgentNames } from "./agentNamesContext";
@@ -64,28 +65,35 @@ import { ChatStatus } from "./ChatStatus";
 import { useSenderName } from "./QuotedMessages";
 import { useLeveledRows } from "./useLeveledRows";
 import { useViewLevel } from "./useViewLevel";
-import { ViewLevelSwitch } from "./ViewLevelControls";
+import { DefaultViewPin, ViewLevelSwitch } from "./ViewLevelControls";
+import { workingActivity } from "./workingActivity";
+import { WorkingBar, type WorkingSubagent } from "./WorkingBar";
 
-export function AgentChat({
-  agentId,
-  agentName,
-  userId,
-  archived = false,
-  reviveAction,
-  toolbarStart,
-  defaultLevel = "team",
-}: {
+type AgentChatProps = {
   agentId: string;
   agentName: string;
   defaultLevel?: ViewLevel;
-  /** The signed-in user, whose own withdrawn messages Stop puts back. */
-  userId: string;
   archived?: boolean;
   reviveAction?: ReactNode;
-  toolbarStart?: ReactNode;
-}) {
+  viewSwitchContainer: HTMLElement | null;
+  onMakeDefaultView: (level: ViewLevel) => Promise<unknown>;
+  makingDefaultView: boolean;
+  workingSubagents?: readonly WorkingSubagent[];
+};
+
+export function AgentChat({
+  chat,
+  agentId,
+  agentName,
+  archived = false,
+  reviveAction,
+  defaultLevel = "team",
+  viewSwitchContainer,
+  onMakeDefaultView,
+  makingDefaultView,
+  workingSubagents = [],
+}: AgentChatProps & { chat: DeskChat }) {
   const { t } = useLingui();
-  const chat = useDeskChat(agentId, userId);
   const composer = useRef<HTMLTextAreaElement>(null);
   const uploads = useAttachmentUploads();
   const messages = chatMessages(chat.state);
@@ -177,6 +185,7 @@ export function AgentChat({
     chat.state.queue.length === 0;
 
   const view = useViewLevel(agentId, defaultLevel);
+  const [defaultViewFailure, setDefaultViewFailure] = useState<ViewLevel>();
   const {
     rows: leveledRows,
     anchor,
@@ -207,53 +216,60 @@ export function AgentChat({
         />
       ),
     })),
-    ...(chat.state.running
-      ? [
-          {
-            key: "chat-working",
-            content: (
-              <ChatStatus
-                state={chat.state}
-                connected={chat.connected}
-                lastMessage={messages.at(-1)}
-              />
-            ),
-          },
-        ]
-      : []),
   ];
+  const working =
+    !archived && (chat.state.running || workingSubagents.length > 0);
+  const showWorkingBar =
+    working &&
+    chat.connected &&
+    chat.state.loaded &&
+    chat.state.retry === undefined;
+  const saveDefaultView = async (level: ViewLevel) => {
+    setDefaultViewFailure(undefined);
+    try {
+      await onMakeDefaultView(level);
+    } catch {
+      setDefaultViewFailure(level);
+      return false;
+    }
+    view.reset();
+    return true;
+  };
+  const viewSwitch = (
+    <ViewLevelSwitch
+      level={view.level}
+      label={false}
+      onChoose={(level) => {
+        beforeLevelChange();
+        view.choose(level);
+      }}
+    >
+      <DefaultViewPin
+        level={view.level}
+        defaultLevel={defaultLevel}
+        isPending={makingDefaultView}
+        onMakeDefault={() => saveDefaultView(view.level)}
+      />
+    </ViewLevelSwitch>
+  );
 
   return (
     <AgentNamesContext.Provider value={agentNames}>
       <div ref={setContainer} className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <div className="shrink-0">
-          <div
-            className={cn(
-              pageWidth,
-              "flex min-h-12 items-center justify-between gap-2 py-1.5",
-            )}
-          >
-            <div className="flex min-w-0 items-center gap-2">
-              <h2 className="text-xs font-medium text-muted-foreground max-sm:sr-only">
-                <Trans>Conversation</Trans>
-              </h2>
-              {toolbarStart}
-            </div>
-            <ViewLevelSwitch
-              level={view.level}
-              chosen={view.chosen}
-              resetLabel={t`Reset to the agent’s default`}
-              onChoose={(level) => {
-                beforeLevelChange();
-                view.choose(level);
-              }}
-              onReset={() => {
-                beforeLevelChange();
-                view.reset();
+        {viewSwitchContainer === null
+          ? null
+          : createPortal(viewSwitch, viewSwitchContainer)}
+        {defaultViewFailure === undefined ? null : (
+          <div className={cn(pageWidth, "shrink-0 pt-2")}>
+            <InlineError
+              message={t`The default view could not be saved.`}
+              isRetrying={makingDefaultView}
+              onRetry={() => {
+                void saveDefaultView(defaultViewFailure);
               }}
             />
           </div>
-        </div>
+        )}
         <ChatScroller
           label={t`Conversation`}
           rows={rows}
@@ -277,7 +293,12 @@ export function AgentChat({
             ) : undefined
           }
         />
-        {chat.state.running ? null : (
+        {showWorkingBar ? (
+          <WorkingBar
+            activity={workingActivity(messages, chat.state.running)}
+            subagents={workingSubagents}
+          />
+        ) : (
           <div className={pageWidth}>
             <ChatStatus
               state={chat.state}
