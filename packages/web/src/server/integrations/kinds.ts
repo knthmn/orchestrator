@@ -5,6 +5,7 @@ import {
   WEBHOOK_RATE_MAX_PER_HOUR,
 } from "@/definitions/trigger.defn";
 import { githubKind } from "@/server/integrations/github";
+import { gitlabKind } from "@/server/integrations/gitlab";
 import { builtInMintedTypes } from "@/server/integrations/mintedTypes";
 import { notionKind } from "@/server/integrations/notionKind";
 import { oauthKind } from "@/server/integrations/oauthKind";
@@ -66,6 +67,7 @@ export const builtInKinds: IntegrationKind[] = [
   notionKind,
   githubKind,
   oauthKind,
+  gitlabKind,
 ];
 
 export function checkKinds(

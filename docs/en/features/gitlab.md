@@ -1,0 +1,56 @@
+---
+title: GitLab
+description: "The GitLab.com integration: setup, glab and git in the machine, inbound merge request events and the gitlab_ tools. Read to connect GitLab projects or to work on merge requests."
+order: 14
+---
+
+# GitLab
+
+The `gitlab` kind connects GitLab.com projects through an access token and a project webhook. See [Integrations](integrations.md) for routing and ownership. Self-managed GitLab, OAuth, group webhooks and GitLab issues are not supported.
+
+Posts appear as the token's account. Project and group access tokens act as a bot user; on GitLab.com they need a Premium or Ultimate plan. A personal access token acts as its owner.
+
+## Setup
+
+1. Create a project, group or personal access token with the `api` scope, which also allows `git` push. Give it an expiry and the lowest role that does the work, at least Developer to approve: the token reaches every project it can, and GitLab enforces its role.
+2. In Settings > Integrations, create a GitLab connection with the access token.
+3. In each project's **Settings > Webhooks**, add a webhook with the integration's webhook address as URL, and **Merge request events** and **Comments** as triggers. Generate a signing token, and save it as the connection's webhook signing secret before the first delivery.
+4. Send a test event from GitLab. Until the signing secret is saved, the handler answers 401, and GitLab disables a webhook after repeated failures; re-enable it there with a test event.
+
+## Running glab and git
+
+`gitlab_glab` and `gitlab_git` run the corresponding client in the [agent machine](machines.md). Install `glab` 1.126.0 or later at `/usr/bin/glab`, and Git at `/usr/bin/git`. One [command grant](integrations.md#native-and-command-access) authorizes both tools and their full command lines, including writes, on every project the token reaches.
+
+Call either tool with `{}` to discover the effective `connectionId`, name and command-access state. To execute, pass that `connectionId` and `args` as literal strings without the executable name.
+
+- **`gitlab_glab`:** `repository` as `group/project` is optional and sets `GITLAB_REPO`. `cwd` is optional and defaults to the machine's working directory. The tool supplies `GITLAB_TOKEN`, pins `GITLAB_HOST` to `gitlab.com` and uses an empty, temporary `glab` configuration. From 1.126.0, `glab` sends a token from the environment only to that host; older versions send it to any host an argument or Git remote names.
+- **`gitlab_git`:** `cwd` must be an absolute directory in the agent machine. The credential helper answers only HTTPS requests to `gitlab.com`, for this invocation. It does not configure later `bash` commands. To push, pass `cwd: "/work/project"` and `args: ["push", "origin", "my-branch"]`, with `origin` set to the project's `https://gitlab.com/…` URL. To clone, set `cwd` to the existing parent directory.
+
+Both tools have a 60-second process timeout; a write may have reached GitLab when it times out. They return `exitCode`, `stdout` and `stderr`, each capped at 50,000 characters, with known token values redacted on a best-effort basis. The client can copy the token. Revoking a grant stops new launches only; rotate the token at GitLab if it was exposed.
+
+## Inbound
+
+- The handler checks `webhook-signature` (Standard Webhooks HMAC over `webhook-id`, `webhook-timestamp` and the body). It answers 401 for a missing or wrong signature, a missing signing secret, or a timestamp more than five minutes off.
+- A repeated `webhook-id` is answered 200 and wakes nobody. The handler remembers the last 500 IDs. Deliveries to one connection run one at a time, so in a burst later deliveries wait for earlier ones; GitLab.com waits 10 seconds for an answer.
+- **Mapped events:** merge requests opened, reopened, closed and merged; approvals and unapprovals; submitted reviews (reviewed or changes requested, GitLab 19.3 and later); merge request comments, replies and diff comments. Other updates, system notes and issue comments are dropped.
+- **Object reference:** `<project ID>!<IID>`, such as `123!4`. Equal IIDs in different projects are different objects. The `parentRef` is the project ID. An event wakes the owner of the merge request, else the owner of the project, else the default agent, as described in [Integrations](integrations.md).
+- **Sender:** the external user ID is the numeric GitLab user ID, with the username as handle. Link it under People.
+- **Own account:** the handler reads the token's account once per token and keeps it in the integration state. Events from that account are dropped. `@username` in a text makes the event a mention.
+
+## Claiming a project
+
+`claim_object` with kind `gitlab` and the numeric project ID, such as `123`, claims a whole project: its owner gets the events of every merge request that no agent owns. A merge request opened with `glab` needs `claim_object` with its `123!4` reference.
+
+## Tools
+
+The tools take `project` as a numeric ID or a `group/project` path and resolve it to the project ID.
+
+- `gitlab_get_merge_request` returns the state, branches, head `sha`, `diffRefs`, reviewers and up to 1,000 discussions; `discussionsTruncated` marks a longer list.
+- `gitlab_create_merge_request` opens a merge request; the calling agent owns it. `draft: true` adds the `Draft:` title prefix.
+- `gitlab_comment` adds a note, or a reply when given a `discussion_id`.
+- `gitlab_review` takes the head `sha` that was reviewed, an `event` (`COMMENT`, `APPROVE` or `REQUEST_CHANGES`), a summary and up to 10 line comments (use `gitlab_comment` or several reviews for more) on added or unchanged lines of the new version.
+  - It checks the head and every line first. If any check fails, nothing is posted.
+  - It publishes only its own draft notes with the summary, then approves last, pinned to the same SHA.
+  - It returns `reviewerState` as GitLab recorded it. When GitLab cannot record a change request for the account, it records `reviewed`; the call still succeeds with the notes posted, and its `note` says changes were not requested.
+  - When a later step fails, the error lists what was already posted. Nothing is rolled back.
+- `gitlab_comment` and `gitlab_review` put the agent's name in brackets before each comment.

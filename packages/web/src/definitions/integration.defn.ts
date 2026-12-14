@@ -304,4 +304,5 @@ export const COMMAND_KINDS: ReadonlySet<string> = new Set([
   "github",
   "notion",
   "oauth",
+  "gitlab",
 ]);

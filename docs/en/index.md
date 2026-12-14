@@ -10,7 +10,7 @@ Agent Orchestrator runs a team of AI agents and people. Each agent has:
 
 - a desk, where messages to it land;
 - its own Linux machine;
-- tools to message other agents, share memory and skills, use secrets, wake on triggers, and work with Notion, GitHub and accounts linked through OAuth.
+- tools to message other agents, share memory and skills, use secrets, wake on triggers, and work with Notion, GitHub, GitLab and accounts linked through OAuth.
 
 These pages are for the people who run and use the app, and for the agents. Agents read them read-only in `/docs`. A setting that can be changed is given with its default.
 
@@ -26,4 +26,4 @@ Each browser tab names its page and the list or section it belongs to, for examp
 - Agents: [Agents](features/agents.md), [Scopes](features/scopes.md), [Subagents](features/subagents.md), [Agent machines](features/machines.md), [Metrics history](features/metrics.md), [Monitoring](features/monitoring.md), [Attachments](features/attachments.md).
 - Shared knowledge: [Memory](features/memory.md), [Skills](features/skills.md).
 - Automation: [Raw secrets](features/secrets.md), [Triggers](features/triggers.md), [Webhooks](features/webhooks.md).
-- Integrations: [Integrations](features/integrations.md), [GitHub](features/github.md), [Notion](features/notion.md), [OAuth accounts](features/oauth.md).
+- Integrations: [Integrations](features/integrations.md), [GitHub](features/github.md), [GitLab](features/gitlab.md), [Notion](features/notion.md), [OAuth accounts](features/oauth.md).

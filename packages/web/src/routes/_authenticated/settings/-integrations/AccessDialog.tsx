@@ -213,6 +213,12 @@ export function AccessDialog({
         <p className="text-sm text-muted-foreground">
           {integration.kind === "github" ? (
             <GitHubCommandDisclosure mode={integration.authMode} />
+          ) : integration.kind === "gitlab" ? (
+            <Trans>
+              glab and Git share every project and permission of the GitLab
+              token. A process can still copy the token even when its output is
+              redacted.
+            </Trans>
           ) : (
             <Trans>
               Commands can use any permission on the Notion token. A command can

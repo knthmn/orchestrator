@@ -19,6 +19,7 @@ import {
   type GmailToolInput,
   runGmailTool,
 } from "@/server/services/gmailTools";
+import type { CommandKind } from "@/server/services/integrationCommandArgs";
 import {
   runIntegrationCommand,
   type CommandDeps,
@@ -83,9 +84,14 @@ export function createIntegrationExtensions(
                 ? [commandTool(deps, "gh"), commandTool(deps, "git")]
                 : kind.kind === "notion"
                   ? [commandTool(deps, "notion")]
-                  : kind.kind === OAUTH_KIND
-                    ? [oauthCommandTool(deps)]
-                    : []),
+                  : kind.kind === "gitlab"
+                    ? [
+                        commandTool(deps, "glab"),
+                        commandTool(deps, "gitlab_git"),
+                      ]
+                    : kind.kind === OAUTH_KIND
+                      ? [oauthCommandTool(deps)]
+                      : []),
             ],
           }),
         ] as const,
@@ -205,14 +211,26 @@ const commandDescriptions = {
   git: "Run Git with literal args in the required agent-machine cwd. Pass repository as owner/repo for HTTPS credentials; the checkout or remote selects the actual destination. Returns exitCode, stdout and stderr.",
   notion:
     'Supports pages get PAGE_ID and api v1/... with -X METHOD and -d inline JSON. Example: ["api","v1/search","-X","POST","-d","{}"].',
+  glab: "Run glab with literal args in your machine against GitLab.com. Optionally pass repository as group/project to set GITLAB_REPO, and cwd. Returns exitCode, stdout and stderr.",
+  gitlab_git:
+    "Run Git with literal args in the required agent-machine cwd. HTTPS remotes on gitlab.com get the connection's credentials; the checkout or remote selects the actual destination. Returns exitCode, stdout and stderr.",
 };
 
-function commandTool(deps: Deps, client: "gh" | "git" | "notion") {
+const commandToolNames = {
+  gh: "github_gh",
+  git: "github_git",
+  notion: "notion_command",
+  glab: "gitlab_glab",
+  gitlab_git: "gitlab_git",
+};
+
+function commandTool(deps: Deps, client: CommandKind) {
   const github = client !== "notion";
+  const gitlab = client === "glab" || client === "gitlab_git";
   const common =
     "Call with {} to discover the effective connection. Execution requires connectionId and a command grant for that connection on your scope or an ancestor grant that includes child scopes.";
   return defineTool({
-    name: github ? `github_${client}` : "notion_command",
+    name: commandToolNames[client],
     description: `${common} ${commandDescriptions[client]}`,
     parameters: Type.Object(
       {
@@ -223,20 +241,25 @@ function commandTool(deps: Deps, client: "gh" | "git" | "notion") {
             maxItems: github ? 256 : 40,
           }),
         ),
-        ...(github
+        ...(github && client !== "gitlab_git"
           ? {
               repository: Type.Optional(
                 Type.String({
-                  maxLength: 140,
-                  description:
-                    "GitHub repository, as owner/repo. Required to execute.",
+                  maxLength: gitlab ? 255 : 140,
+                  description: gitlab
+                    ? "GitLab project, as group/project. Optional."
+                    : "GitHub repository, as owner/repo. Required to execute.",
                 }),
               ),
+            }
+          : {}),
+        ...(github
+          ? {
               cwd: Type.Optional(
                 Type.String({
                   maxLength: 4096,
                   description:
-                    client === "git"
+                    client === "git" || client === "gitlab_git"
                       ? "Absolute directory in your agent machine. Required to execute Git."
                       : "Absolute directory in your agent machine. Defaults to the current working directory.",
                 }),

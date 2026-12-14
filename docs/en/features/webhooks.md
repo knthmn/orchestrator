@@ -27,7 +27,7 @@ A webhook is a [trigger](triggers.md) that outside services call over HTTP.
 
 - A webhook must have a handler.
 - The server stores each request without its `Cookie` header, runs the handler and waits up to 30 seconds for it.
-- The handler event is `{ type: "webhook", time, request }`. `request` has `id`, `method`, `query` (`URLSearchParams`), `headers` (`Headers`), `body` (`Uint8Array`), `text()` and `json()`.
+- The handler event is `{ type: "webhook", time, request }`. `time` is when the server received the request, also when it is delivered after a restart. `request` has `id`, `method`, `query` (`URLSearchParams`), `headers` (`Headers`), `body` (`Uint8Array`), `text()` and `json()`.
 - The handler can return `response: { status, headers, body }` to answer the sender, for example a verification challenge. Otherwise the sender gets `200 ok`.
 - A handler cannot set cookies, redirects or security headers. Every response is sandboxed.
 - Messages from a webhook reach agents in a block marked as untrusted data from an outside sender, with the webhook's purpose and the request ID.

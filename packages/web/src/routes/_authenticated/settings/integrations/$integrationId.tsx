@@ -162,6 +162,8 @@ function ConnectionPage() {
             )
           ) : integration.kind === "notion" ? (
             <Trans>Notion internal connection</Trans>
+          ) : integration.kind === "gitlab" ? (
+            <Trans>GitLab access token</Trans>
           ) : (
             integration.kindName
           )}

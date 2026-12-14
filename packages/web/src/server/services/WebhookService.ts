@@ -46,6 +46,7 @@ export type WebhookRequestWithRun = WebhookRequestRow & {
 
 export class WebhookService {
   readonly #inFlight = new Set<string>();
+  readonly #queues = new Map<string, Promise<unknown>>();
 
   constructor(private readonly deps: Deps) {}
 
@@ -123,13 +124,11 @@ export class WebhookService {
       })
       .where(eq(webhookTable.triggerId, trigger.id));
 
-    const run = await this.#run(trigger, {
-      id,
-      method: input.method,
-      query: input.query,
-      headers,
-      body,
-    });
+    const run = await this.#run(
+      trigger,
+      { id, method: input.method, query: input.query, headers, body },
+      now,
+    );
     return ok(run?.status === "failed" ? null : (run?.response ?? null));
   }
 
@@ -211,7 +210,11 @@ export class WebhookService {
       const trigger = await this.deps.triggers.get(request.triggerId);
       if (trigger.isErr()) continue;
       try {
-        await this.#run(trigger.value, toHandlerRequest(request));
+        await this.#run(
+          trigger.value,
+          toHandlerRequest(request),
+          request.receivedAt,
+        );
       } catch (error) {
         this.deps.logger.error(
           { err: error, requestId: request.id },
@@ -221,14 +224,21 @@ export class WebhookService {
     }
   }
 
-  async #run(trigger: Trigger, request: HandlerRequest) {
+  async #run(trigger: Trigger, request: HandlerRequest, receivedAt: Date) {
     this.#inFlight.add(request.id);
-    try {
-      return await this.deps.triggers.fire(
-        trigger,
-        { type: "webhook", time: new Date().toISOString(), request },
+    const fire = (current: Trigger) =>
+      this.deps.triggers.fire(
+        current,
+        { type: "webhook", time: receivedAt.toISOString(), request },
         `webhook:${request.id}`,
       );
+    try {
+      return await (trigger.integration?.kind === "gitlab"
+        ? this.#queued(trigger.id, async () => {
+            const current = await this.deps.triggers.get(trigger.id);
+            return current.isOk() ? fire(current.value) : undefined;
+          })
+        : fire(trigger));
     } catch (error) {
       this.deps.logger.error(
         { err: error, requestId: request.id },
@@ -238,6 +248,18 @@ export class WebhookService {
     } finally {
       this.#inFlight.delete(request.id);
     }
+  }
+
+  #queued<T>(triggerId: string, task: () => Promise<T>): Promise<T> {
+    const previous = this.#queues.get(triggerId) ?? Promise.resolve();
+    const run = previous.then(task);
+    const settled = run.catch(() => undefined);
+    this.#queues.set(triggerId, settled);
+    void settled.then(() => {
+      if (this.#queues.get(triggerId) === settled)
+        this.#queues.delete(triggerId);
+    });
+    return run;
   }
 
   async #withRuns(rows: WebhookRequestRow[]): Promise<WebhookRequestWithRun[]> {

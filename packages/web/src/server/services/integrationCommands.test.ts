@@ -697,6 +697,96 @@ describe("integration commands", () => {
       await endpoint.close();
     }
   });
+  it("runs glab and GitLab Git only under a grant for the effective GitLab connection", async () => {
+    const cradle = processCradle();
+    const agent = await rootDefaultAgent(cradle);
+    const connectionId = randomUUID();
+    await cradle.database.insert(integrationTable).values({
+      id: connectionId,
+      name: "GitLab fixture",
+      scopeId: agent.scopeId,
+      kind: "gitlab",
+      authMode: "token",
+      credentialCiphertext: cradle.secretCipher.encrypt(
+        token,
+        integrationCredentialContext(connectionId),
+      ),
+    });
+    const env = cradle.runner.env(agent.id, "/work");
+    const launch = vi
+      .spyOn(env, "exec")
+      .mockImplementation((_argv, options) => {
+        options?.onOutput?.(`leaked ${token}`, context, { stream: "stdout" });
+        return Promise.resolve(executed({ exitCode: 0 }));
+      });
+    const credential = vi.spyOn(cradle.integrations, "credential");
+    const glab = () =>
+      runIntegrationCommand(
+        cradle,
+        agent.id,
+        "glab",
+        { connectionId, repository: "acme/widgets", args: ["mr", "list"] },
+        env,
+        context,
+      );
+    const git = () =>
+      runIntegrationCommand(
+        cradle,
+        agent.id,
+        "gitlab_git",
+        { connectionId, cwd: "/work/widgets", args: ["fetch"] },
+        env,
+        context,
+      );
+    const discovery = (
+      await runIntegrationCommand(cradle, agent.id, "glab", {}, env, context)
+    )._unsafeUnwrap();
+    if (typeof discovery !== "string") throw new Error("Expected discovery");
+    expect(JSON.parse(discovery)).toMatchObject({
+      connectionId,
+      commandAccess: false,
+    });
+    expect((await glab()).isErr()).toBe(true);
+    expect((await git()).isErr()).toBe(true);
+    expect(
+      (
+        await runIntegrationCommand(
+          cradle,
+          agent.id,
+          "gh",
+          { connectionId, repository: "acme/widgets", args: [] },
+          env,
+          context,
+        )
+      ).isErr(),
+    ).toBe(true);
+    expect(credential).not.toHaveBeenCalled();
+    expect(launch).not.toHaveBeenCalled();
+    await cradle.database
+      .insert(integrationCommandGrantTable)
+      .values({ integrationId: connectionId, scopeId: agent.scopeId });
+    const listed = (await glab())._unsafeUnwrap();
+    expect(JSON.stringify(listed)).not.toContain(token);
+    expect(launch.mock.calls[0]?.[0]).toEqual(["/usr/bin/glab", "mr", "list"]);
+    const glabEnv = launch.mock.calls[0]?.[1]?.env ?? {};
+    expect(glabEnv["GITLAB_TOKEN"] === token).toBe(true);
+    expect(glabEnv).toMatchObject({
+      GITLAB_HOST: "gitlab.com",
+      GITLAB_REPO: "acme/widgets",
+      GLAB_CONFIG_DIR: glabEnv["HOME"],
+    });
+    expect(glabEnv["GH_TOKEN"]).toBeUndefined();
+    expect((await git()).isOk()).toBe(true);
+    const gitOptions = launch.mock.calls[1]?.[1];
+    expect(gitOptions?.cwd).toBe("/work/widgets");
+    expect(gitOptions?.env?.["ORCHESTRATOR_GIT_TOKEN"] === token).toBe(true);
+    expect(gitOptions?.env?.["GITLAB_TOKEN"]).toBeUndefined();
+    await cradle.database
+      .delete(integrationCommandGrantTable)
+      .where(eq(integrationCommandGrantTable.integrationId, connectionId));
+    expect((await glab()).isErr()).toBe(true);
+    expect(launch).toHaveBeenCalledTimes(2);
+  });
   it("keeps ordinary client failures and later plain commands free of connection credentials", async () => {
     const cradle = processCradle();
     const root = await cradle.scopes.root();

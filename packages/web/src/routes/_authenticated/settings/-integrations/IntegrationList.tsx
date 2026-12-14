@@ -60,7 +60,9 @@ export function IntegrationList({
         ? t`Notion internal connection`
         : item.account !== null
           ? oauthMode(item.account.appName)
-          : item.kindName;
+          : item.kind === "gitlab"
+            ? t`GitLab access token`
+            : item.kindName;
   const needle = query.trim().toLocaleLowerCase();
   const matches = integrations.filter(
     (item) =>

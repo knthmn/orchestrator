@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 
-import { ok } from "neverthrow";
+import { err, ok } from "neverthrow";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { agentTable } from "@/server/database/agent.schema";
@@ -302,6 +302,79 @@ describe("WebhookService", () => {
     await services().webhooks.recover();
     expect(fake.sent).toHaveLength(1);
     expect(fake.sent[0]?.content).toContain("POST late");
+  });
+
+  it.each([
+    ["serializes", "gitlab", 1, 4],
+    ["does not serialize", "github", 2, 2],
+  ])("%s concurrent runs of a %s webhook", async (_, kind, overlap, reads) => {
+    const { triggers, call } = await newWebhook({
+      webhook: { purpose: "", maxBodyBytes: 1024, maxRequestsPerHour: 10 },
+    });
+    const get = triggers.get.bind(triggers);
+    const read = vi.spyOn(triggers, "get").mockImplementation(async (id) =>
+      (await get(id)).map((trigger) => ({
+        ...trigger,
+        integration: { kind } as unknown as typeof trigger.integration,
+      })),
+    );
+    let running = 0;
+    let most = 0;
+    vi.spyOn(triggers, "fire").mockImplementation(async () => {
+      running++;
+      most = Math.max(most, running);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      running--;
+      return undefined as never;
+    });
+    await Promise.all([call({ body: "a" }), call({ body: "b" })]);
+    expect(most).toBe(overlap);
+    expect(read).toHaveBeenCalledTimes(reads);
+  });
+
+  it("skips a queued GitLab run whose webhook was deleted", async () => {
+    const { triggers, call } = await newWebhook();
+    const get = triggers.get.bind(triggers);
+    let reads = 0;
+    vi.spyOn(triggers, "get").mockImplementation(async (id) => {
+      reads++;
+      if (reads > 1) return err({ type: "TRIGGER_NOT_FOUND" as const });
+      return (await get(id)).map((trigger) => ({
+        ...trigger,
+        integration: {
+          kind: "gitlab",
+        } as unknown as typeof trigger.integration,
+      }));
+    });
+    const fire = vi.spyOn(triggers, "fire");
+    expect((await call()).status).toBe(200);
+    expect(fire).not.toHaveBeenCalled();
+  });
+
+  it("gives a request delivered after a restart the time it was received", async () => {
+    const { webhooks } = await newWebhook({
+      handler: `async function handle(event) {
+        return { messages: [{ text: event.time }] };
+      }`,
+    });
+    const trigger = (
+      await services().triggers.getByName("github")
+    )._unsafeUnwrap();
+    const receivedAt = new Date(Date.now() - 10 * 60_000);
+    await getContainer()
+      .cradle.database.insert(webhookRequestTable)
+      .values({
+        id: randomUUID(),
+        triggerId: trigger.id,
+        receivedAt,
+        method: "POST",
+        query: "",
+        headers: [],
+        body: Buffer.from("late"),
+        bodySize: 4,
+      });
+    await webhooks.recover();
+    expect(fake.sent[0]?.content).toContain(receivedAt.toISOString());
   });
 
   it("answers 404 for a deleted webhook and keeps its requests", async () => {
