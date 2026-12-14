@@ -200,7 +200,11 @@ describe("AgentDialog", () => {
     await vi.waitFor(() => {
       expect(screen.getByLabelText("Scope")).toBeEnabled();
     });
-    await chooseOption(user, screen.getByLabelText("Scope"), "Team A");
+    await chooseOption(
+      user,
+      screen.getByLabelText("Scope"),
+      "Team A, Organization",
+    );
     await user.type(screen.getByLabelText("Instructions"), "Run the tests.");
     await user.click(screen.getByRole("button", { name: "Create agent" }));
 

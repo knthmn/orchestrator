@@ -21,13 +21,12 @@ export function scopeOptions(
     .filter(({ scope }) => !excluded.has(scope.id))
     .map(({ scope }) => {
       const ancestors = ancestorIds(scopes, scope.id).slice(1);
+      const path = ancestors.toReversed().map((id) => names.get(id) ?? "");
       return {
         value: scope.id,
         label: scope.name,
-        keywords: ancestors
-          .toReversed()
-          .map((id) => names.get(id) ?? "")
-          .join(" "),
+        keywords: path.join(" "),
+        context: path.length === 0 ? undefined : path.join(" / "),
         parent: ancestors.find((id) => !excluded.has(id)),
       };
     });

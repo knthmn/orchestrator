@@ -10,19 +10,24 @@ const scopes = [
 ];
 
 describe("scopeOptions", () => {
-  it("orders the tree with each parent and the ancestor names as keywords", () => {
+  it("orders the tree with each parent and the ancestor names as keywords and context", () => {
     expect(
-      scopeOptions(scopes).map(({ label, parent, keywords, description }) => [
+      scopeOptions(scopes).map(({ label, parent, keywords, context }) => [
         label,
         parent,
         keywords,
-        description,
+        context,
       ]),
     ).toEqual([
       ["Organization", undefined, "", undefined],
-      ["Agent Orchestrator", "org", "Organization", undefined],
-      ["UI Redesign", "ao", "Organization Agent Orchestrator", undefined],
-      ["AI Assistant", "org", "Organization", undefined],
+      ["Agent Orchestrator", "org", "Organization", "Organization"],
+      [
+        "UI Redesign",
+        "ao",
+        "Organization Agent Orchestrator",
+        "Organization / Agent Orchestrator",
+      ],
+      ["AI Assistant", "org", "Organization", "Organization"],
     ]);
   });
 

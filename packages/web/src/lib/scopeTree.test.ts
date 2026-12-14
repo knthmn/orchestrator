@@ -30,9 +30,5 @@ describe("scopeTree", () => {
       ["api", 2],
       ["web", 2],
     ]);
-    expect(nodes.map((node) => node.path).slice(2, 4)).toEqual([
-      ["Team"],
-      ["Team", "API"],
-    ]);
   });
 });

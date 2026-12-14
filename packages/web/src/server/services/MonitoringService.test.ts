@@ -99,6 +99,64 @@ describe("Monitoring reads", () => {
     )._unsafeUnwrap();
     expect(host.system).toBe(true);
     expect(host.series[0]?.points.find((p) => p.at === at)?.value).toBe(12);
+    const sibling = (
+      await scopes.create({ parentId: root.id, name: "Sibling" })
+    )._unsafeUnwrap();
+    const siblingAgent = randomUUID();
+    await database.insert(agentTable).values({
+      id: siblingAgent,
+      scopeId: sibling.id,
+      address: siblingAgent.slice(0, 6),
+      name: siblingAgent,
+      role: "",
+      instructions: "",
+      poolId: await getContainer().cradle.modelPools.defaultPoolId(),
+      deskSessionId: siblingAgent,
+    });
+    metrics.recordGauge({
+      metric: "machine_cpu_percent",
+      agentId: siblingAgent,
+      at,
+      value: 7,
+      sourceKey: `${siblingAgent}:0`,
+      labels: {},
+    });
+    const both = (
+      await monitoring.read(
+        {
+          ...params,
+          scopeIds: [grandchild.id, sibling.id],
+          metric: "machine_cpu_percent",
+          group: "scope",
+        },
+        now,
+      )
+    )._unsafeUnwrap();
+    expect(both.series.map((s) => s.name).sort()).toEqual([
+      "Nested",
+      "Sibling",
+    ]);
+    const agents = (
+      await database
+        .select({ id: agentTable.id })
+        .from(agentTable)
+        .where(eq(agentTable.scopeId, grandchild.id))
+    ).map((row) => row.id);
+    const picked = (
+      await monitoring.read(
+        {
+          range: params.range,
+          stepSeconds: 10,
+          agentIds: [...agents, siblingAgent],
+          metric: "machine_cpu_percent",
+          group: "all",
+        },
+        now,
+      )
+    )._unsafeUnwrap();
+    expect(
+      picked.series[0]?.points.find((p) => p.at === at)?.value,
+    ).toBeCloseTo(0.57);
   });
   it("regroups an archived agent's past readings under its current tags", async () => {
     const { database, scopes, modelPools, metrics, monitoring } =

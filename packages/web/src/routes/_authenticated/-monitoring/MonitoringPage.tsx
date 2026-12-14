@@ -60,9 +60,7 @@ export function MonitoringPage({
   const scopeIds = scopeIdsForSlugs(scopeList, scopeSlugs);
   const agentIds = search.agent ?? [];
   const scopesResolved =
-    scopeSlugs.length === 0 ||
-    (scopes.isSuccess && scopeIds.length === scopeSlugs.length);
-  const range = search.range ?? "24h";
+    scopeSlugs.length === 0 || (scopes.isSuccess && scopeIds.length > 0);
   const group = search.group ?? "scope";
   const customRange =
     search.from !== undefined &&
@@ -70,6 +68,10 @@ export function MonitoringPage({
     search.to > search.from
       ? { from: search.from, to: search.to }
       : undefined;
+  const range =
+    search.range === "custom" && customRange === undefined
+      ? "24h"
+      : (search.range ?? "24h");
   const queryRange =
     range === "custom"
       ? customRange &&

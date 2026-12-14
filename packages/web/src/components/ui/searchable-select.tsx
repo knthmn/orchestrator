@@ -35,6 +35,7 @@ export interface SelectOption<T extends string = string> {
   leading?: ReactNode;
   parent?: string | undefined;
   keywords?: string | undefined;
+  context?: string | undefined;
 }
 
 type Row<T extends string = string> =
@@ -200,6 +201,7 @@ interface TreeState {
   collapsed: Set<string>;
   searching: boolean;
   toggle: (value: string) => void;
+  collapsedLabel: string;
 }
 
 function VirtualList({
@@ -290,10 +292,13 @@ function VirtualList({
               <Combobox.Item
                 value={option}
                 index={row.index}
-                aria-label={optionName(option)}
+                aria-label={
+                  isParent && !expanded
+                    ? `${optionName(option)}, ${tree.collapsedLabel}`
+                    : optionName(option)
+                }
                 aria-setsize={optionCount}
                 aria-posinset={row.index + 1}
-                aria-expanded={isParent ? expanded : undefined}
                 className="flex h-full cursor-default items-center gap-2 rounded-sm px-2 text-sm outline-none select-none data-highlighted:bg-accent data-disabled:opacity-50"
                 style={
                   tree === undefined
@@ -341,6 +346,7 @@ function VirtualList({
 }
 
 function useSelectList<T extends string>(options: SelectOption<T>[]) {
+  const { t } = useLingui();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [collapsed, setCollapsed] = useState(() => new Set<string>());
@@ -373,6 +379,7 @@ function useSelectList<T extends string>(options: SelectOption<T>[]) {
         toggle: (value) => {
           setCollapsedValue(value, !collapsed.has(value));
         },
+        collapsedLabel: t`collapsed`,
       }
     : undefined;
   const virtualizerRef = useRef<Virtualizer<HTMLDivElement, Element> | null>(
@@ -532,6 +539,7 @@ function optionName(option: SelectOption): string {
   return [
     option.label,
     option.description,
+    option.context,
     option.group,
     option.count === undefined ? undefined : String(option.count),
   ]
@@ -576,12 +584,16 @@ function ClearAction({
 }
 
 function FixedList<T extends string>({
+  label,
+  open,
   options,
   multiple,
   selected,
   actions,
   footer,
 }: {
+  label: string;
+  open: boolean;
   options: SelectOption<T>[];
   multiple: boolean;
   selected: Set<string>;
@@ -602,7 +614,10 @@ function FixedList<T extends string>({
             "w-[max(var(--anchor-width),12rem)] max-w-(--available-width) origin-(--transform-origin)",
           )}
         >
-          <BaseSelect.List className="max-h-[min(20rem,calc(var(--available-height)-4rem))] overflow-y-auto p-1 outline-none">
+          <BaseSelect.List
+            aria-label={open ? label : undefined}
+            className="max-h-[min(20rem,calc(var(--available-height)-4rem))] overflow-y-auto p-1 outline-none"
+          >
             {toRows(options).map((row) =>
               row.kind === "group" ? (
                 <div
@@ -793,6 +808,8 @@ export function SearchableSelect<T extends string = string>(
       >
         {trigger(BaseSelect.Trigger)}
         <FixedList
+          label={label}
+          open={list.open}
           options={options}
           multiple={false}
           selected={selected}
@@ -936,6 +953,8 @@ export function MultiSelect<T extends string = string>({
       >
         {trigger(BaseSelect.Trigger)}
         <FixedList
+          label={label}
+          open={list.open}
           options={options}
           multiple
           selected={selected}

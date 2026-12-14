@@ -5,7 +5,6 @@ type TreeScope = Pick<ScopeDto, "id" | "parentId" | "name">;
 export type ScopeNode<T extends TreeScope = ScopeDto> = {
   scope: T;
   depth: number;
-  path: string[];
 };
 
 export function scopeTree<T extends TreeScope>(scopes: T[]): ScopeNode<T>[] {
@@ -16,17 +15,16 @@ export function scopeTree<T extends TreeScope>(scopes: T[]): ScopeNode<T>[] {
     children.set(scope.parentId, siblings);
   }
   const nodes: ScopeNode<T>[] = [];
-  const visit = (parentId: string | null, depth: number, path: string[]) => {
+  const visit = (parentId: string | null, depth: number) => {
     const siblings = (children.get(parentId) ?? []).toSorted((a, b) =>
       a.name.localeCompare(b.name),
     );
     for (const scope of siblings) {
-      const own = depth === 0 ? [] : [...path, scope.name];
-      nodes.push({ scope, depth, path: own });
-      visit(scope.id, depth + 1, own);
+      nodes.push({ scope, depth });
+      visit(scope.id, depth + 1);
     }
   };
-  visit(null, 0, []);
+  visit(null, 0);
   return nodes;
 }
 

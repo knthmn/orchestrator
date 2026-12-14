@@ -53,7 +53,7 @@ The app opens on Agents. The table refreshes every 5 seconds and shows 25 agents
 | CPU        | CPU use while the machine is on                                                             |
 
 - **Order:** last run, newest first by default, with Never last. Every column sorts. Live values update in place without moving rows or changing filter membership. Re-sort applies the latest order and membership, keeping the current page, or the last available page if the result shrinks. Changing a filter, sort or page also refreshes the order.
-- **Filters:** search matches name, role and tags. Kind, Tag and Created by accept multiple values. Scope accepts several scopes and includes child scopes. State accepts several values, with counts; Needs attention can overlap Working or Failed. Last run accepts a preset, custom date/time range or Never ran. Show chooses Active (the default), Archived or All agents.
+- **Filters:** search matches name, role and tags. Kind, Tag and Created by accept multiple values. Scope accepts several scopes and includes child scopes. State accepts several values, with counts; Needs attention can overlap Working or Failed. Last run accepts a preset, custom date/time range or Never ran. Show chooses Active (the default), Archived or All.
 - **Attention:** a Needs attention quick filter appears when agents need help, without a reload. Click it again to clear the state filter; the button stays while its count is nonzero.
 - **Links:** names open their records. Search, filters, sort and page stay in the URL. Create agent defaults to the selected scope when exactly one is selected.
 - **Mobile:** the table keeps the agent and state columns; other facts are on the agent's page.

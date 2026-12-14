@@ -536,7 +536,11 @@ describe("SecretDialog", () => {
     );
 
     await toggleAgent(user, "Ann");
-    await chooseOption(user, screen.getByLabelText("Scope"), "Web");
+    await chooseOption(
+      user,
+      screen.getByLabelText("Scope"),
+      "Web, Organization",
+    );
     await user.click(
       screen.getByRole("combobox", { name: /Agents that can use it/ }),
     );

@@ -426,6 +426,44 @@ describe("MessageLogService", () => {
     ).toEqual([]);
   });
 
+  it("combines several scopes", async () => {
+    const cradle = newProcess();
+    const { web, reviewer } = await twoAgents(cradle);
+    const root = await cradle.scopes.root();
+    const [left, right, other] = await Promise.all(
+      ["Log left", "Log right", "Log other"].map(async (name) =>
+        (
+          await cradle.scopes.create({ parentId: root.id, name })
+        )._unsafeUnwrap(),
+      ),
+    );
+    if (!left || !right || !other) throw new Error("scopes missing");
+    const third = (
+      await cradle.agents.create({ name: "Third", role: "", instructions: "" })
+    )._unsafeUnwrap();
+    for (const [agent, scope] of [
+      [web, left],
+      [reviewer, right],
+      [third, other],
+    ] as const)
+      await cradle.database
+        .update(agentTable)
+        .set({ scopeId: scope.id })
+        .where(eq(agentTable.id, agent.id));
+    await ask(cradle, web.id, "left");
+    await ask(cradle, reviewer.id, "right");
+    await ask(cradle, third.id, "other");
+    const log = await cradle.messageLog.list({
+      scopeIds: [left.id, right.id],
+      limit: 50,
+    });
+    expect(
+      log.entries
+        .map((entry) => entry.text)
+        .filter((text) => !text.startsWith("Re:")),
+    ).toEqual(["right", "left"]);
+  });
+
   it("shows an agent's current name", async () => {
     const cradle = newProcess();
     const { web } = await twoAgents(cradle);

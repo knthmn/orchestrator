@@ -468,12 +468,12 @@ describe("tree selects", () => {
     const parent = await screen.findByRole("option", {
       name: "Agent Orchestrator",
     });
-    expect(parent).toHaveAttribute("aria-expanded", "true");
+    expect(parent).not.toHaveAttribute("aria-expanded");
     expect(screen.getAllByRole("option")).toHaveLength(4);
     await user.click(within(parent).getByTestId("tree-toggle"));
     expect(screen.getAllByRole("option")).toHaveLength(3);
     expect(
-      screen.getByRole("option", { name: "Agent Orchestrator" }),
-    ).toHaveAttribute("aria-expanded", "false");
+      screen.getByRole("option", { name: "Agent Orchestrator, collapsed" }),
+    ).toBeVisible();
   });
 });

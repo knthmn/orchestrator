@@ -183,7 +183,11 @@ describe("MoveSecretDialog", () => {
         onMoved={vi.fn()}
       />,
     );
-    await chooseOption(user, screen.getByLabelText("Scope"), "Nested");
+    await chooseOption(
+      user,
+      screen.getByLabelText("Scope"),
+      "Nested, Organization / Web",
+    );
     expect(screen.getByText("Wes")).toBeVisible();
     expect(screen.getByText("Worker")).toBeVisible();
     expect(
@@ -225,7 +229,11 @@ describe("MoveSecretDialog", () => {
         onMoved={vi.fn()}
       />,
     );
-    await chooseOption(user, screen.getByLabelText("Scope"), "Web");
+    await chooseOption(
+      user,
+      screen.getByLabelText("Scope"),
+      "Web, Organization",
+    );
     expect(screen.getByText("Worker")).toBeVisible();
     expect(screen.getByText("Nested trigger")).toBeVisible();
     expect(screen.queryByText("Wes")).not.toBeInTheDocument();
@@ -247,7 +255,11 @@ describe("MoveSecretDialog", () => {
     );
 
     expect(screen.queryByText(/removes these grants/)).toBeNull();
-    await chooseOption(user, screen.getByLabelText("Scope"), "Web");
+    await chooseOption(
+      user,
+      screen.getByLabelText("Scope"),
+      "Web, Organization",
+    );
     expect(screen.getByText("Amy")).toBeVisible();
     expect(screen.getByText("api-check")).toBeVisible();
     expect(screen.queryByText("Wes")).toBeNull();
@@ -288,7 +300,11 @@ describe("MoveSecretDialog", () => {
         onMoved={vi.fn()}
       />,
     );
-    await chooseOption(user, screen.getByLabelText("Scope"), "Web");
+    await chooseOption(
+      user,
+      screen.getByLabelText("Scope"),
+      "Web, Organization",
+    );
     const list = screen.getByRole("dialog", { name: "Move github" });
     expect(within(list).getAllByRole("listitem")).toHaveLength(20);
     expect(screen.queryByText("R26")).not.toBeInTheDocument();
