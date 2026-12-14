@@ -1019,8 +1019,21 @@ export class OAuthService {
       const [app] = await tx
         .select()
         .from(oauthAppTable)
-        .where(eq(oauthAppTable.id, current.appId));
+        .where(eq(oauthAppTable.id, current.appId))
+        .for("share");
       if (app === undefined) return err("The OAuth app was deleted.");
+      const [settled] = await tx
+        .select({
+          generation: oauthAccountTable.generation,
+          reconnectRequiredAt: oauthAccountTable.reconnectRequiredAt,
+        })
+        .from(oauthAccountTable)
+        .where(eq(oauthAccountTable.integrationId, id));
+      if (
+        settled?.generation !== current.generation ||
+        settled.reconnectRequiredAt !== null
+      )
+        return err("The account connection changed. Try again.");
       const refreshToken = this.#open(
         current.refreshTokenCiphertext,
         `${id}:refresh-token`,
@@ -1192,17 +1205,29 @@ export class OAuthService {
   async #unlink(integrationId: string): Promise<void> {
     const row = await this.#account(integrationId);
     if (row === undefined) return;
-    const [app] = await this.deps.database
-      .select()
-      .from(oauthAppTable)
-      .where(eq(oauthAppTable.id, row.account.appId));
+    const revocation = await this.deps.database.transaction(async (tx) => {
+      const [app] = await tx
+        .select()
+        .from(oauthAppTable)
+        .where(eq(oauthAppTable.id, row.account.appId))
+        .for("share");
+      const [account] = await tx
+        .select()
+        .from(oauthAccountTable)
+        .where(eq(oauthAccountTable.integrationId, integrationId));
+      return app === undefined ||
+        account === undefined ||
+        account.reconnectRequiredAt !== null
+        ? null
+        : { app, tokens: this.#storedTokens(account) };
+    });
     (await this.deps.integrations.delete(integrationId)).match(
       () => undefined,
       () => undefined,
     );
     this.#forget(integrationId);
-    if (app === undefined || row.account.reconnectRequiredAt !== null) return;
-    await this.#revoke(app, this.#storedTokens(row.account));
+    if (revocation === null) return;
+    await this.#revoke(revocation.app, revocation.tokens);
     this.deps.logger.info({ integrationId }, "Unlinked OAuth account");
   }
 
