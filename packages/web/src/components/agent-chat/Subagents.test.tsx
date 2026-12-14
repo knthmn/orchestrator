@@ -123,7 +123,7 @@ describe("SubagentList", () => {
         selected={undefined}
       />,
     );
-    expect(screen.getByText("Failed")).toHaveClass("text-failed");
+    expect(screen.getByText("Failed")).toHaveAttribute("data-state", "failed");
     expect(screen.getByRole("link", { name: /^reviewer/ })).toHaveAttribute(
       "href",
       "/?subagent=2",

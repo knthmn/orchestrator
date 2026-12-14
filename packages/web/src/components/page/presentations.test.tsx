@@ -28,8 +28,11 @@ function wrap(children: React.ReactNode) {
 describe("shared presentations", () => {
   it("keeps work and machine facts separate across state changes", () => {
     const { rerender } = wrap(<AgentStatus work="idle" machine="off" />);
-    expect(screen.getByText("Idle")).not.toHaveAttribute("data-slot", "badge");
-    expect(screen.getByText("Machine off")).toBeVisible();
+    expect(screen.getByText("Idle")).toHaveAttribute("data-state", "quiet");
+    expect(screen.getByText("Machine off")).not.toHaveAttribute(
+      "data-slot",
+      "badge",
+    );
     rerender(
       <ComponentTestingProvider>
         <AgentStatus work="working" machine="starting" needsAttention />
