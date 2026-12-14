@@ -40,5 +40,41 @@
     "comment": "Validates the type and length of a signing secret that a handler returns; it is not compared with a stored secret.",
     "false_positive": true,
     "ignored_at": "2026-11-09T05:00:00Z"
+  },
+  "c86f9cada9984c1e82fec08e596c279b_0": {
+    "author": "impl-oauth-core",
+    "comment": "Synthetic client secret of the in-process fake OAuth provider used only by tests.",
+    "false_positive": true,
+    "ignored_at": "2026-12-14T15:00:00Z"
+  },
+  "698bf07b75fa2975dd37bcee34c78b26_0": {
+    "author": "impl-oauth-core",
+    "comment": "Checks that an endpoint URL uses https and has no fragment, not a secret comparison.",
+    "false_positive": true,
+    "ignored_at": "2026-12-14T15:00:00Z"
+  },
+  "698bf07b75fa2975dd37bcee34c78b26_1": {
+    "author": "impl-oauth-core",
+    "comment": "Checks that the token response has a non-empty access token string, not a secret comparison.",
+    "false_positive": true,
+    "ignored_at": "2026-12-14T15:00:00Z"
+  },
+  "698bf07b75fa2975dd37bcee34c78b26_2": {
+    "author": "impl-oauth-core",
+    "comment": "Checks that the token response has a non-empty refresh token string, not a secret comparison.",
+    "false_positive": true,
+    "ignored_at": "2026-12-14T15:00:00Z"
+  },
+  "698bf07b75fa2975dd37bcee34c78b26_3": {
+    "author": "impl-oauth-core",
+    "comment": "Checks the type of the ID token field in the token response, not a secret comparison.",
+    "false_positive": true,
+    "ignored_at": "2026-12-14T15:00:00Z"
+  },
+  "ead805ae6bad393837d4639b2777edbd_0": {
+    "author": "impl-oauth-core",
+    "comment": "The test-only fake OAuth provider compares a synthetic client secret.",
+    "false_positive": true,
+    "ignored_at": "2026-12-14T15:00:00Z"
   }
 }
