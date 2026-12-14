@@ -12,6 +12,7 @@ import {
   MultiSelect,
   SearchableSelect,
   matchOptions,
+  visibleTreeOptions,
   type SelectOption,
 } from "./searchable-select";
 
@@ -28,10 +29,20 @@ function renderWithI18n(node: React.ReactNode) {
   return render(<ComponentTestingProvider>{node}</ComponentTestingProvider>);
 }
 
-function MultiHarness({ onChange }: { onChange: (value: string[]) => void }) {
+function MultiHarness({
+  onChange,
+  selectAll,
+  search,
+}: {
+  onChange: (value: string[]) => void;
+  selectAll?: boolean;
+  search?: boolean;
+}) {
   const [value, setValue] = useState<string[]>([]);
   return (
     <MultiSelect
+      selectAll={selectAll}
+      search={search}
       label="State"
       options={states}
       value={value}
@@ -240,10 +251,20 @@ describe("MultiSelect", () => {
     expect(onValueChange).toHaveBeenLastCalledWith(["gone", "working"]);
   });
 
+  it("offers Select all only when asked", async () => {
+    const user = userEvent.setup();
+    renderWithI18n(<MultiHarness onChange={vi.fn()} />);
+    await user.click(screen.getByRole("combobox", { name: "State" }));
+    expect(await screen.findByRole("button", { name: "Clear" })).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: "Select all" }),
+    ).not.toBeInTheDocument();
+  });
+
   it("selects all matching options and clears", async () => {
     const user = userEvent.setup();
     const onChange = vi.fn();
-    renderWithI18n(<MultiHarness onChange={onChange} />);
+    renderWithI18n(<MultiHarness onChange={onChange} selectAll />);
     await user.click(screen.getByRole("combobox", { name: "State" }));
     await user.click(await screen.findByRole("button", { name: "Select all" }));
     expect(onChange).toHaveBeenLastCalledWith([
@@ -326,5 +347,133 @@ describe("selector contracts", () => {
     await user.click(screen.getByRole("button", { name: "Clear States" }));
     expect(single).not.toHaveBeenCalled();
     expect(multiple).not.toHaveBeenCalled();
+  });
+});
+
+const sorts: SelectOption<"name" | "updated">[] = [
+  { value: "name", label: "Name" },
+  { value: "updated", label: "Recently updated" },
+];
+
+describe("fixed lists without search", () => {
+  it("opens a listbox without a search box and picks with type-ahead", async () => {
+    const user = userEvent.setup();
+    const onValueChange = vi.fn();
+    renderWithI18n(
+      <SearchableSelect
+        variant="filter"
+        search={false}
+        required
+        label="Sort"
+        options={sorts}
+        value="name"
+        onValueChange={onValueChange}
+      />,
+    );
+    const trigger = screen.getByRole("combobox", { name: "Sort: Name" });
+    expect(
+      screen.queryByRole("button", { name: "Clear Sort" }),
+    ).not.toBeInTheDocument();
+    await user.click(trigger);
+    expect(await screen.findByRole("listbox")).toBeVisible();
+    expect(
+      screen.queryByRole("combobox", { name: "Search" }),
+    ).not.toBeInTheDocument();
+    await user.keyboard("r");
+    await user.keyboard("{Enter}");
+    expect(onValueChange).toHaveBeenLastCalledWith("updated");
+  });
+
+  it("toggles several values and keeps unknown ones", async () => {
+    const user = userEvent.setup();
+    const onValueChange = vi.fn();
+    renderWithI18n(
+      <MultiSelect
+        search={false}
+        label="State"
+        options={states}
+        value={["gone", "working"]}
+        onValueChange={onValueChange}
+      />,
+    );
+    await user.click(screen.getByRole("combobox", { name: /State/ }));
+    await user.click(await screen.findByRole("option", { name: "Failed, 1" }));
+    expect(onValueChange).toHaveBeenLastCalledWith([
+      "gone",
+      "working",
+      "failed",
+    ]);
+    expect(screen.getByRole("listbox")).toBeVisible();
+  });
+});
+
+describe("required selects", () => {
+  it("has no clear button and does not deselect the chosen option", async () => {
+    const user = userEvent.setup();
+    const onValueChange = vi.fn();
+    renderWithI18n(
+      <SearchableSelect
+        variant="filter"
+        required
+        label="Status"
+        options={states}
+        value="working"
+        onValueChange={onValueChange}
+      />,
+    );
+    expect(
+      screen.queryByRole("button", { name: "Clear Status" }),
+    ).not.toBeInTheDocument();
+    await user.click(screen.getByRole("combobox", { name: "Status: Working" }));
+    await user.click(await screen.findByRole("option", { name: "Working, 5" }));
+    expect(onValueChange).not.toHaveBeenCalledWith(null);
+  });
+});
+
+const tree: SelectOption[] = [
+  { value: "org", label: "Organization" },
+  { value: "ao", label: "Agent Orchestrator", parent: "org" },
+  { value: "ui", label: "UI Redesign", parent: "ao" },
+  { value: "ai", label: "AI Assistant", parent: "org" },
+];
+
+describe("visibleTreeOptions", () => {
+  it("hides the descendants of collapsed options", () => {
+    expect(
+      visibleTreeOptions(tree, "", new Set(["ao"])).map((o) => o.value),
+    ).toEqual(["org", "ao", "ai"]);
+  });
+
+  it("keeps the ancestors of matches and ignores collapsed options", () => {
+    expect(
+      visibleTreeOptions(tree, "redesign", new Set(["org"])).map(
+        (o) => o.value,
+      ),
+    ).toEqual(["org", "ao", "ui"]);
+  });
+});
+
+describe("tree selects", () => {
+  it("collapses and expands a parent", async () => {
+    const user = userEvent.setup();
+    renderWithI18n(
+      <MultiSelect
+        label="Scope"
+        options={tree}
+        value={[]}
+        onValueChange={vi.fn()}
+      />,
+    );
+    await user.click(screen.getByRole("combobox", { name: "Scope" }));
+    const parent = await screen.findByRole("option", {
+      name: "Agent Orchestrator",
+    });
+    expect(parent).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getAllByRole("option")).toHaveLength(4);
+    await user.click(within(parent).getByTestId("tree-toggle"));
+    expect(screen.getAllByRole("option")).toHaveLength(3);
+    expect(
+      screen.getByRole("option", { name: "Agent Orchestrator" }),
+    ).toHaveAttribute("aria-expanded", "false");
   });
 });

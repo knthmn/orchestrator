@@ -15,8 +15,8 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Field, FieldLabel } from "@/components/ui/field";
-import { OptionSelect } from "@/components/ui/option-select";
 import { ScopePicker } from "@/components/ui/scope-picker";
+import { SearchableSelect } from "@/components/ui/searchable-select";
 import type {
   IntegrationCreateInput,
   IntegrationUpdateInput,
@@ -234,7 +234,10 @@ export function IntegrationDialog({
                   <FieldLabel htmlFor={ids.kind}>
                     <Trans>Service</Trans>
                   </FieldLabel>
-                  <OptionSelect
+                  <SearchableSelect
+                    search={false}
+                    required
+                    label={t`Service`}
                     id={ids.kind}
                     value={kindName}
                     options={kinds.map((item) => ({
@@ -273,7 +276,6 @@ export function IntegrationDialog({
                     value={scopeId}
                     scopes={scopes}
                     onValueChange={(value) => {
-                      if (value === null) return;
                       setScopeId(value);
                       save.reset();
                     }}
@@ -316,7 +318,10 @@ export function IntegrationDialog({
                   <FieldLabel htmlFor={ids.mode}>
                     <Trans>Authentication</Trans>
                   </FieldLabel>
-                  <OptionSelect
+                  <SearchableSelect<AuthMode>
+                    search={false}
+                    required
+                    label={t`Authentication`}
                     disabled={removeCredential}
                     id={ids.mode}
                     value={mode}

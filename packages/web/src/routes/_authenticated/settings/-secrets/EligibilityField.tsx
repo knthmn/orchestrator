@@ -2,7 +2,7 @@ import { Trans, useLingui } from "@lingui/react/macro";
 import { useId } from "react";
 
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
-import { OptionSelect } from "@/components/ui/option-select";
+import { SearchableSelect } from "@/components/ui/searchable-select";
 
 export function EligibilityField({
   includeChildren,
@@ -24,7 +24,10 @@ export function EligibilityField({
       <FieldLabel htmlFor={id}>
         <Trans>Allow grants in</Trans>
       </FieldLabel>
-      <OptionSelect
+      <SearchableSelect
+        search={false}
+        required
+        label={t`Allow grants in`}
         id={id}
         aria-describedby={hint}
         value={includeChildren ? "children" : "local"}

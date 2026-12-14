@@ -94,7 +94,6 @@ export function MoveSkillDialog({
               aria-describedby={unchanged || nameTaken ? ids.error : undefined}
               scopes={scopes}
               onValueChange={(value) => {
-                if (value === null) return;
                 setScopeId(value);
                 setUnchanged(false);
                 move.reset();

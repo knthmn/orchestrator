@@ -2,7 +2,7 @@ import { useLingui } from "@lingui/react/macro";
 import { useId } from "react";
 
 import { Field, FieldLabel } from "@/components/ui/field";
-import { OptionSelect } from "@/components/ui/option-select";
+import { SearchableSelect } from "@/components/ui/searchable-select";
 
 export function ReachField({
   native,
@@ -15,12 +15,16 @@ export function ReachField({
 }) {
   const { t } = useLingui();
   const id = useId();
+  const label = native
+    ? t`Native tools available in`
+    : t`Command grant applies to`;
   return (
     <Field className="gap-1.5">
-      <FieldLabel htmlFor={id}>
-        {native ? t`Native tools available in` : t`Command grant applies to`}
-      </FieldLabel>
-      <OptionSelect
+      <FieldLabel htmlFor={id}>{label}</FieldLabel>
+      <SearchableSelect
+        search={false}
+        required
+        label={label}
         id={id}
         value={value ? "children" : "local"}
         options={[

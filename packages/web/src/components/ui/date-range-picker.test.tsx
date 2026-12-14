@@ -189,4 +189,24 @@ describe("DateRangePicker", () => {
       screen.getByRole("button", { name: "Clear Last run" }),
     ).toBeInTheDocument();
   });
+
+  it("has no clear button when required", () => {
+    render(
+      <ComponentTestingProvider>
+        <DateRangePicker
+          required
+          label="Range"
+          presets={presets}
+          value={{ kind: "preset", id: "last-hour" }}
+          onValueChange={() => {}}
+        />
+      </ComponentTestingProvider>,
+    );
+    expect(
+      screen.getByRole("button", { name: "Range: Last hour" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Clear Range" }),
+    ).not.toBeInTheDocument();
+  });
 });

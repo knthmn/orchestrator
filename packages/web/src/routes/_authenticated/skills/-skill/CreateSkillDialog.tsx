@@ -171,7 +171,6 @@ export function CreateSkillDialog({
                 aria-describedby={ids.scopeHint}
                 scopes={scopes}
                 onValueChange={(value) => {
-                  if (value === null) return;
                   setScopeId(value);
                   if (create.isError) create.reset();
                 }}

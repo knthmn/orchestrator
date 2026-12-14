@@ -30,11 +30,6 @@ export function scopeTree<T extends TreeScope>(scopes: T[]): ScopeNode<T>[] {
   return nodes;
 }
 
-export function scopeOptionLabel({ scope, depth, path }: ScopeNode): string {
-  const label = path.length === 0 ? scope.name : path.join(" / ");
-  return `${"\u00a0\u00a0".repeat(depth)}${label}`;
-}
-
 export function ancestorIds(
   scopes: Pick<ScopeDto, "id" | "parentId">[],
   scopeId: string,

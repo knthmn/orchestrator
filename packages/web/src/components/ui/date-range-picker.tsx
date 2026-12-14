@@ -231,7 +231,9 @@ export function DateRangePicker({
   value,
   onValueChange,
   className,
+  required = false,
 }: {
+  required?: boolean | undefined;
   label: string;
   presets: DateRangePreset[];
   extras?: DateRangePreset[] | undefined;
@@ -266,9 +268,10 @@ export function DateRangePicker({
     >
       <FilterTrigger
         name={label}
+        clearable={!required}
         values={summary}
         onClear={() => {
-          onValueChange(null);
+          if (!required) onValueChange(null);
         }}
         className={className}
         render={(props) => <PopoverTrigger {...props} />}

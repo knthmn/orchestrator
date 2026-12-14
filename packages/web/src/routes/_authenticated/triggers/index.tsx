@@ -361,7 +361,7 @@ function TriggersPage() {
             void navigate({
               search: {
                 ...search,
-                state: state as (typeof STATES)[number][],
+                state: state,
                 page: undefined,
               },
             });

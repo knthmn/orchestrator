@@ -301,11 +301,7 @@ describe("SkillPage", () => {
       expect(open).toBeEnabled();
     });
     await user.click(open);
-    await chooseOption(
-      user,
-      screen.getByLabelText("Scope"),
-      "Web, Organization",
-    );
+    await chooseOption(user, screen.getByLabelText("Scope"), "Web");
     await user.click(screen.getByRole("button", { name: "Move skill" }));
 
     await waitFor(() => {
@@ -339,11 +335,7 @@ describe("SkillPage", () => {
     expect(
       screen.getByRole("button", { name: "Move skill" }),
     ).toHaveAccessibleDescription(/The move discards them/);
-    await chooseOption(
-      user,
-      screen.getByLabelText("Scope"),
-      "Web, Organization",
-    );
+    await chooseOption(user, screen.getByLabelText("Scope"), "Web");
     await user.click(screen.getByRole("button", { name: "Move skill" }));
 
     await waitFor(() => {
@@ -365,11 +357,7 @@ describe("SkillPage", () => {
       expect(open).toBeEnabled();
     });
     await user.click(open);
-    await chooseOption(
-      user,
-      screen.getByLabelText("Scope"),
-      "Web, Organization",
-    );
+    await chooseOption(user, screen.getByLabelText("Scope"), "Web");
     await user.click(screen.getByRole("button", { name: "Move skill" }));
 
     expect(
@@ -396,12 +384,9 @@ describe("CreateSkillDialog", () => {
     expect(screen.getByLabelText("Scope")).toHaveTextContent("Web");
     await user.click(screen.getByLabelText("Scope"));
     await user.type(await screen.findByPlaceholderText("Search scopes"), "Web");
-    expect(
-      screen.getByRole("option", { name: "Web, Organization" }),
-    ).toBeVisible();
-    expect(
-      screen.queryByRole("option", { name: "Organization" }),
-    ).not.toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "Web" })).toBeVisible();
+    expect(screen.getByRole("option", { name: "Organization" })).toBeVisible();
+    expect(screen.getAllByRole("option")).toHaveLength(2);
   });
 
   it("checks the name before it creates a skill", async () => {
@@ -464,11 +449,7 @@ describe("CreateSkillDialog", () => {
     );
 
     expect(screen.getByLabelText("Scope")).toHaveTextContent("Organization");
-    await chooseOption(
-      user,
-      screen.getByLabelText("Scope"),
-      "Web, Organization",
-    );
+    await chooseOption(user, screen.getByLabelText("Scope"), "Web");
     await user.type(screen.getByLabelText("Name"), "deploy");
     await user.type(screen.getByLabelText("Description"), "Use it.");
     await user.click(screen.getByRole("button", { name: "Create skill" }));

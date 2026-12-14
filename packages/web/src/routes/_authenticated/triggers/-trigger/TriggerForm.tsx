@@ -19,9 +19,9 @@ import {
   FieldSet,
 } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { OptionSelect } from "@/components/ui/option-select";
 import { RelativeTime } from "@/components/ui/relative-time";
 import { ScopePicker } from "@/components/ui/scope-picker";
+import { SearchableSelect } from "@/components/ui/searchable-select";
 import { Textarea } from "@/components/ui/textarea";
 import { TimeZonePicker } from "@/components/ui/time-zone-picker";
 import {
@@ -544,9 +544,7 @@ export function TriggerForm({
                 id={ids.scope}
                 value={scopeId}
                 scopes={scopeList}
-                onValueChange={(value) => {
-                  if (value === null) return;
-                  const next = value;
+                onValueChange={(next) => {
                   const eligibleIds = new Set(
                     eligibleSecrets(
                       secrets.data?.secrets ?? [],
@@ -666,6 +664,7 @@ export function TriggerForm({
               <Trans>Agents to wake</Trans>
             </FieldLabel>
             <MultiAgentPicker
+              variant="field"
               id={ids.targets}
               label={t`Agents to wake`}
               agents={activeAgents}
@@ -731,7 +730,10 @@ export function TriggerForm({
                 <FieldLabel htmlFor={ids.signing}>
                   <Trans>Signing secret</Trans>
                 </FieldLabel>
-                <OptionSelect<SigningChoice>
+                <SearchableSelect<SigningChoice>
+                  required
+                  label={t`Signing secret`}
+                  searchPlaceholder={t`Search secrets`}
                   id={ids.signing}
                   value={signing}
                   options={[
@@ -773,7 +775,10 @@ export function TriggerForm({
                 <FieldLabel htmlFor={ids.kind}>
                   <Trans>Schedule</Trans>
                 </FieldLabel>
-                <OptionSelect
+                <SearchableSelect
+                  search={false}
+                  required
+                  label={t`Schedule`}
                   id={ids.kind}
                   value={kind}
                   options={[
@@ -812,7 +817,10 @@ export function TriggerForm({
                     <FieldLabel htmlFor={`${ids.cron}-preset`}>
                       <Trans>Repeat</Trans>
                     </FieldLabel>
-                    <OptionSelect
+                    <SearchableSelect
+                      search={false}
+                      required
+                      label={t`Repeat`}
                       id={`${ids.cron}-preset`}
                       value={
                         !customSchedule &&
@@ -914,7 +922,10 @@ export function TriggerForm({
               <FieldLabel htmlFor={ids.content}>
                 <Trans>What it sends</Trans>
               </FieldLabel>
-              <OptionSelect
+              <SearchableSelect
+                search={false}
+                required
+                label={t`What it sends`}
                 id={ids.content}
                 value={content}
                 options={[

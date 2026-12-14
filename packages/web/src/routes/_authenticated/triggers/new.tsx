@@ -7,7 +7,7 @@ import * as z from "zod";
 import { staticCrumb } from "@/components/page/Breadcrumbs";
 import { Page, PageHeader } from "@/components/page/Page";
 import { Field, FieldLabel } from "@/components/ui/field";
-import { OptionSelect } from "@/components/ui/option-select";
+import { SearchableSelect } from "@/components/ui/searchable-select";
 import type { TriggerKind } from "@/definitions/trigger.defn";
 
 import {
@@ -36,7 +36,10 @@ function NewTriggerPage() {
         <FieldLabel htmlFor={kindId}>
           <Trans>Kind</Trans>
         </FieldLabel>
-        <OptionSelect
+        <SearchableSelect<TriggerKind>
+          search={false}
+          required
+          label={t`Kind`}
           id={kindId}
           value={kind}
           options={[

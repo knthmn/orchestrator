@@ -235,6 +235,7 @@ function KindPeople({
                 <Trans>Integration</Trans>
               </FieldLabel>
               <SearchableSelect
+                required
                 id={`${inputId}-integration`}
                 label={t`Integration`}
                 value={integrationId}
@@ -246,11 +247,9 @@ function KindPeople({
                     item.kindName,
                 }))}
                 onValueChange={(value) => {
-                  if (value !== null) {
-                    setIntegrationId(value);
-                    setExternalUserId("");
-                    setHandle("");
-                  }
+                  setIntegrationId(value);
+                  setExternalUserId("");
+                  setHandle("");
                 }}
               />
             </Field>
@@ -317,6 +316,7 @@ function KindPeople({
                   <Trans>Recent accounts</Trans>
                 </FieldLabel>
                 <SearchableSelect
+                  required
                   id={inputId}
                   aria-invalid={error !== undefined}
                   aria-describedby={error === undefined ? undefined : errorId}
@@ -329,8 +329,8 @@ function KindPeople({
                   }))}
                   placeholder={t`Choose an account`}
                   onValueChange={(value) => {
-                    setExternalUserId(value ?? "");
-                    setHandle(choices.get(value ?? "")?.handle ?? "");
+                    setExternalUserId(value);
+                    setHandle(choices.get(value)?.handle ?? "");
                     setInvalid(undefined);
                     add.reset();
                   }}

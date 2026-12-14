@@ -10,26 +10,25 @@ const scopes = [
 ];
 
 describe("scopeOptions", () => {
-  it("excludes an option without dropping descendants or their parent path", () => {
-    const options = scopeOptions(scopes, ["ao"]);
-    expect(options.map((option) => option.value)).toEqual(["org", "ui", "ai"]);
-    expect(options.find((option) => option.value === "ui")?.description).toBe(
-      "Organization / Agent Orchestrator",
-    );
-  });
-
-  it("orders the tree with depth and the parent path", () => {
+  it("orders the tree with each parent and the ancestor names as keywords", () => {
     expect(
-      scopeOptions(scopes).map(({ label, description, indent }) => [
+      scopeOptions(scopes).map(({ label, parent, keywords, description }) => [
         label,
+        parent,
+        keywords,
         description,
-        indent,
       ]),
     ).toEqual([
-      ["Organization", undefined, 0],
-      ["Agent Orchestrator", "Organization", 1],
-      ["UI Redesign", "Organization / Agent Orchestrator", 2],
-      ["AI Assistant", "Organization", 1],
+      ["Organization", undefined, "", undefined],
+      ["Agent Orchestrator", "org", "Organization", undefined],
+      ["UI Redesign", "ao", "Organization Agent Orchestrator", undefined],
+      ["AI Assistant", "org", "Organization", undefined],
     ]);
+  });
+
+  it("attaches the children of an excluded scope to its nearest kept ancestor", () => {
+    const options = scopeOptions(scopes, ["ao"]);
+    expect(options.map((option) => option.value)).toEqual(["org", "ui", "ai"]);
+    expect(options.find((option) => option.value === "ui")?.parent).toBe("org");
   });
 });

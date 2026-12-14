@@ -4,7 +4,6 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useId, useState } from "react";
 
 import { RelatedRecordsList } from "@/components/page/RelatedRecordsSummary";
-import { ScopeDot } from "@/components/scope/ScopeDot";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -15,13 +14,13 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Field, FieldError, FieldLabel } from "@/components/ui/field";
-import { OptionSelect } from "@/components/ui/option-select";
+import { ScopePicker } from "@/components/ui/scope-picker";
 import type { AgentDto } from "@/definitions/agent.defn";
 import type { ScopeDto } from "@/definitions/scope.defn";
 import type { SecretDto } from "@/definitions/secret.defn";
 import type { TriggerDto } from "@/definitions/trigger.defn";
 import { orpc } from "@/lib/orpc";
-import { isWithin, scopeOptionLabel, scopeTree } from "@/lib/scopeTree";
+import { isWithin } from "@/lib/scopeTree";
 import { cascadingGrants } from "@/lib/secretGrants";
 
 import { secretRecipientRecords } from "./secretRecipientRecords";
@@ -88,7 +87,7 @@ export function MoveSecretDialog({
 }) {
   const { t } = useLingui();
   const queryClient = useQueryClient();
-  const [scopeId, setScopeId] = useState(secret.scopeId);
+  const [scopeId, setScopeId] = useState<string | null>(null);
   const [unchanged, setUnchanged] = useState(false);
   const ids = { select: useId(), error: useId(), losses: useId() };
   const move = useMutation(
@@ -104,7 +103,13 @@ export function MoveSecretDialog({
       },
     }),
   );
-  const losses = secretMoveLosses(secret, scopeId, scopes, agents, triggers);
+  const losses = secretMoveLosses(
+    secret,
+    scopeId ?? secret.scopeId,
+    scopes,
+    agents,
+    triggers,
+  );
   const keyTaken =
     move.isError &&
     isDefinedError(move.error) &&
@@ -141,7 +146,7 @@ export function MoveSecretDialog({
           noValidate
           onSubmit={(event) => {
             event.preventDefault();
-            if (scopeId === secret.scopeId) {
+            if (scopeId === null || scopeId === secret.scopeId) {
               setUnchanged(true);
               return;
             }
@@ -152,16 +157,14 @@ export function MoveSecretDialog({
             <FieldLabel htmlFor={ids.select}>
               <Trans>Scope</Trans>
             </FieldLabel>
-            <OptionSelect
+            <ScopePicker
               id={ids.select}
+              label={t`Scope`}
+              scopes={scopes}
+              excludeIds={[secret.scopeId]}
               value={scopeId}
               aria-invalid={unchanged}
               aria-describedby={unchanged ? ids.error : undefined}
-              options={scopeTree(scopes).map((node) => ({
-                value: node.scope.id,
-                label: scopeOptionLabel(node),
-                leading: <ScopeDot color={node.scope.color} />,
-              }))}
               onValueChange={(value) => {
                 setScopeId(value);
                 setUnchanged(false);
@@ -170,9 +173,7 @@ export function MoveSecretDialog({
             />
             {unchanged ? (
               <FieldError id={ids.error}>
-                <Trans>
-                  The secret is already in this scope. Choose another.
-                </Trans>
+                <Trans>Choose a destination scope.</Trans>
               </FieldError>
             ) : null}
           </Field>

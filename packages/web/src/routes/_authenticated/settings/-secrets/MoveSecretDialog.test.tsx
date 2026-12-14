@@ -5,7 +5,11 @@ import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { chooseOption, ComponentTestingProvider } from "@/components/testUtils";
+import {
+  chooseOption,
+  ComponentTestingProvider,
+  mockElementSize,
+} from "@/components/testUtils";
 import type { AgentDto } from "@/definitions/agent.defn";
 import type { ScopeDto } from "@/definitions/scope.defn";
 import type { SecretDto } from "@/definitions/secret.defn";
@@ -128,6 +132,8 @@ function renderWithProviders(node: ReactNode) {
   );
 }
 
+mockElementSize();
+
 describe("MoveSecretDialog", () => {
   it("previews passed-on losses inside the destination scope", async () => {
     const user = userEvent.setup();
@@ -177,7 +183,7 @@ describe("MoveSecretDialog", () => {
         onMoved={vi.fn()}
       />,
     );
-    await chooseOption(user, screen.getByLabelText("Scope"), "Web / Nested");
+    await chooseOption(user, screen.getByLabelText("Scope"), "Nested");
     expect(screen.getByText("Wes")).toBeVisible();
     expect(screen.getByText("Worker")).toBeVisible();
     expect(

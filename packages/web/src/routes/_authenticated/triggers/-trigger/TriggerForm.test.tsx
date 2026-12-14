@@ -314,9 +314,7 @@ describe("TriggerForm", () => {
     expect(screen.queryByRole("checkbox", { name: "npm" })).toBeNull();
 
     await user.click(screen.getByLabelText("Scope"));
-    await user.click(
-      await screen.findByRole("option", { name: "Web, Organization" }),
-    );
+    await user.click(await screen.findByRole("option", { name: "Web" }));
     await user.click(screen.getByLabelText("Agents to wake"));
     expect(
       screen.queryByRole("option", { name: "Lead, Organization" }),

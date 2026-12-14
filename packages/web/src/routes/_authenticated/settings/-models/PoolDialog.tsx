@@ -16,7 +16,7 @@ import {
 } from "@/components/ui/dialog";
 import { Field, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { OptionSelect } from "@/components/ui/option-select";
+import { SearchableSelect } from "@/components/ui/searchable-select";
 import {
   MODEL_CONNECTION_KINDS,
   type ModelConnectionDto,
@@ -437,9 +437,11 @@ function EntryRow({
           <FieldLabel htmlFor={ids.connection}>
             <Trans>Connection</Trans>
           </FieldLabel>
-          <OptionSelect
+          <SearchableSelect
+            required
+            searchPlaceholder={t`Search connections`}
             id={ids.connection}
-            aria-label={t`Connection of model ${position}`}
+            label={t`Connection of model ${position}`}
             value={current}
             options={targetOptions}
             onValueChange={(value) => {
@@ -467,9 +469,11 @@ function EntryRow({
           <FieldLabel htmlFor={ids.model}>
             <Trans>Model</Trans>
           </FieldLabel>
-          <OptionSelect
+          <SearchableSelect
+            required
+            searchPlaceholder={t`Search models`}
             id={ids.model}
-            aria-label={t`Model ${position}`}
+            label={t`Model ${position}`}
             value={entry.modelId}
             options={modelOptions}
             onValueChange={(value) => {
@@ -491,9 +495,11 @@ function EntryRow({
           <FieldLabel htmlFor={ids.level}>
             <Trans>Thinking level</Trans>
           </FieldLabel>
-          <OptionSelect
+          <SearchableSelect
+            search={false}
+            required
             id={ids.level}
-            aria-label={t`Thinking level of model ${position}`}
+            label={t`Thinking level of model ${position}`}
             value={entry.thinkingLevel}
             options={levelOptions}
             onValueChange={(value) => {

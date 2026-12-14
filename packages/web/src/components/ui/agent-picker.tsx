@@ -101,13 +101,11 @@ export function AgentPicker({
   onShowArchivedChange,
   value,
   onValueChange,
-  variant = "field",
   label,
   ...props
 }: AgentPickerBase & {
   value: string | null;
-  onValueChange: (value: string | null) => void;
-  variant?: "filter" | "field" | undefined;
+  onValueChange: (value: string) => void;
 }) {
   const { t } = useLingui();
   const options = useMemo(
@@ -121,11 +119,11 @@ export function AgentPicker({
   return (
     <SearchableSelect
       {...props}
+      required
       label={label ?? t`Agent`}
       options={options}
       value={value}
       onValueChange={onValueChange}
-      variant={variant}
       searchPlaceholder={t`Search agents`}
       placeholder={t`Select an agent`}
       footer={
@@ -148,8 +146,10 @@ export function MultiAgentPicker({
   value,
   onValueChange,
   label,
+  variant,
   ...props
 }: AgentPickerBase & {
+  variant?: "filter" | "field" | undefined;
   value: string[];
   onValueChange: (value: string[]) => void;
 }) {
@@ -165,6 +165,8 @@ export function MultiAgentPicker({
       options={options}
       value={value}
       onValueChange={onValueChange}
+      variant={variant}
+      selectAll={variant === "field"}
       searchPlaceholder={t`Search agents`}
       footer={
         onShowArchivedChange === undefined ? undefined : (

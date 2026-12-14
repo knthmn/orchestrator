@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { scopeOptionLabel, scopeTree } from "./scopeTree";
+import { scopeTree } from "./scopeTree";
 
 const scope = (id: string, parentId: string | null, name: string) => ({
   id,
@@ -30,9 +30,9 @@ describe("scopeTree", () => {
       ["api", 2],
       ["web", 2],
     ]);
-    expect(nodes.map(scopeOptionLabel).slice(2, 4)).toEqual([
-      "\u00a0\u00a0Team",
-      "\u00a0\u00a0\u00a0\u00a0Team / API",
+    expect(nodes.map((node) => node.path).slice(2, 4)).toEqual([
+      ["Team"],
+      ["Team", "API"],
     ]);
   });
 });
