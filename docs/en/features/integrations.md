@@ -72,7 +72,7 @@ The exact-scope and inherited-grants versions can have identical rows. Verify th
 
 - Each tool of a kind is an agent tool named `<kind>_<tool>`. Only agents that have an integration of that kind get it.
 - `async function call(args, ctx)` gets `args` from the tool's parameters. The server fills `ctx`, and the model cannot change it: `credential`, `sender` (`{ name, actingFor? }` of the calling agent) and `own(ref)`.
-- A tool can declare file arguments, such as `images`. The model passes paths in its machine, and the server replaces them with `{ name, type, bytes }` read from the agent's `/work` or `/attachments` before the call. See [Notion](notion.md#images).
+- A tool can declare file arguments, such as `images`. The model passes paths in its machine, and the server replaces them with `{ name, type, bytes }` read through the agent's machine from its `/work` or `/attachments` before the call. See [Notion](notion.md#images).
 - The kind writes attribution where it fits, for example `[Web Dev]` before a comment. A page edit gets none.
 - `ctx.own(ref)` records the calling agent as the owner of the object, with the time, unless another active agent owns it.
 - Tool calls stay in the agent's tool call log.
