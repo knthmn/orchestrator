@@ -4,6 +4,7 @@ import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 
+import { staticCrumb } from "@/components/page/Breadcrumbs";
 import {
   EmptyState,
   ErrorState,
@@ -33,6 +34,7 @@ import {
 } from "./-messages/search";
 
 export const Route = createFileRoute("/_authenticated/messages")({
+  staticData: { crumbs: staticCrumb(msg`Messages`) },
   component: MessagesPage,
   validateSearch: messagesSearch,
   head: () => ({ meta: [{ title: getI18n()._(msg`Messages`) }] }),

@@ -4,7 +4,8 @@ import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useId, useState } from "react";
 import * as z from "zod";
 
-import { Page, PageBackLink, PageHeader } from "@/components/page/Page";
+import { staticCrumb } from "@/components/page/Breadcrumbs";
+import { Page, PageHeader } from "@/components/page/Page";
 import { Field, FieldLabel } from "@/components/ui/field";
 import { OptionSelect } from "@/components/ui/option-select";
 import type { TriggerKind } from "@/definitions/trigger.defn";
@@ -17,6 +18,7 @@ import {
 } from "./-trigger/TriggerForm";
 
 export const Route = createFileRoute("/_authenticated/triggers/new")({
+  staticData: { crumbs: staticCrumb(msg`New trigger`) },
   component: NewTriggerPage,
   validateSearch: z.object({ scope: z.uuid().optional().catch(undefined) }),
   head: () => ({ meta: [{ title: getI18n()._(msg`New trigger`) }] }),
@@ -31,14 +33,7 @@ function NewTriggerPage() {
   const [handler, setHandler] = useState(STARTER_HANDLER);
   return (
     <Page>
-      <PageHeader
-        above={
-          <PageBackLink to="/triggers">
-            <Trans>Back to triggers</Trans>
-          </PageBackLink>
-        }
-        title={<Trans>New trigger</Trans>}
-      />
+      <PageHeader title={<Trans>New trigger</Trans>} />
       <Field>
         <FieldLabel htmlFor={kindId}>
           <Trans>Kind</Trans>

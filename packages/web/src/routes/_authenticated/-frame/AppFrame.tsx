@@ -1,4 +1,3 @@
-import { Trans } from "@lingui/react/macro";
 import type { CSSProperties, ReactNode } from "react";
 
 import { RouteBreadcrumbs } from "@/components/page/Breadcrumbs";
@@ -28,13 +27,10 @@ export function AppFrame({
       >
         <AppSidebar user={user} />
         <SidebarInset>
-          <header className="flex h-12 shrink-0 items-center gap-2 border-b px-2 md:hidden">
-            <SidebarTrigger className="pointer-coarse:size-11" />
-            <span className="text-sm font-semibold tracking-tight">
-              <Trans>Agent Orchestrator</Trans>
-            </span>
+          <header className="flex h-12 shrink-0 items-center gap-2 border-b px-2 md:px-8">
+            <SidebarTrigger className="md:hidden pointer-coarse:size-11" />
+            <RouteBreadcrumbs className="flex-1" />
           </header>
-          <RouteBreadcrumbs />
           <div className="flex min-h-0 min-w-0 flex-1 flex-col">{children}</div>
         </SidebarInset>
       </SidebarProvider>

@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { useRef, useState } from "react";
 
-import type { BreadcrumbRendererProps } from "@/components/page/Breadcrumbs";
+import { staticCrumb } from "@/components/page/Breadcrumbs";
 import {
   EmptyState,
   ErrorState,
@@ -35,13 +35,7 @@ import { SubscriptionDialog } from "./-models/SubscriptionDialog";
 
 export const Route = createFileRoute("/_authenticated/settings/models")({
   component: ModelSettingsPage,
-  staticData: {
-    Breadcrumb: ({ render }: BreadcrumbRendererProps) =>
-      render({
-        label: <Trans>Model providers</Trans>,
-        linkOptions: { to: "/settings/models" },
-      }),
-  },
+  staticData: { crumbs: staticCrumb(msg`Model providers`) },
   head: () => ({ meta: [{ title: getI18n()._(msg`Model providers`) }] }),
 });
 

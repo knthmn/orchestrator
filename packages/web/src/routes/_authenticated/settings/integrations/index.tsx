@@ -6,7 +6,6 @@ import { PlusIcon } from "lucide-react";
 import { useState } from "react";
 import * as z from "zod";
 
-import type { BreadcrumbRendererProps } from "@/components/page/Breadcrumbs";
 import {
   listSearchSchema,
   readListSort,
@@ -33,13 +32,6 @@ import {
 
 export const Route = createFileRoute("/_authenticated/settings/integrations/")({
   component: IntegrationsPage,
-  staticData: {
-    Breadcrumb: ({ render }: BreadcrumbRendererProps) =>
-      render({
-        label: <Trans>Integrations</Trans>,
-        linkOptions: { to: "/settings/integrations" },
-      }),
-  },
   validateSearch: listSearchSchema(integrationSortKeys).extend({
     scope: z.string().optional().catch(undefined),
   }),

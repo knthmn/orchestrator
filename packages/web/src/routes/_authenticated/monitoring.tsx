@@ -2,6 +2,7 @@ import { msg } from "@lingui/core/macro";
 import { createFileRoute } from "@tanstack/react-router";
 import * as z from "zod";
 
+import { staticCrumb } from "@/components/page/Breadcrumbs";
 import { MonitoringGroup } from "@/definitions/monitoring.defn";
 import { getI18n } from "@/lib/lingui";
 
@@ -19,13 +20,7 @@ export const Route = createFileRoute("/_authenticated/monitoring")({
     from: z.number().int().min(0).max(8.64e15).optional().catch(undefined),
     to: z.number().int().min(0).max(8.64e15).optional().catch(undefined),
   }),
-  staticData: {
-    Breadcrumb: ({ render }) =>
-      render({
-        label: getI18n()._(msg`Monitoring`),
-        linkOptions: { to: "/monitoring" },
-      }),
-  },
+  staticData: { crumbs: staticCrumb(msg`Monitoring`) },
   head: () => ({ meta: [{ title: getI18n()._(msg`Monitoring`) }] }),
   component: MonitoringRoute,
 });
