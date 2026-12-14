@@ -1,13 +1,16 @@
-import { randomUUID } from "node:crypto";
+import { randomUUID, timingSafeEqual } from "node:crypto";
 
 import {
   and,
   asc,
+  desc,
   eq,
   inArray,
   isNotNull,
   isNull,
   notInArray,
+  ne,
+  or,
   sql,
 } from "drizzle-orm";
 import { err, ok, type Result } from "neverthrow";
@@ -17,21 +20,39 @@ import {
   SECRET_VALUE_MAX_LENGTH,
   SECRET_VALUE_MIN_LENGTH,
   type SecretDto,
+  type SecretCreatePreviewInput,
+  type SecretReachPreviewInput,
+  type SecretReachPreviewDto,
 } from "@/definitions/secret.defn";
-import { isWithin } from "@/lib/scopeTree";
+import { ancestorIds, isWithin } from "@/lib/scopeTree";
 import { unsupportedGrants } from "@/lib/secretGrants";
 import type { Cradle } from "@/server/cradle";
 import { agentTable } from "@/server/database/agent.schema";
 import type { Transaction } from "@/server/database/database";
+import { scopeTable } from "@/server/database/scope.schema";
 import {
   secretAgentTable,
+  secretReachChangeTable,
   secretTable,
   secretTriggerTable,
 } from "@/server/database/secret.schema";
 import { triggerTable } from "@/server/database/trigger.schema";
+import { webhookTable } from "@/server/database/webhook.schema";
 import { Redactor } from "@/server/secrets/Redactor";
 
+import {
+  descendantSecretScopes,
+  secretReachColumns,
+  planSecretCreation,
+  planSecretReach,
+} from "./secretReach";
+
 type Deps = Pick<Cradle, "database" | "secretCipher" | "scopes">;
+
+type GrantAgent = Pick<
+  typeof agentTable.$inferSelect,
+  "id" | "name" | "scopeId" | "managesScope"
+>;
 
 type SecretRow = typeof secretTable.$inferSelect;
 
@@ -40,6 +61,7 @@ export type SecretGranter =
   | { userId: string; name: string };
 
 export type SecretError =
+  | { type: "STALE_PREVIEW" }
   | { type: "GRANT_FORBIDDEN" }
   | { type: "SECRET_NOT_FOUND" }
   | { type: "KEY_TAKEN" }
@@ -84,7 +106,8 @@ export class SecretService {
 
   async listForAgent(agentId: string): Promise<GrantedSecret[]> {
     const visible = await this.#agentScopes(agentId);
-    if (visible.length === 0) return [];
+    const ownScopeId = visible[0];
+    if (ownScopeId === undefined) return [];
     const rows = await this.deps.database
       .selectDistinct({ secret: secretTable })
       .from(secretTable)
@@ -95,7 +118,15 @@ export class SecretService {
           eq(secretAgentTable.agentId, agentId),
         ),
       )
-      .where(inArray(secretTable.scopeId, visible))
+      .where(
+        and(
+          inArray(secretTable.scopeId, visible),
+          or(
+            eq(secretTable.scopeId, ownScopeId),
+            eq(secretTable.includeChildScopes, true),
+          ),
+        ),
+      )
       .orderBy(asc(secretTable.key));
     const granted = await this.#withAgents(rows.map((row) => row.secret));
     const keys = [...new Set(granted.map((secret) => secret.key))];
@@ -142,7 +173,11 @@ export class SecretService {
       await this.deps.scopes.ancestorIds(scopeId),
       key,
     );
-    if (row === undefined) return err({ type: "SECRET_NOT_FOUND" });
+    if (
+      row === undefined ||
+      (!row.includeChildScopes && row.scopeId !== scopeId)
+    )
+      return err({ type: "SECRET_NOT_FOUND" });
     return this.get(row.id);
   }
 
@@ -153,7 +188,7 @@ export class SecretService {
     if ((await this.find(scopeId, key)).isOk()) return undefined;
     const [, ...above] = await this.deps.scopes.ancestorIds(scopeId);
     const row = await this.#nearestRow(above, key);
-    if (row === undefined) return undefined;
+    if (!row?.includeChildScopes) return undefined;
     const found = await this.get(row.id);
     return found.isOk() ? found.value : undefined;
   }
@@ -161,17 +196,38 @@ export class SecretService {
   async visibleScopeIds(scopeId: string, key: string): Promise<string[]> {
     const visible = await this.deps.scopes.ancestorIds(scopeId);
     const rows = await this.deps.database
-      .select({ scopeId: secretTable.scopeId })
+      .select({
+        scopeId: secretTable.scopeId,
+        includeChildScopes: secretTable.includeChildScopes,
+      })
       .from(secretTable)
       .where(
         and(eq(secretTable.key, key), inArray(secretTable.scopeId, visible)),
       );
-    return visible.filter((id) => rows.some((row) => row.scopeId === id));
+    return visible.filter((id) =>
+      rows.some(
+        (row) =>
+          row.scopeId === id && (id === scopeId || row.includeChildScopes),
+      ),
+    );
+  }
+
+  async previewCreate(input: SecretCreatePreviewInput) {
+    if ((await this.deps.scopes.get(input.scopeId)).isErr())
+      return err({ type: "SCOPE_NOT_FOUND" } as const);
+    return ok(
+      await this.deps.database.transaction(
+        async (tx) => (await planSecretCreation(tx, input, false)).preview,
+        { isolationLevel: "repeatable read", accessMode: "read only" },
+      ),
+    );
   }
 
   async create(input: {
     scopeId?: string | undefined;
     key: string;
+    includeChildScopes?: boolean | undefined;
+    previewToken?: string | undefined;
     description: string;
     agentIds: string[];
     granter?: SecretGranter;
@@ -180,18 +236,63 @@ export class SecretService {
     if ((await this.deps.scopes.get(scopeId)).isErr()) {
       return err({ type: "SCOPE_NOT_FOUND" });
     }
-    const outside = await this.#checkAgents(scopeId, input.agentIds);
-    if (outside !== undefined) return err(outside);
     const id = randomUUID();
-    const source = await this.#source(input.granter);
     try {
-      await this.deps.database.transaction(async (tx) => {
+      const result = await this.deps.database.transaction(async (tx) => {
+        await tx.execute(
+          sql`select pg_advisory_xact_lock(hashtextextended(${`secret_key:${input.key}`}, 0))`,
+        );
+        const agents = await this.#lockAgents(
+          tx,
+          input.agentIds,
+          input.granter,
+        );
+        const source = this.#source(input.granter, agents);
+        if (
+          input.granter &&
+          "agentId" in input.granter &&
+          input.includeChildScopes
+        )
+          return { type: "GRANT_FORBIDDEN" } as const;
+        if (input.granter && "userId" in input.granter) {
+          const plan = await planSecretCreation(
+            tx,
+            {
+              scopeId,
+              key: input.key,
+              agentIds: input.agentIds,
+              includeChildScopes: input.includeChildScopes ?? false,
+            },
+            true,
+          );
+          if (
+            (input.previewToken !== undefined || plan.requiresPreview) &&
+            !matchesPreview(input.previewToken, plan.preview.previewToken)
+          )
+            return { type: "STALE_PREVIEW" } as const;
+        }
+        const outside = await this.#checkAgents(
+          scopeId,
+          input.includeChildScopes ?? false,
+          input.agentIds,
+          tx,
+          agents,
+        );
+        if (outside) return outside;
         await tx.insert(secretTable).values({
           id,
           scopeId,
           key: input.key,
+          includeChildScopes: input.includeChildScopes ?? false,
           description: input.description,
         });
+        if (input.granter && "userId" in input.granter)
+          await tx.insert(secretReachChangeTable).values({
+            secretId: id,
+            actorId: input.granter.userId,
+            actorName: input.granter.name,
+            includeChildScopes: input.includeChildScopes ?? false,
+          });
         if (input.agentIds.length > 0) {
           await tx
             .insert(secretAgentTable)
@@ -204,7 +305,9 @@ export class SecretService {
             )
             .onConflictDoNothing();
         }
+        return undefined;
       });
+      if (result) return err(result);
     } catch (error) {
       if (uniqueViolation(error) === "secret_scope_key_index") {
         return err({ type: "KEY_TAKEN" });
@@ -214,9 +317,27 @@ export class SecretService {
     return this.get(id);
   }
 
+  async previewReach(
+    input: SecretReachPreviewInput,
+  ): Promise<Result<SecretReachPreviewDto, SecretError>> {
+    return this.deps.database.transaction(
+      async (tx) => {
+        const [row] = await tx
+          .select(secretReachColumns)
+          .from(secretTable)
+          .where(eq(secretTable.id, input.secretId));
+        if (!row) return err({ type: "SECRET_NOT_FOUND" } as const);
+        return ok(await planSecretReach(tx, row, input));
+      },
+      { isolationLevel: "repeatable read", accessMode: "read only" },
+    );
+  }
+
   async update(
     id: string,
     changes: {
+      includeChildScopes?: boolean | undefined;
+      previewToken?: string | undefined;
       description?: string | undefined;
       grant?: string[] | undefined;
       revoke?: string[] | undefined;
@@ -226,13 +347,81 @@ export class SecretService {
     const existing = await this.get(id);
     if (existing.isErr()) return existing;
     const { description, grant = [], revoke = [] } = changes;
-    const source = await this.#source(granter);
-    const outside = await this.#checkAgents(existing.value.scopeId, grant);
-    if (outside !== undefined) return err(outside);
-    await this.deps.database.transaction(async (tx) => {
+    const result = await this.deps.database.transaction(async (tx) => {
+      const agents = await this.#lockAgents(tx, grant, granter);
+      const source = this.#source(granter, agents);
+      const [locked] = await tx
+        .select(secretReachColumns)
+        .from(secretTable)
+        .where(eq(secretTable.id, id))
+        .for("update");
+      if (!locked) return { type: "SECRET_NOT_FOUND" } as const;
+      const includeChildren =
+        changes.includeChildScopes ?? locked.includeChildScopes;
+      if (changes.includeChildScopes !== undefined) {
+        if (!granter || !("userId" in granter))
+          return { type: "GRANT_FORBIDDEN" } as const;
+        const plan = await planSecretReach(tx, locked, {
+          secretId: id,
+          includeChildScopes: includeChildren,
+          grant,
+          revoke,
+        });
+        if (!matchesPreview(changes.previewToken, plan.previewToken))
+          return { type: "STALE_PREVIEW" } as const;
+      }
+      const outside = await this.#checkAgents(
+        locked.scopeId,
+        includeChildren,
+        grant,
+        tx,
+        agents,
+      );
+      if (outside !== undefined) return outside;
+      if (
+        includeChildren !== locked.includeChildScopes &&
+        granter &&
+        "userId" in granter
+      ) {
+        await tx.insert(secretReachChangeTable).values({
+          secretId: id,
+          actorId: granter.userId,
+          actorName: granter.name,
+          includeChildScopes: includeChildren,
+        });
+        await tx
+          .delete(secretAgentTable)
+          .where(
+            and(
+              eq(secretAgentTable.secretId, id),
+              inArray(
+                secretAgentTable.agentId,
+                tx
+                  .select({ id: agentTable.id })
+                  .from(agentTable)
+                  .where(ne(agentTable.scopeId, locked.scopeId)),
+              ),
+            ),
+          );
+        await tx
+          .delete(secretTriggerTable)
+          .where(
+            and(
+              eq(secretTriggerTable.secretId, id),
+              inArray(
+                secretTriggerTable.triggerId,
+                tx
+                  .select({ id: triggerTable.id })
+                  .from(triggerTable)
+                  .where(ne(triggerTable.scopeId, locked.scopeId)),
+              ),
+            ),
+          );
+      }
       await tx
         .update(secretTable)
         .set({
+          includeChildScopes: includeChildren,
           ...(description === undefined ? {} : { description }),
           updatedAt: new Date(),
         })
@@ -267,9 +456,11 @@ export class SecretService {
             set: { delegated: false },
           });
       }
-      if (revoke.length > 0) await this.#pruneUnsupported(tx, id);
+      if (revoke.length > 0 || includeChildren !== locked.includeChildScopes)
+        await this.#pruneUnsupported(tx, id);
+      return undefined;
     });
-    return this.get(id);
+    return result === undefined ? this.get(id) : err(result);
   }
 
   async declare(input: {
@@ -311,10 +502,9 @@ export class SecretService {
   ): Promise<Result<SecretWithAgents, SecretError>> {
     const existing = await this.get(secretId);
     if (existing.isErr()) return existing;
-    const outside = await this.#checkAgents(existing.value.scopeId, [agentId]);
-    if (outside !== undefined) return err(outside);
-    const source = await this.#source(granter);
     const result = await this.deps.database.transaction(async (tx) => {
+      const agents = await this.#lockAgents(tx, [agentId], granter);
+      const source = this.#source(granter, agents);
       const [locked] = await tx
         .select()
         .from(secretTable)
@@ -322,12 +512,21 @@ export class SecretService {
         .for("update");
       if (locked === undefined)
         return err({ type: "SECRET_NOT_FOUND" } as const);
+      const outside = await this.#checkAgents(
+        locked.scopeId,
+        locked.includeChildScopes,
+        [agentId],
+        tx,
+        agents,
+      );
+      if (outside !== undefined) return err(outside);
       const allowed = await this.#mayGrant(
         tx,
         secretId,
         locked.scopeId,
         agentId,
         granter,
+        agents,
       );
       if (allowed === undefined)
         return err({ type: "GRANT_FORBIDDEN" } as const);
@@ -356,6 +555,7 @@ export class SecretService {
     const existing = await this.get(secretId);
     if (existing.isErr()) return existing;
     const result = await this.deps.database.transaction(async (tx) => {
+      const agents = await this.#lockAgents(tx, [agentId], granter);
       const [locked] = await tx
         .select()
         .from(secretTable)
@@ -370,6 +570,7 @@ export class SecretService {
           locked.scopeId,
           agentId,
           granter,
+          agents,
         )) === undefined
       )
         return err({ type: "GRANT_FORBIDDEN" } as const);
@@ -387,14 +588,36 @@ export class SecretService {
     return result.isErr() ? err(result.error) : this.get(secretId);
   }
 
-  async #source(granter: SecretGranter | undefined) {
+  async #lockAgents(
+    tx: Transaction,
+    targets: string[],
+    granter: SecretGranter | undefined,
+  ): Promise<ReadonlyMap<string, GrantAgent>> {
+    const ids = new Set(targets);
+    if (granter && "agentId" in granter) ids.add(granter.agentId);
+    if (ids.size === 0) return new Map();
+    const rows = await tx
+      .select({
+        id: agentTable.id,
+        scopeId: agentTable.scopeId,
+        managesScope: agentTable.managesScope,
+        name: agentTable.name,
+      })
+      .from(agentTable)
+      .where(inArray(agentTable.id, [...ids]))
+      .orderBy(asc(agentTable.id))
+      .for("share");
+    return new Map(rows.map((agent) => [agent.id, agent]));
+  }
+
+  #source(
+    granter: SecretGranter | undefined,
+    agents: ReadonlyMap<string, GrantAgent>,
+  ) {
     if (granter === undefined) return {};
     if ("userId" in granter)
       return { grantedByUserId: granter.userId, grantedByName: granter.name };
-    const [agent] = await this.deps.database
-      .select({ name: agentTable.name })
-      .from(agentTable)
-      .where(eq(agentTable.id, granter.agentId));
+    const agent = agents.get(granter.agentId);
     return {
       grantedByAgentId: granter.agentId,
       grantedByName: agent?.name ?? null,
@@ -407,21 +630,17 @@ export class SecretService {
     scopeId: string,
     targetId: string,
     granter: SecretGranter | undefined,
+    agents: ReadonlyMap<string, GrantAgent>,
   ): Promise<boolean | undefined> {
-    const [target] = await tx
-      .select()
-      .from(agentTable)
-      .where(eq(agentTable.id, targetId));
-    const scopes = await this.deps.scopes.list();
+    const target = agents.get(targetId);
+    const scopes = await tx
+      .select({ id: scopeTable.id, parentId: scopeTable.parentId })
+      .from(scopeTable);
     if (target === undefined || !isWithin(scopes, target.scopeId, scopeId))
       return undefined;
     if (granter === undefined || "userId" in granter) return false;
-    const [agent] = await tx
-      .select()
-      .from(agentTable)
-      .where(eq(agentTable.id, granter.agentId));
-    if (agent === undefined || target === undefined || !agent.managesScope)
-      return undefined;
+    const agent = agents.get(granter.agentId);
+    if (agent === undefined || !agent.managesScope) return undefined;
     if (!isWithin(scopes, target.scopeId, agent.scopeId)) return undefined;
     if (isWithin(scopes, scopeId, agent.scopeId)) return false;
     if (!isWithin(scopes, agent.scopeId, scopeId)) return undefined;
@@ -463,15 +682,18 @@ export class SecretService {
     if (!scopes.some((scope) => scope.id === scopeId)) {
       return err({ type: "SCOPE_NOT_FOUND" });
     }
-    const inside = scopes
-      .filter((scope) => isWithin(scopes, scope.id, scopeId))
-      .map((scope) => scope.id);
+
     try {
       await this.deps.database.transaction(async (tx) => {
-        await tx
+        const [row] = await tx
           .update(secretTable)
           .set({ scopeId, updatedAt: new Date() })
-          .where(eq(secretTable.id, id));
+          .where(eq(secretTable.id, id))
+          .returning();
+        if (!row) return;
+        const inside = row.includeChildScopes
+          ? [...descendantSecretScopes(scopes, scopeId)]
+          : [scopeId];
         const agentsOutside = tx
           .select({ id: agentTable.id })
           .from(agentTable)
@@ -512,23 +734,29 @@ export class SecretService {
     agentId: string,
     visibleScopeIds: string[],
   ): Promise<void> {
-    const hidden = await tx
-      .select({ id: secretTable.id })
+    const candidates = await tx
+      .select({
+        id: secretTable.id,
+        scopeId: secretTable.scopeId,
+        includeChildScopes: secretTable.includeChildScopes,
+      })
       .from(secretTable)
       .where(
-        and(
-          notInArray(secretTable.scopeId, visibleScopeIds),
-          inArray(
-            secretTable.id,
-            tx
-              .select({ secretId: secretAgentTable.secretId })
-              .from(secretAgentTable)
-              .where(eq(secretAgentTable.agentId, agentId)),
-          ),
+        inArray(
+          secretTable.id,
+          tx
+            .select({ secretId: secretAgentTable.secretId })
+            .from(secretAgentTable)
+            .where(eq(secretAgentTable.agentId, agentId)),
         ),
       )
       .orderBy(asc(secretTable.id))
       .for("update");
+    const hidden = candidates.filter(
+      (secret) =>
+        !visibleScopeIds.includes(secret.scopeId) ||
+        (!secret.includeChildScopes && secret.scopeId !== visibleScopeIds[0]),
+    );
     if (hidden.length === 0) return;
     await tx.delete(secretAgentTable).where(
       and(
@@ -600,53 +828,79 @@ export class SecretService {
     }
     const keys = [...new Set(Object.values(bindings))];
     if (keys.length === 0) return ok({});
-    const visible = await this.#agentScopes(agentId);
-    const rows = await this.deps.database
-      .select({
-        id: secretTable.id,
-        scopeId: secretTable.scopeId,
-        key: secretTable.key,
-        value: secretTable.value,
-        grantedTo: secretAgentTable.agentId,
-      })
-      .from(secretTable)
-      .leftJoin(
-        secretAgentTable,
-        and(
-          eq(secretAgentTable.secretId, secretTable.id),
-          eq(secretAgentTable.agentId, agentId),
-        ),
-      )
-      .where(
-        and(
-          inArray(secretTable.key, keys),
-          inArray(secretTable.scopeId, visible),
-        ),
-      );
-    const values = new Map<string, string>();
-    for (const key of keys) {
-      const row = nearestOf(
-        visible,
-        rows.filter((candidate) => candidate.key === key),
-      );
-      if (row === undefined) {
-        return err({ type: "SECRET_NOT_FOUND", data: { key } });
-      }
-      if (row.grantedTo === null) {
-        return err({ type: "NOT_GRANTED", data: { key } });
-      }
-      if (row.value === null) return err({ type: "NO_VALUE", data: { key } });
-      const value = this.deps.secretCipher.decrypt(row.value, row.id);
-      this.redactor.add(key, value);
-      values.set(key, value);
-    }
-    return ok(
-      Object.fromEntries(
-        Object.entries(bindings).map(([name, key]) => [
-          name,
-          values.get(key) ?? "",
-        ]),
-      ),
+    return this.deps.database.transaction(
+      async (tx) => {
+        const [agent] = await tx
+          .select({ scopeId: agentTable.scopeId })
+          .from(agentTable)
+          .where(eq(agentTable.id, agentId));
+        const visible = agent
+          ? ancestorIds(
+              await tx
+                .select({ id: scopeTable.id, parentId: scopeTable.parentId })
+                .from(scopeTable),
+              agent.scopeId,
+            )
+          : [];
+        const rows = await tx
+          .select({
+            id: secretTable.id,
+            scopeId: secretTable.scopeId,
+            key: secretTable.key,
+            value: secretTable.value,
+            includeChildScopes: secretTable.includeChildScopes,
+            grantedTo: secretAgentTable.agentId,
+          })
+          .from(secretTable)
+          .leftJoin(
+            secretAgentTable,
+            and(
+              eq(secretAgentTable.secretId, secretTable.id),
+              eq(secretAgentTable.agentId, agentId),
+            ),
+          )
+          .where(
+            and(
+              inArray(secretTable.key, keys),
+              inArray(secretTable.scopeId, visible),
+            ),
+          );
+        const authorized: { id: string; key: string; ciphertext: string }[] =
+          [];
+        for (const key of keys) {
+          const row = nearestOf(
+            visible,
+            rows.filter((candidate) => candidate.key === key),
+          );
+          if (row === undefined) {
+            return err({ type: "SECRET_NOT_FOUND", data: { key } } as const);
+          }
+          if (
+            row.grantedTo === null ||
+            (!row.includeChildScopes && row.scopeId !== visible[0])
+          ) {
+            return err({ type: "NOT_GRANTED", data: { key } } as const);
+          }
+          if (row.value === null)
+            return err({ type: "NO_VALUE", data: { key } } as const);
+          authorized.push({ id: row.id, key, ciphertext: row.value });
+        }
+        const values = new Map<string, string>();
+        for (const { id, key, ciphertext } of authorized) {
+          const value = this.deps.secretCipher.decrypt(ciphertext, id);
+          this.redactor.add(key, value);
+          values.set(key, value);
+        }
+        return ok(
+          Object.fromEntries(
+            Object.entries(bindings).map(([name, key]) => [
+              name,
+              values.get(key) ?? "",
+            ]),
+          ),
+        );
+      },
+      { isolationLevel: "repeatable read", accessMode: "read only" },
     );
   }
 
@@ -668,24 +922,65 @@ export class SecretService {
     return grants;
   }
 
-  async resolveForTrigger(triggerId: string): Promise<Record<string, string>> {
-    const rows = await this.deps.database
-      .select({
-        id: secretTable.id,
-        key: secretTable.key,
-        value: secretTable.value,
-      })
-      .from(secretTriggerTable)
-      .innerJoin(secretTable, eq(secretTable.id, secretTriggerTable.secretId))
-      .where(eq(secretTriggerTable.triggerId, triggerId));
-    const values: Record<string, string> = {};
-    for (const row of rows) {
-      if (row.value === null) continue;
-      const value = this.deps.secretCipher.decrypt(row.value, row.id);
-      this.redactor.add(row.key, value);
-      values[row.key] = value;
-    }
-    return values;
+  async resolveForTrigger(triggerId: string): Promise<{
+    secrets: Record<string, string>;
+    signingSecret: string | undefined;
+  }> {
+    return this.deps.database.transaction(
+      async (tx) => {
+        const [trigger] = await tx
+          .select({
+            scopeId: triggerTable.scopeId,
+            signingKey: webhookTable.signingSecretKey,
+          })
+          .from(triggerTable)
+          .leftJoin(webhookTable, eq(webhookTable.triggerId, triggerTable.id))
+          .where(
+            and(eq(triggerTable.id, triggerId), isNull(triggerTable.deletedAt)),
+          );
+        if (!trigger) return { secrets: {}, signingSecret: undefined };
+        const visible = ancestorIds(
+          await tx
+            .select({ id: scopeTable.id, parentId: scopeTable.parentId })
+            .from(scopeTable),
+          trigger.scopeId,
+        );
+        const rows = await tx
+          .select({
+            id: secretTable.id,
+            key: secretTable.key,
+            scopeId: secretTable.scopeId,
+            includeChildScopes: secretTable.includeChildScopes,
+            value: secretTable.value,
+          })
+          .from(secretTriggerTable)
+          .innerJoin(
+            secretTable,
+            eq(secretTable.id, secretTriggerTable.secretId),
+          )
+          .where(eq(secretTriggerTable.triggerId, triggerId));
+        const values = new Map<string, string>();
+        for (const row of rows) {
+          if (
+            row.value === null ||
+            !visible.includes(row.scopeId) ||
+            (!row.includeChildScopes && row.scopeId !== trigger.scopeId)
+          )
+            continue;
+          const value = this.deps.secretCipher.decrypt(row.value, row.id);
+          this.redactor.add(row.key, value);
+          values.set(row.key, value);
+        }
+        return {
+          secrets: Object.fromEntries(values),
+          signingSecret:
+            trigger.signingKey === null
+              ? undefined
+              : values.get(trigger.signingKey),
+        };
+      },
+      { isolationLevel: "repeatable read", accessMode: "read only" },
+    );
   }
 
   async loadRedactions(): Promise<void> {
@@ -753,6 +1048,19 @@ export class SecretService {
               ),
             )
             .orderBy(asc(triggerTable.name));
+    const changes =
+      ids.length === 0
+        ? []
+        : await this.deps.database
+            .selectDistinctOn([secretReachChangeTable.secretId])
+            .from(secretReachChangeTable)
+            .where(inArray(secretReachChangeTable.secretId, ids))
+            .orderBy(
+              asc(secretReachChangeTable.secretId),
+              desc(secretReachChangeTable.changedAt),
+              desc(secretReachChangeTable.id),
+            );
+    const latest = new Map(changes.map((change) => [change.secretId, change]));
     return rows.map((row) => {
       const own = grants.filter((grant) => grant.secretId === row.id);
       return {
@@ -760,6 +1068,9 @@ export class SecretService {
         scopeId: row.scopeId,
         key: row.key,
         description: row.description,
+        reachChangedBy: latest.get(row.id)?.actorName ?? null,
+        reachChangedAt: latest.get(row.id)?.changedAt ?? null,
+        includeChildScopes: row.includeChildScopes,
         valueSetAt: row.valueSetAt,
         agentIds: [...new Set(own.map((grant) => grant.agentId))],
         grants: own.map(
@@ -776,17 +1087,24 @@ export class SecretService {
 
   async #checkAgents(
     scopeId: string,
+    includeChildScopes: boolean,
     agentIds: string[],
+    tx: Transaction,
+    agents: ReadonlyMap<string, GrantAgent>,
   ): Promise<SecretError | undefined> {
-    const unique = [...new Set(agentIds)];
-    if (unique.length === 0) return undefined;
-    const rows = await this.deps.database
-      .select({ id: agentTable.id, scopeId: agentTable.scopeId })
-      .from(agentTable)
-      .where(inArray(agentTable.id, unique));
-    if (rows.length !== unique.length) return { type: "AGENT_NOT_FOUND" };
-    const scopes = await this.deps.scopes.list();
-    return rows.every((row) => isWithin(scopes, row.scopeId, scopeId))
+    const rows: GrantAgent[] = [];
+    for (const id of new Set(agentIds)) {
+      const agent = agents.get(id);
+      if (!agent) return { type: "AGENT_NOT_FOUND" };
+      rows.push(agent);
+    }
+    if (rows.every((row) => row.scopeId === scopeId)) return undefined;
+    if (!includeChildScopes) return { type: "AGENT_OUTSIDE_SCOPE" };
+    const scopes = await tx
+      .select({ id: scopeTable.id, parentId: scopeTable.parentId })
+      .from(scopeTable);
+    const eligible = descendantSecretScopes(scopes, scopeId);
+    return rows.every((row) => eligible.has(row.scopeId))
       ? undefined
       : { type: "AGENT_OUTSIDE_SCOPE" };
   }
@@ -816,6 +1134,18 @@ export class SecretService {
   }
 }
 
+function matchesPreview(
+  provided: string | undefined,
+  expected: string,
+): boolean {
+  if (provided === undefined) return false;
+  const candidate = Buffer.from(provided);
+  const revision = Buffer.from(expected);
+  return (
+    candidate.length === revision.length && timingSafeEqual(candidate, revision)
+  );
+}
+
 function nearestOf<T extends { scopeId: string }>(
   visible: string[],
   rows: T[],
@@ -838,6 +1168,9 @@ export function toSecretDto(secret: SecretWithAgents): SecretDto {
     scopeId: secret.scopeId,
     key: secret.key,
     description: secret.description,
+    reachChangedBy: secret.reachChangedBy,
+    reachChangedAt: secret.reachChangedAt,
+    includeChildScopes: secret.includeChildScopes,
     valueSetAt: secret.valueSetAt,
     agentIds: secret.agentIds,
     grants: secret.grants,

@@ -468,6 +468,7 @@ describe("AgentService", () => {
       const shared = (
         await secrets.create({
           key: `shared-${randomUUID()}`,
+          includeChildScopes: true,
           description: "",
           agentIds: [dev.id],
         })

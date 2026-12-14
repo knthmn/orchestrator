@@ -73,6 +73,9 @@ function secret(id: string, key: string, scopeId: string): SecretDto {
     scopeId,
     key,
     description: "",
+    includeChildScopes: true,
+    reachChangedBy: null,
+    reachChangedAt: null,
     valueSetAt: null,
     agentIds: [],
     grants: [],
@@ -283,6 +286,14 @@ describe("TriggerForm", () => {
         secret("00000000-0000-4000-8000-0000000000c1", "github", ROOT_ID),
         secret("00000000-0000-4000-8000-0000000000c2", "github", WEB_ID),
         secret("00000000-0000-4000-8000-0000000000c3", "npm", WEB_ID),
+        {
+          ...secret(
+            "00000000-0000-4000-8000-0000000000c4",
+            "private-key",
+            ROOT_ID,
+          ),
+          includeChildScopes: false,
+        },
       ],
     });
     fake.client.triggers.create.mockResolvedValue({ id: "t3" });
@@ -313,6 +324,7 @@ describe("TriggerForm", () => {
     await user.click(await screen.findByRole("option", { name: "Wes, Web" }));
     await user.keyboard("{Escape}");
     expect(screen.getAllByRole("checkbox", { name: "github" })).toHaveLength(1);
+    expect(screen.queryByRole("checkbox", { name: "private-key" })).toBeNull();
     await user.click(screen.getByRole("checkbox", { name: "npm" }));
     await user.type(await screen.findByLabelText("Identifier"), "web-hook");
     await user.click(screen.getByRole("button", { name: "Create trigger" }));
@@ -350,6 +362,90 @@ describe("TriggerForm", () => {
     await user.type(screen.getByLabelText("Identifier"), "custom");
     await user.type(screen.getByLabelText("Name from purpose"), " now");
     expect(screen.getByLabelText("Identifier")).toHaveValue("custom");
+  });
+
+  it("keeps a pinned signing secret when a nearer local-only key is unavailable", async () => {
+    const user = userEvent.setup();
+    const leaf = {
+      instructions: "",
+      createdAt: new Date(0),
+      defaultAgentId: null,
+      color: "gray" as const,
+      id: "00000000-0000-4000-8000-000000000003",
+      parentId: WEB_ID,
+      slug: "docs",
+      name: "Docs",
+    };
+    fake.client.scopes.list.mockResolvedValue({ scopes: [...scopes, leaf] });
+    fake.client.agents.list.mockResolvedValue({
+      agents: [{ ...lead, scopeId: leaf.id }],
+    });
+    fake.client.secrets.list.mockResolvedValue({
+      secrets: [
+        secret("root", "signing", ROOT_ID),
+        { ...secret("web", "signing", WEB_ID), includeChildScopes: false },
+      ],
+    });
+    const trigger = {
+      id: "webhook-id",
+      scopeId: leaf.id,
+      name: "publish",
+      kind: "webhook" as const,
+      schedule: null,
+      webhook: {
+        url: "https://example.test/hook",
+        purpose: "Publish",
+        signingSecretKey: "signing",
+        signingSecretSet: true,
+        maxBodyBytes: 1024,
+        maxRequestsPerHour: 60,
+        requestCount: 0,
+        lastRequestAt: null,
+      },
+      targets: [
+        {
+          agentId: lead.id,
+          address: lead.address,
+          name: lead.name,
+          archived: false,
+        },
+      ],
+      message: null,
+      handler: "return {}",
+      allowedHosts: [],
+      secretKeys: ["signing"],
+      state: null,
+      paused: false,
+      failing: false,
+      done: false,
+      nextRunAt: null,
+      lastRunAt: null,
+      lastRunStatus: null,
+      lastRunError: null,
+      createdBy: { type: "user" as const, userId: "user", name: "User" },
+      createdAt: new Date(0),
+    };
+    fake.client.triggers.update.mockResolvedValue(trigger);
+    renderWithClient(
+      <TriggerForm
+        triggerKind="webhook"
+        trigger={trigger}
+        handler="return {}"
+        onHandlerChange={() => {}}
+        onSaved={() => {}}
+      />,
+    );
+    expect(
+      await screen.findByRole("checkbox", { name: "signing" }),
+    ).toBeChecked();
+    await user.type(screen.getByLabelText("Purpose"), " docs");
+    await user.click(screen.getByRole("button", { name: "Save trigger" }));
+    await waitFor(() => {
+      expect(fake.client.triggers.update).toHaveBeenCalled();
+    });
+    expect(fake.client.triggers.update.mock.calls[0]?.[0]).not.toHaveProperty(
+      "secretKeys",
+    );
   });
 
   it("does not offer an unsaved purpose when editing a schedule", async () => {

@@ -289,6 +289,7 @@ describe("secrets extension", () => {
       })
     )._unsafeUnwrap();
     await cradle.secrets.create({
+      includeChildScopes: true,
       key: "github",
       description: "",
       agentIds: [],
@@ -366,6 +367,7 @@ describe("secrets extension", () => {
 
     await cradle.secrets.create({
       key: "deploy",
+      includeChildScopes: true,
       description: "",
       agentIds: [],
     });
@@ -407,6 +409,7 @@ describe("secrets extension", () => {
     const secret = (
       await cradle.secrets.create({
         key: "shared",
+        includeChildScopes: true,
         description: "Shared root token",
         agentIds: [manager.id],
       })

@@ -13,13 +13,19 @@ import {
 import type { AgentDto } from "@/definitions/agent.defn";
 import type { ScopeDto } from "@/definitions/scope.defn";
 import type { SecretDto } from "@/definitions/secret.defn";
+import type { TriggerDto } from "@/definitions/trigger.defn";
 import { POOL_IDS } from "@/testModelPools";
 
 mockElementSize();
 
 const fake = vi.hoisted(() => ({
   client: {
-    secrets: { list: vi.fn(), create: vi.fn(), update: vi.fn() },
+    secrets: {
+      list: vi.fn(),
+      previewCreate: vi.fn(),
+      create: vi.fn(),
+      update: vi.fn(),
+    },
   },
 }));
 
@@ -93,6 +99,9 @@ const secret: SecretDto = {
   scopeId: "00000000-0000-4000-8000-000000000001",
   key: "github",
   description: "GitHub token",
+  includeChildScopes: true,
+  reachChangedAt: null,
+  reachChangedBy: null,
   valueSetAt: null,
   agentIds: [ann.id],
   grants: [],
@@ -114,6 +123,9 @@ function renderWithProviders(node: ReactNode) {
 beforeEach(() => {
   fake.client.secrets.update.mockReset();
   fake.client.secrets.update.mockResolvedValue(secret);
+  fake.client.secrets.previewCreate
+    .mockReset()
+    .mockResolvedValue({ previewToken: "draft-token", displacedAgentIds: [] });
   fake.client.secrets.create.mockReset();
   fake.client.secrets.create.mockResolvedValue(secret);
 });
@@ -432,6 +444,85 @@ describe("SecretDialog", () => {
     });
   });
 
+  it("defaults new secrets to local grants and clears child selections when narrowed", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(
+      <SecretDialog
+        agents={[ann, wes]}
+        scopes={scopes}
+        existingSecrets={[{ ...secret, id: "child-key", scopeId: WEB_ID }]}
+        onSaved={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+    const reach = screen.getByLabelText("Allow grants in");
+    expect(reach).toHaveTextContent("This scope only");
+    await user.type(screen.getByLabelText("Key"), "github");
+    await chooseOption(user, reach, "Include child scopes");
+    expect(screen.getByText("A nearer secret has this key.")).toBeVisible();
+    await user.clear(screen.getByLabelText("Key"));
+    await user.type(screen.getByLabelText("Key"), "publish");
+    await user.click(
+      screen.getByRole("combobox", { name: /Agents that can use it/ }),
+    );
+    await user.click(await screen.findByRole("option", { name: "Wes, Web" }));
+    await user.keyboard("{Escape}");
+    await chooseOption(user, reach, "This scope only");
+    await chooseOption(user, reach, "Include child scopes");
+    await user.click(screen.getByRole("button", { name: "Create secret" }));
+    expect(fake.client.secrets.create.mock.calls[0]?.[0]).toMatchObject({
+      includeChildScopes: true,
+      agentIds: [],
+    });
+  });
+
+  it("previews the exact existing grants shadowed by a new local-only secret", async () => {
+    const user = userEvent.setup();
+    fake.client.secrets.previewCreate.mockResolvedValue({
+      previewToken: "shadow-token",
+      displacedAgentIds: [wes.id],
+    });
+    renderWithProviders(
+      <SecretDialog
+        defaultScopeId={WEB_ID}
+        agents={[wes]}
+        scopes={scopes}
+        existingSecrets={[
+          { ...secret, agentIds: [wes.id], triggerNames: ["Publish site"] },
+        ]}
+        triggers={[
+          {
+            id: "publishing",
+            scopeId: WEB_ID,
+            name: "Publish site",
+          } as TriggerDto,
+        ]}
+        onSaved={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+    await user.type(screen.getByLabelText("Key"), "github");
+    expect(
+      await screen.findByText(
+        "Agent in Web: Loses access to the inherited secret",
+      ),
+    ).toBeVisible();
+    expect(
+      screen.getByText(
+        "Trigger in Web: Keeps its grant on the original secret",
+      ),
+    ).toBeVisible();
+    expect(screen.getByLabelText("Allow grants in")).toHaveTextContent(
+      "This scope only",
+    );
+    await user.click(screen.getByRole("button", { name: "Create secret" }));
+    expect(fake.client.secrets.create.mock.calls[0]?.[0]).toMatchObject({
+      includeChildScopes: false,
+      agentIds: [],
+      previewToken: "shadow-token",
+    });
+  });
+
   it("creates a secret in a scope and offers only the agents in it", async () => {
     const user = userEvent.setup();
     const onSaved = vi.fn();
@@ -461,6 +552,8 @@ describe("SecretDialog", () => {
     });
     expect(fake.client.secrets.create.mock.calls[0]?.[0]).toEqual({
       scopeId: WEB_ID,
+      includeChildScopes: false,
+      previewToken: "draft-token",
       key: "github",
       description: "",
       agentIds: [wes.id],

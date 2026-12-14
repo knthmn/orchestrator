@@ -3,7 +3,7 @@ import {
   type Context,
 } from "@earendil-works/chord/context";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, or } from "drizzle-orm";
 import { err, ok, type Result } from "neverthrow";
 
 import type { Cradle } from "@/server/cradle";
@@ -77,7 +77,13 @@ export async function runIntegrationCommand(
       .from(integrationCommandGrantTable)
       .where(
         and(
-          inArray(integrationCommandGrantTable.scopeId, ancestors),
+          or(
+            eq(integrationCommandGrantTable.scopeId, agent.value.scopeId),
+            and(
+              eq(integrationCommandGrantTable.includeDescendants, true),
+              inArray(integrationCommandGrantTable.scopeId, ancestors),
+            ),
+          ),
           eq(integrationCommandGrantTable.integrationId, connection.id),
         ),
       )

@@ -50,7 +50,8 @@ it("keeps the integration list, People draft, focus and new action usable after 
         kindName: "Fake",
         name: "Example connection",
         authMode: "token",
-        commandScopeIds: [],
+        includeDescendants: true,
+        commandGrants: [],
         agent: null,
         credential: {
           valueSet: true,

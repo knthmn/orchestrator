@@ -26,6 +26,7 @@ import {
   externalIdentityTable,
   integrationConfigChangeTable,
   integrationCommandGrantTable,
+  integrationReachChangeTable,
   integrationObjectTable,
   integrationTable,
 } from "./integration.schema";
@@ -50,6 +51,7 @@ import { scopeTable } from "./scope.schema";
 import { scopeEventTable } from "./scopeEvent.schema";
 import {
   secretAgentTable,
+  secretReachChangeTable,
   secretTable,
   secretTriggerTable,
 } from "./secret.schema";
@@ -96,6 +98,7 @@ export const schema = {
   memoryEntry: memoryEntryTable,
   secret: secretTable,
   secretAgent: secretAgentTable,
+  secretReachChange: secretReachChangeTable,
   secretTrigger: secretTriggerTable,
   trigger: triggerTable,
   triggerTarget: triggerTargetTable,
@@ -103,6 +106,7 @@ export const schema = {
   skill: skillTable,
   integration: integrationTable,
   integrationCommandGrant: integrationCommandGrantTable,
+  integrationReachChange: integrationReachChangeTable,
   integrationConfigChange: integrationConfigChangeTable,
   integrationObject: integrationObjectTable,
   externalIdentity: externalIdentityTable,

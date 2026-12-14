@@ -41,8 +41,9 @@ import {
   WEBHOOK_RATE_DEFAULT_PER_HOUR,
   WEBHOOK_RATE_MAX_PER_HOUR,
 } from "@/definitions/trigger.defn";
+import { eligibleSecrets } from "@/lib/eligibleSecrets";
 import { orpc } from "@/lib/orpc";
-import { ancestorIds, isWithin } from "@/lib/scopeTree";
+import { isWithin } from "@/lib/scopeTree";
 import {
   browserTimeZone,
   checkSchedule,
@@ -132,18 +133,17 @@ export function TriggerForm({
     defaultScopeId ??
     scopeList.find((scope) => scope.parentId === null)?.id ??
     "";
-  const visibleScopeIds = ancestorIds(scopeList, scopeId);
-  const visibleSecrets = (secrets.data?.secrets ?? [])
-    .filter((secret) => visibleScopeIds.includes(secret.scopeId))
-    .toSorted(
-      (a, b) =>
-        visibleScopeIds.indexOf(a.scopeId) - visibleScopeIds.indexOf(b.scopeId),
-    )
-    .filter(
-      (secret, index, all) =>
-        all.findIndex((other) => other.key === secret.key) === index,
-    )
-    .toSorted((a, b) => a.key.localeCompare(b.key));
+  const visibleSecrets = eligibleSecrets(
+    secrets.data?.secrets ?? [],
+    scopeList,
+    scopeId,
+  );
+  const handlerKeys = [
+    ...new Set([
+      ...visibleSecrets.map((secret) => secret.key),
+      ...(trigger?.secretKeys ?? []),
+    ]),
+  ].toSorted();
   const schedule = trigger?.schedule;
   const [name, setName] = useState(trigger?.name ?? "");
   const [targetIds, setTargetIds] = useState<string[]>(
@@ -481,17 +481,27 @@ export function TriggerForm({
       message: content === "message" ? message.trim() : null,
       handler: content === "handler" ? handler : null,
       allowedHosts: hostList,
-      secretKeys:
-        content === "handler"
-          ? secretKeys.filter((key) =>
-              visibleSecrets.some((secret) => secret.key === key),
-            )
-          : [],
     };
+    const selectedKeys =
+      content === "handler"
+        ? secretKeys.filter((key) => handlerKeys.includes(key))
+        : [];
     if (trigger === undefined) {
-      create.mutate({ kind: triggerKind, scopeId, ...fields });
+      create.mutate({
+        kind: triggerKind,
+        scopeId,
+        ...fields,
+        secretKeys: selectedKeys,
+      });
     } else {
-      update.mutate({ triggerId: trigger.id, ...fields });
+      const grantsChanged =
+        selectedKeys.length !== trigger.secretKeys.length ||
+        selectedKeys.some((key) => !trigger.secretKeys.includes(key));
+      update.mutate({
+        triggerId: trigger.id,
+        ...fields,
+        ...(grantsChanged ? { secretKeys: selectedKeys } : {}),
+      });
     }
   };
 
@@ -537,10 +547,16 @@ export function TriggerForm({
                 onValueChange={(value) => {
                   if (value === null) return;
                   const next = value;
-                  const nextVisible = ancestorIds(scopeList, next);
+                  const eligibleIds = new Set(
+                    eligibleSecrets(
+                      secrets.data?.secrets ?? [],
+                      scopeList,
+                      next,
+                    ).map((secret) => secret.id),
+                  );
                   const keys = new Set(
-                    (secrets.data?.secrets ?? [])
-                      .filter((secret) => nextVisible.includes(secret.scopeId))
+                    visibleSecrets
+                      .filter((secret) => eligibleIds.has(secret.id))
                       .map((secret) => secret.key),
                   );
                   setScopeId(next);
@@ -569,8 +585,7 @@ export function TriggerForm({
               <FieldDescription>
                 <Trans>
                   The trigger can wake agents in this scope and below it, and
-                  use the secrets of this scope and the scopes above it. It
-                  cannot move later.
+                  use secrets eligible for grants here. It cannot move later.
                 </Trans>
               </FieldDescription>
             </Field>
@@ -990,7 +1005,7 @@ export function TriggerForm({
                 <FieldLegend variant="label">
                   <Trans>Secrets the handler can read</Trans>
                 </FieldLegend>
-                {visibleSecrets.length === 0 ? (
+                {handlerKeys.length === 0 ? (
                   <p className="text-sm text-muted-foreground">
                     <Trans>
                       No secrets yet. Add them in Settings, Secrets.
@@ -998,16 +1013,16 @@ export function TriggerForm({
                   </p>
                 ) : (
                   <ul className="space-y-2">
-                    {visibleSecrets.map((secret) => (
+                    {handlerKeys.map((key) => (
                       <CheckboxItem
-                        key={secret.id}
-                        label={secret.key}
-                        checked={secretKeys.includes(secret.key)}
+                        key={key}
+                        label={key}
+                        checked={secretKeys.includes(key)}
                         onChange={(checked) => {
                           setSecretKeys((current) =>
                             checked
-                              ? [...current, secret.key]
-                              : current.filter((key) => key !== secret.key),
+                              ? [...current, key]
+                              : current.filter((existing) => existing !== key),
                           );
                         }}
                       />

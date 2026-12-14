@@ -60,9 +60,9 @@ test("opens a named connection on its own page and keeps entered credentials wri
       name: `Add direct grant for ${scopeName}`,
       exact: true,
     });
-  const remove = (scopeName: string) =>
+  const actions = (scopeName: string) =>
     access.getByRole("button", {
-      name: `Revoke direct grant for ${scopeName}`,
+      name: `Command grant actions for ${scopeName}`,
       exact: true,
     });
   const childRow = access
@@ -72,6 +72,19 @@ test("opens a named connection on its own page and keeps entered credentials wri
     name: "Grant direct access",
     exact: true,
   });
+  await expect(childRow).toContainText("Native tools not available here");
+  await expect(add(child)).toHaveCount(0);
+  await access.getByRole("button", { name: "Edit native access" }).click();
+  await chooseOption(
+    page,
+    dialog.getByLabel("Native tools available in"),
+    "Include child scopes",
+  );
+  await expect(
+    dialog.getByRole("listitem").filter({ hasText: child }),
+  ).toContainText("Gains native tools");
+  await dialog.getByRole("button", { name: "Save access" }).click();
+  await expect(add(child)).toBeVisible();
   await add(scope).click();
   await expect(dialog).toContainText("gh and Git share access");
   await expect(dialog).toContainText(
@@ -81,27 +94,40 @@ test("opens a named connection on its own page and keeps entered credentials wri
   await expect(dialog).toContainText(
     "copy the token even when its output is redacted",
   );
-  await expect(dialog.getByText(/descendants.*this connection/i)).toBeVisible();
+  await expect(dialog.getByLabel("Command grant applies to")).toContainText(
+    "This scope only",
+  );
   await grant.click();
+  await expect(childRow).toContainText("Not granted");
+  await actions(scope).click();
+  await page.getByRole("menuitem", { name: "Edit command grant" }).click();
+  await chooseOption(
+    page,
+    dialog.getByLabel("Command grant applies to"),
+    "Include child scopes",
+  );
+  await expect(
+    dialog.getByRole("listitem").filter({ hasText: child }),
+  ).toContainText("Gains command access");
+  await dialog.getByRole("button", { name: "Save access" }).click();
   await expect(childRow).toContainText(`Inherited from ${scope}`);
-  await expect(childRow).not.toContainText("Granted directly");
-  await expect(remove(child)).toHaveCount(0);
+  await expect(actions(child)).toHaveCount(0);
   await add(child).click();
   await grant.click();
-  await expect(childRow).toContainText("Granted directly");
+  await expect(childRow).toContainText("Direct · this scope only");
   await expect(childRow).toContainText(`Inherited from ${scope}`);
-  await remove(scope).click();
-  const confirm = page.getByRole("alertdialog");
-  await expect(confirm).toContainText(scope);
-  await expect(confirm).toContainText(name);
-  await expect(confirm).toContainText(/descendants.*this connection/i);
-  await expect(confirm.getByText(/copy the token/)).toHaveCount(0);
-  await confirm
-    .getByRole("button", { name: "Revoke direct grant", exact: true })
-    .click();
-  await expect(confirm).toBeHidden();
+  await actions(scope).click();
+  await page.getByRole("menuitem", { name: "Revoke direct grant" }).click();
+  await expect(dialog).toContainText(scope);
+  await expect(dialog).toContainText(name);
+  await expect(
+    dialog.getByRole("listitem").filter({ hasText: child }),
+  ).toContainText(`Keeps command access through ${child}`);
+  await expect(dialog.getByText(/copy the token/)).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Revoke direct grant" }).click();
+  await expect(dialog).toBeHidden();
   await expect(add(scope)).toBeVisible();
-  await expect(childRow).toContainText("Granted directly");
+  await expect(childRow).toContainText("Direct · this scope only");
   await expect(childRow).not.toContainText(`Inherited from ${scope}`);
   await page
     .getByRole("button", { name: "Edit connection", exact: true })

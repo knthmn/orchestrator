@@ -2,6 +2,8 @@ import * as z from "zod";
 
 import {
   ConfigProblem,
+  IntegrationAccessPreviewInput,
+  IntegrationAccessPreview,
   RecentIntegrationAccountsInput,
   RecentIntegrationAccountsDto,
   ExternalIdentityDto,
@@ -69,6 +71,16 @@ export const integrationsRouter = {
         configFields: kind.config?.fields ?? [],
       })),
     })),
+  previewAccess: credentialProcedure
+    .errors(editErrors)
+    .input(IntegrationAccessPreviewInput)
+    .output(IntegrationAccessPreview)
+    .handler(async ({ context, input, errors }) =>
+      unwrapOrThrowORPC(
+        await context.cradle.integrations.previewAccess(input),
+        errors,
+      ),
+    ),
   create: credentialProcedure
     .errors(editErrors)
     .input(IntegrationCreateInput)

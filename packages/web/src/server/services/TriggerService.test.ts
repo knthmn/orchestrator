@@ -1174,6 +1174,76 @@ describe("TriggerService", () => {
   });
 
   describe("scopes", () => {
+    it("pins existing signing grants by ID and rechecks their reach on every dry run", async () => {
+      const { secrets, scopes } = getContainer().cradle;
+      const triggers = service();
+      const team = await newScope("Team");
+      const child = (
+        await scopes.create({ name: "Child", parentId: team.id })
+      )._unsafeUnwrap();
+      const agent = await newAgent("Worker", false, child.id);
+      const inherited = (
+        await secrets.create({
+          key: "signing",
+          description: "",
+          agentIds: [],
+          includeChildScopes: true,
+        })
+      )._unsafeUnwrap();
+      await secrets.setValue(inherited.id, "test-parent");
+      const webhook = {
+        purpose: "",
+        maxBodyBytes: 1024,
+        maxRequestsPerHour: 10,
+        signingSecret: { type: "existing" as const, key: "signing" },
+      };
+      const config = input({
+        scopeId: child.id,
+        targetIds: [agent.id],
+        kind: "webhook",
+        schedule: null,
+        webhook,
+        message: null,
+        handler: `function handle(e,t){return {messages:[{text: typeof t.signingSecret === 'string' ? 'signed' : 'unsigned'}]};}`,
+      });
+      const hook = (await triggers.create(config, user))._unsafeUnwrap();
+      const local = (
+        await secrets.create({
+          scopeId: team.id,
+          key: "signing",
+          description: "",
+          agentIds: [],
+        })
+      )._unsafeUnwrap();
+      await secrets.setValue(local.id, "test-child");
+      expect(
+        (
+          await triggers.create({ ...config, name: "other" }, user)
+        )._unsafeUnwrapErr().type,
+      ).toBe("SECRET_NOT_FOUND");
+      expect(
+        (await triggers.update(hook.id, { secretKeys: ["signing"] })).isOk(),
+      ).toBe(true);
+      expect((await secrets.resolveForTrigger(hook.id)).signingSecret).toBe(
+        "test-parent",
+      );
+      expect((await triggers.dryRun(hook)).messages[0]?.text).toBe("signed");
+      const change = { secretId: inherited.id, includeChildScopes: false };
+      const preview = (await secrets.previewReach(change))._unsafeUnwrap();
+      expect(preview.lostTriggers.map((t) => t.id)).toEqual([hook.id]);
+      (
+        await secrets.update(
+          inherited.id,
+          { ...change, previewToken: preview.previewToken },
+          { userId: "tester", name: "Operator" },
+        )
+      )._unsafeUnwrap();
+      expect(
+        (await triggers.get(hook.id))._unsafeUnwrap().webhook?.signingSecretSet,
+      ).toBe(false);
+      expect((await triggers.dryRun(hook)).messages[0]?.text).toBe("unsigned");
+    });
+
     it("targets only agents in its scope and uses the nearest secrets", async () => {
       const { secrets } = getContainer().cradle;
       const triggers = service();

@@ -3,17 +3,21 @@ import type { ScopeNode } from "@/lib/scopeTree";
 
 export function commandGrantSources(
   tree: ScopeNode[],
-  direct: ReadonlySet<string>,
+  grants: readonly { scopeId: string; includeDescendants: boolean }[],
 ) {
-  const inherited = new Map<string, readonly ScopeDto[]>();
+  const direct = new Map(grants.map((grant) => [grant.scopeId, grant]));
+  const sources = new Map<string, readonly ScopeDto[]>();
+  const inheritable = new Map<string, readonly ScopeDto[]>();
   for (const { scope } of tree) {
-    const sources = scope.parentId ? (inherited.get(scope.parentId) ?? []) : [];
-    inherited.set(
-      scope.id,
-      direct.has(scope.id) ? [scope, ...sources] : sources,
-    );
+    const ancestors = scope.parentId
+      ? (inheritable.get(scope.parentId) ?? [])
+      : [];
+    const grant = direct.get(scope.id);
+    const here = grant ? [scope, ...ancestors] : ancestors;
+    sources.set(scope.id, here);
+    inheritable.set(scope.id, grant?.includeDescendants ? here : ancestors);
   }
-  return inherited;
+  return sources;
 }
 
 export function scopeLineageReader(

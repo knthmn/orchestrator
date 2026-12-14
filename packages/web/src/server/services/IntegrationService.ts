@@ -22,6 +22,8 @@ import type {
   ExternalIdentityDto,
   ExternalIdentityInput,
   ExternalIdentityRef,
+  IntegrationAccessPreviewInput,
+  IntegrationCommandGrant,
   IntegrationConfigHistoryPage,
   IntegrationDto,
   RecentIntegrationAccountsDto,
@@ -39,6 +41,7 @@ import {
   externalIdentityTable,
   integrationConfigChangeTable,
   integrationCommandGrantTable,
+  integrationReachChangeTable,
   integrationObjectTable,
   integrationTable,
 } from "@/server/database/integration.schema";
@@ -80,6 +83,12 @@ import {
 } from "@/server/triggers/handlerSandbox";
 import { publicFetch } from "@/server/triggers/hosts";
 
+import {
+  integrationAccessPreview,
+  lockIntegrationAccess,
+} from "./integrationAccess";
+import { integrationBinding } from "./integrationBinding";
+
 type AuthMode = "token" | "github_app";
 
 type Deps = Pick<
@@ -105,7 +114,9 @@ export type IntegrationInput = {
   authMode?: AuthMode | undefined;
   credentialValue?: string | null | undefined;
   signingSecretValue?: string | null | undefined;
-  commandScopeIds?: string[] | undefined;
+  includeDescendants?: boolean | undefined;
+  commandGrants?: IntegrationCommandGrant[] | undefined;
+  expectedAccessRevision?: string | undefined;
   agentId?: string | null | undefined;
   config?: ConfigInput | undefined;
 };
@@ -133,8 +144,9 @@ type IntegrationChanges = {
   authMode?: AuthMode | undefined;
   credentialValue?: string | null | undefined;
   signingSecretValue?: string | null | undefined;
-  expectedCommandScopeIds?: string[] | undefined;
-  commandScopeIds?: string[] | undefined;
+  includeDescendants?: boolean | undefined;
+  commandGrants?: IntegrationCommandGrant[] | undefined;
+  expectedAccessRevision?: string | undefined;
   config?: ConfigInput | undefined;
 };
 
@@ -198,6 +210,14 @@ export class IntegrationService {
     return row === undefined ? err({ type: "INTEGRATION_NOT_FOUND" }) : ok(row);
   }
 
+  async previewAccess(input: IntegrationAccessPreviewInput) {
+    if (!this.kind(input.kind)) return err({ type: "UNKNOWN_KIND" } as const);
+    return this.deps.database.transaction(
+      (tx) => integrationAccessPreview(tx, input),
+      { isolationLevel: "repeatable read", accessMode: "read only" },
+    );
+  }
+
   async create(
     input: IntegrationInput,
     person?: Person,
@@ -248,7 +268,28 @@ export class IntegrationService {
     );
     if (config.isErr()) return err(config.error);
     try {
-      await this.deps.database.transaction(async (tx) => {
+      const created = await this.deps.database.transaction(async (tx) => {
+        if (
+          input.expectedAccessRevision !== undefined ||
+          (person && !agentId)
+        ) {
+          await lockIntegrationAccess(tx);
+          const preview = await integrationAccessPreview(tx, {
+            scopeId: scope.id,
+            kind: input.kind,
+            includeDescendants: input.includeDescendants ?? false,
+            commandGrants: input.commandGrants ?? [],
+          });
+          if (preview.isErr()) return err(preview.error);
+          if (
+            (input.expectedAccessRevision !== undefined ||
+              preview.value.displacedAccess.length ||
+              input.includeDescendants ||
+              input.commandGrants?.length) &&
+            preview.value.revision !== input.expectedAccessRevision
+          )
+            return err({ type: "INTEGRATION_CHANGED" } as const);
+        }
         await tx.insert(integrationTable).values({
           id,
           scopeId: scope.id,
@@ -258,9 +299,18 @@ export class IntegrationService {
           authMode,
           credentialCiphertext,
           signingCiphertext,
+          includeDescendants: input.includeDescendants ?? false,
           config: config.value,
         });
-        await this.#setCommandGrants(tx, id, input.commandScopeIds ?? []);
+        await this.#setCommandGrants(tx, id, input.commandGrants ?? []);
+        if (person)
+          await tx.insert(integrationReachChangeTable).values({
+            integrationId: id,
+            actorId: person.id,
+            actorName: person.name,
+            includeDescendants: input.includeDescendants ?? false,
+            commandGrants: input.commandGrants ?? [],
+          });
         const changes = configChanges(
           id,
           kind,
@@ -270,7 +320,9 @@ export class IntegrationService {
         );
         if (changes.length > 0)
           await tx.insert(integrationConfigChangeTable).values(changes);
+        return ok(undefined);
       });
+      if (created.isErr()) return err(created.error);
     } catch (error) {
       if (violatedConstraint(error, "23505") !== undefined) {
         return err({ type: "INTEGRATION_EXISTS" });
@@ -295,8 +347,13 @@ export class IntegrationService {
         return err({ type: "SCOPE_NOT_FOUND" });
       }
     }
-    if (input.commandScopeIds?.length)
-      this.#auditGrants(id, person?.id, input.commandScopeIds);
+    this.#auditAccess(
+      id,
+      person?.id,
+      scope.id,
+      input.includeDescendants ?? false,
+      input.commandGrants ?? [],
+    );
     await this.#reconfigure(scope.id, agentId);
     return this.get(id);
   }
@@ -418,6 +475,7 @@ export class IntegrationService {
       const integration = rows.find((row) => row.scopeId === scopeId);
       if (integration === undefined) continue;
       if (scopeId === scope.id) return ok({ integration, kind });
+      if (!integration.includeDescendants) break;
       return err({
         type: "INHERITED_INTEGRATION",
         scope: scopes.find((row) => row.id === scopeId)?.slug ?? scopeId,
@@ -492,29 +550,35 @@ export class IntegrationService {
             .for("share");
           if (manager === undefined) return err({ type: "SETTINGS_FORBIDDEN" });
         }
-        if (changes.commandScopeIds !== undefined) {
-          const [locked] = await tx
-            .select({ id: integrationTable.id })
-            .from(integrationTable)
-            .where(eq(integrationTable.id, id))
-            .for("update");
-          if (!locked) return err({ type: "INTEGRATION_NOT_FOUND" });
-          const current = await tx
-            .select({ scopeId: integrationCommandGrantTable.scopeId })
-            .from(integrationCommandGrantTable)
-            .where(eq(integrationCommandGrantTable.integrationId, id));
+        if (
+          changes.includeDescendants !== undefined ||
+          changes.commandGrants !== undefined
+        ) {
           if (
-            !changes.expectedCommandScopeIds ||
-            !isDeepStrictEqual(
-              [...new Set(changes.expectedCommandScopeIds)].toSorted(),
-              current.map((row) => row.scopeId).toSorted(),
-            )
+            authMode !== existing.authMode ||
+            !changes.expectedAccessRevision ||
+            changes.includeDescendants === undefined ||
+            !changes.commandGrants
           )
+            return err({ type: "INTEGRATION_CHANGED" });
+          await lockIntegrationAccess(tx);
+          const preview = await integrationAccessPreview(tx, {
+            integrationId: id,
+            scopeId,
+            kind: existing.kind,
+            includeDescendants: changes.includeDescendants,
+            commandGrants: changes.commandGrants,
+          });
+          if (preview.isErr()) return err(preview.error);
+          if (preview.value.revision !== changes.expectedAccessRevision)
             return err({ type: "INTEGRATION_CHANGED" });
         }
         const [row] = await tx
           .update(integrationTable)
           .set({
+            ...(changes.includeDescendants === undefined
+              ? {}
+              : { includeDescendants: changes.includeDescendants }),
             ...(changes.name === undefined
               ? {}
               : { name: changes.name.trim() }),
@@ -541,15 +605,32 @@ export class IntegrationService {
           )
           .returning();
         if (row === undefined) return err({ type: "INTEGRATION_CHANGED" });
-        if (changes.commandScopeIds !== undefined)
-          await this.#setCommandGrants(tx, id, changes.commandScopeIds);
+        if (changes.commandGrants !== undefined)
+          await this.#setCommandGrants(tx, id, changes.commandGrants);
+        if (changes.commandGrants !== undefined && actor)
+          await tx.insert(integrationReachChangeTable).values({
+            integrationId: id,
+            actorId: actor.id,
+            actorName: actor.name,
+            includeDescendants: row.includeDescendants,
+            commandGrants: changes.commandGrants,
+          });
         if (history.length > 0)
           await tx.insert(integrationConfigChangeTable).values(history);
         return ok(row);
       },
     );
-    if (result.isOk() && changes.commandScopeIds !== undefined)
-      this.#auditGrants(id, actor?.id, changes.commandScopeIds);
+    if (result.isOk() && changes.commandGrants !== undefined) {
+      this.#auditAccess(
+        id,
+        actor?.id,
+        scopeId,
+        result.value.includeDescendants,
+        changes.commandGrants,
+      );
+      if (result.value.includeDescendants !== existing.includeDescendants)
+        await this.#reconfigure(scopeId, existing.agentId);
+    }
     return result;
   }
 
@@ -1378,6 +1459,7 @@ export class IntegrationService {
           name: integrationTable.name,
           kind: integrationTable.kind,
           scopeId: integrationTable.scopeId,
+          includeDescendants: integrationTable.includeDescendants,
           authMode: integrationTable.authMode,
           config: integrationTable.config,
           createdAt: integrationTable.createdAt,
@@ -1387,9 +1469,9 @@ export class IntegrationService {
           credentialSet: sql<boolean>`${integrationTable.credentialCiphertext} is not null`,
           signingSet: sql<boolean>`${integrationTable.signingCiphertext} is not null`,
         },
-        commandScopeIds: sql<
-          string[]
-        >`array(select ${integrationCommandGrantTable.scopeId} from ${integrationCommandGrantTable} where ${integrationCommandGrantTable.integrationId} = ${integrationTable.id} order by ${integrationCommandGrantTable.scopeId})`,
+        commandGrants: sql<
+          IntegrationCommandGrant[]
+        >`coalesce((select jsonb_agg(jsonb_build_object('scopeId', ${integrationCommandGrantTable.scopeId}, 'includeDescendants', ${integrationCommandGrantTable.includeDescendants}) order by ${integrationCommandGrantTable.scopeId}) from ${integrationCommandGrantTable} where ${integrationCommandGrantTable.integrationId} = ${integrationTable.id}), '[]'::jsonb)`,
         hasConfigChanges: sql<boolean>`${exists(
           this.deps.database
             .select({ id: integrationConfigChangeTable.id })
@@ -1450,7 +1532,8 @@ export class IntegrationService {
         agent,
         name: integration.name,
         authMode: integration.authMode,
-        commandScopeIds: row.commandScopeIds,
+        includeDescendants: integration.includeDescendants,
+        commandGrants: row.commandGrants,
         credential: { valueSet: integration.credentialSet },
         credentialDescription: kind?.credential.description ?? "",
         signingSecret: kind?.signingSecret
@@ -1510,34 +1593,22 @@ export class IntegrationService {
 
   async #resolveAll(agent: Pick<AgentRow, "id" | "scopeId">) {
     const chain = ancestorIds(await this.deps.scopes.list(), agent.scopeId);
-    const [own, inherited] = await Promise.all([
-      this.deps.database
-        .select()
-        .from(integrationTable)
-        .where(
-          and(
-            eq(integrationTable.agentId, agent.id),
-            inArray(integrationTable.scopeId, chain),
-          ),
-        ),
-      this.deps.database
-        .select()
-        .from(integrationTable)
-        .where(
-          and(
+    const rows = await this.deps.database
+      .select()
+      .from(integrationTable)
+      .where(
+        and(
+          inArray(integrationTable.scopeId, chain),
+          or(
             isNull(integrationTable.agentId),
-            inArray(integrationTable.scopeId, chain),
+            eq(integrationTable.agentId, agent.id),
           ),
         ),
-    ]);
+      );
     const resolved = new Map<string, IntegrationRow>();
-    for (const row of own) resolved.set(row.kind, row);
-    for (const scopeId of chain) {
-      for (const row of inherited) {
-        if (row.scopeId === scopeId && !resolved.has(row.kind)) {
-          resolved.set(row.kind, row);
-        }
-      }
+    for (const [kind, bindings] of Map.groupBy(rows, (row) => row.kind)) {
+      const { effective } = integrationBinding(bindings)(chain, agent.id);
+      if (effective) resolved.set(kind, effective);
     }
     return { resolved, ancestors: chain };
   }
@@ -1558,11 +1629,7 @@ export class IntegrationService {
           inArray(integrationTable.scopeId, chain),
         ),
       );
-    for (const id of chain) {
-      const row = rows.find((item) => item.scopeId === id);
-      if (row !== undefined) return row;
-    }
-    return undefined;
+    return integrationBinding(rows)(chain).effective;
   }
 
   async #ownerOf(
@@ -1722,6 +1789,12 @@ export class IntegrationService {
       type: "CONFIG_INVALID",
       data: { message },
     });
+    if (
+      changes.commandGrants &&
+      new Set(changes.commandGrants.map((grant) => grant.scopeId)).size !==
+        changes.commandGrants.length
+    )
+      return invalid("Each command grant must have a distinct source scope.");
     if (authMode === "github_app" && kind.credential.minted !== "github_app")
       return invalid(
         "GitHub App authentication is not supported by this service.",
@@ -1738,14 +1811,14 @@ export class IntegrationService {
     if (changes.signingSecretValue && !kind.signingSecret)
       return invalid("This service does not use a webhook signing secret.");
     if (
-      changes.commandScopeIds?.length &&
+      changes.commandGrants?.length &&
       kind.kind !== "github" &&
       kind.kind !== "notion"
     )
       return invalid("Command access is not supported by this service.");
     if (
-      changes.commandScopeIds?.some(
-        (id) =>
+      changes.commandGrants?.some(
+        ({ scopeId: id }) =>
           !scopes.some((s) => s.id === id) ||
           !isWithin(scopes, id, ownerScopeId),
       )
@@ -1769,27 +1842,34 @@ export class IntegrationService {
   async #setCommandGrants(
     tx: Transaction,
     integrationId: string,
-    scopeIds: string[],
+    grants: IntegrationCommandGrant[],
   ) {
     await tx
       .delete(integrationCommandGrantTable)
       .where(eq(integrationCommandGrantTable.integrationId, integrationId));
-    if (scopeIds.length > 0)
+    if (grants.length > 0)
       await tx
         .insert(integrationCommandGrantTable)
-        .values(
-          [...new Set(scopeIds)].map((scopeId) => ({ integrationId, scopeId })),
-        );
+        .values(grants.map((grant) => ({ integrationId, ...grant })));
   }
 
-  #auditGrants(
+  #auditAccess(
     integrationId: string,
     actorId: string | undefined,
-    commandScopeIds: string[],
+    sourceScopeId: string,
+    includeDescendants: boolean,
+    commandGrants: IntegrationCommandGrant[],
   ) {
     this.deps.logger.info(
-      { integrationId, actorId, commandScopeIds },
-      "Updated integration command grants",
+      {
+        integrationId,
+        actorId,
+        sourceScopeId,
+        includeDescendants,
+        commandGrants,
+        changedAt: new Date(),
+      },
+      "Updated integration access",
     );
   }
 

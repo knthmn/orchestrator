@@ -33,10 +33,11 @@ function secretMoveLosses(
   agents: AgentDto[],
   triggers: TriggerDto[],
 ): { agents: AgentDto[]; triggers: TriggerDto[]; passedOn: number } {
+  const eligible = (recipientScopeId: string) =>
+    recipientScopeId === scopeId ||
+    (secret.includeChildScopes && isWithin(scopes, recipientScopeId, scopeId));
   const outside = agents.filter(
-    (agent) =>
-      secret.agentIds.includes(agent.id) &&
-      !isWithin(scopes, agent.scopeId, scopeId),
+    (agent) => secret.agentIds.includes(agent.id) && !eligible(agent.scopeId),
   );
   const lost = new Set(
     cascadingGrants(
@@ -60,12 +61,12 @@ function secretMoveLosses(
     agents: agents.filter(
       (agent) =>
         secret.agentIds.includes(agent.id) &&
-        (!isWithin(scopes, agent.scopeId, scopeId) || removed.has(agent.id)),
+        (!eligible(agent.scopeId) || removed.has(agent.id)),
     ),
     triggers: triggers.filter(
       (trigger) =>
         secret.triggerNames.includes(trigger.name) &&
-        !isWithin(scopes, trigger.scopeId, scopeId),
+        !eligible(trigger.scopeId),
     ),
   };
 }
@@ -121,10 +122,17 @@ export function MoveSecretDialog({
         <DialogHeader>
           <DialogTitle>{t`Move ${key}`}</DialogTitle>
           <DialogDescription>
-            <Trans>
-              Agents in the new scope and below it can be granted the secret.
-              Grants outside it are removed.
-            </Trans>
+            {secret.includeChildScopes ? (
+              <Trans>
+                Agents and triggers in the new scope and below it can be granted
+                the secret. Grants outside it are removed.
+              </Trans>
+            ) : (
+              <Trans>
+                Only agents and triggers in the new scope can be granted the
+                secret. Grants outside it are removed.
+              </Trans>
+            )}
           </DialogDescription>
         </DialogHeader>
         <form

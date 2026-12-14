@@ -24,6 +24,7 @@ import {
 export function FormDialog({
   title,
   submitLabel,
+  submitDisabled,
   onSubmit,
   onClose,
   isPending,
@@ -32,6 +33,7 @@ export function FormDialog({
 }: {
   title: ReactNode;
   submitLabel: ReactNode;
+  submitDisabled?: boolean;
   onSubmit: () => void;
   onClose: () => void;
   isPending?: boolean;
@@ -51,7 +53,7 @@ export function FormDialog({
           className="flex min-h-0 flex-col gap-5"
           onSubmit={(event) => {
             event.preventDefault();
-            if (isPending !== true) onSubmit();
+            if (!submitDisabled && isPending !== true) onSubmit();
           }}
         >
           <DialogHeader>
@@ -69,7 +71,11 @@ export function FormDialog({
             <DialogClose render={<Button type="button" variant="outline" />}>
               <Trans>Cancel</Trans>
             </DialogClose>
-            <Button type="submit" isPending={isPending === true}>
+            <Button
+              type="submit"
+              disabled={submitDisabled}
+              isPending={isPending === true}
+            >
               {submitLabel}
             </Button>
           </DialogFooter>

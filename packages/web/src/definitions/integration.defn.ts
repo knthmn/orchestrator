@@ -99,14 +99,83 @@ export const ConfigInput = z.record(
 );
 export type ConfigInput = z.infer<typeof ConfigInput>;
 
+const IntegrationAuthMode = z.enum(["token", "github_app"]);
+
+export const IntegrationCommandGrant = z.object({
+  scopeId: ScopeId,
+  includeDescendants: z.boolean(),
+});
+export type IntegrationCommandGrant = z.infer<typeof IntegrationCommandGrant>;
+
+const IntegrationCommandGrantInput = IntegrationCommandGrant.extend({
+  includeDescendants: z.boolean().default(false),
+});
+
+export const IntegrationAccessPreviewInput = z.object({
+  integrationId: z.uuid().optional(),
+  expectedAccess: z
+    .object({
+      authMode: IntegrationAuthMode,
+      includeDescendants: z.boolean(),
+      commandGrants: z.array(IntegrationCommandGrant).max(1000),
+    })
+    .optional(),
+  scopeId: ScopeId,
+  kind: z.string(),
+  includeDescendants: z.boolean(),
+  commandGrants: z.array(IntegrationCommandGrantInput).max(1000),
+});
+export type IntegrationAccessPreviewInput = z.infer<
+  typeof IntegrationAccessPreviewInput
+>;
+
+export const IntegrationAccessPreview = z.object({
+  revision: z.string(),
+  gainedScopeIds: z.array(ScopeId),
+  lostScopeIds: z.array(ScopeId),
+  commandGainedScopeIds: z.array(ScopeId),
+  commandLostScopeIds: z.array(ScopeId),
+  commandRetainedScopeIds: z.array(ScopeId),
+  shadowedScopeIds: z.array(ScopeId),
+  blockedScopeIds: z.array(ScopeId),
+  displacedAccess: z.array(
+    z.object({
+      scopeId: ScopeId,
+      agentId: z.uuid().nullable(),
+      agentName: z.string().nullable(),
+      previous: z.object({
+        id: z.uuid(),
+        name: z.string(),
+        command: z.boolean(),
+      }),
+      replacement: z
+        .object({ name: z.string(), command: z.boolean() })
+        .nullable(),
+    }),
+  ),
+  agents: z.array(
+    z.object({
+      id: z.uuid(),
+      name: z.string(),
+      scopeId: ScopeId,
+      nativeBefore: z.boolean(),
+      nativeAfter: z.boolean(),
+      commandBefore: z.boolean(),
+      commandAfter: z.boolean(),
+    }),
+  ),
+});
+export type IntegrationAccessPreview = z.infer<typeof IntegrationAccessPreview>;
+
 export const IntegrationDto = z.object({
   id: z.string(),
   scopeId: z.string(),
   kind: z.string(),
   kindName: z.string(),
   name: Field,
-  authMode: z.enum(["token", "github_app"]),
-  commandScopeIds: z.array(ScopeId),
+  authMode: IntegrationAuthMode,
+  includeDescendants: z.boolean(),
+  commandGrants: z.array(IntegrationCommandGrant),
   agent: z.object({ id: z.string(), name: z.string() }).nullable(),
   credential: z.object({ valueSet: z.boolean() }).nullable(),
   credentialDescription: z.string(),
@@ -192,13 +261,15 @@ export const IntegrationRef = z.object({ integrationId: z.uuid() });
 
 const connectionFields = {
   name: Field.optional(),
-  authMode: z.enum(["token", "github_app"]).optional(),
-  commandScopeIds: z.array(ScopeId).max(1000).optional(),
+  authMode: IntegrationAuthMode.optional(),
+  includeDescendants: z.boolean().optional(),
+  commandGrants: z.array(IntegrationCommandGrantInput).max(1000).optional(),
+  expectedAccessRevision: z.string().length(64).optional(),
   credentialValue: z.string().trim().min(1).max(32768).nullable().optional(),
   signingSecretValue: z.string().trim().min(1).max(8192).nullable().optional(),
 };
 
-export const IntegrationCreateInput = z.object({
+export const IntegrationCreateInput = z.strictObject({
   scopeId: ScopeId,
   kind: z.string(),
   ...connectionFields,
@@ -219,11 +290,10 @@ export type IntegrationConfigHistoryPage = z.infer<
   typeof IntegrationConfigHistoryPage
 >;
 
-export const IntegrationUpdateInput = z.object({
+export const IntegrationUpdateInput = z.strictObject({
   integrationId: z.uuid(),
   ...connectionFields,
   config: ConfigInput.optional(),
   expectedConfigRevision: z.string().length(64).optional(),
-  expectedCommandScopeIds: z.array(ScopeId).max(1000).optional(),
 });
 export type IntegrationUpdateInput = z.infer<typeof IntegrationUpdateInput>;

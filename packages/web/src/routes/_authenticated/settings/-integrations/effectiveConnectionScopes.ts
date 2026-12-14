@@ -2,7 +2,10 @@ import type { IntegrationDto } from "@/definitions/integration.defn";
 import type { ScopeDto } from "@/definitions/scope.defn";
 import { scopeTree } from "@/lib/scopeTree";
 
-type Connection = Pick<IntegrationDto, "id" | "scopeId" | "kind" | "agent">;
+type Connection = Pick<
+  IntegrationDto,
+  "id" | "scopeId" | "kind" | "agent" | "includeDescendants"
+>;
 
 export function effectiveConnectionScopes<
   T extends Pick<ScopeDto, "id" | "parentId" | "name">,
@@ -22,7 +25,8 @@ export function effectiveConnectionScopes<
     const direct = connections.get(scope.id);
     if (
       direct === integration.id ||
-      (direct === undefined &&
+      (integration.includeDescendants &&
+        direct === undefined &&
         scope.parentId !== null &&
         effective.has(scope.parentId))
     ) {

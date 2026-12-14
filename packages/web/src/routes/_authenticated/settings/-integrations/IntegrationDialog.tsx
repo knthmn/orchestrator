@@ -1,8 +1,9 @@
 import { Trans, useLingui } from "@lingui/react/macro";
 import { isDefinedError } from "@orpc/client";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useId, useRef, useState } from "react";
 
+import { ErrorState, SkeletonRows } from "@/components/page/ListStates";
 import { TextField } from "@/components/page/TextField";
 import { Button } from "@/components/ui/button";
 import {
@@ -25,6 +26,7 @@ import type {
 import type { ScopeDto } from "@/definitions/scope.defn";
 import { client, orpc } from "@/lib/orpc";
 
+import { AccessPreview } from "./AccessPreview";
 import {
   ConfigFields,
   configInput,
@@ -37,6 +39,8 @@ import {
   credentialsFromForm,
   type AuthMode,
 } from "./CredentialFields";
+import { GitHubCommandDisclosure } from "./GitHubCommandDisclosure";
+import { ReachField } from "./ReachField";
 
 export function IntegrationDialog({
   integration,
@@ -64,6 +68,15 @@ export function IntegrationDialog({
   const [kindName, setKindName] = useState(
     integration?.kind ?? kinds[0]?.kind ?? "",
   );
+  const [includeDescendants, setIncludeDescendants] = useState(false);
+  const preview = useQuery({
+    ...orpc.integrations.previewAccess.queryOptions({
+      input: { scopeId, kind: kindName, includeDescendants, commandGrants: [] },
+    }),
+    enabled: integration === undefined && kindName !== "" && scopeId !== "",
+    refetchOnWindowFocus: false,
+    retry: false,
+  });
   const [name, setName] = useState(integration?.name ?? "");
   const [removeCredential, setRemoveCredential] = useState(false);
   const [mode, setMode] = useState<AuthMode>(
@@ -166,7 +179,11 @@ export function IntegrationDialog({
       ? { config: configInput(configFields, config) }
       : {};
     if (integration === undefined) {
+      if (!preview.isSuccess || preview.isFetching) return;
       create.mutate({
+        includeDescendants,
+        commandGrants: [],
+        expectedAccessRevision: preview.data.revision,
         scopeId,
         kind: kindName,
         name: name.trim(),
@@ -263,6 +280,37 @@ export function IntegrationDialog({
                   />
                 </Field>
               ) : null}
+              {integration === undefined && (
+                <>
+                  <ReachField
+                    native
+                    value={includeDescendants}
+                    onChange={setIncludeDescendants}
+                  />
+                  {preview.isError ? (
+                    <ErrorState
+                      message={
+                        isDefinedError(preview.error) &&
+                        preview.error.code === "INTEGRATION_EXISTS"
+                          ? t`This scope already has a ${serviceName} integration.`
+                          : t`Access changes could not be loaded.`
+                      }
+                      onRetry={() => void preview.refetch()}
+                      isRetrying={preview.isFetching}
+                    />
+                  ) : !preview.data || preview.isFetching ? (
+                    <SkeletonRows label={t`Loading access changes`} />
+                  ) : (
+                    <AccessPreview
+                      draftName={name}
+                      data={preview.data}
+                      native
+                      scopes={scopes}
+                      grants={[]}
+                    />
+                  )}
+                </>
+              )}
               {kindName === "github" && (
                 <Field className="gap-1.5">
                   <FieldLabel htmlFor={ids.mode}>
@@ -283,6 +331,20 @@ export function IntegrationDialog({
                   />
                 </Field>
               )}
+              {kindName === "github" && integration === undefined && (
+                <p className="text-sm text-muted-foreground">
+                  <Trans>
+                    Native tools do not grant gh or Git command access.
+                  </Trans>
+                </p>
+              )}
+              {kindName === "github" &&
+                integration &&
+                mode !== integration.authMode && (
+                  <p className="text-sm text-muted-foreground">
+                    <GitHubCommandDisclosure mode={mode} />
+                  </p>
+                )}
               <CredentialFields
                 key={`${kindName}:${mode}`}
                 kind={kindName}
@@ -334,6 +396,10 @@ export function IntegrationDialog({
           <Button
             type="submit"
             form="integration-form"
+            disabled={
+              integration === undefined &&
+              (!preview.isSuccess || preview.isFetching)
+            }
             isPending={save.isPending}
           >
             {integration === undefined ? (

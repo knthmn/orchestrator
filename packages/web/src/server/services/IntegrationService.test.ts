@@ -147,9 +147,19 @@ describe("IntegrationService", () => {
     return cradle;
   }
 
-  async function secret(cradle: Cradle, key: string, value: string) {
+  async function secret(
+    cradle: Cradle,
+    key: string,
+    value: string,
+    includeChildScopes = false,
+  ) {
     const created = (
-      await cradle.secrets.create({ key, description: key, agentIds: [] })
+      await cradle.secrets.create({
+        key,
+        description: key,
+        agentIds: [],
+        includeChildScopes,
+      })
     )._unsafeUnwrap();
     await cradle.secrets.setValue(created.id, value);
     return created;
@@ -234,7 +244,11 @@ describe("IntegrationService", () => {
     const cradle = newProcess();
     const { root, team, lead } = await setup(cradle);
     const integration = (
-      await cradle.integrations.create({ scopeId: root.id, kind: "fake" })
+      await cradle.integrations.create({
+        scopeId: root.id,
+        includeDescendants: true,
+        kind: "fake",
+      })
     )._unsafeUnwrap();
     const other = (
       await cradle.integrations.create({ scopeId: team.id, kind: "fake" })
@@ -242,6 +256,7 @@ describe("IntegrationService", () => {
     const override = (
       await cradle.integrations.create({
         scopeId: root.id,
+        includeDescendants: true,
         kind: "fake",
         agentId: lead.id,
       })
@@ -335,7 +350,11 @@ describe("IntegrationService", () => {
       )._unsafeUnwrapErr(),
     ).toEqual({ type: "SETTINGS_FORBIDDEN" });
     const rootIntegration = (
-      await integrations.create({ scopeId: root.id, kind: "fake" })
+      await integrations.create({
+        scopeId: root.id,
+        includeDescendants: true,
+        kind: "fake",
+      })
     )._unsafeUnwrap();
     const override = (
       await integrations.create({
@@ -540,11 +559,16 @@ describe("IntegrationService", () => {
     const { root } = await setup(cradle);
     const { integrations, database } = cradle;
     const integration = (
-      await integrations.create({ scopeId: root.id, kind: "fake" })
+      await integrations.create({
+        scopeId: root.id,
+        includeDescendants: true,
+        kind: "fake",
+      })
     )._unsafeUnwrap();
     const other = (
       await integrations.create({
         scopeId: root.id,
+        includeDescendants: true,
         kind: "fake",
         agentId: (await rootDefaultAgent(cradle)).id,
       })
@@ -601,6 +625,7 @@ describe("IntegrationService", () => {
     const integration = (
       await cradle.integrations.create({
         scopeId: root.id,
+        includeDescendants: true,
         kind: "fake",
         credentialValue: "org-token",
       })
@@ -639,7 +664,11 @@ describe("IntegrationService", () => {
       await cradle.agents.setManagesScope(lead.id, true)
     )._unsafeUnwrap();
     const integration = (
-      await cradle.integrations.create({ scopeId: root.id, kind: "notion" })
+      await cradle.integrations.create({
+        scopeId: root.id,
+        includeDescendants: true,
+        kind: "notion",
+      })
     )._unsafeUnwrap();
     const config = {
       parentRelations: [
@@ -668,7 +697,11 @@ describe("IntegrationService", () => {
 
     expect(
       (
-        await cradle.integrations.create({ scopeId: root.id, kind: "nope" })
+        await cradle.integrations.create({
+          scopeId: root.id,
+          includeDescendants: true,
+          kind: "nope",
+        })
       )._unsafeUnwrapErr(),
     ).toEqual({ type: "UNKNOWN_KIND" });
     expect(
@@ -683,13 +716,18 @@ describe("IntegrationService", () => {
     const org = (
       await cradle.integrations.create({
         scopeId: root.id,
+        includeDescendants: true,
         kind: "fake",
         credentialValue: "org-token",
       })
     )._unsafeUnwrap();
     expect(
       (
-        await cradle.integrations.create({ scopeId: root.id, kind: "fake" })
+        await cradle.integrations.create({
+          scopeId: root.id,
+          includeDescendants: true,
+          kind: "fake",
+        })
       )._unsafeUnwrapErr(),
     ).toEqual({ type: "INTEGRATION_EXISTS" });
     expect((await cradle.integrations.resolve(dev, "fake"))?.id).toBe(org.id);
@@ -702,6 +740,15 @@ describe("IntegrationService", () => {
     );
     expect((await cradle.integrations.resolve(lead, "fake"))?.id).toBe(org.id);
 
+    const leaf = (
+      await cradle.scopes.create({ parentId: team.id, name: "Leaf" })
+    )._unsafeUnwrap();
+    const leafAgent = { id: dev.id, scopeId: leaf.id };
+    expect(teamRow.includeDescendants).toBe(false);
+    expect(
+      await cradle.integrations.resolve(leafAgent, "fake"),
+    ).toBeUndefined();
+    expect(await cradle.integrations.kindsFor(leafAgent)).not.toContain("fake");
     const own = (
       await cradle.integrations.create({
         scopeId: team.id,
@@ -747,6 +794,7 @@ describe("IntegrationService", () => {
     const integration = (
       await cradle.integrations.create({
         scopeId: root.id,
+        includeDescendants: true,
         kind: "fake",
         name: "shared-name",
         credentialValue: "connection-only-token",
@@ -790,6 +838,7 @@ describe("IntegrationService", () => {
     const connection = (
       await cradle.integrations.create({
         scopeId: root.id,
+        includeDescendants: true,
         kind: "notion",
         credentialValue: "synthetic-notion-upload-token",
       })
@@ -831,6 +880,7 @@ describe("IntegrationService", () => {
     const integration = (
       await cradle.integrations.create({
         scopeId: root.id,
+        includeDescendants: true,
         kind: "fake",
         credentialValue: "org-token",
       })
@@ -866,11 +916,12 @@ describe("IntegrationService", () => {
   it("records a signing secret sent by the service once", async () => {
     const cradle = newProcess();
     const { root, team, dev } = await setup(cradle);
-    const raw = await secret(cradle, "fake-signing", "raw-signing");
+    const raw = await secret(cradle, "fake-signing", "raw-signing", true);
     (await cradle.secrets.grant(raw.id, dev.id))._unsafeUnwrap();
     const integration = (
       await cradle.integrations.create({
         scopeId: root.id,
+        includeDescendants: true,
         kind: "fake",
         name: "fake-signing",
         credentialValue: "org-token",
@@ -961,7 +1012,11 @@ describe("IntegrationService", () => {
     const cradle = newProcess();
     const { root } = await setup(cradle);
     const row = (
-      await cradle.integrations.create({ scopeId: root.id, kind: "fake" })
+      await cradle.integrations.create({
+        scopeId: root.id,
+        includeDescendants: true,
+        kind: "fake",
+      })
     )._unsafeUnwrap();
     const values = ["first-delivery-value", "second-delivery-value"];
     const results = await Promise.all(
@@ -982,6 +1037,7 @@ describe("IntegrationService", () => {
     const integration = (
       await cradle.integrations.create({
         scopeId: root.id,
+        includeDescendants: true,
         kind: "fake",
         credentialValue: "org-token",
       })
@@ -1091,6 +1147,7 @@ describe("IntegrationService", () => {
     const integration = (
       await cradle.integrations.create({
         scopeId: root.id,
+        includeDescendants: true,
         kind: "fake",
         credentialValue: "org-token",
       })
@@ -1239,6 +1296,7 @@ describe("IntegrationService", () => {
     const integration = (
       await cradle.integrations.create({
         scopeId: root.id,
+        includeDescendants: true,
         kind: "github",
         credentialValue: "gh-token",
         signingSecretValue: "hook-secret",
@@ -1384,6 +1442,7 @@ describe("IntegrationService", () => {
     const rootIntegration = (
       await cradle.integrations.create({
         scopeId: root.id,
+        includeDescendants: true,
         kind: "github",
         authMode: options.rootCredential === undefined ? "github_app" : "token",
         credentialValue: options.rootCredential ?? app(1, 111),
@@ -1745,6 +1804,7 @@ describe("IntegrationService", () => {
     const integration = (
       await cradle.integrations.create({
         scopeId: root.id,
+        includeDescendants: true,
         kind: "github",
         credentialValue: "gh-token",
         signingSecretValue: "hook-secret",
@@ -1891,6 +1951,7 @@ describe("IntegrationService", () => {
     const integration = (
       await cradle.integrations.create({
         scopeId: root.id,
+        includeDescendants: true,
         kind: "fake",
         credentialValue: "org-token",
       })
@@ -1953,6 +2014,7 @@ describe("IntegrationService", () => {
     const integration = (
       await cradle.integrations.create({
         scopeId: root.id,
+        includeDescendants: true,
         kind: "fake",
         credentialValue: "org-token",
       })
@@ -2029,6 +2091,7 @@ describe("IntegrationService", () => {
     const integration = (
       await cradle.integrations.create({
         scopeId: root.id,
+        includeDescendants: true,
         kind: "fake",
         credentialValue: "org-token",
       })
@@ -2093,6 +2156,7 @@ describe("IntegrationService", () => {
     (
       await cradle.integrations.create({
         scopeId: root.id,
+        includeDescendants: true,
         kind: "fake",
         credentialValue: "org-token",
       })

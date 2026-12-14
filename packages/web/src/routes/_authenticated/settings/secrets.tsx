@@ -43,6 +43,7 @@ import { getI18n } from "@/lib/lingui";
 import { orpc } from "@/lib/orpc";
 
 import { DeleteSecretDialog } from "./-secrets/DeleteSecretDialog";
+import { EligibilityDialog } from "./-secrets/EligibilityDialog";
 import { filterSecrets } from "./-secrets/filterSecrets";
 import { MoveSecretDialog } from "./-secrets/MoveSecretDialog";
 import { SecretDialog } from "./-secrets/SecretDialog";
@@ -73,7 +74,14 @@ function SecretsBreadcrumb({ render }: BreadcrumbRendererProps) {
 type OpenDialog =
   | { kind: "new" }
   | {
-      kind: "usage" | "edit" | "value" | "move" | "deleteValue" | "delete";
+      kind:
+        | "usage"
+        | "eligibility"
+        | "edit"
+        | "value"
+        | "move"
+        | "deleteValue"
+        | "delete";
       secret: SecretDto;
     }
   | undefined;
@@ -153,7 +161,12 @@ function SecretsPage() {
         actions={
           <Button
             ref={newButtonRef}
-            disabled={agents.data === undefined || scopes.data === undefined}
+            disabled={
+              agents.data === undefined ||
+              scopes.data === undefined ||
+              secrets.data === undefined ||
+              triggers.data === undefined
+            }
             onClick={() => {
               setNotice("");
               setDialog({ kind: "new" });
@@ -292,7 +305,19 @@ function SecretsPage() {
                   sortKey: "scope",
                   className: "w-1/5",
                   cell: (secret) => (
-                    <ScopeLink compact scope={scopeById.get(secret.scopeId)} />
+                    <div>
+                      <ScopeLink
+                        compact
+                        scope={scopeById.get(secret.scopeId)}
+                      />
+                      <p className="text-xs text-muted-foreground">
+                        {secret.includeChildScopes ? (
+                          <Trans>Includes child scopes</Trans>
+                        ) : (
+                          <Trans>This scope only</Trans>
+                        )}
+                      </p>
+                    </div>
                   ),
                 },
                 {
@@ -362,6 +387,19 @@ function SecretsPage() {
         )}
       </div>
 
+      {dialog?.kind === "eligibility" ? (
+        <EligibilityDialog
+          key={dialog.secret.id}
+          secret={dialog.secret}
+          agents={agentList}
+          scopes={scopeList}
+          onClose={close}
+          onSaved={() => {
+            const key = dialog.secret.key;
+            setNotice(t`Saved grant eligibility for ${key}.`);
+          }}
+        />
+      ) : null}
       {dialog?.kind === "usage" ? (
         <SecretUsageDialog
           secret={dialog.secret}
@@ -375,6 +413,8 @@ function SecretsPage() {
         <SecretDialog
           agents={agentList}
           scopes={scopeList}
+          triggers={triggerList}
+          existingSecrets={all}
           defaultScopeId={filterScope?.id}
           onSaved={(key) => {
             setNotice(t`Saved the secret ${key}.`);
@@ -386,6 +426,7 @@ function SecretsPage() {
         <SecretDialog
           key={dialog.secret.id}
           secret={dialog.secret}
+          existingSecrets={all}
           agents={agentList}
           scopes={scopeList}
           onSaved={(key) => {
@@ -450,7 +491,14 @@ function SecretActions({
 }: {
   secret: SecretDto;
   onAction: (
-    kind: "usage" | "edit" | "value" | "move" | "deleteValue" | "delete",
+    kind:
+      | "usage"
+      | "eligibility"
+      | "edit"
+      | "value"
+      | "move"
+      | "deleteValue"
+      | "delete",
   ) => void;
 }) {
   const { t } = useLingui();
@@ -496,6 +544,13 @@ function SecretActions({
           }}
         >
           <Trans>Edit</Trans>
+        </DropdownMenuItem>
+        <DropdownMenuItem
+          onClick={() => {
+            onAction("eligibility");
+          }}
+        >
+          <Trans>Edit grant eligibility</Trans>
         </DropdownMenuItem>
         <DropdownMenuItem
           onClick={() => {

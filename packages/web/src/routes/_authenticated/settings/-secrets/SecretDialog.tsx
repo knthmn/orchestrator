@@ -1,13 +1,17 @@
 import { Plural, Trans, useLingui } from "@lingui/react/macro";
 import { isDefinedError } from "@orpc/client";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { ChevronDownIcon, ChevronRightIcon } from "lucide-react";
-import { useId, useRef, useState } from "react";
+import { useId, useMemo, useRef, useState } from "react";
 
 import { AgentAvatar } from "@/components/agent/AgentAvatar";
 import { TableFooter } from "@/components/page/DataTable";
-import { EmptyState } from "@/components/page/ListStates";
+import {
+  EmptyState,
+  InlineError,
+  SkeletonRows,
+} from "@/components/page/ListStates";
 import { ListSearch, ListToolbar } from "@/components/page/ListToolbar";
 import { ScopeDot } from "@/components/scope/ScopeDot";
 import { ScopeLink } from "@/components/scope/ScopeLink";
@@ -41,19 +45,34 @@ import {
   type SecretDto,
   type SecretGrantDto,
 } from "@/definitions/secret.defn";
+import type { TriggerDto } from "@/definitions/trigger.defn";
 import { orpc } from "@/lib/orpc";
-import { isWithin, scopeOptionLabel, scopeTree } from "@/lib/scopeTree";
+import { scopeOptionLabel, scopeTree } from "@/lib/scopeTree";
 import { cascadingGrants } from "@/lib/secretGrants";
+
+import {
+  draftSecretReach,
+  indexDraftScopes,
+  indexDraftSecrets,
+} from "./draftSecretReach";
+import { EligibilityField } from "./EligibilityField";
+import { NewSecretScopes } from "./NewSecretScopes";
+
+const emptySecrets: SecretDto[] = [];
 
 export function SecretDialog({
   secret,
   defaultScopeId,
+  existingSecrets = emptySecrets,
+  triggers = [],
   agents,
   scopes,
   onSaved,
   onClose,
 }: {
   secret?: SecretDto | undefined;
+  existingSecrets?: SecretDto[];
+  triggers?: TriggerDto[];
   defaultScopeId?: string | undefined;
   agents: AgentDto[];
   scopes: ScopeDto[];
@@ -71,8 +90,54 @@ export function SecretDialog({
       scopes.find((scope) => scope.parentId === null)?.id ??
       "",
   );
-  const allowedAgents = agents.filter((agent) =>
-    isWithin(scopes, agent.scopeId, scopeId),
+  const [includeChildScopes, setIncludeChildScopes] = useState(
+    secret?.includeChildScopes ?? false,
+  );
+  const scopeIndex = useMemo(() => indexDraftScopes(scopes), [scopes]);
+  const secretIndex = useMemo(
+    () => indexDraftSecrets(existingSecrets),
+    [existingSecrets],
+  );
+  const sameKey = secretIndex.get(key.trim());
+  const reach = useMemo(
+    () => draftSecretReach(scopeIndex, sameKey, scopeId, includeChildScopes),
+    [scopeIndex, sameKey, scopeId, includeChildScopes],
+  );
+  const scopeOptions = useMemo(
+    () =>
+      scopeTree(scopes).map((node) => ({
+        value: node.scope.id,
+        label: scopeOptionLabel(node),
+        leading: <ScopeDot color={node.scope.color} />,
+      })),
+    [scopes],
+  );
+  const grantable = new Set(
+    reach
+      .filter((item) => item.eligible && !item.nearer)
+      .map((item) => item.scope.id),
+  );
+  const allowedAgents = agents.filter(
+    (agent) =>
+      grantable.has(agent.scopeId) || secret?.agentIds.includes(agent.id),
+  );
+  const draft = {
+    scopeId,
+    key: key.trim(),
+    includeChildScopes,
+    agentIds: agentIds.filter((id) =>
+      allowedAgents.some((agent) => agent.id === id),
+    ),
+  };
+  const checkDraft =
+    secret === undefined &&
+    scopeId !== "" &&
+    SECRET_KEY_PATTERN.test(draft.key);
+  const createPreview = useQuery(
+    orpc.secrets.previewCreate.queryOptions({
+      input: draft,
+      enabled: checkDraft,
+    }),
   );
   const [showArchived, setShowArchived] = useState(false);
   const [keyInvalid, setKeyInvalid] = useState(false);
@@ -99,6 +164,12 @@ export function SecretDialog({
   );
   const save = secret === undefined ? create : update;
 
+  const stale =
+    create.isError &&
+    isDefinedError(create.error) &&
+    create.error.code === "STALE_PREVIEW";
+  const previewReady =
+    createPreview.isSuccess && !createPreview.isFetching && !stale;
   const keyTaken =
     save.isError &&
     isDefinedError(save.error) &&
@@ -113,7 +184,7 @@ export function SecretDialog({
     ? t`Enter a description of at most ${maxDescription} characters.`
     : undefined;
   const otherError =
-    save.isError && !keyTaken
+    save.isError && !keyTaken && !stale
       ? t`The secret could not be saved. Try again.`
       : undefined;
 
@@ -126,13 +197,11 @@ export function SecretDialog({
     setDescriptionInvalid(badDescription);
     if (badKey || badDescription) return;
     if (secret === undefined) {
+      if (!previewReady) return;
       create.mutate({
-        scopeId,
-        key: trimmedKey,
+        ...draft,
+        previewToken: createPreview.data.previewToken,
         description: trimmedDescription,
-        agentIds: agentIds.filter((id) =>
-          allowedAgents.some((agent) => agent.id === id),
-        ),
       });
     } else {
       update.mutate({
@@ -195,13 +264,10 @@ export function SecretDialog({
                 <OptionSelect
                   id={ids.scope}
                   value={scopeId}
-                  options={scopeTree(scopes).map((node) => ({
-                    value: node.scope.id,
-                    label: scopeOptionLabel(node),
-                    leading: <ScopeDot color={node.scope.color} />,
-                  }))}
+                  options={scopeOptions}
                   onValueChange={(value) => {
                     setScopeId(value);
+                    setAgentIds([]);
                     save.reset();
                   }}
                 />
@@ -268,14 +334,63 @@ export function SecretDialog({
                 </FieldError>
               )}
             </Field>
+            {secret === undefined ? (
+              <EligibilityField
+                includeChildren={includeChildScopes}
+                onChange={(next) => {
+                  setIncludeChildScopes(next);
+                  if (!next)
+                    setAgentIds((ids) =>
+                      ids.filter((id) =>
+                        agents.some(
+                          (agent) =>
+                            agent.id === id && agent.scopeId === scopeId,
+                        ),
+                      ),
+                    );
+                }}
+              />
+            ) : null}
+            {secret === undefined ? (
+              <NewSecretScopes
+                scopes={scopes}
+                reach={reach}
+                agents={agents}
+                triggers={triggers}
+                selected={draft.agentIds}
+                displaced={createPreview.data?.displacedAgentIds ?? []}
+                includeChildScopes={includeChildScopes}
+              />
+            ) : null}
+            {checkDraft && createPreview.isPending ? (
+              <SkeletonRows label={t`Checking affected recipients`} rows={1} />
+            ) : null}
+            {checkDraft && (createPreview.isError || stale) ? (
+              <InlineError
+                message={
+                  stale
+                    ? t`Access changed. Check the updated preview before saving.`
+                    : t`Grant eligibility could not be checked.`
+                }
+                onRetry={() => {
+                  create.reset();
+                  void createPreview.refetch();
+                }}
+                isRetrying={createPreview.isFetching}
+              />
+            ) : null}
             <FieldSet>
               <FieldLegend variant="label">
                 <Trans>Agents that can use it</Trans>
               </FieldLegend>
               <FieldDescription>
-                <Trans>
-                  Only agents in this scope or below can be selected.
-                </Trans>
+                {includeChildScopes ? (
+                  <Trans>
+                    Only agents in this scope or below can be selected.
+                  </Trans>
+                ) : (
+                  <Trans>Only agents in this scope can be selected.</Trans>
+                )}
               </FieldDescription>
               <MultiAgentPicker
                 agents={allowedAgents.filter(
@@ -326,7 +441,12 @@ export function SecretDialog({
           <Button variant="outline" onClick={onClose}>
             <Trans>Cancel</Trans>
           </Button>
-          <Button type="submit" form="secret-form" isPending={save.isPending}>
+          <Button
+            type="submit"
+            form="secret-form"
+            disabled={checkDraft && !previewReady}
+            isPending={save.isPending}
+          >
             {secret === undefined ? (
               <Trans>Create secret</Trans>
             ) : (

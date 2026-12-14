@@ -18,7 +18,7 @@ Run history shows the result, duration and error; the first failed run opens by 
 - A schedule is a one-off time or a 5-field cron expression with an IANA time zone.
 - A trigger belongs to one **scope**, set at creation and never changed. Agents create triggers in their own scope. The dashboard defaults to the root scope.
 - Targets are agents in the trigger's scope or below.
-- The handler reads the secrets of the trigger's scope and the scopes above it, the nearest one for each key.
+- A handler reads only secrets granted to its trigger. Selecting a key grants the nearest eligible identity without falling back past a nearer local-only secret. An existing trigger grant stays bound to its selected secret: a new secret with the same key does not switch it. Each run checks the grant and the selected secret’s reach again.
 - A generated or recorded signing secret is created in the trigger's scope.
 
 ## Delivery
@@ -65,4 +65,4 @@ Run history shows the result, duration and error; the first failed run opens by 
 - Agents manage the triggers that target them with `create_trigger`, `update_trigger`, `list_triggers`, `delete_trigger`, `test_trigger`, `list_trigger_runs` and `get_trigger_run`.
 - `test_trigger` is a dry run that delivers nothing.
 - A trigger an agent creates targets only that agent.
-- Any agent can set the allowed hosts of its triggers and grant them any secret of the trigger's scope or above, without your approval.
+- Any agent can set the allowed hosts of its triggers and select raw secrets eligible for their scope, without your approval.

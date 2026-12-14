@@ -1,11 +1,15 @@
 import { randomUUID } from "node:crypto";
 
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 
 import { agentTable } from "@/server/database/agent.schema";
 import { userTable } from "@/server/database/auth.schema";
-import { secretAgentTable, secretTable } from "@/server/database/secret.schema";
+import {
+  secretAgentTable,
+  secretReachChangeTable,
+  secretTable,
+} from "@/server/database/secret.schema";
 import { CredentialCipher } from "@/server/models/CredentialCipher";
 import { SecretService } from "@/server/services/SecretService";
 import { useTestDependencies } from "@/server/testUtils";
@@ -69,6 +73,7 @@ describe("SecretService", () => {
       await secrets.create({
         key: "token",
         description: "",
+        includeChildScopes: true,
         agentIds: [manager.id],
       })
     )._unsafeUnwrap();
@@ -105,7 +110,12 @@ describe("SecretService", () => {
       .set({ managesScope: true })
       .where(eq(agentTable.id, manager.id));
     const inherited = (
-      await secrets.create({ key: "token", description: "", agentIds: [] })
+      await secrets.create({
+        includeChildScopes: true,
+        key: "token",
+        description: "",
+        agentIds: [],
+      })
     )._unsafeUnwrap();
     await secrets.create({
       scopeId: project.id,
@@ -150,6 +160,7 @@ describe("SecretService", () => {
       await secrets.create({
         key: "token",
         description: "",
+        includeChildScopes: true,
         agentIds: [manager.id],
       })
     )._unsafeUnwrap();
@@ -172,6 +183,7 @@ describe("SecretService", () => {
       await secrets.create({
         key: "token",
         description: "",
+        includeChildScopes: true,
         agentIds: [manager.id],
       })
     )._unsafeUnwrap();
@@ -237,6 +249,7 @@ describe("SecretService", () => {
         scopeId: child.id,
         key: "token",
         description: "",
+        includeChildScopes: true,
         agentIds: [manager.id],
       })
     )._unsafeUnwrap();
@@ -246,6 +259,7 @@ describe("SecretService", () => {
         scopeId: project.id,
         key: "shared",
         description: "",
+        includeChildScopes: true,
         agentIds: [manager.id],
       })
     )._unsafeUnwrap();
@@ -283,6 +297,7 @@ describe("SecretService", () => {
       await secrets.create({
         key: "token",
         description: "",
+        includeChildScopes: true,
         agentIds: [manager.id],
       })
     )._unsafeUnwrap();
@@ -493,6 +508,369 @@ describe("SecretService", () => {
     );
   });
 
+  it("requires a current preview and removes only the named secret's ineligible grants", async () => {
+    const { secrets, scopes, triggers, database } = getContainer().cradle;
+    const owner = await scopes.root();
+    const build = await newScope("Build");
+    const research = await newScope("Research");
+    const docs = await newScope("Docs", build.id);
+    const local = await newAgent("Local");
+    const worker = await newAgent("Worker", build.id);
+    const reviewer = await newAgent("Reviewer", research.id);
+    const reader = await newAgent("Reader", docs.id);
+    const secret = (
+      await secrets.create({
+        scopeId: owner.id,
+        key: "shared",
+        description: "",
+        agentIds: [local.id, worker.id],
+        includeChildScopes: true,
+      })
+    )._unsafeUnwrap();
+    await secrets.setValue(secret.id, "product-test-value");
+    expect(
+      (
+        await secrets.resolve(reviewer.id, { VALUE: "shared" })
+      )._unsafeUnwrapErr().type,
+    ).toBe("NOT_GRANTED");
+    const other = (
+      await secrets.create({
+        scopeId: research.id,
+        key: "shared",
+        description: "",
+        agentIds: [reviewer.id],
+      })
+    )._unsafeUnwrap();
+    expect(other.includeChildScopes).toBe(false);
+    await secrets.setValue(other.id, "research-test-value");
+    const actor = { userId: "tester", name: "Operator" };
+    const trigger = (
+      await triggers.create(
+        {
+          scopeId: docs.id,
+          name: "docs-job",
+          kind: "schedule",
+          schedule: { type: "cron", cron: "0 9 * * *", timeZone: "UTC" },
+          webhook: null,
+          targetIds: [reader.id],
+          message: null,
+          handler: "function handle() { return { messages: [] }; }",
+          allowedHosts: [],
+          secretKeys: ["shared"],
+        },
+        { type: "user", ...actor },
+      )
+    )._unsafeUnwrap();
+    expect((await secrets.resolveForTrigger(trigger.id)).secrets).toEqual({
+      shared: "product-test-value",
+    });
+    const input = { secretId: secret.id, includeChildScopes: false };
+    const first = (await secrets.previewReach(input))._unsafeUnwrap();
+    expect(first.lostAgentIds).toEqual([worker.id]);
+    expect(first.lostTriggers).toEqual([
+      { id: trigger.id, name: trigger.name, scopeId: docs.id },
+    ]);
+    expect(first.retainedAgentIds).toEqual([local.id]);
+    expect(first.shadowedScopeIds).toContain(research.id);
+    await secrets.grant(secret.id, reader.id);
+    expect(
+      (
+        await secrets.update(
+          secret.id,
+          { ...input, previewToken: first.previewToken },
+          actor,
+        )
+      )._unsafeUnwrapErr().type,
+    ).toBe("STALE_PREVIEW");
+    const preview = (await secrets.previewReach(input))._unsafeUnwrap();
+    const narrowed = (
+      await secrets.update(
+        secret.id,
+        { ...input, previewToken: preview.previewToken },
+        actor,
+      )
+    )._unsafeUnwrap();
+    expect(narrowed.agentIds).toEqual([local.id]);
+    expect(narrowed.reachChangedBy).toBe("Operator");
+    expect(narrowed.reachChangedAt).toBeInstanceOf(Date);
+    expect(narrowed.triggerNames).toEqual([]);
+    expect((await secrets.resolveForTrigger(trigger.id)).secrets).toEqual({});
+    expect(
+      (await secrets.resolve(worker.id, { VALUE: "shared" }))._unsafeUnwrapErr()
+        .type,
+    ).toBe("NOT_GRANTED");
+    expect(
+      (await secrets.grant(secret.id, worker.id))._unsafeUnwrapErr().type,
+    ).toBe("AGENT_OUTSIDE_SCOPE");
+    expect(
+      (await secrets.resolve(reviewer.id, { VALUE: "shared" }))._unsafeUnwrap(),
+    ).toEqual({ VALUE: "research-test-value" });
+    const wide = (
+      await secrets.previewReach({ ...input, includeChildScopes: true })
+    )._unsafeUnwrap();
+    const widened = (
+      await secrets.update(
+        secret.id,
+        { includeChildScopes: true, previewToken: wide.previewToken },
+        actor,
+      )
+    )._unsafeUnwrap();
+    expect(widened.agentIds).toEqual([local.id]);
+    expect(widened.triggerNames).toEqual([]);
+    const history = await database
+      .select()
+      .from(secretReachChangeTable)
+      .where(eq(secretReachChangeTable.secretId, secret.id));
+    expect(history).toHaveLength(2);
+    expect(new Set(history.map((entry) => entry.includeChildScopes))).toEqual(
+      new Set([false, true]),
+    );
+    expect(JSON.stringify(history)).not.toContain("product-test-value");
+  });
+
+  it("rejects stale rows and never resolves past a blocked nearer key", async () => {
+    const { secrets, database } = getContainer().cradle;
+    const mid = await newScope("Middle");
+    const leaf = await newScope("Leaf", mid.id);
+    const agent = await newAgent("Nested", leaf.id);
+    const broad = (
+      await secrets.create({
+        key: "key",
+        description: "",
+        agentIds: [agent.id],
+        includeChildScopes: true,
+      })
+    )._unsafeUnwrap();
+    const local = (
+      await secrets.create({
+        scopeId: mid.id,
+        key: "key",
+        description: "",
+        agentIds: [],
+      })
+    )._unsafeUnwrap();
+    await secrets.setValue(broad.id, "broad-test-value");
+    await secrets.setValue(local.id, "middle-test-value");
+    await database
+      .insert(secretAgentTable)
+      .values({ secretId: local.id, agentId: agent.id });
+    expect((await secrets.nearest(leaf.id, "key")).isErr()).toBe(true);
+    expect(
+      (await secrets.resolve(agent.id, { VALUE: "key" }))._unsafeUnwrapErr()
+        .type,
+    ).toBe("NOT_GRANTED");
+    expect(await secrets.listForAgent(agent.id)).toMatchObject([
+      { id: broad.id, shadowed: true },
+    ]);
+    const preview = (
+      await secrets.previewReach({
+        secretId: local.id,
+        includeChildScopes: true,
+      })
+    )._unsafeUnwrap();
+    expect(preview.lostAgentIds).toEqual([agent.id]);
+    const widened = (
+      await secrets.update(
+        local.id,
+        { includeChildScopes: true, previewToken: preview.previewToken },
+        { userId: "tester", name: "Operator" },
+      )
+    )._unsafeUnwrap();
+    expect(widened.agentIds).toEqual([]);
+  });
+
+  it("requires a fresh same-key creation preview, including descendants blocked by a local-only secret", async () => {
+    const { secrets } = getContainer().cradle;
+    const mid = await newScope("Team");
+    const child = await newScope("Child", mid.id);
+    const dev = await newAgent("Dev", child.id);
+    const inherited = (
+      await secrets.create({
+        key: "example",
+        description: "",
+        agentIds: [],
+        includeChildScopes: true,
+      })
+    )._unsafeUnwrap();
+    const proposed = {
+      scopeId: mid.id,
+      key: "example",
+      includeChildScopes: false,
+      agentIds: [],
+    };
+    const first = (await secrets.previewCreate(proposed))._unsafeUnwrap();
+    expect(first.displacedAgentIds).toEqual([]);
+    await secrets.grant(inherited.id, dev.id);
+    const input = {
+      ...proposed,
+      description: "",
+      granter: { userId: "tester", name: "Operator" },
+    };
+    expect((await secrets.create(input))._unsafeUnwrapErr().type).toBe(
+      "STALE_PREVIEW",
+    );
+    expect(
+      (
+        await secrets.create({ ...input, previewToken: first.previewToken })
+      )._unsafeUnwrapErr().type,
+    ).toBe("STALE_PREVIEW");
+    const latest = (await secrets.previewCreate(proposed))._unsafeUnwrap();
+    expect(latest.displacedAgentIds).toEqual([dev.id]);
+    expect(
+      (
+        await secrets.create({ ...input, previewToken: latest.previewToken })
+      ).isOk(),
+    ).toBe(true);
+    expect((await secrets.get(inherited.id))._unsafeUnwrap().agentIds).toEqual([
+      dev.id,
+    ]);
+  });
+
+  it("preserves inherited legacy roots on introduction and prunes unsupported paths when narrowed", async () => {
+    const { database, scopes, secrets } = getContainer().cradle;
+    const root = await scopes.root(),
+      project = await newScope("Team");
+    const issuer = await newAgent("Issuer", project.id),
+      retained = await newAgent("Retained"),
+      dependent = await newAgent("Dependent");
+    const id = randomUUID();
+    await database
+      .insert(secretTable)
+      .values({ id, scopeId: root.id, key: "legacy", description: "" });
+    await database.insert(secretAgentTable).values([
+      { secretId: id, agentId: issuer.id },
+      { secretId: id, agentId: retained.id },
+      {
+        secretId: id,
+        agentId: retained.id,
+        grantedByAgentId: issuer.id,
+        delegated: true,
+      },
+      {
+        secretId: id,
+        agentId: dependent.id,
+        grantedByAgentId: issuer.id,
+        delegated: true,
+      },
+    ]);
+    const legacy = (await secrets.get(id))._unsafeUnwrap();
+    expect(legacy.includeChildScopes).toBe(true);
+    expect(legacy.grants).toHaveLength(4);
+    const input = { secretId: id, includeChildScopes: false };
+    const preview = (await secrets.previewReach(input))._unsafeUnwrap();
+    expect(new Set(preview.lostAgentIds)).toEqual(
+      new Set([issuer.id, dependent.id]),
+    );
+    expect(preview.retainedAgentIds).toEqual([retained.id]);
+    const narrowed = (
+      await secrets.update(
+        id,
+        { ...input, previewToken: preview.previewToken },
+        { userId: "tester", name: "Operator" },
+      )
+    )._unsafeUnwrap();
+    expect(narrowed.grants).toEqual(
+      legacy.grants.filter((g) => g.agentId === retained.id && !g.delegated),
+    );
+  });
+
+  it.each(["grant", "update"] as const)(
+    "rechecks the recipient after a concurrent agent move without deadlocking %s",
+    async (method) => {
+      const { secrets, database, scopes } = getContainer().cradle;
+      const root = await scopes.root();
+      const destination = await newScope("Destination");
+      const agent = await newAgent("Moving");
+      const secret = (
+        await secrets.create({
+          key: "local",
+          description: "",
+          agentIds: [agent.id],
+        })
+      )._unsafeUnwrap();
+      const { pending } = await database.transaction(async (tx) => {
+        await tx
+          .update(agentTable)
+          .set({ scopeId: destination.id })
+          .where(eq(agentTable.id, agent.id));
+        const active = await tx.execute<{ pid: number }>(
+          sql`SELECT pg_backend_pid() AS pid`,
+        );
+        const pid = active.rows[0]?.pid;
+        if (pid === undefined) throw new Error("No backend pid");
+        const pending =
+          method === "grant"
+            ? secrets.grant(secret.id, agent.id)
+            : secrets.update(secret.id, { grant: [agent.id] });
+        await expect
+          .poll(
+            async () => {
+              const blocked = await database.execute(
+                sql`SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND ${pid} = ANY(pg_blocking_pids(pid))`,
+              );
+              return blocked.rows.length;
+            },
+            { timeout: 5000, interval: 20 },
+          )
+          .toBeGreaterThan(0);
+        await secrets.pruneAgentGrants(tx, agent.id, [destination.id, root.id]);
+        return { pending };
+      });
+      expect((await pending)._unsafeUnwrapErr().type).toBe(
+        "AGENT_OUTSIDE_SCOPE",
+      );
+      expect((await secrets.get(secret.id))._unsafeUnwrap().agentIds).toEqual(
+        [],
+      );
+    },
+  );
+
+  it("serializes concurrent same-key creations from one previewed state", async () => {
+    const { secrets } = getContainer().cradle;
+    const parent = await newScope("Product");
+    const child = await newScope("Build", parent.id);
+    const granter = { userId: "tester", name: "Operator" };
+    const inputs = await Promise.all(
+      [parent.id, child.id].map(async (scopeId) => {
+        const input = {
+          scopeId,
+          key: "example",
+          agentIds: [],
+          includeChildScopes: false,
+        };
+        const preview = (await secrets.previewCreate(input))._unsafeUnwrap();
+        return {
+          ...input,
+          previewToken: preview.previewToken,
+          description: "",
+          granter,
+        };
+      }),
+    );
+    const results = await Promise.all(
+      inputs.map((input) => secrets.create(input)),
+    );
+    expect(results.filter((result) => result.isOk())).toHaveLength(1);
+    expect(
+      results
+        .filter((result) => result.isErr())
+        .map((result) => result.error.type),
+    ).toEqual(["STALE_PREVIEW"]);
+    const stale = inputs[results.findIndex((result) => result.isErr())];
+    if (!stale) throw new Error("No conflicting writer");
+    expect(
+      (
+        await secrets.create({ ...stale, previewToken: undefined })
+      )._unsafeUnwrapErr().type,
+    ).toBe("STALE_PREVIEW");
+    const fresh = (await secrets.previewCreate(stale))._unsafeUnwrap();
+    expect(
+      (
+        await secrets.create({ ...stale, previewToken: fresh.previewToken })
+      ).isOk(),
+    ).toBe(true);
+  });
+
   describe("scopes", () => {
     it("uses the nearest secret with a key and does not fall back to a shadowed one", async () => {
       const { secrets, scopes } = getContainer().cradle;
@@ -502,6 +880,7 @@ describe("SecretService", () => {
       const outer = (
         await secrets.create({
           key: "github",
+          includeChildScopes: true,
           description: "",
           agentIds: [dev.id],
         })
@@ -608,6 +987,7 @@ describe("SecretService", () => {
         await secrets.create({
           key: "github",
           description: "",
+          includeChildScopes: true,
           agentIds: [webDev.id, apiDev.id],
         })
       )._unsafeUnwrap();

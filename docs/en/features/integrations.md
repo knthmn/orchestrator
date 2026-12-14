@@ -18,11 +18,11 @@ Settings > Integrations (`/settings/integrations`) manages connections, their cr
 
 ## Native and command access
 
-Native tools run on the server. An agent uses the nearest connection of the requested kind in its scope or a scope above it, unless it has an agent-specific integration. For example, a child scope can use a parent’s `github_review` without giving any command in its machine a token.
+Native tools run on the server. A scope connection defaults to **This scope only**. Choose **Include child scopes** to share native tools with descendants that use this connection. An agent-specific connection takes precedence over a scope connection. Otherwise, the nearest scope connection of the requested kind wins: if it does not reach the caller, there is no fallback to another account.
 
-Native access alone never authorizes commands. In the connection’s scope access settings, grant command access at the narrowest scope that needs it. The grant covers that scope and its descendants only for agents using that same connection. It does not extend to the grant scope’s parent or siblings.
+Command grants are separate. Add a direct command grant at the scope that needs it, then choose whether it applies only there (the default) or also to descendants. A command requires both native access and a command grant for the same connection. Neither grants a raw-secret key, permits delegation or supplies an ambient token to `bash`.
 
-For example, a grant at Engineering covers its Build child if Build uses Engineering’s connection. If Build has its own connection of that kind, the Engineering grant does not authorize Build’s connection. Likewise, an agent-specific override needs command access for that override, not the scope’s usual connection. The grant rule is the same for all authentication modes; it neither changes raw-secret grants nor supplies an ambient token to `bash`.
+For example, Engineering shares a GitHub connection with Build and Docs. A local-only command grant at Build lets Build run commands, but Docs only gets native tools. If Docs has its own GitHub connection, an Engineering command grant cannot authorize it. Review the affected scopes and agents before saving a change. Narrowing native reach leaves direct command grants recorded but unusable where the connection no longer applies. Widening reach can reactivate them.
 
 To run a command from an agent desk:
 
@@ -34,15 +34,19 @@ To run a command from an agent desk:
 - Revoking a direct grant blocks the next command for agents that relied on it, including descendants. An independent grant for the same connection at the agent’s scope or an ancestor still applies. To remove inherited access, change the grant at its source; removing a direct child grant does not cancel a parent grant. Revocation does not affect native access, stop running processes or recall copied credentials. Revoke or rotate exposed credentials at the provider.
 - The server logs command discovery, authorization and client success or failure with the provider, agent, scope, connection and operation when known. These records omit the token, arguments and output. A successful client exit does not prove a particular provider action; check the provider’s records.
 
-## Review command grants before upgrading
+## Existing access on upgrade
 
-Before rollout, review every existing GitHub command grant: it will authorize both clients with all arguments, including writes. A grant issued for a narrow `gh` read is not limited to that use. If upgrading from the exact-scope prototype, review every provider’s grants for newly covered descendants too.
+Upgrading from inherited native and command access preserves the reach of each existing connection and direct grant. New records start local. To change an existing source, edit it in **Scope access** and check the preview. Inbound event routing is unchanged.
 
-1. In Settings > Integrations, list each connection ID and every scope with a direct command grant on it. Each such scope is the root of a potentially affected subtree.
-2. For each root, use the [scope tree](scopes.md) to list the root, its descendants (including empty scopes) and their agents. Record which connection ID each agent uses. Check nearer scope connections and agent-specific overrides, not just the provider name. Mark agents using the granted connection as covered; note any independent direct grant that would still cover them if this root grant were removed.
-3. For each GitHub connection, inventory all eligible repositories and the operations its credential permits. For an App, check the installation’s repository selection and write permissions. For a PAT, check the account, token scopes or fine-grained permissions and accessible repositories. Assess full `gh` and `git` arguments, including API writes and pushes, for every covered subtree. The repository named on one call is not a limit on what a grantee can request next.
-4. Approve the subtrees, not just their current agents: agents added or moved there can inherit access too. Remove unnecessary grants or replace a broad root grant with grants on narrower approved subtrees. A grant on a parent cannot exclude a child using the same connection. If no grant placement gives the intended coverage, remove the broad grant and leave command access off until the scopes or connections are separated.
-5. Restrict repository access or write rights at GitHub, or use a separate, narrower connection if different grantees need different provider authority. Recheck the resulting coverage before rollout, including branches with independent grants. Changing a command grant does not change native access or raw-secret grants. If you narrow the shared credential at GitHub, check that its remaining permissions still cover the native operations you need.
+Before enabling full GitHub command access, review each existing grant. A grant originally issued for a `gh` read authorizes both `gh` and `git`, including writes, on every repository available to that connection.
+
+1. In Settings > Integrations, list each connection and its direct command grants. Review each source’s scope, whether it includes descendants, and who uses that connection. Check agent-specific and nearer scope connections, independent grant sources, and empty scopes where agents might be added later.
+2. Check repository selection and permissions at GitHub. A command can request any repository available to the App installation or PAT, not just the one named on a previous call. Reduce provider permissions or use a separate connection if grantees need different repository or write access. Check native operations before narrowing a shared credential.
+3. Revoke unneeded grants or narrow their reach and check the preview. A narrower child grant does not cancel an independent parent grant.
+
+### Before upgrading from exact-scope command grants
+
+The exact-scope and inherited-grants versions can have identical rows. Verify the source policy before upgrading. If prior grants were exact-scope, keep the application offline until the operator has explicitly set those grants to local-only and checked the expected recipients. The inherited-grants upgrade path alone would widen them.
 
 ## How it works
 
