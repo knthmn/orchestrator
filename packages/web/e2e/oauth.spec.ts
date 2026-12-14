@@ -15,9 +15,12 @@ test("registers an OAuth app and returns from a cancelled sign-in without linkin
   ).toBeVisible();
   await page.getByRole("button", { name: "New OAuth app" }).click();
   const dialog = page.getByRole("dialog");
-  await expect(dialog.getByLabel("Redirect URI")).toHaveValue(
-    /\/oauth\/callback$/,
-  );
+  await expect(
+    dialog.getByRole("textbox", { name: "Redirect URI" }),
+  ).toHaveValue(/\/oauth\/callback$/);
+  await expect(
+    dialog.getByRole("button", { name: "Copy Redirect URI" }),
+  ).toBeVisible();
   await dialog.getByLabel("Name", { exact: true }).fill(app);
   await dialog.getByLabel("Client ID").fill("synthetic-client");
   await dialog.getByLabel("Client secret").fill("synthetic-client-secret");

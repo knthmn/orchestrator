@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import { useId, useState } from "react";
 
+import { CopyField } from "@/components/page/CopyField";
 import { FormDialog } from "@/components/page/FormDialog";
 import { TextField } from "@/components/page/TextField";
 import { Button } from "@/components/ui/button";
@@ -60,7 +61,6 @@ export function OAuthAppDialog({
   const ids = {
     auth: useId(),
     identity: useId(),
-    redirect: useId(),
     advanced: useId(),
     form: useId(),
     pkce: useId(),
@@ -242,23 +242,11 @@ export function OAuthAppDialog({
             setName(event.target.value);
           }}
         />
-        <Field>
-          <FieldLabel htmlFor={ids.redirect}>
-            <Trans>Redirect URI</Trans>
-          </FieldLabel>
-          <Input
-            id={ids.redirect}
-            readOnly
-            value={redirectUri}
-            className="font-mono"
-            onFocus={(event) => {
-              event.currentTarget.select();
-            }}
-          />
-          <FieldDescription>
-            <Trans>Register this redirect URI at the provider.</Trans>
-          </FieldDescription>
-        </Field>
+        <CopyField
+          label={t`Redirect URI`}
+          value={redirectUri}
+          hint={<Trans>Register this redirect URI at the provider.</Trans>}
+        />
         <TextField
           label={t`Issuer URL`}
           type="url"
