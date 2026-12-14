@@ -17,6 +17,7 @@ import {
   listSearchSchema,
   readListSort,
   nextListSort,
+  scopeFilterSearch,
   writeListSort,
 } from "@/components/page/listSearch";
 import {
@@ -37,9 +38,10 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { ScopePicker } from "@/components/ui/scope-picker";
+import { MultiScopePicker } from "@/components/ui/scope-picker";
 import type { SecretDto } from "@/definitions/secret.defn";
 import { orpc } from "@/lib/orpc";
+import { scopeIdsForSlugs, scopeSlugList } from "@/lib/scopeTree";
 
 import { DeleteSecretDialog } from "./-secrets/DeleteSecretDialog";
 import { EligibilityDialog } from "./-secrets/EligibilityDialog";
@@ -56,7 +58,7 @@ export const Route = createFileRoute("/_authenticated/settings/secrets")({
   component: SecretsPage,
   staticData: { crumbs: staticCrumb(msg`Raw secrets`) },
   validateSearch: listSearchSchema(["key", "scope", "state"] as const).extend({
-    scope: z.string().optional().catch(undefined),
+    scope: scopeFilterSearch,
     needsValue: z.boolean().optional().catch(undefined),
   }),
 });
@@ -101,7 +103,7 @@ function SecretsPage() {
   const agentList = agents.data?.agents ?? [];
   const scopeList = scopes.data?.scopes ?? [];
   const triggerList = triggers.data?.triggers ?? [];
-  const filterScope = scopeList.find((scope) => scope.slug === search.scope);
+  const scopeIds = scopeIdsForSlugs(scopeList, search.scope ?? []);
   const all = secrets.data?.secrets ?? [];
   const list = filterSecrets(all, scopeList, search);
 
@@ -183,16 +185,16 @@ function SecretsPage() {
               });
             }}
           />
-          <ScopePicker
+          <MultiScopePicker
             scopes={scopeList}
-            variant="filter"
-            value={filterScope?.id ?? null}
-            onValueChange={(id) => {
+            value={scopeIds}
+            onValueChange={(ids) => {
+              const slugs = scopeSlugList(scopeList, ids);
               void navigate({
                 search: {
                   ...search,
                   page: undefined,
-                  scope: scopeList.find((scope) => scope.id === id)?.slug,
+                  scope: slugs.length === 0 ? undefined : slugs,
                 },
               });
             }}
@@ -405,7 +407,7 @@ function SecretsPage() {
           scopes={scopeList}
           triggers={triggerList}
           existingSecrets={all}
-          defaultScopeId={filterScope?.id}
+          defaultScopeId={scopeIds.length === 1 ? scopeIds[0] : undefined}
           onSaved={(key) => {
             setNotice(t`Saved the secret ${key}.`);
           }}

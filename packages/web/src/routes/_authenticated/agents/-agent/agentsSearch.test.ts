@@ -9,7 +9,7 @@ describe("agents URL", () => {
       kind: ["build"],
       tag: ["project:atlas"],
       createdBy: ["0ca815c6-7677-45e9-9ef6-a128ba2d2bd2"],
-      scope: "team",
+      scope: ["team", "web"],
       show: "all",
       states: ["attention", "failed"],
       last: "last-24-hours",
@@ -26,15 +26,20 @@ describe("agents URL", () => {
       to: new Date("2026-12-11T12:00:00Z"),
     });
   });
+  it("reads a single scope slug from older links", () => {
+    expect(agentsSearchSchema.parse({ scope: "team" }).scope).toEqual(["team"]);
+  });
   it("rejects malformed input and handles custom ranges", () => {
     const parsed = agentsSearchSchema.parse({
       page: -1,
+      show: "unknown",
       states: ["unknown"],
       last: "unknown",
       from: "bad",
     });
     expect(parsed).toEqual({
       page: undefined,
+      show: undefined,
       states: undefined,
       last: undefined,
       from: undefined,

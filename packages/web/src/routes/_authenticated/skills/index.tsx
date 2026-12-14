@@ -2,10 +2,13 @@ import { Trans, useLingui } from "@lingui/react/macro";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
-import * as z from "zod";
 
 import { TableFooter } from "@/components/page/DataTable";
-import { clampPage, listSearchSchema } from "@/components/page/listSearch";
+import {
+  clampPage,
+  listSearchSchema,
+  scopeFilterSearch,
+} from "@/components/page/listSearch";
 import {
   EmptyState,
   ErrorState,
@@ -17,7 +20,7 @@ import { Page, PageHeader } from "@/components/page/Page";
 import { useStableOrder } from "@/components/page/useStableOrder";
 import { ScopeLink } from "@/components/scope/ScopeLink";
 import { Button } from "@/components/ui/button";
-import { ScopePicker } from "@/components/ui/scope-picker";
+import { MultiScopePicker } from "@/components/ui/scope-picker";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import {
   SKILLS_GUEST_PATH,
@@ -25,16 +28,21 @@ import {
   type SkillSummaryDto,
 } from "@/definitions/skill.defn";
 import { orpc } from "@/lib/orpc";
+import {
+  scopeFilterIds,
+  scopeIdsForSlugs,
+  scopeSlugList,
+} from "@/lib/scopeTree";
 
 import { CreateSkillDialog } from "./-skill/CreateSkillDialog";
 import { ScopeGroups } from "./-skill/ScopeGroups";
-import { filterSkills, skillScopeIds } from "./-skill/skillList";
+import { filterSkills } from "./-skill/skillList";
 import { useSkillProblemText } from "./-skill/useSkillProblemText";
 
 export const Route = createFileRoute("/_authenticated/skills/")({
   component: SkillsPage,
   validateSearch: listSearchSchema(["name", "updated"]).extend({
-    scope: z.string().optional().catch(undefined),
+    scope: scopeFilterSearch,
   }),
 });
 
@@ -46,15 +54,15 @@ function SkillsPage() {
   const navigate = useNavigate();
   const search = Route.useSearch();
   const [creating, setCreating] = useState(false);
-  const filterScope = scopes?.find((scope) => scope.slug === search.scope);
+  const scopeIds = scopeIdsForSlugs(scopes ?? [], search.scope ?? []);
   const allSkills = list.data?.skills ?? [];
-  const ids = skillScopeIds(scopes ?? [], search.scope);
+  const ids = scopeFilterIds(scopes ?? [], search.scope);
   const skills = filterSkills(allSkills, ids, search.q ?? "");
   const unsaved = (list.data?.unsaved ?? []).filter(
     (folder) =>
       (folder.scope === null
-        ? search.scope === undefined
-        : ids.has(folder.scope.id)) &&
+        ? ids === undefined
+        : ids === undefined || ids.has(folder.scope.id)) &&
       folder.name
         .toLocaleLowerCase()
         .includes((search.q ?? "").trim().toLocaleLowerCase()),
@@ -77,7 +85,7 @@ function SkillsPage() {
   const setSearch = (update: Partial<typeof search>, replace = false) => {
     void navigate({ to: "/skills", search: { ...search, ...update }, replace });
   };
-  const filtered = search.scope !== undefined || Boolean(search.q);
+  const filtered = ids !== undefined || Boolean(search.q);
 
   return (
     <Page>
@@ -104,30 +112,29 @@ function SkillsPage() {
             setSearch({ q: q || undefined, page: undefined }, true);
           }}
         />
-        <ScopePicker
-          variant="filter"
+        <MultiScopePicker
           scopes={scopes ?? []}
-          value={filterScope?.id ?? null}
-          onValueChange={(id) => {
+          value={scopeIds}
+          onValueChange={(next) => {
+            const slugs = scopeSlugList(scopes ?? [], next);
             setSearch({
-              scope: scopes?.find((scope) => scope.id === id)?.slug,
+              scope: slugs.length === 0 ? undefined : slugs,
               page: undefined,
             });
           }}
         />
-        <SearchableSelect
+        <SearchableSelect<"name" | "updated">
           variant="filter"
+          search={false}
+          required
           label={t`Sort`}
           value={search.sort ?? "name"}
           options={[
             { value: "name", label: t`Name` },
             { value: "updated", label: t`Recently updated` },
           ]}
-          onValueChange={(value) => {
-            setSearch({
-              sort: value === "updated" ? "updated" : "name",
-              page: undefined,
-            });
+          onValueChange={(sort) => {
+            setSearch({ sort, page: undefined });
           }}
         />
       </ListToolbar>
@@ -206,7 +213,7 @@ function SkillsPage() {
         <CreateSkillDialog
           scopes={scopes}
           defaultScopeId={
-            filterScope?.id ??
+            (scopeIds.length === 1 ? scopeIds[0] : undefined) ??
             scopes.find((scope) => scope.parentId === null)?.id ??
             ""
           }

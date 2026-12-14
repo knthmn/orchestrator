@@ -26,7 +26,7 @@ const secrets = [
 describe("filterSecrets", () => {
   it("includes descendant scopes and sorts keys", () => {
     expect(
-      filterSecrets(secrets, scopes, { scope: "organization" }).map(
+      filterSecrets(secrets, scopes, { scope: ["organization"] }).map(
         (secret) => secret.key,
       ),
     ).toEqual(["alpha", "zulu"]);
@@ -34,7 +34,7 @@ describe("filterSecrets", () => {
   it("combines search, scope and needs value", () => {
     expect(
       filterSecrets(secrets, scopes, {
-        scope: "organization",
+        scope: ["organization"],
         q: " TOKEN ",
         needsValue: true,
       }).map((secret) => secret.key),
@@ -45,7 +45,14 @@ describe("filterSecrets", () => {
       ),
     ).toEqual(["alpha"]);
   });
+  it("combines several scopes", () => {
+    expect(
+      filterSecrets(secrets, scopes, { scope: ["web", "other"] }).map(
+        (secret) => secret.key,
+      ),
+    ).toEqual(["beta", "zulu"]);
+  });
   it("does not show secrets for an unknown scope", () => {
-    expect(filterSecrets(secrets, scopes, { scope: "missing" })).toEqual([]);
+    expect(filterSecrets(secrets, scopes, { scope: ["missing"] })).toEqual([]);
   });
 });

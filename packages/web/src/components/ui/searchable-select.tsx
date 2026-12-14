@@ -579,14 +579,12 @@ function FixedList<T extends string>({
   options,
   multiple,
   selected,
-  label,
   actions,
   footer,
 }: {
   options: SelectOption<T>[];
   multiple: boolean;
   selected: Set<string>;
-  label: string;
   actions?: ReactNode;
   footer?: ReactNode;
 }) {
@@ -798,7 +796,6 @@ export function SearchableSelect<T extends string = string>(
           options={options}
           multiple={false}
           selected={selected}
-          label={label}
           footer={footer}
         />
       </BaseSelect.Root>
@@ -942,7 +939,6 @@ export function MultiSelect<T extends string = string>({
           options={options}
           multiple
           selected={selected}
-          label={label}
           actions={actions}
           footer={footer}
         />

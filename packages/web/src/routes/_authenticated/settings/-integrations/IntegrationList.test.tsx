@@ -17,6 +17,7 @@ import type {
   IntegrationDto,
 } from "@/definitions/integration.defn";
 import type { ScopeDto } from "@/definitions/scope.defn";
+import { scopesWithin } from "@/lib/scopeTree";
 
 const fake = vi.hoisted(() => ({
   client: {
@@ -197,7 +198,7 @@ describe("IntegrationList", () => {
   it("includes descendant scopes and marks missing credentials for attention", () => {
     renderWithProviders(
       <IntegrationList
-        scopeId={ROOT_ID}
+        scopeIds={scopesWithin(scopes, [ROOT_ID])}
         integrations={[{ ...integration, credential: null }]}
         scopes={scopes}
         identities={[]}

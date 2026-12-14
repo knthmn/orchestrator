@@ -10,7 +10,7 @@ import { ComponentTestingProvider } from "@/components/testUtils";
 import type { TriggerDto } from "@/definitions/trigger.defn";
 
 const fake = vi.hoisted(() => ({
-  search: {} as { scope?: string; q?: string; state?: string[] },
+  search: {} as { scope?: string[]; q?: string; state?: string[] },
   client: {
     triggers: { list: vi.fn(), pause: vi.fn(), resume: vi.fn() },
     scopes: { list: vi.fn() },
@@ -207,7 +207,7 @@ describe("Triggers page", () => {
     ).toBeNull();
   });
   it("includes descendant scopes and combines state and search filters", async () => {
-    fake.search = { scope: "platform", state: ["failing"], q: "release" };
+    fake.search = { scope: ["platform"], state: ["failing"], q: "release" };
     fake.client.scopes.list.mockResolvedValue({
       scopes: [
         {

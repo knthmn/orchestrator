@@ -1,6 +1,9 @@
 import * as z from "zod";
 
-import { listSearchSchema } from "@/components/page/listSearch";
+import {
+  listSearchSchema,
+  scopeFilterSearch,
+} from "@/components/page/listSearch";
 import {
   isDateRangePresetId,
   resolvePreset,
@@ -19,7 +22,7 @@ export const agentsSearchSchema = listSearchSchema([
   ...otherSorts,
 ]).extend({
   ...AgentAnalyticsFilters.shape,
-  scope: z.string().optional().catch(undefined),
+  scope: scopeFilterSearch,
   show: AgentShow.optional().catch(undefined),
   states: z.array(agentStateSchema).optional().catch(undefined),
   last: z

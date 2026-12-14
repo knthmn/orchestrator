@@ -8,6 +8,14 @@ export interface ListSort<Key extends string> {
   direction: SortDirection;
 }
 
+export const scopeFilterSearch = z
+  .preprocess(
+    (value) => (typeof value === "string" ? [value] : value),
+    z.array(z.string()).transform((value) => [...new Set(value)]),
+  )
+  .optional()
+  .catch(undefined);
+
 export function listSearchSchema<Key extends string>(
   sortKeys: readonly [Key, ...Key[]],
 ) {

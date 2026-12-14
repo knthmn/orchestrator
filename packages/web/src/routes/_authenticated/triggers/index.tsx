@@ -16,6 +16,7 @@ import {
   listSearchSchema,
   nextListSort,
   readListSort,
+  scopeFilterSearch,
   writeListSort,
 } from "@/components/page/listSearch";
 import {
@@ -37,12 +38,16 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { RelativeTime } from "@/components/ui/relative-time";
-import { ScopePicker } from "@/components/ui/scope-picker";
+import { MultiScopePicker } from "@/components/ui/scope-picker";
 import { MultiSelect } from "@/components/ui/searchable-select";
 import type { TriggerDto } from "@/definitions/trigger.defn";
 import { useRunStatusLabel } from "@/hooks/useRunStatusLabel";
 import { orpc } from "@/lib/orpc";
-import { isWithin } from "@/lib/scopeTree";
+import {
+  scopeFilterIds,
+  scopeIdsForSlugs,
+  scopeSlugList,
+} from "@/lib/scopeTree";
 import { browserTimeZone, describeSchedule } from "@/lib/triggerSchedule";
 
 import { DeleteTriggerDialog } from "./-trigger/DeleteTriggerDialog";
@@ -62,7 +67,7 @@ const rowId = (trigger: TriggerDto) => trigger.id;
 export const Route = createFileRoute("/_authenticated/triggers/")({
   component: TriggersPage,
   validateSearch: listSearchSchema(SORT_KEYS).extend({
-    scope: z.string().optional().catch(undefined),
+    scope: scopeFilterSearch,
     state: z.array(z.enum(STATES)).optional().catch(undefined),
   }),
 });
@@ -81,7 +86,8 @@ function TriggersPage() {
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
   const scopeList = scopes.data?.scopes ?? [];
-  const selectedScope = scopeList.find((scope) => scope.slug === search.scope);
+  const scopeIds = scopeIdsForSlugs(scopeList, search.scope ?? []);
+  const inScopes = scopeFilterIds(scopeList, search.scope);
   const all = list.data?.triggers ?? [];
   const statusLabel = useRunStatusLabel();
   const labels = {
@@ -99,12 +105,7 @@ function TriggersPage() {
           ? "done"
           : "active";
   const filtered = all.filter((trigger) => {
-    if (
-      search.scope !== undefined &&
-      (selectedScope === undefined ||
-        !isWithin(scopeList, trigger.scopeId, selectedScope.id))
-    )
-      return false;
+    if (inScopes !== undefined && !inScopes.has(trigger.scopeId)) return false;
     if (
       (search.state?.length ?? 0) > 0 &&
       !search.state?.includes(stateOf(trigger))
@@ -311,7 +312,7 @@ function TriggersPage() {
     <Link
       ref={newLinkRef}
       to="/triggers/new"
-      search={{ scope: selectedScope?.id }}
+      search={{ scope: scopeIds.length === 1 ? scopeIds[0] : undefined }}
       className={buttonVariants()}
     >
       <PlusIcon aria-hidden />
@@ -339,21 +340,22 @@ function TriggersPage() {
             });
           }}
         />
-        <ScopePicker
-          variant="filter"
+        <MultiScopePicker
           scopes={scopeList}
-          value={selectedScope?.id ?? null}
-          onValueChange={(id) => {
+          value={scopeIds}
+          onValueChange={(ids) => {
+            const slugs = scopeSlugList(scopeList, ids);
             void navigate({
               search: {
                 ...search,
-                scope: scopeList.find((scope) => scope.id === id)?.slug,
+                scope: slugs.length === 0 ? undefined : slugs,
                 page: undefined,
               },
             });
           }}
         />
         <MultiSelect
+          search={false}
           label={t`State`}
           options={STATES.map((value) => ({ value, label: labels[value] }))}
           value={search.state ?? []}
@@ -361,7 +363,7 @@ function TriggersPage() {
             void navigate({
               search: {
                 ...search,
-                state: state,
+                state: state.length === 0 ? undefined : state,
                 page: undefined,
               },
             });
