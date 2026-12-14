@@ -5,15 +5,26 @@ import {
   resolvePreset,
   type DateRangeValue,
 } from "@/components/ui/date-range-picker";
+import { MessageSenderKind } from "@/definitions/messageLog.defn";
+
+function listOf<T extends z.ZodType<string>>(item: T) {
+  return z
+    .preprocess(
+      (value) => (typeof value === "string" ? [value] : value),
+      z
+        .array(item)
+        .max(500)
+        .transform((value) => [...new Set(value)]),
+    )
+    .optional()
+    .catch(undefined);
+}
 
 export const messagesSearch = z.object({
   agent: z.uuid().optional().catch(undefined),
   agents: z.array(z.uuid()).max(200).optional().catch(undefined),
-  scope: z.uuid().optional().catch(undefined),
-  sender: z
-    .enum(["user", "agent", "trigger", "external"])
-    .optional()
-    .catch(undefined),
+  scope: listOf(z.uuid()),
+  sender: listOf(MessageSenderKind),
   q: z.string().optional().catch(undefined),
   period: z.string().refine(isDateRangePresetId).optional().catch(undefined),
   from: z.iso.datetime().optional().catch(undefined),
@@ -55,8 +66,8 @@ export function messageFilters(search: MessagesSearch, now: Date) {
       : search.agent
         ? [search.agent]
         : undefined,
-    scopeId: search.scope,
-    senderKind: search.sender,
+    scopeIds: search.scope,
+    senderKinds: search.sender,
     search: search.q,
     from: dates?.from,
     to: dates?.to,

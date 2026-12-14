@@ -67,8 +67,10 @@ export class MessageLogService {
         sql`, `,
       )}))
     )`;
+    const scopeIds = query.scopeIds ?? [];
+    const senderKinds = query.senderKinds ?? [];
     const scopeFilter =
-      query.scopeId === undefined
+      scopeIds.length === 0
         ? sql``
         : sql`AND EXISTS (
       SELECT 1 FROM agent scoped_agent
@@ -78,10 +80,13 @@ export class MessageLogService {
           OR (m.kind = 'pi.assistant' AND scoped_agent.id::text = m.previous_sender->>'agentId'))
     )`;
     const senderFilter =
-      query.senderKind === undefined
+      senderKinds.length === 0
         ? sql``
         : sql`AND
-      (CASE WHEN m.kind = 'pi.assistant' THEN 'agent' ELSE m.sender->>'type' END) = ${query.senderKind}`;
+      (CASE WHEN m.kind = 'pi.assistant' THEN 'agent' ELSE m.sender->>'type' END) IN (${sql.join(
+        senderKinds.map((kind) => sql`${kind}`),
+        sql`, `,
+      )})`;
     const search = query.search?.trim();
     const textFilter = !search
       ? sql``
@@ -100,8 +105,7 @@ export class MessageLogService {
     const timeFilter = sql`
       ${query.from === undefined ? sql`` : sql`AND m.time >= ${query.from}::timestamptz`}
       ${query.to === undefined ? sql`` : sql`AND m.time <= ${query.to}::timestamptz`}`;
-    const earlyPage =
-      agentIds.length === 0 && query.scopeId === undefined && !search;
+    const earlyPage = agentIds.length === 0 && scopeIds.length === 0 && !search;
     const order = sql`ORDER BY m.time DESC, m.session_key DESC, m.entry_id DESC`;
     const previous = sql`
       LEFT JOIN LATERAL (
@@ -117,7 +121,14 @@ export class MessageLogService {
       ) previous ON true`;
     const result = await this.deps.database.execute<Row>(sql`
       WITH RECURSIVE selected_scopes AS (
-        SELECT id FROM scope WHERE id = ${query.scopeId ?? null}
+        SELECT id FROM scope WHERE id IN (${
+          scopeIds.length === 0
+            ? sql`NULL`
+            : sql.join(
+                scopeIds.map((id) => sql`${id}::uuid`),
+                sql`, `,
+              )
+        })
         UNION ALL
         SELECT child.id FROM scope child JOIN selected_scopes parent ON child.parent_id = parent.id
       ), entries AS (

@@ -19,9 +19,12 @@ import {
   DateRangePicker,
   isDateRangePresetId,
 } from "@/components/ui/date-range-picker";
-import { ScopePicker } from "@/components/ui/scope-picker";
-import { SearchableSelect } from "@/components/ui/searchable-select";
-import { MESSAGE_LOG_PAGE_SIZE } from "@/definitions/messageLog.defn";
+import { MultiScopePicker } from "@/components/ui/scope-picker";
+import { MultiSelect } from "@/components/ui/searchable-select";
+import {
+  MESSAGE_LOG_PAGE_SIZE,
+  type MessageSenderKind,
+} from "@/definitions/messageLog.defn";
 import { client, orpc } from "@/lib/orpc";
 
 import { LogEntry } from "./-messages/LogEntry";
@@ -118,7 +121,10 @@ function MessagesPage() {
   const filtered =
     agentIds.length > 0 ||
     Boolean(
-      search.scope || search.sender || search.q || messageDateRange(search),
+      search.scope?.length ||
+      search.sender?.length ||
+      search.q ||
+      messageDateRange(search),
     );
 
   return (
@@ -165,18 +171,17 @@ function MessagesPage() {
             });
           }}
         />
-        <ScopePicker
-          variant="filter"
+        <MultiScopePicker
           scopes={scopes.data?.scopes ?? []}
-          value={search.scope ?? null}
+          value={search.scope ?? []}
           onValueChange={(scope) => {
-            update({ scope: scope ?? undefined });
+            update({ scope: scope.length ? scope : undefined });
           }}
         />
-        <SearchableSelect
-          variant="filter"
+        <MultiSelect<MessageSenderKind>
+          search={false}
           label={t`Sender`}
-          value={search.sender ?? null}
+          value={search.sender ?? []}
           options={[
             { value: "user", label: t`People` },
             { value: "agent", label: t`Agents` },
@@ -184,9 +189,7 @@ function MessagesPage() {
             { value: "external", label: t`Integrations` },
           ]}
           onValueChange={(sender) => {
-            update({
-              sender: (sender as MessagesSearch["sender"]) ?? undefined,
-            });
+            update({ sender: sender.length ? sender : undefined });
           }}
         />
         <DateRangePicker

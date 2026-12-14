@@ -39,11 +39,19 @@ export type MessageLogEntryDto = z.infer<typeof MessageLogEntryDto>;
 
 export const MESSAGE_LOG_PAGE_SIZE = 50;
 
+export const MessageSenderKind = z.enum([
+  "user",
+  "agent",
+  "trigger",
+  "external",
+]);
+export type MessageSenderKind = z.infer<typeof MessageSenderKind>;
+
 export const MessageLogQuery = z.object({
   agentId: AgentId.optional(),
   agentIds: z.array(AgentId).max(200).optional(),
-  scopeId: z.uuid().optional(),
-  senderKind: z.enum(["user", "agent", "trigger", "external"]).optional(),
+  scopeIds: z.array(z.uuid()).max(500).optional(),
+  senderKinds: z.array(MessageSenderKind).max(4).optional(),
   from: z.date().optional(),
   to: z.date().optional(),
   search: z.string().max(1000).optional(),

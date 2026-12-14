@@ -18,6 +18,12 @@ describe("message URL filters", () => {
     expect(messagesSearch.parse({ q }).q).toBe(q);
   });
 
+  it("reads one scope or sender from older links as a list", () => {
+    expect(
+      messagesSearch.parse({ scope: agent, sender: ["user", "user"] }),
+    ).toEqual({ scope: [agent], sender: ["user"] });
+  });
+
   it("ignores malformed URL values", () => {
     expect(
       messagesSearch.parse({
@@ -42,8 +48,8 @@ describe("message URL filters", () => {
       messageFilters(
         {
           agents: [agent, other],
-          scope: agent,
-          sender: "external",
+          scope: [agent],
+          sender: ["external", "user"],
           q: "find",
           period: "last-hour",
         },
@@ -51,8 +57,8 @@ describe("message URL filters", () => {
       ),
     ).toEqual({
       agentIds: [agent, other],
-      scopeId: agent,
-      senderKind: "external",
+      scopeIds: [agent],
+      senderKinds: ["external", "user"],
       search: "find",
       from: new Date("2026-12-10T11:00:00Z"),
       to: now,
