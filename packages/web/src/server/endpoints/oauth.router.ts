@@ -3,6 +3,7 @@ import * as z from "zod";
 import { IntegrationRef } from "@/definitions/integration.defn";
 import {
   OAuthAppCreateInput,
+  OAuthAppProblem,
   OAuthAppRef,
   OAuthAppsDto,
   OAuthAppUpdateInput,
@@ -23,7 +24,7 @@ import { sharedEnv } from "@/shared-env";
 
 const appErrors = {
   OAUTH_APP_NOT_FOUND: { status: 404 },
-  OAUTH_APP_INVALID: { status: 400, data: OAuthLinkProblem },
+  OAUTH_APP_INVALID: { status: 400, data: OAuthAppProblem },
 };
 
 const linkErrors = {

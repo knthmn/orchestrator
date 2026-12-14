@@ -15,6 +15,7 @@ import { PageHeader } from "@/components/page/Page";
 import { StateIndicator } from "@/components/page/StateIndicator";
 import { ScopeLink } from "@/components/scope/ScopeLink";
 import { Button } from "@/components/ui/button";
+import { authClient } from "@/lib/authClient";
 import { orpc } from "@/lib/orpc";
 
 import {
@@ -58,6 +59,7 @@ function ConnectionPage() {
   const { integrationId } = Route.useParams();
   const { t } = useLingui();
   const navigate = Route.useNavigate();
+  const session = authClient.useSession();
   const [action, setAction] = useState<IntegrationAction>();
   const connections = useQuery(orpc.integrations.list.queryOptions());
   const scopes = useQuery(orpc.scopes.list.queryOptions());
@@ -119,6 +121,7 @@ function ConnectionPage() {
           integration={integration}
           integrations={ownAccess}
           scopes={scopes.data.scopes}
+          editable={session.data?.user.id === integration.account.owner.id}
         />
       </div>
     );

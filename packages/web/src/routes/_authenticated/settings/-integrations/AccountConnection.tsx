@@ -2,6 +2,7 @@ import { Plural, Trans, useLingui } from "@lingui/react/macro";
 import { isDefinedError } from "@orpc/client";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
+import { AlertTriangleIcon } from "lucide-react";
 import { useId, useState, type ReactNode } from "react";
 
 import { Fact, Facts } from "@/components/page/Facts";
@@ -28,7 +29,7 @@ import { ReachField } from "./ReachField";
 
 type Action = "rename" | "move" | "unlink";
 
-function useReconnect(integrationId: string) {
+export function useStartLink(key: string) {
   return useMutation({
     ...orpc.oauth.startLink.mutationOptions({
       onSuccess: ({ url }) => {
@@ -36,7 +37,7 @@ function useReconnect(integrationId: string) {
       },
     }),
     retry: false,
-    mutationKey: ["oauth-reconnect", integrationId],
+    mutationKey: ["oauth-start-link", key],
   });
 }
 
@@ -55,7 +56,7 @@ export function AccountConnectionHeader({
   const session = authClient.useSession();
   const owner = session.data?.user.id === account.owner.id;
   const [action, setAction] = useState<Action>();
-  const reconnect = useReconnect(integration.id);
+  const reconnect = useStartLink(integration.id);
   const ownerName = account.owner.name;
   const start = () => {
     reconnect.mutate({ integrationId: integration.id });
@@ -162,7 +163,7 @@ export function AccountConnectionFacts({
   account: OAuthAccountDto;
   owner: ScopeDto | undefined;
 }) {
-  const reconnect = useReconnect(integration.id);
+  const reconnect = useStartLink(integration.id);
   const session = authClient.useSession();
   const missing = account.missingScopes.join(" ");
   return (
@@ -239,6 +240,11 @@ export function AccountConnectionFacts({
                   <Trans>Reconnect to grant</Trans>
                 </Button>
               ) : null}
+              {reconnect.isError ? (
+                <p role="alert" className="w-full text-sm text-destructive">
+                  <Trans>Sign-in could not start. Try again.</Trans>
+                </p>
+              ) : null}
             </div>
           )}
         </div>
@@ -307,9 +313,7 @@ function MoveDialog({
   const [includeDescendants, setIncludeDescendants] = useState(
     integration.includeDescendants,
   );
-  const changed =
-    scopeId !== integration.scopeId ||
-    includeDescendants !== integration.includeDescendants;
+  const changed = scopeId !== integration.scopeId;
   const preview = useQuery({
     ...orpc.integrations.previewAccess.queryOptions({
       input: {
@@ -334,25 +338,28 @@ function MoveDialog({
       },
     }),
   );
+  const [attempted, setAttempted] = useState(false);
   const grants = integration.commandGrants.length;
   const name = integration.name;
   return (
     <FormDialog
       title={<Trans>Move {name}</Trans>}
       submitLabel={<Trans>Move connection</Trans>}
-      submitDisabled={!changed || !preview.isSuccess || preview.isFetching}
-      isPending={move.isPending}
+      isPending={move.isPending || (changed && preview.isFetching)}
       error={
-        move.isError
-          ? isDefinedError(move.error) &&
-            move.error.code === "INTEGRATION_CHANGED"
-            ? t`Access changed while you were editing. Review it and try again.`
-            : t`The connection could not be moved. Try again.`
-          : undefined
+        attempted && !changed
+          ? t`Choose another scope. Change native reach under Scope access.`
+          : move.isError
+            ? isDefinedError(move.error) &&
+              move.error.code === "INTEGRATION_CHANGED"
+              ? t`Access changed while you were editing. Review it and try again.`
+              : t`The connection could not be moved. Try again.`
+            : undefined
       }
       onClose={onClose}
       onSubmit={() => {
-        if (!preview.data) return;
+        setAttempted(true);
+        if (!changed || !preview.data) return;
         move.mutate({
           integrationId: integration.id,
           scopeId,
@@ -372,6 +379,7 @@ function MoveDialog({
           value={scopeId}
           onValueChange={(value) => {
             if (value !== null) setScopeId(value);
+            setAttempted(false);
             move.reset();
           }}
         />
@@ -384,15 +392,21 @@ function MoveDialog({
           move.reset();
         }}
       />
-      {grants > 0 && scopeId !== integration.scopeId ? (
-        <p className="text-sm text-attention">
-          <Plural
-            value={grants}
-            one="Moving removes # command grant."
-            other="Moving removes # command grants."
-          />
-        </p>
-      ) : null}
+      <div role="status">
+        {grants > 0 && changed ? (
+          <p className="flex gap-2 text-sm">
+            <AlertTriangleIcon
+              aria-hidden
+              className="mt-0.5 size-4 shrink-0 text-attention"
+            />
+            <Plural
+              value={grants}
+              one="Moving removes # command grant."
+              other="Moving removes # command grants."
+            />
+          </p>
+        ) : null}
+      </div>
       {!changed ? null : preview.isError ? (
         <ErrorState
           message={t`Access changes could not be loaded.`}
@@ -445,7 +459,14 @@ function UnlinkDialog({
       title={<Trans>Unlink {name}?</Trans>}
       description={
         <>
-          <Trans>Its tokens are revoked at {appName} and deleted here.</Trans>{" "}
+          {account.revokes ? (
+            <Trans>Its tokens are revoked at {appName} and deleted here.</Trans>
+          ) : (
+            <Trans>
+              Its tokens are deleted here. {appName} has no revocation endpoint,
+              so revoke the access at the provider.
+            </Trans>
+          )}{" "}
           <Plural
             value={grants}
             _0=""

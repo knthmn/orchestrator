@@ -158,7 +158,9 @@ export async function runOAuthCommand(
       token.value.expiresAt.getTime() - Date.now() < MIN_TOKEN_LIFETIME_MS
     ) {
       audit("failed", connection.id);
-      return err("The provider returned a token that expires too soon.");
+      return err(
+        "The provider issues access tokens that last less than 5 minutes, which is too short for commands.",
+      );
     }
     const again = await reachable();
     if (!again?.some((row) => row.id === connection.id && row.commandAccess)) {

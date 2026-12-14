@@ -3,7 +3,7 @@ import { Trans } from "@lingui/react/macro";
 import { isDefinedError } from "@orpc/client";
 import { useMutation } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import * as z from "zod";
 
 import { StateIndicator } from "@/components/page/StateIndicator";
@@ -22,7 +22,8 @@ export const Route = createFileRoute("/_authenticated/oauth/callback")({
 });
 
 function OAuthCallbackPage() {
-  const search = Route.useSearch();
+  const initial = Route.useSearch();
+  const [search] = useState(initial);
   const navigate = Route.useNavigate();
   const started = useRef(false);
   const complete = useMutation({
@@ -39,13 +40,13 @@ function OAuthCallbackPage() {
   useEffect(() => {
     if (started.current || search.state === undefined) return;
     started.current = true;
-    window.history.replaceState(null, "", "/oauth/callback");
+    void navigate({ to: "/oauth/callback", search: {}, replace: true });
     complete.mutate({
       state: search.state,
       ...(search.code === undefined ? {} : { code: search.code }),
       ...(search.error === undefined ? {} : { error: search.error }),
     });
-  }, [complete, search]);
+  }, [complete, navigate, search]);
   const failure =
     complete.isError &&
     isDefinedError(complete.error) &&
@@ -86,9 +87,11 @@ function OAuthCallbackPage() {
           <h1 className="text-title">
             <Trans>Linking your account</Trans>
           </h1>
-          <StateIndicator state="working">
-            <Trans>Finishing sign-in</Trans>
-          </StateIndicator>
+          <div role="status">
+            <StateIndicator state="working">
+              <Trans>Finishing sign-in</Trans>
+            </StateIndicator>
+          </div>
         </>
       )}
     </div>

@@ -27,6 +27,7 @@ import type { ScopeDto } from "@/definitions/scope.defn";
 import { client, orpc } from "@/lib/orpc";
 
 import { AccessPreview } from "./AccessPreview";
+import { useStartLink } from "./AccountConnection";
 import {
   ConfigFields,
   configInput,
@@ -77,14 +78,7 @@ export function IntegrationDialog({
   const [appId, setAppId] = useState("");
   const selectedApp =
     apps.data?.apps.find((app) => app.id === appId) ?? apps.data?.apps[0];
-  const link = useMutation({
-    ...orpc.oauth.startLink.mutationOptions({
-      onSuccess: ({ url }) => {
-        window.location.assign(url);
-      },
-    }),
-    retry: false,
-  });
+  const link = useStartLink("new");
   const preview = useQuery({
     ...orpc.integrations.previewAccess.queryOptions({
       input: { scopeId, kind: kindName, includeDescendants, commandGrants: [] },

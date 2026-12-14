@@ -7,6 +7,8 @@ import type {
   OAuthAccountDto,
   OAuthAppCreateInput,
   OAuthAppDto,
+  OAuthAppField,
+  OAuthAppProblem,
   OAuthAppUpdateInput,
   OAuthCompleteInput,
   OAuthEndpoints,
@@ -55,7 +57,7 @@ type AccountRow = typeof oauthAccountTable.$inferSelect;
 
 export type OAuthAppError =
   | { type: "OAUTH_APP_NOT_FOUND" }
-  | { type: "OAUTH_APP_INVALID"; data: { message: string } };
+  | { type: "OAUTH_APP_INVALID"; data: OAuthAppProblem };
 
 export type OAuthLinkError =
   | OAuthAppError
@@ -83,7 +85,7 @@ type LinkFailure =
 export type OAuthAccessToken = { token: string; expiresAt: Date | null };
 
 const STATE_TTL_MS = 10 * 60_000;
-const REFRESH_MARGIN_MS = 5 * 60_000;
+const REFRESH_MARGIN_MS = 6 * 60_000;
 const DEFAULT_LIFETIME_S = 3600;
 const RECONNECT_CODES = new Set(["invalid_grant", "unauthorized_client"]);
 
@@ -97,6 +99,7 @@ export class OAuthService {
     string,
     Promise<Result<OAuthAccessToken, string>>
   >();
+  readonly #redacted = new Map<string, string>();
 
   constructor(private readonly deps: Deps) {}
 
@@ -186,16 +189,24 @@ export class OAuthService {
       OAuthAppError
     >
   > {
-    const invalid = (message: string) =>
-      err({ type: "OAUTH_APP_INVALID" as const, data: { message } });
+    const invalid = (message: string, field?: OAuthAppField) =>
+      err({
+        type: "OAUTH_APP_INVALID" as const,
+        data: field === undefined ? { message } : { message, field },
+      });
     const issuerUrl = input.issuerUrl ?? null;
-    let endpoints: OAuthEndpoints = {
-      authorizationEndpoint: input.authorizationEndpoint ?? null,
-      tokenEndpoint: input.tokenEndpoint ?? null,
-      revocationEndpoint: input.revocationEndpoint ?? null,
-      userinfoEndpoint: input.userinfoEndpoint ?? null,
-    };
     const issuerChanged = issuerUrl !== (existing?.issuerUrl ?? null);
+    const kept = (key: keyof OAuthEndpoints) => {
+      const value = input[key];
+      if (value !== undefined) return value;
+      return issuerChanged || existing === undefined ? null : existing[key];
+    };
+    let endpoints: OAuthEndpoints = {
+      authorizationEndpoint: kept("authorizationEndpoint"),
+      tokenEndpoint: kept("tokenEndpoint"),
+      revocationEndpoint: kept("revocationEndpoint"),
+      userinfoEndpoint: kept("userinfoEndpoint"),
+    };
     if (
       issuerUrl !== null &&
       (issuerChanged ||
@@ -222,7 +233,7 @@ export class OAuthService {
         endpoints.authorizationEndpoint === null ||
         endpoints.tokenEndpoint === null
       )
-        return invalid(found.error);
+        return invalid(found.error, "issuerUrl");
     }
     if (
       endpoints.authorizationEndpoint === null ||
@@ -230,21 +241,30 @@ export class OAuthService {
     )
       return invalid(
         "Enter an issuer URL, or the authorization and token endpoints under Advanced.",
+        endpoints.authorizationEndpoint === null
+          ? "authorizationEndpoint"
+          : "tokenEndpoint",
       );
     if (input.identity === "userinfo" && endpoints.userinfoEndpoint === null)
-      return invalid("Enter the userinfo endpoint for the account lookup.");
+      return invalid(
+        "Enter the userinfo endpoint for the account lookup.",
+        "userinfoEndpoint",
+      );
     if (
       input.identity === "id_token" &&
       !splitScopes(input.scopes).includes("openid")
     )
-      return invalid("Add the openid scope to read the ID token.");
+      return invalid("Add the openid scope to read the ID token.", "scopes");
     if (
       input.identity !== "none" &&
       (input.identityIdField === "" || input.identityLabelField === "")
     )
-      return invalid("Enter the account ID and label fields.");
+      return invalid(
+        "Enter the account ID and label fields.",
+        "identityIdField",
+      );
     if (input.clientAuth === "none" && !input.pkce)
-      return invalid("A client without a secret must use PKCE.");
+      return invalid("A client without a secret must use PKCE.", "pkce");
     return ok({
       name: input.name,
       issuerUrl,
@@ -273,7 +293,7 @@ export class OAuthService {
     if (input.clientAuth !== "none" && input.clientSecret === undefined)
       return err({
         type: "OAUTH_APP_INVALID",
-        data: { message: "Enter the client secret." },
+        data: { message: "Enter the client secret.", field: "clientSecret" },
       });
     const id = randomUUID();
     await this.deps.database.insert(oauthAppTable).values({
@@ -295,22 +315,39 @@ export class OAuthService {
     const app = existing.value;
     const fields = await this.#appFields(input, app);
     if (fields.isErr()) return err(fields.error);
+    const next = fields.value;
+    const origin = (url: string | null) =>
+      url === null ? null : new URL(url).origin;
+    const secretMoves =
+      origin(next.tokenEndpoint) !== origin(app.tokenEndpoint) ||
+      (next.revocationEndpoint !== null &&
+        origin(next.revocationEndpoint) !== origin(app.revocationEndpoint));
     const secretCiphertext =
       input.clientAuth === "none" || input.clientSecret === null
         ? null
         : input.clientSecret === undefined
-          ? app.clientSecretCiphertext
+          ? secretMoves
+            ? null
+            : app.clientSecretCiphertext
           : this.#seal(input.clientSecret, `${app.id}:client-secret`);
     if (input.clientAuth !== "none" && secretCiphertext === null)
       return err({
         type: "OAUTH_APP_INVALID",
-        data: { message: "Enter the client secret." },
+        data: {
+          message:
+            secretMoves && app.clientSecretCiphertext !== null
+              ? "Enter the client secret again to send it to a new token or revocation endpoint."
+              : "Enter the client secret.",
+          field: "clientSecret",
+        },
       });
-    const next = fields.value;
     const breaking =
       next.clientId !== app.clientId ||
+      (next.identity === "id_token" && next.issuerUrl !== app.issuerUrl) ||
       next.authorizationEndpoint !== app.authorizationEndpoint ||
       next.tokenEndpoint !== app.tokenEndpoint ||
+      (next.identity === "userinfo" &&
+        next.userinfoEndpoint !== app.userinfoEndpoint) ||
       next.identity !== app.identity ||
       next.identityIdField !== app.identityIdField;
     const now = new Date();
@@ -344,14 +381,44 @@ export class OAuthService {
   async deleteApp(appId: string): Promise<Result<void, OAuthAppError>> {
     const existing = await this.#app(appId);
     if (existing.isErr()) return err(existing.error);
-    const accounts = await this.deps.database
-      .select({ id: oauthAccountTable.integrationId })
-      .from(oauthAccountTable)
-      .where(eq(oauthAccountTable.appId, appId));
-    for (const { id } of accounts) await this.#unlink(id);
-    await this.deps.database
-      .delete(oauthAppTable)
-      .where(eq(oauthAppTable.id, appId));
+    const app = existing.value;
+    const removed = await this.deps.database.transaction(async (tx) => {
+      await tx
+        .select({ id: oauthAppTable.id })
+        .from(oauthAppTable)
+        .where(eq(oauthAppTable.id, appId))
+        .for("update");
+      const rows = await tx
+        .select({
+          account: oauthAccountTable,
+          scopeId: integrationTable.scopeId,
+        })
+        .from(oauthAccountTable)
+        .innerJoin(
+          integrationTable,
+          eq(integrationTable.id, oauthAccountTable.integrationId),
+        )
+        .where(eq(oauthAccountTable.appId, appId));
+      const ids = rows.map((row) => row.account.integrationId);
+      if (ids.length > 0)
+        await tx
+          .delete(integrationTable)
+          .where(inArray(integrationTable.id, ids));
+      await tx.delete(oauthAppTable).where(eq(oauthAppTable.id, appId));
+      return rows;
+    });
+    for (const scopeId of new Set(removed.map((row) => row.scopeId)))
+      await this.deps.integrations.reconfigureScope(scopeId);
+    await Promise.all(
+      removed.map(async ({ account }) => {
+        this.#forget(account.integrationId);
+        await this.#revoke(app, this.#storedTokens(account));
+        this.deps.logger.info(
+          { integrationId: account.integrationId },
+          "Unlinked OAuth account",
+        );
+      }),
+    );
     return ok(undefined);
   }
 
@@ -386,6 +453,7 @@ export class OAuthService {
         account: oauthAccountTable,
         appName: oauthAppTable.name,
         appScopes: oauthAppTable.scopes,
+        revocationEndpoint: oauthAppTable.revocationEndpoint,
         ownerName: userTable.name,
         ownerEmail: userTable.email,
       })
@@ -393,23 +461,33 @@ export class OAuthService {
       .innerJoin(oauthAppTable, eq(oauthAppTable.id, oauthAccountTable.appId))
       .innerJoin(userTable, eq(userTable.id, oauthAccountTable.ownerId));
     return new Map(
-      rows.map(({ account, appName, appScopes, ownerName, ownerEmail }) => [
-        account.integrationId,
-        {
-          appId: account.appId,
+      rows.map(
+        ({
+          account,
           appName,
-          accountLabel: account.accountLabel,
-          verified: account.accountId !== null,
-          owner: { id: account.ownerId, name: ownerName || ownerEmail },
-          grantedScopes: account.grantedScopes,
-          missingScopes: splitScopes(appScopes).filter(
-            (scope) => !account.grantedScopes.includes(scope),
-          ),
-          linkedAt: account.linkedAt,
-          refreshedAt: account.refreshedAt,
-          reconnectRequiredAt: account.reconnectRequiredAt,
-        },
-      ]),
+          appScopes,
+          revocationEndpoint,
+          ownerName,
+          ownerEmail,
+        }) => [
+          account.integrationId,
+          {
+            appId: account.appId,
+            appName,
+            accountLabel: account.accountLabel,
+            verified: account.accountId !== null,
+            revokes: revocationEndpoint !== null,
+            owner: { id: account.ownerId, name: ownerName || ownerEmail },
+            grantedScopes: account.grantedScopes,
+            missingScopes: splitScopes(appScopes).filter(
+              (scope) => !account.grantedScopes.includes(scope),
+            ),
+            linkedAt: account.linkedAt,
+            refreshedAt: account.refreshedAt,
+            reconnectRequiredAt: account.reconnectRequiredAt,
+          },
+        ],
+      ),
     );
   }
 
@@ -572,9 +650,10 @@ export class OAuthService {
         target,
       );
     }
-    this.#remember(tokens.value);
-    const discard = async () => {
-      await this.#revoke(app.value, tokens.value);
+    const pending = `link:${state.stateHash}`;
+    this.#remember(pending, tokens.value.accessToken);
+    const discard = () => {
+      this.#forget(pending);
     };
     const identity =
       app.value.identity === "id_token"
@@ -602,18 +681,18 @@ export class OAuthService {
             )
           : ok(null);
     if (identity.isErr()) {
-      await discard();
+      discard();
       return fail("identity", identity.error, target);
     }
     const account = identity.value;
     const existing = target === null ? undefined : await this.#account(target);
     if (target !== null) {
       if (existing === undefined) {
-        await discard();
+        discard();
         return fail("exchange", "The connection was deleted.", null);
       }
       if (existing.account.ownerId !== session.userId) {
-        await discard();
+        discard();
         return fail(
           "access_changed",
           `Only ${existing.ownerName} can change this account.`,
@@ -625,7 +704,7 @@ export class OAuthService {
         account !== null &&
         existing.account.accountId !== account.id
       ) {
-        await discard();
+        discard();
         return fail(
           "different_account",
           `Signed in as ${account.label}, but this connection is ${existing.account.accountLabel}. Nothing changed.`,
@@ -642,7 +721,7 @@ export class OAuthService {
             `${existing.account.integrationId}:refresh-token`,
           ));
     if (refreshToken === null && app.value.tokensExpire) {
-      await discard();
+      discard();
       return fail(
         "no_refresh_token",
         "The provider returned no refresh token.",
@@ -660,39 +739,77 @@ export class OAuthService {
       (state.name === "" ? app.value.name : state.name);
     const now = new Date();
     const expiresAt = this.#expiry(app.value, tokens.value, now);
-    if (target !== null && existing !== undefined) {
-      await this.deps.database
-        .update(oauthAccountTable)
-        .set({
-          accessTokenCiphertext: this.#seal(
-            tokens.value.accessToken,
-            `${target}:access-token`,
+    const alreadyLinked = async (error: unknown) => {
+      if (
+        violatedConstraint(error, "23503") ===
+        "oauth_account_app_id_oauth_app_id_fkey"
+      ) {
+        discard();
+        return fail("exchange", "The OAuth app was deleted.", null);
+      }
+      if (
+        violatedConstraint(error, "23505") !== "oauth_account_app_account_index"
+      )
+        throw error;
+      discard();
+      const [other] = await this.deps.database
+        .select({ name: integrationTable.name })
+        .from(oauthAccountTable)
+        .innerJoin(
+          integrationTable,
+          eq(integrationTable.id, oauthAccountTable.integrationId),
+        )
+        .where(
+          and(
+            eq(oauthAccountTable.appId, app.value.id),
+            eq(oauthAccountTable.accountId, account?.id ?? ""),
           ),
-          accessTokenExpiresAt: expiresAt,
-          ...(tokens.value.refreshToken === null
-            ? {}
-            : {
-                refreshTokenCiphertext: this.#seal(
-                  tokens.value.refreshToken,
-                  `${target}:refresh-token`,
-                ),
-              }),
-          grantedScopes: granted,
-          ...(account === null
-            ? {}
-            : { accountId: account.id, accountLabel: account.label }),
-          reconnectRequiredAt: null,
-          refreshedAt: now,
-          generation: sql`${oauthAccountTable.generation} + 1`,
-        })
-        .where(eq(oauthAccountTable.integrationId, target));
+        );
+      return fail(
+        "already_linked",
+        `This account is already linked as ${other?.name ?? "another connection"}.`,
+        target,
+      );
+    };
+    if (target !== null && existing !== undefined) {
+      try {
+        await this.deps.database
+          .update(oauthAccountTable)
+          .set({
+            accessTokenCiphertext: this.#seal(
+              tokens.value.accessToken,
+              `${target}:access-token`,
+            ),
+            accessTokenExpiresAt: expiresAt,
+            ...(tokens.value.refreshToken === null
+              ? {}
+              : {
+                  refreshTokenCiphertext: this.#seal(
+                    tokens.value.refreshToken,
+                    `${target}:refresh-token`,
+                  ),
+                }),
+            grantedScopes: granted,
+            ...(account === null
+              ? { accountId: null }
+              : { accountId: account.id, accountLabel: account.label }),
+            reconnectRequiredAt: null,
+            refreshedAt: now,
+            generation: sql`${oauthAccountTable.generation} + 1`,
+          })
+          .where(eq(oauthAccountTable.integrationId, target));
+      } catch (error) {
+        return alreadyLinked(error);
+      }
+      discard();
+      this.#remember(target, tokens.value.accessToken);
       this.#logRefresh(target, "reconnected");
       return ok({ integrationId: target });
     }
     const id = randomUUID();
     const scopeId = state.scopeId;
     if (scopeId === null) {
-      await discard();
+      discard();
       return fail("state", "This sign-in link is not valid. Start again.");
     }
     try {
@@ -740,37 +857,17 @@ export class OAuthService {
         return true;
       });
       if (!created) {
-        await discard();
+        discard();
         return fail(
           "access_changed",
           "Scope access changed while you signed in. Start again.",
         );
       }
     } catch (error) {
-      if (
-        violatedConstraint(error, "23505") === "oauth_account_app_account_index"
-      ) {
-        await discard();
-        const [other] = await this.deps.database
-          .select({ name: integrationTable.name })
-          .from(oauthAccountTable)
-          .innerJoin(
-            integrationTable,
-            eq(integrationTable.id, oauthAccountTable.integrationId),
-          )
-          .where(
-            and(
-              eq(oauthAccountTable.appId, app.value.id),
-              eq(oauthAccountTable.accountId, account?.id ?? ""),
-            ),
-          );
-        return fail(
-          "already_linked",
-          `This account is already linked as ${other?.name ?? "another connection"}.`,
-        );
-      }
-      throw error;
+      return alreadyLinked(error);
     }
+    discard();
+    this.#remember(id, tokens.value.accessToken);
     this.deps.logger.info(
       { integrationId: id, appId: app.value.id, actorId: session.userId },
       "Linked OAuth account",
@@ -786,11 +883,35 @@ export class OAuthService {
     );
   }
 
-  #remember(tokens: Pick<TokenSet, "accessToken" | "refreshToken">) {
+  #remember(key: string, accessToken: string) {
     const { redactor } = this.deps.secrets;
-    redactor.add(OAUTH_KIND, tokens.accessToken);
-    if (tokens.refreshToken !== null)
-      redactor.add(OAUTH_KIND, tokens.refreshToken);
+    const previous = this.#redacted.get(key);
+    if (previous === accessToken) return;
+    if (previous !== undefined) redactor.remove(previous);
+    redactor.add(OAUTH_KIND, accessToken);
+    this.#redacted.set(key, accessToken);
+  }
+
+  #storedTokens(
+    account: AccountRow,
+  ): Pick<TokenSet, "accessToken" | "refreshToken"> {
+    const id = account.integrationId;
+    return {
+      accessToken: this.#open(
+        account.accessTokenCiphertext,
+        `${id}:access-token`,
+      ),
+      refreshToken:
+        account.refreshTokenCiphertext === null
+          ? null
+          : this.#open(account.refreshTokenCiphertext, `${id}:refresh-token`),
+    };
+  }
+
+  #forget(key: string) {
+    const previous = this.#redacted.get(key);
+    if (previous !== undefined) this.deps.secrets.redactor.remove(previous);
+    this.#redacted.delete(key);
   }
 
   async #revoke(
@@ -847,7 +968,7 @@ export class OAuthService {
         account.accessTokenCiphertext,
         `${integrationId}:access-token`,
       );
-      this.deps.secrets.redactor.add(OAUTH_KIND, token);
+      this.#remember(integrationId, token);
       return ok({ token, expiresAt: account.accessTokenExpiresAt });
     }
     const refresh = this.#refresh(account).finally(() => {
@@ -885,7 +1006,7 @@ export class OAuthService {
           current.accessTokenCiphertext,
           `${id}:access-token`,
         );
-        this.deps.secrets.redactor.add(OAUTH_KIND, token);
+        this.#remember(id, token);
         return ok({ token, expiresAt: current.accessTokenExpiresAt });
       }
       if (current.refreshTokenCiphertext === null)
@@ -927,7 +1048,6 @@ export class OAuthService {
         this.#logRefresh(id, "failed");
         return err(tokens.error.message);
       }
-      this.#remember(tokens.value);
       const now = new Date();
       const expiresAt = this.#expiry(app, tokens.value, now);
       const [saved] = await tx
@@ -960,10 +1080,15 @@ export class OAuthService {
         )
         .returning({ id: oauthAccountTable.integrationId });
       if (saved === undefined) {
-        await this.#revoke(app, tokens.value);
+        const [live] = await tx
+          .select({ id: oauthAccountTable.integrationId })
+          .from(oauthAccountTable)
+          .where(eq(oauthAccountTable.integrationId, id));
+        if (live === undefined) await this.#revoke(app, tokens.value);
         this.#logRefresh(id, "discarded");
         return err("The account connection changed. Try again.");
       }
+      this.#remember(id, tokens.value.accessToken);
       this.#logRefresh(id, "refreshed");
       return ok({ token: tokens.value.accessToken, expiresAt });
     });
@@ -976,7 +1101,7 @@ export class OAuthService {
   ): Promise<Result<OAuthAccessToken, string>> {
     await tx
       .update(oauthAccountTable)
-      .set({ reconnectRequiredAt: new Date() })
+      .set({ reconnectRequiredAt: new Date(), refreshTokenCiphertext: null })
       .where(
         and(
           eq(oauthAccountTable.integrationId, account.integrationId),
@@ -1038,11 +1163,12 @@ export class OAuthService {
           : ("INTEGRATION_CHANGED" as const);
       if (preview.value.revision !== input.expectedAccessRevision)
         return "INTEGRATION_CHANGED" as const;
-      await tx
-        .delete(integrationCommandGrantTable)
-        .where(
-          eq(integrationCommandGrantTable.integrationId, input.integrationId),
-        );
+      if (input.scopeId !== from)
+        await tx
+          .delete(integrationCommandGrantTable)
+          .where(
+            eq(integrationCommandGrantTable.integrationId, input.integrationId),
+          );
       await tx
         .update(integrationTable)
         .set({
@@ -1069,19 +1195,9 @@ export class OAuthService {
       () => undefined,
       () => undefined,
     );
+    this.#forget(integrationId);
     if (app === undefined) return;
-    const refreshToken =
-      row.account.refreshTokenCiphertext === null
-        ? null
-        : this.#open(
-            row.account.refreshTokenCiphertext,
-            `${integrationId}:refresh-token`,
-          );
-    const accessToken = this.#open(
-      row.account.accessTokenCiphertext,
-      `${integrationId}:access-token`,
-    );
-    await this.#revoke(app, { accessToken, refreshToken });
+    await this.#revoke(app, this.#storedTokens(row.account));
     this.deps.logger.info({ integrationId }, "Unlinked OAuth account");
   }
 

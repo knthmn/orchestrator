@@ -3,10 +3,11 @@ import { createHash } from "node:crypto";
 import { asc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { err, ok, type Result } from "neverthrow";
 
-import type {
-  IntegrationAccessPreview,
-  IntegrationAccessPreviewInput,
-  IntegrationCommandGrant,
+import {
+  COMMAND_KINDS,
+  type IntegrationAccessPreview,
+  type IntegrationAccessPreviewInput,
+  type IntegrationCommandGrant,
 } from "@/definitions/integration.defn";
 import { agentTable } from "@/server/database/agent.schema";
 import type { Transaction } from "@/server/database/database";
@@ -15,7 +16,6 @@ import {
   integrationTable,
 } from "@/server/database/integration.schema";
 import { scopeTable } from "@/server/database/scope.schema";
-import { COMMAND_KINDS } from "@/server/integrations/kinds";
 import { OAUTH_KIND } from "@/server/integrations/oauthKind";
 
 import { integrationBinding } from "./integrationBinding";

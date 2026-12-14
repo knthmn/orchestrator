@@ -16,6 +16,7 @@ import {
   SkeletonRows,
 } from "@/components/page/ListStates";
 import { PageHeader } from "@/components/page/Page";
+import { RelatedRecordsList } from "@/components/page/RelatedRecordsSummary";
 import { StateIndicator } from "@/components/page/StateIndicator";
 import { Button } from "@/components/ui/button";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
@@ -65,12 +66,6 @@ function OAuthAppsPage() {
       <PageHeader
         title={<Trans>OAuth apps</Trans>}
         count={apps.data?.apps.length}
-        description={
-          <Trans>
-            Register an app at a provider once, then link accounts in
-            Integrations.
-          </Trans>
-        }
         actions={
           <Button
             disabled={apps.data === undefined}
@@ -235,7 +230,7 @@ function DeleteOAuthAppDialog({
 }) {
   const queryClient = useQueryClient();
   const name = app.name;
-  const names = app.connections.map((item) => item.name).join(", ");
+  const { t } = useLingui();
   const count = app.connections.length;
   const remove = useMutation(
     orpc.oauth.deleteApp.mutationOptions({
@@ -256,11 +251,21 @@ function DeleteOAuthAppDialog({
         count === 0 ? (
           <Trans>No account connections use it.</Trans>
         ) : (
-          <Plural
-            value={count}
-            one={`It unlinks # account connection, ${names}, and revokes its tokens at the provider.`}
-            other={`It unlinks # account connections, ${names}, and revokes their tokens at the provider.`}
-          />
+          <>
+            <Plural
+              value={count}
+              one="It unlinks # account connection and deletes its tokens and command grants."
+              other="It unlinks # account connections and deletes their tokens and command grants."
+            />{" "}
+            {app.revocationEndpoint === null ? (
+              <Trans>
+                The app has no revocation endpoint, so revoke the access at the
+                provider.
+              </Trans>
+            ) : (
+              <Trans>The tokens are also revoked at the provider.</Trans>
+            )}
+          </>
         )
       }
       confirmLabel={
@@ -280,6 +285,20 @@ function DeleteOAuthAppDialog({
           <Trans>The OAuth app could not be deleted. Try again.</Trans>
         ) : undefined
       }
-    />
+    >
+      {count === 0 ? null : (
+        <RelatedRecordsList
+          title={t`Account connections`}
+          items={app.connections.map((item) => ({
+            id: item.id,
+            label: item.name,
+            link: {
+              to: "/settings/integrations/$integrationId",
+              params: { integrationId: item.id },
+            },
+          }))}
+        />
+      )}
+    </ConfirmDialog>
   );
 }

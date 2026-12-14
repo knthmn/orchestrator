@@ -159,6 +159,32 @@ describe("Scope access", () => {
       [],
     );
   });
+  it("gives each account connection its own reach without shadowing other connections", () => {
+    const account = {
+      appId: "00000000-0000-4000-8000-0000000000a1",
+      appName: "Fake Provider",
+      accountLabel: "ann@example.test",
+      verified: true,
+      revokes: true,
+      owner: { id: "ann", name: "Ann" },
+      grantedScopes: [],
+      missingScopes: [],
+      linkedAt: new Date(),
+      refreshedAt: null,
+      reconnectRequiredAt: null,
+    };
+    const first = { ...project, id: "first", kind: "oauth", account };
+    const second = { ...first, id: "second" };
+    const nested = { ...first, id: "nested", scopeId: "Build" };
+    const rows = [...integrations, first, second, nested];
+    for (const connection of [first, second])
+      expect(
+        effectiveConnectionScopes(connection, rows, scopes).map((s) => s.id),
+      ).toEqual(["Platform", "Build", "Deploy", "Docs"]);
+    expect(
+      effectiveConnectionScopes(project, rows, scopes).map((s) => s.id),
+    ).toEqual(["Platform", "Docs"]);
+  });
   it("shows only in-reach command sources, native overrides and named agent exceptions", async () => {
     mount(
       {

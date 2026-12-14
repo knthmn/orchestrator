@@ -29,7 +29,10 @@ import type {
   IntegrationDto,
   RecentIntegrationAccountsDto,
 } from "@/definitions/integration.defn";
-import { INTEGRATION_FIELD_MAX_LENGTH } from "@/definitions/integration.defn";
+import {
+  COMMAND_KINDS,
+  INTEGRATION_FIELD_MAX_LENGTH,
+} from "@/definitions/integration.defn";
 import type { OAuthAccountDto } from "@/definitions/oauth.defn";
 import { ancestorIds, isWithin, managesScope } from "@/lib/scopeTree";
 import type { Cradle } from "@/server/cradle";
@@ -59,11 +62,7 @@ import {
 } from "@/server/integrations/config";
 import { validateGithubAppCredential } from "@/server/integrations/githubApp";
 import type { InboundEvent } from "@/server/integrations/inbound";
-import {
-  COMMAND_KINDS,
-  type IntegrationKind,
-  toolName,
-} from "@/server/integrations/kinds";
+import { type IntegrationKind, toolName } from "@/server/integrations/kinds";
 import { builtInMintedTypes } from "@/server/integrations/mintedTypes";
 import {
   CredentialMinter,

@@ -4,7 +4,7 @@ import { scopeTree } from "@/lib/scopeTree";
 
 type Connection = Pick<
   IntegrationDto,
-  "id" | "scopeId" | "kind" | "agent" | "includeDescendants"
+  "id" | "scopeId" | "kind" | "agent" | "includeDescendants" | "account"
 >;
 
 export function effectiveConnectionScopes<
@@ -17,7 +17,13 @@ export function effectiveConnectionScopes<
   if (integration.agent !== null) return [];
   const connections = new Map(
     integrations
-      .filter((row) => row.kind === integration.kind && row.agent === null)
+      .filter((row) =>
+        integration.account === null
+          ? row.kind === integration.kind &&
+            row.agent === null &&
+            row.account === null
+          : row.id === integration.id,
+      )
       .map((row) => [row.scopeId, row.id]),
   );
   const effective = new Set<string>();

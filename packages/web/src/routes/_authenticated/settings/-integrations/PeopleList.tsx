@@ -34,7 +34,9 @@ export function PeopleList({
   identities: ExternalIdentityDto[];
   scopes?: ScopeDto[];
 }) {
-  const scopeIntegrations = integrations.filter((item) => item.agent === null);
+  const scopeIntegrations = integrations.filter(
+    (item) => item.agent === null && item.kind !== "oauth",
+  );
   const kinds = [
     ...new Map(
       scopeIntegrations.map((item) => [item.kind, item.kindName] as const),

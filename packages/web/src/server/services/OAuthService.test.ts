@@ -295,7 +295,7 @@ describe("OAuthService", () => {
       reason: "no_refresh_token",
       message: "The provider returned no refresh token.",
     });
-    expect(provider.calls.revoke).toBeGreaterThan(0);
+    expect(provider.calls.revoke).toBe(0);
     expect(await cradle.database.select().from(oauthAccountTable)).toEqual([]);
     const lasting = await createApp({ name: "Lasting", tokensExpire: false });
     provider.options.expiresIn = null;
@@ -346,6 +346,7 @@ describe("OAuthService", () => {
       accountLabel: "Plain",
     });
     expect((await reconnect(integrationId, bob)).isOk()).toBe(true);
+    expect((await account(integrationId))?.accountId).toBeNull();
     const info = await createApp({
       name: "Info",
       identity: "userinfo",
@@ -358,6 +359,40 @@ describe("OAuthService", () => {
       accountId: "bob-2",
       accountLabel: "bob@example.test",
     });
+    const other = (await link(info, root.id, ann))._unsafeUnwrap();
+    await cradle.database
+      .update(oauthAccountTable)
+      .set({ accountId: null })
+      .where(eq(oauthAccountTable.integrationId, other.integrationId));
+    expect(
+      (await reconnect(other.integrationId, bob))._unsafeUnwrapErr().data,
+    ).toMatchObject({
+      reason: "already_linked",
+      message: "This account is already linked as bob@example.test.",
+    });
+    expect((await account(other.integrationId))?.accountId).toBeNull();
+  });
+
+  it("redacts only the current access token of each connection", async () => {
+    const appId = await createApp();
+    const root = await cradle.scopes.root();
+    const { integrationId } = (await link(appId, root.id, ann))._unsafeUnwrap();
+    const { redactor } = cradle.secrets;
+    const original = (
+      await cradle.oauth.accessToken(integrationId)
+    )._unsafeUnwrap().token;
+    expect(redactor.redact(original)).not.toContain(first);
+    await cradle.database
+      .update(oauthAccountTable)
+      .set({ accessTokenExpiresAt: new Date() })
+      .where(eq(oauthAccountTable.integrationId, integrationId));
+    const next = (await cradle.oauth.accessToken(integrationId))._unsafeUnwrap()
+      .token;
+    expect(next).not.toBe(original);
+    expect(redactor.redact(next)).not.toContain(next);
+    expect(redactor.redact(original)).toBe(original);
+    (await cradle.oauth.unlink(integrationId, first.id))._unsafeUnwrap();
+    expect(redactor.redact(next)).toBe(next);
   });
 
   it("refreshes once for concurrent callers and saves rotated refresh tokens", async () => {
@@ -410,7 +445,15 @@ describe("OAuthService", () => {
     expect((await account(integrationId))?.reconnectRequiredAt).toBeInstanceOf(
       Date,
     );
+    expect((await account(integrationId))?.refreshTokenCiphertext).toBeNull();
     provider.options.refreshError = null;
+    provider.options.issueRefreshToken = false;
+    expect(
+      (await reconnect(integrationId, ann))._unsafeUnwrapErr().data,
+    ).toMatchObject({ reason: "no_refresh_token" });
+    provider.options.issueRefreshToken = true;
+    (await reconnect(integrationId, ann))._unsafeUnwrap();
+    expect((await account(integrationId))?.reconnectRequiredAt).toBeNull();
     provider.options.issueRefreshToken = false;
     const refresh = (await account(integrationId))?.refreshTokenCiphertext;
     (await reconnect(integrationId, ann))._unsafeUnwrap();
@@ -435,37 +478,48 @@ describe("OAuthService", () => {
     expect((await account(integrationId))?.reconnectRequiredAt).toBeNull();
   });
 
-  it("discards and revokes a refresh that finishes after unlink", async () => {
+  it("discards a late refresh, revoking it only when the connection is gone", async () => {
     const appId = await createApp();
     const root = await cradle.scopes.root();
     const { integrationId } = (await link(appId, root.id, ann))._unsafeUnwrap();
-    await cradle.database
-      .update(oauthAccountTable)
-      .set({ accessTokenExpiresAt: new Date() })
-      .where(eq(oauthAccountTable.integrationId, integrationId));
-    provider.options.rotateRefreshTokens = true;
-    const gate = Promise.withResolvers<undefined>();
-    provider.options.refreshGate = gate.promise;
-    const open = () => {
+    const expire = () =>
+      cradle.database
+        .update(oauthAccountTable)
+        .set({ accessTokenExpiresAt: new Date() })
+        .where(eq(oauthAccountTable.integrationId, integrationId));
+    const gated = async (during: () => Promise<unknown>) => {
+      const gate = Promise.withResolvers<undefined>();
+      provider.options.refreshGate = gate.promise;
+      const before = provider.calls.refresh;
+      const pending = cradle.oauth.accessToken(integrationId);
+      await vi.waitFor(() => {
+        expect(provider.calls.refresh).toBe(before + 1);
+      });
+      await during();
       gate.resolve(undefined);
+      const result = await pending;
+      provider.options.refreshGate = null;
+      return result;
     };
-    const pending = cradle.oauth.accessToken(integrationId);
-    await vi.waitFor(() => {
-      expect(provider.calls.refresh).toBe(1);
-    });
-    await cradle.database
-      .update(oauthAccountTable)
-      .set({ generation: 99 })
-      .where(eq(oauthAccountTable.integrationId, integrationId));
-    open();
-    expect((await pending).isErr()).toBe(true);
-    expect(provider.refreshTokens.size).toBe(0);
-    provider.options.refreshGate = null;
-    const revokedBefore = provider.revoked.length;
-    (await cradle.oauth.unlink(integrationId, first.id))._unsafeUnwrap();
-    expect(provider.revoked.length).toBeGreaterThan(revokedBefore);
+    await expire();
+    const reconnected = await gated(() =>
+      cradle.database
+        .update(oauthAccountTable)
+        .set({ generation: 99 })
+        .where(eq(oauthAccountTable.integrationId, integrationId)),
+    );
+    expect(reconnected.isErr()).toBe(true);
+    expect(provider.calls.revoke).toBe(0);
+    expect((await account(integrationId))?.generation).toBe(99);
+    await expire();
+    const unlinked = await gated(() =>
+      cradle.database
+        .delete(integrationTable)
+        .where(eq(integrationTable.id, integrationId)),
+    );
+    expect(unlinked.isErr()).toBe(true);
+    expect(provider.calls.revoke).toBeGreaterThan(0);
     expect(await account(integrationId)).toBeUndefined();
-    expect(await cradle.database.select().from(integrationTable)).toEqual([]);
   });
 
   it("requires reconnect after breaking app edits and unlinks all connections on delete", async () => {
@@ -492,6 +546,39 @@ describe("OAuthService", () => {
       identityLabelField: app.identityLabelField,
       tokensExpire: app.tokensExpire,
     };
+    const overridden = `${FAKE_ISSUER}/custom-token`;
+    expect(
+      (
+        await cradle.oauth.updateApp({
+          ...base,
+          scopes: app.scopes,
+          tokenEndpoint: overridden,
+        })
+      )._unsafeUnwrap(),
+    ).toEqual({ reconnectRequired: 1 });
+    const {
+      authorizationEndpoint: _authorization,
+      tokenEndpoint: _token,
+      revocationEndpoint: _revocation,
+      userinfoEndpoint: _userinfo,
+      ...withoutEndpoints
+    } = base;
+    expect(
+      (
+        await cradle.oauth.updateApp({
+          ...withoutEndpoints,
+          scopes: app.scopes,
+          name: "Renamed Provider",
+        })
+      )._unsafeUnwrap(),
+    ).toEqual({ reconnectRequired: 0 });
+    expect((await cradle.oauth.listApps())[0]?.tokenEndpoint).toBe(overridden);
+    (
+      await cradle.oauth.updateApp({
+        ...base,
+        tokenEndpoint: app.tokenEndpoint,
+      })
+    )._unsafeUnwrap();
     expect(
       (
         await cradle.oauth.updateApp({ ...base, clientSecret: "next-secret" })

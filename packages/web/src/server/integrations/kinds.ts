@@ -7,7 +7,7 @@ import {
 import { githubKind } from "@/server/integrations/github";
 import { builtInMintedTypes } from "@/server/integrations/mintedTypes";
 import { notionKind } from "@/server/integrations/notionKind";
-import { OAUTH_KIND, oauthKind } from "@/server/integrations/oauthKind";
+import { oauthKind } from "@/server/integrations/oauthKind";
 
 export type InboundHandlerSpec = {
   name: string;
@@ -136,12 +136,6 @@ export function checkKinds(
   }
   return kinds;
 }
-
-export const COMMAND_KINDS: ReadonlySet<string> = new Set([
-  "github",
-  "notion",
-  OAUTH_KIND,
-]);
 
 export function toolName(kind: string, tool: string): string {
   return `${kind}_${tool}`;

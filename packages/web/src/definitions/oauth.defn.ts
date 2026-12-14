@@ -3,7 +3,7 @@ import * as z from "zod";
 import { ScopeId } from "@/definitions/scope.defn";
 
 export const OAUTH_PARAMETERS_MAX = 10;
-export const OAUTH_URL_MAX_LENGTH = 2000;
+const OAUTH_URL_MAX_LENGTH = 2000;
 
 const HttpsUrl = z
   .url({ protocol: /^https$/ })
@@ -135,11 +135,30 @@ export type OAuthCompleteInput = z.infer<typeof OAuthCompleteInput>;
 
 export const OAuthLinkProblem = z.object({ message: z.string() });
 
+export const OAuthAppField = z.enum([
+  "issuerUrl",
+  "clientSecret",
+  "scopes",
+  "authorizationEndpoint",
+  "tokenEndpoint",
+  "userinfoEndpoint",
+  "pkce",
+  "identityIdField",
+]);
+export type OAuthAppField = z.infer<typeof OAuthAppField>;
+
+export const OAuthAppProblem = z.object({
+  message: z.string(),
+  field: OAuthAppField.optional(),
+});
+export type OAuthAppProblem = z.infer<typeof OAuthAppProblem>;
+
 export const OAuthAccountDto = z.object({
   appId: z.uuid(),
   appName: z.string(),
   accountLabel: z.string(),
   verified: z.boolean(),
+  revokes: z.boolean(),
   owner: z.object({ id: z.string(), name: z.string() }),
   grantedScopes: z.array(z.string()),
   missingScopes: z.array(z.string()),

@@ -22,9 +22,7 @@ test("registers an OAuth app and returns from a cancelled sign-in without linkin
   await dialog.getByLabel("Client ID").fill("synthetic-client");
   await dialog.getByLabel("Client secret").fill("synthetic-client-secret");
   await dialog.getByLabel("Scopes").fill("files.read");
-  await dialog
-    .getByRole("checkbox", { name: "Show advanced settings" })
-    .click();
+  await dialog.getByRole("button", { name: "Advanced settings" }).click();
   await dialog
     .getByLabel("Authorization endpoint")
     .fill("https://auth.example.test/authorize");

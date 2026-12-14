@@ -299,3 +299,9 @@ export const IntegrationUpdateInput = z.strictObject({
   expectedConfigRevision: z.string().length(64).optional(),
 });
 export type IntegrationUpdateInput = z.infer<typeof IntegrationUpdateInput>;
+
+export const COMMAND_KINDS: ReadonlySet<string> = new Set([
+  "github",
+  "notion",
+  "oauth",
+]);

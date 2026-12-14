@@ -14,6 +14,7 @@ import {
 } from "drizzle-orm/pg-core";
 
 import type { IntegrationCommandGrant } from "@/definitions/integration.defn";
+import type { OAuthParameter } from "@/definitions/oauth.defn";
 import type { StoredConfig } from "@/server/integrations/config";
 
 import { agentTable } from "./agent.schema";
@@ -149,8 +150,6 @@ export const externalIdentityTable = snakeCase.table(
     index("external_identity_user_index").on(table.userId),
   ],
 );
-
-export type OAuthParameter = { name: string; value: string };
 
 export const oauthAppTable = snakeCase.table("oauth_app", {
   id: uuid().primaryKey(),

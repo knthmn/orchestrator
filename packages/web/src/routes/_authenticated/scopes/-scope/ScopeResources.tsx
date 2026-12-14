@@ -74,15 +74,20 @@ export function ScopeResources({
   for (const item of (integrations.data?.integrations ?? [])
     .filter((item) => item.agent === null && chain.includes(item.scopeId))
     .toSorted((a, b) => chain.indexOf(a.scopeId) - chain.indexOf(b.scopeId))) {
-    if (!effective.has(item.kind)) effective.set(item.kind, item);
+    const key = item.account === null ? item.kind : item.id;
+    if (!effective.has(key)) effective.set(key, item);
   }
   const used = [...effective.values()]
     .filter((item) => item.scopeId === scope.id || item.includeDescendants)
     .toSorted((a, b) => a.kindName.localeCompare(b.kindName));
   const missingCredentials = used.filter(
-    (item) => item.credential === null || !item.credential.valueSet,
+    (item) =>
+      item.account === null &&
+      (item.credential === null || !item.credential.valueSet),
   ).length;
-  const integrationNames = used.map((item) => item.kindName).join(", ");
+  const integrationNames = used
+    .map((item) => (item.account === null ? item.kindName : item.name))
+    .join(", ");
   const ownMemory = contents.data?.scopes.find(
     (item) => item.scopeId === scope.id,
   )?.memory;
