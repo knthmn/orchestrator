@@ -62,12 +62,11 @@ export function TimeZonePicker({
   const withValue = known ? options : [{ value, label: value }, ...options];
   return (
     <SearchableSelect
+      required
       label={t`Time zone`}
       options={withValue}
       value={value}
-      onValueChange={(next) => {
-        if (next !== null) onValueChange(next);
-      }}
+      onValueChange={onValueChange}
       searchPlaceholder={t`Search city or region`}
       id={id}
       disabled={disabled}

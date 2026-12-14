@@ -5,7 +5,7 @@ description: "Read machine, token and quota graphs and interpret their filters, 
 
 # Monitoring
 
-Open **Monitoring** after **Triggers**. The default is 24 hours grouped by scope. Choose a preset or enter a custom range in your local time zone. The URL keeps the range, group and scope. Follow a machine graph link to filter to one agent; a scope filter narrows that selection. Use **Clear agent filter** to return to all agents in the selected scope.
+Open **Monitoring** after **Triggers**. The default is 24 hours grouped by scope. Choose a preset or enter a custom range in your local time zone. The URL keeps the range, group, scopes and agents. Group by **None** shows one total line. The Scope and Agents filters each accept several values; scopes include child scopes, and both filters together narrow the selection. Follow a machine graph link to filter to one agent, and clear the Agents filter to return to all agents.
 
 - **Scope** includes child scopes. Groups use each agent's own scope. Archived agents remain in historical totals.
 - **Tag** uses current membership, even for past usage. An agent can contribute to multiple tag lines. The total counts each agent once. **Other** combines the remaining groups; for tags, an agent counts only once within Other.
