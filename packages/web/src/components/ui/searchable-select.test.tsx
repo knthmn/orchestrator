@@ -375,7 +375,7 @@ describe("fixed lists without search", () => {
       screen.queryByRole("button", { name: "Clear Sort" }),
     ).not.toBeInTheDocument();
     await user.click(trigger);
-    expect(await screen.findByRole("listbox")).toBeVisible();
+    expect(await screen.findByRole("listbox", { name: "Sort" })).toBeVisible();
     expect(
       screen.queryByRole("combobox", { name: "Search" }),
     ).not.toBeInTheDocument();
