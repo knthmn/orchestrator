@@ -12,14 +12,15 @@ The `notion` kind reads and writes pages and comments with the token of an inter
 
 1. In Notion's developer portal, create an internal connection with these capabilities: read content, update content, insert content, read comments, insert comments, and read user information so messages name the person.
 2. Share the pages the connection should see with it.
-3. Store its token as a secret, such as `notion`. Create a Notion integration at the root scope with that credential. Leave the signing secret empty.
+3. In Settings > Integrations, create a Notion connection in the scope that needs it and enter its internal connection token. Leave the signing secret empty.
 4. In the connection's Webhooks tab, create a subscription to the integration's webhook address, with `comment.created` and the page events.
-5. Notion sends a verification token, which the server stores as `notion-signing`. Click **Show** next to the signing secret, paste the value into Notion's **Verify** form, and verify.
+5. Notion sends a verification token, which the server stores on the connection. Click **Show** next to the signing secret, paste the value into Notion's **Verify** form, and verify.
 6. Under People, add the Notion user ID of each person, so their comments wake agents.
 
 ## Webhook
 
 - Requests without a valid `X-Notion-Signature` get 401.
+- Verification request bodies are not saved in webhook history or included in failure notifications. If verification stops before the token is recorded, click **Resend token** in Notion.
 - A new subscription sends a new token. Click **Reset signing secret** first, then **Resend token** in Notion.
 - The webhook accepts up to 3,600 requests per hour. The integration sets this limit; it cannot be changed in Settings.
 
@@ -51,7 +52,7 @@ A Notion page often belongs to a project through a relation property, not throug
 
 ## Tools
 
-Tools accept `page:` and `discussion:` references, IDs and Notion URLs. The token stays in the server.
+Native tools accept `page:` and `discussion:` references, IDs and Notion URLs. They do not give the agent a token.
 
 - `notion_comment` comments on a page, which starts a discussion, or replies in a discussion. The agent then owns the discussion, unless another active agent owns it. The tool writes the agent's name in brackets, such as `[Web Dev]`, before the text and drops the same prefix if the model added it, so agent instructions should not ask for a name prefix.
   - **Text:** `body` supports `**bold**`, `*italic*`, `` `code` `` and `[links](https://…)`. The tool sends it as Notion rich text.
@@ -64,6 +65,15 @@ Tools accept `page:` and `discussion:` references, IDs and Notion URLs. The toke
 - `notion_read_page` returns properties and Markdown, cut at 100,000 characters.
 - `notion_list_comments` lists comments.
 - `notion_search` searches Notion.
+
+## Command access
+
+Install `ntn` at `/usr/local/bin/ntn` in the [agent machine](machines.md). After [discovering the connection](integrations.md#native-and-command-access), call `notion_command` with its `connectionId` and one of these `args` arrays. Do not pass `repository` or `permission`.
+
+- `["pages", "get", "<page-id>"]` returns the page as JSON. Use the page UUID, with or without hyphens, not a URL or a native `page:` reference.
+- `["api", "v1/search", "-X", "POST", "-d", "{}"]` calls the workspace search API. Use a `v1/...` endpoint, not a URL or an OAuth endpoint. Pass `-X` or `--method` with `GET`, `POST`, `PATCH`, `PUT` or `DELETE`; pass an inline JSON object as a string after `-d` or `--data`. Without a method, the client uses GET, or POST if data is present.
+
+The tool supplies `NOTION_API_TOKEN` for this invocation only. This is the internal connection token with its existing capabilities and access to shared pages, not a narrowed token or the webhook verification token.
 
 ## Images
 

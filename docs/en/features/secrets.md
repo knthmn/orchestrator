@@ -1,16 +1,16 @@
 ---
-title: Agent secrets
+title: Raw secrets
 description: "Secrets that agents use in commands: scopes, grants, values, redaction and its limits. Read before using or declaring a credential."
 order: 7
 ---
 
-# Agent secrets
+# Raw secrets
 
-Secrets are credentials, such as API tokens, that agents use in their commands. Manage them under Settings > Secrets (`/settings/secrets`).
+Settings > Raw secrets (`/settings/secrets`) stores values granted to agents or triggers, such as a package registry token. Configure GitHub and Notion connections under [Integrations](integrations.md) instead. Raw-secret management tools cannot list, read or grant connection credentials.
 
 ## Secrets and scopes
 
-- A secret has a **key** that never changes, such as `github`, a description, an optional value, and the agents that may use it.
+- A secret has a **key** that never changes, such as `registry-publish`, a description, an optional value, and the agents that may use it.
 - The value is stored encrypted with `SECRETS_ENCRYPTION_KEY`. Nobody sees it again after it is saved.
 - Leading and trailing spaces of a value are removed.
 - Every secret belongs to one **scope**. A key is unique within its scope. Two scopes can each have a secret with the same key.
@@ -22,7 +22,7 @@ Secrets are credentials, such as API tokens, that agents use in their commands. 
 ## Agent tools
 
 - **Every agent** lists its granted secrets with `list_secrets`.
-- **In commands:** the `secrets` parameter of `bash` maps environment variables to keys. `{"GH_TOKEN": "github"}` sets `GH_TOKEN` for that command only. A key that is not granted or has no value fails the call before the command runs. Git and `gh` credentials are secrets like any other.
+- **In commands:** the `secrets` parameter of `bash` maps environment variables to keys. `{"REGISTRY_TOKEN": "registry-publish"}` sets `REGISTRY_TOKEN` for that command only. A key that is not granted or has no value fails the call before the command runs.
 - **Setting values:** every agent can set the value of a secret of its own scope with `set_secret_value`, for example a token or signing secret a service gave it. An unknown key is created in its scope. People enter and replace any value in Settings.
 - **Shadowing:** an agent that does not manage its scope cannot create a key that a scope above already has, with `set_secret_value` or as a trigger's signing secret. The new key would shadow the inherited secret for the whole scope. When a managing agent shadows one, the tool result says so.
 - **Managing agents:** an agent that manages its scope manages the secrets of its scope and the scopes below, without your approval:
@@ -42,7 +42,7 @@ Secrets are credentials, such as API tokens, that agents use in their commands. 
 ## How values reach commands
 
 - Grants and values are read on each command and each handler run. A change or revoked grant applies to the next one, in running and stopped machines alike.
-- Values are never kept in the machine's environment or saved disk.
+- The server supplies values to the invoked process, not to the machine’s persistent environment. The process can still save a copy.
 
 ## Redaction
 

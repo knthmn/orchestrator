@@ -94,6 +94,10 @@ function parse(value: string): Result<AppCredential, string> {
   return ok({ appId, installationId, key });
 }
 
+export function validateGithubAppCredential(value: string): boolean {
+  return parse(value).isOk();
+}
+
 function base64url(value: string | Buffer): string {
   return Buffer.from(value).toString("base64url");
 }
@@ -118,13 +122,16 @@ async function call<T>(
   path: string,
   bearer: string,
   schema: z.ZodType<T>,
+  body?: Record<string, unknown>,
 ): Promise<Result<T, string>> {
   let response: Response;
   try {
     response = await fetch(API_URL + path, {
       method,
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       headers: {
         authorization: `Bearer ${bearer}`,
+        ...(body === undefined ? {} : { "content-type": "application/json" }),
         accept: "application/vnd.github+json",
         "x-github-api-version": "2022-11-28",
         "user-agent": "agent-orchestrator",
@@ -158,6 +165,49 @@ async function call<T>(
     : err(`GitHub answered ${method} ${path} with an unexpected body.`);
 }
 
+export async function mintGithubCommandToken(
+  value: string,
+  fetch: typeof globalThis.fetch,
+  repository: string,
+  authorized: () => Promise<boolean>,
+): Promise<Result<string, string>> {
+  const parsed = parse(value);
+  if (parsed.isErr()) return err(parsed.error);
+  const { appId, installationId, key } = parsed.value;
+  const jwt = appJwt(appId, key);
+  const installation = await call(
+    fetch,
+    "GET",
+    `/repos/${repository}/installation`,
+    jwt,
+    z.object({ id: NumericId }),
+  );
+  if (installation.isErr() || installation.value.id !== installationId)
+    return err("The repository does not belong to this installation.");
+  if (!(await authorized()))
+    return err("Command access changed before issuance.");
+  const minted = await call(
+    fetch,
+    "POST",
+    `/app/installations/${installationId}/access_tokens`,
+    jwt,
+    AccessToken.extend({
+      repositories: z.array(z.object({ full_name: z.string() })),
+    }),
+    {
+      repositories: [repository.split("/")[1]],
+    },
+  );
+  if (minted.isErr()) return err(minted.error);
+  const { token, repositories } = minted.value;
+  if (
+    repositories.length !== 1 ||
+    repositories[0]?.full_name.toLowerCase() !== repository.toLowerCase()
+  )
+    return err("The issued token did not match the requested repository.");
+  return ok(token);
+}
+
 export const githubAppMinted: MintedType = {
   name: "github_app",
   routingKey(value) {
@@ -169,7 +219,6 @@ export const githubAppMinted: MintedType = {
     return parsed.success ? parsed.data : undefined;
   },
   async mint(value, fetch, previous) {
-    if (!isAppValue(value)) return ok(null);
     const parsed = parse(value);
     if (parsed.isErr()) return err(parsed.error);
     const { appId, installationId, key } = parsed.value;

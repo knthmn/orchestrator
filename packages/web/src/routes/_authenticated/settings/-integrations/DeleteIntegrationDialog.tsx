@@ -17,7 +17,7 @@ export function DeleteIntegrationDialog({
   onDeleted: (name: string) => void;
 }) {
   const queryClient = useQueryClient();
-  const name = integration.kindName;
+  const name = integration.name;
   const remove = useMutation(
     orpc.integrations.delete.mutationOptions({
       onSuccess: async () => {
@@ -40,7 +40,7 @@ export function DeleteIntegrationDialog({
         <Trans>
           Its webhook addresses stop working, agents lose its tools unless a
           scope above has the same service, and object ownership records are
-          deleted. Its secrets stay.
+          deleted along with its credentials.
         </Trans>
       }
       confirmLabel={<Trans>Delete integration</Trans>}

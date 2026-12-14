@@ -247,7 +247,7 @@ export function createSecretsExtensions(
   const declare = defineTool({
     name: "declare_secret",
     description:
-      "Declare a secret in your scope or a scope below it, or change the description of an existing one, and grant it to agents in that scope or below. The user enters the value in Settings > Secrets. Never returns values.",
+      "Declare a secret in your scope or a scope below it, or change the description of an existing one, and grant it to agents in that scope or below. The user enters the value in Settings > Raw secrets. Never returns values.",
     parameters: Type.Object({
       key: keyParameter,
       description: Type.Optional(
@@ -285,7 +285,7 @@ export function createSecretsExtensions(
       if (declared.isErr()) return secretFailure(declared.error);
       const secret = declared.value;
       return text(
-        `${secret.valueSetAt === null ? `Declared ${secret.key}. Ask the user to enter its value in Settings > Secrets.` : `Updated ${secret.key}.`}${note}\n\n${describe(secret, scopeSlugs(await scopes().list()), { withAgents: true })}`,
+        `${secret.valueSetAt === null ? `Declared ${secret.key}. Ask the user to enter its value in Settings > Raw secrets.` : `Updated ${secret.key}.`}${note}\n\n${describe(secret, scopeSlugs(await scopes().list()), { withAgents: true })}`,
       );
     },
   });
@@ -380,12 +380,12 @@ export function createSecretsExtensions(
 
   const usage = section("secrets", () =>
     [
-      "Secrets are credentials, such as API tokens, that the user enters in Settings > Secrets. You never see their values.",
-      'To give a bash command secrets, map environment variable names to secret keys in its secrets parameter, for example {"GH_TOKEN": "github"}. Only that command gets the values.',
-      "Use list_secrets to see the secrets granted to you. Git and gh credentials are secrets too, for example GH_TOKEN for gh and git over HTTPS.",
+      "Raw secrets are values that the user enters in Settings > Raw secrets. The secret tools do not reveal their values.",
+      'To give a bash command secrets, map environment variable names to secret keys in its secrets parameter, for example {"REGISTRY_TOKEN": "registry-publish"}. Only that command gets the values.',
+      "Use list_secrets to see the raw secrets granted to you. Connection credentials are separate: use native integration tools or the authorized command tool for that connection.",
       "Secrets belong to scopes. You can use the secrets of your scope and the scopes above it. When two of them have the same key, the one in the nearest scope is used.",
       "Never print, echo or write values to files that you later read. Output that contains a value shows [secret KEY] instead.",
-      "When a secret has no value, ask the user to enter it in Settings > Secrets and to tell you when it is done. Never ask for a value in chat.",
+      "When a secret has no value, ask the user to enter it in Settings > Raw secrets and to tell you when it is done. Never ask for a value in chat.",
       "When a service gives you a token or signing secret, store it with set_secret_value instead of keeping it in the conversation.",
     ].join("\n"),
   );
@@ -410,7 +410,7 @@ export function createSecretsExtensions(
           secrets: Type.Record(Type.String(), Type.String(), {
             maxProperties: BINDINGS_MAX,
             description:
-              'Environment variables from secret keys, such as {"GH_TOKEN": "github"}.',
+              'Environment variables from secret keys, such as {"REGISTRY_TOKEN": "registry-publish"}.',
           }),
         },
       },
@@ -580,7 +580,7 @@ function resolveText(error: SecretResolveError): string {
     case "NOT_GRANTED":
       return `The secret ${error.data.key} is not granted to you. Ask an agent that manages your scope, or the user, to grant it.`;
     case "NO_VALUE":
-      return `The secret ${error.data.key} has no value yet. Ask the user to enter it in Settings > Secrets and to tell you when it is done.`;
+      return `The secret ${error.data.key} has no value yet. Ask the user to enter it in Settings > Raw secrets and to tell you when it is done.`;
   }
 }
 
@@ -610,9 +610,5 @@ function secretFailure(error: SecretError): ToolExecutionResult {
       );
     case "INVALID_VALUE":
       return failure("The value is not valid.");
-    case "USED_BY_INTEGRATION":
-      return failure(
-        `The ${error.data.kind} integration uses this secret as its credential.`,
-      );
   }
 }

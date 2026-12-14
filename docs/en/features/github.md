@@ -1,6 +1,6 @@
 ---
 title: GitHub
-description: "The GitHub integration: setup, gh in the machine, inbound events and the github_ tools. Read to connect a repository or to work on issues and pull requests."
+description: "The GitHub integration: setup, gh and git in the machine, inbound events and the github_ tools. Read to connect a repository or to work on issues and pull requests."
 order: 12
 ---
 
@@ -13,26 +13,19 @@ The `github` kind connects repositories through a GitHub App or a token, and a w
 
 ## App setup
 
-1. Create the root scope's GitHub integration, so it has a webhook address. It needs the app credential of step 5 before it handles events.
-2. On GitHub, under Settings > Developer settings > GitHub Apps of the organization or account, create an app:
-   - **Webhook URL:** the root integration's webhook address.
-   - **Webhook secret:** a random value. Store it as a secret too.
-   - **Repository permissions:** Contents, Issues and Pull requests read and write; Metadata read.
-   - **Events:** Issues, Issue comment, Pull request, Pull request review and Pull request review comment.
-3. Generate a private key and download the `.pem` file. Note the app ID.
-4. Install the app on the organization or the repositories. The installation ID is the number at the end of the installation's settings URL.
-5. Store the credential as one secret whose value is JSON, for example built with `jq -c -n --arg key "$(cat my-app.private-key.pem)" '{appId: 123, installationId: 456, privateKey: $key}'`. A key pasted on one line is accepted.
-6. Edit the integration: choose that secret as its credential and the webhook secret as its signing secret.
-7. **Another scope:** install the same app on that scope's organization or repositories, and create the scope's GitHub integration with a credential for that installation. It needs no webhook of its own: events are routed by installation, see [Inbound](#inbound).
+1. Create a GitHub App in the organization’s or account’s GitHub developer settings. Grant **Contents**, **Issues** and **Pull requests** read and write, and **Metadata** read. Install it on only the repositories it needs. If commands need Actions or Checks, grant those permissions at GitHub too; a tool call cannot add permissions to an installation.
+2. Generate a private key. Note the App ID and the installation ID (the number at the end of the installation’s settings URL).
+3. In Settings > Integrations, create a GitHub connection and choose **GitHub App**. Enter the App ID, installation ID, private key and a random webhook signing secret.
+4. In the GitHub App’s webhook settings, enable the webhook, enter the connection’s webhook address and the same signing secret. Subscribe to Issues, Issue comment, Pull request, Pull request review and Pull request review comment.
+5. For another installation of the same app, create a connection in the appropriate scope with that installation’s ID. It needs no separate webhook; see [Inbound](#inbound).
 
 A GitHub integration accepts up to 3,600 webhook requests per hour. One created before this limit keeps 60. Re-creating it raises the limit, but deleting drops its ownership records, and the new integration has a new webhook address that must be entered in the app's settings.
 
 ## Token setup
 
-1. Create a secret with a token that has access to issues, pull requests and contents.
-2. Create a secret with a random value for the signing secret.
-3. Create the integration with these two secrets.
-4. In the repository or organization settings on GitHub, add a webhook:
+1. Create a personal access token (PAT) for an account with access to the repositories. Prefer a fine-grained PAT restricted to the required repositories and permissions. A classic PAT uses GitHub’s broader scopes; neither mode grants more than the account can do.
+2. In Settings > Integrations, create a GitHub connection with personal access token authentication. Enter the PAT and a random webhook signing secret.
+3. In the repository or organization settings on GitHub, add a webhook:
    - **Address:** the integration's webhook address.
    - **Content type:** `application/json`.
    - **Secret:** the signing secret's value.
@@ -40,9 +33,34 @@ A GitHub integration accepts up to 3,600 webhook requests per hour. One created 
 
 ## Credentials
 
-- **Minting:** the server turns the app credential into an installation token (an RS256 JWT, then `POST /app/installations/{id}/access_tokens`). It keeps the token in memory until 5 minutes before it expires or the secret's value changes, and hides it from agents like a secret value. Tools and handlers get only the token, never the private key.
-- **Errors:** a malformed credential, a key that is not the app's RSA key, or a GitHub error fails the tool call or the run with a message that names the field or GitHub's answer. After a failure, the server tries again only after a minute or when the secret's value changes.
-- **`gh` in the machine:** grant agents a token secret, which they pass as `GH_TOKEN` in the `bash` `secrets` parameter, for example `{"GH_TOKEN": "github"}`. `gh` then uses that token's account, also with an app. Never grant the app credential: it is not a token. The default image has no `gh`; add it to a custom image (see [Agent machines](machines.md)).
+Native tools and commands use the same connection but require [different access](integrations.md#native-and-command-access).
+
+- **App:** for each command, the server requests a short-lived installation token limited to the named repository, with the installation’s permissions there, including write access if granted. The App private key never enters the agent machine.
+- **PAT:** the command uses the PAT itself, with its existing repository access and permissions. Naming a repository does not narrow a PAT. Revoke it at GitHub if exposed.
+
+## Running gh and git
+
+`github_gh` and `github_git` run the corresponding client in the [agent machine](machines.md). Install `gh` at `/usr/bin/gh` and Git at `/usr/bin/git` for the clients you need. One [command grant](integrations.md#native-and-command-access) authorizes both tools and their full command lines, not just reads. There is no per-grantee repository list or permission selector. An authorized agent can request any repository accessible to the connection.
+
+Call either tool with `{}` to discover the effective `connectionId`, name and command-access state. To execute, pass that `connectionId`, `repository` as `owner/repo`, and `args` as literal strings without the executable name. Give each argument its own array element; the tool does not parse a shell command.
+
+- **`github_gh`:** `cwd` is optional. It defaults to the machine’s working directory (normally `/work`); pass an absolute path to select another directory. The tool sets `GH_REPO` to the named repository as the client's default and supplies `GH_TOKEN` for this invocation. For example, use `repository: "owner/repo"` and `args: ["pr", "list", "--state", "open"]` with the discovered ID. Pass the checkout directory as `cwd` for commands that need local files or branches.
+- **`github_git`:** `cwd` must be an absolute directory in the agent machine. Git uses the checkout and remotes in that directory; the `repository` field does not select a checkout or rewrite `origin`. To fetch a private repository, pass the following fields to `github_git` (replace the ID and paths):
+
+```json
+{
+  "connectionId": "<discovered UUID>",
+  "repository": "owner/repo",
+  "cwd": "/work/repo",
+  "args": ["fetch", "origin"]
+}
+```
+
+For that fetch, `origin` must point to the matching GitHub HTTPS repository. The Git credential helper supplies the credential only for the requested GitHub host and repository path, for this invocation. It does not configure subsequent `bash` commands. For a clone, set `cwd` to the destination’s existing parent directory and pass `clone` and the HTTPS URL as separate arguments.
+
+Both `github_gh` and `github_git` have a 60-second process timeout. If a write times out, check the remote state before retrying: GitHub may already have applied it.
+
+Both clients return `exitCode`, `stdout` and `stderr`. Check `exitCode` before treating output as success. Each stream is capped at 50,000 characters and marked if truncated. Known token values in the returned output are redacted on a best-effort basis. Trust the client, checkout and programs they can run: they may retain or transmit a credential, and output filtering cannot recall a copy.
 
 ## Inbound
 

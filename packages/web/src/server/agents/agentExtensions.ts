@@ -88,6 +88,9 @@ export type AgentExtensions = {
 
 type Deps = Pick<
   Cradle,
+  | "database"
+  | "logger"
+  | "secretCipher"
   | "agents"
   | "scopes"
   | "memory"
@@ -879,7 +882,12 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
       triggers,
       objects,
     ],
-    withheldTools: () => MEMORY_WRITE_TOOLS,
+    withheldTools: () => [
+      ...MEMORY_WRITE_TOOLS,
+      "github_gh",
+      "github_git",
+      "notion_command",
+    ],
     pools: () => ({
       find: async (name) => (await deps.modelPools.findByName(name))?.id,
       names: () => deps.modelPools.names(),

@@ -1,5 +1,3 @@
-import * as z from "zod";
-
 import {
   SecretCreateInput,
   SecretDto,
@@ -21,10 +19,6 @@ const secretErrors = {
   AGENT_OUTSIDE_SCOPE: { status: 400 },
   SCOPE_NOT_FOUND: { status: 404 },
   INVALID_VALUE: { status: 400 },
-  USED_BY_INTEGRATION: {
-    status: 409,
-    data: z.object({ kind: z.string() }),
-  },
 };
 
 export const secretsRouter = {

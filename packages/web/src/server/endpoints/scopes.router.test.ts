@@ -139,8 +139,21 @@ describe("scopes router", () => {
     });
     const integration = randomUUID();
     await database.insert(integrationTable).values([
-      { id: integration, scopeId: project.id, kind: "github" },
-      { id: randomUUID(), scopeId: project.id, kind: "notion", agentId: dev },
+      {
+        id: integration,
+        scopeId: project.id,
+        kind: "github",
+        name: "Github",
+        authMode: "token",
+      },
+      {
+        id: randomUUID(),
+        scopeId: project.id,
+        kind: "notion",
+        name: "Notion",
+        authMode: "token",
+        agentId: dev,
+      },
     ]);
     await database
       .insert(triggerTable)
@@ -188,9 +201,28 @@ describe("scopes router", () => {
     const notion = randomUUID();
     const personal = randomUUID();
     await database.insert(integrationTable).values([
-      { id: github, scopeId: root.id, kind: "github" },
-      { id: notion, scopeId: root.id, kind: "notion" },
-      { id: personal, scopeId: root.id, kind: "slack", agentId: inside },
+      {
+        id: github,
+        scopeId: root.id,
+        kind: "github",
+        name: "Github",
+        authMode: "token",
+      },
+      {
+        id: notion,
+        scopeId: root.id,
+        kind: "notion",
+        name: "Notion",
+        authMode: "token",
+      },
+      {
+        id: personal,
+        scopeId: root.id,
+        kind: "slack",
+        name: "Slack",
+        authMode: "token",
+        agentId: inside,
+      },
     ]);
     const start = Date.UTC(2026, 0, 1);
     await database.insert(integrationObjectTable).values([

@@ -25,6 +25,7 @@ import {
 import {
   externalIdentityTable,
   integrationConfigChangeTable,
+  integrationCommandGrantTable,
   integrationObjectTable,
   integrationTable,
 } from "./integration.schema";
@@ -101,6 +102,7 @@ export const schema = {
   triggerRun: triggerRunTable,
   skill: skillTable,
   integration: integrationTable,
+  integrationCommandGrant: integrationCommandGrantTable,
   integrationConfigChange: integrationConfigChangeTable,
   integrationObject: integrationObjectTable,
   externalIdentity: externalIdentityTable,

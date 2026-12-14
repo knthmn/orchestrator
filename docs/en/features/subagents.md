@@ -16,8 +16,8 @@ Every agent has a `subagent` tool to hand work to an anonymous helper. Only the 
 
 ## How it works
 
-- Subagents never get the managing tools or the memory write tools. They keep `memory_search`, which shows the memory of their agent's scope. They can get `subagent` and spawn their own.
-- A subagent works in the background, in its own conversation of the agent's desk session. It uses the agent's machine, files and mounts.
+- Subagents never get the managing tools, memory write tools or integration command tools (`github_gh`, `github_git` and `notion_command`). They keep `memory_search`, which shows the memory of their agent's scope. They can get `subagent` and spawn their own.
+- A subagent works in the background, in its own conversation of the agent's desk session. It uses the agent's machine, files and mounts. Excluding a command tool does not isolate a credential that a client has already saved there.
 - Its final answer arrives as a message on its spawner's desk. A subagent's own subagent reports to that subagent, whose next answer goes up to its spawner.
 - Reports are not in the message log.
 - The desk's Stop button does not stop subagents or drop their waiting reports.

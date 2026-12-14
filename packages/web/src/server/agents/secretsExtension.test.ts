@@ -158,7 +158,9 @@ describe("secrets extension", () => {
     expect(toolResults[2]).not.toContain("npm");
     expect(JSON.stringify(endpoint.bodies)).not.toContain(VALUE);
     expect(await storedText(cradle)).not.toContain(VALUE);
-    expect(systemText(endpoint.bodies.at(-1))).toContain("Settings > Secrets");
+    expect(systemText(endpoint.bodies.at(-1))).toContain(
+      "Settings > Raw secrets",
+    );
     expect(offeredTools(endpoint.bodies.at(-1))).toContain("list_secrets");
     expect(offeredTools(endpoint.bodies.at(-1))).not.toContain(
       "declare_secret",
@@ -253,7 +255,7 @@ describe("secrets extension", () => {
     )._unsafeUnwrap();
     expect(npm.description).toBe("npm publish token");
     expect(npm.agentIds).toEqual([dev.id]);
-    expect(toolResults[0]).toContain("Settings > Secrets");
+    expect(toolResults[0]).toContain("Settings > Raw secrets");
     expect(toolResults.at(-1)).toContain(`Granted to: #${dev.address}`);
     expect(
       cradle.agentExtensions.secretsManage.tools?.map((tool) => tool.name),

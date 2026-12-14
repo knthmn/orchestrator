@@ -38,7 +38,7 @@ vi.mock("@tanstack/react-router", () => ({
     <a href="/scopes/example">{children}</a>
   ),
 }));
-const { Route } = await import("../integrations");
+const { Route } = await import("../integrations/index");
 
 it("keeps the integration list, People draft, focus and new action usable after a list refresh fails", async () => {
   fake.client.integrations.list.mockResolvedValue({
@@ -48,10 +48,11 @@ it("keeps the integration list, People draft, focus and new action usable after 
         scopeId: "scope-example",
         kind: "fake",
         kindName: "Fake",
+        name: "Example connection",
+        authMode: "token",
+        commandScopeIds: [],
         agent: null,
         credential: {
-          key: "example-token",
-          scopeId: "scope-example",
           valueSet: true,
         },
         credentialDescription: "Example token",
@@ -131,7 +132,9 @@ it("keeps the integration list, People draft, focus and new action usable after 
   });
   expect(draft).toHaveValue("example-account");
   expect(draft).toHaveFocus();
-  expect(screen.getByText("example-token")).toBeVisible();
+  expect(
+    screen.getByRole("link", { name: /Example connection/ }),
+  ).toBeVisible();
   expect(screen.getByRole("button", { name: "New integration" })).toBeEnabled();
   expect(screen.getByRole("button", { name: "Retry" })).toBeVisible();
 });

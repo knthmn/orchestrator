@@ -29,6 +29,7 @@ import { githubKind } from "@/server/integrations/github";
 import type { IntegrationKind } from "@/server/integrations/kinds";
 import { notionKind } from "@/server/integrations/notionKind";
 import { fakeKind } from "@/server/integrations/testFakeKind";
+import * as toolFiles from "@/server/integrations/toolFiles";
 import { newAgentProcess } from "@/server/testAgents";
 import {
   chatMessages,
@@ -417,7 +418,6 @@ describe("IntegrationService", () => {
     const manager = (
       await cradle.agents.setManagesScope(dev.id, true)
     )._unsafeUnwrap();
-    await secret(cradle, "fake-org", "org-token");
     const { integrations } = cradle;
     const person = { id: user.userId, name: user.name };
     const authenticatedUser = { ...person, email: "ann@example.com" };
@@ -427,7 +427,12 @@ describe("IntegrationService", () => {
     };
     const integration = (
       await integrations.create(
-        { scopeId: team.id, kind: "fake", credentialKey: "fake-org", config },
+        {
+          scopeId: team.id,
+          kind: "fake",
+          credentialValue: "org-token",
+          config,
+        },
         authenticatedUser,
       )
     )._unsafeUnwrap();
@@ -457,7 +462,7 @@ describe("IntegrationService", () => {
       (
         await integrations.update(
           integration.id,
-          { signingSecretKey: "fake-org" },
+          { signingSecretValue: "org-signing" },
           person,
         )
       ).isOk(),
@@ -593,12 +598,11 @@ describe("IntegrationService", () => {
     const manager = (
       await cradle.agents.setManagesScope(lead.id, true)
     )._unsafeUnwrap();
-    await secret(cradle, "fake-org", "org-token");
     const integration = (
       await cradle.integrations.create({
         scopeId: root.id,
         kind: "fake",
-        credentialKey: "fake-org",
+        credentialValue: "org-token",
       })
     )._unsafeUnwrap();
     await ask(cradle, dev.id, "ordinary desk");
@@ -661,23 +665,12 @@ describe("IntegrationService", () => {
   it("resolves the nearest integration of a kind, with an agent override", async () => {
     const cradle = newProcess();
     const { lead, root, team, dev } = await setup(cradle);
-    await secret(cradle, "fake-org", "org-token");
-    await secret(cradle, "fake-dev", "dev-token");
 
     expect(
       (
         await cradle.integrations.create({ scopeId: root.id, kind: "nope" })
       )._unsafeUnwrapErr(),
     ).toEqual({ type: "UNKNOWN_KIND" });
-    expect(
-      (
-        await cradle.integrations.create({
-          scopeId: root.id,
-          kind: "fake",
-          credentialKey: "missing",
-        })
-      )._unsafeUnwrapErr(),
-    ).toEqual({ type: "SECRET_NOT_FOUND", data: { key: "missing" } });
     expect(
       (
         await cradle.integrations.create({
@@ -691,7 +684,7 @@ describe("IntegrationService", () => {
       await cradle.integrations.create({
         scopeId: root.id,
         kind: "fake",
-        credentialKey: "fake-org",
+        credentialValue: "org-token",
       })
     )._unsafeUnwrap();
     expect(
@@ -714,7 +707,7 @@ describe("IntegrationService", () => {
         scopeId: team.id,
         kind: "fake",
         agentId: dev.id,
-        credentialKey: "fake-dev",
+        credentialValue: "dev-token",
       })
     )._unsafeUnwrap();
     expect((await cradle.integrations.resolve(dev, "fake"))?.id).toBe(own.id);
@@ -728,8 +721,6 @@ describe("IntegrationService", () => {
     );
     const orgDto = listed.find((item) => item.id === org.id);
     expect(orgDto?.credential).toEqual({
-      key: "fake-org",
-      scopeId: root.id,
       valueSet: true,
     });
     expect(orgDto?.handlers).toEqual([
@@ -749,39 +740,99 @@ describe("IntegrationService", () => {
     ).toBe(false);
   });
 
-  it("refuses to move a credential out of the integration's reach", async () => {
+  it("keeps encrypted connection credentials independent of raw secrets", async () => {
     const cradle = newProcess();
     const { root, team } = await setup(cradle);
-    const token = await secret(cradle, "fake-org", "org-token");
-    await cradle.integrations.create({
-      scopeId: root.id,
-      kind: "fake",
-      credentialKey: "fake-org",
-    });
-    expect(
-      (await cradle.secrets.move(token.id, team.id))._unsafeUnwrapErr(),
-    ).toEqual({ type: "USED_BY_INTEGRATION", data: { kind: "fake" } });
-  });
-
-  it("gives the signing secret to handlers only, and keeps it in reach", async () => {
-    const cradle = newProcess();
-    const { root, team } = await setup(cradle);
-    await secret(cradle, "fake-org", "org-token");
-    const signing = await secret(cradle, "fake-signing", "sign-me");
-    expect(
-      (
-        await cradle.integrations.create({
-          scopeId: root.id,
-          kind: "fake",
-          signingSecretKey: "missing",
-        })
-      )._unsafeUnwrapErr(),
-    ).toEqual({ type: "SECRET_NOT_FOUND", data: { key: "missing" } });
+    const raw = await secret(cradle, "shared-name", "raw-only-token");
     const integration = (
       await cradle.integrations.create({
         scopeId: root.id,
         kind: "fake",
-        credentialKey: "fake-org",
+        name: "shared-name",
+        credentialValue: "connection-only-token",
+        signingSecretValue: "connection-only-signing",
+      })
+    )._unsafeUnwrap();
+    const read = async () =>
+      (await cradle.integrations.get(integration.id))._unsafeUnwrap();
+    const row = await read();
+    expect(row.credentialCiphertext).toBeTruthy();
+    expect(row.signingCiphertext).toBeTruthy();
+    for (const value of ["connection-only-token", "connection-only-signing"]) {
+      expect(JSON.stringify(row)).not.toContain(value);
+    }
+    expect((await cradle.secrets.list()).map((item) => item.id)).toEqual([
+      raw.id,
+    ]);
+    (await cradle.secrets.move(raw.id, team.id))._unsafeUnwrap();
+    (await cradle.secrets.delete(raw.id))._unsafeUnwrap();
+    expect(
+      (await cradle.integrations.credential(row))._unsafeUnwrap().token,
+    ).toBe("connection-only-token");
+    (
+      await cradle.integrations.update(integration.id, {
+        credentialValue: "rotated-token",
+      })
+    )._unsafeUnwrap();
+    const rotated = await read();
+    expect(rotated.credentialCiphertext).not.toEqual(row.credentialCiphertext);
+    expect(
+      (await cradle.integrations.credential(rotated))._unsafeUnwrap().token,
+    ).toBe("rotated-token");
+    expect(cradle.integrations.signingSecretValue(rotated)).toBe(
+      "connection-only-signing",
+    );
+  });
+
+  it("does not upload to Notion if the credential is removed while preparing an image", async () => {
+    const cradle = newProcess([notionKind]);
+    const { root, dev } = await setup(cradle);
+    const connection = (
+      await cradle.integrations.create({
+        scopeId: root.id,
+        kind: "notion",
+        credentialValue: "synthetic-notion-upload-token",
+      })
+    )._unsafeUnwrap();
+    const provider = vi.fn(() => Promise.resolve(Response.json({})));
+    cradle.integrations.fetch = provider;
+    const prepared = Promise.withResolvers<toolFiles.ToolFile>();
+    const read = vi
+      .spyOn(toolFiles, "readToolFile")
+      .mockReturnValue(prepared.promise);
+    const call = cradle.integrations.callTool(dev, "notion", "add_images", {
+      page: "page:11111111-2222-4333-8444-555555555555",
+      images: ["/work/image.png"],
+    });
+    try {
+      await vi.waitFor(() => {
+        expect(read).toHaveBeenCalledTimes(1);
+      });
+      (
+        await cradle.integrations.update(connection.id, {
+          credentialValue: null,
+        })
+      )._unsafeUnwrap();
+    } finally {
+      read.mockRestore();
+      prepared.resolve({
+        name: "image.png",
+        type: "image/png",
+        bytes: Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10),
+      });
+    }
+    expect((await call)._unsafeUnwrapErr()).toMatch(/access changed/i);
+    expect(provider).not.toHaveBeenCalled();
+  });
+
+  it("gives the updated signing secret to handlers", async () => {
+    const cradle = newProcess();
+    const { root } = await setup(cradle);
+    const integration = (
+      await cradle.integrations.create({
+        scopeId: root.id,
+        kind: "fake",
+        credentialValue: "org-token",
       })
     )._unsafeUnwrap();
     const { triggerId, receive } = await webhook(cradle);
@@ -797,36 +848,32 @@ describe("IntegrationService", () => {
     expect(await state()).toEqual({ seen: 0, signingSecret: null });
 
     await cradle.integrations.update(integration.id, {
-      signingSecretKey: "fake-signing",
+      signingSecretValue: "sign-me",
     });
     await receive({ secret: "org-token", events: [] });
     expect(await state()).toEqual({ seen: 0, signingSecret: "sign-me" });
 
     const [dto] = await cradle.integrations.list("https://app.test");
     expect(dto?.signingSecret).toEqual({
-      key: "fake-signing",
-      scopeId: root.id,
       valueSet: true,
       recorded: false,
     });
     expect(dto?.signingSecretDescription).toBe(
       "Signing secret of the fake service",
     );
-    expect(
-      (await cradle.secrets.move(signing.id, team.id))._unsafeUnwrapErr(),
-    ).toEqual({ type: "USED_BY_INTEGRATION", data: { kind: "fake" } });
   });
 
   it("records a signing secret sent by the service once", async () => {
     const cradle = newProcess();
-    const { root, team } = await setup(cradle);
-    await secret(cradle, "fake-org", "org-token");
-    await secret(cradle, "fake-signing", "taken");
+    const { root, team, dev } = await setup(cradle);
+    const raw = await secret(cradle, "fake-signing", "raw-signing");
+    (await cradle.secrets.grant(raw.id, dev.id))._unsafeUnwrap();
     const integration = (
       await cradle.integrations.create({
         scopeId: root.id,
         kind: "fake",
-        credentialKey: "fake-org",
+        name: "fake-signing",
+        credentialValue: "org-token",
       })
     )._unsafeUnwrap();
     const { triggerId, receive } = await webhook(cradle);
@@ -864,66 +911,79 @@ describe("IntegrationService", () => {
 
     await receive({ secret: "org-token", events: [], signingSecret: "first" });
     expect((await reveal())._unsafeUnwrap()).toEqual({
-      key: "fake-signing-2",
       value: "first",
     });
     await receive({ secret: "org-token", events: [], signingSecret: "second" });
     expect((await reveal())._unsafeUnwrap().value).toBe("first");
-    const recorded = (
-      await cradle.secrets.find(root.id, "fake-signing-2")
-    )._unsafeUnwrap();
-    (await cradle.secrets.setValue(recorded.id, "user-set")).isOk();
-    expect((await reveal())._unsafeUnwrapErr()).toEqual({
-      type: "SIGNING_SECRET_NOT_SET",
-    });
-    const [later] = await cradle.integrations.list("https://app.test");
-    expect(later?.signingSecret?.recorded).toBe(false);
     const [run] = await cradle.triggers.runs(triggerId ?? "", 1);
     expect(run?.log).toContainEqual({
       type: "signing secret",
       outcome: "already set",
-      key: "fake-signing-2",
     });
-
-    const unset = (
-      await cradle.secrets.create({
-        scopeId: root.id,
-        key: "fake-hook",
-        description: "",
-        agentIds: [],
+    (
+      await cradle.integrations.update(integration.id, {
+        signingSecretValue: "manual-signing",
       })
     )._unsafeUnwrap();
-    await cradle.integrations.update(integration.id, {
-      signingSecretKey: "fake-hook",
+    expect((await reveal())._unsafeUnwrapErr()).toEqual({
+      type: "SIGNING_SECRET_NOT_SET",
     });
+    const [later] = await cradle.integrations.list("https://app.test");
+    expect(later?.signingSecret).toEqual({ valueSet: true, recorded: false });
+    const other = (
+      await cradle.integrations.create({
+        scopeId: team.id,
+        kind: "fake",
+        signingSecretValue: "manual-signing",
+      })
+    )._unsafeUnwrap();
+    (
+      await cradle.integrations.resetSigningSecret(integration.id)
+    )._unsafeUnwrap();
+    expect(
+      cradle.integrations.signingSecretValue(
+        (await cradle.integrations.get(other.id))._unsafeUnwrap(),
+      ),
+    ).toBe("manual-signing");
     await receive({ secret: "org-token", events: [], signingSecret: "third" });
-    expect((await reveal())._unsafeUnwrap()).toEqual({
-      key: "fake-hook",
-      value: "third",
-    });
-    expect((await cradle.secrets.valueOf(unset.id))?.value).toBe("third");
-
-    await cradle.integrations.create({
-      scopeId: team.id,
-      kind: "fake",
-      signingSecretKey: "fake-hook",
-    });
+    expect((await reveal())._unsafeUnwrap()).toEqual({ value: "third" });
     expect(
       (
-        await cradle.integrations.resetSigningSecret(integration.id)
-      )._unsafeUnwrapErr(),
-    ).toEqual({ type: "SIGNING_SECRET_SHARED", data: { kind: "fake" } });
+        await cradle.secrets.resolve(dev.id, { RAW_SIGNING: "fake-signing" })
+      )._unsafeUnwrap(),
+    ).toEqual({ RAW_SIGNING: "raw-signing" });
+    expect((await cradle.secrets.list()).map((item) => item.id)).toEqual([
+      raw.id,
+    ]);
+  });
+
+  it("records only one signing secret when verification deliveries race", async () => {
+    const cradle = newProcess();
+    const { root } = await setup(cradle);
+    const row = (
+      await cradle.integrations.create({ scopeId: root.id, kind: "fake" })
+    )._unsafeUnwrap();
+    const values = ["first-delivery-value", "second-delivery-value"];
+    const results = await Promise.all(
+      values.map((value) =>
+        cradle.integrations.recordSigningSecret(row, value),
+      ),
+    );
+    const outcomes = results.map((result) => result._unsafeUnwrap().outcome);
+    expect([...outcomes].sort()).toEqual(["already set", "recorded"]);
+    expect(
+      (await cradle.integrations.revealSigningSecret(row.id))._unsafeUnwrap(),
+    ).toEqual({ value: values[outcomes.indexOf("recorded")] });
   });
 
   it("wakes the default agent with external events marked as external data", async () => {
     const cradle = newProcess();
     const { lead, root } = await setup(cradle);
-    await secret(cradle, "fake-org", "org-token");
     const integration = (
       await cradle.integrations.create({
         scopeId: root.id,
         kind: "fake",
-        credentialKey: "fake-org",
+        credentialValue: "org-token",
       })
     )._unsafeUnwrap();
     const [dto] = await cradle.integrations.list("https://app.test");
@@ -1028,12 +1088,11 @@ describe("IntegrationService", () => {
   it("routes events to the owner, the default agent, or nobody", async () => {
     const cradle = newProcess();
     const { lead, root, team, dev } = await setup(cradle);
-    await secret(cradle, "fake-org", "org-token");
     const integration = (
       await cradle.integrations.create({
         scopeId: root.id,
         kind: "fake",
-        credentialKey: "fake-org",
+        credentialValue: "org-token",
       })
     )._unsafeUnwrap();
     const helper = (
@@ -1177,14 +1236,12 @@ describe("IntegrationService", () => {
   it("routes GitHub events to the agent that opened the PR, or the default agent", async () => {
     const cradle = newProcess([githubKind]);
     const { lead, root, dev } = await setup(cradle);
-    await secret(cradle, "GH_TOKEN", "gh-token");
-    await secret(cradle, "github-webhook", "hook-secret");
     const integration = (
       await cradle.integrations.create({
         scopeId: root.id,
         kind: "github",
-        credentialKey: "GH_TOKEN",
-        signingSecretKey: "github-webhook",
+        credentialValue: "gh-token",
+        signingSecretValue: "hook-secret",
       })
     )._unsafeUnwrap();
     const github = vi.fn((input: string | URL | Request) =>
@@ -1323,22 +1380,22 @@ describe("IntegrationService", () => {
     const pem = privateKey.export({ type: "pkcs1", format: "pem" });
     const app = (appId: number, installationId: number) =>
       JSON.stringify({ appId, installationId, privateKey: pem });
-    await secret(cradle, "github-org", options.rootCredential ?? app(1, 111));
-    await secret(cradle, "github-team", app(1, 222));
-    await secret(cradle, "github-webhook", "hook-secret");
+    const teamCredential = app(1, 222);
     const rootIntegration = (
       await cradle.integrations.create({
         scopeId: root.id,
         kind: "github",
-        credentialKey: "github-org",
-        signingSecretKey: "github-webhook",
+        authMode: options.rootCredential === undefined ? "github_app" : "token",
+        credentialValue: options.rootCredential ?? app(1, 111),
+        signingSecretValue: "hook-secret",
       })
     )._unsafeUnwrap();
     const teamIntegration = (
       await cradle.integrations.create({
         scopeId: team.id,
         kind: "github",
-        credentialKey: "github-team",
+        authMode: "github_app",
+        credentialValue: teamCredential,
       })
     )._unsafeUnwrap();
     const calls: { url: string; authorization: string | null }[] = [];
@@ -1457,6 +1514,8 @@ describe("IntegrationService", () => {
       dev,
       rootIntegration,
       teamIntegration,
+      teamCredential,
+      github,
       calls,
       send,
       received,
@@ -1466,6 +1525,42 @@ describe("IntegrationService", () => {
   }
 
   const ann = { id: 7, login: "ann" };
+
+  it("does not post a GitHub comment if the agent moves while minting an App token", async () => {
+    const cradle = newProcess([githubKind]);
+    const { root, team, github, calls } = await githubApp(cradle);
+    const author = (
+      await cradle.agents.create({
+        scopeId: team.id,
+        name: "Author",
+        role: "",
+        instructions: "",
+      })
+    )._unsafeUnwrap();
+    const minted = Promise.withResolvers<undefined>();
+    const mintStarted = Promise.withResolvers<undefined>();
+    cradle.integrations.fetch = async (input, init) => {
+      const url = input instanceof Request ? input.url : input.toString();
+      if (url.endsWith("/access_tokens")) {
+        mintStarted.resolve(undefined);
+        await minted.promise;
+      }
+      return github(input, init);
+    };
+    const call = cradle.integrations.callTool(author, "github", "comment", {
+      repo: "acme/widgets",
+      number: 3,
+      body: "Done",
+    });
+    try {
+      await mintStarted.promise;
+      (await cradle.agents.move(author.id, root.id))._unsafeUnwrap();
+    } finally {
+      minted.resolve(undefined);
+    }
+    expect((await call)._unsafeUnwrapErr()).toMatch(/access changed/i);
+    expect(calls.some(({ url }) => url.includes("/repos/"))).toBe(false);
+  });
 
   it("runs GitHub as an app: posts as the bot and routes webhooks by installation", async () => {
     const cradle = newProcess([githubKind]);
@@ -1515,7 +1610,7 @@ describe("IntegrationService", () => {
 
   it("routes to the oldest matching integration below the receiving one", async () => {
     const cradle = newProcess([githubKind]);
-    const { dev, team, teamIntegration, send, received } =
+    const { dev, team, teamIntegration, teamCredential, send, received } =
       await githubApp(cradle);
     const sub = (
       await cradle.scopes.create({ parentId: team.id, name: "Sub" })
@@ -1527,7 +1622,8 @@ describe("IntegrationService", () => {
     await cradle.integrations.create({
       scopeId: sub.id,
       kind: "github",
-      credentialKey: "github-team",
+      authMode: "github_app",
+      credentialValue: teamCredential,
     });
     await send(222, ann);
     expect(await received(dev.id)).toEqual([
@@ -1562,16 +1658,19 @@ describe("IntegrationService", () => {
 
   it("routes by installation only to the same app, in the receiving scope or below", async () => {
     const cradle = newProcess([githubKind]);
-    const { lead, dev, team, send, received, lastLog } = await githubApp(
-      cradle,
-      { slug: { 1: "my-app", 2: "other-app" } },
-    );
+    const { lead, dev, teamIntegration, send, received, lastLog } =
+      await githubApp(cradle, { slug: { 1: "my-app", 2: "other-app" } });
     const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
     const pem = privateKey.export({ type: "pkcs1", format: "pem" });
-    await cradle.secrets.setValue(
-      (await cradle.secrets.nearest(team.id, "github-team"))._unsafeUnwrap().id,
-      JSON.stringify({ appId: 2, installationId: 222, privateKey: pem }),
-    );
+    (
+      await cradle.integrations.update(teamIntegration.id, {
+        credentialValue: JSON.stringify({
+          appId: 2,
+          installationId: 222,
+          privateKey: pem,
+        }),
+      })
+    )._unsafeUnwrap();
     await send(222, ann);
     expect(await received(dev.id)).toEqual([]);
     expect(await received(lead.id)).toEqual([]);
@@ -1587,7 +1686,7 @@ describe("IntegrationService", () => {
     const { lead, dev, teamIntegration, send, received } =
       await githubApp(cradle);
     await cradle.integrations.update(teamIntegration.id, {
-      signingSecretKey: "github-webhook",
+      signingSecretValue: "hook-secret",
     });
     const [teamDto] = (
       await cradle.integrations.list("https://app.test")
@@ -1643,14 +1742,12 @@ describe("IntegrationService", () => {
     )._unsafeUnwrap();
     const second = await create("Second");
     await cradle.scopes.setDefaultAgent(team.id, manager.id);
-    await secret(cradle, "GH_TOKEN", "gh-token");
-    await secret(cradle, "github-webhook", "hook-secret");
     const integration = (
       await cradle.integrations.create({
         scopeId: root.id,
         kind: "github",
-        credentialKey: "GH_TOKEN",
-        signingSecretKey: "github-webhook",
+        credentialValue: "gh-token",
+        signingSecretValue: "hook-secret",
       })
     )._unsafeUnwrap();
     const github = vi.fn(() =>
@@ -1791,12 +1888,11 @@ describe("IntegrationService", () => {
         true,
       )
     )._unsafeUnwrap();
-    await secret(cradle, "fake-org", "org-token");
     const integration = (
       await cradle.integrations.create({
         scopeId: root.id,
         kind: "fake",
-        credentialKey: "fake-org",
+        credentialValue: "org-token",
       })
     )._unsafeUnwrap();
     const { integrations } = cradle;
@@ -1833,7 +1929,7 @@ describe("IntegrationService", () => {
     await integrations.create({
       scopeId: project.id,
       kind: "fake",
-      credentialKey: "fake-org",
+      credentialValue: "org-token",
     });
     const lead = await rootDefaultAgent(cradle);
     const rootManager = (
@@ -1854,12 +1950,11 @@ describe("IntegrationService", () => {
   it("claims and hands over objects within one scope", async () => {
     const cradle = newProcess();
     const { lead, root, team, dev } = await setup(cradle);
-    await secret(cradle, "fake-org", "org-token");
     const integration = (
       await cradle.integrations.create({
         scopeId: root.id,
         kind: "fake",
-        credentialKey: "fake-org",
+        credentialValue: "org-token",
       })
     )._unsafeUnwrap();
     const create = async (name: string, scopeId: string) =>
@@ -1931,12 +2026,11 @@ describe("IntegrationService", () => {
   it("gives agents claim_object and create_agent objects", async () => {
     const cradle = newProcess();
     const { lead, root, team } = await setup(cradle);
-    await secret(cradle, "fake-org", "org-token");
     const integration = (
       await cradle.integrations.create({
         scopeId: root.id,
         kind: "fake",
-        credentialKey: "fake-org",
+        credentialValue: "org-token",
       })
     )._unsafeUnwrap();
 
@@ -1996,12 +2090,11 @@ describe("IntegrationService", () => {
   it("lists people with their accounts for mentions", async () => {
     const cradle = newProcess();
     const { lead, root } = await setup(cradle);
-    await secret(cradle, "fake-org", "org-token");
     (
       await cradle.integrations.create({
         scopeId: root.id,
         kind: "fake",
-        credentialKey: "fake-org",
+        credentialValue: "org-token",
       })
     )._unsafeUnwrap();
     (await identify(cradle, "ann-fake"))._unsafeUnwrap();
@@ -2024,13 +2117,12 @@ describe("IntegrationService", () => {
   it("offers integration tools only where an integration resolves", async () => {
     const cradle = newProcess();
     const { lead, team, dev } = await setup(cradle);
-    await secret(cradle, "fake-org", "org-token");
     await secret(cradle, "other", "other-value");
     const integration = (
       await cradle.integrations.create({
         scopeId: team.id,
         kind: "fake",
-        credentialKey: "fake-org",
+        credentialValue: "org-token",
       })
     )._unsafeUnwrap();
 
@@ -2072,7 +2164,6 @@ describe("IntegrationService", () => {
   it("fills ctx in the server, with the integration's credential only", async () => {
     const { dev, team } = await setup(newProcess());
     const cradle = newProcess();
-    await secret(cradle, "fake-org", "org-token");
     await secret(cradle, "other", "other-value");
     const probe = {
       ...fakeKind,
@@ -2094,7 +2185,7 @@ describe("IntegrationService", () => {
       await process.cradle.integrations.create({
         scopeId: team.id,
         kind: "fake",
-        credentialKey: "fake-org",
+        credentialValue: "org-token",
       })
     )._unsafeUnwrap();
     const called = await process.cradle.integrations.callTool(
@@ -2117,7 +2208,7 @@ describe("IntegrationService", () => {
           ctx: { sender: { name: "Lead" }, credential: "forged" },
         },
         ctx: {
-          credential: "[secret fake-org]",
+          credential: expect.stringMatching(/^\[secret .+\]$/) as unknown,
           sender: { name: "Dev" },
           own: "function",
         },

@@ -61,6 +61,7 @@ import { parseInboundResult } from "@/server/integrations/inbound";
 import type { InboundHandlerSpec } from "@/server/integrations/kinds";
 import type { AgentRow } from "@/server/services/AgentService";
 import type { IntegrationRow } from "@/server/services/IntegrationService";
+import { isNotionVerification } from "@/server/services/WebhookService";
 import {
   callHandle,
   checkHandler,
@@ -98,8 +99,9 @@ export type TriggerIntegration = Pick<
   | "config"
   | "scopeId"
   | "agentId"
-  | "credentialSecretId"
-  | "signingSecretId"
+  | "authMode"
+  | "credentialCiphertext"
+  | "signingCiphertext"
   | "allowUnknownSenders"
 >;
 
@@ -572,11 +574,23 @@ export class TriggerService {
       );
   }
 
-  async forIntegrations(integrationIds: string[]): Promise<Trigger[]> {
+  async forIntegrations(integrationIds: string[]) {
     if (integrationIds.length === 0) return [];
-    const rows = await this.deps.database
-      .select()
+    return this.deps.database
+      .select({
+        id: triggerTable.id,
+        integrationId: triggerTable.integrationId,
+        integrationHandler: triggerTable.integrationHandler,
+        pausedAt: triggerTable.pausedAt,
+        lastRunAt: triggerTable.lastRunAt,
+        lastRunStatus: triggerTable.lastRunStatus,
+        webhook: {
+          token: webhookTable.token,
+          maxRequestsPerHour: webhookTable.maxRequestsPerHour,
+        },
+      })
       .from(triggerTable)
+      .leftJoin(webhookTable, eq(webhookTable.triggerId, triggerTable.id))
       .where(
         and(
           inArray(triggerTable.integrationId, integrationIds),
@@ -584,7 +598,6 @@ export class TriggerService {
         ),
       )
       .orderBy(asc(triggerTable.name));
-    return this.#withDetails(rows);
   }
 
   async delete(id: string): Promise<Result<void, TriggerError>> {
@@ -982,7 +995,7 @@ export class TriggerService {
     const credential = await this.deps.integrations.credential(integration);
     if (credential.isErr()) return failed(credential.error);
     const signingSecret =
-      await this.deps.integrations.signingSecretValue(integration);
+      this.deps.integrations.signingSecretValue(integration);
     const { token, account } = credential.value;
     const outcome = await callHandle(
       spec.source,
@@ -1237,7 +1250,8 @@ export class TriggerService {
             `Run ID: ${run.id}. Later failures in a row are not reported. Read the run with get_trigger_run, try a fix with test_trigger and save it with update_trigger.${trigger.schedule?.type === "once" ? " A one-off trigger runs again when you resume it with update_trigger (paused: false)." : ""}`,
           ].join("\n");
     const content =
-      event.type === "webhook"
+      event.type === "webhook" &&
+      !isNotionVerification(trigger, event.request.body)
         ? `${text}\n\n${untrustedMessage({
             purpose: "",
             requestId: event.request.id,
@@ -1485,8 +1499,9 @@ export class TriggerService {
               kind: integrationTable.kind,
               scopeId: integrationTable.scopeId,
               agentId: integrationTable.agentId,
-              credentialSecretId: integrationTable.credentialSecretId,
-              signingSecretId: integrationTable.signingSecretId,
+              authMode: integrationTable.authMode,
+              credentialCiphertext: integrationTable.credentialCiphertext,
+              signingCiphertext: integrationTable.signingCiphertext,
               allowUnknownSenders: integrationTable.allowUnknownSenders,
               config: integrationTable.config,
             })

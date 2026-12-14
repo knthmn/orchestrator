@@ -1,7 +1,6 @@
 import * as z from "zod";
 
 import { ScopeId } from "@/definitions/scope.defn";
-import { SecretKey } from "@/definitions/secret.defn";
 
 export const INTEGRATION_FIELD_MAX_LENGTH = 200;
 export const INTEGRATION_EVENTS_MAX = 100;
@@ -105,15 +104,14 @@ export const IntegrationDto = z.object({
   scopeId: z.string(),
   kind: z.string(),
   kindName: z.string(),
+  name: Field,
+  authMode: z.enum(["token", "github_app"]),
+  commandScopeIds: z.array(ScopeId),
   agent: z.object({ id: z.string(), name: z.string() }).nullable(),
-  credential: z
-    .object({ key: z.string(), scopeId: z.string(), valueSet: z.boolean() })
-    .nullable(),
+  credential: z.object({ valueSet: z.boolean() }).nullable(),
   credentialDescription: z.string(),
   signingSecret: z
     .object({
-      key: z.string(),
-      scopeId: z.string(),
       valueSet: z.boolean(),
       recorded: z.boolean(),
     })
@@ -192,13 +190,18 @@ export type IntegrationKindDto = z.infer<typeof IntegrationKindDto>;
 
 export const IntegrationRef = z.object({ integrationId: z.uuid() });
 
-const SecretKeyChoice = SecretKey.nullable();
+const connectionFields = {
+  name: Field.optional(),
+  authMode: z.enum(["token", "github_app"]).optional(),
+  commandScopeIds: z.array(ScopeId).max(1000).optional(),
+  credentialValue: z.string().trim().min(1).max(32768).nullable().optional(),
+  signingSecretValue: z.string().trim().min(1).max(8192).nullable().optional(),
+};
 
 export const IntegrationCreateInput = z.object({
   scopeId: ScopeId,
   kind: z.string(),
-  credentialKey: SecretKeyChoice,
-  signingSecretKey: SecretKeyChoice,
+  ...connectionFields,
   config: ConfigInput.optional(),
 });
 export type IntegrationCreateInput = z.infer<typeof IntegrationCreateInput>;
@@ -218,9 +221,9 @@ export type IntegrationConfigHistoryPage = z.infer<
 
 export const IntegrationUpdateInput = z.object({
   integrationId: z.uuid(),
-  credentialKey: SecretKeyChoice.optional(),
-  signingSecretKey: SecretKeyChoice.optional(),
+  ...connectionFields,
   config: ConfigInput.optional(),
   expectedConfigRevision: z.string().length(64).optional(),
+  expectedCommandScopeIds: z.array(ScopeId).max(1000).optional(),
 });
 export type IntegrationUpdateInput = z.infer<typeof IntegrationUpdateInput>;

@@ -105,7 +105,7 @@ it("pages and searches all usage while preserving agent and trigger destinations
       />
     </ComponentTestingProvider>,
   );
-  await user.click(screen.getByText(/^Used by/, { selector: "button" }));
+  await user.click(screen.getByRole("button", { name: /^Used by/ }));
   const list = screen.getByRole("dialog", { name: /^Usage of github/ });
   expect(
     within(list).getAllByRole("link", { name: /^Recipient/ }),
@@ -153,7 +153,7 @@ it("opens usage without expanding recipient names in the secret summary", async 
   expect(
     screen.queryByRole("link", { name: "Recipient 01" }),
   ).not.toBeInTheDocument();
-  await user.click(screen.getByText(/^Used by/, { selector: "button" }));
+  await user.click(screen.getByRole("button", { name: /^Used by/ }));
   expect(
     screen.getByRole("dialog", { name: /^Usage of github/ }),
   ).toBeInTheDocument();

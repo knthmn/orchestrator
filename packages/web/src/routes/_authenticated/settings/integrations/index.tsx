@@ -3,36 +3,35 @@ import { Trans, useLingui } from "@lingui/react/macro";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { PlusIcon } from "lucide-react";
-import { useRef, useState } from "react";
+import { useState } from "react";
 import * as z from "zod";
 
 import type { BreadcrumbRendererProps } from "@/components/page/Breadcrumbs";
+import {
+  listSearchSchema,
+  readListSort,
+  nextListSort,
+  writeListSort,
+} from "@/components/page/listSearch";
 import {
   ErrorState,
   InlineError,
   SkeletonRows,
 } from "@/components/page/ListStates";
-import { ListToolbar } from "@/components/page/ListToolbar";
+import { ListSearch, ListToolbar } from "@/components/page/ListToolbar";
 import { PageHeader } from "@/components/page/Page";
 import { Button } from "@/components/ui/button";
 import { ScopePicker } from "@/components/ui/scope-picker";
-import type { IntegrationDto } from "@/definitions/integration.defn";
 import { getI18n } from "@/lib/lingui";
 import { orpc } from "@/lib/orpc";
 
-import { DeleteIntegrationDialog } from "./-integrations/DeleteIntegrationDialog";
-import { IntegrationDialog } from "./-integrations/IntegrationDialog";
+import { IntegrationDialog } from "../-integrations/IntegrationDialog";
 import {
-  type IntegrationAction,
+  integrationSortKeys,
   IntegrationList,
-} from "./-integrations/IntegrationList";
+} from "../-integrations/IntegrationList";
 
-type OpenDialog =
-  | { kind: "new" }
-  | { kind: IntegrationAction; integration: IntegrationDto }
-  | undefined;
-
-export const Route = createFileRoute("/_authenticated/settings/integrations")({
+export const Route = createFileRoute("/_authenticated/settings/integrations/")({
   component: IntegrationsPage,
   staticData: {
     Breadcrumb: ({ render }: BreadcrumbRendererProps) =>
@@ -41,7 +40,9 @@ export const Route = createFileRoute("/_authenticated/settings/integrations")({
         linkOptions: { to: "/settings/integrations" },
       }),
   },
-  validateSearch: z.object({ scope: z.string().optional().catch(undefined) }),
+  validateSearch: listSearchSchema(integrationSortKeys).extend({
+    scope: z.string().optional().catch(undefined),
+  }),
   head: () => ({ meta: [{ title: getI18n()._(msg`Integrations`) }] }),
 });
 
@@ -52,29 +53,23 @@ function IntegrationsPage() {
   const scopes = useQuery(orpc.scopes.list.queryOptions());
   const identities = useQuery(orpc.integrations.identities.queryOptions());
   const kinds = useQuery(orpc.integrations.kinds.queryOptions());
-  const secrets = useQuery(orpc.secrets.list.queryOptions());
   const { t } = useLingui();
-  const [dialog, setDialog] = useState<OpenDialog>();
+  const [creating, setCreating] = useState(false);
   const [notice, setNotice] = useState("");
-  const newButtonRef = useRef<HTMLButtonElement>(null);
+
   const scopeList = scopes.data?.scopes ?? [];
   const filterScope = scopeList.find((scope) => scope.slug === search.scope);
-  const initialReadFailed = [
-    integrations,
-    scopes,
-    identities,
-    kinds,
-    secrets,
-  ].some((query) => query.isError && query.data === undefined);
+  const initialReadFailed = [integrations, scopes, identities, kinds].some(
+    (query) => query.isError && query.data === undefined,
+  );
   const ReadError = initialReadFailed ? ErrorState : InlineError;
   const close = () => {
-    setDialog(undefined);
+    setCreating(false);
   };
   const dialogProps = {
     kinds: kinds.data?.kinds ?? [],
     scopes: scopeList,
     defaultScopeId: filterScope?.id,
-    secrets: secrets.data?.secrets ?? [],
     onSaved: (name: string) => {
       setNotice(t`Saved the ${name} integration.`);
     },
@@ -85,18 +80,17 @@ function IntegrationsPage() {
     <>
       <PageHeader
         title={<Trans>Integrations</Trans>}
+        count={integrations.data?.integrations.length}
         actions={
           <Button
-            ref={newButtonRef}
             disabled={
               kinds.data === undefined ||
               scopes.data === undefined ||
-              secrets.data === undefined ||
               kinds.data.kinds.length === 0
             }
             onClick={() => {
               setNotice("");
-              setDialog({ kind: "new" });
+              setCreating(true);
             }}
           >
             <PlusIcon aria-hidden />
@@ -109,6 +103,16 @@ function IntegrationsPage() {
           {notice}
         </p>
         <ListToolbar>
+          <ListSearch
+            value={search.q ?? ""}
+            label={t`Search integrations`}
+            placeholder={t`Search integrations`}
+            onChange={(q) =>
+              void navigate({
+                search: { ...search, q: q || undefined, page: undefined },
+              })
+            }
+          />
           {(integrations.data?.integrations.length ?? 0) > 0 ? (
             <a
               href="#integration-people"
@@ -123,15 +127,14 @@ function IntegrationsPage() {
             variant="filter"
             onValueChange={(scopeId) => {
               const scope = scopeList.find((item) => item.id === scopeId)?.slug;
-              void navigate({ search: scope === undefined ? {} : { scope } });
+              void navigate({ search: { ...search, scope, page: undefined } });
             }}
           />
         </ListToolbar>
         {integrations.isError ||
         scopes.isError ||
         identities.isError ||
-        kinds.isError ||
-        secrets.isError ? (
+        kinds.isError ? (
           <ReadError
             message={
               initialReadFailed ? (
@@ -144,23 +147,20 @@ function IntegrationsPage() {
               integrations.isFetching ||
               scopes.isFetching ||
               identities.isFetching ||
-              kinds.isFetching ||
-              secrets.isFetching
+              kinds.isFetching
             }
             onRetry={() => {
               void integrations.refetch();
               void scopes.refetch();
               void identities.refetch();
               void kinds.refetch();
-              void secrets.refetch();
             }}
           />
         ) : null}
         {integrations.data !== undefined &&
         scopes.data !== undefined &&
         identities.data !== undefined &&
-        kinds.data !== undefined &&
-        secrets.data !== undefined ? (
+        kinds.data !== undefined ? (
           <IntegrationList
             integrations={integrations.data.integrations}
             scopeId={
@@ -168,42 +168,31 @@ function IntegrationsPage() {
             }
             scopes={scopes.data.scopes}
             identities={identities.data.identities}
-            onAction={(kind, integration) => {
-              setNotice("");
-              setDialog({ kind, integration });
-            }}
+            query={search.q}
+            sort={readListSort(search)}
+            page={search.page}
+            onPage={(page) => void navigate({ search: { ...search, page } })}
+            onSort={(key) =>
+              void navigate({
+                search: {
+                  ...search,
+                  ...writeListSort(
+                    nextListSort(
+                      readListSort(search) ?? { key: "name", direction: "asc" },
+                      key,
+                    ),
+                  ),
+                  page: undefined,
+                },
+              })
+            }
           />
         ) : initialReadFailed ? null : (
           <SkeletonRows variant="prose" label={t`Loading integrations…`} />
         )}
       </div>
 
-      {dialog?.kind === "new" ? <IntegrationDialog {...dialogProps} /> : null}
-      {dialog?.kind === "edit" ? (
-        <IntegrationDialog
-          key={dialog.integration.id}
-          integration={dialog.integration}
-          {...dialogProps}
-        />
-      ) : null}
-      {dialog?.kind === "delete" ? (
-        <DeleteIntegrationDialog
-          key={dialog.integration.id}
-          integration={dialog.integration}
-          scopeName={
-            scopeList.find((scope) => scope.id === dialog.integration.scopeId)
-              ?.name ?? ""
-          }
-          onClose={close}
-          onDeleted={(name) => {
-            close();
-            setNotice(t`Deleted the ${name} integration.`);
-            requestAnimationFrame(() => {
-              newButtonRef.current?.focus();
-            });
-          }}
-        />
-      ) : null}
+      {creating ? <IntegrationDialog {...dialogProps} /> : null}
     </>
   );
 }

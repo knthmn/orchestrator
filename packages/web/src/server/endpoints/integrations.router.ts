@@ -16,7 +16,10 @@ import {
   IntegrationUpdateInput,
   IntegrationUnknownSendersInput,
 } from "@/definitions/integration.defn";
-import { authenticatedProcedure } from "@/server/endpoints/procedure";
+import {
+  authenticatedProcedure,
+  credentialProcedure,
+} from "@/server/endpoints/procedure";
 import { unwrapOrThrowORPC } from "@/server/resultUtils";
 import { sharedEnv } from "@/shared-env";
 
@@ -25,7 +28,6 @@ const editErrors = {
   UNKNOWN_KIND: { status: 404 },
   SCOPE_NOT_FOUND: { status: 404 },
   INTEGRATION_EXISTS: { status: 409 },
-  SECRET_NOT_FOUND: { status: 400, data: z.object({ key: z.string() }) },
   AGENT_NOT_FOUND: { status: 404 },
   AGENT_OUTSIDE_SCOPE: { status: 400 },
   SETTINGS_FORBIDDEN: { status: 403 },
@@ -39,10 +41,6 @@ const integrationErrors = {
   IDENTITY_EXISTS: { status: 409 },
   IDENTITY_NOT_FOUND: { status: 404 },
   SIGNING_SECRET_NOT_SET: { status: 404 },
-  SIGNING_SECRET_SHARED: {
-    status: 409,
-    data: z.object({ kind: z.string() }),
-  },
 };
 
 export const integrationsRouter = {
@@ -71,7 +69,7 @@ export const integrationsRouter = {
         configFields: kind.config?.fields ?? [],
       })),
     })),
-  create: authenticatedProcedure
+  create: credentialProcedure
     .errors(editErrors)
     .input(IntegrationCreateInput)
     .output(IntegrationRef)
@@ -81,7 +79,7 @@ export const integrationsRouter = {
         errors,
       ).id,
     })),
-  update: authenticatedProcedure
+  update: credentialProcedure
     .errors(editErrors)
     .input(IntegrationUpdateInput)
     .handler(async ({ context, input, errors }) => {
@@ -115,10 +113,10 @@ export const integrationsRouter = {
         errors,
       );
     }),
-  revealSigningSecret: authenticatedProcedure
+  revealSigningSecret: credentialProcedure
     .errors(integrationErrors)
     .input(z.object({ integrationId: z.string() }))
-    .output(z.object({ key: z.string(), value: z.string() }))
+    .output(z.object({ value: z.string() }))
     .handler(async ({ context, input, errors }) =>
       unwrapOrThrowORPC(
         await context.cradle.integrations.revealSigningSecret(
