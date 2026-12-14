@@ -154,6 +154,7 @@ const notion: IntegrationDto = {
   hasConfigChanges: false,
   handlers: [],
   tools: [],
+  account: null,
   createdAt: new Date(0),
 };
 

@@ -1,0 +1,621 @@
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { ok as executed } from "@earendil-works/pi-durable/env";
+import { eq, isNotNull } from "drizzle-orm";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vite-plus/test";
+
+import type { Cradle } from "@/server/cradle";
+import { agentTable } from "@/server/database/agent.schema";
+import { sessionTable, userTable } from "@/server/database/auth.schema";
+import {
+  integrationCommandGrantTable,
+  integrationTable,
+  oauthAccountTable,
+  oauthAppTable,
+  oauthLinkStateTable,
+} from "@/server/database/integration.schema";
+import { scopeTable } from "@/server/database/scope.schema";
+import { triggerTable } from "@/server/database/trigger.schema";
+import {
+  type FakeAccount,
+  FAKE_ISSUER,
+  type FakeOAuthProvider,
+  startFakeOAuthProvider,
+} from "@/server/integrations/testFakeOAuthProvider";
+import { runOAuthCommand } from "@/server/services/oauthCommands";
+import { rootDefaultAgent, useTestDependencies } from "@/server/testUtils";
+
+const origin = "https://app.example.test";
+const ann: FakeAccount = { sub: "ann-1", email: "ann@example.test" };
+const bob: FakeAccount = { sub: "bob-2", email: "bob@example.test" };
+
+describe("OAuthService", () => {
+  const { getContainer } = useTestDependencies();
+  let cradle: Cradle;
+  let provider: FakeOAuthProvider;
+  const people = [
+    { id: "oauth-user-1", name: "Ann Example", session: "oauth-session-1" },
+    { id: "oauth-user-2", name: "Bob Example", session: "oauth-session-2" },
+  ] as const;
+  const [first, second] = people;
+  const session = (person: (typeof people)[number]) => ({
+    id: person.session,
+    userId: person.id,
+    name: person.name,
+  });
+
+  beforeEach(async () => {
+    cradle = getContainer().cradle;
+    provider = startFakeOAuthProvider();
+    cradle.oauth.fetch = provider.fetch;
+    const now = new Date();
+    for (const person of people) {
+      await cradle.database.insert(userTable).values({
+        id: person.id,
+        name: person.name,
+        email: `${person.id}@example.test`,
+        emailVerified: true,
+        createdAt: now,
+        updatedAt: now,
+      });
+      await cradle.database.insert(sessionTable).values({
+        id: person.session,
+        userId: person.id,
+        token: `${person.session}-token`,
+        expiresAt: new Date(now.getTime() + 3_600_000),
+        createdAt: now,
+        updatedAt: now,
+      });
+    }
+  });
+
+  afterEach(async () => {
+    await cradle.agentSessions.close();
+    await cradle.durableStorage.close();
+    const { database } = cradle;
+    await database
+      .delete(oauthLinkStateTable)
+      .where(isNotNull(oauthLinkStateTable.stateHash));
+    await database.delete(triggerTable).where(isNotNull(triggerTable.id));
+    await database
+      .delete(integrationTable)
+      .where(isNotNull(integrationTable.id));
+    await database.delete(oauthAppTable).where(isNotNull(oauthAppTable.id));
+    await database
+      .update(scopeTable)
+      .set({ defaultAgentId: null })
+      .where(isNotNull(scopeTable.id));
+    await database.delete(agentTable).where(isNotNull(agentTable.id));
+    await database.delete(scopeTable).where(isNotNull(scopeTable.parentId));
+    for (const person of people) {
+      await database
+        .delete(sessionTable)
+        .where(eq(sessionTable.userId, person.id));
+      await database.delete(userTable).where(eq(userTable.id, person.id));
+    }
+  });
+
+  async function createApp(
+    overrides: Partial<Parameters<Cradle["oauth"]["createApp"]>[0]> = {},
+  ) {
+    return (
+      await cradle.oauth.createApp({
+        name: "Fake Provider",
+        issuerUrl: FAKE_ISSUER,
+        clientId: "synthetic-client",
+        clientSecret: "synthetic-client-secret",
+        scopes: "openid email files.read",
+        clientAuth: "header",
+        pkce: true,
+        extraParameters: [{ name: "access_type", value: "offline" }],
+        identity: "id_token",
+        identityIdField: "sub",
+        identityLabelField: "email",
+        tokensExpire: true,
+        ...overrides,
+      })
+    )._unsafeUnwrap().appId;
+  }
+
+  async function preview(scopeId: string, includeDescendants = true) {
+    return (
+      await cradle.integrations.previewAccess({
+        scopeId,
+        kind: "oauth",
+        includeDescendants,
+        commandGrants: [],
+      })
+    )._unsafeUnwrap().revision;
+  }
+
+  async function link(
+    appId: string,
+    scopeId: string,
+    account: FakeAccount,
+    person: (typeof people)[number] = first,
+  ) {
+    const started = (
+      await cradle.oauth.startLink(
+        {
+          appId,
+          scopeId,
+          includeDescendants: true,
+          expectedAccessRevision: await preview(scopeId),
+        },
+        session(person),
+        origin,
+      )
+    )._unsafeUnwrap();
+    const { code, state } = provider.authorize(started.url, account);
+    return cradle.oauth.completeLink({ code, state }, session(person), origin);
+  }
+
+  async function reconnect(
+    integrationId: string,
+    account: FakeAccount,
+    person: (typeof people)[number] = first,
+  ) {
+    const started = (
+      await cradle.oauth.startLink({ integrationId }, session(person), origin)
+    )._unsafeUnwrap();
+    const { code, state } = provider.authorize(started.url, account);
+    return cradle.oauth.completeLink({ code, state }, session(person), origin);
+  }
+
+  async function account(integrationId: string) {
+    const [row] = await cradle.database
+      .select()
+      .from(oauthAccountTable)
+      .where(eq(oauthAccountTable.integrationId, integrationId));
+    return row;
+  }
+
+  it("discovers endpoints, links an account with PKCE and keeps secrets encrypted", async () => {
+    const appId = await createApp();
+    const [app] = await cradle.database
+      .select()
+      .from(oauthAppTable)
+      .where(eq(oauthAppTable.id, appId));
+    expect(app).toMatchObject({
+      authorizationEndpoint: `${FAKE_ISSUER}/authorize`,
+      tokenEndpoint: `${FAKE_ISSUER}/token`,
+      revocationEndpoint: `${FAKE_ISSUER}/revoke`,
+    });
+    expect(app?.clientSecretCiphertext).not.toContain(
+      "synthetic-client-secret",
+    );
+    const root = await cradle.scopes.root();
+    const started = (
+      await cradle.oauth.startLink(
+        {
+          appId,
+          scopeId: root.id,
+          includeDescendants: true,
+          expectedAccessRevision: await preview(root.id),
+        },
+        session(first),
+        origin,
+      )
+    )._unsafeUnwrap();
+    const url = new URL(started.url);
+    expect(url.searchParams.get("code_challenge_method")).toBe("S256");
+    expect(url.searchParams.get("access_type")).toBe("offline");
+    expect(url.searchParams.get("redirect_uri")).toBe(
+      `${origin}/oauth/callback`,
+    );
+    const { code, state } = provider.authorize(started.url, ann);
+    const { integrationId } = (
+      await cradle.oauth.completeLink({ code, state }, session(first), origin)
+    )._unsafeUnwrap();
+    const row = await account(integrationId);
+    expect(row).toMatchObject({
+      accountId: "ann-1",
+      accountLabel: "ann@example.test",
+      ownerId: first.id,
+    });
+    const [refresh] = [...provider.refreshTokens.keys()];
+    expect(row?.refreshTokenCiphertext).not.toContain(refresh ?? "missing");
+    const [integration] = await cradle.database
+      .select()
+      .from(integrationTable)
+      .where(eq(integrationTable.id, integrationId));
+    expect(integration).toMatchObject({
+      name: "ann@example.test",
+      kind: "oauth",
+      authMode: "oauth_account",
+    });
+    expect(provider.seenSecrets).toContain("synthetic-client-secret");
+  });
+
+  it("rejects replayed, expired and other-session states", async () => {
+    const appId = await createApp();
+    const root = await cradle.scopes.root();
+    const start = async () =>
+      (
+        await cradle.oauth.startLink(
+          {
+            appId,
+            scopeId: root.id,
+            includeDescendants: true,
+            expectedAccessRevision: await preview(root.id),
+          },
+          session(first),
+          origin,
+        )
+      )._unsafeUnwrap().url;
+    const firstUrl = await start();
+    const granted = provider.authorize(firstUrl, ann);
+    (
+      await cradle.oauth.completeLink(granted, session(first), origin)
+    )._unsafeUnwrap();
+    const replay = await cradle.oauth.completeLink(
+      granted,
+      session(first),
+      origin,
+    );
+    expect(replay._unsafeUnwrapErr().data.reason).toBe("state");
+
+    const other = provider.authorize(await start(), bob);
+    expect(
+      (
+        await cradle.oauth.completeLink(other, session(second), origin)
+      )._unsafeUnwrapErr().data.reason,
+    ).toBe("state");
+    expect(
+      (
+        await cradle.oauth.completeLink(other, session(first), origin)
+      )._unsafeUnwrapErr().data.reason,
+    ).toBe("state");
+
+    const expired = provider.authorize(await start(), bob);
+    await cradle.database
+      .update(oauthLinkStateTable)
+      .set({ expiresAt: new Date(Date.now() - 1000) })
+      .where(isNotNull(oauthLinkStateTable.stateHash));
+    expect(
+      (
+        await cradle.oauth.completeLink(expired, session(first), origin)
+      )._unsafeUnwrapErr().data.reason,
+    ).toBe("state");
+    expect(provider.calls.token).toBe(1);
+  });
+
+  it("requires a refresh token unless tokens do not expire", async () => {
+    provider.options.issueRefreshToken = false;
+    const root = await cradle.scopes.root();
+    const expiring = await createApp();
+    const failed = await link(expiring, root.id, ann);
+    expect(failed._unsafeUnwrapErr().data).toMatchObject({
+      reason: "no_refresh_token",
+      message: "The provider returned no refresh token.",
+    });
+    expect(provider.calls.revoke).toBeGreaterThan(0);
+    expect(await cradle.database.select().from(oauthAccountTable)).toEqual([]);
+    const lasting = await createApp({ name: "Lasting", tokensExpire: false });
+    provider.options.expiresIn = null;
+    const { integrationId } = (
+      await link(lasting, root.id, ann)
+    )._unsafeUnwrap();
+    expect((await account(integrationId))?.accessTokenExpiresAt).toBeNull();
+    expect((await cradle.oauth.accessToken(integrationId)).isOk()).toBe(true);
+  });
+
+  it("never lets a different account replace a verified connection and blocks duplicate links", async () => {
+    const appId = await createApp();
+    const root = await cradle.scopes.root();
+    const { integrationId } = (await link(appId, root.id, ann))._unsafeUnwrap();
+    const before = await account(integrationId);
+    const result = await reconnect(integrationId, bob);
+    expect(result._unsafeUnwrapErr().data).toMatchObject({
+      reason: "different_account",
+      message:
+        "Signed in as bob@example.test, but this connection is ann@example.test. Nothing changed.",
+    });
+    expect(await account(integrationId)).toEqual(before);
+    const duplicate = await link(appId, root.id, ann, second);
+    expect(duplicate._unsafeUnwrapErr().data).toMatchObject({
+      reason: "already_linked",
+      message: "This account is already linked as ann@example.test.",
+    });
+    expect(
+      (
+        await cradle.oauth.startLink({ integrationId }, session(second), origin)
+      )._unsafeUnwrapErr(),
+    ).toEqual({ type: "NOT_ACCOUNT_OWNER", data: { owner: "Ann Example" } });
+    expect((await cradle.oauth.unlink(integrationId, second.id)).isErr()).toBe(
+      true,
+    );
+  });
+
+  it("links unverified accounts without identity lookup and reads userinfo fields", async () => {
+    const root = await cradle.scopes.root();
+    const plain = await createApp({
+      name: "Plain",
+      identity: "none",
+      scopes: "files.read",
+    });
+    const { integrationId } = (await link(plain, root.id, ann))._unsafeUnwrap();
+    expect(await account(integrationId)).toMatchObject({
+      accountId: null,
+      accountLabel: "Plain",
+    });
+    expect((await reconnect(integrationId, bob)).isOk()).toBe(true);
+    const info = await createApp({
+      name: "Info",
+      identity: "userinfo",
+      scopes: "files.read",
+      identityIdField: "id",
+      identityLabelField: "profile.email",
+    });
+    const linked = (await link(info, root.id, bob))._unsafeUnwrap();
+    expect(await account(linked.integrationId)).toMatchObject({
+      accountId: "bob-2",
+      accountLabel: "bob@example.test",
+    });
+  });
+
+  it("refreshes once for concurrent callers and saves rotated refresh tokens", async () => {
+    provider.options.rotateRefreshTokens = true;
+    const appId = await createApp();
+    const root = await cradle.scopes.root();
+    const { integrationId } = (await link(appId, root.id, ann))._unsafeUnwrap();
+    await cradle.database
+      .update(oauthAccountTable)
+      .set({ accessTokenExpiresAt: new Date(Date.now() + 60_000) })
+      .where(eq(oauthAccountTable.integrationId, integrationId));
+    const before = await account(integrationId);
+    const gate = Promise.withResolvers<undefined>();
+    provider.options.refreshGate = gate.promise;
+    const open = () => {
+      gate.resolve(undefined);
+    };
+    const calls = [
+      cradle.oauth.accessToken(integrationId),
+      cradle.oauth.accessToken(integrationId),
+    ];
+    await vi.waitFor(() => {
+      expect(provider.calls.refresh).toBe(1);
+    });
+    open();
+    const [a, b] = await Promise.all(calls);
+    expect(a?._unsafeUnwrap().token).toBe(b?._unsafeUnwrap().token);
+    expect(provider.calls.refresh).toBe(1);
+    const after = await account(integrationId);
+    expect(after?.refreshTokenCiphertext).not.toBe(
+      before?.refreshTokenCiphertext,
+    );
+    expect(after?.generation).toBe((before?.generation ?? 0) + 1);
+    expect(provider.refreshTokens.size).toBe(1);
+  });
+
+  it("sets reconnect required on a rejected refresh and clears it on reconnect", async () => {
+    const appId = await createApp();
+    const root = await cradle.scopes.root();
+    const { integrationId } = (await link(appId, root.id, ann))._unsafeUnwrap();
+    await cradle.database
+      .update(oauthAccountTable)
+      .set({ accessTokenExpiresAt: new Date() })
+      .where(eq(oauthAccountTable.integrationId, integrationId));
+    provider.options.refreshError = "temporarily_unavailable";
+    expect((await cradle.oauth.accessToken(integrationId)).isErr()).toBe(true);
+    expect((await account(integrationId))?.reconnectRequiredAt).toBeNull();
+    provider.options.refreshError = "invalid_grant";
+    expect((await cradle.oauth.accessToken(integrationId)).isErr()).toBe(true);
+    expect((await account(integrationId))?.reconnectRequiredAt).toBeInstanceOf(
+      Date,
+    );
+    provider.options.refreshError = null;
+    provider.options.issueRefreshToken = false;
+    const refresh = (await account(integrationId))?.refreshTokenCiphertext;
+    (await reconnect(integrationId, ann))._unsafeUnwrap();
+    expect(await account(integrationId)).toMatchObject({
+      reconnectRequiredAt: null,
+      refreshTokenCiphertext: refresh,
+    });
+  });
+
+  it("marks the app when the provider rejects its client credentials", async () => {
+    const appId = await createApp();
+    const root = await cradle.scopes.root();
+    const { integrationId } = (await link(appId, root.id, ann))._unsafeUnwrap();
+    await cradle.database
+      .update(oauthAccountTable)
+      .set({ accessTokenExpiresAt: new Date() })
+      .where(eq(oauthAccountTable.integrationId, integrationId));
+    provider.options.clientSecret = "rotated";
+    expect((await cradle.oauth.accessToken(integrationId)).isErr()).toBe(true);
+    const [app] = await cradle.oauth.listApps();
+    expect(app?.credentialsRejectedAt).toBeInstanceOf(Date);
+    expect((await account(integrationId))?.reconnectRequiredAt).toBeNull();
+  });
+
+  it("discards and revokes a refresh that finishes after unlink", async () => {
+    const appId = await createApp();
+    const root = await cradle.scopes.root();
+    const { integrationId } = (await link(appId, root.id, ann))._unsafeUnwrap();
+    await cradle.database
+      .update(oauthAccountTable)
+      .set({ accessTokenExpiresAt: new Date() })
+      .where(eq(oauthAccountTable.integrationId, integrationId));
+    provider.options.rotateRefreshTokens = true;
+    const gate = Promise.withResolvers<undefined>();
+    provider.options.refreshGate = gate.promise;
+    const open = () => {
+      gate.resolve(undefined);
+    };
+    const pending = cradle.oauth.accessToken(integrationId);
+    await vi.waitFor(() => {
+      expect(provider.calls.refresh).toBe(1);
+    });
+    await cradle.database
+      .update(oauthAccountTable)
+      .set({ generation: 99 })
+      .where(eq(oauthAccountTable.integrationId, integrationId));
+    open();
+    expect((await pending).isErr()).toBe(true);
+    expect(provider.refreshTokens.size).toBe(0);
+    provider.options.refreshGate = null;
+    const revokedBefore = provider.revoked.length;
+    (await cradle.oauth.unlink(integrationId, first.id))._unsafeUnwrap();
+    expect(provider.revoked.length).toBeGreaterThan(revokedBefore);
+    expect(await account(integrationId)).toBeUndefined();
+    expect(await cradle.database.select().from(integrationTable)).toEqual([]);
+  });
+
+  it("requires reconnect after breaking app edits and unlinks all connections on delete", async () => {
+    const appId = await createApp();
+    const root = await cradle.scopes.root();
+    const { integrationId } = (await link(appId, root.id, ann))._unsafeUnwrap();
+    const [app] = await cradle.oauth.listApps();
+    if (!app) throw new Error("missing app");
+    const base = {
+      appId,
+      name: app.name,
+      issuerUrl: app.issuerUrl ?? "",
+      clientId: app.clientId,
+      scopes: `${app.scopes} files.write`,
+      authorizationEndpoint: app.authorizationEndpoint,
+      tokenEndpoint: app.tokenEndpoint,
+      revocationEndpoint: app.revocationEndpoint ?? "",
+      userinfoEndpoint: app.userinfoEndpoint ?? "",
+      clientAuth: app.clientAuth,
+      pkce: app.pkce,
+      extraParameters: app.extraParameters,
+      identity: app.identity,
+      identityIdField: app.identityIdField,
+      identityLabelField: app.identityLabelField,
+      tokensExpire: app.tokensExpire,
+    };
+    expect(
+      (
+        await cradle.oauth.updateApp({ ...base, clientSecret: "next-secret" })
+      )._unsafeUnwrap(),
+    ).toEqual({ reconnectRequired: 0 });
+    const listed = await cradle.integrations.list(origin);
+    expect(listed[0]?.account?.missingScopes).toEqual(["files.write"]);
+    expect(
+      (
+        await cradle.oauth.updateApp({ ...base, clientId: "other-client" })
+      )._unsafeUnwrap(),
+    ).toEqual({ reconnectRequired: 1 });
+    expect((await account(integrationId))?.reconnectRequiredAt).toBeInstanceOf(
+      Date,
+    );
+    (await cradle.oauth.deleteApp(appId))._unsafeUnwrap();
+    expect(await cradle.database.select().from(integrationTable)).toEqual([]);
+    expect(await cradle.database.select().from(oauthAppTable)).toEqual([]);
+  });
+
+  it("keeps two account connections in one scope next to GitHub and runs granted commands", async () => {
+    const appId = await createApp({
+      identity: "userinfo",
+      scopes: "files.read",
+      identityIdField: "id",
+      identityLabelField: "profile.email",
+    });
+    await rootDefaultAgent(cradle);
+    const root = await cradle.scopes.root();
+    const team = (
+      await cradle.scopes.create({ name: "OAuth team", parentId: root.id })
+    )._unsafeUnwrap();
+    const agent = (
+      await cradle.agents.create({
+        name: "Mail agent",
+        scopeId: team.id,
+        role: "",
+        instructions: "",
+      })
+    )._unsafeUnwrap();
+    const github = (
+      await cradle.integrations.create({
+        scopeId: team.id,
+        kind: "github",
+        authMode: "token",
+        credentialValue: "synthetic-github",
+      })
+    )._unsafeUnwrap();
+    const one = (await link(appId, team.id, ann))._unsafeUnwrap().integrationId;
+    const two = (await link(appId, team.id, bob))._unsafeUnwrap().integrationId;
+    expect((await cradle.integrations.resolve(agent, "github"))?.id).toBe(
+      github.id,
+    );
+    expect(await cradle.integrations.kindsFor(agent)).toEqual(
+      expect.arrayContaining(["github", "oauth"]),
+    );
+    const env = cradle.runner.env(agent.id, "/work");
+    const seen: Record<string, string>[] = [];
+    vi.spyOn(env, "exec").mockImplementation((_argv, options, ctx) => {
+      seen.push(options?.env ?? {});
+      options?.onOutput?.(
+        `token ${options.env?.["OAUTH_ACCESS_TOKEN"] ?? ""}`,
+        ctx,
+        { stream: "stdout" },
+      );
+      return Promise.resolve(executed({ exitCode: 0 }));
+    });
+    const run = (connectionId: string) =>
+      runOAuthCommand(
+        cradle,
+        agent.id,
+        { connectionId, command: "/usr/bin/curl", args: ["-s"] },
+        env,
+        BACKGROUND_CONTEXT,
+      );
+    const listed = JSON.parse(
+      (
+        await runOAuthCommand(cradle, agent.id, {}, env, BACKGROUND_CONTEXT)
+      )._unsafeUnwrap() as string,
+    ) as { connectionId: string; commandAccess: boolean }[];
+    expect(listed.map((row) => row.connectionId).toSorted()).toEqual(
+      [one, two].toSorted(),
+    );
+    expect(listed.every((row) => !row.commandAccess)).toBe(true);
+    expect((await run(one)).isErr()).toBe(true);
+    await cradle.database.insert(integrationCommandGrantTable).values([
+      { integrationId: one, scopeId: team.id },
+      { integrationId: two, scopeId: team.id },
+    ]);
+    const result = (await run(one))._unsafeUnwrap();
+    expect(typeof result === "object" && result.stdout).toBe(
+      "token [secret connection credential]",
+    );
+    expect((await run(two)).isOk()).toBe(true);
+    expect(seen[0]?.["OAUTH_ACCESS_TOKEN"]).toMatch(/^access-/);
+    expect(seen[0]?.["OAUTH_ACCESS_TOKEN"]).not.toBe(
+      seen[1]?.["OAUTH_ACCESS_TOKEN"],
+    );
+    expect(Object.keys(seen[0] ?? {}).toSorted()).toEqual([
+      "HOME",
+      "OAUTH_ACCESS_TOKEN",
+      "PATH",
+    ]);
+    expect(
+      (
+        await runOAuthCommand(
+          cradle,
+          agent.id,
+          { connectionId: one, command: "/tmp/tool" },
+          env,
+          BACKGROUND_CONTEXT,
+        )
+      ).isErr(),
+    ).toBe(true);
+    expect(
+      (
+        await runOAuthCommand(
+          cradle,
+          agent.id,
+          { connectionId: one, command: "/usr/bin/../../tmp/tool" },
+          env,
+          BACKGROUND_CONTEXT,
+        )
+      ).isErr(),
+    ).toBe(true);
+  });
+});

@@ -157,6 +157,7 @@ const integration: IntegrationDto = {
     },
   ],
   tools: [{ name: "fake_post", description: "Post a comment." }],
+  account: null,
   createdAt: new Date(),
 };
 

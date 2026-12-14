@@ -67,6 +67,7 @@ it("keeps the integration list, People draft, focus and new action usable after 
         scopeObjects: [],
         handlers: [],
         tools: [],
+        account: null,
         createdAt: new Date(),
       },
     ],

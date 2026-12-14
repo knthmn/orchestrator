@@ -75,6 +75,7 @@ const project: IntegrationDto = {
   scopeObjects: [],
   handlers: [],
   tools: [],
+  account: null,
   createdAt: new Date(),
 };
 const build = {

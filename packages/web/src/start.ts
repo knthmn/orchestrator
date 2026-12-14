@@ -127,6 +127,7 @@ const containerInjectionMiddleware = createMiddleware().server(
     secretsChecked ??= Promise.all([
       container.cradle.secrets.loadRedactions(),
       container.cradle.integrations.verifyCredentialKey(),
+      container.cradle.oauth.verifyKey(),
     ])
       .then(() => undefined)
       .catch((error: unknown) => {

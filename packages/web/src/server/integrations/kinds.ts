@@ -7,6 +7,7 @@ import {
 import { githubKind } from "@/server/integrations/github";
 import { builtInMintedTypes } from "@/server/integrations/mintedTypes";
 import { notionKind } from "@/server/integrations/notionKind";
+import { OAUTH_KIND, oauthKind } from "@/server/integrations/oauthKind";
 
 export type InboundHandlerSpec = {
   name: string;
@@ -61,7 +62,11 @@ const NAME = /^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$/;
 const HANDLER_NAME = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
 const NAME_CAMEL = /^[a-z][A-Za-z0-9]*$/;
 
-export const builtInKinds: IntegrationKind[] = [notionKind, githubKind];
+export const builtInKinds: IntegrationKind[] = [
+  notionKind,
+  githubKind,
+  oauthKind,
+];
 
 export function checkKinds(
   kinds: IntegrationKind[],
@@ -131,6 +136,12 @@ export function checkKinds(
   }
   return kinds;
 }
+
+export const COMMAND_KINDS: ReadonlySet<string> = new Set([
+  "github",
+  "notion",
+  OAUTH_KIND,
+]);
 
 export function toolName(kind: string, tool: string): string {
   return `${kind}_${tool}`;

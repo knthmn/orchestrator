@@ -80,7 +80,11 @@ export function IntegrationDialog({
   const [name, setName] = useState(integration?.name ?? "");
   const [removeCredential, setRemoveCredential] = useState(false);
   const [mode, setMode] = useState<AuthMode>(
-    integration?.authMode ?? (kindName === "github" ? "github_app" : "token"),
+    integration?.authMode === "github_app" || integration?.authMode === "token"
+      ? integration.authMode
+      : kindName === "github"
+        ? "github_app"
+        : "token",
   );
   const form = useRef<HTMLFormElement>(null);
   const ids = { scope: useId(), kind: useId(), mode: useId() };

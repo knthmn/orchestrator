@@ -27,6 +27,7 @@ import { ModelPoolsService } from "@/server/services/ModelPoolsService";
 import { ModelProvidersService } from "@/server/services/ModelProvidersService";
 import { ModelQuotaService } from "@/server/services/ModelQuotaService";
 import { MonitoringService } from "@/server/services/MonitoringService";
+import { OAuthService } from "@/server/services/OAuthService";
 import { ScopeService } from "@/server/services/ScopeService";
 import { SecretService } from "@/server/services/SecretService";
 import { SkillService } from "@/server/services/SkillService";
@@ -71,4 +72,5 @@ export const serviceRegistrations: NameAndRegistrationPair<Cradle> = {
   webhooks: asClass(WebhookService).singleton(),
   integrationKinds: asValue(checkKinds(builtInKinds)),
   integrations: asClass(IntegrationService).singleton(),
+  oauth: asClass(OAuthService).singleton(),
 };

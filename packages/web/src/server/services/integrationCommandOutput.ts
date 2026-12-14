@@ -20,12 +20,15 @@ export function commandOutput() {
 }
 
 export function githubCommandOutput(token: string) {
-  const redactor = new Redactor();
-  redactor.add("connection credential", token);
-  redactor.add(
-    "connection credential",
+  return redactedCommandOutput([
+    token,
     Buffer.from(`x-access-token:${token}`).toString("base64"),
-  );
+  ]);
+}
+
+export function redactedCommandOutput(values: string[]) {
+  const redactor = new Redactor();
+  for (const value of values) redactor.add("connection credential", value);
   const buffer = commandOutput();
   let failed = false;
   const stream = redactor.stream((chunk) => {
