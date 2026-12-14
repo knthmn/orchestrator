@@ -110,7 +110,7 @@ export function createMemoryExtension(deps: Deps): Extension {
       const visible = await visibleScopes(agent);
       const entries = await deps.memory.search({
         query: args.query,
-        category: args.category,
+        categories: args.category === undefined ? undefined : [args.category],
         scopeIds: visible.ids,
         limit: args.limit ?? 10,
       });

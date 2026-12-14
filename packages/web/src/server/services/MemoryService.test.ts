@@ -138,7 +138,7 @@ describe("MemoryService", () => {
     ]);
     const lessons = await memory.search({
       query: "tests",
-      category: "lesson",
+      categories: ["lesson"],
       limit: 10,
     });
     expect(lessons.map((entry) => entry.content)).toEqual([

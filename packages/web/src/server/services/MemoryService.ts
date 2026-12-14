@@ -37,7 +37,7 @@ export type MemoryWriter = { agentId: string } | { userId: string };
 
 export type MemorySearch = {
   query?: string | undefined;
-  category?: MemoryCategory | undefined;
+  categories?: readonly MemoryCategory[] | undefined;
   scopeIds?: readonly string[] | undefined;
   limit: number;
   offset?: number | undefined;
@@ -61,8 +61,10 @@ export class MemoryService {
     const conditions: SQL[] = [];
     if (query !== undefined)
       conditions.push(sql`${memoryEntryTable.search} @@ ${query}`);
-    if (search.category !== undefined)
-      conditions.push(eq(memoryEntryTable.category, search.category));
+    if (search.categories !== undefined && search.categories.length > 0)
+      conditions.push(
+        inArray(memoryEntryTable.category, [...search.categories]),
+      );
     if (search.scopeIds !== undefined)
       conditions.push(inArray(memoryEntryTable.scopeId, [...search.scopeIds]));
     const rows = await this.deps.database

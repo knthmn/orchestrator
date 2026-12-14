@@ -51,8 +51,11 @@ export const MemoryEntryQuery = z.object({
   sort: MemorySort.optional(),
   offset: z.number().int().min(0).max(1_000_000).optional(),
   query: z.string().trim().max(MEMORY_QUERY_MAX_LENGTH).optional(),
-  category: MemoryCategory.optional(),
-  scopeId: ScopeId.optional(),
+  categories: z
+    .array(MemoryCategory)
+    .max(MemoryCategory.options.length)
+    .optional(),
+  scopeIds: z.array(ScopeId).max(500).optional(),
 });
 export type MemoryEntryQuery = z.infer<typeof MemoryEntryQuery>;
 
