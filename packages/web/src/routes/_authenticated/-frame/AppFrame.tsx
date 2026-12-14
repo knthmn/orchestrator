@@ -1,6 +1,7 @@
 import type { CSSProperties, ReactNode } from "react";
 
 import { RouteBreadcrumbs } from "@/components/page/Breadcrumbs";
+import { RouteTitle } from "@/components/page/PageTitle";
 import {
   SidebarInset,
   SidebarProvider,
@@ -31,6 +32,7 @@ export function AppFrame({
         }
       >
         <AppSidebar user={user} />
+        <RouteTitle />
         <SidebarInset>
           <header className="flex h-12 shrink-0 items-center gap-2 border-b px-2 md:px-8">
             <SidebarTrigger className="md:hidden pointer-coarse:size-11" />

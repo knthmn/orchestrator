@@ -1,4 +1,3 @@
-import { msg } from "@lingui/core/macro";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
@@ -25,7 +24,6 @@ import {
   type UnsavedSkillDto,
   type SkillSummaryDto,
 } from "@/definitions/skill.defn";
-import { getI18n } from "@/lib/lingui";
 import { orpc } from "@/lib/orpc";
 
 import { CreateSkillDialog } from "./-skill/CreateSkillDialog";
@@ -38,7 +36,6 @@ export const Route = createFileRoute("/_authenticated/skills/")({
   validateSearch: listSearchSchema(["name", "updated"]).extend({
     scope: z.string().optional().catch(undefined),
   }),
-  head: () => ({ meta: [{ title: getI18n()._(msg`Skills`) }] }),
 });
 
 function SkillsPage() {

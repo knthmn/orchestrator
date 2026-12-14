@@ -3,7 +3,6 @@ import { createFileRoute } from "@tanstack/react-router";
 import * as z from "zod";
 
 import { staticCrumb } from "@/components/page/Breadcrumbs";
-import { getI18n } from "@/lib/lingui";
 
 import { InboxPage } from "./-inbox/InboxPage";
 
@@ -13,7 +12,6 @@ export const Route = createFileRoute("/_authenticated/inbox")({
   validateSearch: z.object({
     scope: z.string().optional().catch(undefined),
   }),
-  head: () => ({ meta: [{ title: getI18n()._(msg`Inbox`) }] }),
 });
 
 function InboxRoute() {

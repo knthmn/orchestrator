@@ -9,7 +9,6 @@ import { Page, PageHeader } from "@/components/page/Page";
 import { Field, FieldLabel } from "@/components/ui/field";
 import { OptionSelect } from "@/components/ui/option-select";
 import type { TriggerKind } from "@/definitions/trigger.defn";
-import { getI18n } from "@/lib/lingui";
 
 import {
   STARTER_HANDLER,
@@ -21,7 +20,6 @@ export const Route = createFileRoute("/_authenticated/triggers/new")({
   staticData: { crumbs: staticCrumb(msg`New trigger`) },
   component: NewTriggerPage,
   validateSearch: z.object({ scope: z.uuid().optional().catch(undefined) }),
-  head: () => ({ meta: [{ title: getI18n()._(msg`New trigger`) }] }),
 });
 
 function NewTriggerPage() {

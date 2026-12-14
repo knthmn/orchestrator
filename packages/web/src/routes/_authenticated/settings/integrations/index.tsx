@@ -1,4 +1,3 @@
-import { msg } from "@lingui/core/macro";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
@@ -21,7 +20,6 @@ import { ListSearch, ListToolbar } from "@/components/page/ListToolbar";
 import { PageHeader } from "@/components/page/Page";
 import { Button } from "@/components/ui/button";
 import { ScopePicker } from "@/components/ui/scope-picker";
-import { getI18n } from "@/lib/lingui";
 import { orpc } from "@/lib/orpc";
 
 import { IntegrationDialog } from "../-integrations/IntegrationDialog";
@@ -35,7 +33,6 @@ export const Route = createFileRoute("/_authenticated/settings/integrations/")({
   validateSearch: listSearchSchema(integrationSortKeys).extend({
     scope: z.string().optional().catch(undefined),
   }),
-  head: () => ({ meta: [{ title: getI18n()._(msg`Integrations`) }] }),
 });
 
 function IntegrationsPage() {

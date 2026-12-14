@@ -15,7 +15,6 @@ import { PageHeader } from "@/components/page/Page";
 import { StateIndicator } from "@/components/page/StateIndicator";
 import { ScopeLink } from "@/components/scope/ScopeLink";
 import { Button } from "@/components/ui/button";
-import { getI18n } from "@/lib/lingui";
 import { orpc } from "@/lib/orpc";
 
 import { DeleteIntegrationDialog } from "../-integrations/DeleteIntegrationDialog";
@@ -49,7 +48,6 @@ export const Route = createFileRoute(
       },
     }),
   },
-  head: () => ({ meta: [{ title: getI18n()._(msg`Connection details`) }] }),
 });
 
 function ConnectionPage() {

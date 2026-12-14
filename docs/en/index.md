@@ -18,6 +18,8 @@ At 768px and wider, select **Collapse sidebar** beside the app name to show only
 
 Open **Settings** from the main navigation, then choose a section. On narrower windows, **Settings sections** opens that list. Settings pages retain cached content and drafts with Retry after a refresh failure; an initial load failure shows the full error state.
 
+Each browser tab names its page and the list or section it belongs to, for example `Web Shop Manager - Agents | Agent Orchestrator`.
+
 ## Pages
 
 - Setup: [Configuration](setup/configuration.md), [Sign-up](setup/sign-up.md), [Model providers and pools](setup/models.md).

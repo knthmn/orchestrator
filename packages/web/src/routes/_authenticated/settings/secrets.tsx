@@ -39,7 +39,6 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { ScopePicker } from "@/components/ui/scope-picker";
 import type { SecretDto } from "@/definitions/secret.defn";
-import { getI18n } from "@/lib/lingui";
 import { orpc } from "@/lib/orpc";
 
 import { DeleteSecretDialog } from "./-secrets/DeleteSecretDialog";
@@ -60,7 +59,6 @@ export const Route = createFileRoute("/_authenticated/settings/secrets")({
     scope: z.string().optional().catch(undefined),
     needsValue: z.boolean().optional().catch(undefined),
   }),
-  head: () => ({ meta: [{ title: getI18n()._(msg`Raw secrets`) }] }),
 });
 
 type OpenDialog =

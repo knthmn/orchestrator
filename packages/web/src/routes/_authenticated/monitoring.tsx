@@ -4,7 +4,6 @@ import * as z from "zod";
 
 import { staticCrumb } from "@/components/page/Breadcrumbs";
 import { MonitoringGroup } from "@/definitions/monitoring.defn";
-import { getI18n } from "@/lib/lingui";
 
 import { MonitoringPage } from "./-monitoring/MonitoringPage";
 
@@ -21,7 +20,6 @@ export const Route = createFileRoute("/_authenticated/monitoring")({
     to: z.number().int().min(0).max(8.64e15).optional().catch(undefined),
   }),
   staticData: { crumbs: staticCrumb(msg`Monitoring`) },
-  head: () => ({ meta: [{ title: getI18n()._(msg`Monitoring`) }] }),
   component: MonitoringRoute,
 });
 function MonitoringRoute() {

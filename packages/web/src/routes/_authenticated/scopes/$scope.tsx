@@ -2,7 +2,6 @@ import { msg } from "@lingui/core/macro";
 import { createFileRoute } from "@tanstack/react-router";
 
 import { type Crumb, routeCrumbs } from "@/components/page/Breadcrumbs";
-import { getI18n } from "@/lib/lingui";
 import { orpc } from "@/lib/orpc";
 
 import { scopePath } from "./-scope/scopeDetails";
@@ -32,7 +31,6 @@ export const Route = createFileRoute("/_authenticated/scopes/$scope")({
   staticData: { crumbs: scopeCrumbs },
   component: ScopeRoute,
   validateSearch: ScopesSearch,
-  head: () => ({ meta: [{ title: getI18n()._(msg`Scopes`) }] }),
 });
 
 function ScopeRoute() {

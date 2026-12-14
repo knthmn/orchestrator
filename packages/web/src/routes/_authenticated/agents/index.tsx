@@ -1,8 +1,5 @@
-import { msg } from "@lingui/core/macro";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
-
-import { getI18n } from "@/lib/lingui";
 
 import { AgentDialog } from "./-agent/AgentDialog";
 import { AgentsPage } from "./-agent/AgentsPage";
@@ -11,7 +8,6 @@ import { agentsSearchSchema, readLastRun } from "./-agent/agentsSearch";
 export const Route = createFileRoute("/_authenticated/agents/")({
   component: AgentsRoute,
   validateSearch: agentsSearchSchema,
-  head: () => ({ meta: [{ title: getI18n()._(msg`Agents`) }] }),
 });
 
 function AgentsRoute() {

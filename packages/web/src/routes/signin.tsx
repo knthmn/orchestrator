@@ -1,4 +1,5 @@
 import { zodResolver } from "@hookform/resolvers/zod";
+import { msg } from "@lingui/core/macro";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { useMutation } from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
@@ -7,6 +8,7 @@ import { Controller, useForm } from "react-hook-form";
 import { toast } from "sonner";
 import * as z from "zod";
 
+import { withAppName } from "@/components/page/PageTitle";
 import { BaseContainer } from "@/components/ui/base-container";
 import { Button } from "@/components/ui/button";
 import {
@@ -22,6 +24,7 @@ import {
   InputOTPSlot,
 } from "@/components/ui/input-otp";
 import { authClient } from "@/lib/authClient";
+import { getI18n } from "@/lib/lingui";
 import { sharedEnv } from "@/shared-env";
 
 const RequestSignInFormSchema = z.object({
@@ -37,6 +40,9 @@ type VerifySignInForm = z.infer<typeof VerifySignInFormSchema>;
 
 export const Route = createFileRoute("/signin")({
   component: SignInPage,
+  head: () => ({
+    meta: [{ title: withAppName(getI18n(), getI18n()._(msg`Sign in`)) }],
+  }),
   validateSearch: z.object({
     redirectUrl: z.string().optional(),
   }),

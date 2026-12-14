@@ -22,7 +22,6 @@ import {
 import { ScopePicker } from "@/components/ui/scope-picker";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { MESSAGE_LOG_PAGE_SIZE } from "@/definitions/messageLog.defn";
-import { getI18n } from "@/lib/lingui";
 import { client, orpc } from "@/lib/orpc";
 
 import { LogEntry } from "./-messages/LogEntry";
@@ -37,7 +36,6 @@ export const Route = createFileRoute("/_authenticated/messages")({
   staticData: { crumbs: staticCrumb(msg`Messages`) },
   component: MessagesPage,
   validateSearch: messagesSearch,
-  head: () => ({ meta: [{ title: getI18n()._(msg`Messages`) }] }),
 });
 
 type MessagePageParam = {
