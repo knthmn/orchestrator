@@ -11,7 +11,7 @@ import { ScopesSearch } from "./-scope/scopesSearch";
 
 const scopeCrumbs = routeCrumbs({
   query: () => orpc.scopes.list.queryOptions(),
-  crumbs: ({ i18n, data, params }): Crumb[] => {
+  crumbs: ({ i18n, data, params, search }): Crumb[] => {
     const fallback = i18n._(msg`Scope`);
     if (data === undefined) return [{ label: undefined, fallback }];
     const scope = data.scopes.find((item) => item.slug === params["scope"]);
@@ -19,7 +19,11 @@ const scopeCrumbs = routeCrumbs({
     return [...scopePath(data.scopes, scope.id), scope].map((item) => ({
       label: item.name,
       fallback,
-      linkOptions: { to: "/scopes/$scope", params: { scope: item.slug } },
+      linkOptions: {
+        to: "/scopes/$scope",
+        params: { scope: item.slug },
+        search: { ...search, historyPage: undefined },
+      },
     }));
   },
 });

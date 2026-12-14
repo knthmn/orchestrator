@@ -75,6 +75,7 @@ export function staticCrumb(
 
 export interface RouteCrumb extends Crumb {
   key: string;
+  record: boolean;
 }
 
 export function useRouteCrumbs(): RouteCrumb[] {
@@ -111,6 +112,7 @@ export function useRouteCrumbs(): RouteCrumb[] {
       .map((crumb: Crumb, position: number) => ({
         ...crumb,
         key: `${match.id}:${String(position)}`,
+        record: match.crumbs.query !== undefined,
         label:
           crumb.label ??
           (result?.isError === true ? crumb.fallback : undefined),

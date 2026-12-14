@@ -18,9 +18,19 @@ import {
   RouteBreadcrumbs,
   routeCrumbs,
   staticCrumb,
+  useRouteCrumbs,
 } from "./Breadcrumbs";
 
 type Scope = { slug: string; name: string };
+
+function RecordFlags() {
+  const crumbs = useRouteCrumbs();
+  return (
+    <output aria-label="Record flags">
+      {crumbs.map((crumb) => String(crumb.record)).join(",")}
+    </output>
+  );
+}
 
 function renderAt(
   path: string,
@@ -30,6 +40,7 @@ function renderAt(
     component: () => (
       <>
         <RouteBreadcrumbs />
+        <RecordFlags />
         <Outlet />
       </>
     ),
@@ -135,6 +146,13 @@ describe("RouteBreadcrumbs", () => {
     expect(
       items.map((item) => item.classList.contains("max-md:hidden")),
     ).toEqual([true, false, false]);
+  });
+
+  it("marks segments from record queries as records", async () => {
+    renderAt("/scopes/web-shop", never);
+    expect(await screen.findByLabelText("Record flags")).toHaveTextContent(
+      "false,true,true",
+    );
   });
 
   it("renders nothing when no matched route declares segments", async () => {

@@ -11,22 +11,18 @@ import { SkillPage, SkillPageStatus } from "../-skill/SkillPage";
 export const Route = createFileRoute("/_authenticated/skills/$scope/$name")({
   staticData: {
     crumbs: routeCrumbs({
-      query: () => orpc.scopes.list.queryOptions(),
-      crumbs: ({ i18n, data, params }): Crumb[] => {
-        const slug = params["scope"] ?? "";
-        const scope = data?.scopes.find((item) => item.slug === slug);
-        return [
-          {
-            label:
-              data === undefined
-                ? undefined
-                : (scope?.name ?? i18n._(msg`Scope`)),
-            fallback: i18n._(msg`Scope`),
-            linkOptions: { to: "/skills", search: { scope: slug } },
-          },
-          { label: params["name"], fallback: i18n._(msg`Skill`) },
-        ];
-      },
+      query: ({ params }) =>
+        orpc.skills.get.queryOptions({
+          input: { scope: params["scope"] ?? "", name: params["name"] ?? "" },
+        }),
+      crumbs: ({ i18n, data, params }): Crumb[] => [
+        {
+          label: data?.scope.name,
+          fallback: i18n._(msg`Scope`),
+          linkOptions: { to: "/skills", search: { scope: params["scope"] } },
+        },
+        { label: data?.name, fallback: i18n._(msg`Skill`) },
+      ],
     }),
   },
   component: SkillRoute,

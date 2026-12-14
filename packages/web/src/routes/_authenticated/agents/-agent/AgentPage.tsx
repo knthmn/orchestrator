@@ -331,7 +331,7 @@ export function AgentPage({
   );
 
   return (
-    <div className="@container/workspace flex h-[calc(100svh-3rem)] w-full min-w-0 flex-col md:h-svh">
+    <div className="@container/workspace flex h-[calc(100svh-3rem)] w-full min-w-0 flex-col">
       <section
         aria-label={t`Agent details`}
         className="max-h-[45svh] shrink-0 overflow-y-auto border-b outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
