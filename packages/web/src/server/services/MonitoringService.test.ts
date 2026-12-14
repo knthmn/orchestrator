@@ -70,7 +70,7 @@ describe("Monitoring reads", () => {
     const params = {
       range: { from: at - 10000, to: now },
       stepSeconds: 10,
-      scopeId: child.id,
+      scopeIds: [child.id] as string[],
     } as const;
     const all = (
       await monitoring.read(
@@ -137,7 +137,7 @@ describe("Monitoring reads", () => {
       stepSeconds: 10,
       metric: "machine_memory_bytes",
       group: "tag",
-      scopeId: scope.id,
+      scopeIds: [scope.id] as string[],
     } as const;
     const read = async () =>
       (await monitoring.read(query, now))._unsafeUnwrap();
@@ -216,7 +216,7 @@ describe("Monitoring reads", () => {
           range: { from: start + 1, to: now },
           stepSeconds: 10,
           group: "model",
-          agentId: id,
+          agentIds: [id],
         },
         now,
       )
@@ -312,7 +312,7 @@ describe("Monitoring reads", () => {
           metric: "machine_memory_bytes",
           group: "all",
           range: { from: now - 8000, to: now },
-          scopeId: scope.id,
+          scopeIds: [scope.id],
         },
         now,
       )
@@ -355,7 +355,7 @@ describe("Monitoring reads", () => {
           {
             metric: "model_calls",
             group: "all",
-            agentId: id,
+            agentIds: [id],
             range: { from, to: now },
             stepSeconds: 3600,
           },
@@ -399,7 +399,7 @@ describe("Monitoring reads", () => {
         await monitoring.read(
           {
             metric: "machine_cpu_percent",
-            agentId: id,
+            agentIds: [id],
             range: "1h",
             stepSeconds: 10,
             group: "all",
@@ -416,8 +416,8 @@ describe("Monitoring reads", () => {
         await monitoring.read(
           {
             metric: "machine_cpu_percent",
-            agentId: id,
-            scopeId: excluded.id,
+            agentIds: [id],
+            scopeIds: [excluded.id],
             range: "1h",
             stepSeconds: 10,
             group: "all",

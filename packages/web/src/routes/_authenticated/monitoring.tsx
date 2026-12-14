@@ -3,6 +3,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import * as z from "zod";
 
 import { staticCrumb } from "@/components/page/Breadcrumbs";
+import { scopeFilterSearch } from "@/components/page/listSearch";
 import { MonitoringGroup } from "@/definitions/monitoring.defn";
 
 import { MonitoringPage } from "./-monitoring/MonitoringPage";
@@ -14,8 +15,17 @@ export const Route = createFileRoute("/_authenticated/monitoring")({
       .optional()
       .catch(undefined),
     group: MonitoringGroup.optional().catch(undefined),
-    scope: z.string().optional().catch(undefined),
-    agent: z.uuid().optional().catch(undefined),
+    scope: scopeFilterSearch,
+    agent: z
+      .preprocess(
+        (value) => (typeof value === "string" ? [value] : value),
+        z
+          .array(z.uuid())
+          .max(500)
+          .transform((value) => [...new Set(value)]),
+      )
+      .optional()
+      .catch(undefined),
     from: z.number().int().min(0).max(8.64e15).optional().catch(undefined),
     to: z.number().int().min(0).max(8.64e15).optional().catch(undefined),
   }),

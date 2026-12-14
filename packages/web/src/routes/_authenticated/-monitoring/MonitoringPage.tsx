@@ -5,9 +5,10 @@ import { useState } from "react";
 import { MetricGraph } from "@/components/monitoring/MetricGraph";
 import { metricTitles } from "@/components/monitoring/metricLabels";
 import { Page, PageHeader } from "@/components/page/Page";
+import { MultiAgentPicker } from "@/components/ui/agent-picker";
 import { Button } from "@/components/ui/button";
 import { DateRangePicker } from "@/components/ui/date-range-picker";
-import { ScopePicker } from "@/components/ui/scope-picker";
+import { MultiScopePicker } from "@/components/ui/scope-picker";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import type {
   MonitoringDto,
@@ -16,12 +17,13 @@ import type {
   MonitoringQuery,
 } from "@/definitions/monitoring.defn";
 import { orpc } from "@/lib/orpc";
+import { scopeIdsForSlugs, scopeSlugList } from "@/lib/scopeTree";
 
 type Search = {
   range?: "1h" | "24h" | "7d" | "30d" | "custom" | undefined;
   group?: MonitoringGroup | undefined;
-  scope?: string | undefined;
-  agent?: string | undefined;
+  scope?: string[] | undefined;
+  agent?: string[] | undefined;
   from?: number | undefined;
   to?: number | undefined;
 };
@@ -50,10 +52,16 @@ export function MonitoringPage({
 }) {
   const { t } = useLingui();
   const [now, setNow] = useState(Date.now);
+  const [showArchived, setShowArchived] = useState(false);
   const scopes = useQuery(orpc.scopes.list.queryOptions());
-  const scopeId = scopes.data?.scopes.find(
-    (scope) => scope.slug === search.scope,
-  )?.id;
+  const agents = useQuery(orpc.agents.list.queryOptions());
+  const scopeList = scopes.data?.scopes ?? [];
+  const scopeSlugs = search.scope ?? [];
+  const scopeIds = scopeIdsForSlugs(scopeList, scopeSlugs);
+  const agentIds = search.agent ?? [];
+  const scopesResolved =
+    scopeSlugs.length === 0 ||
+    (scopes.isSuccess && scopeIds.length === scopeSlugs.length);
   const range = search.range ?? "24h";
   const group = search.group ?? "scope";
   const customRange =
@@ -76,14 +84,15 @@ export function MonitoringPage({
       : {
           range: queryRange,
           group,
-          ...(scopeId === undefined ? {} : { scopeId }),
-          ...(search.agent === undefined ? {} : { agentId: search.agent }),
+          ...(scopeIds.length === 0 ? {} : { scopeIds }),
+          ...(agentIds.length === 0 ? {} : { agentIds }),
         };
   return (
     <Page className="max-w-7xl">
       <PageHeader title={t`Monitoring`} />
       <div className="flex flex-wrap items-center gap-2">
         <DateRangePicker
+          required
           label={t`Range`}
           presets={[
             { id: "1h", label: t`1 hour` },
@@ -122,44 +131,41 @@ export function MonitoringPage({
             }
           }}
         />
-        <SearchableSelect
+        <SearchableSelect<MonitoringGroup>
+          search={false}
+          required
           label={t`Group by`}
           variant="filter"
           value={group}
           options={[
-            { value: "all", label: t`All agents` },
+            { value: "all", label: t`None` },
             { value: "scope", label: t`Scope` },
             { value: "tag", label: t`Tag` },
             { value: "model", label: t`Model` },
           ]}
           onValueChange={(v) => {
-            change({
-              ...search,
-              group: v === "all" || v === "tag" || v === "model" ? v : "scope",
-            });
+            change({ ...search, group: v });
           }}
         />
-        <ScopePicker
-          scopes={scopes.data?.scopes ?? []}
-          value={scopeId ?? null}
-          variant="filter"
-          onValueChange={(v) => {
-            change({
-              ...search,
-              scope: scopes.data?.scopes.find((s) => s.id === v)?.slug,
-            });
+        <MultiScopePicker
+          scopes={scopeList}
+          value={scopeIds}
+          onValueChange={(ids) => {
+            const slugs = scopeSlugList(scopeList, ids);
+            change({ ...search, scope: slugs.length ? slugs : undefined });
           }}
         />
-        {search.agent !== undefined ? (
-          <Button
-            variant="ghost"
-            onClick={() => {
-              change({ ...search, agent: undefined });
-            }}
-          >
-            <Trans>Clear agent filter</Trans>
-          </Button>
-        ) : null}
+        <MultiAgentPicker
+          agents={agents.data?.agents ?? []}
+          scopes={scopeList}
+          label={t`Agents`}
+          value={agentIds}
+          showArchived={showArchived}
+          onShowArchivedChange={setShowArchived}
+          onValueChange={(ids) => {
+            change({ ...search, agent: ids.length ? ids : undefined });
+          }}
+        />
       </div>
       {range === "custom" && queryRange === undefined ? (
         <p role="alert">
@@ -179,7 +185,7 @@ export function MonitoringPage({
           </Button>
         </p>
       ) : null}
-      {search.scope !== undefined && scopeId === undefined ? (
+      {!scopesResolved ? (
         <p role="status">
           {scopes.isPending ? t`Loading scope` : t`Scope unavailable`}
         </p>

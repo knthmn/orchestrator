@@ -46,7 +46,13 @@ function Fact({
   const [open, setOpen] = useState(false);
   const read = useQuery(
     orpc.monitoring.read.queryOptions({
-      input: { metric, agentId, group: "all", range: "1h", stepSeconds: 10 },
+      input: {
+        metric,
+        agentIds: [agentId],
+        group: "all",
+        range: "1h",
+        stepSeconds: 10,
+      },
       refetchInterval: 10000,
     }),
   );
@@ -96,7 +102,7 @@ function Fact({
               <MetricGraph data={read.data} agent />
               <Link
                 to="/monitoring"
-                search={{ range: "1h", group: "all", agent: agentId }}
+                search={{ range: "1h", group: "all", agent: [agentId] }}
                 className="text-sm underline"
               >
                 <Trans>Open agent in Monitoring</Trans>

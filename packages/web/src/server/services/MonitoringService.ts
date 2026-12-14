@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { inArray } from "drizzle-orm";
 import { err, ok, type Result } from "neverthrow";
 
 import type {
@@ -43,11 +43,14 @@ export class MonitoringService {
         ? { from: now - days[query.range] * 86400_000, to: now }
         : query.range;
     const input = { ...query, ...range };
+    const scopeIds = query.scopeIds ?? [];
+    const agentIds = query.agentIds ?? [];
+    const agentId = agentIds.length === 1 ? agentIds[0] : undefined;
     if (input.to > now) return err({ type: "INVALID_METRIC_QUERY" });
     const system = systemMetrics.has(input.metric);
     const byTag = !system && input.group === "tag";
     const [agents, scopes] = await Promise.all([
-      system && !input.agentId
+      system && agentIds.length === 0
         ? []
         : this.deps.database
             .select({
@@ -57,9 +60,11 @@ export class MonitoringService {
             })
             .from(agentTable)
             .where(
-              input.agentId ? eq(agentTable.id, input.agentId) : undefined,
+              agentIds.length === 0
+                ? undefined
+                : inArray(agentTable.id, agentIds),
             ),
-      !input.scopeId && (system || input.group !== "scope")
+      scopeIds.length === 0 && (system || input.group !== "scope")
         ? []
         : this.deps.database
             .select({
@@ -70,30 +75,20 @@ export class MonitoringService {
             })
             .from(scopeTable),
     ]);
-    if (
-      input.scopeId !== undefined &&
-      !scopes.some((scope) => scope.id === input.scopeId)
-    )
+    if (scopeIds.some((id) => !scopes.some((scope) => scope.id === id)))
       return err({ type: "SCOPE_NOT_FOUND" });
-    if (
-      input.agentId !== undefined &&
-      !agents.some((agent) => agent.id === input.agentId)
-    )
+    if (agentIds.some((id) => !agents.some((agent) => agent.id === id)))
       return err({ type: "AGENT_NOT_FOUND" });
     const included =
-      input.scopeId === undefined
-        ? undefined
-        : descendants(scopes, input.scopeId);
+      scopeIds.length === 0 ? undefined : descendants(scopes, scopeIds);
     const selected = agents.filter(
-      (agent) =>
-        (included === undefined || included.has(agent.scopeId)) &&
-        (input.agentId === undefined || input.agentId === agent.id),
+      (agent) => included === undefined || included.has(agent.scopeId),
     );
     const stepSeconds =
       input.stepSeconds ?? monitoringStep(input.from, input.to, now);
     const detail =
       query.range === "1h" &&
-      !!input.agentId &&
+      agentId !== undefined &&
       ["machine_memory_bytes", "machine_cpu_percent"].includes(input.metric) &&
       stepSeconds === 10;
     if (
@@ -211,8 +206,8 @@ export class MonitoringService {
       }));
     }
     const live =
-      detail && input.agentId && selected.some((a) => a.id === input.agentId)
-        ? this.deps.runner.status(input.agentId)
+      detail && agentId !== undefined && selected.some((a) => a.id === agentId)
+        ? this.deps.runner.status(agentId)
         : undefined;
     const measured =
       live?.state === "on" &&
@@ -256,9 +251,9 @@ export function monitoringStep(from: number, to: number, now: number): number {
 
 function descendants(
   scopes: { id: string; parentId: string | null }[],
-  root: string,
+  roots: readonly string[],
 ): Set<string> {
-  const found = new Set([root]);
+  const found = new Set(roots);
   for (let changed = true; changed;) {
     changed = false;
     for (const scope of scopes)
