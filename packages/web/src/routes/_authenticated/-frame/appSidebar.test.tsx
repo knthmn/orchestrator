@@ -55,7 +55,7 @@ function renderSidebar() {
   return render(
     <QueryClientProvider client={queryClient}>
       <ComponentTestingProvider>
-        <SidebarProvider>
+        <SidebarProvider defaultOpen>
           <SidebarTrigger />
           <AppSidebar user={{ name: "Ann", email: "ann@example.com" }} />
         </SidebarProvider>
@@ -96,6 +96,24 @@ describe("AppSidebar", () => {
       screen.getByRole("link", { name: "Inbox, 3 need attention" }),
     ).toBeVisible();
     expect(screen.getByRole("link", { name: "Memory" })).toBeVisible();
+  });
+
+  it("keeps attention labels and the account menu in icon mode", async () => {
+    fake.mobile = false;
+    const user = userEvent.setup();
+    renderSidebar();
+    await user.click(screen.getByRole("button", { name: "Collapse sidebar" }));
+    const agents = await screen.findByRole("link", {
+      name: "Agents, 3 need attention",
+    });
+    await user.hover(agents);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Agents, 3 need attention",
+    );
+    await user.click(screen.getByRole("button", { name: /Account: Ann/ }));
+    expect(
+      await screen.findByRole("menuitem", { name: "Sign out" }),
+    ).toBeVisible();
   });
 
   it("counts agents that need attention in the mobile menu", async () => {
