@@ -1,4 +1,3 @@
-import { Link } from "@tanstack/react-router";
 import { cn } from "cn";
 import type { ComponentProps, ReactNode } from "react";
 
@@ -90,20 +89,5 @@ export function PageHeader({
         </div>
       )}
     </header>
-  );
-}
-
-export function PageBackLink({
-  className,
-  ...props
-}: ComponentProps<typeof Link>) {
-  return (
-    <Link
-      {...props}
-      className={cn(
-        "inline-block text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline",
-        className,
-      )}
-    />
   );
 }

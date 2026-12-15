@@ -6,7 +6,7 @@ import { EllipsisIcon, PlusIcon } from "lucide-react";
 import { useId, useRef, useState } from "react";
 import * as z from "zod";
 
-import type { BreadcrumbRendererProps } from "@/components/page/Breadcrumbs";
+import { staticCrumb } from "@/components/page/Breadcrumbs";
 import {
   DataTable,
   PrimaryCell,
@@ -55,21 +55,13 @@ import { ValueDialog } from "./-secrets/ValueDialog";
 
 export const Route = createFileRoute("/_authenticated/settings/secrets")({
   component: SecretsPage,
-  staticData: { Breadcrumb: SecretsBreadcrumb },
+  staticData: { crumbs: staticCrumb(msg`Raw secrets`) },
   validateSearch: listSearchSchema(["key", "scope", "state"] as const).extend({
     scope: z.string().optional().catch(undefined),
     needsValue: z.boolean().optional().catch(undefined),
   }),
   head: () => ({ meta: [{ title: getI18n()._(msg`Raw secrets`) }] }),
 });
-
-function SecretsBreadcrumb({ render }: BreadcrumbRendererProps) {
-  const { t } = useLingui();
-  return render({
-    label: t`Raw secrets`,
-    linkOptions: { to: "/settings/secrets" },
-  });
-}
 
 type OpenDialog =
   | { kind: "new" }

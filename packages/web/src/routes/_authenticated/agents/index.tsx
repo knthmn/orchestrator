@@ -11,13 +11,6 @@ import { agentsSearchSchema, readLastRun } from "./-agent/agentsSearch";
 export const Route = createFileRoute("/_authenticated/agents/")({
   component: AgentsRoute,
   validateSearch: agentsSearchSchema,
-  staticData: {
-    Breadcrumb: ({ render }) =>
-      render({
-        label: getI18n()._(msg`Agents`),
-        linkOptions: { to: "/agents" },
-      }),
-  },
   head: () => ({ meta: [{ title: getI18n()._(msg`Agents`) }] }),
 });
 

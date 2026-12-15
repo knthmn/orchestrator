@@ -1,7 +1,7 @@
 import { Plural, Trans, useLingui } from "@lingui/react/macro";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { ChevronRightIcon, EllipsisIcon, PlusIcon } from "lucide-react";
+import { EllipsisIcon, PlusIcon } from "lucide-react";
 import { useState } from "react";
 
 import { AgentAvatarById } from "@/components/agent/AgentAvatar";
@@ -28,7 +28,7 @@ import type { ScopeDto } from "@/definitions/scope.defn";
 import { orpc } from "@/lib/orpc";
 import { effectiveDefault, isWithin } from "@/lib/scopeTree";
 
-import { managersOf, scopePath } from "./scopeDetails";
+import { managersOf } from "./scopeDetails";
 import { ScopeHistory } from "./ScopeHistory";
 import { ScopeInstructions } from "./ScopeInstructions";
 import { ScopeResources } from "./ScopeResources";
@@ -52,8 +52,6 @@ export function ScopeDetail({
   onDialog: (dialog: ScopeDialogState) => void;
   onNotice: (notice: string) => void;
 }) {
-  const { t } = useLingui();
-  const path = scopePath(scopes, scope.id);
   const name = scope.name;
   const scopeSearch = { ...search, historyPage: undefined };
   return (
@@ -68,27 +66,6 @@ export function ScopeDetail({
         }
         identifier={`@${scope.slug}`}
         headingProps={{ tabIndex: -1, id: "scope-heading" }}
-        above={
-          path.length === 0 ? undefined : (
-            <nav aria-label={t`Path to ${name}`} className="mb-2">
-              <ol className="flex flex-wrap items-center gap-1 text-xs text-muted-foreground">
-                {path.map((item) => (
-                  <li key={item.id} className="inline-flex items-center gap-1">
-                    <Link
-                      to="/scopes/$scope"
-                      params={{ scope: item.slug }}
-                      search={scopeSearch}
-                      className="hover:underline"
-                    >
-                      {item.name}
-                    </Link>
-                    <ChevronRightIcon aria-hidden className="size-3" />
-                  </li>
-                ))}
-              </ol>
-            </nav>
-          )
-        }
         actions={
           <Button
             onClick={() => {

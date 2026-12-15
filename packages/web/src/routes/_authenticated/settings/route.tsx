@@ -1,7 +1,7 @@
-import { Trans } from "@lingui/react/macro";
+import { msg } from "@lingui/core/macro";
 import { createFileRoute, Outlet } from "@tanstack/react-router";
 
-import type { BreadcrumbRendererProps } from "@/components/page/Breadcrumbs";
+import { staticCrumb } from "@/components/page/Breadcrumbs";
 import { Page } from "@/components/page/Page";
 
 import { SettingsSections } from "./-settings/SettingsSections";
@@ -9,11 +9,7 @@ import { SettingsSections } from "./-settings/SettingsSections";
 export const Route = createFileRoute("/_authenticated/settings")({
   component: SettingsLayout,
   staticData: {
-    Breadcrumb: ({ render }: BreadcrumbRendererProps) =>
-      render({
-        label: <Trans>Settings</Trans>,
-        linkOptions: { to: "/settings/models" },
-      }),
+    crumbs: staticCrumb(msg`Settings`, { to: "/settings/models" }),
   },
 });
 

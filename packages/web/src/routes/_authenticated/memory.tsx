@@ -2,12 +2,14 @@ import { msg } from "@lingui/core/macro";
 import { createFileRoute } from "@tanstack/react-router";
 import * as z from "zod";
 
+import { staticCrumb } from "@/components/page/Breadcrumbs";
 import { MemoryCategory, MemorySort } from "@/definitions/memory.defn";
 import { getI18n } from "@/lib/lingui";
 
 import { MemoryPage } from "./-memory/MemoryPage";
 
 export const Route = createFileRoute("/_authenticated/memory")({
+  staticData: { crumbs: staticCrumb(msg`Memory`) },
   component: MemoryRoute,
   validateSearch: z.object({
     sort: MemorySort.optional().catch(undefined),

@@ -6,7 +6,7 @@ import { useId, useRef, useState } from "react";
 
 import { Fact, Facts } from "@/components/page/Facts";
 import { ErrorState, SkeletonRows } from "@/components/page/ListStates";
-import { Page, PageBackLink, PageHeader } from "@/components/page/Page";
+import { Page, PageHeader } from "@/components/page/Page";
 import { ScopeLink } from "@/components/scope/ScopeLink";
 import {
   AlertDialog,
@@ -32,14 +32,6 @@ import { MoveSkillDialog } from "./MoveSkillDialog";
 import { SkillUpdated } from "./SkillUpdated";
 import { useSkillProblemText } from "./useSkillProblemText";
 
-function BackToSkills() {
-  return (
-    <PageBackLink to="/skills">
-      <Trans>Back to skills</Trans>
-    </PageBackLink>
-  );
-}
-
 export function SkillPageStatus({
   failed,
   onRetry,
@@ -52,7 +44,6 @@ export function SkillPageStatus({
   const { t } = useLingui();
   return (
     <Page>
-      <BackToSkills />
       {failed ? (
         <ErrorState
           message={t`The skill could not be loaded. It may have been deleted.`}
@@ -136,7 +127,6 @@ export function SkillPage({ skill }: { skill: SkillDto }) {
   return (
     <Page>
       <PageHeader
-        above={<BackToSkills />}
         title={skill.name}
         description={skill.description === "" ? undefined : skill.description}
         actions={

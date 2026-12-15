@@ -4,13 +4,14 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useRef, useState } from "react";
 
+import { routeCrumbs } from "@/components/page/Breadcrumbs";
 import { Fact, Facts } from "@/components/page/Facts";
 import {
   EmptyState,
   ErrorState,
   SkeletonRows,
 } from "@/components/page/ListStates";
-import { Page, PageBackLink, PageHeader } from "@/components/page/Page";
+import { Page, PageHeader } from "@/components/page/Page";
 import { Section } from "@/components/page/Section";
 import { Button } from "@/components/ui/button";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
@@ -33,6 +34,17 @@ import {
 import { WebhookPanel } from "./-trigger/WebhookPanel";
 
 export const Route = createFileRoute("/_authenticated/triggers/$triggerId")({
+  staticData: {
+    crumbs: routeCrumbs({
+      query: ({ params }) =>
+        orpc.triggers.get.queryOptions({
+          input: { triggerId: params["triggerId"] ?? "" },
+        }),
+      crumbs: ({ i18n, data }) => [
+        { label: data?.name, fallback: i18n._(msg`Trigger`) },
+      ],
+    }),
+  },
   component: TriggerPage,
   head: () => ({ meta: [{ title: getI18n()._(msg`Trigger`) }] }),
 });
@@ -47,33 +59,19 @@ function TriggerPage() {
   return (
     <Page>
       {query.isError ? (
-        <>
-          <BackToTriggers />
-          <ErrorState
-            message={t`The trigger could not be loaded. It may have been deleted.`}
-            onRetry={() => {
-              void query.refetch();
-            }}
-            isRetrying={query.isFetching}
-          />
-        </>
+        <ErrorState
+          message={t`The trigger could not be loaded. It may have been deleted.`}
+          onRetry={() => {
+            void query.refetch();
+          }}
+          isRetrying={query.isFetching}
+        />
       ) : query.isPending ? (
-        <>
-          <BackToTriggers />
-          <SkeletonRows label={t`Loading trigger`} />
-        </>
+        <SkeletonRows label={t`Loading trigger`} />
       ) : (
         <TriggerDetails key={query.data.id} trigger={query.data} />
       )}
     </Page>
-  );
-}
-
-function BackToTriggers() {
-  return (
-    <PageBackLink to="/triggers">
-      <Trans>Back to triggers</Trans>
-    </PageBackLink>
   );
 }
 
@@ -107,7 +105,6 @@ function TriggerDetails({ trigger }: { trigger: TriggerDto }) {
   return (
     <>
       <PageHeader
-        above={<BackToTriggers />}
         title={trigger.name}
         menu={
           <>

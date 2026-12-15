@@ -2,16 +2,16 @@ import { msg } from "@lingui/core/macro";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
-import { type ReactNode, useState } from "react";
+import { useState } from "react";
 
-import type { BreadcrumbRendererProps } from "@/components/page/Breadcrumbs";
+import { routeCrumbs } from "@/components/page/Breadcrumbs";
 import { Fact, Facts } from "@/components/page/Facts";
 import {
   ErrorState,
   InlineError,
   SkeletonRows,
 } from "@/components/page/ListStates";
-import { PageBackLink, PageHeader } from "@/components/page/Page";
+import { PageHeader } from "@/components/page/Page";
 import { StateIndicator } from "@/components/page/StateIndicator";
 import { ScopeLink } from "@/components/scope/ScopeLink";
 import { Button } from "@/components/ui/button";
@@ -30,19 +30,27 @@ export const Route = createFileRoute(
   "/_authenticated/settings/integrations/$integrationId",
 )({
   component: ConnectionPage,
-  staticData: { Breadcrumb: ConnectionBreadcrumb },
+  staticData: {
+    crumbs: routeCrumbs({
+      query: () => orpc.integrations.list.queryOptions(),
+      crumbs: ({ i18n, data, params }) => {
+        const fallback = i18n._(msg`Connection`);
+        return [
+          {
+            label:
+              data === undefined
+                ? undefined
+                : (data.integrations.find(
+                    (row) => row.id === params["integrationId"],
+                  )?.name ?? fallback),
+            fallback,
+          },
+        ];
+      },
+    }),
+  },
   head: () => ({ meta: [{ title: getI18n()._(msg`Connection details`) }] }),
 });
-
-function ConnectionBreadcrumb({ render }: BreadcrumbRendererProps): ReactNode {
-  const { integrationId } = Route.useParams();
-  const connections = useQuery(orpc.integrations.list.queryOptions());
-  return render({
-    label: connections.data?.integrations.find(
-      (row) => row.id === integrationId,
-    )?.name ?? <Trans>Connection</Trans>,
-  });
-}
 
 function ConnectionPage() {
   const { integrationId } = Route.useParams();
@@ -67,11 +75,6 @@ function ConnectionPage() {
         isRetrying={failed.some((query) => query.isFetching)}
       />
     );
-  const back = (
-    <PageBackLink to="/settings/integrations">
-      <Trans>Integrations</Trans>
-    </PageBackLink>
-  );
   if (!connections.data || !scopes.data || !kinds.data)
     return error ?? <SkeletonRows label={t`Loading connection…`} />;
   const integration = connections.data.integrations.find(
@@ -80,7 +83,7 @@ function ConnectionPage() {
   if (!integration)
     return (
       <>
-        <PageHeader above={back} title={<Trans>Connection not found</Trans>} />
+        <PageHeader title={<Trans>Connection not found</Trans>} />
         {error}
       </>
     );
@@ -93,7 +96,6 @@ function ConnectionPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        above={back}
         title={integration.name}
         status={
           integration.credential?.valueSet ? undefined : (
