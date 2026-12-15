@@ -9,7 +9,13 @@ import { metricSeriesTable } from "@/server/database/metrics.schema";
 import { monitoringRouter } from "@/server/endpoints/monitoring.router";
 import { useTestDependencies } from "@/server/testUtils";
 
-import { monitoringStep, groupTags } from "./MonitoringService";
+import {
+  emptyBands,
+  groupTags,
+  monitoringStep,
+  peakOf,
+  visibleCount,
+} from "./MonitoringService";
 
 describe("Monitoring reads", () => {
   const { getContainer } = useTestDependencies();
@@ -281,7 +287,7 @@ describe("Monitoring reads", () => {
     )._unsafeUnwrap();
     expect(data.series.find((s) => s.name === "one")?.points[0]).toMatchObject({
       amount: 10,
-      value: 120,
+      value: 7200,
       reportedCount: 1,
       missingCount: 1,
       unknownCoverageCount: 1,
@@ -294,19 +300,106 @@ describe("Monitoring reads", () => {
     });
     expect(data.effectiveFrom).toBe(start);
   });
-  it("discovers quota connection and window labels in the unflushed buffer", async () => {
+  it("filters by tag and kind, groups by kind and sums cached input", async () => {
+    const { database, scopes, modelPools, metricsRepository, monitoring } =
+      getContainer().cradle;
+    const scope = (
+      await scopes.create({
+        parentId: (await scopes.root()).id,
+        name: "Kind fixture",
+      })
+    )._unsafeUnwrap();
+    const start = Math.floor((Date.now() - 10000) / 10000) * 10000;
+    const now = start + 5000;
+    const agents = [
+      { kind: "build", tags: ["etl"], input: 100, read: 300, write: 100 },
+      { kind: "review", tags: ["etl"], input: 50, read: 0, write: 0 },
+      { kind: "build", tags: ["docs"], input: 7, read: 0, write: 0 },
+    ] as const;
+    for (const [index, agent] of agents.entries()) {
+      const id = randomUUID();
+      await database.insert(agentTable).values({
+        id,
+        address: id.slice(0, 6),
+        name: `kind-${index}`,
+        role: "",
+        kind: agent.kind,
+        tags: [...agent.tags],
+        instructions: "",
+        deskSessionId: id,
+        scopeId: scope.id,
+        poolId: await modelPools.defaultPoolId(),
+      });
+      const at = start + 100;
+      await database.transaction((tx) =>
+        metricsRepository.enqueue(
+          tx,
+          {
+            at,
+            sourceKey: `kind:${id}`,
+            kind: "model_result",
+            payload: {
+              version: 1,
+              observations: (
+                [
+                  ["tokens_input", agent.input],
+                  ["tokens_cache_read", agent.read],
+                  ["tokens_cache_write", agent.write],
+                ] as const
+              ).map(([metric, value]) => ({
+                metric,
+                at,
+                sourceKey: `kind:${id}`,
+                agentId: id,
+                labels: {},
+                coverage: "reported" as const,
+                value,
+              })),
+            },
+          },
+          now,
+        ),
+      );
+    }
+    await metricsRepository.processBatch();
+    const data = (
+      await monitoring.read(
+        {
+          metric: "tokens_input",
+          range: { from: start + 1, to: now },
+          stepSeconds: 10,
+          group: "kind",
+          scopeIds: [scope.id],
+          tags: ["etl"],
+          kinds: ["build", "review"],
+        },
+        now,
+      )
+    )._unsafeUnwrap();
+    expect(
+      Object.fromEntries(
+        data.series.map((s) => [s.name, s.points[0]?.amount ?? null]),
+      ),
+    ).toEqual({ build: 500, review: 50 });
+    expect(data.cachedShare).toBeCloseTo(300 / 550);
+    expect(
+      data.series.find((s) => s.name === "build")?.points[0],
+    ).toMatchObject({ reportedCount: 1 });
+  });
+  it("reads plan quota per window with reset runs and utilization", async () => {
     const { monitoring, metrics } = getContainer().cradle;
     const now = Date.now();
-    for (const [window, value] of [
-      ["5h", 0.35],
-      ["7d", 0.72],
+    const reset = now + 2 * 3600_000;
+    for (const [window, value, resetAt] of [
+      ["5h", 0.6, reset],
+      ["7d", 0.2, now + 6 * 86400_000],
     ] as const)
       metrics.recordGauge({
         metric: "quota_used",
         labels: { connection: "example", window },
         at: now - 15000,
         value,
-        sourceKey: `quota:${window}`,
+        sourceKey: `quota:example|${resetAt}|event:${window}`,
       });
     metrics.recordGauge({
       metric: "quota_used",
@@ -316,19 +409,82 @@ describe("Monitoring reads", () => {
       sourceKey: "quota:incomplete",
     });
     const data = (
+      await monitoring.plans({ range: "24h" }, now)
+    )._unsafeUnwrap();
+    const plan = data.plans.find((p) => p.connectionId === "example");
+    expect(plan?.name).toBeNull();
+    expect(plan?.windows.map((w) => w.id)).toEqual(["5h", "7d"]);
+    const five = plan?.windows[0];
+    expect(five?.runs).toEqual([
+      { start: reset - 5 * 3600_000, reset, used: 0.6, last: now - 15000 },
+    ]);
+    const last = five?.points.findLast((p) => p.used !== null);
+    expect(last?.used).toBe(0.6);
+    expect(last?.utilization).toBeCloseTo(
+      0.6 / ((3 * 3600_000 - 15000) / (5 * 3600_000)),
+      2,
+    );
+  });
+  it("marks unrecorded time and fills recorded silence with zero", async () => {
+    const { monitoring, metrics, database, scopes } = getContainer().cradle;
+    const scope = (
+      await scopes.create({
+        parentId: (await scopes.root()).id,
+        name: "Bands fixture",
+      })
+    )._unsafeUnwrap();
+    const id = randomUUID();
+    await database.insert(agentTable).values({
+      id,
+      scopeId: scope.id,
+      address: id.slice(0, 6),
+      name: id,
+      role: "",
+      instructions: "",
+      poolId: await getContainer().cradle.modelPools.defaultPoolId(),
+      deskSessionId: id,
+    });
+    const now = Math.floor(Date.now() / 10000) * 10000 - 1;
+    const start = now - 60000 + 1;
+    for (let i = 0; i < 6; i++) {
+      if (i === 2 || i === 3) continue;
+      metrics.recordGauge({
+        metric: "running_machines",
+        labels: {},
+        at: start + i * 10000,
+        value: 1,
+        sourceKey: `bands:heartbeat:${id}:${i}`,
+      });
+      if (i < 2)
+        metrics.recordGauge({
+          metric: "machine_memory_bytes",
+          agentId: id,
+          labels: {},
+          at: start + i * 10000,
+          value: 100 + i,
+          sourceKey: `bands:mem:${id}:${i}`,
+        });
+    }
+    const data = (
       await monitoring.read(
-        { metric: "quota_used", group: "scope", range: "24h" },
+        {
+          metric: "machine_memory_bytes",
+          group: "all",
+          agentIds: [id],
+          range: { from: start, to: now },
+          stepSeconds: 10,
+        },
         now,
       )
     )._unsafeUnwrap();
-    expect(
-      data.series.map((s) => [
-        s.name,
-        s.points.find((p) => p.value !== null)?.value,
-      ]),
-    ).toEqual([
-      ["example / 5h", 35],
-      ["example / 7d", 72],
+    expect(data.bands.map((b) => b.kind)).toEqual(["not_recorded", "off"]);
+    expect(data.series[0]?.points.map((p) => p.value)).toEqual([
+      100,
+      101,
+      null,
+      null,
+      0,
+      0,
     ]);
   });
   it("reads agents beyond a single History ID batch without dropping later values", async () => {
@@ -377,7 +533,7 @@ describe("Monitoring reads", () => {
     )._unsafeUnwrap();
     expect(
       data.series.flatMap((s) =>
-        s.points.filter((p) => p.value !== null).map((p) => p.value),
+        s.points.filter((p) => p.value).map((p) => p.value),
       ),
     ).toEqual([20]);
   });
@@ -420,16 +576,19 @@ describe("Monitoring reads", () => {
           now,
         )
       )._unsafeUnwrap();
-      expect(spy.mock.calls.length).toBeGreaterThan(1);
-      for (const [i, [part]] of spy.mock.calls.entries())
+      const calls = spy.mock.calls.filter(
+        ([part]) => part.metric === "model_calls",
+      );
+      expect(calls.length).toBeGreaterThan(1);
+      for (const [i, [part]] of calls.entries())
         if (i > 0) {
-          expect(part.from).toBe(spy.mock.calls[i - 1]?.[0].to);
+          expect(part.from).toBe(calls[i - 1]?.[0].to);
           expect(part.from % 3600000).toBe(0);
         }
       expect(data.series[0]?.points.length).toBe(
         (data.effectiveTo - data.effectiveFrom) / 3600000,
       );
-      expect(data.series[0]?.points.every((p) => p.value === null)).toBe(true);
+      expect(data.series[0]?.points.every((p) => !p.value)).toBe(true);
     } finally {
       spy.mockRestore();
     }
@@ -503,13 +662,16 @@ describe("Monitoring reads", () => {
     };
     const result = groupTags(
       [
-        { tags: ["a", "b", "c", "d", "e", "f", "g"], points: [point] },
+        {
+          tags: ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"],
+          points: [point],
+        },
         { tags: [], points: [point] },
       ],
       true,
     );
     expect(result.overall[0]?.value).toBe(6);
-    expect(result.series).toHaveLength(6);
+    expect(result.series).toHaveLength(9);
     expect(result.series.at(-1)?.points[0]?.value).toBe(3);
   });
   it("bounds 30-day graphs to about 300 points and a whole retained bucket", () => {
@@ -518,5 +680,43 @@ describe("Monitoring reads", () => {
     const step = monitoringStep(now - range, now, now);
     expect(step % 600).toBe(0);
     expect(Math.ceil(range / 1000 / step)).toBeLessThanOrEqual(300);
+  });
+  it("adds groups until Other is at most a tenth, up to eight", () => {
+    expect(visibleCount([50, 30, 15, 3, 2])).toBe(3);
+    expect(visibleCount([50, 30, 15, 5])).toBe(4);
+    expect(visibleCount(Array.from({ length: 20 }, () => 5))).toBe(8);
+    expect(visibleCount([0, 0, 0])).toBe(3);
+    expect(visibleCount(Array.from({ length: 9 }, () => 5))).toBe(8);
+  });
+  it("tells unrecorded time from a stopped machine", () => {
+    const point = (at: number, value: number | null) => ({
+      at,
+      end: at + 10,
+      elapsedSeconds: 10,
+      partial: false,
+      value,
+      amount: null,
+      reportedCount: 0,
+      missingCount: 0,
+      unknownCoverageCount: 0,
+    });
+    const points = [
+      point(0, 1),
+      point(10, null),
+      point(20, null),
+      point(30, 1),
+    ];
+    expect(emptyBands(points, [true, false, true, true], true, 100)).toEqual([
+      { kind: "not_recorded", from: 10, to: 20 },
+      { kind: "off", from: 20, to: 30 },
+    ]);
+    expect(emptyBands(points, [true, false, true, true], false, 100)).toEqual([
+      { kind: "not_recorded", from: 10, to: 20 },
+    ]);
+    expect(peakOf(points, [3, null, null, 2])).toEqual({ at: 0, value: 3 });
+    expect(peakOf([point(0, 5), point(10, 5)], undefined)).toBeNull();
+    expect(
+      peakOf([point(0, 0), point(10, 5), point(20, 0)], undefined),
+    ).toEqual({ at: 10, value: 5 });
   });
 });

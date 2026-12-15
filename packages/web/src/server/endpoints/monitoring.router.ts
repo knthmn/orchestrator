@@ -1,4 +1,9 @@
-import { MonitoringDto, MonitoringQuery } from "@/definitions/monitoring.defn";
+import {
+  MonitoringDto,
+  MonitoringPlansDto,
+  MonitoringPlansQuery,
+  MonitoringQuery,
+} from "@/definitions/monitoring.defn";
 import { authenticatedProcedure } from "@/server/endpoints/procedure";
 import { unwrapOrThrowORPC } from "@/server/resultUtils";
 
@@ -13,5 +18,12 @@ export const monitoringRouter = {
     .output(MonitoringDto)
     .handler(async ({ context, input, errors }) =>
       unwrapOrThrowORPC(await context.cradle.monitoring.read(input), errors),
+    ),
+  plans: authenticatedProcedure
+    .errors({ INVALID_METRIC_QUERY: { status: 400 } })
+    .input(MonitoringPlansQuery)
+    .output(MonitoringPlansDto)
+    .handler(async ({ context, input, errors }) =>
+      unwrapOrThrowORPC(await context.cradle.monitoring.plans(input), errors),
     ),
 };

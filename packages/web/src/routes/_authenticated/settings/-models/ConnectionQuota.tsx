@@ -4,6 +4,7 @@ import { cn } from "cn";
 import { ChevronRightIcon } from "lucide-react";
 import { lazy, Suspense, useId, useState } from "react";
 
+import { useQuotaWindowLabel } from "@/components/monitoring/quotaWindowLabel";
 import { SkeletonRows } from "@/components/page/ListStates";
 import { Button } from "@/components/ui/button";
 import { RelativeTime } from "@/components/ui/relative-time";
@@ -13,9 +14,6 @@ import type {
   QuotaWindowDto,
 } from "@/definitions/modelQuota.defn";
 const QuotaHistory = lazy(() => import("./QuotaHistory"));
-
-const HOUR_MS = 3_600_000;
-const DAY_MS = 24 * HOUR_MS;
 
 export function ConnectionQuota({ quota }: { quota: ConnectionQuotaDto }) {
   const { t, i18n } = useLingui();
@@ -86,16 +84,7 @@ function WindowRow({
   const [open, setOpen] = useState(false);
   const panelId = useId();
   const { t, i18n } = useLingui();
-  const { period, scope } = windowName(window.id);
-  const periodLabel =
-    period === "5h"
-      ? t`5-hour`
-      : period === "7d"
-        ? t`Weekly`
-        : window.durationMs === null
-          ? period
-          : duration(i18n, window.durationMs);
-  const label = scope === undefined ? periodLabel : t`${periodLabel}, ${scope}`;
+  const label = useQuotaWindowLabel()(window.id, window.durationMs);
   const used = window.used;
   const full = window.status === "exhausted" || (used !== null && used >= 1);
   const near = !full && (window.status === "warning" || (used ?? 0) >= 0.9);
@@ -230,33 +219,6 @@ function WindowRow({
       </div>
     </li>
   );
-}
-
-function windowName(id: string): { period: string; scope?: string } {
-  const claudeScope = /^7d:(.+)$/.exec(id)?.[1];
-  const codexScope = /^(.+):(\d+(?:\.\d+)?[mhd])$/.exec(id);
-  const scope = claudeScope ?? codexScope?.[1];
-  const period = claudeScope === undefined ? (codexScope?.[2] ?? id) : "7d";
-  if (scope === undefined) return { period };
-  return {
-    period,
-    scope: scope
-      .split("_")
-      .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
-      .join(" "),
-  };
-}
-
-function duration(i18n: I18n, ms: number): string {
-  const unit = (value: number, kind: "minute" | "hour" | "day") =>
-    new Intl.NumberFormat(i18n.locale, {
-      style: "unit",
-      unit: kind,
-      unitDisplay: "short",
-    }).format(value);
-  if (ms >= 2 * DAY_MS) return unit(Math.round(ms / DAY_MS), "day");
-  if (ms >= HOUR_MS) return unit(Math.round(ms / HOUR_MS), "hour");
-  return unit(Math.max(1, Math.round(ms / 60_000)), "minute");
 }
 
 function money(i18n: I18n, amount: number): string {

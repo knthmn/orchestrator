@@ -26,8 +26,17 @@ test("keeps Monitoring filters after reload", async ({ page }) => {
     page.getByText("Machines are not grouped by model."),
   ).toBeVisible();
   await expect(
-    page.getByRole("heading", { name: "Output tokens per minute" }),
+    page.getByRole("heading", { name: "Output tokens per hour" }),
   ).toBeVisible();
+  expect(summarizeViolations(await scanForA11yViolations(page))).toEqual([]);
+  await page.getByRole("tab", { name: "Plans" }).click();
+  await expect(page).toHaveURL(/tab=plans/);
+  await expect(page.getByLabel(/^Group by:/)).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByRole("tab", { name: "Plans" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
   expect(summarizeViolations(await scanForA11yViolations(page))).toEqual([]);
 });
 

@@ -8,7 +8,7 @@ import { ComponentTestingProvider } from "@/components/testUtils";
 
 const fake = vi.hoisted(() => ({
   client: {
-    monitoring: { read: vi.fn() },
+    monitoring: { read: vi.fn(), plans: vi.fn() },
     scopes: { list: vi.fn() },
     agents: { list: vi.fn() },
   },
@@ -69,6 +69,40 @@ describe("MonitoringPage", () => {
         expect.anything(),
       );
     });
+  });
+
+  it("passes tag and kind filters and keeps system graphs ungrouped", async () => {
+    renderPage({ tag: ["frontend"], kind: ["build"], group: "tag" });
+    await waitFor(() => {
+      expect(fake.client.monitoring.read).toHaveBeenCalledWith(
+        expect.objectContaining({
+          metric: "machine_memory_bytes",
+          tags: ["frontend"],
+          kinds: ["build"],
+          group: "tag",
+        }),
+        expect.anything(),
+      );
+    });
+    expect(screen.getByRole("tab", { name: "Agents" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+  });
+
+  it("reads only system metrics on the System tab", async () => {
+    renderPage({ tab: "system", group: "scope" });
+    await waitFor(() => {
+      expect(fake.client.monitoring.read).toHaveBeenCalledWith(
+        expect.objectContaining({ metric: "active_agents", group: "all" }),
+        expect.anything(),
+      );
+    });
+    expect(fake.client.monitoring.read).not.toHaveBeenCalledWith(
+      expect.objectContaining({ metric: "machine_memory_bytes" }),
+      expect.anything(),
+    );
+    expect(screen.queryByRole("button", { name: /Group by/ })).toBeNull();
   });
 
   it("ignores unknown scopes in the link", async () => {

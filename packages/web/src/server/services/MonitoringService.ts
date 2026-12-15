@@ -3,60 +3,85 @@ import { err, ok, type Result } from "neverthrow";
 
 import type {
   MonitoringDto,
+  MonitoringPlansDto,
+  MonitoringPlansQuery,
   MonitoringPointDto,
   MonitoringQuery,
+  MonitoringRange,
   MonitoringSeriesDto,
 } from "@/definitions/monitoring.defn";
 import type { Cradle } from "@/server/cradle";
 import { agentTable } from "@/server/database/agent.schema";
+import { modelConnectionTable } from "@/server/database/models.schema";
 import { scopeTable } from "@/server/database/scope.schema";
 import { bucketStart, TIERS } from "@/server/metrics/buckets";
 import {
   readMonitoring,
   type MonitoringRead,
 } from "@/server/metrics/readMonitoring";
-import { METRIC_REGISTRY } from "@/server/metrics/types";
+import { METRIC_REGISTRY, type MetricName } from "@/server/metrics/types";
 
 export type MonitoringError = {
   type: "INVALID_METRIC_QUERY" | "SCOPE_NOT_FOUND" | "AGENT_NOT_FOUND";
 };
 
+type PlansError = { type: "INVALID_METRIC_QUERY" };
+
 const systemMetrics = new Set([
   "running_machines",
+  "active_agents",
   "container_memory_bytes",
   "host_swap_bytes",
-  "quota_used",
 ]);
+const machineMetrics = new Set(["machine_memory_bytes", "machine_cpu_percent"]);
+const sources: Partial<Record<MonitoringQuery["metric"], MetricName[]>> = {
+  tokens_input: ["tokens_input", "tokens_cache_read", "tokens_cache_write"],
+};
+const MAX_SERIES = 8;
+const OTHER_SHARE = 0.1;
+
+export function resolveRange(range: MonitoringRange, now: number) {
+  const days = { "1h": 1 / 24, "24h": 1, "7d": 7, "30d": 30 };
+  return typeof range === "string"
+    ? { from: now - days[range] * 86400_000, to: now }
+    : range;
+}
 
 export class MonitoringService {
   constructor(
     private readonly deps: Pick<Cradle, "database" | "metrics" | "runner">,
   ) {}
 
+  plans(
+    query: MonitoringPlansQuery,
+    now = Date.now(),
+  ): Promise<Result<MonitoringPlansDto, PlansError>> {
+    return readPlans(this.deps, query, now);
+  }
+
   async read(
     query: MonitoringQuery,
     now = Date.now(),
   ): Promise<Result<MonitoringDto, MonitoringError>> {
-    const days = { "1h": 1 / 24, "24h": 1, "7d": 7, "30d": 30 };
-    const range =
-      typeof query.range === "string"
-        ? { from: now - days[query.range] * 86400_000, to: now }
-        : query.range;
-    const input = { ...query, ...range };
+    const input = { ...query, ...resolveRange(query.range, now) };
     const scopeIds = query.scopeIds ?? [];
     const agentIds = query.agentIds ?? [];
     const agentId = agentIds.length === 1 ? agentIds[0] : undefined;
     if (input.to > now) return err({ type: "INVALID_METRIC_QUERY" });
     const system = systemMetrics.has(input.metric);
     const byTag = !system && input.group === "tag";
+    const byKind = !system && input.group === "kind";
+    const tagFilter = system ? [] : (query.tags ?? []);
+    const kindFilter = system ? [] : (query.kinds ?? []);
     const [agents, scopes] = await Promise.all([
-      system && agentIds.length === 0
+      system
         ? []
         : this.deps.database
             .select({
               id: agentTable.id,
               scopeId: agentTable.scopeId,
-              ...(byTag ? { tags: agentTable.tags } : {}),
+              tags: agentTable.tags,
+              kind: agentTable.kind,
             })
             .from(agentTable)
             .where(
@@ -64,7 +89,7 @@ export class MonitoringService {
                 ? undefined
                 : inArray(agentTable.id, agentIds),
             ),
-      scopeIds.length === 0 && (system || input.group !== "scope")
+      system || (scopeIds.length === 0 && input.group !== "scope")
         ? []
         : this.deps.database
             .select({
@@ -75,14 +100,24 @@ export class MonitoringService {
             })
             .from(scopeTable),
     ]);
-    if (scopeIds.some((id) => !scopes.some((scope) => scope.id === id)))
+    if (
+      !system &&
+      scopeIds.some((id) => !scopes.some((scope) => scope.id === id))
+    )
       return err({ type: "SCOPE_NOT_FOUND" });
-    if (agentIds.some((id) => !agents.some((agent) => agent.id === id)))
+    if (
+      !system &&
+      agentIds.some((id) => !agents.some((agent) => agent.id === id))
+    )
       return err({ type: "AGENT_NOT_FOUND" });
     const included =
       scopeIds.length === 0 ? undefined : descendants(scopes, scopeIds);
     const selected = agents.filter(
-      (agent) => included === undefined || included.has(agent.scopeId),
+      (agent) =>
+        (included === undefined || included.has(agent.scopeId)) &&
+        (tagFilter.length === 0 ||
+          tagFilter.some((tag) => agent.tags.includes(tag))) &&
+        (kindFilter.length === 0 || kindFilter.includes(agent.kind)),
     );
     const stepSeconds =
       input.stepSeconds ?? monitoringStep(input.from, input.to, now);
@@ -100,32 +135,50 @@ export class MonitoringService {
     const counter = METRIC_REGISTRY[input.metric].kind === "counter";
     const byScope = !system && input.group === "scope";
     const byModel = counter && input.group === "model";
-    const result = await readMonitoring(
+    const names = sources[input.metric] ?? [input.metric];
+    const reads = await Promise.all(
+      names.map((metric) =>
+        readMonitoring(
+          this.deps,
+          {
+            metric,
+            from: input.from,
+            to: input.to,
+            stepSeconds,
+            ...(system ? {} : { agentIds: selected.map((agent) => agent.id) }),
+            groupBy:
+              byScope || byTag || byKind
+                ? "agent"
+                : byModel
+                  ? { label: "model" }
+                  : "total",
+            aggregation: counter ? "sum" : "avg",
+          },
+          now,
+        ),
+      ),
+    );
+    const heartbeat = await readMonitoring(
       this.deps,
       {
-        metric: input.metric,
+        metric: "running_machines",
         from: input.from,
         to: input.to,
         stepSeconds,
-        ...(system ? {} : { agentIds: selected.map((agent) => agent.id) }),
-        groupBy:
-          input.metric === "quota_used"
-            ? { label: "connection" }
-            : byScope || byTag
-              ? "agent"
-              : byModel
-                ? { label: "model" }
-                : "total",
-        aggregation: counter
-          ? "sum"
-          : input.metric === "quota_used"
-            ? "last"
-            : "avg",
+        groupBy: "total",
+        aggregation: "avg",
       },
       now,
     );
-    if (result.isErr()) return err(result.error);
-    const read = result.value;
+    const failed = [...reads, heartbeat].find((r) => r.isErr());
+    if (failed?.isErr()) return err(failed.error);
+    const values = reads.flatMap((r) => (r.isOk() ? [r.value] : []));
+    const first = values[0];
+    if (first === undefined || heartbeat.isErr())
+      return err({ type: "INVALID_METRIC_QUERY" });
+    const read: MonitoringRead = { ...first, groups: mergeGroups(values) };
+    const cachedShare =
+      input.metric === "tokens_input" ? share(values, 1) : undefined;
     let series: MonitoringSeriesDto[];
     let overall: MonitoringPointDto[] | undefined;
     if (byTag) {
@@ -135,76 +188,69 @@ export class MonitoringService {
         points: g.points.map((p) => displayPoint(p, input.metric)),
       }));
       ({ overall, series } = groupTags(agents, counter));
-    } else if (input.metric === "quota_used") {
-      series = [];
-      for (const connection of read.groups) {
-        if (
-          !connection.labelValue ||
-          !connection.points.some((p) => p.value !== null)
-        )
-          continue;
-        const windows = await readMonitoring(
-          this.deps,
-          {
-            metric: "quota_used",
-            from: input.from,
-            to: input.to,
-            stepSeconds,
-            groupBy: { label: "window" },
-            labelFilters: { connection: connection.labelValue },
-            aggregation: "last",
-          },
-          now,
-        );
-        if (windows.isErr()) return err(windows.error);
-        for (const window of windows.value.groups) {
-          if (
-            !window.labelValue ||
-            !window.points.some((p) => p.value !== null)
-          )
-            continue;
-          series.push({
-            key: JSON.stringify([connection.labelValue, window.labelValue]),
-            name: [connection.labelValue, window.labelValue]
-              .filter(Boolean)
-              .join(" / "),
-            kind: "quota",
-            points: window.points.map((p) => displayPoint(p, input.metric)),
-          });
-        }
-      }
-    } else if (byScope) {
-      const scopeByAgent = new Map(
-        selected.map((agent) => [agent.id, agent.scopeId]),
-      );
+    } else if (byScope || byKind) {
+      const agentById = new Map(selected.map((agent) => [agent.id, agent]));
       const groups = new Map<string, MonitoringSeriesDto>();
       for (const group of read.groups) {
-        const scopeId = scopeByAgent.get(group.key);
-        if (scopeId === undefined) continue;
+        const agent = agentById.get(group.key);
+        if (agent === undefined) continue;
+        const key: string = byScope ? agent.scopeId : agent.kind;
         const points = group.points.map((point) =>
           displayPoint(point, input.metric),
         );
-        const existing = groups.get(scopeId);
+        const existing = groups.get(key);
         if (existing) existing.points = mergePoints([existing.points, points]);
-        else
-          groups.set(scopeId, {
-            key: scopeId,
-            name: scopes.find((scope) => scope.id === scopeId)?.name ?? scopeId,
-            scopeId,
-            scopeSlug: scopes.find((scope) => scope.id === scopeId)?.slug,
-            kind: "scope",
+        else {
+          const scope = byScope
+            ? scopes.find((item) => item.id === key)
+            : undefined;
+          groups.set(key, {
+            key,
+            name: scope?.name ?? key,
+            kind: byScope ? "scope" : "kind",
+            ...(scope ? { scopeId: scope.id, scopeSlug: scope.slug } : {}),
             points,
           });
+        }
       }
-      series = [...groups.values()];
+      series = limitSeries(withData([...groups.values()]), counter);
     } else {
-      series = read.groups.map((group) => ({
-        key: group.key,
-        name: byModel ? (group.labelValue ?? "") : "",
-        kind: byModel ? "model" : "total",
-        points: group.points.map((point) => displayPoint(point, input.metric)),
-      }));
+      series = limitSeries(
+        withData(
+          read.groups.map((group) => ({
+            key: group.key,
+            name: byModel ? (group.labelValue ?? "") : "",
+            kind: byModel ? "model" : "total",
+            points: group.points.map((point) =>
+              displayPoint(point, input.metric),
+            ),
+          })),
+        ),
+        counter,
+      );
     }
+    const recorded = recordedBuckets(
+      heartbeat.value.groups[0]?.points ?? [],
+      stepSeconds,
+      now,
+    );
+    const single = machineMetrics.has(input.metric) && selected.length === 1;
+    const unfilled = overall ?? mergePoints(series.map((s) => s.points));
+    const bands = emptyBands(unfilled, recorded, single, now);
+    if (!system) {
+      series = series.map((s) => ({
+        ...s,
+        points: fillRecorded(s.points, recorded, now),
+      }));
+      if (overall) overall = fillRecorded(overall, recorded, now);
+    }
+    const totals = overall ?? mergePoints(series.map((s) => s.points));
+    const peakSource =
+      !counter && (system || single) && read.groups.length === 1
+        ? read.groups[0]?.points.map((p) =>
+            p.max === null ? null : displayValue(p.max, input.metric),
+          )
+        : undefined;
     const live =
       detail && agentId !== undefined && selected.some((a) => a.id === agentId)
         ? this.deps.runner.status(agentId)
@@ -229,9 +275,141 @@ export class MonitoringService {
       system,
       overlapping: byTag,
       ...(overall === undefined ? {} : { overall }),
-      series: byTag ? series : limitSeries(series, counter),
+      series,
+      bands,
+      peak: peakOf(totals, peakSource),
+      ...(cachedShare === undefined ? {} : { cachedShare }),
     });
   }
+}
+
+export async function readPlans(
+  deps: Pick<Cradle, "database" | "metrics">,
+  query: MonitoringPlansQuery,
+  now: number,
+): Promise<Result<MonitoringPlansDto, PlansError>> {
+  const { from, to } = resolveRange(query.range, now);
+  if (to > now) return err({ type: "INVALID_METRIC_QUERY" });
+  const stepSeconds = monitoringStep(from, to, now);
+  const read = (labelFilters: Record<string, string>, label: string) =>
+    deps.metrics.read(
+      {
+        metric: "quota_used",
+        from,
+        to,
+        stepSeconds,
+        labelFilters,
+        groupBy: { label },
+        aggregation: "last",
+      },
+      now,
+    );
+  const connections = await read({}, "connection");
+  if (connections.isErr()) return err(connections.error);
+  const names = new Map(
+    (
+      await deps.database
+        .select({
+          id: modelConnectionTable.id,
+          name: modelConnectionTable.name,
+        })
+        .from(modelConnectionTable)
+    ).map((row) => [row.id as string, row.name]),
+  );
+  const plans: MonitoringPlansDto["plans"] = [];
+  for (const connection of connections.value.groups) {
+    const connectionId = connection.labelValue;
+    if (!connectionId || !connection.points.some((p) => p.value !== null))
+      continue;
+    const windows = await read({ connection: connectionId }, "window");
+    if (windows.isErr()) return err(windows.error);
+    plans.push({
+      connectionId,
+      name: names.get(connectionId) ?? null,
+      windows: windows.value.groups.flatMap((window) =>
+        window.labelValue && window.points.some((p) => p.value !== null)
+          ? [planWindow(window.labelValue, window.points, now)]
+          : [],
+      ),
+    });
+  }
+  const first = connections.value;
+  return ok({
+    now,
+    effectiveFrom: first.effectiveFrom,
+    effectiveTo: first.effectiveTo,
+    stepSeconds: first.stepSeconds,
+    plans: plans
+      .filter((plan) => plan.windows.length > 0)
+      .sort((a, b) =>
+        (a.name ?? a.connectionId).localeCompare(b.name ?? b.connectionId),
+      ),
+  });
+}
+
+export function windowDuration(id: string): number | null {
+  const match =
+    /^(\d+(?:\.\d+)?)([mhd])(?::|$)/.exec(id) ??
+    /:(\d+(?:\.\d+)?)([mhd])$/.exec(id);
+  if (!match) return null;
+  const unit = { m: 60_000, h: 3_600_000, d: 86_400_000 }[
+    match[2] as "m" | "h" | "d"
+  ];
+  return Number(match[1]) * unit;
+}
+
+export function planWindow(
+  id: string,
+  points: {
+    at: number;
+    value: number | null;
+    lastAt: number | null;
+    lastSourceKey: string | null;
+  }[],
+  now: number,
+): MonitoringPlansDto["plans"][number]["windows"][number] {
+  const duration = windowDuration(id);
+  const runs: { start: number; reset: number; used: number; last: number }[] =
+    [];
+  const tolerance = Math.max(60_000, 0.01 * (duration ?? 0));
+  const out = points.map((point) => {
+    if (point.value === null)
+      return { at: point.at, used: null, utilization: null };
+    const reset = Number(point.lastSourceKey?.split("|", 3)[1] ?? 0);
+    const at = point.lastAt ?? point.at;
+    if (duration === null || !Number.isFinite(reset) || reset <= 0)
+      return { at: point.at, used: point.value, utilization: null };
+    const run = runs.find((r) => Math.abs(r.reset - reset) <= tolerance);
+    if (run === undefined)
+      runs.push({
+        start: reset - duration,
+        reset,
+        used: point.value,
+        last: at,
+      });
+    else
+      Object.assign(run, {
+        start: reset - duration,
+        reset,
+        used: point.value,
+        last: at,
+      });
+    const start = reset - duration;
+    const elapsed = at - start;
+    const utilization =
+      elapsed < Math.max(3_600_000, 0.05 * duration) || elapsed > duration
+        ? null
+        : Math.min(2, point.value / (elapsed / duration));
+    return { at: point.at, used: point.value, utilization };
+  });
+  return {
+    id,
+    durationMs: duration,
+    points: out,
+    runs: runs
+      .filter((run) => run.start <= now)
+      .sort((a, b) => a.start - b.start),
+  };
 }
 
 export function monitoringStep(from: number, to: number, now: number): number {
@@ -281,14 +459,15 @@ function readMetadata(read: MonitoringRead) {
   };
 }
 
+function displayValue(value: number, metric: MonitoringQuery["metric"]) {
+  return metric === "machine_cpu_percent" ? value * 0.01 : value;
+}
+
 function displayPoint(
   point: MonitoringRead["groups"][number]["points"][number],
   metric: MonitoringQuery["metric"],
 ): MonitoringPointDto {
   const counter = METRIC_REGISTRY[metric].kind === "counter";
-  const scale =
-    metric === "machine_cpu_percent" ? 0.01 : metric === "quota_used" ? 100 : 1;
-  const period = metric === "tokens_output" ? 60 : 3600;
   return {
     at: point.at,
     end: point.end,
@@ -299,9 +478,9 @@ function displayPoint(
         ? null
         : counter
           ? point.elapsedSeconds > 0
-            ? (point.value * period) / point.elapsedSeconds
+            ? (point.value * 3600) / point.elapsedSeconds
             : null
-          : point.value * scale,
+          : displayValue(point.value, metric),
     amount: counter ? point.value : null,
     reportedCount: point.reportedCount,
     missingCount: point.missingCount,
@@ -346,22 +525,42 @@ function limitSeries(
   series: MonitoringSeriesDto[],
   counter: boolean,
 ): MonitoringSeriesDto[] {
-  if (series.length <= 5 || series.some((item) => item.kind === "quota"))
-    return series;
   const sorted = [...series].sort(
     (a, b) =>
       score(b.points, counter) - score(a.points, counter) ||
       a.key.localeCompare(b.key),
   );
+  const shown = visibleCount(sorted.map((item) => score(item.points, counter)));
+  if (shown >= sorted.length) return sorted;
+  const rest = sorted.slice(shown);
   return [
-    ...sorted.slice(0, 5),
+    ...sorted.slice(0, shown),
     {
       key: "other",
       name: "",
       kind: "other",
-      points: mergePoints(sorted.slice(5).map((item) => item.points)),
+      count: rest.length,
+      points: mergePoints(rest.map((item) => item.points)),
     },
   ];
+}
+
+export function visibleCount(scores: number[]): number {
+  const total = scores.reduce((sum, value) => sum + value, 0);
+  if (total <= 0) return Math.min(scores.length, MAX_SERIES);
+  let rest = total;
+  let shown = 0;
+  while (
+    shown < scores.length &&
+    shown < MAX_SERIES &&
+    rest > OTHER_SHARE * total
+  ) {
+    rest -= scores[shown] ?? 0;
+    shown++;
+  }
+  return scores.length - shown === 1 && shown < MAX_SERIES
+    ? scores.length
+    : shown;
 }
 
 function score(points: MonitoringPointDto[], counter: boolean): number {
@@ -398,20 +597,148 @@ export function groupTags(
         score(b.points, counter) - score(a.points, counter) ||
         a.tag.localeCompare(b.tag),
     );
-  const series: MonitoringSeriesDto[] = ranked.slice(0, 5).map((g) => ({
+  const shown = visibleCount(ranked.map((g) => score(g.points, counter)));
+  const series: MonitoringSeriesDto[] = ranked.slice(0, shown).map((g) => ({
     key: `tag:${g.tag}`,
     name: g.tag,
     kind: "tag",
     points: g.points,
   }));
-  if (ranked.length > 5)
+  if (ranked.length > shown)
     series.push({
       key: "other",
       name: "",
       kind: "other",
+      count: ranked.length - shown,
       points: groupPoints(
-        new Set(ranked.slice(5).flatMap((g) => [...g.members])),
+        new Set(ranked.slice(shown).flatMap((g) => [...g.members])),
       ),
     });
   return { series, overall };
+}
+
+function mergeGroups(reads: MonitoringRead[]): MonitoringRead["groups"] {
+  const groups = new Map<string, MonitoringRead["groups"][number]>();
+  for (const [index, read] of reads.entries())
+    for (const group of read.groups) {
+      const existing = groups.get(group.key);
+      if (existing === undefined) {
+        groups.set(group.key, {
+          ...group,
+          points: group.points.map((p) =>
+            index === 0
+              ? { ...p }
+              : {
+                  ...p,
+                  reportedCount: 0,
+                  missingCount: 0,
+                  unknownCoverageCount: 0,
+                },
+          ),
+        });
+        continue;
+      }
+      existing.points = existing.points.map((p, index) => {
+        const next = group.points[index];
+        if (next === undefined) return p;
+        return {
+          ...p,
+          value:
+            p.value === null && next.value === null
+              ? null
+              : (p.value ?? 0) + (next.value ?? 0),
+        };
+      });
+    }
+  return [...groups.values()];
+}
+
+function share(reads: MonitoringRead[], part: number): number | null {
+  const sums = reads.map((read) =>
+    read.groups.reduce(
+      (sum, group) =>
+        sum + group.points.reduce((s, p) => s + (p.value ?? 0), 0),
+      0,
+    ),
+  );
+  const total = sums.reduce((sum, value) => sum + value, 0);
+  return total > 0 ? (sums[part] ?? 0) / total : null;
+}
+
+function fillRecorded(
+  points: MonitoringPointDto[],
+  recorded: boolean[],
+  now: number,
+): MonitoringPointDto[] {
+  return points.map((point, index) =>
+    point.value === null && recorded[index] && point.at <= now
+      ? {
+          ...point,
+          value: 0,
+          amount:
+            point.amount === null && point.elapsedSeconds > 0
+              ? 0
+              : point.amount,
+        }
+      : point,
+  );
+}
+
+export function emptyBands(
+  points: MonitoringPointDto[],
+  recorded: boolean[],
+  single: boolean,
+  now: number,
+): MonitoringDto["bands"] {
+  const bands: MonitoringDto["bands"] = [];
+  for (const [index, point] of points.entries()) {
+    if (point.value !== null || point.end > now) continue;
+    const kind = !recorded[index] ? "not_recorded" : single ? "off" : undefined;
+    if (kind === undefined) continue;
+    const last = bands.at(-1);
+    if (last?.kind === kind && last.to === point.at) last.to = point.end;
+    else bands.push({ kind, from: point.at, to: point.end });
+  }
+  return bands;
+}
+
+export function peakOf(
+  totals: MonitoringPointDto[],
+  max: (number | null)[] | undefined,
+): MonitoringDto["peak"] {
+  let peak: MonitoringDto["peak"] = null;
+  let low = Infinity;
+  for (const [index, point] of totals.entries()) {
+    if (point.value === null) continue;
+    const value = Math.max(point.value, max?.[index] ?? point.value);
+    low = Math.min(low, point.value);
+    if (peak === null || value > peak.value) peak = { at: point.at, value };
+  }
+  if (peak === null || peak.value <= 0 || peak.value - low < 0.02 * peak.value)
+    return null;
+  return peak;
+}
+
+function withData(series: MonitoringSeriesDto[]): MonitoringSeriesDto[] {
+  const found = series.filter((s) =>
+    s.points.some(
+      (p) => p.value !== null || p.missingCount + p.unknownCoverageCount > 0,
+    ),
+  );
+  return found.length > 0 ? found : series.slice(0, 1);
+}
+
+function recordedBuckets(
+  points: { at: number; end: number; value: number | null }[],
+  stepSeconds: number,
+  now: number,
+): boolean[] {
+  const raw = points.map((p) => p.value !== null);
+  return raw.map((value, index) => {
+    if (value) return true;
+    if ((points[index]?.end ?? 0) > now) return false;
+    return (
+      stepSeconds < 60 && (raw[index - 1] ?? false) && (raw[index + 1] ?? false)
+    );
+  });
 }

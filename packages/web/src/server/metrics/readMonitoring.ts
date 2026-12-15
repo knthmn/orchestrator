@@ -18,6 +18,7 @@ type Point = Pick<
   | "elapsedSeconds"
   | "partial"
   | "value"
+  | "max"
   | "reportedCount"
   | "missingCount"
   | "unknownCoverageCount"
@@ -170,6 +171,8 @@ async function readPartitions(
           continue;
         }
         if (p.value !== null) prior.value = (prior.value ?? 0) + p.value;
+        if (p.max !== null)
+          prior.max = prior.max === null ? p.max : Math.max(prior.max, p.max);
         prior.reportedCount += p.reportedCount;
         prior.missingCount += p.missingCount;
         prior.unknownCoverageCount += p.unknownCoverageCount;
@@ -196,6 +199,7 @@ async function readPartitions(
           elapsedSeconds: Math.max(0, Math.min(at + step, now) - at) / 1000,
           partial: at + step > now,
           value: null,
+          max: null,
           reportedCount: 0,
           missingCount: 0,
           unknownCoverageCount: 0,
