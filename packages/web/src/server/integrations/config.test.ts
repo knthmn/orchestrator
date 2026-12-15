@@ -2,7 +2,13 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { HandlerError } from "@/server/triggers/handlerSandbox";
 
-import { parseConfigInput, parseResolvedConfig, storedConfig } from "./config";
+import {
+  connectionHosts,
+  parseConfigInput,
+  parseResolvedConfig,
+  settingHost,
+  storedConfig,
+} from "./config";
 import type { IntegrationKind } from "./kinds";
 
 const kind = {
@@ -23,6 +29,24 @@ const kind = {
           { name: "b", label: "Second", description: "" },
         ],
         maxRows: 2,
+      },
+    ],
+    source: "",
+  },
+} satisfies IntegrationKind;
+
+const hosted = {
+  ...kind,
+  allowedHosts: ["fixed.example"],
+  hostSetting: { field: "service", column: "url" },
+  config: {
+    fields: [
+      {
+        name: "service",
+        label: "Service",
+        description: "",
+        columns: [{ name: "url", label: "URL", description: "" }],
+        maxRows: 1,
       },
     ],
     source: "",
@@ -113,5 +137,36 @@ describe("integration config", () => {
     expect(storedConfig(kind, {})).toEqual({ rules: [] });
     expect(storedConfig(kind, { rules: "x" })).toEqual({});
     expect(storedConfig(undefined, { rules: [row] })).toEqual({});
+  });
+
+  it("takes the host of a public https URL setting", () => {
+    expect(
+      settingHost(hosted, {
+        service: [{ url: "https://Plane.Example.com/app" }],
+      })._unsafeUnwrap(),
+    ).toBe("plane.example.com");
+    expect(
+      connectionHosts(hosted, {
+        service: [{ url: "https://plane.example.com" }],
+      }),
+    ).toEqual(["fixed.example", "plane.example.com"]);
+    expect(connectionHosts(hosted, {})).toEqual(["fixed.example"]);
+    expect(settingHost(kind, {})._unsafeUnwrap()).toBeUndefined();
+  });
+
+  it.each([
+    "http://plane.example.com",
+    "https://localhost",
+    "https://10.0.0.1",
+    "https://plane.internal",
+    "https://user:pass@plane.example.com",
+    "not a url",
+  ])("refuses %s as a service URL", (url) => {
+    expect(
+      settingHost(hosted, { service: [{ url }] })._unsafeUnwrapErr(),
+    ).toMatchObject({ field: "service", row: 0, column: "url" });
+    expect(connectionHosts(hosted, { service: [{ url }] })).toEqual([
+      "fixed.example",
+    ]);
   });
 });

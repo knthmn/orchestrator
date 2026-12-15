@@ -1023,7 +1023,7 @@ export class TriggerService {
       },
       "handle(event, integration)",
       {
-        allowedHosts: kind.allowedHosts,
+        allowedHosts: this.deps.integrations.allowedHosts(integration),
         redact: (text) => this.redact(text),
         ...(this.fetch === undefined ? {} : { fetch: this.fetch }),
       },

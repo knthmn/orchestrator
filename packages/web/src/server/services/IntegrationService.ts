@@ -57,8 +57,11 @@ import { scopeTable } from "@/server/database/scope.schema";
 import {
   type ConfigRows,
   configValues,
+  connectionHosts,
   parseConfigInput,
   parseResolvedConfig,
+  settingHost,
+  settingOrigin,
   type StoredConfig,
   storedConfig,
 } from "@/server/integrations/config";
@@ -552,13 +555,43 @@ export class IntegrationService {
     if (credentialCiphertext !== existing.credentialCiphertext)
       this.minter.forget(id);
     const before = storedConfig(kind, existing.config);
+    if (
+      kind.hostSetting !== undefined &&
+      changes.config !== undefined &&
+      changes.credentialValue === undefined
+    ) {
+      const rows = parseConfigInput(kind, changes.config);
+      const merged = {
+        ...configValues(before),
+        ...(rows.isOk() ? rows.value : {}),
+      };
+      if (
+        settingHost(kind, merged).isOk() &&
+        settingOrigin(kind, merged) !==
+          settingOrigin(kind, configValues(before))
+      )
+        return err({
+          type: "CONFIG_INVALID",
+          data: {
+            message: "Enter the token again when changing the service URL.",
+            field: kind.hostSetting.field,
+            row: 0,
+            column: kind.hostSetting.column,
+          },
+        });
+    }
+    const reresolve =
+      kind.hostSetting !== undefined &&
+      credentialCiphertext !== existing.credentialCiphertext;
     const config =
-      changes.config === undefined
+      changes.config === undefined && !reresolve
         ? ok(before)
         : await this.#resolveConfig(
             kind,
             { id, kind: kind.kind, authMode, credentialCiphertext },
-            changes.config,
+            reresolve
+              ? { ...configValues(before), ...changes.config }
+              : (changes.config ?? {}),
             before,
           );
     if (config.isErr()) return err(config.error);
@@ -1156,10 +1189,11 @@ export class IntegrationService {
       { ...args, ...files },
       {
         credential: credential.value.token,
+        config: this.configOf(integration),
         sender: { name: agent.name },
       },
       {
-        allowedHosts: kind.allowedHosts,
+        allowedHosts: this.allowedHosts(integration),
         redact,
         ...(this.fetch === undefined ? {} : { fetch: this.fetch }),
       },
@@ -1887,6 +1921,14 @@ export class IntegrationService {
     const counts = Object.fromEntries(
       Object.entries(toResolve).map(([name, list]) => [name, list.length]),
     );
+    const merged = { ...configValues(existing), ...rows.value };
+    const host = settingHost(kind, merged);
+    if (host.isErr()) return invalid(host.error);
+    if (kind.hostSetting !== undefined && host.value === undefined)
+      return invalid({
+        message: `Add an entry to ${kind.config?.fields.find((field) => field.name === kind.hostSetting?.field)?.label ?? kind.hostSetting.field} with its URL.`,
+        field: kind.hostSetting.field,
+      });
     if (kind.config === undefined || Object.keys(counts).length === 0) {
       return ok(config);
     }
@@ -1898,7 +1940,7 @@ export class IntegrationService {
       toResolve,
       credential.value.token,
       {
-        allowedHosts: kind.allowedHosts,
+        allowedHosts: connectionHosts(kind, merged),
         redact,
         ...(this.fetch === undefined ? {} : { fetch: this.fetch }),
       },
@@ -1914,6 +1956,13 @@ export class IntegrationService {
       return invalid({ message: redact(message), ...where });
     }
     return ok({ ...config, ...outcome.value.config });
+  }
+
+  allowedHosts(integration: Pick<IntegrationRow, "kind" | "config">): string[] {
+    const kind = this.kind(integration.kind);
+    return kind === undefined
+      ? []
+      : connectionHosts(kind, this.configOf(integration));
   }
 
   configOf(integration: Pick<IntegrationRow, "kind" | "config">): ConfigRows {

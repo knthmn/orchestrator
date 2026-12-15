@@ -2283,4 +2283,76 @@ describe("IntegrationService", () => {
       undefined,
     );
   });
+
+  it("lets a connection's service URL setting add its host to tool calls", async () => {
+    const hosted: IntegrationKind = {
+      ...fakeKind,
+      hostSetting: { field: "service", column: "url" },
+      config: {
+        fields: [
+          {
+            name: "service",
+            label: "Service",
+            description: "Service URL",
+            columns: [{ name: "url", label: "URL", description: "URL" }],
+            maxRows: 1,
+          },
+        ],
+        source: `function resolve(config) {
+          return { service: config.service.map(({ url }) => ({ values: { url }, labels: { url } })) };
+        }`,
+      },
+      tools: [
+        {
+          ...fakeKind.tools[0],
+          name: "post",
+          source: `async function call(args, ctx) {
+            const response = await fetch(ctx.config.service[0].url + "/posts", { method: "POST", body: "{}" });
+            return await response.json();
+          }`,
+        } as (typeof fakeKind.tools)[number],
+      ],
+    };
+    const cradle = newProcess([hosted]);
+    const { team, dev } = await setup(cradle);
+    expect(
+      (
+        await cradle.integrations.create({
+          scopeId: team.id,
+          kind: "fake",
+          credentialValue: "token",
+          config: { service: [{ url: "http://plane.example.com" }] },
+        })
+      )._unsafeUnwrapErr(),
+    ).toMatchObject({
+      type: "CONFIG_INVALID",
+      data: { field: "service", row: 0, column: "url" },
+    });
+    expect(
+      (
+        await cradle.integrations.create({
+          scopeId: team.id,
+          kind: "fake",
+          credentialValue: "token",
+        })
+      )._unsafeUnwrapErr(),
+    ).toMatchObject({ type: "CONFIG_INVALID", data: { field: "service" } });
+    const integration = (
+      await cradle.integrations.create({
+        scopeId: team.id,
+        kind: "fake",
+        credentialValue: "token",
+        config: { service: [{ url: "https://plane.example.com" }] },
+      })
+    )._unsafeUnwrap();
+    expect(cradle.integrations.allowedHosts(integration)).toEqual([
+      "fake.example",
+      "plane.example.com",
+    ]);
+    const called = await cradle.integrations.callTool(dev, "fake", "post", {
+      object: "x",
+      body: "hi",
+    });
+    expect(called._unsafeUnwrap().result).toEqual({ id: "post-1" });
+  });
 });

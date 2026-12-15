@@ -385,7 +385,7 @@ describe("githubKind", () => {
       const outcome = await callTool(
         tool(name),
         args,
-        { credential: "gh-token", sender },
+        { credential: "gh-token", config: {}, sender },
         { allowedHosts: githubKind.allowedHosts, fetch: github.fetch },
       );
       return { outcome, calls: github.calls };

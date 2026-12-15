@@ -94,6 +94,10 @@ globalThis.__toolCall = (fn, args, context) => {
   const owned = [];
   const ctx = Object.freeze({
     credential: context.credential,
+    config: Object.freeze(Object.fromEntries(Object.entries(context.config).map(([name, rows]) => [
+      name,
+      Object.freeze(rows.map((row) => Object.freeze({ ...row }))),
+    ]))),
     sender: Object.freeze({
       ...context.sender,
       ...(context.sender.actingFor ? { actingFor: Object.freeze({ ...context.sender.actingFor }) } : {}),
@@ -328,6 +332,7 @@ export function callHandle<T>(
 
 type ToolContext = {
   credential: string;
+  config: Record<string, Record<string, string>[]>;
   sender: { name: string; actingFor?: { name: string } };
 };
 
