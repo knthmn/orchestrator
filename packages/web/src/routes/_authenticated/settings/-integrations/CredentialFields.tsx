@@ -161,7 +161,9 @@ export function CredentialFields({
                 ? t`Internal connection token`
                 : kind === "gitlab"
                   ? t`Access token`
-                  : t`Credential`
+                  : kind === "plane"
+                    ? t`Personal access token`
+                    : t`Credential`
           }
           hint={
             kind === "github"
@@ -170,7 +172,9 @@ export function CredentialFields({
                 ? t`Access follows the capabilities and pages shared in Notion.`
                 : kind === "gitlab"
                   ? t`Use a GitLab.com project, group or personal token with the api scope and an expiry.`
-                  : undefined
+                  : kind === "plane"
+                    ? t`Create it as a dedicated Plane member. Agent actions appear as that member.`
+                    : undefined
           }
           type="password"
           pattern=".*\S.*"

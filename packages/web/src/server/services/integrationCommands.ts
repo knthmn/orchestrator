@@ -9,6 +9,8 @@ import { err, ok, type Result } from "neverthrow";
 import type { Cradle } from "@/server/cradle";
 import { integrationCommandGrantTable } from "@/server/database/integration.schema";
 import { mintGithubCommandToken } from "@/server/integrations/githubApp";
+import type { IntegrationRow } from "@/server/services/IntegrationService";
+import { callTool } from "@/server/triggers/handlerSandbox";
 import { publicFetch } from "@/server/triggers/hosts";
 
 import { githubGitEnvironment } from "./githubGitEnvironment";
@@ -36,10 +38,63 @@ export type GithubCommandResult = {
 
 export type CommandDeps = Pick<
   Cradle,
-  "database" | "integrations" | "agents" | "secretCipher" | "logger"
+  | "database"
+  | "integrations"
+  | "integrationKinds"
+  | "agents"
+  | "secretCipher"
+  | "secrets"
+  | "logger"
 >;
 export function integrationCredentialContext(id: string) {
   return `${id}:credential`;
+}
+
+async function runRequest(
+  deps: CommandDeps,
+  command: { method: string; path: string; body: unknown },
+  connection: IntegrationRow,
+  guard: {
+    unchanged: () => Promise<boolean>;
+    audit: (outcome: string) => void;
+    denied: (message: string) => Result<never, string>;
+  },
+): Promise<Result<string, string>> {
+  const source = deps.integrationKinds.find(
+    (item) => item.kind === connection.kind,
+  )?.commandSource;
+  if (source === undefined) return guard.denied("Unsupported command.");
+  const credential = await deps.integrations.credential(connection);
+  if (credential.isErr() || !credential.value.token.trim())
+    return guard.denied("No usable command credential is available.");
+  if (!(await guard.unchanged()))
+    return guard.denied("Command access changed. Request access again.");
+  guard.audit("allowed");
+  const redact = (text: string) => deps.secrets.redactor.redact(text);
+  const outcome = await callTool(
+    source,
+    command,
+    {
+      credential: credential.value.token,
+      config: deps.integrations.configOf(connection),
+      sender: { name: "" },
+    },
+    {
+      allowedHosts: deps.integrations.allowedHosts(connection),
+      redact,
+      ...(deps.integrations.fetch === undefined
+        ? {}
+        : { fetch: deps.integrations.fetch }),
+    },
+  );
+  if (outcome.type === "error") {
+    guard.audit("failed");
+    return err(redact(outcome.message));
+  }
+  guard.audit("succeeded");
+  const output = commandOutput();
+  output.push(redact(JSON.stringify(outcome.value.result ?? null, null, 2)));
+  return ok(output.finish());
 }
 
 export async function runIntegrationCommand(
@@ -51,13 +106,19 @@ export async function runIntegrationCommand(
   context: Context,
 ): Promise<Result<string | GithubCommandResult, string>> {
   const kind =
-    client === "notion"
-      ? "notion"
+    client === "notion" || client === "plane"
+      ? client
       : client === "glab" || client === "gitlab_git"
         ? "gitlab"
         : "github";
   const service =
-    kind === "gitlab" ? "GitLab" : kind === "github" ? "GitHub" : "Notion";
+    kind === "gitlab"
+      ? "GitLab"
+      : kind === "github"
+        ? "GitHub"
+        : kind === "plane"
+          ? "Plane"
+          : "Notion";
   let connectionId: string | undefined;
   let scopeId: string | undefined;
   let operation = "unknown";
@@ -128,10 +189,26 @@ export async function runIntegrationCommand(
       return denied(
         "Command access requires a grant for the effective connection on your scope or one of its ancestors.",
       );
-    if (!command || !env)
+    if (!command || (!env && command.operation !== "request"))
       return denied("Unsupported command or unavailable machine.");
     if (!connection.credentialCiphertext)
       return denied("The connection has no credential.");
+    if (command.operation === "request")
+      return await runRequest(deps, command, connection, {
+        unchanged: async () => {
+          const now = await current();
+          return (
+            now?.granted === true &&
+            now.scopeId === access.scopeId &&
+            now.connection.id === connection.id &&
+            now.connection.credentialCiphertext ===
+              connection.credentialCiphertext
+          );
+        },
+        audit,
+        denied,
+      });
+    if (!env) return denied("Unsupported command or unavailable machine.");
     const home = await env.createTempDir("connection-", context);
     if (!home.ok) return denied("Could not isolate client configuration.");
     try {

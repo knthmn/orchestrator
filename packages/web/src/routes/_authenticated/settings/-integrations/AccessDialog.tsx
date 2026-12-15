@@ -219,6 +219,11 @@ export function AccessDialog({
               token. A process can still copy the token even when its output is
               redacted.
             </Trans>
+          ) : integration.kind === "plane" ? (
+            <Trans>
+              Commands can use any permission of the member who owns the Plane
+              token, in every workspace the member belongs to.
+            </Trans>
           ) : (
             <Trans>
               Commands can use any permission on the Notion token. A command can

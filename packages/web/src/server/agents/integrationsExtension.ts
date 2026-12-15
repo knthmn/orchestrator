@@ -82,8 +82,8 @@ export function createIntegrationExtensions(
               ),
               ...(kind.kind === "github"
                 ? [commandTool(deps, "gh"), commandTool(deps, "git")]
-                : kind.kind === "notion"
-                  ? [commandTool(deps, "notion")]
+                : kind.kind === "notion" || kind.kind === "plane"
+                  ? [commandTool(deps, kind.kind)]
                   : kind.kind === "gitlab"
                     ? [
                         commandTool(deps, "glab"),
@@ -214,6 +214,8 @@ const commandDescriptions = {
   glab: "Run glab with literal args in your machine against GitLab.com. Optionally pass repository as group/project to set GITLAB_REPO, and cwd. Returns exitCode, stdout and stderr.",
   gitlab_git:
     "Run Git with literal args in the required agent-machine cwd. HTTPS remotes on gitlab.com get the connection's credentials; the checkout or remote selects the actual destination. Returns exitCode, stdout and stderr.",
+  plane:
+    'Sends a Plane API v1 request to the connection\'s instance: api v1/... with optional -X METHOD and -d inline JSON. Paths are under /api/, such as v1/workspaces/SLUG/projects/PROJECT_ID/cycles/. Returns status and body. Example: ["api","v1/users/me/"].',
 };
 
 const commandToolNames = {
@@ -222,10 +224,11 @@ const commandToolNames = {
   notion: "notion_command",
   glab: "gitlab_glab",
   gitlab_git: "gitlab_git",
+  plane: "plane_command",
 };
 
 function commandTool(deps: Deps, client: CommandKind) {
-  const github = client !== "notion";
+  const github = client !== "notion" && client !== "plane";
   const gitlab = client === "glab" || client === "gitlab_git";
   const common =
     "Call with {} to discover the effective connection. Execution requires connectionId and a command grant for that connection on your scope or an ancestor grant that includes child scopes.";

@@ -62,7 +62,9 @@ export function IntegrationList({
           ? oauthMode(item.account.appName)
           : item.kind === "gitlab"
             ? t`GitLab access token`
-            : item.kindName;
+            : item.kind === "plane"
+              ? t`Plane personal access token`
+              : item.kindName;
   const needle = query.trim().toLocaleLowerCase();
   const matches = integrations.filter(
     (item) =>

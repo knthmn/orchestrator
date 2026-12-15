@@ -28,6 +28,7 @@ import { triggerTable } from "@/server/database/trigger.schema";
 import { githubKind } from "@/server/integrations/github";
 import type { IntegrationKind } from "@/server/integrations/kinds";
 import { notionKind } from "@/server/integrations/notionKind";
+import { planeKind } from "@/server/integrations/plane";
 import { fakeKind } from "@/server/integrations/testFakeKind";
 import * as toolFiles from "@/server/integrations/toolFiles";
 import { newAgentProcess } from "@/server/testAgents";
@@ -2354,5 +2355,101 @@ describe("IntegrationService", () => {
       body: "hi",
     });
     expect(called._unsafeUnwrap().result).toEqual({ id: "post-1" });
+  });
+
+  it("keeps a Plane token on its instance, checks a new token and lets the webhook call the instance", async () => {
+    const cradle = newProcess([planeKind]);
+    const { team } = await setup(cradle);
+    const calls: { url: string; key: string | null }[] = [];
+    const plane = vi.fn((input: string | URL | Request, init?: RequestInit) => {
+      const url = input instanceof Request ? input.url : input.toString();
+      const key = new Headers(init?.headers).get("x-api-key");
+      calls.push({ url, key });
+      if (key === "revoked")
+        return Promise.resolve(new Response("{}", { status: 401 }));
+      return Promise.resolve(
+        url.endsWith("/users/me/")
+          ? Response.json({ id: "me" })
+          : Response.json({ results: [] }),
+      );
+    });
+    cradle.integrations.fetch = plane;
+    cradle.triggers.fetch = plane;
+    const integration = (
+      await cradle.integrations.create({
+        scopeId: team.id,
+        kind: "plane",
+        credentialValue: "plane-token",
+        signingSecretValue: "plane_wh_secret",
+        config: {
+          workspace: [{ url: "https://plane.example.com", slug: "acme" }],
+        },
+      })
+    )._unsafeUnwrap();
+    calls.length = 0;
+    expect(
+      (
+        await cradle.integrations.update(integration.id, {
+          config: {
+            workspace: [{ url: "https://attacker.example", slug: "acme" }],
+          },
+        })
+      )._unsafeUnwrapErr(),
+    ).toMatchObject({
+      type: "CONFIG_INVALID",
+      data: { field: "workspace", column: "url" },
+    });
+    expect(
+      (
+        await cradle.integrations.update(integration.id, {
+          config: {
+            workspace: [
+              { url: "https://plane.example.com:8443", slug: "acme" },
+            ],
+          },
+        })
+      )._unsafeUnwrapErr(),
+    ).toMatchObject({ type: "CONFIG_INVALID" });
+    expect(calls).toEqual([]);
+    expect(
+      (
+        await cradle.integrations.update(integration.id, {
+          credentialValue: "revoked",
+          config: {},
+        })
+      )._unsafeUnwrapErr(),
+    ).toMatchObject({ type: "CONFIG_INVALID", data: { field: "workspace" } });
+    expect(calls.map((call) => call.url)).toEqual([
+      "https://plane.example.com/api/v1/users/me/",
+    ]);
+    calls.length = 0;
+    const payload = {
+      event: "issue_comment",
+      action: "created",
+      workspace_slug: "acme",
+      data: { issue: "i", project: "p", comment_html: "<p>hi</p>" },
+      activity: { actor: { id: "me" } },
+    };
+    const body = new TextEncoder().encode(JSON.stringify(payload));
+    const [dto] = await cradle.integrations.list("https://app.test");
+    const token = dto?.handlers[0]?.webhookUrl?.split("/").at(-1) ?? "";
+    const response = await cradle.webhooks.receive({
+      token,
+      method: "POST",
+      query: "",
+      headers: [
+        ["content-type", "application/json"],
+        [
+          "x-plane-signature",
+          createHmac("sha256", "plane_wh_secret").update(body).digest("hex"),
+        ],
+      ],
+      contentLength: body.byteLength,
+      body: new Response(body).body,
+    });
+    expect(response._unsafeUnwrap()).toMatchObject({ status: 200 });
+    expect(calls).toEqual([
+      { url: "https://plane.example.com/api/v1/users/me/", key: "plane-token" },
+    ]);
   });
 });

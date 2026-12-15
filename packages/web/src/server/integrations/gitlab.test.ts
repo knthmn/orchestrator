@@ -405,7 +405,7 @@ describe("gitlabKind", () => {
           body: "Summary",
           ...args,
         },
-        { credential: "gl-token", sender },
+        { credential: "gl-token", config: {}, sender },
         { allowedHosts: gitlabKind.allowedHosts, fetch: api.fetch },
       );
       return { outcome, calls: api.calls };
@@ -551,7 +551,7 @@ describe("gitlabKind", () => {
       const outcome = await callTool(
         tool("get_merge_request"),
         { project: "42", iid: 4 },
-        { credential: "gl-token", sender },
+        { credential: "gl-token", config: {}, sender },
         { allowedHosts: gitlabKind.allowedHosts, fetch: api.fetch },
       );
       expect(outcome).toMatchObject({
@@ -582,7 +582,7 @@ describe("gitlabKind", () => {
           description: "Body",
           draft: true,
         },
-        { credential: "gl-token", sender },
+        { credential: "gl-token", config: {}, sender },
         { allowedHosts: gitlabKind.allowedHosts, fetch: api.fetch },
       );
       expect(outcome).toMatchObject({
@@ -597,7 +597,7 @@ describe("gitlabKind", () => {
       const outcome = await callTool(
         tool("comment"),
         { project: "42", iid: 4, body: "On it", discussion_id: "abc123" },
-        { credential: "gl-token", sender },
+        { credential: "gl-token", config: {}, sender },
         { allowedHosts: gitlabKind.allowedHosts, fetch: api.fetch },
       );
       expect(outcome).toMatchObject({ type: "ok", value: { owned: [] } });

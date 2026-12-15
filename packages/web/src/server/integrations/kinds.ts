@@ -9,6 +9,7 @@ import { gitlabKind } from "@/server/integrations/gitlab";
 import { builtInMintedTypes } from "@/server/integrations/mintedTypes";
 import { notionKind } from "@/server/integrations/notionKind";
 import { oauthKind } from "@/server/integrations/oauthKind";
+import { planeKind } from "@/server/integrations/plane";
 
 export type InboundHandlerSpec = {
   name: string;
@@ -57,6 +58,7 @@ export type IntegrationKind = {
   hostSetting?: { field: string; column: string } | undefined;
   handlers: InboundHandlerSpec[];
   tools: OutboundToolSpec[];
+  commandSource?: string | undefined;
   objectRef?: { pattern: RegExp; example: string };
 };
 
@@ -69,6 +71,7 @@ export const builtInKinds: IntegrationKind[] = [
   githubKind,
   oauthKind,
   gitlabKind,
+  planeKind,
 ];
 
 export function checkKinds(
