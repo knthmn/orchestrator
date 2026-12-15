@@ -21,9 +21,14 @@ export function AppFrame({
   return (
     <TooltipProvider>
       <SidebarProvider
-        defaultOpen
+        className="[&_[data-slot=sidebar-container]]:transition-none [&_[data-slot=sidebar-gap]]:transition-none"
         keyboardShortcut={false}
-        style={{ "--sidebar-width": "15rem" } as CSSProperties}
+        style={
+          {
+            "--sidebar-width": "15rem",
+            "--sidebar-width-icon": "3.5rem",
+          } as CSSProperties
+        }
       >
         <AppSidebar user={user} />
         <SidebarInset>

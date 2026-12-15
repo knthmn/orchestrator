@@ -53,7 +53,7 @@ test.describe("App frame", () => {
   });
 
   test(
-    "stays open on desktop",
+    "collapses on desktop only by request and remembers the choice",
     { tag: "@desktop" },
     async ({ page }, testInfo) => {
       await signIn(page, uniqueEmail("frame-open", testInfo));
@@ -65,12 +65,37 @@ test.describe("App frame", () => {
         "expanded",
       );
       await expect(sidebarTrigger(page)).toBeHidden();
-      await page.keyboard.press("ControlOrMeta+b");
-      await expect(desktopSidebar(page)).toHaveAttribute(
-        "data-state",
-        "expanded",
-      );
+      for (const key of ["Control+b", "Meta+b"]) {
+        await page.keyboard.press(key);
+        await expect(desktopSidebar(page)).toHaveAttribute(
+          "data-state",
+          "expanded",
+        );
+      }
       await expect(mainNav(page).getByText("Agents")).toBeVisible();
+      const collapse = page.getByRole("button", { name: "Collapse sidebar" });
+      const expand = page.getByRole("button", { name: "Expand sidebar" });
+      await collapse.press("Enter");
+      await expect(expand).toBeFocused();
+      await expect(expand).toHaveAttribute("aria-expanded", "false");
+      await expect(mainNav(page).getByText("Agents")).toBeHidden();
+      await page.reload();
+      await expect(expand).toBeVisible();
+      const settings = mainNav(page).getByRole("link", { name: "Settings" });
+      await expect(settings).toHaveAttribute("aria-current", "page");
+      await settings.focus();
+      await expect(
+        page.getByRole("tooltip", { name: "Settings" }),
+      ).toBeVisible();
+      await page.setViewportSize({ width: 390, height: 844 });
+      await sidebarTrigger(page).click();
+      await expect(mainNav(page).getByText("Agents")).toBeVisible();
+      await mainNav(page).getByRole("link", { name: "Agents" }).click();
+      await expect(page).toHaveURL(/\/agents$/);
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await expand.press("Space");
+      await expect(collapse).toBeFocused();
+      await expect(collapse).toHaveAttribute("aria-expanded", "true");
     },
   );
 

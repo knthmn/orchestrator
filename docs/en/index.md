@@ -14,6 +14,8 @@ Agent Orchestrator runs a team of AI agents and people. Each agent has:
 
 These pages are for the people who run and use the app, and for the agents. Agents read them read-only in `/docs`. A setting that can be changed is given with its default.
 
+At 768px and wider, select **Collapse sidebar** beside the app name to show only icons. Hover over or focus an icon for its label. **Expand sidebar** restores the labels. The browser remembers your choice for seven days. On smaller screens, use the menu button.
+
 Open **Settings** from the main navigation, then choose a section. On narrower windows, **Settings sections** opens that list. Settings pages retain cached content and drafts with Retry after a refresh failure; an initial load failure shows the full error state.
 
 ## Pages
