@@ -269,6 +269,42 @@ describe("Claude Code replay frames", () => {
     ]);
   });
 
+  it("restores the next request after consecutive quiet final steps", () => {
+    const placeholder = { type: "text", text: "(no content)" } as const;
+    const quiet = withCarrier(
+      assistant([
+        { type: "thinking", thinking: "done", thinkingSignature: "sig" },
+        placeholder,
+      ]),
+      [{ type: "thinking", thinking: "done", signature: "sig" }, placeholder],
+      placeholder.text,
+    );
+    const texts = [
+      "trigger notification",
+      "agent update",
+      "person's question",
+    ] as const;
+    const frames = prepareFrames([
+      user(texts[0]),
+      quiet,
+      user(texts[1]),
+      quiet,
+      user(texts[2]),
+    ]);
+    const content = texts.map((text) => ({ type: "text", text }));
+    const wire = { messages: [{ role: "user", content }] };
+    const result = JSON.parse(
+      rewriteInitialRequest(
+        Buffer.from(JSON.stringify(wire)),
+        frames,
+        undefined,
+      ).toString("utf8"),
+    ) as typeof wire;
+
+    expect(frames.map((frame) => frame.type)).toEqual(["user"]);
+    expect(result.messages).toEqual(wire.messages);
+  });
+
   it("counts only replayed answers when it places tool changes", () => {
     const tool = (name: string) => ({
       name,

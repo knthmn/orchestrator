@@ -8,6 +8,7 @@ import {
 import { join } from "node:path";
 
 export type FakeClaudeCall = {
+  pid: number;
   args: string[];
   cwd: string;
   env: Record<string, string>;
@@ -57,7 +58,7 @@ for await (const line of input) {
   if (frame.type !== "user") continue;
   const content = frame.message?.content ?? [];
   const prompt = content.map((block) => block.text ?? (block.type === "tool_result" ? "[tool_result]" : "")).join("\n");
-  appendFileSync(log, JSON.stringify({ args: process.argv.slice(2), cwd: process.cwd(), env: process.env, systemPrompt, prompt, extraBody: JSON.parse(settings.env?.CLAUDE_CODE_EXTRA_BODY ?? "{}") }) + "\n");
+  appendFileSync(log, JSON.stringify({ pid: process.pid, args: process.argv.slice(2), cwd: process.cwd(), env: process.env, systemPrompt, prompt, extraBody: JSON.parse(settings.env?.CLAUDE_CODE_EXTRA_BODY ?? "{}") }) + "\n");
   const usage = { input_tokens: 5, output_tokens: 2, cache_read_input_tokens: 700, cache_creation_input_tokens: 70 };
   if (options.overage) {
     console.log(JSON.stringify({ type: "rate_limit_event", rate_limit_info: { status: "allowed_warning", isUsingOverage: true } }));
@@ -67,6 +68,15 @@ for await (const line of input) {
     console.log(JSON.stringify({ type: "stream_event", event: { type: "message_stop" } }));
     console.log(JSON.stringify({ type: "assistant", message }));
     console.log(JSON.stringify({ type: "result", subtype: "error_max_turns", is_error: true, usage }));
+    continue;
+  }
+  if (options.afterTool && content.some((block) => block.type === "tool_result")) {
+    const blocks = options.afterTool === "redacted" ? [{ type: "redacted_thinking", data: "synthetic" }] : [{ type: "thinking", thinking: "quiet", signature: "synthetic" }];
+    if (options.afterTool === "visible") blocks.push({ type: "text", text: "OK" });
+    const message = { role: "assistant", content: blocks, stop_reason: "end_turn", usage };
+    console.log(JSON.stringify({ type: "stream_event", event: { type: "message_stop" } }));
+    console.log(JSON.stringify({ type: "assistant", message }));
+    console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false, usage }));
     continue;
   }
   const text = prompt.includes("[tool_result]") ? "Sunny in Sydney." : "OK";
@@ -85,7 +95,10 @@ for await (const line of input) {
 `;
 
 export function createFakeClaude(
-  options: { overage?: boolean } = {},
+  options: {
+    overage?: boolean;
+    afterTool?: "thinking" | "redacted" | "visible";
+  } = {},
 ): FakeClaude {
   const root = join(process.cwd(), "test-results", "fake-claude");
   mkdirSync(root, { recursive: true });

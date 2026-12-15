@@ -73,6 +73,7 @@ Anthropic subscription connections send requests through the Claude Code CLI (`c
 - **Install:** install Claude Code on the server, for example with `brew install --cask claude-code` or `npm install -g @anthropic-ai/claude-code`, or set `CLAUDE_PATH`. Settings warns when the server cannot find it.
 - **Sign-in:** happens in Settings. Each request runs `claude` with the connection's access token in `CLAUDE_CODE_OAUTH_TOKEN` and the connection's config folder, `$DATA_DIR/claude/<connection id>`. `claude auth login` and `~/.claude` are not used.
 - **Environment:** `claude` gets only `PATH`, `HOME`, the temporary folder and locale variables, so server secrets do not reach it.
+- **Quiet turns:** after an answer that contains only thinking, the next request replays the desk history in a fresh Claude Code process.
 - **Tools:** Claude Code runs no tools. The model sees the agent's tools, and each tool call returns to the agent.
 - **Request content:** `claude` runs in the empty folder `$DATA_DIR/claude/<connection id>/workspace`. The server strips the environment description that Claude Code adds (working directory, git state, platform, shell). Claude Code's billing header, identity line, model name and date stay in the request.
 - **Billing:** a turn that Claude Code bills to usage credits instead of the plan fails with an error.
