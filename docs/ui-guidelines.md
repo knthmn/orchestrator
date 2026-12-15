@@ -39,7 +39,7 @@ Use the tokens, never raw palette classes such as `text-gray-500` or `bg-blue-50
 Use the shared components in `components/ui` instead of styling elements by hand.
 
 - **Agent and scope marks:** `AgentAvatar` for an agent (its role icon on its scope's color) and `ScopeDot` next to a scope's name. Scope colors are the one use of color that is not state; they never replace the agent's or scope's name.
-- **Button:** `default` (black) for the one primary action; `outline` for secondary actions such as Cancel, Retry or the "..." menu trigger; `ghost` for actions inside a toolbar, row or text, such as a quick filter or Re-sort; `destructive` only to confirm a destructive action; `icon` sizes need an `aria-label`.
+- **Button:** `default` (black) for the one primary action; `outline` for secondary actions such as Cancel, Retry or the "..." menu trigger; `ghost` for actions inside a toolbar, row or text, such as a quick filter or Re-sort; `destructive` only to confirm a destructive action; `icon` sizes need an `aria-label`. While a request runs, pass `isPending`: a text button shows the spinner before its label, an icon button shows it in place of the icon, so the button keeps its size.
 - **Badge:** a record's state, with a tone: `working`, `success`, `attention`, `failed`, `neutral` for normal states such as Idle. Use `StateIndicator` rather than a Badge directly.
 - **Table:** lists of records. No outer border; rows are divided by lines.
 - **Inputs:** `Input`, `Textarea`, `Select`, `Checkbox`, with `Field` for labels, hints and errors.

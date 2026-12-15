@@ -54,6 +54,7 @@ function Button({
   // natively disabled. Base UI substitutes aria-disabled here and still
   // suppresses the click.
   const isPendingOnly = isPending === true && disabled !== true;
+  const isIcon = typeof size === "string" && size.startsWith("icon");
 
   return (
     <ButtonPrimitive
@@ -67,7 +68,7 @@ function Button({
       {isPending === true ? (
         <LoaderCircleIcon className="animate-spin" aria-hidden="true" />
       ) : null}
-      {children}
+      {isPending === true && isIcon ? null : children}
     </ButtonPrimitive>
   );
 }
