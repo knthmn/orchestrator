@@ -25,6 +25,7 @@ import { authClient } from "@/lib/authClient";
 import { orpc } from "@/lib/orpc";
 
 import { AccessPreview } from "./AccessPreview";
+import { GoogleAccess } from "./GooglePermissions";
 import { ReachField } from "./ReachField";
 
 type Action = "rename" | "move" | "unlink";
@@ -163,13 +164,43 @@ export function AccountConnectionFacts({
   const reconnect = useStartLink(integration.id);
   const session = authClient.useSession();
   const missing = account.missingScopes.join(" ");
+  const isOwner = session.data?.user.id === account.owner.id;
+  const reconnectButton = (
+    <Button
+      variant={account.provider === "google" ? "outline" : "ghost"}
+      size="sm"
+      isPending={reconnect.isPending}
+      onClick={() => {
+        reconnect.mutate({ integrationId: integration.id });
+      }}
+    >
+      <Trans>Reconnect to grant</Trans>
+    </Button>
+  );
+  const reconnectError = reconnect.isError ? (
+    <p role="alert" className="w-full text-sm text-destructive">
+      <Trans>Sign-in could not start. Try again.</Trans>
+    </p>
+  ) : null;
   return (
     <>
       <Facts>
         <Fact label={<Trans>Auth mode</Trans>}>
-          <Trans>OAuth account</Trans>
+          {account.provider === "google" ? (
+            <Trans>Google account</Trans>
+          ) : (
+            <Trans>OAuth account</Trans>
+          )}
         </Fact>
-        <Fact label={<Trans>OAuth app</Trans>}>
+        <Fact
+          label={
+            account.provider === "google" ? (
+              <Trans>Google app</Trans>
+            ) : (
+              <Trans>OAuth app</Trans>
+            )
+          }
+        >
           <Link
             to="/settings/oauth-apps"
             className="underline underline-offset-2"
@@ -206,45 +237,54 @@ export function AccountConnectionFacts({
         </Fact>
       </Facts>
       <Section
-        title={<Trans>Granted scopes</Trans>}
-        count={account.grantedScopes.length}
+        title={
+          account.provider === "google" ? (
+            <Trans>Access</Trans>
+          ) : (
+            <Trans>Granted scopes</Trans>
+          )
+        }
+        count={
+          account.provider === "google"
+            ? undefined
+            : account.grantedScopes.length
+        }
+        action={
+          account.provider === "google" &&
+          account.missingScopes.length > 0 &&
+          isOwner
+            ? reconnectButton
+            : undefined
+        }
       >
-        <div className="space-y-2 text-sm">
-          <p className="font-mono [overflow-wrap:anywhere]">
-            {account.grantedScopes.join(" ") || "-"}
-          </p>
-          {account.missingScopes.length === 0 ? null : (
-            <div className="flex flex-wrap items-center gap-3">
-              <StateIndicator state="attention">
-                <Plural
-                  value={account.missingScopes.length}
-                  one="# missing scope"
-                  other="# missing scopes"
-                />
-              </StateIndicator>
-              <span className="font-mono [overflow-wrap:anywhere]">
-                {missing}
-              </span>
-              {session.data?.user.id === account.owner.id ? (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  isPending={reconnect.isPending}
-                  onClick={() => {
-                    reconnect.mutate({ integrationId: integration.id });
-                  }}
-                >
-                  <Trans>Reconnect to grant</Trans>
-                </Button>
-              ) : null}
-              {reconnect.isError ? (
-                <p role="alert" className="w-full text-sm text-destructive">
-                  <Trans>Sign-in could not start. Try again.</Trans>
-                </p>
-              ) : null}
-            </div>
-          )}
-        </div>
+        {account.provider === "google" ? (
+          <div className="space-y-2">
+            <GoogleAccess account={account} />
+            {reconnectError}
+          </div>
+        ) : (
+          <div className="space-y-2 text-sm">
+            <p className="font-mono [overflow-wrap:anywhere]">
+              {account.grantedScopes.join(" ") || "-"}
+            </p>
+            {account.missingScopes.length === 0 ? null : (
+              <div className="flex flex-wrap items-center gap-3">
+                <StateIndicator state="attention">
+                  <Plural
+                    value={account.missingScopes.length}
+                    one="# missing scope"
+                    other="# missing scopes"
+                  />
+                </StateIndicator>
+                <span className="font-mono [overflow-wrap:anywhere]">
+                  {missing}
+                </span>
+                {isOwner ? reconnectButton : null}
+                {reconnectError}
+              </div>
+            )}
+          </div>
+        )}
       </Section>
     </>
   );

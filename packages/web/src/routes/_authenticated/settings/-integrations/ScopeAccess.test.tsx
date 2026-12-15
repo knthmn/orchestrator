@@ -163,6 +163,8 @@ describe("Scope access", () => {
     const account = {
       appId: "00000000-0000-4000-8000-0000000000a1",
       appName: "Fake Provider",
+      provider: "generic" as const,
+      requestedScopes: [],
       accountLabel: "ann@example.test",
       verified: true,
       revokes: true,

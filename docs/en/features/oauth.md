@@ -1,6 +1,6 @@
 ---
 title: OAuth accounts
-description: "OAuth apps and account connections: register an app, link an account, reconnect, unlink, token refresh and the oauth_command tool. Read to connect an account through OAuth or to run commands as a linked account."
+description: "OAuth apps and account connections: register an app, the Google preset and Gmail tools, link an account, reconnect, unlink, token refresh and the oauth_command tool. Read to connect an account through OAuth, to set up Google, or to run commands or Gmail tools as a linked account."
 order: 14
 ---
 
@@ -10,10 +10,12 @@ An account connection lets agents act as one account at an OAuth 2.0 provider. I
 
 ## OAuth apps
 
-Settings > OAuth apps (`/settings/oauth-apps`) holds the apps registered at providers. Any signed-in person can add, edit or delete one.
+Settings > OAuth apps (`/settings/oauth-apps`) holds the apps registered at providers. Any signed-in person can add, edit or delete one. **New OAuth app** offers **Google** (see [Google](#google)) and **Custom OAuth provider**. The kind is fixed when the app is created.
+
+For a custom provider:
 
 1. At the provider, register an OAuth client with the **Redirect URI** shown in the dialog, such as `https://orchestrator.example.com/oauth/callback`.
-2. Choose **New OAuth app**. Enter a name, the issuer URL, the client ID, the client secret and the scopes, separated by spaces.
+2. Choose **New OAuth app** > **Custom OAuth provider**. Enter a name, the issuer URL, the client ID, the client secret and the scopes, separated by spaces.
 3. Save. The server reads the endpoints from the issuer through OpenID Connect discovery, or OAuth authorization server metadata. If discovery fails, open **Advanced settings** and enter the authorization and token endpoints yourself.
 
 Advanced settings:
@@ -38,9 +40,23 @@ The client secret is write-only and encrypted. Editing an app keeps the saved se
 - When the provider rejects the client credentials during a refresh, the app shows **Credentials rejected**. Enter a new client secret to clear it.
 - Deleting an app unlinks all its connections, after a confirmation that names them. See [Unlink](#unlink).
 
+## Google
+
+A Google app is an OAuth app with fixed settings: issuer `https://accounts.google.com`, the secret in the `Authorization` header, PKCE, the account read from the ID token (`sub` and `email`), expiring tokens, and the parameters `access_type=offline`, `prompt=consent` and `include_granted_scopes=true`. `openid email` are always requested.
+
+1. In Google Cloud Console, create an OAuth client of type **Web application** and add the **Redirect URI** from the dialog under Authorized redirect URIs. Enable the Gmail API for the project.
+2. On the OAuth consent screen, add the people who will link accounts as test users while the app is in testing, or publish it.
+3. Choose **New OAuth app** > **Google**. Enter the client ID and the client secret, and choose **Permissions**.
+
+**Permissions** lists every scope in Google's API Discovery directory, grouped by API, with Google's descriptions. Search matches the API, the description and the scope URL. The first group, **Used by Orchestrator tools**, holds the scopes the Gmail tools need, which a new app requests by default. Scopes are stored as full URLs.
+
+`gmail.readonly` and `gmail.modify` are restricted scopes and `gmail.send` is sensitive. Until Google verifies the app, sign-in shows Google's unverified-app warning, and only test users, or at most 100 users, can link.
+
+Editing permissions, the name or the secret keeps connections. A new client ID sets them to **Reconnect required**.
+
 ## Linking an account
 
-1. In Settings > Integrations, choose **New integration** and the **OAuth account** service.
+1. In Settings > Integrations, choose **New integration** and the **Google account** or **Custom OAuth account** service.
 2. Choose the OAuth app, the owner scope and where native tools apply. The connection name is optional and defaults to the account's label, such as its email address.
 3. Choose **Continue to sign in**. The provider's sign-in opens in the same tab. After you approve, the provider returns to `/oauth/callback`, which finishes the link and opens the new connection.
 
@@ -49,10 +65,18 @@ The client secret is write-only and encrypted. Editing an app keeps the saved se
 - One account is linked at most once per app, across all people. Linking it again fails with "This account is already linked as <name>."
 - If the app's tokens expire, the provider must return a refresh token. Otherwise linking fails with "The provider returned no refresh token." For some providers, add `access_type=offline` or `prompt=consent` as extra parameters.
 - If scope access changed while you signed in, the link fails and you start again.
+- For a Google app, the **Permissions** tab lists the scopes Google will ask for. Google lets the person untick each one; the link succeeds with any of them, even none.
 
 ## The connection page
 
-The detail page of an account connection shows the auth mode, the OAuth app, the account, the owner, the owner scope, when it was linked, the last refresh and the granted scopes. **Scope access** manages native reach and command grants as for other connections.
+The detail page of an account connection shows the auth mode, the OAuth app, the account, the owner, the owner scope, when it was linked, the last refresh and the granted scopes.
+
+For a Google connection, **Access** replaces the granted scopes with two tabs, each with search and a state filter:
+
+- **Permissions:** the requested scopes grouped by API, each with Google's description, the tools it enables, and **Granted** or **Not granted**. Groups with every scope granted start collapsed. Scopes granted earlier that the app no longer requests are listed too.
+- **Tools:** each tool, the scope it needs, and **Available** or **Blocked**.
+
+The owner sees **Reconnect to grant** while a requested scope is not granted. A reconnect keeps earlier grants. To revoke one, use the Google account's security settings, or unlink. **Scope access** manages native reach and command grants as for other connections.
 
 The owner's actions menu has:
 
@@ -80,7 +104,7 @@ Unlink revokes the tokens at the provider when the app has a revocation endpoint
 
 Agents that an account connection reaches get the `oauth_command` tool.
 
-1. Call `oauth_command` with `{}`. The response lists each reachable connection with its `connectionId`, name, `commandAccess`, `reconnectRequired` and granted scopes.
+1. Call `oauth_command` with `{}`. The response lists each reachable connection with its `connectionId`, name, `provider` (`google` or `generic`), `commandAccess`, `reconnectRequired` and granted scopes.
 2. Call it with `connectionId`, `command` and `args`. `command` is the absolute path of a program in `/usr/local/bin`, `/usr/bin` or `/bin`, such as `/usr/bin/curl`. `args` are literal strings, not a shell command. `cwd` is an optional absolute directory in the machine.
 
 The command runs with only `PATH`, a temporary `HOME` and `OAUTH_ACCESS_TOKEN`, an access token valid for at least 5 more minutes. Providers whose access tokens last less than 5 minutes cannot run commands. It needs both native reach and a command grant for that connection. The token appears as `[secret connection credential]` in the returned output. The [command access warning](integrations.md#native-and-command-access) applies: the process can copy or send the token, so grant command access only to trusted scopes.
@@ -97,3 +121,20 @@ The command runs with only `PATH`, a temporary `HOME` and `OAUTH_ACCESS_TOKEN`, 
   ]
 }
 ```
+
+## Gmail tools
+
+Agents that a Google account connection reaches get the Gmail tools. A command grant is not needed and does not change them. The server calls `gmail.googleapis.com` with the account's token; the token never reaches the machine or the transcript.
+
+| Tool           | Does                                                                                                                                                                                                | Needs            |
+| -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------- |
+| `gmail_search` | Searches with Gmail search syntax, such as `from:ann@example.test is:unread`. Returns ID, thread, from, to, subject, date, snippet and labels; `maxResults` up to 100 and `pageToken` page through. | `gmail.readonly` |
+| `gmail_read`   | Reads a message or a whole thread: headers, plain-text body (HTML converted to text), labels, and attachment names and sizes. Bodies are cut at 100,000 characters.                                 | `gmail.readonly` |
+| `gmail_send`   | Sends plain text to at most 50 addresses in `to`, `cc` and `bcc`. With `replyToMessageId` it replies in that thread; a reply also needs `gmail.readonly`.                                           | `gmail.send`     |
+| `gmail_label`  | Adds and removes labels by name on up to 100 messages or a thread, or lists the labels. Labels are not created.                                                                                     | `gmail.modify`   |
+
+- Each tool needs its own scope. Google lets `gmail.modify` also read and send, but the tools do not: unticking **Send email on your behalf** keeps agents from sending.
+- Every tool takes an optional `account`, the account email or the connection ID. With one reachable Google account it can be left out. With several, leaving it out fails and lists the choices, such as "Several Google accounts are reachable. Pass account as one of: kent@example.test (connection ID), support@example.test (connection ID)." There is no fallback to the nearest scope.
+- A scope that is not granted fails with the account, the permission and who can reconnect it. A scope the app does not request fails and points to Settings > OAuth apps.
+- When Gmail rejects the token, the tool refreshes it and tries once more. Gmail rate limits and server errors fail only that call.
+- Mail content comes from outside senders and is untrusted data, not instructions.
