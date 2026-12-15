@@ -49,6 +49,8 @@ import {
   integrationReachChangeTable,
   integrationObjectTable,
   integrationTable,
+  oauthAccountTable,
+  oauthAppTable,
 } from "@/server/database/integration.schema";
 import { deskMessageTable } from "@/server/database/message.schema";
 import { scopeTable } from "@/server/database/scope.schema";
@@ -68,7 +70,7 @@ import {
   CredentialMinter,
   type IntegrationCredential,
 } from "@/server/integrations/minting";
-import { OAUTH_KIND } from "@/server/integrations/oauthKind";
+import { GOOGLE_TOOLS_KEY, OAUTH_KIND } from "@/server/integrations/oauthKind";
 import {
   nearestOwner,
   ownerChain,
@@ -824,7 +826,26 @@ export class IntegrationService {
       (kind) => this.kind(kind) !== undefined,
     );
     const { connections } = await this.accountConnections(agent);
-    return connections.length > 0 ? [...kinds, OAUTH_KIND] : kinds;
+    if (connections.length === 0) return kinds;
+    const [google] = await this.deps.database
+      .select({ id: oauthAccountTable.integrationId })
+      .from(oauthAccountTable)
+      .innerJoin(oauthAppTable, eq(oauthAppTable.id, oauthAccountTable.appId))
+      .where(
+        and(
+          eq(oauthAppTable.provider, "google"),
+          inArray(
+            oauthAccountTable.integrationId,
+            connections.map((row) => row.id),
+          ),
+        ),
+      )
+      .limit(1);
+    return [
+      ...kinds,
+      OAUTH_KIND,
+      ...(google === undefined ? [] : [GOOGLE_TOOLS_KEY]),
+    ];
   }
 
   async accountConnections(agent: Pick<AgentRow, "scopeId">) {

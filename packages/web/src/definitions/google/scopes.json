@@ -1,0 +1,2492 @@
+[
+  {
+    "scope": "https://www.googleapis.com/auth/cloud-platform",
+    "api": "Access Context Manager",
+    "description": "See, edit, configure, and delete your Google Cloud data and see the email address for your Google Account"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/adexchange.buyer",
+    "api": "Ad Exchange Buyer API II",
+    "description": "Manage your Ad Exchange buyer account configuration"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/maps-platform.addressvalidation",
+    "api": "Address Validation",
+    "description": "Private Service: https://www.googleapis.com/auth/maps-platform.addressvalidation"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/admin.reports.audit.readonly",
+    "api": "Admin SDK",
+    "description": "View audit reports for your Google Workspace domain"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/admin.reports.usage.readonly",
+    "api": "Admin SDK",
+    "description": "View usage reports for your Google Workspace domain"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/admob.readonly",
+    "api": "AdMob",
+    "description": "See your AdMob data"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/admob.report",
+    "api": "AdMob",
+    "description": "See your AdMob data"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/adsense",
+    "api": "AdSense Management",
+    "description": "View and manage your AdSense data"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/adsense.readonly",
+    "api": "AdSense Management",
+    "description": "View your AdSense data"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/agencies-and-brands",
+    "api": "Agencies and Brands",
+    "description": "View, create, edit, and delete data entities in your Agency account"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/aiplatform",
+    "api": "Agent Platform",
+    "description": "See, edit, configure, and delete your Google Cloud Vertex AI data and see the email address for your Google Account"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/agentregistry.read-only",
+    "api": "Agent Registry",
+    "description": "See your Google Cloud Agent Registry data and the email address of your Google Account"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/agentregistry.read-write",
+    "api": "Agent Registry",
+    "description": "See, edit, configure, and delete your Google Cloud Agent Registry data and see the email address for your Google Account"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/androidmanagement",
+    "api": "Android Management",
+    "description": "Manage Android devices and apps for your customers"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/apigateway",
+    "api": "API Gateway",
+    "description": "See, edit, configure, and delete your Google Cloud API Gateway data and see the email address for your Google Account"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/apigateway.readonly",
+    "api": "API Gateway",
+    "description": "See your Google Cloud API Gateway data and the email address of your Google Account"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/apihub.readonly",
+    "api": "API hub",
+    "description": "See your Google Cloud API hub data and the email address of your Google Account"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/apihub.readwrite",
+    "api": "API hub",
+    "description": "See, edit, configure, and delete your Google Cloud API hub data and see the email address for your Google Account"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/apikeys",
+    "api": "API Keys",
+    "description": "See, edit, configure, and delete your Google Cloud API Keys data and see the email address for your Google Account"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/apikeys.readonly",
+    "api": "API Keys",
+    "description": "See your Google Cloud API Keys data and the email address of your Google Account"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/appengine.admin",
+    "api": "App Engine Admin",
+    "description": "View and manage your applications deployed on Google App Engine"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/saasservicemgmt.read-write",
+    "api": "App Lifecycle Manager",
+    "description": "See, edit, configure, and delete your Google Cloud App Lifecycle Management data and see the email address for your Google Account"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/saasservicemgmt.readonly",
+    "api": "App Lifecycle Manager",
+    "description": "See your Google Cloud App Lifecycle Management data and the email address of your Google Account"
+  },
+  {
+    "scope": "https://www.google.com/calendar/feeds",
+    "api": "Apps Script",
+    "description": "See, edit, share, and permanently delete all the calendars you can access using Google Calendar"
+  },
+  {
+    "scope": "https://www.google.com/m8/feeds",
+    "api": "Apps Script",
+    "description": "See, edit, download, and permanently delete your contacts"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/admin.directory.group",
+    "api": "Apps Script",
+    "description": "View and manage the provisioning of groups on your domain"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/admin.directory.user",
+    "api": "Apps Script",
+    "description": "View and manage the provisioning of users on your domain"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/forms",
+    "api": "Apps Script",
+    "description": "View and manage your forms in Google Drive"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/forms.currentonly",
+    "api": "Apps Script",
+    "description": "View and manage forms that this application has been installed in"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/groups",
+    "api": "Apps Script",
+    "description": "View and manage your Google Groups"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/script.deployments",
+    "api": "Apps Script",
+    "description": "Create and update Google Apps Script deployments"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/script.deployments.readonly",
+    "api": "Apps Script",
+    "description": "View Google Apps Script deployments"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/script.metrics",
+    "api": "Apps Script",
+    "description": "View Google Apps Script project's metrics"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/script.processes",
+    "api": "Apps Script",
+    "description": "View Google Apps Script processes"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/script.projects",
+    "api": "Apps Script",
+    "description": "Create and update Google Apps Script projects"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/script.projects.readonly",
+    "api": "Apps Script",
+    "description": "View Google Apps Script projects"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/cloud-platform.read-only",
+    "api": "Artifact Registry",
+    "description": "View your data across Google Cloud services and see the email address of your Google Account"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/assuredworkloads",
+    "api": "Assured Workloads",
+    "description": "See, edit, configure, and delete your Google Cloud Assured Workloads data and see the email address for your Google Account"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/assuredworkloads.readonly",
+    "api": "Assured Workloads",
+    "description": "See your Google Cloud Assured Workloads data and the email address of your Google Account"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/cloud-auditmanager",
+    "api": "Audit Manager",
+    "description": "See, edit, configure, and delete your Google Cloud Auditmanager data and see the email address for your Google Account"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/authorized-buyers-marketplace",
+    "api": "Authorized Buyers Marketplace",
+    "description": "See, create, edit, and delete your Authorized Buyers Marketplace entities"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/cloud-backupdr",
+    "api": "Backup and DR Service",
+    "description": "See, edit, configure, and delete your Google Cloud Backup and DR data and see the email address for your Google Account"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/bigquery",
+    "api": "BigQuery",
+    "description": "View and manage your data in Google BigQuery and see the email address for your Google Account"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/bigquery.insertdata",
+    "api": "BigQuery",
+    "description": "Insert data into Google BigQuery"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/blogger",
+    "api": "Blogger",
+    "description": "Manage your Blogger account"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/blogger.readonly",
+    "api": "Blogger",
+    "description": "View your Blogger account"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/books",
+    "api": "Books",
+    "description": "Manage your books"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/ddmconversions",
+    "api": "Campaign Manager 360",
+    "description": "Manage DoubleClick Digital Marketing conversions"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/dfareporting",
+    "api": "Campaign Manager 360",
+    "description": "View and manage DoubleClick for Advertisers reports"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/dfatrafficking",
+    "api": "Campaign Manager 360",
+    "description": "View and manage your DoubleClick Campaign Manager's (DCM) display ad campaigns"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/chrome.management.appdetails.readonly",
+    "api": "Chrome Management",
+    "description": "See detailed information about apps installed on Chrome browsers and devices managed by your organization"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/chrome.management.browsers",
+    "api": "Chrome Management",
+    "description": "See, edit, delete, and take other necessary actions on Chrome browsers managed by your organization"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/chrome.management.browsers.readonly",
+    "api": "Chrome Management",
+    "description": "See Chrome browsers managed by your organization"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/chrome.management.enrollmenttokens",
+    "api": "Chrome Management",
+    "description": "See, edit, revoke, and take other necessary actions on Chrome enrollment tokens managed by your organization"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/chrome.management.enrollmenttokens.readonly",
+    "api": "Chrome Management",
+    "description": "See Chrome enrollment tokens managed by your organization"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/chrome.management.profiles",
+    "api": "Chrome Management",
+    "description": "See, edit, delete, and take other necessary actions on Chrome browser profiles managed by your organization"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/chrome.management.profiles.readonly",
+    "api": "Chrome Management",
+    "description": "See Chrome browser profiles managed by your organization"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/chrome.management.reports.readonly",
+    "api": "Chrome Management",
+    "description": "See reports about devices and Chrome browsers managed within your organization"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/chrome.management.securityinsights",
+    "api": "Chrome Management",
+    "description": "Turn Chrome Security Insights on and off and view the data it generates"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/chrome.management.securityinsights.readonly",
+    "api": "Chrome Management",
+    "description": "See Chrome Security Insights reports"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/chrome.management.telemetry.readonly",
+    "api": "Chrome Management",
+    "description": "See basic device and telemetry information collected from ChromeOS devices or users managed within your organization"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/chrome.management.policy",
+    "api": "Chrome Policy",
+    "description": "See, edit, create or delete policies applied to ChromeOS and Chrome Browsers managed within your organization"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/chrome.management.policy.readonly",
+    "api": "Chrome Policy",
+    "description": "See policies applied to ChromeOS and Chrome Browsers managed within your organization"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/verifiedaccess",
+    "api": "Chrome Verified Access",
+    "description": "Verify your enterprise credentials"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/chromewebstore",
+    "api": "Chrome Web Store",
+    "description": "See, edit, update, or publish your Chrome Web Store extensions, themes, apps, and licences you have access to"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/chromewebstore.readonly",
+    "api": "Chrome Web Store",
+    "description": "See and download your Chrome Web Store extensions and apps, and see licenses you have access to"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/cloudasset",
+    "api": "Cloud Asset",
+    "description": "See, edit, configure, and delete your Google Cloud Asset data and see the email address for your Google Account"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/bigtable.admin",
+    "api": "Cloud Bigtable Admin",
+    "description": "Administer your Cloud Bigtable tables and clusters"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/bigtable.admin.cluster",
+    "api": "Cloud Bigtable Admin",
+    "description": "Administer your Cloud Bigtable clusters"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/bigtable.admin.instance",
+    "api": "Cloud Bigtable Admin",
+    "description": "Administer your Cloud Bigtable clusters"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/bigtable.admin.table",
+    "api": "Cloud Bigtable Admin",
+    "description": "Administer your Cloud Bigtable tables"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/cloud-bigtable.admin",
+    "api": "Cloud Bigtable Admin",
+    "description": "Administer your Cloud Bigtable tables and clusters"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/cloud-bigtable.admin.cluster",
+    "api": "Cloud Bigtable Admin",
+    "description": "Administer your Cloud Bigtable clusters"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/cloud-bigtable.admin.table",
+    "api": "Cloud Bigtable Admin",
+    "description": "Administer your Cloud Bigtable tables"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/cloud-billing.readonly",
+    "api": "Cloud Billing",
+    "description": "View your Google Cloud Platform billing accounts"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/cloud-billing",
+    "api": "Cloud Billing Budget",
+    "description": "View and manage your Google Cloud Platform billing accounts"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/apps.order",
+    "api": "Cloud Channel",
+    "description": "Manage users on your domain"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/apps.reports.usage.readonly",
+    "api": "Cloud Channel",
+    "description": "View usage reports for your Google Workspace domain"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/cloudcomposer",
+    "api": "Cloud Composer",
+    "description": "See, edit, configure, and delete your Google Cloud Composer data and see the email address for your Google Account"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/cloudcomposer.readonly",
+    "api": "Cloud Composer",
+    "description": "See your Google Cloud Composer data and the email address of your Google Account"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/dataplex.read-write",
+    "api": "Cloud Dataplex",
+    "description": "See, edit, configure, and delete your Google Cloud Dataplex data and see the email address for your Google Account"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/dataplex.readonly",
+    "api": "Cloud Dataplex",
+    "description": "See your Google Cloud Dataplex data and the email address of your Google Account"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/dataproc",
+    "api": "Cloud Dataproc",
+    "description": "See, edit, configure, and delete your Google Cloud Dataproc data and see the email address for your Google Account"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/dataproc.read-only",
+    "api": "Cloud Dataproc",
+    "description": "See your Google Cloud Dataproc data and the email address of your Google Account"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/datastore",
+    "api": "Cloud Datastore",
+    "description": "View and manage your Google Cloud Datastore data"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/ndev.cloudman",
+    "api": "Cloud Deployment Manager V2",
+    "description": "View and manage your Google Cloud Platform management resources and deployment status information"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/ndev.cloudman.readonly",
+    "api": "Cloud Deployment Manager V2",
+    "description": "View your Google Cloud Platform management resources and deployment status information"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/ndev.clouddns.readonly",
+    "api": "Cloud DNS",
+    "description": "View your DNS records hosted by Google Cloud DNS"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/ndev.clouddns.readwrite",
+    "api": "Cloud DNS",
+    "description": "View and manage your DNS records hosted by Google Cloud DNS"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/cloud-healthcare",
+    "api": "Cloud Healthcare",
+    "description": "Read, write and manage healthcare data"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/cloud-identity.allowlisteddomains",
+    "api": "Cloud Identity",
+    "description": "See and edit allowlisted domains in your Cloud Identity Organization"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/cloud-identity.allowlisteddomains.readonly",
+    "api": "Cloud Identity",
+    "description": "See allowlisted domains in your Cloud Identity Organization"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/cloud-identity.devices",
+    "api": "Cloud Identity",
+    "description": "Private Service: https://www.googleapis.com/auth/cloud-identity.devices"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/cloud-identity.devices.lookup",
+    "api": "Cloud Identity",
+    "description": "See your device details"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/cloud-identity.devices.readonly",
+    "api": "Cloud Identity",
+    "description": "Private Service: https://www.googleapis.com/auth/cloud-identity.devices.readonly"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/cloud-identity.groups",
+    "api": "Cloud Identity",
+    "description": "See, change, create, and delete any of the Cloud Identity Groups that you can access, including the members of each group"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/cloud-identity.groups.readonly",
+    "api": "Cloud Identity",
+    "description": "See any Cloud Identity Groups that you can access, including group members and their emails"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/cloud-identity.inboundsso",
+    "api": "Cloud Identity",
+    "description": "See and edit all of the Inbound SSO profiles and their assignments to any Org Units or Google Groups in your Cloud Identity Organization"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/cloud-identity.inboundsso.readonly",
+    "api": "Cloud Identity",
+    "description": "See all of the Inbound SSO profiles and their assignments to any Org Units or Google Groups in your Cloud Identity Organization"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/cloud-identity.policies",
+    "api": "Cloud Identity",
+    "description": "See and edit policies in your Cloud Identity Organization"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/cloud-identity.policies.readonly",
+    "api": "Cloud Identity",
+    "description": "See policies in your Cloud Identity Organization"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/cloudkms",
+    "api": "Cloud Key Management Service (KMS)",
+    "description": "View and manage your keys and secrets stored in Cloud Key Management Service"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/logging.admin",
+    "api": "Cloud Logging",
+    "description": "Administrate log data for your projects"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/logging.read",
+    "api": "Cloud Logging",
+    "description": "View log data for your projects"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/logging.write",
+    "api": "Cloud Logging",
+    "description": "Submit log data for your projects"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/monitoring",
+    "api": "Cloud Monitoring",
+    "description": "View and write monitoring data for all of your Google and third-party Cloud and API projects"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/monitoring.read",
+    "api": "Cloud Monitoring",
+    "description": "View monitoring data for all of your Google Cloud and third-party projects"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/monitoring.write",
+    "api": "Cloud Monitoring",
+    "description": "Publish metric data to your Google Cloud projects"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/cloud-language",
+    "api": "Cloud Natural Language",
+    "description": "Apply machine learning models to reveal the structure and meaning of text"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/pubsub",
+    "api": "Cloud Pub/Sub",
+    "description": "View and manage Pub/Sub topics and subscriptions"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/run",
+    "api": "Cloud Run Admin",
+    "description": "See, edit, configure, and delete your Google Cloud Run data and see the email address for your Google Account"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/run.readonly",
+    "api": "Cloud Run Admin",
+    "description": "See your Google Cloud Run data and the email address of your Google Account"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/cloudruntimeconfig",
+    "api": "Cloud Runtime Configuration",
+    "description": "Manage your Google Cloud Platform services' runtime configuration"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/cloud_search",
+    "api": "Cloud Search",
+    "description": "Index and serve your organization's data with Cloud Search"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/cloud_search.debug",
+    "api": "Cloud Search",
+    "description": "Index and serve your organization's data with Cloud Search"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/cloud_search.indexing",
+    "api": "Cloud Search",
+    "description": "Index and serve your organization's data with Cloud Search"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/cloud_search.query",
+    "api": "Cloud Search",
+    "description": "Search your organization's data in the Cloud Search index"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/cloud_search.settings",
+    "api": "Cloud Search",
+    "description": "Index and serve your organization's data with Cloud Search"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/cloud_search.settings.indexing",
+    "api": "Cloud Search",
+    "description": "Index and serve your organization's data with Cloud Search"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/cloud_search.settings.query",
+    "api": "Cloud Search",
+    "description": "Index and serve your organization's data with Cloud Search"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/cloud_search.stats",
+    "api": "Cloud Search",
+    "description": "Index and serve your organization's data with Cloud Search"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/cloud_search.stats.indexing",
+    "api": "Cloud Search",
+    "description": "Index and serve your organization's data with Cloud Search"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/spanner.admin",
+    "api": "Cloud Spanner",
+    "description": "Administer your Spanner databases"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/spanner.data",
+    "api": "Cloud Spanner",
+    "description": "See, edit, configure, and delete your Google Cloud Spanner data and see the email address for your Google Account"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/sqlservice.admin",
+    "api": "Cloud SQL Admin",
+    "description": "Manage your Google SQL Service instances"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/devstorage.full_control",
+    "api": "Cloud Storage",
+    "description": "Manage your data and permissions in Google Cloud Storage"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/devstorage.read_only",
+    "api": "Cloud Storage",
+    "description": "View your data in Google Cloud Storage"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/devstorage.read_write",
+    "api": "Cloud Storage",
+    "description": "Manage your data in Google Cloud Storage"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/jobs",
+    "api": "Cloud Talent Solution",
+    "description": "Manage job postings"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/trace.append",
+    "api": "Cloud Trace",
+    "description": "Write Trace data for a project or application"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/cloud-translation",
+    "api": "Cloud Translation",
+    "description": "Translate text from one language to another using Google Translate"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/cloud-vision",
+    "api": "Cloud Vision",
+    "description": "Apply machine learning models to understand and label images"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/colaboratory",
+    "api": "Colab",
+    "description": "Read, write, and delete your Colab resources"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/colaboratory.readonly",
+    "api": "Colab",
+    "description": "Read-only access to your Colab resources"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/compute",
+    "api": "Compute Engine",
+    "description": "View and manage your Google Compute Engine resources"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/compute.readonly",
+    "api": "Compute Engine",
+    "description": "View your Google Compute Engine resources"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/content",
+    "api": "CSS",
+    "description": "Manage your product listings and accounts for Google Shopping"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/curation-partners",
+    "api": "Curation Partners",
+    "description": "See, create, edit, and delete data entities in your Curation account"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/datalineage.read-write",
+    "api": "Data Lineage",
+    "description": "See, edit, configure, and delete your Google Cloud Data Lineage data and see the email address for your Google Account"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/datalineage.readonly",
+    "api": "Data Lineage",
+    "description": "See your Google Cloud Data Lineage data and the email address of your Google Account"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/datamanager",
+    "api": "Data Manager",
+    "description": "See, edit, create, import, or delete your customer data in Google Ads, Google Marketing Platform (Campaign Manager 360, Search Ads 360, Display & Video 360), and Google Analytics"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/datamanager.partnerlink",
+    "api": "Data Manager",
+    "description": "View, create, or delete your partner links in Google Ads, Marketing Platform (Campaign Manager 360, Search Ads 360, Display & Video 360), and Analytics"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/dataportability.alerts.subscriptions",
+    "api": "Data Portability",
+    "description": "Move a copy of the Google Alerts subscriptions you created"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/dataportability.chrome.autofill",
+    "api": "Data Portability",
+    "description": "Move a copy of the information you entered into online forms in Chrome"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/dataportability.chrome.bookmarks",
+    "api": "Data Portability",
+    "description": "Move a copy of pages you bookmarked in Chrome"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/dataportability.chrome.dictionary",
+    "api": "Data Portability",
+    "description": "Move a copy of words you added to Chrome's dictionary"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/dataportability.chrome.extensions",
+    "api": "Data Portability",
+    "description": "Move a copy of extensions you installed from the Chrome Web Store"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/dataportability.chrome.history",
+    "api": "Data Portability",
+    "description": "Move a copy of sites you visited in Chrome"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/dataportability.chrome.reading_list",
+    "api": "Data Portability",
+    "description": "Move a copy of pages you added to your reading list in Chrome"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/dataportability.chrome.settings",
+    "api": "Data Portability",
+    "description": "Move a copy of your settings in Chrome"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/dataportability.discover.follows",
+    "api": "Data Portability",
+    "description": "Move a copy of searches and sites you follow, saved by Discover"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/dataportability.discover.likes",
+    "api": "Data Portability",
+    "description": "Move a copy of links to your liked documents, saved by Discover"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/dataportability.discover.not_interested",
+    "api": "Data Portability",
+    "description": "Move a copy of content you marked as not interested, saved by Discover"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/dataportability.maps.aliased_places",
+    "api": "Data Portability",
+    "description": "Move a copy of the places you labeled on Maps"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/dataportability.maps.commute_routes",
+    "api": "Data Portability",
+    "description": "Move a copy of your pinned trips on Maps"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/dataportability.maps.commute_settings",
+    "api": "Data Portability",
+    "description": "Move a copy of your commute settings on Maps"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/dataportability.maps.ev_profile",
+    "api": "Data Portability",
+    "description": "Move a copy of your electric vehicle profile on Maps"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/dataportability.maps.factual_contributions",
+    "api": "Data Portability",
+    "description": "Move a copy of the corrections you made to places or map information on Maps"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/dataportability.maps.offering_contributions",
+    "api": "Data Portability",
+    "description": "Move a copy of your updates to places on Maps"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/dataportability.maps.photos_videos",
+    "api": "Data Portability",
+    "description": "Move a copy of the photos and videos you posted on Maps"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/dataportability.maps.questions_answers",
+    "api": "Data Portability",
+    "description": "Move a copy of the questions and answers you posted on Maps"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/dataportability.maps.reviews",
+    "api": "Data Portability",
+    "description": "Move a copy of your reviews and posts on Maps"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/dataportability.maps.starred_places",
+    "api": "Data Portability",
+    "description": "Move a copy of your Starred places list on Maps"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/dataportability.maps.vehicle_profile",
+    "api": "Data Portability",
+    "description": "Move a copy of your vehicle profile on Maps"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/dataportability.myactivity.maps",
+    "api": "Data Portability",
+    "description": "Move a copy of your Maps activity"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/dataportability.myactivity.myadcenter",
+    "api": "Data Portability",
+    "description": "Move a copy of your My Ad Center activity"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/dataportability.myactivity.play",
+    "api": "Data Portability",
+    "description": "Move a copy of your Google Play activity"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/dataportability.myactivity.search",
+    "api": "Data Portability",
+    "description": "Move a copy of your Google Search activity"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/dataportability.myactivity.shopping",
+    "api": "Data Portability",
+    "description": "Move a copy of your Shopping activity"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/dataportability.myactivity.youtube",
+    "api": "Data Portability",
+    "description": "Move a copy of your YouTube activity"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/dataportability.mymaps.maps",
+    "api": "Data Portability",
+    "description": "Move a copy of the maps you created in My Maps"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/dataportability.nest.camera_event",
+    "api": "Data Portability",
+    "description": "Copy Nest camera event data"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/dataportability.nest.camera_feature",
+    "api": "Data Portability",
+    "description": "Copy Nest camera feature data"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/dataportability.nest.camera_video",
+    "api": "Data Portability",
+    "description": "Copy Nest camera footage"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/dataportability.nest.store",
+    "api": "Data Portability",
+    "description": "Copy your Nest Store and Nest Renew billing and payment information"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/dataportability.nest.user",
+    "api": "Data Portability",
+    "description": "Copy your Nest user information"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/dataportability.pixel.device_data",
+    "api": "Data Portability",
+    "description": "Usage and diagnostic data from your Pixel devices"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/dataportability.play.devices",
+    "api": "Data Portability",
+    "description": "Move a copy of information about your devices with Google Play Store installed"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/dataportability.play.grouping",
+    "api": "Data Portability",
+    "description": "Move a copy of your Google Play Store Grouping tags created by app developers"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/dataportability.play.installs",
+    "api": "Data Portability",
+    "description": "Move a copy of your Google Play Store app installations"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/dataportability.play.library",
+    "api": "Data Portability",
+    "description": "Move a copy of your Google Play Store downloads, including books, games, and apps"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/dataportability.play.playpoints",
+    "api": "Data Portability",
+    "description": "Move a copy of information about your Google Play Store Points"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/dataportability.play.promotions",
+    "api": "Data Portability",
+    "description": "Move a copy of information about your Google Play Store promotions"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/dataportability.play.purchases",
+    "api": "Data Portability",
+    "description": "Move a copy of your Google Play Store purchases"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/dataportability.play.redemptions",
+    "api": "Data Portability",
+    "description": "Move a copy of your Google Play Store redemption activities"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/dataportability.play.subscriptions",
+    "api": "Data Portability",
+    "description": "Move a copy of your Google Play Store subscriptions"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/dataportability.play.usersettings",
+    "api": "Data Portability",
+    "description": "Move a copy of your Google Play Store user settings and preferences"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/dataportability.saved.collections",
+    "api": "Data Portability",
+    "description": "Move a copy of your saved links, images, places, and collections from your use of Google services"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/dataportability.search_ugc.comments",
+    "api": "Data Portability",
+    "description": "Move a copy of your comments on Google Search"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/dataportability.search_ugc.media.reviews_and_stars",
+    "api": "Data Portability",
+    "description": "Move a copy of your media reviews on Google Search"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/dataportability.search_ugc.media.streaming_video_providers",
+    "api": "Data Portability",
+    "description": "Move a copy of your self-reported video streaming provider preferences from Google Search and Google TV"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/dataportability.search_ugc.media.thumbs",
+    "api": "Data Portability",
+    "description": "Move a copy of your indicated thumbs up and thumbs down on media in Google Search and Google TV"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/dataportability.search_ugc.media.watched",
+    "api": "Data Portability",
+    "description": "Move a copy of information about the movies and TV shows you marked as watched on Google Search and Google TV"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/dataportability.searchnotifications.settings",
+    "api": "Data Portability",
+    "description": "Move a copy of your notification settings on the Google Search app"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/dataportability.searchnotifications.subscriptions",
+    "api": "Data Portability",
+    "description": "Move a copy of your notification subscriptions on Google Search app"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/dataportability.shopping.addresses",
+    "api": "Data Portability",
+    "description": "Move a copy of your shipping information on Shopping"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/dataportability.shopping.reviews",
+    "api": "Data Portability",
+    "description": "Move a copy of reviews you wrote about products or online stores on Google Search"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/dataportability.streetview.imagery",
+    "api": "Data Portability",
+    "description": "Move a copy of the images and videos you uploaded to Street View"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/dataportability.youtube.channel",
+    "api": "Data Portability",
+    "description": "Move a copy of information about your YouTube channel"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/dataportability.youtube.clips",
+    "api": "Data Portability",
+    "description": "Move a copy of your YouTube clips metadata"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/dataportability.youtube.comments",
+    "api": "Data Portability",
+    "description": "Move a copy of your YouTube comments"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/dataportability.youtube.conversations",
+    "api": "Data Portability",
+    "description": "Move a copy of all your YouTube messages"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/dataportability.youtube.live_chat",
+    "api": "Data Portability",
+    "description": "Move a copy of your YouTube messages in live chat"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/dataportability.youtube.music",
+    "api": "Data Portability",
+    "description": "Move a copy of your uploaded YouTube music tracks and your YouTube music library"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/dataportability.youtube.playable",
+    "api": "Data Portability",
+    "description": "Move a copy of your YouTube playables saved game progress files"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/dataportability.youtube.posts",
+    "api": "Data Portability",
+    "description": "Move a copy of your YouTube posts"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/dataportability.youtube.private_playlists",
+    "api": "Data Portability",
+    "description": "Move a copy of your YouTube private playlists"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/dataportability.youtube.private_videos",
+    "api": "Data Portability",
+    "description": "Move a copy of your private YouTube videos and information about them"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/dataportability.youtube.public_playlists",
+    "api": "Data Portability",
+    "description": "Move a copy of your public YouTube playlists"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/dataportability.youtube.public_videos",
+    "api": "Data Portability",
+    "description": "Move a copy of your public YouTube videos and information about them"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/dataportability.youtube.shopping",
+    "api": "Data Portability",
+    "description": "Move a copy of your YouTube shopping wishlists, and wishlist items"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/dataportability.youtube.subscriptions",
+    "api": "Data Portability",
+    "description": "Move a copy of your YouTube channel subscriptions, even if they're private"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/dataportability.youtube.unlisted_playlists",
+    "api": "Data Portability",
+    "description": "Move a copy of your unlisted YouTube playlists"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/dataportability.youtube.unlisted_videos",
+    "api": "Data Portability",
+    "description": "Move a copy of your unlisted YouTube videos and information about them"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/developerconnect.read-only",
+    "api": "Developer Connect",
+    "description": "See your Google Cloud Developer Connect data and the email address of your Google Account"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/developerconnect.read-write",
+    "api": "Developer Connect",
+    "description": "See, edit, configure, and delete your Google Cloud Developer Connect data and see the email address for your Google Account"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/developer-device-platform",
+    "api": "Device Run",
+    "description": "See, edit, configure, and delete your Google Cloud Developer Device Platform data and see the email address for your Google Account"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/developer-device-platform.readonly",
+    "api": "Device Run",
+    "description": "See your Google Cloud Developer Device Platform data and the email address of your Google Account"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/dialogflow",
+    "api": "Dialogflow",
+    "description": "View, manage and query your Dialogflow agents"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/discoveryengine.assist.readwrite",
+    "api": "Discovery Engine",
+    "description": "View your Agentspace chat history, including uploaded files and generated reports and visualizations, and interact with the Agentspace assistant on your behalf. Also view the artifacts you access through NotebookLM Enterprise"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/discoveryengine.readwrite",
+    "api": "Discovery Engine",
+    "description": "View, edit, create, and delete all your data associated with any Discovery Engine API product, such as Agentspace, Vertex AI Search, or NotebookLM Enterprise, including both end user data and administration or configuration data"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/discoveryengine.serving.readwrite",
+    "api": "Discovery Engine",
+    "description": "Interact with Discovery Engine API products, such as Agentspace, Vertex AI Search, or NotebookLM Enterprise, on your behalf. It will also allow the app to view all data that you have access to when you use or interact with a Discovery Engine API product"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/display-video",
+    "api": "Display & Video 360",
+    "description": "Create, see, edit, and permanently delete your Display & Video 360 entities and reports"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/display-video-mediaplanning",
+    "api": "Display & Video 360",
+    "description": "Create, see, and edit Display & Video 360 Campaign entities and see billing invoices"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/display-video-user-management",
+    "api": "Display & Video 360",
+    "description": "Private Service: https://www.googleapis.com/auth/display-video-user-management"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/doubleclickbidmanager",
+    "api": "DoubleClick Bid Manager",
+    "description": "View and manage your reports in DoubleClick Bid Manager"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/drive",
+    "api": "Drive",
+    "description": "See, edit, create, and delete all of your Google Drive files"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/drive.appdata",
+    "api": "Drive",
+    "description": "See, create, and delete its own configuration data in your Google Drive"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/drive.apps.readonly",
+    "api": "Drive",
+    "description": "View your Google Drive apps"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/drive.file",
+    "api": "Drive",
+    "description": "See, edit, create, and delete only the specific Google Drive files you use with this app"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/drive.meet.readonly",
+    "api": "Drive",
+    "description": "See and download your Google Drive files that were created or edited by Google Meet"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/drive.metadata",
+    "api": "Drive",
+    "description": "View and manage metadata of files in your Google Drive"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/drive.metadata.readonly",
+    "api": "Drive",
+    "description": "See information about your Google Drive files"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/drive.photos.readonly",
+    "api": "Drive",
+    "description": "View the photos, videos and albums in your Google Photos"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/drive.readonly",
+    "api": "Drive",
+    "description": "See and download all your Google Drive files"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/drive.scripts",
+    "api": "Drive",
+    "description": "Modify your Google Apps Script scripts' behavior"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/drive.activity",
+    "api": "Drive Activity",
+    "description": "View and add to the activity record of files in your Google Drive"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/drive.activity.readonly",
+    "api": "Drive Activity",
+    "description": "View the activity record of files in your Google Drive"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/drive.admin.labels",
+    "api": "Drive Labels",
+    "description": "See, edit, create, and delete all Google Drive labels in your organization, and see your organization's label-related admin policies"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/drive.admin.labels.readonly",
+    "api": "Drive Labels",
+    "description": "See all Google Drive labels and label-related admin policies in your organization"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/drive.labels",
+    "api": "Drive Labels",
+    "description": "See, edit, create, and delete your Google Drive labels"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/drive.labels.readonly",
+    "api": "Drive Labels",
+    "description": "See your Google Drive labels"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/apps.licensing",
+    "api": "Enterprise License Manager",
+    "description": "View and manage Google Workspace licenses for your domain"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/factchecktools",
+    "api": "Fact Check Tools",
+    "description": "Read, create, update, and delete your ClaimReview data"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/firebase.messaging",
+    "api": "Firebase Cloud Messaging",
+    "description": "Send messages and manage messaging subscriptions for your Firebase applications"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/firebase",
+    "api": "Firebase Management",
+    "description": "View and administer all your Firebase data and settings"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/firebase.readonly",
+    "api": "Firebase Management",
+    "description": "View all your Firebase data and settings"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/fitness.activity.read",
+    "api": "Fitness",
+    "description": "Use Google Fit to see and store your physical activity data"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/fitness.activity.write",
+    "api": "Fitness",
+    "description": "Add to your Google Fit physical activity data"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/fitness.blood_glucose.read",
+    "api": "Fitness",
+    "description": "See info about your blood glucose in Google Fit. I consent to Google sharing my blood glucose information with this app"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/fitness.blood_glucose.write",
+    "api": "Fitness",
+    "description": "Add info about your blood glucose to Google Fit. I consent to Google using my blood glucose information with this app"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/fitness.blood_pressure.read",
+    "api": "Fitness",
+    "description": "See info about your blood pressure in Google Fit. I consent to Google sharing my blood pressure information with this app"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/fitness.blood_pressure.write",
+    "api": "Fitness",
+    "description": "Add info about your blood pressure in Google Fit. I consent to Google using my blood pressure information with this app"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/fitness.body_temperature.read",
+    "api": "Fitness",
+    "description": "See info about your body temperature in Google Fit. I consent to Google sharing my body temperature information with this app"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/fitness.body_temperature.write",
+    "api": "Fitness",
+    "description": "Add to info about your body temperature in Google Fit. I consent to Google using my body temperature information with this app"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/fitness.body.read",
+    "api": "Fitness",
+    "description": "See info about your body measurements in Google Fit"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/fitness.body.write",
+    "api": "Fitness",
+    "description": "Add info about your body measurements to Google Fit"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/fitness.heart_rate.read",
+    "api": "Fitness",
+    "description": "See your heart rate data in Google Fit. I consent to Google sharing my heart rate information with this app"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/fitness.heart_rate.write",
+    "api": "Fitness",
+    "description": "Add to your heart rate data in Google Fit. I consent to Google using my heart rate information with this app"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/fitness.location.read",
+    "api": "Fitness",
+    "description": "See your Google Fit speed and distance data"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/fitness.location.write",
+    "api": "Fitness",
+    "description": "Add to your Google Fit location data"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/fitness.nutrition.read",
+    "api": "Fitness",
+    "description": "See info about your nutrition in Google Fit"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/fitness.nutrition.write",
+    "api": "Fitness",
+    "description": "Add to info about your nutrition in Google Fit"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/fitness.oxygen_saturation.read",
+    "api": "Fitness",
+    "description": "See info about your oxygen saturation in Google Fit. I consent to Google sharing my oxygen saturation information with this app"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/fitness.oxygen_saturation.write",
+    "api": "Fitness",
+    "description": "Add info about your oxygen saturation in Google Fit. I consent to Google using my oxygen saturation information with this app"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/fitness.reproductive_health.read",
+    "api": "Fitness",
+    "description": "See info about your reproductive health in Google Fit. I consent to Google sharing my reproductive health information with this app"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/fitness.reproductive_health.write",
+    "api": "Fitness",
+    "description": "Add info about your reproductive health in Google Fit. I consent to Google using my reproductive health information with this app"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/fitness.sleep.read",
+    "api": "Fitness",
+    "description": "See your sleep data in Google Fit. I consent to Google sharing my sleep information with this app"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/fitness.sleep.write",
+    "api": "Fitness",
+    "description": "Add to your sleep data in Google Fit. I consent to Google using my sleep information with this app"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/ces",
+    "api": "Gemini Enterprise for Customer Experience",
+    "description": "Create, update, delete, and manage your Next Gen Agents"
+  },
+  {
+    "scope": "https://mail.google.com/",
+    "api": "Gmail",
+    "description": "Read, compose, send, and permanently delete all your email from Gmail"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/gmail.addons.current.action.compose",
+    "api": "Gmail",
+    "description": "Manage drafts and send emails when you interact with the add-on"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/gmail.addons.current.message.action",
+    "api": "Gmail",
+    "description": "View your email messages when you interact with the add-on"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/gmail.addons.current.message.metadata",
+    "api": "Gmail",
+    "description": "View your email message metadata when the add-on is running"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/gmail.addons.current.message.readonly",
+    "api": "Gmail",
+    "description": "View your email messages when the add-on is running"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/gmail.compose",
+    "api": "Gmail",
+    "description": "Manage drafts and send emails"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/gmail.drafts",
+    "api": "Gmail",
+    "description": "Read, compose, send, update, and permanently delete your draft emails"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/gmail.drafts.create",
+    "api": "Gmail",
+    "description": "Compose new draft emails"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/gmail.drafts.readonly",
+    "api": "Gmail",
+    "description": "Read your draft emails"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/gmail.insert",
+    "api": "Gmail",
+    "description": "Add emails into your Gmail mailbox"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/gmail.labels",
+    "api": "Gmail",
+    "description": "See and edit your email labels"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/gmail.labels.create",
+    "api": "Gmail",
+    "description": "Create new email labels"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/gmail.labels.readonly",
+    "api": "Gmail",
+    "description": "Read your email labels"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/gmail.messages",
+    "api": "Gmail",
+    "description": "Read, update, and permanently delete all your emails"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/gmail.messages.delete",
+    "api": "Gmail",
+    "description": "Permanently delete all your emails"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/gmail.messages.modify",
+    "api": "Gmail",
+    "description": "Update but not delete your emails"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/gmail.messages.readonly",
+    "api": "Gmail",
+    "description": "Read your emails"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/gmail.metadata",
+    "api": "Gmail",
+    "description": "View your email message metadata such as labels and headers, but not the email body"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/gmail.modify",
+    "api": "Gmail",
+    "description": "Read, compose, and send emails from your Gmail account"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/gmail.readonly",
+    "api": "Gmail",
+    "description": "View your email messages and settings"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/gmail.send",
+    "api": "Gmail",
+    "description": "Send email on your behalf"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/gmail.send.self",
+    "api": "Gmail",
+    "description": "Send email to yourself"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/gmail.settings.basic",
+    "api": "Gmail",
+    "description": "See, edit, create, or change your email settings and filters in Gmail"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/gmail.settings.filters",
+    "api": "Gmail",
+    "description": "Read, create, and delete your filters"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/gmail.settings.filters.readonly",
+    "api": "Gmail",
+    "description": "Read your filters"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/gmail.settings.sharing",
+    "api": "Gmail",
+    "description": "Manage your sensitive mail settings, including who can manage your mail"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/postmaster",
+    "api": "Gmail Postmaster Tools",
+    "description": "Get email traffic metrics, manage domains, and manage domain users for the domains you have registered with Postmaster Tools"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/postmaster.domain",
+    "api": "Gmail Postmaster Tools",
+    "description": "View and manage the domains you have registered with Postmaster Tools"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/postmaster.traffic.readonly",
+    "api": "Gmail Postmaster Tools",
+    "description": "Get email traffic metrics for the domains you have registered with Postmaster Tools"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/postmaster.user",
+    "api": "Gmail Postmaster Tools",
+    "description": "View and manage users for the domains you have registered with Postmaster Tools"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/analytics.edit",
+    "api": "Google Analytics Admin",
+    "description": "Edit Google Analytics management entities"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/analytics",
+    "api": "Google Analytics Data",
+    "description": "View and manage your Google Analytics data"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/analytics.readonly",
+    "api": "Google Analytics Data",
+    "description": "See and download your Google Analytics data"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/calendar",
+    "api": "Google Calendar",
+    "description": "See, edit, share, and permanently delete all the calendars you can access using Google Calendar"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/calendar.acls",
+    "api": "Google Calendar",
+    "description": "See and change the sharing permissions of Google calendars you own"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/calendar.acls.readonly",
+    "api": "Google Calendar",
+    "description": "See the sharing permissions of Google calendars you own"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/calendar.app.created",
+    "api": "Google Calendar",
+    "description": "Make secondary Google calendars, and see, create, change, and delete events on them"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/calendar.calendarlist",
+    "api": "Google Calendar",
+    "description": "See, add, and remove Google calendars you’re subscribed to"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
+    "api": "Google Calendar",
+    "description": "See the list of Google calendars you’re subscribed to"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/calendar.calendars",
+    "api": "Google Calendar",
+    "description": "See and change the properties of Google calendars you have access to, and create secondary calendars"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/calendar.calendars.readonly",
+    "api": "Google Calendar",
+    "description": "See the title, description, default time zone, and other properties of Google calendars you have access to"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/calendar.events",
+    "api": "Google Calendar",
+    "description": "View and edit events on all your calendars"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/calendar.events.freebusy",
+    "api": "Google Calendar",
+    "description": "See the availability on Google calendars you have access to"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/calendar.events.owned",
+    "api": "Google Calendar",
+    "description": "See, create, change, and delete events on Google calendars you own"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/calendar.events.owned.readonly",
+    "api": "Google Calendar",
+    "description": "See the events on Google calendars you own"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/calendar.events.public.readonly",
+    "api": "Google Calendar",
+    "description": "See the events on public calendars"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/calendar.events.readonly",
+    "api": "Google Calendar",
+    "description": "View events on all your calendars"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/calendar.freebusy",
+    "api": "Google Calendar",
+    "description": "View your availability in your calendars"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/calendar.readonly",
+    "api": "Google Calendar",
+    "description": "See and download any calendar you can access using your Google Calendar"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/calendar.settings",
+    "api": "Google Calendar",
+    "description": "View and edit your Calendar settings"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/calendar.settings.readonly",
+    "api": "Google Calendar",
+    "description": "View your Calendar settings"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/chat.admin.delete",
+    "api": "Google Chat",
+    "description": "Delete conversations and spaces owned by your organization and remove access to associated files in Google Chat"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/chat.admin.memberships",
+    "api": "Google Chat",
+    "description": "View, add, update and remove members and managers in conversations owned by your organization"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/chat.admin.memberships.readonly",
+    "api": "Google Chat",
+    "description": "View members and managers in conversations owned by your organization"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/chat.admin.spaces",
+    "api": "Google Chat",
+    "description": "View or edit display name, description, and other metadata for all Google Chat conversations owned by your organization"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/chat.admin.spaces.readonly",
+    "api": "Google Chat",
+    "description": "View display name, description, and other metadata for all Google Chat conversations owned by your organization"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/chat.app.all.memberships.readonly",
+    "api": "Google Chat",
+    "description": "On their own behalf, apps in Google Chat can see all members in Google Chat spaces and conversations throughout your Workspace organization, even when the Chat app isn't a member"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/chat.app.all.messages.readonly",
+    "api": "Google Chat",
+    "description": "On their own behalf, apps in Google Chat can see all messages and reactions throughout your Workspace organization, even when the Chat app isn't a member of a space or conversation"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/chat.app.all.spaces.readonly",
+    "api": "Google Chat",
+    "description": "On their own behalf, apps in Google Chat can see metadata about all spaces and conversations in Google Chat throughout your Workspace organization, even when the Chat app isn't a member"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/chat.app.delete",
+    "api": "Google Chat",
+    "description": "On their own behalf, apps in Google Chat can delete conversations and spaces and remove access to associated files"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/chat.app.memberships",
+    "api": "Google Chat",
+    "description": "On their own behalf, apps in Google Chat can see, add, update, and remove members from conversations and spaces"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/chat.app.memberships.readonly",
+    "api": "Google Chat",
+    "description": "On their own behalf, apps in Google Chat can see members of conversations and spaces"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/chat.app.messages.readonly",
+    "api": "Google Chat",
+    "description": "On their own behalf, apps in Google Chat can see all messages and their associated reactions and message content"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/chat.app.spaces",
+    "api": "Google Chat",
+    "description": "On their own behalf, apps in Google Chat can create conversations and spaces and see or update their metadata (including history settings and access settings)"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/chat.app.spaces.create",
+    "api": "Google Chat",
+    "description": "On their own behalf, apps in Google Chat can create conversations and spaces"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/chat.app.spaces.readonly",
+    "api": "Google Chat",
+    "description": "On their own behalf, apps in Google Chat can see conversations and spaces and their metadata (including history settings and access settings)"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/chat.bot",
+    "api": "Google Chat",
+    "description": "Private Service: https://www.googleapis.com/auth/chat.bot"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/chat.customemojis",
+    "api": "Google Chat",
+    "description": "View, create, and delete custom emoji in Google Chat"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/chat.customemojis.readonly",
+    "api": "Google Chat",
+    "description": "View custom emoji in Google Chat"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/chat.delete",
+    "api": "Google Chat",
+    "description": "Delete conversations and spaces and remove access to associated files in Google Chat"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/chat.import",
+    "api": "Google Chat",
+    "description": "Import spaces, messages, and memberships into Google Chat"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/chat.memberships",
+    "api": "Google Chat",
+    "description": "See, add, update, and remove members from conversations and spaces in Google Chat"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/chat.memberships.app",
+    "api": "Google Chat",
+    "description": "Add and remove itself from conversations and spaces in Google Chat"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/chat.memberships.readonly",
+    "api": "Google Chat",
+    "description": "View members in Google Chat conversations"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/chat.messages",
+    "api": "Google Chat",
+    "description": "See, compose, send, update, and delete messages, their content, and attached cards; add, see, and delete reactions to messages"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/chat.messages.create",
+    "api": "Google Chat",
+    "description": "Compose and send messages and attach cards"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/chat.messages.reactions",
+    "api": "Google Chat",
+    "description": "See, add, and delete reactions as well as their reaction content to messages in Google Chat"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/chat.messages.reactions.create",
+    "api": "Google Chat",
+    "description": "Add reactions to messages in Google Chat"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/chat.messages.reactions.readonly",
+    "api": "Google Chat",
+    "description": "View reactions as well as their reaction content to messages in Google Chat"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/chat.messages.readonly",
+    "api": "Google Chat",
+    "description": "See messages as well as their reactions and message content in Google Chat"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/chat.spaces",
+    "api": "Google Chat",
+    "description": "Create conversations and spaces and see or update metadata (including history settings and access settings) in Google Chat"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/chat.spaces.create",
+    "api": "Google Chat",
+    "description": "Create new conversations and spaces in Google Chat"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/chat.spaces.pins",
+    "api": "Google Chat",
+    "description": "See, add, and remove pins in your Google Chat spaces"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/chat.spaces.pins.readonly",
+    "api": "Google Chat",
+    "description": "See pins in your Google Chat spaces"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/chat.spaces.readonly",
+    "api": "Google Chat",
+    "description": "View chat and spaces in Google Chat"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/chat.users.availability",
+    "api": "Google Chat",
+    "description": "See and change your availability status in Google Chat"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/chat.users.availability.readonly",
+    "api": "Google Chat",
+    "description": "See your availability status in Google Chat"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/chat.users.readstate",
+    "api": "Google Chat",
+    "description": "View and modify last read time for Google Chat conversations"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/chat.users.readstate.readonly",
+    "api": "Google Chat",
+    "description": "View last read time for Google Chat conversations"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/chat.users.sections",
+    "api": "Google Chat",
+    "description": "View, create, update, and delete your sections in Google Chat; move and list your section items in Google Chat"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/chat.users.sections.readonly",
+    "api": "Google Chat",
+    "description": "View your sections and their section items in Google Chat"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/chat.users.spacesettings",
+    "api": "Google Chat",
+    "description": "Read and update your space settings"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/classroom.addons.student",
+    "api": "Google Classroom",
+    "description": "See and update its own attachments to posts in Google Classroom"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/classroom.addons.teacher",
+    "api": "Google Classroom",
+    "description": "See, create, and update its own attachments to posts in classes you teach in Google Classroom"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/classroom.announcements",
+    "api": "Google Classroom",
+    "description": "View and manage announcements in Google Classroom"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/classroom.announcements.readonly",
+    "api": "Google Classroom",
+    "description": "View announcements in Google Classroom"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/classroom.courses",
+    "api": "Google Classroom",
+    "description": "See, edit, create, and permanently delete your Google Classroom classes"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/classroom.courses.readonly",
+    "api": "Google Classroom",
+    "description": "View your Google Classroom classes"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/classroom.coursework.me",
+    "api": "Google Classroom",
+    "description": "See, create and edit coursework items including assignments, questions, and grades"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/classroom.coursework.me.readonly",
+    "api": "Google Classroom",
+    "description": "View your course work and grades in Google Classroom"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/classroom.coursework.students",
+    "api": "Google Classroom",
+    "description": "Manage course work and grades for students in the Google Classroom classes you teach and view the course work and grades for classes you administer"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/classroom.coursework.students.readonly",
+    "api": "Google Classroom",
+    "description": "View course work and grades for students in the Google Classroom classes you teach or administer"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/classroom.courseworkmaterials",
+    "api": "Google Classroom",
+    "description": "See, edit, and create classwork materials in Google Classroom"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/classroom.courseworkmaterials.readonly",
+    "api": "Google Classroom",
+    "description": "See all classwork materials for your Google Classroom classes"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/classroom.guardianlinks.me.readonly",
+    "api": "Google Classroom",
+    "description": "View your Google Classroom guardians"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/classroom.guardianlinks.students",
+    "api": "Google Classroom",
+    "description": "View and manage guardians for students in your Google Classroom classes"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/classroom.guardianlinks.students.readonly",
+    "api": "Google Classroom",
+    "description": "View guardians for students in your Google Classroom classes"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/classroom.profile.emails",
+    "api": "Google Classroom",
+    "description": "View the email addresses of people in your classes"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/classroom.profile.photos",
+    "api": "Google Classroom",
+    "description": "View the profile photos of people in your classes"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/classroom.push-notifications",
+    "api": "Google Classroom",
+    "description": "Receive notifications about your Google Classroom data"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/classroom.rosters",
+    "api": "Google Classroom",
+    "description": "Manage your Google Classroom class rosters"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/classroom.rosters.readonly",
+    "api": "Google Classroom",
+    "description": "View your Google Classroom class rosters"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/classroom.student-submissions.me.readonly",
+    "api": "Google Classroom",
+    "description": "View your course work and grades in Google Classroom"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/classroom.student-submissions.students.readonly",
+    "api": "Google Classroom",
+    "description": "View course work and grades for students in the Google Classroom classes you teach or administer"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/classroom.topics",
+    "api": "Google Classroom",
+    "description": "See, create, and edit topics in Google Classroom"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/classroom.topics.readonly",
+    "api": "Google Classroom",
+    "description": "View topics in Google Classroom"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/redis.read-only",
+    "api": "Google Cloud Memorystore for Redis",
+    "description": "See your Google Cloud Memorystore for Redis data and the email address of your Google Account"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/redis.read-write",
+    "api": "Google Cloud Memorystore for Redis",
+    "description": "See, edit, configure, and delete your Google Cloud Memorystore for Redis data and see the email address for your Google Account"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/documents",
+    "api": "Google Docs",
+    "description": "See, edit, create, and delete all your Google Docs documents"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/documents.readonly",
+    "api": "Google Docs",
+    "description": "See all your Google Docs documents"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/forms.body",
+    "api": "Google Forms",
+    "description": "See, edit, create, and delete all your Google Forms forms"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/forms.body.readonly",
+    "api": "Google Forms",
+    "description": "See all your Google Forms forms"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/forms.responses.readonly",
+    "api": "Google Forms",
+    "description": "See all responses to your Google Forms forms"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/googlehealth.activity_and_fitness.readonly",
+    "api": "Google Health",
+    "description": "See your Google Health activity and fitness data"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/googlehealth.activity_and_fitness.writeonly",
+    "api": "Google Health",
+    "description": "Add activity and fitness data to Google Health, and edit or delete the data it adds"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/googlehealth.ecg.readonly",
+    "api": "Google Health",
+    "description": "See your Google Health ECG data"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/googlehealth.health_metrics_and_measurements.readonly",
+    "api": "Google Health",
+    "description": "See your Google Health health metrics and measurement data"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/googlehealth.health_metrics_and_measurements.writeonly",
+    "api": "Google Health",
+    "description": "Add health metric and measurements data to Google Health, and edit or delete the data it adds"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/googlehealth.irn.readonly",
+    "api": "Google Health",
+    "description": "See your Google Health Irregular Rhythm Notifications data"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/googlehealth.location.readonly",
+    "api": "Google Health",
+    "description": "See exercise GPS location data in Google Health"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/googlehealth.logged_symptoms.readonly",
+    "api": "Google Health",
+    "description": "See your Google Health logged symptoms data"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/googlehealth.logged_symptoms.writeonly",
+    "api": "Google Health",
+    "description": "Add logged symptoms data to Google Health, and edit or delete the data it adds"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/googlehealth.mindfulness.readonly",
+    "api": "Google Health",
+    "description": "See your Google Health mindfulness data"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/googlehealth.mindfulness.writeonly",
+    "api": "Google Health",
+    "description": "Add mindfulness data to Google Health, and edit or delete the data it adds"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/googlehealth.nutrition.writeonly",
+    "api": "Google Health",
+    "description": "Add nutrition data to Google Health, and edit or delete the data it adds"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/googlehealth.profile.readonly",
+    "api": "Google Health",
+    "description": "See your Google Health profile data"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/googlehealth.profile.writeonly",
+    "api": "Google Health",
+    "description": "Add profile data to Google Health, and edit or delete the data it adds"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/googlehealth.reproductive_health.readonly",
+    "api": "Google Health",
+    "description": "See your Google Health reproductive health data"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/googlehealth.reproductive_health.writeonly",
+    "api": "Google Health",
+    "description": "Add reproductive health data to Google Health, and edit or delete the data it adds"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/googlehealth.settings.readonly",
+    "api": "Google Health",
+    "description": "See your Google Health settings"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/googlehealth.settings.writeonly",
+    "api": "Google Health",
+    "description": "Add settings data to Google Health, and edit or delete the data it adds"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/googlehealth.sleep.readonly",
+    "api": "Google Health",
+    "description": "See your Google Health sleep data"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/googlehealth.sleep.writeonly",
+    "api": "Google Health",
+    "description": "Add sleep data to Google Health, and edit or delete the data it adds"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/keep",
+    "api": "Google Keep",
+    "description": "See, edit, create and permanently delete all your Google Keep data"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/keep.readonly",
+    "api": "Google Keep",
+    "description": "View all your Google Keep data"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/marketingplatformadmin.analytics.read",
+    "api": "Google Marketing Platform Admin",
+    "description": "View your Google Analytics product account data in GMP home"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/marketingplatformadmin.analytics.update",
+    "api": "Google Marketing Platform Admin",
+    "description": "Manage your Google Analytics product account data in GMP home"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/meetings.space.created",
+    "api": "Google Meet",
+    "description": "Create, edit, and see information about your Google Meet conferences created by the app"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/meetings.space.readonly",
+    "api": "Google Meet",
+    "description": "Read information about any of your Google Meet conferences"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/meetings.space.settings",
+    "api": "Google Meet",
+    "description": "Edit, and see settings for all of your Google Meet calls"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/androidpublisher",
+    "api": "Google Play Android Developer",
+    "description": "View and manage your Google Play Developer account"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/playdeveloperreporting",
+    "api": "Google Play Developer Reporting",
+    "description": "See metrics and data about the apps in your Google Play Developer account"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/androidenterprise",
+    "api": "Google Play EMM",
+    "description": "Manage corporate Android devices"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/games",
+    "api": "Google Play Games Services",
+    "description": "Create, edit, and delete your Google Play Games activity"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/playintegrity",
+    "api": "Google Play Integrity",
+    "description": "Private Service: https://www.googleapis.com/auth/playintegrity"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/webmasters",
+    "api": "Google Search Console",
+    "description": "View and manage Search Console data for your verified sites"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/webmasters.readonly",
+    "api": "Google Search Console",
+    "description": "View Search Console data for your verified sites"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/spreadsheets",
+    "api": "Google Sheets",
+    "description": "See, edit, create, and delete all your Google Sheets spreadsheets"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/spreadsheets.readonly",
+    "api": "Google Sheets",
+    "description": "See all your Google Sheets spreadsheets"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/presentations",
+    "api": "Google Slides",
+    "description": "See, edit, create, and delete all your Google Slides presentations"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/presentations.readonly",
+    "api": "Google Slides",
+    "description": "See all your Google Slides presentations"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/tasks",
+    "api": "Google Tasks",
+    "description": "Create, edit, organize, and delete all your tasks"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/tasks.readonly",
+    "api": "Google Tasks",
+    "description": "View your tasks"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/ediscovery",
+    "api": "Google Vault",
+    "description": "Manage your eDiscovery data"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/ediscovery.readonly",
+    "api": "Google Vault",
+    "description": "View your eDiscovery data"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/wallet_object.issuer",
+    "api": "Google Wallet",
+    "description": "Private Service: https://www.googleapis.com/auth/wallet_object.issuer"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/apps.alerts",
+    "api": "Google Workspace Alert Center",
+    "description": "See and delete your domain's Google Workspace alerts, and send alert feedback"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/chat.app.all.users.readstate.readonly",
+    "api": "Google Workspace Events",
+    "description": "On their own behalf, apps in Google Chat can see the last read time for all users in all spaces and conversations throughout your Workspace organization, even when the Chat app isn't a member"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/appsmarketplace.license",
+    "api": "Google Workspace Marketplace",
+    "description": "View your installed application's licensing information"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/apps.order.readonly",
+    "api": "Google Workspace Reseller",
+    "description": "Manage users on your domain"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/apps.groups.migration",
+    "api": "Groups Migration",
+    "description": "Upload messages to any Google group in your domain"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/apps.groups.settings",
+    "api": "Groups Settings",
+    "description": "View and manage the settings of a G Suite group"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/homegraph",
+    "api": "HomeGraph",
+    "description": "Private Service: https://www.googleapis.com/auth/homegraph"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/container",
+    "api": "Kubernetes Engine",
+    "description": "See, edit, configure, and delete your Google Kubernetes Engine data and see the email address for your Google Account"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/container.read-only",
+    "api": "Kubernetes Engine",
+    "description": "See your Google Kubernetes Engine data and the email address of your Google Account"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/adwords",
+    "api": "Local Services",
+    "description": "See, edit, create, and delete your Google Ads accounts and data"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/manufacturercenter",
+    "api": "Manufacturer Center",
+    "description": "Manage your product listings for Google Manufacturer Center"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/notebooks",
+    "api": "Notebooks",
+    "description": "See, edit, configure, and delete your Google Cloud Agent Platform Workbench Instances data and see the email address for your Google Account"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/notebooks.readonly",
+    "api": "Notebooks",
+    "description": "See your Google Cloud Agent Platform Workbench Instances data and the email address of your Google Account"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/organizationpolicy",
+    "api": "Organization Policy",
+    "description": "See, edit, configure, and delete your Google Cloud Organization Policy data and see the email address for your Google Account"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/organizationpolicy.readonly",
+    "api": "Organization Policy",
+    "description": "See your Google Cloud Organization Policy data and the email address of your Google Account"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/sdm.service",
+    "api": "Payments Reseller Subscription",
+    "description": "See and/or control the devices that you selected"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/contacts",
+    "api": "People",
+    "description": "See, edit, download, and permanently delete your contacts"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/contacts.other.readonly",
+    "api": "People",
+    "description": "See and download contact info automatically saved in your \"Other contacts\""
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/contacts.readonly",
+    "api": "People",
+    "description": "See and download your contacts"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/directory.readonly",
+    "api": "People",
+    "description": "See and download your organization's Google Workspace directory"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/user.addresses.read",
+    "api": "People",
+    "description": "View your street addresses"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/user.birthday.read",
+    "api": "People",
+    "description": "See and download your exact date of birth"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/user.emails.read",
+    "api": "People",
+    "description": "See and download all of your Google Account email addresses"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/user.gender.read",
+    "api": "People",
+    "description": "See your gender"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/user.organization.read",
+    "api": "People",
+    "description": "See your education, work history and org info"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/user.phonenumbers.read",
+    "api": "People",
+    "description": "See and download your personal phone numbers"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/maps-platform.places",
+    "api": "Places API (New)",
+    "description": "Private Service: https://www.googleapis.com/auth/maps-platform.places"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/maps-platform.places.autocomplete",
+    "api": "Places API (New)",
+    "description": "Private Service: https://www.googleapis.com/auth/maps-platform.places.autocomplete"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/maps-platform.places.details",
+    "api": "Places API (New)",
+    "description": "Private Service: https://www.googleapis.com/auth/maps-platform.places.details"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/maps-platform.places.getphotomedia",
+    "api": "Places API (New)",
+    "description": "Private Service: https://www.googleapis.com/auth/maps-platform.places.getphotomedia"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/maps-platform.places.nearbysearch",
+    "api": "Places API (New)",
+    "description": "Private Service: https://www.googleapis.com/auth/maps-platform.places.nearbysearch"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/maps-platform.places.textsearch",
+    "api": "Places API (New)",
+    "description": "Private Service: https://www.googleapis.com/auth/maps-platform.places.textsearch"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/realtime-bidding",
+    "api": "Real-time Bidding",
+    "description": "See, create, edit, and delete your Authorized Buyers and Open Bidding account entities"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/sasportal",
+    "api": "SAS Portal",
+    "description": "Read, create, update, and delete your SAS Portal data"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/doubleclicksearch",
+    "api": "Search Ads 360",
+    "description": "View and manage your advertising data in DoubleClick Search"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/securesourcemanager.read-write",
+    "api": "Secure Source Manager",
+    "description": "See, edit, configure, and delete your Google Cloud Secure Source Manager data and see the email address for your Google Account"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/securitycenter",
+    "api": "Security Command Center",
+    "description": "See, edit, configure, and delete your Google Cloud Security Command Center data and see the email address for your Google Account"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/servicecontrol",
+    "api": "Service Control",
+    "description": "Manage your Google Service Control data"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/service.management.readonly",
+    "api": "Service Management",
+    "description": "View your Google API service configuration"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/service.management",
+    "api": "Service Networking",
+    "description": "Manage your Google API service configuration"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/siteverification",
+    "api": "Site Verification",
+    "description": "Manage the list of sites and domains you control"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/siteverification.verify_only",
+    "api": "Site Verification",
+    "description": "Manage your new site verifications with Google"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/streetviewpublish",
+    "api": "Street View Publish",
+    "description": "Publish and manage your 360 photos on Google Street View"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/tagmanager.delete.containers",
+    "api": "Tag Manager",
+    "description": "Delete your Google Tag Manager containers"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/tagmanager.edit.containers",
+    "api": "Tag Manager",
+    "description": "Manage your Google Tag Manager container and its subcomponents, excluding versioning and publishing"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/tagmanager.edit.containerversions",
+    "api": "Tag Manager",
+    "description": "Manage your Google Tag Manager container versions"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/tagmanager.manage.accounts",
+    "api": "Tag Manager",
+    "description": "View and manage your Google Tag Manager accounts"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/tagmanager.manage.users",
+    "api": "Tag Manager",
+    "description": "Manage user permissions of your Google Tag Manager account and container"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/tagmanager.publish",
+    "api": "Tag Manager",
+    "description": "Publish your Google Tag Manager container versions"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/tagmanager.readonly",
+    "api": "Tag Manager",
+    "description": "View your Google Tag Manager container and its subcomponents"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/webcontentpublisher.publications.entitlements.readonly.system",
+    "api": "Web Content Publisher",
+    "description": "Private Service: https://www.googleapis.com/auth/webcontentpublisher.publications.entitlements.readonly.system"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/webcontentpublisher.publications.manage.system",
+    "api": "Web Content Publisher",
+    "description": "Private Service: https://www.googleapis.com/auth/webcontentpublisher.publications.manage.system"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/indexing",
+    "api": "Web Search Indexing",
+    "description": "Submit data to Google for indexing"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/youtubepartner",
+    "api": "YouTube Analytics",
+    "description": "View and manage your assets and associated content on YouTube"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/youtube",
+    "api": "YouTube Data API v3",
+    "description": "Manage your YouTube account"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/youtube.channel-memberships.creator",
+    "api": "YouTube Data API v3",
+    "description": "See a list of your current active channel members, their current level, and when they became a member"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/youtube.force-ssl",
+    "api": "YouTube Data API v3",
+    "description": "See, edit, and permanently delete your YouTube videos, ratings, comments and captions"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/youtube.readonly",
+    "api": "YouTube Data API v3",
+    "description": "View your YouTube account"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/youtube.upload",
+    "api": "YouTube Data API v3",
+    "description": "Manage your YouTube videos"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/youtubepartner-channel-audit",
+    "api": "YouTube Data API v3",
+    "description": "View private information of your YouTube channel relevant during the audit process with a YouTube partner"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/yt-analytics-monetary.readonly",
+    "api": "YouTube Reporting",
+    "description": "View monetary and non-monetary YouTube Analytics reports for your YouTube content"
+  },
+  {
+    "scope": "https://www.googleapis.com/auth/yt-analytics.readonly",
+    "api": "YouTube Reporting",
+    "description": "View YouTube Analytics reports for your YouTube content"
+  }
+]

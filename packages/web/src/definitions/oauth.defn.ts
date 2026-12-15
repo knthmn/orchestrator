@@ -19,6 +19,9 @@ const Text = z.string().trim().max(200);
 export const OAuthClientAuth = z.enum(["header", "body", "none"]);
 export type OAuthClientAuth = z.infer<typeof OAuthClientAuth>;
 
+export const OAuthProvider = z.enum(["generic", "google"]);
+export type OAuthProvider = z.infer<typeof OAuthProvider>;
+
 export const OAuthIdentity = z.enum(["id_token", "userinfo", "none"]);
 export type OAuthIdentity = z.infer<typeof OAuthIdentity>;
 
@@ -60,6 +63,7 @@ const appFields = {
 };
 
 export const OAuthAppCreateInput = z.strictObject({
+  provider: OAuthProvider.optional(),
   ...appFields,
   clientSecret: z.string().trim().min(1).max(8192).optional(),
 });
@@ -78,6 +82,7 @@ export const OAuthDiscoverInput = z.object({ issuerUrl: HttpsUrl });
 
 export const OAuthAppDto = z.object({
   id: z.uuid(),
+  provider: OAuthProvider,
   name: z.string(),
   issuerUrl: z.string().nullable(),
   clientId: z.string(),
@@ -156,6 +161,8 @@ export type OAuthAppProblem = z.infer<typeof OAuthAppProblem>;
 export const OAuthAccountDto = z.object({
   appId: z.uuid(),
   appName: z.string(),
+  provider: OAuthProvider,
+  requestedScopes: z.array(z.string()),
   accountLabel: z.string(),
   verified: z.boolean(),
   revokes: z.boolean(),
