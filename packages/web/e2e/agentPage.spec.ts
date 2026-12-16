@@ -142,6 +142,11 @@ test.describe("Agent page", () => {
       page.getByRole("status", { name: "Attention status" }),
     ).toContainText(LONG_ATTENTION, { timeout: ATTENTION_REFRESH_MS * 3 });
     await expect(page.getByRole("heading", { name })).toBeVisible();
+    await expect(
+      page
+        .getByRole("region", { name: "Agent header" })
+        .getByRole("link", { name: "Organization" }),
+    ).toBeVisible();
     const dimensions = await page.evaluate(() => ({
       width: document.documentElement.clientWidth,
       content: document.documentElement.scrollWidth,
@@ -152,22 +157,17 @@ test.describe("Agent page", () => {
     expect(dimensions.content).toBeLessThanOrEqual(dimensions.width);
     expect(dimensions.messages).toBeGreaterThan(150);
     await page.getByRole("button", { name: "Show full reason" }).click();
-    const details = page.getByRole("region", { name: "Agent details" });
+    const details = page.getByRole("region", { name: "Agent header" });
     await page.getByRole("button", { name: "Collapse reason" }).focus();
     await page.keyboard.press("PageDown");
     await expect
       .poll(() => details.evaluate((element) => element.scrollTop))
       .toBeGreaterThan(0);
-    await page
-      .getByRole("button", { name: "Agent details", exact: true })
-      .click();
+    await page.getByRole("button", { name: /^Subagents/ }).click();
     const fullDetails = page.getByRole("dialog", {
-      name: "Agent details",
-      exact: true,
+      name: "Subagents and details",
     });
-    await expect(
-      fullDetails.getByRole("link", { name: "Organization" }),
-    ).toBeVisible();
+    await fullDetails.getByRole("tab", { name: "Details" }).click();
     await expect(
       fullDetails.getByText("Machine", { exact: true }),
     ).toBeVisible();
@@ -242,7 +242,7 @@ test.describe("Agent page", () => {
       conversation.getByText("Line 60 of the first part."),
     ).toBeVisible();
     await page
-      .getByRole("complementary", { name: /^Subagents/ })
+      .getByRole("complementary", { name: "Subagents and details" })
       .getByRole("link", { name: /^slow/ })
       .click();
     await expect(page.getByRole("heading", { name: "slow" })).toBeVisible();
@@ -269,12 +269,19 @@ test.describe("Agent page", () => {
     const name = await createAgent(page, "subagents");
 
     await send(page, `${SPAWN} ${Date.now().toString()}`);
-    const panel = page.getByRole("complementary", { name: /^Subagents/ });
+    const panel = page.getByRole("complementary", {
+      name: "Subagents and details",
+    });
     const quick = panel.getByRole("link", { name: /^quick/ });
     const slow = panel.getByRole("link", { name: /^slow/ });
     await expect(quick).toContainText(QUICK_TASK);
     await expect(quick).toHaveAccessibleDescription(`Started by ${name}`);
     await expect(slow).toContainText("Working");
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollHeight <= window.innerHeight,
+      ),
+    ).toBe(true);
     await expect(
       page
         .getByRole("list", { name: "Conversation" })
@@ -322,10 +329,16 @@ test.describe("Agent page", () => {
 
     await send(page, `${SPAWN} ${Date.now().toString()}`);
     await expect(
-      page.getByRole("complementary", { name: /^Subagents/ }),
+      page.getByRole("complementary", { name: "Subagents and details" }),
     ).toBeHidden();
     await page.getByRole("button", { name: /^Subagents: 2/ }).click();
-    const sheet = page.getByRole("dialog", { name: "Subagents" });
+    const sheet = page.getByRole("dialog", { name: "Subagents and details" });
+    await expect(sheet.getByRole("link", { name: /^quick/ })).toBeVisible();
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollHeight <= window.innerHeight,
+      ),
+    ).toBe(true);
     await sheet.getByRole("link", { name: /^quick/ }).click();
     await expect(sheet).toBeHidden();
     await expect(page.getByRole("heading", { name: "quick" })).toBeVisible();

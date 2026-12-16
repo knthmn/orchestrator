@@ -25,6 +25,7 @@ import type { Drizzle } from "@/server/database/database";
 import {
   durableEntryTable,
   durableSessionTable,
+  durableTaskTable,
 } from "@/server/database/durable.schema";
 import type { TestLocalRunner } from "@/server/machines/testLocalRunner";
 import { AgentSessionService } from "@/server/services/AgentSessionService";
@@ -276,6 +277,7 @@ describe("AgentSessionService", () => {
       expect(fresh).toContainEqual({
         sessionId: idle,
         working: false,
+        subagentsWorking: false,
         failed: false,
         lastRunStartedAt: undefined,
         lastRunEndedAt: undefined,
@@ -303,6 +305,42 @@ describe("AgentSessionService", () => {
           done?.lastRunStartedAt?.getTime() ?? Infinity,
         );
       }, 10_000);
+    });
+
+    it("reports a running subagent apart from the main conversation", async () => {
+      const service = newService();
+      const sessionId = await service.create();
+      const { database } = getContainer().cradle;
+      const [session] = await database
+        .select({ key: durableSessionTable.key })
+        .from(durableSessionTable)
+        .where(eq(durableSessionTable.id, sessionId));
+      const key = session?.key ?? 0;
+      await database.insert(durableTaskTable).values({
+        sessionKey: key,
+        id: 1_000_000,
+        conversationId: 1_000_000,
+        kind: '"pi.generation"',
+        status: "running",
+        abortRequested: false,
+        background: false,
+        record: "{}",
+      });
+      try {
+        expect((await service.activity([sessionId]))[0]).toMatchObject({
+          working: false,
+          subagentsWorking: true,
+        });
+      } finally {
+        await database
+          .delete(durableTaskTable)
+          .where(
+            and(
+              eq(durableTaskTable.sessionKey, key),
+              eq(durableTaskTable.id, 1_000_000),
+            ),
+          );
+      }
     });
 
     it("counts a run from its first input when a steer joins it", async () => {

@@ -428,3 +428,15 @@ function assistantStatus(
 function messageText(message: Message): string {
   return contentText(message.content);
 }
+
+export function latestModel(
+  state: ChatState,
+): { model: string; provider: string } | undefined {
+  for (let index = state.entries.length - 1; index >= 0; index--) {
+    const model = state.entries[index]?.model?.[0];
+    if (model?.role === "assistant" && model.stopReason !== "error") {
+      return { model: model.model, provider: model.provider };
+    }
+  }
+  return undefined;
+}

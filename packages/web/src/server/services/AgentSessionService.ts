@@ -65,6 +65,7 @@ const RECENT_ANSWERS = 200;
 export type SessionActivity = {
   sessionId: string;
   working: boolean;
+  subagentsWorking: boolean;
   failed: boolean;
   lastRunStartedAt: Date | undefined;
   lastRunEndedAt: Date | undefined;
@@ -396,6 +397,7 @@ export class AgentSessionService {
     const result = await this.deps.database.execute<{
       session_id: string;
       working: boolean;
+      subagents_working: boolean;
       failed: boolean;
       run_started: string | null;
       run_ended: string | null;
@@ -421,6 +423,13 @@ export class AgentSessionService {
             select 1 from durable_task task
             where ${generation} and task.status <> 'terminal'
           ) as working,
+          exists (
+            select 1 from durable_task task
+            where task.session_key = root.key
+              and task.conversation_id <> root.conversation
+              and task.kind = '"pi.generation"'
+              and task.status <> 'terminal'
+          ) as subagents_working,
           coalesce(run_end.ids, '{}') as ids,
           run_end.last_outcome,
           run_end.last_ended
@@ -463,6 +472,7 @@ export class AgentSessionService {
       select
         ends.session_id,
         ends.working,
+        ends.subagents_working,
         not ends.working
           and coalesce(ends.last_outcome not in ('completed', 'aborted'), false)
           as failed,
@@ -482,6 +492,7 @@ export class AgentSessionService {
     return result.rows.map((row) => ({
       sessionId: row.session_id,
       working: row.working,
+      subagentsWorking: row.subagents_working,
       failed: row.failed,
       lastRunStartedAt: toDate(row.run_started),
       lastRunEndedAt: toDate(row.run_ended),

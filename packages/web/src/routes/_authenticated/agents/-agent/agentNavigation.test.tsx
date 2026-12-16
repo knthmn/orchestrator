@@ -44,7 +44,12 @@ vi.mock("@/lib/orpc", () => ({
 vi.mock("@/lib/authClient", () => ({
   authClient: { useSession: () => ({ data: null }) },
 }));
-vi.mock("@/components/agent-chat/AgentChat", () => ({ AgentChat: () => null }));
+vi.mock("@/components/agent-chat/AgentChat", () => ({
+  AgentChat: () => null,
+}));
+vi.mock("@/hooks/useDeskChat", () => ({
+  useDeskChat: () => ({ state: { entries: [] } }),
+}));
 vi.mock("@/components/agent-chat/AttentionBanner", () => ({
   AttentionBanner: () => null,
 }));

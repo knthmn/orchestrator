@@ -5,7 +5,7 @@ import { createTanstackQueryUtils } from "@orpc/tanstack-query";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { ComponentTestingProvider } from "@/components/testUtils";
@@ -39,6 +39,7 @@ vi.mock("@tanstack/react-router", () => ({
 }));
 
 const { AgentChat } = await import("./AgentChat");
+const { useDeskChat } = await import("@/hooks/useDeskChat");
 
 const api = fake.client.desks;
 const LEAD_ID = "6f9619ff-8b86-4011-b42d-00c04fc964ff";
@@ -128,18 +129,46 @@ const deskMessage = (id: number, text: string): EntryRecord => ({
   model: [{ role: "user", content: text, timestamp: 0 }],
 });
 
-function renderChat(defaultLevel?: "people" | "team" | "all") {
+function ChatHarness({
+  defaultLevel,
+  onMakeDefaultView,
+}: {
+  defaultLevel?: "people" | "team" | "all" | undefined;
+  onMakeDefaultView: (level: "people" | "team" | "all") => Promise<unknown>;
+}) {
+  const chat = useDeskChat(LEAD_ID, "user-1");
+  const [slot, setSlot] = useState<HTMLDivElement | null>(null);
+  return (
+    <>
+      <div ref={setSlot} />
+      <AgentChat
+        chat={chat}
+        agentId={LEAD_ID}
+        agentName="Lead"
+        viewSwitchContainer={slot}
+        onMakeDefaultView={onMakeDefaultView}
+        makingDefaultView={false}
+        {...(defaultLevel === undefined ? {} : { defaultLevel })}
+      />
+    </>
+  );
+}
+
+function renderChat(
+  defaultLevel?: "people" | "team" | "all",
+  onMakeDefaultView: (
+    level: "people" | "team" | "all",
+  ) => Promise<unknown> = () => Promise.resolve(),
+) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   return render(
     <QueryClientProvider client={queryClient}>
       <ComponentTestingProvider>
-        <AgentChat
-          agentId={LEAD_ID}
-          agentName="Lead"
-          userId="user-1"
-          {...(defaultLevel === undefined ? {} : { defaultLevel })}
+        <ChatHarness
+          defaultLevel={defaultLevel}
+          onMakeDefaultView={onMakeDefaultView}
         />
       </ComponentTestingProvider>
     </QueryClientProvider>,
@@ -982,16 +1011,64 @@ describe("AgentChat", () => {
     expect(
       await screen.findByRole("radio", { name: "All", checked: true }),
     ).toBeVisible();
+  });
 
+  it("saves the shown view as the default, clears the browser's choice and keeps focus on the switch", async () => {
+    window.localStorage.clear();
+    const user = userEvent.setup();
+    let saved: "people" | "team" | "all" = "team";
+    const save = vi.fn((level: "people" | "team" | "all") => {
+      saved = level;
+      return Promise.resolve();
+    });
+    const view = renderChat("team", save);
+    stream.push(snapshot([deskMessage(7, "check it")]));
+    expect(
+      await screen.findByRole("img", { name: "Team is the default view" }),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole("radio", { name: "All" }));
     await user.click(
-      screen.getByRole("button", { name: "Reset to the agent’s default" }),
+      screen.getByRole("button", { name: "Make All the default view" }),
+    );
+    expect(save).toHaveBeenCalledWith("all");
+    view.rerender(
+      <QueryClientProvider client={new QueryClient()}>
+        <ComponentTestingProvider>
+          <ChatHarness defaultLevel={saved} onMakeDefaultView={save} />
+        </ComponentTestingProvider>
+      </QueryClientProvider>,
     );
     expect(
-      screen.getByRole("radio", { name: "People", checked: true }),
-    ).toBeVisible();
+      await screen.findByRole("img", { name: "All is the default view" }),
+    ).toBeInTheDocument();
+    expect(Object.keys(window.localStorage)).toEqual([]);
+  });
+
+  it("says when the default view could not be saved and retries the view that failed", async () => {
+    window.localStorage.clear();
+    const user = userEvent.setup();
+    const save = vi
+      .fn<(level: "people" | "team" | "all") => Promise<unknown>>()
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValue(undefined);
+    renderChat("team", save);
+    stream.push(snapshot([deskMessage(7, "check it")]));
+    await user.click(await screen.findByRole("radio", { name: "All" }));
+    await user.click(
+      screen.getByRole("button", { name: "Make All the default view" }),
+    );
     expect(
-      screen.queryByRole("button", { name: "Reset to the agent’s default" }),
-    ).toBeNull();
+      await screen.findByText("The default view could not be saved."),
+    ).toBeVisible();
+    await user.click(screen.getByRole("radio", { name: "People" }));
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(save).toHaveBeenLastCalledWith("all");
+    await vi.waitFor(() => {
+      expect(
+        screen.queryByText("The default view could not be saved."),
+      ).toBeNull();
+    });
   });
 
   it("loads earlier messages above the newest ones", async () => {

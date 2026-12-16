@@ -4,11 +4,13 @@ import {
   ChevronDownIcon,
   ChevronRightIcon,
   LoaderCircleIcon,
+  PinIcon,
   RotateCcwIcon,
 } from "lucide-react";
-import { type ReactNode, useId, useRef } from "react";
+import { type ReactNode, useId } from "react";
 
 import { Button } from "@/components/ui/button";
+import { formatExactTime } from "@/components/ui/relative-time";
 import {
   Tooltip,
   TooltipContent,
@@ -16,33 +18,32 @@ import {
 } from "@/components/ui/tooltip";
 import { ViewLevel } from "@/definitions/agent.defn";
 import { useViewLevelLabels } from "@/hooks/useViewLevelLabels";
+import { formatDuration } from "@/lib/duration";
 
 import { useSenderName } from "./QuotedMessages";
 import type { FoldSender, ViewRow } from "./viewLevels";
 
 export function ViewLevelSwitch({
   level,
-  chosen,
-  resetLabel,
   onChoose,
-  onReset,
+  label = true,
+  children,
 }: {
   level: ViewLevel;
-  chosen: boolean;
-  resetLabel: string;
   onChoose: (level: ViewLevel) => void;
-  onReset: () => void;
+  label?: boolean;
+  children?: ReactNode;
 }) {
-  const group = useRef<HTMLDivElement>(null);
   const { t } = useLingui();
   const levelName = useViewLevelLabels();
   return (
-    <div className="flex shrink-0 items-center gap-1.5">
-      <span className="text-xs text-muted-foreground">
-        <Trans>View</Trans>
-      </span>
+    <div data-view-switch className="flex shrink-0 items-center gap-1.5">
+      {label ? (
+        <span className="text-xs text-muted-foreground">
+          <Trans>View</Trans>
+        </span>
+      ) : null}
       <div
-        ref={group}
         role="radiogroup"
         tabIndex={-1}
         aria-label={t`View`}
@@ -91,33 +92,112 @@ export function ViewLevelSwitch({
         ))}
       </div>
       <span className="inline-flex size-8 shrink-0 items-center justify-center pointer-coarse:size-11">
-        {chosen ? (
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  className="pointer-coarse:size-11"
-                  aria-label={resetLabel}
-                  onClick={() => {
-                    onReset();
-                    requestAnimationFrame(() => {
-                      group.current
-                        ?.querySelector<HTMLElement>("[aria-checked=true]")
-                        ?.focus();
-                    });
-                  }}
-                >
-                  <RotateCcwIcon aria-hidden />
-                </Button>
-              }
-            />
-            <TooltipContent>{resetLabel}</TooltipContent>
-          </Tooltip>
-        ) : null}
+        {children}
       </span>
     </div>
+  );
+}
+
+function focusChecked(from: HTMLElement) {
+  focusCheckedIn(from.closest("[data-view-switch]"));
+}
+
+function focusCheckedIn(container: Element | null) {
+  requestAnimationFrame(() => {
+    container
+      ?.querySelector<HTMLElement>("[role=radio][aria-checked=true]")
+      ?.focus();
+  });
+}
+
+export function ResetViewButton({
+  label,
+  onReset,
+}: {
+  label: string;
+  onReset: () => void;
+}) {
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            className="pointer-coarse:size-11"
+            aria-label={label}
+            onClick={(event) => {
+              onReset();
+              focusChecked(event.currentTarget);
+            }}
+          >
+            <RotateCcwIcon aria-hidden />
+          </Button>
+        }
+      />
+      <TooltipContent>{label}</TooltipContent>
+    </Tooltip>
+  );
+}
+
+export function DefaultViewPin({
+  level,
+  defaultLevel,
+  isPending,
+  onMakeDefault,
+}: {
+  level: ViewLevel;
+  defaultLevel: ViewLevel;
+  isPending: boolean;
+  onMakeDefault: () => Promise<boolean>;
+}) {
+  const { t } = useLingui();
+  const levelName = useViewLevelLabels();
+  const name = levelName(level);
+  if (level === defaultLevel) {
+    const label = t`${name} is the default view`;
+    return (
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <span
+              role="img"
+              aria-label={label}
+              className="inline-flex size-8 items-center justify-center text-foreground"
+            >
+              <PinIcon aria-hidden className="size-4 fill-current" />
+            </span>
+          }
+        />
+        <TooltipContent>{label}</TooltipContent>
+      </Tooltip>
+    );
+  }
+  const label = t`Make ${name} the default view`;
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            className="text-muted-foreground pointer-coarse:size-11"
+            aria-label={label}
+            isPending={isPending}
+            onClick={(event) => {
+              const button = event.currentTarget;
+              const container = button.closest("[data-view-switch]");
+              void onMakeDefault().then((saved) => {
+                if (saved) focusCheckedIn(container);
+              });
+            }}
+          >
+            <PinIcon aria-hidden />
+          </Button>
+        }
+      />
+      <TooltipContent>{label}</TooltipContent>
+    </Tooltip>
   );
 }
 
@@ -141,9 +221,14 @@ export function FoldRow({
   };
   const contentId = useId();
   const Icon = open ? ChevronDownIcon : ChevronRightIcon;
-  const range = timeRange(i18n.locale, row.first, row.last);
   const calls = row.toolCalls;
   const hidden = row.members.length;
+  const messages = row.messages;
+  const named = new Intl.ListFormat(i18n.locale, {
+    style: "short",
+    type: "unit",
+  }).format(row.senders.slice(0, 2).map(foldSenderName));
+  const more = row.senders.length - 2;
   const running = row.running;
   const runningName =
     running === undefined
@@ -151,37 +236,57 @@ export function FoldRow({
       : running.type === "tool"
         ? running.name
         : undefined;
+  const span = foldSpan(i18n.locale, row.first, row.last);
+  const spanEnd = span?.end;
   return (
-    <div className="rounded-lg border border-dashed">
+    <div className="border-s-2 ps-3">
       <button
         type="button"
         aria-expanded={open}
         aria-controls={contentId}
         onClick={onToggle}
-        className="flex w-full flex-wrap items-center gap-x-2 gap-y-1 rounded-lg px-3 py-2 text-start text-sm text-muted-foreground hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+        className="flex w-full min-w-0 items-center gap-2 rounded-md py-1.5 pe-1 text-start text-sm text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
       >
         <Icon aria-hidden className="size-4 shrink-0" />
-        {row.senders.map((sender) => (
-          <span
-            key={JSON.stringify(sender)}
-            className="rounded bg-muted px-1.5 py-0.5 text-xs text-foreground"
-          >
-            {foldSenderName(sender)}
-          </span>
-        ))}
-        <span>
+        <span className="min-w-0 flex-1 truncate">
           {calls > 0 ? (
             <Plural value={calls} one="# tool call" other="# tool calls" />
-          ) : (
+          ) : messages === 0 ? (
             <Plural
               value={hidden}
               one="# hidden entry"
               other="# hidden entries"
             />
+          ) : null}
+          {calls > 0 && messages > 0 ? ", " : null}
+          {messages === 0 ? null : more > 0 ? (
+            <Plural
+              value={messages}
+              one={`# message from ${named} and ${more} more`}
+              other={`# messages from ${named} and ${more} more`}
+            />
+          ) : (
+            <Plural
+              value={messages}
+              one={`# message from ${named}`}
+              other={`# messages from ${named}`}
+            />
           )}
         </span>
-        {running === undefined ? null : (
-          <span className="flex items-center gap-1 text-emerald-700 dark:text-emerald-400">
+        {running === undefined ? (
+          span === undefined ? null : (
+            <span className="shrink-0 text-xs tabular-nums" title={span.end}>
+              {span.label}
+              {spanEnd === undefined ? null : (
+                <span className="sr-only">
+                  {", "}
+                  <Trans>until {spanEnd}</Trans>
+                </span>
+              )}
+            </span>
+          )
+        ) : (
+          <span className="flex shrink-0 items-center gap-1 text-xs text-working">
             <LoaderCircleIcon aria-hidden className="size-3.5 animate-spin" />
             {runningName === undefined ? (
               <Trans>Working</Trans>
@@ -190,36 +295,35 @@ export function FoldRow({
             )}
           </span>
         )}
-        {range === "" ? null : <span className="ms-auto text-xs">{range}</span>}
       </button>
-      <div
-        id={contentId}
-        hidden={!open}
-        className="flex flex-col gap-4 border-t px-3 py-3"
-      >
+      <div id={contentId} hidden={!open} className="flex flex-col gap-4 py-3">
         {open ? children : null}
       </div>
     </div>
   );
 }
 
-function timeRange(
+function foldSpan(
   locale: string,
   first: string | undefined,
   last: string | undefined,
-): string {
-  if (first === undefined) return "";
+): { label: string; end: string | undefined } | undefined {
+  if (first === undefined) return undefined;
   const start = new Date(first);
   const end = last === undefined ? start : new Date(last);
-  const sameDay = start.toDateString() === end.toDateString();
-  const today = start.toDateString() === new Date().toDateString();
-  const format = new Intl.DateTimeFormat(
+  const now = new Date();
+  const time = new Intl.DateTimeFormat(
     locale,
-    sameDay && today
-      ? { timeStyle: "short" }
-      : { dateStyle: "medium", timeStyle: "short" },
+    start.toDateString() === now.toDateString()
+      ? { hour: "numeric", minute: "2-digit" }
+      : start.getFullYear() === now.getFullYear()
+        ? { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }
+        : { dateStyle: "medium", timeStyle: "short" },
   );
-  return end.getTime() === start.getTime()
-    ? format.format(start)
-    : format.formatRange(start, end);
+  const elapsed = end.getTime() - start.getTime();
+  if (elapsed < 1000) return { label: time.format(start), end: undefined };
+  return {
+    label: `${time.format(start)}, ${formatDuration(locale, elapsed)}`,
+    end: formatExactTime(locale, end),
+  };
 }

@@ -1,9 +1,15 @@
 import { randomUUID } from "node:crypto";
 
 import { call } from "@orpc/server";
+import { and, eq } from "drizzle-orm";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { Cradle } from "@/server/cradle";
+import { agentTable } from "@/server/database/agent.schema";
+import {
+  durableSessionTable,
+  durableTaskTable,
+} from "@/server/database/durable.schema";
 import { agentsRouter as router } from "@/server/endpoints/agents.router";
 import type { TestLocalRunner } from "@/server/machines/testLocalRunner";
 import { rootDefaultAgent, useTestDependencies } from "@/server/testUtils";
@@ -175,6 +181,49 @@ describe("agents router", () => {
       working: false,
       failed: false,
     });
+  });
+
+  it("lists an agent as working while only a subagent works", async () => {
+    const busy = await call(
+      router.create,
+      { name: "Delegator", role: "", instructions: "" },
+      context(),
+    );
+    const { database } = getContainer().cradle;
+    const [row] = await database
+      .select({ key: durableSessionTable.key })
+      .from(agentTable)
+      .innerJoin(
+        durableSessionTable,
+        eq(durableSessionTable.id, agentTable.deskSessionId),
+      )
+      .where(eq(agentTable.id, busy.id));
+    const key = row?.key ?? 0;
+    await database.insert(durableTaskTable).values({
+      sessionKey: key,
+      id: 1_000_001,
+      conversationId: 1_000_001,
+      kind: '"pi.generation"',
+      status: "running",
+      abortRequested: false,
+      background: false,
+      record: "{}",
+    });
+    try {
+      const list = await call(router.list, undefined, context());
+      expect(list.activity).toContainEqual(
+        expect.objectContaining({ agentId: busy.id, working: true }),
+      );
+    } finally {
+      await database
+        .delete(durableTaskTable)
+        .where(
+          and(
+            eq(durableTaskTable.sessionKey, key),
+            eq(durableTaskTable.id, 1_000_001),
+          ),
+        );
+    }
   });
 
   it("reports a taken name and refuses to archive a default agent", async () => {

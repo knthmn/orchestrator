@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vite-plus/test";
 
 import { ComponentTestingProvider } from "@/components/testUtils";
@@ -13,22 +13,18 @@ const first = {
 };
 
 describe("subagent token usage", () => {
-  it("shows the helper’s own compact counts with the precise count available to assistive technology and on hover", () => {
+  it("shows the helper’s own compact counts with the exact counts available to assistive technology", () => {
     render(<SubagentUsageLine usage={first} />, {
       wrapper: ComponentTestingProvider,
     });
-    const line = within(screen.getByLabelText("Subagent token usage"));
-    const compact = line.getByTitle("12,345");
-    expect(within(compact).getByText("12.3K")).toHaveAttribute(
-      "aria-hidden",
-      "true",
-    );
-    expect(within(compact).getByText("12,345")).toHaveClass("sr-only");
-    expect(line.getByText("155")).toBeVisible();
-    expect(line.getByText("25%")).toBeVisible();
+    expect(screen.getByText("12.3K").closest("[aria-hidden]")).not.toBeNull();
+    expect(screen.getByText("155").closest("[aria-hidden]")).not.toBeNull();
+    expect(
+      screen.getByText("Input 12,345 tokens, output 155 tokens"),
+    ).toHaveClass("sr-only");
   });
 
-  it("uses the inclusive total without adding helper usage twice", () => {
+  it("sums the helpers against the inclusive total without adding them twice", () => {
     render(
       <SubagentUsageSummary
         usage={{
@@ -46,27 +42,26 @@ describe("subagent token usage", () => {
       />,
       { wrapper: ComponentTestingProvider },
     );
-    expect(screen.getByTitle("50,000")).toHaveTextContent("50K");
-    expect(screen.getByText("35%")).toBeVisible();
+    const summary = screen.getByText("50K tokens in total, 17.5K by subagents");
+    expect(summary).toHaveAttribute("title", "50,000");
   });
 
-  it("distinguishes missing usage, a measured zero and a zero denominator", () => {
+  it("distinguishes missing usage from a measured zero", () => {
     const { rerender } = render(<SubagentUsageLine usage={undefined} />, {
       wrapper: ComponentTestingProvider,
     });
     expect(screen.getByText("Token usage unavailable")).toBeVisible();
-    expect(screen.queryByText("0")).not.toBeInTheDocument();
     rerender(
       <SubagentUsageLine
         usage={{ conversationId: 3, inputTokens: 0, outputTokens: 0, share: 0 }}
       />,
     );
-    expect(screen.getByText("0%")).toBeVisible();
+    expect(
+      screen.getByText("Input 0 tokens, output 0 tokens"),
+    ).toBeInTheDocument();
     rerender(
       <SubagentUsageSummary usage={{ parentTotalTokens: 0, subagents: [] }} />,
     );
-    expect(screen.getByText("0")).toBeVisible();
-    expect(screen.getByText("Unavailable")).toBeVisible();
-    expect(screen.queryByText("0%")).not.toBeInTheDocument();
+    expect(screen.getByText("0 tokens in total, 0 by subagents")).toBeVisible();
   });
 });

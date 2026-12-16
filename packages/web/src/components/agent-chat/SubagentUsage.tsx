@@ -1,54 +1,24 @@
 import { Trans, useLingui } from "@lingui/react/macro";
+import { ArrowDownIcon, ArrowUpIcon } from "lucide-react";
 
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import type { SubagentUsageDto } from "@/definitions/subagent.defn";
 
-const usageLine =
-  "flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground tabular-nums";
-
-function UsageFact({
-  label,
-  value,
-  percent = false,
-}: {
-  label: string;
-  value: number | null;
-  percent?: boolean;
-}) {
-  const { i18n, t } = useLingui();
-  const exact =
-    value === null
-      ? t`Unavailable`
-      : new Intl.NumberFormat(
-          i18n.locale,
-          percent ? { style: "percent", maximumSignificantDigits: 15 } : {},
-        ).format(value);
-  const compact =
-    value === null
-      ? exact
-      : new Intl.NumberFormat(
-          i18n.locale,
-          percent
-            ? { style: "percent", maximumSignificantDigits: 3 }
-            : { notation: "compact", maximumSignificantDigits: 3 },
-        ).format(value);
-  return (
-    <div className="inline-flex items-baseline gap-1">
-      <dt>{label}</dt>
-      <dd
-        className="whitespace-nowrap"
-        title={compact === exact ? undefined : exact}
-      >
-        {compact === exact ? (
-          exact
-        ) : (
-          <>
-            <span aria-hidden="true">{compact}</span>
-            <span className="sr-only">{exact}</span>
-          </>
-        )}
-      </dd>
-    </div>
-  );
+function useTokenFormats() {
+  const { i18n } = useLingui();
+  const exact = new Intl.NumberFormat(i18n.locale);
+  const compact = new Intl.NumberFormat(i18n.locale, {
+    notation: "compact",
+    maximumSignificantDigits: 3,
+  });
+  return {
+    exact: (value: number) => exact.format(value),
+    compact: (value: number) => compact.format(value),
+  };
 }
 
 function UsageUnavailable() {
@@ -65,13 +35,26 @@ export function SubagentUsageLine({
   usage: SubagentUsageDto["subagents"][number] | undefined;
 }) {
   const { t } = useLingui();
+  const format = useTokenFormats();
   if (usage === undefined) return <UsageUnavailable />;
+  const input = format.exact(usage.inputTokens);
+  const output = format.exact(usage.outputTokens);
+  const label = t`Input ${input} tokens, output ${output} tokens`;
   return (
-    <dl className={usageLine} aria-label={t`Subagent token usage`}>
-      <UsageFact label={t`Input tokens`} value={usage.inputTokens} />
-      <UsageFact label={t`Output tokens`} value={usage.outputTokens} />
-      <UsageFact label={t`Share of total`} value={usage.share} percent />
-    </dl>
+    <Tooltip>
+      <TooltipTrigger className="inline-flex cursor-default items-center gap-2 rounded-sm text-xs text-muted-foreground tabular-nums outline-none focus-visible:ring-2 focus-visible:ring-ring">
+        <span aria-hidden="true" className="inline-flex items-center">
+          <ArrowUpIcon className="size-3" />
+          {format.compact(usage.inputTokens)}
+        </span>
+        <span aria-hidden="true" className="inline-flex items-center">
+          <ArrowDownIcon className="size-3" />
+          {format.compact(usage.outputTokens)}
+        </span>
+        <span className="sr-only">{label}</span>
+      </TooltipTrigger>
+      <TooltipContent>{label}</TooltipContent>
+    </Tooltip>
   );
 }
 
@@ -80,21 +63,24 @@ export function SubagentUsageSummary({
 }: {
   usage: SubagentUsageDto | undefined;
 }) {
-  const { t } = useLingui();
+  const format = useTokenFormats();
   if (usage === undefined) return <UsageUnavailable />;
-  const total = usage.parentTotalTokens;
-  const subagentTokens = usage.subagents.reduce(
-    (sum, row) => sum + row.inputTokens + row.outputTokens,
-    0,
+  const total = format.compact(usage.parentTotalTokens);
+  const subagentTokens = format.compact(
+    usage.subagents.reduce(
+      (sum, row) => sum + row.inputTokens + row.outputTokens,
+      0,
+    ),
   );
+  const exactTotal = format.exact(usage.parentTotalTokens);
   return (
-    <dl className={usageLine} aria-label={t`Lifetime token usage`}>
-      <UsageFact label={t`Total tokens including subagents`} value={total} />
-      <UsageFact
-        label={t`Subagent share`}
-        value={total === 0 ? null : subagentTokens / total}
-        percent
-      />
-    </dl>
+    <p
+      className="text-xs text-muted-foreground tabular-nums"
+      title={exactTotal}
+    >
+      <Trans>
+        {total} tokens in total, {subagentTokens} by subagents
+      </Trans>
+    </p>
   );
 }

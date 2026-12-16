@@ -112,6 +112,7 @@ describe("view levels", () => {
     expect(fold).toMatchObject({
       type: "fold",
       toolCalls: 1,
+      messages: 2,
       senders: [
         { type: "sender", from: { type: "trigger" } },
         { type: "sender", from: { type: "agent", name: "Lead" } },
@@ -119,6 +120,22 @@ describe("view levels", () => {
       first: "2026-12-09T09:20:00.000Z",
       last: "2026-12-09T10:20:00.000Z",
       running: undefined,
+    });
+  });
+
+  it("orders the senders of a fold by how many messages they sent", () => {
+    const rows = viewRows(
+      [person("p1", "Go"), trigger("t1"), lead, { ...lead, key: "lead2" }],
+      "people",
+      false,
+    );
+    expect(rows[1]).toMatchObject({
+      type: "fold",
+      messages: 3,
+      senders: [
+        { type: "sender", from: { type: "agent", name: "Lead" } },
+        { type: "sender", from: { type: "trigger" } },
+      ],
     });
   });
 

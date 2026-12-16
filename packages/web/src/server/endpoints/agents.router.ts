@@ -81,7 +81,7 @@ export const agentsRouter = {
           return [
             {
               agentId: agent.id,
-              working: session.working,
+              working: session.working || session.subagentsWorking,
               failed: session.failed,
               ...(session.lastRunStartedAt === undefined
                 ? {}

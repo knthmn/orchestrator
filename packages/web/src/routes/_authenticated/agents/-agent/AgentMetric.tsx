@@ -2,26 +2,38 @@ import { Popover } from "@base-ui/react/popover";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
+import { cn } from "cn";
 import { useId, useState } from "react";
 
 import { MetricGraph } from "@/components/monitoring/MetricGraph";
-import { Fact as PageFact } from "@/components/page/Facts";
 import { Button } from "@/components/ui/button";
 import { orpc } from "@/lib/orpc";
 
-export function AgentMetricFacts({ agentId }: { agentId: string }) {
+export function AgentMetric({
+  agentId,
+  metric,
+  className,
+}: {
+  agentId: string;
+  metric: "machine_memory_bytes" | "machine_cpu_percent";
+  className?: string;
+}) {
   const { t } = useLingui();
   return (
-    <>
-      <PageFact label={t`Memory`}>
-        <Fact agentId={agentId} metric="machine_memory_bytes" />
-      </PageFact>
-      <PageFact label={t`CPU`}>
-        <Fact agentId={agentId} metric="machine_cpu_percent" />
-      </PageFact>
-    </>
+    <span
+      className={cn(
+        "inline-flex shrink-0 items-center gap-1 text-xs text-muted-foreground",
+        className,
+      )}
+    >
+      <span>{metric === "machine_cpu_percent" ? t`CPU` : t`Memory`}</span>
+      <span className="text-foreground">
+        <Fact agentId={agentId} metric={metric} />
+      </span>
+    </span>
   );
 }
+
 function Fact({
   agentId,
   metric,
@@ -56,7 +68,7 @@ function Fact({
   if (!read.data && error) return error;
   if (!read.data)
     return (
-      <span className="h-7 w-32 rounded bg-muted" role="status">
+      <span className="inline-block h-6 w-16 rounded bg-muted" role="status">
         <span className="sr-only">{t`Loading ${title}`}</span>
       </span>
     );
@@ -69,7 +81,7 @@ function Fact({
           onFocus={(event) => {
             if (event.currentTarget.matches(":focus-visible")) setOpen(true);
           }}
-          className="rounded-sm px-1 focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-11"
+          className="rounded-sm px-1 outline-none focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-11"
           aria-label={t`Show ${title} history`}
           aria-describedby={description}
         >

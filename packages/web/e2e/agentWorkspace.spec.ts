@@ -157,8 +157,8 @@ test.describe("Agent workspace @desktop", () => {
     ).toHaveCount(0);
     await expect(
       page
-        .getByRole("region", { name: "Agent details" })
-        .getByText("Never", { exact: true }),
+        .getByRole("region", { name: "Agent header" })
+        .getByText("Idle, never run", { exact: true }),
     ).toBeVisible();
     await expect(
       page.getByText("Code sent successfully. Please check your email.", {
@@ -211,13 +211,20 @@ test.describe("Agent workspace @desktop", () => {
       page.getByRole("button", { name: "Stop answer", exact: true }),
     ).toBeVisible();
     await expect(
-      page.getByRole("region", { name: "Agent details" }),
+      page.getByRole("region", { name: "Agent header" }),
     ).toContainText("Working", { timeout: 10000 });
     await expect(page.getByText("Organizing the results so far.")).toBeVisible({
       timeout: 30000,
     });
     await page.screenshot({ path: testInfo.outputPath("populated-1280.png") });
-    expect(await messages.boundingBox()).toEqual(pendingChat);
+    const populatedChat = await messages.boundingBox();
+    const activityBar = await page
+      .getByRole("status", { name: "Agent activity" })
+      .boundingBox();
+    expect(populatedChat).toEqual({
+      ...pendingChat,
+      height: (pendingChat?.height ?? 0) - (activityBar?.height ?? 0),
+    });
     expect(await rail.boundingBox()).toEqual(pendingRail);
     for (const width of [1024, 900, 768, 390]) {
       await page.setViewportSize({ width, height: 844 });
@@ -242,26 +249,19 @@ test.describe("Agent workspace @desktop", () => {
     await page.setViewportSize({ width: 768, height: 844 });
     await page.getByRole("button", { name: /^Subagents:/ }).click();
     const subagents = page.getByRole("dialog", {
-      name: "Subagents",
-      exact: true,
+      name: "Subagents and details",
     });
     await subagents.getByRole("link", { name: /^review-api/ }).click();
     await expect(
       page.getByRole("heading", { name: "review-api" }),
     ).toBeVisible();
-    const detailsControl = page.getByRole("button", {
-      name: "Agent details",
-      exact: true,
-    });
+    const detailsControl = page.getByRole("button", { name: /^Subagents:/ });
     await expect(detailsControl).toBeVisible();
     await detailsControl.click();
     const details = page.getByRole("dialog", {
-      name: "Agent details",
-      exact: true,
+      name: "Subagents and details",
     });
-    await expect(
-      details.getByRole("link", { name: "Organization" }),
-    ).toBeVisible();
+    await details.getByRole("tab", { name: "Details" }).click();
     await expect(details.getByText("Machine", { exact: true })).toBeVisible();
     await expect(details).toHaveCSS("opacity", "1");
     await page.screenshot({
@@ -271,6 +271,10 @@ test.describe("Agent workspace @desktop", () => {
     await expect(detailsControl).toBeFocused();
     await page.getByRole("link", { name: "Return to main agent" }).click();
     await page.setViewportSize({ width: 1440, height: 900 });
+    await page
+      .getByRole("complementary")
+      .getByRole("tab", { name: /^Subagents/ })
+      .click();
     await page.screenshot({ path: testInfo.outputPath("populated-1440.png") });
     await page
       .getByRole("complementary")
@@ -317,11 +321,8 @@ test.describe("Agent workspace @desktop", () => {
       await expect(
         constrained.getByRole("heading", { name: LONG_NAME }),
       ).toBeVisible();
-      const header = constrained.getByRole("region", { name: "Agent details" });
-      await expect(header.getByText("Machine", { exact: true })).toBeHidden();
       const control = constrained.getByRole("button", {
-        name: "Agent details",
-        exact: true,
+        name: /^Subagents/,
       });
       await expect(control).toBeVisible();
       await constrained.addStyleTag({
@@ -342,14 +343,11 @@ test.describe("Agent workspace @desktop", () => {
       });
       await control.click();
       const details = constrained.getByRole("dialog", {
-        name: "Agent details",
-        exact: true,
+        name: "Subagents and details",
       });
-      await expect(details.getByText(LONG_ROLE)).toBeVisible();
+      await details.getByRole("tab", { name: "Details" }).click();
       await expect(details.getByText("Machine", { exact: true })).toBeVisible();
-      await expect(
-        details.getByText("Last run", { exact: true }),
-      ).toBeVisible();
+      await expect(details.getByText("Address", { exact: true })).toBeVisible();
       await expect(details).toHaveCSS("opacity", "1");
       await constrained.screenshot({
         path: testInfo.outputPath("constrained-long-details-768.png"),
@@ -379,7 +377,7 @@ test.describe("Agent workspace @desktop", () => {
           '[aria-label="Open TanStack Devtools"] { display: none !important; }',
       });
       const visibleDetails = await mobile
-        .getByRole("region", { name: "Agent details" })
+        .getByRole("region", { name: "Agent header" })
         .boundingBox();
       const visibleAttention = await mobile
         .getByRole("status", { name: "Attention status" })
@@ -426,24 +424,19 @@ test.describe("Agent workspace @desktop", () => {
         ),
       ).toBe(true);
       await collapseReason.click();
-      await mobile
-        .getByRole("button", { name: "Agent details", exact: true })
-        .click();
+      await mobile.getByRole("button", { name: /^Subagents/ }).click();
       const details = mobile.getByRole("dialog", {
-        name: "Agent details",
-        exact: true,
+        name: "Subagents and details",
       });
-      await expect(details.getByText(LONG_ROLE)).toBeVisible();
-      await expect(
-        details.getByRole("link", { name: "Organization" }),
-      ).toBeVisible();
+      await details.getByRole("tab", { name: "Details" }).click();
+      await expect(details.getByText("Address", { exact: true })).toBeVisible();
       await expect(details).toHaveCSS("opacity", "1");
       await mobile.screenshot({
         path: testInfo.outputPath("touch-short-details-390.png"),
       });
       await details.getByRole("button", { name: "Close", exact: true }).click();
       await expect(
-        mobile.getByRole("button", { name: "Agent details", exact: true }),
+        mobile.getByRole("button", { name: /^Subagents/ }),
       ).toBeFocused();
       const codeReason =
         "```typescript\n" +
@@ -482,7 +475,7 @@ test.describe("Agent workspace @desktop", () => {
         ),
       ).toBeGreaterThan(bounds.height);
       const expandedDetails = mobile.getByRole("region", {
-        name: "Agent details",
+        name: "Agent header",
       });
       await expandedDetails.evaluate((element) => {
         element.scrollTop = element.scrollHeight;
