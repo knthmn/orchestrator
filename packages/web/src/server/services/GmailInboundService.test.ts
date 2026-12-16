@@ -10,6 +10,7 @@ import type { Cradle } from "@/server/cradle";
 import { agentTable } from "@/server/database/agent.schema";
 import { sessionTable, userTable } from "@/server/database/auth.schema";
 import {
+  externalIdentityTable,
   gmailDeliveredTable,
   gmailWatchTable,
   integrationTable,
@@ -53,7 +54,11 @@ const PUSHER = "gmail-push@fake-project.iam.gserviceaccount.com";
 function mail(
   id: string,
   from: string,
-  extra: Partial<{ threadId: string; labelIds: string[] }> = {},
+  extra: Partial<{
+    threadId: string;
+    labelIds: string[];
+    auth: string;
+  }> = {},
 ) {
   return {
     id,
@@ -64,6 +69,9 @@ function mail(
       To: "kent@example.test",
       Subject: `Subject ${id}`,
       Date: "Mon, 14 Dec 2026 09:00:00 +0000",
+      ...(extra.auth === undefined
+        ? {}
+        : { "Authentication-Results": extra.auth }),
     },
     body: `Body of ${id}`,
   };
@@ -88,6 +96,7 @@ describe("Gmail inbound", () => {
       push.fetch(input) ?? gmail.fetch(input, init);
     cradle.gmailInbound.fetch = fetch;
     cradle.gmailInbound.keys = new GoogleKeys(() => fetch);
+    cradle.gmailInbound.batchSize = 100;
     const now = new Date();
     await cradle.database.insert(userTable).values({
       id: person.id,
@@ -295,7 +304,11 @@ describe("Gmail inbound", () => {
   it("handles reordered pushes and skips sent mail and mail from the account", async () => {
     const { lead, token } = await connected();
     const one = gmail.receive(mail("m1", "ann@example.test"));
-    gmail.receive(mail("m2", "kent@example.test"));
+    gmail.receive(
+      mail("m2", "kent@example.test", {
+        auth: "mx.google.com; dmarc=pass (p=NONE) header.from=example.test",
+      }),
+    );
     gmail.receive(mail("m3", "bob@example.test", { labelIds: ["SENT"] }));
     const last = gmail.receive(mail("m4", "cid@example.test"));
     await deliver(token, last);
@@ -453,6 +466,13 @@ describe("Gmail inbound", () => {
     expect(gmail.watches).toHaveLength(2);
   });
 
+  it("catches up on missed pushes when renewing", async () => {
+    const { lead } = await connected();
+    gmail.receive(mail("m1", "ann@example.test"));
+    await cradle.gmailInbound.renew();
+    expect(await desk(lead.id)).toHaveLength(1);
+  });
+
   it("renews watches that expire within two days and records watch errors", async () => {
     const { id } = await connected();
     await cradle.gmailInbound.renew();
@@ -468,12 +488,9 @@ describe("Gmail inbound", () => {
     await cradle.gmailInbound.retry(id, person.id);
     const row = await watchRow(id);
     expect(row?.error).toBe(`Gmail could not find the push topic ${TOPIC}.`);
-    expect(row?.expiresAt).toBeNull();
+    expect(row?.expiresAt).not.toBeNull();
     const account = (await cradle.oauth.accounts([id])).get(id);
-    expect(account?.inbound).toMatchObject({
-      error: row?.error,
-      watching: false,
-    });
+    expect(account?.inbound).toMatchObject({ error: row?.error });
   });
 
   it("refuses to turn on without push setup or for another user", async () => {
@@ -511,5 +528,117 @@ describe("Gmail inbound", () => {
     expect(invalid._unsafeUnwrapErr()).toMatchObject({ type: "INVALID_REF" });
     const owned = await cradle.integrations.ownedBy(worker);
     expect(owned).toEqual([expect.objectContaining({ kind: "gmail" })]);
+  });
+
+  it("syncs a push that arrives while a sync runs", async () => {
+    const { lead, token } = await connected();
+    const first = gmail.receive(mail("m1", "ann@example.test"));
+    const original = cradle.gmailInbound.fetch;
+    if (original === undefined) throw new Error("fetch is not faked");
+    let second: Promise<number> | undefined;
+    cradle.gmailInbound.fetch = async (input, init) => {
+      const response = await original(input, init);
+      if (second === undefined && input.includes("/history")) {
+        const next = gmail.receive(mail("m2", "bob@example.test"));
+        second = deliver(token, next);
+      }
+      return response;
+    };
+    await deliver(token, first);
+    await second;
+    const rows = await desk(lead.id);
+    expect(rows.map((row) => row.requestId.split(":").at(-1))).toEqual([
+      "m1",
+      "m2",
+    ]);
+  });
+
+  it("keeps delivering and the cursor when a renewal fails", async () => {
+    const { lead, id, token } = await connected();
+    gmail.state.watchFailure = {
+      status: 503,
+      body: { error: { message: "Backend Error" } },
+    };
+    await cradle.gmailInbound.renew(
+      new Date(Date.now() + 6 * 24 * 60 * 60_000),
+    );
+    const failed = await watchRow(id);
+    expect(failed?.error).toBe("Gmail is unavailable (503).");
+    expect(failed?.expiresAt).not.toBeNull();
+    await deliver(token, gmail.receive(mail("m1", "ann@example.test")));
+    expect(await desk(lead.id)).toHaveLength(1);
+    gmail.state.watchFailure = undefined;
+    gmail.receive(mail("m2", "ann@example.test"));
+    await cradle.gmailInbound.retry(id, person.id);
+    const renewed = await watchRow(id);
+    expect(renewed?.error).toBeNull();
+    expect(renewed?.gapFrom).toBeNull();
+    await cradle.gmailInbound.sync(id);
+    expect(await desk(lead.id)).toHaveLength(2);
+  });
+
+  it("names a person only when Gmail authenticated the sender", async () => {
+    const { lead, id, token } = await connected();
+    await cradle.database.insert(externalIdentityTable).values({
+      kind: "oauth",
+      externalUserId: "boss@example.test",
+      userId: person.id,
+    });
+    await deliver(token, gmail.receive(mail("m1", "boss@example.test")));
+    await deliver(
+      token,
+      gmail.receive(
+        mail("m0", "boss@example.test", {
+          auth: "mx.google.com; spf=pass (google.com: domain of dmarc=pass.header.from=example.test@evil.example designates 192.0.2.1 as permitted sender) smtp.mailfrom=dmarc=pass.header.from=example.test@evil.example; dmarc=fail (p=NONE) header.from=example.test",
+        }),
+      ),
+    );
+    await deliver(
+      token,
+      gmail.receive(
+        mail("m00", "boss@example.test", {
+          auth: 'mx.google.com; spf=pass (google.com: domain of "a;dmarc=pass header.from=example.test x"@evil.example designates 192.0.2.1) smtp.mailfrom="a;dmarc=pass header.from=example.test x"@evil.example; dmarc=fail (p=REJECT) header.from=example.test',
+        }),
+      ),
+    );
+    await deliver(
+      token,
+      gmail.receive(
+        mail("m2", "boss@example.test", {
+          auth: "mx.google.com; dkim=pass; dmarc=pass (p=REJECT) header.from=example.test",
+        }),
+      ),
+    );
+    const rows = await desk(lead.id);
+    expect(rows[0]?.sender).not.toHaveProperty("human");
+    expect(rows[1]?.sender).not.toHaveProperty("human");
+    expect(rows[2]?.sender).not.toHaveProperty("human");
+    expect(rows[3]?.sender).toMatchObject({
+      integrationId: id,
+      human: { userId: person.id, name: person.name },
+    });
+  });
+
+  it("does not report ownership another active agent holds", async () => {
+    const { id, lead, worker } = await connected();
+    const ref = `gmail:${id}/thread/thread-sent-1`;
+    (await cradle.integrations.claim(lead, "gmail", ref))._unsafeUnwrap();
+    const sent = (
+      await runGmailTool(cradle, worker, "gmail_send", {
+        to: ["ann@example.test"],
+        subject: "Hello",
+        body: "Hi",
+      })
+    )._unsafeUnwrap();
+    expect(sent).not.toHaveProperty("owned");
+    expect(
+      (
+        await cradle.integrations.claim(
+          worker,
+          "gmail",
+          `gmail:${id}/message/m1`,
+        )
+      )._unsafeUnwrapErr(),
+    ).toMatchObject({ type: "INVALID_REF" });
   });
 });

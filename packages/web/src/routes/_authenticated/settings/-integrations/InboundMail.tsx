@@ -185,7 +185,7 @@ export function InboundMail({
       action: off,
       content: (
         <div className="space-y-2 text-sm">
-          {status}
+          {inbound.error === null ? status : null}
           {inbound.error === null || inbound.errorAt === null ? null : (
             <div className="space-y-2">
               <p className="flex flex-wrap items-center gap-x-2 gap-y-1">

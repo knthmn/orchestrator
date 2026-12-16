@@ -556,5 +556,33 @@ export function gmailEvent(message: GmailMessage, account: string) {
   return {
     sender,
     text: lines.join("\n"),
+    authenticated: senderAuthenticated(message.payload, sender.address),
   };
+}
+
+function senderAuthenticated(part: Part | undefined, address: string) {
+  const domain = address.split("@").at(-1) ?? "";
+  if (domain === "") return false;
+  const first = (part?.headers ?? []).find(
+    (item) => item.name.toLowerCase() === "authentication-results",
+  );
+  if (first === undefined || /["\\]/.test(first.value)) return false;
+  let depth = 0;
+  let plain = "";
+  for (const char of first.value.toLowerCase()) {
+    if (char === "(") depth += 1;
+    else if (char === ")") depth = Math.max(0, depth - 1);
+    else if (depth === 0) plain += char;
+  }
+  const [server, ...results] = plain.split(";").map((item) => item.trim());
+  if (server !== "mx.google.com") return false;
+  const dmarc = results
+    .map((result) => result.split(/\s+/))
+    .filter(([method]) => method?.startsWith("dmarc=") === true);
+  const [only] = dmarc;
+  return (
+    dmarc.length === 1 &&
+    only?.[0] === "dmarc=pass" &&
+    only.includes(`header.from=${domain}`)
+  );
 }

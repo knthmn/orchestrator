@@ -1,5 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 
+import { readLimited } from "@/server/services/WebhookService";
 import { sharedEnv } from "@/shared-env";
 import type { AppStartContext } from "@/start";
 
@@ -21,11 +22,11 @@ async function handle({
     });
   const length = Number(request.headers.get("content-length") ?? "0");
   if (length > BODY_MAX) return reply(413);
-  const text = await request.text();
-  if (text.length > BODY_MAX) return reply(413);
+  const bytes = await readLimited(request.body, BODY_MAX);
+  if (bytes === undefined) return reply(413);
   let body: unknown;
   try {
-    body = JSON.parse(text) as unknown;
+    body = JSON.parse(new TextDecoder().decode(bytes)) as unknown;
   } catch {
     body = undefined;
   }

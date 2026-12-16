@@ -251,9 +251,11 @@ export const gmailWatchTable = snakeCase.table("gmail_watch", {
   expiresAt: timestamp(),
   enabledAt: timestamp().notNull(),
   lastNotificationAt: timestamp(),
+  pausedAt: timestamp(),
   lastSyncAt: timestamp(),
   error: text(),
   errorAt: timestamp(),
+  watchFailed: boolean().notNull().default(false),
   gapFrom: timestamp(),
   gapTo: timestamp(),
 });

@@ -71,6 +71,7 @@ import {
   type IntegrationCredential,
 } from "@/server/integrations/minting";
 import {
+  GMAIL_CLAIM_REF,
   GMAIL_KIND,
   GMAIL_REF,
   GMAIL_REF_EXAMPLE,
@@ -1245,7 +1246,7 @@ export class IntegrationService {
     objectRef: string,
   ): Promise<Result<IntegrationRow, ObjectError>> {
     if (kind === GMAIL_KIND) {
-      if (!GMAIL_REF.test(objectRef))
+      if (!GMAIL_CLAIM_REF.test(objectRef))
         return err({
           type: "INVALID_REF",
           data: { kind, example: GMAIL_REF_EXAMPLE },
@@ -1266,8 +1267,13 @@ export class IntegrationService {
     integrationId: string,
     objectRef: string,
     agentId: string,
-  ): Promise<void> {
-    await this.#ownUnlessActive(integrationId, [objectRef], agentId);
+  ): Promise<boolean> {
+    const owned = await this.#ownUnlessActive(
+      integrationId,
+      [objectRef],
+      agentId,
+    );
+    return owned.includes(objectRef);
   }
 
   async claim(
@@ -1445,7 +1451,7 @@ export class IntegrationService {
       "id" | "kind" | "scopeId" | "agentId" | "allowUnknownSenders"
     >,
     events: InboundEvent[],
-    options: { ownersForAnySender?: boolean } = {},
+    options: { ownersForAnySender?: boolean; ignorePeople?: boolean } = {},
   ): Promise<RoutedEvent[]> {
     if (events.length === 0) return [];
     const userIds = unique(events.map((event) => event.externalUser.id));
@@ -1487,9 +1493,12 @@ export class IntegrationService {
       ]),
     );
     return events.map((event) => {
-      const identity = identities.find(
-        (row) => row.externalUserId === event.externalUser.id,
-      );
+      const identity =
+        options.ignorePeople === true
+          ? undefined
+          : identities.find(
+              (row) => row.externalUserId === event.externalUser.id,
+            );
       const route = routeEvent({
         integration,
         known: identity !== undefined,

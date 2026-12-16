@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNotNull, lt, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, lt, sql } from "drizzle-orm";
 import { err, ok, type Result } from "neverthrow";
 
 import {
@@ -152,17 +152,22 @@ export class GmailInboundService {
         );
         if (token.isErr())
           return err({ type: "invalid", message: token.error } as const);
-        const response = await this.#fetch(`${GMAIL_API}${path}`, {
-          method,
-          headers: {
-            authorization: `Bearer ${token.value.token}`,
-            ...(body === undefined
-              ? {}
-              : { "content-type": "application/json" }),
-          },
-          ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-        });
-        const result = await gmailResponse(response);
+        let result: Result<unknown, GmailFailure>;
+        try {
+          const response = await this.#fetch(`${GMAIL_API}${path}`, {
+            method,
+            headers: {
+              authorization: `Bearer ${token.value.token}`,
+              ...(body === undefined
+                ? {}
+                : { "content-type": "application/json" }),
+            },
+            ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+          });
+          result = await gmailResponse(response);
+        } catch {
+          return err({ type: "unavailable", status: 0 } as const);
+        }
         if (
           result.isErr() &&
           result.error.type === "unauthorized" &&
@@ -248,7 +253,7 @@ export class GmailInboundService {
       .returning();
     if (inserted !== undefined)
       await this.deps.integrations.setAllowUnknownSenders(integrationId, true);
-    await this.watch(integrationId);
+    await this.rewatch(integrationId);
     return ok(undefined);
   }
 
@@ -268,7 +273,7 @@ export class GmailInboundService {
   ): Promise<Result<void, GmailInboundError>> {
     const owned = await this.#owned(integrationId, userId);
     if (owned.isErr()) return err(owned.error);
-    await this.watch(integrationId);
+    await this.rewatch(integrationId);
     return ok(undefined);
   }
 
@@ -296,14 +301,20 @@ export class GmailInboundService {
     if (row.account.reconnectRequiredAt !== null) {
       await this.deps.database
         .update(gmailWatchTable)
-        .set({ expiresAt: null })
+        .set({ expiresAt: null, pausedAt: state.pausedAt ?? now })
         .where(eq(gmailWatchTable.integrationId, integrationId));
       return;
     }
+    const live = state.expiresAt !== null && state.expiresAt > now;
     const fail = async (message: string) => {
       await this.deps.database
         .update(gmailWatchTable)
-        .set({ error: message, errorAt: now, expiresAt: null })
+        .set({
+          error: message,
+          errorAt: now,
+          watchFailed: true,
+          ...(live ? {} : { expiresAt: null }),
+        })
         .where(eq(gmailWatchTable.integrationId, integrationId));
     };
     if (row.app.pushTopic === null)
@@ -329,20 +340,33 @@ export class GmailInboundService {
       historyId?: string;
       expiration?: string;
     };
-    const renewing = state.historyId !== null && state.expiresAt !== null;
-    const resuming = state.historyId !== null && state.expiresAt === null;
+    const paused = state.pausedAt !== null;
+    const keepCursor = state.historyId !== null && !paused;
     await this.deps.database
       .update(gmailWatchTable)
       .set({
         expiresAt: new Date(Number(expiration ?? now.getTime() + WATCH_TTL_MS)),
         error: null,
         errorAt: null,
-        ...(renewing ? {} : { historyId: historyId ?? null }),
-        ...(resuming
+        watchFailed: false,
+        pausedAt: null,
+        ...(keepCursor ? {} : { historyId: historyId ?? null }),
+        ...(paused && state.historyId !== null
           ? { gapFrom: state.lastSyncAt ?? state.enabledAt, gapTo: now }
           : {}),
       })
       .where(eq(gmailWatchTable.integrationId, integrationId));
+  }
+
+  async rewatch(integrationId: string): Promise<void> {
+    try {
+      await this.watch(integrationId);
+    } catch (error) {
+      this.deps.logger.error(
+        { err: error, integrationId },
+        "Gmail watch failed",
+      );
+    }
   }
 
   async renew(now = new Date()): Promise<void> {
@@ -356,10 +380,31 @@ export class GmailInboundService {
       .where(
         sql`${oauthAccountTable.reconnectRequiredAt} is null and (${gmailWatchTable.expiresAt} is null or ${gmailWatchTable.expiresAt} < ${new Date(now.getTime() + RENEW_BEFORE_MS)})`,
       );
-    for (const { id } of due) await this.watch(id, now);
+    for (const { id } of due) await this.rewatch(id);
     await this.deps.database
       .update(gmailWatchTable)
       .set({ expiresAt: null })
+      .where(lt(gmailWatchTable.expiresAt, now));
+    const live = await this.deps.database
+      .select({ id: gmailWatchTable.integrationId })
+      .from(gmailWatchTable)
+      .innerJoin(
+        oauthAccountTable,
+        eq(oauthAccountTable.integrationId, gmailWatchTable.integrationId),
+      )
+      .where(
+        and(
+          isNotNull(gmailWatchTable.expiresAt),
+          isNull(oauthAccountTable.reconnectRequiredAt),
+        ),
+      );
+    for (const { id } of live) await this.sync(id);
+    await this.deps.database
+      .update(gmailWatchTable)
+      .set({
+        expiresAt: null,
+        pausedAt: sql`coalesce(${gmailWatchTable.pausedAt}, ${now})`,
+      })
       .where(
         and(
           isNotNull(gmailWatchTable.expiresAt),
@@ -466,9 +511,11 @@ export class GmailInboundService {
     }
     const next = (async () => {
       try {
+        let pending = push;
         do {
           this.#again.delete(integrationId);
-          await this.#syncOnce(integrationId, push);
+          await this.#syncOnce(integrationId, pending);
+          pending = undefined;
         } while (this.#again.has(integrationId));
       } catch (error) {
         this.deps.logger.error(
@@ -549,7 +596,10 @@ export class GmailInboundService {
     await this.deps.database
       .update(gmailWatchTable)
       .set({
-        ...(complete ? { historyId: cursor, error: null, errorAt: null } : {}),
+        ...(complete ? { historyId: cursor } : {}),
+        ...(complete && !state.watchFailed
+          ? { error: null, errorAt: null }
+          : {}),
         lastSyncAt: now,
       })
       .where(eq(gmailWatchTable.integrationId, integrationId));
@@ -638,9 +688,12 @@ export class GmailInboundService {
         return false;
       }
       const message = fetched.value as GmailMessage;
-      const { sender, text } = gmailEvent(message, row.account.accountLabel);
+      const { sender, text, authenticated } = gmailEvent(
+        message,
+        row.account.accountLabel,
+      );
       if (
-        sender.address === own ||
+        (sender.address === own && authenticated) ||
         (message.labelIds ?? []).some((id) => SKIPPED_LABELS.has(id)) ||
         sender.address === ""
       ) {
@@ -663,9 +716,7 @@ export class GmailInboundService {
       const [routed] = await this.deps.integrations.route(
         row.integration,
         [event],
-        {
-          ownersForAnySender: true,
-        },
+        { ownersForAnySender: true, ignorePeople: !authenticated },
       );
       if (routed?.agent !== undefined && routed.route.type === "agent") {
         const sent = await this.deps.desks.send(routed.agent.id, {

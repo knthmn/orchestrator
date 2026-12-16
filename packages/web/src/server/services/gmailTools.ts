@@ -247,11 +247,15 @@ export async function runGmailTool(
     const threadId = (result.value as { threadId?: unknown }).threadId;
     if (typeof threadId === "string" && threadId !== "") {
       const ref = gmailRefs(connection.id).thread(threadId);
-      await deps.integrations.ownGmailThread(connection.id, ref, agent.id);
+      const owned = await deps.integrations.ownGmailThread(
+        connection.id,
+        ref,
+        agent.id,
+      );
       return ok({
         account: connection.email,
         ...(result.value as object),
-        owned: ref,
+        ...(owned ? { owned: ref } : {}),
       });
     }
   }

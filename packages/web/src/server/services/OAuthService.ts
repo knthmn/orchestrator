@@ -514,7 +514,10 @@ export class OAuthService {
       if (rows.length > 0)
         await tx
           .update(gmailWatchTable)
-          .set({ expiresAt: null })
+          .set({
+            expiresAt: null,
+            pausedAt: sql`coalesce(${gmailWatchTable.pausedAt}, ${now})`,
+          })
           .where(
             inArray(
               gmailWatchTable.integrationId,
@@ -532,7 +535,7 @@ export class OAuthService {
           eq(oauthAccountTable.integrationId, gmailWatchTable.integrationId),
         )
         .where(eq(oauthAccountTable.appId, app.id));
-      for (const { id } of watched) await this.deps.gmailInbound.watch(id);
+      for (const { id } of watched) await this.deps.gmailInbound.rewatch(id);
     }
     return ok({ reconnectRequired: reconnect.length });
   }
@@ -1000,7 +1003,7 @@ export class OAuthService {
         return fail("exchange", "The connection was deleted.", null);
       this.#remember(target, tokens.value.accessToken);
       this.#logRefresh(target, "reconnected");
-      await this.deps.gmailInbound.watch(target);
+      await this.deps.gmailInbound.rewatch(target);
       return ok({ integrationId: target });
     }
     const id = randomUUID();
@@ -1326,7 +1329,10 @@ export class OAuthService {
       );
     await tx
       .update(gmailWatchTable)
-      .set({ expiresAt: null })
+      .set({
+        expiresAt: null,
+        pausedAt: sql`coalesce(${gmailWatchTable.pausedAt}, now())`,
+      })
       .where(eq(gmailWatchTable.integrationId, account.integrationId));
     this.#logRefresh(account.integrationId, code);
     return err(
