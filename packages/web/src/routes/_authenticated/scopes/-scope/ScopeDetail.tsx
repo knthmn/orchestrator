@@ -94,6 +94,15 @@ export function ScopeDetail({
             </DropdownMenuItem>
             {scope.parentId === null ? null : (
               <DropdownMenuItem
+                onClick={() => {
+                  onDialog({ kind: "moveScope", scope });
+                }}
+              >
+                <Trans>Move scope</Trans>
+              </DropdownMenuItem>
+            )}
+            {scope.parentId === null ? null : (
+              <DropdownMenuItem
                 className="text-destructive"
                 onClick={() => {
                   onDialog({ kind: "delete", scope });
@@ -124,7 +133,7 @@ export function ScopeDetail({
         search={scopeSearch}
         onDialog={onDialog}
       />
-      <ScopeHistory scope={scope} search={search} />
+      <ScopeHistory scopes={scopes} scope={scope} search={search} />
     </div>
   );
 }

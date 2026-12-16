@@ -21,9 +21,11 @@ import { orpc } from "@/lib/orpc";
 import type { ScopesSearchParams } from "./scopesSearch";
 
 export function ScopeHistory({
+  scopes,
   scope,
   search,
 }: {
+  scopes: ScopeDto[];
   scope: ScopeDto;
   search: ScopesSearchParams;
 }) {
@@ -51,8 +53,8 @@ export function ScopeHistory({
           title={<Trans>No history yet.</Trans>}
           description={
             <Trans>
-              Scope creation, manager changes and default agent changes will
-              appear here.
+              Scope creation, moves, manager changes and default agent changes
+              will appear here.
             </Trans>
           }
         />
@@ -61,7 +63,7 @@ export function ScopeHistory({
           {history.data.events.map((event) => (
             <li key={event.id} className="space-y-1 py-3 text-sm break-words">
               <p>
-                <Change change={event.change} />
+                <Change scopes={scopes} change={event.change} />
               </p>
               <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
                 <span>
@@ -123,8 +125,41 @@ function AgentName({ agent }: { agent: ScopeEventAgent }) {
   );
 }
 
-function Change({ change }: { change: ScopeEventChange }) {
+function Change({
+  change,
+  scopes,
+}: {
+  change: ScopeEventChange;
+  scopes: ScopeDto[];
+}) {
   switch (change.kind) {
+    case "moved": {
+      const reference = (item: typeof change.previous) => {
+        const label = `${item.name} (@${item.slug})`;
+        return scopes.some((s) => s.id === item.id) ? (
+          <Link
+            className="underline underline-offset-2"
+            to="/scopes/$scope"
+            params={{ scope: item.slug }}
+          >
+            {label}
+          </Link>
+        ) : (
+          label
+        );
+      };
+      const old = reference(change.previous),
+        parent = reference(change.current);
+      const count = change.released;
+      return (
+        <>
+          <Trans>
+            Moved from {old} to {parent}.
+          </Trans>
+          {count > 0 ? <Trans> Released claims: {count}.</Trans> : null}
+        </>
+      );
+    }
     case "created":
       return <Trans>Created this scope.</Trans>;
     case "manages":

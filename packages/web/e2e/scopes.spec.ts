@@ -169,3 +169,42 @@ test("opens scope details and keeps actions usable on narrow screens @mobile", a
     page.getByRole("navigation", { name: "Scope tree" }),
   ).toBeVisible();
 });
+
+test("moves a scope after a review and keeps its link @desktop", async ({
+  page,
+}) => {
+  const suffix = uniqueSuffix(),
+    parent = `Group ${suffix}`,
+    name = `Archive ${suffix}`;
+  await signIn(page, "scope-move", "scopes");
+  const menu = page.getByRole("button", { name: "More actions" });
+  await menu.click();
+  await expect(page.getByRole("menuitem", { name: "Move scope" })).toHaveCount(
+    0,
+  );
+  await page.keyboard.press("Escape");
+  for (const label of [parent, name]) {
+    await page.goto("/scopes");
+    await page.getByRole("button", { name: "Add scope" }).click();
+    await page.getByRole("dialog").getByLabel("Name").fill(label);
+    await page.getByRole("button", { name: "Create scope" }).click();
+    await expect(
+      page.getByRole("heading", { name: label, level: 1 }),
+    ).toBeVisible();
+  }
+  const url = page.url();
+  await menu.click();
+  await page.getByRole("menuitem", { name: "Move scope" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("combobox", { name: "New parent" }).click();
+  await page.getByRole("combobox", { name: "Search scopes" }).fill(parent);
+  await page
+    .getByRole("option", { name: `${parent}, Organization`, exact: true })
+    .click();
+  await dialog.getByRole("button", { name: "Move scope" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(
+    page.getByRole("region", { name: "History", exact: true }),
+  ).toContainText(`to ${parent}`);
+  await expect(page).toHaveURL(url);
+});

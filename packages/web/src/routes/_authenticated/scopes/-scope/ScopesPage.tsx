@@ -21,6 +21,7 @@ import { DefaultAgentDialog } from "./DefaultAgentDialog";
 import { DeleteScopeDialog } from "./DeleteScopeDialog";
 import { InstructionsDialog } from "./InstructionsDialog";
 import { MoveAgentDialog } from "./MoveAgentDialog";
+import { MoveScopeDialog } from "./MoveScopeDialog";
 import { ScopeDetail } from "./ScopeDetail";
 import { ScopeDialog } from "./ScopeDialog";
 import type { ScopesSearchParams } from "./scopesSearch";
@@ -29,7 +30,7 @@ import { ScopeTree } from "./ScopeTree";
 export type ScopeDialogState =
   | { kind: "new"; parent: ScopeDto }
   | {
-      kind: "edit" | "delete" | "default" | "instructions";
+      kind: "moveScope" | "edit" | "delete" | "default" | "instructions";
       scope: ScopeDto;
     }
   | { kind: "move"; agent: AgentDto }
@@ -235,6 +236,21 @@ export function ScopesPage({
                 ? t`Removed the default agent of ${scopeName}.`
                 : t`${agentName} is now the default agent of ${scopeName}.`,
             );
+          }}
+        />
+      ) : null}
+      {dialog?.kind === "moveScope" ? (
+        <MoveScopeDialog
+          key={dialog.scope.id}
+          scope={dialog.scope}
+          scopes={scopeList}
+          onClose={close}
+          onMoved={(parent) => {
+            const name = dialog.scope.name;
+            close();
+            setNotice(t`Moved ${name} under ${parent}.`);
+            goTo(dialog.scope);
+            focusLater("#scope-heading");
           }}
         />
       ) : null}
