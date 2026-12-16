@@ -17,8 +17,14 @@ import {
   googleScopes,
   shortGoogleScope,
 } from "@/definitions/google/google";
-import type { OAuthAppDto } from "@/definitions/oauth.defn";
+import {
+  type OAuthAppDto,
+  PUSH_SERVICE_ACCOUNT_PATTERN,
+  PUSH_TOPIC_PATTERN,
+} from "@/definitions/oauth.defn";
 import { orpc } from "@/lib/orpc";
+
+import { GmailPushFields } from "./GmailPushFields";
 
 const toolScopes = new Set(GOOGLE_TOOL_SCOPES);
 
@@ -91,6 +97,10 @@ export function GoogleAppDialog({
   const [clientSecret, setClientSecret] = useState("");
   const [scopes, setScopes] = useState(() => chosenScopes(app));
   const [checked, setChecked] = useState(false);
+  const [pushTopic, setPushTopic] = useState(app?.push?.topic ?? "");
+  const [pushServiceAccount, setPushServiceAccount] = useState(
+    app?.push?.serviceAccount ?? "",
+  );
   const toolGroup = t`Used by Orchestrator tools`;
   const options = [
     ...googleScopes
@@ -137,6 +147,28 @@ export function GoogleAppDialog({
       : problem?.field === "clientSecret"
         ? problem.message
         : undefined;
+  const topic = pushTopic.trim();
+  const serviceAccount = pushServiceAccount.trim();
+  const topicError = !checked
+    ? undefined
+    : topic === "" && serviceAccount !== ""
+      ? t`Enter the topic, or clear the push service account.`
+      : topic !== "" && !PUSH_TOPIC_PATTERN.test(topic)
+        ? t`Enter a topic such as projects/my-project/topics/gmail.`
+        : undefined;
+  const serviceAccountError = !checked
+    ? undefined
+    : serviceAccount === "" && topic !== ""
+      ? t`Enter the push service account, or clear the topic.`
+      : serviceAccount !== "" &&
+          !PUSH_SERVICE_ACCOUNT_PATTERN.test(serviceAccount)
+        ? t`Enter a service account such as name@my-project.iam.gserviceaccount.com.`
+        : undefined;
+  const pushInvalid =
+    (topic === "") !== (serviceAccount === "") ||
+    (topic !== "" && !PUSH_TOPIC_PATTERN.test(topic)) ||
+    (serviceAccount !== "" &&
+      !PUSH_SERVICE_ACCOUNT_PATTERN.test(serviceAccount));
   const error = save.isError
     ? problem !== undefined
       ? problem.field === "clientSecret"
@@ -160,7 +192,8 @@ export function GoogleAppDialog({
         if (
           name.trim() === "" ||
           clientId.trim() === "" ||
-          (app === undefined && clientSecret.trim() === "")
+          (app === undefined && clientSecret.trim() === "") ||
+          pushInvalid
         ) {
           requestAnimationFrame(() => {
             document
@@ -181,6 +214,8 @@ export function GoogleAppDialog({
           identityIdField: "sub",
           identityLabelField: "email",
           tokensExpire: true,
+          pushTopic: topic === "" ? null : topic,
+          pushServiceAccount: serviceAccount === "" ? null : serviceAccount,
           ...(clientSecret.trim() === ""
             ? {}
             : { clientSecret: clientSecret.trim() }),
@@ -269,6 +304,15 @@ export function GoogleAppDialog({
             <FieldError>{problem.message}</FieldError>
           ) : null}
         </Field>
+        <GmailPushFields
+          push={app?.push}
+          topic={pushTopic}
+          serviceAccount={pushServiceAccount}
+          topicError={topicError}
+          serviceAccountError={serviceAccountError}
+          onTopicChange={setPushTopic}
+          onServiceAccountChange={setPushServiceAccount}
+        />
       </div>
     </FormDialog>
   );

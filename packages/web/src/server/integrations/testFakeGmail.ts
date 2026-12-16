@@ -27,6 +27,15 @@ export function startFakeGmail(
   const sent: { account: string; raw: string; threadId?: string }[] = [];
   const calls: string[] = [];
   const failures: { status: number; body: object }[] = [];
+  const history: { id: number; messageId: string }[] = [];
+  const watches: { account: string; body: object }[] = [];
+  const stops: string[] = [];
+  const state = {
+    historyId: 1000,
+    expiredBelow: 0,
+    pageSize: 500,
+    watchFailure: undefined as { status: number; body: object } | undefined,
+  };
 
   function json(status: number, body: object) {
     return new Response(JSON.stringify(body), {
@@ -93,6 +102,54 @@ export function startFakeGmail(
     const failure = failures.shift();
     if (failure) return json(failure.status, failure.body);
     const format = url.searchParams.get("format") ?? "full";
+    if (path === "/watch") {
+      if (state.watchFailure)
+        return json(state.watchFailure.status, state.watchFailure.body);
+      watches.push({ account, body: (await request.json()) as object });
+      return json(200, {
+        historyId: String(state.historyId),
+        expiration: String(Date.now() + 7 * 24 * 60 * 60_000),
+      });
+    }
+    if (path === "/stop") {
+      stops.push(account);
+      return new Response(null, { status: 204 });
+    }
+    if (path === "/profile")
+      return json(200, {
+        emailAddress: account,
+        historyId: String(state.historyId),
+      });
+    if (path === "/history") {
+      const start = Number(url.searchParams.get("startHistoryId"));
+      if (start < state.expiredBelow)
+        return json(404, {
+          error: { message: "Requested entity was not found." },
+        });
+      const offset = Number(url.searchParams.get("pageToken") ?? "0");
+      const after = history.filter((entry) => entry.id > start);
+      const page = after.slice(offset, offset + state.pageSize);
+      const more = offset + state.pageSize < after.length;
+      return json(200, {
+        history: page.map((entry) => {
+          const message = messages.get(entry.messageId);
+          return {
+            id: String(entry.id),
+            messagesAdded: [
+              {
+                message: {
+                  id: entry.messageId,
+                  threadId: message?.threadId ?? entry.messageId,
+                  labelIds: message?.labelIds ?? [],
+                },
+              },
+            ],
+          };
+        }),
+        historyId: String(state.historyId),
+        ...(more ? { nextPageToken: String(offset + state.pageSize) } : {}),
+      });
+    }
     if (path === "/labels") return json(200, { labels });
     if (path === "/messages" && request.method === "GET") {
       const query = url.searchParams.get("q") ?? "";
@@ -162,8 +219,18 @@ export function startFakeGmail(
     sent,
     calls,
     failures,
+    history,
+    watches,
+    stops,
+    state,
     add(message: FakeMessage) {
       messages.set(message.id, message);
+    },
+    receive(message: FakeMessage) {
+      messages.set(message.id, message);
+      state.historyId += 1;
+      history.push({ id: state.historyId, messageId: message.id });
+      return String(state.historyId);
     },
   };
 }

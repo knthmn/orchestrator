@@ -13,6 +13,7 @@ import type { DeskService } from "@/server/services/DeskService";
 import type { DocsService } from "@/server/services/DocsService";
 import type { DurableStorageService } from "@/server/services/DurableStorageService";
 import { EmailAdapter } from "@/server/services/EmailAdapter";
+import type { GmailInboundService } from "@/server/services/GmailInboundService";
 import type { IntegrationService } from "@/server/services/IntegrationService";
 import type { MemoryService } from "@/server/services/MemoryService";
 import type { MessageLogService } from "@/server/services/MessageLogService";
@@ -78,4 +79,5 @@ export type Cradle = {
   integrationKinds: IntegrationKind[];
   integrations: IntegrationService;
   oauth: OAuthService;
+  gmailInbound: GmailInboundService;
 };

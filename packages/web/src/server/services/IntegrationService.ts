@@ -70,7 +70,13 @@ import {
   CredentialMinter,
   type IntegrationCredential,
 } from "@/server/integrations/minting";
-import { GOOGLE_TOOLS_KEY, OAUTH_KIND } from "@/server/integrations/oauthKind";
+import {
+  GMAIL_KIND,
+  GMAIL_REF,
+  GMAIL_REF_EXAMPLE,
+  GOOGLE_TOOLS_KEY,
+  OAUTH_KIND,
+} from "@/server/integrations/oauthKind";
 import {
   nearestOwner,
   ownerChain,
@@ -1223,18 +1229,56 @@ export class IntegrationService {
     return read;
   }
 
+  async #gmailConnection(
+    agent: Pick<AgentRow, "scopeId">,
+    objectRef: string,
+  ): Promise<IntegrationRow | undefined> {
+    const id = GMAIL_REF.exec(objectRef)?.[1];
+    if (id === undefined) return undefined;
+    const { connections } = await this.accountConnections(agent);
+    return connections.find((row) => row.id === id);
+  }
+
+  async #claimTarget(
+    agent: Pick<AgentRow, "id" | "scopeId">,
+    kind: string,
+    objectRef: string,
+  ): Promise<Result<IntegrationRow, ObjectError>> {
+    if (kind === GMAIL_KIND) {
+      if (!GMAIL_REF.test(objectRef))
+        return err({
+          type: "INVALID_REF",
+          data: { kind, example: GMAIL_REF_EXAMPLE },
+        });
+      const found = await this.#gmailConnection(agent, objectRef);
+      return found === undefined
+        ? err({ type: "NO_INTEGRATION", data: { kind } })
+        : ok(found);
+    }
+    const integration = await this.resolve(agent, kind);
+    if (integration === undefined)
+      return err({ type: "NO_INTEGRATION", data: { kind } });
+    const invalid = this.#invalidRef(kind, objectRef);
+    return invalid === undefined ? ok(integration) : err(invalid);
+  }
+
+  async ownGmailThread(
+    integrationId: string,
+    objectRef: string,
+    agentId: string,
+  ): Promise<void> {
+    await this.#ownUnlessActive(integrationId, [objectRef], agentId);
+  }
+
   async claim(
     agent: AgentRow,
     kind: string,
     objectRef: string,
     scopeSlug?: string,
   ): Promise<Result<OwnedObject, ObjectError>> {
-    const integration = await this.resolve(agent, kind);
-    if (integration === undefined) {
-      return err({ type: "NO_INTEGRATION", data: { kind } });
-    }
-    const invalid = this.#invalidRef(kind, objectRef);
-    if (invalid !== undefined) return err(invalid);
+    const target = await this.#claimTarget(agent, kind, objectRef);
+    if (target.isErr()) return err(target.error);
+    const integration = target.value;
     const scopes = await this.deps.scopes.list();
     let scope: ScopeRow | undefined;
     if (scopeSlug !== undefined) {
@@ -1243,7 +1287,10 @@ export class IntegrationService {
       if (!managesScope(agent, scopes, scope.id)) {
         return err({ type: "NOT_MANAGED", data: { slug: scope.slug } });
       }
-      const used = await this.#resolveForScope(scopes, scope.id, kind);
+      const used =
+        kind === GMAIL_KIND
+          ? await this.#gmailConnection({ scopeId: scope.id }, objectRef)
+          : await this.#resolveForScope(scopes, scope.id, kind);
       if (used?.id !== integration.id) {
         return err({ type: "OTHER_INTEGRATION" });
       }
@@ -1279,7 +1326,7 @@ export class IntegrationService {
         : { agentId: null, scopeId: scope.id },
     );
     return ok({
-      kind: integration.kind,
+      kind,
       objectRef,
       ownedAt,
       ...(scope === undefined ? {} : { scope: scope.slug }),
@@ -1292,12 +1339,9 @@ export class IntegrationService {
     objectRef: string,
     target: AgentRow,
   ): Promise<Result<OwnedObject, ObjectError>> {
-    const integration = await this.resolve(caller, kind);
-    if (integration === undefined) {
-      return err({ type: "NO_INTEGRATION", data: { kind } });
-    }
-    const invalid = this.#invalidRef(kind, objectRef);
-    if (invalid !== undefined) return err(invalid);
+    const found = await this.#claimTarget(caller, kind, objectRef);
+    if (found.isErr()) return err(found.error);
+    const integration = found.value;
     const owner = await this.#ownerOf(integration.id, objectRef);
     if (owner === undefined) return err({ type: "NOT_OWNED" });
     const scopes = await this.deps.scopes.list();
@@ -1316,14 +1360,18 @@ export class IntegrationService {
     }
     if (target.archivedAt !== null) return err({ type: "AGENT_ARCHIVED" });
     if (target.scopeId !== ownerScopeId) return err({ type: "OTHER_SCOPE" });
-    if ((await this.resolve(target, kind))?.id !== integration.id) {
+    const reached =
+      kind === GMAIL_KIND
+        ? await this.#gmailConnection(target, objectRef)
+        : await this.resolve(target, kind);
+    if (reached?.id !== integration.id) {
       return err({ type: "OTHER_INTEGRATION" });
     }
     const ownedAt = await this.#own(integration.id, [objectRef], {
       agentId: target.id,
       scopeId: null,
     });
-    return ok({ kind: integration.kind, objectRef, ownedAt });
+    return ok({ kind, objectRef, ownedAt });
   }
 
   #invalidRef(kind: string, objectRef: string): ObjectError | undefined {
@@ -1359,9 +1407,13 @@ export class IntegrationService {
       )
       .orderBy(desc(integrationObjectTable.ownedAt))
       .limit(OWNED_OBJECTS_LIMIT);
-    return rows.map(({ scope, ...row }) =>
-      scope === null ? row : { ...row, scope },
-    );
+    return rows.map(({ scope, ...row }) => {
+      const kind =
+        row.kind === OAUTH_KIND && GMAIL_REF.test(row.objectRef)
+          ? GMAIL_KIND
+          : row.kind;
+      return scope === null ? { ...row, kind } : { ...row, kind, scope };
+    });
   }
 
   async owner(
@@ -1393,6 +1445,7 @@ export class IntegrationService {
       "id" | "kind" | "scopeId" | "agentId" | "allowUnknownSenders"
     >,
     events: InboundEvent[],
+    options: { ownersForAnySender?: boolean } = {},
   ): Promise<RoutedEvent[]> {
     if (events.length === 0) return [];
     const userIds = unique(events.map((event) => event.externalUser.id));
@@ -1442,6 +1495,9 @@ export class IntegrationService {
         known: identity !== undefined,
         mention: event.mention === true,
         ownedOnly: event.ownedOnly === true,
+        ...(options.ownersForAnySender === true
+          ? { ownersForAnySender: true }
+          : {}),
         owner: nearestOwner(ownerChain(event), owners),
         scopes,
         agents,

@@ -116,7 +116,7 @@ Each event wakes exactly one agent, or none.
 
 Agents that have an integration get these tools. Subagents do not.
 
-- `claim_object` records ownership of an object the agent created outside the integration tools, for example a PR opened with `gh`, or of a container, such as a repository `owner/repo` or a Notion database `database:<id>`. It refuses an object that another active agent owns, or that a scope owns which the agent does not manage. It refuses a reference that does not match the form the kind declares, since events would never match it.
+- `claim_object` records ownership of an object the agent created outside the integration tools, for example a PR opened with `gh`, or of a container, such as a repository `owner/repo` or a Notion database `database:<id>`. With kind `gmail` it takes a Gmail thread or mailbox of a reachable Google account connection, see [Inbound mail](oauth.md#inbound-mail). It refuses an object that another active agent owns, or that a scope owns which the agent does not manage. It refuses a reference that does not match the form the kind declares, since events would never match it.
 - `claim_object` with `scope` makes a scope the owner instead of the agent. Only an agent that manages the scope (or a scope above it) can do this, and it can take over an object that an agent of that scope owns.
 - `hand_over_object` passes an object to another agent in the owner's scope. The owner can call it, and so can an agent that manages the owner's scope, also for an object a scope owns.
 - `list_objects` lists the objects the agent owns and those owned by its scope or a scope above, which name the scope.

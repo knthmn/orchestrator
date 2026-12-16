@@ -58,7 +58,7 @@ export function createObjectsExtension(deps: Deps): Extension {
   const claimObject = defineTool({
     name: "claim_object",
     description:
-      "Become the owner of an external object: a PR you opened with gh, a page you created another way, or a container such as a repository (owner/repo) or a Notion database (database:<id>). Events on an object you own wake you, and so do events inside a container you own that no nearer owner has. With scope, the scope owns it instead: its events wake the scope's current default agent; only agents that manage the scope can do this. Integration tools record ownership themselves, so claim only what you created outside them. You cannot claim an object another active agent or a scope you do not manage owns.",
+      "Become the owner of an external object: a PR you opened with gh, a page you created another way, or a container such as a repository (owner/repo), a Notion database (database:<id>), or with kind gmail a Gmail thread (gmail:<connection id>/thread/<thread id>) or mailbox (gmail:<connection id>). Events on an object you own wake you, and so do events inside a container you own that no nearer owner has. With scope, the scope owns it instead: its events wake the scope's current default agent; only agents that manage the scope can do this. Integration tools record ownership themselves, so claim only what you created outside them. You cannot claim an object another active agent or a scope you do not manage owns.",
     parameters: Type.Object({
       ...ObjectRefSchema.properties,
       scope: Type.Optional(

@@ -509,7 +509,7 @@ describe("OAuthService", () => {
       .where(eq(oauthAccountTable.integrationId, integrationId));
     provider.options.clientSecret = "rotated";
     expect((await cradle.oauth.accessToken(integrationId)).isErr()).toBe(true);
-    const [app] = await cradle.oauth.listApps();
+    const [app] = await cradle.oauth.listApps(origin);
     expect(app?.credentialsRejectedAt).toBeInstanceOf(Date);
     expect((await account(integrationId))?.reconnectRequiredAt).toBeNull();
   });
@@ -562,7 +562,7 @@ describe("OAuthService", () => {
     const appId = await createApp();
     const root = await cradle.scopes.root();
     const { integrationId } = (await link(appId, root.id, ann))._unsafeUnwrap();
-    const [app] = await cradle.oauth.listApps();
+    const [app] = await cradle.oauth.listApps(origin);
     if (!app) throw new Error("missing app");
     const base = {
       appId,
@@ -608,7 +608,9 @@ describe("OAuthService", () => {
         })
       )._unsafeUnwrap(),
     ).toEqual({ reconnectRequired: 0 });
-    expect((await cradle.oauth.listApps())[0]?.tokenEndpoint).toBe(overridden);
+    expect((await cradle.oauth.listApps(origin))[0]?.tokenEndpoint).toBe(
+      overridden,
+    );
     (
       await cradle.oauth.updateApp({
         ...base,

@@ -173,6 +173,14 @@ export const oauthAppTable = snakeCase.table("oauth_app", {
   identityLabelField: text().notNull(),
   tokensExpire: boolean().notNull(),
   credentialsRejectedAt: timestamp(),
+  pushTopic: text(),
+  pushServiceAccount: text(),
+  pushToken: text().unique(),
+  lastPushAt: timestamp(),
+  pushRejectedAt: timestamp(),
+  pushRejectReason: text(),
+  pushRejectWindowAt: timestamp(),
+  pushRejectCount: integer().notNull().default(0),
   createdAt: timestamp().notNull().defaultNow(),
   updatedAt: timestamp().notNull().defaultNow(),
 });
@@ -233,4 +241,34 @@ export const oauthLinkStateTable = snakeCase.table(
     expiresAt: timestamp().notNull(),
   },
   (table) => [index("oauth_link_state_expires_index").on(table.expiresAt)],
+);
+
+export const gmailWatchTable = snakeCase.table("gmail_watch", {
+  integrationId: uuid()
+    .primaryKey()
+    .references(() => integrationTable.id, { onDelete: "cascade" }),
+  historyId: text(),
+  expiresAt: timestamp(),
+  enabledAt: timestamp().notNull(),
+  lastNotificationAt: timestamp(),
+  lastSyncAt: timestamp(),
+  error: text(),
+  errorAt: timestamp(),
+  gapFrom: timestamp(),
+  gapTo: timestamp(),
+});
+
+export const gmailDeliveredTable = snakeCase.table(
+  "gmail_delivered",
+  {
+    integrationId: uuid()
+      .notNull()
+      .references(() => integrationTable.id, { onDelete: "cascade" }),
+    messageId: text().notNull(),
+    deliveredAt: timestamp().notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.integrationId, table.messageId] }),
+    index("gmail_delivered_time_index").on(table.deliveredAt),
+  ],
 );

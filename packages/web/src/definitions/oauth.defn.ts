@@ -62,9 +62,28 @@ const appFields = {
   tokensExpire: z.boolean(),
 };
 
+export const GMAIL_PUSH_PUBLISHER = "gmail-api-push@system.gserviceaccount.com";
+export const PUSH_TOPIC_PATTERN =
+  /^projects\/[a-z][a-z0-9-]{4,28}[a-z0-9]\/topics\/[A-Za-z][\w.~+%-]{2,254}$/;
+export const PUSH_SERVICE_ACCOUNT_PATTERN =
+  /^[a-z][a-z0-9-]{4,28}[a-z0-9]@[a-z][a-z0-9-]{4,28}[a-z0-9]\.iam\.gserviceaccount\.com$/;
+
+const PushTopic = z.string().trim().max(255).regex(PUSH_TOPIC_PATTERN);
+const PushServiceAccount = z
+  .string()
+  .trim()
+  .max(254)
+  .regex(PUSH_SERVICE_ACCOUNT_PATTERN);
+
+const pushFields = {
+  pushTopic: PushTopic.nullable().optional(),
+  pushServiceAccount: PushServiceAccount.nullable().optional(),
+};
+
 export const OAuthAppCreateInput = z.strictObject({
   provider: OAuthProvider.optional(),
   ...appFields,
+  ...pushFields,
   clientSecret: z.string().trim().min(1).max(8192).optional(),
 });
 export type OAuthAppCreateInput = z.infer<typeof OAuthAppCreateInput>;
@@ -72,6 +91,7 @@ export type OAuthAppCreateInput = z.infer<typeof OAuthAppCreateInput>;
 export const OAuthAppUpdateInput = z.strictObject({
   appId: z.uuid(),
   ...appFields,
+  ...pushFields,
   clientSecret: z.string().trim().min(1).max(8192).nullable().optional(),
 });
 export type OAuthAppUpdateInput = z.infer<typeof OAuthAppUpdateInput>;
@@ -100,6 +120,17 @@ export const OAuthAppDto = z.object({
   identityLabelField: z.string(),
   tokensExpire: z.boolean(),
   credentialsRejectedAt: z.date().nullable(),
+  push: z
+    .object({
+      topic: z.string().nullable(),
+      serviceAccount: z.string().nullable(),
+      endpoint: z.string(),
+      lastPushAt: z.date().nullable(),
+      rejectedAt: z.date().nullable(),
+      rejectReason: z.string().nullable(),
+      rejectedLastHour: z.number(),
+    })
+    .nullable(),
   connections: z.array(z.object({ id: z.uuid(), name: z.string() })),
   createdAt: z.date(),
 });
@@ -131,6 +162,12 @@ export const OAuthMoveInput = z.strictObject({
 });
 export type OAuthMoveInput = z.infer<typeof OAuthMoveInput>;
 
+export const OAuthInboundInput = z.strictObject({
+  integrationId: z.uuid(),
+  action: z.enum(["enable", "disable", "retry"]),
+});
+export type OAuthInboundInput = z.infer<typeof OAuthInboundInput>;
+
 export const OAuthCompleteInput = z.object({
   state: z.string().min(1).max(200),
   code: z.string().min(1).max(4096).optional(),
@@ -149,6 +186,8 @@ export const OAuthAppField = z.enum([
   "userinfoEndpoint",
   "pkce",
   "identityIdField",
+  "pushTopic",
+  "pushServiceAccount",
 ]);
 export type OAuthAppField = z.infer<typeof OAuthAppField>;
 
@@ -172,5 +211,19 @@ export const OAuthAccountDto = z.object({
   linkedAt: z.date(),
   refreshedAt: z.date().nullable(),
   reconnectRequiredAt: z.date().nullable(),
+  inbound: z
+    .object({
+      enabledAt: z.date(),
+      watching: z.boolean(),
+      lastNotificationAt: z.date().nullable(),
+      stale: z.boolean(),
+      error: z.string().nullable(),
+      errorAt: z.date().nullable(),
+      gap: z.object({ from: z.date(), to: z.date() }).nullable(),
+    })
+    .nullable(),
+  pushReady: z.boolean(),
 });
 export type OAuthAccountDto = z.infer<typeof OAuthAccountDto>;
+
+export type GmailInboundDto = NonNullable<OAuthAccountDto["inbound"]>;

@@ -22,6 +22,7 @@ export type RouteInput = {
   known: boolean;
   mention: boolean;
   ownedOnly: boolean;
+  ownersForAnySender?: boolean;
   owner: ObjectOwner | undefined;
   scopes: Pick<ScopeRow, "id" | "parentId" | "defaultAgentId">[];
   agents: ReadonlyMap<string, RoutedAgent>;
@@ -76,25 +77,31 @@ export function routeEvent(input: RouteInput): Route {
       ? undefined
       : { type: "agent", agentId: agent.id };
   };
-  if (!input.known && !input.integration.allowUnknownSenders) {
+  const owner =
+    input.known || input.ownersForAnySender === true ? input.owner : undefined;
+  if (
+    !input.known &&
+    owner === undefined &&
+    !input.integration.allowUnknownSenders
+  ) {
     return { type: "unknown sender" };
   }
-  if (!input.known || input.owner === undefined) {
+  if (owner === undefined) {
     return input.ownedOnly && !input.mention
       ? { type: "not owned" }
       : fallback();
   }
-  if (input.owner.type === "scope") {
+  if (owner.type === "scope") {
     return (
-      active(effectiveDefault(input.scopes, input.owner.scopeId)?.agentId) ??
+      active(effectiveDefault(input.scopes, owner.scopeId)?.agentId) ??
       fallback()
     );
   }
-  const owner = input.agents.get(input.owner.agentId);
-  if (owner === undefined) return fallback();
+  const agent = input.agents.get(owner.agentId);
+  if (agent === undefined) return fallback();
   return (
-    active(owner.id) ??
-    active(effectiveDefault(input.scopes, owner.scopeId)?.agentId) ??
+    active(agent.id) ??
+    active(effectiveDefault(input.scopes, agent.scopeId)?.agentId) ??
     fallback()
   );
 }

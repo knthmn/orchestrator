@@ -207,7 +207,7 @@ describe("Gmail tools", () => {
         { name: "include_granted_scopes", value: "true" },
       ],
     });
-    const listed = await cradle.oauth.listApps();
+    const listed = await cradle.oauth.listApps(origin);
     expect(listed.find((item) => item.id === appId)?.provider).toBe("google");
   });
 
