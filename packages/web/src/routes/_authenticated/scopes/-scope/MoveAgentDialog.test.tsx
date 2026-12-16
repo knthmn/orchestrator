@@ -182,9 +182,13 @@ describe("MoveAgentDialog", () => {
     );
 
     await user.click(screen.getByLabelText("Scope"));
-    await screen.findByRole("option", { name: /^Api,/ });
-    expect(screen.queryByRole("option", { name: /^Web,/ })).toBeNull();
-    await user.click(await screen.findByRole("option", { name: /^Api,/ }));
+    await screen.findByRole("option", { name: "Api, Organization" });
+    expect(
+      screen.queryByRole("option", { name: "Web, Organization" }),
+    ).toBeNull();
+    await user.click(
+      await screen.findByRole("option", { name: "Api, Organization" }),
+    );
     expect(await screen.findByText("Grant of the secret 000b")).toBeVisible();
     expect(
       screen.getByText("Target of the trigger web-check, which is then paused"),

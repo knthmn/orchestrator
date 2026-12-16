@@ -13,6 +13,7 @@ An integration connects a scope to an outside service, such as [Notion](notion.m
 Settings > Integrations (`/settings/integrations`) manages connections, their credentials, scope access, webhooks and routing. Use [Raw secrets](secrets.md) for values agents or triggers need independently of a connection.
 
 - Use **New integration** to choose the provider, name the connection and choose its owner scope. Enter the provider credentials on the connection, not under Raw secrets. Stored credentials are encrypted. Editing a connection does not reveal its saved credential.
+- Search the list by name, mode, scope or agent, and filter it by one or more scopes, including child scopes.
 - Select a connection to open its detail page (`/settings/integrations/<connection-id>`), inspect access, change credentials and configure routing. Deleting it removes its local credentials, grants, webhooks and ownership records. It does not revoke a credential at the provider.
 - When upgrading from raw-secret references, the local operator must reconfigure credentials and signing secrets manually. There is no automatic credential migration or fallback to a raw secret. If you no longer have a value, issue a replacement at the provider. Verify a native read and webhook delivery, then remove obsolete raw-secret grants and revoke superseded credentials at the provider.
 

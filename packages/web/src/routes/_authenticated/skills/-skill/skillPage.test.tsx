@@ -399,9 +399,8 @@ describe("CreateSkillDialog", () => {
     expect(
       screen.getByRole("option", { name: "Web, Organization" }),
     ).toBeVisible();
-    expect(
-      screen.queryByRole("option", { name: "Organization" }),
-    ).not.toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "Organization" })).toBeVisible();
+    expect(screen.getAllByRole("option")).toHaveLength(2);
   });
 
   it("checks the name before it creates a skill", async () => {

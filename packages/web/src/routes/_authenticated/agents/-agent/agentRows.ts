@@ -8,8 +8,7 @@ import type {
   SortDirection,
 } from "@/definitions/agent.defn";
 import type { AttentionEntryDto } from "@/definitions/attention.defn";
-import type { ScopeColor, ScopeDto } from "@/definitions/scope.defn";
-import { isWithin } from "@/lib/scopeTree";
+import type { ScopeColor } from "@/definitions/scope.defn";
 
 import {
   matchesAgentAnalyticsFilters,
@@ -88,9 +87,8 @@ export function filterRows(
   rows: readonly AgentRow[],
   filter: AnalyticsSelections & {
     query: string;
-    scopeId: string | undefined;
+    scopeIds: ReadonlySet<string> | undefined;
     show: AgentShow;
-    scopes: readonly Pick<ScopeDto, "id" | "parentId">[];
   },
 ): AgentRow[] {
   const query = filter.query.trim().toLocaleLowerCase();
@@ -99,10 +97,7 @@ export function filterRows(
     const archived = agent.archivedAt !== null;
     if (filter.show === "active" && archived) return false;
     if (filter.show === "archived" && !archived) return false;
-    if (
-      filter.scopeId !== undefined &&
-      !isWithin([...filter.scopes], agent.scopeId, filter.scopeId)
-    ) {
+    if (filter.scopeIds !== undefined && !filter.scopeIds.has(agent.scopeId)) {
       return false;
     }
     return (

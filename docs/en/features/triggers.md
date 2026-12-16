@@ -6,7 +6,7 @@ order: 8
 
 # Triggers
 
-Triggers wake agents with a message on their desk. Manage them under Triggers (`/triggers`). Search by name, purpose or target agent; filter by scope (including child scopes) and state. The table sorts by next run by default and shows the last error for failing triggers. A trigger is a `schedule` or a [`webhook`](webhooks.md).
+Triggers wake agents with a message on their desk. Manage them under Triggers (`/triggers`). Search by name, purpose or target agent; filter by one or more scopes (including child scopes) and states. The table sorts by next run by default and shows the last error for failing triggers. A trigger is a `schedule` or a [`webhook`](webhooks.md).
 
 The form offers schedule presets, a searchable time zone picker and a preview of the next runs. When creating a trigger, its identifier fills from the purpose until edited. For schedules, the purpose is only a naming aid and is not saved. Targets are selected from agents in the chosen scope and below.
 

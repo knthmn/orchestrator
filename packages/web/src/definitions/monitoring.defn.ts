@@ -37,8 +37,8 @@ export const MonitoringQuery = z.object({
     .max(365 * 86400)
     .optional(),
   group: MonitoringGroup,
-  scopeId: z.uuid().optional(),
-  agentId: z.uuid().optional(),
+  scopeIds: z.array(z.uuid()).max(500).optional(),
+  agentIds: z.array(z.uuid()).max(500).optional(),
 });
 export type MonitoringQuery = z.infer<typeof MonitoringQuery>;
 export const MonitoringPointDto = z.object({

@@ -174,7 +174,7 @@ describe("MessageLogService", () => {
       eventKind: "issue_comment",
     });
     const log = await cradle.messageLog.list({
-      senderKind: "external",
+      senderKinds: ["external"],
       limit: 50,
     });
     expect(log.entries).toHaveLength(1);
@@ -186,7 +186,8 @@ describe("MessageLogService", () => {
       known: false,
     });
     expect(
-      (await cradle.messageLog.list({ senderKind: "user", limit: 50 })).entries,
+      (await cradle.messageLog.list({ senderKinds: ["user"], limit: 50 }))
+        .entries,
     ).toEqual([]);
   });
 
@@ -349,12 +350,21 @@ describe("MessageLogService", () => {
     ]);
     expect(
       (
-        await cradle.messageLog.list({ ...filters, senderKind: "user" })
+        await cradle.messageLog.list({ ...filters, senderKinds: ["user"] })
       ).entries.map((entry) => entry.text),
     ).toEqual(["needle %_ one"]);
     expect(
       (
-        await cradle.messageLog.list({ ...filters, senderKind: "trigger" })
+        await cradle.messageLog.list({
+          ...filters,
+          senderKinds: ["user", "trigger"],
+          limit: 50,
+        })
+      ).entries.map((entry) => entry.text),
+    ).toEqual(["needle %_ two", "needle %_ one"]);
+    expect(
+      (
+        await cradle.messageLog.list({ ...filters, senderKinds: ["trigger"] })
       ).entries.map((entry) => entry.text),
     ).toEqual(["needle %_ two"]);
     expect(
@@ -388,7 +398,10 @@ describe("MessageLogService", () => {
       })
     )._unsafeUnwrap();
     (await cradle.desks.settled(web.id, sent.submissionId))._unsafeUnwrap();
-    const log = await cradle.messageLog.list({ scopeId: parent.id, limit: 50 });
+    const log = await cradle.messageLog.list({
+      scopeIds: [parent.id],
+      limit: 50,
+    });
     expect(log.entries.map((entry) => entry.text)).toEqual([
       "Re: scoped request",
       "scoped request",
@@ -396,7 +409,7 @@ describe("MessageLogService", () => {
     expect(
       (
         await cradle.messageLog.list({
-          scopeId: parent.id,
+          scopeIds: [parent.id],
           agentIds: [reviewer.id],
           limit: 50,
         })
@@ -405,12 +418,50 @@ describe("MessageLogService", () => {
     expect(
       (
         await cradle.messageLog.list({
-          scopeId: parent.id,
-          senderKind: "user",
+          scopeIds: [parent.id],
+          senderKinds: ["user"],
           limit: 50,
         })
       ).entries,
     ).toEqual([]);
+  });
+
+  it("combines several scopes", async () => {
+    const cradle = newProcess();
+    const { web, reviewer } = await twoAgents(cradle);
+    const root = await cradle.scopes.root();
+    const [left, right, other] = await Promise.all(
+      ["Log left", "Log right", "Log other"].map(async (name) =>
+        (
+          await cradle.scopes.create({ parentId: root.id, name })
+        )._unsafeUnwrap(),
+      ),
+    );
+    if (!left || !right || !other) throw new Error("scopes missing");
+    const third = (
+      await cradle.agents.create({ name: "Third", role: "", instructions: "" })
+    )._unsafeUnwrap();
+    for (const [agent, scope] of [
+      [web, left],
+      [reviewer, right],
+      [third, other],
+    ] as const)
+      await cradle.database
+        .update(agentTable)
+        .set({ scopeId: scope.id })
+        .where(eq(agentTable.id, agent.id));
+    await ask(cradle, web.id, "left");
+    await ask(cradle, reviewer.id, "right");
+    await ask(cradle, third.id, "other");
+    const log = await cradle.messageLog.list({
+      scopeIds: [left.id, right.id],
+      limit: 50,
+    });
+    expect(
+      log.entries
+        .map((entry) => entry.text)
+        .filter((text) => !text.startsWith("Re:")),
+    ).toEqual(["right", "left"]);
   });
 
   it("shows an agent's current name", async () => {

@@ -70,7 +70,7 @@ describe("Monitoring reads", () => {
     const params = {
       range: { from: at - 10000, to: now },
       stepSeconds: 10,
-      scopeId: child.id,
+      scopeIds: [child.id] as string[],
     } as const;
     const all = (
       await monitoring.read(
@@ -99,6 +99,64 @@ describe("Monitoring reads", () => {
     )._unsafeUnwrap();
     expect(host.system).toBe(true);
     expect(host.series[0]?.points.find((p) => p.at === at)?.value).toBe(12);
+    const sibling = (
+      await scopes.create({ parentId: root.id, name: "Sibling" })
+    )._unsafeUnwrap();
+    const siblingAgent = randomUUID();
+    await database.insert(agentTable).values({
+      id: siblingAgent,
+      scopeId: sibling.id,
+      address: siblingAgent.slice(0, 6),
+      name: siblingAgent,
+      role: "",
+      instructions: "",
+      poolId: await getContainer().cradle.modelPools.defaultPoolId(),
+      deskSessionId: siblingAgent,
+    });
+    metrics.recordGauge({
+      metric: "machine_cpu_percent",
+      agentId: siblingAgent,
+      at,
+      value: 7,
+      sourceKey: `${siblingAgent}:0`,
+      labels: {},
+    });
+    const both = (
+      await monitoring.read(
+        {
+          ...params,
+          scopeIds: [grandchild.id, sibling.id],
+          metric: "machine_cpu_percent",
+          group: "scope",
+        },
+        now,
+      )
+    )._unsafeUnwrap();
+    expect(both.series.map((s) => s.name).sort()).toEqual([
+      "Nested",
+      "Sibling",
+    ]);
+    const agents = (
+      await database
+        .select({ id: agentTable.id })
+        .from(agentTable)
+        .where(eq(agentTable.scopeId, grandchild.id))
+    ).map((row) => row.id);
+    const picked = (
+      await monitoring.read(
+        {
+          range: params.range,
+          stepSeconds: 10,
+          agentIds: [...agents, siblingAgent],
+          metric: "machine_cpu_percent",
+          group: "all",
+        },
+        now,
+      )
+    )._unsafeUnwrap();
+    expect(
+      picked.series[0]?.points.find((p) => p.at === at)?.value,
+    ).toBeCloseTo(0.57);
   });
   it("regroups an archived agent's past readings under its current tags", async () => {
     const { database, scopes, modelPools, metrics, monitoring } =
@@ -137,7 +195,7 @@ describe("Monitoring reads", () => {
       stepSeconds: 10,
       metric: "machine_memory_bytes",
       group: "tag",
-      scopeId: scope.id,
+      scopeIds: [scope.id] as string[],
     } as const;
     const read = async () =>
       (await monitoring.read(query, now))._unsafeUnwrap();
@@ -216,7 +274,7 @@ describe("Monitoring reads", () => {
           range: { from: start + 1, to: now },
           stepSeconds: 10,
           group: "model",
-          agentId: id,
+          agentIds: [id],
         },
         now,
       )
@@ -312,7 +370,7 @@ describe("Monitoring reads", () => {
           metric: "machine_memory_bytes",
           group: "all",
           range: { from: now - 8000, to: now },
-          scopeId: scope.id,
+          scopeIds: [scope.id],
         },
         now,
       )
@@ -355,7 +413,7 @@ describe("Monitoring reads", () => {
           {
             metric: "model_calls",
             group: "all",
-            agentId: id,
+            agentIds: [id],
             range: { from, to: now },
             stepSeconds: 3600,
           },
@@ -399,7 +457,7 @@ describe("Monitoring reads", () => {
         await monitoring.read(
           {
             metric: "machine_cpu_percent",
-            agentId: id,
+            agentIds: [id],
             range: "1h",
             stepSeconds: 10,
             group: "all",
@@ -416,8 +474,8 @@ describe("Monitoring reads", () => {
         await monitoring.read(
           {
             metric: "machine_cpu_percent",
-            agentId: id,
-            scopeId: excluded.id,
+            agentIds: [id],
+            scopeIds: [excluded.id],
             range: "1h",
             stepSeconds: 10,
             group: "all",

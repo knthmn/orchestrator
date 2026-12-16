@@ -2,8 +2,9 @@ import { describe, expect, it } from "vite-plus/test";
 
 import type { ScopeDto } from "@/definitions/scope.defn";
 import type { SkillSummaryDto } from "@/definitions/skill.defn";
+import { scopeFilterIds } from "@/lib/scopeTree";
 
-import { filterSkills, skillScopeIds } from "./skillList";
+import { filterSkills } from "./skillList";
 
 const scope = (
   id: string,
@@ -50,24 +51,29 @@ const skill = (
 
 describe("skill list", () => {
   it("includes descendants, excludes siblings, and treats unknown scope as empty", () => {
-    expect([...skillScopeIds(scopes, "organization")].toSorted()).toEqual(
-      [ROOT, WEB, EMPTY].toSorted(),
-    );
-    expect([...skillScopeIds(scopes, "web")]).toEqual([WEB]);
-    expect([...skillScopeIds(scopes, "missing")]).toEqual([]);
+    expect(
+      [...(scopeFilterIds(scopes, ["organization"]) ?? [])].toSorted(),
+    ).toEqual([ROOT, WEB, EMPTY].toSorted());
+    expect([...(scopeFilterIds(scopes, ["web"]) ?? [])]).toEqual([WEB]);
+    expect([...(scopeFilterIds(scopes, ["web", "empty"]) ?? [])]).toEqual([
+      WEB,
+      EMPTY,
+    ]);
+    expect([...(scopeFilterIds(scopes, ["missing"]) ?? [])]).toEqual([]);
+    expect(scopeFilterIds(scopes, [])).toBeUndefined();
   });
   it("searches both name and description without case or surrounding whitespace", () => {
     const [root, web] = scopes as [ScopeDto, ScopeDto];
     const rows = [skill("a", root, "deploy"), skill("b", web, "lint")];
-    const ids = skillScopeIds(scopes, undefined);
+    const ids = scopeFilterIds(scopes, undefined);
     expect(filterSkills(rows, ids, " DEPLOY ").map((row) => row.id)).toEqual([
       "a",
     ]);
     expect(filterSkills(rows, ids, "About lint").map((row) => row.id)).toEqual([
       "b",
     ]);
-    expect(filterSkills(rows, skillScopeIds(scopes, "web"), "deploy")).toEqual(
-      [],
-    );
+    expect(
+      filterSkills(rows, scopeFilterIds(scopes, ["web"]), "deploy"),
+    ).toEqual([]);
   });
 });

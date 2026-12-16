@@ -18,8 +18,8 @@ import {
   FieldError,
   FieldLabel,
 } from "@/components/ui/field";
-import { OptionSelect } from "@/components/ui/option-select";
 import { ScopePicker } from "@/components/ui/scope-picker";
+import { SearchableSelect } from "@/components/ui/searchable-select";
 import { Textarea } from "@/components/ui/textarea";
 import {
   MEMORY_CONTENT_MAX_LENGTH,
@@ -179,7 +179,6 @@ export function MemoryEntryDialog({
               aria-invalid={scopeGone}
               aria-describedby={scopeGone ? ids.scopeError : undefined}
               onValueChange={(scopeId) => {
-                if (scopeId === null) return;
                 edit({ ...draft, scopeId });
                 if (scopeGone) save.reset();
               }}
@@ -194,7 +193,10 @@ export function MemoryEntryDialog({
             <FieldLabel htmlFor={ids.category}>
               <Trans>Category</Trans>
             </FieldLabel>
-            <OptionSelect
+            <SearchableSelect<MemoryCategory>
+              search={false}
+              required
+              label={t`Category`}
               id={ids.category}
               value={draft.category}
               options={MemoryCategory.options.map((category) => ({

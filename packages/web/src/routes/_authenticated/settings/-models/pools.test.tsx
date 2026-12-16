@@ -5,7 +5,11 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { chooseOption, ComponentTestingProvider } from "@/components/testUtils";
+import {
+  chooseOption,
+  ComponentTestingProvider,
+  mockElementSize,
+} from "@/components/testUtils";
 import type { ModelConnectionDto } from "@/definitions/modelConnection.defn";
 import type { ModelPoolDto, PoolEntry } from "@/definitions/modelPool.defn";
 
@@ -125,6 +129,8 @@ beforeEach(() => {
   });
   api.list.mockResolvedValue({ pools: [fallback, strong] });
 });
+
+mockElementSize();
 
 describe("ModelPoolsSection", () => {
   it.each(["pools", "connections"] as const)(

@@ -164,8 +164,8 @@ describe("Messages page", () => {
   it("passes all URL filters to the server and links names to desks", async () => {
     fake.search = {
       agents: [agentId],
-      scope: agentId,
-      sender: "external",
+      scope: [agentId],
+      sender: ["external"],
       q: "build",
       from: "2026-12-10T00:00:00Z",
       to: "2026-12-11T00:00:00Z",
@@ -187,8 +187,8 @@ describe("Messages page", () => {
     expect(fake.client.messages.list).toHaveBeenCalledWith(
       expect.objectContaining({
         agentIds: [agentId],
-        scopeId: agentId,
-        senderKind: "external",
+        scopeIds: [agentId],
+        senderKinds: ["external"],
         search: "build",
         from: new Date("2026-12-10T00:00:00Z"),
         to: new Date("2026-12-11T00:00:00Z"),

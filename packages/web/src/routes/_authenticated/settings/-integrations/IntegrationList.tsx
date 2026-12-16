@@ -16,7 +16,6 @@ import type {
   IntegrationDto,
 } from "@/definitions/integration.defn";
 import type { ScopeDto } from "@/definitions/scope.defn";
-import { isWithin } from "@/lib/scopeTree";
 
 import { effectiveConnectionScopes } from "./effectiveConnectionScopes";
 import { PeopleList } from "./PeopleList";
@@ -28,7 +27,7 @@ const getId = (row: IntegrationDto) => row.id;
 
 export function IntegrationList({
   integrations,
-  scopeId,
+  scopeIds,
   scopes,
   identities,
   query = "",
@@ -38,7 +37,7 @@ export function IntegrationList({
   onSort,
 }: {
   integrations: IntegrationDto[];
-  scopeId?: string | undefined;
+  scopeIds?: ReadonlySet<string> | undefined;
   scopes: ScopeDto[];
   identities: ExternalIdentityDto[];
   query?: string | undefined;
@@ -61,7 +60,7 @@ export function IntegrationList({
   const needle = query.trim().toLocaleLowerCase();
   const matches = integrations.filter(
     (item) =>
-      (scopeId === undefined || isWithin(scopes, item.scopeId, scopeId)) &&
+      (scopeIds === undefined || scopeIds.has(item.scopeId)) &&
       [
         item.name,
         mode(item),
@@ -91,7 +90,12 @@ export function IntegrationList({
   const ordered = useStableOrder({
     rows: matches,
     getId,
-    orderKey: JSON.stringify([sort.key, sort.direction, scopeId, needle]),
+    orderKey: JSON.stringify([
+      sort.key,
+      sort.direction,
+      scopeIds === undefined ? null : [...scopeIds],
+      needle,
+    ]),
     sort: (rows) =>
       rows.toSorted(
         (a, b) =>

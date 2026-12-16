@@ -22,7 +22,7 @@ function AgentsRoute() {
           tag: search.tag,
           createdBy: search.createdBy,
           query: search.q ?? "",
-          scope: search.scope,
+          scope: search.scope ?? [],
           show: search.show ?? "active",
           sort: {
             key: search.sort ?? "lastRun",
@@ -57,7 +57,7 @@ function AgentsRoute() {
                   ? next.lastRun.to.toISOString()
                   : undefined,
               ...(next.query === "" ? {} : { q: next.query }),
-              ...(next.scope === undefined ? {} : { scope: next.scope }),
+              ...(next.scope.length === 0 ? {} : { scope: next.scope }),
               ...(next.show === "active" ? {} : { show: next.show }),
               ...(next.sort === undefined
                 ? {}
@@ -71,7 +71,9 @@ function AgentsRoute() {
       />
       {creating ? (
         <AgentDialog
-          defaultScopeSlug={search.scope}
+          defaultScopeSlug={
+            search.scope?.length === 1 ? search.scope[0] : undefined
+          }
           onClose={() => {
             setCreating(false);
           }}

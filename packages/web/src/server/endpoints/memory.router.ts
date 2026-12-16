@@ -7,6 +7,7 @@ import {
   MemoryEntryRef,
   MemoryEntryUpdateInput,
 } from "@/definitions/memory.defn";
+import { scopesWithin } from "@/lib/scopeTree";
 import { authenticatedProcedure } from "@/server/endpoints/procedure";
 import { unwrapOrThrowORPC } from "@/server/resultUtils";
 
@@ -20,28 +21,18 @@ export const memoryRouter = {
     .input(MemoryEntryQuery)
     .output(MemoryEntryListDto)
     .handler(async ({ context, input }) => {
-      let scopeIds: string[] | undefined;
-      if (input.scopeId !== undefined) {
-        const scopes = await context.cradle.scopes.list();
-        const children = new Map<string, string[]>();
-        for (const scope of scopes) {
-          if (scope.parentId === null) continue;
-          const siblings = children.get(scope.parentId) ?? [];
-          siblings.push(scope.id);
-          children.set(scope.parentId, siblings);
-        }
-        const ids = new Set<string>();
-        if (scopes.some((scope) => scope.id === input.scopeId)) {
-          ids.add(input.scopeId);
-          for (const id of ids) {
-            for (const child of children.get(id) ?? []) ids.add(child);
-          }
-        }
-        scopeIds = [...ids];
-      }
+      const scopeIds =
+        input.scopeIds === undefined || input.scopeIds.length === 0
+          ? undefined
+          : [
+              ...scopesWithin(
+                await context.cradle.scopes.list(),
+                input.scopeIds,
+              ),
+            ];
       const entries = await context.cradle.memory.search({
         query: input.query,
-        category: input.category,
+        categories: input.categories,
         scopeIds,
         sort: input.sort ?? "date",
         offset: input.offset,

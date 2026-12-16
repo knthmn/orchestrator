@@ -16,8 +16,11 @@ import { ScopeLink } from "@/components/scope/ScopeLink";
 import { Button } from "@/components/ui/button";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { RelativeTime } from "@/components/ui/relative-time";
-import { ScopePicker } from "@/components/ui/scope-picker";
-import { SearchableSelect } from "@/components/ui/searchable-select";
+import { MultiScopePicker } from "@/components/ui/scope-picker";
+import {
+  MultiSelect,
+  SearchableSelect,
+} from "@/components/ui/searchable-select";
 import {
   MEMORY_LIST_LIMIT,
   MemoryCategory,
@@ -28,14 +31,15 @@ import {
 import type { ScopeDto } from "@/definitions/scope.defn";
 import { useCategoryLabels } from "@/hooks/useCategoryLabels";
 import { client, orpc } from "@/lib/orpc";
+import { scopeIdsForSlugs, scopeSlugList } from "@/lib/scopeTree";
 
 import { MemoryEntryDialog } from "./MemoryEntryDialog";
 import { useMemoryDelete } from "./useMemoryDelete";
 
 type MemorySearch = {
   query: string;
-  category: MemoryCategory | undefined;
-  scope: string | undefined;
+  category: MemoryCategory[];
+  scope: string[];
   sort?: MemorySort;
 };
 
@@ -57,14 +61,15 @@ export function MemoryPage({
   const [editing, setEditing] = useState<MemoryEntryDto | "new" | undefined>();
   const scopes = useQuery(orpc.scopes.list.queryOptions());
   const scopeList = scopes.data?.scopes ?? [];
-  const scopeId = scopeList.find((item) => item.slug === scope)?.id;
+  const scopeIds = scopeIdsForSlugs(scopeList, scope);
   const unknownScope =
-    scope !== undefined && scopes.isSuccess && scopeId === undefined;
-  const listShown = scope === undefined || scopeId !== undefined;
+    scope.length > 0 && scopes.isSuccess && scopeIds.length === 0;
+  const missing = scope.join(", ");
+  const listShown = scope.length === 0 || scopeIds.length > 0;
   const input = {
     ...(query.trim() === "" ? {} : { query: query.trim() }),
-    ...(category === undefined ? {} : { category }),
-    ...(scopeId === undefined ? {} : { scopeId }),
+    ...(category.length === 0 ? {} : { categories: category }),
+    ...(scopeIds.length === 0 ? {} : { scopeIds }),
     sort,
   };
   const list = useInfiniteQuery({
@@ -88,14 +93,13 @@ export function MemoryPage({
           (item) => item.entry.id === entry.id && item.status !== "failed",
         ),
     );
-  const filtered =
-    query !== "" || category !== undefined || scope !== undefined;
+  const filtered = query !== "" || category.length > 0 || scope.length > 0;
   const change = (next: Partial<MemorySearch>) => {
     onSearch({ query: draftQuery, category, scope, sort, ...next });
   };
   const clear = () => {
     setDraftQuery("");
-    onSearch({ query: "", category: undefined, scope: undefined, sort });
+    onSearch({ query: "", category: [], scope: [], sort });
   };
   const sentinel = useRef<HTMLDivElement>(null);
   const {
@@ -158,32 +162,29 @@ export function MemoryPage({
             change({ query: value });
           }}
         />
-        <ScopePicker
+        <MultiScopePicker
           scopes={scopeList}
-          value={scopeId ?? null}
-          variant="filter"
+          value={scopeIds}
           disabled={!scopes.isSuccess}
-          onValueChange={(value) => {
-            change({
-              scope: scopeList.find((item) => item.id === value)?.slug,
-            });
+          onValueChange={(ids) => {
+            change({ scope: scopeSlugList(scopeList, ids) });
           }}
         />
-        <SearchableSelect
+        <MultiSelect<MemoryCategory>
+          search={false}
           label={t`Category`}
-          variant="filter"
-          value={category ?? null}
+          value={category}
           options={MemoryCategory.options.map((item) => ({
             value: item,
             label: categoryName(item),
           }))}
-          onValueChange={(value) => {
-            change({
-              category: MemoryCategory.options.find((item) => item === value),
-            });
+          onValueChange={(next) => {
+            change({ category: next });
           }}
         />
-        <SearchableSelect
+        <SearchableSelect<MemorySort>
+          search={false}
+          required
           label={t`Sort`}
           variant="filter"
           value={sort}
@@ -191,8 +192,8 @@ export function MemoryPage({
             { value: "date", label: t`Date` },
             { value: "scope", label: t`Scope` },
           ]}
-          onValueChange={(value) => {
-            change({ sort: value === "scope" ? "scope" : "date" });
+          onValueChange={(next) => {
+            change({ sort: next });
           }}
         />
       </ListToolbar>
@@ -237,14 +238,14 @@ export function MemoryPage({
       )}
       {unknownScope ? (
         <EmptyState
-          title={<Trans>No scope has the slug {scope}.</Trans>}
+          title={<Trans>No scope has the slug {missing}.</Trans>}
           action={
             <Button variant="outline" onClick={clear}>
               <Trans>Show all entries</Trans>
             </Button>
           }
         />
-      ) : scope !== undefined && scopes.isError ? null : list.isPending ? (
+      ) : scope.length > 0 && scopes.isError ? null : list.isPending ? (
         <SkeletonRows variant="prose" label={t`Loading memory`} />
       ) : list.isError && list.data === undefined ? (
         <ErrorState
@@ -341,7 +342,7 @@ export function MemoryPage({
         <MemoryEntryDialog
           entry={editing === "new" ? undefined : editing}
           scopes={scopeList}
-          defaultScopeId={scopeId}
+          defaultScopeId={scopeIds.length === 1 ? scopeIds[0] : undefined}
           onClose={() => {
             setEditing(undefined);
           }}

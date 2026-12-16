@@ -110,8 +110,8 @@ function renderPage(
       <ComponentTestingProvider>
         <MemoryPage
           query=""
-          category={undefined}
-          scope={undefined}
+          category={[]}
+          scope={[]}
           onSearch={() => {}}
           {...props}
         />
@@ -181,10 +181,10 @@ describe("MemoryPage", () => {
   it("searches as text changes and restores URL text", async () => {
     const user = userEvent.setup();
     const onSearch = vi.fn();
-    renderPage({ query: "vm", category: "lesson", onSearch });
+    renderPage({ query: "vm", category: ["lesson"], onSearch });
     await screen.findByText(preference.content);
     expect(fake.client.memory.list).toHaveBeenCalledWith(
-      { query: "vm", category: "lesson", sort: "date", offset: 0 },
+      { query: "vm", categories: ["lesson"], sort: "date", offset: 0 },
       expect.anything(),
     );
     await user.type(
@@ -193,8 +193,8 @@ describe("MemoryPage", () => {
     );
     expect(onSearch).toHaveBeenLastCalledWith({
       query: "vms",
-      category: "lesson",
-      scope: undefined,
+      category: ["lesson"],
+      scope: [],
       sort: "date",
     });
   });
@@ -202,10 +202,10 @@ describe("MemoryPage", () => {
   it("filters by scope and category and changes sort", async () => {
     const user = userEvent.setup();
     const onSearch = vi.fn();
-    renderPage({ scope: "web", onSearch });
+    renderPage({ scope: ["web"], onSearch });
     await screen.findByText(preference.content);
     expect(fake.client.memory.list).toHaveBeenCalledWith(
-      { scopeId: team.id, sort: "date", offset: 0 },
+      { scopeIds: [team.id], sort: "date", offset: 0 },
       expect.anything(),
     );
     await chooseOption(
@@ -215,8 +215,8 @@ describe("MemoryPage", () => {
     );
     expect(onSearch).toHaveBeenLastCalledWith({
       query: "",
-      scope: "organization",
-      category: undefined,
+      scope: ["web", "organization"],
+      category: [],
       sort: "date",
     });
     await chooseOption(
@@ -226,8 +226,8 @@ describe("MemoryPage", () => {
     );
     expect(onSearch).toHaveBeenLastCalledWith({
       query: "",
-      scope: "web",
-      category: "lesson",
+      scope: ["web"],
+      category: ["lesson"],
       sort: "date",
     });
     await chooseOption(
@@ -237,8 +237,8 @@ describe("MemoryPage", () => {
     );
     expect(onSearch).toHaveBeenLastCalledWith({
       query: "",
-      scope: "web",
-      category: undefined,
+      scope: ["web"],
+      category: [],
       sort: "scope",
     });
   });
@@ -246,7 +246,7 @@ describe("MemoryPage", () => {
   it("does not query all entries for an unknown scope", async () => {
     const user = userEvent.setup();
     const onSearch = vi.fn();
-    renderPage({ scope: "gone", onSearch });
+    renderPage({ scope: ["gone"], onSearch });
     expect(
       await screen.findByText("No scope has the slug gone."),
     ).toBeVisible();
@@ -254,8 +254,8 @@ describe("MemoryPage", () => {
     await user.click(screen.getByRole("button", { name: "Show all entries" }));
     expect(onSearch).toHaveBeenLastCalledWith({
       query: "",
-      scope: undefined,
-      category: undefined,
+      scope: [],
+      category: [],
       sort: "date",
     });
   });
@@ -327,7 +327,7 @@ describe("MemoryPage", () => {
   it("adds an entry to the selected scope and validates content", async () => {
     const user = userEvent.setup();
     fake.client.memory.create.mockResolvedValue(lesson);
-    renderPage({ scope: "web" });
+    renderPage({ scope: ["web"] });
     await user.click(await screen.findByRole("button", { name: "Add entry" }));
     const dialog = screen.getByRole("dialog");
     expect(within(dialog).getByLabelText("Scope")).toHaveTextContent("Web");
@@ -348,7 +348,7 @@ describe("MemoryPage", () => {
     fake.client.memory.create.mockRejectedValue(
       new ORPCError("SCOPE_NOT_FOUND", { defined: true }),
     );
-    renderPage({ scope: "web" });
+    renderPage({ scope: ["web"] });
     await user.click(await screen.findByRole("button", { name: "Add entry" }));
     const dialog = screen.getByRole("dialog");
     await user.type(within(dialog).getByLabelText("Text"), "Use HVF.");
@@ -430,8 +430,8 @@ describe("MemoryPage", () => {
         <ComponentTestingProvider>
           <MemoryPage
             query={query}
-            category={undefined}
-            scope={undefined}
+            category={[]}
+            scope={[]}
             onSearch={() => {}}
           />
         </ComponentTestingProvider>

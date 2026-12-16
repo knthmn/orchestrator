@@ -55,7 +55,10 @@ test("inspects a stopped machine and follows its one-hour filter", async ({
   await expect(
     page.getByRole("heading", { name: "Monitoring", exact: true }),
   ).toBeVisible();
-  expect(new URL(page.url()).searchParams.get("agent")).toBe(id);
+  expect(new URL(page.url()).searchParams.get("agent")).toBe(
+    JSON.stringify([id]),
+  );
+  await expect(page.getByLabel(/^Agents:/)).toContainText(name);
   expect(new URL(page.url()).searchParams.get("range")).toBe("1h");
 });
 

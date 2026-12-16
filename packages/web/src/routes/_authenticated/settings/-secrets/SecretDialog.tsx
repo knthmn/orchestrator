@@ -13,7 +13,6 @@ import {
   SkeletonRows,
 } from "@/components/page/ListStates";
 import { ListSearch, ListToolbar } from "@/components/page/ListToolbar";
-import { ScopeDot } from "@/components/scope/ScopeDot";
 import { ScopeLink } from "@/components/scope/ScopeLink";
 import { MultiAgentPicker } from "@/components/ui/agent-picker";
 import { Button } from "@/components/ui/button";
@@ -35,8 +34,8 @@ import {
   FieldSet,
 } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { OptionSelect } from "@/components/ui/option-select";
 import { RelativeTime } from "@/components/ui/relative-time";
+import { ScopePicker } from "@/components/ui/scope-picker";
 import type { AgentDto } from "@/definitions/agent.defn";
 import type { ScopeDto } from "@/definitions/scope.defn";
 import {
@@ -47,7 +46,7 @@ import {
 } from "@/definitions/secret.defn";
 import type { TriggerDto } from "@/definitions/trigger.defn";
 import { orpc } from "@/lib/orpc";
-import { scopeOptionLabel, scopeTree } from "@/lib/scopeTree";
+import { scopeTree } from "@/lib/scopeTree";
 import { cascadingGrants } from "@/lib/secretGrants";
 
 import {
@@ -102,15 +101,6 @@ export function SecretDialog({
   const reach = useMemo(
     () => draftSecretReach(scopeIndex, sameKey, scopeId, includeChildScopes),
     [scopeIndex, sameKey, scopeId, includeChildScopes],
-  );
-  const scopeOptions = useMemo(
-    () =>
-      scopeTree(scopes).map((node) => ({
-        value: node.scope.id,
-        label: scopeOptionLabel(node),
-        leading: <ScopeDot color={node.scope.color} />,
-      })),
-    [scopes],
   );
   const grantable = new Set(
     reach
@@ -261,10 +251,11 @@ export function SecretDialog({
                 <FieldLabel htmlFor={ids.scope}>
                   <Trans>Scope</Trans>
                 </FieldLabel>
-                <OptionSelect
+                <ScopePicker
                   id={ids.scope}
+                  label={t`Scope`}
                   value={scopeId}
-                  options={scopeOptions}
+                  scopes={scopes}
                   onValueChange={(value) => {
                     setScopeId(value);
                     setAgentIds([]);
@@ -393,6 +384,7 @@ export function SecretDialog({
                 )}
               </FieldDescription>
               <MultiAgentPicker
+                variant="field"
                 agents={allowedAgents.filter(
                   (agent) => !lostAgents.has(agent.id),
                 )}

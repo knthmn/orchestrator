@@ -3,12 +3,12 @@ import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { PlusIcon } from "lucide-react";
 import { useState } from "react";
-import * as z from "zod";
 
 import {
   listSearchSchema,
   readListSort,
   nextListSort,
+  scopeFilterSearch,
   writeListSort,
 } from "@/components/page/listSearch";
 import {
@@ -19,8 +19,13 @@ import {
 import { ListSearch, ListToolbar } from "@/components/page/ListToolbar";
 import { PageHeader } from "@/components/page/Page";
 import { Button } from "@/components/ui/button";
-import { ScopePicker } from "@/components/ui/scope-picker";
+import { MultiScopePicker } from "@/components/ui/scope-picker";
 import { orpc } from "@/lib/orpc";
+import {
+  scopeFilterIds,
+  scopeIdsForSlugs,
+  scopeSlugList,
+} from "@/lib/scopeTree";
 
 import { IntegrationDialog } from "../-integrations/IntegrationDialog";
 import {
@@ -31,7 +36,7 @@ import {
 export const Route = createFileRoute("/_authenticated/settings/integrations/")({
   component: IntegrationsPage,
   validateSearch: listSearchSchema(integrationSortKeys).extend({
-    scope: z.string().optional().catch(undefined),
+    scope: scopeFilterSearch,
   }),
 });
 
@@ -47,7 +52,7 @@ function IntegrationsPage() {
   const [notice, setNotice] = useState("");
 
   const scopeList = scopes.data?.scopes ?? [];
-  const filterScope = scopeList.find((scope) => scope.slug === search.scope);
+  const scopeIds = scopeIdsForSlugs(scopeList, search.scope ?? []);
   const initialReadFailed = [integrations, scopes, identities, kinds].some(
     (query) => query.isError && query.data === undefined,
   );
@@ -58,7 +63,7 @@ function IntegrationsPage() {
   const dialogProps = {
     kinds: kinds.data?.kinds ?? [],
     scopes: scopeList,
-    defaultScopeId: filterScope?.id,
+    defaultScopeId: scopeIds.length === 1 ? scopeIds[0] : undefined,
     onSaved: (name: string) => {
       setNotice(t`Saved the ${name} integration.`);
     },
@@ -110,13 +115,18 @@ function IntegrationsPage() {
               <Trans>People</Trans>
             </a>
           ) : null}
-          <ScopePicker
+          <MultiScopePicker
             scopes={scopeList}
-            value={filterScope?.id ?? null}
-            variant="filter"
-            onValueChange={(scopeId) => {
-              const scope = scopeList.find((item) => item.id === scopeId)?.slug;
-              void navigate({ search: { ...search, scope, page: undefined } });
+            value={scopeIds}
+            onValueChange={(ids) => {
+              const slugs = scopeSlugList(scopeList, ids);
+              void navigate({
+                search: {
+                  ...search,
+                  scope: slugs.length === 0 ? undefined : slugs,
+                  page: undefined,
+                },
+              });
             }}
           />
         </ListToolbar>
@@ -152,9 +162,7 @@ function IntegrationsPage() {
         kinds.data !== undefined ? (
           <IntegrationList
             integrations={integrations.data.integrations}
-            scopeId={
-              search.scope === undefined ? undefined : (filterScope?.id ?? "")
-            }
+            scopeIds={scopeFilterIds(scopes.data.scopes, search.scope)}
             scopes={scopes.data.scopes}
             identities={identities.data.identities}
             query={search.q}

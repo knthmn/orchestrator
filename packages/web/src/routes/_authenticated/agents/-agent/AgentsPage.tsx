@@ -21,14 +21,15 @@ import {
   DateRangePicker,
   type DateRangeValue,
 } from "@/components/ui/date-range-picker";
-import { ScopePicker } from "@/components/ui/scope-picker";
+import { MultiScopePicker } from "@/components/ui/scope-picker";
 import {
   MultiSelect,
   SearchableSelect,
 } from "@/components/ui/searchable-select";
-import { AgentKind, type AgentShow } from "@/definitions/agent.defn";
+import { AgentKind, AgentShow } from "@/definitions/agent.defn";
 import { usePoolNames } from "@/hooks/usePoolNames";
 import { orpc } from "@/lib/orpc";
+import { scopeIdsForSlugs, scopeSlugList, scopesWithin } from "@/lib/scopeTree";
 
 import type { AnalyticsSelections } from "./agentAnalyticsFilters";
 import {
@@ -47,7 +48,7 @@ const getId = (row: AgentRow) => row.agent.id;
 
 export type AgentsSearch = AnalyticsSelections & {
   query: string;
-  scope: string | undefined;
+  scope: string[];
   show: AgentShow;
   sort: AgentSort | undefined;
   states: AgentStateFilter[];
@@ -75,7 +76,9 @@ export function AgentsPage({
   const attention = useAttention();
   const { poolName, query: pools } = usePoolNames();
   const scopeList = scopes.data?.scopes ?? [];
-  const scopeId = scopeList.find((scope) => scope.slug === search.scope)?.id;
+  const scopeIds = scopeIdsForSlugs(scopeList, search.scope);
+  const scopeFilter =
+    search.scope.length === 0 ? undefined : scopesWithin(scopeList, scopeIds);
   const allRows =
     list.data === undefined
       ? []
@@ -98,13 +101,11 @@ export function AgentsPage({
     tag: search.tag,
     createdBy: search.createdBy,
     query: search.query,
-    scopeId,
+    scopeIds: scopeFilter,
     show: search.show,
-    scopes: scopeList,
   });
   const bounds = lastRunBounds(search.lastRun, new Date(list.dataUpdatedAt));
   const selected = base.filter((row) => {
-    if (search.scope !== undefined && scopeId === undefined) return false;
     if (
       search.states.length > 0 &&
       !search.states.some((state) =>
@@ -150,12 +151,14 @@ export function AgentsPage({
   const change = (next: Partial<AgentsSearch>) => {
     onSearch({ ...search, page: 1, ...next });
   };
-  const states = [
-    { value: "attention", label: t`Needs attention` },
-    { value: "working", label: t`Working` },
-    { value: "failed", label: t`Failed` },
-    { value: "idle", label: t`Idle` },
-  ].map((state) => ({
+  const states = (
+    [
+      { value: "attention", label: t`Needs attention` },
+      { value: "working", label: t`Working` },
+      { value: "failed", label: t`Failed` },
+      { value: "idle", label: t`Idle` },
+    ] as const
+  ).map((state) => ({
     ...state,
     count: base.filter((row) =>
       state.value === "attention"
@@ -194,24 +197,20 @@ export function AgentsPage({
             change({ query });
           }}
         />
-        <ScopePicker
+        <MultiScopePicker
           scopes={scopeList}
-          variant="filter"
-          value={scopeId ?? null}
-          onValueChange={(id) => {
-            change({ scope: scopeList.find((scope) => scope.id === id)?.slug });
+          value={scopeIds}
+          onValueChange={(ids) => {
+            change({ scope: scopeSlugList(scopeList, ids) });
           }}
         />
-        <MultiSelect
+        <MultiSelect<AgentStateFilter>
+          search={false}
           label={t`State`}
           value={search.states}
           options={states}
           onValueChange={(values) => {
-            change({
-              states: values.filter((value): value is AgentStateFilter =>
-                ["attention", "working", "failed", "idle"].includes(value),
-              ),
-            });
+            change({ states: values });
           }}
         />
         <MultiSelect
@@ -268,18 +267,19 @@ export function AgentsPage({
           ]}
           extras={[{ id: "never", label: t`Never ran` }]}
         />
-        <SearchableSelect
-          label={t`Agents`}
+        <SearchableSelect<AgentShow>
+          search={false}
+          required
+          label={t`Show`}
           variant="filter"
-          value={search.show === "active" ? null : search.show}
+          value={search.show}
           options={[
+            { value: "active", label: t`Active` },
             { value: "archived", label: t`Archived` },
-            { value: "all", label: t`Include archived` },
+            { value: "all", label: t`All` },
           ]}
           onValueChange={(show) => {
-            change({
-              show: show === "archived" || show === "all" ? show : "active",
-            });
+            change({ show });
           }}
         />
         {needs === 0 ? null : (
@@ -354,7 +354,7 @@ export function AgentsPage({
               onClick={() => {
                 onSearch({
                   query: "",
-                  scope: undefined,
+                  scope: [],
                   show: "active",
                   sort: search.sort,
                   states: [],

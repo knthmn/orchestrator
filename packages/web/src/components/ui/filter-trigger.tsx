@@ -18,7 +18,9 @@ export function FilterTrigger({
   render,
   className,
   disabled = false,
+  clearable = true,
 }: {
+  clearable?: boolean | undefined;
   name: string;
   values: string[];
   onClear: () => void;
@@ -29,6 +31,7 @@ export function FilterTrigger({
   const { t } = useLingui();
   const wrapperRef = useRef<HTMLSpanElement>(null);
   const set = values.length > 0;
+  const showClear = set && clearable;
   const summary = filterSummary(values);
   const button = render({
     disabled,
@@ -36,7 +39,10 @@ export function FilterTrigger({
     className: cn(
       "inline-flex h-8 max-w-full min-w-0 items-center gap-1.5 rounded-md border px-2.5 text-sm whitespace-nowrap transition-[background-color,border-color] duration-100 outline-none hover:bg-subtle focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 data-popup-open:bg-accent",
       set
-        ? "rounded-e-none border-border-strong bg-background"
+        ? cn(
+            "border-border-strong bg-background",
+            showClear && "rounded-e-none",
+          )
         : "border-dashed border-border-strong text-muted-foreground",
     ),
     children: (
@@ -48,7 +54,8 @@ export function FilterTrigger({
           <span className="truncate font-medium text-foreground">
             {summary}
           </span>
-        ) : (
+        ) : null}
+        {showClear ? null : (
           <ChevronDownIcon aria-hidden className="size-3.5 text-faint" />
         )}
       </>
@@ -61,7 +68,7 @@ export function FilterTrigger({
       className={cn("inline-flex max-w-full min-w-0 items-center", className)}
     >
       {button}
-      {set ? (
+      {showClear ? (
         <button
           type="button"
           disabled={disabled}

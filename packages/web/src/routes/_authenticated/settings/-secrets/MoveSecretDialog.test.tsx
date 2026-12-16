@@ -5,7 +5,11 @@ import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { chooseOption, ComponentTestingProvider } from "@/components/testUtils";
+import {
+  chooseOption,
+  ComponentTestingProvider,
+  mockElementSize,
+} from "@/components/testUtils";
 import type { AgentDto } from "@/definitions/agent.defn";
 import type { ScopeDto } from "@/definitions/scope.defn";
 import type { SecretDto } from "@/definitions/secret.defn";
@@ -128,6 +132,8 @@ function renderWithProviders(node: ReactNode) {
   );
 }
 
+mockElementSize();
+
 describe("MoveSecretDialog", () => {
   it("previews passed-on losses inside the destination scope", async () => {
     const user = userEvent.setup();
@@ -177,7 +183,11 @@ describe("MoveSecretDialog", () => {
         onMoved={vi.fn()}
       />,
     );
-    await chooseOption(user, screen.getByLabelText("Scope"), "Web / Nested");
+    await chooseOption(
+      user,
+      screen.getByLabelText("Scope"),
+      "Nested, Organization / Web",
+    );
     expect(screen.getByText("Wes")).toBeVisible();
     expect(screen.getByText("Worker")).toBeVisible();
     expect(
@@ -219,7 +229,11 @@ describe("MoveSecretDialog", () => {
         onMoved={vi.fn()}
       />,
     );
-    await chooseOption(user, screen.getByLabelText("Scope"), "Web");
+    await chooseOption(
+      user,
+      screen.getByLabelText("Scope"),
+      "Web, Organization",
+    );
     expect(screen.getByText("Worker")).toBeVisible();
     expect(screen.getByText("Nested trigger")).toBeVisible();
     expect(screen.queryByText("Wes")).not.toBeInTheDocument();
@@ -241,7 +255,11 @@ describe("MoveSecretDialog", () => {
     );
 
     expect(screen.queryByText(/removes these grants/)).toBeNull();
-    await chooseOption(user, screen.getByLabelText("Scope"), "Web");
+    await chooseOption(
+      user,
+      screen.getByLabelText("Scope"),
+      "Web, Organization",
+    );
     expect(screen.getByText("Amy")).toBeVisible();
     expect(screen.getByText("api-check")).toBeVisible();
     expect(screen.queryByText("Wes")).toBeNull();
@@ -282,7 +300,11 @@ describe("MoveSecretDialog", () => {
         onMoved={vi.fn()}
       />,
     );
-    await chooseOption(user, screen.getByLabelText("Scope"), "Web");
+    await chooseOption(
+      user,
+      screen.getByLabelText("Scope"),
+      "Web, Organization",
+    );
     const list = screen.getByRole("dialog", { name: "Move github" });
     expect(within(list).getAllByRole("listitem")).toHaveLength(20);
     expect(screen.queryByText("R26")).not.toBeInTheDocument();

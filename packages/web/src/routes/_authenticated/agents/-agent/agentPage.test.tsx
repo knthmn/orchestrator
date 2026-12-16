@@ -187,13 +187,14 @@ describe("AgentDialog", () => {
     await user.type(screen.getByLabelText("Role"), "Builds the web app");
     await chooseOption(user, screen.getByLabelText("Model pool"), "Large");
     await chooseOption(user, screen.getByLabelText("Default view"), "People");
-    await user.clear(screen.getByLabelText("Kind"));
-    await user.type(screen.getByLabelText("Kind"), "deploy");
+    await user.click(screen.getByLabelText("Kind"));
+    const kindSearch = await screen.findByPlaceholderText("Search kinds");
+    await user.type(kindSearch, "deploy");
     expect(
       (await screen.findAllByRole("option")).map((item) => item.textContent),
     ).toEqual([expect.stringMatching(/^Integrate/)]);
-    await user.clear(screen.getByLabelText("Kind"));
-    await user.type(screen.getByLabelText("Kind"), "build");
+    await user.clear(kindSearch);
+    await user.type(kindSearch, "build");
     await user.click(await screen.findByRole("option", { name: /^Build/ }));
 
     await vi.waitFor(() => {

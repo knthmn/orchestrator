@@ -5,7 +5,6 @@ type TreeScope = Pick<ScopeDto, "id" | "parentId" | "name">;
 export type ScopeNode<T extends TreeScope = ScopeDto> = {
   scope: T;
   depth: number;
-  path: string[];
 };
 
 export function scopeTree<T extends TreeScope>(scopes: T[]): ScopeNode<T>[] {
@@ -16,23 +15,17 @@ export function scopeTree<T extends TreeScope>(scopes: T[]): ScopeNode<T>[] {
     children.set(scope.parentId, siblings);
   }
   const nodes: ScopeNode<T>[] = [];
-  const visit = (parentId: string | null, depth: number, path: string[]) => {
+  const visit = (parentId: string | null, depth: number) => {
     const siblings = (children.get(parentId) ?? []).toSorted((a, b) =>
       a.name.localeCompare(b.name),
     );
     for (const scope of siblings) {
-      const own = depth === 0 ? [] : [...path, scope.name];
-      nodes.push({ scope, depth, path: own });
-      visit(scope.id, depth + 1, own);
+      nodes.push({ scope, depth });
+      visit(scope.id, depth + 1);
     }
   };
-  visit(null, 0, []);
+  visit(null, 0);
   return nodes;
-}
-
-export function scopeOptionLabel({ scope, depth, path }: ScopeNode): string {
-  const label = path.length === 0 ? scope.name : path.join(" / ");
-  return `${"\u00a0\u00a0".repeat(depth)}${label}`;
 }
 
 export function ancestorIds(
@@ -57,6 +50,54 @@ export function isWithin(
   ancestorId: string,
 ): boolean {
   return ancestorIds(scopes, scopeId).includes(ancestorId);
+}
+
+export function scopeIdsForSlugs(
+  scopes: Pick<ScopeDto, "id" | "slug">[],
+  slugs: readonly string[],
+): string[] {
+  const ids = new Map(scopes.map((scope) => [scope.slug, scope.id]));
+  return slugs.flatMap((slug) => {
+    const id = ids.get(slug);
+    return id === undefined ? [] : [id];
+  });
+}
+
+export function scopeSlugList(
+  scopes: Pick<ScopeDto, "id" | "slug">[],
+  ids: readonly string[],
+): string[] {
+  const slugs = new Map(scopes.map((scope) => [scope.id, scope.slug]));
+  return ids.flatMap((id) => {
+    const slug = slugs.get(id);
+    return slug === undefined ? [] : [slug];
+  });
+}
+
+export function scopesWithin(
+  scopes: Pick<ScopeDto, "id" | "parentId">[],
+  ids: readonly string[],
+): Set<string> {
+  const children = new Map<string, string[]>();
+  for (const scope of scopes) {
+    if (scope.parentId === null) continue;
+    const list = children.get(scope.parentId) ?? [];
+    list.push(scope.id);
+    children.set(scope.parentId, list);
+  }
+  const within = new Set(ids);
+  for (const id of within) {
+    for (const child of children.get(id) ?? []) within.add(child);
+  }
+  return within;
+}
+
+export function scopeFilterIds(
+  scopes: Pick<ScopeDto, "id" | "parentId" | "slug">[],
+  slugs: readonly string[] | undefined,
+): Set<string> | undefined {
+  if (slugs === undefined || slugs.length === 0) return undefined;
+  return scopesWithin(scopes, scopeIdsForSlugs(scopes, slugs));
 }
 
 export function scopeSlugs(

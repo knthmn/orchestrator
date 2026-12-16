@@ -266,8 +266,8 @@ describe("SecretDialog", () => {
       "Saving also removes 1 passed-on grant.",
     );
     expect(
-      screen.getByRole("combobox", { name: "Agents that can use it: Bob" }),
-    ).toBeInTheDocument();
+      screen.getByRole("combobox", { name: "Agents that can use it" }),
+    ).toHaveTextContent("Bob");
     await user.click(screen.getByRole("button", { name: "Save secret" }));
     await waitFor(() => {
       expect(fake.client.secrets.update).toHaveBeenCalled();
@@ -536,7 +536,11 @@ describe("SecretDialog", () => {
     );
 
     await toggleAgent(user, "Ann");
-    await chooseOption(user, screen.getByLabelText("Scope"), "Web");
+    await chooseOption(
+      user,
+      screen.getByLabelText("Scope"),
+      "Web, Organization",
+    );
     await user.click(
       screen.getByRole("combobox", { name: /Agents that can use it/ }),
     );

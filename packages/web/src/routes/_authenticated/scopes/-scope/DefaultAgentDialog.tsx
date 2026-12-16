@@ -102,10 +102,8 @@ export function DefaultAgentDialog({
                 agents={candidates}
                 scopes={[scope]}
                 onValueChange={(value) => {
-                  if (value !== null) {
-                    setAgentId(value);
-                    if (save.isError) save.reset();
-                  }
+                  setAgentId(value);
+                  if (save.isError) save.reset();
                 }}
               />
             </Field>

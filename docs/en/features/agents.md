@@ -53,9 +53,9 @@ The app opens on Agents. The table refreshes every 5 seconds and shows 25 agents
 | CPU        | CPU use while the machine is on                                                             |
 
 - **Order:** last run, newest first by default, with Never last. Every column sorts. Live values update in place without moving rows or changing filter membership. Re-sort applies the latest order and membership, keeping the current page, or the last available page if the result shrinks. Changing a filter, sort or page also refreshes the order.
-- **Filters:** search matches name, role and tags. Kind, Tag and Created by accept multiple values. Scope includes child scopes. State accepts several values, with counts; Needs attention can overlap Working or Failed. Last run accepts a preset, custom date/time range or Never ran. Archived agents are hidden unless selected.
+- **Filters:** search matches name, role and tags. Kind, Tag and Created by accept multiple values. Scope accepts several scopes and includes child scopes. State accepts several values, with counts; Needs attention can overlap Working or Failed. Last run accepts a preset, custom date/time range or Never ran. Show chooses Active (the default), Archived or All.
 - **Attention:** a Needs attention quick filter appears when agents need help, without a reload. Click it again to clear the state filter; the button stays while its count is nonzero.
-- **Links:** names open their records. Search, filters, sort and page stay in the URL. Create agent defaults to the selected scope.
+- **Links:** names open their records. Search, filters, sort and page stay in the URL. Create agent defaults to the selected scope when exactly one is selected.
 - **Mobile:** the table keeps the agent and state columns; other facts are on the agent's page.
 
 ## Chat
@@ -102,7 +102,7 @@ The app opens on Agents. The table refreshes every 5 seconds and shows 25 agents
 - **Desk:** Needs attention appears before secondary facts, with relative time and the exact time on hover. Long reasons show a two-line preview; Show full reason expands it without hiding the conversation controls.
 - **Badge:** Agents and Inbox in the sidebar show how many agents need attention, not counting archived agents. The inbox's scope filter does not change it.
 - **Agent table:** the [agent table](#agent-table) shows the start of the reason and offers a Needs attention filter.
-- **Inbox:** the Inbox page groups agents by scope, with the oldest request first within each group and the oldest waiting group first. Each row shows the reason, relative time, last visible agent answer and last person to reply. Long reasons and last messages have expandable previews. Its reply box sends an ordinary desk message without clearing the attention status. Agent and scope names link to their pages. The scope filter includes child scopes.
+- **Inbox:** the Inbox page groups agents by scope, with the oldest request first within each group and the oldest waiting group first. Each row shows the reason, relative time, last visible agent answer and last person to reply. Long reasons and last messages have expandable previews. Its reply box sends an ordinary desk message without clearing the attention status. Agent and scope names link to their pages. The scope filter accepts several scopes and includes child scopes.
 - **Refresh:** the badge and the inbox refresh every 5 seconds.
 
 ## Managing and default agents
@@ -158,6 +158,6 @@ A message to an idle agent starts an answer at once. A message that arrives whil
 
 Messages (`/messages`) lists each desk message and reply, newest first, with date separators and relative times. Hover a time for the exact timestamp. It has no view level. From and To use separate identity fields. Long messages have a preview of up to four lines with an action to show the whole message.
 
-- **Filters:** multiple agents grouped by scope, a scope including child scopes, sender kind (people, agents, triggers or integrations), date range and text search. The agent filter matches messages to and from the selected agents. Filters live in the URL and survive refresh and shared links.
+- **Filters:** multiple agents grouped by scope, multiple scopes including child scopes, sender kinds (people, agents, triggers or integrations), date range and text search. The agent filter matches messages to and from the selected agents. Filters live in the URL and survive refresh and shared links.
 - **Older messages:** load as you scroll. The Load older messages button also works with a keyboard.
 - **Reading:** agent names link to their desks. Long messages expand in place; quotes and attachments keep their controls. Empty-answer placeholders stay hidden.

@@ -77,8 +77,14 @@ describe("memory router", () => {
     await call(router.remove, { entryId: id }, context());
     const found = await call(router.list, { query: "answers" }, context());
     expect(found.entries.map((entry) => entry.id)).toEqual([created.id]);
-    const facts = await call(router.list, { category: "fact" }, context());
+    const facts = await call(router.list, { categories: ["fact"] }, context());
     expect(facts.entries.map((entry) => entry.category)).toEqual(["fact"]);
+    const both = await call(
+      router.list,
+      { categories: ["fact", "preference"] },
+      context(),
+    );
+    expect(both.entries).toHaveLength(2);
 
     const updated = await call(
       router.update,
@@ -125,7 +131,11 @@ describe("memory router", () => {
       );
       expect(low.scopeId).toBe(team.id);
 
-      const inTeam = await call(router.list, { scopeId: team.id }, context());
+      const inTeam = await call(
+        router.list,
+        { scopeIds: [team.id] },
+        context(),
+      );
       expect(inTeam.entries.map((entry) => entry.id)).toEqual([low.id]);
 
       const moved = await call(
@@ -134,7 +144,7 @@ describe("memory router", () => {
         context(),
       );
       expect(moved).toMatchObject({ scopeId: team.id, content: "Top entry." });
-      const after = await call(router.list, { scopeId: root.id }, context());
+      const after = await call(router.list, { scopeIds: [root.id] }, context());
       expect(after.entries.map((entry) => entry.id).sort()).toEqual(
         [top.id, low.id].sort(),
       );
@@ -194,22 +204,29 @@ describe("memory router", () => {
       );
       const sorted = await call(
         router.list,
-        { scopeId: alpha.id, query: "matching", sort: "scope" },
+        { scopeIds: [alpha.id], query: "matching", sort: "scope" },
         context(),
       );
       expect(sorted.entries.map((entry) => entry.id)).toEqual([a.id, b.id]);
       const dated = await call(
         router.list,
-        { scopeId: alpha.id, sort: "date" },
+        { scopeIds: [alpha.id], sort: "date" },
         context(),
       );
       expect(dated.entries.map((entry) => entry.id)).toEqual([b.id, a.id]);
       const missing = await call(
         router.list,
-        { scopeId: randomUUID() },
+        { scopeIds: [randomUUID()] },
         context(),
       );
       expect(missing.entries).toEqual([]);
+      const several = await call(
+        router.list,
+        { scopeIds: [beta.id, sibling.id], query: "matching", sort: "scope" },
+        context(),
+      );
+      expect(several.entries).toHaveLength(2);
+      expect(several.entries.map((entry) => entry.id)).toContain(b.id);
     } finally {
       await database
         .delete(memoryEntryTable)

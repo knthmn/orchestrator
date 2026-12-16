@@ -143,7 +143,7 @@ function renderPage(search: Partial<Search> = {}) {
           <AgentsPage
             search={{
               query: "",
-              scope: undefined,
+              scope: [],
               show: "active",
               sort: undefined,
               states: [],
@@ -288,7 +288,7 @@ describe("AgentsPage", () => {
   });
 
   it("filters to a scope and the scopes below it", async () => {
-    renderPage({ scope: "team" });
+    renderPage({ scope: ["team"] });
     await vi.waitFor(async () => {
       expect(await rows()).toHaveLength(2);
     }, WAIT_MS);
@@ -370,7 +370,7 @@ describe("AgentsPage", () => {
 
     expect(onSearch).toHaveBeenLastCalledWith({
       query: "",
-      scope: undefined,
+      scope: [],
       show: "active",
       sort: undefined,
       states: [],

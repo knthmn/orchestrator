@@ -16,18 +16,18 @@ export function scopeOptions(
   excludeIds: string[] = [],
 ): SelectOption[] {
   const names = new Map(scopes.map((scope) => [scope.id, scope.name]));
+  const excluded = new Set(excludeIds);
   return scopeTree(scopes)
-    .filter(({ scope }) => !excludeIds.includes(scope.id))
-    .map(({ scope, depth }) => {
-      const parents = ancestorIds(scopes, scope.id)
-        .slice(1)
-        .toReversed()
-        .map((id) => names.get(id) ?? "");
+    .filter(({ scope }) => !excluded.has(scope.id))
+    .map(({ scope }) => {
+      const ancestors = ancestorIds(scopes, scope.id).slice(1);
+      const path = ancestors.toReversed().map((id) => names.get(id) ?? "");
       return {
         value: scope.id,
         label: scope.name,
-        description: parents.length === 0 ? undefined : parents.join(" / "),
-        indent: depth,
+        keywords: path.join(" "),
+        context: path.length === 0 ? undefined : path.join(" / "),
+        parent: ancestors.find((id) => !excluded.has(id)),
       };
     });
 }
@@ -46,15 +46,13 @@ export function ScopePicker({
   scopes,
   value,
   onValueChange,
-  variant = "field",
   label,
   excludeIds,
   ...props
 }: ScopePickerBase & {
-  excludeIds?: string[];
+  excludeIds?: string[] | undefined;
   value: string | null;
-  onValueChange: (value: string | null) => void;
-  variant?: "filter" | "field" | undefined;
+  onValueChange: (value: string) => void;
 }) {
   const { t } = useLingui();
   const options = useMemo(
@@ -64,20 +62,13 @@ export function ScopePicker({
   return (
     <SearchableSelect
       {...props}
+      required
       label={label ?? t`Scope`}
       options={options}
       value={value}
       onValueChange={onValueChange}
-      variant={variant}
       searchPlaceholder={t`Search scopes`}
       placeholder={t`Select a scope`}
-      footer={
-        variant === "filter" ? (
-          <p className="px-3 py-2 text-xs text-muted-foreground">
-            {t`Includes child scopes`}
-          </p>
-        ) : undefined
-      }
     />
   );
 }

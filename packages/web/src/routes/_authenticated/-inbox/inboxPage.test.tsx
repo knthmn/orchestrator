@@ -70,7 +70,7 @@ const entry = (
   ...extra,
 });
 
-function renderInbox(scope?: string) {
+function renderInbox(scope: string[] = []) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
@@ -263,7 +263,7 @@ describe("InboxPage", () => {
   });
 
   it("narrows the list to a scope and the scopes below it", async () => {
-    renderInbox("team");
+    renderInbox(["team"]);
 
     expect(await screen.findByText("1 agent needs attention")).toBeVisible();
     expect(screen.getByText("Merger")).toBeVisible();
@@ -271,7 +271,7 @@ describe("InboxPage", () => {
   });
 
   it("says when the scope in the link does not exist instead of showing everything", async () => {
-    renderInbox("gone");
+    renderInbox(["gone"]);
 
     expect(
       await screen.findByText(

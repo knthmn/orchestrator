@@ -5,7 +5,8 @@ import { Link } from "@tanstack/react-router";
 import { useEffect, useId, useRef, useState } from "react";
 
 import { AgentTagsEditor } from "@/components/agent-tags/AgentTagsEditor";
-import { AgentKindSelect } from "@/components/agent/AgentKindSelect";
+import { AgentAvatar } from "@/components/agent/AgentAvatar";
+import { useAgentKindLabels } from "@/components/agent/agentKindLabels";
 import { Fact, Facts } from "@/components/page/Facts";
 import { FormDialog } from "@/components/page/FormDialog";
 import {
@@ -20,7 +21,6 @@ import {
   FieldLabel,
 } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { OptionSelect } from "@/components/ui/option-select";
 import { ScopePicker } from "@/components/ui/scope-picker";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { Textarea } from "@/components/ui/textarea";
@@ -29,7 +29,7 @@ import {
   AGENT_NAME_MAX_LENGTH,
   AGENT_ROLE_MAX_LENGTH,
   type AgentDto,
-  type AgentKind,
+  AgentKind,
   ViewLevel,
 } from "@/definitions/agent.defn";
 import { usePoolNames } from "@/hooks/usePoolNames";
@@ -66,6 +66,7 @@ export function AgentDialog({
   const { t, i18n } = useLingui();
   const { pools, query: poolsQuery } = usePoolNames();
   const viewLevelName = useViewLevelLabels();
+  const kindLabels = useAgentKindLabels();
   const queryClient = useQueryClient();
   const [originalTags] = useState(() => agent?.tags ?? []);
   const [draft, setDraft] = useState<Draft>(() => ({
@@ -86,6 +87,9 @@ export function AgentDialog({
       ? (scopes.data?.scopes.find((scope) => scope.slug === defaultScopeSlug)
           ?.id ?? scopeNodes[0]?.scope.id)
       : draft.scopeId;
+  const scopeColor = scopes.data?.scopes.find(
+    (item) => item.id === (agent?.scopeId ?? scopeId),
+  )?.color;
   const poolId =
     draft.poolId === ""
       ? pools.find((pool) => pool.isDefault)?.id
@@ -315,15 +319,19 @@ export function AgentDialog({
           <FieldLabel htmlFor={ids.kind}>
             <Trans>Kind</Trans>
           </FieldLabel>
-          <AgentKindSelect
+          <SearchableSelect<AgentKind>
+            required
+            label={t`Kind`}
+            searchPlaceholder={t`Search kinds`}
             id={ids.kind}
             aria-describedby={ids.kindHint}
             value={draft.kind}
-            color={
-              scopes.data?.scopes.find(
-                (item) => item.id === (agent?.scopeId ?? scopeId),
-              )?.color
-            }
+            options={AgentKind.options.map((kind) => ({
+              value: kind,
+              label: kindLabels[kind].label,
+              description: kindLabels[kind].meaning,
+              leading: <AgentAvatar kind={kind} color={scopeColor} size={20} />,
+            }))}
             onValueChange={(kind) => {
               setDraft((current) => ({ ...current, kind }));
             }}
@@ -374,7 +382,7 @@ export function AgentDialog({
               value={scopeId ?? null}
               disabled={!scopes.isSuccess}
               onValueChange={(value) => {
-                setDraft((current) => ({ ...current, scopeId: value ?? "" }));
+                setDraft((current) => ({ ...current, scopeId: value }));
               }}
             />
             {scopes.isPending ? (
@@ -395,6 +403,7 @@ export function AgentDialog({
             <Trans>Model pool</Trans>
           </FieldLabel>
           <SearchableSelect
+            required
             label={t`Model pool`}
             id={ids.pool}
             value={poolId ?? null}
@@ -406,7 +415,7 @@ export function AgentDialog({
               label: pool.name,
             }))}
             onValueChange={(value) => {
-              setDraft((current) => ({ ...current, poolId: value ?? "" }));
+              setDraft((current) => ({ ...current, poolId: value }));
               if (poolMissing) save.reset();
             }}
           />
@@ -431,7 +440,10 @@ export function AgentDialog({
           <FieldLabel htmlFor={ids.viewLevel}>
             <Trans>Default view</Trans>
           </FieldLabel>
-          <OptionSelect
+          <SearchableSelect<ViewLevel>
+            search={false}
+            required
+            label={t`Default view`}
             id={ids.viewLevel}
             aria-describedby={ids.viewLevelHint}
             value={draft.viewLevel}

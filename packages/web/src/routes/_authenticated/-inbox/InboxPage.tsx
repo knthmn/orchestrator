@@ -26,35 +26,37 @@ import { StateIndicator } from "@/components/page/StateIndicator";
 import { ScopeDot } from "@/components/scope/ScopeDot";
 import { Button } from "@/components/ui/button";
 import { RelativeTime } from "@/components/ui/relative-time";
-import { ScopePicker } from "@/components/ui/scope-picker";
+import { MultiScopePicker } from "@/components/ui/scope-picker";
 import { Textarea } from "@/components/ui/textarea";
 import type { AgentDto } from "@/definitions/agent.defn";
 import type { AttentionEntryDto } from "@/definitions/attention.defn";
 import type { ScopeColor } from "@/definitions/scope.defn";
 import { orpc } from "@/lib/orpc";
-import { isWithin } from "@/lib/scopeTree";
+import {
+  scopeFilterIds,
+  scopeIdsForSlugs,
+  scopeSlugList,
+} from "@/lib/scopeTree";
 
 export function InboxPage({
   scope,
   onScopeChange,
 }: {
-  scope: string | undefined;
-  onScopeChange: (scope: string | undefined) => void;
+  scope: string[];
+  onScopeChange: (scope: string[]) => void;
 }) {
   const { t } = useLingui();
   const attention = useAttention();
   const scopes = useQuery(orpc.scopes.list.queryOptions());
   const agents = useQuery(orpc.agents.list.queryOptions());
   const scopeList = scopes.data?.scopes ?? [];
-  const selectedScope = scopeList.find((item) => item.slug === scope);
+  const scopeIds = scopeIdsForSlugs(scopeList, scope);
+  const inScopes = scopeFilterIds(scopeList, scope);
   const unknownScope =
-    scope !== undefined && scopes.isSuccess && selectedScope === undefined;
+    scope.length > 0 && scopes.isSuccess && scopeIds.length === 0;
+  const missing = scope.join(", ");
   const entries = (attention.data?.entries ?? [])
-    .filter(
-      (entry) =>
-        selectedScope === undefined ||
-        isWithin(scopeList, entry.scopeId, selectedScope.id),
-    )
+    .filter((entry) => inScopes === undefined || inScopes.has(entry.scopeId))
     .toSorted(
       (a, b) =>
         a.since.getTime() - b.since.getTime() ||
@@ -72,12 +74,11 @@ export function InboxPage({
     <Page>
       <PageHeader title={<Trans>Inbox</Trans>} />
       <ListToolbar>
-        <ScopePicker
-          variant="filter"
+        <MultiScopePicker
           scopes={scopeList}
-          value={selectedScope?.id ?? scope ?? null}
-          onValueChange={(id) => {
-            onScopeChange(scopeList.find((item) => item.id === id)?.slug);
+          value={scopeIds}
+          onValueChange={(ids) => {
+            onScopeChange(scopeSlugList(scopeList, ids));
           }}
         />
       </ListToolbar>
@@ -101,14 +102,14 @@ export function InboxPage({
         <EmptyState
           title={
             <Trans>
-              There is no scope {scope}. Choose a scope or show all scopes.
+              There is no scope {missing}. Choose a scope or show all scopes.
             </Trans>
           }
           action={
             <Button
               variant="outline"
               onClick={() => {
-                onScopeChange(undefined);
+                onScopeChange([]);
               }}
             >
               <Trans>Show all scopes</Trans>
@@ -127,7 +128,7 @@ export function InboxPage({
               <Button
                 variant="outline"
                 onClick={() => {
-                  onScopeChange(undefined);
+                  onScopeChange([]);
                 }}
               >
                 <Trans>Show all scopes</Trans>
