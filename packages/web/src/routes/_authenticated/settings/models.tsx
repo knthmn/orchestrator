@@ -21,7 +21,6 @@ import {
   type ModelConnectionId,
   type ModelConnectionKind,
 } from "@/definitions/modelConnection.defn";
-import { getI18n } from "@/lib/lingui";
 import { orpc } from "@/lib/orpc";
 
 import { AddConnectionMenu } from "./-models/AddConnectionMenu";
@@ -36,7 +35,6 @@ import { SubscriptionDialog } from "./-models/SubscriptionDialog";
 export const Route = createFileRoute("/_authenticated/settings/models")({
   component: ModelSettingsPage,
   staticData: { crumbs: staticCrumb(msg`Model providers`) },
-  head: () => ({ meta: [{ title: getI18n()._(msg`Model providers`) }] }),
 });
 
 const QUOTA_REFRESH_MS = 60_000;

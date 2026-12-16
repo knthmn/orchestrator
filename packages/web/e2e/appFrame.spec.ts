@@ -35,8 +35,10 @@ test.describe("App frame", () => {
 
     await agents.click();
     await expect(page).toHaveURL(/\/agents$/);
+    await expect(page).toHaveTitle("Agents | Agent Orchestrator");
     await openAgent(page, "Lead");
     await expect(page).toHaveURL(/\/agents\/[0-9a-f-]{36}$/);
+    await expect(page).toHaveTitle("Lead - Agents | Agent Orchestrator");
     await openSidebar(page, isMobile);
     await expect(agents).toHaveAttribute("aria-current", "page");
 
@@ -45,6 +47,9 @@ test.describe("App frame", () => {
     await expect(
       page.getByRole("heading", { name: "Model providers" }),
     ).toBeVisible();
+    await expect(page).toHaveTitle(
+      "Model providers - Settings | Agent Orchestrator",
+    );
 
     await openSidebar(page, isMobile);
     await expect(settings).toHaveAttribute("aria-current", "page");

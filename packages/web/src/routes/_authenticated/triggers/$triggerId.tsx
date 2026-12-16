@@ -17,7 +17,6 @@ import { Button } from "@/components/ui/button";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { RelativeTime } from "@/components/ui/relative-time";
 import type { TriggerDto } from "@/definitions/trigger.defn";
-import { getI18n } from "@/lib/lingui";
 import { orpc } from "@/lib/orpc";
 
 import { ClearStateDialog } from "./-trigger/ClearStateDialog";
@@ -46,7 +45,6 @@ export const Route = createFileRoute("/_authenticated/triggers/$triggerId")({
     }),
   },
   component: TriggerPage,
-  head: () => ({ meta: [{ title: getI18n()._(msg`Trigger`) }] }),
 });
 
 function TriggerPage() {

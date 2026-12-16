@@ -1,4 +1,3 @@
-import { msg } from "@lingui/core/macro";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
@@ -42,7 +41,6 @@ import { ScopePicker } from "@/components/ui/scope-picker";
 import { MultiSelect } from "@/components/ui/searchable-select";
 import type { TriggerDto } from "@/definitions/trigger.defn";
 import { useRunStatusLabel } from "@/hooks/useRunStatusLabel";
-import { getI18n } from "@/lib/lingui";
 import { orpc } from "@/lib/orpc";
 import { isWithin } from "@/lib/scopeTree";
 import { browserTimeZone, describeSchedule } from "@/lib/triggerSchedule";
@@ -67,7 +65,6 @@ export const Route = createFileRoute("/_authenticated/triggers/")({
     scope: z.string().optional().catch(undefined),
     state: z.array(z.enum(STATES)).optional().catch(undefined),
   }),
-  head: () => ({ meta: [{ title: getI18n()._(msg`Triggers`) }] }),
 });
 
 function TriggersPage() {

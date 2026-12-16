@@ -3,7 +3,6 @@ import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 
 import { routeCrumbs } from "@/components/page/Breadcrumbs";
-import { getI18n } from "@/lib/lingui";
 import { orpc } from "@/lib/orpc";
 
 import { AgentPage } from "./-agent/AgentPage";
@@ -24,7 +23,6 @@ export const Route = createFileRoute("/_authenticated/agents/$agentId")({
   },
   component: AgentRoute,
   validateSearch: AgentPageSearch,
-  head: () => ({ meta: [{ title: getI18n()._(msg`Agent`) }] }),
 });
 
 function AgentRoute() {
