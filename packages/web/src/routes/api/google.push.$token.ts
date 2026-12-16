@@ -30,15 +30,12 @@ async function handle({
   } catch {
     body = undefined;
   }
-  const { gmailInbound, logger } = context.container.cradle;
+  const { gmailInbound } = context.container.cradle;
   const result = await gmailInbound.receive({
     token: params.token,
     origin: sharedEnv.ORIGIN,
     authorization: request.headers.get("authorization"),
     body,
-  });
-  void result.sync?.catch((error: unknown) => {
-    logger.error({ err: error }, "Gmail sync failed");
   });
   return reply(result.status);
 }
