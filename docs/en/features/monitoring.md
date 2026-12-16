@@ -5,7 +5,7 @@ description: "Read system, agent and plan quota graphs and interpret their filte
 
 # Monitoring
 
-Open **Monitoring** after **Triggers**. The page has three tabs: **System**, **Agents** and **Plans**. Each tab has its own range; the default is 24 hours. Choose a preset or enter a custom range in your local time zone. The URL keeps the tab, range, filters and group.
+Open **Monitoring** after **Triggers**. The page has three tabs, each with its own address: **System** (`/monitoring/system`, the default), **Agents** (`/monitoring/agents`) and **Plans** (`/monitoring/plans`). Each tab has its own range; the default is 24 hours. Choose a preset or enter a custom range in your local time zone. The URL keeps the range and, on Agents, the filters and group. Agents keeps its filters while you visit the other tabs.
 
 ## System
 

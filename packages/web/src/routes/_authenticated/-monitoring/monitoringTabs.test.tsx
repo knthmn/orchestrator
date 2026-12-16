@@ -23,24 +23,31 @@ vi.mock("@/components/monitoring/MetricGraph", () => ({
   MetricGraph: () => null,
 }));
 
-const { MonitoringPage } = await import("./MonitoringPage");
+const { AgentsTab, SystemTab } = await import("./MonitoringTabs");
 
 const ROOT = "00000000-0000-4000-8000-000000000001";
 
-function renderPage(search: ComponentProps<typeof MonitoringPage>["search"]) {
+function renderPage(
+  search: ComponentProps<typeof AgentsTab>["search"],
+  tab: "agents" | "system" = "agents",
+) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   render(
     <QueryClientProvider client={queryClient}>
       <ComponentTestingProvider>
-        <MonitoringPage search={search} change={vi.fn()} />
+        {tab === "agents" ? (
+          <AgentsTab search={search} change={vi.fn()} />
+        ) : (
+          <SystemTab search={search} change={vi.fn()} />
+        )}
       </ComponentTestingProvider>
     </QueryClientProvider>,
   );
 }
 
-describe("MonitoringPage", () => {
+describe("Monitoring tabs", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     fake.client.monitoring.read.mockImplementation(() => new Promise(() => {}));
@@ -84,17 +91,17 @@ describe("MonitoringPage", () => {
         expect.anything(),
       );
     });
-    expect(screen.getByRole("tab", { name: "Agents" })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
   });
 
   it("reads only system metrics on the System tab", async () => {
-    renderPage({ tab: "system", group: "scope" });
+    renderPage({ range: "7d" }, "system");
     await waitFor(() => {
       expect(fake.client.monitoring.read).toHaveBeenCalledWith(
-        expect.objectContaining({ metric: "active_agents", group: "all" }),
+        expect.objectContaining({
+          metric: "active_agents",
+          group: "all",
+          range: "7d",
+        }),
         expect.anything(),
       );
     });

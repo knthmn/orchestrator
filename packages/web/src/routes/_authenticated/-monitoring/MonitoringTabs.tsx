@@ -1,6 +1,6 @@
-import { Tabs } from "@base-ui/react/tabs";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { useQueries, useQuery } from "@tanstack/react-query";
+import { Link, useMatch } from "@tanstack/react-router";
 import { useState, type ReactNode } from "react";
 
 import { useAgentKindLabels } from "@/components/agent/agentKindLabels";
@@ -27,17 +27,17 @@ import { scopeIdsForSlugs, scopeSlugList } from "@/lib/scopeTree";
 
 import { PlansTab } from "./PlansTab";
 
-export type MonitoringTab = "system" | "agents" | "plans";
-export type MonitoringSearch = {
-  tab?: MonitoringTab | undefined;
+export type RangeSearch = {
   range?: "1h" | "24h" | "7d" | "30d" | "custom" | undefined;
+  from?: number | undefined;
+  to?: number | undefined;
+};
+export type AgentsSearch = RangeSearch & {
   group?: MonitoringGroup | undefined;
   scope?: string[] | undefined;
   agent?: string[] | undefined;
   tag?: string[] | undefined;
   kind?: AgentKind[] | undefined;
-  from?: number | undefined;
-  to?: number | undefined;
 };
 const systemMetrics: MonitoringMetric[] = [
   "container_memory_bytes",
@@ -58,16 +58,12 @@ const modelMetrics: MonitoringMetric[] = [
   "cost_usd",
 ];
 
-export function MonitoringPage({
-  search,
-  change,
-}: {
-  search: MonitoringSearch;
-  change: (search: MonitoringSearch) => void;
-}) {
+export function useRange(
+  search: RangeSearch,
+  change: (search: RangeSearch) => void,
+) {
   const { t } = useLingui();
   const [now, setNow] = useState(Date.now);
-  const tab = search.tab ?? "agents";
   const customRange =
     search.from !== undefined &&
     search.to !== undefined &&
@@ -111,7 +107,6 @@ export function MonitoringPage({
         setNow(Date.now());
         if (v?.kind === "range")
           change({
-            ...search,
             range: "custom",
             from: v.from.getTime(),
             to: v.to.getTime(),
@@ -119,7 +114,6 @@ export function MonitoringPage({
         else {
           const id = v?.id;
           change({
-            ...search,
             range: id === "1h" || id === "7d" || id === "30d" ? id : "24h",
             from: undefined,
             to: undefined,
@@ -134,80 +128,104 @@ export function MonitoringPage({
         <Trans>Choose a past range of up to one year.</Trans>
       </p>
     ) : null;
+  return { queryRange, rangePicker, rangeError };
+}
+
+export function SystemTab({
+  search,
+  change,
+}: {
+  search: RangeSearch;
+  change: (search: RangeSearch) => void;
+}) {
+  const { queryRange, rangePicker, rangeError } = useRange(search, change);
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center gap-2">{rangePicker}</div>
+      {rangeError}
+      {queryRange ? (
+        <Graphs
+          metrics={systemMetrics}
+          query={{ range: queryRange, group: "all" }}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+export function PlansRangeTab({
+  search,
+  change,
+}: {
+  search: RangeSearch;
+  change: (search: RangeSearch) => void;
+}) {
+  const { queryRange, rangePicker, rangeError } = useRange(search, change);
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center gap-2">{rangePicker}</div>
+      {rangeError}
+      {queryRange ? <PlansTab range={queryRange} /> : null}
+    </div>
+  );
+}
+
+export function MonitoringLayout({ children }: { children: ReactNode }) {
+  const { t } = useLingui();
+  const agentsMatch = useMatch({
+    from: "/_authenticated/monitoring/agents",
+    shouldThrow: false,
+  });
+  const [agentsSearch, setAgentsSearch] = useState<AgentsSearch>({});
+  const currentAgentsSearch = agentsMatch?.search;
+  if (currentAgentsSearch !== undefined && currentAgentsSearch !== agentsSearch)
+    setAgentsSearch(currentAgentsSearch);
   return (
     <Page className="max-w-7xl">
       <PageHeader title={t`Monitoring`} />
-      <Tabs.Root
-        value={tab}
-        onValueChange={(value: MonitoringTab) => {
-          change({ ...search, tab: value === "agents" ? undefined : value });
-        }}
-        className="space-y-6"
-      >
-        <Tabs.List
-          aria-label={t`Monitoring`}
-          className="flex gap-4 border-b text-sm"
-        >
-          {(
-            [
-              ["system", t`System`],
-              ["agents", t`Agents`],
-              ["plans", t`Plans`],
-            ] as const
-          ).map(([value, label]) => (
-            <Tabs.Tab
-              key={value}
-              value={value}
-              className="-mb-px border-b-2 border-transparent px-0.5 pb-2 font-medium text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none data-[active]:border-foreground data-[active]:text-foreground"
-            >
-              {label}
-            </Tabs.Tab>
-          ))}
-        </Tabs.List>
-        <Tabs.Panel value="system" className="space-y-6">
-          <div className="flex flex-wrap items-center gap-2">{rangePicker}</div>
-          {rangeError}
-          {queryRange && tab === "system" ? (
-            <Graphs
-              metrics={systemMetrics}
-              query={{ range: queryRange, group: "all" }}
-            />
-          ) : null}
-        </Tabs.Panel>
-        <Tabs.Panel value="agents" className="space-y-6">
-          <AgentsTab
-            search={search}
-            change={change}
-            rangePicker={rangePicker}
-            range={queryRange}
-            rangeError={rangeError}
-          />
-        </Tabs.Panel>
-        <Tabs.Panel value="plans" className="space-y-6">
-          <div className="flex flex-wrap items-center gap-2">{rangePicker}</div>
-          {rangeError}
-          {queryRange && tab === "plans" ? (
-            <PlansTab range={queryRange} />
-          ) : null}
-        </Tabs.Panel>
-      </Tabs.Root>
+      <div className="space-y-6">
+        <nav aria-label={t`Monitoring sections`}>
+          <ul className="flex gap-4 border-b text-sm">
+            {(
+              [
+                ["/monitoring/system", t`System`],
+                ["/monitoring/agents", t`Agents`],
+                ["/monitoring/plans", t`Plans`],
+              ] as const
+            ).map(([to, label]) => (
+              <li key={to} className="-mb-px flex">
+                <Link
+                  to={to}
+                  search={to === "/monitoring/agents" ? agentsSearch : {}}
+                  activeOptions={{ includeSearch: false }}
+                  className="border-b-2 border-transparent px-0.5 pb-2 font-medium text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none aria-[current=page]:border-foreground aria-[current=page]:text-foreground"
+                >
+                  {label}
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </nav>
+        {children}
+      </div>
     </Page>
   );
 }
 
-function AgentsTab({
+export function AgentsTab({
   search,
   change,
-  rangePicker,
-  range,
-  rangeError,
 }: {
-  search: MonitoringSearch;
-  change: (search: MonitoringSearch) => void;
-  rangePicker: ReactNode;
-  range: MonitoringRange | undefined;
-  rangeError: ReactNode;
+  search: AgentsSearch;
+  change: (search: AgentsSearch) => void;
 }) {
+  const {
+    queryRange: range,
+    rangePicker,
+    rangeError,
+  } = useRange(search, (next) => {
+    change({ ...search, ...next });
+  });
   const { t, i18n } = useLingui();
   const kindLabels = useAgentKindLabels();
   const [showArchived, setShowArchived] = useState(false);
@@ -239,7 +257,7 @@ function AgentsTab({
           ...(kinds.length === 0 ? {} : { kinds }),
         };
   return (
-    <>
+    <div className="space-y-6">
       <div className="flex flex-wrap items-center gap-2">
         {rangePicker}
         <MultiScopePicker
@@ -340,7 +358,7 @@ function AgentsTab({
           </section>
         </>
       )}
-    </>
+    </div>
   );
 }
 
