@@ -755,6 +755,16 @@ export class TriggerService {
     runKey: string,
     options: { skipWhenBusy?: boolean } = {},
   ): Promise<TriggerRunRow> {
+    return this.deps.scopes.access.use(() =>
+      this.#fire(trigger, event, runKey, options),
+    );
+  }
+  async #fire(
+    trigger: Trigger,
+    event: HandlerEvent,
+    runKey: string,
+    options: { skipWhenBusy?: boolean },
+  ): Promise<TriggerRunRow> {
     const existing = await this.#runByKey(trigger.id, runKey);
     if (existing !== undefined) {
       return existing.status === "pending"

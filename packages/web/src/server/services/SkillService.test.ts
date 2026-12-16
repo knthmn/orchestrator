@@ -98,6 +98,34 @@ describe("SkillService", () => {
     await skills().start();
   });
 
+  it("updates the prepared layers of a descendant on a scope move", async () => {
+    const { scopes } = getContainer().cradle;
+    const dest = (
+      await scopes.create({ parentId: rootId, name: "Platform" })
+    )._unsafeUnwrap();
+    const child = (
+      await scopes.create({ parentId: projectId, name: "Branch" })
+    )._unsafeUnwrap();
+    const member = (
+      await scopes.create({ parentId: child.id, name: "Member" })
+    )._unsafeUnwrap();
+    const owner = await insertAgent(member.id, "Branch editor");
+    await skills().prepare(owner);
+    const layers = () =>
+      mount()
+        .layers(owner)
+        .map((l) => l.id);
+    expect(layers()).toEqual([member.id, child.id, projectId, rootId]);
+    const person = { kind: "person" as const, id: userId, name: "Ann" },
+      input = { scopeId: child.id, parentId: dest.id };
+    const { review } = (
+      await scopes.previewMove(input, person)
+    )._unsafeUnwrap();
+    (
+      await scopes.move({ ...input, review, releaseClaims: false }, person)
+    )._unsafeUnwrap();
+    expect(layers()).toEqual([member.id, child.id, dest.id, rootId]);
+  });
   it("saves manager writes through descendant mounts with normal validation and authorship", async () => {
     const { database, runner } = getContainer().cradle;
     const owner = await insertAgent(rootId);

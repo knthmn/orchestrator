@@ -904,18 +904,30 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
     triggers,
   ].flatMap((extension) => (extension.tools ?? []).map((tool) => tool.name));
   const secrets = createSecretsExtensions(deps, toolNames);
+  const guarded = (extension: Extension): Extension => ({
+    ...extension,
+    tools: (extension.tools ?? []).map((tool) => ({
+      ...tool,
+      execute: (args, api, context) =>
+        scopes().access.use(() => tool.execute(args, api, context)),
+    })),
+  });
+  const integrations = createIntegrationExtensions(deps);
+  for (const [kind, extension] of integrations)
+    integrations.set(kind, guarded(extension));
   return {
-    agent: agentExtension,
-    memory: memoryExtension,
+    agent: guarded(agentExtension),
+    memory: guarded(memoryExtension),
     skills: createSkillsExtension(deps),
     docs: createDocsExtension(deps),
-    manageScope: manageScopeExtension,
-    integrationSettings,
+    manageScope: guarded(manageScopeExtension),
+    integrationSettings: guarded(integrationSettings),
     subagents: subagentExtension,
-    triggers,
-    integrations: createIntegrationExtensions(deps),
-    objects,
-    ...secrets,
+    triggers: guarded(triggers),
+    integrations,
+    objects: guarded(objects),
+    secrets: guarded(secrets.secrets),
+    secretsManage: guarded(secrets.secretsManage),
   };
 }
 

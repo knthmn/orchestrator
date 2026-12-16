@@ -69,7 +69,10 @@ export const credentialProcedure = baseProcedure
       throw error;
     }
   })
-  .use(authMiddleware);
+  .use(authMiddleware)
+  .use(({ context, next }) =>
+    context.cradle.scopes.access.use(async () => next()),
+  );
 
 /** The oRPC errors of `AgentSessionError`, for procedures that use agent sessions. */
 export const sessionErrors = {

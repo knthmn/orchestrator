@@ -25,7 +25,8 @@ export function createScopeSkillsProvider(
   const providerFor = (view: ScopeSkillsView) => {
     const id = view.layers[0]?.id;
     if (id === undefined) throw errnoError("ENOENT", "scopes");
-    const cached = providers.get(id);
+    const key = view.layers.map((layer) => layer.id).join("/");
+    const cached = providers.get(key);
     if (cached !== undefined) return cached;
     const overlay = createOverlayProvider(
       sdk,
@@ -41,7 +42,16 @@ export function createScopeSkillsProvider(
       before: (context) => {
         if (context.op === "release") return;
         const check = spec.scopes().then((views) => {
-          if (!views.some((current) => current.layers[0]?.id === id)) {
+          if (
+            !views.some(
+              (current) =>
+                current.layers[0]?.id === id &&
+                current.layers.length === view.layers.length &&
+                current.layers.every(
+                  (layer, index) => layer.id === view.layers[index]?.id,
+                ),
+            )
+          ) {
             throw errnoError("EACCES", context.op, context.path);
           }
         });
@@ -49,7 +59,7 @@ export function createScopeSkillsProvider(
         return check;
       },
     }) as unknown as Provider;
-    providers.set(id, provider);
+    providers.set(key, provider);
     return provider;
   };
 

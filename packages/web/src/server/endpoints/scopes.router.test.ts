@@ -60,6 +60,31 @@ describe("scopes router", () => {
     return id;
   };
 
+  it("binds a move to the signed-in reviewer and keeps instructions out of the preview", async () => {
+    const { scopes } = getContainer().cradle;
+    const root = await scopes.root();
+    const project = (
+      await scopes.create({ name: "Release", parentId: root.id })
+    )._unsafeUnwrap();
+    const dest = (
+      await scopes.create({ name: "Projects", parentId: root.id })
+    )._unsafeUnwrap();
+    await scopes.setInstructions(dest.id, "not in preview");
+    const input = { scopeId: project.id, parentId: dest.id };
+    const preview = await call(router.previewMove, input, context());
+    expect(JSON.stringify(preview)).not.toContain("not in preview");
+    await call(
+      router.move,
+      { ...input, review: preview.review, releaseClaims: false },
+      context(),
+    );
+    expect((await scopes.history(project.id, 0)).events).toMatchObject([
+      {
+        actor: { kind: "person", id: "user-1", name: "Ann" },
+        change: { kind: "moved" },
+      },
+    ]);
+  });
   it("records changes made by people with the authenticated actor", async () => {
     const root = await getContainer().cradle.scopes.root();
     const scope = await call(

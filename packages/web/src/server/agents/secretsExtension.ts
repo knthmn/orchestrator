@@ -427,7 +427,9 @@ export function createSecretsExtensions(
             "This session is not an agent's desk, so it has no secrets. The command did not run.",
           );
         }
-        const resolved = await secrets().resolve(agentId, bindings);
+        const resolved = await deps.scopes.access.use(() =>
+          secrets().resolve(agentId, bindings),
+        );
         if (resolved.isErr()) {
           return failure(
             `${resolveText(resolved.error)} The command did not run.`,

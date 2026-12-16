@@ -3,10 +3,26 @@ import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 
+import type { ScopeDestination } from "@/definitions/scopeMove.defn";
 import { ancestorIds } from "@/lib/scopeTree";
 import { agentTable } from "@/server/database/agent.schema";
+import {
+  integrationTable,
+  integrationCommandGrantTable,
+  integrationObjectTable,
+} from "@/server/database/integration.schema";
+import { memoryEntryTable } from "@/server/database/memory.schema";
 import { scopeEventTable } from "@/server/database/scopeEvent.schema";
-import { triggerTable } from "@/server/database/trigger.schema";
+import {
+  secretTable,
+  secretAgentTable,
+  secretTriggerTable,
+} from "@/server/database/secret.schema";
+import {
+  triggerRunTable,
+  triggerTable,
+  triggerTargetTable,
+} from "@/server/database/trigger.schema";
 import { newAgentProcess } from "@/server/testAgents";
 import { useTestDependencies } from "@/server/testUtils";
 
@@ -63,6 +79,333 @@ describe("ScopeService", () => {
       });
     return id;
   }
+
+  const person = { kind: "person" as const, id: "1", name: "Alex" };
+  async function branch() {
+    const root = await scopes().root();
+    const old = await newScope(root.id, "Old");
+    const dest = await newScope(root.id, "New");
+    const project = await newScope(old.id, "Project");
+    const child = await newScope(project.id, "Child");
+    const agent = await newAgent(child.id, true);
+    const input = { scopeId: project.id, parentId: dest.id };
+    return {
+      root,
+      old,
+      dest,
+      project,
+      child,
+      agent,
+      input,
+      db: getContainer().cradle.database,
+    };
+  }
+  async function inspect(input: ScopeDestination) {
+    const preview = (await scopes().previewMove(input, person))._unsafeUnwrap();
+    return {
+      preview,
+      confirm: { ...input, review: preview.review, releaseClaims: false },
+    };
+  }
+
+  it("rejects root, self, descendant, missing and unchanged parents and sibling name conflicts", async () => {
+    const { root, old, dest, project, child, input } = await branch();
+    for (const pair of [
+      { ...input, scopeId: root.id },
+      ...[project, child, old, { id: randomUUID() }].map((parent) => ({
+        ...input,
+        parentId: parent.id,
+      })),
+    ]) {
+      expect(
+        (await scopes().previewMove(pair, person))._unsafeUnwrapErr().type,
+      ).toBe("INVALID_PARENT");
+      expect(
+        (
+          await scopes().move(
+            { ...pair, review: "", releaseClaims: true },
+            person,
+          )
+        )._unsafeUnwrapErr().type,
+      ).toBe("INVALID_PARENT");
+    }
+    const { confirm } = await inspect(input);
+    await newScope(dest.id, "PROJECT");
+    expect((await scopes().move(confirm, person))._unsafeUnwrapErr().type).toBe(
+      "NAME_TAKEN",
+    );
+  });
+  it("moves a branch once and refuses stale reviews, reused confirmations and a competing writer", async () => {
+    const { root, old, project, child, input, dest, agent, db } =
+      await branch();
+    const { confirm } = await inspect(input);
+    await scopes().setInstructions(dest.id, "rules");
+    expect((await scopes().move(confirm, person))._unsafeUnwrapErr().type).toBe(
+      "STALE_MOVE",
+    );
+    const latest = await inspect(input);
+    expect(latest.preview.changes).toContainEqual(
+      expect.objectContaining({ kind: "instructions", scopeId: child.id }),
+    );
+    expect(
+      (
+        await scopes().move(latest.confirm, { ...person, id: "2" })
+      )._unsafeUnwrapErr().type,
+    ).toBe("STALE_MOVE");
+    expect(
+      (
+        await scopes().access.use(() => scopes().move(latest.confirm, person))
+      )._unsafeUnwrapErr().type,
+    ).toBe("TREE_BUSY");
+    expect((await scopes().history(project.id, 0)).events).toHaveLength(0);
+    await newScope(old.id, "Independent scope");
+    await db.insert(memoryEntryTable).values({
+      id: randomUUID(),
+      scopeId: root.id,
+      category: "fact",
+      content: "Shared update",
+    });
+    (await scopes().move(latest.confirm, person))._unsafeUnwrap();
+    expect((await scopes().move(latest.confirm, person)).isErr()).toBe(true);
+    expect((await scopes().get(project.id))._unsafeUnwrap()).toMatchObject({
+      parentId: dest.id,
+      slug: project.slug,
+    });
+    expect(await scopes().ancestorIds(child.id)).toContain(dest.id);
+    expect(
+      await db
+        .select({ scopeId: agentTable.scopeId })
+        .from(agentTable)
+        .where(eq(agentTable.id, agent)),
+    ).toEqual([{ scopeId: child.id }]);
+    expect((await scopes().history(project.id, 0)).events).toMatchObject([
+      {
+        actor: person,
+        change: {
+          kind: "moved",
+          previous: { id: old.id },
+          current: { id: dest.id },
+          released: 0,
+        },
+      },
+    ]);
+  });
+  it("serializes reciprocal moves", async () => {
+    const { old, dest } = await branch();
+    const left = await inspect({ scopeId: old.id, parentId: dest.id }),
+      right = await inspect({ scopeId: dest.id, parentId: old.id });
+    const results = await Promise.all([
+      scopes().move(left.confirm, person),
+      scopes().move(right.confirm, person),
+    ]);
+    expect(results.filter((r) => r.isOk())).toHaveLength(1);
+    expect(
+      (await scopes().ancestorIds(old.id)).length +
+        (await scopes().ancestorIds(dest.id)).length,
+    ).toBe(5);
+  });
+  it("blocks pending deliveries to a branch but not unrelated runs", async () => {
+    const { root, db, agent, input } = await branch();
+    const integrationId = randomUUID(),
+      triggerId = randomUUID();
+    await db.insert(integrationTable).values({
+      id: integrationId,
+      scopeId: root.id,
+      kind: "github",
+      name: "Build",
+      authMode: "token",
+    });
+    await db.insert(triggerTable).values({
+      id: triggerId,
+      scopeId: root.id,
+      kind: "webhook",
+      integrationId,
+      name: "Events",
+      allowedHosts: [],
+      createdBy: { type: "user", userId: "1", name: "Alex" },
+      failing: false,
+    });
+    const queue = (id: string) =>
+      db.insert(triggerRunTable).values({
+        id: randomUUID(),
+        triggerId,
+        runKey: id,
+        status: "pending",
+        event: {},
+        messages: [{ to: "target", text: "event", agentId: id }],
+        log: [],
+      });
+    await queue(await newAgent(root.id));
+    const { preview, confirm } = await inspect(input);
+    expect(preview.blockers).toEqual([]);
+    await queue(agent);
+    expect((await inspect(input)).preview.blockers.map((b) => b.kind)).toEqual([
+      "pending",
+    ]);
+    expect((await scopes().move(confirm, person))._unsafeUnwrapErr().type).toBe(
+      "STALE_MOVE",
+    );
+  });
+  it("blocks stranded trigger targets, trigger secrets and archived agent grants without pruning", async () => {
+    const { db, input, old, agent, child } = await branch();
+    const secretId = randomUUID(),
+      outside = randomUUID(),
+      inside = randomUUID();
+    await db.insert(secretTable).values({
+      id: secretId,
+      scopeId: old.id,
+      key: "key",
+      description: "",
+      includeChildScopes: true,
+    });
+    await db.insert(secretAgentTable).values({ secretId, agentId: agent });
+    await db
+      .insert(secretAgentTable)
+      .values({ secretId, agentId: await newAgent(old.id), delegated: true });
+    await db.insert(triggerTable).values(
+      [outside, inside].map((id) => ({
+        id,
+        scopeId: id === outside ? old.id : child.id,
+        name: id,
+        kind: "schedule" as const,
+        allowedHosts: [],
+        createdBy: { type: "user" as const, userId: "1", name: "Alex" },
+        pausedAt: new Date(),
+        failing: false,
+      })),
+    );
+    await db
+      .insert(triggerTargetTable)
+      .values(
+        [outside, inside].map((triggerId) => ({ triggerId, agentId: agent })),
+      );
+    await db.insert(secretTriggerTable).values({ secretId, triggerId: inside });
+    const { preview, confirm } = await inspect(input);
+    expect(preview.blockers.map((b) => b.kind).sort()).toEqual([
+      "agentGrant",
+      "target",
+      "triggerGrant",
+    ]);
+    expect((await scopes().move(confirm, person))._unsafeUnwrapErr().type).toBe(
+      "MOVE_BLOCKED",
+    );
+    expect(await db.select().from(triggerTargetTable)).toHaveLength(2);
+    expect(await db.select().from(secretAgentTable)).toHaveLength(2);
+  });
+  it("previews unshadowing, independent native and command reach, and inherited control", async () => {
+    const { root, db, old, dest, agent, input, child } = await branch();
+    const secretId = randomUUID(),
+      integrationId = randomUUID();
+    const manager = await newAgent(dest.id);
+    await db
+      .update(agentTable)
+      .set({ managesScope: true })
+      .where(eq(agentTable.id, manager));
+    await scopes().setDefaultAgent(dest.id, manager);
+    await db.insert(secretTable).values(
+      [root, old].map((s) => ({
+        id: s === root ? secretId : randomUUID(),
+        scopeId: s.id,
+        key: "token",
+        value: "hidden",
+        description: "",
+        includeChildScopes: s === root,
+      })),
+    );
+    await db.insert(secretAgentTable).values({ secretId, agentId: agent });
+    await db.insert(integrationTable).values({
+      id: integrationId,
+      scopeId: dest.id,
+      kind: "github",
+      name: "Build",
+      authMode: "token",
+      includeDescendants: true,
+    });
+    await db
+      .insert(integrationCommandGrantTable)
+      .values({ integrationId, scopeId: dest.id, includeDescendants: false });
+    const { preview, confirm } = await inspect(input);
+    const kinds = preview.changes
+      .filter((c) => c.scopeId === child.id)
+      .map((c) => c.kind);
+    expect(kinds).toEqual(
+      expect.arrayContaining([
+        "native",
+        "manager",
+        "default",
+        "grant",
+        "secret",
+      ]),
+    );
+    expect(kinds).not.toContain("command");
+    expect(JSON.stringify(preview)).not.toContain("hidden");
+    await db
+      .update(integrationCommandGrantTable)
+      .set({ includeDescendants: true })
+      .where(eq(integrationCommandGrantTable.integrationId, integrationId));
+    expect((await scopes().move(confirm, person))._unsafeUnwrapErr().type).toBe(
+      "STALE_MOVE",
+    );
+    expect((await inspect(input)).preview.changes).toContainEqual(
+      expect.objectContaining({ kind: "command", agentId: agent }),
+    );
+  });
+  it("rejects stranded connections and command sources, and requires consent for claim release", async () => {
+    const { db, input, old, project, agent, child } = await branch();
+    const integrationId = randomUUID(),
+      personal = randomUUID();
+    await db.insert(integrationTable).values([
+      {
+        id: integrationId,
+        scopeId: old.id,
+        kind: "github",
+        name: "Build",
+        authMode: "token",
+      },
+      {
+        id: personal,
+        scopeId: old.id,
+        agentId: agent,
+        kind: "notion",
+        name: "Docs",
+        authMode: "token",
+      },
+    ]);
+    await db
+      .insert(integrationCommandGrantTable)
+      .values({ integrationId, scopeId: child.id });
+    await db.insert(integrationObjectTable).values([
+      { integrationId, scopeId: project.id, objectRef: "a/b" },
+      { integrationId, agentId: agent, objectRef: "a/b#1" },
+      { integrationId, scopeId: old.id, objectRef: "a/c" },
+    ]);
+    const blocked = await inspect(input);
+    expect(blocked.preview.blockers.map((b) => b.kind).sort()).toEqual([
+      "connection",
+      "source",
+    ]);
+    expect(
+      (
+        await scopes().move({ ...blocked.confirm, releaseClaims: true }, person)
+      ).isErr(),
+    ).toBe(true);
+    await db
+      .delete(integrationCommandGrantTable)
+      .where(eq(integrationCommandGrantTable.integrationId, integrationId));
+    await db.delete(integrationTable).where(eq(integrationTable.id, personal));
+    const { preview, confirm } = await inspect(input);
+    expect(preview.releases).toHaveLength(2);
+    expect((await scopes().move(confirm, person))._unsafeUnwrapErr().type).toBe(
+      "MOVE_BLOCKED",
+    );
+    expect(await db.select().from(integrationObjectTable)).toHaveLength(3);
+    (
+      await scopes().move({ ...confirm, releaseClaims: true }, person)
+    )._unsafeUnwrap();
+    expect(await db.select().from(integrationObjectTable)).toMatchObject([
+      { objectRef: "a/c" },
+    ]);
+  });
 
   it("records actor-aware creation, default and manager changes once, newest first", async () => {
     const cradle = newProcess();

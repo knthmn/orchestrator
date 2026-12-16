@@ -32,6 +32,7 @@ import {
   type SubagentDto,
 } from "@/definitions/subagent.defn";
 import type { Cradle } from "@/server/cradle";
+import { agentTable } from "@/server/database/agent.schema";
 import { deskMessageTable } from "@/server/database/message.schema";
 import {
   fenceTag,
@@ -48,6 +49,7 @@ type Deps = Pick<
   Cradle,
   | "agentSessions"
   | "agents"
+  | "scopes"
   | "agentExtensions"
   | "runner"
   | "logger"
@@ -91,7 +93,9 @@ export class DeskService {
   async session(agentId: string): Promise<Result<AgentRow, DeskError>> {
     const agent = await this.deps.agents.get(agentId);
     if (agent.isErr()) return err({ type: "AGENT_NOT_FOUND" });
-    const opened = await this.#open(agent.value);
+    const opened = await this.deps.scopes.access.use(() =>
+      this.#open(agent.value),
+    );
     return opened.map(() => agent.value);
   }
 
@@ -408,6 +412,23 @@ export class DeskService {
     )
       ? ok(sessionId)
       : err({ type: "SUBAGENT_NOT_FOUND" });
+  }
+
+  async refreshScopeAccess(ids: string[]) {
+    if (!this.#configured.size) return;
+    const agents = await this.deps.database
+      .select()
+      .from(agentTable)
+      .where(inArray(agentTable.id, [...new Set(ids)]));
+    for (const agent of agents) {
+      if (!this.#configured.has(agent.deskSessionId)) continue;
+      await this.applySettings(agent).catch((error: unknown) => {
+        this.deps.logger.warn(
+          { err: error, agentId: agent.id },
+          "Failed to apply desk access",
+        );
+      });
+    }
   }
 
   async applySettings(agent: AgentRow): Promise<void> {

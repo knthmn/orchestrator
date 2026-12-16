@@ -137,8 +137,20 @@ export const ScopeEventAgent = z.object({
 });
 export type ScopeEventAgent = z.infer<typeof ScopeEventAgent>;
 
+const ParentSnapshot = z.object({
+  id: ScopeId,
+  name: z.string(),
+  slug: z.string(),
+});
+
 export const ScopeEventChange = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("created") }),
+  z.object({
+    kind: z.literal("moved"),
+    previous: ParentSnapshot,
+    current: ParentSnapshot,
+    released: z.number(),
+  }),
   z.object({
     kind: z.literal("default"),
     previous: ScopeEventAgent.nullable(),

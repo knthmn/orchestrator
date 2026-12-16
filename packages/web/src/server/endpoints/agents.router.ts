@@ -149,6 +149,9 @@ export const agentsRouter = {
       );
     }),
   move: authenticatedProcedure
+    .use(({ context, next }) =>
+      context.cradle.scopes.access.use(async () => next()),
+    )
     .errors(agentErrors)
     .input(AgentMoveInput)
     .output(AgentDto)

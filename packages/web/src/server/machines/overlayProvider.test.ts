@@ -285,6 +285,17 @@ describe("createOverlayProvider", () => {
     expect(await read("/shared/SKILL.md")).toBe("parent shared");
   });
 
+  it("denies a handle opened before its ancestor left the tree", async () => {
+    const handle = await provider.open("/deploy/SKILL.md", "r");
+    layers = layers.filter((layer) => layer.id !== "parent");
+    try {
+      await expect(handle.readFile({ encoding: "utf8" })).rejects.toMatchObject(
+        { errno: constants.errno.EACCES },
+      );
+    } finally {
+      await handle.close();
+    }
+  });
   it("lists entries with their types", async () => {
     const entries = (await provider.readdir("/", {
       withFileTypes: true,

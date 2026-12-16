@@ -65,7 +65,15 @@ export function createOverlayProvider(
             }
           },
         }) as unknown as Provider)
-      : (new ReadonlyProvider(real) as unknown as Provider);
+      : (new SandboxVfsProvider(new ReadonlyProvider(real), {
+          before: (context) => {
+            if (
+              context.op !== "release" &&
+              !spec.layers().some((current) => current.id === layer.id)
+            )
+              throw errnoError("EACCES", context.op, context.path);
+          },
+        }) as unknown as Provider);
     providers.set(key, provider);
     return provider;
   };

@@ -11,6 +11,11 @@ import {
   ScopeRef,
   ScopeUpdateInput,
 } from "@/definitions/scope.defn";
+import {
+  ScopeMovePreview,
+  ScopeMoveInput,
+  ScopeDestination,
+} from "@/definitions/scopeMove.defn";
 import { authenticatedProcedure } from "@/server/endpoints/procedure";
 import { unwrapOrThrowORPC } from "@/server/resultUtils";
 import { toScopeDto } from "@/server/services/ScopeService";
@@ -27,7 +32,43 @@ const scopeErrors = {
   ROOT_NEEDS_DEFAULT: { status: 409 },
 };
 
+const moveErrors = {
+  NAME_TAKEN: { status: 409 },
+  INVALID_PARENT: { status: 409 },
+  STALE_MOVE: { status: 409 },
+  MOVE_BLOCKED: { status: 409 },
+  TREE_BUSY: { status: 409 },
+};
+
 export const scopesRouter = {
+  previewMove: authenticatedProcedure
+    .errors(moveErrors)
+    .input(ScopeDestination)
+    .output(ScopeMovePreview)
+    .handler(async ({ context, input, errors }) =>
+      unwrapOrThrowORPC(
+        await context.cradle.scopes.previewMove(input, {
+          kind: "person",
+          id: context.user.id,
+          name: context.user.name || context.user.email,
+        }),
+        errors,
+      ),
+    ),
+  move: authenticatedProcedure
+    .errors(moveErrors)
+    .input(ScopeMoveInput)
+    .output(ScopeMovePreview)
+    .handler(async ({ context, input, errors }) =>
+      unwrapOrThrowORPC(
+        await context.cradle.scopes.move(input, {
+          kind: "person",
+          id: context.user.id,
+          name: context.user.name || context.user.email,
+        }),
+        errors,
+      ),
+    ),
   list: authenticatedProcedure
     .output(ScopeListDto)
     .handler(async ({ context }) => ({

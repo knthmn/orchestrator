@@ -15,11 +15,18 @@ import {
   type ScopeDto,
   type ScopeOwnedObjectsDto,
 } from "@/definitions/scope.defn";
+import type {
+  ScopeDestination,
+  ScopeMoveInput,
+} from "@/definitions/scopeMove.defn";
 import { ancestorIds, effectiveDefault } from "@/lib/scopeTree";
 import { slugify } from "@/lib/slugify";
 import type { Cradle } from "@/server/cradle";
 import { agentTable } from "@/server/database/agent.schema";
-import { violatedConstraint } from "@/server/database/database";
+import {
+  hasPostgresErrorCode,
+  violatedConstraint,
+} from "@/server/database/database";
 import {
   integrationObjectTable,
   integrationTable,
@@ -31,10 +38,12 @@ import { secretTable } from "@/server/database/secret.schema";
 import { skillTable } from "@/server/database/skill.schema";
 import { triggerTable } from "@/server/database/trigger.schema";
 
+import { ScopeAccess } from "./scopeAccess";
 import { hasScopeAuthority, lockScopeAgents } from "./scopeAuthority";
 import { recordScopeEvent } from "./scopeEvents";
+import { checkScopeMove, commitScopeMove } from "./scopeMove";
 
-type Deps = Pick<Cradle, "database">;
+type Deps = Pick<Cradle, "database" | "skills" | "desks" | "logger">;
 
 export type ScopeRow = typeof scopeTable.$inferSelect;
 
@@ -53,6 +62,65 @@ const ROOT_DEFAULTS = { slug: "organization", name: "Organization" } as const;
 
 export class ScopeService {
   constructor(private readonly deps: Deps) {}
+
+  readonly access = new ScopeAccess();
+
+  async previewMove(
+    input: ScopeDestination,
+    person: Extract<ScopeActor, { kind: "person" }>,
+  ) {
+    return this.deps.database.transaction(
+      async (tx) =>
+        (await checkScopeMove(tx, input, person)).map(
+          (result) => result.preview,
+        ),
+      { isolationLevel: "repeatable read", accessMode: "read only" },
+    );
+  }
+
+  async move(
+    input: ScopeMoveInput,
+    person: Extract<ScopeActor, { kind: "person" }>,
+  ) {
+    return this.access.move(async () => {
+      let finish: ((committed: boolean) => void) | undefined;
+      const result = await this.deps.database
+        .transaction(async (tx) => {
+          const checked = await commitScopeMove(tx, input, person);
+          if (checked.isOk()) {
+            const tree = await tx
+              .select({ id: scopeTable.id, parentId: scopeTable.parentId })
+              .from(scopeTable);
+            finish = this.deps.skills.stageMove(checked.value.agents, tree);
+          }
+          return checked;
+        })
+        .catch((error: unknown) => {
+          finish?.(false);
+          if (
+            hasPostgresErrorCode(error, "55P03") ||
+            hasPostgresErrorCode(error, "40P01")
+          )
+            return err({ type: "TREE_BUSY" } as const);
+          throw error;
+        });
+      if (result.isErr()) return result;
+      finish?.(true);
+      const affected = result.value.changes.flatMap((e) =>
+        e.kind === "native" && e.agentId ? [e.agentId] : [],
+      );
+      if (affected.length)
+        await this.deps.desks
+          .refreshScopeAccess(affected)
+          .catch((error: unknown) => {
+            this.deps.logger.warn(
+              { err: error },
+              "Failed to refresh desk access after scope move",
+            );
+          });
+      return result;
+    });
+  }
 
   async #nextColor(): Promise<ScopeColor> {
     const rows = await this.deps.database

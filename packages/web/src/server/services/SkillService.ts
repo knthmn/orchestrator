@@ -131,7 +131,8 @@ export class SkillService {
   start(): Promise<void> {
     mkdirSync(this.hostDir, { recursive: true });
     this.deps.runner.setSharedMount(SKILLS_GUEST_PATH, {
-      layers: (owner) => this.#layers.get(owner) ?? [],
+      layers: (owner) =>
+        this.#suspended.has(owner) ? [] : (this.#layers.get(owner) ?? []),
       prepare: (owner) => this.prepare(owner),
       onWrite: (owner, scopeId, path) => {
         const [own] = this.#layers.get(owner) ?? [];
@@ -145,7 +146,8 @@ export class SkillService {
       rewriting: (scopeId, name) => this.#rewriting.has(keyOf(scopeId, name)),
     });
     this.deps.runner.setSharedMount(SCOPES_GUEST_PATH, {
-      scopes: (owner) => this.#descendantViews(owner),
+      scopes: (owner) =>
+        this.deps.scopes.access.use(() => this.#descendantViews(owner)),
       onWrite: (owner, scopeId, path) => {
         this.markChanged(scopeId, path, owner);
       },
@@ -163,6 +165,9 @@ export class SkillService {
    * agent writes in its own scope; any other owner sees the root read-only.
    */
   async prepare(owner: string): Promise<void> {
+    return this.deps.scopes.access.use(() => this.#prepare(owner));
+  }
+  async #prepare(owner: string) {
     const generation = (this.#prepares.get(owner) ?? 0) + 1;
     this.#prepares.set(owner, generation);
     const agentScope = await this.#agentScope(owner);
@@ -188,7 +193,31 @@ export class SkillService {
     );
   }
 
-  /** Applies an agent's new scope to its machine's `/skills` at once. */
+  readonly #suspended = new Set<string>();
+  stageMove(
+    agents: { id: string; scopeId: string }[],
+    tree: { id: string; parentId: string | null }[],
+  ) {
+    const replacements = new Map<string, OverlayLayer[]>();
+    for (const agent of agents) {
+      if (!this.#layers.has(agent.id)) continue;
+      replacements.set(
+        agent.id,
+        ancestorIds(tree, agent.scopeId).map((id, index) => ({
+          id,
+          hostPath: this.scopeDir(id),
+          writable: index === 0,
+        })),
+      );
+      this.#suspended.add(agent.id);
+    }
+    return (committed: boolean) => {
+      for (const [id, layers] of replacements) {
+        if (committed) this.#layers.set(id, layers);
+        this.#suspended.delete(id);
+      }
+    };
+  }
   async refreshAgent(agentId: string): Promise<void> {
     if (this.#layers.has(agentId)) await this.prepare(agentId);
   }
