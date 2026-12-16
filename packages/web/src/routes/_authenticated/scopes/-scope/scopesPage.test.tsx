@@ -428,7 +428,7 @@ describe("ScopesPage", () => {
       .click(within(history).getByRole("button", { name: "Retry" }));
     expect(
       await within(history).findByText(
-        "Scope creation, manager changes and default agent changes will appear here.",
+        "Scope creation, moves, manager changes and default agent changes will appear here.",
       ),
     ).toBeVisible();
   });
