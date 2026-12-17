@@ -6,7 +6,12 @@ import { ScopeActor, ScopeId } from "@/definitions/scope.defn";
 export const GrantResourceKind = z.enum(["integration", "secret"]);
 export type GrantResourceKind = z.infer<typeof GrantResourceKind>;
 
-export const GrantChange = z.enum(["granted", "level_changed", "revoked"]);
+export const GrantChange = z.enum([
+  "granted",
+  "level_changed",
+  "revoked",
+  "removed",
+]);
 export type GrantChange = z.infer<typeof GrantChange>;
 
 export const GrantRecipient = z.discriminatedUnion("kind", [

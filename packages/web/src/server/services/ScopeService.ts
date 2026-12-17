@@ -41,6 +41,7 @@ import {
   skillTable,
 } from "@/server/database/skill.schema";
 import { triggerTable } from "@/server/database/trigger.schema";
+import { logRemovedScopeGrants } from "@/server/services/grants";
 
 import { hasAdministration } from "./scopeAuthority";
 import { recordScopeEvent } from "./scopeEvents";
@@ -226,7 +227,10 @@ export class ScopeService {
     });
   }
 
-  async delete(id: string): Promise<Result<ScopeRow, ScopeError>> {
+  async delete(
+    id: string,
+    actor: ScopeActor | null = null,
+  ): Promise<Result<ScopeRow, ScopeError>> {
     const scope = await this.get(id);
     if (scope.isErr()) return scope;
     try {
@@ -245,6 +249,7 @@ export class ScopeService {
               isNotNull(triggerTable.deletedAt),
             ),
           );
+        await logRemovedScopeGrants(tx, scope.value, actor);
         await tx.delete(scopeTable).where(eq(scopeTable.id, id));
         return ok(scope.value);
       });

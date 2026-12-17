@@ -779,7 +779,13 @@ describe("IntegrationService", () => {
     expect((await cradle.secrets.list()).map((item) => item.id)).toEqual([
       raw.id,
     ]);
-    (await cradle.secrets.delete(raw.id))._unsafeUnwrap();
+    (
+      await cradle.secrets.delete(raw.id, {
+        kind: "person",
+        id: "user-1",
+        name: "Kent",
+      })
+    )._unsafeUnwrap();
     expect(
       (await cradle.integrations.credential(row))._unsafeUnwrap().token,
     ).toBe("connection-only-token");
@@ -882,11 +888,11 @@ describe("IntegrationService", () => {
     const { root, team, dev } = await setup(cradle);
     const raw = await secret(cradle, "fake-signing", "raw-signing");
     (
-      await cradle.secrets.grant(
-        raw.id,
-        [{ kind: "agent", id: dev.id }],
-        { kind: "person", id: "user-1", name: "Kent" },
-      )
+      await cradle.secrets.grant(raw.id, [{ kind: "agent", id: dev.id }], {
+        kind: "person",
+        id: "user-1",
+        name: "Kent",
+      })
     )._unsafeUnwrap();
     const integration = (
       await cradle.integrations.create({

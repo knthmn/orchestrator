@@ -104,7 +104,10 @@ export const secretsRouter = {
     .input(SecretRef)
     .handler(async ({ context, input, errors }) => {
       unwrapOrThrowORPC(
-        await context.cradle.secrets.delete(input.secretId),
+        await context.cradle.secrets.delete(
+          input.secretId,
+          personActor(context.user),
+        ),
         errors,
       );
     }),

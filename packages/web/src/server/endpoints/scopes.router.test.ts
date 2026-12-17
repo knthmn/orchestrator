@@ -10,7 +10,7 @@ import {
   integrationObjectTable,
   integrationTable,
 } from "@/server/database/integration.schema";
-import { secretTable } from "@/server/database/secret.schema";
+import { secretGrantTable, secretTable } from "@/server/database/secret.schema";
 import { triggerTable } from "@/server/database/trigger.schema";
 import { agentsRouter } from "@/server/endpoints/agents.router";
 import { scopesRouter as router } from "@/server/endpoints/scopes.router";
@@ -163,10 +163,18 @@ describe("scopes router", () => {
         trigger(`gone-${randomUUID()}`, { deletedAt: new Date() }),
         trigger(`inbound-${randomUUID()}`, { integrationId: integration }),
       ]);
+    const secretIds = [randomUUID(), randomUUID()];
     await database.insert(secretTable).values([
-      { id: randomUUID(), scopeId: project.id, key: "a", description: "" },
-      { id: randomUUID(), scopeId: project.id, key: "b", description: "" },
+      { id: secretIds[0] ?? "", key: `a-${randomUUID()}`, description: "" },
+      { id: secretIds[1] ?? "", key: `b-${randomUUID()}`, description: "" },
     ]);
+    await database.insert(secretGrantTable).values(
+      secretIds.map((secretId) => ({
+        secretId,
+        scopeId: project.id,
+        grantedBy: { kind: "person" as const, id: "user-1", name: "Ann" },
+      })),
+    );
 
     const { scopes: contents } = await call(router.contents, {}, context());
     expect(contents.find((item) => item.scopeId === project.id)).toEqual({

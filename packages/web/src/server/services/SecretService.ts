@@ -39,7 +39,12 @@ import { triggerTable } from "@/server/database/trigger.schema";
 import { webhookTable } from "@/server/database/webhook.schema";
 import { Redactor } from "@/server/secrets/Redactor";
 
-import { logGrant, mayGrant, recipientRef } from "./grants";
+import {
+  logGrant,
+  logRemovedSecretGrants,
+  mayGrant,
+  recipientRef,
+} from "./grants";
 
 type Deps = Pick<Cradle, "database" | "secretCipher">;
 
@@ -418,14 +423,21 @@ export class SecretService {
     return this.get(id);
   }
 
-  async delete(id: string): Promise<Result<void, SecretError>> {
-    const deleted = await this.deps.database
-      .delete(secretTable)
-      .where(eq(secretTable.id, id))
-      .returning({ id: secretTable.id });
-    return deleted.length === 0
-      ? err({ type: "SECRET_NOT_FOUND" })
-      : ok(undefined);
+  async delete(
+    id: string,
+    actor: ScopeActor,
+  ): Promise<Result<void, SecretError>> {
+    return this.deps.database.transaction(async (tx) => {
+      const [secret] = await tx
+        .select({ id: secretTable.id, key: secretTable.key })
+        .from(secretTable)
+        .where(eq(secretTable.id, id))
+        .for("update");
+      if (secret === undefined) return err({ type: "SECRET_NOT_FOUND" });
+      await logRemovedSecretGrants(tx, secret, actor);
+      await tx.delete(secretTable).where(eq(secretTable.id, id));
+      return ok(undefined);
+    });
   }
 
   async resolve(
