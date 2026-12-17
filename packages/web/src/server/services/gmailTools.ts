@@ -19,6 +19,7 @@ import {
   gmailSend,
   type GmailSendInput,
 } from "@/server/integrations/gmail";
+import { gmailRefs } from "@/server/services/GmailInboundService";
 import { publicFetch } from "@/server/triggers/hosts";
 
 type Deps = Pick<Cradle, "agents" | "integrations" | "oauth" | "logger">;
@@ -242,5 +243,21 @@ export async function runGmailTool(
     return err(failureText(connection, denied)(result.error));
   }
   audit("succeeded");
+  if (name === "gmail_send") {
+    const threadId = (result.value as { threadId?: unknown }).threadId;
+    if (typeof threadId === "string" && threadId !== "") {
+      const ref = gmailRefs(connection.id).thread(threadId);
+      const owned = await deps.integrations.ownGmailThread(
+        connection.id,
+        ref,
+        agent.id,
+      );
+      return ok({
+        account: connection.email,
+        ...(result.value as object),
+        ...(owned ? { owned: ref } : {}),
+      });
+    }
+  }
   return ok({ account: connection.email, ...(result.value as object) });
 }

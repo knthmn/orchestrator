@@ -24,6 +24,7 @@ import type { Cradle } from "@/server/cradle";
 import { userTable } from "@/server/database/auth.schema";
 import { violatedConstraint } from "@/server/database/database";
 import {
+  gmailWatchTable,
   integrationCommandGrantTable,
   integrationTable,
   oauthAccountTable,
@@ -46,6 +47,7 @@ import {
   type TokenSet,
   userinfoIdentity,
 } from "@/server/integrations/oauthProtocol";
+import { gmailPushUrl } from "@/server/services/GmailInboundService";
 import { publicFetch } from "@/server/triggers/hosts";
 
 import {
@@ -55,7 +57,13 @@ import {
 
 type Deps = Pick<
   Cradle,
-  "database" | "secretCipher" | "secrets" | "scopes" | "integrations" | "logger"
+  | "database"
+  | "secretCipher"
+  | "secrets"
+  | "scopes"
+  | "integrations"
+  | "logger"
+  | "gmailInbound"
 >;
 
 type AppRow = typeof oauthAppTable.$inferSelect;
@@ -99,6 +107,26 @@ export function oauthRedirectUri(origin: string): string {
   return new URL("/oauth/callback", origin).href;
 }
 
+function incompletePush(
+  topic: string | null,
+  serviceAccount: string | null,
+): OAuthAppError | undefined {
+  if ((topic === null) === (serviceAccount === null)) return undefined;
+  return {
+    type: "OAUTH_APP_INVALID",
+    data:
+      topic === null
+        ? {
+            message: "Enter the topic, or clear the push service account.",
+            field: "pushTopic",
+          }
+        : {
+            message: "Enter the push service account, or clear the topic.",
+            field: "pushServiceAccount",
+          },
+  };
+}
+
 export class OAuthService {
   fetch: OAuthFetch | undefined = undefined;
   readonly #refreshing = new Map<
@@ -137,7 +165,7 @@ export class OAuthService {
     return discover(this.#fetch, issuerUrl);
   }
 
-  async listApps(): Promise<OAuthAppDto[]> {
+  async listApps(origin: string): Promise<OAuthAppDto[]> {
     const apps = await this.deps.database
       .select()
       .from(oauthAppTable)
@@ -174,6 +202,22 @@ export class OAuthService {
       identityLabelField: app.identityLabelField,
       tokensExpire: app.tokensExpire,
       credentialsRejectedAt: app.credentialsRejectedAt,
+      push:
+        app.provider !== "google" || app.pushToken === null
+          ? null
+          : {
+              topic: app.pushTopic,
+              serviceAccount: app.pushServiceAccount,
+              endpoint: gmailPushUrl(origin, app.pushToken),
+              lastPushAt: app.lastPushAt,
+              rejectedAt: app.pushRejectedAt,
+              rejectReason: app.pushRejectReason,
+              rejectedLastHour:
+                app.pushRejectWindowAt !== null &&
+                Date.now() - app.pushRejectWindowAt.getTime() < 60 * 60_000
+                  ? app.pushRejectCount
+                  : 0,
+            },
       connections: connections
         .filter((row) => row.appId === app.id)
         .map(({ id, name }) => ({ id, name })),
@@ -231,6 +275,14 @@ export class OAuthService {
         | "clientSecretCiphertext"
         | "credentialsRejectedAt"
         | "provider"
+        | "pushTopic"
+        | "pushServiceAccount"
+        | "pushToken"
+        | "lastPushAt"
+        | "pushRejectedAt"
+        | "pushRejectReason"
+        | "pushRejectWindowAt"
+        | "pushRejectCount"
       >,
       OAuthAppError
     >
@@ -338,6 +390,11 @@ export class OAuthService {
     const input = this.#preset(provider, request);
     const fields = await this.#appFields(input, undefined);
     if (fields.isErr()) return err(fields.error);
+    const pushProblem = incompletePush(
+      request.pushTopic ?? null,
+      request.pushServiceAccount ?? null,
+    );
+    if (pushProblem !== undefined) return err(pushProblem);
     if (input.clientAuth !== "none" && input.clientSecret === undefined)
       return err({
         type: "OAUTH_APP_INVALID",
@@ -348,6 +405,13 @@ export class OAuthService {
       id,
       provider,
       ...fields.value,
+      ...(provider === "google"
+        ? {
+            pushTopic: request.pushTopic ?? null,
+            pushServiceAccount: request.pushServiceAccount ?? null,
+            pushToken: randomToken(),
+          }
+        : {}),
       clientSecretCiphertext:
         input.clientSecret === undefined || input.clientAuth === "none"
           ? null
@@ -365,6 +429,13 @@ export class OAuthService {
     const input = this.#preset(app.provider, request);
     const fields = await this.#appFields(input, app);
     if (fields.isErr()) return err(fields.error);
+    const pushProblem = incompletePush(
+      request.pushTopic === undefined ? app.pushTopic : request.pushTopic,
+      request.pushServiceAccount === undefined
+        ? app.pushServiceAccount
+        : request.pushServiceAccount,
+    );
+    if (pushProblem !== undefined) return err(pushProblem);
     const next = fields.value;
     const origin = (url: string | null) =>
       url === null ? null : new URL(url).origin;
@@ -401,12 +472,27 @@ export class OAuthService {
         next.userinfoEndpoint !== app.userinfoEndpoint) ||
       next.identity !== app.identity ||
       next.identityIdField !== app.identityIdField;
+    const push =
+      app.provider === "google"
+        ? {
+            ...(request.pushTopic === undefined
+              ? {}
+              : { pushTopic: request.pushTopic }),
+            ...(request.pushServiceAccount === undefined
+              ? {}
+              : { pushServiceAccount: request.pushServiceAccount }),
+            ...(app.pushToken === null ? { pushToken: randomToken() } : {}),
+          }
+        : {};
+    const topicChanged =
+      push.pushTopic !== undefined && push.pushTopic !== app.pushTopic;
     const now = new Date();
     const reconnect = await this.deps.database.transaction(async (tx) => {
       await tx
         .update(oauthAppTable)
         .set({
           ...next,
+          ...push,
           clientSecretCiphertext: secretCiphertext,
           ...(secretCiphertext !== app.clientSecretCiphertext ||
           next.clientId !== app.clientId ||
@@ -417,7 +503,7 @@ export class OAuthService {
         })
         .where(eq(oauthAppTable.id, app.id));
       if (!breaking) return [];
-      return tx
+      const rows = await tx
         .update(oauthAccountTable)
         .set({
           reconnectRequiredAt: sql`coalesce(${oauthAccountTable.reconnectRequiredAt}, ${now})`,
@@ -425,7 +511,32 @@ export class OAuthService {
         })
         .where(eq(oauthAccountTable.appId, app.id))
         .returning({ id: oauthAccountTable.integrationId });
+      if (rows.length > 0)
+        await tx
+          .update(gmailWatchTable)
+          .set({
+            expiresAt: null,
+            pausedAt: sql`coalesce(${gmailWatchTable.pausedAt}, ${now})`,
+          })
+          .where(
+            inArray(
+              gmailWatchTable.integrationId,
+              rows.map((row) => row.id),
+            ),
+          );
+      return rows;
     });
+    if (topicChanged && !breaking) {
+      const watched = await this.deps.database
+        .select({ id: gmailWatchTable.integrationId })
+        .from(gmailWatchTable)
+        .innerJoin(
+          oauthAccountTable,
+          eq(oauthAccountTable.integrationId, gmailWatchTable.integrationId),
+        )
+        .where(eq(oauthAccountTable.appId, app.id));
+      for (const { id } of watched) await this.deps.gmailInbound.rewatch(id);
+    }
     return ok({ reconnectRequired: reconnect.length });
   }
 
@@ -433,6 +544,15 @@ export class OAuthService {
     const existing = await this.#app(appId);
     if (existing.isErr()) return err(existing.error);
     const app = existing.value;
+    const watched = await this.deps.database
+      .select({ id: gmailWatchTable.integrationId })
+      .from(gmailWatchTable)
+      .innerJoin(
+        oauthAccountTable,
+        eq(oauthAccountTable.integrationId, gmailWatchTable.integrationId),
+      )
+      .where(eq(oauthAccountTable.appId, appId));
+    for (const { id } of watched) await this.deps.gmailInbound.stopWatch(id);
     const removed = await this.deps.database.transaction(async (tx) => {
       await tx
         .select({ id: oauthAppTable.id })
@@ -508,6 +628,8 @@ export class OAuthService {
         appScopes: oauthAppTable.scopes,
         provider: oauthAppTable.provider,
         revocationEndpoint: oauthAppTable.revocationEndpoint,
+        pushTopic: oauthAppTable.pushTopic,
+        pushServiceAccount: oauthAppTable.pushServiceAccount,
         ownerName: userTable.name,
         ownerEmail: userTable.email,
       })
@@ -519,6 +641,9 @@ export class OAuthService {
           ? undefined
           : inArray(oauthAccountTable.integrationId, ids),
       );
+    const inbound = await this.deps.gmailInbound.states(
+      rows.map((row) => row.account.integrationId),
+    );
     return new Map(
       rows.map(
         ({
@@ -527,6 +652,8 @@ export class OAuthService {
           appScopes,
           provider,
           revocationEndpoint,
+          pushTopic,
+          pushServiceAccount,
           ownerName,
           ownerEmail,
         }) => [
@@ -547,6 +674,11 @@ export class OAuthService {
             linkedAt: account.linkedAt,
             refreshedAt: account.refreshedAt,
             reconnectRequiredAt: account.reconnectRequiredAt,
+            inbound: inbound.get(account.integrationId) ?? null,
+            pushReady:
+              provider === "google" &&
+              pushTopic !== null &&
+              pushServiceAccount !== null,
           },
         ],
       ),
@@ -871,6 +1003,7 @@ export class OAuthService {
         return fail("exchange", "The connection was deleted.", null);
       this.#remember(target, tokens.value.accessToken);
       this.#logRefresh(target, "reconnected");
+      await this.deps.gmailInbound.rewatch(target);
       return ok({ integrationId: target });
     }
     const id = randomUUID();
@@ -1194,6 +1327,13 @@ export class OAuthService {
           eq(oauthAccountTable.generation, account.generation),
         ),
       );
+    await tx
+      .update(gmailWatchTable)
+      .set({
+        expiresAt: null,
+        pausedAt: sql`coalesce(${gmailWatchTable.pausedAt}, now())`,
+      })
+      .where(eq(gmailWatchTable.integrationId, account.integrationId));
     this.#logRefresh(account.integrationId, code);
     return err(
       "The provider rejected the refresh token. The account needs to be reconnected in Settings > Integrations.",
@@ -1273,6 +1413,7 @@ export class OAuthService {
   async #unlink(integrationId: string): Promise<void> {
     const row = await this.#account(integrationId);
     if (row === undefined) return;
+    await this.deps.gmailInbound.stopWatch(integrationId);
     const revocation = await this.deps.database.transaction(async (tx) => {
       const [app] = await tx
         .select()

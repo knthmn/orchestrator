@@ -18,6 +18,7 @@ import type {
 import type { ScopeDto } from "@/definitions/scope.defn";
 
 import { effectiveConnectionScopes } from "./effectiveConnectionScopes";
+import { inboundStopped } from "./InboundMail";
 import { PeopleList } from "./PeopleList";
 
 export const integrationSortKeys = ["name", "scope", "state"] as const;
@@ -72,6 +73,8 @@ export function IntegrationList({
       ].some((value) => value?.toLocaleLowerCase().includes(needle)),
   );
   const states = (item: IntegrationDto) => {
+    if (item.account !== null && inboundStopped(item.account))
+      return [{ label: t`Inbound mail stopped`, tone: "attention" as const }];
     if (item.account !== null)
       return item.account.reconnectRequiredAt === null
         ? [{ label: t`Connected`, tone: "quiet" as const }]

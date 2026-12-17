@@ -174,6 +174,8 @@ describe("Scope access", () => {
       linkedAt: new Date(),
       refreshedAt: null,
       reconnectRequiredAt: null,
+      inbound: null,
+      pushReady: false,
     };
     const first = { ...project, id: "first", kind: "oauth", account };
     const second = { ...first, id: "second" };

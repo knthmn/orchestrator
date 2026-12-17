@@ -24,6 +24,8 @@ import {
 } from "./durable.schema";
 import {
   externalIdentityTable,
+  gmailDeliveredTable,
+  gmailWatchTable,
   integrationConfigChangeTable,
   integrationCommandGrantTable,
   integrationReachChangeTable,
@@ -116,6 +118,8 @@ export const schema = {
   oauthApp: oauthAppTable,
   oauthAccount: oauthAccountTable,
   oauthLinkState: oauthLinkStateTable,
+  gmailWatch: gmailWatchTable,
+  gmailDelivered: gmailDeliveredTable,
   webhook: webhookTable,
   webhookRequest: webhookRequestTable,
 };

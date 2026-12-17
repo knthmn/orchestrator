@@ -38,7 +38,7 @@ export const DeskMessageSender = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("external"),
     integrationId: z.string(),
-    triggerId: z.string(),
+    triggerId: z.string().exactOptional(),
     kind: z.string(),
     externalUser: ExternalUser,
     human: z.object({ userId: z.string(), name: z.string() }).exactOptional(),

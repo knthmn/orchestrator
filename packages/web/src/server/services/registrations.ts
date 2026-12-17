@@ -15,6 +15,7 @@ import { AttentionService } from "@/server/services/AttentionService";
 import { DeskService } from "@/server/services/DeskService";
 import { DocsService } from "@/server/services/DocsService";
 import { DurableStorageService } from "@/server/services/DurableStorageService";
+import { GmailInboundService } from "@/server/services/GmailInboundService";
 import { IntegrationService } from "@/server/services/IntegrationService";
 import { MemoryService } from "@/server/services/MemoryService";
 import { MessageLogService } from "@/server/services/MessageLogService";
@@ -73,4 +74,5 @@ export const serviceRegistrations: NameAndRegistrationPair<Cradle> = {
   integrationKinds: asValue(checkKinds(builtInKinds)),
   integrations: asClass(IntegrationService).singleton(),
   oauth: asClass(OAuthService).singleton(),
+  gmailInbound: asClass(GmailInboundService).singleton(),
 };

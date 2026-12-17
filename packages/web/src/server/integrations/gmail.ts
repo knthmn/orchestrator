@@ -10,7 +10,7 @@ export type GmailFailure =
   | { type: "unauthorized" }
   | { type: "insufficient_scope" }
   | { type: "unavailable"; status: number }
-  | { type: "invalid"; message: string };
+  | { type: "invalid"; message: string; status?: number };
 
 export type GmailCall = (
   method: "GET" | "POST",
@@ -26,7 +26,7 @@ type Part = {
   body?: { data?: string; size?: number; attachmentId?: string };
   parts?: Part[];
 };
-type Message = {
+export type GmailMessage = {
   id: string;
   threadId: string;
   labelIds?: string[];
@@ -76,6 +76,7 @@ export async function gmailResponse(
   return err({
     type: "invalid",
     message: `Gmail rejected the request (${String(response.status)}): ${body?.error?.message ?? response.statusText}`,
+    status: response.status,
   });
 }
 
@@ -196,7 +197,7 @@ function labelNames(labels: Label[], ids: string[] | undefined): string[] {
   return (ids ?? []).map((id) => names.get(id) ?? id);
 }
 
-function summary(message: Message, labels: Label[]) {
+function summary(message: GmailMessage, labels: Label[]) {
   return {
     id: message.id,
     threadId: message.threadId,
@@ -252,7 +253,7 @@ export async function gmailSearch(
       "GET",
       `/messages/${encodeURIComponent(id)}?${metadata.toString()}`,
     );
-    return message.map((value) => summary(value as Message, labels.value));
+    return message.map((value) => summary(value as GmailMessage, labels.value));
   });
   if (details.isErr()) return err(details.error);
   return ok({
@@ -262,7 +263,7 @@ export async function gmailSearch(
   });
 }
 
-function fullMessage(message: Message, labels: Label[]) {
+function fullMessage(message: GmailMessage, labels: Label[]) {
   const { body, clipped, attachments } = messageBody(message.payload);
   return {
     ...summary(message, labels),
@@ -302,13 +303,15 @@ export async function gmailRead(
             "GET",
             `/threads/${encodeURIComponent(input.threadId ?? "")}?format=full`,
           )
-        ).map((thread) => (thread as { messages?: Message[] }).messages ?? [])
+        ).map(
+          (thread) => (thread as { messages?: GmailMessage[] }).messages ?? [],
+        )
       : (
           await call(
             "GET",
             `/messages/${encodeURIComponent(input.messageId)}?format=full`,
           )
-        ).map((message) => [message as Message]);
+        ).map((message) => [message as GmailMessage]);
   if (fetched.isErr()) return err(fetched.error);
   const { messages, truncated } = cut(
     fetched.value.map((message) => fullMessage(message, labels.value)),
@@ -397,7 +400,7 @@ export async function gmailSend(call: GmailCall, input: GmailSendInput) {
       `/messages/${encodeURIComponent(input.replyToMessageId)}?${params.toString()}`,
     );
     if (original.isErr()) return err(original.error);
-    const message = original.value as Message;
+    const message = original.value as GmailMessage;
     threadId = message.threadId;
     const messageId = header(message.payload, "Message-ID")?.replace(
       /[\r\n]/g,
@@ -419,7 +422,7 @@ export async function gmailSend(call: GmailCall, input: GmailSendInput) {
     ...(threadId === undefined ? {} : { threadId }),
   });
   if (sent.isErr()) return err(sent.error);
-  const { id, threadId: sentThread } = sent.value as Message;
+  const { id, threadId: sentThread } = sent.value as GmailMessage;
   return ok({ id, threadId: sentThread });
 }
 
@@ -484,7 +487,8 @@ export async function gmailLabel(
       change,
     );
     if (changed.isErr()) return err(changed.error);
-    const messages = (changed.value as { messages?: Message[] }).messages ?? [];
+    const messages =
+      (changed.value as { messages?: GmailMessage[] }).messages ?? [];
     return ok({
       messages: messages.map((message) => ({
         id: message.id,
@@ -502,9 +506,83 @@ export async function gmailLabel(
       await call("GET", `/messages/${encodeURIComponent(id)}?format=minimal`)
     ).map((value) => ({
       id,
-      labels: labelNames(labels.value, (value as Message).labelIds),
+      labels: labelNames(labels.value, (value as GmailMessage).labelIds),
     })),
   );
   if (messages.isErr()) return err(messages.error);
   return ok({ messages: messages.value });
+}
+
+export const GMAIL_EVENT_BODY_LIMIT = 2000;
+
+function senderOf(from: string): { address: string; name: string } {
+  const angled = /^\s*"?([^"<]*?)"?\s*<([^>]+)>\s*$/.exec(from);
+  if (angled)
+    return {
+      address: (angled[2] ?? "").trim().toLowerCase(),
+      name: (angled[1] ?? "").trim(),
+    };
+  return { address: from.trim().toLowerCase(), name: "" };
+}
+
+export function gmailEvent(message: GmailMessage, account: string) {
+  const { body, attachments } = messageBody(message.payload);
+  const value = (name: string) =>
+    (header(message.payload, name) ?? "").replace(/[\r\n]+/g, " ").trim();
+  const from = value("From");
+  const sender = senderOf(from);
+  const clipped = body.length > GMAIL_EVENT_BODY_LIMIT;
+  const lines = [
+    `New mail in ${account}. ${UNTRUSTED}`,
+    `From: ${from}`,
+    `To: ${value("To")}`,
+    ...(value("Cc") === "" ? [] : [`Cc: ${value("Cc")}`]),
+    `Subject: ${value("Subject")}`,
+    `Date: ${value("Date")}`,
+    `Message ID: ${message.id}, thread ID: ${message.threadId}`,
+    `Labels: ${(message.labelIds ?? []).join(", ")}`,
+    ...(attachments.length === 0
+      ? []
+      : [`Attachments: ${attachments.map((item) => item.name).join(", ")}`]),
+    "",
+    body.slice(0, GMAIL_EVENT_BODY_LIMIT),
+    ...(clipped
+      ? [
+          "",
+          `The body was cut at ${String(GMAIL_EVENT_BODY_LIMIT)} characters. Read the rest with gmail_read and messageId ${message.id}.`,
+        ]
+      : []),
+  ];
+  return {
+    sender,
+    text: lines.join("\n"),
+    authenticated: senderAuthenticated(message.payload, sender.address),
+  };
+}
+
+function senderAuthenticated(part: Part | undefined, address: string) {
+  const domain = address.split("@").at(-1) ?? "";
+  if (domain === "") return false;
+  const first = (part?.headers ?? []).find(
+    (item) => item.name.toLowerCase() === "authentication-results",
+  );
+  if (first === undefined || /["\\]/.test(first.value)) return false;
+  let depth = 0;
+  let plain = "";
+  for (const char of first.value.toLowerCase()) {
+    if (char === "(") depth += 1;
+    else if (char === ")") depth = Math.max(0, depth - 1);
+    else if (depth === 0) plain += char;
+  }
+  const [server, ...results] = plain.split(";").map((item) => item.trim());
+  if (server !== "mx.google.com") return false;
+  const dmarc = results
+    .map((result) => result.split(/\s+/))
+    .filter(([method]) => method?.startsWith("dmarc=") === true);
+  const [only] = dmarc;
+  return (
+    dmarc.length === 1 &&
+    only?.[0] === "dmarc=pass" &&
+    only.includes(`header.from=${domain}`)
+  );
 }

@@ -10,6 +10,7 @@ import {
   OAuthCompleteInput,
   OAuthDiscoverInput,
   OAuthEndpoints,
+  OAuthInboundInput,
   OAuthLinkInput,
   OAuthLinkProblem,
   OAuthMoveInput,
@@ -36,11 +37,17 @@ const linkErrors = {
   CONFIG_INVALID: { status: 400, data: OAuthLinkProblem },
 };
 
+const inboundErrors = {
+  INTEGRATION_NOT_FOUND: { status: 404 },
+  NOT_ACCOUNT_OWNER: { status: 403, data: z.object({ owner: z.string() }) },
+  INBOUND_UNAVAILABLE: { status: 400, data: OAuthLinkProblem },
+};
+
 export const oauthRouter = {
   apps: authenticatedProcedure
     .output(OAuthAppsDto)
     .handler(async ({ context }) => ({
-      apps: await context.cradle.oauth.listApps(),
+      apps: await context.cradle.oauth.listApps(sharedEnv.ORIGIN),
       redirectUri: oauthRedirectUri(sharedEnv.ORIGIN),
     })),
   discover: authenticatedProcedure
@@ -123,6 +130,20 @@ export const oauthRouter = {
     .handler(async ({ context, input, errors }) => {
       unwrapOrThrowORPC(
         await context.cradle.oauth.unlink(input.integrationId, context.user.id),
+        errors,
+      );
+    }),
+  setInbound: credentialProcedure
+    .errors(inboundErrors)
+    .input(OAuthInboundInput)
+    .handler(async ({ context, input, errors }) => {
+      const { gmailInbound } = context.cradle;
+      unwrapOrThrowORPC(
+        input.action === "enable"
+          ? await gmailInbound.enable(input.integrationId, context.user.id)
+          : input.action === "disable"
+            ? await gmailInbound.disable(input.integrationId, context.user.id)
+            : await gmailInbound.retry(input.integrationId, context.user.id),
         errors,
       );
     }),

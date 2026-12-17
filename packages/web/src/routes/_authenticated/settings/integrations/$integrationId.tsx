@@ -23,6 +23,7 @@ import {
   AccountConnectionHeader,
 } from "../-integrations/AccountConnection";
 import { DeleteIntegrationDialog } from "../-integrations/DeleteIntegrationDialog";
+import { InboundMail } from "../-integrations/InboundMail";
 import {
   IntegrationDetail,
   type IntegrationAction,
@@ -114,6 +115,11 @@ function ConnectionPage() {
           integration={integration}
           account={integration.account}
           owner={owner}
+        />
+        <InboundMail
+          integration={integration}
+          account={integration.account}
+          scopes={scopes.data.scopes}
         />
         <ScopeAccess
           key={integration.id}

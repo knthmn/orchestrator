@@ -112,6 +112,32 @@ describe("routeEvent", () => {
     ).toEqual(byAgent("team-lead"));
   });
 
+  it("follows owners for any sender when the kind asks for it", () => {
+    const allowed = {
+      agentId: null,
+      scopeId: "team",
+      allowUnknownSenders: true,
+    };
+    expect(
+      route({
+        known: false,
+        owner: byAgent("dev"),
+        integration: allowed,
+        ownersForAnySender: true,
+      }),
+    ).toEqual(byAgent("dev"));
+    expect(
+      route({
+        known: false,
+        owner: byAgent("dev"),
+        ownersForAnySender: true,
+      }),
+    ).toEqual(byAgent("dev"));
+    expect(
+      route({ known: false, owner: undefined, ownersForAnySender: true }),
+    ).toEqual({ type: "unknown sender" });
+  });
+
   it("reports a missing default agent", () => {
     expect(
       route({

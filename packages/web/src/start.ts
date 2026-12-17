@@ -89,8 +89,11 @@ const startTriggerScheduler = createServerOnlyFn(() => {
   });
   void globalThis.stopTriggerScheduler?.();
   container.cradle.triggerScheduler.start();
-  globalThis.stopTriggerScheduler = () =>
-    container.cradle.triggerScheduler.stop();
+  container.cradle.gmailInbound.start();
+  globalThis.stopTriggerScheduler = async () => {
+    container.cradle.gmailInbound.stop();
+    await container.cradle.triggerScheduler.stop();
+  };
 });
 if (typeof window === "undefined") startTriggerScheduler();
 let shutdownHookAdded = false;

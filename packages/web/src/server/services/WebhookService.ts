@@ -293,7 +293,7 @@ export function toHandlerRequest(row: WebhookRequestRow): HandlerRequest {
   };
 }
 
-async function readLimited(
+export async function readLimited(
   body: ReadableStream<Uint8Array> | null,
   max: number,
 ): Promise<Uint8Array | undefined> {

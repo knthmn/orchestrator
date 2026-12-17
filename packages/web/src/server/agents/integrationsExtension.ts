@@ -141,7 +141,7 @@ const gmailToolSpecs: {
   },
   {
     name: "gmail_send",
-    description: `Send a plain-text email as the Google account, to at most ${String(GMAIL_RECIPIENT_MAX)} addresses in to, cc and bcc together. With replyToMessageId it replies in that message's thread, and an empty subject reuses the original one with Re:. Returns id and threadId.`,
+    description: `Send a plain-text email as the Google account, to at most ${String(GMAIL_RECIPIENT_MAX)} addresses in to, cc and bcc together. With replyToMessageId it replies in that message's thread, and an empty subject reuses the original one with Re:. Returns id and threadId, and makes you the owner of the thread unless another active agent owns it, so replies wake you when the account has inbound mail on.`,
     parameters: Type.Object(
       {
         account: ACCOUNT,
