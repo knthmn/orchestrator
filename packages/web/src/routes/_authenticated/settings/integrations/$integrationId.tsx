@@ -107,7 +107,6 @@ function ConnectionPage() {
         <AccountConnectionHeader
           integration={integration}
           account={integration.account}
-          above={back}
           onUnlinked={() => void navigate({ to: "/settings/integrations" })}
         />
         {error}

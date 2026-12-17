@@ -3,7 +3,7 @@ import { isDefinedError } from "@orpc/client";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { AlertTriangleIcon } from "lucide-react";
-import { useId, useState, type ReactNode } from "react";
+import { useId, useState } from "react";
 
 import { Fact, Facts } from "@/components/page/Facts";
 import { ConfirmDialog, FormDialog } from "@/components/page/FormDialog";
@@ -44,12 +44,10 @@ export function useStartLink(key: string) {
 export function AccountConnectionHeader({
   integration,
   account,
-  above,
   onUnlinked,
 }: {
   integration: IntegrationDto;
   account: OAuthAccountDto;
-  above: ReactNode;
   onUnlinked: () => void;
 }) {
   const { t } = useLingui();
@@ -67,7 +65,6 @@ export function AccountConnectionHeader({
   return (
     <>
       <PageHeader
-        above={above}
         title={integration.name}
         status={
           account.reconnectRequiredAt === null ? undefined : (

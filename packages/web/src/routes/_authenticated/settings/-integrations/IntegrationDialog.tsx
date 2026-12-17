@@ -301,9 +301,11 @@ export function IntegrationDialog({
                   ) : apps.data === undefined ? (
                     <SkeletonRows label={t`Loading OAuth apps…`} />
                   ) : (
-                    <OptionSelect
+                    <SearchableSelect
+                      required
+                      label={t`OAuth app`}
                       id={ids.app}
-                      value={selectedApp?.id ?? ""}
+                      value={selectedApp?.id ?? null}
                       options={apps.data.apps.map((app) => ({
                         value: app.id,
                         label: app.name,

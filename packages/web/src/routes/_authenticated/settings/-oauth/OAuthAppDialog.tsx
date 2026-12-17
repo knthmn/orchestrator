@@ -22,7 +22,7 @@ import {
   FieldLabel,
 } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { OptionSelect } from "@/components/ui/option-select";
+import { SearchableSelect } from "@/components/ui/searchable-select";
 import {
   OAUTH_PARAMETERS_MAX,
   type OAuthAppDto,
@@ -395,7 +395,10 @@ export function OAuthAppDialog({
               <FieldLabel htmlFor={ids.auth}>
                 <Trans>Client authentication</Trans>
               </FieldLabel>
-              <OptionSelect
+              <SearchableSelect<OAuthClientAuth>
+                search={false}
+                required
+                label={t`Client authentication`}
                 id={ids.auth}
                 value={clientAuth}
                 options={[
@@ -426,7 +429,10 @@ export function OAuthAppDialog({
               <FieldLabel htmlFor={ids.identity}>
                 <Trans>Account identity</Trans>
               </FieldLabel>
-              <OptionSelect
+              <SearchableSelect<OAuthIdentity>
+                search={false}
+                required
+                label={t`Account identity`}
                 id={ids.identity}
                 value={identity}
                 options={[

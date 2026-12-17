@@ -155,17 +155,15 @@ describe("IntegrationDialog", () => {
         onClose={vi.fn()}
       />,
     );
-    await user.click(screen.getByRole("combobox", { name: "Service" }));
-    await user.click(screen.getByRole("option", { name: "OAuth account" }));
-    expect(
-      await screen.findByRole("combobox", { name: "OAuth app" }),
-    ).toHaveTextContent("Fake Provider");
-    expect(screen.queryByLabelText("Personal access token")).toBeNull();
-    await user.click(
-      screen.getByRole("combobox", { name: "Native tools available in" }),
+    await chooseOption(user, screen.getByLabelText("Service"), "OAuth account");
+    expect(await screen.findByLabelText("OAuth app")).toHaveTextContent(
+      "Fake Provider",
     );
-    await user.click(
-      screen.getByRole("option", { name: "Include child scopes" }),
+    expect(screen.queryByLabelText("Personal access token")).toBeNull();
+    await chooseOption(
+      user,
+      screen.getByLabelText("Native tools available in"),
+      "Include child scopes",
     );
     const submit = screen.getByRole("button", { name: "Continue to sign in" });
     await waitFor(() => {

@@ -6,7 +6,7 @@ import { PlusIcon } from "lucide-react";
 import { useState } from "react";
 
 import { ActionsMenu } from "@/components/page/ActionsMenu";
-import type { BreadcrumbRendererProps } from "@/components/page/Breadcrumbs";
+import { staticCrumb } from "@/components/page/Breadcrumbs";
 import { DataTable, PrimaryCell } from "@/components/page/DataTable";
 import { ConfirmDialog } from "@/components/page/FormDialog";
 import {
@@ -21,21 +21,13 @@ import { StateIndicator } from "@/components/page/StateIndicator";
 import { Button } from "@/components/ui/button";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import type { OAuthAppDto } from "@/definitions/oauth.defn";
-import { getI18n } from "@/lib/lingui";
 import { orpc } from "@/lib/orpc";
 
 import { OAuthAppDialog } from "./-oauth/OAuthAppDialog";
 
 export const Route = createFileRoute("/_authenticated/settings/oauth-apps")({
   component: OAuthAppsPage,
-  staticData: {
-    Breadcrumb: ({ render }: BreadcrumbRendererProps) =>
-      render({
-        label: <Trans>OAuth apps</Trans>,
-        linkOptions: { to: "/settings/oauth-apps" },
-      }),
-  },
-  head: () => ({ meta: [{ title: getI18n()._(msg`OAuth apps`) }] }),
+  staticData: { crumbs: staticCrumb(msg`OAuth apps`) },
 });
 
 type Open =
