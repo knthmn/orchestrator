@@ -1,345 +1,492 @@
-import { Trans, useLingui } from "@lingui/react/macro";
+import { useLingui } from "@lingui/react/macro";
+import { cn } from "cn";
 import { memo, useId } from "react";
-import { Area, AreaChart, CartesianGrid, XAxis, YAxis } from "recharts";
-
-import { ScopeLink } from "@/components/scope/ScopeLink";
 import {
-  ChartContainer,
-  ChartTooltip,
-  type ChartConfig,
-} from "@/components/ui/chart";
+  Area,
+  CartesianGrid,
+  ComposedChart,
+  ReferenceArea,
+  ReferenceLine,
+  XAxis,
+  YAxis,
+} from "recharts";
+
+import { ChartContainer, ChartTooltip } from "@/components/ui/chart";
+import { InfoHint } from "@/components/ui/info-hint";
 import type {
   MonitoringDto,
-  MonitoringPointDto,
   MonitoringSeriesDto,
 } from "@/definitions/monitoring.defn";
 
-import { counterMetric, formatMetric, metricTitles } from "./metricLabels";
+import { useAgentKindLabels } from "../agent/agentKindLabels";
+import { isolatedDot } from "./isolatedDot";
+import {
+  countMetric,
+  counterMetric,
+  formatMetric,
+  metricHints,
+  metricTitles,
+} from "./metricLabels";
+import { longRange, timeTicks } from "./timeTicks";
 
-const colors = [
-  "var(--tint-teal, oklch(0.44 0.08 195))",
-  "var(--tint-violet, oklch(0.45 0.13 300))",
-  "var(--tint-pink, oklch(0.47 0.14 350))",
-  "var(--tint-olive, oklch(0.45 0.08 115))",
-  "var(--tint-sand, oklch(0.46 0.06 75))",
-  "var(--tint-gray, var(--muted-foreground))",
+const seriesColors = [
+  "var(--tint-teal)",
+  "var(--tint-violet)",
+  "var(--tint-pink)",
+  "var(--tint-olive)",
+  "var(--tint-sand)",
+  "oklch(0.5 0.12 250)",
+  "oklch(0.58 0.13 45)",
+  "oklch(0.52 0.1 150)",
 ];
-function sum(values: (number | null | undefined)[]): number | null {
-  return values.some((value) => value != null)
-    ? values.reduce<number>((total, value) => total + (value ?? 0), 0)
-    : null;
+const OTHER_COLOR = "var(--tint-gray)";
+const LABEL_SHARE = 0.025;
+
+export function seriesColor(series: MonitoringSeriesDto, index: number) {
+  return series.kind === "other"
+    ? OTHER_COLOR
+    : (seriesColors[index % seriesColors.length] ?? OTHER_COLOR);
 }
-function coverage(points: MonitoringPointDto[]) {
-  return points.reduce(
-    (all, point) => ({
-      reported: all.reported + point.reportedCount,
-      missing: all.missing + point.missingCount,
-      unknown: all.unknown + point.unknownCoverageCount,
-    }),
-    { reported: 0, missing: 0, unknown: 0 },
+
+export function niceTicks(top: number, integer: boolean, bytes: boolean) {
+  if (!(top > 0)) return [0, 1];
+  const unit = bytes ? (top >= 1024 ** 3 ? 1024 ** 3 : 1024 ** 2) : 1;
+  const scaled = top / unit;
+  const raw = scaled / 4;
+  const power = 10 ** Math.floor(Math.log10(raw));
+  const step = Math.max(
+    integer ? 1 : 0,
+    [1, 2, 5, 10].map((k) => k * power).find((k) => k >= raw) ?? 10 * power,
   );
+  const count = Math.max(1, Math.ceil(scaled / step));
+  return Array.from({ length: count + 1 }, (_, i) => i * step * unit);
 }
-function Coverage({ points }: { points: MonitoringPointDto[] }) {
-  const { reported, missing, unknown } = coverage(points);
-  const total = reported + missing + unknown;
-  return (
-    <>
-      {missing > 0 ? (
-        <Trans>
-          Partial: {reported} of {total} calls reported.
-        </Trans>
-      ) : null}
-      {unknown > 0 ? (
-        <>
-          {" "}
-          <Trans>Coverage unknown for {unknown} calls.</Trans>
-        </>
-      ) : null}
-    </>
-  );
+
+export function labelledBands(
+  bands: MonitoringDto["bands"],
+  span: number,
+): Set<MonitoringDto["bands"][number]> {
+  const widest = new Map<string, MonitoringDto["bands"][number]>();
+  for (const band of bands) {
+    const best = widest.get(band.kind);
+    if (
+      band.to - band.from >= LABEL_SHARE * span &&
+      (best === undefined || band.to - band.from > best.to - best.from)
+    )
+      widest.set(band.kind, band);
+  }
+  const chosen = [...widest.values()].sort((a, b) => a.from - b.from);
+  const [a, b] = chosen;
+  if (a && b && b.from - a.to < 0.12 * span) {
+    const keep = a.to - a.from >= b.to - b.from ? a : b;
+    return new Set([keep]);
+  }
+  return new Set(chosen);
 }
+
 export const MetricGraph = memo(function MetricGraph({
   data,
-  comparison,
   valueId,
   compact = false,
   agent = false,
+  title: titleOverride,
 }: {
   data: MonitoringDto;
-  comparison?: string;
   valueId?: string;
   compact?: boolean;
   agent?: boolean;
+  title?: string;
 }) {
   const { t, i18n } = useLingui();
-  const id = useId();
+  const kindLabels = useAgentKindLabels();
+  const id = useId().replace(/:/g, "");
   const metric = data.metric;
   const counter = counterMetric(metric);
   const title =
-    comparison ??
-    (metric === "quota_used" ? data.series[0]?.name : undefined) ??
+    titleOverride ??
     (agent && metric === "machine_cpu_percent"
       ? t`CPU`
       : t(metricTitles[metric]));
+  const hint = agent ? undefined : metricHints[metric];
   const format = (value: number | null) =>
     value === null
       ? t`No reading`
       : formatMetric(value, metric, i18n.locale, agent);
-  const timestamp = new Intl.DateTimeFormat(i18n.locale, {
-    dateStyle: "short",
-    timeStyle: data.stepSeconds < 60 ? "medium" : "short",
-  });
-  const date = (at: number) => timestamp.format(at);
+  const span = data.effectiveTo - data.effectiveFrom;
+  const long = longRange(data.effectiveFrom, data.effectiveTo);
+  const exact = new Intl.DateTimeFormat(
+    i18n.locale,
+    long
+      ? { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }
+      : {
+          hour: "numeric",
+          minute: "2-digit",
+          ...(data.stepSeconds < 60 ? { second: "2-digit" } : {}),
+        },
+  );
   const axisTime = new Intl.DateTimeFormat(
     i18n.locale,
-    data.effectiveTo - data.effectiveFrom > 2 * 86400_000
+    long
       ? { month: "short", day: "numeric" }
       : { hour: "numeric", minute: "2-digit" },
   );
-  const label = (s: MonitoringSeriesDto) =>
-    comparison
-      ? s.name
-      : s.kind === "total"
-        ? t`All`
-        : s.kind === "other"
-          ? t`Other`
+  const label = (s: MonitoringSeriesDto) => {
+    const count = s.count ?? 0;
+    return s.kind === "total"
+      ? t`All agents`
+      : s.kind === "other"
+        ? t`Other (${count})`
+        : s.kind === "kind"
+          ? (kindLabels[s.name as keyof typeof kindLabels]?.label ?? s.name)
           : s.name || (s.kind === "tag" ? t`Untagged` : t`Unknown`);
-  const config: ChartConfig = Object.fromEntries(
-    data.series.map((s, index) => [
-      `s${index}`,
-      {
-        label: label(s),
-        color: colors[index % colors.length] ?? "var(--foreground)",
-      },
-    ]),
-  );
-  const rows = (data.series[0]?.points ?? []).map((point, index) => {
-    const entries = data.series.map(
-      (s, j) => [`s${j}`, s.points[index]?.value ?? null] as const,
-    );
-    return {
-      at: point.at,
-      ...Object.fromEntries(entries),
-      total: comparison
-        ? entries.some(([, v]) => v !== null)
-          ? Math.max(...entries.map(([, v]) => v ?? 0))
-          : null
-        : data.overall
-          ? (data.overall[index]?.value ?? null)
-          : sum(entries.map((entry) => entry[1])),
-    };
+  };
+  const grouped = data.series.length > 1 || data.series[0]?.kind !== "total";
+  const stacked = grouped && !data.overlapping;
+  const points = data.series[0]?.points ?? [];
+  const totals = points.map((_, index) => {
+    if (data.overall) return data.overall[index]?.value ?? null;
+    const values = data.series.map((s) => s.points[index]?.value ?? null);
+    return values.some((v) => v !== null)
+      ? values.reduce<number>((sum, v) => sum + (v ?? 0), 0)
+      : null;
   });
-  const allPoints = data.overall ?? data.series.flatMap((s) => s.points);
-  const peak = rows.reduce<(typeof rows)[number] | undefined>(
-    (highest, row) =>
-      row.total !== null &&
-      (highest?.total == null || row.total > highest.total)
-        ? row
-        : highest,
-    undefined,
-  );
-  const value = counter
-    ? sum(allPoints.map((p) => p.amount))
-    : (rows.at(-1)?.total ?? null);
-  const current =
+  const rows = points.map((point, index) => ({
+    at: point.at,
+    ...Object.fromEntries(
+      data.series.map((s, j) => [`s${j}`, s.points[index]?.value ?? null]),
+    ),
+  }));
+  const amount = (s: MonitoringSeriesDto) =>
+    s.points.reduce<number | null>(
+      (sum, p) => (p.amount === null ? sum : (sum ?? 0) + p.amount),
+      null,
+    );
+  const rangeTotal = counter
+    ? (data.overall ?? data.series.flatMap((s) => s.points)).reduce<
+        number | null
+      >((sum, p) => (p.amount === null ? sum : (sum ?? 0) + p.amount), null)
+    : null;
+  const latest =
+    agent && data.current !== undefined
+      ? data.current
+      : (totals.findLast((v) => v !== null) ?? null);
+  const totalText = formatMetric(rangeTotal ?? 0, metric, i18n.locale);
+  const latestText = format(latest);
+  const cachedText =
+    data.cachedShare == null
+      ? null
+      : new Intl.NumberFormat(i18n.locale, { style: "percent" }).format(
+          data.cachedShare,
+        );
+  const header =
     agent && data.machineOff
       ? t`Machine off`
-      : format(agent && data.current !== undefined ? data.current : value);
-  const peakValue = format(peak?.total ?? null);
-  const peakTime = peak ? date(peak.at) : "";
-  const graph = (
+      : counter
+        ? cachedText === null
+          ? t`${totalText} total`
+          : t`${totalText} total, ${cachedText} cached`
+        : latest === null
+          ? t`No reading`
+          : t`${latestText} now`;
+  const allPoints = data.overall ?? data.series.flatMap((s) => s.points);
+  const reported = allPoints.reduce((sum, p) => sum + p.reportedCount, 0);
+  const missing = allPoints.reduce((sum, p) => sum + p.missingCount, 0);
+  const unknown = allPoints.reduce((sum, p) => sum + p.unknownCoverageCount, 0);
+  const calls = reported + missing + unknown;
+  const peak = data.peak;
+  const peakValue = peak ? format(peak.value) : "";
+  const peakTime = peak ? exact.format(peak.at) : "";
+  const top = Math.max(
+    peak?.value ?? 0,
+    ...totals.map((v) => v ?? 0),
+    ...(data.overlapping
+      ? data.series.flatMap((s) => s.points.map((p) => p.value ?? 0))
+      : []),
+  );
+  const bytes = metric.endsWith("_bytes");
+  const ticks = niceTicks(top * 1.15, countMetric(metric), bytes);
+  const tickTop = ticks.at(-1) ?? 1;
+  const axisFormat = (value: number) =>
+    value === 0
+      ? "0"
+      : bytes
+        ? tickTop >= 1024 ** 3
+          ? `${new Intl.NumberFormat(i18n.locale, { maximumFractionDigits: 1 }).format(value / 1024 ** 3)} GiB`
+          : `${new Intl.NumberFormat(i18n.locale, { maximumFractionDigits: 0 }).format(value / 1024 ** 2)} MiB`
+        : formatMetric(value, metric, i18n.locale, agent);
+  const hasData = totals.some((v) => v !== null);
+  const labelled = labelledBands(data.bands, span);
+  const bandLabel = (kind: "not_recorded" | "off") =>
+    kind === "off" ? t`Off` : t`Not recorded`;
+  const chart = (
     <ChartContainer
       className={compact ? "h-8 w-14" : "h-40 w-full"}
-      config={config}
+      config={{}}
     >
-      <AreaChart
+      <ComposedChart
         accessibilityLayer={!compact}
         data={rows}
         margin={
           compact
             ? { top: 3, bottom: 3, left: 1, right: 1 }
-            : { top: 6, bottom: 0, left: 6, right: 24 }
+            : { top: 16, bottom: 0, left: 0, right: 8 }
         }
       >
-        {!compact ? (
+        {compact ? null : (
+          <defs>
+            <pattern
+              id={`hatch${id}`}
+              width="6"
+              height="6"
+              patternUnits="userSpaceOnUse"
+              patternTransform="rotate(45)"
+            >
+              <line
+                x1="0"
+                y1="0"
+                x2="0"
+                y2="6"
+                stroke="var(--muted-foreground)"
+                strokeOpacity={0.35}
+                strokeWidth={2}
+              />
+            </pattern>
+          </defs>
+        )}
+        {compact ? null : (
           <CartesianGrid vertical={false} stroke="var(--border)" />
-        ) : null}
+        )}
         <XAxis
           hide={compact}
           dataKey="at"
+          type="number"
+          domain={[data.effectiveFrom, data.effectiveTo]}
           tickLine={false}
           axisLine={false}
-          minTickGap={36}
+          ticks={timeTicks(data.effectiveFrom, data.effectiveTo)}
+          interval={0}
           tickFormatter={(at: number) => axisTime.format(at)}
-          interval="preserveStartEnd"
         />
         <YAxis
           hide={compact}
           tickLine={false}
           axisLine={false}
           width="auto"
-          tickFormatter={format}
+          ticks={ticks}
+          domain={[0, tickTop]}
+          tickFormatter={axisFormat}
         />
-        {!compact ? (
+        {compact
+          ? null
+          : data.bands.map((band) => (
+              <ReferenceArea
+                key={`${band.kind}${band.from}`}
+                x1={band.from}
+                x2={band.to}
+                stroke="none"
+                ifOverflow="hidden"
+                {...(band.kind === "off"
+                  ? { fill: `url(#hatch${id})` }
+                  : { fill: "var(--muted-foreground)", fillOpacity: 0.12 })}
+                {...(labelled.has(band)
+                  ? {
+                      label: {
+                        value: bandLabel(band.kind),
+                        position: "insideTop" as const,
+                        fill: "var(--muted-foreground)",
+                        fontSize: 11,
+                        offset: -14,
+                      },
+                    }
+                  : {})}
+              />
+            ))}
+        {compact ? null : (
           <ChartTooltip
             filterNull={false}
+            cursor={{ stroke: "var(--muted-foreground)", strokeWidth: 1 }}
             content={({ active, label: at }) => {
               if (!active || typeof at !== "number") return null;
               const index = rows.findIndex((row) => row.at === at);
+              const band = data.bands.find((b) => at >= b.from && at < b.to);
+              const items = data.series
+                .map((s, j) => ({
+                  s,
+                  j,
+                  value: s.points[index]?.value ?? null,
+                }))
+                .sort((a, b) =>
+                  a.s.kind === "other"
+                    ? 1
+                    : b.s.kind === "other"
+                      ? -1
+                      : (b.value ?? 0) - (a.value ?? 0),
+                );
               return (
                 <div
                   role="status"
                   aria-atomic="true"
-                  className="max-w-64 space-y-1 rounded-md border bg-popover p-2 text-xs break-words shadow-md"
+                  className="w-60 space-y-1 rounded-md border bg-popover p-2 text-xs tabular-nums shadow-md"
                 >
-                  <strong>{date(at)}</strong>
-                  {data.series.map((s) => {
-                    const p = s.points[index];
-                    return (
-                      <div key={s.key}>
-                        {label(s)}: {format(p?.value ?? null)}{" "}
-                        {p ? <Coverage points={[p]} /> : null}
+                  <div className="font-medium">{exact.format(at)}</div>
+                  {band ? (
+                    <div className="text-muted-foreground">
+                      {band.kind === "off"
+                        ? t`Machine off`
+                        : t`Not recorded: the app was not running.`}
+                    </div>
+                  ) : (
+                    <>
+                      {grouped
+                        ? items.map(({ s, j, value }) => (
+                            <div
+                              key={s.key}
+                              className="flex items-center gap-1.5"
+                            >
+                              <span
+                                aria-hidden
+                                className="inline-block size-2 shrink-0 rounded-full"
+                                style={{ background: seriesColor(s, j) }}
+                              />
+                              <span
+                                className={cn(
+                                  "min-w-0 flex-1 truncate",
+                                  s.kind === "other" && "text-muted-foreground",
+                                )}
+                              >
+                                {label(s)}
+                              </span>
+                              <span>{format(value)}</span>
+                            </div>
+                          ))
+                        : null}
+                      <div
+                        className={cn(
+                          "flex justify-between gap-2",
+                          grouped && "border-t pt-1 font-medium",
+                        )}
+                      >
+                        <span>{grouped ? t`Total` : title}</span>
+                        <span>{format(totals[index] ?? null)}</span>
                       </div>
-                    );
-                  })}
+                    </>
+                  )}
                 </div>
               );
             }}
           />
-        ) : null}
-        {data.series.map((s, index) => (
+        )}
+        {data.series.map((s, j) => (
           <Area
             key={s.key}
             type="linear"
-            dataKey={`s${index}`}
+            dataKey={`s${j}`}
             name={label(s)}
-            {...(!comparison && !data.overlapping && data.series.length > 1
-              ? { stackId: "total" }
-              : {})}
-            stroke={`var(--color-s${index})`}
-            fill={`var(--color-s${index})`}
-            fillOpacity={compact ? 0.12 : 0.22}
-            dot={(props: { cx?: number; cy?: number; index?: number }) => {
-              const i = props.index ?? -1;
-              const isolated =
-                i >= 0 &&
-                s.points[i]?.value != null &&
-                s.points[i - 1]?.value == null &&
-                s.points[i + 1]?.value == null;
-              return isolated ? (
-                <circle
-                  key={i}
-                  cx={props.cx}
-                  cy={props.cy}
-                  r={2.5}
-                  fill={`var(--color-s${index})`}
-                />
-              ) : null;
-            }}
-            strokeWidth={2}
+            {...(stacked ? { stackId: "total" } : {})}
+            stroke={seriesColor(s, j)}
+            strokeOpacity={s.kind === "other" ? 0.35 : 1}
+            fill={seriesColor(s, j)}
+            fillOpacity={
+              s.kind === "other"
+                ? 0.08
+                : compact
+                  ? 0.12
+                  : grouped
+                    ? data.overlapping
+                      ? 0.08
+                      : 0.3
+                    : 0.15
+            }
+            strokeWidth={grouped ? 0.75 : 1.5}
+            dot={isolatedDot(
+              s.points.map((p) => p.value),
+              seriesColor(s, j),
+            )}
+            activeDot={false}
             isAnimationActive={false}
             connectNulls={false}
           />
         ))}
-      </AreaChart>
+        {compact || peak === null ? null : (
+          <ReferenceLine
+            y={peak.value}
+            stroke="var(--foreground)"
+            strokeDasharray="2 3"
+            ifOverflow="extendDomain"
+            label={(props: {
+              viewBox?: { x?: number; y?: number; width?: number };
+            }) => (
+              <text
+                x={(props.viewBox?.x ?? 0) + (props.viewBox?.width ?? 0)}
+                y={(props.viewBox?.y ?? 0) - 4}
+                textAnchor="end"
+                fontSize={11}
+                fill="var(--foreground)"
+                stroke="var(--background)"
+                strokeWidth={3}
+                paintOrder="stroke"
+              >
+                {t`Peak ${peakValue}, ${peakTime}`}
+              </text>
+            )}
+          />
+        )}
+      </ComposedChart>
     </ChartContainer>
   );
   if (compact)
     return (
       <span className="flex flex-wrap items-center gap-1 text-xs tabular-nums">
-        <span aria-hidden>{graph}</span>
-        <strong id={valueId}>{current}</strong>
+        <span aria-hidden>{chart}</span>
+        <strong id={valueId}>{header}</strong>
       </span>
     );
   return (
     <figure aria-labelledby={id} className="min-w-0 space-y-2 tabular-nums">
-      <figcaption className="flex flex-wrap items-baseline justify-between gap-2">
-        <h3 id={id} className="font-medium">
-          {title}
-        </h3>
-        <span className="text-sm">
-          {comparison && counter ? <Trans>Range totals: </Trans> : null}
-          {comparison ? (
-            data.series
-              .map(
-                (s) =>
-                  `${label(s)}: ${format(counter ? sum(s.points.map((p) => p.amount)) : (s.points.at(-1)?.value ?? null))}`,
-              )
-              .join(" / ")
-          ) : counter ? (
-            <Trans>Total: {current}</Trans>
-          ) : (
-            current
-          )}
+      <figcaption className="flex flex-wrap items-baseline justify-between gap-x-2">
+        <span className="flex items-center gap-1">
+          <h3 id={id} className="font-medium">
+            {title}
+          </h3>
+          {hint ? <InfoHint label={title}>{t(hint)}</InfoHint> : null}
         </span>
+        <span className="text-sm">{header}</span>
       </figcaption>
-      {peak === undefined ? (
-        <p className="flex h-40 items-center justify-center bg-subtle text-sm text-muted-foreground">
-          <Trans>No data in this range.</Trans>
-        </p>
+      {hasData ? (
+        chart
       ) : (
-        <>
-          {graph}
-          <p className="text-xs text-muted-foreground">
-            <Trans>
-              Peak: {peakValue} at {peakTime}.
-            </Trans>
-          </p>
-        </>
+        <p className="flex h-40 items-center justify-center bg-subtle text-sm text-muted-foreground">
+          {t`Nothing recorded in this range.`}
+        </p>
       )}
-      {comparison || data.series.some((s) => s.kind !== "total") ? (
-        <ul className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
-          {data.series.map((s, index) => (
-            <li
-              key={s.key}
-              className="flex min-w-0 items-baseline gap-1 break-all"
-            >
-              <span
-                aria-hidden
-                className="inline-block size-2 rounded-full"
-                style={{ background: config[`s${index}`]?.color }}
-              />{" "}
-              {s.scopeSlug ? (
-                <ScopeLink scope={{ name: s.name, slug: s.scopeSlug }} />
-              ) : (
-                label(s)
-              )}
-              :{" "}
-              {format(
-                counter
-                  ? sum(s.points.map((p) => p.amount))
-                  : (s.points.at(-1)?.value ?? null),
-              )}
-            </li>
-          ))}
-        </ul>
+      {grouped && !compact ? (
+        <p className="sr-only">
+          {data.series
+            .map(
+              (s) =>
+                `${label(s)}: ${format(counter ? amount(s) : (s.points.findLast((p) => p.value !== null)?.value ?? null))}`,
+            )
+            .join(", ")}
+        </p>
       ) : null}
       {data.overlapping ? (
         <p className="text-xs text-muted-foreground">
-          <Trans>Tags overlap. Each agent counts once in the total.</Trans>
+          {t`Agents with several tags count once in the total.`}
         </p>
       ) : null}
-      <p className="text-xs text-muted-foreground">
-        <Coverage points={allPoints} />
-      </p>
-      {data.freshness.provisional ||
-      data.freshness.importPending ||
-      data.freshness.pendingSources > 0 ||
-      data.truncated ||
-      data.freshness.droppedGaugeSamples > 0 ? (
+      {counter && missing > 0 ? (
         <p className="text-xs text-muted-foreground">
-          {data.freshness.provisional ? (
-            <Trans>Latest samples are provisional. </Trans>
-          ) : null}
-          {data.freshness.importPending || data.freshness.pendingSources > 0 ? (
-            <Trans>History is catching up. </Trans>
-          ) : null}
-          {data.truncated ? (
-            <Trans>Older data is outside retention. </Trans>
-          ) : null}
-          {data.freshness.droppedGaugeSamples > 0 ? (
-            <Trans>Some machine samples were dropped.</Trans>
-          ) : null}
+          {t`Partial: ${reported} of ${calls} calls reported.`}
+        </p>
+      ) : null}
+      {counter && unknown > 0 ? (
+        <p className="text-xs text-muted-foreground">
+          {t`Coverage unknown for ${unknown} calls.`}
+        </p>
+      ) : null}
+      {data.truncated ? (
+        <p className="text-xs text-muted-foreground">
+          {t`Older data is outside retention.`}
         </p>
       ) : null}
     </figure>

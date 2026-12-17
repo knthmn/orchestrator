@@ -1,35 +1,40 @@
 import * as z from "zod";
 
+import { AgentKind, AgentTag } from "@/definitions/agent.defn";
+
 export const MonitoringMetric = z.enum([
   "machine_memory_bytes",
   "machine_cpu_percent",
   "running_machines",
+  "active_agents",
   "container_memory_bytes",
   "host_swap_bytes",
   "tokens_output",
+  "tokens_input",
   "model_calls",
   "model_errors",
   "model_fallbacks",
   "cost_usd",
-  "quota_used",
 ]);
 export type MonitoringMetric = z.infer<typeof MonitoringMetric>;
-export const MonitoringGroup = z.enum(["all", "scope", "tag", "model"]);
+export const MonitoringRange = z.union([
+  z.enum(["1h", "24h", "7d", "30d"]),
+  z
+    .object({
+      from: z.number().int().nonnegative(),
+      to: z.number().int().nonnegative(),
+    })
+    .refine(
+      (range) =>
+        range.from < range.to && range.to - range.from <= 366 * 86400_000,
+    ),
+]);
+export type MonitoringRange = z.infer<typeof MonitoringRange>;
+export const MonitoringGroup = z.enum(["all", "scope", "tag", "kind", "model"]);
 export type MonitoringGroup = z.infer<typeof MonitoringGroup>;
 export const MonitoringQuery = z.object({
   metric: MonitoringMetric,
-  range: z.union([
-    z.enum(["1h", "24h", "7d", "30d"]),
-    z
-      .object({
-        from: z.number().int().nonnegative(),
-        to: z.number().int().nonnegative(),
-      })
-      .refine(
-        (range) =>
-          range.from < range.to && range.to - range.from <= 366 * 86400_000,
-      ),
-  ]),
+  range: MonitoringRange,
   stepSeconds: z
     .number()
     .int()
@@ -39,6 +44,8 @@ export const MonitoringQuery = z.object({
   group: MonitoringGroup,
   scopeIds: z.array(z.uuid()).max(500).optional(),
   agentIds: z.array(z.uuid()).max(500).optional(),
+  tags: z.array(AgentTag).max(500).optional(),
+  kinds: z.array(AgentKind).max(50).optional(),
 });
 export type MonitoringQuery = z.infer<typeof MonitoringQuery>;
 export const MonitoringPointDto = z.object({
@@ -56,9 +63,10 @@ export type MonitoringPointDto = z.infer<typeof MonitoringPointDto>;
 export const MonitoringSeriesDto = z.object({
   key: z.string(),
   name: z.string(),
-  kind: z.enum(["total", "scope", "model", "tag", "other", "quota"]),
+  kind: z.enum(["total", "scope", "model", "tag", "kind", "other"]),
   scopeId: z.uuid().optional(),
   scopeSlug: z.string().optional(),
+  count: z.number().int().nonnegative().optional(),
   points: z.array(MonitoringPointDto),
 });
 export type MonitoringSeriesDto = z.infer<typeof MonitoringSeriesDto>;
@@ -76,6 +84,15 @@ export const MonitoringDto = z.object({
   truncated: z.boolean(),
   overall: z.array(MonitoringPointDto).optional(),
   series: z.array(MonitoringSeriesDto),
+  bands: z.array(
+    z.object({
+      kind: z.enum(["not_recorded", "off"]),
+      from: z.number(),
+      to: z.number(),
+    }),
+  ),
+  peak: z.object({ at: z.number(), value: z.number() }).nullable(),
+  cachedShare: z.number().min(0).max(1).nullable().optional(),
   freshness: z.object({
     pendingSources: z.number(),
     oldestPendingAt: z.date().nullable(),

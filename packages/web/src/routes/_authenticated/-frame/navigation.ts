@@ -67,7 +67,7 @@ export const mainPages: FramePage[] = [
     icon: CalendarClockIcon,
   },
   {
-    to: "/monitoring",
+    to: "/monitoring/system",
     activeFor: "/monitoring",
     label: msg`Monitoring`,
     icon: ChartNoAxesCombinedIcon,

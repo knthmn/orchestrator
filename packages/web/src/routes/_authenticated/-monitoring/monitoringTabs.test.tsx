@@ -23,24 +23,31 @@ vi.mock("@/components/monitoring/MetricGraph", () => ({
   MetricGraph: () => null,
 }));
 
-const { MonitoringPage } = await import("./MonitoringPage");
+const { AgentsTab, SystemTab } = await import("./MonitoringTabs");
 
 const ROOT = "00000000-0000-4000-8000-000000000001";
 
-function renderPage(search: ComponentProps<typeof MonitoringPage>["search"]) {
+function renderPage(
+  search: ComponentProps<typeof AgentsTab>["search"],
+  tab: "agents" | "system" = "agents",
+) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   render(
     <QueryClientProvider client={queryClient}>
       <ComponentTestingProvider>
-        <MonitoringPage search={search} change={vi.fn()} />
+        {tab === "agents" ? (
+          <AgentsTab search={search} change={vi.fn()} />
+        ) : (
+          <SystemTab search={search} change={vi.fn()} />
+        )}
       </ComponentTestingProvider>
     </QueryClientProvider>,
   );
 }
 
-describe("MonitoringPage", () => {
+describe("Monitoring tabs", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     fake.client.monitoring.read.mockImplementation(() => new Promise(() => {}));
@@ -69,6 +76,40 @@ describe("MonitoringPage", () => {
         expect.anything(),
       );
     });
+  });
+
+  it("passes tag and kind filters and keeps system graphs ungrouped", async () => {
+    renderPage({ tag: ["frontend"], kind: ["build"], group: "tag" });
+    await waitFor(() => {
+      expect(fake.client.monitoring.read).toHaveBeenCalledWith(
+        expect.objectContaining({
+          metric: "machine_memory_bytes",
+          tags: ["frontend"],
+          kinds: ["build"],
+          group: "tag",
+        }),
+        expect.anything(),
+      );
+    });
+  });
+
+  it("reads only system metrics on the System tab", async () => {
+    renderPage({ range: "7d" }, "system");
+    await waitFor(() => {
+      expect(fake.client.monitoring.read).toHaveBeenCalledWith(
+        expect.objectContaining({
+          metric: "active_agents",
+          group: "all",
+          range: "7d",
+        }),
+        expect.anything(),
+      );
+    });
+    expect(fake.client.monitoring.read).not.toHaveBeenCalledWith(
+      expect.objectContaining({ metric: "machine_memory_bytes" }),
+      expect.anything(),
+    );
+    expect(screen.queryByRole("button", { name: /Group by/ })).toBeNull();
   });
 
   it("ignores unknown scopes in the link", async () => {
