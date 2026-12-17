@@ -5,7 +5,7 @@ import { join } from "node:path";
 
 import * as gondolin from "@earendil-works/gondolin";
 import { eq } from "drizzle-orm";
-import { beforeAll, describe, expect, it } from "vite-plus/test";
+import { beforeAll, describe, expect, it, vi } from "vite-plus/test";
 
 import { agentTable } from "@/server/database/agent.schema";
 import { userTable } from "@/server/database/auth.schema";
@@ -71,6 +71,47 @@ describe("global skills", () => {
     )._unsafeUnwrap();
   const slug = async (scopeId: string) =>
     (await getContainer().cradle.scopes.get(scopeId))._unsafeUnwrap().slug;
+
+  const holdEnablementQuery = () => {
+    const pool = getContainer().cradle.database.$client;
+    const query = pool.query.bind(pool);
+    let release = () => {};
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let reached = () => {};
+    const held = new Promise<void>((resolve) => {
+      reached = resolve;
+    });
+    let holding = true;
+    const hook = async (...args: unknown[]) => {
+      const text =
+        typeof args[0] === "string"
+          ? args[0]
+          : ((args[0] as { text?: string }).text ?? "");
+      const result = await (query as (...a: unknown[]) => unknown)(...args);
+      if (
+        holding &&
+        text.includes('from "skill_enablement"') &&
+        text.includes('inner join "skill"')
+      ) {
+        holding = false;
+        reached();
+        await released;
+      }
+      return result;
+    };
+    const spy = vi
+      .spyOn(pool, "query")
+      .mockImplementation((...args: unknown[]) => hook(...args) as never);
+    return {
+      held,
+      release,
+      restore: () => {
+        spy.mockRestore();
+      },
+    };
+  };
 
   beforeAll(async () => {
     await getContainer().cradle.database.insert(userTable).values({
@@ -469,5 +510,72 @@ describe("global skills", () => {
     (await skills().disable(skill.id, user.id, { userId }))._unsafeUnwrap();
     expect(await fs.readdir("/")).not.toContain("roaming");
     await expect(fs.mkdir("/roaming")).resolves.toBeUndefined();
+  });
+
+  it("does not install a grant that an unpublish revoked during preparation", async () => {
+    const owner = (
+      await getContainer().cradle.scopes.create({ name: "Racer" }, person)
+    )._unsafeUnwrap();
+    const user = (
+      await getContainer().cradle.scopes.create({ name: "Racing" }, person)
+    )._unsafeUnwrap();
+    const skill = await create(owner.id, "racy");
+    const ref = { scope: owner.slug, name: "racy" };
+    await skills().publish(ref, userId);
+    (await skills().enable(skill.id, user.id, { userId }))._unsafeUnwrap();
+    const agentId = await insertAgent(user.id);
+
+    const hold = holdEnablementQuery();
+    try {
+      const preparing = mount().prepare(agentId);
+      await hold.held;
+      await skills().unpublish(ref);
+      hold.release();
+      await preparing;
+    } finally {
+      hold.restore();
+    }
+
+    expect(
+      mount()
+        .layers(agentId)
+        .map((layer) => layer.id),
+    ).toEqual([user.id]);
+  });
+
+  it("keeps other enabled skills readable and protected while one is disabled", async () => {
+    const owner = (
+      await getContainer().cradle.scopes.create({ name: "Keeper" }, person)
+    )._unsafeUnwrap();
+    const user = (
+      await getContainer().cradle.scopes.create({ name: "Kept" }, person)
+    )._unsafeUnwrap();
+    const first = await create(owner.id, "first-one");
+    const second = await create(owner.id, "second-one");
+    await skills().publish({ scope: owner.slug, name: "first-one" }, userId);
+    await skills().publish({ scope: owner.slug, name: "second-one" }, userId);
+    (await skills().enable(first.id, user.id, { userId }))._unsafeUnwrap();
+    (await skills().enable(second.id, user.id, { userId }))._unsafeUnwrap();
+    const agentId = await insertAgent(user.id);
+    await mount().prepare(agentId);
+    const fs = provider(agentId);
+
+    const hold = holdEnablementQuery();
+    try {
+      const disabling = skills().disable(first.id, user.id, { userId });
+      await hold.held;
+      expect(await fs.readdir("/")).toEqual(["second-one"]);
+      await expect(fs.mkdir("/second-one")).rejects.toMatchObject({
+        errno: constants.errno.EROFS,
+      });
+      await expect(fs.mkdir("/second-one/x")).rejects.toMatchObject({
+        errno: constants.errno.EROFS,
+      });
+      hold.release();
+      (await disabling)._unsafeUnwrap();
+    } finally {
+      hold.restore();
+    }
+    expect(await fs.readdir("/")).toEqual(["second-one"]);
   });
 });

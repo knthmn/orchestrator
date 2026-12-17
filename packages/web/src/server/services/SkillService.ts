@@ -132,6 +132,7 @@ export class SkillService {
   readonly #layers = new Map<string, OverlayLayer[]>();
   readonly #prepares = new Map<string, number>();
   #revision = 0;
+  readonly #revoked = new Set<string>();
   readonly #rewriting = new Set<string>();
   #started: Promise<void> | undefined;
 
@@ -215,24 +216,47 @@ export class SkillService {
     );
   }
 
+  #revoke(scopeId: string, names: readonly string[], consumer?: string): void {
+    this.#revision += 1;
+    for (const [owner, layers] of this.#layers) {
+      if (consumer !== undefined && layers[0]?.id !== consumer) continue;
+      if (!layers.some((layer) => !layer.writable && layer.id === scopeId)) {
+        continue;
+      }
+      this.#revoked.add(owner);
+      this.#layers.set(
+        owner,
+        layers.flatMap((layer) => {
+          if (layer.writable || layer.id !== scopeId) return [layer];
+          const kept = new Set(
+            [...(layer.names ?? [])].filter((name) => !names.includes(name)),
+          );
+          return kept.size === 0 ? [] : [{ ...layer, names: kept }];
+        }),
+      );
+    }
+  }
+
   async #refreshScopes(scopeIds: readonly string[]): Promise<void> {
     this.#revision += 1;
     const affected = new Set(scopeIds);
+    const revoked = new Set(this.#revoked);
+    this.#revoked.clear();
     await Promise.all(
       [...this.#layers]
-        .filter(([, layers]) => layers.some((layer) => affected.has(layer.id)))
-        .map(([owner, layers]) => {
-          this.#layers.set(
-            owner,
-            layers.filter((layer) => layer.writable),
-          );
-          return this.prepare(owner).catch((error: unknown) => {
+        .filter(
+          ([owner, layers]) =>
+            revoked.has(owner) ||
+            layers.some((layer) => affected.has(layer.id)),
+        )
+        .map(([owner]) =>
+          this.prepare(owner).catch((error: unknown) => {
             this.deps.logger.error(
               { err: error, owner },
               "Could not refresh the skills of a machine",
             );
-          });
-        }),
+          }),
+        ),
     );
   }
 
@@ -425,6 +449,7 @@ export class SkillService {
       return true;
     });
     if (!found) return err({ type: "SKILL_NOT_FOUND" });
+    this.#revoke(scope.value.id, [ref.name]);
     await this.#refreshScopes([scope.value.id]);
     return this.#get(scope.value.id, ref.name);
   }
@@ -517,7 +542,11 @@ export class SkillService {
     if (scope.isErr()) return err({ type: "SCOPE_NOT_FOUND" });
     const targetId = scope.value.id;
     const result = await this.deps.database.transaction(
-      async (tx): Promise<Result<void, SkillError>> => {
+      async (
+        tx,
+      ): Promise<
+        Result<{ scopeId: string; name: string } | undefined, SkillError>
+      > => {
         if (!(await hasScopeAuthority(tx, scopeActorOf(actor), targetId))) {
           return err({ type: "SKILL_FORBIDDEN" });
         }
@@ -530,13 +559,21 @@ export class SkillService {
             ),
           )
           .returning({ skillId: skillEnablementTable.skillId });
-        return deleted.length === 0
-          ? err({ type: "SKILL_NOT_FOUND" })
-          : ok(undefined);
+        if (deleted.length === 0) return err({ type: "SKILL_NOT_FOUND" });
+        const [skill] = await tx
+          .select({ scopeId: skillTable.scopeId, name: skillTable.name })
+          .from(skillTable)
+          .where(eq(skillTable.id, skillId));
+        return ok(skill);
       },
     );
-    if (result.isOk()) await this.#refreshScopes([targetId]);
-    return result;
+    if (result.isOk()) {
+      if (result.value !== undefined) {
+        this.#revoke(result.value.scopeId, [result.value.name], targetId);
+      }
+      await this.#refreshScopes([targetId]);
+    }
+    return result.map(() => undefined);
   }
 
   async #flushPending(key: string): Promise<void> {
@@ -725,6 +762,7 @@ export class SkillService {
         .returning({ publishedAt: skillTable.publishedAt });
       this.#unsaved.delete(keyOf(scopeId, name));
       if (deleted.some((row) => row.publishedAt !== null)) {
+        this.#revoke(scopeId, [name]);
         await this.#refreshScopes([scopeId]);
       }
       return;
@@ -866,8 +904,12 @@ export class SkillService {
         return err({ type: "SKILL_NOT_FOUND" } as const);
       }
       this.#unsaved.delete(keyOf(scopeId, name));
-      await this.#writeFolder(scopeId, name, undefined);
-      await this.#refreshScopes([scopeId]);
+      this.#revoke(scopeId, [name]);
+      try {
+        await this.#writeFolder(scopeId, name, undefined);
+      } finally {
+        await this.#refreshScopes([scopeId]);
+      }
       return ok(undefined);
     });
   }
@@ -935,9 +977,13 @@ export class SkillService {
       if (files === undefined) return err({ type: "SKILL_NOT_FOUND" } as const);
       this.#unsaved.delete(fromKey);
       this.#unsaved.delete(keyOf(toScopeId, name));
-      await this.#writeFolder(toScopeId, name, files);
-      await this.#writeFolder(fromId, name, undefined);
-      await this.#refreshScopes([fromId, toScopeId]);
+      this.#revoke(fromId, [name]);
+      try {
+        await this.#writeFolder(toScopeId, name, files);
+        await this.#writeFolder(fromId, name, undefined);
+      } finally {
+        await this.#refreshScopes([fromId, toScopeId]);
+      }
       return this.#get(toScopeId, name);
     });
   }
