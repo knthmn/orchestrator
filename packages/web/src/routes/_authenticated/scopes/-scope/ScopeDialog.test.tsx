@@ -8,12 +8,9 @@ import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
   ComponentTestingProvider,
-  chooseOption,
   mockElementSize,
 } from "@/components/testUtils";
-import type { AgentDto } from "@/definitions/agent.defn";
 import type { ScopeDto } from "@/definitions/scope.defn";
-import { POOL_IDS } from "@/testModelPools";
 
 const fake = vi.hoisted(() => ({
   client: {
@@ -21,7 +18,6 @@ const fake = vi.hoisted(() => ({
       list: vi.fn(),
       create: vi.fn(),
       update: vi.fn(),
-      setDefaultAgent: vi.fn(),
     },
   },
 }));
@@ -33,17 +29,15 @@ vi.mock("@/lib/orpc", () => ({
 
 mockElementSize();
 
-const { DefaultAgentDialog } = await import("./DefaultAgentDialog");
 const { ScopeDialog } = await import("./ScopeDialog");
 
 const root: ScopeDto = {
   id: "00000000-0000-4000-8000-000000000001",
-  parentId: null,
-  slug: "organization",
-  name: "Organization",
+  slug: "general",
+  name: "General",
   color: "gray",
   instructions: "",
-  defaultAgentId: null,
+  trustPolicy: "",
   createdAt: new Date(0),
 };
 
@@ -65,13 +59,12 @@ beforeEach(() => {
 });
 
 describe("ScopeDialog", () => {
-  it("creates a scope under its parent and shows a taken name", async () => {
+  it("creates a scope and shows a taken name", async () => {
     const user = userEvent.setup();
     const onSaved = vi.fn();
     const team: ScopeDto = {
       ...root,
       id: "00000000-0000-4000-8000-000000000002",
-      parentId: root.id,
       slug: "team-a",
       name: "Team A",
     };
@@ -80,9 +73,7 @@ describe("ScopeDialog", () => {
         new ORPCError("NAME_TAKEN", { defined: true, status: 409 }),
       )
       .mockResolvedValueOnce(team);
-    renderWithProviders(
-      <ScopeDialog parent={root} onSaved={onSaved} onClose={vi.fn()} />,
-    );
+    renderWithProviders(<ScopeDialog onSaved={onSaved} onClose={vi.fn()} />);
 
     await user.click(screen.getByRole("button", { name: "Create scope" }));
     expect(
@@ -94,11 +85,10 @@ describe("ScopeDialog", () => {
     await user.click(screen.getByRole("button", { name: "Create scope" }));
     expect(
       await screen.findByText(
-        "Another scope in the same place has this name. Choose another name.",
+        "Another scope has this name. Choose another name.",
       ),
     ).toBeVisible();
     expect(fake.client.scopes.create.mock.calls[0]?.[0]).toEqual({
-      parentId: root.id,
       name: "Team A",
     });
 
@@ -121,7 +111,7 @@ describe("ScopeDialog", () => {
     await waitFor(() => {
       expect(fake.client.scopes.update.mock.calls[0]?.[0]).toEqual({
         scopeId: root.id,
-        name: "Organization",
+        name: "General",
         color: "teal",
       });
     });
@@ -156,44 +146,4 @@ describe("edited failed scope forms", () => {
       );
     },
   );
-  it("discards a failed default-agent choice when the displayed agent changes", async () => {
-    const user = userEvent.setup();
-    const agents: AgentDto[] = ["A", "B"].map((name, index) => ({
-      id: `00000000-0000-4000-8000-00000000000${String(index + 3)}`,
-      address: `agent${String(index)}`,
-      name,
-      role: "",
-      kind: "general",
-      tags: [],
-      createdByAgentId: null,
-      instructions: "",
-      poolId: POOL_IDS.medium,
-      viewLevel: "team",
-      scopeId: root.id,
-      managesScope: false,
-      archivedAt: null,
-      createdAt: new Date(0),
-    }));
-    fake.client.scopes.setDefaultAgent
-      .mockRejectedValueOnce(new Error("Unavailable"))
-      .mockResolvedValue(root);
-    renderWithProviders(
-      <DefaultAgentDialog
-        scope={root}
-        agents={agents}
-        onClose={vi.fn()}
-        onSaved={vi.fn()}
-      />,
-    );
-    await user.click(screen.getByRole("button", { name: "Set default agent" }));
-    await screen.findByRole("button", { name: "Retry" });
-    await chooseOption(user, screen.getByLabelText("Agent"), "B, Organization");
-    expect(
-      screen.queryByRole("button", { name: "Retry" }),
-    ).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Set default agent" }));
-    expect(fake.client.scopes.setDefaultAgent.mock.calls[1]?.[0]).toMatchObject(
-      { agentId: agents[1]?.id },
-    );
-  });
 });

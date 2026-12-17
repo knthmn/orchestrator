@@ -17,7 +17,6 @@ import type {
   IntegrationDto,
 } from "@/definitions/integration.defn";
 import type { ScopeDto } from "@/definitions/scope.defn";
-import { scopesWithin } from "@/lib/scopeTree";
 
 const fake = vi.hoisted(() => ({
   client: {
@@ -102,27 +101,15 @@ const ROOT_ID = "00000000-0000-4000-8000-000000000001";
 const TEAM_ID = "00000000-0000-4000-8000-000000000002";
 
 const scopes: ScopeDto[] = [
-  {
-    id: ROOT_ID,
-    parentId: null,
-    slug: "organization",
-    name: "Organization",
-    color: "gray",
-    instructions: "",
-    defaultAgentId: null,
-    createdAt: new Date(),
-  },
-  {
-    id: TEAM_ID,
-    parentId: ROOT_ID,
-    slug: "team",
-    name: "Team",
-    color: "gray",
-    instructions: "",
-    defaultAgentId: null,
-    createdAt: new Date(),
-  },
-];
+  { id: ROOT_ID, slug: "general", name: "General" },
+  { id: TEAM_ID, slug: "team", name: "Team" },
+].map((scope) => ({
+  ...scope,
+  color: "gray",
+  instructions: "",
+  trustPolicy: "",
+  createdAt: new Date(),
+}));
 
 const integration: IntegrationDto = {
   id: "i1",
@@ -132,8 +119,8 @@ const integration: IntegrationDto = {
   agent: null,
   name: "Fake connection",
   authMode: "token",
-  includeDescendants: true,
   commandGrants: [],
+  fallbackAgent: null,
   credential: { valueSet: true },
   credentialDescription: "Token of the fake service",
   signingSecret: null,
@@ -143,7 +130,6 @@ const integration: IntegrationDto = {
   configFields: [],
   hasConfigChanges: false,
   configRevision: "revision-1",
-  scopeObjects: [],
   handlers: [
     {
       name: "events",
@@ -196,11 +182,19 @@ async function renderWithHistory() {
 mockElementSize();
 
 describe("IntegrationList", () => {
-  it("includes descendant scopes and marks missing credentials for attention", () => {
+  it("filters to the chosen scope and marks missing credentials for attention", () => {
     renderWithProviders(
       <IntegrationList
-        scopeIds={scopesWithin(scopes, [ROOT_ID])}
-        integrations={[{ ...integration, credential: null }]}
+        scopeIds={new Set([TEAM_ID])}
+        integrations={[
+          { ...integration, credential: null },
+          {
+            ...integration,
+            id: "i2",
+            name: "Root connection",
+            scopeId: ROOT_ID,
+          },
+        ]}
         scopes={scopes}
         identities={[]}
         onPage={vi.fn()}
@@ -213,9 +207,41 @@ describe("IntegrationList", () => {
     expect(
       screen.queryByRole("button", { name: "Connection and routing" }),
     ).toBeNull();
+    expect(screen.queryByRole("link", { name: /Root connection/ })).toBeNull();
     expect(
       screen.getByText("Needs credential").closest(".text-attention"),
     ).toBeVisible();
+  });
+  it("shows the fallback agent of each scope connection", () => {
+    renderWithProviders(
+      <IntegrationList
+        integrations={[
+          integration,
+          {
+            ...integration,
+            id: "i2",
+            name: "Routed",
+            fallbackAgent: { id: "a1", name: "Lead", archived: false },
+          },
+          {
+            ...integration,
+            id: "i3",
+            name: "Personal",
+            agent: { id: "a2", name: "Ann" },
+          },
+        ]}
+        scopes={scopes}
+        identities={[]}
+        onPage={vi.fn()}
+        onSort={vi.fn()}
+      />,
+    );
+    const table = within(screen.getByRole("table", { name: "Integrations" }));
+    const row = (name: RegExp) =>
+      table.getByRole("link", { name }).closest("tr") as HTMLElement;
+    expect(within(row(/Fake connection/)).getByText("None")).toBeVisible();
+    expect(row(/Routed/)).toHaveTextContent("Lead");
+    expect(row(/Personal/)).toHaveTextContent("Agent connection");
   });
   it("sorts by the visible state and keeps all signing alerts in the mobile state column", () => {
     const needs = {
@@ -313,55 +339,10 @@ describe("IntegrationList", () => {
       .click(within(team).getByRole("button", { name: "Technical details" }));
     expect(team).toHaveTextContent("https://app.test/api/webhooks/abc");
     expect(team).toHaveTextContent("fake_post");
-    expect(screen.queryByRole("region", { name: "Organization" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "General" })).toBeNull();
     expect(
       screen.queryByRole("table", { name: "Settings changes" }),
     ).toBeNull();
-  });
-
-  it("opens searchable paged ownership records with full references and scope links", async () => {
-    const user = userEvent.setup();
-    const refs = Array.from(
-      { length: 25 },
-      (_, index) => `example/project#${String(index + 101)}`,
-    );
-    renderWithProviders(
-      <IntegrationDetail
-        integration={{
-          ...integration,
-          scopeObjects: refs.map((objectRef) => ({
-            objectRef,
-            ownedAt: new Date("2026-11-07T10:00:00Z"),
-            scope: { id: TEAM_ID, slug: "team", name: "Team" },
-          })),
-        }}
-        onAction={vi.fn()}
-      />,
-    );
-    await user.click(
-      screen.getByRole("button", { name: "Configuration and ownership" }),
-    );
-    expect(screen.queryByText(refs[24] ?? "")).toBeNull();
-    await user.click(
-      screen.getByText("25 owned objects", { selector: "button" }),
-    );
-    const dialog = within(
-      screen.getByRole("dialog", { name: /^Objects owned by scopes/ }),
-    );
-    expect(dialog.getByRole("link", { name: "Team" })).toHaveAttribute(
-      "href",
-      "/scopes/team",
-    );
-    expect(dialog.getAllByRole("listitem")).toHaveLength(20);
-    await user.click(dialog.getByRole("button", { name: "Next page" }));
-    expect(dialog.getAllByRole("listitem")).toHaveLength(5);
-    expect(dialog.getByText("example/project#125")).toBeVisible();
-    await user.type(
-      dialog.getByLabelText("Search Objects owned by scopes"),
-      "#101",
-    );
-    expect(dialog.getByText("example/project#101")).toBeVisible();
-    expect(dialog.getAllByRole("listitem")).toHaveLength(1);
   });
 
   it("shows history newest first with labels and only links to available agents", async () => {
@@ -751,7 +732,7 @@ describe("IntegrationList", () => {
     );
     await user.click(
       screen.getByRole("checkbox", {
-        name: "Wake the default agent for people not listed under People",
+        name: "Wake the fallback agent for people not listed under People",
       }),
     );
     await waitFor(() => {

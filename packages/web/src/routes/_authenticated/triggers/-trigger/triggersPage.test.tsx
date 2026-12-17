@@ -206,38 +206,13 @@ describe("Triggers page", () => {
       screen.queryByText("The trigger could not be paused. Try again."),
     ).toBeNull();
   });
-  it("includes descendant scopes and combines state and search filters", async () => {
-    fake.search = { scope: ["platform"], state: ["failing"], q: "release" };
+  it("filters to the chosen scope only and combines state and search filters", async () => {
+    fake.search = { scope: ["release"], state: ["failing"], q: "release" };
     fake.client.scopes.list.mockResolvedValue({
       scopes: [
-        {
-          id: "root",
-          parentId: null,
-          name: "Organization",
-          slug: "organization",
-          color: "gray",
-        },
-        {
-          id: "platform",
-          parentId: "root",
-          name: "Platform",
-          slug: "platform",
-          color: "gray",
-        },
-        {
-          id: "child",
-          parentId: "platform",
-          name: "Release",
-          slug: "release",
-          color: "gray",
-        },
-        {
-          id: "other",
-          parentId: "root",
-          name: "Other",
-          slug: "other",
-          color: "gray",
-        },
+        { id: "platform", name: "Platform", slug: "platform", color: "gray" },
+        { id: "child", name: "Release", slug: "release", color: "gray" },
+        { id: "other", name: "Other", slug: "other", color: "gray" },
       ],
     });
     fake.client.triggers.list.mockResolvedValue({
@@ -256,6 +231,12 @@ describe("Triggers page", () => {
           name: "release-other",
           failing: true,
         }),
+        trigger({
+          id: "platform",
+          scopeId: "platform",
+          name: "release-platform",
+          failing: true,
+        }),
       ],
     });
     renderPage();
@@ -265,5 +246,8 @@ describe("Triggers page", () => {
     expect(screen.getByText("API unavailable")).toBeVisible();
     expect(screen.queryByRole("link", { name: /^release-active/ })).toBeNull();
     expect(screen.queryByRole("link", { name: /^release-other/ })).toBeNull();
+    expect(
+      screen.queryByRole("link", { name: /^release-platform/ }),
+    ).toBeNull();
   });
 });

@@ -5,7 +5,7 @@ import { uniqueSuffix } from "./helpers/uniqueSuffix";
 
 const expect = test.expect;
 
-test("builds a scope tree, moves an agent and deletes an empty scope @desktop", async ({
+test("creates a scope, moves an agent and deletes an empty scope @desktop", async ({
   page,
 }) => {
   const suffix = uniqueSuffix();
@@ -16,16 +16,16 @@ test("builds a scope tree, moves an agent and deletes an empty scope @desktop", 
   await expect(
     page.getByRole("heading", { name: "Organization", level: 1 }),
   ).toBeVisible();
+  const list = page.getByRole("navigation", { name: "Scopes" });
 
-  await page.getByRole("button", { name: "Add scope" }).click();
+  await list.getByRole("button", { name: "New", exact: true }).click();
   await page.getByRole("dialog").getByLabel("Name").fill(team);
   await page.getByRole("button", { name: "Create scope" }).click();
   await expect(
     page.getByRole("heading", { name: team, level: 1 }),
   ).toBeVisible();
-  const tree = page.getByRole("navigation", { name: "Scope tree" });
   await expect(
-    tree.getByRole("link", { name: new RegExp(team) }),
+    list.getByRole("link", { name: new RegExp(team) }),
   ).toBeVisible();
 
   await expect(
@@ -54,9 +54,7 @@ test("builds a scope tree, moves an agent and deletes an empty scope @desktop", 
   await page
     .getByRole("combobox", { name: "Search scopes", exact: true })
     .fill(renamed);
-  await page
-    .getByRole("option", { name: `${renamed}, Organization`, exact: true })
-    .click();
+  await page.getByRole("option", { name: renamed, exact: true }).click();
   await expect(
     create.getByRole("combobox", { name: "Scope", exact: true }),
   ).toContainText(renamed);
@@ -94,7 +92,7 @@ test("builds a scope tree, moves an agent and deletes an empty scope @desktop", 
     .getByRole("dialog")
     .getByRole("combobox", { name: "Scope", exact: true })
     .click();
-  await page.getByRole("option", { name: "Organization", exact: true }).click();
+  await page.getByRole("option", { name: "General", exact: true }).click();
   await page.getByRole("button", { name: "Move agent" }).click();
   await expect(members).toBeHidden();
 
@@ -108,7 +106,7 @@ test("builds a scope tree, moves an agent and deletes an empty scope @desktop", 
     page.getByRole("heading", { name: "Organization", level: 1 }),
   ).toBeVisible();
   await expect(
-    tree.getByRole("link", { name: new RegExp(renamed) }),
+    list.getByRole("link", { name: new RegExp(renamed) }),
   ).toBeHidden();
 });
 
@@ -121,27 +119,33 @@ test("opens scope details and keeps actions usable on narrow screens @mobile", a
   await page.getByRole("button", { name: "Create agent" }).tap();
   const agentDialog = page.getByRole("dialog");
   await agentDialog.getByLabel("Name", { exact: true }).fill(longAgentName);
+  await agentDialog.getByRole("combobox", { name: "Scope", exact: true }).tap();
+  await page.getByRole("option", { name: "General", exact: true }).tap();
   await agentDialog.getByRole("button", { name: "Create agent" }).tap();
   await expect(
     page.getByRole("heading", { name: longAgentName, exact: true }),
   ).toBeVisible();
   await page.goto("/scopes");
   await page
-    .getByRole("navigation", { name: "Scope tree" })
-    .getByRole("link", { name: /Organization/ })
+    .getByRole("navigation", { name: "Scopes" })
+    .getByRole("link", { name: /^General/ })
     .click();
   await expect(
-    page.getByRole("heading", { name: "Organization", level: 1 }),
+    page.getByRole("heading", { name: "General", level: 1 }),
   ).toBeVisible();
   await expect(
     page
-      .getByRole("list", { name: "Agents in Organization", exact: true })
+      .getByRole("list", { name: "Agents in General", exact: true })
       .getByRole("link", { name: longAgentName, exact: true }),
   ).toBeVisible();
   await expect
     .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
     .toBeLessThanOrEqual(390);
-  await page.getByRole("button", { name: "Add scope", exact: true }).tap();
+  await page.getByRole("link", { name: "All scopes", exact: true }).click();
+  await page
+    .getByRole("navigation", { name: "Scopes" })
+    .getByRole("button", { name: "New", exact: true })
+    .tap();
   const name = `Mobile ${uniqueSuffix()}`;
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Name", { exact: true }).fill(name);
@@ -165,7 +169,5 @@ test("opens scope details and keeps actions usable on narrow screens @mobile", a
     .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
     .toBeLessThanOrEqual(390);
   await page.getByRole("link", { name: "All scopes", exact: true }).click();
-  await expect(
-    page.getByRole("navigation", { name: "Scope tree" }),
-  ).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "Scopes" })).toBeVisible();
 });

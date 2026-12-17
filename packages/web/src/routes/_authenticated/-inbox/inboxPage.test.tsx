@@ -96,14 +96,12 @@ describe("InboxPage", () => {
       scopes: [
         {
           id: ROOT,
-          parentId: null,
-          slug: "organization",
-          name: "Organization",
+          slug: "general",
+          name: "General",
           createdAt: new Date(0),
         },
         {
           id: TEAM,
-          parentId: ROOT,
           slug: "team",
           name: "Team",
           createdAt: new Date(0),
@@ -262,12 +260,12 @@ describe("InboxPage", () => {
     ).toHaveValue("Entered it.");
   });
 
-  it("narrows the list to a scope and the scopes below it", async () => {
-    renderInbox(["team"]);
+  it("narrows the list to the chosen scope only", async () => {
+    renderInbox(["general"]);
 
     expect(await screen.findByText("1 agent needs attention")).toBeVisible();
-    expect(screen.getByText("Merger")).toBeVisible();
-    expect(screen.queryByText("Lead")).toBeNull();
+    expect(screen.getByText("Lead")).toBeVisible();
+    expect(screen.queryByText("Merger")).toBeNull();
   });
 
   it("says when the scope in the link does not exist instead of showing everything", async () => {

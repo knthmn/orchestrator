@@ -34,22 +34,14 @@ vi.mock("@tanstack/react-router", () => ({
 const { DeleteScopeDialog } = await import("./DeleteScopeDialog");
 const { orpc } = await import("@/lib/orpc");
 
-const root: ScopeDto = {
-  id: "00000000-0000-4000-8000-000000000001",
-  parentId: null,
-  slug: "organization",
-  name: "Organization",
-  color: "gray",
-  instructions: "",
-  defaultAgentId: null,
-  createdAt: new Date(0),
-};
 const team: ScopeDto = {
-  ...root,
   id: "00000000-0000-4000-8000-000000000002",
-  parentId: root.id,
   slug: "team",
   name: "Team",
+  color: "gray",
+  instructions: "",
+  trustPolicy: "",
+  createdAt: new Date(0),
 };
 
 const contents = (overrides: Partial<ScopeContentsDto>): ScopeContentsDto => ({
@@ -62,11 +54,7 @@ const contents = (overrides: Partial<ScopeContentsDto>): ScopeContentsDto => ({
   ...overrides,
 });
 
-function renderDialog(
-  onDeleted = vi.fn(),
-  scopes = [root, team],
-  cached?: ScopeContentsDto[],
-) {
+function renderDialog(onDeleted = vi.fn(), cached?: ScopeContentsDto[]) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
@@ -80,7 +68,6 @@ function renderDialog(
       <ComponentTestingProvider>
         <DeleteScopeDialog
           scope={team}
-          scopes={scopes}
           onClose={vi.fn()}
           onDeleted={onDeleted}
         />
@@ -148,27 +135,11 @@ describe("DeleteScopeDialog", () => {
 
   it("keeps Delete disabled while cached counts refetch", () => {
     fake.client.scopes.contents.mockReturnValue(new Promise(() => undefined));
-    renderDialog(vi.fn(), [root, team], [contents({})]);
+    renderDialog(vi.fn(), [contents({})]);
 
     expect(screen.getByRole("status")).toHaveTextContent(
       "Checking what the scope holds",
     );
-    expect(screen.getByRole("button", { name: "Delete scope" })).toBeDisabled();
-  });
-
-  it("blocks Delete for a scope with scopes below, without its contents", async () => {
-    fake.client.scopes.contents.mockRejectedValue(new Error("down"));
-    const child: ScopeDto = {
-      ...team,
-      id: "00000000-0000-4000-8000-000000000003",
-      parentId: team.id,
-      slug: "child",
-      name: "Child",
-    };
-    renderDialog(vi.fn(), [root, team, child]);
-
-    const below = await screen.findByText("Scopes below");
-    expect(below.parentElement).toHaveTextContent("1");
     expect(screen.getByRole("button", { name: "Delete scope" })).toBeDisabled();
   });
 

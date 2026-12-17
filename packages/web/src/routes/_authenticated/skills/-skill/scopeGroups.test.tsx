@@ -29,18 +29,13 @@ vi.mock("@tanstack/react-router", () => ({
 
 const { ScopeGroups } = await import("./ScopeGroups");
 
-const scope = (
-  id: string,
-  parentId: string | null,
-  name: string,
-): ScopeDto => ({
+const scope = (id: string, name: string): ScopeDto => ({
   id,
-  parentId,
   slug: name.toLowerCase(),
   name,
   color: "gray",
   instructions: "",
-  defaultAgentId: null,
+  trustPolicy: "",
   createdAt: new Date(0),
 });
 
@@ -48,9 +43,9 @@ const ROOT = "00000000-0000-4000-8000-000000000001";
 const WEB = "00000000-0000-4000-8000-000000000002";
 const EMPTY = "00000000-0000-4000-8000-000000000003";
 const scopes = [
-  scope(ROOT, null, "Organization"),
-  scope(WEB, ROOT, "Web"),
-  scope(EMPTY, ROOT, "Empty"),
+  scope(ROOT, "General"),
+  scope(WEB, "Web"),
+  scope(EMPTY, "Empty"),
 ];
 
 const skill = (
@@ -73,15 +68,15 @@ const skill = (
 });
 
 describe("ScopeGroups", () => {
-  it("groups skills per scope in tree order and marks overrides", () => {
+  it("groups skills per scope by name and skips empty scopes", () => {
     const [root, web] = scopes as [ScopeDto, ScopeDto];
     render(
       <ComponentTestingProvider>
         <ScopeGroups
           scopes={scopes}
           skills={[
-            skill("00000000-0000-4000-8000-0000000000d1", root, "deploy"),
-            skill("00000000-0000-4000-8000-0000000000d2", web, "deploy"),
+            skill("00000000-0000-4000-8000-0000000000d1", web, "deploy"),
+            skill("00000000-0000-4000-8000-0000000000d2", root, "deploy"),
             skill("00000000-0000-4000-8000-0000000000d3", web, "lint"),
           ]}
         />
@@ -90,7 +85,7 @@ describe("ScopeGroups", () => {
 
     const headings = screen.getAllByRole("heading", { level: 2 });
     expect(headings.map((heading) => heading.textContent)).toEqual([
-      "Organization1",
+      "General1",
       "Web2",
     ]);
     const webGroup = within(headings[1]?.closest("section") as HTMLElement);
@@ -98,13 +93,6 @@ describe("ScopeGroups", () => {
       "href",
       "/skills/web/deploy",
     );
-    expect(webGroup.getByText(/Overrides/)).toBeVisible();
-    const rootGroup = within(headings[0]?.closest("section") as HTMLElement);
-    expect(rootGroup.queryByText(/^Overrides/)).toBeNull();
-    expect(rootGroup.getByText("Overridden in")).toBeVisible();
-    expect(rootGroup.getByRole("link", { name: "Web" })).toHaveAttribute(
-      "href",
-      "/scopes/web",
-    );
+    expect(screen.queryByText(/Overrid/)).toBeNull();
   });
 });

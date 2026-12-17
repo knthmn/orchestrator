@@ -39,12 +39,17 @@ test("creates a secret, sets a value that is never shown, and deletes it", async
 
   await page.getByRole("button", { name: "New secret" }).click();
   const create = page.getByRole("dialog");
+  await chooseOption(
+    page,
+    create.getByRole("combobox", { name: "Scope", exact: true }),
+    "General",
+  );
   await create.getByLabel("Key").fill(key);
   await create.getByLabel("Description").fill("A test token");
   await chooseOption(
     page,
     create.getByRole("combobox", { name: "Agents that can use it" }),
-    "Lead, Team lead, Organization",
+    "Lead, Team lead, General",
   );
   await page.keyboard.press("Escape");
   await create.getByRole("button", { name: "Create secret" }).click();

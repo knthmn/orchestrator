@@ -22,7 +22,6 @@ const fake = vi.hoisted(() => ({
   client: {
     integrations: {
       create: vi.fn(),
-      previewAccess: vi.fn(),
       update: vi.fn(),
       delete: vi.fn(),
       list: vi.fn(),
@@ -64,45 +63,21 @@ beforeEach(() => {
     ...Object.values(fake.client.oauth),
   ])
     mock.mockReset();
-  fake.client.integrations.previewAccess.mockResolvedValue({
-    revision: "review",
-    gainedScopeIds: [],
-    lostScopeIds: [],
-    commandGainedScopeIds: [],
-    commandLostScopeIds: [],
-    commandRetainedScopeIds: [],
-    shadowedScopeIds: [],
-    blockedScopeIds: [],
-    displacedAccess: [],
-    agents: [],
-  });
 });
 
 const ROOT_ID = "00000000-0000-4000-8000-000000000001";
 const TEAM_ID = "00000000-0000-4000-8000-000000000002";
 
 const scopes: ScopeDto[] = [
-  {
-    id: ROOT_ID,
-    parentId: null,
-    slug: "organization",
-    name: "Organization",
-    color: "gray",
-    instructions: "",
-    defaultAgentId: null,
-    createdAt: new Date(),
-  },
-  {
-    id: TEAM_ID,
-    parentId: ROOT_ID,
-    slug: "team",
-    name: "Team",
-    color: "gray",
-    instructions: "",
-    defaultAgentId: null,
-    createdAt: new Date(),
-  },
-];
+  { id: ROOT_ID, slug: "general", name: "General" },
+  { id: TEAM_ID, slug: "team", name: "Team" },
+].map((scope) => ({
+  ...scope,
+  color: "gray",
+  instructions: "",
+  trustPolicy: "",
+  createdAt: new Date(),
+}));
 
 const kinds: IntegrationKindDto[] = [
   {
@@ -183,7 +158,7 @@ describe("IntegrationDialog", () => {
     ).toBeVisible();
   });
 
-  it("links an OAuth account by starting sign-in with the chosen app, scope and reach", async () => {
+  it("links an OAuth account by starting sign-in with the chosen app and scope", async () => {
     const user = userEvent.setup();
     const assign = vi.fn();
     vi.stubGlobal("location", { href: window.location.href, assign });
@@ -228,11 +203,6 @@ describe("IntegrationDialog", () => {
       "Fake Provider",
     );
     expect(screen.queryByLabelText("Personal access token")).toBeNull();
-    await chooseOption(
-      user,
-      screen.getByLabelText("Native tools available in"),
-      "Include child scopes",
-    );
     const submit = screen.getByRole("button", { name: "Continue to sign in" });
     await waitFor(() => {
       expect(submit).toBeEnabled();
@@ -246,8 +216,6 @@ describe("IntegrationDialog", () => {
     expect(fake.client.oauth.startLink.mock.calls[0]?.[0]).toEqual({
       appId: "00000000-0000-4000-8000-0000000000a1",
       scopeId: TEAM_ID,
-      includeDescendants: true,
-      expectedAccessRevision: "review",
     });
     vi.unstubAllGlobals();
   });
@@ -268,10 +236,7 @@ describe("IntegrationDialog", () => {
       screen.getByText("Native tools do not grant gh or Git command access."),
     ).toBeVisible();
   });
-  it.each([
-    { commandGrants: [] },
-    { commandGrants: [{ scopeId: ROOT_ID, includeDescendants: false }] },
-  ])(
+  it.each([{ commandGrants: [] }, { commandGrants: [{ scopeId: ROOT_ID }] }])(
     "discloses the PAT exposure before saving even when the open editor has no command grants (%j)",
     async ({ commandGrants }) => {
       const user = userEvent.setup();
@@ -305,66 +270,6 @@ describe("IntegrationDialog", () => {
       expect(warning).not.toHaveTextContent("short-lived");
     },
   );
-  it("requires review of a new local shadow even when its descendants lose their former connection", async () => {
-    const user = userEvent.setup();
-    let finish: (() => void) | undefined;
-    fake.client.integrations.previewAccess.mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          finish = () => {
-            resolve({
-              revision: "shadow-review",
-              gainedScopeIds: [ROOT_ID],
-              lostScopeIds: [],
-              commandGainedScopeIds: [],
-              commandLostScopeIds: [],
-              commandRetainedScopeIds: [],
-              shadowedScopeIds: [],
-              blockedScopeIds: [],
-              agents: [],
-              displacedAccess: [
-                {
-                  scopeId: ROOT_ID,
-                  agentId: null,
-                  agentName: null,
-                  previous: { id: "old", name: "Former", command: true },
-                  replacement: { name: "proposed", command: false },
-                },
-                {
-                  scopeId: TEAM_ID,
-                  agentId: null,
-                  agentName: null,
-                  previous: { id: "old", name: "Former", command: true },
-                  replacement: null,
-                },
-              ],
-            });
-          };
-        }),
-    );
-    renderWithProviders(
-      <IntegrationDialog
-        kinds={kinds}
-        scopes={scopes}
-        onSaved={vi.fn()}
-        onClose={vi.fn()}
-      />,
-    );
-    await user.type(screen.getByLabelText("Connection name"), "Release");
-    const submit = screen.getByRole("button", { name: "Create integration" });
-    expect(submit).toBeDisabled();
-    expect(fake.client.integrations.create).not.toHaveBeenCalled();
-    finish?.();
-    expect(
-      await screen.findByText(/Switches to Release without command access/),
-    ).toBeVisible();
-    expect(
-      screen.getByText(
-        /Previously used Former with command access.*No replacement/,
-      ),
-    ).toBeVisible();
-    expect(submit).toBeEnabled();
-  });
   it("validates GitHub App fields together, preserves a pasted multiline private key, and keeps credentials out of mutation variables", async () => {
     const user = userEvent.setup();
     const queryClient = new QueryClient();
@@ -401,9 +306,7 @@ describe("IntegrationDialog", () => {
       expect(onSaved).toHaveBeenCalledWith("Release engineering");
     });
     expect(fake.client.integrations.create.mock.calls[0]?.[0]).toEqual({
-      expectedAccessRevision: "review",
       commandGrants: [],
-      includeDescendants: false,
       kind: "github",
       scopeId: TEAM_ID,
       name: "Release engineering",
@@ -471,9 +374,7 @@ describe("IntegrationDialog", () => {
     await user.click(create);
     await waitFor(() => {
       expect(fake.client.integrations.create.mock.calls[1]?.[0]).toEqual({
-        expectedAccessRevision: "review",
         commandGrants: [],
-        includeDescendants: false,
         kind: "notion",
         scopeId: ROOT_ID,
         name: "Mirror",

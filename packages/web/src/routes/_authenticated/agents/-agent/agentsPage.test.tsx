@@ -1,6 +1,6 @@
 import { createTanstackQueryUtils } from "@orpc/tanstack-query";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ComponentProps, ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -209,22 +209,20 @@ describe("AgentsPage", () => {
       scopes: [
         {
           id: ROOT,
-          parentId: null,
-          slug: "organization",
-          name: "Organization",
+          slug: "general",
+          name: "General",
           color: "gray",
           instructions: "",
-          defaultAgentId: null,
+          trustPolicy: "",
           createdAt: new Date(0),
         },
         {
           id: TEAM,
-          parentId: ROOT,
           slug: "team",
           name: "Team",
           color: "gray",
           instructions: "",
-          defaultAgentId: null,
+          trustPolicy: "",
           createdAt: new Date(0),
         },
       ],
@@ -238,8 +236,8 @@ describe("AgentsPage", () => {
     }, WAIT_MS);
     const [first, second, third] = await rows();
     expect(await rows()).toHaveLength(3);
-    expect(first).toHaveTextContent("OrganizationManager");
-    expect(within(first as HTMLElement).getByText("Organization")).toHaveClass(
+    expect(first).toHaveTextContent("GeneralManager");
+    expect(within(first as HTMLElement).getByText("General")).toHaveClass(
       "truncate",
     );
     expect(first).toHaveTextContent("Large");
@@ -287,7 +285,13 @@ describe("AgentsPage", () => {
     expect(row.getByText("project:atlas, team:web")).toBeInTheDocument();
   });
 
-  it("filters to a scope and the scopes below it", async () => {
+  it("filters to the chosen scope only", async () => {
+    renderPage({ scope: ["general"] });
+    await vi.waitFor(async () => {
+      expect(await rows()).toHaveLength(1);
+    }, WAIT_MS);
+    expect((await rows())[0]?.cells[0]?.textContent).toContain("Lead");
+    cleanup();
     renderPage({ scope: ["team"] });
     await vi.waitFor(async () => {
       expect(await rows()).toHaveLength(2);

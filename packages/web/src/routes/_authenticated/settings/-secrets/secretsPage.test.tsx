@@ -1,4 +1,3 @@
-import { ORPCError } from "@orpc/client";
 import { createTanstackQueryUtils } from "@orpc/tanstack-query";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render, screen } from "@testing-library/react";
@@ -6,7 +5,7 @@ import userEvent from "@testing-library/user-event";
 import type { ComponentType, ReactNode } from "react";
 import { beforeEach, expect, it, vi } from "vite-plus/test";
 
-import { chooseOption, ComponentTestingProvider } from "@/components/testUtils";
+import { ComponentTestingProvider } from "@/components/testUtils";
 import type { ScopeDto } from "@/definitions/scope.defn";
 import type { SecretDto } from "@/definitions/secret.defn";
 
@@ -14,7 +13,7 @@ const fake = vi.hoisted(() => ({
   search: {} as { q?: string; page?: number; sort?: string; dir?: string },
   navigate: vi.fn(),
   client: {
-    secrets: { list: vi.fn(), previewReach: vi.fn(), update: vi.fn() },
+    secrets: { list: vi.fn(), update: vi.fn() },
     agents: { list: vi.fn() },
     scopes: { list: vi.fn() },
     triggers: { list: vi.fn() },
@@ -37,12 +36,11 @@ const { orpc } = await import("@/lib/orpc");
 const SecretsPage = Route.options.component as ComponentType;
 const scope: ScopeDto = {
   id: "00000000-0000-4000-8000-000000000001",
-  parentId: null,
-  slug: "organization",
-  name: "Organization",
+  slug: "general",
+  name: "General",
   color: "gray",
   instructions: "",
-  defaultAgentId: null,
+  trustPolicy: "",
   createdAt: new Date(),
 };
 const secret: SecretDto = {
@@ -50,9 +48,6 @@ const secret: SecretDto = {
   scopeId: scope.id,
   key: "repo-read",
   description: "Repository review access",
-  includeChildScopes: true,
-  reachChangedAt: null,
-  reachChangedBy: null,
   valueSetAt: null,
   agentIds: [],
   grants: [],
@@ -149,114 +144,17 @@ it("uses URL sort and pagination for the raw inventory", async () => {
   });
 });
 
-it("requires a current recipient preview before applying eligibility", async () => {
+it("offers the secret actions without grant eligibility", async () => {
   const user = userEvent.setup();
-  const child = {
-    ...scope,
-    id: "build",
-    slug: "build",
-    name: "Build",
-    parentId: scope.id,
-  };
-  const docs = { ...child, id: "docs", slug: "docs", name: "Docs" };
-  fake.client.scopes.list.mockResolvedValue({ scopes: [scope, child, docs] });
-  fake.client.agents.list.mockResolvedValue({
-    agents: [
-      { id: "publisher", name: "Build publisher", scopeId: child.id },
-      { id: "editor", name: "Release editor", scopeId: scope.id },
-    ],
-  });
-  fake.client.secrets.list.mockResolvedValue({
-    secrets: [
-      {
-        ...secret,
-        agentIds: ["publisher", "editor"],
-        grants: [
-          {
-            id: "passed",
-            agentId: "editor",
-            delegated: true,
-            grantedByAgentId: "publisher",
-          },
-          {
-            id: "independent",
-            agentId: "editor",
-            delegated: false,
-            grantedByAgentId: null,
-          },
-        ],
-      },
-    ],
-  });
-  const preview = {
-    previewToken: "first-preview",
-    eligibleScopeIds: [scope.id],
-    gainedScopeIds: [],
-    lostScopeIds: [child.id, docs.id],
-    shadowedScopeIds: [docs.id],
-    lostAgentIds: ["publisher"],
-    retainedAgentIds: ["editor"],
-    gainedAgentIds: [],
-    lostTriggers: [{ id: "publish", name: "Publish docs", scopeId: docs.id }],
-    retainedTriggers: [],
-  };
-  fake.client.secrets.previewReach.mockReset().mockResolvedValue(preview);
-  fake.client.secrets.update
-    .mockReset()
-    .mockRejectedValueOnce(
-      new ORPCError("STALE_PREVIEW", { defined: true, status: 409 }),
-    )
-    .mockResolvedValue(secret);
   show();
   (
     await screen.findByRole("button", { name: "Actions for repo-read" })
   ).focus();
   await user.keyboard("{Enter}");
-  await user.click(
-    await screen.findByRole("menuitem", { name: "Edit grant eligibility" }),
-  );
   expect(
-    screen.getByRole("button", { name: "Save eligibility" }),
-  ).toBeDisabled();
-  await chooseOption(
-    user,
-    screen.getByLabelText("Allow grants in"),
-    "This scope only",
-  );
-  const confirm = await screen.findByRole("button", {
-    name: "Remove 2 grants",
-  });
-  expect(await screen.findByText("Build publisher")).toBeVisible();
-  expect(screen.getByText("Trigger in Docs: Grant removed")).toBeVisible();
-  expect(
-    screen.getByText(
-      "Agent in Organization: Keeps an independent grant; a passed-on grant is removed",
-    ),
+    await screen.findByRole("menuitem", { name: "Move to scope" }),
   ).toBeVisible();
   expect(
-    screen.getByText("Scopes shadowed by a nearer secret with this key"),
-  ).toBeVisible();
-  expect(
-    screen.getByText(
-      "Allowing child scopes again will not restore removed grants.",
-    ),
-  ).toBeVisible();
-  expect(fake.client.secrets.update).not.toHaveBeenCalled();
-  await user.click(confirm);
-  expect(await screen.findByRole("alert")).toHaveTextContent("Access changed");
-  expect(confirm).toBeDisabled();
-  fake.client.secrets.previewReach.mockResolvedValue({
-    ...preview,
-    lostTriggers: [],
-    previewToken: "updated-preview",
-  });
-  await user.click(screen.getByRole("button", { name: "Retry" }));
-  const updated = await screen.findByRole("button", { name: "Remove 1 grant" });
-  expect(fake.client.secrets.update).toHaveBeenCalledTimes(1);
-  await user.click(updated);
-  expect(fake.client.secrets.update.mock.calls[1]?.[0]).toEqual({
-    secretId: secret.id,
-    includeChildScopes: false,
-    previewToken: "updated-preview",
-  });
+    screen.queryByRole("menuitem", { name: /eligibility/ }),
+  ).not.toBeInTheDocument();
 });
