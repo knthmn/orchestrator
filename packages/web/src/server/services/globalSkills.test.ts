@@ -1,0 +1,277 @@
+import { randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { constants } from "node:os";
+import { join } from "node:path";
+
+import * as gondolin from "@earendil-works/gondolin";
+import { beforeAll, describe, expect, it } from "vite-plus/test";
+
+import { agentTable } from "@/server/database/agent.schema";
+import { userTable } from "@/server/database/auth.schema";
+import { writtenPaths } from "@/server/machines/gondolinDriver";
+import { createOverlayProvider } from "@/server/machines/overlayProvider";
+import { isOverlayMount } from "@/server/machines/Runner";
+import type { TestLocalRunner } from "@/server/machines/testLocalRunner";
+import { useTestDependencies } from "@/server/testUtils";
+
+const skillMd = (name: string, description = "Cut a release.") =>
+  `---\nname: ${name}\ndescription: ${description}\n---\n\n1. Run it.\n`;
+
+describe("global skills", () => {
+  const { getContainer } = useTestDependencies();
+  const userId = randomUUID();
+  const person = { kind: "person" as const, id: userId, name: "Ann" };
+  let releaseId = "";
+  let webId = "";
+  let billingId = "";
+
+  const skills = () => getContainer().cradle.skills;
+  const mount = () => {
+    const runner = getContainer().cradle.runner as TestLocalRunner;
+    const shared = runner.sharedMounts.get("/skills");
+    if (shared === undefined || !isOverlayMount(shared)) {
+      throw new Error("/skills is not mounted");
+    }
+    return shared;
+  };
+  const insertAgent = async (scopeId: string) => {
+    const id = randomUUID();
+    await getContainer()
+      .cradle.database.insert(agentTable)
+      .values({
+        id,
+        name: `Agent ${id.slice(0, 8)}`,
+        address: id.replaceAll("-", "").slice(0, 8),
+        role: "",
+        instructions: "",
+        deskSessionId: randomUUID(),
+        poolId: await getContainer().cradle.modelPools.defaultPoolId(),
+        scopeId,
+      });
+    return id;
+  };
+  const provider = (agentId: string) =>
+    createOverlayProvider(
+      gondolin,
+      {
+        layers: () => mount().layers(agentId),
+        onWrite: (layerId, path) => {
+          mount().onWrite(agentId, layerId, path);
+        },
+      },
+      writtenPaths,
+    );
+  const create = async (scopeId: string, name: string) =>
+    (
+      await skills().create(
+        { scopeId, name, description: "Cut a release." },
+        userId,
+      )
+    )._unsafeUnwrap();
+  const slug = async (scopeId: string) =>
+    (await getContainer().cradle.scopes.get(scopeId))._unsafeUnwrap().slug;
+
+  beforeAll(async () => {
+    await getContainer().cradle.database.insert(userTable).values({
+      id: userId,
+      name: "Ann",
+      email: "ann@example.com",
+      emailVerified: true,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+    const { scopes } = getContainer().cradle;
+    const scope = async (name: string) =>
+      (await scopes.create({ name }, person))._unsafeUnwrap().id;
+    releaseId = await scope("Release");
+    webId = await scope("Web");
+    billingId = await scope("Billing");
+    await skills().start();
+  });
+
+  it("shows an enabled global skill read-only and keeps other skills of its scope hidden", async () => {
+    const release = await slug(releaseId);
+    const checklist = await create(releaseId, "checklist");
+    await create(releaseId, "private-notes");
+    const agentId = await insertAgent(webId);
+    await mount().prepare(agentId);
+
+    expect(
+      (
+        await skills().enable(checklist.id, webId, { userId })
+      )._unsafeUnwrapErr(),
+    ).toEqual({ type: "SKILL_NOT_PUBLISHED" });
+    await skills().publish({ scope: release, name: "checklist" }, userId);
+    (await skills().enable(checklist.id, webId, { userId }))._unsafeUnwrap();
+
+    const fs = provider(agentId);
+    expect(await fs.readdir("/")).toEqual(["checklist"]);
+    const read = await fs.open("/checklist/SKILL.md", "r");
+    expect(String(await read.readFile({ encoding: "utf8" }))).toContain(
+      "name: checklist",
+    );
+    await read.close();
+    await expect(fs.open("/checklist/SKILL.md", "w")).rejects.toMatchObject({
+      errno: constants.errno.EROFS,
+    });
+    await expect(fs.mkdir("/private-notes")).resolves.toBeUndefined();
+    await expect(fs.mkdir("/checklist/x")).rejects.toMatchObject({
+      errno: constants.errno.EROFS,
+    });
+
+    const visible = await skills().visibleFor(webId);
+    expect(
+      visible.map((skill) => [skill.name, skill.scope.slug, skill.enabled]),
+    ).toEqual([["checklist", release, true]]);
+    const [listed] = (await skills().list()).filter(
+      (skill) => skill.id === checklist.id,
+    );
+    expect(listed?.usedBy.map((used) => used.scope.id)).toEqual([webId]);
+    expect(listed?.usedBy[0]?.enabledBy).toEqual({
+      type: "user",
+      id: userId,
+      name: "Ann",
+    });
+  });
+
+  it("lets the owner scope's agents edit a published skill", async () => {
+    const release = await slug(releaseId);
+    const skill = await create(releaseId, "owner-edit");
+    await skills().publish({ scope: release, name: "owner-edit" }, userId);
+    const agentId = await insertAgent(releaseId);
+    await mount().prepare(agentId);
+
+    const fs = provider(agentId);
+    const handle = await fs.open("/owner-edit/SKILL.md", "w");
+    await handle.writeFile(skillMd("owner-edit", "New."));
+    await handle.close();
+    await skills().flush();
+
+    const updated = (await skills().getById(skill.id))._unsafeUnwrap();
+    expect(updated.description).toBe("New.");
+    expect(updated.publishedAt).not.toBeNull();
+  });
+
+  it("refuses enabling in the owner scope and when the name is taken", async () => {
+    const release = await slug(releaseId);
+    const web = await slug(webId);
+    const deploy = await create(releaseId, "deploy");
+    await skills().publish({ scope: release, name: "deploy" }, userId);
+    await create(webId, "deploy");
+
+    expect(
+      (
+        await skills().enable(deploy.id, releaseId, { userId })
+      )._unsafeUnwrapErr(),
+    ).toEqual({ type: "SKILL_OWN_SCOPE" });
+    expect(
+      (await skills().enable(deploy.id, webId, { userId }))._unsafeUnwrapErr(),
+    ).toEqual({
+      type: "SKILL_NAME_TAKEN",
+      data: { scope: web, name: "deploy" },
+    });
+
+    const other = await create(billingId, "deploy");
+    await skills().publish(
+      { scope: await slug(billingId), name: "deploy" },
+      userId,
+    );
+    const thirdId = (
+      await getContainer().cradle.scopes.create({ name: "Third" }, person)
+    )._unsafeUnwrap().id;
+    (await skills().enable(deploy.id, thirdId, { userId }))._unsafeUnwrap();
+    expect(
+      (await skills().enable(other.id, thirdId, { userId }))._unsafeUnwrapErr(),
+    ).toEqual({
+      type: "SKILL_NAME_TAKEN",
+      data: { scope: release, name: "deploy" },
+    });
+    expect(
+      (
+        await skills().create(
+          { scopeId: thirdId, name: "deploy", description: "Mine." },
+          userId,
+        )
+      )._unsafeUnwrapErr(),
+    ).toEqual({
+      type: "SKILL_NAME_TAKEN",
+      data: { scope: release, name: "deploy" },
+    });
+  });
+
+  it("drops every enablement on unpublish and restores none on publish", async () => {
+    const release = await slug(releaseId);
+    const ref = { scope: release, name: "rollback" };
+    const skill = await create(releaseId, "rollback");
+    await skills().publish(ref, userId);
+    (await skills().enable(skill.id, webId, { userId }))._unsafeUnwrap();
+    (await skills().enable(skill.id, billingId, { userId }))._unsafeUnwrap();
+    const agentId = await insertAgent(webId);
+    await mount().prepare(agentId);
+    expect(await provider(agentId).readdir("/")).toContain("rollback");
+
+    await skills().unpublish(ref);
+    expect(await provider(agentId).readdir("/")).not.toContain("rollback");
+    await skills().publish(ref, userId);
+
+    const again = (await skills().getById(skill.id))._unsafeUnwrap();
+    expect(again.usedBy).toEqual([]);
+    expect(
+      (await skills().visibleFor(webId)).some(
+        (visible) => visible.id === skill.id,
+      ),
+    ).toBe(false);
+  });
+
+  it("keeps enablements on move, except the new owner's own", async () => {
+    const release = await slug(releaseId);
+    const skill = await create(releaseId, "handover");
+    await skills().publish({ scope: release, name: "handover" }, userId);
+    (await skills().enable(skill.id, webId, { userId }))._unsafeUnwrap();
+    (await skills().enable(skill.id, billingId, { userId }))._unsafeUnwrap();
+
+    const moved = (
+      await skills().move({ scope: release, name: "handover" }, webId)
+    )._unsafeUnwrap();
+
+    expect(moved.scope.id).toBe(webId);
+    expect(moved.usedBy.map((used) => used.scope.id)).toEqual([billingId]);
+    expect(moved.publishedAt).not.toBeNull();
+  });
+
+  it("removes a deleted global skill from every scope that used it", async () => {
+    const release = await slug(releaseId);
+    const ref = { scope: release, name: "gone" };
+    const skill = await create(releaseId, "gone");
+    await skills().publish(ref, userId);
+    (await skills().enable(skill.id, webId, { userId }))._unsafeUnwrap();
+    const agentId = await insertAgent(webId);
+    await mount().prepare(agentId);
+
+    (await skills().delete(ref))._unsafeUnwrap();
+
+    expect(await provider(agentId).readdir("/")).not.toContain("gone");
+    expect(existsSync(join(skills().scopeDir(releaseId), "gone"))).toBe(false);
+  });
+
+  it("lists global skills by query and disables them", async () => {
+    const release = await slug(releaseId);
+    const dir = join(skills().scopeDir(releaseId), "audit-trail");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      join(dir, "SKILL.md"),
+      skillMd("audit-trail", "Record who changed what."),
+    );
+    await skills().saveFromDisk(releaseId, "audit-trail", null);
+    await skills().publish({ scope: release, name: "audit-trail" }, userId);
+
+    const found = await skills().listGlobal("who changed");
+    expect(found.map((skill) => skill.name)).toEqual(["audit-trail"]);
+    const id = found[0]?.id ?? "";
+    (await skills().enable(id, webId, { userId }))._unsafeUnwrap();
+    (await skills().disable(id, webId))._unsafeUnwrap();
+    expect((await skills().disable(id, webId))._unsafeUnwrapErr()).toEqual({
+      type: "SKILL_NOT_FOUND",
+    });
+  });
+});
