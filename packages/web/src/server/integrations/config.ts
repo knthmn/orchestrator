@@ -7,6 +7,7 @@ import {
   type ConfigProblem,
 } from "@/definitions/integration.defn";
 import { HandlerError } from "@/server/triggers/handlerSandbox";
+import { checkHost } from "@/server/triggers/hosts";
 
 import type { IntegrationKind } from "./kinds";
 
@@ -173,4 +174,59 @@ export function configValues(config: StoredConfig): ConfigRows {
       rows.map((row) => row.values),
     ]),
   );
+}
+
+export function settingHost(
+  kind: IntegrationKind,
+  rows: ConfigRows,
+): Result<string | undefined, ConfigProblem> {
+  const setting = kind.hostSetting;
+  if (setting === undefined) return ok(undefined);
+  const value = rows[setting.field]?.[0]?.[setting.column];
+  if (value === undefined) return ok(undefined);
+  const problem = {
+    message: "Enter an https URL with a public host name.",
+    field: setting.field,
+    row: 0,
+    column: setting.column,
+  };
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return err(problem);
+  }
+  const host = checkHost(url.hostname);
+  if (
+    url.protocol !== "https:" ||
+    host === undefined ||
+    url.username !== "" ||
+    url.password !== ""
+  )
+    return err(problem);
+  return ok(host);
+}
+
+export function settingOrigin(
+  kind: IntegrationKind,
+  rows: ConfigRows,
+): string | undefined {
+  const setting = kind.hostSetting;
+  const value =
+    setting === undefined
+      ? undefined
+      : rows[setting.field]?.[0]?.[setting.column];
+  return value !== undefined && settingHost(kind, rows).isOk()
+    ? new URL(value).origin
+    : undefined;
+}
+
+export function connectionHosts(
+  kind: IntegrationKind,
+  rows: ConfigRows,
+): string[] {
+  const host = settingHost(kind, rows);
+  return host.isOk() && host.value !== undefined
+    ? [...kind.allowedHosts, host.value]
+    : kind.allowedHosts;
 }

@@ -987,4 +987,81 @@ describe("integration commands", () => {
       await endpoint.close();
     }
   });
+
+  it("sends Plane command requests from the server to the connection's instance only under a grant", async () => {
+    const cradle = processCradle();
+    const agent = await rootDefaultAgent(cradle);
+    const connectionId = randomUUID();
+    await cradle.database.insert(integrationTable).values({
+      id: connectionId,
+      name: "Plane fixture",
+      scopeId: agent.scopeId,
+      kind: "plane",
+      authMode: "token",
+      credentialCiphertext: cradle.secretCipher.encrypt(
+        token,
+        integrationCredentialContext(connectionId),
+      ),
+      config: {
+        workspace: [
+          {
+            values: { url: "https://plane.example.com", slug: "acme" },
+            labels: { url: "https://plane.example.com", slug: "acme" },
+          },
+        ],
+      },
+    });
+    const requests: { url: string; method: string; key: string | null }[] = [];
+    cradle.integrations.fetch = vi.fn(
+      (input: string | URL | Request, init?: RequestInit) => {
+        requests.push({
+          url: input instanceof Request ? input.url : input.toString(),
+          method: init?.method ?? "GET",
+          key: new Headers(init?.headers).get("x-api-key"),
+        });
+        return Promise.resolve(Response.json({ token, id: "me" }));
+      },
+    );
+    const run = (args: string[]) =>
+      runIntegrationCommand(
+        cradle,
+        agent.id,
+        "plane",
+        { connectionId, args },
+        undefined,
+        context,
+      );
+    expect((await run(["api", "v1/users/me/"])).isErr()).toBe(true);
+    await cradle.database
+      .insert(integrationCommandGrantTable)
+      .values({ integrationId: connectionId, scopeId: agent.scopeId });
+    for (const args of [
+      ["api", "v2/users/me/"],
+      ["api", "v1/../admin/"],
+      ["api", "https://evil.example/api/v1/x/"],
+      ["api", "v1/users/me/", "-d", "[1]"],
+      ["pages", "get", "x"],
+    ])
+      expect((await run(args)).isErr()).toBe(true);
+    expect(requests).toEqual([]);
+    const output = (
+      await run([
+        "api",
+        "v1/workspaces/acme/projects/",
+        "-X",
+        "POST",
+        "-d",
+        '{"name":"Web"}',
+      ])
+    )._unsafeUnwrap();
+    expect(requests).toEqual([
+      {
+        url: "https://plane.example.com/api/v1/workspaces/acme/projects/",
+        method: "POST",
+        key: token,
+      },
+    ]);
+    expect(output).toContain('"status": 200');
+    expect(output).not.toContain(token);
+  });
 });

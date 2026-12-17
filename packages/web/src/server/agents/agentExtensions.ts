@@ -889,6 +889,7 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
       "github_git",
       "notion_command",
       "oauth_command",
+      "plane_command",
     ],
     pools: () => ({
       find: async (name) => (await deps.modelPools.findByName(name))?.id,

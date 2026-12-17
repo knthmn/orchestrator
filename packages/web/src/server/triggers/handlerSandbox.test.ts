@@ -456,6 +456,7 @@ describe("runHandler for webhooks", () => {
 describe("callTool", () => {
   const context = {
     credential: "token",
+    config: {},
     sender: { name: "Dev" },
   };
 

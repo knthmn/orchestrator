@@ -8,7 +8,6 @@ export const INTEGRATION_EVENTS_MAX = 100;
 export const INTEGRATION_ANCESTORS_MAX = 20;
 export const CONFIG_VALUE_MAX_LENGTH = INTEGRATION_FIELD_MAX_LENGTH;
 export const CONFIG_ROWS_MAX = 50;
-
 const Field = z.string().trim().min(1).max(INTEGRATION_FIELD_MAX_LENGTH);
 
 export const ExternalUser = z.object({
@@ -305,4 +304,5 @@ export const COMMAND_KINDS: ReadonlySet<string> = new Set([
   "notion",
   "oauth",
   "gitlab",
+  "plane",
 ]);

@@ -164,6 +164,8 @@ function ConnectionPage() {
             <Trans>Notion internal connection</Trans>
           ) : integration.kind === "gitlab" ? (
             <Trans>GitLab access token</Trans>
+          ) : integration.kind === "plane" ? (
+            <Trans>Plane personal access token</Trans>
           ) : (
             integration.kindName
           )}

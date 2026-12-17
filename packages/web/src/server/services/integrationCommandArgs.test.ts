@@ -14,12 +14,11 @@ describe("integration client arguments", () => {
     ];
     for (const client of ["git", "gh"] as const) {
       expect(
-        commandInvocation(client, { repository, cwd: "/work/example", args })
-          ?.argv,
-      ).toEqual([`/usr/bin/${client}`, ...args]);
+        commandInvocation(client, { repository, cwd: "/work/example", args }),
+      ).toMatchObject({ argv: [`/usr/bin/${client}`, ...args] });
       expect(
-        commandInvocation(client, { repository, cwd: "/work", args: [] })?.argv,
-      ).toEqual([`/usr/bin/${client}`]);
+        commandInvocation(client, { repository, cwd: "/work", args: [] }),
+      ).toMatchObject({ argv: [`/usr/bin/${client}`] });
       expect(
         commandInvocation(client, { repository, args, cwd: "relative" }),
       ).toBeUndefined();
@@ -69,10 +68,9 @@ describe("integration client arguments", () => {
       "--data",
       '{"query":"a page"}',
     ];
-    expect(commandInvocation("notion", { args })?.argv).toEqual([
-      "/usr/local/bin/ntn",
-      ...args,
-    ]);
+    expect(commandInvocation("notion", { args })).toMatchObject({
+      argv: ["/usr/local/bin/ntn", ...args],
+    });
     for (const invalid of [
       ["login"],
       ["api", "//example.com"],
@@ -84,10 +82,9 @@ describe("integration client arguments", () => {
   });
   it("runs glab and GitLab Git with literal arguments, an optional project and an absolute cwd", () => {
     const args = ["mr", "list", "$(fixture)"];
-    expect(commandInvocation("glab", { args })?.argv).toEqual([
-      "/usr/bin/glab",
-      ...args,
-    ]);
+    expect(commandInvocation("glab", { args })).toMatchObject({
+      argv: ["/usr/bin/glab", ...args],
+    });
     expect(
       commandInvocation("glab", { args, repository: "acme/sub/widgets" }),
     ).toMatchObject({ operation: "glab", project: "acme/sub/widgets" });
@@ -117,5 +114,52 @@ describe("integration client arguments", () => {
         permission: "admin",
       } as Parameters<typeof commandInvocation>[1]),
     ).toBeUndefined();
+  });
+
+  it("turns Plane API arguments into a request on the connection's instance", () => {
+    expect(
+      commandInvocation("plane", {
+        args: ["api", "/v1/workspaces/acme/projects/?per_page=5"],
+      }),
+    ).toEqual({
+      operation: "request",
+      method: "GET",
+      path: "v1/workspaces/acme/projects/?per_page=5",
+      body: undefined,
+    });
+    expect(
+      commandInvocation("plane", {
+        args: [
+          "api",
+          "v1/workspaces/acme/projects/p/issues/",
+          "-d",
+          '{"name":"x"}',
+        ],
+      }),
+    ).toMatchObject({ method: "POST", body: { name: "x" } });
+    expect(
+      commandInvocation("plane", {
+        args: [
+          "api",
+          "v1/workspaces/acme/projects/p/",
+          "-X",
+          "PATCH",
+          "-d",
+          "{}",
+        ],
+      }),
+    ).toMatchObject({ method: "PATCH", body: {} });
+    for (const invalid of [
+      ["login"],
+      ["api", "//example.com"],
+      ["api", "https://example.com/api/v1/users/me/"],
+      ["api", "v1/workspaces/../users/"],
+      ["api", "v2/workspaces/"],
+      ["api", "v1/users/me/", "-X", "HEAD"],
+      ["api", "v1/users/me/", "-d", "[1]"],
+      ["api", "v1/users/me/", "-d", "{}", "-d", "{}"],
+      ["api", "v1/users/me/", "--header", "x"],
+    ])
+      expect(commandInvocation("plane", { args: invalid })).toBeUndefined();
   });
 });

@@ -9,6 +9,7 @@ import { gitlabKind } from "@/server/integrations/gitlab";
 import { builtInMintedTypes } from "@/server/integrations/mintedTypes";
 import { notionKind } from "@/server/integrations/notionKind";
 import { oauthKind } from "@/server/integrations/oauthKind";
+import { planeKind } from "@/server/integrations/plane";
 
 export type InboundHandlerSpec = {
   name: string;
@@ -54,8 +55,10 @@ export type IntegrationKind = {
   credential: { description: string; minted?: string | undefined };
   signingSecret?: { description: string } | undefined;
   allowedHosts: string[];
+  hostSetting?: { field: string; column: string } | undefined;
   handlers: InboundHandlerSpec[];
   tools: OutboundToolSpec[];
+  commandSource?: string | undefined;
   objectRef?: { pattern: RegExp; example: string };
 };
 
@@ -68,6 +71,7 @@ export const builtInKinds: IntegrationKind[] = [
   githubKind,
   oauthKind,
   gitlabKind,
+  planeKind,
 ];
 
 export function checkKinds(
@@ -125,6 +129,20 @@ export function checkKinds(
         );
       }
       fields.add(field.name);
+    }
+    const hostField = kind.config?.fields.find(
+      (field) => field.name === kind.hostSetting?.field,
+    );
+    if (
+      kind.hostSetting !== undefined &&
+      (hostField?.maxRows !== 1 ||
+        !hostField.columns.some(
+          (column) => column.name === kind.hostSetting?.column,
+        ))
+    ) {
+      throw new Error(
+        `The host setting of integration kind ${kind.kind} must name a column of a single-entry config field`,
+      );
     }
     const tools = new Set<string>();
     for (const tool of kind.tools) {
