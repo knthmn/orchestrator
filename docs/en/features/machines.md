@@ -45,14 +45,14 @@ vp run machine:build
 
 ## Folders
 
-| Path in the VM | On the host                                    | Notes                                                                                                         |
-| -------------- | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| `/`            | `$DATA_DIR/machines/owners/<agent>/root.qcow2` | The agent's copy-on-write disk. The agent is root and can install software                                    |
-| `/work`        | `$DATA_DIR/machines/owners/<agent>/work/`      | The agent's work folder and working directory                                                                 |
-| `/attachments` | `$DATA_DIR/attachments/`                       | Files users attached in the chat, read-only (see [Attachments](attachments.md))                               |
-| `/docs`        | `$DATA_DIR/docs/`                              | These docs, read-only                                                                                         |
-| `/skills`      | `$DATA_DIR/skills/<scope id>/`                 | Skills of the agent's scope, writable (see [Skills](skills.md))                                               |
-| mounts         | Folders listed in `machines.json`              | Read-only or read-write                                                                                       |
+| Path in the VM | On the host                                    | Notes                                                                           |
+| -------------- | ---------------------------------------------- | ------------------------------------------------------------------------------- |
+| `/`            | `$DATA_DIR/machines/owners/<agent>/root.qcow2` | The agent's copy-on-write disk. The agent is root and can install software      |
+| `/work`        | `$DATA_DIR/machines/owners/<agent>/work/`      | The agent's work folder and working directory                                   |
+| `/attachments` | `$DATA_DIR/attachments/`                       | Files users attached in the chat, read-only (see [Attachments](attachments.md)) |
+| `/docs`        | `$DATA_DIR/docs/`                              | These docs, read-only                                                           |
+| `/skills`      | `$DATA_DIR/skills/<scope id>/`                 | Skills of the agent's scope, writable (see [Skills](skills.md))                 |
+| mounts         | Folders listed in `machines.json`              | Read-only or read-write                                                         |
 
 Files anywhere in the VM, including `/tmp` and `/root`, survive stops and restarts. Running processes end when the machine stops. A crash can lose recent changes outside `/work` (see Crashes below).
 
