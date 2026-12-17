@@ -1075,10 +1075,11 @@ export class TriggerService {
         continue;
       }
       if (route.type === "no receiver" || agent === undefined) {
-        return failed(
-          "No agent receives this integration's events: it has no fallback agent.",
-          log,
-        );
+        log.push({
+          type: "no receiver",
+          objectRef: this.redact(event.objectRef),
+        });
+        continue;
       }
       if (agent.archivedAt !== null) {
         log.push({ type: "dropped", to: agent.address, reason: "archived" });

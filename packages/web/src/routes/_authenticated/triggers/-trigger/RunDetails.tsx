@@ -159,8 +159,8 @@ function LogLine({ entry }: { entry: TriggerLogEntry }) {
       ) : (
         <Trans>
           Dropped the event: no integration of the same app has installation{" "}
-          {key} in this scope or below. Add an integration whose credential uses
-          that installation.
+          {key} in this scope. Add an integration whose credential uses that
+          installation.
         </Trans>
       );
     }
@@ -170,6 +170,15 @@ function LogLine({ entry }: { entry: TriggerLogEntry }) {
         <Trans>
           Dropped the event on {objectRef}: no agent owns it, and the event
           wakes only an owner.
+        </Trans>
+      );
+    }
+    case "no receiver": {
+      const objectRef = entry.objectRef;
+      return (
+        <Trans>
+          Dropped the event on {objectRef}: no agent owns it and the integration
+          has no fallback agent.
         </Trans>
       );
     }
