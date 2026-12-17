@@ -3,16 +3,15 @@ import {
   type Context,
 } from "@earendil-works/chord/context";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
-import { and, eq } from "drizzle-orm";
 import { err, ok, type Result } from "neverthrow";
 
 import type { Cradle } from "@/server/cradle";
-import { integrationCommandGrantTable } from "@/server/database/integration.schema";
 import { mintGithubCommandToken } from "@/server/integrations/githubApp";
 import type { IntegrationRow } from "@/server/services/IntegrationService";
 import { callTool } from "@/server/triggers/handlerSandbox";
 import { publicFetch } from "@/server/triggers/hosts";
 
+import { chooseConnection } from "./connectionChoice";
 import { githubGitEnvironment } from "./githubGitEnvironment";
 import {
   GITLAB_GIT_USERNAME,
@@ -140,25 +139,27 @@ export async function runIntegrationCommand(
     audit("denied");
     return err(message);
   }
-  async function current() {
+  async function current(chosen?: string) {
     if (!agentId) return;
     const agent = await deps.agents.get(agentId);
     if (agent.isErr() || agent.value.archivedAt !== null) return;
-    const connection = await deps.integrations.resolve(agent.value, kind);
     scopeId = agent.value.scopeId;
-    connectionId = connection?.id;
-    if (!connection) return;
-    const [grant] = await deps.database
-      .select({ scopeId: integrationCommandGrantTable.scopeId })
-      .from(integrationCommandGrantTable)
-      .where(
-        and(
-          eq(integrationCommandGrantTable.scopeId, agent.value.scopeId),
-          eq(integrationCommandGrantTable.integrationId, connection.id),
-        ),
-      )
-      .limit(1);
-    return { connection, granted: grant !== undefined, scopeId };
+    const native = await deps.integrations.eligibleConnections(
+      agent.value,
+      kind,
+      "native",
+    );
+    const granted = await deps.integrations.eligibleConnections(
+      agent.value,
+      kind,
+      "command",
+    );
+    const choice =
+      chosen === undefined
+        ? chooseConnection(granted, input.connection, service, native)
+        : ok(granted.find((row) => row.id === chosen));
+    if (choice.isOk()) connectionId = choice.value?.id;
+    return { native, granted, choice, scopeId };
   }
   try {
     const command = commandInvocation(client, input);
@@ -167,21 +168,23 @@ export async function runIntegrationCommand(
       (Object.keys(input).length === 0 ? "inspect" : "unsupported");
     const access = await current();
     if (!access) return denied("No active desk connection is available.");
-    const { connection } = access;
     if (Object.keys(input).length === 0) {
       audit("inspected");
+      const granted = new Set(access.granted.map((row) => row.id));
       return ok(
-        JSON.stringify({
-          connectionId: connection.id,
-          name: connection.name,
-          commandAccess: access.granted,
-        }),
+        JSON.stringify(
+          access.native.map((row) => ({
+            connection: row.name,
+            id: row.id,
+            commandAccess: granted.has(row.id),
+          })),
+        ),
       );
     }
-    if (!access.granted || input.connectionId !== connection.id)
-      return denied(
-        "Command access requires the command grant of the effective connection for your scope.",
-      );
+    if (access.choice.isErr()) return denied(access.choice.error);
+    const connection = access.choice.value;
+    if (connection === undefined)
+      return denied("Command access changed. Request access again.");
     if (!command || (!env && command.operation !== "request"))
       return denied("Unsupported command or unavailable machine.");
     if (!connection.credentialCiphertext)
@@ -189,13 +192,11 @@ export async function runIntegrationCommand(
     if (command.operation === "request")
       return await runRequest(deps, command, connection, {
         unchanged: async () => {
-          const now = await current();
+          const now = await current(connection.id);
+          const row = now?.choice.isOk() ? now.choice.value : undefined;
           return (
-            now?.granted === true &&
-            now.scopeId === access.scopeId &&
-            now.connection.id === connection.id &&
-            now.connection.credentialCiphertext ===
-              connection.credentialCiphertext
+            now?.scopeId === access.scopeId &&
+            row?.credentialCiphertext === connection.credentialCiphertext
           );
         },
         audit,
@@ -206,14 +207,12 @@ export async function runIntegrationCommand(
     if (!home.ok) return denied("Could not isolate client configuration.");
     try {
       const unchanged = async () => {
-        const now = await current();
+        const now = await current(connection.id);
+        const row = now?.choice.isOk() ? now.choice.value : undefined;
         return (
-          now?.granted === true &&
-          now.scopeId === access.scopeId &&
-          now.connection.id === connection.id &&
-          now.connection.authMode === connection.authMode &&
-          now.connection.credentialCiphertext ===
-            connection.credentialCiphertext
+          now?.scopeId === access.scopeId &&
+          row?.authMode === connection.authMode &&
+          row.credentialCiphertext === connection.credentialCiphertext
         );
       };
       if (!(await unchanged()))

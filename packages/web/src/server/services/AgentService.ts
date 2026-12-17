@@ -37,6 +37,7 @@ import { scopeTable } from "@/server/database/scope.schema";
 import { secretTriggerTable } from "@/server/database/secret.schema";
 import { triggerTable } from "@/server/database/trigger.schema";
 
+import { freeConnectionName } from "./connectionChoice";
 import {
   hasAdministration,
   hasScopeAuthority,
@@ -413,10 +414,24 @@ export class AgentService {
         .select({ id: integrationTable.id })
         .from(integrationTable)
         .where(eq(integrationTable.agentId, id));
-      await tx
-        .update(integrationTable)
-        .set({ scopeId, updatedAt: new Date() })
+      const connections = await tx
+        .select()
+        .from(integrationTable)
         .where(eq(integrationTable.agentId, id));
+      for (const connection of connections)
+        await tx
+          .update(integrationTable)
+          .set({
+            scopeId,
+            name: await freeConnectionName(
+              tx,
+              scopeId,
+              connection.kind,
+              connection.name,
+            ),
+            updatedAt: new Date(),
+          })
+          .where(eq(integrationTable.id, connection.id));
       const personalTriggers = tx
         .select({ id: triggerTable.id })
         .from(triggerTable)

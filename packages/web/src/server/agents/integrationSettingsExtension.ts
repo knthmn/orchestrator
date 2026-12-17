@@ -8,6 +8,7 @@ import {
   type ConfigProblem,
 } from "@/definitions/integration.defn";
 import type { Cradle } from "@/server/cradle";
+import { CONNECTION_MAX_LENGTH } from "@/server/services/connectionChoice";
 import type { SettingsError } from "@/server/services/IntegrationService";
 
 import { sessionAgent } from "./sessionAgent";
@@ -22,6 +23,13 @@ export function createIntegrationSettingsExtension(
       maxLength: 64,
       description: "Integration kind, such as notion.",
     }),
+    connection: Type.Optional(
+      Type.String({
+        maxLength: CONNECTION_MAX_LENGTH,
+        description:
+          "The connection name or ID. Required when your scope has several connections of the kind.",
+      }),
+    ),
   };
   return defineExtension({
     name: "integration-settings",
@@ -29,16 +37,17 @@ export function createIntegrationSettingsExtension(
       defineTool({
         name: "get_integration_settings",
         description:
-          "Read the marked settings of your scope's connection of a kind; you must manage your scope. Returns entries with stored IDs and display names.",
+          "Read the marked settings of a scope connection of a kind; you must manage your scope. Returns entries with stored IDs and display names.",
         parameters: Type.Object(target),
         replay: "safe",
-        execute: async ({ kind }, api, context) => {
+        execute: async ({ kind, connection }, api, context) => {
           const agent = await sessionAgent(deps.agents, api, context);
           if (agent === undefined)
             return failure("This session is not an agent's desk.");
           const result = await deps.integrations.readManagerSettings(
             agent,
             kind,
+            connection,
           );
           return result.isOk()
             ? json(result.value)
@@ -48,7 +57,7 @@ export function createIntegrationSettingsExtension(
       defineTool({
         name: "set_integration_settings",
         description:
-          "Replace the entries for each marked setting supplied on your scope's connection of a kind; you must manage your scope. Omit a setting to keep it, or pass an empty list to clear it. For Notion, settings takes parentRelations with entries like { database: '<database ID or URL>', property: 'Projects' }; IDs also work.",
+          "Replace the entries for each marked setting supplied on a scope connection of a kind; you must manage your scope. Omit a setting to keep it, or pass an empty list to clear it. For Notion, settings takes parentRelations with entries like { database: '<database ID or URL>', property: 'Projects' }; IDs also work.",
         parameters: Type.Object(
           {
             ...target,
@@ -66,7 +75,7 @@ export function createIntegrationSettingsExtension(
           { additionalProperties: false },
         ),
         replay: "unsafe",
-        execute: async ({ kind, settings }, api, context) => {
+        execute: async ({ kind, connection, settings }, api, context) => {
           const agent = await sessionAgent(deps.agents, api, context);
           if (agent === undefined)
             return failure("This session is not an agent's desk.");
@@ -79,6 +88,7 @@ export function createIntegrationSettingsExtension(
             agent,
             kind,
             config.data,
+            connection,
           );
           return result.isOk()
             ? json(result.value)
@@ -113,6 +123,8 @@ function settingsErrorMessage(error: SettingsError): string {
       return "There is no integration kind with that name.";
     case "INTEGRATION_NOT_FOUND":
       return "Your scope has no connection of that kind.";
+    case "CONNECTION_CHOICE":
+      return error.data.message;
     case "CONFIG_INVALID":
       return configProblemMessage(error.data);
     case "INTEGRATION_CHANGED":

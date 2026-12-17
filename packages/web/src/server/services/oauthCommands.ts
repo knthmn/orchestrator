@@ -5,16 +5,16 @@ import {
   type Context,
 } from "@earendil-works/chord/context";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
-import { and, eq, inArray } from "drizzle-orm";
 import { err, ok, type Result } from "neverthrow";
 
 import type { Cradle } from "@/server/cradle";
-import { integrationCommandGrantTable } from "@/server/database/integration.schema";
+import { OAUTH_KIND } from "@/server/integrations/oauthKind";
 
+import { chooseConnection } from "./connectionChoice";
 import { redactedCommandOutput } from "./integrationCommandOutput";
 
 export type OAuthCommandRequest = {
-  connectionId?: string;
+  connection?: string;
   command?: string;
   args?: string[];
   cwd?: string;
@@ -71,25 +71,20 @@ export async function runOAuthCommand(
     const agent = await deps.agents.get(agentId);
     if (agent.isErr() || agent.value.archivedAt !== null) return;
     scopeId = agent.value.scopeId;
-    const { connections } = await deps.integrations.accountConnections(
+    const connections = await deps.integrations.eligibleConnections(
       agent.value,
+      OAUTH_KIND,
+      "native",
     );
-    const grants =
-      connections.length === 0
-        ? []
-        : await deps.database
-            .select({ id: integrationCommandGrantTable.integrationId })
-            .from(integrationCommandGrantTable)
-            .where(
-              and(
-                inArray(
-                  integrationCommandGrantTable.integrationId,
-                  connections.map((row) => row.id),
-                ),
-                eq(integrationCommandGrantTable.scopeId, agent.value.scopeId),
-              ),
-            );
-    const granted = new Set(grants.map((row) => row.id));
+    const granted = new Set(
+      (
+        await deps.integrations.eligibleConnections(
+          agent.value,
+          OAUTH_KIND,
+          "command",
+        )
+      ).map((row) => row.id),
+    );
     return connections.map((row) => ({
       id: row.id,
       name: row.name,
@@ -110,8 +105,8 @@ export async function runOAuthCommand(
       return ok(
         JSON.stringify(
           connections.map((row) => ({
-            connectionId: row.id,
-            name: row.name,
+            connection: row.name,
+            id: row.id,
             provider: accounts.get(row.id)?.provider ?? "generic",
             commandAccess: row.commandAccess,
             reconnectRequired:
@@ -121,13 +116,17 @@ export async function runOAuthCommand(
         ),
       );
     }
-    const connection = connections.find((row) => row.id === input.connectionId);
-    if (!connection?.commandAccess) {
-      audit("denied", input.connectionId);
-      return err(
-        "Command access requires the command grant of that connection for your scope.",
-      );
+    const chosen = chooseConnection(
+      connections.filter((row) => row.commandAccess),
+      input.connection,
+      "OAuth account",
+      connections,
+    );
+    if (chosen.isErr()) {
+      audit("denied");
+      return err(chosen.error);
     }
+    const connection = chosen.value;
     const command =
       input.command === undefined ? undefined : oauthCommandPath(input.command);
     const args = input.args ?? [];

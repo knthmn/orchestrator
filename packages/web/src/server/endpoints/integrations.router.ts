@@ -28,7 +28,7 @@ const editErrors = {
   INTEGRATION_NOT_FOUND: { status: 404 },
   UNKNOWN_KIND: { status: 404 },
   SCOPE_NOT_FOUND: { status: 404 },
-  INTEGRATION_EXISTS: { status: 409 },
+  NAME_TAKEN: { status: 409 },
   AGENT_NOT_FOUND: { status: 404 },
   AGENT_OUTSIDE_SCOPE: { status: 400 },
   AGENT_ARCHIVED: { status: 400 },

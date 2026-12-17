@@ -76,6 +76,7 @@ export type OAuthLinkError =
   | { type: "SCOPE_NOT_FOUND" }
   | { type: "INTEGRATION_CHANGED" }
   | { type: "NOT_ACCOUNT_OWNER"; data: { owner: string } }
+  | { type: "NAME_TAKEN" }
   | { type: "CONFIG_INVALID"; data: { message: string } };
 
 export type OAuthCompleteError = {
@@ -730,6 +731,15 @@ export class OAuthService {
         scopeId: input.scopeId,
         name: input.name?.trim() ?? "",
       };
+      if (
+        target.name !== "" &&
+        (await this.deps.integrations.freeName(
+          input.scopeId,
+          OAUTH_KIND,
+          target.name,
+        )) !== target.name
+      )
+        return err({ type: "NAME_TAKEN" });
     }
     const app = await this.#app(appId);
     if (app.isErr()) return err(app.error);
@@ -1014,7 +1024,12 @@ export class OAuthService {
           scopeId,
           agentId: null,
           kind: OAUTH_KIND,
-          name: state.name === "" ? label : state.name,
+          name: await this.deps.integrations.freeName(
+            scopeId,
+            OAUTH_KIND,
+            state.name === "" ? label : state.name,
+            tx,
+          ),
           authMode: "oauth_account",
           credentialCiphertext: null,
           signingCiphertext: null,
@@ -1351,6 +1366,7 @@ export class OAuthService {
       void,
       | { type: "INTEGRATION_NOT_FOUND" }
       | { type: "SCOPE_NOT_FOUND" }
+      | { type: "NAME_TAKEN" }
       | { type: "NOT_ACCOUNT_OWNER"; data: { owner: string } }
     >
   > {
@@ -1367,6 +1383,15 @@ export class OAuthService {
         .for("share");
       if (scope === undefined) return "SCOPE_NOT_FOUND" as const;
       if (input.scopeId === from) return undefined;
+      if (
+        (await this.deps.integrations.freeName(
+          input.scopeId,
+          OAUTH_KIND,
+          row.integration.name,
+          tx,
+        )) !== row.integration.name
+      )
+        return "NAME_TAKEN" as const;
       await tx
         .delete(integrationCommandGrantTable)
         .where(
