@@ -1,10 +1,11 @@
-import { Plural, Trans, useLingui } from "@lingui/react/macro";
+import { Trans, useLingui } from "@lingui/react/macro";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { PlusIcon } from "lucide-react";
 import { useId, useRef, useState } from "react";
 import * as z from "zod";
 
+import { AccessSummary } from "@/components/grants/AccessSummary";
 import {
   recipientOptions,
   type RecipientValue,
@@ -32,10 +33,8 @@ import { ListSearch, ListToolbar } from "@/components/page/ListToolbar";
 import { PageHeader } from "@/components/page/Page";
 import { StateIndicator } from "@/components/page/StateIndicator";
 import { useStableOrder } from "@/components/page/useStableOrder";
-import { ScopeDot } from "@/components/scope/ScopeDot";
 import { Button } from "@/components/ui/button";
 import { MultiSelect } from "@/components/ui/searchable-select";
-import type { ScopeDto } from "@/definitions/scope.defn";
 import type { SecretDto } from "@/definitions/secret.defn";
 import { orpc } from "@/lib/orpc";
 
@@ -289,7 +288,7 @@ function SecretsPage() {
                   header: t`Access`,
                   className: "w-2/5",
                   cell: (secret) => (
-                    <AccessCell secret={secret} scopes={scopeList} />
+                    <AccessSummary grants={secret.grants} scopes={scopeList} />
                   ),
                 },
                 {
@@ -346,42 +345,4 @@ function SecretsPage() {
     const name = secret.declaredBy?.name;
     return name === undefined ? undefined : t`Declared by ${name}`;
   }
-}
-
-function AccessCell({
-  secret,
-  scopes,
-}: {
-  secret: SecretDto;
-  scopes: Pick<ScopeDto, "id" | "color">[];
-}) {
-  const scopeGrants = secret.grants.filter(
-    (grant) => grant.recipient.kind === "scope",
-  );
-  const agentCount = secret.grants.length - scopeGrants.length;
-  if (secret.grants.length === 0)
-    return (
-      <span className="text-muted-foreground">
-        <Trans>Nobody</Trans>
-      </span>
-    );
-  return (
-    <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
-      {scopeGrants.map((grant) => (
-        <span key={grant.id} className="inline-flex items-center gap-1.5">
-          <ScopeDot
-            color={
-              scopes.find((scope) => scope.id === grant.recipient.id)?.color
-            }
-          />
-          {grant.recipient.name}
-        </span>
-      ))}
-      {agentCount === 0 ? null : (
-        <span className="text-muted-foreground">
-          <Plural value={agentCount} one="# agent" other="# agents" />
-        </span>
-      )}
-    </span>
-  );
 }

@@ -1,10 +1,13 @@
 import { Plural, Trans, useLingui } from "@lingui/react/macro";
 import { Link } from "@tanstack/react-router";
 import { PlusIcon } from "lucide-react";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 
 import { AgentAvatar } from "@/components/agent/AgentAvatar";
 import { ActionsMenu } from "@/components/page/ActionsMenu";
+import { TableFooter } from "@/components/page/DataTable";
+import { clampPage } from "@/components/page/listSearch";
+import { ListSearch } from "@/components/page/ListToolbar";
 import { Section } from "@/components/page/Section";
 import { ScopeDot } from "@/components/scope/ScopeDot";
 import { Button } from "@/components/ui/button";
@@ -14,6 +17,8 @@ import { RelativeTime } from "@/components/ui/relative-time";
 import type { AgentDto } from "@/definitions/agent.defn";
 import type { GrantRecipientRef } from "@/definitions/grant.defn";
 import type { ScopeActor, ScopeDto } from "@/definitions/scope.defn";
+
+const ACCESS_PAGE_SIZE = 10;
 
 export interface AccessGrant {
   id: string;
@@ -44,6 +49,26 @@ export function AccessList({
   onChangeLevel?: ((grant: AccessGrant) => void) | undefined;
 }) {
   const { t } = useLingui();
+  const [query, setQuery] = useState("");
+  const [page, setPage] = useState(1);
+  const needle = query.trim().toLocaleLowerCase();
+  const sorted = grants.toSorted(
+    (a, b) =>
+      Number(a.recipient.kind === "agent") -
+        Number(b.recipient.kind === "agent") ||
+      a.recipient.name.localeCompare(b.recipient.name),
+  );
+  const matches = sorted.filter((grant) =>
+    grant.recipient.name.toLocaleLowerCase().includes(needle),
+  );
+  const current = clampPage(page, matches.length, ACCESS_PAGE_SIZE);
+  const large = grants.length > ACCESS_PAGE_SIZE;
+  const visible = large
+    ? matches.slice(
+        (current - 1) * ACCESS_PAGE_SIZE,
+        current * ACCESS_PAGE_SIZE,
+      )
+    : sorted;
   return (
     <Section
       title={
@@ -70,52 +95,83 @@ export function AccessList({
           {emptyText}
         </p>
       ) : (
-        <ul className="divide-y border-y">
-          {grants.map((grant) => {
-            const recipientName = grant.recipient.name;
-            return (
-              <li
-                key={grant.id}
-                className="flex flex-wrap items-center gap-x-3 gap-y-1 py-3 text-sm"
-              >
-                <div className="min-w-0 flex-[1_1_16rem]">
-                  <Recipient grant={grant} agents={agents} scopes={scopes} />
-                </div>
-                <div className="min-w-0 flex-[1_1_12rem]">
-                  {grant.level === undefined ? null : (
-                    <p className="truncate">{grant.level}</p>
-                  )}
-                  <p className="truncate text-xs text-muted-foreground">
-                    {grant.grantedBy?.name ?? <Trans>Unknown</Trans>}
-                    {", "}
-                    <RelativeTime date={grant.grantedAt} />
-                  </p>
-                </div>
-                <ActionsMenu
-                  label={t`Access actions for ${recipientName} on ${resourceName}`}
-                >
-                  {onChangeLevel === undefined ? null : (
-                    <DropdownMenuItem
-                      onClick={() => {
-                        onChangeLevel(grant);
-                      }}
-                    >
-                      <Trans>Change level</Trans>
-                    </DropdownMenuItem>
-                  )}
-                  <DropdownMenuItem
-                    variant="destructive"
-                    onClick={() => {
-                      onRevoke(grant);
-                    }}
+        <div className="space-y-3">
+          {large ? (
+            <ListSearch
+              value={query}
+              label={t`Search access`}
+              placeholder={t`Search scopes and agents`}
+              onChange={(value) => {
+                setQuery(value);
+                setPage(1);
+              }}
+            />
+          ) : null}
+          {visible.length === 0 ? (
+            <p className="border-y py-6 text-sm text-muted-foreground">
+              <Trans>No scope or agent matches the search.</Trans>
+            </p>
+          ) : (
+            <ul className="divide-y border-y">
+              {visible.map((grant) => {
+                const recipientName = grant.recipient.name;
+                return (
+                  <li
+                    key={grant.id}
+                    className="flex flex-wrap items-center gap-x-3 gap-y-1 py-3 text-sm"
                   >
-                    <Trans>Revoke access</Trans>
-                  </DropdownMenuItem>
-                </ActionsMenu>
-              </li>
-            );
-          })}
-        </ul>
+                    <div className="min-w-0 flex-[1_1_16rem]">
+                      <Recipient
+                        grant={grant}
+                        agents={agents}
+                        scopes={scopes}
+                      />
+                    </div>
+                    <div className="min-w-0 flex-[1_1_12rem]">
+                      {grant.level === undefined ? null : (
+                        <p className="truncate">{grant.level}</p>
+                      )}
+                      <p className="truncate text-xs text-muted-foreground">
+                        {grant.grantedBy?.name ?? <Trans>Unknown</Trans>}
+                        {", "}
+                        <RelativeTime date={grant.grantedAt} />
+                      </p>
+                    </div>
+                    <ActionsMenu
+                      label={t`Access actions for ${recipientName} on ${resourceName}`}
+                    >
+                      {onChangeLevel === undefined ? null : (
+                        <DropdownMenuItem
+                          onClick={() => {
+                            onChangeLevel(grant);
+                          }}
+                        >
+                          <Trans>Change level</Trans>
+                        </DropdownMenuItem>
+                      )}
+                      <DropdownMenuItem
+                        variant="destructive"
+                        onClick={() => {
+                          onRevoke(grant);
+                        }}
+                      >
+                        <Trans>Revoke access</Trans>
+                      </DropdownMenuItem>
+                    </ActionsMenu>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+          {large && matches.length > ACCESS_PAGE_SIZE ? (
+            <TableFooter
+              page={current}
+              pageSize={ACCESS_PAGE_SIZE}
+              total={matches.length}
+              onPage={setPage}
+            />
+          ) : null}
+        </div>
       )}
     </Section>
   );
@@ -141,25 +197,20 @@ function Recipient({
         <span className="flex size-6 shrink-0 items-center justify-center">
           <ScopeDot color={scope?.color} />
         </span>
-        <span className="min-w-0">
+        <span className="flex min-w-0 items-baseline gap-1.5">
           {scope === undefined ? (
-            <span className="block truncate font-medium">{recipient.name}</span>
+            <span className="truncate font-medium">{recipient.name}</span>
           ) : (
             <Link
               to="/scopes/$scope"
               params={{ scope: scope.slug }}
-              className={linkClass}
+              className={linkClass.replace("block ", "")}
             >
               {scope.name}
             </Link>
           )}
-          <span className="block truncate text-xs text-muted-foreground">
-            <Plural
-              value={count}
-              _0="Every agent in the scope, none yet"
-              one="Every agent in the scope, now #"
-              other="Every agent in the scope, now #"
-            />
+          <span className="shrink-0 text-muted-foreground">
+            <Plural value={count} one="(# agent)" other="(# agents)" />
           </span>
         </span>
       </div>
