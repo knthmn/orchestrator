@@ -56,6 +56,8 @@ const UNSAVED_TEXT: Record<UnsavedSkillProblem, string> = {
   NOT_A_FOLDER: `only folders are kept in ${SKILLS_GUEST_PATH}; this file is removed at the next server start`,
   INVALID_FILE_PATH: "a file or folder name in it is not allowed",
   NOT_SAVED: "the server could not save it",
+  NAME_TAKEN:
+    "your scope uses a global skill with this name; rename the folder or ask to disable the global skill",
   OLD_LAYOUT: "the folder is from an older version of the server",
 };
 
@@ -81,11 +83,7 @@ export function createSkillsExtensions(deps: Deps): SkillsExtensions {
         const file = skill.isOk()
           ? skill.value.files.find((entry) => entry.path === SKILL_FILE)
           : undefined;
-        if (
-          skill.isErr() ||
-          (skill.value.publishedAt === null &&
-            skill.value.scope.id !== agent.scopeId)
-        ) {
+        if (skill.isErr() || skill.value.publishedAt === null) {
           return failure(
             "No global skill has this ID. Use list_global_skills to find it.",
           );
@@ -149,10 +147,16 @@ export function createSkillsExtensions(deps: Deps): SkillsExtensions {
     execute: async (args, api, context) => {
       const agent = await manager(api, context);
       if (!("managesScope" in agent)) return agent;
-      const disabled = await deps.skills.disable(args.id, agent.scopeId);
+      const disabled = await deps.skills.disable(args.id, agent.scopeId, {
+        agentId: agent.id,
+      });
       return disabled.isOk()
         ? text("Disabled.")
-        : failure("Your scope has not enabled a global skill with this ID.");
+        : failure(
+            disabled.error.type === "SKILL_FORBIDDEN"
+              ? skillErrorText(disabled.error)
+              : "Your scope has not enabled a global skill with this ID.",
+          );
     },
   });
 
@@ -207,6 +211,8 @@ function skillErrorText(error: SkillError): string {
   switch (error.type) {
     case "SKILL_NAME_TAKEN":
       return `Your scope already has a skill named ${error.data.name} (scope ${error.data.scope}). Ask a person to resolve the clash.`;
+    case "SKILL_FORBIDDEN":
+      return "You no longer manage your scope, so you cannot enable or disable global skills.";
     case "SKILL_OWN_SCOPE":
       return "Your scope owns this skill, so it is already in /skills.";
     case "SKILL_NOT_PUBLISHED":

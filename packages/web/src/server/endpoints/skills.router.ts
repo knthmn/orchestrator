@@ -20,6 +20,7 @@ const skillErrors = {
   SCOPE_NOT_FOUND: { status: 404 },
   SKILL_NOT_PUBLISHED: { status: 409 },
   SKILL_OWN_SCOPE: { status: 409 },
+  SKILL_FORBIDDEN: { status: 403 },
   SKILL_NAME_TAKEN: {
     status: 409,
     data: z.object({ scope: z.string(), name: z.string() }),
@@ -121,7 +122,9 @@ export const skillsRouter = {
         errors,
       );
       unwrapOrThrowORPC(
-        await context.cradle.skills.disable(skill.id, input.scopeId),
+        await context.cradle.skills.disable(skill.id, input.scopeId, {
+          userId: context.user.id,
+        }),
         errors,
       );
       return unwrapOrThrowORPC(await context.cradle.skills.get(input), errors);

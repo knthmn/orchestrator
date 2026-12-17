@@ -147,7 +147,7 @@ describe("global skills on the skill page", () => {
     renderPage(published);
 
     await openMenuItem(user, "Unpublish");
-    const dialog = screen.getByRole("dialog");
+    const dialog = screen.getByRole("alertdialog");
     expect(within(dialog).getByText(/These scopes lose it/)).toBeVisible();
     expect(within(dialog).getByRole("link", { name: "Web" })).toBeVisible();
     await user.click(within(dialog).getByRole("button", { name: "Unpublish" }));
@@ -167,7 +167,10 @@ describe("global skills on the skill page", () => {
       expect(enable).toBeEnabled();
     });
     await user.click(enable);
-    expect(screen.getByRole("button", { name: "Enable" })).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Enable" }));
+    expect(screen.getByText("Select a scope.")).toBeVisible();
+    expect(screen.getByLabelText("Scope")).toHaveFocus();
+    expect(fake.client.skills.enable).not.toHaveBeenCalled();
     await user.click(screen.getByLabelText("Scope"));
     expect(
       (await screen.findAllByRole("option")).map(
@@ -212,6 +215,9 @@ describe("global skills on the skill page", () => {
     expect(screen.getByLabelText("Scope")).toHaveAccessibleDescription(
       /already has a skill/,
     );
+    await waitFor(() => {
+      expect(screen.getByLabelText("Scope")).toHaveFocus();
+    });
     expect(screen.getByRole("link", { name: "Open it" })).toBeVisible();
   });
 

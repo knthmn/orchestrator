@@ -2,14 +2,23 @@ import { Trans, useLingui } from "@lingui/react/macro";
 import { isDefinedError } from "@orpc/client";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 
 import { ErrorState } from "@/components/page/ListStates";
 import { ScopeLink } from "@/components/scope/ScopeLink";
+import {
+  AlertDialog,
+  AlertDialogBody,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
-  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -35,7 +44,7 @@ export function AffectedScopes({ scopes }: { scopes: SkillScope[] }) {
   );
 }
 
-function useSkillMutationDone(onDone: () => void) {
+export function useSkillMutationDone(onDone?: () => void) {
   const queryClient = useQueryClient();
   return async (saved: SkillDto) => {
     queryClient.setQueryData(
@@ -46,7 +55,7 @@ function useSkillMutationDone(onDone: () => void) {
     );
     await queryClient.invalidateQueries({ queryKey: orpc.skills.list.key() });
     await queryClient.invalidateQueries({ queryKey: orpc.scopes.key() });
-    onDone();
+    onDone?.();
   };
 }
 
@@ -128,18 +137,18 @@ export function UnpublishDialog({
   );
   const affected = skill.usedBy.map((used) => used.scope);
   return (
-    <Dialog
+    <AlertDialog
       open
       onOpenChange={(open) => {
         if (!open) onClose();
       }}
     >
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>
             <Trans>Unpublish {name}?</Trans>
-          </DialogTitle>
-          <DialogDescription>
+          </AlertDialogTitle>
+          <AlertDialogDescription>
             {affected.length === 0 ? (
               <Trans>
                 No other scope uses it. Publishing it again enables it nowhere.
@@ -150,12 +159,12 @@ export function UnpublishDialog({
                 enable it for them.
               </Trans>
             )}
-          </DialogDescription>
-        </DialogHeader>
+          </AlertDialogDescription>
+        </AlertDialogHeader>
         {affected.length === 0 ? null : (
-          <DialogBody>
+          <AlertDialogBody>
             <AffectedScopes scopes={affected} />
-          </DialogBody>
+          </AlertDialogBody>
         )}
         {unpublish.isError ? (
           <ErrorState
@@ -166,10 +175,10 @@ export function UnpublishDialog({
             isRetrying={unpublish.isPending}
           />
         ) : null}
-        <DialogFooter>
-          <Button variant="outline" onClick={onClose}>
+        <AlertDialogFooter>
+          <AlertDialogCancel>
             <Trans>Cancel</Trans>
-          </Button>
+          </AlertDialogCancel>
           <Button
             variant="destructive"
             isPending={unpublish.isPending}
@@ -179,9 +188,9 @@ export function UnpublishDialog({
           >
             <Trans>Unpublish</Trans>
           </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   );
 }
 
@@ -196,6 +205,7 @@ export function EnableSkillDialog({
 }) {
   const { t } = useLingui();
   const [scopeId, setScopeId] = useState<string | null>(null);
+  const [checked, setChecked] = useState(false);
   const ids = { select: useId(), error: useId() };
   const name = skill.name;
   const enable = useMutation(
@@ -213,8 +223,18 @@ export function EnableSkillDialog({
     skill.scope.id,
     ...skill.usedBy.map((used) => used.scope.id),
   ];
+  const missing = checked && scopeId === null;
+  const invalid = missing || taken !== undefined;
+  useEffect(() => {
+    if (taken !== undefined) document.getElementById(ids.select)?.focus();
+  }, [taken, ids.select]);
   const submit = () => {
-    if (scopeId === null || enable.isPending) return;
+    if (enable.isPending) return;
+    setChecked(true);
+    if (scopeId === null) {
+      document.getElementById(ids.select)?.focus();
+      return;
+    }
     enable.mutate({ scope: skill.scope.slug, name: skill.name, scopeId });
   };
   const targetName = scopes.find((scope) => scope.id === scopeId)?.name ?? "";
@@ -244,7 +264,7 @@ export function EnableSkillDialog({
             submit();
           }}
         >
-          <Field data-invalid={taken !== undefined}>
+          <Field data-invalid={invalid}>
             <FieldLabel htmlFor={ids.select}>
               <Trans>Scope</Trans>
             </FieldLabel>
@@ -253,14 +273,19 @@ export function EnableSkillDialog({
               scopes={scopes}
               excludeIds={excluded}
               value={scopeId}
-              aria-invalid={taken !== undefined}
-              aria-describedby={taken === undefined ? undefined : ids.error}
+              disabled={enable.isPending}
+              aria-invalid={invalid}
+              aria-describedby={invalid ? ids.error : undefined}
               onValueChange={(value) => {
                 setScopeId(value);
-                enable.reset();
+                if (enable.isError) enable.reset();
               }}
             />
-            {taken === undefined ? null : (
+            {missing ? (
+              <FieldError id={ids.error}>
+                <Trans>Select a scope.</Trans>
+              </FieldError>
+            ) : taken === undefined ? null : (
               <FieldError id={ids.error}>
                 <Trans>
                   {targetName} already has a skill named {name}.
@@ -290,7 +315,6 @@ export function EnableSkillDialog({
           <Button
             type="submit"
             form="enable-skill-form"
-            disabled={scopeId === null || taken !== undefined}
             isPending={enable.isPending}
           >
             <Trans>Enable</Trans>

@@ -54,6 +54,7 @@ export const UnsavedSkillProblem = z.enum([
   "NOT_A_FOLDER",
   "INVALID_FILE_PATH",
   "NOT_SAVED",
+  "NAME_TAKEN",
   "OLD_LAYOUT",
 ]);
 export type UnsavedSkillProblem = z.infer<typeof UnsavedSkillProblem>;

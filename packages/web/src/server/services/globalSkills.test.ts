@@ -4,6 +4,7 @@ import { constants } from "node:os";
 import { join } from "node:path";
 
 import * as gondolin from "@earendil-works/gondolin";
+import { eq } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vite-plus/test";
 
 import { agentTable } from "@/server/database/agent.schema";
@@ -269,9 +270,132 @@ describe("global skills", () => {
     expect(found.map((skill) => skill.name)).toEqual(["audit-trail"]);
     const id = found[0]?.id ?? "";
     (await skills().enable(id, webId, { userId }))._unsafeUnwrap();
-    (await skills().disable(id, webId))._unsafeUnwrap();
-    expect((await skills().disable(id, webId))._unsafeUnwrapErr()).toEqual({
-      type: "SKILL_NOT_FOUND",
-    });
+    (await skills().disable(id, webId, { userId }))._unsafeUnwrap();
+    expect(
+      (await skills().disable(id, webId, { userId }))._unsafeUnwrapErr(),
+    ).toEqual({ type: "SKILL_NOT_FOUND" });
+  });
+
+  it("hides a published skill that an owner agent deletes, also from a private folder of the same name", async () => {
+    const release = await slug(releaseId);
+    const skill = await create(releaseId, "secret-plan");
+    await skills().publish({ scope: release, name: "secret-plan" }, userId);
+    (await skills().enable(skill.id, webId, { userId }))._unsafeUnwrap();
+    const owner = await insertAgent(releaseId);
+    const consumer = await insertAgent(webId);
+    await mount().prepare(owner);
+    await mount().prepare(consumer);
+    const consumerFs = provider(consumer);
+    expect(await consumerFs.readdir("/")).toContain("secret-plan");
+
+    const ownerFs = provider(owner);
+    await ownerFs.unlink("/secret-plan/SKILL.md");
+    await ownerFs.rmdir("/secret-plan");
+    await skills().flush();
+    await ownerFs.mkdir("/secret-plan");
+    const handle = await ownerFs.open("/secret-plan/SKILL.md", "w");
+    await handle.writeFile(skillMd("secret-plan", "Private."));
+    await handle.close();
+    await skills().flush();
+
+    expect(await consumerFs.readdir("/")).not.toContain("secret-plan");
+    await expect(consumerFs.mkdir("/secret-plan")).resolves.toBeUndefined();
+  });
+
+  it("refuses enabling over a local folder and does not save a folder over an enabled skill", async () => {
+    const release = await slug(releaseId);
+    const skill = await create(releaseId, "lint-rules");
+    await skills().publish({ scope: release, name: "lint-rules" }, userId);
+    const thirdId = (
+      await getContainer().cradle.scopes.create({ name: "Fourth" }, person)
+    )._unsafeUnwrap().id;
+    const agentId = await insertAgent(thirdId);
+    await mount().prepare(agentId);
+    const fs = provider(agentId);
+    await fs.mkdir("/lint-rules");
+    const handle = await fs.open("/lint-rules/SKILL.md", "w");
+    await handle.writeFile(skillMd("lint-rules", "Mine."));
+    await handle.close();
+
+    expect(
+      (await skills().enable(skill.id, thirdId, { userId }))._unsafeUnwrapErr(),
+    ).toMatchObject({ type: "SKILL_NAME_TAKEN" });
+
+    await fs.unlink("/lint-rules/SKILL.md");
+    await fs.rmdir("/lint-rules");
+    await skills().flush();
+    (await skills().enable(skill.id, thirdId, { userId }))._unsafeUnwrap();
+    const dir = join(skills().scopeDir(thirdId), "lint-rules");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "SKILL.md"), skillMd("lint-rules", "Mine."));
+    await skills().saveFromDisk(thirdId, "lint-rules", null);
+    expect(
+      (await skills().visibleFor(thirdId)).map((visible) => visible.scope.id),
+    ).toEqual([releaseId]);
+    expect(await skills().unsaved(thirdId)).toEqual([
+      expect.objectContaining({ name: "lint-rules", problem: "NAME_TAKEN" }),
+    ]);
+  });
+
+  it("enables and disables only for a current manager of the scope", async () => {
+    const release = await slug(releaseId);
+    const skill = await create(releaseId, "on-call");
+    await skills().publish({ scope: release, name: "on-call" }, userId);
+    const agentId = await insertAgent(webId);
+
+    expect(
+      (await skills().enable(skill.id, webId, { agentId }))._unsafeUnwrapErr(),
+    ).toEqual({ type: "SKILL_FORBIDDEN" });
+    await getContainer()
+      .cradle.database.update(agentTable)
+      .set({ managesScope: true })
+      .where(eq(agentTable.id, agentId));
+    expect(
+      (
+        await skills().enable(skill.id, billingId, { agentId })
+      )._unsafeUnwrapErr(),
+    ).toEqual({ type: "SKILL_FORBIDDEN" });
+    (await skills().enable(skill.id, webId, { agentId }))._unsafeUnwrap();
+    await getContainer()
+      .cradle.database.update(agentTable)
+      .set({ managesScope: false })
+      .where(eq(agentTable.id, agentId));
+    expect(
+      (await skills().disable(skill.id, webId, { agentId }))._unsafeUnwrapErr(),
+    ).toEqual({ type: "SKILL_FORBIDDEN" });
+  });
+
+  it("refuses enabling in the owner scope given with an uppercase ID", async () => {
+    const release = await slug(releaseId);
+    const skill = await create(releaseId, "upper-case");
+    await skills().publish({ scope: release, name: "upper-case" }, userId);
+    expect(
+      (
+        await skills().enable(skill.id, releaseId.toUpperCase(), { userId })
+      )._unsafeUnwrapErr(),
+    ).toEqual({ type: "SKILL_OWN_SCOPE" });
+  });
+
+  it("counts enabled global skills in the scope's skills", async () => {
+    const count = async (scopeId: string) =>
+      (await getContainer().cradle.scopes.contents()).find(
+        (row) => row.scopeId === scopeId,
+      )?.skills ?? 0;
+    const owner = (
+      await getContainer().cradle.scopes.create({ name: "Counted" }, person)
+    )._unsafeUnwrap();
+    const user = (
+      await getContainer().cradle.scopes.create({ name: "Counting" }, person)
+    )._unsafeUnwrap();
+    const skill = await create(owner.id, "counted");
+    await create(user.id, "own-one");
+    await skills().publish({ scope: owner.slug, name: "counted" }, userId);
+    expect(await count(user.id)).toBe(1);
+
+    (await skills().enable(skill.id, user.id, { userId }))._unsafeUnwrap();
+    expect(await count(user.id)).toBe(2);
+    expect(await count(owner.id)).toBe(1);
+    await skills().unpublish({ scope: owner.slug, name: "counted" });
+    expect(await count(user.id)).toBe(1);
   });
 });

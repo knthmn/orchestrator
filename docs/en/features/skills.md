@@ -1,6 +1,6 @@
 ---
 title: Skills
-description: "Skills in /skills: scopes, saving, limits, moving skills and the prompt. Read before creating, changing or moving a skill."
+description: "Skills in /skills: local skills of a scope, global skills and enabling them, saving, limits, moving skills and the prompt. Read before creating, changing, moving or enabling a skill."
 order: 10
 ---
 
@@ -10,12 +10,22 @@ A skill is a procedure for agents, stored as a folder in the [Agent Skills](http
 
 ## Scopes
 
-- **Ownership:** every skill belongs to one [scope](scopes.md). An agent sees the skills of its own scope only.
-- **The mount:** each machine mounts one `/skills` folder with the skills of its agent's scope. A skill's path is `/skills/<name>/`.
-- **New skills:** a folder that an agent creates in `/skills` belongs to the agent's scope.
+- **Ownership:** every skill belongs to one [scope](scopes.md). An agent sees the skills of its own scope and the [global skills](#global-skills) its scope enabled.
+- **The mount:** each machine mounts one `/skills` folder with those skills. A skill's path is `/skills/<name>/`.
+- **New skills:** a folder that an agent creates in `/skills` belongs to the agent's scope. Every agent of the scope can create, edit and delete its skills.
 - **Names:** a name is unique within a scope. Two scopes can each have a skill with the same name; each agent sees the one of its own scope.
-- **Propagation:** all machines read the same host folder of each scope. A change to a skill, from an agent or the dashboard, reaches every running machine of its scope at once. The prompt is rebuilt at each model request.
+- **Propagation:** all machines read the same host folder of each scope. A change to a skill, from an agent or the dashboard, reaches every running machine of its scope, and of the scopes that enabled it, at once. The prompt is rebuilt at each model request.
 - **Scope moves:** when an agent moves to another scope on the Scopes page, its `/skills` shows the new scope from the next file operation, without a restart. Moving a skill to another scope is done on the Skills page.
+
+## Global skills
+
+- **Publish:** a person publishes a skill on its page in the dashboard. It becomes global: every scope can find it. Publishing enables it nowhere. Only people publish and unpublish.
+- **Enable:** a scope uses a global skill only after it is enabled for that scope. A manager enables one for its own scope with `enable_skill` and disables it with `disable_skill`; people enable and disable for any scope on the skill page. Enabling gives no right to change the skill: it still belongs to its owner scope.
+- **Use:** an enabled global skill appears at `/skills/<name>/` and is read-only there: writing, deleting or renaming it fails with "read-only file system". Other skills of the owner scope stay hidden.
+- **Edit:** agents of the owner scope edit and delete a published skill like any other skill of their scope, and changes reach every scope that enabled it at once. Nothing asks for approval. Agents of other scopes propose changes by message to an agent of the owner scope.
+- **Find:** `list_global_skills` lists published skills with ID, name, owner scope, whether the caller's scope enabled it, and description. `query` searches names and descriptions; `id` also returns that skill's `SKILL.md`. Every agent has it.
+- **Names:** within a scope a name means one skill. Enabling is refused when the scope has its own skill or folder, or another enabled global skill, with that name. Creating or moving in a skill with the name of an enabled global skill is refused too, and a folder an agent creates with that name is not saved. Two published skills of different scopes may share a name.
+- **Unpublish, delete and move:** allowed while other scopes use the skill; the dialog lists the scopes that lose it. Unpublishing removes all enablements, and publishing again restores none. Moving keeps the enablements, except the new owner's own.
 
 ## Saving from a machine
 
@@ -36,17 +46,19 @@ A skill is a procedure for agents, stored as a folder in the [Agent Skills](http
 
 ## Prompt
 
-- Each desk's system prompt has a `skills` section. It lists the name, description and `SKILL.md` path of every skill of the agent's scope, and says how to save a new skill.
+- Each desk's system prompt has a `skills` section. It lists the name, description and `SKILL.md` path of every skill the agent sees, and says how to save a new skill. A published skill of the agent's scope is marked "global, used by other scopes"; an enabled global skill is marked "global, read-only" with its owner scope.
 - A skill with missing or invalid front matter is still saved, and the prompt lists it with its problem.
+- Managers also get instructions for `list_global_skills` and `enable_skill`.
 - Changes apply from the next model request.
 
 ## Dashboard
 
-- The Skills page groups skills by scope with counts. Search matches names and descriptions; the scope filter accepts several scopes. Search, scope, sort and page are kept in the URL.
+- The Skills page groups skills by scope with counts. Search matches names and descriptions; the scope filter accepts several scopes. Search, filters, sort and page are kept in the URL.
+- Each scope group also lists the global skills enabled for it, marked "From <owner scope>". Published skills show "Global" and the scopes that use them. The **Global** filter lists only published skills, to find skills to enable.
 - Rows link to the skill. Sort by name or most recently updated, and use the page controls for more skills.
 - **Create skill** defaults to the filtered scope, or the first scope by name when none is selected.
 - A skill's page (`/skills/<scope-slug>/<name>`) edits its text files and deletes the skill. Other files are listed read-only. A save replaces only the edited files.
-- The skill page has **Save skill** and an actions menu for **Move to scope** and **Delete skill**. **Move to scope** moves the skill. The move is refused when the target scope has a skill with the same name.
+- The skill page has **Save skill** and an actions menu for **Publish** or **Unpublish**, **Move to scope** and **Delete skill**. A published skill's page has a **Used by** section with **Enable for scope** and a **Disable** action per scope. **Move to scope** moves the skill. The move is refused when the target scope has a skill with the same name.
 
 ## Storage
 

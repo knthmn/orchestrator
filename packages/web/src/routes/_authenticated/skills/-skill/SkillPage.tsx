@@ -34,6 +34,7 @@ import {
   EnableSkillDialog,
   PublishDialog,
   UnpublishDialog,
+  useSkillMutationDone,
 } from "./GlobalSkillDialogs";
 import { MoveSkillDialog } from "./MoveSkillDialog";
 import { GlobalLabel } from "./ScopeGroups";
@@ -455,21 +456,9 @@ function UsedBySection({
   onEnable: () => void;
 }) {
   const { t } = useLingui();
-  const queryClient = useQueryClient();
   const disable = useMutation(
     orpc.skills.disable.mutationOptions({
-      onSuccess: async (saved) => {
-        queryClient.setQueryData(
-          orpc.skills.get.queryKey({
-            input: { scope: saved.scope.slug, name: saved.name },
-          }),
-          saved,
-        );
-        await queryClient.invalidateQueries({
-          queryKey: orpc.skills.list.key(),
-        });
-        await queryClient.invalidateQueries({ queryKey: orpc.scopes.key() });
-      },
+      onSuccess: useSkillMutationDone(),
     }),
   );
   return (
@@ -511,6 +500,10 @@ function UsedBySection({
                   isPending={
                     disable.isPending &&
                     disable.variables.scopeId === used.scope.id
+                  }
+                  disabled={
+                    disable.isPending &&
+                    disable.variables.scopeId !== used.scope.id
                   }
                   onClick={() => {
                     if (!disable.isPending) {

@@ -41,13 +41,17 @@ import {
 import type { Cradle } from "@/server/cradle";
 import { agentTable } from "@/server/database/agent.schema";
 import { userTable } from "@/server/database/auth.schema";
-import { violatedConstraint } from "@/server/database/database";
+import {
+  type Transaction,
+  violatedConstraint,
+} from "@/server/database/database";
 import { scopeTable } from "@/server/database/scope.schema";
 import {
   skillEnablementTable,
   skillTable,
 } from "@/server/database/skill.schema";
 import type { OverlayLayer } from "@/server/machines/Runner";
+import { managesLocal } from "@/server/services/scopeAuthority";
 import {
   describeSkill,
   fileSize,
@@ -69,6 +73,7 @@ export type SkillError =
   | { type: "SKILL_EXISTS" }
   | { type: "SKILL_NOT_PUBLISHED" }
   | { type: "SKILL_OWN_SCOPE" }
+  | { type: "SKILL_FORBIDDEN" }
   | { type: "SKILL_NAME_TAKEN"; data: { scope: string; name: string } }
   | { type: "SKILL_TOO_LARGE" }
   | { type: "INVALID_FILE_PATH" }
@@ -109,8 +114,7 @@ const keyOf = (scopeId: string | null, name: string) =>
 /**
  * Skills belong to a scope. Each scope's skills are folders in
  * `$DATA_DIR/skills/<scope-id>/`. A machine mounts `/skills` as an overlay
- * whose writable layer is the folder of its agent's scope, followed by
- * read-only layers with the global skills that scope enabled.
+ * whose single writable layer is the folder of its agent's scope.
  */
 export class SkillService {
   readonly hostDir: string;
@@ -166,8 +170,7 @@ export class SkillService {
 
   /**
    * Sets the folders that the machine of `owner` shows in `/skills`: its
-   * agent's scope, writable, then the global skills that scope enabled,
-   * read-only. Any other owner sees no skills.
+   * agent's scope, writable. Any other owner sees no skills.
    */
   async prepare(owner: string): Promise<void> {
     const generation = (this.#prepares.get(owner) ?? 0) + 1;
@@ -208,9 +211,19 @@ export class SkillService {
     );
   }
 
-  async #refreshAll(): Promise<void> {
+  async #refreshScopes(scopeIds: readonly string[]): Promise<void> {
+    const affected = new Set(scopeIds);
     await Promise.all(
-      [...this.#layers.keys()].map((owner) => this.prepare(owner)),
+      [...this.#layers]
+        .filter(([, layers]) => layers.some((layer) => affected.has(layer.id)))
+        .map(([owner]) =>
+          this.prepare(owner).catch((error: unknown) => {
+            this.deps.logger.error(
+              { err: error, owner },
+              "Could not refresh the skills of a machine",
+            );
+          }),
+        ),
     );
   }
 
@@ -398,7 +411,7 @@ export class SkillService {
       return true;
     });
     if (!found) return err({ type: "SKILL_NOT_FOUND" });
-    await this.#refreshAll();
+    await this.#refreshScopes([scope.value.id]);
     return this.#get(scope.value.id, ref.name);
   }
 
@@ -412,57 +425,128 @@ export class SkillService {
     }
     const scope = await this.deps.scopes.get(scopeId);
     if (scope.isErr()) return err({ type: "SCOPE_NOT_FOUND" });
-    const result = await this.deps.database.transaction(
-      async (tx): Promise<Result<void, SkillError>> => {
-        const [skill] = await tx
-          .select()
-          .from(skillTable)
-          .where(eq(skillTable.id, skillId))
-          .for("share");
-        if (skill === undefined) return err({ type: "SKILL_NOT_FOUND" });
-        if (skill.publishedAt === null) {
-          return err({ type: "SKILL_NOT_PUBLISHED" });
-        }
-        if (skill.scopeId === scopeId) return err({ type: "SKILL_OWN_SCOPE" });
-        const [taken] = await this.#namesIn(tx, scopeId, skill.name, skillId);
-        if (taken !== undefined) {
-          return err({ type: "SKILL_NAME_TAKEN", data: taken });
-        }
-        await tx
-          .insert(skillEnablementTable)
-          .values({
-            scopeId,
-            skillId,
-            enabledByAgentId: "agentId" in actor ? actor.agentId : null,
-            enabledByUserId: "userId" in actor ? actor.userId : null,
-          })
-          .onConflictDoNothing();
-        return ok(undefined);
+    const target = scope.value;
+    const [named] = await this.deps.database
+      .select({ name: skillTable.name })
+      .from(skillTable)
+      .where(eq(skillTable.id, skillId));
+    if (named === undefined) return err({ type: "SKILL_NOT_FOUND" });
+    const key = keyOf(target.id, named.name);
+    const result = await this.#serialized(
+      [key],
+      async (): Promise<Result<void, SkillError>> => {
+        await this.#flushPending(key);
+        const local = await lstat(
+          join(this.scopeDir(target.id), named.name),
+        ).catch(() => undefined);
+        return this.deps.database.transaction(
+          async (tx): Promise<Result<void, SkillError>> => {
+            if (!(await this.#mayEnable(tx, actor, target.id))) {
+              return err({ type: "SKILL_FORBIDDEN" });
+            }
+            const [skill] = await tx
+              .select()
+              .from(skillTable)
+              .where(eq(skillTable.id, skillId))
+              .for("share");
+            if (skill === undefined) return err({ type: "SKILL_NOT_FOUND" });
+            if (skill.publishedAt === null) {
+              return err({ type: "SKILL_NOT_PUBLISHED" });
+            }
+            if (skill.scopeId === target.id) {
+              return err({ type: "SKILL_OWN_SCOPE" });
+            }
+            const [taken] = await this.#namesIn(
+              tx,
+              target.id,
+              skill.name,
+              skillId,
+            );
+            if (taken !== undefined || local !== undefined) {
+              return err({
+                type: "SKILL_NAME_TAKEN",
+                data: taken ?? { scope: target.slug, name: skill.name },
+              });
+            }
+            if (skill.name !== named.name) {
+              return err({ type: "SKILL_NOT_FOUND" });
+            }
+            await tx
+              .insert(skillEnablementTable)
+              .values({
+                scopeId: target.id,
+                skillId,
+                enabledByAgentId: "agentId" in actor ? actor.agentId : null,
+                enabledByUserId: "userId" in actor ? actor.userId : null,
+              })
+              .onConflictDoNothing();
+            return ok(undefined);
+          },
+        );
       },
     );
-    if (result.isOk()) await this.#refreshAll();
+    if (result.isOk()) await this.#refreshScopes([target.id]);
     return result;
   }
 
   async disable(
     skillId: string,
     scopeId: string,
+    actor: SkillActor,
   ): Promise<Result<void, SkillError>> {
     if (!z.uuid().safeParse(skillId).success) {
       return err({ type: "SKILL_NOT_FOUND" });
     }
-    const deleted = await this.deps.database
-      .delete(skillEnablementTable)
-      .where(
-        and(
-          eq(skillEnablementTable.skillId, skillId),
-          eq(skillEnablementTable.scopeId, scopeId),
-        ),
-      )
-      .returning({ skillId: skillEnablementTable.skillId });
-    if (deleted.length === 0) return err({ type: "SKILL_NOT_FOUND" });
-    await this.#refreshAll();
-    return ok(undefined);
+    const scope = await this.deps.scopes.get(scopeId);
+    if (scope.isErr()) return err({ type: "SCOPE_NOT_FOUND" });
+    const targetId = scope.value.id;
+    const result = await this.deps.database.transaction(
+      async (tx): Promise<Result<void, SkillError>> => {
+        if (!(await this.#mayEnable(tx, actor, targetId))) {
+          return err({ type: "SKILL_FORBIDDEN" });
+        }
+        const deleted = await tx
+          .delete(skillEnablementTable)
+          .where(
+            and(
+              eq(skillEnablementTable.skillId, skillId),
+              eq(skillEnablementTable.scopeId, targetId),
+            ),
+          )
+          .returning({ skillId: skillEnablementTable.skillId });
+        return deleted.length === 0
+          ? err({ type: "SKILL_NOT_FOUND" })
+          : ok(undefined);
+      },
+    );
+    if (result.isOk()) await this.#refreshScopes([targetId]);
+    return result;
+  }
+
+  async #mayEnable(
+    tx: Transaction,
+    actor: SkillActor,
+    scopeId: string,
+  ): Promise<boolean> {
+    if (!("agentId" in actor)) return true;
+    const [agent] = await tx
+      .select()
+      .from(agentTable)
+      .where(eq(agentTable.id, actor.agentId))
+      .for("share");
+    return agent !== undefined && managesLocal(agent, scopeId);
+  }
+
+  async #flushPending(key: string): Promise<void> {
+    const pending = this.#pending.get(key);
+    if (pending === undefined) return;
+    clearTimeout(pending.timer);
+    this.#pending.delete(key);
+    await this.#saveFromDiskSafely(
+      pending.scopeId,
+      pending.name,
+      pending.agentId,
+    );
   }
 
   #namesIn(
@@ -633,11 +717,24 @@ export class SkillService {
       eq(skillTable.name, name),
     );
     if (files === undefined || Object.keys(files).length === 0) {
-      await this.deps.database.delete(skillTable).where(where);
+      const deleted = await this.deps.database
+        .delete(skillTable)
+        .where(where)
+        .returning({ publishedAt: skillTable.publishedAt });
       this.#unsaved.delete(keyOf(scopeId, name));
+      if (deleted.some((row) => row.publishedAt !== null)) {
+        await this.#refreshScopes([scopeId]);
+      }
       return;
     }
     const existing = await this.#files(scopeId, name);
+    if (existing === undefined) {
+      const [taken] = await this.#namesIn(this.deps.database, scopeId, name);
+      if (taken !== undefined) {
+        this.#setUnsaved(scopeId, name, "NAME_TAKEN");
+        return;
+      }
+    }
     if (existing === undefined || !sameFiles(existing, files)) {
       const author = {
         updatedByAgentId: await this.#agentOrNull(agentId),
@@ -669,9 +766,10 @@ export class SkillService {
     input: SkillCreateInput,
     userId: string,
   ): Promise<Result<SkillDto, SkillError>> {
-    const { scopeId, name } = input;
-    const scope = await this.deps.scopes.get(scopeId);
+    const scope = await this.deps.scopes.get(input.scopeId);
     if (scope.isErr()) return err({ type: "SCOPE_NOT_FOUND" });
+    const scopeId = scope.value.id;
+    const { name } = input;
     return this.#serialized([keyOf(scopeId, name)], async () => {
       const [taken] = await this.#namesIn(this.deps.database, scopeId, name);
       if (taken !== undefined) {
@@ -767,7 +865,7 @@ export class SkillService {
       }
       this.#unsaved.delete(keyOf(scopeId, name));
       await this.#writeFolder(scopeId, name, undefined);
-      await this.#refreshAll();
+      await this.#refreshScopes([scopeId]);
       return ok(undefined);
     });
   }
@@ -775,27 +873,20 @@ export class SkillService {
   /** Moves a skill to another scope, with its folder. */
   async move(
     ref: SkillRef,
-    toScopeId: string,
+    targetScopeId: string,
   ): Promise<Result<SkillDto, SkillError>> {
     const from = await this.deps.scopes.getBySlug(ref.scope);
     if (from.isErr()) return err({ type: "SKILL_NOT_FOUND" });
-    const to = await this.deps.scopes.get(toScopeId);
+    const to = await this.deps.scopes.get(targetScopeId);
     if (to.isErr()) return err({ type: "SCOPE_NOT_FOUND" });
     const fromId = from.value.id;
+    const toScopeId = to.value.id;
     const { name } = ref;
     if (fromId === toScopeId) return this.#get(fromId, name);
     const fromKey = keyOf(fromId, name);
     return this.#serialized([fromKey, keyOf(toScopeId, name)], async () => {
-      for (const [scopeId, key] of [
-        [fromId, fromKey],
-        [toScopeId, keyOf(toScopeId, name)],
-      ] as const) {
-        const pending = this.#pending.get(key);
-        if (pending === undefined) continue;
-        clearTimeout(pending.timer);
-        this.#pending.delete(key);
-        await this.#saveFromDiskSafely(scopeId, name, pending.agentId);
-      }
+      await this.#flushPending(fromKey);
+      await this.#flushPending(keyOf(toScopeId, name));
       let files: SkillFiles | undefined;
       try {
         const moved = await this.deps.database.transaction(async (tx) => {
@@ -804,11 +895,14 @@ export class SkillService {
             .from(skillTable)
             .where(
               and(eq(skillTable.scopeId, fromId), eq(skillTable.name, name)),
-            );
+            )
+            .for("update");
           if (current === undefined) return undefined;
           const [taken] = await this.#namesIn(tx, toScopeId, name, current.id);
           if (taken !== undefined) {
-            return { type: "SKILL_NAME_TAKEN", data: taken } as const;
+            return taken.scope === to.value.slug
+              ? ({ type: "SKILL_EXISTS" } as const)
+              : ({ type: "SKILL_NAME_TAKEN", data: taken } as const);
           }
           await tx
             .delete(skillEnablementTable)
@@ -841,7 +935,7 @@ export class SkillService {
       this.#unsaved.delete(keyOf(toScopeId, name));
       await this.#writeFolder(toScopeId, name, files);
       await this.#writeFolder(fromId, name, undefined);
-      await this.#refreshAll();
+      await this.#refreshScopes([fromId, toScopeId]);
       return this.#get(toScopeId, name);
     });
   }
