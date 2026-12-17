@@ -20,7 +20,7 @@ import {
   type AgentTagCountDto,
 } from "@/definitions/agent.defn";
 import type { DeskMessageSender } from "@/definitions/desk.defn";
-import type { ScopeActor } from "@/definitions/scope.defn";
+import type { PersonActor, ScopeActor } from "@/definitions/scope.defn";
 import type { Cradle } from "@/server/cradle";
 import { agentTable } from "@/server/database/agent.schema";
 import {
@@ -37,7 +37,11 @@ import { scopeTable } from "@/server/database/scope.schema";
 import { secretTriggerTable } from "@/server/database/secret.schema";
 import { triggerTable } from "@/server/database/trigger.schema";
 
-import { hasScopeAuthority, lockScopeAgents } from "./scopeAuthority";
+import {
+  hasAdministration,
+  hasScopeAuthority,
+  lockScopeAgents,
+} from "./scopeAuthority";
 import { recordScopeEvent } from "./scopeEvents";
 
 type Deps = Pick<
@@ -62,7 +66,15 @@ export type AgentError =
   | { type: "NAME_TAKEN" }
   | { type: "POOL_NOT_FOUND" }
   | { type: "SCOPE_NOT_FOUND" }
-  | { type: "AGENT_BUSY" };
+  | { type: "AGENT_BUSY" }
+  | { type: "AGENT_ARCHIVED" }
+  | { type: "NOT_ADMINISTRATOR" };
+
+const NO_ADMINISTRATOR = {
+  administrator: false,
+  administratorGrantedAt: null,
+  administratorGrantedBy: null,
+} as const;
 
 const ADDRESS_MIN_LENGTH = 6;
 const AGENT_POOL_FOREIGN_KEY = "agent_pool_id_model_pool_id_fkey";
@@ -341,7 +353,7 @@ export class AgentService {
             tx,
             actor,
             target.scopeId,
-            target.managesScope,
+            target.managesScope || target.administrator,
           ))
         )
           return err({ type: "SCOPE_NOT_MANAGED" } as const);
@@ -382,7 +394,12 @@ export class AgentService {
     const row = await this.deps.database.transaction(async (tx) => {
       const [updated] = await tx
         .update(agentTable)
-        .set({ scopeId, managesScope: false, updatedAt: new Date() })
+        .set({
+          scopeId,
+          managesScope: false,
+          ...NO_ADMINISTRATOR,
+          updatedAt: new Date(),
+        })
         .where(eq(agentTable.id, id))
         .returning();
       if (updated === undefined) return undefined;
@@ -448,14 +465,18 @@ export class AgentService {
           tx,
           actor,
           target.scopeId,
-          target.managesScope,
+          target.managesScope || target.administrator,
         ))
       )
         return err({ type: "SCOPE_NOT_MANAGED" } as const);
       if (target.archivedAt !== null) return ok(target);
       const [row] = await tx
         .update(agentTable)
-        .set({ archivedAt: new Date(), updatedAt: new Date() })
+        .set({
+          archivedAt: new Date(),
+          ...NO_ADMINISTRATOR,
+          updatedAt: new Date(),
+        })
         .where(eq(agentTable.id, id))
         .returning();
       return row === undefined
@@ -535,6 +556,12 @@ export class AgentService {
         .for("update");
       if (previous === undefined)
         return err({ type: "AGENT_NOT_FOUND" } as const);
+      if (actor.kind === "agent") {
+        if (!(await hasAdministration(tx, actor)))
+          return err({ type: "NOT_ADMINISTRATOR" } as const);
+        if (previous.archivedAt !== null)
+          return err({ type: "AGENT_ARCHIVED" } as const);
+      }
       if (previous.managesScope === managesScope) return ok(previous);
       const [row] = await tx
         .update(agentTable)
@@ -553,6 +580,45 @@ export class AgentService {
     const row = result.value;
     await this.deps.desks.applySettings(row);
     return ok(row);
+  }
+
+  async setAdministrator(
+    id: string,
+    administrator: boolean,
+    person: PersonActor,
+  ): Promise<Result<AgentRow, AgentError>> {
+    const result = await this.deps.database.transaction(async (tx) => {
+      const [previous] = await tx
+        .select()
+        .from(agentTable)
+        .where(eq(agentTable.id, id))
+        .for("update");
+      if (previous === undefined)
+        return err({ type: "AGENT_NOT_FOUND" } as const);
+      if (previous.administrator === administrator) return ok(previous);
+      if (administrator && previous.archivedAt !== null)
+        return err({ type: "AGENT_ARCHIVED" } as const);
+      const [row] = await tx
+        .update(agentTable)
+        .set({
+          ...(administrator
+            ? {
+                administrator: true,
+                administratorGrantedAt: new Date(),
+                administratorGrantedBy: person,
+              }
+            : NO_ADMINISTRATOR),
+          updatedAt: new Date(),
+        })
+        .where(eq(agentTable.id, id))
+        .returning();
+      return row === undefined
+        ? err({ type: "AGENT_NOT_FOUND" } as const)
+        : ok(row);
+    });
+    if (result.isErr()) return result;
+    await this.deps.desks.applySettings(result.value);
+    return result;
   }
 
   async #freeAddress(
@@ -588,6 +654,9 @@ export function toAgentDto(row: AgentRow): AgentDto {
     viewLevel: row.viewLevel,
     scopeId: row.scopeId,
     managesScope: row.managesScope,
+    administrator: row.administrator,
+    administratorGrantedAt: row.administratorGrantedAt,
+    administratorGrantedBy: row.administratorGrantedBy,
     archivedAt: row.archivedAt,
     createdAt: row.createdAt,
   };

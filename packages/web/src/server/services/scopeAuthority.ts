@@ -31,6 +31,26 @@ export async function hasScopeAuthority(
   return managesLocal(caller, scopeId);
 }
 
+export function administers(agent: {
+  administrator: boolean;
+  archivedAt?: Date | null;
+}): boolean {
+  return agent.administrator && (agent.archivedAt ?? null) === null;
+}
+
+export async function hasAdministration(
+  tx: Transaction,
+  actor: ScopeActor,
+): Promise<boolean> {
+  if (actor.kind !== "agent") return true;
+  const [caller] = await tx
+    .select()
+    .from(agentTable)
+    .where(eq(agentTable.id, actor.id))
+    .for("share");
+  return caller !== undefined && administers(caller);
+}
+
 export async function lockScopeAgents(
   tx: Transaction,
   actor: ScopeActor | undefined,

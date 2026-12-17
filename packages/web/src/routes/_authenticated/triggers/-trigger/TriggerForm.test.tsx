@@ -84,6 +84,9 @@ const lead: AgentDto = {
   viewLevel: "team",
   scopeId: ROOT_ID,
   managesScope: true,
+  administrator: false,
+  administratorGrantedAt: null,
+  administratorGrantedBy: null,
   archivedAt: null,
   createdAt: new Date(0),
 };
@@ -266,6 +269,9 @@ describe("TriggerForm", () => {
       name: "Wes",
       scopeId: WEB_ID,
       managesScope: false,
+      administrator: false,
+      administratorGrantedAt: null,
+      administratorGrantedBy: null,
     };
     fake.client.agents.list.mockResolvedValue({ agents: [lead, wes] });
     fake.client.secrets.list.mockResolvedValue({

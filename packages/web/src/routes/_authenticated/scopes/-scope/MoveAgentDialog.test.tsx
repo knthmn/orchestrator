@@ -61,6 +61,9 @@ const wes: AgentDto = {
   viewLevel: "team",
   scopeId: WEB_ID,
   managesScope: false,
+  administrator: false,
+  administratorGrantedAt: null,
+  administratorGrantedBy: null,
   archivedAt: null,
   createdAt: new Date(0),
 };

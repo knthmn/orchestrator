@@ -31,6 +31,12 @@ import {
 } from "@/definitions/attention.defn";
 import { parseMessageId, SEND_MESSAGE_TOOL } from "@/definitions/desk.defn";
 import { POOL_NAME_MAX_LENGTH } from "@/definitions/modelPool.defn";
+import {
+  SCOPE_INSTRUCTIONS_MAX_LENGTH,
+  SCOPE_NAME_MAX_LENGTH,
+  ScopeCreateInput,
+  ScopeInstructions,
+} from "@/definitions/scope.defn";
 import { scopeSlugs } from "@/lib/scopes";
 import { createSubagentExtension } from "@/server/agents/subagentExtension";
 import type { Cradle } from "@/server/cradle";
@@ -41,8 +47,12 @@ import type {
   AgentService,
 } from "@/server/services/AgentService";
 import type { DeskSendError, DeskService } from "@/server/services/DeskService";
-import { managesLocal } from "@/server/services/scopeAuthority";
-import type { ScopeRow, ScopeService } from "@/server/services/ScopeService";
+import { administers, managesLocal } from "@/server/services/scopeAuthority";
+import type {
+  ScopeError,
+  ScopeRow,
+  ScopeService,
+} from "@/server/services/ScopeService";
 
 import { createDocsExtension } from "./docsExtension";
 import { createIntegrationSettingsExtension } from "./integrationSettingsExtension";
@@ -65,6 +75,7 @@ export type AgentExtensions = {
   skillsManage: Extension;
   docs: Extension;
   manageScope: Extension;
+  administer: Extension;
   integrationSettings: Extension;
   subagents: Extension;
   secrets: Extension;
@@ -129,6 +140,13 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
     context: Context,
   ): Promise<AgentRow | undefined> => sessionAgent(agents(), read, context);
 
+  const actorOf = (caller: AgentRow) => ({
+    kind: "agent" as const,
+    id: caller.id,
+    name: caller.name,
+    address: caller.address,
+  });
+
   const identity = section("agent", async (input, context) => {
     const agent = await self(input.read, context);
     if (agent === undefined) return undefined;
@@ -148,8 +166,11 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
       scope.isOk()
         ? `You belong to the scope ${scope.value.name} (@${scope.value.slug}).`
         : "",
+      administers(agent)
+        ? "You are an administrator of the organization: in every scope, your own included, you create scopes, give or take Manages scope for its agents, yourself included, and read and replace its instructions and trust policy. Scope History records each change with your name. You cannot change organization instructions, create, update, move or archive agents outside your own scope, rename or delete scopes, or grant the administrator capability; a person grants and revokes it."
+        : "",
       agent.managesScope && scope.isOk()
-        ? `You manage the scope ${scope.value.name}: you create, update, archive and revive its agents, reset their machines, declare its secrets and grant them to its agents, and enable global skills for it. You cannot update or archive peer managers of your scope, give or take Manages scope, create, move or delete scopes, or change instructions and trust policies; a person can make those changes.`
+        ? `You manage the scope ${scope.value.name}: you create, update, archive and revive its agents, reset their machines, declare its secrets and grant them to its agents, and enable global skills for it. ${administers(agent) ? "You cannot update or archive peer managers of your scope, or move or delete scopes; a person can make those changes." : "You cannot update or archive peer managers of your scope, give or take Manages scope, create, move or delete scopes, or change instructions and trust policies; a person can make those changes."}`
         : "",
       managers.length === 0
         ? ""
@@ -332,7 +353,7 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
   const listScopes = defineTool({
     name: "list_scopes",
     description:
-      "List the scopes of the organization with their slug, name and managers. Marks your own scope.",
+      "List the scopes of the organization with their slug, name, managers and administrators. Marks your own scope.",
     parameters: Type.Object({}),
     replay: "safe",
     execute: async (_args, api, context) => {
@@ -349,6 +370,9 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
           name: scope.name,
           managers: active
             .filter((row) => row.managesScope && row.scopeId === scope.id)
+            .map((row) => `#${row.address}`),
+          administrators: active
+            .filter((row) => row.administrator && row.scopeId === scope.id)
             .map((row) => `#${row.address}`),
           ...(scope.id === caller.scopeId ? { yours: true } : {}),
         })),
@@ -392,12 +416,7 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
         { ...input.data, scopeId },
         {
           id,
-          actor: {
-            kind: "agent",
-            id: caller.id,
-            name: caller.name,
-            address: caller.address,
-          },
+          actor: actorOf(caller),
         },
       );
       if (created.isErr()) return agentFailure(created.error);
@@ -455,6 +474,10 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
       if (agent.isErr()) return agentFailure(agent.error);
       const caller = await self(api, context);
       if (!manages(caller, agent.value.scopeId)) return outsideScope;
+      if (agent.value.administrator)
+        return failure(
+          "You cannot update an administrator. A person can make this change.",
+        );
       if (caller?.scopeId === agent.value.scopeId && agent.value.managesScope)
         return failure(
           "You cannot update a manager of your own scope. A person can make this change.",
@@ -462,14 +485,7 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
       const updated = await agents().update(
         agent.value.id,
         changes.data,
-        caller === undefined
-          ? undefined
-          : {
-              kind: "agent",
-              id: caller.id,
-              name: caller.name,
-              address: caller.address,
-            },
+        caller === undefined ? undefined : actorOf(caller),
       );
       return updated.isOk()
         ? json(summary(updated.value, await deps.modelPools.nameOf()))
@@ -492,20 +508,17 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
           "You cannot archive yourself. A person can make this change.",
         );
       if (!manages(caller, agent.value.scopeId)) return outsideScope;
+      if (agent.value.administrator)
+        return failure(
+          "You cannot archive an administrator. A person can make this change.",
+        );
       if (caller?.scopeId === agent.value.scopeId && agent.value.managesScope)
         return failure(
           "You cannot archive a manager of your own scope. A person can make this change.",
         );
       const archived = await agents().archive(
         agent.value.id,
-        caller === undefined
-          ? undefined
-          : {
-              kind: "agent",
-              id: caller.id,
-              name: caller.name,
-              address: caller.address,
-            },
+        caller === undefined ? undefined : actorOf(caller),
       );
       return archived.isOk()
         ? json(summary(archived.value, await deps.modelPools.nameOf()))
@@ -551,6 +564,10 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
       if (caller?.id === agent.value.id)
         return failure("You cannot reset your own machine.");
       if (!manages(caller, agent.value.scopeId)) return outsideScope;
+      if (agent.value.administrator)
+        return failure(
+          "You cannot reset the machine of an administrator. A person can make this change.",
+        );
       const deleteWork = args.delete_work ?? false;
       const reset = await agents().resetMachine(agent.value.id, {
         deleteWork,
@@ -580,6 +597,138 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
     name: "agent-manage-scope",
     tools: [createAgent, updateAgent, archiveAgent, reviveAgent, resetMachine],
   });
+  const scopeRef = Type.String({
+    minLength: 1,
+    description: "The scope's slug. Use list_scopes to see the slugs.",
+  });
+
+  const administrator = async (
+    api: Pick<ToolExecutionApi, "snapshot">,
+    context: Context,
+  ): Promise<AgentRow | undefined> => {
+    const caller = await self(api, context);
+    return caller !== undefined && administers(caller) ? caller : undefined;
+  };
+
+  const createScope = defineTool({
+    name: "create_scope",
+    description:
+      "Create a scope. It starts without agents; a person creates its first agent.",
+    parameters: Type.Object({
+      name: Type.String({ minLength: 1, maxLength: SCOPE_NAME_MAX_LENGTH }),
+    }),
+    replay: "safe",
+    execute: async (args, api, context) => {
+      const caller = await administrator(api, context);
+      if (caller === undefined) return notAdministrator;
+      const input = ScopeCreateInput.safeParse(args);
+      if (!input.success) return invalidInput(input.error);
+      const id = await api.memo("scopeId", randomUUID(), context);
+      const created = await scopes().create(input.data, actorOf(caller), {
+        id,
+      });
+      return created.isOk()
+        ? json({ slug: created.value.slug, name: created.value.name })
+        : scopeFailure(created.error);
+    },
+  });
+
+  const setManagesScope = defineTool({
+    name: "set_manages_scope",
+    description:
+      "Give or take Manages scope for an active agent. The agent manages the scope it belongs to. You can also change your own.",
+    parameters: Type.Object({ agent: agentRef, manages: Type.Boolean() }),
+    replay: "safe",
+    execute: async (args, api, context) => {
+      const caller = await administrator(api, context);
+      if (caller === undefined) return notAdministrator;
+      const agent = await agents().resolve(args.agent);
+      if (agent.isErr()) return agentFailure(agent.error);
+      const changed = await agents().setManagesScope(
+        agent.value.id,
+        args.manages,
+        actorOf(caller),
+      );
+      return changed.isOk()
+        ? json(summary(changed.value, await deps.modelPools.nameOf()))
+        : agentFailure(changed.error);
+    },
+  });
+
+  const getScopePolicy = defineTool({
+    name: "get_scope_policy",
+    description: "Read a scope's instructions and trust policy.",
+    parameters: Type.Object({ scope: scopeRef }),
+    replay: "safe",
+    execute: async (args, api, context) => {
+      const caller = await administrator(api, context);
+      if (caller === undefined) return notAdministrator;
+      const scope = await scopes().getBySlug(args.scope);
+      return scope.isOk()
+        ? json({
+            slug: scope.value.slug,
+            instructions: scope.value.instructions,
+            trust_policy: scope.value.trustPolicy,
+          })
+        : scopeFailure(scope.error);
+    },
+  });
+
+  const setScopeText = (field: "instructions" | "trust_policy") =>
+    defineTool({
+      name:
+        field === "instructions"
+          ? "set_scope_instructions"
+          : "set_trust_policy",
+      description:
+        field === "instructions"
+          ? "Replace a scope's instructions, which every agent of the scope follows. Read them first with get_scope_policy."
+          : "Replace a scope's trust policy, which tells its agents whom to trust. Read it first with get_scope_policy.",
+      parameters: Type.Object({
+        scope: scopeRef,
+        text: Type.String({ maxLength: SCOPE_INSTRUCTIONS_MAX_LENGTH }),
+      }),
+      replay: "safe",
+      execute: async (args, api, context) => {
+        const caller = await administrator(api, context);
+        if (caller === undefined) return notAdministrator;
+        const parsed = ScopeInstructions.safeParse(args.text);
+        if (!parsed.success) return invalidInput(parsed.error);
+        const scope = await scopes().getBySlug(args.scope);
+        if (scope.isErr()) return scopeFailure(scope.error);
+        const changed =
+          field === "instructions"
+            ? await scopes().setInstructions(
+                scope.value.id,
+                parsed.data,
+                actorOf(caller),
+              )
+            : await scopes().setTrustPolicy(
+                scope.value.id,
+                parsed.data,
+                actorOf(caller),
+              );
+        return changed.isOk()
+          ? text(
+              field === "instructions"
+                ? `Replaced the instructions of ${changed.value.name}.`
+                : `Replaced the trust policy of ${changed.value.name}.`,
+            )
+          : scopeFailure(changed.error);
+      },
+    });
+
+  const administerExtension = defineExtension({
+    name: "agent-administer",
+    tools: [
+      createScope,
+      setManagesScope,
+      getScopePolicy,
+      setScopeText("instructions"),
+      setScopeText("trust_policy"),
+    ],
+  });
+
   const integrationSettings = createIntegrationSettingsExtension(deps);
   const triggers = createTriggersExtension(deps);
   const objects = createObjectsExtension(deps);
@@ -587,6 +736,7 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
     withheld: () => [
       agentExtension,
       manageScopeExtension,
+      administerExtension,
       integrationSettings,
       secrets.secretsManage,
       skills.skillsManage,
@@ -621,6 +771,7 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
     ...skills,
     docs: createDocsExtension(deps),
     manageScope: manageScopeExtension,
+    administer: administerExtension,
     integrationSettings,
     subagents: subagentExtension,
     triggers,
@@ -676,6 +827,10 @@ function deskFailure(error: DeskSendError): ToolExecutionResult {
   }
 }
 
+const notAdministrator = failure(
+  "You are not an administrator. A person grants this capability.",
+);
+
 function agentFailure(error: AgentError): ToolExecutionResult {
   switch (error.type) {
     case "AGENT_NOT_FOUND":
@@ -698,6 +853,26 @@ function agentFailure(error: AgentError): ToolExecutionResult {
       return failure(
         "The agent or one of its subagents is working, or its machine is starting or being reset. Try again when it is idle.",
       );
+    case "AGENT_ARCHIVED":
+      return failure("The agent is archived. A person can revive it.");
+    case "NOT_ADMINISTRATOR":
+      return notAdministrator;
+  }
+}
+
+function scopeFailure(error: ScopeError): ToolExecutionResult {
+  switch (error.type) {
+    case "SCOPE_NOT_FOUND":
+      return failure(
+        "No scope has that slug. Use list_scopes to see the slugs.",
+      );
+    case "NAME_TAKEN":
+      return failure("Another scope already has that name.");
+    case "NOT_ADMINISTRATOR":
+      return notAdministrator;
+    case "LAST_SCOPE":
+    case "SCOPE_NOT_EMPTY":
+      return failure("A person can make this change.");
   }
 }
 
