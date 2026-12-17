@@ -1378,6 +1378,8 @@ export class TriggerService {
     if (input.kind === "webhook" && !hasHandler) {
       return err({ type: "HANDLER_REQUIRED" });
     }
+    // Compares two booleans for input validation, not a secret.
+    // bearer:disable javascript_lang_observable_timing
     if (hasMessage === hasHandler) return err({ type: "MESSAGE_OR_HANDLER" });
     if (hasHandler && input.handler !== null) {
       const problem = await checkHandler(input.handler);

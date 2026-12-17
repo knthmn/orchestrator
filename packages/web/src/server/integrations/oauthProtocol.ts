@@ -66,6 +66,8 @@ function httpsUrl(value: unknown): string | null {
   if (typeof value !== "string") return null;
   try {
     const url = new URL(value);
+    // Checks that an endpoint URL uses https and has no fragment, not a secret comparison.
+    // bearer:disable javascript_lang_observable_timing
     return url.protocol === "https:" && url.hash === "" ? url.href : null;
   } catch {
     return null;
@@ -211,6 +213,8 @@ export async function requestTokens(
       message: `The provider answered with status ${String(status)}.`,
     });
   const accessToken = body["access_token"];
+  // Checks that the token response has a non-empty access token string, not a secret comparison.
+  // bearer:disable javascript_lang_observable_timing
   if (typeof accessToken !== "string" || accessToken === "")
     return err({
       type: "failed",
@@ -223,11 +227,15 @@ export async function requestTokens(
   return ok({
     accessToken,
     refreshToken:
+      // Checks that the token response has a non-empty refresh token string, not a secret comparison.
+      // bearer:disable javascript_lang_observable_timing
       typeof refreshToken === "string" && refreshToken !== ""
         ? refreshToken
         : null,
     expiresIn: Number.isFinite(expiresIn) && expiresIn > 0 ? expiresIn : null,
     scope: typeof scope === "string" ? splitScopes(scope) : null,
+    // Checks the type of the ID token field in the token response, not a secret comparison.
+    // bearer:disable javascript_lang_observable_timing
     idToken: typeof idToken === "string" ? idToken : null,
   });
 }

@@ -62,6 +62,8 @@ export function parseInboundResult(value: unknown): InboundResult {
   });
   const signingSecret =
     "signingSecret" in value ? value.signingSecret : undefined;
+  // Validates the type and length of a returned signing secret; it is not compared with a stored secret.
+  // bearer:disable javascript_lang_observable_timing
   if (
     signingSecret !== undefined &&
     (typeof signingSecret !== "string" ||

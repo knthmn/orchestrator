@@ -16,6 +16,17 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      - name: Reject Bearer ignore files
+        run: |
+          status=0
+          files=$(git ls-files -- 'bearer[.]ignore' '*/bearer[.]ignore')
+          refs=$(git grep -n -I -E 'bearer[.]ignore|bearer.*--ignore[-]file|ignore[_-]file:') || status=$?
+          if [ "$status" -gt 1 ]; then exit "$status"; fi
+          if [ -n "$files$refs" ]; then
+            printf '%s\n' "$files" "$refs"
+            echo "::error::Use inline // bearer:disable <rule> comments instead of a Bearer ignore file."
+            exit 1
+          fi
       - uses: bearer/bearer-action@v2
         with:
           scanner: secrets,sast

@@ -102,6 +102,8 @@ Security scanning can be run locally with:
 bearer scan .
 ```
 
+Suppress a false positive with an inline `// bearer:disable <rule_id>` comment above the finding, with a comment that gives the reason. CI rejects Bearer ignore files.
+
 Run tests with:
 
 ```sh
