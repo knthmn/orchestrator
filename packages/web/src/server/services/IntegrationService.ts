@@ -787,7 +787,7 @@ export class IntegrationService {
 
   async eligibleConnections(
     agent: Pick<AgentRow, "id" | "scopeId">,
-    kind: string,
+    kind: string | undefined,
     mode: ConnectionMode,
   ): Promise<IntegrationRow[]> {
     const native = await this.deps.database
@@ -795,7 +795,7 @@ export class IntegrationService {
       .from(integrationTable)
       .where(
         and(
-          eq(integrationTable.kind, kind),
+          kind === undefined ? undefined : eq(integrationTable.kind, kind),
           eq(integrationTable.scopeId, agent.scopeId),
           or(
             isNull(integrationTable.agentId),
@@ -840,26 +840,11 @@ export class IntegrationService {
   }
 
   async kindsFor(agent: Pick<AgentRow, "id" | "scopeId">): Promise<string[]> {
-    const rows = await this.deps.database
-      .selectDistinct({ kind: integrationTable.kind })
-      .from(integrationTable)
-      .where(
-        and(
-          eq(integrationTable.scopeId, agent.scopeId),
-          or(
-            isNull(integrationTable.agentId),
-            eq(integrationTable.agentId, agent.id),
-          ),
-        ),
-      );
-    const kinds = rows
-      .map((row) => row.kind)
-      .filter((kind) => kind !== OAUTH_KIND && this.kind(kind) !== undefined);
-    const connections = await this.eligibleConnections(
-      agent,
-      OAUTH_KIND,
-      "native",
+    const reached = await this.eligibleConnections(agent, undefined, "native");
+    const kinds = [...new Set(reached.map((row) => row.kind))].filter(
+      (kind) => kind !== OAUTH_KIND && this.kind(kind) !== undefined,
     );
+    const connections = reached.filter((row) => row.kind === OAUTH_KIND);
     if (connections.length === 0) return kinds;
     const [google] = await this.deps.database
       .select({ id: oauthAccountTable.integrationId })
