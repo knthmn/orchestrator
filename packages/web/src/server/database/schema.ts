@@ -51,11 +51,12 @@ import {
   modelPoolTable,
   modelPoolPickTable,
 } from "./models.schema";
+import { grantEventTable } from "./grant.schema";
 import { organizationTable } from "./organization.schema";
 import { scopeTable } from "./scope.schema";
 import { scopeEventTable } from "./scopeEvent.schema";
 import {
-  secretAgentTable,
+  secretGrantTable,
   secretTable,
   secretTriggerTable,
 } from "./secret.schema";
@@ -101,7 +102,8 @@ export const schema = {
   attachment: attachmentTable,
   deskMessageAttachment: deskMessageAttachmentTable,
   secret: secretTable,
-  secretAgent: secretAgentTable,
+  secretGrant: secretGrantTable,
+  grantEvent: grantEventTable,
   secretTrigger: secretTriggerTable,
   trigger: triggerTable,
   triggerTarget: triggerTargetTable,

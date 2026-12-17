@@ -1,7 +1,7 @@
 import * as z from "zod";
 
-import { AgentId } from "@/definitions/agent.defn";
-import { ScopeId } from "@/definitions/scope.defn";
+import { GrantRecipient, GrantRecipientRef } from "@/definitions/grant.defn";
+import { ScopeActor } from "@/definitions/scope.defn";
 
 export const SECRET_KEY_PATTERN = /^[A-Za-z0-9._-]{1,64}$/;
 export const SECRET_DESCRIPTION_MAX_LENGTH = 500;
@@ -28,21 +28,19 @@ export const SecretValue = z
 
 export const SecretGrantDto = z.object({
   id: z.uuid(),
-  agentId: AgentId,
-  grantedByAgentId: AgentId.nullable(),
-  grantedByUserId: z.string().nullable(),
-  grantedByName: z.string().nullable(),
-  grantedAt: z.date().nullable(),
+  recipient: GrantRecipientRef,
+  agentCount: z.number().int().nullable(),
+  grantedBy: ScopeActor.nullable(),
+  grantedAt: z.date(),
 });
 export type SecretGrantDto = z.infer<typeof SecretGrantDto>;
 
 export const SecretDto = z.object({
   id: SecretId,
-  scopeId: ScopeId,
   key: z.string(),
   description: z.string(),
+  declaredBy: GrantRecipientRef.nullable(),
   valueSetAt: z.date().nullable(),
-  agentIds: z.array(AgentId),
   grants: z.array(SecretGrantDto),
   triggerNames: z.array(z.string()),
   createdAt: z.date(),
@@ -56,22 +54,23 @@ export const SecretRef = z.object({ secretId: SecretId });
 export type SecretRef = z.infer<typeof SecretRef>;
 
 export const SecretCreateInput = z.object({
-  scopeId: ScopeId,
   key: SecretKey,
   description: SecretDescription,
-  agentIds: z.array(AgentId).max(200),
 });
 export type SecretCreateInput = z.infer<typeof SecretCreateInput>;
 
 export const SecretUpdateInput = SecretRef.extend({
-  description: SecretDescription.optional(),
-  grant: z.array(AgentId).max(200).optional(),
-  revoke: z.array(AgentId).max(200).optional(),
+  description: SecretDescription,
 });
 export type SecretUpdateInput = z.infer<typeof SecretUpdateInput>;
 
-export const SecretMoveInput = SecretRef.extend({ scopeId: ScopeId });
-export type SecretMoveInput = z.infer<typeof SecretMoveInput>;
+export const SecretGrantInput = SecretRef.extend({
+  recipients: z.array(GrantRecipient).min(1).max(200),
+});
+export type SecretGrantInput = z.infer<typeof SecretGrantInput>;
+
+export const SecretRevokeInput = SecretRef.extend({ grantId: z.uuid() });
+export type SecretRevokeInput = z.infer<typeof SecretRevokeInput>;
 
 export const SecretSetValueInput = SecretRef.extend({ value: SecretValue });
 export type SecretSetValueInput = z.infer<typeof SecretSetValueInput>;

@@ -489,7 +489,6 @@ export class AgentService {
         .update(integrationTable)
         .set({ fallbackAgentId: null, updatedAt: new Date() })
         .where(eq(integrationTable.fallbackAgentId, id));
-      await this.deps.secrets.pruneAgentGrants(tx, id, scopeId);
       await this.deps.triggers.pruneAgentTargets(tx, id, scopeId);
       await tx
         .delete(integrationObjectTable)

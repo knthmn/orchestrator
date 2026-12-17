@@ -146,6 +146,7 @@ export type TriggerError =
   | { type: "AGENT_OUTSIDE_SCOPE" }
   | { type: "SCOPE_NOT_FOUND" }
   | { type: "SECRET_NOT_FOUND"; data: { key: string } }
+  | { type: "SECRET_NOT_GRANTED"; data: { key: string } }
   | { type: "RUN_NOT_FOUND" }
   | { type: "TRIGGER_DONE" }
   | { type: "INVALID_HOST"; data: { host: string } }
@@ -242,6 +243,7 @@ export class TriggerService {
       scopeId,
       input.name,
       input.webhook?.signingSecret,
+      createdBy,
     );
     if (signingKey.isErr()) return err(signingKey.error);
     const checked = await this.#check(
@@ -252,6 +254,7 @@ export class TriggerService {
       },
       now,
       true,
+      { targetsChanged: true, signingKey: signingKey.value },
     );
     if (checked.isErr()) return err(checked.error);
     try {
@@ -282,7 +285,7 @@ export class TriggerService {
           });
         }
         await setTargets(tx, id, input.targetIds);
-        await setGrants(tx, id, scopeId, checked.value.secretIds);
+        await setGrants(tx, id, checked.value.secretIds);
       });
     } catch (error) {
       if (error instanceof SecretGrantChanged)
@@ -299,7 +302,7 @@ export class TriggerService {
   async update(
     id: string,
     changes: TriggerChanges,
-    options: { now?: Date } = {},
+    options: { now?: Date; actor?: TriggerCreator } = {},
   ): Promise<Result<Trigger, TriggerError>> {
     const existing = await this.get(id);
     if (existing.isErr()) return existing;
@@ -345,6 +348,7 @@ export class TriggerService {
       current.scopeId,
       merged.name,
       changes.webhook?.signingSecret,
+      options.actor ?? current.createdBy,
     );
     if (signingKey.isErr()) return err(signingKey.error);
     const grantsChanged =
@@ -361,6 +365,7 @@ export class TriggerService {
       scheduleChanged,
       {
         targetsChanged: changes.targetIds !== undefined,
+        signingKey: signingKey.value ?? current.webhook?.signingSecretKey ?? undefined,
       },
     );
     if (checked.isErr()) return err(checked.error);
@@ -408,7 +413,6 @@ export class TriggerService {
           await setGrants(
             tx,
             id,
-            current.scopeId,
             checked.value.secretIds,
             keepKeys,
           );
@@ -1331,24 +1335,58 @@ export class TriggerService {
     scopeId: string,
     name: string,
     choice: SigningSecretChoice | undefined,
+    actor: TriggerCreator,
   ): Promise<Result<string | undefined, TriggerError>> {
     if (choice === undefined || choice.type === "none") return ok(undefined);
     const { secrets } = this.deps;
     if (choice.type === "existing") {
-      const found = await secrets.find(scopeId, choice.key);
-      return found.isOk()
+      const found = await secrets.find(choice.key);
+      if (found.isErr())
+        return err({ type: "SECRET_NOT_FOUND", data: { key: choice.key } });
+      const allowed = await secrets.authorize(
+        { kind: "scope", id: scopeId },
+        found.value.id,
+      );
+      return allowed.isOk()
         ? ok(choice.key)
-        : err({ type: "SECRET_NOT_FOUND", data: { key: choice.key } });
+        : err({ type: "SECRET_NOT_GRANTED", data: { key: choice.key } });
     }
     const key = choice.key ?? `webhook-${name}`;
-    const declared = await secrets.declare({
-      scopeId,
-      key,
-      description: `Signing secret of the webhook ${name}`,
-      agentIds: [],
-    });
+    const agent =
+      actor.type === "agent"
+        ? await this.deps.database
+            .select({
+              id: agentTable.id,
+              name: agentTable.name,
+              address: agentTable.address,
+            })
+            .from(agentTable)
+            .where(eq(agentTable.id, actor.agentId))
+            .then((rows) => rows[0])
+        : undefined;
+    if (actor.type === "agent" && agent === undefined)
+      return err({ type: "AGENT_NOT_FOUND" });
+    const declared =
+      agent === undefined
+        ? await secrets.find(key).then((found) =>
+            found.isOk()
+              ? found
+              : secrets.create({
+                  key,
+                  description: `Signing secret of the webhook ${name}`,
+                }),
+          )
+        : await secrets.declare({
+            agent: { kind: "agent", ...agent },
+            key,
+            description: `Signing secret of the webhook ${name}`,
+          });
     if (declared.isErr()) {
-      return err({ type: "SECRET_NOT_FOUND", data: { key } });
+      return err(
+        declared.error.type === "KEY_TAKEN"
+          ? { type: "SECRET_NOT_GRANTED", data: { key } }
+          : { type: "SECRET_NOT_FOUND", data: { key } },
+      );
     }
     if (choice.type === "user") return ok(key);
     const value =
@@ -1364,7 +1402,9 @@ export class TriggerService {
     input: TriggerInput,
     now: Date,
     scheduleChanged: boolean,
-    options: { targetsChanged?: boolean } = { targetsChanged: true },
+    options: { targetsChanged?: boolean; signingKey?: string | undefined } = {
+      targetsChanged: true,
+    },
   ): Promise<
     Result<
       {
@@ -1442,9 +1482,16 @@ export class TriggerService {
     }
     const secretIds: { id: string; key: string }[] = [];
     for (const key of unique(input.secretKeys)) {
-      const secret = await this.deps.secrets.find(scopeId, key);
+      const secret = await this.deps.secrets.find(key);
       if (secret.isErr()) {
         return err({ type: "SECRET_NOT_FOUND", data: { key } });
+      }
+      const allowed = await this.deps.secrets.authorize(
+        { kind: "scope", id: scopeId },
+        secret.value.id,
+      );
+      if (allowed.isErr() && key !== options.signingKey) {
+        return err({ type: "SECRET_NOT_GRANTED", data: { key } });
       }
       secretIds.push({ id: secret.value.id, key });
     }
@@ -1742,7 +1789,6 @@ class SecretGrantChanged extends Error {
 async function setGrants(
   tx: Transaction,
   triggerId: string,
-  scopeId: string,
   secretIds: { id: string; key: string }[],
   keepKeys: string[] = [],
 ): Promise<void> {
@@ -1751,12 +1797,9 @@ async function setGrants(
       .select({ id: secretTable.id, key: secretTable.key })
       .from(secretTable)
       .where(
-        and(
-          inArray(
-            secretTable.key,
-            secretIds.map((row) => row.key),
-          ),
-          eq(secretTable.scopeId, scopeId),
+        inArray(
+          secretTable.key,
+          secretIds.map((row) => row.key),
         ),
       )
       .orderBy(asc(secretTable.id))

@@ -262,7 +262,7 @@ describe("secrets extension", () => {
     expect(toolResults[0]).toContain("Settings > Raw secrets");
     expect(toolResults.at(-1)).toContain(`Granted to: #${dev.address}`);
     expect(
-      cradle.agentExtensions.secretsManage.tools?.map((tool) => tool.name),
+      cradle.agentExtensions.secretsAdminister.tools?.map((tool) => tool.name),
     ).not.toContain("list_secrets");
   });
 

@@ -479,7 +479,7 @@ export class DeskService {
       integrationSettings,
       subagents,
       secrets,
-      secretsManage,
+      secretsAdminister,
       triggers,
       integrations,
       objects,
@@ -503,7 +503,6 @@ export class DeskService {
               manageScope,
               integrationSettings,
               secrets,
-              secretsManage,
               subagents,
               triggers,
             ]
@@ -516,7 +515,7 @@ export class DeskService {
               subagents,
               triggers,
             ]),
-        ...(administers(agent) ? [administer] : []),
+        ...(administers(agent) ? [administer, secretsAdminister] : []),
         ...integrationExtensions,
       ],
     });

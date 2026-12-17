@@ -35,7 +35,7 @@ import {
 } from "@/server/database/integration.schema";
 import { scopeTable } from "@/server/database/scope.schema";
 import { scopeEventTable } from "@/server/database/scopeEvent.schema";
-import { secretTable } from "@/server/database/secret.schema";
+import { secretGrantTable } from "@/server/database/secret.schema";
 import {
   skillEnablementTable,
   skillTable,
@@ -289,9 +289,10 @@ export class ScopeService {
           .from(agentTable)
           .groupBy(agentTable.scopeId),
         db
-          .select({ scopeId: secretTable.scopeId, total })
-          .from(secretTable)
-          .groupBy(secretTable.scopeId),
+          .select({ scopeId: secretGrantTable.scopeId, total })
+          .from(secretGrantTable)
+          .where(isNotNull(secretGrantTable.scopeId))
+          .groupBy(secretGrantTable.scopeId),
         db
           .select({ scopeId: usable.scopeId, total })
           .from(usable)
@@ -312,8 +313,8 @@ export class ScopeService {
           .where(isNull(integrationTable.agentId))
           .groupBy(integrationTable.scopeId),
       ]);
-    const counts = (rows: { scopeId: string; total: number }[]) =>
-      new Map(rows.map((row) => [row.scopeId, row.total]));
+    const counts = (rows: { scopeId: string | null; total: number }[]) =>
+      new Map(rows.map((row) => [row.scopeId ?? "", row.total]));
     const byScope = {
       agents: counts(agents),
       secrets: counts(secrets),

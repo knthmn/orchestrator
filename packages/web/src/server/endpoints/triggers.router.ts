@@ -52,6 +52,7 @@ const triggerErrors = {
   AGENT_OUTSIDE_SCOPE: { status: 400 },
   SCOPE_NOT_FOUND: { status: 404 },
   SECRET_NOT_FOUND: { status: 404, data: z.object({ key: z.string() }) },
+  SECRET_NOT_GRANTED: { status: 403, data: z.object({ key: z.string() }) },
   INVALID_HOST: { status: 400, data: z.object({ host: z.string() }) },
   HANDLER_REQUIRED: { status: 400 },
   INVALID_WEBHOOK: { status: 400, data: message },
@@ -136,7 +137,13 @@ export const triggersRouter = {
       return dto(
         context.cradle,
         unwrapOrThrowORPC(
-          await context.cradle.triggers.update(triggerId, changes),
+          await context.cradle.triggers.update(triggerId, changes, {
+            actor: {
+              type: "user",
+              userId: context.user.id,
+              name: context.user.name || context.user.email,
+            },
+          }),
           errors,
         ),
       );

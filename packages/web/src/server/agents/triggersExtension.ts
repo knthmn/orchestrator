@@ -401,7 +401,10 @@ export function createTriggersExtension(deps: Deps): Extension {
           : {}),
       };
       const id = found.trigger.id;
-      let updated = await triggers().update(id, changes, { now });
+      let updated = await triggers().update(id, changes, {
+        now,
+        actor: { type: "agent", agentId: found.agent.id },
+      });
       let pauseNote: string | undefined;
       if (updated.isOk() && args.paused === true && isDone(updated.value)) {
         pauseNote =
@@ -690,7 +693,11 @@ function triggerFailure(error: TriggerError): ToolExecutionResult {
       return failure("The scope of the trigger does not exist.");
     case "SECRET_NOT_FOUND":
       return failure(
-        `No secret with the key ${error.data.key} is available to this trigger's scope. Check the key with the user or an agent that manages your scope.`,
+        `No secret has the key ${error.data.key}. Check the key with list_secrets.`,
+      );
+    case "SECRET_NOT_GRANTED":
+      return failure(
+        `The secret ${error.data.key} is not granted to this trigger's scope, or its key is taken by a secret you did not declare. Ask the user or an administrator to grant it to the scope.`,
       );
     case "RUN_NOT_FOUND":
       return failure("No run has that ID.");

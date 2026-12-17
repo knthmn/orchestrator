@@ -1,16 +1,19 @@
+import { isNotNull, sql } from "drizzle-orm";
 import {
+  check,
   index,
+  jsonb,
   primaryKey,
   snakeCase,
   text,
   timestamp,
-  unique,
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
 
+import type { ScopeActor } from "@/definitions/scope.defn";
+
 import { agentTable } from "./agent.schema";
-import { userTable } from "./auth.schema";
 import { scopeTable } from "./scope.schema";
 import { triggerTable } from "./trigger.schema";
 
@@ -18,50 +21,44 @@ export const secretTable = snakeCase.table(
   "secret",
   {
     id: uuid().primaryKey(),
-    scopeId: uuid()
-      .notNull()
-      .references(() => scopeTable.id, { onDelete: "restrict" }),
     key: text().notNull(),
     description: text().notNull(),
+    declaredByAgentId: uuid().references(() => agentTable.id, {
+      onDelete: "set null",
+    }),
     value: text(),
     valueSetAt: timestamp(),
     createdAt: timestamp().notNull().defaultNow(),
     updatedAt: timestamp().notNull().defaultNow(),
   },
-  (table) => [
-    uniqueIndex("secret_scope_key_index").on(table.scopeId, table.key),
-    index("secret_key_index").on(table.key),
-  ],
+  (table) => [uniqueIndex("secret_key_index").on(table.key)],
 );
 
-export const secretAgentTable = snakeCase.table(
-  "secret_agent",
+export const secretGrantTable = snakeCase.table(
+  "secret_grant",
   {
     id: uuid().primaryKey().defaultRandom(),
     secretId: uuid()
       .notNull()
       .references(() => secretTable.id, { onDelete: "cascade" }),
-    agentId: uuid()
-      .notNull()
-      .references(() => agentTable.id, { onDelete: "cascade" }),
-    grantedByAgentId: uuid().references(() => agentTable.id, {
-      onDelete: "restrict",
-    }),
-    grantedByUserId: text().references(() => userTable.id, {
-      onDelete: "restrict",
-    }),
-    grantedByName: text(),
-    grantedAt: timestamp().defaultNow(),
+    agentId: uuid().references(() => agentTable.id, { onDelete: "cascade" }),
+    scopeId: uuid().references(() => scopeTable.id, { onDelete: "cascade" }),
+    grantedBy: jsonb().$type<ScopeActor>(),
+    grantedAt: timestamp().notNull().defaultNow(),
   },
   (table) => [
-    unique("secret_agent_source_index")
-      .on(
-        table.secretId,
-        table.agentId,
-        table.grantedByAgentId,
-        table.grantedByUserId,
-      )
-      .nullsNotDistinct(),
+    uniqueIndex("secret_grant_agent_index")
+      .on(table.secretId, table.agentId)
+      .where(isNotNull(table.agentId)),
+    uniqueIndex("secret_grant_scope_index")
+      .on(table.secretId, table.scopeId)
+      .where(isNotNull(table.scopeId)),
+    index("secret_grant_agent_id_index").on(table.agentId),
+    index("secret_grant_scope_id_index").on(table.scopeId),
+    check(
+      "secret_grant_recipient_check",
+      sql`(${table.agentId} is null) <> (${table.scopeId} is null)`,
+    ),
   ],
 );
 

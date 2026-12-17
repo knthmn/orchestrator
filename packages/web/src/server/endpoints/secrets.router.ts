@@ -1,23 +1,27 @@
+import { GrantHistoryDto } from "@/definitions/grant.defn";
 import {
   SecretCreateInput,
   SecretDto,
+  SecretGrantInput,
   SecretListDto,
-  SecretMoveInput,
   SecretRef,
+  SecretRevokeInput,
   SecretSetValueInput,
   SecretUpdateInput,
 } from "@/definitions/secret.defn";
-import { credentialProcedure } from "@/server/endpoints/procedure";
+import {
+  credentialProcedure,
+  personActor,
+} from "@/server/endpoints/procedure";
 import { unwrapOrThrowORPC } from "@/server/resultUtils";
-import { toSecretDto } from "@/server/services/SecretService";
 
 const secretErrors = {
   GRANT_FORBIDDEN: { status: 403 },
   SECRET_NOT_FOUND: { status: 404 },
+  GRANT_NOT_FOUND: { status: 404 },
   KEY_TAKEN: { status: 409 },
-  AGENT_NOT_FOUND: { status: 404 },
-  AGENT_OUTSIDE_SCOPE: { status: 400 },
-  SCOPE_NOT_FOUND: { status: 404 },
+  NOT_DECLARER: { status: 403 },
+  RECIPIENT_NOT_FOUND: { status: 404 },
   INVALID_VALUE: { status: 400 },
 };
 
@@ -25,49 +29,57 @@ export const secretsRouter = {
   list: credentialProcedure
     .output(SecretListDto)
     .handler(async ({ context }) => ({
-      secrets: (await context.cradle.secrets.list()).map(toSecretDto),
+      secrets: await context.cradle.secrets.list(),
     })),
+  history: credentialProcedure
+    .input(SecretRef)
+    .output(GrantHistoryDto)
+    .handler(async ({ context, input }) =>
+      context.cradle.secrets.history(input.secretId),
+    ),
   create: credentialProcedure
     .errors(secretErrors)
     .input(SecretCreateInput)
     .output(SecretDto)
     .handler(async ({ context, input, errors }) =>
-      toSecretDto(
-        unwrapOrThrowORPC(
-          await context.cradle.secrets.create({
-            ...input,
-            granter: { userId: context.user.id, name: context.user.name },
-          }),
-          errors,
-        ),
-      ),
+      unwrapOrThrowORPC(await context.cradle.secrets.create(input), errors),
     ),
   update: credentialProcedure
     .errors(secretErrors)
     .input(SecretUpdateInput)
     .output(SecretDto)
-    .handler(async ({ context, input, errors }) => {
-      const { secretId, ...changes } = input;
-      return toSecretDto(
-        unwrapOrThrowORPC(
-          await context.cradle.secrets.update(secretId, changes, {
-            userId: context.user.id,
-            name: context.user.name,
-          }),
-          errors,
-        ),
-      );
-    }),
-  move: credentialProcedure
+    .handler(async ({ context, input, errors }) =>
+      unwrapOrThrowORPC(
+        await context.cradle.secrets.update(input.secretId, input.description),
+        errors,
+      ),
+    ),
+  grant: credentialProcedure
     .errors(secretErrors)
-    .input(SecretMoveInput)
+    .input(SecretGrantInput)
     .output(SecretDto)
     .handler(async ({ context, input, errors }) =>
-      toSecretDto(
-        unwrapOrThrowORPC(
-          await context.cradle.secrets.move(input.secretId, input.scopeId),
-          errors,
+      unwrapOrThrowORPC(
+        await context.cradle.secrets.grant(
+          input.secretId,
+          input.recipients,
+          personActor(context.user),
         ),
+        errors,
+      ),
+    ),
+  revoke: credentialProcedure
+    .errors(secretErrors)
+    .input(SecretRevokeInput)
+    .output(SecretDto)
+    .handler(async ({ context, input, errors }) =>
+      unwrapOrThrowORPC(
+        await context.cradle.secrets.revoke(
+          input.secretId,
+          { grantId: input.grantId },
+          personActor(context.user),
+        ),
+        errors,
       ),
     ),
   setValue: credentialProcedure
@@ -75,11 +87,9 @@ export const secretsRouter = {
     .input(SecretSetValueInput)
     .output(SecretDto)
     .handler(async ({ context, input, errors }) =>
-      toSecretDto(
-        unwrapOrThrowORPC(
-          await context.cradle.secrets.setValue(input.secretId, input.value),
-          errors,
-        ),
+      unwrapOrThrowORPC(
+        await context.cradle.secrets.setValue(input.secretId, input.value),
+        errors,
       ),
     ),
   deleteValue: credentialProcedure
@@ -87,11 +97,9 @@ export const secretsRouter = {
     .input(SecretRef)
     .output(SecretDto)
     .handler(async ({ context, input, errors }) =>
-      toSecretDto(
-        unwrapOrThrowORPC(
-          await context.cradle.secrets.deleteValue(input.secretId),
-          errors,
-        ),
+      unwrapOrThrowORPC(
+        await context.cradle.secrets.deleteValue(input.secretId),
+        errors,
       ),
     ),
   delete: credentialProcedure

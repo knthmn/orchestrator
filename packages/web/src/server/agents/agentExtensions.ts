@@ -79,7 +79,7 @@ export type AgentExtensions = {
   integrationSettings: Extension;
   subagents: Extension;
   secrets: Extension;
-  secretsManage: Extension;
+  secretsAdminister: Extension;
   triggers: Extension;
   integrations: Map<string, Extension>;
   objects: Extension;
@@ -167,10 +167,10 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
         ? `You belong to the scope ${scope.value.name} (@${scope.value.slug}).`
         : "",
       administers(agent)
-        ? "You are an administrator of the organization: in every scope, your own included, you create scopes, give or take Manages scope for its agents, yourself included, and read and replace its instructions and trust policy. Scope History records each change with your name. You cannot change organization instructions, create, update, move or archive agents outside your own scope, rename or delete scopes, or grant the administrator capability; a person grants and revokes it."
+        ? "You are an administrator of the organization: in every scope, your own included, you create scopes, give or take Manages scope for its agents, yourself included, and read and replace its instructions and trust policy. You also grant and revoke raw secrets for any agent or scope. Scope History and each secret's history record your changes with your name. You cannot change organization instructions, create, update, move or archive agents outside your own scope, rename or delete scopes, or grant the administrator capability; a person grants and revokes it."
         : "",
       agent.managesScope && scope.isOk()
-        ? `You manage the scope ${scope.value.name}: you create, update, archive and revive its agents, reset their machines, declare its secrets and grant them to its agents, and enable global skills for it. ${administers(agent) ? "You cannot update or archive peer managers of your scope, or move or delete scopes; a person can make those changes." : "You cannot update or archive peer managers of your scope, give or take Manages scope, create, move or delete scopes, or change instructions and trust policies; a person can make those changes."}`
+        ? `You manage the scope ${scope.value.name}: you create, update, archive and revive its agents, reset their machines, and enable global skills for it. ${administers(agent) ? "You cannot update or archive peer managers of your scope, or move or delete scopes; a person can make those changes." : "You cannot grant raw secrets or connections, update or archive peer managers of your scope, give or take Manages scope, create, move or delete scopes, or change instructions and trust policies; a person can make those changes."}`
         : "",
       managers.length === 0
         ? ""
@@ -739,7 +739,7 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
       manageScopeExtension,
       administerExtension,
       integrationSettings,
-      secrets.secretsManage,
+      secrets.secretsAdminister,
       skills.skillsManage,
       triggers,
       objects,
