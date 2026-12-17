@@ -43,6 +43,9 @@ export const secretGrantTable = snakeCase.table(
       .references(() => secretTable.id, { onDelete: "cascade" }),
     agentId: uuid().references(() => agentTable.id, { onDelete: "cascade" }),
     scopeId: uuid().references(() => scopeTable.id, { onDelete: "cascade" }),
+    triggerId: uuid().references(() => triggerTable.id, {
+      onDelete: "cascade",
+    }),
     grantedBy: jsonb().$type<ScopeActor>(),
     grantedAt: timestamp().notNull().defaultNow(),
   },
@@ -54,10 +57,14 @@ export const secretGrantTable = snakeCase.table(
       .on(table.secretId, table.scopeId)
       .where(isNotNull(table.scopeId)),
     index("secret_grant_agent_id_index").on(table.agentId),
+    uniqueIndex("secret_grant_trigger_index")
+      .on(table.secretId, table.triggerId)
+      .where(isNotNull(table.triggerId)),
     index("secret_grant_scope_id_index").on(table.scopeId),
+    index("secret_grant_trigger_id_index").on(table.triggerId),
     check(
       "secret_grant_recipient_check",
-      sql`(${table.agentId} is null) <> (${table.scopeId} is null)`,
+      sql`num_nonnulls(${table.agentId}, ${table.scopeId}, ${table.triggerId}) = 1`,
     ),
   ],
 );

@@ -20,6 +20,7 @@ import type { Cradle } from "@/server/cradle";
 import {
   authenticatedProcedure,
   credentialProcedure,
+  personActor,
 } from "@/server/endpoints/procedure";
 import { unwrapOrThrowORPC } from "@/server/resultUtils";
 import {
@@ -49,8 +50,7 @@ const triggerErrors = {
   RUN_AT_IN_PAST: { status: 400 },
   AGENT_NOT_FOUND: { status: 404 },
   AGENT_ARCHIVED: { status: 409 },
-  AGENT_OUTSIDE_SCOPE: { status: 400 },
-  SCOPE_NOT_FOUND: { status: 404 },
+  OWNED_BY_AGENT: { status: 403 },
   SECRET_NOT_FOUND: { status: 404, data: z.object({ key: z.string() }) },
   SECRET_NOT_GRANTED: { status: 403, data: z.object({ key: z.string() }) },
   SECRET_KEY_TAKEN: { status: 409, data: z.object({ key: z.string() }) },
@@ -193,7 +193,10 @@ export const triggersRouter = {
     .input(TriggerRef)
     .handler(async ({ context, input, errors }) => {
       unwrapOrThrowORPC(
-        await context.cradle.triggers.delete(input.triggerId),
+        await context.cradle.triggers.delete(
+          input.triggerId,
+          personActor(context.user),
+        ),
         errors,
       );
     }),

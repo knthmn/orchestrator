@@ -95,6 +95,17 @@ function Change({ event }: { event: GrantEventDto }) {
       : event.level === "native"
         ? t`native tools`
         : null;
+  if (event.recipient.kind === "trigger") {
+    switch (event.change) {
+      case "granted":
+      case "level_changed":
+        return <Trans>Granted to the trigger {name}</Trans>;
+      case "revoked":
+        return <Trans>Revoked from the trigger {name}</Trans>;
+      case "removed":
+        return <Trans>Removed from the trigger {name} by a deletion</Trans>;
+    }
+  }
   const scope = event.recipient.kind === "scope";
   switch (event.change) {
     case "granted":

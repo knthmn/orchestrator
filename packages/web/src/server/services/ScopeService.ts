@@ -41,7 +41,6 @@ import {
   skillEnablementTable,
   skillTable,
 } from "@/server/database/skill.schema";
-import { triggerTable } from "@/server/database/trigger.schema";
 import { removeScopeGrants } from "@/server/services/grants";
 
 import { hasAdministration } from "./scopeAuthority";
@@ -242,14 +241,6 @@ export class ScopeService {
         const [total] = await tx.select({ total: count() }).from(scopeTable);
         if ((total?.total ?? 0) <= 1)
           return err({ type: "LAST_SCOPE" } as const);
-        await tx
-          .delete(triggerTable)
-          .where(
-            and(
-              eq(triggerTable.scopeId, id),
-              isNotNull(triggerTable.deletedAt),
-            ),
-          );
         await removeScopeGrants(tx, scope.value, actor);
         await tx.delete(scopeTable).where(eq(scopeTable.id, id));
         return ok(scope.value);
@@ -287,45 +278,33 @@ export class ScopeService {
         .innerJoin(skillTable, eq(skillTable.id, skillEnablementTable.skillId))
         .where(isNotNull(skillTable.publishedAt)),
     ).as("usable_skill");
-    const [scopes, agents, secrets, skills, triggers, integrations] =
-      await Promise.all([
-        this.list(),
-        db
-          .select({ scopeId: agentTable.scopeId, total })
-          .from(agentTable)
-          .groupBy(agentTable.scopeId),
-        db
-          .select({ scopeId: secretGrantTable.scopeId, total })
-          .from(secretGrantTable)
-          .where(isNotNull(secretGrantTable.scopeId))
-          .groupBy(secretGrantTable.scopeId),
-        db
-          .select({ scopeId: usable.scopeId, total })
-          .from(usable)
-          .groupBy(usable.scopeId),
-        db
-          .select({ scopeId: triggerTable.scopeId, total })
-          .from(triggerTable)
-          .where(
-            and(
-              isNull(triggerTable.deletedAt),
-              isNull(triggerTable.integrationId),
-            ),
-          )
-          .groupBy(triggerTable.scopeId),
-        db
-          .select({ scopeId: integrationGrantTable.scopeId, total })
-          .from(integrationGrantTable)
-          .where(isNotNull(integrationGrantTable.scopeId))
-          .groupBy(integrationGrantTable.scopeId),
-      ]);
+    const [scopes, agents, secrets, skills, integrations] = await Promise.all([
+      this.list(),
+      db
+        .select({ scopeId: agentTable.scopeId, total })
+        .from(agentTable)
+        .groupBy(agentTable.scopeId),
+      db
+        .select({ scopeId: secretGrantTable.scopeId, total })
+        .from(secretGrantTable)
+        .where(isNotNull(secretGrantTable.scopeId))
+        .groupBy(secretGrantTable.scopeId),
+      db
+        .select({ scopeId: usable.scopeId, total })
+        .from(usable)
+        .groupBy(usable.scopeId),
+      db
+        .select({ scopeId: integrationGrantTable.scopeId, total })
+        .from(integrationGrantTable)
+        .where(isNotNull(integrationGrantTable.scopeId))
+        .groupBy(integrationGrantTable.scopeId),
+    ]);
     const counts = (rows: { scopeId: string | null; total: number }[]) =>
       new Map(rows.map((row) => [row.scopeId ?? "", row.total]));
     const byScope = {
       agents: counts(agents),
       secrets: counts(secrets),
       skills: counts(skills),
-      triggers: counts(triggers),
       integrations: counts(integrations),
     };
     return scopes.map((scope) => {
@@ -334,7 +313,6 @@ export class ScopeService {
         agents: byScope.agents.get(scope.id) ?? 0,
         secrets: byScope.secrets.get(scope.id) ?? 0,
         skills: byScope.skills.get(scope.id) ?? 0,
-        triggers: byScope.triggers.get(scope.id) ?? 0,
         integrations: byScope.integrations.get(scope.id) ?? 0,
       };
     });

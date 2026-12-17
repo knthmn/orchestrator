@@ -5,7 +5,6 @@ import {
   AlertTriangleIcon,
   KeyRoundIcon,
   BookOpenIcon,
-  ClockIcon,
   PlugIcon,
 } from "lucide-react";
 import { useState, type ReactNode } from "react";
@@ -34,7 +33,6 @@ export function ScopeResources({
   const [showObjects, setShowObjects] = useState(false);
   const secrets = useQuery(orpc.secrets.list.queryOptions());
   const skills = useQuery(orpc.skills.list.queryOptions());
-  const triggers = useQuery(orpc.triggers.list.queryOptions());
   const integrations = useQuery(orpc.integrations.list.queryOptions());
   const owned = useQuery(
     orpc.scopes.ownedObjects.queryOptions({ input: { scopeId: scope.id } }),
@@ -52,11 +50,6 @@ export function ScopeResources({
   const missingValues = ownSecrets.filter(
     (item) => item.valueSetAt === null,
   ).length;
-  const ownTriggers =
-    triggers.data?.triggers.filter((item) => item.scopeId === scope.id) ?? [];
-  const triggerCount = ownTriggers.length;
-  const paused = ownTriggers.filter((item) => item.paused).length;
-  const failing = ownTriggers.filter((item) => item.failing).length;
   const used = (integrations.data?.integrations ?? [])
     .filter((item) =>
       item.grants.some(
@@ -87,7 +80,7 @@ export function ScopeResources({
       count === 1 ? label : `${label} (${String(count)})`,
     )
     .join(", ");
-  const queries = [secrets, skills, triggers, integrations];
+  const queries = [secrets, skills, integrations];
   const failed = queries.filter((query) => query.isError);
   const isPending = queries.some((query) => query.isPending);
   const ownSecretCount = ownSecrets.length;
@@ -176,25 +169,6 @@ export function ScopeResources({
               summary={status(
                 skills,
                 <Plural value={ownSkillCount} one="# skill" other="# skills" />,
-              )}
-            />
-            <ResourceRow
-              summaryClassName="overflow-visible whitespace-normal"
-              icon={ClockIcon}
-              label={<Trans>Triggers</Trans>}
-              link={{ to: "/triggers", search: { scope: scope.slug } }}
-              summary={status(
-                triggers,
-                <>
-                  <Trans>
-                    {triggerCount} triggers, {paused} paused
-                  </Trans>
-                  {failing > 0 ? (
-                    <span className="ms-2 text-failed">
-                      <Trans>{failing} failing</Trans>
-                    </span>
-                  ) : null}
-                </>,
               )}
             />
             <ResourceRow

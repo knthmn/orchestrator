@@ -24,13 +24,14 @@ import type {
 
 import { agentTable } from "./agent.schema";
 import { integrationTable } from "./integration.schema";
-import { scopeTable } from "./scope.schema";
 
 export const triggerTable = snakeCase.table(
   "trigger",
   {
     id: uuid().primaryKey(),
-    scopeId: uuid().references(() => scopeTable.id, { onDelete: "restrict" }),
+    ownerAgentId: uuid().references(() => agentTable.id, {
+      onDelete: "cascade",
+    }),
     name: text().notNull(),
     kind: text().$type<TriggerKind>().notNull(),
     integrationId: uuid().references(() => integrationTable.id, {
@@ -54,7 +55,7 @@ export const triggerTable = snakeCase.table(
   },
   (table) => [
     index("trigger_next_run_at_index").on(table.nextRunAt),
-    index("trigger_scope_id_index").on(table.scopeId),
+    index("trigger_owner_agent_id_index").on(table.ownerAgentId),
     index("trigger_integration_id_index").on(table.integrationId),
     uniqueIndex("trigger_name_live_index")
       .on(table.name)

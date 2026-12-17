@@ -11,8 +11,6 @@ import {
   lte,
   lt,
   or,
-  ne,
-  notExists,
   notInArray,
   sql,
 } from "drizzle-orm";
@@ -53,6 +51,7 @@ import type { Cradle } from "@/server/cradle";
 import { agentTable } from "@/server/database/agent.schema";
 import { integrationTable } from "@/server/database/integration.schema";
 import {
+  secretGrantTable,
   secretTable,
   secretTriggerTable,
 } from "@/server/database/secret.schema";
@@ -65,6 +64,7 @@ import { webhookTable } from "@/server/database/webhook.schema";
 import { parseInboundResult } from "@/server/integrations/inbound";
 import type { InboundHandlerSpec } from "@/server/integrations/kinds";
 import type { AgentRow } from "@/server/services/AgentService";
+import { logGrant, removeTriggerGrants } from "@/server/services/grants";
 import type { IntegrationRow } from "@/server/services/IntegrationService";
 import { isNotionVerification } from "@/server/services/WebhookService";
 import {
@@ -88,7 +88,6 @@ type Deps = Pick<
   | "database"
   | "desks"
   | "secrets"
-  | "scopes"
   | "logger"
   | "integrations"
   | "integrationKinds"
@@ -113,6 +112,8 @@ export type TriggerIntegration = Pick<
 >;
 
 export type Trigger = TriggerRow & {
+  owner: AgentRow | null;
+  unusableKeys: string[];
   lastRunError: string | null;
   integration: TriggerIntegration | null;
   targets: AgentRow[];
@@ -121,7 +122,6 @@ export type Trigger = TriggerRow & {
 };
 
 export type TriggerInput = {
-  scopeId: string;
   name: string;
   kind: TriggerKind;
   schedule: TriggerSchedule | null;
@@ -134,9 +134,7 @@ export type TriggerInput = {
 };
 
 export type TriggerChanges = {
-  [K in Exclude<keyof TriggerInput, "kind" | "scopeId">]?:
-    | TriggerInput[K]
-    | undefined;
+  [K in Exclude<keyof TriggerInput, "kind">]?: TriggerInput[K] | undefined;
 };
 
 export type TriggerError =
@@ -149,8 +147,7 @@ export type TriggerError =
   | { type: "RUN_AT_IN_PAST" }
   | { type: "AGENT_NOT_FOUND" }
   | { type: "AGENT_ARCHIVED" }
-  | { type: "AGENT_OUTSIDE_SCOPE" }
-  | { type: "SCOPE_NOT_FOUND" }
+  | { type: "OWNED_BY_AGENT" }
   | { type: "SECRET_NOT_FOUND"; data: { key: string } }
   | { type: "SECRET_NOT_GRANTED"; data: { key: string } }
   | { type: "SECRET_KEY_TAKEN"; data: { key: string } }
@@ -232,10 +229,8 @@ export class TriggerService {
       if (existing.isOk()) return existing;
     }
     const now = options.now ?? new Date();
-    const { scopeId } = input;
-    if ((await this.deps.scopes.get(scopeId)).isErr()) {
-      return err({ type: "SCOPE_NOT_FOUND" });
-    }
+    const ownerAgentId = createdBy.type === "agent" ? createdBy.agentId : null;
+    const targetIds = ownerAgentId === null ? input.targetIds : [ownerAgentId];
     if (input.kind === "webhook") {
       const [row] = await this.deps.database
         .select({ total: sql<number>`count(*)::int` })
@@ -246,22 +241,31 @@ export class TriggerService {
         return err({ type: "TOO_MANY_WEBHOOKS" });
       }
     }
-    const checked = await this.#check(scopeId, input, now, true);
-    if (checked.isErr()) return err(checked.error);
     const signing = await this.#signingSecret(
-      scopeId,
+      ownerAgentId,
       input.name,
       input.webhook?.signingSecret,
-      createdBy,
       undefined,
     );
     if (signing.isErr()) return err(signing.error);
+    const signingKey = signing.value?.key;
+    const checked = await this.#check(
+      ownerAgentId,
+      {
+        ...input,
+        targetIds,
+        secretKeys: input.secretKeys.filter((key) => key !== signingKey),
+      },
+      now,
+      true,
+    );
+    if (checked.isErr()) return err(checked.error);
     const secretIds = withSecret(checked.value.secretIds, signing.value);
     try {
       await this.deps.database.transaction(async (tx) => {
         await tx.insert(triggerTable).values({
           id,
-          scopeId,
+          ownerAgentId,
           name: input.name,
           kind: input.kind,
           message: input.message,
@@ -284,10 +288,17 @@ export class TriggerService {
             requestCount: 0,
           });
         }
-        await setTargets(tx, id, input.targetIds);
+        await setTargets(tx, id, targetIds);
         if (signing.value !== undefined)
           await this.deps.secrets.writeSigningSecret(tx, signing.value);
-        await setGrants(tx, id, secretIds);
+        await this.#setSecrets(tx, {
+          triggerId: id,
+          triggerName: input.name,
+          ownerAgentId,
+          secretIds,
+          signingKey,
+          actor: createdBy,
+        });
       });
     } catch (error) {
       if (error instanceof SecretGrantChanged)
@@ -313,12 +324,20 @@ export class TriggerService {
     const existing = await this.get(id);
     if (existing.isErr()) return existing;
     const current = existing.value;
-    if (current.integrationId !== null || current.scopeId === null) {
+    if (current.integrationId !== null) {
       return err({ type: "TRIGGER_NOT_FOUND" });
     }
-    const scopeId = current.scopeId;
+    const actor = options.actor ?? current.createdBy;
+    if (current.ownerAgentId !== null) {
+      if (actor.type !== "agent") return err({ type: "OWNED_BY_AGENT" });
+      if (actor.agentId !== current.ownerAgentId)
+        return err({ type: "TRIGGER_NOT_FOUND" });
+      if (changes.targetIds !== undefined)
+        return err({ type: "OWNED_BY_AGENT" });
+    } else if (actor.type === "agent") {
+      return err({ type: "TRIGGER_NOT_FOUND" });
+    }
     const merged: TriggerInput = {
-      scopeId,
       name: changes.name ?? current.name,
       kind: current.kind,
       schedule:
@@ -352,32 +371,43 @@ export class TriggerService {
       (current.schedule === null ||
         !sameRuns(changes.schedule, current.schedule));
     const signingChoice = changes.webhook?.signingSecret;
-    const keepKeys = merged.secretKeys.filter((key) =>
-      current.secretKeys.includes(key),
-    );
-    merged.secretKeys = merged.secretKeys.filter(
-      (key) => !keepKeys.includes(key),
-    );
-    const checked = await this.#check(scopeId, merged, now, scheduleChanged, {
-      targetsChanged: changes.targetIds !== undefined,
-    });
-    if (checked.isErr()) return err(checked.error);
+    const currentSigningKey = current.webhook?.signingSecretKey ?? undefined;
+    const boundId = await this.#boundSigningSecret(id, currentSigningKey);
     const signing = await this.#signingSecret(
-      scopeId,
+      current.ownerAgentId,
       merged.name,
       signingChoice,
-      options.actor ?? current.createdBy,
-      await this.#boundSigningSecret(id, current.webhook?.signingSecretKey),
+      boundId,
     );
     if (signing.isErr()) return err(signing.error);
+    const nextSigning =
+      signingChoice === undefined
+        ? currentSigningKey === undefined || boundId === undefined
+          ? undefined
+          : { id: boundId, key: currentSigningKey }
+        : signing.value;
+    const nextSigningKey = nextSigning?.key;
     const grantsChanged =
-      changes.secretKeys !== undefined || signing.value !== undefined;
-    const secretIds = withSecret(checked.value.secretIds, signing.value);
-    const boundKey = current.webhook?.signingSecretKey;
-    const keptKeys = [
-      ...keepKeys.filter((key) => key !== signing.value?.key),
-      ...(signingChoice === undefined && boundKey != null ? [boundKey] : []),
-    ];
+      changes.secretKeys !== undefined ||
+      changes.webhook?.signingSecret !== undefined;
+    const keepKeys =
+      current.ownerAgentId === null
+        ? []
+        : merged.secretKeys.filter(
+            (key) => current.secretKeys.includes(key) && key !== nextSigningKey,
+          );
+    merged.secretKeys = merged.secretKeys.filter(
+      (key) => !keepKeys.includes(key) && key !== nextSigningKey,
+    );
+    const checked = await this.#check(
+      current.ownerAgentId,
+      merged,
+      now,
+      scheduleChanged,
+      { targetsChanged: changes.targetIds !== undefined },
+    );
+    if (checked.isErr()) return err(checked.error);
+    const secretIds = withSecret(checked.value.secretIds, nextSigning);
     try {
       await this.deps.database.transaction(async (tx) => {
         const [locked] = await tx
@@ -421,7 +451,15 @@ export class TriggerService {
         if (signing.value !== undefined)
           await this.deps.secrets.writeSigningSecret(tx, signing.value);
         if (grantsChanged) {
-          await setGrants(tx, id, secretIds, keptKeys);
+          await this.#setSecrets(tx, {
+            triggerId: id,
+            triggerName: merged.name,
+            ownerAgentId: current.ownerAgentId,
+            secretIds,
+            signingKey: nextSigningKey,
+            keepKeys,
+            actor,
+          });
         }
       });
     } catch (error) {
@@ -437,45 +475,6 @@ export class TriggerService {
       throw error;
     }
     return this.get(id);
-  }
-
-  async pruneAgentTargets(
-    tx: Transaction,
-    agentId: string,
-    scopeId: string,
-  ): Promise<void> {
-    const removed = await tx
-      .delete(triggerTargetTable)
-      .where(
-        and(
-          eq(triggerTargetTable.agentId, agentId),
-          inArray(
-            triggerTargetTable.triggerId,
-            tx
-              .select({ id: triggerTable.id })
-              .from(triggerTable)
-              .where(ne(triggerTable.scopeId, scopeId)),
-          ),
-        ),
-      )
-      .returning({ triggerId: triggerTargetTable.triggerId });
-    const ids = removed.map((row) => row.triggerId);
-    if (ids.length === 0) return;
-    await tx
-      .update(triggerTable)
-      .set({ pausedAt: new Date(), updatedAt: new Date() })
-      .where(
-        and(
-          inArray(triggerTable.id, ids),
-          isNull(triggerTable.pausedAt),
-          notExists(
-            tx
-              .select({ agentId: triggerTargetTable.agentId })
-              .from(triggerTargetTable)
-              .where(eq(triggerTargetTable.triggerId, triggerTable.id)),
-          ),
-        ),
-      );
   }
 
   async pause(id: string): Promise<Result<Trigger, TriggerError>> {
@@ -544,7 +543,7 @@ export class TriggerService {
         await this.deps.database.transaction(async (tx) => {
           await tx.insert(triggerTable).values({
             id,
-            scopeId: null,
+            ownerAgentId: null,
             name,
             kind: input.spec.type,
             integrationId: input.integrationId,
@@ -625,21 +624,26 @@ export class TriggerService {
       .orderBy(asc(triggerTable.name));
   }
 
-  async delete(id: string): Promise<Result<void, TriggerError>> {
-    const deleted = await this.deps.database
-      .update(triggerTable)
-      .set({ deletedAt: new Date(), nextRunAt: null, updatedAt: new Date() })
-      .where(
-        and(
-          eq(triggerTable.id, id),
-          isNull(triggerTable.deletedAt),
-          isNull(triggerTable.integrationId),
-        ),
-      )
-      .returning({ id: triggerTable.id });
-    return deleted.length === 0
-      ? err({ type: "TRIGGER_NOT_FOUND" })
-      : ok(undefined);
+  async delete(
+    id: string,
+    actor: ScopeActor | null = null,
+  ): Promise<Result<void, TriggerError>> {
+    return this.deps.database.transaction(async (tx) => {
+      const [deleted] = await tx
+        .update(triggerTable)
+        .set({ deletedAt: new Date(), nextRunAt: null, updatedAt: new Date() })
+        .where(
+          and(
+            eq(triggerTable.id, id),
+            isNull(triggerTable.deletedAt),
+            isNull(triggerTable.integrationId),
+          ),
+        )
+        .returning({ id: triggerTable.id, name: triggerTable.name });
+      if (deleted === undefined) return err({ type: "TRIGGER_NOT_FOUND" });
+      await removeTriggerGrants(tx, deleted, actor);
+      return ok(undefined);
+    });
   }
 
   async resetState(id: string): Promise<Result<Trigger, TriggerError>> {
@@ -929,7 +933,7 @@ export class TriggerService {
         log,
       };
     }
-    const { secrets, signingSecret } =
+    const { secrets, signingSecret, leftOut } =
       await this.deps.secrets.resolveForTrigger(trigger.id);
     const outcome = await runHandler(
       options.handler,
@@ -947,7 +951,10 @@ export class TriggerService {
         ...(this.fetch === undefined ? {} : { fetch: this.fetch }),
       },
     );
-    const log = outcome.log;
+    const log: TriggerLogEntry[] = [
+      ...leftOut.map((key) => ({ type: "secret left out" as const, key })),
+      ...outcome.log,
+    ];
     if (outcome.type === "error") {
       return {
         messages: [],
@@ -1355,10 +1362,9 @@ export class TriggerService {
   }
 
   async #signingSecret(
-    scopeId: string,
+    ownerAgentId: string | null,
     name: string,
     choice: SigningSecretChoice | undefined,
-    actor: TriggerCreator,
     boundId: string | undefined,
   ): Promise<Result<SigningPlan | undefined, TriggerError>> {
     if (choice === undefined || choice.type === "none") return ok(undefined);
@@ -1367,12 +1373,14 @@ export class TriggerService {
       const found = await secrets.find(choice.key);
       if (found.isErr())
         return err({ type: "SECRET_NOT_FOUND", data: { key: choice.key } });
+      const bound = { id: found.value.id, key: choice.key };
+      if (ownerAgentId === null) return ok(bound);
       const allowed = await secrets.authorize(
-        { kind: "scope", id: scopeId },
+        { kind: "agent", id: ownerAgentId },
         found.value.id,
       );
       return allowed.isOk()
-        ? ok({ id: found.value.id, key: choice.key })
+        ? ok(bound)
         : err({ type: "SECRET_NOT_GRANTED", data: { key: choice.key } });
     }
     const value =
@@ -1399,15 +1407,15 @@ export class TriggerService {
       if (existing.id !== boundId)
         return err({ type: "SECRET_KEY_TAKEN", data: { key } });
       if (
-        actor.type === "agent" &&
+        ownerAgentId !== null &&
         value !== undefined &&
-        !(await declarerControls(this.deps.database, existing, actor.agentId))
+        !(await declarerControls(this.deps.database, existing, ownerAgentId))
       )
         return err({ type: "SECRET_KEY_TAKEN", data: { key } });
       return ok({ id: existing.id, key, value });
     }
     const description = `Signing secret of the webhook ${name}`;
-    if (actor.type !== "agent")
+    if (ownerAgentId === null)
       return ok({ id: randomUUID(), key, value, create: { description } });
     const [agent] = await this.deps.database
       .select({
@@ -1416,7 +1424,7 @@ export class TriggerService {
         address: agentTable.address,
       })
       .from(agentTable)
-      .where(eq(agentTable.id, actor.agentId));
+      .where(eq(agentTable.id, ownerAgentId));
     if (agent === undefined) return err({ type: "AGENT_NOT_FOUND" });
     return ok({
       id: randomUUID(),
@@ -1426,8 +1434,95 @@ export class TriggerService {
     });
   }
 
+  async #setSecrets(
+    tx: Transaction,
+    input: {
+      triggerId: string;
+      triggerName: string;
+      ownerAgentId: string | null;
+      secretIds: { id: string; key: string }[];
+      signingKey: string | undefined;
+      keepKeys?: string[];
+      actor: TriggerCreator;
+    },
+  ): Promise<void> {
+    if (input.ownerAgentId !== null) {
+      await setGrants(tx, input.triggerId, input.secretIds, input.keepKeys);
+      return;
+    }
+    const signing = input.secretIds.filter(
+      (secret) => secret.key === input.signingKey,
+    );
+    const granted = input.secretIds.filter(
+      (secret) => secret.key !== input.signingKey,
+    );
+    await setGrants(tx, input.triggerId, input.secretIds);
+    await tx.delete(secretTriggerTable).where(
+      and(
+        eq(secretTriggerTable.triggerId, input.triggerId),
+        ...(signing.length === 0
+          ? []
+          : [
+              notInArray(
+                secretTriggerTable.secretId,
+                signing.map((secret) => secret.id),
+              ),
+            ]),
+      ),
+    );
+    const actor: ScopeActor | null =
+      input.actor.type === "user"
+        ? { kind: "person", id: input.actor.userId, name: input.actor.name }
+        : null;
+    const recipient = {
+      kind: "trigger" as const,
+      id: input.triggerId,
+      name: input.triggerName,
+    };
+    const existing = await tx
+      .select({ secretId: secretGrantTable.secretId, key: secretTable.key })
+      .from(secretGrantTable)
+      .innerJoin(secretTable, eq(secretTable.id, secretGrantTable.secretId))
+      .where(eq(secretGrantTable.triggerId, input.triggerId));
+    for (const row of existing) {
+      if (granted.some((secret) => secret.id === row.secretId)) continue;
+      await tx
+        .delete(secretGrantTable)
+        .where(
+          and(
+            eq(secretGrantTable.triggerId, input.triggerId),
+            eq(secretGrantTable.secretId, row.secretId),
+          ),
+        );
+      await logGrant(tx, {
+        resourceKind: "secret",
+        resourceId: row.secretId,
+        resourceName: row.key,
+        recipient,
+        change: "revoked",
+        actor,
+      });
+    }
+    for (const secret of granted) {
+      if (existing.some((row) => row.secretId === secret.id)) continue;
+      await tx.insert(secretGrantTable).values({
+        secretId: secret.id,
+        triggerId: input.triggerId,
+        grantedBy: actor,
+      });
+      await logGrant(tx, {
+        resourceKind: "secret",
+        resourceId: secret.id,
+        resourceName: secret.key,
+        recipient,
+        change: "granted",
+        actor,
+      });
+    }
+  }
+
   async #check(
-    scopeId: string,
+    ownerAgentId: string | null,
     input: TriggerInput,
     now: Date,
     scheduleChanged: boolean,
@@ -1495,9 +1590,6 @@ export class TriggerService {
       if (agents.some((agent) => agent.archivedAt !== null)) {
         return err({ type: "AGENT_ARCHIVED" });
       }
-      if (!agents.every((agent) => agent.scopeId === scopeId)) {
-        return err({ type: "AGENT_OUTSIDE_SCOPE" });
-      }
     }
     const hosts: string[] = [];
     for (const host of unique(input.allowedHosts)) {
@@ -1513,12 +1605,14 @@ export class TriggerService {
       if (secret.isErr()) {
         return err({ type: "SECRET_NOT_FOUND", data: { key } });
       }
-      const allowed = await this.deps.secrets.authorize(
-        { kind: "scope", id: scopeId },
-        secret.value.id,
-      );
-      if (allowed.isErr()) {
-        return err({ type: "SECRET_NOT_GRANTED", data: { key } });
+      if (ownerAgentId !== null) {
+        const allowed = await this.deps.secrets.authorize(
+          { kind: "agent", id: ownerAgentId },
+          secret.value.id,
+        );
+        if (allowed.isErr()) {
+          return err({ type: "SECRET_NOT_GRANTED", data: { key } });
+        }
       }
       secretIds.push({ id: secret.value.id, key });
     }
@@ -1560,6 +1654,18 @@ export class TriggerService {
       .where(inArray(triggerTargetTable.triggerId, ids))
       .orderBy(asc(agentTable.name));
     const grants = await this.deps.secrets.triggerGrants(ids);
+    const ownerIds = unique(
+      rows.flatMap((row) =>
+        row.ownerAgentId === null ? [] : [row.ownerAgentId],
+      ),
+    );
+    const owners =
+      ownerIds.length === 0
+        ? []
+        : await this.deps.database
+            .select()
+            .from(agentTable)
+            .where(inArray(agentTable.id, ownerIds));
     const webhooks = await this.deps.database
       .select({ webhook: webhookTable })
       .from(webhookTable)
@@ -1618,8 +1724,33 @@ export class TriggerService {
       const id = integration.eventAgentId;
       return receivers.filter((agent) => agent.id === id);
     };
+    const unusable = new Map<string, string[]>();
+    for (const row of rows) {
+      if (row.ownerAgentId === null) continue;
+      const signingKey = webhooks.find(
+        (item) => item.webhook.triggerId === row.id,
+      )?.webhook.signingSecretKey;
+      const keys: string[] = [];
+      for (const key of grants.get(row.id) ?? []) {
+        if (key === signingKey) continue;
+        const secret = await this.deps.secrets.find(key);
+        if (
+          secret.isErr() ||
+          (
+            await this.deps.secrets.authorize(
+              { kind: "agent", id: row.ownerAgentId },
+              secret.value.id,
+            )
+          ).isErr()
+        )
+          keys.push(key);
+      }
+      unusable.set(row.id, keys);
+    }
     return rows.map((row) => ({
       ...row,
+      owner: owners.find((agent) => agent.id === row.ownerAgentId) ?? null,
+      unusableKeys: unusable.get(row.id) ?? [],
       lastRunError: errors.get(row.id) ?? null,
       integration:
         integrations.find((item) => item.id === row.integrationId) ?? null,
@@ -1691,7 +1822,15 @@ export function toTriggerDto(
 ): TriggerDto {
   return {
     id: trigger.id,
-    scopeId: trigger.scopeId,
+    owner:
+      trigger.owner === null
+        ? null
+        : {
+            agentId: trigger.owner.id,
+            address: trigger.owner.address,
+            name: trigger.owner.name,
+            archived: trigger.owner.archivedAt !== null,
+          },
     name: trigger.name,
     kind: trigger.kind,
     schedule: trigger.schedule,
@@ -1707,6 +1846,7 @@ export function toTriggerDto(
     handler: trigger.handler,
     allowedHosts: trigger.allowedHosts,
     secretKeys: trigger.secretKeys,
+    unusableKeys: trigger.unusableKeys,
     state: redactJson(trigger.state, redact),
     paused: trigger.pausedAt !== null,
     failing: trigger.failing,
@@ -1757,6 +1897,7 @@ export function triggerSummary(trigger: Trigger, origin: string) {
           },
         }),
     targets: trigger.targets.map((agent) => `#${agent.address}`),
+    belongsTo: trigger.owner === null ? "people" : `#${trigger.owner.address}`,
     sends: trigger.handler === null ? "message" : "handler",
     paused: trigger.pausedAt !== null,
     failing: trigger.failing,

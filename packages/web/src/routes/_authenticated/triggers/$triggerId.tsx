@@ -19,6 +19,7 @@ import { RelativeTime } from "@/components/ui/relative-time";
 import type { TriggerDto } from "@/definitions/trigger.defn";
 import { orpc } from "@/lib/orpc";
 
+import { AgentTriggerView } from "./-trigger/AgentTriggerView";
 import { ClearStateDialog } from "./-trigger/ClearStateDialog";
 import { DeleteTriggerDialog } from "./-trigger/DeleteTriggerDialog";
 import { REFRESH_MS } from "./-trigger/refresh";
@@ -190,16 +191,20 @@ function TriggerDetails({ trigger }: { trigger: TriggerDto }) {
         />
       )}
       <Section title={<Trans>Configuration</Trans>}>
-        <TriggerForm
-          trigger={trigger}
-          triggerKind={trigger.kind}
-          handler={handler}
-          onHandlerChange={setHandler}
-          onSaved={(saved) => {
-            const savedName = saved.name;
-            setNotice(t`Saved the trigger ${savedName}.`);
-          }}
-        />
+        {trigger.owner === null ? (
+          <TriggerForm
+            trigger={trigger}
+            triggerKind={trigger.kind}
+            handler={handler}
+            onHandlerChange={setHandler}
+            onSaved={(saved) => {
+              const savedName = saved.name;
+              setNotice(t`Saved the trigger ${savedName}.`);
+            }}
+          />
+        ) : (
+          <AgentTriggerView trigger={{ ...trigger, owner: trigger.owner }} />
+        )}
       </Section>
       <Section
         title={<Trans>Test</Trans>}

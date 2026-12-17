@@ -27,6 +27,7 @@ const fake = vi.hoisted(() => ({
     },
     agents: { list: vi.fn() },
     scopes: { list: vi.fn() },
+    triggers: { list: vi.fn() },
   },
 }));
 vi.mock("@/lib/orpc", () => ({
@@ -96,6 +97,20 @@ beforeEach(() => {
   fake.client.secrets.revoke.mockReset().mockResolvedValue(secret);
   fake.client.agents.list.mockReset().mockResolvedValue({ agents: [dev] });
   fake.client.scopes.list.mockReset().mockResolvedValue({ scopes: [scope] });
+  fake.client.triggers.list.mockReset().mockResolvedValue({
+    triggers: [
+      {
+        id: "00000000-0000-4000-8000-0000000000d1",
+        name: "release-digest",
+        owner: null,
+      },
+      {
+        id: "00000000-0000-4000-8000-0000000000d2",
+        name: "dev-reminder",
+        owner: { agentId: dev.id, address: dev.address, name: "Dev" },
+      },
+    ],
+  });
 });
 
 function show() {
@@ -112,7 +127,7 @@ function show() {
   );
 }
 
-it("starts with nobody and grants access to a scope", async () => {
+it("starts with nobody and grants access to a scope and a person trigger", async () => {
   const user = userEvent.setup();
   show();
   expect(
@@ -124,8 +139,11 @@ it("starts with nobody and grants access to a scope", async () => {
   expect(
     within(dialog).getByText(/Commands receive the value and can copy it/),
   ).toBeVisible();
-  await user.click(within(dialog).getByLabelText("Scopes and agents"));
+  await user.click(within(dialog).getByLabelText("Recipients"));
   await user.click(await screen.findByRole("option", { name: /^Web/ }));
+  expect(screen.getByRole("option", { name: /^release-digest/ })).toBeVisible();
+  expect(screen.queryByRole("option", { name: /^dev-reminder/ })).toBeNull();
+  await user.click(screen.getByRole("option", { name: /^release-digest/ }));
   await user.keyboard("{Escape}");
   await user.click(within(dialog).getByRole("button", { name: "Add access" }));
 
@@ -134,7 +152,10 @@ it("starts with nobody and grants access to a scope", async () => {
   });
   expect(fake.client.secrets.grant.mock.calls[0]?.[0]).toEqual({
     secretId: SECRET_ID,
-    recipients: [{ kind: "scope", id: scope.id }],
+    recipients: [
+      { kind: "scope", id: scope.id },
+      { kind: "trigger", id: "00000000-0000-4000-8000-0000000000d1" },
+    ],
   });
 });
 

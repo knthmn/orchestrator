@@ -293,7 +293,6 @@ describe("trigger tools", () => {
       await cradle.triggers.create(
         {
           name: "ops-only",
-          scopeId: ops.scopeId,
           kind: "schedule",
           webhook: null,
           schedule: { type: "cron", cron: "0 9 * * *", timeZone: "UTC" },

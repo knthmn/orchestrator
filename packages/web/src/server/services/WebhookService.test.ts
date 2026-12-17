@@ -51,11 +51,10 @@ describe("WebhookService", () => {
   });
 
   function services() {
-    const { database, secrets, scopes, logger } = getContainer().cradle;
+    const { database, secrets, logger } = getContainer().cradle;
     const triggers = new TriggerService({
       database,
       secrets,
-      scopes,
       logger,
       desks: fake.desks,
       integrations: getContainer().cradle.integrations,
@@ -90,7 +89,6 @@ describe("WebhookService", () => {
       await triggers.create(
         {
           name: "github",
-          scopeId: dev.scopeId,
           kind: "webhook",
           schedule: null,
           webhook: {
@@ -412,7 +410,6 @@ describe("WebhookService", () => {
     const created = await triggers.create(
       {
         name: "nohandler",
-        scopeId: ops.scopeId,
         kind: "webhook",
         schedule: null,
         webhook: { purpose: "", maxBodyBytes: 1024, maxRequestsPerHour: 1 },

@@ -47,6 +47,13 @@ export function nearestOwner(
   return undefined;
 }
 
+export function ownerSkipped(
+  owner: RoutedAgent,
+  usable: ReadonlySet<string>,
+): boolean {
+  return owner.archivedAt !== null || !usable.has(owner.id);
+}
+
 export function routeEvent(input: RouteInput): Route {
   const active = (
     agentId: string | null | undefined,
@@ -76,7 +83,8 @@ export function routeEvent(input: RouteInput): Route {
       ? { type: "not owned" }
       : fallback();
   }
-  const owner = active(ownerId);
-  if (owner === undefined || !input.usable.has(owner.id)) return fallback();
+  const owner = input.agents.get(ownerId);
+  if (owner === undefined || ownerSkipped(owner, input.usable))
+    return fallback();
   return { type: "agent", agentId: owner.id };
 }

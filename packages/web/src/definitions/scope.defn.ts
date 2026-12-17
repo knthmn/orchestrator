@@ -99,7 +99,6 @@ export const ScopeContentsDto = z.object({
   agents: z.number(),
   secrets: z.number(),
   skills: z.number(),
-  triggers: z.number(),
   integrations: z.number(),
 });
 export type ScopeContentsDto = z.infer<typeof ScopeContentsDto>;

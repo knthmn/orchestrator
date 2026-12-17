@@ -61,13 +61,13 @@ type Deps = Pick<
 >;
 
 const GUIDE = `## Triggers
-Triggers wake you later with a message on your desk. Messages from a trigger start with "[message mN from trigger NAME, TIME]". You manage the triggers that target you with create_trigger, update_trigger, list_triggers, delete_trigger, test_trigger, list_trigger_runs and get_trigger_run.
+Triggers wake you later with a message on your desk. Messages from a trigger start with "[message mN from trigger NAME, TIME]". You manage your own triggers with create_trigger, update_trigger, delete_trigger and test_trigger. A trigger you create is yours: it wakes only you, runs with your access and moves with you. list_triggers, list_trigger_runs and get_trigger_run also show triggers that people made to wake you; only people change those.
 A trigger runs on a schedule: a one-off time (at, or in_minutes) or a 5-field cron expression with a time zone (UTC by default). It sends either a fixed message, or the messages that its handler returns.
 A one-off trigger stays after it runs, with done: true, until you delete it. To run it again, give it a new time with update_trigger (at or in_minutes). Delete a done trigger you no longer need.
 You may not remember why you set a trigger, so write its message as a complete instruction.
 A handler is JavaScript that defines \`async function handle(event, trigger)\`:
 - event: { type: "schedule", time, scheduledFor } (ISO times)
-- trigger: { name, targets (agent addresses, such as 9a058e), state (from the last successful run, or null), secrets (key to value, for the secrets granted to the trigger) }
+- trigger: { name, targets (agent addresses, such as 9a058e), state (from the last successful run, or null), secrets (key to value, for the trigger's secrets that you may still use; a run leaves out the others and names them in its log) }
 - return { messages: [{ to?, text }], state? }. \`to\` is a target's address; without it the message goes to every target. An empty list wakes nobody. state is saved only when the run succeeds; leave it out to keep the old one. JSON up to ${String(TRIGGER_STATE_MAX_BYTES / 1024)} KB.
 - fetch() works only for https URLs on the trigger's allowed_hosts, at most ${String(HANDLER_FETCH_MAX)} per run, responses up to ${String(HANDLER_FETCH_BODY_MAX_BYTES / 1024 / 1024)} MB. At most ${String(HANDLER_MESSAGES_MAX)} messages per run. Also crypto.subtle, TextEncoder, TextDecoder, URL, URLSearchParams, Headers and console.log (kept in the run log). No timers and no files.
 - A run has ${String(HANDLER_CPU_LIMIT_MS / 1000)} second of CPU, ${String(HANDLER_WALL_LIMIT_MS / 1000)} seconds in total and ${String(HANDLER_MEMORY_LIMIT_BYTES / 1024 / 1024)} MB of memory.
@@ -236,10 +236,11 @@ export function createTriggersExtension(deps: Deps): Extension {
     return sessionAgent(agents(), read, context);
   };
 
-  const own = async (
+  const find = async (
     api: Pick<ToolExecutionApi, "snapshot">,
     context: Context,
     name: string,
+    access: "read" | "write",
   ): Promise<{ agent: AgentRow; trigger: Trigger } | ToolExecutionResult> => {
     const agent = await self(api, context);
     if (agent === undefined)
@@ -252,6 +253,11 @@ export function createTriggersExtension(deps: Deps): Extension {
     ) {
       return failure(
         `You have no trigger named ${name}. Use list_triggers to see yours.`,
+      );
+    }
+    if (access === "write" && trigger.value.ownerAgentId !== agent.id) {
+      return failure(
+        `A person made the trigger ${name}, so only people change it. You can read it and its runs.`,
       );
     }
     return { agent, trigger: trigger.value };
@@ -297,7 +303,6 @@ export function createTriggersExtension(deps: Deps): Extension {
       if (typeof signing === "string") return failure(signing);
       const created = await triggers().create(
         {
-          scopeId: agent.scopeId,
           name: args.name ?? defaultName,
           kind,
           schedule: schedule ?? null,
@@ -343,7 +348,7 @@ export function createTriggersExtension(deps: Deps): Extension {
   const updateTrigger = defineTool({
     name: "update_trigger",
     description:
-      "Change a trigger that targets you. Fields you leave out stay as they are. A new message replaces the handler and a new handler replaces the message. allowed_hosts and secrets replace the current lists.",
+      "Change a trigger you created. Fields you leave out stay as they are. A new message replaces the handler and a new handler replaces the message. allowed_hosts and secrets replace the current lists.",
     parameters: Type.Object({
       name: nameParameter,
       new_name: Type.Optional(nameParameter),
@@ -359,7 +364,7 @@ export function createTriggersExtension(deps: Deps): Extension {
     }),
     replay: "safe",
     execute: async (args, api, context) => {
-      const found = await own(api, context, args.name);
+      const found = await find(api, context, args.name, "write");
       if (!("trigger" in found)) return found;
       const now = new Date(
         await api.memo("now", new Date().toISOString(), context),
@@ -426,7 +431,7 @@ export function createTriggersExtension(deps: Deps): Extension {
   const listTriggers = defineTool({
     name: "list_triggers",
     description:
-      "List the triggers that target you, with their rule, next run, state and last run.",
+      "List the triggers that wake you, with their rule, next run, state, last run and whom they belong to: you, or people.",
     parameters: Type.Object({}),
     replay: "safe",
     execute: async (_args, api, context) => {
@@ -444,11 +449,11 @@ export function createTriggersExtension(deps: Deps): Extension {
   const deleteTrigger = defineTool({
     name: "delete_trigger",
     description:
-      "Delete a trigger that targets you. It stops running and its name becomes free; its record and runs are kept.",
+      "Delete a trigger you created. It stops running and its name becomes free; its record and runs are kept.",
     parameters: Type.Object({ name: nameParameter }),
     replay: "safe",
     execute: async (args, api, context) => {
-      const found = await own(api, context, args.name);
+      const found = await find(api, context, args.name, "write");
       if (!("trigger" in found)) return found;
       await triggers().delete(found.trigger.id);
       return text(`Deleted ${args.name}.`);
@@ -458,7 +463,7 @@ export function createTriggersExtension(deps: Deps): Extension {
   const testTrigger = defineTool({
     name: "test_trigger",
     description:
-      "Run a trigger's handler now without delivering its messages or saving its state, and return the messages, the new state and the log. Give handler to try code before you save it.",
+      "Run the handler of a trigger you created now without delivering its messages or saving its state, and return the messages, the new state and the log. Give handler to try code before you save it.",
     parameters: Type.Object({
       name: nameParameter,
       handler: Type.Optional(
@@ -472,7 +477,7 @@ export function createTriggersExtension(deps: Deps): Extension {
     }),
     replay: "safe",
     execute: async (args, api, context) => {
-      const found = await own(api, context, args.name);
+      const found = await find(api, context, args.name, "write");
       if (!("trigger" in found)) return found;
       let request;
       if (args.request_id !== undefined) {
@@ -500,7 +505,7 @@ export function createTriggersExtension(deps: Deps): Extension {
     }),
     replay: "safe",
     execute: async (args, api, context) => {
-      const found = await own(api, context, args.name);
+      const found = await find(api, context, args.name, "read");
       if (!("trigger" in found)) return found;
       const runs = await triggers().runs(found.trigger.id, args.limit ?? 10);
       return json(
@@ -552,7 +557,7 @@ export function createTriggersExtension(deps: Deps): Extension {
     }),
     replay: "safe",
     execute: async (args, api, context) => {
-      const found = await own(api, context, args.name);
+      const found = await find(api, context, args.name, "read");
       if (!("trigger" in found)) return found;
       const requests = await deps.webhooks.requests(
         found.trigger.id,
@@ -687,21 +692,19 @@ function triggerFailure(error: TriggerError): ToolExecutionResult {
       return failure("A target agent does not exist.");
     case "AGENT_ARCHIVED":
       return failure("A target agent is archived.");
-    case "AGENT_OUTSIDE_SCOPE":
-      return failure("A trigger can target only agents of its own scope.");
-    case "SCOPE_NOT_FOUND":
-      return failure("The scope of the trigger does not exist.");
+    case "OWNED_BY_AGENT":
+      return failure("Only people change this trigger.");
     case "SECRET_NOT_FOUND":
       return failure(
         `No secret has the key ${error.data.key}. Check the key with list_secrets.`,
       );
     case "SECRET_NOT_GRANTED":
       return failure(
-        `The secret ${error.data.key} is not granted to this trigger's scope. Ask the user or an administrator to grant it to the scope.`,
+        `The secret ${error.data.key} is not granted to you. Ask the user or an administrator to grant it to you.`,
       );
     case "SECRET_KEY_TAKEN":
       return failure(
-        `A secret with the key ${error.data.key} already exists. Pass signing_secret_key with a new key, or use "existing" with a secret granted to this trigger's scope.`,
+        `A secret with the key ${error.data.key} already exists. Pass signing_secret_key with a new key, or use "existing" with a secret granted to you.`,
       );
     case "RUN_NOT_FOUND":
       return failure("No run has that ID.");

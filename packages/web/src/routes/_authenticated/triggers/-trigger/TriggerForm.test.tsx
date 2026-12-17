@@ -204,7 +204,6 @@ describe("TriggerForm", () => {
     expect(fake.client.triggers.create).toHaveBeenCalledWith(
       {
         kind: "schedule",
-        scopeId: ROOT_ID,
         webhook: null,
         name: "daily-ci",
         schedule: { type: "cron", cron: "0 9 * * 1-5", timeZone: "UTC" },
@@ -248,7 +247,6 @@ describe("TriggerForm", () => {
     expect(fake.client.triggers.create).toHaveBeenCalledWith(
       {
         kind: "webhook",
-        scopeId: ROOT_ID,
         name: "github",
         schedule: null,
         webhook: {
@@ -267,7 +265,7 @@ describe("TriggerForm", () => {
     );
   });
 
-  it("offers only the agents and secrets of the chosen scope", async () => {
+  it("offers every secret once and grants the checked ones to the trigger", async () => {
     const user = userEvent.setup();
     const wes: AgentDto = {
       ...lead,
@@ -284,9 +282,7 @@ describe("TriggerForm", () => {
     fake.client.secrets.list.mockResolvedValue({
       secrets: [
         secret("00000000-0000-4000-8000-0000000000c1", "github", ROOT_ID),
-        secret("00000000-0000-4000-8000-0000000000c2", "github", WEB_ID),
         secret("00000000-0000-4000-8000-0000000000c3", "npm", WEB_ID),
-        secret("00000000-0000-4000-8000-0000000000c4", "private-key", ROOT_ID),
       ],
     });
     fake.client.triggers.create.mockResolvedValue({ id: "t3" });
@@ -299,41 +295,23 @@ describe("TriggerForm", () => {
       />,
     );
     await screen.findByLabelText("Identifier");
-    await waitFor(() => {
-      expect(screen.getAllByRole("checkbox", { name: "github" })).toHaveLength(
-        1,
-      );
-    });
-    expect(screen.queryByRole("checkbox", { name: "npm" })).toBeNull();
-    expect(screen.getByRole("checkbox", { name: "private-key" })).toBeVisible();
+    expect(
+      await screen.findByRole("checkbox", { name: "github" }),
+    ).toBeVisible();
     expect(
       screen.getByText(
-        "The trigger can wake agents of this scope and use its secrets. It cannot move later.",
+        "Checking a secret grants it to this trigger only; no agent gets it. Each run checks the grants again.",
       ),
     ).toBeVisible();
-    await user.click(screen.getByRole("checkbox", { name: "github" }));
-    await chooseOption(
-      user,
-      screen.getByLabelText("Signing secret"),
-      "Use the secret github",
-    );
-
-    await user.click(screen.getByLabelText("Scope"));
-    await user.click(await screen.findByRole("option", { name: "Web" }));
-    expect(screen.getByRole("checkbox", { name: "github" })).not.toBeChecked();
     await user.click(screen.getByLabelText("Agents to wake"));
-    expect(screen.queryByRole("option", { name: "Lead, General" })).toBeNull();
     await user.click(await screen.findByRole("option", { name: "Wes, Web" }));
     await user.keyboard("{Escape}");
-    expect(screen.getAllByRole("checkbox", { name: "github" })).toHaveLength(1);
-    expect(screen.queryByRole("checkbox", { name: "private-key" })).toBeNull();
     await user.click(screen.getByRole("checkbox", { name: "npm" }));
-    await user.type(await screen.findByLabelText("Identifier"), "web-hook");
+    await user.type(screen.getByLabelText("Identifier"), "web-hook");
     await user.click(screen.getByRole("button", { name: "Create trigger" }));
 
     expect(fake.client.triggers.create).toHaveBeenCalledWith(
       expect.objectContaining({
-        scopeId: WEB_ID,
         targetIds: [wes.id],
         secretKeys: ["npm"],
       }),
@@ -342,6 +320,7 @@ describe("TriggerForm", () => {
     const created = fake.client.triggers.create.mock.calls.at(-1)?.[0] as
       | TriggerCreateInput
       | undefined;
+    expect(created).not.toHaveProperty("scopeId");
     expect(created?.webhook?.signingSecret).toEqual({ type: "generate" });
   });
   it("derives the identifier from purpose until it is manually edited", async () => {
@@ -370,7 +349,7 @@ describe("TriggerForm", () => {
     expect(screen.getByLabelText("Identifier")).toHaveValue("custom");
   });
 
-  it("keeps the signing secret grant when saving another edit", async () => {
+  it("keeps the signing secret bound and out of the grants when saving another edit", async () => {
     const user = userEvent.setup();
     const leaf = {
       ...scopes[0],
@@ -389,7 +368,8 @@ describe("TriggerForm", () => {
     });
     const trigger = {
       id: "webhook-id",
-      scopeId: leaf.id,
+      owner: null,
+      unusableKeys: [],
       name: "publish",
       kind: "webhook" as const,
       schedule: null,
@@ -453,7 +433,8 @@ describe("TriggerForm", () => {
         triggerKind="schedule"
         trigger={{
           id: "schedule-id",
-          scopeId: ROOT_ID,
+          owner: null,
+          unusableKeys: [],
           name: "daily-ci",
           kind: "schedule",
           schedule: { type: "cron", cron: "0 9 * * 1-5", timeZone: "UTC" },
@@ -484,7 +465,7 @@ describe("TriggerForm", () => {
     expect(screen.queryByLabelText("Name from purpose")).toBeNull();
   });
 
-  it("uses the viewed scope and only offers its agents", async () => {
+  it("offers agents of every scope as targets", async () => {
     const user = userEvent.setup();
     fake.client.agents.list.mockResolvedValue({
       agents: [
@@ -494,7 +475,6 @@ describe("TriggerForm", () => {
     });
     renderWithClient(
       <TriggerForm
-        defaultScopeId={WEB_ID}
         triggerKind="schedule"
         handler=""
         onHandlerChange={() => {}}
@@ -502,21 +482,20 @@ describe("TriggerForm", () => {
       />,
     );
     await screen.findByLabelText("Name from purpose");
-    expect(screen.getByLabelText("Scope")).toHaveTextContent("Web");
-    expect(fake.blocker).toHaveBeenLastCalledWith(
-      expect.objectContaining({ enableBeforeUnload: false }),
-    );
+    expect(screen.queryByLabelText("Scope")).toBeNull();
     await user.click(screen.getByLabelText("Agents to wake"));
-    expect(screen.queryByRole("option", { name: "Lead, General" })).toBeNull();
     expect(
-      await screen.findByRole("option", { name: "Web agent, Web" }),
+      await screen.findByRole("option", { name: "Lead, General" }),
+    ).toBeVisible();
+    expect(
+      screen.getByRole("option", { name: "Web agent, Web" }),
     ).toBeVisible();
   });
 
-  it("explains a target outside the trigger's scope", async () => {
+  it("explains that only the owner agent changes its trigger", async () => {
     const user = userEvent.setup();
     fake.client.triggers.create.mockRejectedValue(
-      new ORPCError("AGENT_OUTSIDE_SCOPE", { defined: true, status: 400 }),
+      new ORPCError("OWNED_BY_AGENT", { defined: true, status: 403 }),
     );
     renderWithClient(
       <TriggerForm
@@ -531,21 +510,10 @@ describe("TriggerForm", () => {
     await user.type(screen.getByLabelText("Message"), "Check CI");
     await user.click(screen.getByRole("button", { name: "Create trigger" }));
     expect(
-      await screen.findByText("Choose agents of the trigger's scope."),
+      await screen.findByText(
+        "This trigger belongs to an agent, so only that agent can change it.",
+      ),
     ).toBeVisible();
-  });
-
-  it("says when the scope has no agents", async () => {
-    renderWithClient(
-      <TriggerForm
-        defaultScopeId={WEB_ID}
-        triggerKind="schedule"
-        handler=""
-        onHandlerChange={() => {}}
-        onSaved={() => {}}
-      />,
-    );
-    expect(await screen.findByText("This scope has no agents.")).toBeVisible();
   });
 
   it("applies schedule presets while keeping cron editable", async () => {

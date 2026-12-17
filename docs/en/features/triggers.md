@@ -6,9 +6,9 @@ order: 8
 
 # Triggers
 
-Triggers wake agents with a message on their desk. Manage them under Triggers (`/triggers`). Search by name, purpose or target agent; filter by one or more scopes and states. The table sorts by next run by default and shows the last error for failing triggers. A trigger is a `schedule` or a [`webhook`](webhooks.md).
+Triggers wake agents with a message on their desk. Manage them under Triggers (`/triggers`). Search by name, purpose, target or owner agent; filter by whom a trigger belongs to (people or agents) and by state. The table sorts by next run by default and shows the last error for failing triggers. A trigger is a `schedule` or a [`webhook`](webhooks.md).
 
-The form offers schedule presets, a searchable time zone picker and a preview of the next runs. When creating a trigger, its identifier fills from the purpose until edited. For schedules, the purpose is only a naming aid and is not saved. Targets are selected from agents of the chosen scope.
+The form offers schedule presets, a searchable time zone picker and a preview of the next runs. When creating a trigger, its identifier fills from the purpose until edited. For schedules, the purpose is only a naming aid and is not saved. Targets are selected from agents of any scope.
 
 Run history shows the result, duration and error; the first failed run opens by default. Load older runs on demand. **Run test** uses the handler in the editor with saved state, hosts and secrets. It delivers no messages and saves no state.
 
@@ -16,10 +16,14 @@ Run history shows the result, duration and error; the first failed run opens by 
 
 - A trigger has a unique **name** (lowercase with dashes), one or more **target** agents, a **schedule**, and either a **fixed message** or a **handler**.
 - A schedule is a one-off time or a 5-field cron expression with an IANA time zone.
-- A trigger belongs to one **scope**, set at creation and never changed. Agents create triggers in their own scope. The dashboard defaults to the first scope by name.
-- Targets are agents of the trigger's scope. Moving an agent to another scope removes it as a target; a trigger left without targets is paused.
-- A handler reads only the secrets its trigger selects that are also granted to the trigger's scope. Each run checks both again; a secret no longer granted to the scope is skipped.
-- A generated or recorded signing secret is bound to its trigger without a scope grant. When an agent creates it, it is declared by and granted to that agent only; when a person creates it, it has no grants.
+- Triggers belong to no scope. There are two kinds:
+  - An **agent trigger** is one an agent creates with `create_trigger`. It belongs to that agent, wakes only that agent and moves with it. Only that agent changes it; people can view, pause, resume and delete it.
+  - A **person trigger** is one a person creates in the dashboard. It belongs to no one, may wake agents of any scope, and only people change it. Moving a target agent keeps it as a target.
+- Waking an agent gives it no access: its tools still need their own grants.
+- An agent trigger's handler gets the secrets it lists that its agent may use. A person trigger's handler gets the secrets granted to the trigger itself. Only people grant secrets to a trigger, from the trigger form or the secret's Access list; administrators cannot. A trigger grant gives no agent access.
+- Each run checks the secrets again. A secret that is no longer usable is left out and named in the run log, for example `deploy-token left out: no longer granted`. The trigger page marks the keys an agent trigger can no longer use.
+- A generated or recorded signing secret is bound to its webhook and exempt from this check. When an agent creates it, it is declared by and granted to that agent only; when a person creates it, it has no grants.
+- Deleting a trigger removes its secret grants and logs them in each secret's history. Integration inbound triggers stay attached to their connection.
 
 ## Delivery
 
@@ -29,7 +33,7 @@ Run history shows the result, duration and error; the first failed run opens by 
 - A recurring trigger skips a run while its last message still waits on a target desk.
 - Messages to archived agents are dropped and noted in the run.
 - A one-off trigger stays after it delivers, marked done, until it is deleted. A new time (`update_trigger` with `at` or `in_minutes`, or the form) schedules it again. Resuming does not run a done trigger, and a done trigger cannot be paused. A one-off run that fails is not done: Resume runs it again.
-- A done trigger keeps its name and its secret grants until it is deleted, so a new trigger cannot take that name, and its scope cannot be deleted. Delete done triggers once they are no longer needed, especially those that hold secrets.
+- A done trigger keeps its name and its secret grants until it is deleted, so a new trigger cannot take that name. Delete done triggers once they are no longer needed, especially those that hold secrets.
 - **Deleting** stops the trigger, removes it from the lists and frees its name. Its record and runs stay in the database.
 - The scheduler starts with the server. In development, Vite loads the server code on the first request, so schedules start after the first page load.
 
@@ -43,7 +47,7 @@ Run history shows the result, duration and error; the first failed run opens by 
 - An empty `messages` list wakes nobody.
 - A handler returns at most 100 messages.
 - The returned `state` is saved only when the run succeeds.
-- `trigger.secrets` holds the values of the secrets granted to the trigger. These values are redacted from its messages, errors and logs.
+- `trigger.secrets` holds the values of the trigger's usable secrets. These values are redacted from its messages, errors and logs.
 
 ## Sandbox
 
@@ -62,7 +66,7 @@ Run history shows the result, duration and error; the first failed run opens by 
 
 ## Agent tools
 
-- Agents manage the triggers that target them with `create_trigger`, `update_trigger`, `list_triggers`, `delete_trigger`, `test_trigger`, `list_trigger_runs` and `get_trigger_run`.
+- Agents manage their own triggers with `create_trigger`, `update_trigger`, `delete_trigger` and `test_trigger`.
+- `list_triggers`, `list_trigger_runs`, `get_trigger_run` and `list_webhook_requests` also show person triggers that target the agent, read-only.
 - `test_trigger` is a dry run that delivers nothing.
-- A trigger an agent creates targets only that agent.
-- Any agent can set the allowed hosts of its triggers and select raw secrets granted to their scope, without your approval.
+- Any agent can set the allowed hosts of its own triggers and list secrets it may use, without your approval.

@@ -10,10 +10,11 @@ import { ComponentTestingProvider } from "@/components/testUtils";
 import type { TriggerDto } from "@/definitions/trigger.defn";
 
 const fake = vi.hoisted(() => ({
-  search: {} as { scope?: string[]; q?: string; state?: string[] },
+  search: {} as { owner?: string[]; q?: string; state?: string[] },
   client: {
     triggers: { list: vi.fn(), pause: vi.fn(), resume: vi.fn() },
     scopes: { list: vi.fn() },
+    agents: { list: vi.fn() },
   },
 }));
 
@@ -50,7 +51,8 @@ const { Route } = await import("../index");
 
 const trigger = (overrides: Partial<TriggerDto>): TriggerDto => ({
   id: "00000000-0000-4000-8000-000000000010",
-  scopeId: "00000000-0000-4000-8000-000000000001",
+  owner: null,
+  unusableKeys: [],
   name: "check-ci",
   kind: "schedule",
   schedule: { type: "once", runAt: "2026-12-09T12:30:00.000Z" },
@@ -99,6 +101,7 @@ describe("Triggers page", () => {
     vi.resetAllMocks();
     fake.search = {};
     fake.client.scopes.list.mockResolvedValue({ scopes: [] });
+    fake.client.agents.list.mockResolvedValue({ agents: [] });
   });
 
   it("marks a done one-off trigger and offers no pause or resume for it", async () => {
@@ -206,48 +209,40 @@ describe("Triggers page", () => {
       screen.queryByText("The trigger could not be paused. Try again."),
     ).toBeNull();
   });
-  it("filters to the chosen scope only and combines state and search filters", async () => {
-    fake.search = { scope: ["release"], state: ["failing"], q: "release" };
-    fake.client.scopes.list.mockResolvedValue({
-      scopes: [
-        { id: "platform", name: "Platform", slug: "platform", color: "gray" },
-        { id: "child", name: "Release", slug: "release", color: "gray" },
-        { id: "other", name: "Other", slug: "other", color: "gray" },
-      ],
-    });
+  it("filters by whom a trigger belongs to and combines state and search filters", async () => {
+    fake.search = { owner: ["agents"], state: ["failing"], q: "release" };
+    const ops = {
+      agentId: "00000000-0000-4000-8000-000000000003",
+      address: "0c0c0c",
+      name: "Ops",
+      archived: false,
+    };
     fake.client.triggers.list.mockResolvedValue({
       triggers: [
         trigger({
-          id: "child-failure",
-          scopeId: "child",
-          name: "release-child",
+          id: "agent-failure",
+          owner: ops,
+          targets: [ops],
+          name: "release-agent",
           failing: true,
           lastRunError: "API unavailable",
         }),
-        trigger({ id: "active", scopeId: "child", name: "release-active" }),
         trigger({
-          id: "other",
-          scopeId: "other",
-          name: "release-other",
-          failing: true,
+          id: "agent-active",
+          owner: ops,
+          targets: [ops],
+          name: "release-active",
         }),
-        trigger({
-          id: "platform",
-          scopeId: "platform",
-          name: "release-platform",
-          failing: true,
-        }),
+        trigger({ id: "people", name: "release-people", failing: true }),
       ],
     });
     renderPage();
-    expect(
-      await screen.findByRole("link", { name: /^release-child/ }),
-    ).toBeVisible();
+    const row = (
+      await screen.findByRole("link", { name: /^release-agent/ })
+    ).closest("tr") as HTMLElement;
     expect(screen.getByText("API unavailable")).toBeVisible();
+    expect(within(row).getAllByRole("link", { name: "Ops" })).not.toEqual([]);
     expect(screen.queryByRole("link", { name: /^release-active/ })).toBeNull();
-    expect(screen.queryByRole("link", { name: /^release-other/ })).toBeNull();
-    expect(
-      screen.queryByRole("link", { name: /^release-platform/ }),
-    ).toBeNull();
+    expect(screen.queryByRole("link", { name: /^release-people/ })).toBeNull();
   });
 });

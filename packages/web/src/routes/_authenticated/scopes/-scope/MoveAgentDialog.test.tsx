@@ -151,13 +151,13 @@ describe("MoveAgentDialog", () => {
         {
           id: "00000000-0000-4000-8000-0000000000c1",
           name: "web-check",
-          scopeId: WEB_ID,
+          owner: target,
           targets: [target],
         },
         {
           id: "00000000-0000-4000-8000-0000000000c2",
           name: "web-report",
-          scopeId: WEB_ID,
+          owner: null,
           targets: [
             target,
             { ...target, agentId: "00000000-0000-4000-8000-0000000000a2" },
@@ -217,9 +217,13 @@ describe("MoveAgentDialog", () => {
     expect(screen.getByRole("link", { name: "000c" })).toBeVisible();
     expect(screen.getByRole("link", { name: "000d" })).toBeVisible();
     expect(
-      screen.getByText("Target of the trigger web-check, which is then paused"),
+      screen.getByText(
+        "Keeps its triggers, which run with its own access: web-check.",
+      ),
     ).toBeVisible();
-    expect(screen.getByText("Target of the trigger web-report")).toBeVisible();
+    expect(
+      screen.getByText("People's triggers keep waking it: web-report."),
+    ).toBeVisible();
     expect(
       screen.getByText(
         "Use of the connection GitHub, granted to the old scope",
@@ -230,7 +234,7 @@ describe("MoveAgentDialog", () => {
     ).toContainElement(screen.getByRole("link", { name: "Notion" }));
     expect(
       screen.getByText(
-        "Ownership of integration objects, such as issues and pages",
+        "Keeps the integration objects it owns, such as issues and pages.",
       ),
     ).toBeVisible();
     expect(screen.queryByText("Manager role of the current scope")).toBeNull();

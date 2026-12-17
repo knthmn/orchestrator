@@ -9,6 +9,7 @@ import {
   exists,
   desc,
   eq,
+  ilike,
   inArray,
   isNull,
   ne,
@@ -34,11 +35,14 @@ import type {
   IntegrationConfigHistoryPage,
   IntegrationDto,
   IntegrationGrantDto,
+  IntegrationObjectsInput,
+  IntegrationObjectsPage,
   RecentIntegrationAccountsDto,
 } from "@/definitions/integration.defn";
 import {
   COMMAND_KINDS,
   INTEGRATION_FIELD_MAX_LENGTH,
+  OBJECT_OWNERS_PAGE_SIZE,
 } from "@/definitions/integration.defn";
 import type { OAuthAccountDto } from "@/definitions/oauth.defn";
 import type { ScopeActor } from "@/definitions/scope.defn";
@@ -91,6 +95,7 @@ import {
 import {
   nearestOwner,
   ownerChain,
+  ownerSkipped,
   type Route,
   routeEvent,
 } from "@/server/integrations/routing";
@@ -209,7 +214,6 @@ export type ObjectError =
   | { type: "NOT_OWNED" }
   | { type: "NOT_ALLOWED"; data: { owner: string } }
   | { type: "AGENT_ARCHIVED" }
-  | { type: "OTHER_SCOPE" }
   | { type: "OTHER_INTEGRATION" }
   | { type: "INVALID_REF"; data: { kind: string; example: string } };
 
@@ -1624,7 +1628,7 @@ export class IntegrationService {
     if (
       owner !== undefined &&
       owner.id !== agent.id &&
-      owner.archivedAt === null
+      !ownerSkipped(owner, await this.nativeAgentIds(integration.id))
     ) {
       return err({
         type: "OWNED_BY_OTHER",
@@ -1654,7 +1658,6 @@ export class IntegrationService {
       });
     }
     if (target.archivedAt !== null) return err({ type: "AGENT_ARCHIVED" });
-    if (target.scopeId !== owner.scopeId) return err({ type: "OTHER_SCOPE" });
     const reached = await this.eligibleConnections(
       target,
       integration.kind,
@@ -1697,6 +1700,79 @@ export class IntegrationService {
           ? GMAIL_KIND
           : row.kind,
     }));
+  }
+
+  async objects(
+    integration: Pick<IntegrationRow, "id">,
+    input: Omit<IntegrationObjectsInput, "integrationId">,
+  ): Promise<IntegrationObjectsPage> {
+    const pattern = `%${input.search.replaceAll(/[\\%_]/g, (char) => `\\${char}`)}%`;
+    const where = and(
+      eq(integrationObjectTable.integrationId, integration.id),
+      input.search === ""
+        ? undefined
+        : ilike(integrationObjectTable.objectRef, pattern),
+      input.scopeIds.length === 0
+        ? undefined
+        : inArray(agentTable.scopeId, input.scopeIds),
+    );
+    const [usable, rows, [count]] = await Promise.all([
+      this.nativeAgentIds(integration.id),
+      this.deps.database
+        .select({
+          objectRef: integrationObjectTable.objectRef,
+          ownedAt: integrationObjectTable.ownedAt,
+          agent: {
+            id: agentTable.id,
+            name: agentTable.name,
+            kind: agentTable.kind,
+            scopeId: agentTable.scopeId,
+            archivedAt: agentTable.archivedAt,
+          },
+        })
+        .from(integrationObjectTable)
+        .innerJoin(
+          agentTable,
+          eq(agentTable.id, integrationObjectTable.agentId),
+        )
+        .where(where)
+        .orderBy(asc(integrationObjectTable.objectRef))
+        .limit(OBJECT_OWNERS_PAGE_SIZE)
+        .offset((input.page - 1) * OBJECT_OWNERS_PAGE_SIZE),
+      this.deps.database
+        .select({ total: sql<number>`count(*)::int` })
+        .from(integrationObjectTable)
+        .innerJoin(
+          agentTable,
+          eq(agentTable.id, integrationObjectTable.agentId),
+        )
+        .where(where),
+    ]);
+    return {
+      objects: rows.map(({ agent, ...row }) => ({
+        ...row,
+        owner: {
+          id: agent.id,
+          name: agent.name,
+          kind: agent.kind,
+          scopeId: agent.scopeId,
+          archived: agent.archivedAt !== null,
+        },
+        skipped: ownerSkipped(agent, usable),
+      })),
+      total: count?.total ?? 0,
+    };
+  }
+
+  async removeObject(integrationId: string, objectRef: string): Promise<void> {
+    await this.deps.database
+      .delete(integrationObjectTable)
+      .where(
+        and(
+          eq(integrationObjectTable.integrationId, integrationId),
+          eq(integrationObjectTable.objectRef, objectRef),
+        ),
+      );
   }
 
   async owner(
@@ -2100,6 +2176,7 @@ export class IntegrationService {
   ): Promise<string[]> {
     if (refs.length === 0) return [];
     const now = new Date();
+    const usable = [...(await this.nativeAgentIds(integrationId))];
     const activeOwner = this.deps.database
       .select({ id: agentTable.id })
       .from(agentTable)
@@ -2107,6 +2184,7 @@ export class IntegrationService {
         and(
           eq(agentTable.id, integrationObjectTable.agentId),
           isNull(agentTable.archivedAt),
+          usable.length === 0 ? sql`false` : inArray(agentTable.id, usable),
         ),
       );
     const rows = await this.deps.database

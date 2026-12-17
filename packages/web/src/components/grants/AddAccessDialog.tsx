@@ -8,6 +8,7 @@ import { MultiSelect } from "@/components/ui/searchable-select";
 import type { AgentDto } from "@/definitions/agent.defn";
 import type { GrantRecipient } from "@/definitions/grant.defn";
 import type { ScopeDto } from "@/definitions/scope.defn";
+import type { TriggerDto } from "@/definitions/trigger.defn";
 
 import {
   parseRecipient,
@@ -19,6 +20,7 @@ export function AddAccessDialog({
   title,
   agents,
   scopes,
+  triggers,
   granted,
   warning,
   extraFields,
@@ -33,6 +35,7 @@ export function AddAccessDialog({
     "id" | "name" | "role" | "kind" | "scopeId" | "archivedAt"
   >[];
   scopes: Pick<ScopeDto, "id" | "name" | "color">[];
+  triggers?: Pick<TriggerDto, "id" | "name">[] | undefined;
   granted: Set<RecipientValue>;
   warning?: ReactNode;
   extraFields?: ReactNode;
@@ -49,8 +52,10 @@ export function AddAccessDialog({
   const options = recipientOptions({
     agents,
     scopes,
+    ...(triggers === undefined ? {} : { triggers }),
     labels: {
       scopes: t`Scopes`,
+      triggers: t`Triggers made by people`,
       agentCount: (count) =>
         count === 0
           ? t`No agents yet`
@@ -60,6 +65,7 @@ export function AddAccessDialog({
       granted: t`has access`,
     },
   })(granted);
+  const label = triggers === undefined ? t`Scopes and agents` : t`Recipients`;
   return (
     <FormDialog
       title={title}
@@ -77,26 +83,36 @@ export function AddAccessDialog({
       }}
     >
       <Field data-invalid={missing}>
-        <FieldLabel htmlFor={id}>{t`Scopes and agents`}</FieldLabel>
+        <FieldLabel htmlFor={id}>{label}</FieldLabel>
         <MultiSelect
           id={id}
           variant="field"
-          label={t`Scopes and agents`}
+          label={label}
           options={options}
           value={value}
           onValueChange={(next) => {
             setValue(next);
             setMissing(false);
           }}
-          searchPlaceholder={t`Search scopes and agents`}
-          placeholder={t`Choose scopes or agents`}
+          searchPlaceholder={
+            triggers === undefined
+              ? t`Search scopes and agents`
+              : t`Search scopes, agents and triggers`
+          }
+          placeholder={
+            triggers === undefined
+              ? t`Choose scopes or agents`
+              : t`Choose scopes, agents or triggers`
+          }
           triggerRef={picker}
           aria-invalid={missing}
           aria-describedby={missing ? `${id}-error` : undefined}
         />
         {missing ? (
           <FieldError id={`${id}-error`}>
-            {t`Choose at least one scope or agent.`}
+            {triggers === undefined
+              ? t`Choose at least one scope or agent.`
+              : t`Choose at least one scope, agent or trigger.`}
           </FieldError>
         ) : null}
       </Field>

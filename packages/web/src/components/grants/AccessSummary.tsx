@@ -26,21 +26,32 @@ export function AccessSummary({
   const agentGrants = grants.filter(
     (grant) => grant.recipient.kind === "agent",
   );
+  const triggerGrants = grants.filter(
+    (grant) => grant.recipient.kind === "trigger",
+  );
   const shown = scopeGrants.slice(0, SHOWN_SCOPES);
   const hiddenScopes = scopeGrants.length - shown.length;
   const agents = agentGrants.length;
-  const others = hiddenScopes + agents;
+  const triggers = triggerGrants.length;
+  const others = hiddenScopes + agents + triggers;
   const rest =
-    hiddenScopes > 0
-      ? t`+${others} more`
-      : agents === 0
-        ? ""
-        : agents === 1
+    hiddenScopes > 0 || (agents > 0 && triggers > 0)
+      ? shown.length === 0
+        ? t`${others} recipients`
+        : t`+${others} more`
+      : agents > 0
+        ? agents === 1
           ? t`1 agent`
-          : t`${agents} agents`;
+          : t`${agents} agents`
+        : triggers === 0
+          ? ""
+          : triggers === 1
+            ? t`1 trigger`
+            : t`${triggers} triggers`;
   const everyone = [
     ...scopeGrants.map((grant) => grant.recipient.name),
     ...agentGrants.map((grant) => grant.recipient.name),
+    ...triggerGrants.map((grant) => grant.recipient.name),
   ].join(", ");
   return (
     <span className="flex min-w-0 items-center gap-3" title={everyone}>

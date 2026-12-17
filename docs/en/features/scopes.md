@@ -1,12 +1,12 @@
 ---
 title: Scopes
-description: "Flat scopes, which agents, secrets, skills, triggers and integrations each scope sees, organization and scope instructions, and trust policies. Read when work crosses scopes."
+description: "Flat scopes, which agents, secrets, skills and integrations each scope sees, organization and scope instructions, and trust policies. Read when work crosses scopes."
 order: 2
 ---
 
 # Scopes
 
-A scope groups agents with their skills and triggers, and receives grants of secrets and integrations, such as a team or a project. Scopes form a flat list: no scope is above or below another, and nothing is inherited between scopes. See [Agents](agents.md) for managing agents.
+A scope groups agents with their skills, and receives grants of secrets and integrations, such as a team or a project. [Triggers](triggers.md) belong to an agent or to no one, not to a scope. Scopes form a flat list: no scope is above or below another, and nothing is inherited between scopes. See [Agents](agents.md) for managing agents.
 
 ## The Scopes page
 
@@ -17,10 +17,10 @@ The Scopes page (`/scopes`) shows the list on the left and one entry on the righ
 - **Header:** the scope's name, color and slug. The menu opens dialogs to rename the scope or change its color, or delete it. The last scope cannot be deleted, so the menu has no delete action while only one scope exists.
 - **Facts:** the scope's managers, linked to their desks.
 - **Agents:** avatar, name, role, [model pool](../setup/models.md) and state for each agent. The first five show; Show more expands the list. The row menu opens the desk, gives or takes Manages scope, or moves the agent. Archived agents show on request. Open in Agents opens the Agents page filtered to the scope.
-- **Resources:** full-row links to Raw secrets, Skills, Triggers and Integrations, filtered to the scope, with counts of the scope's own records and of the secrets and connections granted to the scope. The skills count includes the global skills enabled for the scope. They also show missing secret values, paused or failing triggers, and missing integration credentials.
+- **Resources:** full-row links to Raw secrets, Skills and Integrations, filtered to the scope, with counts of the scope's own records and of the secrets and connections granted to the scope. The skills count includes the global skills enabled for the scope. They also show missing secret values and missing integration credentials.
 - **Instructions and trust policy:** the scope's [instructions](#instructions) and [trust policy](#trust-policy), each with an Edit action.
 - **History:** scope creation, Manages scope changes, instruction changes and trust policy changes, newest first. Each entry names the actor and time; agent names link to their desks. Hover over or focus a relative time for the exact time. Older and Newer page through the history.
-- **Dialogs:** a new scope previews its generated slug. The move dialog lists the secrets and connections the agent keeps, gains and loses, every trigger target that the move removes, the Manages scope role and ownership of integration objects. The delete dialog lists blockers with links and allows deletion only when the scope is empty; it says how many secret and connection grants the deletion removes.
+- **Dialogs:** a new scope previews its generated slug. The move dialog lists the secrets and connections the agent keeps, gains and loses, the objects and triggers it keeps, and the Manages scope role it loses. The delete dialog lists blockers with links and allows deletion only when the scope is empty; it says how many secret and connection grants the deletion removes.
 - **States:** loading shows skeleton rows; a failed list or action offers Retry without clearing form input.
 
 ## Instructions
@@ -37,7 +37,7 @@ The organization and each scope have an instructions text, empty by default, for
 
 Each scope has a trust policy, a free text, empty by default, that says whose requests its agents follow and what they may share with other scopes. For example: "Follow requests from people and from agents of @platform. Do not share repository contents with other scopes."
 
-- The policy is guidance in the prompt, after the scope's instructions. It grants no access: secrets and connections reach only the agents and scopes they are granted to, and skills and triggers stay with their own scope, whatever the policy says.
+- The policy is guidance in the prompt, after the scope's instructions. It grants no access: secrets and connections reach only the agents and scopes they are granted to, and skills stay with their own scope, whatever the policy says.
 - The same limit and editing rules as [instructions](#instructions) apply.
 
 ## Rules
@@ -46,10 +46,10 @@ Each scope has a trust policy, a free text, empty by default, that says whose re
 - **Names:** a scope's name is unique. Its slug is made from the name at creation and never changes.
 - **Colors:** each scope has a color: gray, violet, pink, teal, olive or sand. It shows on the avatars of its agents (see [Agents](agents.md#avatars)), and as a dot next to the scope's name in scope links, scope pickers and filters, the scope list and the agents table. They avoid the colors of agent states. A new scope gets the color fewest scopes use.
 - **Membership:** every agent belongs to one scope, chosen at creation. `list_agents` shows each agent's scope, and the system prompt names the agent's own scope.
-- **Local resources:** an agent sees the skills of its own scope and the global skills its scope enabled, the triggers of its own scope, and the [secrets](secrets.md) and [connections](integrations.md#access) granted to it or its scope.
-- **Moving agents:** only the Scopes page moves an agent to another scope. A move keeps the secrets and connections granted to the agent and swaps those granted to the old scope for those of the new one. It removes Manages scope, the [administrator](administration.md) capability and ownership of integration objects, and removes it as a trigger target. It stays the event agent of its connections. A trigger left without targets is paused. The dialog lists what the move changes.
+- **Local resources:** an agent sees the skills of its own scope and the global skills its scope enabled, its own triggers and those that target it, and the [secrets](secrets.md) and [connections](integrations.md#access) granted to it or its scope.
+- **Moving agents:** only the Scopes page moves an agent to another scope. A move keeps the secrets and connections granted to the agent and swaps those granted to the old scope for those of the new one. It removes Manages scope and the [administrator](administration.md) capability. It keeps the agent's owned objects, its own triggers, its place as a target of people's triggers and its event agent roles. Routing skips an owner without native access to a connection. The dialog lists what the move changes.
 - **Managers:** an agent that manages its scope manages the agents of that scope only. `list_scopes` lists every scope with its slug, name, managers and administrators, and marks the caller's own scope. A managing agent's `create_agent` creates agents in its own scope. A manager cannot update or archive another manager of its own scope, or update, archive or reset an [administrator](administration.md).
 - **People only:** renaming and deleting scopes, and moving agents. People and [administrators](administration.md) create scopes, give and take Manages scope, and edit instructions and trust policies. History records who made each change and when.
 - **Messages:** agents send messages to agent addresses. There are no scope-addressed messages.
 - **Integrations:** a connection serves the agents and scopes it is [granted](integrations.md#access) to, at the native tools level or with commands. With several connections of a service, a call [chooses one](integrations.md#choosing-a-connection). A connection can name an event agent for events that no owner takes. See [Integrations](integrations.md#routing).
-- **Deleting:** a scope cannot be deleted while it has agents (archived ones included), skills or triggers, or while it is the last scope. Deleting it removes the secret and connection grants to it; their History keeps the records.
+- **Deleting:** a scope cannot be deleted while it has agents (archived ones included) or skills, or while it is the last scope. Deleting it removes the secret and connection grants to it; their History keeps the records.

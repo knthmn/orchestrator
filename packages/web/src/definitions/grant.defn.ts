@@ -20,12 +20,14 @@ export type GrantChange = z.infer<typeof GrantChange>;
 export const GrantRecipient = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("agent"), id: AgentId }),
   z.object({ kind: z.literal("scope"), id: ScopeId }),
+  z.object({ kind: z.literal("trigger"), id: z.uuid() }),
 ]);
 export type GrantRecipient = z.infer<typeof GrantRecipient>;
 
 export const GrantRecipientRef = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("agent"), id: z.string(), name: z.string() }),
   z.object({ kind: z.literal("scope"), id: z.string(), name: z.string() }),
+  z.object({ kind: z.literal("trigger"), id: z.string(), name: z.string() }),
 ]);
 export type GrantRecipientRef = z.infer<typeof GrantRecipientRef>;
 

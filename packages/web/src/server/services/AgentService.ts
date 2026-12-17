@@ -28,7 +28,6 @@ import {
   type Transaction,
   violatedConstraint,
 } from "@/server/database/database";
-import { integrationObjectTable } from "@/server/database/integration.schema";
 import { scopeTable } from "@/server/database/scope.schema";
 
 import {
@@ -416,10 +415,6 @@ export class AgentService {
           agent: updated,
           manages: false,
         });
-      await this.deps.triggers.pruneAgentTargets(tx, id, scopeId);
-      await tx
-        .delete(integrationObjectTable)
-        .where(eq(integrationObjectTable.agentId, id));
       return updated;
     });
   }
