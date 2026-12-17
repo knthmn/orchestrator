@@ -1,5 +1,4 @@
 import {
-  boolean,
   index,
   primaryKey,
   snakeCase,
@@ -24,7 +23,6 @@ export const secretTable = snakeCase.table(
       .references(() => scopeTable.id, { onDelete: "restrict" }),
     key: text().notNull(),
     description: text().notNull(),
-    includeChildScopes: boolean().notNull().default(true),
     value: text(),
     valueSetAt: timestamp(),
     createdAt: timestamp().notNull().defaultNow(),
@@ -53,7 +51,6 @@ export const secretAgentTable = snakeCase.table(
       onDelete: "restrict",
     }),
     grantedByName: text(),
-    delegated: boolean().notNull().default(false),
     grantedAt: timestamp().defaultNow(),
   },
   (table) => [
@@ -79,19 +76,4 @@ export const secretTriggerTable = snakeCase.table(
       .references(() => triggerTable.id, { onDelete: "cascade" }),
   },
   (table) => [primaryKey({ columns: [table.secretId, table.triggerId] })],
-);
-
-export const secretReachChangeTable = snakeCase.table(
-  "secret_reach_change",
-  {
-    id: uuid().primaryKey().defaultRandom(),
-    secretId: uuid()
-      .notNull()
-      .references(() => secretTable.id, { onDelete: "cascade" }),
-    actorId: text().notNull(),
-    actorName: text().notNull(),
-    includeChildScopes: boolean().notNull(),
-    changedAt: timestamp().notNull().defaultNow(),
-  },
-  (table) => [index().on(table.secretId, table.changedAt)],
 );

@@ -30,7 +30,7 @@ import { AGENT_WORK_PATH } from "@/server/machines/Runner";
 import { testGuestEnv } from "@/server/machines/testGuestEnv";
 import type { TestLocalRunner } from "@/server/machines/testLocalRunner";
 import { newAgentProcess } from "@/server/testAgents";
-import { rootDefaultAgent, useTestDependencies } from "@/server/testUtils";
+import { seededAgent, useTestDependencies } from "@/server/testUtils";
 import { callHandle } from "@/server/triggers/handlerSandbox";
 
 import { parseInboundResult } from "./inbound";
@@ -232,7 +232,7 @@ describe("notion integration", () => {
   }
 
   async function setup(cradle: Cradle) {
-    const lead = await rootDefaultAgent(cradle);
+    const lead = await seededAgent(cradle);
     const root = await cradle.scopes.root();
     const team = (
       await cradle.scopes.create({ parentId: root.id, name: "Team" })

@@ -23,7 +23,7 @@ import {
   systemText,
   useEndpointAsPool,
 } from "@/server/testFakeEndpoint";
-import { rootDefaultAgent, useTestDependencies } from "@/server/testUtils";
+import { seededAgent, useTestDependencies } from "@/server/testUtils";
 
 const from = { type: "user", userId: "user-1", name: "Ann" } as const;
 const VALUE = "ghp_very_secret_value";
@@ -213,7 +213,7 @@ describe("secrets extension", () => {
 
   it("lets an agent that manages its scope declare, grant and revoke secrets", async () => {
     const cradle = newProcess();
-    const lead = await rootDefaultAgent(cradle);
+    const lead = await seededAgent(cradle);
     const dev = (
       await cradle.agents.create({
         name: "Dev",
@@ -264,7 +264,7 @@ describe("secrets extension", () => {
 
   it("keeps secret tools inside the scope that owns the secret", async () => {
     const cradle = newProcess();
-    const lead = await rootDefaultAgent(cradle);
+    const lead = await seededAgent(cradle);
     const root = await cradle.scopes.root();
     const web = (
       await cradle.scopes.create({ parentId: root.id, name: "Web" })
@@ -387,7 +387,7 @@ describe("secrets extension", () => {
 
   it("lets a project manager pass on a root secret and reports recursive revocation", async () => {
     const cradle = newProcess();
-    const lead = await rootDefaultAgent(cradle);
+    const lead = await seededAgent(cradle);
     const team = (
       await cradle.scopes.create({
         parentId: lead.scopeId,
@@ -451,7 +451,7 @@ describe("secrets extension", () => {
 
   it("grants secrets only to agents in the scopes the caller manages", async () => {
     const cradle = newProcess();
-    await rootDefaultAgent(cradle);
+    await seededAgent(cradle);
     const root = await cradle.scopes.root();
     const team = (
       await cradle.scopes.create({ parentId: root.id, name: "Secret Team" })

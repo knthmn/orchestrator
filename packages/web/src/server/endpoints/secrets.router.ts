@@ -1,13 +1,9 @@
 import {
   SecretCreateInput,
-  SecretCreatePreviewInput,
-  SecretCreatePreviewDto,
   SecretDto,
   SecretListDto,
   SecretMoveInput,
   SecretRef,
-  SecretReachPreviewDto,
-  SecretReachPreviewInput,
   SecretSetValueInput,
   SecretUpdateInput,
 } from "@/definitions/secret.defn";
@@ -16,7 +12,6 @@ import { unwrapOrThrowORPC } from "@/server/resultUtils";
 import { toSecretDto } from "@/server/services/SecretService";
 
 const secretErrors = {
-  STALE_PREVIEW: { status: 409 },
   GRANT_FORBIDDEN: { status: 403 },
   SECRET_NOT_FOUND: { status: 404 },
   KEY_TAKEN: { status: 409 },
@@ -32,16 +27,6 @@ export const secretsRouter = {
     .handler(async ({ context }) => ({
       secrets: (await context.cradle.secrets.list()).map(toSecretDto),
     })),
-  previewCreate: credentialProcedure
-    .errors(secretErrors)
-    .input(SecretCreatePreviewInput)
-    .output(SecretCreatePreviewDto)
-    .handler(async ({ context, input, errors }) =>
-      unwrapOrThrowORPC(
-        await context.cradle.secrets.previewCreate(input),
-        errors,
-      ),
-    ),
   create: credentialProcedure
     .errors(secretErrors)
     .input(SecretCreateInput)
@@ -55,16 +40,6 @@ export const secretsRouter = {
           }),
           errors,
         ),
-      ),
-    ),
-  previewReach: credentialProcedure
-    .errors(secretErrors)
-    .input(SecretReachPreviewInput)
-    .output(SecretReachPreviewDto)
-    .handler(async ({ context, input, errors }) =>
-      unwrapOrThrowORPC(
-        await context.cradle.secrets.previewReach(input),
-        errors,
       ),
     ),
   update: credentialProcedure

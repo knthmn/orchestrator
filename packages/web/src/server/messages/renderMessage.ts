@@ -25,7 +25,10 @@ export function escapeStampLines(text: string): string {
   return text.replace(STAMP_LINE, "$1\\$2");
 }
 
-export type AgentAddresses = ReadonlyMap<string, string>;
+export type AgentAddresses = ReadonlyMap<
+  string,
+  { address: string; scopeSlug: string }
+>;
 
 function senderText(
   from: DeskMessageSender,
@@ -42,8 +45,9 @@ function senderText(
           : ` for ${personName(from.actingFor.name)}`;
       const roleText =
         role === "" ? "" : `, ${oneLine(role).replaceAll(",", " ")}`;
-      const address = addresses.get(from.agentId);
-      const shown = address === undefined ? "" : ` (#${address})`;
+      const found = addresses.get(from.agentId);
+      const shown =
+        found === undefined ? "" : ` (#${found.address}, @${found.scopeSlug})`;
       return `${oneLine(from.name)}${shown}${actingFor}${roleText}`;
     }
     case "trigger":

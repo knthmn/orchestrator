@@ -147,8 +147,6 @@ export const OAuthLinkInput = z.union([
     appId: z.uuid(),
     scopeId: ScopeId,
     name: Text.optional(),
-    includeDescendants: z.boolean(),
-    expectedAccessRevision: z.string().length(64),
   }),
   z.strictObject({ integrationId: z.uuid() }),
 ]);
@@ -157,8 +155,6 @@ export type OAuthLinkInput = z.infer<typeof OAuthLinkInput>;
 export const OAuthMoveInput = z.strictObject({
   integrationId: z.uuid(),
   scopeId: ScopeId,
-  includeDescendants: z.boolean(),
-  expectedAccessRevision: z.string().length(64),
 });
 export type OAuthMoveInput = z.infer<typeof OAuthMoveInput>;
 

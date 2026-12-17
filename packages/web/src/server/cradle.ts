@@ -26,6 +26,7 @@ import type { ModelProvidersService } from "@/server/services/ModelProvidersServ
 import type { ModelQuotaService } from "@/server/services/ModelQuotaService";
 import type { MonitoringService } from "@/server/services/MonitoringService";
 import type { OAuthService } from "@/server/services/OAuthService";
+import type { OrganizationService } from "@/server/services/OrganizationService";
 import type { ScopeService } from "@/server/services/ScopeService";
 import type { SecretService } from "@/server/services/SecretService";
 import type { SkillService } from "@/server/services/SkillService";
@@ -63,6 +64,7 @@ export type Cradle = {
   attachments: AttachmentService;
   docs: DocsService;
   attention: AttentionService;
+  organization: OrganizationService;
   scopes: ScopeService;
   agents: AgentService;
   agentExtensions: AgentExtensions;

@@ -91,8 +91,6 @@ describe("readMachineSettings", () => {
     "/work",
     "/work/sub",
     "/skills",
-    "/scopes",
-    "/scopes/project/skills",
     "/attachments",
     "/attachments/x",
     "/docs",

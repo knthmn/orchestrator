@@ -28,7 +28,7 @@ import {
   startFakeEndpoint,
   useEndpointAsPool,
 } from "@/server/testFakeEndpoint";
-import { rootDefaultAgent, useTestDependencies } from "@/server/testUtils";
+import { seededAgent, useTestDependencies } from "@/server/testUtils";
 
 const context = BACKGROUND_CONTEXT;
 const token = "synthetic-command-only";
@@ -50,7 +50,7 @@ describe("integration commands", () => {
 
   it("inherits command grants only for the effective connection and rechecks them before running", async () => {
     const cradle = processCradle();
-    await rootDefaultAgent(cradle);
+    await seededAgent(cradle);
     const root = await cradle.scopes.root();
     const ancestor = (
       await cradle.scopes.create({
@@ -517,7 +517,7 @@ describe("integration commands", () => {
 
   it("mints fresh per-repository App credentials for both clients and never reuses one after grant removal", async () => {
     const cradle = processCradle();
-    const agent = await rootDefaultAgent(cradle);
+    const agent = await seededAgent(cradle);
     const connectionId = randomUUID();
     const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
     const value = JSON.stringify({
@@ -624,7 +624,7 @@ describe("integration commands", () => {
 
   it("sends the Notion client only its process token, never through the model transcript or audit", async () => {
     const cradle = processCradle();
-    const agent = await rootDefaultAgent(cradle);
+    const agent = await seededAgent(cradle);
     const connectionId = randomUUID();
     const page = randomUUID();
     const endpoint = await startFakeEndpoint({
@@ -699,7 +699,7 @@ describe("integration commands", () => {
   });
   it("runs glab and GitLab Git only under a grant for the effective GitLab connection", async () => {
     const cradle = processCradle();
-    const agent = await rootDefaultAgent(cradle);
+    const agent = await seededAgent(cradle);
     const connectionId = randomUUID();
     await cradle.database.insert(integrationTable).values({
       id: connectionId,
@@ -990,7 +990,7 @@ describe("integration commands", () => {
 
   it("sends Plane command requests from the server to the connection's instance only under a grant", async () => {
     const cradle = processCradle();
-    const agent = await rootDefaultAgent(cradle);
+    const agent = await seededAgent(cradle);
     const connectionId = randomUUID();
     await cradle.database.insert(integrationTable).values({
       id: connectionId,

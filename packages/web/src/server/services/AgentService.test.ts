@@ -29,7 +29,7 @@ import {
 } from "@/server/testFakeEndpoint";
 import {
   firstDeskUpdate,
-  rootDefaultAgent,
+  seededAgent,
   useTestDependencies,
 } from "@/server/testUtils";
 
@@ -122,8 +122,8 @@ describe("AgentService", () => {
       const { agents, scopes } = newProcess();
 
       const [first, second] = await Promise.all([
-        rootDefaultAgent({ agents, scopes }),
-        rootDefaultAgent({ agents, scopes }),
+        seededAgent({ agents, scopes }),
+        seededAgent({ agents, scopes }),
       ]);
 
       expect(second.id).toBe(first.id);
@@ -281,7 +281,7 @@ describe("AgentService", () => {
 
     it("archives a default agent only after another agent is the default", async () => {
       const { agents, scopes } = newProcess();
-      const lead = await rootDefaultAgent({ agents, scopes });
+      const lead = await seededAgent({ agents, scopes });
       const root = await scopes.root();
       const other = (await agents.create(agentInput))._unsafeUnwrap();
 
@@ -294,7 +294,7 @@ describe("AgentService", () => {
         data: { scope: root.name },
       });
       expect(archived._unsafeUnwrap().archivedAt).toBeInstanceOf(Date);
-      expect((await rootDefaultAgent({ agents, scopes })).id).toBe(other.id);
+      expect((await seededAgent({ agents, scopes })).id).toBe(other.id);
     });
 
     it("gives and takes the manage scope capability", async () => {
@@ -318,7 +318,7 @@ describe("AgentService", () => {
 
     it("refuses a peer promoted before an update or archive mutation", async () => {
       const { agents, scopes } = newProcess();
-      const lead = await rootDefaultAgent({ agents, scopes });
+      const lead = await seededAgent({ agents, scopes });
       const peer = (await agents.create(agentInput))._unsafeUnwrap();
       const actor = {
         kind: "agent" as const,
@@ -344,7 +344,7 @@ describe("AgentService", () => {
 
     it("handles concurrent capability revocation and project setup without deadlocking", async () => {
       const { agents, scopes } = newProcess();
-      const lead = await rootDefaultAgent({ agents, scopes });
+      const lead = await seededAgent({ agents, scopes });
       const root = await scopes.root();
       const team = (
         await scopes.create({ parentId: root.id, name: "Concurrent" })
@@ -389,7 +389,7 @@ describe("AgentService", () => {
 
     it("finds the default agent of a scope or the nearest scope above", async () => {
       const { agents, scopes } = newProcess();
-      const lead = await rootDefaultAgent({ agents, scopes });
+      const lead = await seededAgent({ agents, scopes });
       const root = await scopes.root();
       const team = (
         await scopes.create({ parentId: root.id, name: `Team ${randomUUID()}` })
@@ -419,7 +419,7 @@ describe("AgentService", () => {
       const team = (
         await scopes.create({ parentId: root.id, name: `Team ${randomUUID()}` })
       )._unsafeUnwrap();
-      const lead = await rootDefaultAgent({ agents, scopes });
+      const lead = await seededAgent({ agents, scopes });
 
       const inRoot = (await agents.create(agentInput))._unsafeUnwrap();
       const inTeam = (
@@ -591,7 +591,7 @@ describe("AgentService", () => {
 
     it("gives an agent that manages its scope the docs section too", async () => {
       const cradle = newProcess();
-      const lead = await rootDefaultAgent(cradle);
+      const lead = await seededAgent(cradle);
 
       await ask(cradle, lead.id, "hello");
 
@@ -636,7 +636,7 @@ describe("AgentService", () => {
         "- deploy: Deploy the app. (/skills/deploy/SKILL.md)",
       );
       expect(rootPrompt).not.toContain("- notes:");
-      const lead = await rootDefaultAgent(cradle);
+      const lead = await seededAgent(cradle);
       await ask(cradle, lead.id, "hello");
       expect(systemText(medium.bodies.at(-1))).toContain(
         "- deploy: Deploy the app. (/skills/deploy/SKILL.md)",

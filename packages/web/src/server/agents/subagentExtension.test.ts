@@ -30,7 +30,7 @@ import {
 } from "@/server/testFakeEndpoint";
 import {
   firstDeskUpdate,
-  rootDefaultAgent,
+  seededAgent,
   useTestDependencies,
 } from "@/server/testUtils";
 
@@ -154,7 +154,7 @@ describe("subagent tool", () => {
 
   it("runs a subagent in the background and reports its result on the desk once", async () => {
     const cradle = newProcess();
-    const lead = await rootDefaultAgent(cradle);
+    const lead = await seededAgent(cradle);
     holding.add("review the code");
     script.set("delegate", [
       {
@@ -204,7 +204,7 @@ describe("subagent tool", () => {
 
   it("refuses to reset the machine while a subagent works", async () => {
     const cradle = newProcess();
-    const lead = await rootDefaultAgent(cradle);
+    const lead = await seededAgent(cradle);
     holding.add("long task");
     script.set("delegate", [
       {
@@ -233,7 +233,7 @@ describe("subagent tool", () => {
 
   it("refuses tools the agent does not have to give", async () => {
     const cradle = newProcess();
-    const lead = await rootDefaultAgent(cradle);
+    const lead = await seededAgent(cradle);
     script.set("delegate", [
       {
         name: "subagent",
@@ -253,7 +253,7 @@ describe("subagent tool", () => {
 
   it("lists, stops, resumes and reads a subagent", async () => {
     const cradle = newProcess();
-    const seeded = await rootDefaultAgent(cradle);
+    const seeded = await seededAgent(cradle);
     const lead = (
       await cradle.agents.update(seeded.id, { poolId: smallPoolId })
     )._unsafeUnwrap();
@@ -308,7 +308,7 @@ describe("subagent tool", () => {
 
   it("reports a subagent's own subagent to it, then its new answer to the desk", async () => {
     const cradle = newProcess();
-    const lead = await rootDefaultAgent(cradle);
+    const lead = await seededAgent(cradle);
     script.set("delegate", [
       {
         name: "subagent",
@@ -345,7 +345,7 @@ describe("subagent tool", () => {
 
   it("stops a subagent's own subagents when it is stopped", async () => {
     const cradle = newProcess();
-    const lead = await rootDefaultAgent(cradle);
+    const lead = await seededAgent(cradle);
     holding.add("deep work");
     script.set("delegate", [
       {
@@ -380,7 +380,7 @@ describe("subagent tool", () => {
 
   it("stops a subagent's own subagents when the user stops it", async () => {
     const cradle = newProcess();
-    const lead = await rootDefaultAgent(cradle);
+    const lead = await seededAgent(cradle);
     holding.add("inner work");
     script.set("delegate", [
       {
@@ -414,7 +414,7 @@ describe("subagent tool", () => {
 
   it("keeps one subagent when a turn spawns the same name twice", async () => {
     const cradle = newProcess();
-    const lead = await rootDefaultAgent(cradle);
+    const lead = await seededAgent(cradle);
     script.set("delegate", [
       {
         name: "subagent",
@@ -438,7 +438,7 @@ describe("subagent tool", () => {
 
   it("keeps a report that waited when the desk is stopped without starting the agent", async () => {
     const cradle = newProcess();
-    const lead = await rootDefaultAgent(cradle);
+    const lead = await seededAgent(cradle);
     holding.add("background job");
     deskHolding.add("busy");
     script.set("delegate", [
@@ -489,7 +489,7 @@ describe("subagent tool", () => {
 
   it("offers a subagent the lead's tools except the agent tools", async () => {
     const cradle = newProcess();
-    const lead = await rootDefaultAgent(cradle);
+    const lead = await seededAgent(cradle);
     script.set("delegate", [
       {
         name: "subagent",
@@ -520,7 +520,7 @@ describe("subagent tool", () => {
 
   it("reports once when a working subagent is steered", async () => {
     const cradle = newProcess();
-    const lead = await rootDefaultAgent(cradle);
+    const lead = await seededAgent(cradle);
     holding.add("steady");
     script.set("delegate", [
       {
@@ -553,7 +553,7 @@ describe("subagent tool", () => {
 
   it("keeps each agent's subagents to itself", async () => {
     const cradle = newProcess();
-    const lead = await rootDefaultAgent(cradle);
+    const lead = await seededAgent(cradle);
     const other = (
       await cradle.agents.create({
         name: "Other",
@@ -582,7 +582,7 @@ describe("subagent tool", () => {
 
   it("delivers a subagent's result once after a restart", async () => {
     const before = newProcess();
-    const lead = await rootDefaultAgent(before);
+    const lead = await seededAgent(before);
     holding.add("slow task");
     script.set("delegate", [
       {
@@ -614,7 +614,7 @@ describe("subagent tool", () => {
 
   it("lists, streams and stops subagents through the desk API", async () => {
     const cradle = newProcess();
-    const lead = await rootDefaultAgent(cradle);
+    const lead = await seededAgent(cradle);
     holding.add("part one");
     script.set("delegate", [
       {

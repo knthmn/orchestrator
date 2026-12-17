@@ -19,7 +19,7 @@ import {
   metricSourceTable,
 } from "@/server/database/metrics.schema";
 import type { ModelSource } from "@/server/metrics/modelUsage";
-import { rootDefaultAgent, useTestDependencies } from "@/server/testUtils";
+import { seededAgent, useTestDependencies } from "@/server/testUtils";
 
 import { MetricsImportService } from "./MetricsImportService";
 import {
@@ -243,7 +243,7 @@ describe("MetricsImportService SQL integration", () => {
 
   it("deduplicates live callbacks, initial backfill and reconciliation across out-of-order IDs", async () => {
     const cradle = getContainer().cradle;
-    const agent = await rootDefaultAgent(cradle);
+    const agent = await seededAgent(cradle);
     const key = await createDurableSession(
       cradle.database,
       agent.deskSessionId,

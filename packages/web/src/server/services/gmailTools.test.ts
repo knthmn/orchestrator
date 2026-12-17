@@ -29,7 +29,7 @@ import {
   type FakeOAuthProvider,
   startFakeOAuthProvider,
 } from "@/server/integrations/testFakeOAuthProvider";
-import { rootDefaultAgent, useTestDependencies } from "@/server/testUtils";
+import { seededAgent, useTestDependencies } from "@/server/testUtils";
 
 import { runGmailTool } from "./gmailTools";
 
@@ -169,7 +169,7 @@ describe("Gmail tools", () => {
   }
 
   async function team(name = "Mail team") {
-    await rootDefaultAgent(cradle);
+    await seededAgent(cradle);
     const root = await cradle.scopes.root();
     const scope = (
       await cradle.scopes.create({ name, parentId: root.id })

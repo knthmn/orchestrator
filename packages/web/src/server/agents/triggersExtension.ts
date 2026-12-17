@@ -229,33 +229,6 @@ export function createTriggersExtension(deps: Deps): Extension {
   const agents = (): AgentService => deps.agents;
   const triggers = (): TriggerService => deps.triggers;
 
-  const signingShadow = async (
-    agent: AgentRow,
-    scopeId: string,
-    name: string,
-    signing: SigningSecretChoice | undefined,
-  ): Promise<{ refusal?: string; note?: string }> => {
-    if (
-      signing === undefined ||
-      signing.type === "none" ||
-      signing.type === "existing"
-    ) {
-      return {};
-    }
-    const key = signing.key ?? `webhook-${name}`;
-    const inherited = await deps.secrets.wouldShadow(scopeId, key);
-    if (inherited === undefined) return {};
-    const owner = await deps.scopes.get(inherited.scopeId);
-    const slug = owner.isOk() ? owner.value.slug : inherited.scopeId;
-    return agent.managesScope
-      ? {
-          note: `The signing secret ${key} shadows the secret ${key} of the scope @${slug} for the agents of this scope and the scopes below it.`,
-        }
-      : {
-          refusal: `The key ${key} belongs to a secret of the scope @${slug} above yours. Only an agent that manages your scope can create a secret with the same key in it. Choose another signing_secret_key, or use that secret with signing_secret "existing".`,
-        };
-  };
-
   const self = async (
     read: Pick<ToolExecutionApi, "snapshot">,
     context: Context,
@@ -322,13 +295,6 @@ export function createTriggersExtension(deps: Deps): Extension {
       }
       const signing = signingChoice(args);
       if (typeof signing === "string") return failure(signing);
-      const shadow = await signingShadow(
-        agent,
-        agent.scopeId,
-        args.name ?? defaultName,
-        signing,
-      );
-      if (shadow.refusal !== undefined) return failure(shadow.refusal);
       const created = await triggers().create(
         {
           scopeId: agent.scopeId,
@@ -369,10 +335,7 @@ export function createTriggersExtension(deps: Deps): Extension {
         }
       }
       return created.isOk()
-        ? json({
-            ...triggerSummary(created.value, sharedEnv.ORIGIN),
-            ...(shadow.note === undefined ? {} : { note: shadow.note }),
-          })
+        ? json(triggerSummary(created.value, sharedEnv.ORIGIN))
         : triggerFailure(created.error);
     },
   });
@@ -409,13 +372,6 @@ export function createTriggersExtension(deps: Deps): Extension {
       if (typeof schedule === "string") return failure(schedule);
       const signing = signingChoice(args);
       if (typeof signing === "string") return failure(signing);
-      const shadow = await signingShadow(
-        found.agent,
-        found.trigger.scopeId,
-        args.new_name ?? found.trigger.name,
-        signing,
-      );
-      if (shadow.refusal !== undefined) return failure(shadow.refusal);
       const current = found.trigger.webhook;
       const webhookChanged =
         current !== null &&
@@ -458,13 +414,7 @@ export function createTriggersExtension(deps: Deps): Extension {
       return updated.isOk()
         ? json({
             ...triggerSummary(updated.value, sharedEnv.ORIGIN),
-            ...(shadow.note === undefined && pauseNote === undefined
-              ? {}
-              : {
-                  note: [shadow.note, pauseNote]
-                    .filter((part) => part !== undefined)
-                    .join(" "),
-                }),
+            ...(pauseNote === undefined ? {} : { note: pauseNote }),
           })
         : triggerFailure(updated.error);
     },

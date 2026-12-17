@@ -22,14 +22,6 @@ export function createIntegrationSettingsExtension(
       maxLength: 64,
       description: "Integration kind, such as notion.",
     }),
-    scope: Type.Optional(
-      Type.String({
-        minLength: 1,
-        maxLength: 64,
-        description:
-          "Scope slug. Defaults to your own scope. The scope must own the integration, not inherit it.",
-      }),
-    ),
   };
   return defineExtension({
     name: "integration-settings",
@@ -37,17 +29,16 @@ export function createIntegrationSettingsExtension(
       defineTool({
         name: "get_integration_settings",
         description:
-          "Read the marked settings of a scope-owned integration you manage. Returns entries with stored IDs and display names.",
+          "Read the marked settings of your scope's connection of a kind; you must manage your scope. Returns entries with stored IDs and display names.",
         parameters: Type.Object(target),
         replay: "safe",
-        execute: async ({ kind, scope }, api, context) => {
+        execute: async ({ kind }, api, context) => {
           const agent = await sessionAgent(deps.agents, api, context);
           if (agent === undefined)
             return failure("This session is not an agent's desk.");
           const result = await deps.integrations.readManagerSettings(
             agent,
             kind,
-            scope,
           );
           return result.isOk()
             ? json(result.value)
@@ -57,7 +48,7 @@ export function createIntegrationSettingsExtension(
       defineTool({
         name: "set_integration_settings",
         description:
-          "Replace the entries for each marked setting supplied on a scope-owned integration you manage. Omit a setting to keep it, or pass an empty list to clear it. For Notion, settings takes parentRelations with entries like { database: '<database ID or URL>', property: 'Projects' }; IDs also work.",
+          "Replace the entries for each marked setting supplied on your scope's connection of a kind; you must manage your scope. Omit a setting to keep it, or pass an empty list to clear it. For Notion, settings takes parentRelations with entries like { database: '<database ID or URL>', property: 'Projects' }; IDs also work.",
         parameters: Type.Object(
           {
             ...target,
@@ -75,7 +66,7 @@ export function createIntegrationSettingsExtension(
           { additionalProperties: false },
         ),
         replay: "unsafe",
-        execute: async ({ kind, scope, settings }, api, context) => {
+        execute: async ({ kind, settings }, api, context) => {
           const agent = await sessionAgent(deps.agents, api, context);
           if (agent === undefined)
             return failure("This session is not an agent's desk.");
@@ -87,7 +78,6 @@ export function createIntegrationSettingsExtension(
           const result = await deps.integrations.writeManagerSettings(
             agent,
             kind,
-            scope,
             config.data,
           );
           return result.isOk()
@@ -118,15 +108,11 @@ function configProblemMessage({
 function settingsErrorMessage(error: SettingsError): string {
   switch (error.type) {
     case "SETTINGS_FORBIDDEN":
-      return "You can only access integration settings in scopes you manage.";
-    case "SCOPE_NOT_FOUND":
-      return "No scope has that slug.";
+      return "You can only access integration settings of your scope if you manage it.";
     case "UNKNOWN_KIND":
       return "There is no integration kind with that name.";
     case "INTEGRATION_NOT_FOUND":
-      return "This scope does not own an integration of that kind.";
-    case "INHERITED_INTEGRATION":
-      return `This scope inherits the integration from @${error.scope}. Only a manager of that scope can change its settings.`;
+      return "Your scope has no connection of that kind.";
     case "CONFIG_INVALID":
       return configProblemMessage(error.data);
     case "INTEGRATION_CHANGED":

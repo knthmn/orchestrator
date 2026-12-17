@@ -17,7 +17,7 @@ import {
   systemText,
   useEndpointAsPool,
 } from "@/server/testFakeEndpoint";
-import { rootDefaultAgent, useTestDependencies } from "@/server/testUtils";
+import { seededAgent, useTestDependencies } from "@/server/testUtils";
 
 describe("GitHub command tools on the agent desk", () => {
   const { getContainer } = useTestDependencies();
@@ -34,7 +34,7 @@ describe("GitHub command tools on the agent desk", () => {
     });
     try {
       await useEndpointAsPool(cradle, endpoint);
-      const agent = await rootDefaultAgent(cradle);
+      const agent = await seededAgent(cradle);
       const token = `synthetic-${randomUUID()}`;
       const connection = (
         await cradle.integrations.create({

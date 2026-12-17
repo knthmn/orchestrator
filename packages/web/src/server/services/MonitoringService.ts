@@ -84,7 +84,6 @@ export class MonitoringService {
               id: scopeTable.id,
               name: scopeTable.name,
               slug: scopeTable.slug,
-              parentId: scopeTable.parentId,
             })
             .from(scopeTable),
     ]);
@@ -98,8 +97,7 @@ export class MonitoringService {
       agentIds.some((id) => !agents.some((agent) => agent.id === id))
     )
       return err({ type: "AGENT_NOT_FOUND" });
-    const included =
-      scopeIds.length === 0 ? undefined : descendants(scopes, scopeIds);
+    const included = scopeIds.length === 0 ? undefined : new Set(scopeIds);
     const selected = agents.filter(
       (agent) =>
         (included === undefined || included.has(agent.scopeId)) &&
@@ -284,26 +282,6 @@ export function monitoringStep(from: number, to: number, now: number): number {
       return step;
   }
   return Math.max(3600, Math.ceil((to - from) / 1000 / 300 / 3600) * 3600);
-}
-
-function descendants(
-  scopes: { id: string; parentId: string | null }[],
-  roots: readonly string[],
-): Set<string> {
-  const found = new Set(roots);
-  for (let changed = true; changed;) {
-    changed = false;
-    for (const scope of scopes)
-      if (
-        scope.parentId !== null &&
-        found.has(scope.parentId) &&
-        !found.has(scope.id)
-      ) {
-        found.add(scope.id);
-        changed = true;
-      }
-  }
-  return found;
 }
 
 function readMetadata(read: MonitoringRead) {

@@ -29,7 +29,7 @@ import {
   startFakeOAuthProvider,
 } from "@/server/integrations/testFakeOAuthProvider";
 import { runOAuthCommand } from "@/server/services/oauthCommands";
-import { rootDefaultAgent, useTestDependencies } from "@/server/testUtils";
+import { seededAgent, useTestDependencies } from "@/server/testUtils";
 
 const origin = "https://app.example.test";
 const ann: FakeAccount = { sub: "ann-1", email: "ann@example.test" };
@@ -644,7 +644,7 @@ describe("OAuthService", () => {
       identityIdField: "id",
       identityLabelField: "profile.email",
     });
-    await rootDefaultAgent(cradle);
+    await seededAgent(cradle);
     const root = await cradle.scopes.root();
     const team = (
       await cradle.scopes.create({ name: "OAuth team", parentId: root.id })

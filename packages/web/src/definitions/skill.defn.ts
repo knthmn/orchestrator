@@ -9,7 +9,6 @@ export const SKILL_MAX_BYTES = SKILL_MAX_MIB * 1024 * 1024;
 export const SKILL_PATH_MAX_LENGTH = 1024;
 export const SKILL_FILE = "SKILL.md";
 export const SKILLS_GUEST_PATH = "/skills";
-export const SCOPES_GUEST_PATH = "/scopes";
 export const SKILL_MAX_ENTRIES = 1000;
 export const UNSAVED_SKILLS_MAX = 100;
 

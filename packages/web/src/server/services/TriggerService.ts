@@ -11,6 +11,7 @@ import {
   lte,
   lt,
   or,
+  ne,
   notExists,
   notInArray,
   sql,
@@ -37,7 +38,6 @@ import {
   type TriggerSchedule,
   type TriggerTestDto,
 } from "@/definitions/trigger.defn";
-import { ancestorIds, isWithin, effectiveDefault } from "@/lib/scopeTree";
 import {
   checkSchedule,
   describeSchedule,
@@ -47,7 +47,6 @@ import {
 import type { Cradle } from "@/server/cradle";
 import { agentTable } from "@/server/database/agent.schema";
 import { integrationTable } from "@/server/database/integration.schema";
-import { scopeTable } from "@/server/database/scope.schema";
 import {
   secretTable,
   secretTriggerTable,
@@ -100,6 +99,7 @@ export type TriggerIntegration = Pick<
   | "config"
   | "scopeId"
   | "agentId"
+  | "fallbackAgentId"
   | "authMode"
   | "credentialCiphertext"
   | "signingCiphertext"
@@ -115,7 +115,7 @@ export type Trigger = TriggerRow & {
 };
 
 export type TriggerInput = {
-  scopeId?: string | undefined;
+  scopeId: string;
   name: string;
   kind: TriggerKind;
   schedule: TriggerSchedule | null;
@@ -224,7 +224,7 @@ export class TriggerService {
       if (existing.isOk()) return existing;
     }
     const now = options.now ?? new Date();
-    const scopeId = input.scopeId ?? (await this.deps.scopes.root()).id;
+    const { scopeId } = input;
     if ((await this.deps.scopes.get(scopeId)).isErr()) {
       return err({ type: "SCOPE_NOT_FOUND" });
     }
@@ -308,6 +308,7 @@ export class TriggerService {
       return err({ type: "TRIGGER_NOT_FOUND" });
     }
     const merged: TriggerInput = {
+      scopeId: current.scopeId,
       name: changes.name ?? current.name,
       kind: current.kind,
       schedule:
@@ -427,7 +428,7 @@ export class TriggerService {
   async pruneAgentTargets(
     tx: Transaction,
     agentId: string,
-    visibleScopeIds: string[],
+    scopeId: string,
   ): Promise<void> {
     const removed = await tx
       .delete(triggerTargetTable)
@@ -439,7 +440,7 @@ export class TriggerService {
             tx
               .select({ id: triggerTable.id })
               .from(triggerTable)
-              .where(notInArray(triggerTable.scopeId, visibleScopeIds)),
+              .where(ne(triggerTable.scopeId, scopeId)),
           ),
         ),
       )
@@ -1333,7 +1334,7 @@ export class TriggerService {
     if (choice === undefined || choice.type === "none") return ok(undefined);
     const { secrets } = this.deps;
     if (choice.type === "existing") {
-      const found = await secrets.nearest(scopeId, choice.key);
+      const found = await secrets.find(scopeId, choice.key);
       return found.isOk()
         ? ok(choice.key)
         : err({ type: "SECRET_NOT_FOUND", data: { key: choice.key } });
@@ -1426,8 +1427,7 @@ export class TriggerService {
       if (agents.some((agent) => agent.archivedAt !== null)) {
         return err({ type: "AGENT_ARCHIVED" });
       }
-      const scopes = await this.deps.scopes.list();
-      if (!agents.every((agent) => isWithin(scopes, agent.scopeId, scopeId))) {
+      if (!agents.every((agent) => agent.scopeId === scopeId)) {
         return err({ type: "AGENT_OUTSIDE_SCOPE" });
       }
     }
@@ -1441,7 +1441,7 @@ export class TriggerService {
     }
     const secretIds: { id: string; key: string }[] = [];
     for (const key of unique(input.secretKeys)) {
-      const secret = await this.deps.secrets.nearest(scopeId, key);
+      const secret = await this.deps.secrets.find(scopeId, key);
       if (secret.isErr()) {
         return err({ type: "SECRET_NOT_FOUND", data: { key } });
       }
@@ -1518,6 +1518,7 @@ export class TriggerService {
               kind: integrationTable.kind,
               scopeId: integrationTable.scopeId,
               agentId: integrationTable.agentId,
+              fallbackAgentId: integrationTable.fallbackAgentId,
               authMode: integrationTable.authMode,
               credentialCiphertext: integrationTable.credentialCiphertext,
               signingCiphertext: integrationTable.signingCiphertext,
@@ -1526,14 +1527,10 @@ export class TriggerService {
             })
             .from(integrationTable)
             .where(inArray(integrationTable.id, integrationIds));
-    const scopeRows =
-      integrations.length === 0 ? [] : await this.deps.scopes.list();
     const receiverIds = unique(
       integrations.flatMap((integration) => {
-        const id =
-          integration.agentId ??
-          effectiveDefault(scopeRows, integration.scopeId)?.agentId;
-        return id === undefined ? [] : [id];
+        const id = integration.agentId ?? integration.fallbackAgentId;
+        return id === null ? [] : [id];
       }),
     );
     const receivers =
@@ -1544,9 +1541,7 @@ export class TriggerService {
             .from(agentTable)
             .where(inArray(agentTable.id, receiverIds));
     const receiverOf = (integration: TriggerIntegration): AgentRow[] => {
-      const id =
-        integration.agentId ??
-        effectiveDefault(scopeRows, integration.scopeId)?.agentId;
+      const id = integration.agentId ?? integration.fallbackAgentId;
       return receivers.filter((agent) => agent.id === id);
     };
     return rows.map((row) => ({
@@ -1751,17 +1746,8 @@ async function setGrants(
   keepKeys: string[] = [],
 ): Promise<void> {
   if (secretIds.length > 0) {
-    const scopes = await tx
-      .select({ id: scopeTable.id, parentId: scopeTable.parentId })
-      .from(scopeTable);
-    const visible = ancestorIds(scopes, scopeId);
     const rows = await tx
-      .select({
-        id: secretTable.id,
-        key: secretTable.key,
-        scopeId: secretTable.scopeId,
-        includeChildScopes: secretTable.includeChildScopes,
-      })
+      .select({ id: secretTable.id, key: secretTable.key })
       .from(secretTable)
       .where(
         and(
@@ -1769,24 +1755,14 @@ async function setGrants(
             secretTable.key,
             secretIds.map((row) => row.key),
           ),
-          inArray(secretTable.scopeId, visible),
+          eq(secretTable.scopeId, scopeId),
         ),
       )
       .orderBy(asc(secretTable.id))
       .for("share");
     for (const binding of secretIds) {
-      const nearestScope = visible.find((scope) =>
-        rows.some((row) => row.scopeId === scope && row.key === binding.key),
-      );
-      const row = rows.find(
-        (row) => row.scopeId === nearestScope && row.key === binding.key,
-      );
-      if (
-        !row ||
-        row.id !== binding.id ||
-        (!row.includeChildScopes && row.scopeId !== scopeId)
-      )
-        throw new SecretGrantChanged(binding.key);
+      const row = rows.find((candidate) => candidate.key === binding.key);
+      if (row?.id !== binding.id) throw new SecretGrantChanged(binding.key);
     }
   }
   await tx

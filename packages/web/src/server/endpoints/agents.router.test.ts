@@ -12,7 +12,7 @@ import {
 } from "@/server/database/durable.schema";
 import { agentsRouter as router } from "@/server/endpoints/agents.router";
 import type { TestLocalRunner } from "@/server/machines/testLocalRunner";
-import { rootDefaultAgent, useTestDependencies } from "@/server/testUtils";
+import { seededAgent, useTestDependencies } from "@/server/testUtils";
 
 describe("agents router", () => {
   const { getContainer } = useTestDependencies();
@@ -232,7 +232,7 @@ describe("agents router", () => {
       { name: "Twin", role: "", instructions: "" },
       context(),
     );
-    const lead = await rootDefaultAgent(getContainer().cradle);
+    const lead = await seededAgent(getContainer().cradle);
 
     await expect(
       call(

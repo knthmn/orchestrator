@@ -1,6 +1,16 @@
 import { randomUUID } from "node:crypto";
 
-import { and, asc, desc, eq, isNotNull, isNull, lte, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  count,
+  desc,
+  eq,
+  isNotNull,
+  isNull,
+  lte,
+  sql,
+} from "drizzle-orm";
 import { err, ok, type Result } from "neverthrow";
 
 import {
@@ -14,7 +24,6 @@ import {
   type ScopeDto,
   type ScopeOwnedObjectsDto,
 } from "@/definitions/scope.defn";
-import { ancestorIds, effectiveDefault } from "@/lib/scopeTree";
 import { slugify } from "@/lib/slugify";
 import type { Cradle } from "@/server/cradle";
 import { agentTable } from "@/server/database/agent.schema";
@@ -29,7 +38,6 @@ import { secretTable } from "@/server/database/secret.schema";
 import { skillTable } from "@/server/database/skill.schema";
 import { triggerTable } from "@/server/database/trigger.schema";
 
-import { hasScopeAuthority, lockScopeAgents } from "./scopeAuthority";
 import { recordScopeEvent } from "./scopeEvents";
 
 type Deps = Pick<Cradle, "database">;
@@ -40,14 +48,10 @@ export type ScopeError =
   | { type: "SCOPE_NOT_MANAGED" }
   | { type: "SCOPE_NOT_FOUND" }
   | { type: "NAME_TAKEN" }
-  | { type: "ROOT_IS_PERMANENT" }
-  | { type: "SCOPE_NOT_EMPTY" }
-  | { type: "AGENT_NOT_FOUND" }
-  | { type: "AGENT_NOT_IN_SCOPE" }
-  | { type: "AGENT_ARCHIVED" }
-  | { type: "ROOT_NEEDS_DEFAULT" };
+  | { type: "LAST_SCOPE" }
+  | { type: "SCOPE_NOT_EMPTY" };
 
-const ROOT_DEFAULTS = { slug: "organization", name: "Organization" } as const;
+const FIRST_SCOPE = { slug: "general", name: "General" } as const;
 
 export class ScopeService {
   constructor(private readonly deps: Deps) {}
@@ -59,25 +63,30 @@ export class ScopeService {
     return nextScopeColor(rows.map((row) => row.color));
   }
 
-  async root(): Promise<ScopeRow> {
-    const [existing] = await this.#root();
+  async first(): Promise<ScopeRow> {
+    const [existing] = await this.#first();
     if (existing !== undefined) return existing;
-    await this.deps.database
-      .insert(scopeTable)
-      .values({
-        id: randomUUID(),
-        parentId: null,
-        instructions: "",
-        ...ROOT_DEFAULTS,
-      })
-      .onConflictDoNothing();
-    const [root] = await this.#root();
-    if (root === undefined) throw new Error("The root scope is missing");
-    return root;
+    await this.deps.database.transaction(async (tx) => {
+      await tx.execute(
+        sql`select pg_advisory_xact_lock(hashtext('scope_seed'))`,
+      );
+      const [any] = await tx
+        .select({ id: scopeTable.id })
+        .from(scopeTable)
+        .limit(1);
+      if (any !== undefined) return;
+      await tx
+        .insert(scopeTable)
+        .values({ id: randomUUID(), instructions: "", ...FIRST_SCOPE })
+        .onConflictDoNothing();
+    });
+    const [first] = await this.#first();
+    if (first === undefined) throw new Error("The first scope is missing");
+    return first;
   }
 
   async list(): Promise<ScopeRow[]> {
-    await this.root();
+    await this.first();
     return this.deps.database
       .select()
       .from(scopeTable)
@@ -102,29 +111,23 @@ export class ScopeService {
 
   async create(
     input: ScopeCreateInput,
-    options: { id?: string; actor?: ScopeActor } = {},
+    actor: ScopeActor,
+    options: { id?: string } = {},
   ): Promise<Result<ScopeRow, ScopeError>> {
     if (options.id !== undefined) {
       const existing = await this.get(options.id);
       if (existing.isOk()) return existing;
     }
-    const parent = await this.get(input.parentId);
-    if (parent.isErr()) return parent;
     const base = slugify(input.name, "scope");
     for (let attempt = 1; ; attempt++) {
       const slug = attempt === 1 ? base : `${base}-${String(attempt)}`;
       try {
         const color = input.color ?? (await this.#nextColor());
         const row = await this.deps.database.transaction(async (tx) => {
-          if (
-            !(await hasScopeAuthority(tx, options.actor, input.parentId, false))
-          )
-            return err({ type: "SCOPE_NOT_MANAGED" } as const);
           const [created] = await tx
             .insert(scopeTable)
             .values({
               id: options.id ?? randomUUID(),
-              parentId: input.parentId,
               slug,
               name: input.name,
               color,
@@ -133,21 +136,16 @@ export class ScopeService {
             .returning();
           if (created === undefined)
             throw new Error("The scope was not created");
-          await recordScopeEvent(tx, created.id, options.actor, {
-            kind: "created",
-          });
-          return ok(created);
+          await recordScopeEvent(tx, created.id, actor, { kind: "created" });
+          return created;
         });
-        return row;
+        return ok(row);
       } catch (error) {
         const constraint = violatedConstraint(error, "23505");
         if (constraint === "scope_name_lower_index") {
           return err({ type: "NAME_TAKEN" });
         }
         if (constraint === "scope_slug_key") continue;
-        if (violatedConstraint(error, "23503") !== undefined) {
-          return err({ type: "SCOPE_NOT_FOUND" });
-        }
         throw error;
       }
     }
@@ -178,26 +176,61 @@ export class ScopeService {
   async setInstructions(
     id: string,
     instructions: string,
+    actor: ScopeActor,
   ): Promise<Result<ScopeRow, ScopeError>> {
-    const [row] = await this.deps.database
-      .update(scopeTable)
-      .set({ instructions, updatedAt: new Date() })
-      .where(eq(scopeTable.id, id))
-      .returning();
-    return row === undefined ? err({ type: "SCOPE_NOT_FOUND" }) : ok(row);
+    return this.#setText(id, "instructions", instructions, actor);
+  }
+
+  async setTrustPolicy(
+    id: string,
+    trustPolicy: string,
+    actor: ScopeActor,
+  ): Promise<Result<ScopeRow, ScopeError>> {
+    return this.#setText(id, "trustPolicy", trustPolicy, actor);
+  }
+
+  async #setText(
+    id: string,
+    field: "instructions" | "trustPolicy",
+    text: string,
+    actor: ScopeActor,
+  ): Promise<Result<ScopeRow, ScopeError>> {
+    return this.deps.database.transaction(async (tx) => {
+      const [scope] = await tx
+        .select()
+        .from(scopeTable)
+        .where(eq(scopeTable.id, id))
+        .for("no key update");
+      if (scope === undefined) return err({ type: "SCOPE_NOT_FOUND" } as const);
+      if (scope[field] === text) return ok(scope);
+      const [row] = await tx
+        .update(scopeTable)
+        .set({ [field]: text, updatedAt: new Date() })
+        .where(eq(scopeTable.id, id))
+        .returning();
+      if (row === undefined) return err({ type: "SCOPE_NOT_FOUND" } as const);
+      await recordScopeEvent(tx, id, actor, {
+        kind: field === "instructions" ? "instructions" : "trust_policy",
+        previous: scope[field],
+        current: text,
+      });
+      return ok(row);
+    });
   }
 
   async delete(id: string): Promise<Result<ScopeRow, ScopeError>> {
     const scope = await this.get(id);
     if (scope.isErr()) return scope;
-    if (scope.value.parentId === null)
-      return err({ type: "ROOT_IS_PERMANENT" });
-    const parentId = scope.value.parentId;
     try {
-      await this.deps.database.transaction(async (tx) => {
+      return await this.deps.database.transaction(async (tx) => {
+        await tx.execute(
+          sql`select pg_advisory_xact_lock(hashtext('scope_seed'))`,
+        );
+        const [total] = await tx.select({ total: count() }).from(scopeTable);
+        if ((total?.total ?? 0) <= 1)
+          return err({ type: "LAST_SCOPE" } as const);
         await tx
-          .update(triggerTable)
-          .set({ scopeId: parentId })
+          .delete(triggerTable)
           .where(
             and(
               eq(triggerTable.scopeId, id),
@@ -205,8 +238,8 @@ export class ScopeService {
             ),
           );
         await tx.delete(scopeTable).where(eq(scopeTable.id, id));
+        return ok(scope.value);
       });
-      return ok(scope.value);
     } catch (error) {
       if (
         violatedConstraint(error, "23001") !== undefined ||
@@ -218,62 +251,6 @@ export class ScopeService {
     }
   }
 
-  async setDefaultAgent(
-    scopeId: string,
-    agentId: string | null,
-    actor?: ScopeActor,
-  ): Promise<Result<ScopeRow, ScopeError>> {
-    return this.deps.database.transaction(async (tx) => {
-      await lockScopeAgents(tx, actor, agentId);
-      const [scope] = await tx
-        .select()
-        .from(scopeTable)
-        .where(eq(scopeTable.id, scopeId))
-        .for("no key update");
-      if (scope === undefined) return err({ type: "SCOPE_NOT_FOUND" } as const);
-      if (!(await hasScopeAuthority(tx, actor, scopeId, false)))
-        return err({ type: "SCOPE_NOT_MANAGED" } as const);
-      if (agentId === null && scope.parentId === null)
-        return err({ type: "ROOT_NEEDS_DEFAULT" } as const);
-      const [agent] =
-        agentId === null
-          ? []
-          : await tx
-              .select()
-              .from(agentTable)
-              .where(eq(agentTable.id, agentId))
-              .for("update");
-      if (agentId !== null) {
-        if (agent === undefined)
-          return err({ type: "AGENT_NOT_FOUND" } as const);
-        if (agent.scopeId !== scopeId)
-          return err({ type: "AGENT_NOT_IN_SCOPE" } as const);
-        if (agent.archivedAt !== null)
-          return err({ type: "AGENT_ARCHIVED" } as const);
-      }
-      if (scope.defaultAgentId === agentId) return ok(scope);
-      const [previous] =
-        scope.defaultAgentId === null
-          ? []
-          : await tx
-              .select()
-              .from(agentTable)
-              .where(eq(agentTable.id, scope.defaultAgentId));
-      const [row] = await tx
-        .update(scopeTable)
-        .set({ defaultAgentId: agentId, updatedAt: new Date() })
-        .where(eq(scopeTable.id, scopeId))
-        .returning();
-      if (row === undefined) return err({ type: "SCOPE_NOT_FOUND" } as const);
-      await recordScopeEvent(tx, scopeId, actor, {
-        kind: "default",
-        previous: previous ?? null,
-        current: agent ?? null,
-      });
-      return ok(row);
-    });
-  }
-
   async history(scopeId: string, page: number): Promise<ScopeHistoryDto> {
     const events = await this.deps.database
       .select()
@@ -283,25 +260,6 @@ export class ScopeService {
       .limit(26)
       .offset(page * 25);
     return { events: events.slice(0, 25), hasMore: events.length > 25 };
-  }
-
-  async defaultAgentId(scopeId: string): Promise<string | undefined> {
-    return effectiveDefault(await this.list(), scopeId)?.agentId;
-  }
-
-  async defaultFor(agentId: string): Promise<ScopeRow[]> {
-    return this.deps.database
-      .select()
-      .from(scopeTable)
-      .where(eq(scopeTable.defaultAgentId, agentId));
-  }
-
-  async ancestorIds(scopeId: string): Promise<string[]> {
-    return ancestorIds(await this.list(), scopeId);
-  }
-
-  async isWithin(scopeId: string, ancestorId: string): Promise<boolean> {
-    return (await this.ancestorIds(scopeId)).includes(ancestorId);
   }
 
   async contents(): Promise<ScopeContentsDto[]> {
@@ -406,23 +364,23 @@ export class ScopeService {
     };
   }
 
-  #root() {
+  #first() {
     return this.deps.database
       .select()
       .from(scopeTable)
-      .where(isNull(scopeTable.parentId));
+      .orderBy(asc(scopeTable.createdAt), asc(scopeTable.id))
+      .limit(1);
   }
 }
 
 export function toScopeDto(row: ScopeRow): ScopeDto {
   return {
     id: row.id,
-    parentId: row.parentId,
     slug: row.slug,
     name: row.name,
     color: row.color,
     instructions: row.instructions,
-    defaultAgentId: row.defaultAgentId,
+    trustPolicy: row.trustPolicy,
     createdAt: row.createdAt,
   };
 }

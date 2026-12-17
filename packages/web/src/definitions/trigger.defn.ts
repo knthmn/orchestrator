@@ -219,7 +219,7 @@ const TriggerFields = z.object({
 });
 
 export const TriggerCreateInput = TriggerFields.extend({
-  scopeId: ScopeId.optional(),
+  scopeId: ScopeId,
 });
 export type TriggerCreateInput = z.infer<typeof TriggerCreateInput>;
 

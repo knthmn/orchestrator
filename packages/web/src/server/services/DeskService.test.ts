@@ -29,7 +29,7 @@ import {
   startFakeEndpoint,
   useEndpointAsPool,
 } from "@/server/testFakeEndpoint";
-import { rootDefaultAgent, useTestDependencies } from "@/server/testUtils";
+import { seededAgent, useTestDependencies } from "@/server/testUtils";
 
 const from = { type: "user", userId: "user-1", name: "Ann" } as const;
 
@@ -136,7 +136,7 @@ describe("DeskService", () => {
   async function newProcess() {
     const process = newAgentProcess(getContainer().cradle);
     processes.push(process);
-    leadId = (await rootDefaultAgent(process.cradle)).id;
+    leadId = (await seededAgent(process.cradle)).id;
     return process.cradle;
   }
 
@@ -368,7 +368,7 @@ describe("DeskService", () => {
       .at(-1);
     expect(entry?.data).toMatchObject({ attachments: [notes, data] });
 
-    const lead = await rootDefaultAgent(cradle);
+    const lead = await seededAgent(cradle);
     const helper = (
       await cradle.agents.create({
         name: "Helper",
@@ -423,7 +423,7 @@ describe("DeskService", () => {
     };
     const alice = await agent("Alice");
     const bob = await agent("Bob");
-    const leadRow = await rootDefaultAgent(cradle);
+    const leadRow = await seededAgent(cradle);
     const lead = leadRow.id;
     const leadFrom = {
       type: "agent" as const,
