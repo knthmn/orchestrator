@@ -125,7 +125,7 @@ export async function runOAuthCommand(
     if (!connection?.commandAccess) {
       audit("denied", input.connectionId);
       return err(
-        "Command access requires a grant for that connection on your scope or an ancestor grant that includes child scopes.",
+        "Command access requires the command grant of that connection for your scope.",
       );
     }
     const command =

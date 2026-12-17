@@ -180,7 +180,7 @@ export async function runIntegrationCommand(
     }
     if (!access.granted || input.connectionId !== connection.id)
       return denied(
-        "Command access requires a grant for the effective connection on your scope or one of its ancestors.",
+        "Command access requires the command grant of the effective connection for your scope.",
       );
     if (!command || (!env && command.operation !== "request"))
       return denied("Unsupported command or unavailable machine.");

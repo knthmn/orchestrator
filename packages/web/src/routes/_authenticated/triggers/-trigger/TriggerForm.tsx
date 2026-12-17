@@ -318,7 +318,7 @@ export function TriggerForm({
           serverErrors.targets = t`An archived agent cannot be a target. Revive it or remove it.`;
           break;
         case "AGENT_OUTSIDE_SCOPE":
-          serverErrors.targets = t`Choose agents in the trigger's scope or below it.`;
+          serverErrors.targets = t`Choose agents of the trigger's scope.`;
           break;
         case "SECRET_NOT_FOUND": {
           const key = error.data.key;
@@ -569,8 +569,8 @@ export function TriggerForm({
               />
               <FieldDescription>
                 <Trans>
-                  The trigger can wake agents in this scope and below it, and
-                  use secrets eligible for grants here. It cannot move later.
+                  The trigger can wake agents of this scope and use its secrets.
+                  It cannot move later.
                 </Trans>
               </FieldDescription>
             </Field>
@@ -663,7 +663,7 @@ export function TriggerForm({
             />
             {activeAgents.length === 0 ? (
               <FieldDescription>
-                <Trans>No agents are in this scope or below it.</Trans>
+                <Trans>This scope has no agents.</Trans>
               </FieldDescription>
             ) : null}
             {shown.targets === undefined ? null : (

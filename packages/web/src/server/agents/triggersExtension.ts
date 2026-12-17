@@ -685,9 +685,7 @@ function triggerFailure(error: TriggerError): ToolExecutionResult {
     case "AGENT_ARCHIVED":
       return failure("A target agent is archived.");
     case "AGENT_OUTSIDE_SCOPE":
-      return failure(
-        "A trigger can target only agents in its scope or a scope below it.",
-      );
+      return failure("A trigger can target only agents of its own scope.");
     case "SCOPE_NOT_FOUND":
       return failure("The scope of the trigger does not exist.");
     case "SECRET_NOT_FOUND":
