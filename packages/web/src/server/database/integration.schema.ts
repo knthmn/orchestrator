@@ -1,8 +1,9 @@
-import { isNotNull, isNull, sql } from "drizzle-orm";
+import { isNotNull, sql } from "drizzle-orm";
 import {
   boolean,
   check,
   index,
+  integer,
   jsonb,
   primaryKey,
   snakeCase,
@@ -13,10 +14,11 @@ import {
 } from "drizzle-orm/pg-core";
 
 import type { IntegrationCommandGrant } from "@/definitions/integration.defn";
+import type { OAuthParameter } from "@/definitions/oauth.defn";
 import type { StoredConfig } from "@/server/integrations/config";
 
 import { agentTable } from "./agent.schema";
-import { userTable } from "./auth.schema";
+import { sessionTable, userTable } from "./auth.schema";
 import { scopeTable } from "./scope.schema";
 
 export const integrationTable = snakeCase.table(
@@ -30,7 +32,9 @@ export const integrationTable = snakeCase.table(
     agentId: uuid().references(() => agentTable.id, { onDelete: "cascade" }),
     kind: text().notNull(),
     name: text().notNull(),
-    authMode: text({ enum: ["token", "github_app"] }).notNull(),
+    authMode: text({
+      enum: ["token", "github_app", "oauth_account"],
+    }).notNull(),
     credentialCiphertext: text(),
     signingCiphertext: text(),
     signingSecretIgnoredAt: timestamp(),
@@ -43,7 +47,7 @@ export const integrationTable = snakeCase.table(
   (table) => [
     uniqueIndex("integration_scope_kind_index")
       .on(table.scopeId, table.kind)
-      .where(isNull(table.agentId)),
+      .where(sql`${table.agentId} is null and ${table.kind} <> 'oauth'`),
     uniqueIndex("integration_agent_kind_index")
       .on(table.agentId, table.kind)
       .where(isNotNull(table.agentId)),
@@ -145,4 +149,85 @@ export const externalIdentityTable = snakeCase.table(
     primaryKey({ columns: [table.kind, table.externalUserId] }),
     index("external_identity_user_index").on(table.userId),
   ],
+);
+
+export const oauthAppTable = snakeCase.table("oauth_app", {
+  id: uuid().primaryKey(),
+  name: text().notNull(),
+  issuerUrl: text(),
+  clientId: text().notNull(),
+  clientSecretCiphertext: text(),
+  authorizationEndpoint: text().notNull(),
+  tokenEndpoint: text().notNull(),
+  revocationEndpoint: text(),
+  userinfoEndpoint: text(),
+  scopes: text().notNull(),
+  clientAuth: text({ enum: ["header", "body", "none"] }).notNull(),
+  pkce: boolean().notNull(),
+  extraParameters: jsonb().$type<OAuthParameter[]>().notNull(),
+  identity: text({ enum: ["id_token", "userinfo", "none"] }).notNull(),
+  identityIdField: text().notNull(),
+  identityLabelField: text().notNull(),
+  tokensExpire: boolean().notNull(),
+  credentialsRejectedAt: timestamp(),
+  createdAt: timestamp().notNull().defaultNow(),
+  updatedAt: timestamp().notNull().defaultNow(),
+});
+
+export const oauthAccountTable = snakeCase.table(
+  "oauth_account",
+  {
+    integrationId: uuid()
+      .primaryKey()
+      .references(() => integrationTable.id, { onDelete: "cascade" }),
+    appId: uuid()
+      .notNull()
+      .references(() => oauthAppTable.id, { onDelete: "restrict" }),
+    ownerId: text()
+      .notNull()
+      .references(() => userTable.id, { onDelete: "restrict" }),
+    accountId: text(),
+    accountLabel: text().notNull(),
+    grantedScopes: jsonb().$type<string[]>().notNull(),
+    accessTokenCiphertext: text().notNull(),
+    accessTokenExpiresAt: timestamp(),
+    refreshTokenCiphertext: text(),
+    generation: integer().notNull(),
+    reconnectRequiredAt: timestamp(),
+    refreshedAt: timestamp(),
+    linkedAt: timestamp().notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("oauth_account_app_account_index")
+      .on(table.appId, table.accountId)
+      .where(isNotNull(table.accountId)),
+    index("oauth_account_owner_index").on(table.ownerId),
+  ],
+);
+
+export const oauthLinkStateTable = snakeCase.table(
+  "oauth_link_state",
+  {
+    stateHash: text().primaryKey(),
+    sessionId: text()
+      .notNull()
+      .references(() => sessionTable.id, { onDelete: "cascade" }),
+    userId: text()
+      .notNull()
+      .references(() => userTable.id, { onDelete: "cascade" }),
+    appId: uuid()
+      .notNull()
+      .references(() => oauthAppTable.id, { onDelete: "cascade" }),
+    integrationId: uuid().references(() => integrationTable.id, {
+      onDelete: "cascade",
+    }),
+    scopeId: uuid().references(() => scopeTable.id, { onDelete: "cascade" }),
+    name: text().notNull(),
+    includeDescendants: boolean().notNull(),
+    accessRevision: text(),
+    verifierCiphertext: text().notNull(),
+    nonce: text().notNull(),
+    expiresAt: timestamp().notNull(),
+  },
+  (table) => [index("oauth_link_state_expires_index").on(table.expiresAt)],
 );

@@ -6,7 +6,7 @@ order: 11
 
 # Integrations
 
-An integration connects a scope to an outside service, such as [Notion](notion.md) or [GitHub](github.md).
+An integration connects a scope to an outside service, such as [Notion](notion.md) or [GitHub](github.md), or to an account linked through [OAuth](oauth.md).
 
 ## Settings
 
@@ -27,7 +27,7 @@ For example, Engineering shares a GitHub connection with Build and Docs. A local
 
 To run a command from an agent desk:
 
-1. Call [`github_gh` or `github_git`](github.md#running-gh-and-git), or [`notion_command`](notion.md#command-access), with `{}`. The response gives the effective `connectionId`, name and `commandAccess` state. A known ID is not a grant.
+1. Call [`github_gh` or `github_git`](github.md#running-gh-and-git), [`notion_command`](notion.md#command-access) or [`oauth_command`](oauth.md#running-commands) with `{}`. The response gives the effective `connectionId`, name and `commandAccess` state. A known ID is not a grant.
 2. Pass that UUID as `connectionId` and supply `args` as individual strings, without the executable name. Supply the other fields listed for that tool, not a shell command or a native tool’s object reference. For GitHub, the same grant covers both `gh` and `git`; Notion keeps its own command forms.
 
 **Warning:** an authorized command runs with the permissions of the credential it receives. Its process can copy, retain, transmit or print the token. Never rely on output filtering to keep credentials out of logs, transcripts or files. Limit access at the provider and grant command access only to trusted scopes.
@@ -51,10 +51,10 @@ The exact-scope and inherited-grants versions can have identical rows. Verify th
 
 ## How it works
 
-- **Kinds:** a kind is built into the server. It defines its allowed hosts, its settings, its inbound handlers and its outbound tools. The built-in kinds are `notion` and `github`.
+- **Kinds:** a kind is built into the server. It defines its allowed hosts, its settings, its inbound handlers and its outbound tools. The built-in kinds are `notion`, `github` and `oauth`. An `oauth` connection is created by signing in, not with a credential; see [OAuth accounts](oauth.md).
 - **Settings of a kind:** a kind can declare settings, each a list of entries with named columns, which Settings > Integrations edits. On save, the kind's `resolve(config, ctx)` checks the entries against the service with the integration's credential, and returns for each entry the stored values (such as IDs) and the labels Settings shows (such as names). A failed check refuses the save with the kind's message, on the entry and column it names. Handlers get the stored values as `integration.config`, from the integration that received the event, also when a `routingKey` routes the events through another integration. The names Settings shows are those found at the last save. Columns are ordered so that a later one may depend on an earlier one: when editing, a cell you did not edit keeps its stored value only while you did not edit the cells before it, so changing a Notion entry's database makes its property be looked up again by name. A cell you edit is always looked up again, even when you type the name it showed. A save that leaves a setting out keeps it.
 - **Sandbox:** inbound handlers and native tools run JavaScript in the [trigger](triggers.md) sandbox. Handlers receive the connection’s provider credential and, when configured, its webhook signing secret. Native tools receive only the provider credential.
-- **One per scope:** a scope has at most one scope connection of each kind. An agent-specific integration overrides it for that agent. Settings does not create agent-specific integrations.
+- **One per scope:** a scope has at most one scope connection of each kind. An agent-specific integration overrides it for that agent. Settings does not create agent-specific integrations. OAuth account connections are the exception: a scope can hold several, and each reaches agents by its own reach, without a nearest-wins choice.
 
 ## Inbound
 

@@ -10,6 +10,7 @@ import { messagesRouter } from "@/server/endpoints/messages.router";
 import { modelConnectionsRouter } from "@/server/endpoints/modelConnections.router";
 import { modelPoolsRouter } from "@/server/endpoints/modelPools.router";
 import { monitoringRouter } from "@/server/endpoints/monitoring.router";
+import { oauthRouter } from "@/server/endpoints/oauth.router";
 import {
   authenticatedProcedure,
   commonProcedure,
@@ -44,4 +45,5 @@ export const appRouter = {
   secrets: secretsRouter,
   triggers: triggersRouter,
   integrations: integrationsRouter,
+  oauth: oauthRouter,
 };

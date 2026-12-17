@@ -35,6 +35,7 @@ const editErrors = {
   SETTINGS_FORBIDDEN: { status: 403 },
   INTEGRATION_CHANGED: { status: 409 },
   CONFIG_INVALID: { status: 400, data: ConfigProblem },
+  NOT_ACCOUNT_OWNER: { status: 403, data: z.object({ owner: z.string() }) },
 };
 
 const integrationErrors = {
@@ -109,7 +110,12 @@ export const integrationsRouter = {
     .input(IntegrationRef)
     .handler(async ({ context, input, errors }) => {
       unwrapOrThrowORPC(
-        await context.cradle.integrations.delete(input.integrationId),
+        (await context.cradle.oauth.ownerOf(input.integrationId))
+          ? await context.cradle.oauth.unlink(
+              input.integrationId,
+              context.user.id,
+            )
+          : await context.cradle.integrations.delete(input.integrationId),
         errors,
       );
     }),

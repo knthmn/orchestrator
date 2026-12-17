@@ -27,6 +27,10 @@ const fake = vi.hoisted(() => ({
       delete: vi.fn(),
       list: vi.fn(),
     },
+    oauth: {
+      apps: vi.fn(),
+      startLink: vi.fn(),
+    },
   },
 }));
 
@@ -55,7 +59,11 @@ function renderWithProviders(
 }
 
 beforeEach(() => {
-  for (const mock of Object.values(fake.client.integrations)) mock.mockReset();
+  for (const mock of [
+    ...Object.values(fake.client.integrations),
+    ...Object.values(fake.client.oauth),
+  ])
+    mock.mockReset();
   fake.client.integrations.previewAccess.mockResolvedValue({
     revision: "review",
     gainedScopeIds: [],
@@ -116,6 +124,65 @@ const kinds: IntegrationKindDto[] = [
 mockElementSize();
 
 describe("IntegrationDialog", () => {
+  it("links an OAuth account by starting sign-in with the chosen app, scope and reach", async () => {
+    const user = userEvent.setup();
+    const assign = vi.fn();
+    vi.stubGlobal("location", { href: window.location.href, assign });
+    fake.client.oauth.apps.mockResolvedValue({
+      redirectUri: "https://app.example.test/oauth/callback",
+      apps: [
+        { id: "00000000-0000-4000-8000-0000000000a1", name: "Fake Provider" },
+      ],
+    });
+    fake.client.oauth.startLink.mockResolvedValue({
+      url: "https://auth.example.test/authorize?state=synthetic",
+    });
+    renderWithProviders(
+      <IntegrationDialog
+        kinds={[
+          ...kinds,
+          {
+            kind: "oauth",
+            name: "OAuth account",
+            credentialDescription: "",
+            signingSecretDescription: null,
+            configFields: [],
+          },
+        ]}
+        scopes={scopes}
+        defaultScopeId={TEAM_ID}
+        onSaved={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+    await chooseOption(user, screen.getByLabelText("Service"), "OAuth account");
+    expect(await screen.findByLabelText("OAuth app")).toHaveTextContent(
+      "Fake Provider",
+    );
+    expect(screen.queryByLabelText("Personal access token")).toBeNull();
+    await chooseOption(
+      user,
+      screen.getByLabelText("Native tools available in"),
+      "Include child scopes",
+    );
+    const submit = screen.getByRole("button", { name: "Continue to sign in" });
+    await waitFor(() => {
+      expect(submit).toBeEnabled();
+    });
+    await user.click(submit);
+    await waitFor(() => {
+      expect(assign).toHaveBeenCalledWith(
+        "https://auth.example.test/authorize?state=synthetic",
+      );
+    });
+    expect(fake.client.oauth.startLink.mock.calls[0]?.[0]).toEqual({
+      appId: "00000000-0000-4000-8000-0000000000a1",
+      scopeId: TEAM_ID,
+      includeDescendants: true,
+      expectedAccessRevision: "review",
+    });
+    vi.unstubAllGlobals();
+  });
   it("defaults new integrations to the viewed scope", () => {
     renderWithProviders(
       <IntegrationDialog

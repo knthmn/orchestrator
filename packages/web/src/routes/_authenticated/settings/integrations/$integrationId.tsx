@@ -15,8 +15,13 @@ import { PageHeader } from "@/components/page/Page";
 import { StateIndicator } from "@/components/page/StateIndicator";
 import { ScopeLink } from "@/components/scope/ScopeLink";
 import { Button } from "@/components/ui/button";
+import { authClient } from "@/lib/authClient";
 import { orpc } from "@/lib/orpc";
 
+import {
+  AccountConnectionFacts,
+  AccountConnectionHeader,
+} from "../-integrations/AccountConnection";
 import { DeleteIntegrationDialog } from "../-integrations/DeleteIntegrationDialog";
 import {
   IntegrationDetail,
@@ -54,6 +59,7 @@ function ConnectionPage() {
   const { integrationId } = Route.useParams();
   const { t } = useLingui();
   const navigate = Route.useNavigate();
+  const session = authClient.useSession();
   const [action, setAction] = useState<IntegrationAction>();
   const connections = useQuery(orpc.integrations.list.queryOptions());
   const scopes = useQuery(orpc.scopes.list.queryOptions());
@@ -91,6 +97,33 @@ function ConnectionPage() {
   const close = () => {
     setAction(undefined);
   };
+  const ownAccess =
+    integration.account === null
+      ? connections.data.integrations
+      : [integration];
+  if (integration.account !== null)
+    return (
+      <div className="space-y-6">
+        <AccountConnectionHeader
+          integration={integration}
+          account={integration.account}
+          onUnlinked={() => void navigate({ to: "/settings/integrations" })}
+        />
+        {error}
+        <AccountConnectionFacts
+          integration={integration}
+          account={integration.account}
+          owner={owner}
+        />
+        <ScopeAccess
+          key={integration.id}
+          integration={integration}
+          integrations={ownAccess}
+          scopes={scopes.data.scopes}
+          editable={session.data?.user.id === integration.account.owner.id}
+        />
+      </div>
+    );
   return (
     <div className="space-y-6">
       <PageHeader

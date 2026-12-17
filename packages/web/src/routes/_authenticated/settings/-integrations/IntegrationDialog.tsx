@@ -27,6 +27,7 @@ import type { ScopeDto } from "@/definitions/scope.defn";
 import { client, orpc } from "@/lib/orpc";
 
 import { AccessPreview } from "./AccessPreview";
+import { useStartLink } from "./AccountConnection";
 import {
   ConfigFields,
   configInput,
@@ -69,6 +70,15 @@ export function IntegrationDialog({
     integration?.kind ?? kinds[0]?.kind ?? "",
   );
   const [includeDescendants, setIncludeDescendants] = useState(false);
+  const linking = integration === undefined && kindName === "oauth";
+  const apps = useQuery({
+    ...orpc.oauth.apps.queryOptions(),
+    enabled: linking,
+  });
+  const [appId, setAppId] = useState("");
+  const selectedApp =
+    apps.data?.apps.find((app) => app.id === appId) ?? apps.data?.apps[0];
+  const link = useStartLink("new");
   const preview = useQuery({
     ...orpc.integrations.previewAccess.queryOptions({
       input: { scopeId, kind: kindName, includeDescendants, commandGrants: [] },
@@ -80,10 +90,14 @@ export function IntegrationDialog({
   const [name, setName] = useState(integration?.name ?? "");
   const [removeCredential, setRemoveCredential] = useState(false);
   const [mode, setMode] = useState<AuthMode>(
-    integration?.authMode ?? (kindName === "github" ? "github_app" : "token"),
+    integration?.authMode === "github_app" || integration?.authMode === "token"
+      ? integration.authMode
+      : kindName === "github"
+        ? "github_app"
+        : "token",
   );
   const form = useRef<HTMLFormElement>(null);
-  const ids = { scope: useId(), kind: useId(), mode: useId() };
+  const ids = { scope: useId(), kind: useId(), mode: useId(), app: useId() };
   const [noKind, setNoKind] = useState(false);
   const kind = kinds.find((item) => item.kind === kindName);
   const configFields = integration?.configFields ?? kind?.configFields ?? [];
@@ -125,16 +139,17 @@ export function IntegrationDialog({
     retry: false,
     networkMode: "always",
   });
-  const save = integration === undefined ? create : update;
+  const saveIntegration = integration === undefined ? create : update;
+  const save = linking ? link : saveIntegration;
   const staleConfig =
     save.isError &&
     isDefinedError(save.error) &&
     save.error.code === "INTEGRATION_CHANGED";
   const configProblem =
-    save.isError &&
-    isDefinedError(save.error) &&
-    save.error.code === "CONFIG_INVALID"
-      ? save.error.data
+    saveIntegration.isError &&
+    isDefinedError(saveIntegration.error) &&
+    saveIntegration.error.code === "CONFIG_INVALID"
+      ? saveIntegration.error.data
       : undefined;
   const problemField = configFields.find(
     (field) => field.name === configProblem?.field,
@@ -159,12 +174,19 @@ export function IntegrationDialog({
           : problemRowKey === undefined
             ? t`Check ${fieldLabel}.`
             : t`Check entry ${entryNumber} of ${fieldLabel}.`
-        : save.isError
-          ? isDefinedError(save.error) &&
-            save.error.code === "INTEGRATION_EXISTS"
-            ? t`This scope already has a ${serviceName} integration.`
-            : t`The integration could not be saved. Try again.`
-          : undefined;
+        : linking && apps.isSuccess && selectedApp === undefined
+          ? t`Add an OAuth app in Settings > OAuth apps first.`
+          : link.isError
+            ? isDefinedError(link.error) &&
+              link.error.code === "OAUTH_APP_NOT_FOUND"
+              ? t`The OAuth app was deleted. Choose another.`
+              : t`Sign-in could not start. Try again.`
+            : save.isError
+              ? isDefinedError(save.error) &&
+                save.error.code === "INTEGRATION_EXISTS"
+                ? t`This scope already has a ${serviceName} integration.`
+                : t`The integration could not be saved. Try again.`
+              : undefined;
   const signing =
     kind?.signingSecretDescription ?? integration?.signingSecretDescription;
 
@@ -178,6 +200,17 @@ export function IntegrationDialog({
     const configChange = changed
       ? { config: configInput(configFields, config) }
       : {};
+    if (linking) {
+      if (!preview.isSuccess || preview.isFetching || !selectedApp) return;
+      link.mutate({
+        appId: selectedApp.id,
+        scopeId,
+        includeDescendants,
+        expectedAccessRevision: preview.data.revision,
+        ...(name.trim() === "" ? {} : { name: name.trim() }),
+      });
+      return;
+    }
     if (integration === undefined) {
       if (!preview.isSuccess || preview.isFetching) return;
       create.mutate({
@@ -254,12 +287,48 @@ export function IntegrationDialog({
                   />
                 </Field>
               ) : null}
+              {linking ? (
+                <Field className="gap-1.5">
+                  <FieldLabel htmlFor={ids.app}>
+                    <Trans>OAuth app</Trans>
+                  </FieldLabel>
+                  {apps.isError ? (
+                    <ErrorState
+                      message={t`OAuth apps could not be loaded.`}
+                      onRetry={() => void apps.refetch()}
+                      isRetrying={apps.isFetching}
+                    />
+                  ) : apps.data === undefined ? (
+                    <SkeletonRows label={t`Loading OAuth apps…`} />
+                  ) : (
+                    <SearchableSelect
+                      required
+                      label={t`OAuth app`}
+                      id={ids.app}
+                      value={selectedApp?.id ?? null}
+                      options={apps.data.apps.map((app) => ({
+                        value: app.id,
+                        label: app.name,
+                      }))}
+                      onValueChange={(value) => {
+                        setAppId(value);
+                        link.reset();
+                      }}
+                    />
+                  )}
+                </Field>
+              ) : null}
               <TextField
-                required
-                pattern=".*\S.*"
+                required={!linking}
+                pattern={linking ? undefined : ".*\\S.*"}
                 maxLength={200}
                 className="gap-1.5"
                 label={t`Connection name`}
+                hint={
+                  linking
+                    ? t`Defaults to the account you sign in as.`
+                    : undefined
+                }
                 value={name}
                 onChange={(event) => {
                   setName(event.target.value);
@@ -350,22 +419,31 @@ export function IntegrationDialog({
                     <GitHubCommandDisclosure mode={mode} />
                   </p>
                 )}
-              <CredentialFields
-                key={`${kindName}:${mode}`}
-                kind={kindName}
-                remove={removeCredential}
-                onRemoveChange={setRemoveCredential}
-                mode={mode}
-                signing={signing != null || kindName === "github"}
-                replace={
-                  integration?.authMode === mode &&
-                  integration?.credential?.valueSet === true
-                }
-                signingSet={integration?.signingSecret?.valueSet === true}
-                modeChanged={
-                  integration !== undefined && integration.authMode !== mode
-                }
-              />
+              {linking ? (
+                <p className="text-sm text-muted-foreground">
+                  <Trans>
+                    You sign in at the provider in this tab and own the
+                    connection. Command access needs a separate grant.
+                  </Trans>
+                </p>
+              ) : (
+                <CredentialFields
+                  key={`${kindName}:${mode}`}
+                  kind={kindName}
+                  remove={removeCredential}
+                  onRemoveChange={setRemoveCredential}
+                  mode={mode}
+                  signing={signing != null || kindName === "github"}
+                  replace={
+                    integration?.authMode === mode &&
+                    integration?.credential?.valueSet === true
+                  }
+                  signingSet={integration?.signingSecret?.valueSet === true}
+                  modeChanged={
+                    integration !== undefined && integration.authMode !== mode
+                  }
+                />
+              )}
               {configFields.length === 0 ? null : (
                 <ConfigFields
                   fields={configFields}
@@ -402,12 +480,15 @@ export function IntegrationDialog({
             type="submit"
             form="integration-form"
             disabled={
-              integration === undefined &&
-              (!preview.isSuccess || preview.isFetching)
+              (integration === undefined &&
+                (!preview.isSuccess || preview.isFetching)) ||
+              (linking && selectedApp === undefined)
             }
             isPending={save.isPending}
           >
-            {integration === undefined ? (
+            {linking ? (
+              <Trans>Continue to sign in</Trans>
+            ) : integration === undefined ? (
               <Trans>Create integration</Trans>
             ) : (
               <Trans>Save</Trans>

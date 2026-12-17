@@ -3,10 +3,11 @@ import { createHash } from "node:crypto";
 import { asc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { err, ok, type Result } from "neverthrow";
 
-import type {
-  IntegrationAccessPreview,
-  IntegrationAccessPreviewInput,
-  IntegrationCommandGrant,
+import {
+  COMMAND_KINDS,
+  type IntegrationAccessPreview,
+  type IntegrationAccessPreviewInput,
+  type IntegrationCommandGrant,
 } from "@/definitions/integration.defn";
 import { agentTable } from "@/server/database/agent.schema";
 import type { Transaction } from "@/server/database/database";
@@ -15,6 +16,7 @@ import {
   integrationTable,
 } from "@/server/database/integration.schema";
 import { scopeTable } from "@/server/database/scope.schema";
+import { OAUTH_KIND } from "@/server/integrations/oauthKind";
 
 import { integrationBinding } from "./integrationBinding";
 import type { IntegrationError } from "./IntegrationService";
@@ -61,13 +63,13 @@ export async function integrationAccessPreview(
     input.commandGrants.some(
       (grant) => !lineage(grant.scopeId).includes(input.scopeId),
     ) ||
-    (proposed.size > 0 && input.kind !== "github" && input.kind !== "notion")
+    (proposed.size > 0 && !COMMAND_KINDS.has(input.kind))
   )
     return err({
       type: "CONFIG_INVALID",
       data: { message: "Invalid command grant sources for this connection." },
     });
-  const bindings = await tx
+  const allBindings = await tx
     .select({
       id: integrationTable.id,
       name: integrationTable.name,
@@ -79,6 +81,10 @@ export async function integrationAccessPreview(
     .from(integrationTable)
     .where(eq(integrationTable.kind, input.kind))
     .orderBy(asc(integrationTable.id));
+  const bindings =
+    input.kind === OAUTH_KIND
+      ? allBindings.filter((row) => row.id === input.integrationId)
+      : allBindings;
   const existing = bindings.find((row) => row.id === input.integrationId);
   if (input.integrationId && (!existing || existing.scopeId !== input.scopeId))
     return err({ type: "INTEGRATION_NOT_FOUND" });

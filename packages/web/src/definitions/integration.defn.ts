@@ -1,5 +1,6 @@
 import * as z from "zod";
 
+import { OAuthAccountDto } from "@/definitions/oauth.defn";
 import { ScopeId } from "@/definitions/scope.defn";
 
 export const INTEGRATION_FIELD_MAX_LENGTH = 200;
@@ -99,7 +100,7 @@ export const ConfigInput = z.record(
 );
 export type ConfigInput = z.infer<typeof ConfigInput>;
 
-const IntegrationAuthMode = z.enum(["token", "github_app"]);
+const IntegrationAuthMode = z.enum(["token", "github_app", "oauth_account"]);
 
 export const IntegrationCommandGrant = z.object({
   scopeId: ScopeId,
@@ -200,6 +201,7 @@ export const IntegrationDto = z.object({
   ),
   handlers: z.array(IntegrationHandlerDto),
   tools: z.array(z.object({ name: z.string(), description: z.string() })),
+  account: OAuthAccountDto.nullable(),
   createdAt: z.date(),
 });
 export type IntegrationDto = z.infer<typeof IntegrationDto>;
@@ -297,3 +299,9 @@ export const IntegrationUpdateInput = z.strictObject({
   expectedConfigRevision: z.string().length(64).optional(),
 });
 export type IntegrationUpdateInput = z.infer<typeof IntegrationUpdateInput>;
+
+export const COMMAND_KINDS: ReadonlySet<string> = new Set([
+  "github",
+  "notion",
+  "oauth",
+]);

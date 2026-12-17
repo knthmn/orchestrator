@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 
 import {
   AlertDialog,
+  AlertDialogBody,
   AlertDialogCancel,
   AlertDialogContent,
   AlertDialogDescription,
@@ -93,9 +94,11 @@ export function ConfirmDialog({
   onClose,
   isPending,
   error,
+  children,
 }: {
   title: ReactNode;
   description?: ReactNode;
+  children?: ReactNode;
   confirmLabel: ReactNode;
   onConfirm: () => void;
   onClose: () => void;
@@ -116,6 +119,9 @@ export function ConfirmDialog({
             <AlertDialogDescription>{description}</AlertDialogDescription>
           )}
         </AlertDialogHeader>
+        {children === undefined ? null : (
+          <AlertDialogBody>{children}</AlertDialogBody>
+        )}
         {error === undefined ? null : (
           <p role="alert" className="text-sm text-destructive">
             {error}

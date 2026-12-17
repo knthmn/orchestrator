@@ -8,16 +8,18 @@ import { Type } from "typebox";
 
 import type { Cradle } from "@/server/cradle";
 import { toolName } from "@/server/integrations/kinds";
+import { OAUTH_KIND } from "@/server/integrations/oauthKind";
 import {
   runIntegrationCommand,
   type CommandDeps,
 } from "@/server/services/integrationCommands";
+import { runOAuthCommand } from "@/server/services/oauthCommands";
 
 import { sessionAgent } from "./sessionAgent";
 import { failure, json, text } from "./toolResults";
 
 type Deps = CommandDeps &
-  Pick<Cradle, "agents" | "integrations" | "integrationKinds">;
+  Pick<Cradle, "agents" | "integrations" | "integrationKinds" | "oauth">;
 
 function integrationExtensionName(kind: string): string {
   return `integration-${kind}`;
@@ -59,7 +61,9 @@ export function createIntegrationExtensions(
             ? [commandTool(deps, "gh"), commandTool(deps, "git")]
             : kind.kind === "notion"
               ? [commandTool(deps, "notion")]
-              : []),
+              : kind.kind === OAUTH_KIND
+                ? [oauthCommandTool(deps)]
+                : []),
         ],
       }),
     ]),
@@ -131,6 +135,61 @@ function commandTool(deps: Deps, client: "gh" | "git" | "notion") {
             repository: args.repository,
           }),
           ...(typeof args.cwd === "string" && { cwd: args.cwd }),
+        },
+        api.env,
+        context,
+      );
+      if (result.isErr()) return failure(result.error);
+      return typeof result.value === "string"
+        ? text(result.value)
+        : json(result.value);
+    },
+  });
+}
+
+function oauthCommandTool(deps: Deps) {
+  return defineTool({
+    name: "oauth_command",
+    description:
+      "Call with {} to list the OAuth account connections your scope reaches. Execution requires connectionId and a command grant for that connection on your scope or an ancestor grant that includes child scopes. Runs command, an absolute path in /usr/local/bin, /usr/bin or /bin, with literal args and optional cwd in your machine, with OAUTH_ACCESS_TOKEN set to an access token of the account that stays valid for at least 5 minutes. Returns exitCode, stdout and stderr.",
+    parameters: Type.Object(
+      {
+        connectionId: Type.Optional(Type.String({ format: "uuid" })),
+        command: Type.Optional(
+          Type.String({
+            maxLength: 4096,
+            description: "Absolute path of the program, such as /usr/bin/curl.",
+          }),
+        ),
+        args: Type.Optional(
+          Type.Array(Type.String({ maxLength: 32768 }), { maxItems: 256 }),
+        ),
+        cwd: Type.Optional(
+          Type.String({
+            maxLength: 4096,
+            description:
+              "Absolute directory in your agent machine. Defaults to the current working directory.",
+          }),
+        ),
+      },
+      { additionalProperties: false },
+    ),
+    replay: "unsafe",
+    execute: async (args, api, context) => {
+      const agent =
+        api.conversationId === ROOT_CONVERSATION_ID
+          ? await sessionAgent(deps.agents, api, context)
+          : undefined;
+      const result = await runOAuthCommand(
+        deps,
+        agent?.id,
+        {
+          ...(args.connectionId !== undefined && {
+            connectionId: args.connectionId,
+          }),
+          ...(args.command !== undefined && { command: args.command }),
+          ...(args.args !== undefined && { args: args.args }),
+          ...(args.cwd !== undefined && { cwd: args.cwd }),
         },
         api.env,
         context,

@@ -29,6 +29,9 @@ import {
   integrationReachChangeTable,
   integrationObjectTable,
   integrationTable,
+  oauthAccountTable,
+  oauthAppTable,
+  oauthLinkStateTable,
 } from "./integration.schema";
 import { memoryEntryTable } from "./memory.schema";
 import { agentAttentionTable, deskMessageTable } from "./message.schema";
@@ -110,6 +113,9 @@ export const schema = {
   integrationConfigChange: integrationConfigChangeTable,
   integrationObject: integrationObjectTable,
   externalIdentity: externalIdentityTable,
+  oauthApp: oauthAppTable,
+  oauthAccount: oauthAccountTable,
+  oauthLinkState: oauthLinkStateTable,
   webhook: webhookTable,
   webhookRequest: webhookRequestTable,
 };

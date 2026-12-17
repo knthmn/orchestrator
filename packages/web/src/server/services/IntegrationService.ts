@@ -29,7 +29,11 @@ import type {
   IntegrationDto,
   RecentIntegrationAccountsDto,
 } from "@/definitions/integration.defn";
-import { INTEGRATION_FIELD_MAX_LENGTH } from "@/definitions/integration.defn";
+import {
+  COMMAND_KINDS,
+  INTEGRATION_FIELD_MAX_LENGTH,
+} from "@/definitions/integration.defn";
+import type { OAuthAccountDto } from "@/definitions/oauth.defn";
 import { ancestorIds, isWithin, managesScope } from "@/lib/scopeTree";
 import type { Cradle } from "@/server/cradle";
 import { agentTable } from "@/server/database/agent.schema";
@@ -64,6 +68,7 @@ import {
   CredentialMinter,
   type IntegrationCredential,
 } from "@/server/integrations/minting";
+import { OAUTH_KIND } from "@/server/integrations/oauthKind";
 import {
   nearestOwner,
   ownerChain,
@@ -95,7 +100,7 @@ import {
 } from "./integrationAccess";
 import { integrationBinding } from "./integrationBinding";
 
-type AuthMode = "token" | "github_app";
+type AuthMode = "token" | "github_app" | "oauth_account";
 
 type Deps = Pick<
   Cradle,
@@ -108,6 +113,7 @@ type Deps = Pick<
   | "integrationKinds"
   | "logger"
   | "runner"
+  | "oauth"
 >;
 
 export type IntegrationRow = typeof integrationTable.$inferSelect;
@@ -135,7 +141,8 @@ export type IntegrationError =
   | { type: "AGENT_OUTSIDE_SCOPE" }
   | { type: "CONFIG_INVALID"; data: ConfigProblem }
   | { type: "INTEGRATION_CHANGED" }
-  | { type: "SETTINGS_FORBIDDEN" };
+  | { type: "SETTINGS_FORBIDDEN" }
+  | { type: "NOT_ACCOUNT_OWNER"; data: { owner: string } };
 
 export type SettingsError =
   | IntegrationError
@@ -229,6 +236,11 @@ export class IntegrationService {
   ): Promise<Result<IntegrationRow, IntegrationError>> {
     const kind = this.kind(input.kind);
     if (kind === undefined) return err({ type: "UNKNOWN_KIND" });
+    if (kind.kind === OAUTH_KIND)
+      return err({
+        type: "CONFIG_INVALID",
+        data: { message: "Link an OAuth account by signing in." },
+      });
     const scopes = await this.deps.scopes.list();
     const scope = scopes.find((row) => row.id === input.scopeId);
     if (scope === undefined) return err({ type: "SCOPE_NOT_FOUND" });
@@ -372,6 +384,11 @@ export class IntegrationService {
   ): Promise<Result<IntegrationRow, IntegrationError>> {
     const existing = await this.get(id);
     if (existing.isErr()) return existing;
+    if (existing.value.kind === OAUTH_KIND) {
+      const owner = await this.deps.oauth.ownerOf(id);
+      if (owner && owner.id !== person?.id)
+        return err({ type: "NOT_ACCOUNT_OWNER", data: { owner: owner.name } });
+    }
     if (
       changes.config !== undefined &&
       changes.expectedConfigRevision !== undefined &&
@@ -803,7 +820,36 @@ export class IntegrationService {
 
   async kindsFor(agent: Pick<AgentRow, "id" | "scopeId">): Promise<string[]> {
     const { resolved } = await this.#resolveAll(agent);
-    return [...resolved.keys()].filter((kind) => this.kind(kind) !== undefined);
+    const kinds = [...resolved.keys()].filter(
+      (kind) => this.kind(kind) !== undefined,
+    );
+    const { connections } = await this.accountConnections(agent);
+    return connections.length > 0 ? [...kinds, OAUTH_KIND] : kinds;
+  }
+
+  async accountConnections(agent: Pick<AgentRow, "scopeId">) {
+    const ancestors = ancestorIds(await this.deps.scopes.list(), agent.scopeId);
+    const rows = await this.deps.database
+      .select()
+      .from(integrationTable)
+      .where(
+        and(
+          eq(integrationTable.kind, OAUTH_KIND),
+          isNull(integrationTable.agentId),
+          inArray(integrationTable.scopeId, ancestors),
+        ),
+      )
+      .orderBy(asc(integrationTable.name), asc(integrationTable.id));
+    return {
+      ancestors,
+      connections: rows.filter(
+        (row) => row.scopeId === agent.scopeId || row.includeDescendants,
+      ),
+    };
+  }
+
+  async reconfigureScope(scopeId: string): Promise<void> {
+    await this.#reconfigure(scopeId, null);
   }
 
   async credential(
@@ -1501,6 +1547,9 @@ export class IntegrationService {
     const triggers = await this.deps.triggers.forIntegrations(
       rows.map((row) => row.integration.id),
     );
+    const accounts = rows.some((row) => row.integration.kind === OAUTH_KIND)
+      ? await this.deps.oauth.accounts()
+      : new Map<string, OAuthAccountDto>();
     const objects =
       rows.length === 0
         ? []
@@ -1593,6 +1642,7 @@ export class IntegrationService {
           name: toolName(integration.kind, tool.name),
           description: tool.description,
         })),
+        account: accounts.get(integration.id) ?? null,
         createdAt: integration.createdAt,
       };
     });
@@ -1614,6 +1664,7 @@ export class IntegrationService {
       );
     const resolved = new Map<string, IntegrationRow>();
     for (const [kind, bindings] of Map.groupBy(rows, (row) => row.kind)) {
+      if (kind === OAUTH_KIND) continue;
       const { effective } = integrationBinding(bindings)(chain, agent.id);
       if (effective) resolved.set(kind, effective);
     }
@@ -1802,6 +1853,15 @@ export class IntegrationService {
         changes.commandGrants.length
     )
       return invalid("Each command grant must have a distinct source scope.");
+    if ((authMode === "oauth_account") !== (kind.kind === OAUTH_KIND))
+      return invalid("This authentication mode is not supported here.");
+    if (
+      kind.kind === OAUTH_KIND &&
+      (changes.credentialValue !== undefined ||
+        changes.signingSecretValue !== undefined ||
+        changes.config !== undefined)
+    )
+      return invalid("Reconnect the account to change its credential.");
     if (authMode === "github_app" && kind.credential.minted !== "github_app")
       return invalid(
         "GitHub App authentication is not supported by this service.",
@@ -1817,11 +1877,7 @@ export class IntegrationService {
       );
     if (changes.signingSecretValue && !kind.signingSecret)
       return invalid("This service does not use a webhook signing secret.");
-    if (
-      changes.commandGrants?.length &&
-      kind.kind !== "github" &&
-      kind.kind !== "notion"
-    )
+    if (changes.commandGrants?.length && !COMMAND_KINDS.has(kind.kind))
       return invalid("Command access is not supported by this service.");
     if (
       changes.commandGrants?.some(

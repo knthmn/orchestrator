@@ -17,7 +17,10 @@ import { Section } from "@/components/page/Section";
 import { ScopeLink } from "@/components/scope/ScopeLink";
 import { Button } from "@/components/ui/button";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
-import type { IntegrationDto } from "@/definitions/integration.defn";
+import {
+  COMMAND_KINDS,
+  type IntegrationDto,
+} from "@/definitions/integration.defn";
 import type { ScopeDto } from "@/definitions/scope.defn";
 import { orpc } from "@/lib/orpc";
 import { scopeTree } from "@/lib/scopeTree";
@@ -161,10 +164,12 @@ export function ScopeAccess({
   integration,
   integrations,
   scopes,
+  editable = true,
 }: {
   integration: IntegrationDto;
   integrations: IntegrationDto[];
   scopes: ScopeDto[];
+  editable?: boolean;
 }) {
   const { t } = useLingui();
   const [editing, setEditing] = useState<AccessEdit>();
@@ -239,14 +244,14 @@ export function ScopeAccess({
     scope.name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()),
   );
   const current = clampPage(page, filtered.length, pageSize);
-  const supported =
-    integration.kind === "github" || integration.kind === "notion";
+  const supported = COMMAND_KINDS.has(integration.kind);
   const overrideReadNeeded = overrides.length > 0 && !agents.data;
   return (
     <Section
       title={<Trans>Scope access</Trans>}
       action={
-        owner && (
+        owner &&
+        editable && (
           <Button
             variant="ghost"
             size="sm"
@@ -386,7 +391,7 @@ export function ScopeAccess({
                               descendantTarget={agentTargets.has(scope.id)}
                             />
                           </div>
-                          {direct ? (
+                          {!editable ? null : direct ? (
                             <ActionsMenu
                               label={t`Command grant actions for ${scopeName}`}
                             >

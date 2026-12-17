@@ -7,6 +7,7 @@ import {
 import { githubKind } from "@/server/integrations/github";
 import { builtInMintedTypes } from "@/server/integrations/mintedTypes";
 import { notionKind } from "@/server/integrations/notionKind";
+import { oauthKind } from "@/server/integrations/oauthKind";
 
 export type InboundHandlerSpec = {
   name: string;
@@ -61,7 +62,11 @@ const NAME = /^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$/;
 const HANDLER_NAME = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
 const NAME_CAMEL = /^[a-z][A-Za-z0-9]*$/;
 
-export const builtInKinds: IntegrationKind[] = [notionKind, githubKind];
+export const builtInKinds: IntegrationKind[] = [
+  notionKind,
+  githubKind,
+  oauthKind,
+];
 
 export function checkKinds(
   kinds: IntegrationKind[],

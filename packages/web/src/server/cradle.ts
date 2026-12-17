@@ -25,6 +25,7 @@ import type { ModelPoolsService } from "@/server/services/ModelPoolsService";
 import type { ModelProvidersService } from "@/server/services/ModelProvidersService";
 import type { ModelQuotaService } from "@/server/services/ModelQuotaService";
 import type { MonitoringService } from "@/server/services/MonitoringService";
+import type { OAuthService } from "@/server/services/OAuthService";
 import type { ScopeService } from "@/server/services/ScopeService";
 import type { SecretService } from "@/server/services/SecretService";
 import type { SkillService } from "@/server/services/SkillService";
@@ -76,4 +77,5 @@ export type Cradle = {
   secrets: SecretService;
   integrationKinds: IntegrationKind[];
   integrations: IntegrationService;
+  oauth: OAuthService;
 };

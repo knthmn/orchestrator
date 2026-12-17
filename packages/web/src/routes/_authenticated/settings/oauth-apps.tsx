@@ -1,0 +1,296 @@
+import { msg } from "@lingui/core/macro";
+import { Plural, Trans, useLingui } from "@lingui/react/macro";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { createFileRoute } from "@tanstack/react-router";
+import { PlusIcon } from "lucide-react";
+import { useState } from "react";
+
+import { ActionsMenu } from "@/components/page/ActionsMenu";
+import { staticCrumb } from "@/components/page/Breadcrumbs";
+import { DataTable, PrimaryCell } from "@/components/page/DataTable";
+import { ConfirmDialog } from "@/components/page/FormDialog";
+import {
+  EmptyState,
+  ErrorState,
+  InlineError,
+  SkeletonRows,
+} from "@/components/page/ListStates";
+import { PageHeader } from "@/components/page/Page";
+import { RelatedRecordsList } from "@/components/page/RelatedRecordsSummary";
+import { StateIndicator } from "@/components/page/StateIndicator";
+import { Button } from "@/components/ui/button";
+import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
+import type { OAuthAppDto } from "@/definitions/oauth.defn";
+import { orpc } from "@/lib/orpc";
+
+import { OAuthAppDialog } from "./-oauth/OAuthAppDialog";
+
+export const Route = createFileRoute("/_authenticated/settings/oauth-apps")({
+  component: OAuthAppsPage,
+  staticData: { crumbs: staticCrumb(msg`OAuth apps`) },
+});
+
+type Open =
+  | { kind: "new" }
+  | { kind: "edit" | "delete"; app: OAuthAppDto }
+  | undefined;
+
+function host(app: OAuthAppDto) {
+  try {
+    return new URL(app.issuerUrl ?? app.authorizationEndpoint).host;
+  } catch {
+    return "";
+  }
+}
+
+function OAuthAppsPage() {
+  const { t } = useLingui();
+  const apps = useQuery(orpc.oauth.apps.queryOptions());
+  const [open, setOpen] = useState<Open>();
+  const [notice, setNotice] = useState("");
+  const close = () => {
+    setOpen(undefined);
+  };
+  const list = apps.data?.apps ?? [];
+  const actionsLabel = (name: string) => t`Actions for ${name}`;
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        title={<Trans>OAuth apps</Trans>}
+        count={apps.data?.apps.length}
+        actions={
+          <Button
+            disabled={apps.data === undefined}
+            onClick={() => {
+              setNotice("");
+              setOpen({ kind: "new" });
+            }}
+          >
+            <PlusIcon aria-hidden />
+            <Trans>New OAuth app</Trans>
+          </Button>
+        }
+      />
+      <p role="status" className="sr-only">
+        {notice}
+      </p>
+      {apps.isError ? (
+        apps.data === undefined ? (
+          <ErrorState
+            message={<Trans>OAuth apps could not be loaded.</Trans>}
+            onRetry={() => void apps.refetch()}
+            isRetrying={apps.isFetching}
+          />
+        ) : (
+          <InlineError
+            message={<Trans>OAuth apps could not be refreshed.</Trans>}
+            onRetry={() => void apps.refetch()}
+            isRetrying={apps.isFetching}
+          />
+        )
+      ) : null}
+      {apps.isPending ? (
+        <SkeletonRows variant="table" label={t`Loading OAuth apps…`} />
+      ) : list.length === 0 && apps.data !== undefined ? (
+        <EmptyState
+          title={<Trans>No OAuth apps yet</Trans>}
+          description={
+            <Trans>Add an app to link accounts of its provider.</Trans>
+          }
+        />
+      ) : apps.data === undefined ? null : (
+        <DataTable
+          caption={t`OAuth apps`}
+          rows={list}
+          getRowId={(app) => app.id}
+          columns={[
+            {
+              id: "name",
+              header: <Trans>App</Trans>,
+              keepOnMobile: true,
+              cell: (app) => (
+                <button
+                  type="button"
+                  className="w-full min-w-0 rounded-sm text-start outline-none hover:underline hover:decoration-input hover:underline-offset-4 focus-visible:ring-2 focus-visible:ring-ring"
+                  onClick={() => {
+                    setNotice("");
+                    setOpen({ kind: "edit", app });
+                  }}
+                >
+                  <PrimaryCell name={app.name} secondary={host(app)} />
+                </button>
+              ),
+            },
+            {
+              id: "connections",
+              header: <Trans>Account connections</Trans>,
+              className: "w-44",
+              visibleFrom: "lg",
+              cell: (app) =>
+                app.connections.length === 0 ? (
+                  <span className="text-muted-foreground">
+                    <Trans>None</Trans>
+                  </span>
+                ) : (
+                  <Plural
+                    value={app.connections.length}
+                    one="# account"
+                    other="# accounts"
+                  />
+                ),
+            },
+            {
+              id: "state",
+              header: <Trans>State</Trans>,
+              keepOnMobile: true,
+              className: "w-52",
+              cell: (app) =>
+                app.credentialsRejectedAt === null ? (
+                  <StateIndicator state="quiet">
+                    <Trans>Ready</Trans>
+                  </StateIndicator>
+                ) : (
+                  <StateIndicator state="attention">
+                    <Trans>Credentials rejected</Trans>
+                  </StateIndicator>
+                ),
+            },
+            {
+              id: "actions",
+              header: <span className="sr-only">{t`Actions`}</span>,
+              keepOnMobile: true,
+              align: "end",
+              className: "w-12",
+              cell: (app) => (
+                <ActionsMenu label={actionsLabel(app.name)}>
+                  <DropdownMenuItem
+                    onClick={() => {
+                      setOpen({ kind: "edit", app });
+                    }}
+                  >
+                    <Trans>Edit</Trans>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    variant="destructive"
+                    onClick={() => {
+                      setOpen({ kind: "delete", app });
+                    }}
+                  >
+                    <Trans>Delete</Trans>
+                  </DropdownMenuItem>
+                </ActionsMenu>
+              ),
+            },
+          ]}
+        />
+      )}
+      {open?.kind === "new" || open?.kind === "edit" ? (
+        <OAuthAppDialog
+          app={open.kind === "edit" ? open.app : undefined}
+          redirectUri={apps.data?.redirectUri ?? ""}
+          onClose={close}
+          onSaved={(name, reconnectRequired) => {
+            setNotice(
+              reconnectRequired === 0
+                ? t`Saved the ${name} OAuth app.`
+                : t`Saved the ${name} OAuth app. Its account connections need reconnect.`,
+            );
+          }}
+        />
+      ) : null}
+      {open?.kind === "delete" ? (
+        <DeleteOAuthAppDialog
+          app={open.app}
+          onClose={close}
+          onDeleted={(name) => {
+            setNotice(t`Deleted the ${name} OAuth app.`);
+          }}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+function DeleteOAuthAppDialog({
+  app,
+  onClose,
+  onDeleted,
+}: {
+  app: OAuthAppDto;
+  onClose: () => void;
+  onDeleted: (name: string) => void;
+}) {
+  const queryClient = useQueryClient();
+  const name = app.name;
+  const { t } = useLingui();
+  const count = app.connections.length;
+  const remove = useMutation(
+    orpc.oauth.deleteApp.mutationOptions({
+      onSuccess: async () => {
+        await queryClient.invalidateQueries({ queryKey: orpc.oauth.key() });
+        await queryClient.invalidateQueries({
+          queryKey: orpc.integrations.key(),
+        });
+        onDeleted(name);
+        onClose();
+      },
+    }),
+  );
+  return (
+    <ConfirmDialog
+      title={<Trans>Delete the {name} OAuth app?</Trans>}
+      description={
+        count === 0 ? (
+          <Trans>No account connections use it.</Trans>
+        ) : (
+          <>
+            <Plural
+              value={count}
+              one="It unlinks # account connection and deletes its tokens and command grants."
+              other="It unlinks # account connections and deletes their tokens and command grants."
+            />{" "}
+            {app.revocationEndpoint === null ? (
+              <Trans>
+                The app has no revocation endpoint, so revoke the access at the
+                provider.
+              </Trans>
+            ) : (
+              <Trans>The tokens are also revoked at the provider.</Trans>
+            )}
+          </>
+        )
+      }
+      confirmLabel={
+        count === 0 ? (
+          <Trans>Delete app</Trans>
+        ) : (
+          <Trans>Delete app and unlink</Trans>
+        )
+      }
+      onClose={onClose}
+      onConfirm={() => {
+        remove.mutate({ appId: app.id });
+      }}
+      isPending={remove.isPending}
+      error={
+        remove.isError ? (
+          <Trans>The OAuth app could not be deleted. Try again.</Trans>
+        ) : undefined
+      }
+    >
+      {count === 0 ? null : (
+        <RelatedRecordsList
+          title={t`Account connections`}
+          items={app.connections.map((item) => ({
+            id: item.id,
+            label: item.name,
+            link: {
+              to: "/settings/integrations/$integrationId",
+              params: { integrationId: item.id },
+            },
+          }))}
+        />
+      )}
+    </ConfirmDialog>
+  );
+}
