@@ -22,6 +22,7 @@ import type { ScopeDto } from "@/definitions/scope.defn";
 import { authClient } from "@/lib/authClient";
 import { orpc } from "@/lib/orpc";
 
+import { ConnectionIdFact } from "./ConnectionIdFact";
 import { FallbackAgentFact } from "./FallbackAgent";
 import { GoogleAccess } from "./GooglePermissions";
 
@@ -218,6 +219,7 @@ export function AccountConnectionFacts({
         <Fact label={<Trans>Scope</Trans>}>
           <ScopeLink scope={owner} />
         </Fact>
+        <ConnectionIdFact id={integration.id} />
         <Fact label={<Trans>Fallback agent</Trans>}>
           <FallbackAgentFact
             integration={integration}

@@ -94,7 +94,11 @@ export function IntegrationDialog({
           )
       : [];
   const link = useStartLink("new");
-  const [name, setName] = useState(integration?.name ?? "");
+  const [typedName, setTypedName] = useState(integration?.name);
+  const connections = useQuery({
+    ...orpc.integrations.list.queryOptions(),
+    enabled: integration === undefined,
+  });
   const [removeCredential, setRemoveCredential] = useState(false);
   const [mode, setMode] = useState<AuthMode>(
     integration?.authMode === "github_app" || integration?.authMode === "token"
@@ -114,6 +118,19 @@ export function IntegrationDialog({
   const [config, setConfig] = useState(initial);
   const [expectedConfigRevision] = useState(integration?.configRevision);
   const serviceName = kind?.name ?? integration?.kindName ?? kindName;
+  const name =
+    typedName ??
+    (linking || kindName === ""
+      ? ""
+      : freeName(
+          (connections.data?.integrations ?? [])
+            .filter(
+              (item) => item.scopeId === scopeId && item.kind === kindName,
+            )
+            .map((item) => item.name),
+          serviceName,
+        ));
+  const scopeName = scopes.find((item) => item.id === scopeId)?.name ?? "";
   const readCredentials = () => {
     if (form.current === null) throw new Error("Form closed");
     return credentialsFromForm(form.current);
@@ -148,6 +165,10 @@ export function IntegrationDialog({
   });
   const saveIntegration = integration === undefined ? create : update;
   const save = linking ? link : saveIntegration;
+  const nameTaken =
+    save.isError &&
+    isDefinedError(save.error) &&
+    save.error.code === "NAME_TAKEN";
   const staleConfig =
     save.isError &&
     isDefinedError(save.error) &&
@@ -185,16 +206,13 @@ export function IntegrationDialog({
           ? provider === "google"
             ? t`Add a Google app in Settings > OAuth apps first.`
             : t`Add an OAuth app in Settings > OAuth apps first.`
-          : link.isError
+          : link.isError && !nameTaken
             ? isDefinedError(link.error) &&
               link.error.code === "OAUTH_APP_NOT_FOUND"
               ? t`The OAuth app was deleted. Choose another.`
               : t`Sign-in could not start. Try again.`
-            : save.isError
-              ? isDefinedError(save.error) &&
-                save.error.code === "INTEGRATION_EXISTS"
-                ? t`This scope already has a ${serviceName} integration.`
-                : t`The integration could not be saved. Try again.`
+            : save.isError && !nameTaken
+              ? t`The integration could not be saved. Try again.`
               : undefined;
   const signing =
     kind?.signingSecretDescription ?? integration?.signingSecretDescription;
@@ -319,10 +337,24 @@ export function IntegrationDialog({
         maxLength={200}
         className="gap-1.5"
         label={t`Connection name`}
-        hint={linking ? t`Defaults to the account you sign in as.` : undefined}
+        hint={
+          nameTaken
+            ? undefined
+            : linking
+              ? t`Defaults to the account you sign in as. Agents choose a connection by its name or ID.`
+              : t`Agents choose a connection by its name or ID.`
+        }
+        error={
+          nameTaken
+            ? linking
+              ? t`${scopeName} already has an account connection with this name.`
+              : t`${scopeName} already has a ${serviceName} connection with this name.`
+            : undefined
+        }
         value={name}
         onChange={(event) => {
-          setName(event.target.value);
+          setTypedName(event.target.value);
+          save.reset();
         }}
       />
       {integration === undefined ? (
@@ -510,4 +542,13 @@ export function IntegrationDialog({
       </DialogContent>
     </Dialog>
   );
+}
+
+function freeName(taken: string[], base: string): string {
+  const lower = new Set(taken.map((name) => name.toLowerCase()));
+  if (!lower.has(base.toLowerCase())) return base;
+  for (let number = 2; ; number++) {
+    const name = `${base} ${String(number)}`;
+    if (!lower.has(name.toLowerCase())) return name;
+  }
 }

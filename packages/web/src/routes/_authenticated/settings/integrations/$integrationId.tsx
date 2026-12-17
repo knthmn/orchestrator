@@ -23,6 +23,7 @@ import {
   AccountConnectionHeader,
 } from "../-integrations/AccountConnection";
 import { ConnectionAccess } from "../-integrations/ConnectionAccess";
+import { ConnectionIdFact } from "../-integrations/ConnectionIdFact";
 import { DeleteIntegrationDialog } from "../-integrations/DeleteIntegrationDialog";
 import { FallbackAgentFact } from "../-integrations/FallbackAgent";
 import { InboundMail } from "../-integrations/InboundMail";
@@ -164,6 +165,7 @@ function ConnectionPage() {
         <Fact label={<Trans>Scope</Trans>}>
           <ScopeLink scope={owner} />
         </Fact>
+        <ConnectionIdFact id={integration.id} />
         {integration.agent === null ? (
           <Fact label={<Trans>Fallback agent</Trans>}>
             <FallbackAgentFact integration={integration} scope={owner} />

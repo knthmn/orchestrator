@@ -60,8 +60,15 @@ export function ScopeResources({
       item.account === null &&
       (item.credential === null || !item.credential.valueSet),
   ).length;
-  const integrationNames = used
-    .map((item) => (item.account === null ? item.kindName : item.name))
+  const serviceCounts = new Map<string, number>();
+  for (const item of used) {
+    const service = item.account === null ? item.kindName : item.name;
+    serviceCounts.set(service, (serviceCounts.get(service) ?? 0) + 1);
+  }
+  const integrationNames = [...serviceCounts]
+    .map(([service, count]) =>
+      count === 1 ? service : `${service} (${String(count)})`,
+    )
     .join(", ");
   const queries = [secrets, skills, triggers, integrations];
   const failed = queries.filter((query) => query.isError);
