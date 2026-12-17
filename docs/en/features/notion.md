@@ -67,7 +67,7 @@ Native tools accept `page:` and `discussion:` references, IDs and Notion URLs. T
 
 ## Command access
 
-Install `ntn` at `/usr/local/bin/ntn` in the [agent machine](machines.md). After [discovering the connection](integrations.md#native-and-command-access), call `notion_command` with its `connectionId` and one of these `args` arrays. Do not pass `repository` or `permission`.
+Install `ntn` at `/usr/local/bin/ntn` in the [agent machine](machines.md). Call `notion_command` with one of these `args` arrays, and `connection` when [several connections](integrations.md#choosing-a-connection) have command access. Do not pass `repository` or `permission`.
 
 - `["pages", "get", "<page-id>"]` returns the page as JSON. Use the page UUID, with or without hyphens, not a URL or a native `page:` reference.
 - `["api", "v1/search", "-X", "POST", "-d", "{}"]` calls the workspace search API. Use a `v1/...` endpoint, not a URL or an OAuth endpoint. Pass `-X` or `--method` with `GET`, `POST`, `PATCH`, `PUT` or `DELETE`; pass an inline JSON object as a string after `-d` or `--data`. Without a method, the client uses GET, or POST if data is present.

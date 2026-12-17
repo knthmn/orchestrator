@@ -57,7 +57,7 @@ Editing permissions, the name or the secret keeps connections. A new client ID s
 ## Linking an account
 
 1. In Settings > Integrations, choose **New integration** and the **Google account** or **Custom OAuth account** service.
-2. Choose the OAuth app and the scope. The connection name is optional and defaults to the account's label, such as its email address.
+2. Choose the OAuth app and the scope. The connection name is optional and defaults to the account's label, such as its email address, with a number added when the scope already has an account connection of that name. A name you enter must be unique among the scope's account connections, ignoring case.
 3. Choose **Continue to sign in**. The provider's sign-in opens in the same tab. After you approve, the provider returns to `/oauth/callback`, which finishes the link and opens the new connection.
 
 - You own the connection. Only the owner can reconnect, rename, move or unlink it. Other people see "Only <owner> can change this account."
@@ -81,7 +81,7 @@ The owner's actions menu has:
 
 - **Reconnect:** sign in again, for example to grant missing scopes. If the app verifies accounts, signing in as a different account fails with "Signed in as X, but this connection is Y. Nothing changed." A reconnect without a new refresh token keeps the old one, unless the provider rejected it: then the reconnect must return a new refresh token.
 - **Rename.**
-- **Move to another scope:** changes the scope and deletes the connection's command grant, owned objects and fallback agent.
+- **Move to another scope:** changes the scope and deletes the connection's command grant, owned objects and fallback agent. The move fails when the new scope already has an account connection of the same name.
 
 Only the owner can change the command grant and fallback agent of an account connection.
 
@@ -103,8 +103,8 @@ Unlink revokes the tokens at the provider when the app has a revocation endpoint
 
 Agents that an account connection reaches get the `oauth_command` tool.
 
-1. Call `oauth_command` with `{}`. The response lists each reachable connection with its `connectionId`, name, `provider` (`google` or `generic`), `commandAccess`, `reconnectRequired` and granted scopes.
-2. Call it with `connectionId`, `command` and `args`. `command` is the absolute path of a program in `/usr/local/bin`, `/usr/bin` or `/bin`, such as `/usr/bin/curl`. `args` are literal strings, not a shell command. `cwd` is an optional absolute directory in the machine.
+1. Call `oauth_command` with `{}`. The response lists each account connection available to the agent with its `connection` name, `id`, `provider` (`google` or `generic`), `commandAccess`, `reconnectRequired` and granted scopes.
+2. Call it with `command` and `args`, and `connection` when several connections have command access (see [Choosing a connection](integrations.md#choosing-a-connection)). `command` is the absolute path of a program in `/usr/local/bin`, `/usr/bin` or `/bin`, such as `/usr/bin/curl`. `args` are literal strings, not a shell command. `cwd` is an optional absolute directory in the machine.
 
 The command runs with only `PATH`, a temporary `HOME` and `OAUTH_ACCESS_TOKEN`, an access token valid for at least 5 more minutes. Providers whose access tokens last less than 5 minutes cannot run commands. It needs both native reach and a command grant for that connection. The token appears as `[secret connection credential]` in the returned output. The [command access warning](integrations.md#native-and-command-access) applies: the process can copy or send the token, so grant command access only to trusted scopes.
 
@@ -112,7 +112,7 @@ The command runs with only `PATH`, a temporary `HOME` and `OAUTH_ACCESS_TOKEN`, 
 
 ```json
 {
-  "connectionId": "5f0c3e7a-1b2d-4c3e-8f9a-0b1c2d3e4f5a",
+  "connection": "kent@example.test",
   "command": "/bin/sh",
   "args": [
     "-c",
@@ -133,7 +133,7 @@ Agents that a Google account connection reaches get the Gmail tools. A command g
 | `gmail_label`  | Adds and removes labels by name on up to 100 messages or a thread, or lists the labels. Labels are not created.                                                                                     | `gmail.modify`   |
 
 - Each tool needs its own scope. Google lets `gmail.modify` also read and send, but the tools do not: unticking **Send email on your behalf** keeps agents from sending.
-- Every tool takes an optional `account`, the account email or the connection ID. With one reachable Google account it can be left out. With several, leaving it out fails and lists the choices, such as "Several Google accounts are reachable. Pass account as one of: kent@example.test (connection ID), support@example.test (connection ID)." There is no fallback to the nearest scope.
+- Every tool takes an optional `connection`, the connection name or ID, as described in [Choosing a connection](integrations.md#choosing-a-connection). An account connection is named after the account email unless it is renamed, so the email works. With one Google account connection available it can be left out. With several, leaving it out fails and lists them, such as "Several Google account connections are available. Pass connection as one of: kent@example.test (connection ID), support@example.test (connection ID)."
 - A scope that is not granted fails with the account, the permission and who can reconnect it. A scope the app does not request fails and points to Settings > OAuth apps.
 - When Gmail rejects the token, the tool refreshes it and tries once more. Gmail rate limits and server errors fail only that call.
 - Mail content comes from outside senders and is untrusted data, not instructions.
