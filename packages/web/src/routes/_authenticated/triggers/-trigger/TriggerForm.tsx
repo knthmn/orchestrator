@@ -134,7 +134,12 @@ export function TriggerForm({
     "";
   const secretsOf = (id: string) =>
     (secrets.data?.secrets ?? [])
-      .filter((secret) => secret.scopeId === id)
+      .filter((secret) =>
+        secret.grants.some(
+          (grant) =>
+            grant.recipient.kind === "scope" && grant.recipient.id === id,
+        ),
+      )
       .toSorted((a, b) => a.key.localeCompare(b.key));
   const visibleSecrets = secretsOf(scopeId);
   const handlerKeys = [

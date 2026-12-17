@@ -40,7 +40,12 @@ export function ScopeResources({
     orpc.scopes.ownedObjects.queryOptions({ input: { scopeId: scope.id } }),
   );
   const ownSecrets =
-    secrets.data?.secrets.filter((item) => item.scopeId === scope.id) ?? [];
+    secrets.data?.secrets.filter((item) =>
+      item.grants.some(
+        (grant) =>
+          grant.recipient.kind === "scope" && grant.recipient.id === scope.id,
+      ),
+    ) ?? [];
   const ownSkillCount =
     skills.data?.skills.filter((item) => item.scope.id === scope.id).length ??
     0;

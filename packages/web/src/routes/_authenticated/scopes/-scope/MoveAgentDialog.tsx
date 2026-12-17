@@ -1,5 +1,6 @@
 import { Trans, useLingui } from "@lingui/react/macro";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { useId, useState } from "react";
 
 import { ErrorState, SkeletonRows } from "@/components/page/ListStates";
@@ -16,6 +17,7 @@ import { Field, FieldError, FieldLabel } from "@/components/ui/field";
 import { ScopePicker } from "@/components/ui/scope-picker";
 import type { AgentDto } from "@/definitions/agent.defn";
 import type { ScopeDto } from "@/definitions/scope.defn";
+import type { SecretDto } from "@/definitions/secret.defn";
 import { orpc } from "@/lib/orpc";
 
 export function MoveAgentDialog({
@@ -37,9 +39,36 @@ export function MoveAgentDialog({
   const secrets = useQuery(orpc.secrets.list.queryOptions());
   const triggers = useQuery(orpc.triggers.list.queryOptions());
   const integrations = useQuery(orpc.integrations.list.queryOptions());
-  const lostSecrets = (secrets.data?.secrets ?? []).filter((secret) =>
-    secret.agentIds.includes(agent.id),
+  const secretList = secrets.data?.secrets ?? [];
+  const keptSecrets = secretList.filter((secret) =>
+    secret.grants.some(
+      (grant) =>
+        grant.recipient.kind === "agent" && grant.recipient.id === agent.id,
+    ),
   );
+  const scopeSecrets = (id: string | null) =>
+    secretList.filter((secret) =>
+      secret.grants.some(
+        (grant) =>
+          grant.recipient.kind === "scope" && grant.recipient.id === id,
+      ),
+    );
+  const lostSecrets =
+    scopeId === null
+      ? []
+      : scopeSecrets(agent.scopeId).filter(
+          (secret) =>
+            !keptSecrets.includes(secret) &&
+            !scopeSecrets(scopeId).includes(secret),
+        );
+  const gainedSecrets =
+    scopeId === null
+      ? []
+      : scopeSecrets(scopeId).filter(
+          (secret) =>
+            !keptSecrets.includes(secret) &&
+            !scopeSecrets(agent.scopeId).includes(secret),
+        );
   const lostTriggers = (triggers.data?.triggers ?? []).filter((trigger) =>
     trigger.targets.some((target) => target.agentId === agent.id),
   );
@@ -155,6 +184,7 @@ export function MoveAgentDialog({
               />
             ) : scopeId === null ? null : (
               <>
+                <SecretChanges kept={keptSecrets} gained={gainedSecrets} />
                 <p>
                   <Trans>The move removes:</Trans>
                 </p>
@@ -175,7 +205,9 @@ export function MoveAgentDialog({
                     </li>
                   ) : null}
                   {lostSecrets.map(({ id, key }) => (
-                    <li key={id}>{t`Grant of the secret ${key}`}</li>
+                    <li
+                      key={id}
+                    >{t`Use of the secret ${key}, granted to the old scope`}</li>
                   ))}
                   {lostTriggers.map(({ id, name, targets }) => (
                     <li key={id}>
@@ -227,5 +259,50 @@ export function MoveAgentDialog({
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  );
+}
+
+function SecretChanges({
+  kept,
+  gained,
+}: {
+  kept: SecretDto[];
+  gained: SecretDto[];
+}) {
+  if (kept.length === 0 && gained.length === 0) return null;
+  return (
+    <div className="mb-3 space-y-1">
+      {kept.length === 0 ? null : (
+        <p>
+          <Trans>Keeps the secrets granted to the agent:</Trans>{" "}
+          <SecretLinks secrets={kept} />
+        </p>
+      )}
+      {gained.length === 0 ? null : (
+        <p>
+          <Trans>Gains the secrets granted to the new scope:</Trans>{" "}
+          <SecretLinks secrets={gained} />
+        </p>
+      )}
+    </div>
+  );
+}
+
+function SecretLinks({ secrets }: { secrets: SecretDto[] }) {
+  return (
+    <>
+      {secrets.map((secret, index) => (
+        <span key={secret.id}>
+          {index === 0 ? null : ", "}
+          <Link
+            to="/settings/secrets/$secretId"
+            params={{ secretId: secret.id }}
+            className="font-mono text-xs underline underline-offset-4"
+          >
+            {secret.key}
+          </Link>
+        </span>
+      ))}
+    </>
   );
 }

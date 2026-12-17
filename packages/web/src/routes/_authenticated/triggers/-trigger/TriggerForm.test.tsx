@@ -60,12 +60,19 @@ const scopes: ScopeDto[] = [
 function secret(id: string, key: string, scopeId: string): SecretDto {
   return {
     id,
-    scopeId,
     key,
     description: "",
+    declaredBy: null,
     valueSetAt: null,
-    agentIds: [],
-    grants: [],
+    grants: [
+      {
+        id: `${id}-grant`,
+        recipient: { kind: "scope", id: scopeId, name: scopeId },
+        agentCount: null,
+        grantedBy: null,
+        grantedAt: new Date(0),
+      },
+    ],
     triggerNames: [],
     createdAt: new Date(0),
   };

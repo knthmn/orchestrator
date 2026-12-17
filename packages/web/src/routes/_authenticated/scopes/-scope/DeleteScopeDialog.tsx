@@ -1,4 +1,4 @@
-import { Trans, useLingui } from "@lingui/react/macro";
+import { Plural, Trans, useLingui } from "@lingui/react/macro";
 import { isDefinedError } from "@orpc/client";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
@@ -76,20 +76,6 @@ export function DeleteScopeDialog({
       ),
     },
     {
-      label: t`Secrets`,
-      count: counts?.secrets ?? 0,
-      link: (count, onClick) => (
-        <Link
-          to="/settings/secrets"
-          search={{ scope: slug }}
-          className={countClass}
-          onClick={onClick}
-        >
-          {count}
-        </Link>
-      ),
-    },
-    {
       label: t`Skills`,
       count: counts?.skills ?? 0,
       link: (count, onClick) => (
@@ -133,6 +119,7 @@ export function DeleteScopeDialog({
     },
   ];
   const blockers = candidates.filter((item) => item.count > 0);
+  const secretGrants = counts?.secrets ?? 0;
   const known =
     counts !== undefined && !contents.isFetching && !contents.isError;
   const blocked = blockers.length > 0;
@@ -154,6 +141,12 @@ export function DeleteScopeDialog({
               <Trans>
                 Only an empty scope can be deleted. Move or delete these first:
               </Trans>
+            ) : known && secretGrants > 0 ? (
+              <Plural
+                value={secretGrants}
+                one="The scope is empty. Deleting it also removes # secret grant to it, and cannot be undone."
+                other="The scope is empty. Deleting it also removes # secret grants to it, and cannot be undone."
+              />
             ) : known ? (
               <Trans>The scope is empty. Deleting it cannot be undone.</Trans>
             ) : null}
@@ -197,8 +190,8 @@ export function DeleteScopeDialog({
             message={
               notEmpty ? (
                 <Trans>
-                  The scope is not empty. Move its agents, secrets and skills,
-                  and delete its triggers and integrations first.
+                  The scope is not empty. Move its agents and skills, and delete
+                  its triggers and integrations first.
                 </Trans>
               ) : (
                 <Trans>The scope could not be deleted.</Trans>

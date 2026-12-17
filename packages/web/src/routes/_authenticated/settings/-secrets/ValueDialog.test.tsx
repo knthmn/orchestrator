@@ -23,11 +23,10 @@ const { ValueDialog } = await import("./ValueDialog");
 
 const secret: SecretDto = {
   id: "00000000-0000-4000-8000-000000000001",
-  scopeId: "00000000-0000-4000-8000-0000000000aa",
   key: "github",
   description: "GitHub token",
   valueSetAt: null,
-  agentIds: [],
+  declaredBy: null,
   grants: [],
   triggerNames: [],
   createdAt: new Date(),

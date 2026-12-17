@@ -99,13 +99,25 @@ describe("DeleteScopeDialog", () => {
       "Agents, archived ones included",
     );
     expect(agents.parentElement).toHaveTextContent("2");
-    expect(within(dialog).getByText("Secrets").parentElement).toHaveTextContent(
-      "1",
-    );
+    expect(within(dialog).queryByText("Secrets")).toBeNull();
     expect(within(dialog).queryByText("Skills")).toBeNull();
     expect(
       within(dialog).getByRole("button", { name: "Delete scope" }),
     ).toBeDisabled();
+  });
+
+  it("allows deleting a scope that only has secret grants and says they go", async () => {
+    fake.client.scopes.contents.mockResolvedValue({
+      scopes: [contents({ secrets: 2 })],
+    });
+    renderDialog();
+
+    expect(
+      await screen.findByText(
+        "The scope is empty. Deleting it also removes 2 secret grants to it, and cannot be undone.",
+      ),
+    ).toBeVisible();
+    expect(screen.getByRole("button", { name: "Delete scope" })).toBeEnabled();
   });
 
   it("keeps Delete disabled and claims nothing when the contents fail to load", async () => {

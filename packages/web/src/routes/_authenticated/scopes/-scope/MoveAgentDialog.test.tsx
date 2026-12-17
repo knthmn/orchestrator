@@ -30,6 +30,12 @@ vi.mock("@/lib/orpc", () => ({
   orpc: createTanstackQueryUtils(fake.client as never),
 }));
 
+vi.mock("@tanstack/react-router", () => ({
+  Link: ({ children }: { children: ReactNode }) => (
+    <a href="/settings/secrets">{children}</a>
+  ),
+}));
+
 mockElementSize();
 
 const { MoveAgentDialog } = await import("./MoveAgentDialog");
@@ -68,15 +74,23 @@ const wes: AgentDto = {
   createdAt: new Date(0),
 };
 
-function secret(key: string, agentIds: string[]): SecretDto {
+function secret(
+  key: string,
+  recipients: { kind: "agent" | "scope"; id: string }[],
+): SecretDto {
   return {
     id: `00000000-0000-4000-8000-${key.padStart(12, "0")}`,
-    scopeId: WEB_ID,
     key,
     description: "",
+    declaredBy: null,
     valueSetAt: null,
-    agentIds,
-    grants: [],
+    grants: recipients.map((recipient, index) => ({
+      id: `${key}-${String(index)}`,
+      recipient: { ...recipient, name: recipient.id },
+      agentCount: null,
+      grantedBy: null,
+      grantedAt: new Date(0),
+    })),
     triggerNames: [],
     createdAt: new Date(0),
   };
@@ -117,10 +131,15 @@ describe("MoveAgentDialog", () => {
     expect(fake.client.agents.move).not.toHaveBeenCalled();
   });
 
-  it("lists the grants, roles and ownership the move removes and the connections it moves", async () => {
+  it("lists the secret access, roles and ownership the move changes and the connections it moves", async () => {
     const user = userEvent.setup();
     fake.client.secrets.list.mockResolvedValue({
-      secrets: [secret("000a", []), secret("000b", [wes.id])],
+      secrets: [
+        secret("000a", []),
+        secret("000b", [{ kind: "scope", id: WEB_ID }]),
+        secret("000c", [{ kind: "agent", id: wes.id }]),
+        secret("000d", [{ kind: "scope", id: API_ID }]),
+      ],
     });
     const target = {
       agentId: wes.id,
@@ -178,8 +197,14 @@ describe("MoveAgentDialog", () => {
     await screen.findByRole("option", { name: "Api" });
     expect(screen.queryByRole("option", { name: "Web" })).toBeNull();
     await user.click(screen.getByRole("option", { name: "Api" }));
-    expect(await screen.findByText("Grant of the secret 000b")).toBeVisible();
-    expect(screen.queryByText("Grant of the secret 000a")).toBeNull();
+    expect(
+      await screen.findByText(
+        "Use of the secret 000b, granted to the old scope",
+      ),
+    ).toBeVisible();
+    expect(screen.queryByText(/secret 000a/)).toBeNull();
+    expect(screen.getByRole("link", { name: "000c" })).toBeVisible();
+    expect(screen.getByRole("link", { name: "000d" })).toBeVisible();
     expect(
       screen.getByText("Target of the trigger web-check, which is then paused"),
     ).toBeVisible();
