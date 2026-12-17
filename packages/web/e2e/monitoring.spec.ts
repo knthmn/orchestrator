@@ -12,6 +12,20 @@ test("keeps Monitoring filters after reload", async ({ page }) => {
   await expect(
     page.getByRole("heading", { name: "Monitoring", exact: true }),
   ).toBeVisible();
+  await expect(page).toHaveURL(/\/monitoring\/system/);
+  const sections = page.getByRole("navigation", {
+    name: "Monitoring sections",
+  });
+  await expect(sections.getByRole("link", { name: "System" })).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
+  await sections.getByRole("link", { name: "Agents" }).click();
+  await expect(page).toHaveURL(/\/monitoring\/agents/);
+  await expect(sections.getByRole("link", { name: "Agents" })).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
   await page.getByRole("button", { name: "Range: 24 hours" }).click();
   await page.getByRole("button", { name: "7 days", exact: true }).click();
   await chooseOption(page, page.getByLabel(/^Group by:/), "Model");
@@ -26,8 +40,23 @@ test("keeps Monitoring filters after reload", async ({ page }) => {
     page.getByText("Machines are not grouped by model."),
   ).toBeVisible();
   await expect(
-    page.getByRole("heading", { name: "Output tokens per minute" }),
+    page.getByRole("heading", { name: "Output tokens per hour" }),
   ).toBeVisible();
+  expect(summarizeViolations(await scanForA11yViolations(page))).toEqual([]);
+  await sections.getByRole("link", { name: "System" }).click();
+  await expect(page).toHaveURL(/\/monitoring\/system$/);
+  await expect(page.getByLabel(/^Group by:/)).toHaveCount(0);
+  await sections.getByRole("link", { name: "Agents" }).click();
+  await expect(page.getByLabel(/^Group by:/)).toContainText("Model");
+  await page.goto("/monitoring?group=scope&range=1h");
+  await expect(page).toHaveURL(/\/monitoring\/agents\?/);
+  await expect(page.getByLabel(/^Group by:/)).toContainText("Scope");
+  await page.goto("/monitoring?range=7d");
+  await expect(page).toHaveURL(/\/monitoring\/system\?range=7d$/);
+  await expect(sections.getByRole("link", { name: "System" })).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
   expect(summarizeViolations(await scanForA11yViolations(page))).toEqual([]);
 });
 

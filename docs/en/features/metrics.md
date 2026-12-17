@@ -5,7 +5,7 @@ description: "Recorded machine and token metrics, retention, missing data and re
 
 # Metrics history
 
-The server records machine, model-result and plan quota metrics in PostgreSQL. Collection does not start agent machines. [Monitoring](monitoring.md) graphs this history.
+The server records machine, model-result and plan quota metrics in PostgreSQL. Collection does not start agent machines. [Monitoring](monitoring.md) graphs the machine and model-result history; plan quota history is in **Settings > Model providers**.
 
 ## Measurements
 

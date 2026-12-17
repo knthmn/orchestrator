@@ -9,6 +9,7 @@ import {
   YAxis,
 } from "recharts";
 
+import { isolatedDot } from "@/components/monitoring/isolatedDot";
 import { InlineError, SkeletonRows } from "@/components/page/ListStates";
 import { ChartContainer, ChartTooltip } from "@/components/ui/chart";
 import type {
@@ -136,7 +137,14 @@ function HistoryPlot({ data }: { data: QuotaHistoryDto }) {
                 name={usedLabel}
                 stroke="var(--foreground)"
                 strokeWidth={data.known ? 2 : 0}
-                dot={{ r: 2.5, fill: "var(--foreground)" }}
+                dot={
+                  data.known
+                    ? isolatedDot(
+                        points.map((p) => p.used),
+                        "var(--foreground)",
+                      )
+                    : { r: 2.5, fill: "var(--foreground)" }
+                }
                 isAnimationActive={false}
               />
             </ComposedChart>

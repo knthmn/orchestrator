@@ -101,8 +101,8 @@ function Fact({
               </Popover.Title>
               <MetricGraph data={read.data} agent />
               <Link
-                to="/monitoring"
-                search={{ range: "1h", group: "all", agent: [agentId] }}
+                to="/monitoring/agents"
+                search={{ range: "1h", agent: [agentId] }}
                 className="text-sm underline"
               >
                 <Trans>Open agent in Monitoring</Trans>
