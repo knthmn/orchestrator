@@ -7,6 +7,7 @@ import {
   KeySquareIcon,
   BoxesIcon,
   PlugIcon,
+  ShieldIcon,
 } from "lucide-react";
 import { useState } from "react";
 
@@ -182,6 +183,21 @@ export function SettingsSections() {
             className="flex min-h-11 flex-col gap-1 rounded-md px-3 py-2 text-sm font-medium hover:bg-subtle"
           >
             <Trans>Tags</Trans>
+          </Link>
+        </li>
+        <li>
+          <Link
+            onClick={() => {
+              setOpen(false);
+            }}
+            to="/settings/administration"
+            activeProps={{ className: "bg-accent" }}
+            className="flex min-h-11 flex-col justify-center gap-1 rounded-md px-3 py-2 text-sm font-medium hover:bg-subtle"
+          >
+            <span className="inline-flex items-center gap-2">
+              <ShieldIcon aria-hidden className="size-4" />
+              <Trans>Administration</Trans>
+            </span>
           </Link>
         </li>
       </ul>
