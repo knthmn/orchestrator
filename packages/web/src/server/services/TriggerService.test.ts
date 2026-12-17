@@ -69,6 +69,18 @@ describe("TriggerService", () => {
     });
   }
 
+  const kent = { kind: "person", id: "user-1", name: "Kent" } as const;
+
+  async function grantToScope(secretId: string, scopeId: string) {
+    (
+      await getContainer().cradle.secrets.grant(
+        secretId,
+        [{ kind: "scope", id: scopeId }],
+        kent,
+      )
+    )._unsafeUnwrap();
+  }
+
   function scheduler(triggers: TriggerService) {
     return new TriggerScheduler({
       triggers,
@@ -949,14 +961,10 @@ describe("TriggerService", () => {
       const dev = await newAgent("dev");
       const ops = await newAgent("ops");
       const secret = (
-        await secrets.create({
-          scopeId,
-          key: "notion",
-          description: "",
-          agentIds: [],
-        })
+        await secrets.create({ key: "notion", description: "" })
       )._unsafeUnwrap();
       await secrets.setValue(secret.id, "ntn_secret_value");
+      await grantToScope(secret.id, scopeId);
       triggers.fetch = vi.fn(() =>
         Promise.resolve(new Response(JSON.stringify({ n: 2 }))),
       );
@@ -1008,9 +1016,10 @@ describe("TriggerService", () => {
         ["other", "other-secret-value"],
       ] as const) {
         const secret = (
-          await secrets.create({ scopeId, key, description: "", agentIds: [] })
+          await secrets.create({ key, description: "" })
         )._unsafeUnwrap();
         await secrets.setValue(secret.id, value);
+        if (key === "granted") await grantToScope(secret.id, scopeId);
       }
       const created = (
         await triggers.create(
@@ -1180,49 +1189,7 @@ describe("TriggerService", () => {
   });
 
   describe("scopes", () => {
-    it("requires an existing webhook signing key in the trigger scope", async () => {
-      const { secrets } = getContainer().cradle;
-      const triggers = service();
-      const team = await newScope("Team");
-      const dev = await newAgent("Dev", false, team.id);
-      const key = "signing";
-      const config = input({
-        scopeId: team.id,
-        kind: "webhook",
-        schedule: null,
-        webhook: {
-          purpose: "",
-          maxBodyBytes: 1024,
-          maxRequestsPerHour: 10,
-          signingSecret: { type: "existing", key },
-        },
-        targetIds: [dev.id],
-        message: null,
-        handler: "function handle(){return {messages:[]};}",
-      });
-      const createKey = async (id: string) =>
-        (
-          await secrets.create({
-            scopeId: id,
-            key,
-            description: "",
-            agentIds: [],
-          })
-        )._unsafeUnwrap();
-      await createKey(scopeId);
-      expect((await triggers.create(config, user))._unsafeUnwrapErr()).toEqual({
-        type: "SECRET_NOT_FOUND",
-        data: { key },
-      });
-      const local = await createKey(team.id);
-      await secrets.setValue(local.id, "local-signing-value");
-      const hook = (await triggers.create(config, user))._unsafeUnwrap();
-      expect((await secrets.resolveForTrigger(hook.id)).signingSecret).toBe(
-        "local-signing-value",
-      );
-    });
-
-    it("targets only agents in its scope and uses the local secrets", async () => {
+    it("uses only secrets granted to the trigger's scope and keeps the signing secret bound", async () => {
       const { secrets } = getContainer().cradle;
       const triggers = service();
       const web = await newScope("Web");
@@ -1230,28 +1197,14 @@ describe("TriggerService", () => {
       const webDev = await newAgent("web-dev", false, web.id);
       const apiDev = await newAgent("api-dev", false, api.id);
       const now = at("2026-01-01T00:00:00Z");
-      const outer = (
-        await secrets.create({
-          scopeId,
-          key: "github",
-          description: "",
-          agentIds: [],
-        })
+      const github = (
+        await secrets.create({ key: "github", description: "" })
       )._unsafeUnwrap();
-      const inner = (
-        await secrets.create({
-          scopeId: web.id,
-          key: "github",
-          description: "",
-          agentIds: [],
-        })
+      await grantToScope(github.id, web.id);
+      const npm = (
+        await secrets.create({ key: "npm", description: "" })
       )._unsafeUnwrap();
-      await secrets.create({
-        scopeId: api.id,
-        key: "npm",
-        description: "",
-        agentIds: [],
-      });
+      await grantToScope(npm.id, api.id);
 
       expect(
         (
@@ -1276,7 +1229,7 @@ describe("TriggerService", () => {
             { now },
           )
         )._unsafeUnwrapErr(),
-      ).toEqual({ type: "SECRET_NOT_FOUND", data: { key: "npm" } });
+      ).toEqual({ type: "SECRET_NOT_GRANTED", data: { key: "npm" } });
 
       const created = (
         await triggers.create(
@@ -1299,30 +1252,28 @@ describe("TriggerService", () => {
           { now },
         )
       )._unsafeUnwrap();
-      expect(created.scopeId).toBe(web.id);
       expect(created.webhook?.signingSecretSet).toBe(true);
-      expect((await secrets.find(web.id, "webhook-daily")).isOk()).toBe(true);
-      const granted = (await secrets.get(inner.id))._unsafeUnwrap();
-      expect(granted.triggerNames).toEqual(["daily"]);
+      const signing = (await secrets.find("webhook-daily"))._unsafeUnwrap();
+      expect(signing.grants).toEqual([]);
+      expect(signing.triggerNames).toEqual(["daily"]);
       expect(
-        (await secrets.get(outer.id))._unsafeUnwrap().triggerNames,
-      ).toEqual([]);
+        (await secrets.get(github.id))._unsafeUnwrap().triggerNames,
+      ).toEqual(["daily"]);
+      expect(
+        (await secrets.resolveForTrigger(created.id)).signingSecret,
+      ).toBeTypeOf("string");
     });
 
-    it("does not give the next handler run a secret whose grant was removed", async () => {
+    it("does not give the next handler run a secret whose grant was revoked", async () => {
       const { secrets } = getContainer().cradle;
       const triggers = service();
       const web = await newScope("Web");
       const dev = await newAgent("dev", false, web.id);
       const token = (
-        await secrets.create({
-          scopeId: web.id,
-          key: "token",
-          description: "",
-          agentIds: [],
-        })
+        await secrets.create({ key: "token", description: "" })
       )._unsafeUnwrap();
       await secrets.setValue(token.id, "token-secret-value");
+      await grantToScope(token.id, web.id);
       const created = (
         await triggers.create(
           input({
@@ -1341,13 +1292,11 @@ describe("TriggerService", () => {
       await scheduler(triggers).tick(at("2026-01-01T09:00:10Z"));
       expect(fake.sent.at(-1)?.content).toContain("has:true");
 
-      const other = await newScope("Other");
-      (await secrets.move(token.id, other.id))._unsafeUnwrap();
+      (
+        await secrets.revoke(token.id, { kind: "scope", id: web.id }, kent)
+      )._unsafeUnwrap();
       await scheduler(triggers).tick(at("2026-01-02T09:00:10Z"));
       expect(fake.sent.at(-1)?.content).toContain("has:false");
-      expect(
-        (await triggers.get(created.id))._unsafeUnwrap().secretKeys,
-      ).toEqual([]);
     });
   });
 });

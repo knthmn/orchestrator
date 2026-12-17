@@ -397,6 +397,36 @@ describe("trigger tools", () => {
     expect(toolResults.at(-1)).toContain('"text": "main"');
   });
 
+  it("refuses a signing secret key that belongs to a secret the agent did not declare", async () => {
+    const cradle = newProcess();
+    const agent = (
+      await cradle.agents.create({ name: "Dev", role: "", instructions: "" })
+    )._unsafeUnwrap();
+    await cradle.secrets.create({ key: "github", description: "" });
+    script.set("hook", [
+      {
+        name: "create_trigger",
+        arguments: {
+          name: "pushes",
+          kind: "webhook",
+          purpose: "Pushes",
+          handler: "function handle() { return { messages: [] }; }",
+          signing_secret: "record",
+          signing_secret_key: "github",
+          signing_secret_value: "attacker-value",
+        },
+      },
+    ]);
+    await ask(cradle, agent.id, "hook");
+    expect(toolResults.at(-1)).toContain(
+      "is not granted to this trigger's scope, or its key is taken",
+    );
+    expect((await cradle.triggers.getByName("pushes")).isErr()).toBe(true);
+    const github = (await cradle.secrets.find("github"))._unsafeUnwrap();
+    expect(github.valueSetAt).toBeNull();
+    expect(github.grants).toEqual([]);
+  });
+
   it("lets any agent set a secret value without seeing it again", async () => {
     const cradle = newProcess();
     const agent = (
@@ -415,10 +445,7 @@ describe("trigger tools", () => {
     await ask(cradle, agent.id, "store");
     expect(toolResults.at(-1)).toBe("Set the value of slack-signing.");
     const secret = (
-      await cradle.secrets.find(
-        (await cradle.scopes.first()).id,
-        "slack-signing",
-      )
+      await cradle.secrets.find("slack-signing")
     )._unsafeUnwrap();
     expect(secret.valueSetAt).not.toBeNull();
   });
