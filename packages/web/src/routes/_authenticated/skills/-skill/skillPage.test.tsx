@@ -76,6 +76,8 @@ const skill: SkillDto = {
   problems: [],
   updatedAt: new Date(0),
   updatedBy: { type: "agent", id: "a", name: "Web Dev" },
+  publishedAt: null,
+  usedBy: [],
   files: [
     {
       path: "SKILL.md",

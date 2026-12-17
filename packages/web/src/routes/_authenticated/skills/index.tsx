@@ -2,6 +2,7 @@ import { Trans, useLingui } from "@lingui/react/macro";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
+import * as z from "zod";
 
 import { TableFooter } from "@/components/page/DataTable";
 import {
@@ -25,7 +26,6 @@ import { SearchableSelect } from "@/components/ui/searchable-select";
 import {
   SKILLS_GUEST_PATH,
   type UnsavedSkillDto,
-  type SkillSummaryDto,
 } from "@/definitions/skill.defn";
 import { orpc } from "@/lib/orpc";
 import {
@@ -36,14 +36,20 @@ import {
 } from "@/lib/scopes";
 
 import { CreateSkillDialog } from "./-skill/CreateSkillDialog";
+import { FilterToggle } from "./-skill/FilterToggle";
 import { ScopeGroups } from "./-skill/ScopeGroups";
-import { filterSkills } from "./-skill/skillList";
+import {
+  filterSkills,
+  type SkillEntry,
+  skillEntries,
+} from "./-skill/skillList";
 import { useSkillProblemText } from "./-skill/useSkillProblemText";
 
 export const Route = createFileRoute("/_authenticated/skills/")({
   component: SkillsPage,
   validateSearch: listSearchSchema(["name", "updated"]).extend({
     scope: scopeFilterSearch,
+    global: z.literal(true).optional().catch(undefined),
   }),
 });
 
@@ -58,8 +64,13 @@ function SkillsPage() {
   const scopeIds = scopeIdsForSlugs(scopes ?? [], search.scope ?? []);
   const allSkills = list.data?.skills ?? [];
   const ids = scopeFilterIds(scopes ?? [], search.scope);
-  const skills = filterSkills(allSkills, ids, search.q ?? "");
-  const unsaved = (list.data?.unsaved ?? []).filter(
+  const globalOnly = search.global === true;
+  const skills = filterSkills(
+    skillEntries(allSkills, { globalOnly }),
+    ids,
+    search.q ?? "",
+  );
+  const unsaved = (globalOnly ? [] : (list.data?.unsaved ?? [])).filter(
     (folder) =>
       (folder.scope === null
         ? ids === undefined
@@ -70,23 +81,28 @@ function SkillsPage() {
   );
   const stable = useStableOrder({
     rows: skills,
-    getId: (skill: SkillSummaryDto) => skill.id,
+    getId: (entry: SkillEntry) => entry.key,
     sort: (rows) =>
       rows.toSorted((a, b) => {
         const order =
           search.sort === "updated"
-            ? b.updatedAt.getTime() - a.updatedAt.getTime()
-            : a.name.localeCompare(b.name);
-        return order || a.id.localeCompare(b.id);
+            ? b.skill.updatedAt.getTime() - a.skill.updatedAt.getTime()
+            : a.skill.name.localeCompare(b.skill.name);
+        return order || a.key.localeCompare(b.key);
       }),
-    orderKey: JSON.stringify([search.q, search.scope, search.sort]),
+    orderKey: JSON.stringify([
+      search.q,
+      search.scope,
+      search.sort,
+      search.global,
+    ]),
   });
   const page = clampPage(search.page, skills.length, 30);
   const visible = stable.rows.slice((page - 1) * 30, page * 30);
   const setSearch = (update: Partial<typeof search>, replace = false) => {
     void navigate({ to: "/skills", search: { ...search, ...update }, replace });
   };
-  const filtered = ids !== undefined || Boolean(search.q);
+  const filtered = ids !== undefined || Boolean(search.q) || globalOnly;
 
   return (
     <Page>
@@ -113,17 +129,14 @@ function SkillsPage() {
             setSearch({ q: q || undefined, page: undefined }, true);
           }}
         />
-        <MultiScopePicker
-          scopes={scopes ?? []}
-          value={scopeIds}
-          onValueChange={(next) => {
-            const slugs = scopeSlugList(scopes ?? [], next);
-            setSearch({
-              scope: slugs.length === 0 ? undefined : slugs,
-              page: undefined,
-            });
+        <FilterToggle
+          pressed={globalOnly}
+          onPressedChange={(pressed) => {
+            setSearch({ global: pressed ? true : undefined, page: undefined });
           }}
-        />
+        >
+          <Trans>Global</Trans>
+        </FilterToggle>
         <SearchableSelect<"name" | "updated">
           variant="filter"
           search={false}
@@ -136,6 +149,17 @@ function SkillsPage() {
           ]}
           onValueChange={(sort) => {
             setSearch({ sort, page: undefined });
+          }}
+        />
+        <MultiScopePicker
+          scopes={scopes ?? []}
+          value={scopeIds}
+          onValueChange={(next) => {
+            const slugs = scopeSlugList(scopes ?? [], next);
+            setSearch({
+              scope: slugs.length === 0 ? undefined : slugs,
+              page: undefined,
+            });
           }}
         />
       </ListToolbar>
@@ -174,7 +198,7 @@ function SkillsPage() {
           }
           description={
             filtered ? (
-              <Trans>Change the search or scope filter.</Trans>
+              <Trans>Change the search or filters.</Trans>
             ) : (
               <Trans>Create a skill to share a procedure with agents.</Trans>
             )
@@ -194,7 +218,7 @@ function SkillsPage() {
         />
       ) : (
         <>
-          <ScopeGroups skills={visible} scopes={scopes} />
+          <ScopeGroups entries={visible} scopes={scopes} />
           {skills.length === 0 ? null : (
             <TableFooter
               page={page}
