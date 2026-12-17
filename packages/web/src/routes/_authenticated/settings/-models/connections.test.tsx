@@ -51,6 +51,17 @@ vi.mock("@/components/ui/chart", async (importOriginal) => {
     }) => cloneElement(children, { width: 400, height: 160 }),
   };
 });
+vi.mock("@tanstack/react-router", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@tanstack/react-router")>()),
+  Link: ({
+    to,
+    children,
+  }: {
+    to: string;
+    children: import("react").ReactNode;
+  }) => <a href={to}>{children}</a>,
+}));
+
 vi.mock("@/hooks/useIsMobile", () => ({ useIsMobile: () => fake.mobile }));
 
 vi.mock("@/lib/orpc", () => ({
@@ -829,8 +840,11 @@ describe("Model providers page", () => {
     const rows = within(quota).getAllByRole("listitem");
     expect(rows[0]).toHaveTextContent("5-hour");
     expect(rows[0]).toHaveTextContent("23%");
-    expect(rows[0]).toHaveTextContent("Resets in 2h");
-    expect(quota).not.toHaveTextContent("time passed");
+    expect(rows[0]).toHaveTextContent("On pace for 39%, resets in 2h");
+    expect(rows[1]).toHaveTextContent("Runs out in about");
+    expect(
+      screen.getByRole("link", { name: "History in Monitoring" }),
+    ).toHaveAttribute("href", "/monitoring/plans");
     expect(api.quotaHistory).not.toHaveBeenCalled();
     api.quotaHistory.mockResolvedValue({
       start: now - 3600000,

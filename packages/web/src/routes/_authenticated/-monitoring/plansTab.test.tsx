@@ -1,0 +1,130 @@
+import { createTanstackQueryUtils } from "@orpc/tanstack-query";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, within } from "@testing-library/react";
+import type { ReactNode } from "react";
+import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+
+import { ComponentTestingProvider } from "@/components/testUtils";
+import type { MonitoringPlansDto } from "@/definitions/monitoring.defn";
+
+const fake = vi.hoisted(() => ({
+  client: { monitoring: { plans: vi.fn() } },
+}));
+
+vi.mock("@/lib/orpc", () => ({
+  client: fake.client,
+  orpc: createTanstackQueryUtils(fake.client as never),
+}));
+
+vi.mock("@tanstack/react-router", () => ({
+  Link: ({ to, children }: { to: string; children: ReactNode }) => (
+    <a href={to}>{children}</a>
+  ),
+}));
+
+const { PlansTab } = await import("./PlansTab");
+
+const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
+const now = Date.now();
+
+function renderTab() {
+  render(
+    <QueryClientProvider
+      client={
+        new QueryClient({ defaultOptions: { queries: { retry: false } } })
+      }
+    >
+      <ComponentTestingProvider>
+        <PlansTab />
+      </ComponentTestingProvider>
+    </QueryClientProvider>,
+  );
+}
+
+const weeks = (used: number[], ranOut: number[] = []) =>
+  used.map((u, i) => ({
+    start: now - (used.length - i + 1) * 7 * DAY,
+    reset: now - (used.length - i) * 7 * DAY,
+    used: u,
+    ranOutAt: ranOut.includes(i)
+      ? now - (used.length - i) * 7 * DAY - DAY
+      : null,
+  }));
+
+describe("Plans tab", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("groups windows by plan with forecast, typical and highest, and a verdict", async () => {
+    const data: MonitoringPlansDto = {
+      now,
+      plans: [
+        {
+          connectionId: "conn-max000000000",
+          name: "Claude Max",
+          windows: [
+            {
+              id: "7d",
+              durationMs: 7 * DAY,
+              current: {
+                start: now - 5 * DAY,
+                reset: now + 2 * DAY,
+                used: 0.9,
+                at: now - 60_000,
+                earlier: null,
+              },
+              past: weeks([1, 0.6, 1, 0.8], [0, 2]),
+            },
+            {
+              id: "5h",
+              durationMs: 5 * HOUR,
+              current: {
+                start: now - 30 * 60_000,
+                reset: now + 4.5 * HOUR,
+                used: 0.2,
+                at: now - 60_000,
+                earlier: null,
+              },
+              past: [],
+            },
+          ],
+        },
+      ],
+    };
+    fake.client.monitoring.plans.mockResolvedValue(data);
+    renderTab();
+    const group = await screen.findByRole("rowgroup");
+    expect(within(group).getByRole("rowheader")).toHaveTextContent(
+      "Claude Max",
+    );
+    expect(group).toHaveTextContent(
+      "Overused, weekly limits ran out in 2 of the last 4 weeks",
+    );
+    const [, weekly, short] = within(group).getAllByRole("row");
+    expect(weekly).toHaveTextContent("Runs out in about");
+    expect(
+      within(weekly as HTMLElement).getByRole("figure", {
+        name: "Weekly past windows: typical 90%, highest 100%, 2 of 4 ran out",
+      }),
+    ).toBeVisible();
+    expect(
+      within(weekly as HTMLElement).getAllByRole("img", {
+        name: /used, ran out/,
+      }),
+    ).toHaveLength(2);
+    expect(short).toHaveTextContent("Resets in");
+    expect(short).not.toHaveTextContent("On pace");
+    expect(short).toHaveTextContent("No past windows yet");
+  });
+
+  it("points to model providers when no plan reported quota", async () => {
+    fake.client.monitoring.plans.mockResolvedValue({ now, plans: [] });
+    renderTab();
+    expect(await screen.findByText("No plan quota yet")).toBeVisible();
+    expect(
+      screen.getByRole("link", { name: "Open model providers" }),
+    ).toHaveAttribute("href", "/settings/models");
+  });
+});

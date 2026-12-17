@@ -48,6 +48,10 @@ test("keeps Monitoring filters after reload", async ({ page }) => {
   await expect(page.getByLabel(/^Group by:/)).toHaveCount(0);
   await sections.getByRole("link", { name: "Agents" }).click();
   await expect(page.getByLabel(/^Group by:/)).toContainText("Model");
+  await sections.getByRole("link", { name: "Plans" }).click();
+  await expect(page).toHaveURL(/\/monitoring\/plans$/);
+  await expect(page.getByText("No plan quota yet")).toBeVisible();
+  expect(summarizeViolations(await scanForA11yViolations(page))).toEqual([]);
   await page.goto("/monitoring?group=scope&range=1h");
   await expect(page).toHaveURL(/\/monitoring\/agents\?/);
   await expect(page.getByLabel(/^Group by:/)).toContainText("Scope");
