@@ -227,7 +227,7 @@ export class SecretService {
         return ok(id);
       });
       if (result.isErr()) return err(result.error);
-      return this.get(result.value);
+      return await this.get(result.value);
     } catch (error) {
       if (uniqueViolation(error) === "secret_key_index") {
         return this.declare(input);
@@ -277,7 +277,9 @@ export class SecretService {
           .insert(secretGrantTable)
           .values({
             secretId,
-            ...(ref.kind === "agent" ? { agentId: ref.id } : { scopeId: ref.id }),
+            ...(ref.kind === "agent"
+              ? { agentId: ref.id }
+              : { scopeId: ref.id }),
             grantedBy: actor,
           })
           .onConflictDoNothing()
@@ -587,7 +589,10 @@ export class SecretService {
   ): Promise<string | null> {
     if (principal.kind === "scope") return principal.id;
     const [agent] = await tx
-      .select({ scopeId: agentTable.scopeId, archivedAt: agentTable.archivedAt })
+      .select({
+        scopeId: agentTable.scopeId,
+        archivedAt: agentTable.archivedAt,
+      })
       .from(agentTable)
       .where(eq(agentTable.id, principal.id));
     return agent === undefined || agent.archivedAt !== null
@@ -601,8 +606,7 @@ export class SecretService {
     secretId: string,
     knownScopeId?: string,
   ): Promise<boolean> {
-    const scopeId =
-      knownScopeId ?? (await this.#principalScope(tx, principal));
+    const scopeId = knownScopeId ?? (await this.#principalScope(tx, principal));
     if (scopeId === null) return false;
     const [row] = await tx
       .select({ id: secretGrantTable.id })
@@ -671,7 +675,10 @@ export class SecretService {
         name: triggerTable.name,
       })
       .from(secretTriggerTable)
-      .innerJoin(triggerTable, eq(triggerTable.id, secretTriggerTable.triggerId))
+      .innerJoin(
+        triggerTable,
+        eq(triggerTable.id, secretTriggerTable.triggerId),
+      )
       .where(
         and(
           inArray(secretTriggerTable.secretId, ids),

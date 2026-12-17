@@ -199,7 +199,9 @@ export function createSecretsExtensions(
           }),
         ),
         scope: Type.Optional(
-          Type.String({ description: "The scope's slug, for example web-app." }),
+          Type.String({
+            description: "The scope's slug, for example web-app.",
+          }),
         ),
       }),
       replay: "safe",

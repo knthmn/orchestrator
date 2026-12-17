@@ -146,19 +146,9 @@ describe("IntegrationService", () => {
     return cradle;
   }
 
-  async function secret(
-    cradle: Cradle,
-    key: string,
-    value: string,
-    scopeId?: string,
-  ) {
+  async function secret(cradle: Cradle, key: string, value: string) {
     const created = (
-      await cradle.secrets.create({
-        key,
-        description: key,
-        agentIds: [],
-        scopeId: scopeId ?? (await cradle.scopes.first()).id,
-      })
+      await cradle.secrets.create({ key, description: key })
     )._unsafeUnwrap();
     await cradle.secrets.setValue(created.id, value);
     return created;
@@ -789,7 +779,6 @@ describe("IntegrationService", () => {
     expect((await cradle.secrets.list()).map((item) => item.id)).toEqual([
       raw.id,
     ]);
-    (await cradle.secrets.move(raw.id, team.id))._unsafeUnwrap();
     (await cradle.secrets.delete(raw.id))._unsafeUnwrap();
     expect(
       (await cradle.integrations.credential(row))._unsafeUnwrap().token,
@@ -891,8 +880,14 @@ describe("IntegrationService", () => {
   it("records a signing secret sent by the service once", async () => {
     const cradle = newProcess();
     const { root, team, dev } = await setup(cradle);
-    const raw = await secret(cradle, "fake-signing", "raw-signing", team.id);
-    (await cradle.secrets.grant(raw.id, dev.id))._unsafeUnwrap();
+    const raw = await secret(cradle, "fake-signing", "raw-signing");
+    (
+      await cradle.secrets.grant(
+        raw.id,
+        [{ kind: "agent", id: dev.id }],
+        { kind: "person", id: "user-1", name: "Kent" },
+      )
+    )._unsafeUnwrap();
     const integration = (
       await cradle.integrations.create({
         scopeId: root.id,

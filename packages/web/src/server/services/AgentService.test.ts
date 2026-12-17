@@ -475,7 +475,7 @@ describe("AgentService", () => {
         .where(eq(integrationTable.id, shared));
     });
 
-    it("removes the grants and trigger targets a move leaves outside", async () => {
+    it("keeps agent secret grants and removes trigger targets a move leaves outside", async () => {
       const { agents, scopes, secrets, triggers } = newProcess();
       const web = (
         await scopes.create({ name: `Web ${randomUUID()}` }, person)
@@ -489,13 +489,11 @@ describe("AgentService", () => {
       const other = (
         await agents.create({ ...agentInput, name: "Other", scopeId: web.id })
       )._unsafeUnwrap();
-      const local = (
-        await secrets.create({
-          scopeId: web.id,
-          key: `local-${randomUUID()}`,
-          description: "",
-          agentIds: [dev.id],
-        })
+      const shared = (
+        await secrets.create({ key: `shared-${randomUUID()}`, description: "" })
+      )._unsafeUnwrap();
+      (
+        await secrets.grant(shared.id, [{ kind: "agent", id: dev.id }], person)
       )._unsafeUnwrap();
       const trigger = (name: string, targetIds: string[]) =>
         triggers.create(
@@ -525,9 +523,11 @@ describe("AgentService", () => {
 
       (await agents.move(dev.id, api.id))._unsafeUnwrap();
 
-      expect((await secrets.get(local.id))._unsafeUnwrap().agentIds).toEqual(
-        [],
-      );
+      expect(
+        (await secrets.get(shared.id))
+          ._unsafeUnwrap()
+          .grants.map((grant) => grant.recipient.id),
+      ).toEqual([dev.id]);
       const aloneAfter = (await triggers.get(alone.id))._unsafeUnwrap();
       expect(aloneAfter.targets).toEqual([]);
       expect(aloneAfter.pausedAt).not.toBeNull();

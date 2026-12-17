@@ -9,10 +9,7 @@ import {
   SecretSetValueInput,
   SecretUpdateInput,
 } from "@/definitions/secret.defn";
-import {
-  credentialProcedure,
-  personActor,
-} from "@/server/endpoints/procedure";
+import { credentialProcedure, personActor } from "@/server/endpoints/procedure";
 import { unwrapOrThrowORPC } from "@/server/resultUtils";
 
 const secretErrors = {

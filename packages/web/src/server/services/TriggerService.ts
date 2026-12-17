@@ -365,7 +365,8 @@ export class TriggerService {
       scheduleChanged,
       {
         targetsChanged: changes.targetIds !== undefined,
-        signingKey: signingKey.value ?? current.webhook?.signingSecretKey ?? undefined,
+        signingKey:
+          signingKey.value ?? current.webhook?.signingSecretKey ?? undefined,
       },
     );
     if (checked.isErr()) return err(checked.error);
@@ -410,12 +411,7 @@ export class TriggerService {
           await setTargets(tx, id, changes.targetIds);
         }
         if (grantsChanged) {
-          await setGrants(
-            tx,
-            id,
-            checked.value.secretIds,
-            keepKeys,
-          );
+          await setGrants(tx, id, checked.value.secretIds, keepKeys);
         }
       });
     } catch (error) {

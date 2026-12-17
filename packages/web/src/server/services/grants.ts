@@ -66,5 +66,7 @@ export async function logGrant(
     actor: ScopeActor | null;
   },
 ): Promise<void> {
-  await tx.insert(grantEventTable).values({ ...event, level: event.level ?? null });
+  await tx
+    .insert(grantEventTable)
+    .values({ ...event, level: event.level ?? null });
 }
