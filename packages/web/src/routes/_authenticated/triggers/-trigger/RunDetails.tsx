@@ -108,6 +108,10 @@ function LogLine({ entry }: { entry: TriggerLogEntry }) {
   switch (entry.type) {
     case "console":
       return <>{entry.text}</>;
+    case "secret left out": {
+      const key = entry.key;
+      return <Trans>{key} left out: no longer granted</Trans>;
+    }
     case "fetch": {
       const status = entry.status === undefined ? "" : String(entry.status);
       const ms = entry.durationMs;

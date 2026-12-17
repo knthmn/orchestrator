@@ -343,7 +343,7 @@ function RevokeSecretAccess({
         grant.recipient.kind === "scope"
           ? t`Agents in ${name} can no longer use ${key}, unless another grant names them. Copies already made stay.`
           : grant.recipient.kind === "trigger"
-            ? t`The trigger ${name} leaves ${key} out of its next runs.`
+            ? t`The trigger ${name} can no longer read ${key} from its next run on.`
             : t`${name} can no longer use ${key}, unless another grant names it or its scope. Copies already made stay.`
       }
       confirmLabel={t`Revoke access`}

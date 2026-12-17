@@ -21,6 +21,7 @@ const fake = vi.hoisted(() => ({
     secrets: { list: vi.fn() },
     triggers: { list: vi.fn() },
     integrations: { list: vi.fn() },
+    scopes: { ownedObjects: vi.fn() },
   },
 }));
 
@@ -111,6 +112,10 @@ describe("MoveAgentDialog", () => {
     fake.client.secrets.list.mockResolvedValue({ secrets: [] });
     fake.client.triggers.list.mockResolvedValue({ triggers: [] });
     fake.client.integrations.list.mockResolvedValue({ integrations: [] });
+    fake.client.scopes.ownedObjects.mockResolvedValue({
+      objects: [],
+      totals: [],
+    });
     fake.client.agents.move.mockClear();
     renderWithProviders(
       <MoveAgentDialog
@@ -195,6 +200,25 @@ describe("MoveAgentDialog", () => {
         },
       ],
     });
+    fake.client.scopes.ownedObjects.mockResolvedValue({
+      objects: [
+        {
+          integrationId: "i1",
+          kind: "github",
+          objectRef: "acme/web#12",
+          agentId: wes.id,
+          ownedAt: new Date(),
+        },
+        {
+          integrationId: "i1",
+          kind: "github",
+          objectRef: "acme/web#13",
+          agentId: "other",
+          ownedAt: new Date(),
+        },
+      ],
+      totals: [{ integrationId: "i1", total: 2 }],
+    });
     renderWithProviders(
       <MoveAgentDialog
         agent={wes}
@@ -235,6 +259,11 @@ describe("MoveAgentDialog", () => {
     expect(
       screen.getByText(
         "Keeps the integration objects it owns, such as issues and pages.",
+      ),
+    ).toBeVisible();
+    expect(
+      screen.getByText(
+        "Events for objects it owns on this scope's connections go to their fallback agents while it is in another scope: acme/web#12.",
       ),
     ).toBeVisible();
     expect(screen.queryByText("Manager role of the current scope")).toBeNull();

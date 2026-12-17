@@ -21,7 +21,7 @@ Run history shows the result, duration and error; the first failed run opens by 
   - A **person trigger** is one a person creates in the dashboard. It belongs to no one, may wake agents of any scope, and only people change it. Moving a target agent keeps it as a target.
 - Waking an agent gives it no access: its tools still need their own grants.
 - An agent trigger's handler gets the secrets it lists that its agent may use. A person trigger's handler gets the secrets granted to the trigger itself. Only people grant secrets to a trigger, from the trigger form or the secret's Access list; administrators cannot. A trigger grant gives no agent access.
-- Each run checks the secrets again. A secret that is no longer usable is left out and named in the run log, for example `deploy-token left out: no longer granted`. The trigger page marks the keys an agent trigger can no longer use.
+- Each run checks the secrets again. For an agent trigger, a listed secret the agent can no longer use is left out and named in the run log, for example `deploy-token left out: no longer granted`, and the trigger page marks it. A person trigger reads the secrets granted to it, so a revoked grant simply stops giving the secret.
 - A generated or recorded signing secret is bound to its webhook and exempt from this check. When an agent creates it, it is declared by and granted to that agent only; when a person creates it, it has no grants.
 - Deleting a trigger removes its secret grants and logs them in each secret's history. Integration inbound triggers stay attached to their connection.
 

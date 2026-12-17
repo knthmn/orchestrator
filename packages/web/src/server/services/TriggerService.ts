@@ -394,10 +394,16 @@ export class TriggerService {
       current.ownerAgentId === null
         ? []
         : merged.secretKeys.filter(
-            (key) => current.secretKeys.includes(key) && key !== nextSigningKey,
+            (key) =>
+              current.secretKeys.includes(key) &&
+              key !== nextSigningKey &&
+              key !== currentSigningKey,
           );
     merged.secretKeys = merged.secretKeys.filter(
-      (key) => !keepKeys.includes(key) && key !== nextSigningKey,
+      (key) =>
+        !keepKeys.includes(key) &&
+        key !== nextSigningKey &&
+        key !== currentSigningKey,
     );
     const checked = await this.#check(
       current.ownerAgentId,
@@ -1724,28 +1730,20 @@ export class TriggerService {
       const id = integration.eventAgentId;
       return receivers.filter((agent) => agent.id === id);
     };
+    const ownerKeys = await this.deps.secrets.agentKeys(ownerIds);
     const unusable = new Map<string, string[]>();
     for (const row of rows) {
       if (row.ownerAgentId === null) continue;
       const signingKey = webhooks.find(
         (item) => item.webhook.triggerId === row.id,
       )?.webhook.signingSecretKey;
-      const keys: string[] = [];
-      for (const key of grants.get(row.id) ?? []) {
-        if (key === signingKey) continue;
-        const secret = await this.deps.secrets.find(key);
-        if (
-          secret.isErr() ||
-          (
-            await this.deps.secrets.authorize(
-              { kind: "agent", id: row.ownerAgentId },
-              secret.value.id,
-            )
-          ).isErr()
-        )
-          keys.push(key);
-      }
-      unusable.set(row.id, keys);
+      const usable = ownerKeys.get(row.ownerAgentId);
+      unusable.set(
+        row.id,
+        (grants.get(row.id) ?? []).filter(
+          (key) => key !== signingKey && usable?.has(key) !== true,
+        ),
+      );
     }
     return rows.map((row) => ({
       ...row,

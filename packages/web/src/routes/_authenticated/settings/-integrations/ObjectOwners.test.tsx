@@ -140,6 +140,13 @@ describe("ObjectOwners", () => {
     await user.click(
       await screen.findByRole("menuitem", { name: "Remove owner" }),
     );
+    const dialog = await screen.findByRole("alertdialog", {
+      name: "Remove the owner of acme/web-docs?",
+    });
+    expect(fake.client.integrations.removeObject).not.toHaveBeenCalled();
+    await user.click(
+      within(dialog).getByRole("button", { name: "Remove owner" }),
+    );
     await waitFor(() => {
       expect(fake.client.integrations.removeObject).toHaveBeenCalledWith(
         { integrationId: "i1", objectRef: "acme/web-docs" },

@@ -148,6 +148,27 @@ export class SecretService {
     return allowed ? ok(undefined) : err({ type: "NOT_GRANTED" });
   }
 
+  async agentKeys(agentIds: string[]): Promise<Map<string, Set<string>>> {
+    const keys = new Map<string, Set<string>>(
+      agentIds.map((id) => [id, new Set<string>()]),
+    );
+    if (agentIds.length === 0) return keys;
+    const rows = await this.deps.database
+      .select({ agentId: agentTable.id, key: secretTable.key })
+      .from(agentTable)
+      .innerJoin(
+        secretGrantTable,
+        or(
+          eq(secretGrantTable.agentId, agentTable.id),
+          eq(secretGrantTable.scopeId, agentTable.scopeId),
+        ),
+      )
+      .innerJoin(secretTable, eq(secretTable.id, secretGrantTable.secretId))
+      .where(inArray(agentTable.id, agentIds));
+    for (const row of rows) keys.get(row.agentId)?.add(row.key);
+    return keys;
+  }
+
   async get(id: string): Promise<Result<SecretDto, SecretError>> {
     const [row] = await this.deps.database
       .select()
@@ -625,7 +646,7 @@ export class SecretService {
         const leftOut: string[] = [];
         let signingSecret: string | undefined;
         for (const row of [...bound, ...granted]) {
-          if (values.has(row.key) || row.key === signingSecret) continue;
+          if (values.has(row.key) || leftOut.includes(row.key)) continue;
           const signing = row.key === trigger.signingKey;
           const allowed =
             granted.some((grant) => grant.id === row.id) ||

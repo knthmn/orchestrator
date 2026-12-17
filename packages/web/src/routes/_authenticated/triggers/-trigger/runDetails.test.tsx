@@ -40,7 +40,10 @@ describe("RunDetails", () => {
             messages={[{ to: "9a058e", text: "nightly build failed" }]}
             newState={null}
             error={null}
-            log={[{ type: "dropped", to: "9a058e", reason: "archived" }]}
+            log={[
+              { type: "dropped", to: "9a058e", reason: "archived" },
+              { type: "secret left out", key: "deploy-token" },
+            ]}
           />
         </ComponentTestingProvider>
       </QueryClientProvider>,
@@ -50,6 +53,9 @@ describe("RunDetails", () => {
       await screen.findByText(
         "Dropped the message to Manager: the agent is archived.",
       ),
+    ).toBeVisible();
+    expect(
+      screen.getByText("deploy-token left out: no longer granted"),
     ).toBeVisible();
     expect(screen.getByText("Manager")).toBeVisible();
     expect(screen.queryByText(/9a058e|@/)).toBeNull();

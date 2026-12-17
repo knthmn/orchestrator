@@ -15,6 +15,7 @@ import {
   PrimaryCell,
   TableFooter,
 } from "@/components/page/DataTable";
+import { ConfirmDialog } from "@/components/page/FormDialog";
 import {
   EmptyState,
   ErrorState,
@@ -40,6 +41,7 @@ export function ObjectOwners({ integrationId }: { integrationId: string }) {
   const [search, setSearch] = useState("");
   const [scopeIds, setScopeIds] = useState<string[]>([]);
   const [page, setPage] = useState(1);
+  const [removing, setRemoving] = useState<IntegrationObjectDto>();
   const scopes = useQuery(orpc.scopes.list.queryOptions());
   const objects = useQuery({
     ...orpc.integrations.objects.queryOptions({
@@ -49,10 +51,12 @@ export function ObjectOwners({ integrationId }: { integrationId: string }) {
   });
   const remove = useMutation(
     orpc.integrations.removeObject.mutationOptions({
-      onSuccess: () =>
-        queryClient.invalidateQueries({
+      onSuccess: async () => {
+        setRemoving(undefined);
+        await queryClient.invalidateQueries({
           queryKey: orpc.integrations.objects.key(),
-        }),
+        });
+      },
     }),
   );
   const scopeList = scopes.data?.scopes ?? [];
@@ -110,15 +114,6 @@ export function ObjectOwners({ integrationId }: { integrationId: string }) {
               message={t`The object owners could not be refreshed.`}
               onRetry={() => void objects.refetch()}
               isRetrying={objects.isFetching}
-            />
-          ) : null}
-          {remove.isError ? (
-            <InlineError
-              message={t`The owner could not be removed. Try again.`}
-              onRetry={() => {
-                remove.mutate(remove.variables);
-              }}
-              isRetrying={remove.isPending}
             />
           ) : null}
           {data.total === 0 ? (
@@ -184,9 +179,9 @@ export function ObjectOwners({ integrationId }: { integrationId: string }) {
                         <ActionsMenu label={t`Actions for ${ref}`}>
                           <DropdownMenuItem
                             variant="destructive"
-                            disabled={remove.isPending}
                             onClick={() => {
-                              remove.mutate({ integrationId, objectRef: ref });
+                              remove.reset();
+                              setRemoving(row);
                             }}
                           >
                             <Trans>Remove owner</Trans>
@@ -207,7 +202,55 @@ export function ObjectOwners({ integrationId }: { integrationId: string }) {
           )}
         </div>
       )}
+      {removing === undefined ? null : (
+        <RemoveOwnerDialog
+          row={removing}
+          isPending={remove.isPending}
+          failed={remove.isError}
+          onConfirm={() => {
+            remove.mutate({ integrationId, objectRef: removing.objectRef });
+          }}
+          onClose={() => {
+            setRemoving(undefined);
+          }}
+        />
+      )}
     </Section>
+  );
+}
+
+function RemoveOwnerDialog({
+  row,
+  isPending,
+  failed,
+  onConfirm,
+  onClose,
+}: {
+  row: IntegrationObjectDto;
+  isPending: boolean;
+  failed: boolean;
+  onConfirm: () => void;
+  onClose: () => void;
+}) {
+  const { t } = useLingui();
+  const ref = row.objectRef;
+  const owner = row.owner.name;
+  return (
+    <ConfirmDialog
+      title={
+        <span className="break-all">
+          <Trans>Remove the owner of {ref}?</Trans>
+        </span>
+      }
+      description={t`${owner} stops receiving its events. They go to the connection's fallback agent until an agent claims the object again.`}
+      confirmLabel={t`Remove owner`}
+      isPending={isPending}
+      error={failed ? t`The owner could not be removed. Try again.` : undefined}
+      onConfirm={onConfirm}
+      onClose={() => {
+        if (!isPending) onClose();
+      }}
+    />
   );
 }
 

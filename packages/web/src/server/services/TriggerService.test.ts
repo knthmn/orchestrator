@@ -1244,6 +1244,25 @@ describe("TriggerService", () => {
       expect(resolved.signingSecret).toBeTypeOf("string");
       expect(resolved.leftOut).toEqual([]);
 
+      const unsigned = (
+        await triggers.update(
+          created.id,
+          {
+            webhook: {
+              purpose: "",
+              maxBodyBytes: 1024 * 1024,
+              maxRequestsPerHour: 60,
+              signingSecret: { type: "none" },
+            },
+          },
+          { actor: user },
+        )
+      )._unsafeUnwrap();
+      expect(unsigned.secretKeys).toEqual(["token"]);
+      expect(
+        (await secrets.find("webhook-daily"))._unsafeUnwrap().grants,
+      ).toEqual([]);
+
       (
         await triggers.update(created.id, { secretKeys: [] }, { actor: user })
       )._unsafeUnwrap();

@@ -2187,6 +2187,15 @@ describe("IntegrationService", () => {
       })),
       { integrationId: integration.id, objectRef: "a_b", agentId: outsider.id },
     ]);
+    const moved = { integrationId: integration.id, agentId: outsider.id };
+    const peer = (
+      await cradle.agents.create({
+        name: "Peer",
+        role: "",
+        instructions: "",
+        scopeId: team.id,
+      })
+    )._unsafeUnwrap();
     (await cradle.agents.move(outsider.id, root.id))._unsafeUnwrap();
     const { integrations } = cradle;
     const query = { page: 1, search: "", scopeIds: [] };
@@ -2219,6 +2228,21 @@ describe("IntegrationService", () => {
         })
       ).total,
     ).toBe(1);
+
+    expect(
+      (await integrations.claim(peer, "fake", "post-00"))._unsafeUnwrapErr()
+        .type,
+    ).toBe("OWNED_BY_OTHER");
+    await cradle.database
+      .insert(integrationObjectTable)
+      .values({ ...moved, objectRef: "post-99" });
+    expect((await integrations.claim(peer, "fake", "post-99")).isOk()).toBe(
+      true,
+    );
+    expect((await integrations.owner(integration.id, "post-99"))?.agentId).toBe(
+      peer.id,
+    );
+    await integrations.removeObject(integration.id, "post-99");
 
     await integrations.removeObject(integration.id, "a_b");
     expect(await integrations.owner(integration.id, "a_b")).toBeUndefined();
