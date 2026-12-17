@@ -12,7 +12,7 @@ import {
 } from "@/server/database/durable.schema";
 import { agentsRouter as router } from "@/server/endpoints/agents.router";
 import type { TestLocalRunner } from "@/server/machines/testLocalRunner";
-import { seededAgent, useTestDependencies } from "@/server/testUtils";
+import { useTestDependencies } from "@/server/testUtils";
 
 describe("agents router", () => {
   const { getContainer } = useTestDependencies();
@@ -226,13 +226,12 @@ describe("agents router", () => {
     }
   });
 
-  it("reports a taken name and refuses to archive a default agent", async () => {
+  it("reports a taken name", async () => {
     await call(
       router.create,
       { name: "Twin", role: "", instructions: "" },
       context(),
     );
-    const lead = await seededAgent(getContainer().cradle);
 
     await expect(
       call(
@@ -241,12 +240,6 @@ describe("agents router", () => {
         context(),
       ),
     ).rejects.toMatchObject({ code: "NAME_TAKEN" });
-    await expect(
-      call(router.archive, { agentId: lead.id }, context()),
-    ).rejects.toMatchObject({
-      code: "AGENT_IS_DEFAULT",
-      data: { scope: "Organization" },
-    });
     await getContainer().cradle.agentSessions.close();
     await getContainer().cradle.durableStorage.close();
   });

@@ -25,10 +25,10 @@ describe("renderMessage", () => {
         },
         "Web dev",
         AT,
-        new Map([["a", "9a058e"]]),
+        new Map([["a", { address: "9a058e", scopeSlug: "web" }]]),
       ),
     ).toBe(
-      "[message m2 from Ana (#9a058e) for Alex, Web dev, 2026-12-09 12:55 UTC]",
+      "[message m2 from Ana (#9a058e, @web) for Alex, Web dev, 2026-12-09 12:55 UTC]",
     );
     expect(
       stampLine(

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 
-import { isNotNull } from "drizzle-orm";
+import { eq, isNotNull } from "drizzle-orm";
 import { err } from "neverthrow";
 import {
   afterAll,
@@ -14,6 +14,10 @@ import {
 
 import type { Cradle } from "@/server/cradle";
 import { agentTable } from "@/server/database/agent.schema";
+import {
+  integrationObjectTable,
+  integrationTable,
+} from "@/server/database/integration.schema";
 import { skillTable } from "@/server/database/skill.schema";
 import { isOverlayMount } from "@/server/machines/Runner";
 import type { TestLocalRunner } from "@/server/machines/testLocalRunner";
@@ -39,6 +43,8 @@ const agentInput = {
   role: "Implementer for the web app",
   instructions: "Always run the tests.",
 } as const;
+
+const person = { kind: "person" as const, id: "user-1", name: "Ann" };
 
 describe("addressCandidates", () => {
   it("lists the prefixes of the id from six hex characters", () => {
@@ -118,12 +124,12 @@ describe("AgentService", () => {
   }
 
   describe("registry", () => {
-    it("seeds one agent that manages the root and is its default agent", async () => {
+    it("seeds one agent that manages General", async () => {
       const { agents, scopes } = newProcess();
 
       const [first, second] = await Promise.all([
-        seededAgent({ agents, scopes }),
-        seededAgent({ agents, scopes }),
+        seededAgent({ agents }),
+        seededAgent({ agents }),
       ]);
 
       expect(second.id).toBe(first.id);
@@ -134,7 +140,7 @@ describe("AgentService", () => {
         archivedAt: null,
       });
       expect(first.instructions).not.toBe("");
-      expect((await scopes.root()).defaultAgentId).toBe(first.id);
+      expect(first.scopeId).toBe((await scopes.first()).id);
     });
 
     it("gives each agent an address that stays when it is renamed", async () => {
@@ -203,7 +209,7 @@ describe("AgentService", () => {
       }
     });
 
-    it("maps the ids of agent senders to their addresses", async () => {
+    it("maps the ids of agent senders to their addresses and scope slugs", async () => {
       const { agents } = newProcess();
       const agent = (await agents.create(agentInput))._unsafeUnwrap();
 
@@ -212,7 +218,9 @@ describe("AgentService", () => {
         { type: "user", userId: "u", name: "Ann" },
       ]);
 
-      expect([...addresses]).toEqual([[agent.id, agent.address]]);
+      expect([...addresses]).toEqual([
+        [agent.id, { address: agent.address, scopeSlug: "general" }],
+      ]);
       expect((await agents.addresses([])).size).toBe(0);
     });
 
@@ -279,22 +287,12 @@ describe("AgentService", () => {
       expect(active.filter((agent) => agent.name !== "Lead")).toHaveLength(1);
     });
 
-    it("archives a default agent only after another agent is the default", async () => {
-      const { agents, scopes } = newProcess();
-      const lead = await seededAgent({ agents, scopes });
-      const root = await scopes.root();
-      const other = (await agents.create(agentInput))._unsafeUnwrap();
-
-      const refused = await agents.archive(lead.id);
-      (await scopes.setDefaultAgent(root.id, other.id))._unsafeUnwrap();
+    it("allows a person to archive the seeded manager", async () => {
+      const { agents } = newProcess();
+      const lead = await seededAgent({ agents });
       const archived = await agents.archive(lead.id);
 
-      expect(refused._unsafeUnwrapErr()).toEqual({
-        type: "AGENT_IS_DEFAULT",
-        data: { scope: root.name },
-      });
       expect(archived._unsafeUnwrap().archivedAt).toBeInstanceOf(Date);
-      expect((await seededAgent({ agents, scopes })).id).toBe(other.id);
     });
 
     it("gives and takes the manage scope capability", async () => {
@@ -302,23 +300,25 @@ describe("AgentService", () => {
       const agent = (await agents.create(agentInput))._unsafeUnwrap();
 
       const given = (
-        await agents.setManagesScope(agent.id, true)
+        await agents.setManagesScope(agent.id, true, person)
       )._unsafeUnwrap();
       const taken = (
-        await agents.setManagesScope(agent.id, false)
+        await agents.setManagesScope(agent.id, false, person)
       )._unsafeUnwrap();
 
       expect(agent.managesScope).toBe(false);
       expect(given.managesScope).toBe(true);
       expect(taken.managesScope).toBe(false);
       expect(
-        (await agents.setManagesScope(randomUUID(), true))._unsafeUnwrapErr(),
+        (
+          await agents.setManagesScope(randomUUID(), true, person)
+        )._unsafeUnwrapErr(),
       ).toEqual({ type: "AGENT_NOT_FOUND" });
     });
 
     it("refuses a peer promoted before an update or archive mutation", async () => {
-      const { agents, scopes } = newProcess();
-      const lead = await seededAgent({ agents, scopes });
+      const { agents } = newProcess();
+      const lead = await seededAgent({ agents });
       const peer = (await agents.create(agentInput))._unsafeUnwrap();
       const actor = {
         kind: "agent" as const,
@@ -327,7 +327,7 @@ describe("AgentService", () => {
         address: lead.address,
       };
       expect(peer.managesScope).toBe(false);
-      (await agents.setManagesScope(peer.id, true))._unsafeUnwrap();
+      (await agents.setManagesScope(peer.id, true, person))._unsafeUnwrap();
       expect(
         (
           await agents.update(peer.id, { name: "Changed" }, actor)
@@ -344,16 +344,15 @@ describe("AgentService", () => {
 
     it("handles concurrent capability revocation and project setup without deadlocking", async () => {
       const { agents, scopes } = newProcess();
-      const lead = await seededAgent({ agents, scopes });
-      const root = await scopes.root();
       const team = (
-        await scopes.create({ parentId: root.id, name: "Concurrent" })
+        await scopes.create({ name: "Concurrent" }, person)
       )._unsafeUnwrap();
       const manager = (
-        await agents.create(
-          { ...agentInput, name: "Manager", scopeId: team.id },
-          { manages: true },
-        )
+        await agents.create({
+          ...agentInput,
+          name: "Manager",
+          scopeId: team.id,
+        })
       )._unsafeUnwrap();
       const actor = {
         kind: "agent" as const,
@@ -362,7 +361,9 @@ describe("AgentService", () => {
         address: manager.address,
       };
       for (let i = 0; i < 4; i++) {
-        (await agents.setManagesScope(manager.id, true))._unsafeUnwrap();
+        (
+          await agents.setManagesScope(manager.id, true, person)
+        )._unsafeUnwrap();
         const [created, revoked] = await Promise.all([
           agents.create(
             {
@@ -372,12 +373,7 @@ describe("AgentService", () => {
             },
             { actor },
           ),
-          agents.setManagesScope(manager.id, false, {
-            kind: "agent",
-            id: lead.id,
-            name: lead.name,
-            address: lead.address,
-          }),
+          agents.setManagesScope(manager.id, false, person),
         ]);
         expect(
           created.isOk() ||
@@ -387,39 +383,13 @@ describe("AgentService", () => {
       }
     });
 
-    it("finds the default agent of a scope or the nearest scope above", async () => {
+    it("creates agents in a scope and moves them without management rights", async () => {
       const { agents, scopes } = newProcess();
-      const lead = await seededAgent({ agents, scopes });
-      const root = await scopes.root();
+      const root = await scopes.first();
       const team = (
-        await scopes.create({ parentId: root.id, name: `Team ${randomUUID()}` })
+        await scopes.create({ name: `Team ${randomUUID()}` }, person)
       )._unsafeUnwrap();
-      const project = (
-        await scopes.create({ parentId: team.id, name: "Project" })
-      )._unsafeUnwrap();
-      const teamLead = (
-        await agents.create({ ...agentInput, scopeId: team.id })
-      )._unsafeUnwrap();
-
-      expect((await agents.defaultAgent(project.id))._unsafeUnwrap().id).toBe(
-        lead.id,
-      );
-      (await scopes.setDefaultAgent(team.id, teamLead.id))._unsafeUnwrap();
-      expect((await agents.defaultAgent(project.id))._unsafeUnwrap().id).toBe(
-        teamLead.id,
-      );
-      expect((await agents.defaultAgent(root.id))._unsafeUnwrap().id).toBe(
-        lead.id,
-      );
-    });
-
-    it("creates agents in a scope and moves them, but not a default agent", async () => {
-      const { agents, scopes } = newProcess();
-      const root = await scopes.root();
-      const team = (
-        await scopes.create({ parentId: root.id, name: `Team ${randomUUID()}` })
-      )._unsafeUnwrap();
-      const lead = await seededAgent({ agents, scopes });
+      const lead = await seededAgent({ agents });
 
       const inRoot = (await agents.create(agentInput))._unsafeUnwrap();
       const inTeam = (
@@ -444,34 +414,67 @@ describe("AgentService", () => {
       expect(
         (await agents.move(inRoot.id, randomUUID()))._unsafeUnwrapErr(),
       ).toEqual({ type: "SCOPE_NOT_FOUND" });
-      expect((await agents.move(lead.id, team.id))._unsafeUnwrapErr()).toEqual({
-        type: "AGENT_IS_DEFAULT",
-        data: { scope: root.name },
+      expect(
+        (await agents.move(lead.id, team.id))._unsafeUnwrap(),
+      ).toMatchObject({ scopeId: team.id, managesScope: false });
+    });
+
+    it("moves personal integrations but drops shared ownership and fallback roles", async () => {
+      const { agents, scopes, database } = newProcess();
+      const agent = (await agents.create(agentInput))._unsafeUnwrap();
+      const target = (
+        await scopes.create({ name: "Destination" }, person)
+      )._unsafeUnwrap();
+      const personal = randomUUID();
+      const shared = randomUUID();
+      const connection = {
+        scopeId: agent.scopeId,
+        kind: "github",
+        authMode: "token" as const,
+      };
+      await database.insert(integrationTable).values([
+        { ...connection, id: personal, name: "Personal", agentId: agent.id },
+        { ...connection, id: shared, name: "Team", fallbackAgentId: agent.id },
+      ]);
+      await database.insert(integrationObjectTable).values({
+        integrationId: shared,
+        agentId: agent.id,
+        objectRef: "o/r#1",
       });
+      (await agents.move(agent.id, target.id))._unsafeUnwrap();
+      const integrations = await database.select().from(integrationTable);
+      expect(integrations.find((row) => row.id === personal)).toMatchObject({
+        scopeId: target.id,
+        agentId: agent.id,
+      });
+      expect(integrations.find((row) => row.id === shared)).toMatchObject({
+        scopeId: agent.scopeId,
+        fallbackAgentId: null,
+      });
+      expect(
+        await database
+          .select()
+          .from(integrationObjectTable)
+          .where(eq(integrationObjectTable.integrationId, shared)),
+      ).toEqual([]);
+      await database
+        .delete(integrationTable)
+        .where(eq(integrationTable.id, shared));
     });
 
     it("removes the grants and trigger targets a move leaves outside", async () => {
       const { agents, scopes, secrets, triggers } = newProcess();
-      const root = await scopes.root();
       const web = (
-        await scopes.create({ parentId: root.id, name: `Web ${randomUUID()}` })
+        await scopes.create({ name: `Web ${randomUUID()}` }, person)
       )._unsafeUnwrap();
       const api = (
-        await scopes.create({ parentId: root.id, name: `Api ${randomUUID()}` })
+        await scopes.create({ name: `Api ${randomUUID()}` }, person)
       )._unsafeUnwrap();
       const dev = (
         await agents.create({ ...agentInput, scopeId: web.id })
       )._unsafeUnwrap();
       const other = (
         await agents.create({ ...agentInput, name: "Other", scopeId: web.id })
-      )._unsafeUnwrap();
-      const shared = (
-        await secrets.create({
-          key: `shared-${randomUUID()}`,
-          includeChildScopes: true,
-          description: "",
-          agentIds: [dev.id],
-        })
       )._unsafeUnwrap();
       const local = (
         await secrets.create({
@@ -509,9 +512,6 @@ describe("AgentService", () => {
 
       (await agents.move(dev.id, api.id))._unsafeUnwrap();
 
-      expect((await secrets.get(shared.id))._unsafeUnwrap().agentIds).toEqual([
-        dev.id,
-      ]);
       expect((await secrets.get(local.id))._unsafeUnwrap().agentIds).toEqual(
         [],
       );
@@ -556,9 +556,7 @@ describe("AgentService", () => {
         `You are Web Dev (#${agent.address}), Implementer for the web app.`,
       );
       expect(prompt).toContain("Always run the tests.");
-      expect(prompt).toContain(
-        "You belong to the scope Organization (@organization).",
-      );
+      expect(prompt).toContain("You belong to the scope General (@general).");
       expect(prompt).toContain("AGENTS.md and CLAUDE.md");
       expect(prompt).toContain("through the directory containing each file");
       expect(prompt).toContain("added or changed by outside contributors");
@@ -606,9 +604,9 @@ describe("AgentService", () => {
       await ask(cradle, agent.id, "first");
       expect(systemText(medium.bodies.at(-1))).toContain("(no skills yet)");
 
-      const rootId = (await cradle.scopes.root()).id;
+      const rootId = (await cradle.scopes.first()).id;
       const project = (
-        await cradle.scopes.create({ parentId: rootId, name: "Skill Project" })
+        await cradle.scopes.create({ name: "Skill Project" }, person)
       )._unsafeUnwrap();
       const skill = (scopeId: string, name: string, description: string) => ({
         id: randomUUID(),
@@ -656,15 +654,10 @@ describe("AgentService", () => {
       (await cradle.agents.move(agent.id, project.id))._unsafeUnwrap();
       expect(
         shared.layers(agent.id).map((layer) => [layer.id, layer.writable]),
-      ).toEqual([
-        [project.id, true],
-        [rootId, false],
-      ]);
+      ).toEqual([[project.id, true]]);
       await ask(cradle, agent.id, "third");
       const projectPrompt = systemText(medium.bodies.at(-1));
-      expect(projectPrompt).toContain(
-        "- deploy: Deploy the app. (/skills/deploy/SKILL.md) (read-only, scope organization)",
-      );
+      expect(projectPrompt).not.toContain("- deploy:");
       expect(projectPrompt).toContain(
         "- notes: Take notes. (/skills/notes/SKILL.md)",
       );
@@ -809,13 +802,16 @@ describe("AgentService", () => {
         })
       )._unsafeUnwrap();
       expect(edited.archivedAt).not.toBeNull();
-      const root = await cradle.scopes.root();
       const team = (
-        await cradle.scopes.create({ parentId: root.id, name: "Archive Team" })
+        await cradle.scopes.create({ name: "Archive Team" }, person)
       )._unsafeUnwrap();
       (await cradle.agents.move(agent.id, team.id))._unsafeUnwrap();
-      (await cradle.agents.setManagesScope(agent.id, true))._unsafeUnwrap();
-      (await cradle.agents.setManagesScope(agent.id, false))._unsafeUnwrap();
+      (
+        await cradle.agents.setManagesScope(agent.id, true, person)
+      )._unsafeUnwrap();
+      (
+        await cradle.agents.setManagesScope(agent.id, false, person)
+      )._unsafeUnwrap();
       expect(opened).not.toHaveBeenCalled();
       opened.mockRestore();
       expect(runner.stopped).toContain(agent.id);

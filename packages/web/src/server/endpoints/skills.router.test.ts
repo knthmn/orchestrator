@@ -6,6 +6,8 @@ import { userTable } from "@/server/database/auth.schema";
 import { skillsRouter as router } from "@/server/endpoints/skills.router";
 import { useTestDependencies } from "@/server/testUtils";
 
+const person = { kind: "person" as const, id: "user-1", name: "Ann" };
+
 describe("skills router", () => {
   const { getContainer } = useTestDependencies();
   let rootId = "";
@@ -44,9 +46,9 @@ describe("skills router", () => {
       createdAt: new Date(),
       updatedAt: new Date(),
     });
-    rootId = (await cradle.scopes.root()).id;
+    rootId = (await cradle.scopes.first()).id;
     projectId = (
-      await cradle.scopes.create({ parentId: rootId, name: "Project" })
+      await cradle.scopes.create({ name: "Project" }, person)
     )._unsafeUnwrap().id;
     await cradle.skills.start();
   });
@@ -65,8 +67,8 @@ describe("skills router", () => {
       name: "deploy",
       scope: {
         id: rootId,
-        slug: "organization",
-        name: "Organization",
+        slug: "general",
+        name: "General",
         color: "gray",
       },
       description: "Deploy the web app.",
@@ -77,7 +79,7 @@ describe("skills router", () => {
     const saved = await call(
       router.save,
       {
-        scope: "organization",
+        scope: "general",
         name: "deploy",
         textFiles: {
           "SKILL.md": "---\nname: deploy\ndescription: Changed.\n---\n",
@@ -93,12 +95,12 @@ describe("skills router", () => {
 
     const moved = await call(
       router.move,
-      { scope: "organization", name: "deploy", scopeId: projectId },
+      { scope: "general", name: "deploy", scopeId: projectId },
       context(),
     );
     expect(moved.scope.slug).toBe("project");
     await expect(
-      call(router.get, { scope: "organization", name: "deploy" }, context()),
+      call(router.get, { scope: "general", name: "deploy" }, context()),
     ).rejects.toMatchObject({ code: "SKILL_NOT_FOUND" });
 
     await call(router.delete, { scope: "project", name: "deploy" }, context());

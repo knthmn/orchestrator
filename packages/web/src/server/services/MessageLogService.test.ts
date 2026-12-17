@@ -31,6 +31,8 @@ const trigger = {
   name: "daily-ci",
 } as const;
 
+const person = { kind: "person" as const, id: "user-1", name: "Ann" };
+
 describe("MessageLogService", () => {
   const { getContainer } = useTestDependencies();
   const processes: ReturnType<typeof newAgentProcess>[] = [];
@@ -375,19 +377,15 @@ describe("MessageLogService", () => {
     ).toEqual([]);
   });
 
-  it("includes descendant scopes and agents on either side of a message", async () => {
+  it("includes a selected scope and agents on either side of a message", async () => {
     const cradle = newProcess();
     const { web, reviewer } = await twoAgents(cradle);
-    const root = await cradle.scopes.root();
-    const parent = (
-      await cradle.scopes.create({ parentId: root.id, name: "Log parent" })
-    )._unsafeUnwrap();
-    const child = (
-      await cradle.scopes.create({ parentId: parent.id, name: "Log child" })
+    const selected = (
+      await cradle.scopes.create({ name: "Review" }, person)
     )._unsafeUnwrap();
     await cradle.database
       .update(agentTable)
-      .set({ scopeId: child.id })
+      .set({ scopeId: selected.id })
       .where(eq(agentTable.id, reviewer.id));
     await ask(cradle, web.id, "outside");
     const sent = (
@@ -399,7 +397,7 @@ describe("MessageLogService", () => {
     )._unsafeUnwrap();
     (await cradle.desks.settled(web.id, sent.submissionId))._unsafeUnwrap();
     const log = await cradle.messageLog.list({
-      scopeIds: [parent.id],
+      scopeIds: [selected.id],
       limit: 50,
     });
     expect(log.entries.map((entry) => entry.text)).toEqual([
@@ -409,7 +407,7 @@ describe("MessageLogService", () => {
     expect(
       (
         await cradle.messageLog.list({
-          scopeIds: [parent.id],
+          scopeIds: [selected.id],
           agentIds: [reviewer.id],
           limit: 50,
         })
@@ -418,7 +416,7 @@ describe("MessageLogService", () => {
     expect(
       (
         await cradle.messageLog.list({
-          scopeIds: [parent.id],
+          scopeIds: [selected.id],
           senderKinds: ["user"],
           limit: 50,
         })
@@ -429,12 +427,9 @@ describe("MessageLogService", () => {
   it("combines several scopes", async () => {
     const cradle = newProcess();
     const { web, reviewer } = await twoAgents(cradle);
-    const root = await cradle.scopes.root();
     const [left, right, other] = await Promise.all(
       ["Log left", "Log right", "Log other"].map(async (name) =>
-        (
-          await cradle.scopes.create({ parentId: root.id, name })
-        )._unsafeUnwrap(),
+        (await cradle.scopes.create({ name }, person))._unsafeUnwrap(),
       ),
     );
     if (!left || !right || !other) throw new Error("scopes missing");

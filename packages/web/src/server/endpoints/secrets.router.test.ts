@@ -86,12 +86,17 @@ describe("secrets router", () => {
         deskSessionId: randomUUID(),
 
         poolId: await getContainer().cradle.modelPools.defaultPoolId(),
-        scopeId: (await getContainer().cradle.scopes.root()).id,
+        scopeId: (await getContainer().cradle.scopes.first()).id,
       });
 
     const created = await call(
       router.create,
-      { key: "github", description: "GitHub token", agentIds: [] },
+      {
+        scopeId: (await getContainer().cradle.scopes.first()).id,
+        key: "github",
+        description: "GitHub token",
+        agentIds: [],
+      },
       context(),
     );
     await call(
@@ -132,14 +137,24 @@ describe("secrets router", () => {
   it("rejects a taken key and signed-out callers", async () => {
     await call(
       router.create,
-      { key: "npm", description: "", agentIds: [] },
+      {
+        scopeId: (await getContainer().cradle.scopes.first()).id,
+        key: "npm",
+        description: "",
+        agentIds: [],
+      },
       context(),
     );
 
     await expect(
       call(
         router.create,
-        { key: "npm", description: "", agentIds: [] },
+        {
+          scopeId: (await getContainer().cradle.scopes.first()).id,
+          key: "npm",
+          description: "",
+          agentIds: [],
+        },
         context(),
       ),
     ).rejects.toMatchObject({ code: "KEY_TAKEN" });
