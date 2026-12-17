@@ -79,20 +79,20 @@ export function createSkillsExtensions(deps: Deps): SkillsExtensions {
       const agent = await caller(api, context);
       if (agent === undefined) return notDesk;
       if (args.id !== undefined) {
-        const skill = await deps.skills.getById(args.id);
-        const file = skill.isOk()
-          ? skill.value.files.find((entry) => entry.path === SKILL_FILE)
-          : undefined;
-        if (skill.isErr() || skill.value.publishedAt === null) {
+        const found = await deps.skills.getGlobal(args.id);
+        if (found.isErr()) {
           return failure(
             "No global skill has this ID. Use list_global_skills to find it.",
           );
         }
+        const { skill, skillFile } = found.value;
         return text(
           [
-            describeGlobal(skill.value, agent.scopeId),
+            describeGlobal(skill, agent.scopeId),
             "",
-            file?.text ?? `(${SKILL_FILE} is missing or not text)`,
+            skillFile?.encoding === "utf8"
+              ? skillFile.content
+              : `(${SKILL_FILE} is missing or not text)`,
           ].join("\n"),
         );
       }
@@ -211,6 +211,8 @@ function skillErrorText(error: SkillError): string {
   switch (error.type) {
     case "SKILL_NAME_TAKEN":
       return `Your scope already has a skill named ${error.data.name} (scope ${error.data.scope}). Ask a person to resolve the clash.`;
+    case "SKILL_FOLDER_TAKEN":
+      return "Your scope has a folder with this name in /skills that is not saved. Rename or remove it first.";
     case "SKILL_FORBIDDEN":
       return "You no longer manage your scope, so you cannot enable or disable global skills.";
     case "SKILL_OWN_SCOPE":

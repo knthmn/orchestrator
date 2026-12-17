@@ -21,6 +21,7 @@ const skillErrors = {
   SKILL_NOT_PUBLISHED: { status: 409 },
   SKILL_OWN_SCOPE: { status: 409 },
   SKILL_FORBIDDEN: { status: 403 },
+  SKILL_FOLDER_TAKEN: { status: 409 },
   SKILL_NAME_TAKEN: {
     status: 409,
     data: z.object({ scope: z.string(), name: z.string() }),

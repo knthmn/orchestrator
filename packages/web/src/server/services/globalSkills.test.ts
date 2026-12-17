@@ -148,7 +148,7 @@ describe("global skills", () => {
     await handle.close();
     await skills().flush();
 
-    const updated = (await skills().getById(skill.id))._unsafeUnwrap();
+    const updated = (await skills().getGlobal(skill.id))._unsafeUnwrap().skill;
     expect(updated.description).toBe("New.");
     expect(updated.publishedAt).not.toBeNull();
   });
@@ -215,7 +215,7 @@ describe("global skills", () => {
     expect(await provider(agentId).readdir("/")).not.toContain("rollback");
     await skills().publish(ref, userId);
 
-    const again = (await skills().getById(skill.id))._unsafeUnwrap();
+    const again = (await skills().getGlobal(skill.id))._unsafeUnwrap().skill;
     expect(again.usedBy).toEqual([]);
     expect(
       (await skills().visibleFor(webId)).some(
@@ -322,6 +322,10 @@ describe("global skills", () => {
     ).toMatchObject({ type: "SKILL_NAME_TAKEN" });
 
     await fs.unlink("/lint-rules/SKILL.md");
+    await skills().flush();
+    expect(
+      (await skills().enable(skill.id, thirdId, { userId }))._unsafeUnwrapErr(),
+    ).toEqual({ type: "SKILL_FOLDER_TAKEN" });
     await fs.rmdir("/lint-rules");
     await skills().flush();
     (await skills().enable(skill.id, thirdId, { userId }))._unsafeUnwrap();
@@ -335,6 +339,12 @@ describe("global skills", () => {
     expect(await skills().unsaved(thirdId)).toEqual([
       expect.objectContaining({ name: "lint-rules", problem: "NAME_TAKEN" }),
     ]);
+    await mount().prepare(agentId);
+    const read = await fs.open("/lint-rules/SKILL.md", "r");
+    expect(String(await read.readFile({ encoding: "utf8" }))).toContain(
+      "Cut a release.",
+    );
+    await read.close();
   });
 
   it("enables and disables only for a current manager of the scope", async () => {
@@ -397,5 +407,67 @@ describe("global skills", () => {
     expect(await count(owner.id)).toBe(1);
     await skills().unpublish({ scope: owner.slug, name: "counted" });
     expect(await count(user.id)).toBe(1);
+  });
+
+  it("lets exactly one of two concurrent enables with the same name win", async () => {
+    const other = (
+      await getContainer().cradle.scopes.create({ name: "Other" }, person)
+    )._unsafeUnwrap();
+    const target = (
+      await getContainer().cradle.scopes.create({ name: "Target" }, person)
+    )._unsafeUnwrap().id;
+    const a = await create(releaseId, "twin");
+    const b = await create(other.id, "twin");
+    await skills().publish(
+      { scope: await slug(releaseId), name: "twin" },
+      userId,
+    );
+    await skills().publish({ scope: other.slug, name: "twin" }, userId);
+
+    const results = await Promise.all([
+      skills().enable(a.id, target, { userId }),
+      skills().enable(b.id, target, { userId }),
+    ]);
+
+    expect(results.filter((result) => result.isOk())).toHaveLength(1);
+    expect(
+      (await skills().visibleFor(target)).map((skill) => skill.name),
+    ).toEqual(["twin"]);
+  });
+
+  it("switches a running machine to the new owner on move and frees the name on disable", async () => {
+    const owner = (
+      await getContainer().cradle.scopes.create({ name: "Mover" }, person)
+    )._unsafeUnwrap();
+    const next = (
+      await getContainer().cradle.scopes.create({ name: "Next" }, person)
+    )._unsafeUnwrap();
+    const user = (
+      await getContainer().cradle.scopes.create({ name: "User" }, person)
+    )._unsafeUnwrap();
+    const skill = await create(owner.id, "roaming");
+    await skills().publish({ scope: owner.slug, name: "roaming" }, userId);
+    (await skills().enable(skill.id, user.id, { userId }))._unsafeUnwrap();
+    const agentId = await insertAgent(user.id);
+    await mount().prepare(agentId);
+    const fs = provider(agentId);
+
+    (
+      await skills().move({ scope: owner.slug, name: "roaming" }, next.id)
+    )._unsafeUnwrap();
+    expect(
+      mount()
+        .layers(agentId)
+        .map((layer) => layer.id),
+    ).toEqual([user.id, next.id]);
+    const read = await fs.open("/roaming/SKILL.md", "r");
+    expect(String(await read.readFile({ encoding: "utf8" }))).toContain(
+      "name: roaming",
+    );
+    await read.close();
+
+    (await skills().disable(skill.id, user.id, { userId }))._unsafeUnwrap();
+    expect(await fs.readdir("/")).not.toContain("roaming");
+    await expect(fs.mkdir("/roaming")).resolves.toBeUndefined();
   });
 });

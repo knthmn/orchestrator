@@ -152,7 +152,7 @@ function SkillsPage() {
           }}
         />
         <MultiScopePicker
-          className="max-w-60"
+          className="w-60 max-w-full"
           scopes={scopes ?? []}
           value={scopeIds}
           onValueChange={(next) => {

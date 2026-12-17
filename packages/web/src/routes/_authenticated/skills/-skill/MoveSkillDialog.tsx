@@ -66,8 +66,8 @@ export function MoveSkillDialog({
           <DialogTitle>{t`Move ${name}`}</DialogTitle>
           <DialogDescription>
             <Trans>
-              Only agents of the new scope see and edit the skill. Scopes that
-              use it as a global skill keep it.
+              Agents of the new scope can edit the skill. Scopes that enabled it
+              keep read-only access.
             </Trans>
           </DialogDescription>
         </DialogHeader>

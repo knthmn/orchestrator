@@ -85,6 +85,8 @@ export function createOverlayProvider(
     name: string,
     isFolder: (index: number) => boolean,
   ): number => {
+    const claimed = all.findIndex((layer) => layer.names?.has(name) === true);
+    if (claimed !== -1) return claimed;
     const index = all.findIndex(
       (layer, at) =>
         shows(layer, name) &&

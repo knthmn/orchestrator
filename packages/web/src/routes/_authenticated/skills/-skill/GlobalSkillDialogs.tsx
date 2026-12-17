@@ -219,15 +219,21 @@ export function EnableSkillDialog({
     enable.error.code === "SKILL_NAME_TAKEN"
       ? enable.error.data
       : undefined;
+  const folderTaken =
+    enable.isError &&
+    isDefinedError(enable.error) &&
+    enable.error.code === "SKILL_FOLDER_TAKEN";
   const excluded = [
     skill.scope.id,
     ...skill.usedBy.map((used) => used.scope.id),
   ];
   const missing = checked && scopeId === null;
-  const invalid = missing || taken !== undefined;
+  const invalid = missing || taken !== undefined || folderTaken;
   useEffect(() => {
-    if (taken !== undefined) document.getElementById(ids.select)?.focus();
-  }, [taken, ids.select]);
+    if (taken !== undefined || folderTaken) {
+      document.getElementById(ids.select)?.focus();
+    }
+  }, [taken, folderTaken, ids.select]);
   const submit = () => {
     if (enable.isPending) return;
     setChecked(true);
@@ -285,6 +291,13 @@ export function EnableSkillDialog({
               <FieldError id={ids.error}>
                 <Trans>Select a scope.</Trans>
               </FieldError>
+            ) : folderTaken ? (
+              <FieldError id={ids.error}>
+                <Trans>
+                  {targetName} has an unsaved folder named {name}. Rename or
+                  remove it first.
+                </Trans>
+              </FieldError>
             ) : taken === undefined ? null : (
               <FieldError id={ids.error}>
                 <Trans>
@@ -301,7 +314,7 @@ export function EnableSkillDialog({
             )}
           </Field>
         </form>
-        {enable.isError && taken === undefined ? (
+        {enable.isError && taken === undefined && !folderTaken ? (
           <ErrorState
             message={t`The skill could not be enabled.`}
             onRetry={submit}

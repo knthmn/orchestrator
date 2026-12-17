@@ -17,7 +17,7 @@ import {
 import { err, ok, type Result } from "neverthrow";
 import * as z from "zod";
 
-import type { ScopeColor } from "@/definitions/scope.defn";
+import type { ScopeActor, ScopeColor } from "@/definitions/scope.defn";
 import {
   SKILL_FILE,
   SKILLS_GUEST_PATH,
@@ -41,17 +41,14 @@ import {
 import type { Cradle } from "@/server/cradle";
 import { agentTable } from "@/server/database/agent.schema";
 import { userTable } from "@/server/database/auth.schema";
-import {
-  type Transaction,
-  violatedConstraint,
-} from "@/server/database/database";
+import { violatedConstraint } from "@/server/database/database";
 import { scopeTable } from "@/server/database/scope.schema";
 import {
   skillEnablementTable,
   skillTable,
 } from "@/server/database/skill.schema";
 import type { OverlayLayer } from "@/server/machines/Runner";
-import { managesLocal } from "@/server/services/scopeAuthority";
+import { hasScopeAuthority } from "@/server/services/scopeAuthority";
 import {
   describeSkill,
   fileSize,
@@ -75,6 +72,7 @@ export type SkillError =
   | { type: "SKILL_OWN_SCOPE" }
   | { type: "SKILL_FORBIDDEN" }
   | { type: "SKILL_NAME_TAKEN"; data: { scope: string; name: string } }
+  | { type: "SKILL_FOLDER_TAKEN" }
   | { type: "SKILL_TOO_LARGE" }
   | { type: "INVALID_FILE_PATH" }
   | { type: "SCOPE_NOT_FOUND" };
@@ -133,6 +131,7 @@ export class SkillService {
   readonly #unsaved = new Map<string, Unsaved>();
   readonly #layers = new Map<string, OverlayLayer[]>();
   readonly #prepares = new Map<string, number>();
+  #revision = 0;
   readonly #rewriting = new Set<string>();
   #started: Promise<void> | undefined;
 
@@ -175,6 +174,7 @@ export class SkillService {
   async prepare(owner: string): Promise<void> {
     const generation = (this.#prepares.get(owner) ?? 0) + 1;
     this.#prepares.set(owner, generation);
+    const revision = this.#revision;
     const agentScope = await this.#agentScope(owner);
     const enabled =
       agentScope === undefined ? [] : await this.#enabledIn(agentScope);
@@ -185,6 +185,10 @@ export class SkillService {
       await mkdir(this.scopeDir(scopeId), { recursive: true });
     }
     if (this.#prepares.get(owner) !== generation) return;
+    if (this.#revision !== revision) {
+      await this.prepare(owner);
+      return;
+    }
     const shared = new Map<string, Set<string>>();
     for (const row of enabled) {
       const names = shared.get(row.scopeId) ?? new Set<string>();
@@ -212,18 +216,23 @@ export class SkillService {
   }
 
   async #refreshScopes(scopeIds: readonly string[]): Promise<void> {
+    this.#revision += 1;
     const affected = new Set(scopeIds);
     await Promise.all(
       [...this.#layers]
         .filter(([, layers]) => layers.some((layer) => affected.has(layer.id)))
-        .map(([owner]) =>
-          this.prepare(owner).catch((error: unknown) => {
+        .map(([owner, layers]) => {
+          this.#layers.set(
+            owner,
+            layers.filter((layer) => layer.writable),
+          );
+          return this.prepare(owner).catch((error: unknown) => {
             this.deps.logger.error(
               { err: error, owner },
               "Could not refresh the skills of a machine",
             );
-          }),
-        ),
+          });
+        }),
     );
   }
 
@@ -356,15 +365,20 @@ export class SkillService {
     );
   }
 
-  async getById(id: string): Promise<Result<SkillDto, SkillError>> {
+  async getGlobal(
+    id: string,
+  ): Promise<
+    Result<{ skill: SkillSummaryDto; skillFile: SkillFile | null }, SkillError>
+  > {
     if (!z.uuid().safeParse(id).success)
       return err({ type: "SKILL_NOT_FOUND" });
-    const [row] = await this.deps.database
-      .select({ scopeId: skillTable.scopeId, name: skillTable.name })
-      .from(skillTable)
-      .where(eq(skillTable.id, id));
+    const [row] = await this.#selectSummaries(
+      and(eq(skillTable.id, id), isNotNull(skillTable.publishedAt)),
+    );
     if (row === undefined) return err({ type: "SKILL_NOT_FOUND" });
-    return this.#get(row.scopeId, row.name);
+    const [skill] = await this.#summaries([row]);
+    if (skill === undefined) return err({ type: "SKILL_NOT_FOUND" });
+    return ok({ skill, skillFile: row.skillFile });
   }
 
   async publish(
@@ -441,7 +455,9 @@ export class SkillService {
         ).catch(() => undefined);
         return this.deps.database.transaction(
           async (tx): Promise<Result<void, SkillError>> => {
-            if (!(await this.#mayEnable(tx, actor, target.id))) {
+            if (
+              !(await hasScopeAuthority(tx, scopeActorOf(actor), target.id))
+            ) {
               return err({ type: "SKILL_FORBIDDEN" });
             }
             const [skill] = await tx
@@ -462,11 +478,11 @@ export class SkillService {
               skill.name,
               skillId,
             );
-            if (taken !== undefined || local !== undefined) {
-              return err({
-                type: "SKILL_NAME_TAKEN",
-                data: taken ?? { scope: target.slug, name: skill.name },
-              });
+            if (taken !== undefined) {
+              return err({ type: "SKILL_NAME_TAKEN", data: taken });
+            }
+            if (local !== undefined) {
+              return err({ type: "SKILL_FOLDER_TAKEN" });
             }
             if (skill.name !== named.name) {
               return err({ type: "SKILL_NOT_FOUND" });
@@ -502,7 +518,7 @@ export class SkillService {
     const targetId = scope.value.id;
     const result = await this.deps.database.transaction(
       async (tx): Promise<Result<void, SkillError>> => {
-        if (!(await this.#mayEnable(tx, actor, targetId))) {
+        if (!(await hasScopeAuthority(tx, scopeActorOf(actor), targetId))) {
           return err({ type: "SKILL_FORBIDDEN" });
         }
         const deleted = await tx
@@ -521,20 +537,6 @@ export class SkillService {
     );
     if (result.isOk()) await this.#refreshScopes([targetId]);
     return result;
-  }
-
-  async #mayEnable(
-    tx: Transaction,
-    actor: SkillActor,
-    scopeId: string,
-  ): Promise<boolean> {
-    if (!("agentId" in actor)) return true;
-    const [agent] = await tx
-      .select()
-      .from(agentTable)
-      .where(eq(agentTable.id, actor.agentId))
-      .for("share");
-    return agent !== undefined && managesLocal(agent, scopeId);
   }
 
   async #flushPending(key: string): Promise<void> {
@@ -1127,4 +1129,10 @@ function entryCount(paths: readonly string[]): number {
     );
   }
   return entries.size;
+}
+
+function scopeActorOf(actor: SkillActor): ScopeActor | undefined {
+  return "agentId" in actor
+    ? { kind: "agent", id: actor.agentId, name: "", address: "" }
+    : undefined;
 }
