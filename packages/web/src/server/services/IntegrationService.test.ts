@@ -17,6 +17,7 @@ import { agentTable } from "@/server/database/agent.schema";
 import { userTable } from "@/server/database/auth.schema";
 import {
   externalIdentityTable,
+  integrationCommandGrantTable,
   integrationConfigChangeTable,
   integrationObjectTable,
   integrationTable,
@@ -716,6 +717,9 @@ describe("IntegrationService", () => {
         credentialValue: "dev-token",
       })
     )._unsafeUnwrap();
+    await cradle.database
+      .insert(integrationCommandGrantTable)
+      .values({ integrationId: own.id, scopeId: team.id });
     expect((await cradle.integrations.resolve(dev, "fake"))?.id).toBe(own.id);
     expect(
       (
@@ -724,6 +728,18 @@ describe("IntegrationService", () => {
     ).toEqual({ type: "INTEGRATION_NOT_FOUND" });
     const moved = (await cradle.agents.move(dev.id, root.id))._unsafeUnwrap();
     expect((await cradle.integrations.resolve(moved, "fake"))?.id).toBe(own.id);
+    expect(
+      await cradle.database
+        .select({ scopeId: triggerTable.scopeId })
+        .from(triggerTable)
+        .where(eq(triggerTable.integrationId, own.id)),
+    ).toEqual([{ scopeId: root.id }]);
+    expect(
+      await cradle.database
+        .select()
+        .from(integrationCommandGrantTable)
+        .where(eq(integrationCommandGrantTable.integrationId, own.id)),
+    ).toEqual([]);
 
     const listed = await cradle.integrations.list("https://app.test");
     expect(listed.map((item) => item.scopeId).sort()).toEqual(

@@ -207,7 +207,12 @@ describe("Gmail inbound", () => {
     const { scope, lead, worker } = await team();
     const appId = await googleApp();
     const id = await link(appId, scope.id, kent);
-    (await cradle.integrations.setFallbackAgent(id, lead.id))._unsafeUnwrap();
+    (
+      await cradle.integrations.setFallbackAgent(id, lead.id, {
+        id: person.id,
+        name: person.name,
+      })
+    )._unsafeUnwrap();
     (await cradle.gmailInbound.enable(id, person.id))._unsafeUnwrap();
     const [app] = await cradle.database
       .select()

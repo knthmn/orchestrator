@@ -565,7 +565,15 @@ export class IntegrationService {
   async setFallbackAgent(
     id: string,
     agentId: string | null,
+    person?: Person,
   ): Promise<Result<IntegrationRow, IntegrationError>> {
+    const existing = await this.get(id);
+    if (existing.isErr()) return existing;
+    if (existing.value.kind === OAUTH_KIND) {
+      const owner = await this.deps.oauth.ownerOf(id);
+      if (owner && owner.id !== person?.id)
+        return err({ type: "NOT_ACCOUNT_OWNER", data: { owner: owner.name } });
+    }
     return this.deps.database.transaction(async (tx) => {
       const [integration] = await tx
         .select()

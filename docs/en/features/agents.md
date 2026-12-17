@@ -131,7 +131,7 @@ A message to an idle agent starts an answer at once. A message that arrives whil
 ## Sender stamps
 
 - Every desk message gets an id such as `m42` and a sender stamp that only the server sets: a user, an agent with an optional human it acts for, or a trigger.
-- The model text starts with a stamp line that names the sender and when the message was sent, in UTC to the minute, for example `[message m42 from Ann, 2026-12-09 12:55 UTC]` or `[message m43 from Web Dev (#9a058e), Builds the web app, 2026-12-09 13:02 UTC]`. The stamp shows the sender's address at delivery.
+- The model text starts with a stamp line that names the sender and when the message was sent, in UTC to the minute, for example `[message m42 from Ann, 2026-12-09 12:55 UTC]` or `[message m43 from Web Dev (#9a058e, @web), Builds the web app, 2026-12-09 13:02 UTC]`. The stamp shows the sender's address and scope slug at delivery.
 - The message text follows between `<<<m42 TAG` and `m42 TAG>>>`. `TAG` is random for each delivery.
 - A line in the text that looks like a stamp or a quote header gets a backslash before its bracket.
 - The chat and the message log hide these lines and fences and read the sender from the stamp.

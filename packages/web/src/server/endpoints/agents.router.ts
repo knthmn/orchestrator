@@ -151,7 +151,11 @@ export const agentsRouter = {
     .handler(async ({ context, input, errors }) =>
       toAgentDto(
         unwrapOrThrowORPC(
-          await context.cradle.agents.move(input.agentId, input.scopeId),
+          await context.cradle.agents.move(
+            input.agentId,
+            input.scopeId,
+            personActor(context.user),
+          ),
           errors,
         ),
       ),

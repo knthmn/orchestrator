@@ -3,6 +3,7 @@ import { eq, isNotNull } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 
 import type { Cradle } from "@/server/cradle";
+import { agentTable } from "@/server/database/agent.schema";
 import { sessionTable, userTable } from "@/server/database/auth.schema";
 import {
   integrationCommandGrantTable,
@@ -91,6 +92,7 @@ describe("oauth router", () => {
       .delete(integrationTable)
       .where(isNotNull(integrationTable.id));
     await database.delete(oauthAppTable).where(isNotNull(oauthAppTable.id));
+    await database.delete(agentTable).where(isNotNull(agentTable.id));
     await database.delete(scopeTable).where(isNotNull(scopeTable.id));
     for (const person of people) {
       await database
@@ -166,6 +168,26 @@ describe("oauth router", () => {
     await call(
       integrationsRouter.update,
       { integrationId, name: "Renamed" },
+      context(owner),
+    );
+    const helper = (
+      await cradle.agents.create({
+        name: "Mail helper",
+        scopeId: root.id,
+        role: "",
+        instructions: "",
+      })
+    )._unsafeUnwrap();
+    await expect(
+      call(
+        integrationsRouter.setFallbackAgent,
+        { integrationId, agentId: helper.id },
+        context(other),
+      ),
+    ).rejects.toMatchObject({ code: "NOT_ACCOUNT_OWNER" });
+    await call(
+      integrationsRouter.setFallbackAgent,
+      { integrationId, agentId: helper.id },
       context(owner),
     );
     const sameScope = {

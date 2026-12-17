@@ -29,10 +29,13 @@ import {
   violatedConstraint,
 } from "@/server/database/database";
 import {
+  integrationCommandGrantTable,
   integrationObjectTable,
   integrationTable,
 } from "@/server/database/integration.schema";
 import { scopeTable } from "@/server/database/scope.schema";
+import { secretTriggerTable } from "@/server/database/secret.schema";
+import { triggerTable } from "@/server/database/trigger.schema";
 
 import { hasScopeAuthority, lockScopeAgents } from "./scopeAuthority";
 import { recordScopeEvent } from "./scopeEvents";
@@ -369,6 +372,7 @@ export class AgentService {
   async move(
     id: string,
     scopeId: string,
+    actor?: ScopeActor,
   ): Promise<Result<AgentRow, AgentError>> {
     const agent = await this.get(id);
     if (agent.isErr()) return agent;
@@ -382,10 +386,34 @@ export class AgentService {
         .where(eq(agentTable.id, id))
         .returning();
       if (updated === undefined) return undefined;
+      if (agent.value.managesScope && actor !== undefined)
+        await recordScopeEvent(tx, agent.value.scopeId, actor, {
+          kind: "manages",
+          agent: updated,
+          manages: false,
+        });
+      const personal = tx
+        .select({ id: integrationTable.id })
+        .from(integrationTable)
+        .where(eq(integrationTable.agentId, id));
       await tx
         .update(integrationTable)
         .set({ scopeId, updatedAt: new Date() })
         .where(eq(integrationTable.agentId, id));
+      const personalTriggers = tx
+        .select({ id: triggerTable.id })
+        .from(triggerTable)
+        .where(inArray(triggerTable.integrationId, personal));
+      await tx
+        .delete(secretTriggerTable)
+        .where(inArray(secretTriggerTable.triggerId, personalTriggers));
+      await tx
+        .update(triggerTable)
+        .set({ scopeId, updatedAt: new Date() })
+        .where(inArray(triggerTable.integrationId, personal));
+      await tx
+        .delete(integrationCommandGrantTable)
+        .where(inArray(integrationCommandGrantTable.integrationId, personal));
       await tx
         .update(integrationTable)
         .set({ fallbackAgentId: null, updatedAt: new Date() })

@@ -51,10 +51,7 @@ import {
   modelPoolTable,
   modelPoolPickTable,
 } from "./models.schema";
-import {
-  organizationEventTable,
-  organizationTable,
-} from "./organization.schema";
+import { organizationTable } from "./organization.schema";
 import { scopeTable } from "./scope.schema";
 import { scopeEventTable } from "./scopeEvent.schema";
 import {
@@ -96,7 +93,6 @@ export const schema = {
   durableDocument: durableDocumentTable,
   durableDocumentRevision: durableDocumentRevisionTable,
   organization: organizationTable,
-  organizationEvent: organizationEventTable,
   scope: scopeTable,
   scopeEvent: scopeEventTable,
   agent: agentTable,

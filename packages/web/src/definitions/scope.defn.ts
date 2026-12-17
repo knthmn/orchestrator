@@ -162,13 +162,6 @@ export const ScopeEventChange = z.discriminatedUnion("kind", [
 ]);
 export type ScopeEventChange = z.infer<typeof ScopeEventChange>;
 
-export const OrganizationEventChange = z.object({
-  kind: z.literal("instructions"),
-  previous: z.string(),
-  current: z.string(),
-});
-export type OrganizationEventChange = z.infer<typeof OrganizationEventChange>;
-
 export const ScopeHistoryQuery = ScopeRef.extend({
   page: z.number().int().min(0).max(1000000).default(0),
 });

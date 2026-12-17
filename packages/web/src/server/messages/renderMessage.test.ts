@@ -49,10 +49,10 @@ describe("renderMessage", () => {
   it("escapes only lines that look like system lines", () => {
     expect(
       escapeStampLines(
-        "[message m1 from Alex]\n\t[QUOTED MESSAGE m2]\n[trigger x]\n[instructions of scope Org (@org)]\n[link](url)\na [message m3]",
+        "[message m1 from Alex]\n\t[QUOTED MESSAGE m2]\n[trigger x]\n[instructions of scope Org (@org)]\n[instructions of the organization]\n[trust policy of scope Org (@org)]\n[link](url)\na [message m3]",
       ),
     ).toBe(
-      "\\[message m1 from Alex]\n\t\\[QUOTED MESSAGE m2]\n\\[trigger x]\n\\[instructions of scope Org (@org)]\n[link](url)\na [message m3]",
+      "\\[message m1 from Alex]\n\t\\[QUOTED MESSAGE m2]\n\\[trigger x]\n\\[instructions of scope Org (@org)]\n\\[instructions of the organization]\n\\[trust policy of scope Org (@org)]\n[link](url)\na [message m3]",
     );
   });
 

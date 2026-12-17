@@ -793,7 +793,7 @@ describe("agent tools", () => {
     const ops = (
       await cradle.scopes.create({ name: "Ops C" }, person)
     )._unsafeUnwrap();
-    await cradle.organization.setInstructions("Organization rule.", person);
+    await cradle.organization.setInstructions("Organization rule.");
     await cradle.scopes.setInstructions(web.id, "Team rule.", person);
     await cradle.scopes.setTrustPolicy(web.id, "Verify senders.", person);
     await cradle.scopes.setInstructions(ops.id, "Ops rule.", person);

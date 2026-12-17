@@ -45,7 +45,6 @@ type Deps = Pick<Cradle, "database">;
 export type ScopeRow = typeof scopeTable.$inferSelect;
 
 export type ScopeError =
-  | { type: "SCOPE_NOT_MANAGED" }
   | { type: "SCOPE_NOT_FOUND" }
   | { type: "NAME_TAKEN" }
   | { type: "LAST_SCOPE" }

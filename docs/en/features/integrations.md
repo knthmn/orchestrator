@@ -95,7 +95,7 @@ Each event wakes exactly one agent, or none.
 - **Owned only:** an `ownedOnly` event, such as a page edit, considers only the owner of the exact object, not the owners of its containers. Without an owner, or from an unlisted sender, it wakes nobody, and the run log notes it. A mention still wakes the fallback agent.
 - **Fallback agent:** each scope connection can name one agent of its scope as its fallback agent, under Fallback agent on its page. An event on an object nobody in its chain owns wakes it. For an agent integration, it wakes that agent. Without a fallback agent, such an event wakes nobody and the run log records it.
 - **Archived owner:** events on an archived agent's objects wake the fallback agent. They reach the agent again when it is revived.
-- **Moved owner:** moving an agent to another scope on the Scopes page deletes its ownership records and ends its fallback agent roles. Events on its objects then wake the fallback agent. Archiving or moving the fallback agent leaves the connection without one.
+- **Moved owner:** moving an agent to another scope on the Scopes page deletes its ownership records and ends its fallback agent roles. Events on its objects then wake the fallback agent. Moving the fallback agent leaves the connection without one. An archived fallback agent receives nothing until it is revived.
 
 ## Ownership tools
 

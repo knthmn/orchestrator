@@ -12,7 +12,7 @@ import type {
 
 const TAG_ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789";
 const STAMP_LINE =
-  /^([\p{Zs}\p{Cf}\t]*)([[\uFF3B])(?=(?:message|quoted message|trigger|attachments|instructions of scope)\b)/gimu;
+  /^([\p{Zs}\p{Cf}\t]*)([[\uFF3B])(?=(?:message|quoted message|trigger|attachments|instructions of scope|instructions of the organization|trust policy of scope)\b)/gimu;
 
 export function fenceTag(): string {
   return Array.from(

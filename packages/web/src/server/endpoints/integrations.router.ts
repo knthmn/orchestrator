@@ -117,6 +117,7 @@ export const integrationsRouter = {
         await context.cradle.integrations.setFallbackAgent(
           input.integrationId,
           input.agentId,
+          context.user,
         ),
         errors,
       );

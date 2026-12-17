@@ -22,7 +22,6 @@ import { toScopeDto } from "@/server/services/ScopeService";
 
 const scopeErrors = {
   SCOPE_NOT_FOUND: { status: 404 },
-  SCOPE_NOT_MANAGED: { status: 403 },
   NAME_TAKEN: { status: 409 },
   LAST_SCOPE: { status: 409 },
   SCOPE_NOT_EMPTY: { status: 409 },
@@ -133,9 +132,6 @@ export const scopesRouter = {
     .input(OrganizationInstructionsInput)
     .output(OrganizationDto)
     .handler(({ context, input }) =>
-      context.cradle.organization.setInstructions(
-        input.instructions,
-        personActor(context.user),
-      ),
+      context.cradle.organization.setInstructions(input.instructions),
     ),
 };
