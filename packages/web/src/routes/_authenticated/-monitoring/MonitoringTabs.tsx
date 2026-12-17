@@ -171,6 +171,7 @@ export function MonitoringLayout({ children }: { children: ReactNode }) {
               [
                 ["/monitoring/system", t`System`],
                 ["/monitoring/agents", t`Agents`],
+                ["/monitoring/plans", t`Plans`],
               ] as const
             ).map(([to, label]) => (
               <li key={to} className="-mb-px flex">
