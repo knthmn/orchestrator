@@ -733,13 +733,11 @@ describe("agent tools", () => {
       await cradle.agents.setManagesScope(alice.id, true, person)
     )._unsafeUnwrap();
     await ask(cradle, alice.id, "hire");
-    expect(offeredTools(endpoint.bodies.at(-1))).toEqual(
-      expect.arrayContaining([
-        "create_agent",
-        "declare_secret",
-        "grant_secret",
-      ]),
+    const managing = offeredTools(endpoint.bodies.at(-1));
+    expect(managing).toEqual(
+      expect.arrayContaining(["create_agent", "declare_secret"]),
     );
+    expect(managing).not.toContain("grant_secret");
     expect(systemText(endpoint.bodies.at(-1))).toContain(
       "You manage the scope General",
     );
@@ -752,7 +750,7 @@ describe("agent tools", () => {
     const offered = offeredTools(endpoint.bodies.at(-1));
     expect(offered).toContain("list_scopes");
     expect(offered).not.toContain("create_agent");
-    expect(offered).not.toContain("declare_secret");
+    expect(offered).toContain("declare_secret");
     expect(systemText(endpoint.bodies.at(-1))).not.toContain(
       "You manage the scope",
     );
