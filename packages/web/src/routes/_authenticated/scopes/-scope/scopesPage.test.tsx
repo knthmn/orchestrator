@@ -129,7 +129,6 @@ const counts = (scopeId: string): ScopeContentsDto => ({
   skills: 0,
   triggers: 0,
   integrations: 0,
-  memory: { preference: 0, convention: 0, lesson: 0, fact: 0 },
 });
 
 const notion: IntegrationDto = {
@@ -450,13 +449,7 @@ describe("ScopesPage", () => {
     });
     renderPage("team");
     const resources = await screen.findByRole("region", { name: "Resources" });
-    for (const name of [
-      "Secrets",
-      "Skills",
-      "Triggers",
-      "Memory",
-      "Integrations",
-    ]) {
+    for (const name of ["Secrets", "Skills", "Triggers", "Integrations"]) {
       expect(
         await within(resources).findByRole("link", {
           name: new RegExp(`^${name}`),

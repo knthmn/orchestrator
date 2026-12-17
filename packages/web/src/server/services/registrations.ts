@@ -17,7 +17,6 @@ import { DocsService } from "@/server/services/DocsService";
 import { DurableStorageService } from "@/server/services/DurableStorageService";
 import { GmailInboundService } from "@/server/services/GmailInboundService";
 import { IntegrationService } from "@/server/services/IntegrationService";
-import { MemoryService } from "@/server/services/MemoryService";
 import { MessageLogService } from "@/server/services/MessageLogService";
 import { MetricsImportService } from "@/server/services/MetricsImportService";
 import { MetricsRepository } from "@/server/services/MetricsRepository";
@@ -65,7 +64,6 @@ export const serviceRegistrations: NameAndRegistrationPair<Cradle> = {
   agents: asClass(AgentService).singleton(),
   agentExtensions: asFunction(createAgentExtensions).singleton(),
   messageLog: asClass(MessageLogService).singleton(),
-  memory: asClass(MemoryService).singleton(),
   secrets: asClass(SecretService).singleton(),
   triggers: asClass(TriggerService).singleton(),
   triggerScheduler: asClass(TriggerScheduler).singleton(),

@@ -59,7 +59,6 @@ const contents = (overrides: Partial<ScopeContentsDto>): ScopeContentsDto => ({
   skills: 0,
   triggers: 0,
   integrations: 0,
-  memory: { preference: 0, convention: 0, lesson: 0, fact: 0 },
   ...overrides,
 });
 
@@ -103,7 +102,6 @@ describe("DeleteScopeDialog", () => {
         contents({
           agents: 2,
           secrets: 1,
-          memory: { preference: 1, convention: 0, lesson: 2, fact: 0 },
         }),
       ],
     });
@@ -117,9 +115,6 @@ describe("DeleteScopeDialog", () => {
     expect(within(dialog).getByText("Secrets").parentElement).toHaveTextContent(
       "1",
     );
-    expect(
-      within(dialog).getByText("Memory entries").parentElement,
-    ).toHaveTextContent("3");
     expect(within(dialog).queryByText("Skills")).toBeNull();
     expect(
       within(dialog).getByRole("button", { name: "Delete scope" }),

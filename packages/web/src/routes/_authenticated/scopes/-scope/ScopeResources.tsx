@@ -6,7 +6,6 @@ import {
   KeyRoundIcon,
   BookOpenIcon,
   ClockIcon,
-  BrainIcon,
   PlugIcon,
 } from "lucide-react";
 import { useState, type ReactNode } from "react";
@@ -44,7 +43,6 @@ export function ScopeResources({
   const skills = useQuery(orpc.skills.list.queryOptions());
   const triggers = useQuery(orpc.triggers.list.queryOptions());
   const integrations = useQuery(orpc.integrations.list.queryOptions());
-  const contents = useQuery(orpc.scopes.contents.queryOptions());
   const owned = useQuery(
     orpc.scopes.ownedObjects.queryOptions({ input: { scopeId: scope.id } }),
   );
@@ -88,22 +86,7 @@ export function ScopeResources({
   const integrationNames = used
     .map((item) => (item.account === null ? item.kindName : item.name))
     .join(", ");
-  const ownMemory = contents.data?.scopes.find(
-    (item) => item.scopeId === scope.id,
-  )?.memory;
-  const entries = Object.values(ownMemory ?? {}).reduce(
-    (total, count) => total + count,
-    0,
-  );
-  const inheritedEntries = (contents.data?.scopes ?? [])
-    .filter((item) => item.scopeId !== scope.id && chain.includes(item.scopeId))
-    .reduce(
-      (total, item) =>
-        total +
-        Object.values(item.memory).reduce((sum, count) => sum + count, 0),
-      0,
-    );
-  const queries = [secrets, skills, triggers, integrations, contents];
+  const queries = [secrets, skills, triggers, integrations];
   const failed = queries.filter((query) => query.isError);
   const isPending = queries.some((query) => query.isPending);
   const ownSecretCount = visibleSecrets.filter(
@@ -186,7 +169,7 @@ export function ScopeResources({
           />
         )}
         {isPending ? (
-          <SkeletonRows label={t`Loading resources`} rows={5} />
+          <SkeletonRows label={t`Loading resources`} rows={4} />
         ) : (
           <ResourceList>
             <ResourceRow
@@ -241,18 +224,6 @@ export function ScopeResources({
                     </span>
                   ) : null}
                 </>,
-              )}
-            />
-            <ResourceRow
-              summaryClassName="overflow-visible whitespace-normal"
-              icon={BrainIcon}
-              label={<Trans>Memory</Trans>}
-              link={{ to: "/memory", search: { scope: scope.slug } }}
-              summary={status(
-                contents,
-                <Trans>
-                  {entries} entries, {inheritedEntries} inherited
-                </Trans>,
               )}
             />
             <ResourceRow

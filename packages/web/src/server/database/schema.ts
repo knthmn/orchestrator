@@ -35,7 +35,6 @@ import {
   oauthAppTable,
   oauthLinkStateTable,
 } from "./integration.schema";
-import { memoryEntryTable } from "./memory.schema";
 import { agentAttentionTable, deskMessageTable } from "./message.schema";
 import {
   metricSeriesTable,
@@ -100,7 +99,6 @@ export const schema = {
   agentAttention: agentAttentionTable,
   attachment: attachmentTable,
   deskMessageAttachment: deskMessageAttachmentTable,
-  memoryEntry: memoryEntryTable,
   secret: secretTable,
   secretAgent: secretAgentTable,
   secretReachChange: secretReachChangeTable,

@@ -90,12 +90,6 @@ export const ScopeContentsDto = z.object({
   skills: z.number(),
   triggers: z.number(),
   integrations: z.number(),
-  memory: z.object({
-    preference: z.number(),
-    convention: z.number(),
-    lesson: z.number(),
-    fact: z.number(),
-  }),
 });
 export type ScopeContentsDto = z.infer<typeof ScopeContentsDto>;
 

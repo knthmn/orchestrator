@@ -470,7 +470,6 @@ export class DeskService {
     }
     const {
       agent: agentTools,
-      memory,
       skills,
       docs,
       manageScope,
@@ -495,7 +494,6 @@ export class DeskService {
           ? [
               CodingTools,
               agentTools,
-              memory,
               skills,
               docs,
               manageScope,
@@ -508,7 +506,6 @@ export class DeskService {
           : [
               CodingTools,
               agentTools,
-              memory,
               skills,
               docs,
               secrets,

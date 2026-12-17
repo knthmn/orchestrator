@@ -125,7 +125,6 @@ test.describe("App frame", () => {
       "Inbox",
       "Messages",
       "Skills",
-      "Memory",
       "Triggers",
       "Monitoring",
       "Settings",
@@ -157,7 +156,6 @@ test.describe("App frame", () => {
         "Inbox",
         "Messages",
         "Skills",
-        "Memory",
         "Triggers",
         "Monitoring",
       ]) {
@@ -245,8 +243,8 @@ test.describe("App frame", () => {
         mainNav(page).getByRole("link", { name: "Raw secrets", exact: true }),
       ).toHaveCount(0);
 
-      await mainNav(page).getByRole("link", { name: "Memory" }).click();
-      await expect(page).toHaveURL(/\/memory$/);
+      await mainNav(page).getByRole("link", { name: "Skills" }).click();
+      await expect(page).toHaveURL(/\/skills$/);
       await expect(secrets).toHaveCount(0);
     },
   );

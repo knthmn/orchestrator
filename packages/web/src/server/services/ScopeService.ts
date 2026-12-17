@@ -3,7 +3,6 @@ import { randomUUID } from "node:crypto";
 import { and, asc, desc, eq, isNotNull, isNull, lte, sql } from "drizzle-orm";
 import { err, ok, type Result } from "neverthrow";
 
-import type { MemoryCategory } from "@/definitions/memory.defn";
 import {
   nextScopeColor,
   SCOPE_OWNED_OBJECTS_LIMIT,
@@ -24,7 +23,6 @@ import {
   integrationObjectTable,
   integrationTable,
 } from "@/server/database/integration.schema";
-import { memoryEntryTable } from "@/server/database/memory.schema";
 import { scopeTable } from "@/server/database/scope.schema";
 import { scopeEventTable } from "@/server/database/scopeEvent.schema";
 import { secretTable } from "@/server/database/secret.schema";
@@ -309,7 +307,7 @@ export class ScopeService {
   async contents(): Promise<ScopeContentsDto[]> {
     const db = this.deps.database;
     const total = sql<number>`count(*)::int`;
-    const [scopes, agents, secrets, skills, triggers, integrations, memory] =
+    const [scopes, agents, secrets, skills, triggers, integrations] =
       await Promise.all([
         this.list(),
         db
@@ -339,14 +337,6 @@ export class ScopeService {
           .from(integrationTable)
           .where(isNull(integrationTable.agentId))
           .groupBy(integrationTable.scopeId),
-        db
-          .select({
-            scopeId: memoryEntryTable.scopeId,
-            category: memoryEntryTable.category,
-            total,
-          })
-          .from(memoryEntryTable)
-          .groupBy(memoryEntryTable.scopeId, memoryEntryTable.category),
       ]);
     const counts = (rows: { scopeId: string; total: number }[]) =>
       new Map(rows.map((row) => [row.scopeId, row.total]));
@@ -358,15 +348,6 @@ export class ScopeService {
       integrations: counts(integrations),
     };
     return scopes.map((scope) => {
-      const categories: Record<MemoryCategory, number> = {
-        preference: 0,
-        convention: 0,
-        lesson: 0,
-        fact: 0,
-      };
-      for (const row of memory) {
-        if (row.scopeId === scope.id) categories[row.category] = row.total;
-      }
       return {
         scopeId: scope.id,
         agents: byScope.agents.get(scope.id) ?? 0,
@@ -374,7 +355,6 @@ export class ScopeService {
         skills: byScope.skills.get(scope.id) ?? 0,
         triggers: byScope.triggers.get(scope.id) ?? 0,
         integrations: byScope.integrations.get(scope.id) ?? 0,
-        memory: categories,
       };
     });
   }

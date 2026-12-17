@@ -93,10 +93,6 @@ function ToolText({
       return subagent === undefined
         ? t`Running subagents`
         : t`Working with subagent ${subagent}`;
-    case "memory_search":
-      return query === undefined
-        ? t`Searching memory`
-        : t`Searching memory for ${query}`;
     case "notion_comment":
       return page === undefined
         ? t`Commenting on Notion`

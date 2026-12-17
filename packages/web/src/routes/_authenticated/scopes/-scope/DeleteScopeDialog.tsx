@@ -61,10 +61,6 @@ export function DeleteScopeDialog({
   );
   const slug = scope.slug;
   const below = scopes.filter((item) => item.parentId === scope.id).length;
-  const memory =
-    counts === undefined
-      ? 0
-      : Object.values(counts.memory).reduce((sum, value) => sum + value, 0);
   const candidates: Blocker[] = [
     {
       label: t`Scopes below`,
@@ -107,20 +103,6 @@ export function DeleteScopeDialog({
       link: (count, onClick) => (
         <Link
           to="/skills"
-          search={{ scope: slug }}
-          className={countClass}
-          onClick={onClick}
-        >
-          {count}
-        </Link>
-      ),
-    },
-    {
-      label: t`Memory entries`,
-      count: memory,
-      link: (count, onClick) => (
-        <Link
-          to="/memory"
           search={{ scope: slug }}
           className={countClass}
           onClick={onClick}
@@ -223,9 +205,9 @@ export function DeleteScopeDialog({
             message={
               notEmpty ? (
                 <Trans>
-                  The scope is not empty. Move its agents, secrets, skills and
-                  memory entries, delete its triggers and integrations, and
-                  delete the scopes below it first.
+                  The scope is not empty. Move its agents, secrets and skills,
+                  delete its triggers and integrations, and delete the scopes
+                  below it first.
                 </Trans>
               ) : (
                 <Trans>The scope could not be deleted.</Trans>

@@ -95,7 +95,7 @@ describe("AppSidebar", () => {
     expect(
       screen.getByRole("link", { name: "Inbox, 3 need attention" }),
     ).toBeVisible();
-    expect(screen.getByRole("link", { name: "Memory" })).toBeVisible();
+    expect(screen.getByRole("link", { name: "Skills" })).toBeVisible();
   });
 
   it("keeps attention labels and the account menu in icon mode", async () => {
@@ -169,7 +169,7 @@ describe("AppSidebar", () => {
 
   it("hides the Settings pages elsewhere", async () => {
     fake.mobile = false;
-    fake.matched = ["/memory"];
+    fake.matched = ["/skills"];
     renderSidebar();
 
     await screen.findByRole("link", { name: "Settings" });
