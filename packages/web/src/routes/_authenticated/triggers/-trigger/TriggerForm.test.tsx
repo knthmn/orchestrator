@@ -14,6 +14,7 @@ import {
 import type { AgentDto } from "@/definitions/agent.defn";
 import type { ScopeDto } from "@/definitions/scope.defn";
 import type { SecretDto } from "@/definitions/secret.defn";
+import type { TriggerCreateInput } from "@/definitions/trigger.defn";
 import { POOL_IDS } from "@/testModelPools";
 
 mockElementSize();
@@ -322,12 +323,13 @@ describe("TriggerForm", () => {
         scopeId: WEB_ID,
         targetIds: [wes.id],
         secretKeys: ["npm"],
-        webhook: expect.objectContaining({
-          signingSecret: { type: "generate" },
-        }),
       }),
       expect.anything(),
     );
+    const created = fake.client.triggers.create.mock.calls.at(-1)?.[0] as
+      | TriggerCreateInput
+      | undefined;
+    expect(created?.webhook?.signingSecret).toEqual({ type: "generate" });
   });
   it("derives the identifier from purpose until it is manually edited", async () => {
     const user = userEvent.setup();
