@@ -89,6 +89,11 @@ export function AgentTable({
                 <Trans>Manager</Trans>
               </span>
             ) : null}
+            {row.agent.administrator ? (
+              <span>
+                <Trans>Administrator</Trans>
+              </span>
+            ) : null}
           </div>
         </div>
       ),
