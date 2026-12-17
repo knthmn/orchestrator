@@ -72,7 +72,7 @@ export function ScopeList({
       <div className="space-y-2">
         <Link
           to="/scopes"
-          search={{ ...search, historyPage: undefined }}
+          search={{ ...search, historyPage: undefined, org: true }}
           aria-current={organizationSelected ? "page" : undefined}
           className={cn(
             "block rounded-md px-2 py-1.5 text-sm hover:bg-muted focus-visible:bg-muted focus-visible:outline-none",
@@ -119,7 +119,11 @@ export function ScopeList({
                       <Link
                         to="/scopes/$scope"
                         params={{ scope: scope.slug }}
-                        search={{ ...search, historyPage: undefined }}
+                        search={{
+                          ...search,
+                          historyPage: undefined,
+                          org: undefined,
+                        }}
                         aria-current={current ? "page" : undefined}
                         className={cn(
                           "grid w-full min-w-0 grid-cols-[minmax(0,1fr)_2rem] items-start gap-2 rounded-md py-1.5 ps-2 pe-2 text-sm hover:bg-muted focus-visible:bg-muted focus-visible:outline-none",

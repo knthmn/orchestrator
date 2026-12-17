@@ -114,7 +114,7 @@ describe("MoveAgentDialog", () => {
     expect(fake.client.agents.move).not.toHaveBeenCalled();
   });
 
-  it("lists the grants, trigger targets and fallback roles the move removes", async () => {
+  it("lists the grants, roles and ownership the move removes and the connections it moves", async () => {
     const user = userEvent.setup();
     fake.client.secrets.list.mockResolvedValue({
       secrets: [secret("000a", []), secret("000b", [wes.id])],
@@ -149,9 +149,16 @@ describe("MoveAgentDialog", () => {
         {
           id: "i1",
           name: "GitHub",
+          agent: null,
           fallbackAgent: { id: wes.id, name: "Wes" },
         },
-        { id: "i2", name: "Notion", fallbackAgent: null },
+        { id: "i2", name: "Notion", agent: null, fallbackAgent: null },
+        {
+          id: "i3",
+          name: "Wes mail",
+          agent: { id: wes.id, name: "Wes" },
+          fallbackAgent: null,
+        },
       ] as IntegrationDto[],
     });
     renderWithProviders(
@@ -177,5 +184,14 @@ describe("MoveAgentDialog", () => {
       screen.getByText("Fallback agent of the integration GitHub"),
     ).toBeVisible();
     expect(screen.queryByText(/Notion/)).toBeNull();
+    expect(
+      screen.getByText(
+        "Ownership of integration objects, such as issues and pages",
+      ),
+    ).toBeVisible();
+    expect(screen.queryByText("Manager role of the current scope")).toBeNull();
+    expect(
+      screen.getByText("Its own connections move with it: Wes mail."),
+    ).toBeVisible();
   });
 });

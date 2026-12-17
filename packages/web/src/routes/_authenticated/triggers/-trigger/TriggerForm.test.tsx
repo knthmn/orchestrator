@@ -297,9 +297,11 @@ describe("TriggerForm", () => {
         "The trigger can wake agents of this scope and use its secrets. It cannot move later.",
       ),
     ).toBeVisible();
+    await user.click(screen.getByRole("checkbox", { name: "github" }));
 
     await user.click(screen.getByLabelText("Scope"));
     await user.click(await screen.findByRole("option", { name: "Web" }));
+    expect(screen.getByRole("checkbox", { name: "github" })).not.toBeChecked();
     await user.click(screen.getByLabelText("Agents to wake"));
     expect(screen.queryByRole("option", { name: "Lead, General" })).toBeNull();
     await user.click(await screen.findByRole("option", { name: "Wes, Web" }));
@@ -345,7 +347,7 @@ describe("TriggerForm", () => {
     expect(screen.getByLabelText("Identifier")).toHaveValue("custom");
   });
 
-  it("keeps a pinned signing secret that is not in the trigger's scope", async () => {
+  it("keeps the signing secret grant when saving another edit", async () => {
     const user = userEvent.setup();
     const leaf = {
       ...scopes[0],
@@ -358,7 +360,9 @@ describe("TriggerForm", () => {
       agents: [{ ...lead, scopeId: leaf.id }],
     });
     fake.client.secrets.list.mockResolvedValue({
-      secrets: [secret("root", "signing", ROOT_ID)],
+      secrets: [
+        secret("leaf", "signing", "00000000-0000-4000-8000-000000000003"),
+      ],
     });
     const trigger = {
       id: "webhook-id",

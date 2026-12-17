@@ -71,11 +71,14 @@ export function ScopesPage({
   const goTo = (scope: ScopeDto | undefined) => {
     void navigate(
       scope === undefined
-        ? { to: "/scopes", search: { ...search, historyPage: undefined } }
+        ? {
+            to: "/scopes",
+            search: { ...search, historyPage: undefined, org: undefined },
+          }
         : {
             to: "/scopes/$scope",
             params: { scope: scope.slug },
-            search: { ...search, historyPage: undefined },
+            search: { ...search, historyPage: undefined, org: undefined },
           },
     );
   };
@@ -119,7 +122,7 @@ export function ScopesPage({
           <div
             className={cn(
               "lg:border-e lg:pe-5",
-              slug !== undefined && "max-lg:hidden",
+              (slug !== undefined || search.org === true) && "max-lg:hidden",
             )}
           >
             <ScopeList
@@ -136,12 +139,12 @@ export function ScopesPage({
           <div
             className={cn(
               "min-w-0 space-y-4",
-              slug === undefined && "max-lg:hidden",
+              slug === undefined && search.org !== true && "max-lg:hidden",
             )}
           >
             <Link
               to="/scopes"
-              search={{ ...search, historyPage: undefined }}
+              search={{ ...search, historyPage: undefined, org: undefined }}
               className="inline-flex items-center gap-1 text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline lg:hidden"
             >
               <ArrowLeftIcon aria-hidden className="size-4" />
@@ -162,7 +165,11 @@ export function ScopesPage({
                     render={
                       <Link
                         to="/scopes"
-                        search={{ ...search, historyPage: undefined }}
+                        search={{
+                          ...search,
+                          historyPage: undefined,
+                          org: true,
+                        }}
                       />
                     }
                   >

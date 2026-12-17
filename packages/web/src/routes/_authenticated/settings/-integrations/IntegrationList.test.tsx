@@ -240,8 +240,13 @@ describe("IntegrationList", () => {
     const row = (name: RegExp) =>
       table.getByRole("link", { name }).closest("tr") as HTMLElement;
     expect(within(row(/Fake connection/)).getByText("None")).toBeVisible();
+    expect(
+      within(row(/Fake connection/)).getByText("No fallback agent"),
+    ).toBeInTheDocument();
     expect(row(/Routed/)).toHaveTextContent("Lead");
+    expect(row(/Routed/)).not.toHaveTextContent("No fallback agent");
     expect(row(/Personal/)).toHaveTextContent("Agent connection");
+    expect(row(/Personal/)).not.toHaveTextContent("No fallback agent");
   });
   it("sorts by the visible state and keeps all signing alerts in the mobile state column", () => {
     const needs = {
@@ -261,7 +266,10 @@ describe("IntegrationList", () => {
     };
     renderWithProviders(
       <IntegrationList
-        integrations={[ignored, needs, integration]}
+        integrations={[ignored, needs, integration].map((item) => ({
+          ...item,
+          fallbackAgent: { id: "a1", name: "Lead", archived: false },
+        }))}
         scopes={scopes}
         identities={[]}
         sort={{ key: "state", direction: "asc" }}

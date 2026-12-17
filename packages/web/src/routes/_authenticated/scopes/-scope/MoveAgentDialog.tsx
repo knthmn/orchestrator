@@ -46,6 +46,10 @@ export function MoveAgentDialog({
   const lostFallbacks = (integrations.data?.integrations ?? []).filter(
     (integration) => integration.fallbackAgent?.id === agent.id,
   );
+  const movedIntegrations = (integrations.data?.integrations ?? []).filter(
+    (integration) => integration.agent?.id === agent.id,
+  );
+  const movedNames = movedIntegrations.map(({ name }) => name).join(", ");
   const checked =
     secrets.isSuccess && triggers.isSuccess && integrations.isSuccess;
   const move = useMutation(
@@ -146,10 +150,7 @@ export function MoveAgentDialog({
                   integrations.isFetching
                 }
               />
-            ) : scopeId === null ||
-              (lostSecrets.length === 0 &&
-                lostTriggers.length === 0 &&
-                lostFallbacks.length === 0) ? null : (
+            ) : scopeId === null ? null : (
               <>
                 <p>
                   <Trans>
@@ -158,6 +159,16 @@ export function MoveAgentDialog({
                   </Trans>
                 </p>
                 <ul className="list-disc pl-5">
+                  <li>
+                    <Trans>
+                      Ownership of integration objects, such as issues and pages
+                    </Trans>
+                  </li>
+                  {agent.managesScope ? (
+                    <li>
+                      <Trans>Manager role of the current scope</Trans>
+                    </li>
+                  ) : null}
                   {lostSecrets.map(({ id, key }) => (
                     <li key={id}>{t`Grant of the secret ${key}`}</li>
                   ))}
@@ -174,6 +185,9 @@ export function MoveAgentDialog({
                     >{t`Fallback agent of the integration ${name}`}</li>
                   ))}
                 </ul>
+                {movedIntegrations.length > 0 ? (
+                  <p>{t`Its own connections move with it: ${movedNames}.`}</p>
+                ) : null}
               </>
             )}
           </div>

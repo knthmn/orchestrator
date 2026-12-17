@@ -124,7 +124,9 @@ describe("MoveSecretDialog", () => {
       />,
     );
 
-    expect(screen.queryByText(/removes access/)).toBeNull();
+    expect(
+      screen.getByText("The move removes access for 1 agent, 1 trigger."),
+    ).toBeVisible();
     await chooseOption(user, screen.getByLabelText("Scope"), "Web");
     expect(
       screen.getByText("The move removes access for 1 agent, 1 trigger."),

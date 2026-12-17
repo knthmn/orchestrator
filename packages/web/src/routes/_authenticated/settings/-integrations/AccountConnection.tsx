@@ -401,17 +401,23 @@ function MoveDialog({
         />
       </Field>
       <div role="status">
-        {grants > 0 && changed ? (
+        {changed ? (
           <p className="flex gap-2 text-sm">
             <AlertTriangleIcon
               aria-hidden
               className="mt-0.5 size-4 shrink-0 text-attention"
             />
-            <Plural
-              value={grants}
-              one="Moving removes # command grant, all owned objects and the fallback agent."
-              other="Moving removes # command grants, all owned objects and the fallback agent."
-            />
+            {grants > 0 ? (
+              <Plural
+                value={grants}
+                one="Moving removes # command grant, all owned objects and the fallback agent."
+                other="Moving removes # command grants, all owned objects and the fallback agent."
+              />
+            ) : (
+              <Trans>
+                Moving removes all owned objects and the fallback agent.
+              </Trans>
+            )}
           </p>
         ) : null}
       </div>

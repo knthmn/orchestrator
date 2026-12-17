@@ -71,10 +71,7 @@ export function MoveSecretDialog({
       },
     }),
   );
-  const losses =
-    scopeId === null
-      ? { agents: [], triggers: [] }
-      : secretMoveLosses(secret, agents, triggers);
+  const losses = secretMoveLosses(secret, agents, triggers);
   const keyTaken =
     move.isError &&
     isDefinedError(move.error) &&

@@ -544,9 +544,6 @@ export function TriggerForm({
                 value={scopeId}
                 scopes={scopeList}
                 onValueChange={(next) => {
-                  const keys = new Set(
-                    secretsOf(next).map((secret) => secret.key),
-                  );
                   setScopeId(next);
                   setTargetIds((current) =>
                     current.filter((id) => {
@@ -556,14 +553,9 @@ export function TriggerForm({
                       return agent !== undefined && agent.scopeId === next;
                     }),
                   );
-                  setSecretKeys((current) =>
-                    current.filter((key) => keys.has(key)),
-                  );
+                  setSecretKeys([]);
                   setSigning((current) =>
-                    current.startsWith("existing:") &&
-                    !keys.has(current.slice("existing:".length))
-                      ? "generate"
-                      : current,
+                    current.startsWith("existing:") ? "generate" : current,
                   );
                 }}
               />

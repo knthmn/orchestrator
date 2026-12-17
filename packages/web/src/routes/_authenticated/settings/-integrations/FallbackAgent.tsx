@@ -4,6 +4,7 @@ import { Link } from "@tanstack/react-router";
 import { useId, useState } from "react";
 
 import { FormDialog } from "@/components/page/FormDialog";
+import { ErrorState, SkeletonRows } from "@/components/page/ListStates";
 import { StateIndicator } from "@/components/page/StateIndicator";
 import { AgentPicker } from "@/components/ui/agent-picker";
 import { Button } from "@/components/ui/button";
@@ -113,15 +114,27 @@ function FallbackAgentDialog({
         <FieldLabel htmlFor={id}>
           <Trans>Agent</Trans>
         </FieldLabel>
-        <AgentPicker
-          id={id}
-          label={t`Agent`}
-          aria-describedby={hint}
-          agents={candidates}
-          scopes={[scope]}
-          value={agentId}
-          onValueChange={setAgentId}
-        />
+        {agents.isPending ? (
+          <SkeletonRows label={t`Loading agents`} rows={1} />
+        ) : agents.isError ? (
+          <ErrorState
+            message={<Trans>The agents could not be loaded.</Trans>}
+            onRetry={() => {
+              void agents.refetch();
+            }}
+            isRetrying={agents.isFetching}
+          />
+        ) : (
+          <AgentPicker
+            id={id}
+            label={t`Agent`}
+            aria-describedby={hint}
+            agents={candidates}
+            scopes={[scope]}
+            value={agentId}
+            onValueChange={setAgentId}
+          />
+        )}
         <FieldDescription id={hint}>
           <Trans>
             Gets events on objects nobody owns, and events whose owner is

@@ -73,6 +73,7 @@ export function IntegrationList({
         mode(item),
         byId.get(item.scopeId)?.name,
         item.agent?.name,
+        item.fallbackAgent?.name,
       ].some((value) => value?.toLocaleLowerCase().includes(needle)),
   );
   const states = (item: IntegrationDto) => {
@@ -198,6 +199,15 @@ export function IntegrationList({
                       <span className="whitespace-normal">{label}</span>
                     </StateIndicator>
                   ))}
+                  {item.agent === null && item.fallbackAgent === null ? (
+                    <span className="lg:hidden">
+                      <StateIndicator state="attention">
+                        <span className="whitespace-normal">
+                          <Trans>No fallback agent</Trans>
+                        </span>
+                      </StateIndicator>
+                    </span>
+                  ) : null}
                 </div>
               ),
             },
