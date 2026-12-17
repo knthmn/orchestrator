@@ -20,9 +20,13 @@ export function commandOutput() {
 }
 
 export function githubCommandOutput(token: string) {
+  return gitTokenCommandOutput(token, "x-access-token");
+}
+
+export function gitTokenCommandOutput(token: string, gitUsername: string) {
   return redactedCommandOutput([
     token,
-    Buffer.from(`x-access-token:${token}`).toString("base64"),
+    Buffer.from(`${gitUsername}:${token}`).toString("base64"),
   ]);
 }
 

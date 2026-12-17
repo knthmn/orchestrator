@@ -420,6 +420,8 @@ function ObjectRow({
 function objectUrl(kind: string, ref: string): string | undefined {
   if (kind === "github" && /^[\w.-]+\/[\w.-]+(?:#\d+)?$/.test(ref))
     return `https://github.com/${ref.replace(/#(\d+)$/, "/issues/$1")}`;
+  if (kind === "gitlab" && /^\d+$/.test(ref))
+    return `https://gitlab.com/projects/${ref}`;
   if (kind === "notion" && /^(?:page:|database:)?[a-f\d-]{32,36}$/i.test(ref))
     return `https://www.notion.so/${ref.replace(/^(page:|database:)/, "").replaceAll("-", "")}`;
   return undefined;

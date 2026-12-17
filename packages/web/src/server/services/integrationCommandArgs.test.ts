@@ -82,4 +82,40 @@ describe("integration client arguments", () => {
       expect(commandInvocation("notion", { args: invalid })).toBeUndefined();
     expect(commandInvocation("notion", { args, cwd: "/work" })).toBeUndefined();
   });
+  it("runs glab and GitLab Git with literal arguments, an optional project and an absolute cwd", () => {
+    const args = ["mr", "list", "$(fixture)"];
+    expect(commandInvocation("glab", { args })?.argv).toEqual([
+      "/usr/bin/glab",
+      ...args,
+    ]);
+    expect(
+      commandInvocation("glab", { args, repository: "acme/sub/widgets" }),
+    ).toMatchObject({ operation: "glab", project: "acme/sub/widgets" });
+    expect(
+      commandInvocation("gitlab_git", { args, cwd: "/work/widgets" }),
+    ).toMatchObject({
+      operation: "gitlab_git",
+      argv: ["/usr/bin/git", ...args],
+      cwd: "/work/widgets",
+    });
+    expect(commandInvocation("gitlab_git", { args })).toBeUndefined();
+    expect(
+      commandInvocation("gitlab_git", {
+        args,
+        cwd: "/work/widgets",
+        repository: "acme/widgets",
+      }),
+    ).toBeUndefined();
+    for (const repository of ["widgets", "acme/../x", "acme/./x", "a b/c"])
+      expect(commandInvocation("glab", { args, repository })).toBeUndefined();
+    expect(
+      commandInvocation("glab", { args, cwd: "relative" }),
+    ).toBeUndefined();
+    expect(
+      commandInvocation("glab", {
+        args,
+        permission: "admin",
+      } as Parameters<typeof commandInvocation>[1]),
+    ).toBeUndefined();
+  });
 });

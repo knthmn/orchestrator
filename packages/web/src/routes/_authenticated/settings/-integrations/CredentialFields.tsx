@@ -159,14 +159,18 @@ export function CredentialFields({
               ? t`Personal access token`
               : kind === "notion"
                 ? t`Internal connection token`
-                : t`Credential`
+                : kind === "gitlab"
+                  ? t`Access token`
+                  : t`Credential`
           }
           hint={
             kind === "github"
               ? t`Use a fine-grained or classic token with an expiry.`
               : kind === "notion"
                 ? t`Access follows the capabilities and pages shared in Notion.`
-                : undefined
+                : kind === "gitlab"
+                  ? t`Use a GitLab.com project, group or personal token with the api scope and an expiry.`
+                  : undefined
           }
           type="password"
           pattern=".*\S.*"

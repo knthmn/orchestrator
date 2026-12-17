@@ -13,11 +13,20 @@ import { publicFetch } from "@/server/triggers/hosts";
 
 import { githubGitEnvironment } from "./githubGitEnvironment";
 import {
+  GITLAB_GIT_USERNAME,
+  gitlabGitEnvironment,
+  glabEnvironment,
+} from "./gitlabGitEnvironment";
+import {
   commandInvocation,
   type CommandKind,
   type CommandRequest,
 } from "./integrationCommandArgs";
-import { commandOutput, githubCommandOutput } from "./integrationCommandOutput";
+import {
+  commandOutput,
+  githubCommandOutput,
+  gitTokenCommandOutput,
+} from "./integrationCommandOutput";
 
 export type GithubCommandResult = {
   exitCode: number;
@@ -41,7 +50,14 @@ export async function runIntegrationCommand(
   env: ExecutionEnv | undefined,
   context: Context,
 ): Promise<Result<string | GithubCommandResult, string>> {
-  const kind = client === "notion" ? "notion" : "github";
+  const kind =
+    client === "notion"
+      ? "notion"
+      : client === "glab" || client === "gitlab_git"
+        ? "gitlab"
+        : "github";
+  const service =
+    kind === "gitlab" ? "GitLab" : kind === "github" ? "GitHub" : "Notion";
   let connectionId: string | undefined;
   let scopeId: string | undefined;
   let operation = "unknown";
@@ -154,32 +170,40 @@ export async function runIntegrationCommand(
         return denied("Command access changed. Request access again.");
       audit("allowed");
       const notion = commandOutput();
+      const output = () =>
+        kind === "gitlab"
+          ? gitTokenCommandOutput(credential.value, GITLAB_GIT_USERNAME)
+          : githubCommandOutput(credential.value);
       const streams =
         client === "notion"
           ? undefined
           : {
-              stdout: githubCommandOutput(credential.value),
-              stderr: githubCommandOutput(credential.value),
+              stdout: output(),
+              stderr: output(),
             };
       const variables: Record<string, string> =
-        "repository" in command
-          ? {
-              ...githubGitEnvironment(credential.value, command.repository),
-              ...(command.operation === "gh"
-                ? {
-                    GH_TOKEN: credential.value,
-                    GH_REPO: command.repository,
-                    GH_HOST: "github.com",
-                    GH_PROMPT_DISABLED: "1",
-                    GH_NO_UPDATE_NOTIFIER: "1",
-                  }
-                : {}),
-            }
-          : { NOTION_API_TOKEN: credential.value, NOTION_KEYRING: "0" };
+        "project" in command
+          ? command.operation === "glab"
+            ? glabEnvironment(credential.value, home.value, command.project)
+            : gitlabGitEnvironment(credential.value)
+          : "repository" in command
+            ? {
+                ...githubGitEnvironment(credential.value, command.repository),
+                ...(command.operation === "gh"
+                  ? {
+                      GH_TOKEN: credential.value,
+                      GH_REPO: command.repository,
+                      GH_HOST: "github.com",
+                      GH_PROMPT_DISABLED: "1",
+                      GH_NO_UPDATE_NOTIFIER: "1",
+                    }
+                  : {}),
+              }
+            : { NOTION_API_TOKEN: credential.value, NOTION_KEYRING: "0" };
       const result = await env.exec(
         command.argv,
         {
-          cwd: "repository" in command ? (command.cwd ?? env.cwd) : home.value,
+          cwd: "cwd" in command ? (command.cwd ?? env.cwd) : home.value,
           inheritEnv: false,
           timeout: 60,
           env: {
@@ -195,9 +219,9 @@ export async function runIntegrationCommand(
         context,
       );
       audit(result.ok && result.value.exitCode === 0 ? "succeeded" : "failed");
-      if (!result.ok && kind === "github" && result.error.code === "timeout")
+      if (!result.ok && kind !== "notion" && result.error.code === "timeout")
         return err(
-          "The GitHub command timed out. A write may have reached GitHub. Check the remote state before retrying.",
+          `The ${service} command timed out. A write may have reached ${service}. Check the remote state before retrying.`,
         );
       if (!result.ok)
         return err(

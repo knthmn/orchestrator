@@ -1,6 +1,6 @@
 import { posix } from "node:path";
 
-export type CommandKind = "gh" | "git" | "notion";
+export type CommandKind = "gh" | "git" | "notion" | "glab" | "gitlab_git";
 export type CommandRequest = {
   connectionId?: string;
   args?: string[];
@@ -15,9 +15,17 @@ type Invocation =
       operation: "gh" | "git";
       repository: string;
       cwd: string | undefined;
+    }
+  | {
+      argv: string[];
+      operation: "glab" | "gitlab_git";
+      project: string | undefined;
+      cwd: string | undefined;
     };
 
 const ntn = "/usr/local/bin/ntn";
+const glab = "/usr/bin/glab";
+const projectPattern = /^[a-zA-Z0-9_.-]+(?:\/[a-zA-Z0-9_.-]+){1,20}$/;
 const repoPattern = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,38}\/[a-zA-Z0-9_.-]{1,100}$/;
 const idPattern = /^(?:[a-f\d]{32}|[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12})$/i;
 
@@ -91,6 +99,37 @@ export function commandInvocation(
     )
       return { operation: "pages", argv: [ntn, ...args, "--json"] };
     return;
+  }
+  if (kind === "glab" || kind === "gitlab_git") {
+    if (
+      Object.keys(input).some(
+        (key) => !["args", "connectionId", "repository", "cwd"].includes(key),
+      )
+    )
+      return;
+    if (
+      repository !== undefined &&
+      (!projectPattern.test(repository) ||
+        repository.length > 255 ||
+        repository.split("/").some((part) => part === "." || part === ".."))
+    )
+      return;
+    if (
+      cwd !== undefined &&
+      (!posix.isAbsolute(cwd) || cwd.includes("\0") || cwd.length > 4096)
+    )
+      return;
+    if (
+      kind === "gitlab_git" &&
+      (cwd === undefined || repository !== undefined)
+    )
+      return;
+    return {
+      operation: kind,
+      project: repository,
+      cwd,
+      argv: [kind === "glab" ? glab : "/usr/bin/git", ...args],
+    };
   }
   if (
     !repository ||

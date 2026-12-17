@@ -419,6 +419,11 @@ export function IntegrationDialog({
           <Trans>Native tools do not grant gh or Git command access.</Trans>
         </p>
       )}
+      {kindName === "gitlab" && integration === undefined && (
+        <p className="text-sm text-muted-foreground">
+          <Trans>Native tools do not grant glab or Git command access.</Trans>
+        </p>
+      )}
       {kindName === "github" &&
         integration &&
         mode !== integration.authMode && (
