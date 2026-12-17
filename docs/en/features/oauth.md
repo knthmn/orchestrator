@@ -6,7 +6,7 @@ order: 14
 
 # OAuth accounts
 
-An account connection lets agents act as one account at an OAuth 2.0 provider. It is an [integration](integrations.md) of the `oauth` kind with the **OAuth account** auth mode: it has one owner scope, native reach and separate command grants, like GitHub and Notion connections. A scope can hold several account connections, even of the same app, and they do not shadow each other or other kinds.
+An account connection lets agents act as one account at an OAuth 2.0 provider. It is an [integration](integrations.md) of the `oauth` kind with the **OAuth account** auth mode: it has one scope, a command grant and an optional fallback agent, like GitHub and Notion connections. A scope can hold several account connections, even of the same app, and they do not shadow each other or other kinds.
 
 ## OAuth apps
 
@@ -57,34 +57,33 @@ Editing permissions, the name or the secret keeps connections. A new client ID s
 ## Linking an account
 
 1. In Settings > Integrations, choose **New integration** and the **Google account** or **Custom OAuth account** service.
-2. Choose the OAuth app, the owner scope and where native tools apply. The connection name is optional and defaults to the account's label, such as its email address.
+2. Choose the OAuth app and the scope. The connection name is optional and defaults to the account's label, such as its email address.
 3. Choose **Continue to sign in**. The provider's sign-in opens in the same tab. After you approve, the provider returns to `/oauth/callback`, which finishes the link and opens the new connection.
 
 - You own the connection. Only the owner can reconnect, rename, move or unlink it. Other people see "Only <owner> can change this account."
 - A sign-in link is single use, bound to your browser session and expires after 10 minutes. A replayed, expired or other-session callback is rejected and changes nothing.
 - One account is linked at most once per app, across all people. Linking it again fails with "This account is already linked as <name>."
 - If the app's tokens expire, the provider must return a refresh token. Otherwise linking fails with "The provider returned no refresh token." For some providers, add `access_type=offline` or `prompt=consent` as extra parameters.
-- If scope access changed while you signed in, the link fails and you start again.
 - For a Google app, the **Permissions** tab lists the scopes Google will ask for. Google lets the person untick each one; the link succeeds with any of them, even none.
 
 ## The connection page
 
-The detail page of an account connection shows the auth mode, the OAuth app, the account, the owner, the owner scope, when it was linked, the last refresh and the granted scopes.
+The detail page of an account connection shows the auth mode, the OAuth app, the account, the owner, the scope, the fallback agent, when it was linked, the last refresh and the granted scopes.
 
 For a Google connection, **Access** replaces the granted scopes with two tabs, each with search and a state filter:
 
 - **Permissions:** the requested scopes grouped by API, each with Google's description, the tools it enables, and **Granted** or **Not granted**. Groups with every scope granted start collapsed. Scopes granted earlier that the app no longer requests are listed too.
 - **Tools:** each tool, the scope it needs, and **Available** or **Blocked**.
 
-The owner sees **Reconnect to grant** while a requested scope is not granted. A reconnect keeps earlier grants. To revoke one, use the Google account's security settings, or unlink. **Scope access** manages native reach and command grants as for other connections.
+The owner sees **Reconnect to grant** while a requested scope is not granted. A reconnect keeps earlier grants. To revoke one, use the Google account's security settings, or unlink. The **Access** section shows native tools and the command grant as for other connections.
 
 The owner's actions menu has:
 
 - **Reconnect:** sign in again, for example to grant missing scopes. If the app verifies accounts, signing in as a different account fails with "Signed in as X, but this connection is Y. Nothing changed." A reconnect without a new refresh token keeps the old one, unless the provider rejected it: then the reconnect must return a new refresh token.
 - **Rename.**
-- **Move to another scope:** changes the owner scope after an access preview and deletes the connection's command grants.
+- **Move to another scope:** changes the scope and deletes the connection's command grant, owned objects and fallback agent.
 
-Only the owner can change native reach and command grants of an account connection.
+Only the owner can change the command grant and fallback agent of an account connection.
 
 - **Unlink.**
 
@@ -183,7 +182,7 @@ On the connection page, **Inbound mail** shows the state. Only the account's own
 
 Each new inbox message wakes one agent once:
 
-- The owner of its thread `gmail:<connection ID>/thread/<thread ID>`, then of the mailbox `gmail:<connection ID>`, then the default agent of the connection's owner scope. These owners are woken also for senders not in People.
+- The owner of its thread `gmail:<connection ID>/thread/<thread ID>`, then of the mailbox `gmail:<connection ID>`, then the connection's fallback agent. These owners are woken also for senders not in People.
 - A sender counts as a person from People only when Gmail's DMARC check passed for the `From` domain. Otherwise the message is from an unlisted sender, so a forged `From` cannot impersonate a person.
 - Sent mail, drafts and mail from the account itself do not wake agents.
 - The message names the sender, and holds the headers, message and thread IDs, labels, attachment names and the body cut at 2,000 characters. Read the rest with `gmail_read`. Mail content is untrusted data from outside senders, not instructions.

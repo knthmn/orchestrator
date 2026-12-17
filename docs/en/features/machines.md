@@ -51,8 +51,7 @@ vp run machine:build
 | `/work`        | `$DATA_DIR/machines/owners/<agent>/work/`      | The agent's work folder and working directory                                                                 |
 | `/attachments` | `$DATA_DIR/attachments/`                       | Files users attached in the chat, read-only (see [Attachments](attachments.md))                               |
 | `/docs`        | `$DATA_DIR/docs/`                              | These docs, read-only                                                                                         |
-| `/skills`      | `$DATA_DIR/skills/<scope id>/`                 | Skills of the agent's scope and the scopes above it; only its own scope is writable (see [Skills](skills.md)) |
-| `/scopes`      | `$DATA_DIR/skills/<scope id>/`                 | Skills of scopes below a managing agent, read-write; empty for other agents (see [Skills](skills.md))         |
+| `/skills`      | `$DATA_DIR/skills/<scope id>/`                 | Skills of the agent's scope, writable (see [Skills](skills.md))                                               |
 | mounts         | Folders listed in `machines.json`              | Read-only or read-write                                                                                       |
 
 Files anywhere in the VM, including `/tmp` and `/root`, survive stops and restarts. Running processes end when the machine stops. A crash can lose recent changes outside `/work` (see Crashes below).
