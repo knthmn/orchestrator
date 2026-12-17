@@ -5,12 +5,9 @@ import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import type { Cradle } from "@/server/cradle";
-import {
-  integrationCommandGrantTable,
-  integrationReachChangeTable,
-} from "@/server/database/integration.schema";
+import { integrationCommandGrantTable } from "@/server/database/integration.schema";
 import { integrationsRouter as router } from "@/server/endpoints/integrations.router";
-import { useTestDependencies } from "@/server/testUtils";
+import { seededAgent, useTestDependencies } from "@/server/testUtils";
 
 describe("integrations router", () => {
   const { getContainer } = useTestDependencies();
@@ -78,265 +75,58 @@ describe("integrations router", () => {
     }
   });
 
-  it("rejects stale grant edits without restoring a revoked scope", async () => {
-    const { scopes } = getContainer().cradle;
-    const root = await scopes.root();
-    const project = (
-      await scopes.create({ parentId: root.id, name: "Stale grant project" })
-    )._unsafeUnwrap();
-    const original = {
-      scopeId: root.id,
-      kind: "github",
-      includeDescendants: true,
-      commandGrants: [{ scopeId: project.id, includeDescendants: true }],
-    };
-    const createPreview = await call(router.previewAccess, original, context());
-    const { integrationId } = await call(
-      router.create,
-      {
-        ...original,
-        name: "Repository",
-        expectedAccessRevision: createPreview.revision,
-      },
-      context(),
-    );
-    const proposed = { ...original, integrationId, commandGrants: [] };
-    const preview = await call(router.previewAccess, proposed, context());
-    expect(preview.commandLostScopeIds).toContain(project.id);
-    const stale = await call(
-      router.previewAccess,
-      { ...original, integrationId },
-      context(),
-    );
-    await call(
-      router.update,
-      {
-        integrationId,
-        commandGrants: [],
-        includeDescendants: true,
-        expectedAccessRevision: preview.revision,
-      },
-      context(),
-    );
-    await expect(
-      call(
-        router.update,
-        {
-          integrationId,
-          commandGrants: original.commandGrants,
-          includeDescendants: true,
-          expectedAccessRevision: stale.revision,
-          name: "Stale edit",
-        },
-        context(),
-      ),
-    ).rejects.toMatchObject({ code: "INTEGRATION_CHANGED" });
-    expect(
-      (await call(router.list, undefined, context())).integrations.find(
-        (row) => row.id === integrationId,
-      ),
-    ).toMatchObject({ name: "Repository", commandGrants: [] });
-    await call(router.delete, { integrationId }, context());
-  });
-
-  it("rejects an access editor's old preview when another editor changes authentication mode", async () => {
-    const root = await getContainer().cradle.scopes.root();
-    const target = { scopeId: root.id, kind: "github" };
-    const { integrationId } = await call(
-      router.create,
-      { ...target, authMode: "github_app" },
-      context(),
-    );
-    const expectedAccess = {
-      authMode: "github_app" as const,
-      includeDescendants: false,
-      commandGrants: [],
-    };
-    const changes = {
-      integrationId,
-      includeDescendants: true,
-      commandGrants: [{ scopeId: root.id, includeDescendants: true }],
-    };
-    const proposal = { ...target, ...changes, expectedAccess };
-    const reviewed = await call(router.previewAccess, proposal, context());
-    const switching = {
-      integrationId,
-      authMode: "token" as const,
-      credentialValue: "synthetic-mode-change",
-    };
-    const save = { ...changes, expectedAccessRevision: reviewed.revision };
-    await expect(
-      call(router.update, { ...save, ...switching }, context()),
-    ).rejects.toMatchObject({ code: "INTEGRATION_CHANGED" });
-    await call(router.update, switching, context());
-    await expect(
-      call(router.previewAccess, proposal, context()),
-    ).rejects.toMatchObject({ code: "INTEGRATION_CHANGED" });
-    await expect(call(router.update, save, context())).rejects.toMatchObject({
-      code: "INTEGRATION_CHANGED",
-    });
-    const current = (
-      await call(router.list, undefined, context())
-    ).integrations.find((row) => row.id === integrationId);
-    expect(current).toMatchObject({
-      authMode: "token",
-      includeDescendants: false,
-      commandGrants: [],
-    });
-    const refreshed = await call(
-      router.previewAccess,
-      {
-        ...proposal,
-        expectedAccess: { ...proposal.expectedAccess, authMode: "token" },
-      },
-      context(),
-    );
-    expect(refreshed.revision).not.toBe(reviewed.revision);
-    await call(
-      router.update,
-      { ...save, expectedAccessRevision: refreshed.revision },
-      context(),
-    );
-    await call(router.delete, { integrationId }, context());
-  });
-
-  it("previews displaced ancestor identities, checks changes to their grants and records only access metadata", async () => {
+  it("sets and clears a local fallback and rejects foreign or archived agents", async () => {
     const { cradle } = getContainer();
-    const root = await cradle.scopes.root();
-    const product = (
-      await cradle.scopes.create({ parentId: root.id, name: "Product access" })
+    const lead = await seededAgent(cradle);
+    const other = (
+      await cradle.scopes.create(
+        { name: "Other" },
+        { kind: "person", id: "user-1", name: "Ann" },
+      )
     )._unsafeUnwrap();
-    const build = (
-      await cradle.scopes.create({ parentId: product.id, name: "Build access" })
-    )._unsafeUnwrap();
-    const docs = (
-      await cradle.scopes.create({ parentId: build.id, name: "Docs access" })
-    )._unsafeUnwrap();
-    const writer = (
+    const dev = (
       await cradle.agents.create({
-        scopeId: docs.id,
-        name: "Writer",
+        name: "Dev",
         role: "",
         instructions: "",
+        scopeId: other.id,
       })
     )._unsafeUnwrap();
-    const shared = {
-      scopeId: product.id,
-      kind: "github",
-      includeDescendants: true,
-      commandGrants: [{ scopeId: build.id, includeDescendants: true }],
-    };
-    const first = await call(router.previewAccess, shared, context());
-    const parent = await call(
+    const { integrationId } = await call(
       router.create,
-      {
-        ...shared,
-        name: "Product repositories",
-        expectedAccessRevision: first.revision,
-      },
+      { scopeId: other.id, kind: "github" },
       context(),
     );
-    const local = {
-      scopeId: build.id,
-      kind: "github",
-      includeDescendants: false,
-      commandGrants: [],
-    };
-    const preview = await call(router.previewAccess, local, context());
-    expect(preview.displacedAccess).toContainEqual({
-      scopeId: docs.id,
-      agentId: writer.id,
-      agentName: writer.name,
-      previous: {
-        id: parent.integrationId,
-        name: "Product repositories",
-        command: true,
-      },
-      replacement: null,
+    const set = (agentId: string | null) =>
+      call(router.setFallbackAgent, { integrationId, agentId }, context());
+    const fallback = async () =>
+      (await call(router.list, undefined, context())).integrations.find(
+        (item) => item.id === integrationId,
+      )?.fallbackAgent;
+    await expect(set(lead.id)).rejects.toMatchObject({
+      code: "AGENT_OUTSIDE_SCOPE",
     });
-    expect(preview.displacedAccess).toContainEqual({
-      scopeId: build.id,
-      agentId: null,
-      agentName: null,
-      previous: {
-        id: parent.integrationId,
-        name: "Product repositories",
-        command: true,
-      },
-      replacement: { name: "github", command: false },
+    await set(dev.id);
+    expect(await fallback()).toEqual({
+      id: dev.id,
+      name: dev.name,
+      archived: false,
     });
-    const revoke = await call(
-      router.previewAccess,
-      { ...shared, ...parent, commandGrants: [] },
-      context(),
-    );
-    await call(
-      router.update,
-      {
-        ...parent,
-        includeDescendants: true,
-        commandGrants: [],
-        expectedAccessRevision: revoke.revision,
-      },
-      context(),
-    );
-    await expect(
-      call(
-        router.previewAccess,
-        {
-          ...shared,
-          ...parent,
-          expectedAccess: {
-            authMode: "token",
-            includeDescendants: true,
-            commandGrants: shared.commandGrants,
-          },
-        },
-        context(),
-      ),
-    ).rejects.toMatchObject({ code: "INTEGRATION_CHANGED" });
-    await expect(
-      call(
-        router.create,
-        { ...local, expectedAccessRevision: preview.revision },
-        context(),
-      ),
-    ).rejects.toMatchObject({ code: "INTEGRATION_CHANGED" });
-    await expect(call(router.create, local, context())).rejects.toMatchObject({
-      code: "INTEGRATION_CHANGED",
-    });
-    const refreshed = await call(router.previewAccess, local, context());
-    const child = await call(
-      router.create,
-      { ...local, expectedAccessRevision: refreshed.revision },
-      context(),
-    );
-    expect(await cradle.integrations.resolve(writer, "github")).toBeUndefined();
-    const rows = await cradle.database
-      .select()
-      .from(integrationReachChangeTable)
-      .where(
-        eq(integrationReachChangeTable.integrationId, parent.integrationId),
-      );
-    expect(rows).toHaveLength(2);
-    expect(rows).toContainEqual(
-      expect.objectContaining({
-        actorId: "user-1",
-        actorName: "Ann",
-        changedAt: expect.any(Date) as unknown,
-        includeDescendants: true,
-        commandGrants: [],
-      }),
-    );
-    await call(router.delete, child, context());
-    await call(router.delete, parent, context());
+    await set(null);
+    expect(await fallback()).toBeNull();
+    (await cradle.agents.archive(dev.id))._unsafeUnwrap();
+    await expect(set(dev.id)).rejects.toMatchObject({ code: "AGENT_ARCHIVED" });
+    await call(router.delete, { integrationId }, context());
   });
 
   it("lists kinds, and creates, edits, reveals and deletes integrations", async () => {
     const { cradle } = getContainer();
-    const root = await cradle.scopes.root();
+    const root = await cradle.scopes.first();
     const project = (
-      await cradle.scopes.create({ parentId: root.id, name: "Project notes" })
+      await cradle.scopes.create(
+        { name: "Project notes" },
+        { kind: "person", id: "user-1", name: "Ann" },
+      )
     )._unsafeUnwrap();
     const { kinds } = await call(router.kinds, undefined, context());
     expect(kinds).toContainEqual(
@@ -347,17 +137,7 @@ describe("integrations router", () => {
       }),
     );
 
-    const commandGrants = [{ scopeId: project.id, includeDescendants: false }];
-    const preview = await call(
-      router.previewAccess,
-      {
-        scopeId: root.id,
-        kind: "notion",
-        commandGrants,
-        includeDescendants: false,
-      },
-      context(),
-    );
+    const commandGrants = [{ scopeId: root.id }];
     const { integrationId } = await call(
       router.create,
       {
@@ -365,8 +145,6 @@ describe("integrations router", () => {
         kind: "notion",
         name: "Project notes",
         commandGrants,
-        includeDescendants: false,
-        expectedAccessRevision: preview.revision,
         credentialValue: "notion-token-value",
       },
       context(),
@@ -376,7 +154,7 @@ describe("integrations router", () => {
         .select({ scopeId: integrationCommandGrantTable.scopeId })
         .from(integrationCommandGrantTable)
         .where(eq(integrationCommandGrantTable.integrationId, integrationId));
-    expect(await grantedScopes()).toEqual([{ scopeId: project.id }]);
+    expect(await grantedScopes()).toEqual([{ scopeId: root.id }]);
     await expect(
       call(
         router.update,
@@ -384,19 +162,16 @@ describe("integrations router", () => {
           integrationId,
           name: "Rejected edit",
           credentialValue: "rejected-value",
-          expectedAccessRevision: preview.revision,
-          includeDescendants: false,
           commandGrants: [
             {
-              scopeId: "00000000-0000-4000-8000-000000000000",
-              includeDescendants: false,
+              scopeId: project.id,
             },
           ],
         },
         context(),
       ),
     ).rejects.toMatchObject({ code: "CONFIG_INVALID" });
-    expect(await grantedScopes()).toEqual([{ scopeId: project.id }]);
+    expect(await grantedScopes()).toEqual([{ scopeId: root.id }]);
     const unchanged = (
       await cradle.integrations.get(integrationId)
     )._unsafeUnwrap();
@@ -419,26 +194,13 @@ describe("integrations router", () => {
       call(router.revealSigningSecret, { integrationId }, context()),
     ).rejects.toMatchObject({ code: "SIGNING_SECRET_NOT_SET" });
 
-    const updatedGrants = [{ scopeId: root.id, includeDescendants: false }];
-    const change = await call(
-      router.previewAccess,
-      {
-        scopeId: root.id,
-        kind: "notion",
-        integrationId,
-        includeDescendants: false,
-        commandGrants: updatedGrants,
-      },
-      context(),
-    );
+    const updatedGrants: { scopeId: string }[] = [];
     await call(
       router.update,
       {
         integrationId,
         signingSecretValue: "notion-hook-value",
         name: "Renamed notes",
-        expectedAccessRevision: change.revision,
-        includeDescendants: false,
         commandGrants: updatedGrants,
       },
       context(),
@@ -450,7 +212,7 @@ describe("integrations router", () => {
       authMode: "token",
       commandGrants: updatedGrants,
     });
-    expect(await grantedScopes()).toEqual([{ scopeId: root.id }]);
+    expect(await grantedScopes()).toEqual([]);
     expect(listed?.credential).toEqual({ valueSet: true });
     expect(listed?.signingSecret).toEqual({ valueSet: true, recorded: false });
     expect(listed).not.toHaveProperty("credentialCiphertext");

@@ -49,9 +49,10 @@ function fakeDesks() {
 describe("TriggerService", () => {
   const { getContainer, nukeAppState } = useTestDependencies();
   let fake: ReturnType<typeof fakeDesks>;
-
+  let scopeId: string;
   beforeEach(async () => {
     await nukeAppState();
+    scopeId = (await getContainer().cradle.scopes.first()).id;
     fake = fakeDesks();
   });
 
@@ -79,7 +80,10 @@ describe("TriggerService", () => {
   async function newScope(name: string) {
     const { scopes } = getContainer().cradle;
     return (
-      await scopes.create({ parentId: (await scopes.root()).id, name })
+      await scopes.create(
+        { name },
+        { kind: "person", id: "user-1", name: "Ann" },
+      )
     )._unsafeUnwrap();
   }
 
@@ -94,7 +98,7 @@ describe("TriggerService", () => {
         instructions: "",
         deskSessionId: randomUUID(),
         poolId: await getContainer().cradle.modelPools.defaultPoolId(),
-        scopeId: scopeId ?? (await getContainer().cradle.scopes.root()).id,
+        scopeId: scopeId ?? (await getContainer().cradle.scopes.first()).id,
         archivedAt: archived ? new Date() : null,
       })
       .returning();
@@ -105,6 +109,7 @@ describe("TriggerService", () => {
   function input(overrides: Partial<TriggerInput>): TriggerInput {
     return {
       name: "daily",
+      scopeId,
       kind: "schedule",
       webhook: null,
       schedule: { type: "cron", cron: "0 9 * * *", timeZone: "UTC" },
@@ -945,6 +950,7 @@ describe("TriggerService", () => {
       const ops = await newAgent("ops");
       const secret = (
         await secrets.create({
+          scopeId,
           key: "notion",
           description: "",
           agentIds: [],
@@ -1002,7 +1008,7 @@ describe("TriggerService", () => {
         ["other", "other-secret-value"],
       ] as const) {
         const secret = (
-          await secrets.create({ key, description: "", agentIds: [] })
+          await secrets.create({ scopeId, key, description: "", agentIds: [] })
         )._unsafeUnwrap();
         await secrets.setValue(secret.id, value);
       }
@@ -1174,77 +1180,49 @@ describe("TriggerService", () => {
   });
 
   describe("scopes", () => {
-    it("pins existing signing grants by ID and rechecks their reach on every dry run", async () => {
-      const { secrets, scopes } = getContainer().cradle;
+    it("requires an existing webhook signing key in the trigger scope", async () => {
+      const { secrets } = getContainer().cradle;
       const triggers = service();
       const team = await newScope("Team");
-      const child = (
-        await scopes.create({ name: "Child", parentId: team.id })
-      )._unsafeUnwrap();
-      const agent = await newAgent("Worker", false, child.id);
-      const inherited = (
-        await secrets.create({
-          key: "signing",
-          description: "",
-          agentIds: [],
-          includeChildScopes: true,
-        })
-      )._unsafeUnwrap();
-      await secrets.setValue(inherited.id, "test-parent");
-      const webhook = {
-        purpose: "",
-        maxBodyBytes: 1024,
-        maxRequestsPerHour: 10,
-        signingSecret: { type: "existing" as const, key: "signing" },
-      };
+      const dev = await newAgent("Dev", false, team.id);
+      const key = "signing";
       const config = input({
-        scopeId: child.id,
-        targetIds: [agent.id],
+        scopeId: team.id,
         kind: "webhook",
         schedule: null,
-        webhook,
+        webhook: {
+          purpose: "",
+          maxBodyBytes: 1024,
+          maxRequestsPerHour: 10,
+          signingSecret: { type: "existing", key },
+        },
+        targetIds: [dev.id],
         message: null,
-        handler: `function handle(e,t){return {messages:[{text: typeof t.signingSecret === 'string' ? 'signed' : 'unsigned'}]};}`,
+        handler: "function handle(){return {messages:[]};}",
       });
-      const hook = (await triggers.create(config, user))._unsafeUnwrap();
-      const local = (
-        await secrets.create({
-          scopeId: team.id,
-          key: "signing",
-          description: "",
-          agentIds: [],
-        })
-      )._unsafeUnwrap();
-      await secrets.setValue(local.id, "test-child");
-      expect(
+      const createKey = async (id: string) =>
         (
-          await triggers.create({ ...config, name: "other" }, user)
-        )._unsafeUnwrapErr().type,
-      ).toBe("SECRET_NOT_FOUND");
-      expect(
-        (await triggers.update(hook.id, { secretKeys: ["signing"] })).isOk(),
-      ).toBe(true);
+          await secrets.create({
+            scopeId: id,
+            key,
+            description: "",
+            agentIds: [],
+          })
+        )._unsafeUnwrap();
+      await createKey(scopeId);
+      expect((await triggers.create(config, user))._unsafeUnwrapErr()).toEqual({
+        type: "SECRET_NOT_FOUND",
+        data: { key },
+      });
+      const local = await createKey(team.id);
+      await secrets.setValue(local.id, "local-signing-value");
+      const hook = (await triggers.create(config, user))._unsafeUnwrap();
       expect((await secrets.resolveForTrigger(hook.id)).signingSecret).toBe(
-        "test-parent",
+        "local-signing-value",
       );
-      expect((await triggers.dryRun(hook)).messages[0]?.text).toBe("signed");
-      const change = { secretId: inherited.id, includeChildScopes: false };
-      const preview = (await secrets.previewReach(change))._unsafeUnwrap();
-      expect(preview.lostTriggers.map((t) => t.id)).toEqual([hook.id]);
-      (
-        await secrets.update(
-          inherited.id,
-          { ...change, previewToken: preview.previewToken },
-          { userId: "tester", name: "Operator" },
-        )
-      )._unsafeUnwrap();
-      expect(
-        (await triggers.get(hook.id))._unsafeUnwrap().webhook?.signingSecretSet,
-      ).toBe(false);
-      expect((await triggers.dryRun(hook)).messages[0]?.text).toBe("unsigned");
     });
 
-    it("targets only agents in its scope and uses the nearest secrets", async () => {
+    it("targets only agents in its scope and uses the local secrets", async () => {
       const { secrets } = getContainer().cradle;
       const triggers = service();
       const web = await newScope("Web");
@@ -1253,7 +1231,12 @@ describe("TriggerService", () => {
       const apiDev = await newAgent("api-dev", false, api.id);
       const now = at("2026-01-01T00:00:00Z");
       const outer = (
-        await secrets.create({ key: "github", description: "", agentIds: [] })
+        await secrets.create({
+          scopeId,
+          key: "github",
+          description: "",
+          agentIds: [],
+        })
       )._unsafeUnwrap();
       const inner = (
         await secrets.create({

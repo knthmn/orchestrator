@@ -91,12 +91,8 @@ describe("notion integration", () => {
       .delete(integrationTable)
       .where(isNotNull(integrationTable.id));
     await database.delete(secretTable).where(isNotNull(secretTable.id));
-    await database
-      .update(scopeTable)
-      .set({ defaultAgentId: null })
-      .where(isNotNull(scopeTable.id));
     await database.delete(agentTable).where(isNotNull(agentTable.id));
-    await database.delete(scopeTable).where(isNotNull(scopeTable.parentId));
+    await database.delete(scopeTable).where(isNotNull(scopeTable.id));
     await database
       .delete(externalIdentityTable)
       .where(isNotNull(externalIdentityTable.kind));
@@ -233,25 +229,24 @@ describe("notion integration", () => {
 
   async function setup(cradle: Cradle) {
     const lead = await seededAgent(cradle);
-    const root = await cradle.scopes.root();
-    const team = (
-      await cradle.scopes.create({ parentId: root.id, name: "Team" })
-    )._unsafeUnwrap();
+    const root = await cradle.scopes.first();
     const dev = (
       await cradle.agents.create({
         name: "Dev",
         role: "",
         instructions: "",
-        scopeId: team.id,
+        scopeId: root.id,
       })
     )._unsafeUnwrap();
     const integration = (
       await cradle.integrations.create({
         scopeId: root.id,
-        includeDescendants: true,
         kind: "notion",
         credentialValue: "ntn_token",
       })
+    )._unsafeUnwrap();
+    (
+      await cradle.integrations.setFallbackAgent(integration.id, lead.id)
     )._unsafeUnwrap();
     const [dto] = await cradle.integrations.list("https://app.test");
     const hook = dto?.handlers[0]?.webhookUrl?.split("/").at(-1) ?? "";
@@ -922,20 +917,8 @@ describe("notion integration", () => {
         ?.rows,
     ).toEqual(stored);
 
-    const scoped = (
-      await cradle.agents.setManagesScope(lead.id, true)
-    )._unsafeUnwrap();
-    const team = (await cradle.scopes.list()).find(
-      (scope) => scope.id === dev.scopeId,
-    );
-    await cradle.scopes.setDefaultAgent(team?.id ?? "", dev.id);
     (
-      await cradle.integrations.claim(
-        scoped,
-        "notion",
-        `page:${AI}`,
-        team?.slug,
-      )
+      await cradle.integrations.claim(dev, "notion", `page:${AI}`)
     )._unsafeUnwrap();
     const writer = (
       await cradle.agents.create({

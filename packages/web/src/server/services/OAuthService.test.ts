@@ -87,12 +87,8 @@ describe("OAuthService", () => {
       .delete(integrationTable)
       .where(isNotNull(integrationTable.id));
     await database.delete(oauthAppTable).where(isNotNull(oauthAppTable.id));
-    await database
-      .update(scopeTable)
-      .set({ defaultAgentId: null })
-      .where(isNotNull(scopeTable.id));
     await database.delete(agentTable).where(isNotNull(agentTable.id));
-    await database.delete(scopeTable).where(isNotNull(scopeTable.parentId));
+    await database.delete(scopeTable).where(isNotNull(scopeTable.id));
     for (const person of people) {
       await database
         .delete(sessionTable)
@@ -123,17 +119,6 @@ describe("OAuthService", () => {
     )._unsafeUnwrap().appId;
   }
 
-  async function preview(scopeId: string, includeDescendants = true) {
-    return (
-      await cradle.integrations.previewAccess({
-        scopeId,
-        kind: "oauth",
-        includeDescendants,
-        commandGrants: [],
-      })
-    )._unsafeUnwrap().revision;
-  }
-
   async function link(
     appId: string,
     scopeId: string,
@@ -145,8 +130,6 @@ describe("OAuthService", () => {
         {
           appId,
           scopeId,
-          includeDescendants: true,
-          expectedAccessRevision: await preview(scopeId),
         },
         session(person),
         origin,
@@ -190,14 +173,12 @@ describe("OAuthService", () => {
     expect(app?.clientSecretCiphertext).not.toContain(
       "synthetic-client-secret",
     );
-    const root = await cradle.scopes.root();
+    const root = await cradle.scopes.first();
     const started = (
       await cradle.oauth.startLink(
         {
           appId,
           scopeId: root.id,
-          includeDescendants: true,
-          expectedAccessRevision: await preview(root.id),
         },
         session(first),
         origin,
@@ -235,15 +216,13 @@ describe("OAuthService", () => {
 
   it("rejects replayed, expired and other-session states", async () => {
     const appId = await createApp();
-    const root = await cradle.scopes.root();
+    const root = await cradle.scopes.first();
     const start = async () =>
       (
         await cradle.oauth.startLink(
           {
             appId,
             scopeId: root.id,
-            includeDescendants: true,
-            expectedAccessRevision: await preview(root.id),
           },
           session(first),
           origin,
@@ -288,7 +267,7 @@ describe("OAuthService", () => {
 
   it("requires a refresh token unless tokens do not expire", async () => {
     provider.options.issueRefreshToken = false;
-    const root = await cradle.scopes.root();
+    const root = await cradle.scopes.first();
     const expiring = await createApp();
     const failed = await link(expiring, root.id, ann);
     expect(failed._unsafeUnwrapErr().data).toMatchObject({
@@ -308,7 +287,7 @@ describe("OAuthService", () => {
 
   it("never lets a different account replace a verified connection and blocks duplicate links", async () => {
     const appId = await createApp();
-    const root = await cradle.scopes.root();
+    const root = await cradle.scopes.first();
     const { integrationId } = (await link(appId, root.id, ann))._unsafeUnwrap();
     const before = await account(integrationId);
     const result = await reconnect(integrationId, bob);
@@ -334,7 +313,7 @@ describe("OAuthService", () => {
   });
 
   it("links unverified accounts without identity lookup and reads userinfo fields", async () => {
-    const root = await cradle.scopes.root();
+    const root = await cradle.scopes.first();
     const plain = await createApp({
       name: "Plain",
       identity: "none",
@@ -375,7 +354,7 @@ describe("OAuthService", () => {
 
   it("fails a reconnect whose connection was unlinked during the sign-in", async () => {
     const appId = await createApp();
-    const root = await cradle.scopes.root();
+    const root = await cradle.scopes.first();
     const { integrationId } = (await link(appId, root.id, ann))._unsafeUnwrap();
     provider.options.afterCodeExchange = async () => {
       await cradle.database
@@ -393,7 +372,7 @@ describe("OAuthService", () => {
 
   it("redacts only the current access token of each connection", async () => {
     const appId = await createApp();
-    const root = await cradle.scopes.root();
+    const root = await cradle.scopes.first();
     const { integrationId } = (await link(appId, root.id, ann))._unsafeUnwrap();
     const { redactor } = cradle.secrets;
     const original = (
@@ -434,7 +413,7 @@ describe("OAuthService", () => {
   it("refreshes once for concurrent callers and saves rotated refresh tokens", async () => {
     provider.options.rotateRefreshTokens = true;
     const appId = await createApp();
-    const root = await cradle.scopes.root();
+    const root = await cradle.scopes.first();
     const { integrationId } = (await link(appId, root.id, ann))._unsafeUnwrap();
     await cradle.database
       .update(oauthAccountTable)
@@ -467,7 +446,7 @@ describe("OAuthService", () => {
 
   it("sets reconnect required on a rejected refresh and clears it on reconnect", async () => {
     const appId = await createApp();
-    const root = await cradle.scopes.root();
+    const root = await cradle.scopes.first();
     const { integrationId } = (await link(appId, root.id, ann))._unsafeUnwrap();
     await cradle.database
       .update(oauthAccountTable)
@@ -501,7 +480,7 @@ describe("OAuthService", () => {
 
   it("marks the app when the provider rejects its client credentials", async () => {
     const appId = await createApp();
-    const root = await cradle.scopes.root();
+    const root = await cradle.scopes.first();
     const { integrationId } = (await link(appId, root.id, ann))._unsafeUnwrap();
     await cradle.database
       .update(oauthAccountTable)
@@ -516,7 +495,7 @@ describe("OAuthService", () => {
 
   it("discards a late refresh, revoking it only when the connection is gone", async () => {
     const appId = await createApp();
-    const root = await cradle.scopes.root();
+    const root = await cradle.scopes.first();
     const { integrationId } = (await link(appId, root.id, ann))._unsafeUnwrap();
     const expire = () =>
       cradle.database
@@ -560,7 +539,7 @@ describe("OAuthService", () => {
 
   it("requires reconnect after breaking app edits and unlinks all connections on delete", async () => {
     const appId = await createApp();
-    const root = await cradle.scopes.root();
+    const root = await cradle.scopes.first();
     const { integrationId } = (await link(appId, root.id, ann))._unsafeUnwrap();
     const [app] = await cradle.oauth.listApps(origin);
     if (!app) throw new Error("missing app");
@@ -645,9 +624,11 @@ describe("OAuthService", () => {
       identityLabelField: "profile.email",
     });
     await seededAgent(cradle);
-    const root = await cradle.scopes.root();
     const team = (
-      await cradle.scopes.create({ name: "OAuth team", parentId: root.id })
+      await cradle.scopes.create(
+        { name: "OAuth team" },
+        { kind: "person", id: "user-1", name: "Ann" },
+      )
     )._unsafeUnwrap();
     const agent = (
       await cradle.agents.create({
