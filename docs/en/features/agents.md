@@ -107,7 +107,7 @@ The app opens on Agents. The table refreshes every 5 seconds and shows 25 agents
 
 ## Managing agents
 
-- **Managing agents:** an agent that manages its scope gets tools to create, update, archive and revive agents, reset their machines (see [Agent machines](machines.md#reset)), and to declare, grant and revoke secrets, in its own scope only. Other agents do not have these tools. People give and take the capability on the [Scopes](scopes.md) page. Managing agents cannot update or archive a peer manager of their own scope, create scopes, appoint managers, edit instructions or trust policies, move agents, or delete scopes.
+- **Managing agents:** an agent that manages its scope gets tools to create, update, archive and revive agents, and reset their machines (see [Agent machines](machines.md#reset)), in its own scope only. Other agents do not have these tools. People give and take the capability on the [Scopes](scopes.md) page. Managing agents cannot update or archive a peer manager of their own scope, create scopes, appoint managers, edit instructions or trust policies, move agents, or delete scopes.
 - **Administrators:** people can grant an agent the [administrator](administration.md) capability to create scopes, appoint managers and edit scope instructions and trust policies in every scope. Managing agents cannot update, archive or reset an administrator.
 - **First start:** on a fresh install, the server creates the scope `General` and the agent `Lead`, which manages it.
 

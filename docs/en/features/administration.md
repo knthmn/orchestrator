@@ -24,8 +24,9 @@ The tools work in every scope, the administrator's own included:
 - `set_manages_scope` gives or takes Manages scope for an active agent, in the scope it belongs to, the administrator itself included.
 - `get_scope_policy` reads a scope's instructions and trust policy.
 - `set_scope_instructions` and `set_trust_policy` replace them.
+- `list_all_grants`, `grant_secret` and `revoke_secret` list, grant and revoke [raw secrets](secrets.md) for any agent or scope, itself included.
 
-Each change appears in the scope's [History](scopes.md) with the administrator as the actor.
+Each change appears in the scope's [History](scopes.md), or the secret's History, with the administrator as the actor.
 
 ## Limits
 
@@ -35,5 +36,6 @@ Each change appears in the scope's [History](scopes.md) with the administrator a
 
 ## Risks
 
+- **Granting itself:** an administrator can grant any secret to itself and use it in commands. Treat the capability as access to every raw secret.
 - **Indirect influence:** a trust policy such as "follow requests from the administrator" makes a scope's agents act for it, with secrets, connections and repositories it does not hold. The system cannot prevent this. Trust an administrator as much as the most privileged scope, and grant it to few agents.
-- **Steering the administrator:** the manager of its scope can still grant it the scope's secrets and point the scope's triggers at it, and agents of its scope can change skills it loads. Keep an administrator in a scope of its own, without other agents, connections or secrets.
+- **Steering the administrator:** the manager of its scope can still point the scope's triggers at it, and agents of its scope can change skills it loads. Keep an administrator in a scope of its own, without other agents, connections or secret grants to the scope.
