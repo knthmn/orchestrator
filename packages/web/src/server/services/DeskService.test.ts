@@ -239,7 +239,7 @@ describe("DeskService", () => {
     )._unsafeUnwrap();
     await watch.settled(fromAgent.submissionId);
     expect(maskMessage(lastUserMessage(endpoint.bodies.at(-1)))).toBe(
-      `[message mN from Web Dev (#${sender.address}), Builds the web app]\n<<<mN TAG\ndone\nmN TAG>>>`,
+      `[message mN from Web Dev (#${sender.address}, @general), Builds the web app]\n<<<mN TAG\ndone\nmN TAG>>>`,
     );
 
     const quiet = (
@@ -262,7 +262,7 @@ describe("DeskService", () => {
     )._unsafeUnwrap();
     await watch.settled(fromQuiet.submissionId);
     expect(maskMessage(lastUserMessage(endpoint.bodies.at(-1)))).toBe(
-      `[message mN from Quiet (#${quiet.address})]\n<<<mN TAG\nhi\nmN TAG>>>`,
+      `[message mN from Quiet (#${quiet.address}, @general)]\n<<<mN TAG\nhi\nmN TAG>>>`,
     );
     expect(
       watch
@@ -478,7 +478,7 @@ describe("DeskService", () => {
     expect(lines).toEqual([
       expect.stringMatching(
         new RegExp(
-          String.raw`^\[message ${fyi.messageId} from Lead \(#${leadRow.address}\)`,
+          String.raw`^\[message ${fyi.messageId} from Lead \(#${leadRow.address}, @general\)`,
         ),
       ),
       `<<<${fyi.messageId}`,
@@ -486,7 +486,7 @@ describe("DeskService", () => {
       `${fyi.messageId}>>>`,
       expect.stringMatching(
         new RegExp(
-          String.raw`^\[quoted message ${forward.messageId} from Alice \(#${alice.address}\), \S+\]$`,
+          String.raw`^\[quoted message ${forward.messageId} from Alice \(#${alice.address}, @general\), \S+\]$`,
         ),
       ),
       `<<<${forward.messageId}`,
