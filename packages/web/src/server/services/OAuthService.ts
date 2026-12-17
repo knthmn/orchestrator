@@ -3,6 +3,11 @@ import { randomUUID } from "node:crypto";
 import { and, asc, eq, inArray, lt, sql } from "drizzle-orm";
 import { err, ok, type Result } from "neverthrow";
 
+import {
+  GOOGLE_IDENTITY_SCOPES,
+  GOOGLE_ISSUER,
+  grantedGoogleScopes,
+} from "@/definitions/google/google";
 import type {
   OAuthAccountDto,
   OAuthAppCreateInput,
@@ -13,6 +18,7 @@ import type {
   OAuthCompleteInput,
   OAuthEndpoints,
   OAuthMoveInput,
+  OAuthProvider,
 } from "@/definitions/oauth.defn";
 import type { Cradle } from "@/server/cradle";
 import { userTable } from "@/server/database/auth.schema";
@@ -100,6 +106,7 @@ export class OAuthService {
     Promise<Result<OAuthAccessToken, string>>
   >();
   readonly #redacted = new Map<string, string>();
+  googleIssuer = GOOGLE_ISSUER;
 
   constructor(private readonly deps: Deps) {}
 
@@ -149,6 +156,7 @@ export class OAuthService {
       .orderBy(asc(integrationTable.name));
     return apps.map((app) => ({
       id: app.id,
+      provider: app.provider,
       name: app.name,
       issuerUrl: app.issuerUrl,
       clientId: app.clientId,
@@ -173,6 +181,43 @@ export class OAuthService {
     }));
   }
 
+  #granted(provider: OAuthProvider, scope: string[]): string[];
+  #granted(provider: OAuthProvider, scope: string[] | null): string[] | null;
+  #granted(provider: OAuthProvider, scope: string[] | null) {
+    return scope !== null && provider === "google"
+      ? grantedGoogleScopes(scope)
+      : scope;
+  }
+
+  #preset<T extends OAuthAppCreateInput | OAuthAppUpdateInput>(
+    provider: OAuthProvider,
+    input: T,
+  ): T {
+    if (provider !== "google") return input;
+    return {
+      ...input,
+      issuerUrl: this.googleIssuer,
+      scopes: [
+        ...new Set([...GOOGLE_IDENTITY_SCOPES, ...splitScopes(input.scopes)]),
+      ].join(" "),
+      authorizationEndpoint: undefined,
+      tokenEndpoint: undefined,
+      revocationEndpoint: undefined,
+      userinfoEndpoint: undefined,
+      clientAuth: "header",
+      pkce: true,
+      extraParameters: [
+        { name: "access_type", value: "offline" },
+        { name: "prompt", value: "consent" },
+        { name: "include_granted_scopes", value: "true" },
+      ],
+      identity: "id_token",
+      identityIdField: "sub",
+      identityLabelField: "email",
+      tokensExpire: true,
+    };
+  }
+
   async #appFields(
     input: OAuthAppCreateInput | OAuthAppUpdateInput,
     existing: AppRow | undefined,
@@ -185,6 +230,7 @@ export class OAuthService {
         | "updatedAt"
         | "clientSecretCiphertext"
         | "credentialsRejectedAt"
+        | "provider"
       >,
       OAuthAppError
     >
@@ -286,8 +332,10 @@ export class OAuthService {
   }
 
   async createApp(
-    input: OAuthAppCreateInput,
+    request: OAuthAppCreateInput,
   ): Promise<Result<{ appId: string }, OAuthAppError>> {
+    const provider = request.provider ?? "generic";
+    const input = this.#preset(provider, request);
     const fields = await this.#appFields(input, undefined);
     if (fields.isErr()) return err(fields.error);
     if (input.clientAuth !== "none" && input.clientSecret === undefined)
@@ -298,6 +346,7 @@ export class OAuthService {
     const id = randomUUID();
     await this.deps.database.insert(oauthAppTable).values({
       id,
+      provider,
       ...fields.value,
       clientSecretCiphertext:
         input.clientSecret === undefined || input.clientAuth === "none"
@@ -308,11 +357,12 @@ export class OAuthService {
   }
 
   async updateApp(
-    input: OAuthAppUpdateInput,
+    request: OAuthAppUpdateInput,
   ): Promise<Result<{ reconnectRequired: number }, OAuthAppError>> {
-    const existing = await this.#app(input.appId);
+    const existing = await this.#app(request.appId);
     if (existing.isErr()) return err(existing.error);
     const app = existing.value;
+    const input = this.#preset(app.provider, request);
     const fields = await this.#appFields(input, app);
     if (fields.isErr()) return err(fields.error);
     const next = fields.value;
@@ -449,25 +499,33 @@ export class OAuthService {
     return row;
   }
 
-  async accounts(): Promise<Map<string, OAuthAccountDto>> {
+  async accounts(ids?: string[]): Promise<Map<string, OAuthAccountDto>> {
+    if (ids?.length === 0) return new Map();
     const rows = await this.deps.database
       .select({
         account: oauthAccountTable,
         appName: oauthAppTable.name,
         appScopes: oauthAppTable.scopes,
+        provider: oauthAppTable.provider,
         revocationEndpoint: oauthAppTable.revocationEndpoint,
         ownerName: userTable.name,
         ownerEmail: userTable.email,
       })
       .from(oauthAccountTable)
       .innerJoin(oauthAppTable, eq(oauthAppTable.id, oauthAccountTable.appId))
-      .innerJoin(userTable, eq(userTable.id, oauthAccountTable.ownerId));
+      .innerJoin(userTable, eq(userTable.id, oauthAccountTable.ownerId))
+      .where(
+        ids === undefined
+          ? undefined
+          : inArray(oauthAccountTable.integrationId, ids),
+      );
     return new Map(
       rows.map(
         ({
           account,
           appName,
           appScopes,
+          provider,
           revocationEndpoint,
           ownerName,
           ownerEmail,
@@ -476,6 +534,8 @@ export class OAuthService {
           {
             appId: account.appId,
             appName,
+            provider,
+            requestedScopes: splitScopes(appScopes),
             accountLabel: account.accountLabel,
             verified: account.accountId !== null,
             revokes: revocationEndpoint !== null,
@@ -730,8 +790,9 @@ export class OAuthService {
         target,
       );
     }
+    const returned = this.#granted(app.value.provider, tokens.value.scope);
     const granted =
-      tokens.value.scope ??
+      returned ??
       (existing?.account.grantedScopes.length
         ? existing.account.grantedScopes
         : splitScopes(app.value.scopes));
@@ -955,6 +1016,7 @@ export class OAuthService {
 
   async accessToken(
     integrationId: string,
+    rejected?: string,
   ): Promise<Result<OAuthAccessToken, string>> {
     const running = this.#refreshing.get(integrationId);
     if (running) return running;
@@ -965,18 +1027,19 @@ export class OAuthService {
       return err(
         "The account needs to be reconnected in Settings > Integrations.",
       );
+    const current = this.#open(
+      account.accessTokenCiphertext,
+      `${integrationId}:access-token`,
+    );
     if (
-      account.accessTokenExpiresAt === null ||
-      account.accessTokenExpiresAt.getTime() - Date.now() > REFRESH_MARGIN_MS
+      current !== rejected &&
+      (account.accessTokenExpiresAt === null ||
+        account.accessTokenExpiresAt.getTime() - Date.now() > REFRESH_MARGIN_MS)
     ) {
-      const token = this.#open(
-        account.accessTokenCiphertext,
-        `${integrationId}:access-token`,
-      );
-      this.#remember(integrationId, token);
-      return ok({ token, expiresAt: account.accessTokenExpiresAt });
+      this.#remember(integrationId, current);
+      return ok({ token: current, expiresAt: account.accessTokenExpiresAt });
     }
-    const refresh = this.#refresh(account).finally(() => {
+    const refresh = this.#refresh(account, rejected).finally(() => {
       this.#refreshing.delete(integrationId);
     });
     this.#refreshing.set(integrationId, refresh);
@@ -985,6 +1048,7 @@ export class OAuthService {
 
   async #refresh(
     account: AccountRow,
+    rejected?: string,
   ): Promise<Result<OAuthAccessToken, string>> {
     const id = account.integrationId;
     return this.deps.database.transaction(async (tx) => {
@@ -1001,16 +1065,18 @@ export class OAuthService {
         return err(
           "The account needs to be reconnected in Settings > Integrations.",
         );
+      const stored = this.#open(
+        current.accessTokenCiphertext,
+        `${id}:access-token`,
+      );
       if (
         current.generation !== account.generation &&
+        stored !== rejected &&
         (current.accessTokenExpiresAt === null ||
           current.accessTokenExpiresAt.getTime() - Date.now() >
             REFRESH_MARGIN_MS)
       ) {
-        const token = this.#open(
-          current.accessTokenCiphertext,
-          `${id}:access-token`,
-        );
+        const token = stored;
         this.#remember(id, token);
         return ok({ token, expiresAt: current.accessTokenExpiresAt });
       }
@@ -1086,7 +1152,9 @@ export class OAuthService {
               }),
           ...(tokens.value.scope === null
             ? {}
-            : { grantedScopes: tokens.value.scope }),
+            : {
+                grantedScopes: this.#granted(app.provider, tokens.value.scope),
+              }),
           refreshedAt: now,
           generation: current.generation + 1,
         })
@@ -1250,14 +1318,5 @@ export class OAuthService {
     for (const account of accounts)
       if (account.refresh !== null)
         this.#open(account.refresh, `${account.id}:refresh-token`);
-  }
-
-  async connectionsFor(ids: string[]): Promise<Map<string, AccountRow>> {
-    if (ids.length === 0) return new Map();
-    const rows = await this.deps.database
-      .select()
-      .from(oauthAccountTable)
-      .where(inArray(oauthAccountTable.integrationId, ids));
-    return new Map(rows.map((row) => [row.integrationId, row]));
   }
 }

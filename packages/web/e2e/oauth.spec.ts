@@ -14,6 +14,7 @@ test("registers an OAuth app and returns from a cancelled sign-in without linkin
     page.getByRole("heading", { name: "OAuth apps", level: 1 }),
   ).toBeVisible();
   await page.getByRole("button", { name: "New OAuth app" }).click();
+  await page.getByRole("menuitem", { name: "Custom OAuth provider" }).click();
   const dialog = page.getByRole("dialog");
   await expect(
     dialog.getByRole("textbox", { name: "Redirect URI" }),
@@ -55,7 +56,7 @@ test("registers an OAuth app and returns from a cancelled sign-in without linkin
   await page.getByRole("button", { name: "New integration" }).click();
   await dialog.getByLabel("Service", { exact: true }).click();
   await page
-    .getByRole("option", { name: "OAuth account", exact: true })
+    .getByRole("option", { name: "Custom OAuth account", exact: true })
     .click();
   await dialog.getByLabel("OAuth app").click();
   await page.getByRole("option", { name: app, exact: true }).click();
@@ -91,4 +92,39 @@ test("registers an OAuth app and returns from a cancelled sign-in without linkin
   await page.getByRole("button", { name: "Delete app" }).click();
   await expect(page.getByRole("alertdialog")).toBeHidden();
   await expect(table.getByText(app)).toHaveCount(0);
+});
+
+test("sets up a Google app with permissions from the Google scope catalog", async ({
+  page,
+}) => {
+  await signIn(page, "google", "settings/oauth-apps");
+  await page.getByRole("button", { name: "New OAuth app" }).click();
+  await page.getByRole("menuitem", { name: "Google" }).click();
+  const dialog = page.getByRole("dialog", { name: "New Google app" });
+  await expect(dialog.getByLabel("Name", { exact: true })).toHaveValue(
+    "Google",
+  );
+  await expect(dialog.getByLabel("Issuer URL")).toHaveCount(0);
+  await expect(
+    dialog.getByRole("button", { name: "Advanced settings" }),
+  ).toHaveCount(0);
+  for (const scope of ["gmail.readonly", "gmail.send", "gmail.modify"])
+    await expect(dialog.getByText(scope, { exact: true })).toBeVisible();
+  await dialog.getByRole("button", { name: "Remove gmail.send" }).click();
+  await expect(dialog.getByText("gmail.send", { exact: true })).toHaveCount(0);
+  await dialog.getByRole("combobox", { name: "Permissions" }).click();
+  await page
+    .getByRole("combobox", { name: "Search by product, action or URL" })
+    .fill("calendar.readonly");
+  await page
+    .getByRole("option", {
+      name: /See and download any calendar you can access/,
+    })
+    .click();
+  await page.keyboard.press("Escape");
+  await expect(
+    dialog.getByText("calendar.readonly", { exact: true }),
+  ).toBeVisible();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toBeHidden();
 });

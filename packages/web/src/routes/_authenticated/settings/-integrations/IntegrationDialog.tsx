@@ -17,12 +17,15 @@ import {
 import { Field, FieldLabel } from "@/components/ui/field";
 import { ScopePicker } from "@/components/ui/scope-picker";
 import { SearchableSelect } from "@/components/ui/searchable-select";
+import { Tabs, TabsList, TabsPanel, TabsTab } from "@/components/ui/tabs";
+import { GOOGLE_IDENTITY_SCOPES } from "@/definitions/google/google";
 import type {
   IntegrationCreateInput,
   IntegrationUpdateInput,
   IntegrationDto,
   IntegrationKindDto,
 } from "@/definitions/integration.defn";
+import type { OAuthProvider } from "@/definitions/oauth.defn";
 import type { ScopeDto } from "@/definitions/scope.defn";
 import { client, orpc } from "@/lib/orpc";
 
@@ -41,7 +44,11 @@ import {
   type AuthMode,
 } from "./CredentialFields";
 import { GitHubCommandDisclosure } from "./GitHubCommandDisclosure";
+import { RequestedPermissions } from "./GooglePermissions";
 import { ReachField } from "./ReachField";
+
+const OAUTH_KIND = "oauth";
+const GOOGLE_SERVICE = "oauth:google";
 
 export function IntegrationDialog({
   integration,
@@ -69,15 +76,28 @@ export function IntegrationDialog({
   const [kindName, setKindName] = useState(
     integration?.kind ?? kinds[0]?.kind ?? "",
   );
+  const [provider, setProvider] = useState<OAuthProvider>("google");
+  const [tab, setTab] = useState<"connection" | "permissions">("connection");
   const [includeDescendants, setIncludeDescendants] = useState(false);
-  const linking = integration === undefined && kindName === "oauth";
+  const linking = integration === undefined && kindName === OAUTH_KIND;
   const apps = useQuery({
     ...orpc.oauth.apps.queryOptions(),
     enabled: linking,
   });
   const [appId, setAppId] = useState("");
+  const providerApps =
+    apps.data?.apps.filter((app) => app.provider === provider) ?? [];
   const selectedApp =
-    apps.data?.apps.find((app) => app.id === appId) ?? apps.data?.apps[0];
+    providerApps.find((app) => app.id === appId) ?? providerApps[0];
+  const google = linking && provider === "google";
+  const requested =
+    google && selectedApp !== undefined
+      ? selectedApp.scopes
+          .split(/\s+/)
+          .filter(
+            (scope) => scope !== "" && !GOOGLE_IDENTITY_SCOPES.includes(scope),
+          )
+      : [];
   const link = useStartLink("new");
   const preview = useQuery({
     ...orpc.integrations.previewAccess.queryOptions({
@@ -175,7 +195,9 @@ export function IntegrationDialog({
             ? t`Check ${fieldLabel}.`
             : t`Check entry ${entryNumber} of ${fieldLabel}.`
         : linking && apps.isSuccess && selectedApp === undefined
-          ? t`Add an OAuth app in Settings > OAuth apps first.`
+          ? provider === "google"
+            ? t`Add a Google app in Settings > OAuth apps first.`
+            : t`Add an OAuth app in Settings > OAuth apps first.`
           : link.isError
             ? isDefinedError(link.error) &&
               link.error.code === "OAUTH_APP_NOT_FOUND"
@@ -237,6 +259,221 @@ export function IntegrationDialog({
     }
   };
 
+  const fields = (
+    <fieldset className="space-y-3" disabled={save.isPending}>
+      {integration === undefined ? (
+        <Field className="gap-1.5">
+          <FieldLabel htmlFor={ids.kind}>
+            <Trans>Service</Trans>
+          </FieldLabel>
+          <SearchableSelect
+            search={false}
+            required
+            label={t`Service`}
+            id={ids.kind}
+            value={
+              kindName === OAUTH_KIND && provider === "google"
+                ? GOOGLE_SERVICE
+                : kindName
+            }
+            options={kinds.flatMap((item) =>
+              item.kind === OAUTH_KIND
+                ? [
+                    { value: GOOGLE_SERVICE, label: t`Google account` },
+                    {
+                      value: OAUTH_KIND,
+                      label: t`Custom OAuth account`,
+                    },
+                  ]
+                : [{ value: item.kind, label: item.name }],
+            )}
+            onValueChange={(choice) => {
+              const value = choice === GOOGLE_SERVICE ? OAUTH_KIND : choice;
+              setProvider(choice === GOOGLE_SERVICE ? "google" : "generic");
+              setAppId("");
+              setKindName(value);
+              setMode(value === "github" ? "github_app" : "token");
+              setNoKind(false);
+              setConfig(initial);
+              save.reset();
+            }}
+          />
+        </Field>
+      ) : null}
+      {linking ? (
+        <Field className="gap-1.5">
+          <FieldLabel htmlFor={ids.app}>
+            {google ? <Trans>Google app</Trans> : <Trans>OAuth app</Trans>}
+          </FieldLabel>
+          {apps.isError ? (
+            <ErrorState
+              message={t`OAuth apps could not be loaded.`}
+              onRetry={() => void apps.refetch()}
+              isRetrying={apps.isFetching}
+            />
+          ) : apps.data === undefined ? (
+            <SkeletonRows label={t`Loading OAuth apps…`} />
+          ) : (
+            <SearchableSelect
+              required
+              label={google ? t`Google app` : t`OAuth app`}
+              id={ids.app}
+              value={selectedApp?.id ?? null}
+              options={providerApps.map((app) => ({
+                value: app.id,
+                label: app.name,
+              }))}
+              onValueChange={(value) => {
+                setAppId(value);
+                link.reset();
+              }}
+            />
+          )}
+        </Field>
+      ) : null}
+      <TextField
+        required={!linking}
+        pattern={linking ? undefined : ".*\\S.*"}
+        maxLength={200}
+        className="gap-1.5"
+        label={t`Connection name`}
+        hint={linking ? t`Defaults to the account you sign in as.` : undefined}
+        value={name}
+        onChange={(event) => {
+          setName(event.target.value);
+        }}
+      />
+      {integration === undefined ? (
+        <Field className="gap-1.5">
+          <FieldLabel htmlFor={ids.scope}>
+            <Trans>Owner scope</Trans>
+          </FieldLabel>
+          <ScopePicker
+            label={t`Owner scope`}
+            id={ids.scope}
+            value={scopeId}
+            scopes={scopes}
+            onValueChange={(value) => {
+              setScopeId(value);
+              save.reset();
+            }}
+          />
+        </Field>
+      ) : null}
+      {integration === undefined && (
+        <>
+          <ReachField
+            native
+            value={includeDescendants}
+            onChange={setIncludeDescendants}
+          />
+          {preview.isError ? (
+            <ErrorState
+              message={
+                isDefinedError(preview.error) &&
+                preview.error.code === "INTEGRATION_EXISTS"
+                  ? t`This scope already has a ${serviceName} integration.`
+                  : t`Access changes could not be loaded.`
+              }
+              onRetry={() => void preview.refetch()}
+              isRetrying={preview.isFetching}
+            />
+          ) : !preview.data || preview.isFetching ? (
+            <SkeletonRows label={t`Loading access changes`} />
+          ) : (
+            <AccessPreview
+              draftName={name}
+              data={preview.data}
+              native
+              scopes={scopes}
+              grants={[]}
+            />
+          )}
+        </>
+      )}
+      {kindName === "github" && (
+        <Field className="gap-1.5">
+          <FieldLabel htmlFor={ids.mode}>
+            <Trans>Authentication</Trans>
+          </FieldLabel>
+          <SearchableSelect<AuthMode>
+            search={false}
+            required
+            label={t`Authentication`}
+            disabled={removeCredential}
+            id={ids.mode}
+            value={mode}
+            options={[
+              { value: "github_app", label: t`GitHub App` },
+              { value: "token", label: t`Personal access token` },
+            ]}
+            onValueChange={(value: AuthMode) => {
+              setMode(value);
+              save.reset();
+            }}
+          />
+        </Field>
+      )}
+      {kindName === "github" && integration === undefined && (
+        <p className="text-sm text-muted-foreground">
+          <Trans>Native tools do not grant gh or Git command access.</Trans>
+        </p>
+      )}
+      {kindName === "github" &&
+        integration &&
+        mode !== integration.authMode && (
+          <p className="text-sm text-muted-foreground">
+            <GitHubCommandDisclosure mode={mode} />
+          </p>
+        )}
+      {linking ? (
+        <p className="text-sm text-muted-foreground">
+          <Trans>
+            You sign in at the provider in this tab and own the connection.
+            Command access needs a separate grant.
+          </Trans>
+        </p>
+      ) : (
+        <CredentialFields
+          key={`${kindName}:${mode}`}
+          kind={kindName}
+          remove={removeCredential}
+          onRemoveChange={setRemoveCredential}
+          mode={mode}
+          signing={signing != null || kindName === "github"}
+          replace={
+            integration?.authMode === mode &&
+            integration?.credential?.valueSet === true
+          }
+          signingSet={integration?.signingSecret?.valueSet === true}
+          modeChanged={
+            integration !== undefined && integration.authMode !== mode
+          }
+        />
+      )}
+      {configFields.length === 0 ? null : (
+        <ConfigFields
+          fields={configFields}
+          value={config}
+          problem={
+            problemField === undefined || configProblem === undefined
+              ? undefined
+              : {
+                  message: configProblem.message,
+                  field: problemField.name,
+                  rowKey: problemRowKey,
+                  column: configProblem.column,
+                }
+          }
+          onChange={(next) => {
+            setConfig(next);
+            save.reset();
+          }}
+        />
+      )}
+    </fieldset>
+  );
+
   return (
     <Dialog
       open
@@ -261,215 +498,38 @@ export function IntegrationDialog({
               if (!save.isPending) submit();
             }}
           >
-            <fieldset className="space-y-3" disabled={save.isPending}>
-              {integration === undefined ? (
-                <Field className="gap-1.5">
-                  <FieldLabel htmlFor={ids.kind}>
-                    <Trans>Service</Trans>
-                  </FieldLabel>
-                  <SearchableSelect
-                    search={false}
-                    required
-                    label={t`Service`}
-                    id={ids.kind}
-                    value={kindName}
-                    options={kinds.map((item) => ({
-                      value: item.kind,
-                      label: item.name,
-                    }))}
-                    onValueChange={(value) => {
-                      setKindName(value);
-                      setMode(value === "github" ? "github_app" : "token");
-                      setNoKind(false);
-                      setConfig(initial);
-                      save.reset();
-                    }}
-                  />
-                </Field>
-              ) : null}
-              {linking ? (
-                <Field className="gap-1.5">
-                  <FieldLabel htmlFor={ids.app}>
-                    <Trans>OAuth app</Trans>
-                  </FieldLabel>
-                  {apps.isError ? (
-                    <ErrorState
-                      message={t`OAuth apps could not be loaded.`}
-                      onRetry={() => void apps.refetch()}
-                      isRetrying={apps.isFetching}
-                    />
-                  ) : apps.data === undefined ? (
-                    <SkeletonRows label={t`Loading OAuth apps…`} />
-                  ) : (
-                    <SearchableSelect
-                      required
-                      label={t`OAuth app`}
-                      id={ids.app}
-                      value={selectedApp?.id ?? null}
-                      options={apps.data.apps.map((app) => ({
-                        value: app.id,
-                        label: app.name,
-                      }))}
-                      onValueChange={(value) => {
-                        setAppId(value);
-                        link.reset();
-                      }}
-                    />
-                  )}
-                </Field>
-              ) : null}
-              <TextField
-                required={!linking}
-                pattern={linking ? undefined : ".*\\S.*"}
-                maxLength={200}
-                className="gap-1.5"
-                label={t`Connection name`}
-                hint={
-                  linking
-                    ? t`Defaults to the account you sign in as.`
-                    : undefined
-                }
-                value={name}
-                onChange={(event) => {
-                  setName(event.target.value);
+            {google ? (
+              <Tabs
+                value={tab}
+                onValueChange={(value: "connection" | "permissions") => {
+                  setTab(value);
                 }}
-              />
-              {integration === undefined ? (
-                <Field className="gap-1.5">
-                  <FieldLabel htmlFor={ids.scope}>
-                    <Trans>Owner scope</Trans>
-                  </FieldLabel>
-                  <ScopePicker
-                    label={t`Owner scope`}
-                    id={ids.scope}
-                    value={scopeId}
-                    scopes={scopes}
-                    onValueChange={(value) => {
-                      setScopeId(value);
-                      save.reset();
-                    }}
-                  />
-                </Field>
-              ) : null}
-              {integration === undefined && (
-                <>
-                  <ReachField
-                    native
-                    value={includeDescendants}
-                    onChange={setIncludeDescendants}
-                  />
-                  {preview.isError ? (
-                    <ErrorState
-                      message={
-                        isDefinedError(preview.error) &&
-                        preview.error.code === "INTEGRATION_EXISTS"
-                          ? t`This scope already has a ${serviceName} integration.`
-                          : t`Access changes could not be loaded.`
-                      }
-                      onRetry={() => void preview.refetch()}
-                      isRetrying={preview.isFetching}
-                    />
-                  ) : !preview.data || preview.isFetching ? (
-                    <SkeletonRows label={t`Loading access changes`} />
-                  ) : (
-                    <AccessPreview
-                      draftName={name}
-                      data={preview.data}
-                      native
-                      scopes={scopes}
-                      grants={[]}
-                    />
-                  )}
-                </>
-              )}
-              {kindName === "github" && (
-                <Field className="gap-1.5">
-                  <FieldLabel htmlFor={ids.mode}>
-                    <Trans>Authentication</Trans>
-                  </FieldLabel>
-                  <SearchableSelect<AuthMode>
-                    search={false}
-                    required
-                    label={t`Authentication`}
-                    disabled={removeCredential}
-                    id={ids.mode}
-                    value={mode}
-                    options={[
-                      { value: "github_app", label: t`GitHub App` },
-                      { value: "token", label: t`Personal access token` },
-                    ]}
-                    onValueChange={(value: AuthMode) => {
-                      setMode(value);
-                      save.reset();
-                    }}
-                  />
-                </Field>
-              )}
-              {kindName === "github" && integration === undefined && (
-                <p className="text-sm text-muted-foreground">
-                  <Trans>
-                    Native tools do not grant gh or Git command access.
-                  </Trans>
-                </p>
-              )}
-              {kindName === "github" &&
-                integration &&
-                mode !== integration.authMode && (
-                  <p className="text-sm text-muted-foreground">
-                    <GitHubCommandDisclosure mode={mode} />
-                  </p>
-                )}
-              {linking ? (
-                <p className="text-sm text-muted-foreground">
-                  <Trans>
-                    You sign in at the provider in this tab and own the
-                    connection. Command access needs a separate grant.
-                  </Trans>
-                </p>
-              ) : (
-                <CredentialFields
-                  key={`${kindName}:${mode}`}
-                  kind={kindName}
-                  remove={removeCredential}
-                  onRemoveChange={setRemoveCredential}
-                  mode={mode}
-                  signing={signing != null || kindName === "github"}
-                  replace={
-                    integration?.authMode === mode &&
-                    integration?.credential?.valueSet === true
-                  }
-                  signingSet={integration?.signingSecret?.valueSet === true}
-                  modeChanged={
-                    integration !== undefined && integration.authMode !== mode
-                  }
-                />
-              )}
-              {configFields.length === 0 ? null : (
-                <ConfigFields
-                  fields={configFields}
-                  value={config}
-                  problem={
-                    problemField === undefined || configProblem === undefined
-                      ? undefined
-                      : {
-                          message: configProblem.message,
-                          field: problemField.name,
-                          rowKey: problemRowKey,
-                          column: configProblem.column,
-                        }
-                  }
-                  onChange={(next) => {
-                    setConfig(next);
-                    save.reset();
-                  }}
-                />
-              )}
-              {error === undefined ? null : (
-                <p role="alert" className="text-sm text-destructive">
-                  {error}
-                </p>
-              )}
-            </fieldset>
+              >
+                <TabsList>
+                  <TabsTab value="connection">
+                    <Trans>Connection</Trans>
+                  </TabsTab>
+                  <TabsTab value="permissions">
+                    <Trans>Permissions</Trans>{" "}
+                    <span className="text-muted-foreground tabular-nums">
+                      {requested.length}
+                    </span>
+                  </TabsTab>
+                </TabsList>
+                <TabsPanel value="connection" keepMounted>
+                  {fields}
+                </TabsPanel>
+                <TabsPanel value="permissions">
+                  <RequestedPermissions scopes={requested} />
+                </TabsPanel>
+              </Tabs>
+            ) : null}
+            {google ? null : fields}
+            {error === undefined ? null : (
+              <p role="alert" className="mt-3 text-sm text-destructive">
+                {error}
+              </p>
+            )}
           </form>
         </DialogBody>
         <DialogFooter>

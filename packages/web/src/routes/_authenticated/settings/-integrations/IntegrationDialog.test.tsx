@@ -124,6 +124,65 @@ const kinds: IntegrationKindDto[] = [
 mockElementSize();
 
 describe("IntegrationDialog", () => {
+  it("lists the permissions a Google app asks for before sign-in", async () => {
+    const user = userEvent.setup();
+    fake.client.oauth.apps.mockResolvedValue({
+      redirectUri: "https://app.example.test/oauth/callback",
+      apps: [
+        {
+          id: "00000000-0000-4000-8000-0000000000a1",
+          name: "Fake Provider",
+          provider: "generic",
+          scopes: "openid email",
+        },
+        {
+          id: "00000000-0000-4000-8000-0000000000a2",
+          name: "Workspace",
+          provider: "google",
+          scopes:
+            "openid email https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/calendar.readonly",
+        },
+      ],
+    });
+    renderWithProviders(
+      <IntegrationDialog
+        kinds={[
+          ...kinds,
+          {
+            kind: "oauth",
+            name: "OAuth account",
+            credentialDescription: "",
+            signingSecretDescription: null,
+            configFields: [],
+          },
+        ]}
+        scopes={scopes}
+        defaultScopeId={TEAM_ID}
+        onSaved={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+    await chooseOption(
+      user,
+      screen.getByLabelText("Service"),
+      "Google account",
+    );
+    expect(await screen.findByLabelText("Google app")).toHaveTextContent(
+      "Workspace",
+    );
+    await user.click(screen.getByRole("tab", { name: "Permissions 2" }));
+    expect(
+      screen.getByText(
+        "Google will ask for these 2 permissions. You will be able to selectively grant these individually during authentication.",
+      ),
+    ).toBeVisible();
+    expect(screen.getByText("gmail.readonly")).toBeVisible();
+    expect(screen.getByText("calendar.readonly")).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: /^Google Calendar/ }),
+    ).toBeVisible();
+  });
+
   it("links an OAuth account by starting sign-in with the chosen app, scope and reach", async () => {
     const user = userEvent.setup();
     const assign = vi.fn();
@@ -131,7 +190,12 @@ describe("IntegrationDialog", () => {
     fake.client.oauth.apps.mockResolvedValue({
       redirectUri: "https://app.example.test/oauth/callback",
       apps: [
-        { id: "00000000-0000-4000-8000-0000000000a1", name: "Fake Provider" },
+        {
+          id: "00000000-0000-4000-8000-0000000000a1",
+          name: "Fake Provider",
+          provider: "generic",
+          scopes: "openid email",
+        },
       ],
     });
     fake.client.oauth.startLink.mockResolvedValue({
@@ -155,7 +219,11 @@ describe("IntegrationDialog", () => {
         onClose={vi.fn()}
       />,
     );
-    await chooseOption(user, screen.getByLabelText("Service"), "OAuth account");
+    await chooseOption(
+      user,
+      screen.getByLabelText("Service"),
+      "Custom OAuth account",
+    );
     expect(await screen.findByLabelText("OAuth app")).toHaveTextContent(
       "Fake Provider",
     );

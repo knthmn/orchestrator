@@ -109,7 +109,7 @@ export async function runOAuthCommand(
     }
     if (Object.keys(input).length === 0) {
       audit("inspected");
-      const accounts = await deps.oauth.connectionsFor(
+      const accounts = await deps.oauth.accounts(
         connections.map((row) => row.id),
       );
       return ok(
@@ -117,6 +117,7 @@ export async function runOAuthCommand(
           connections.map((row) => ({
             connectionId: row.id,
             name: row.name,
+            provider: accounts.get(row.id)?.provider ?? "generic",
             commandAccess: row.commandAccess,
             reconnectRequired:
               accounts.get(row.id)?.reconnectRequiredAt != null,

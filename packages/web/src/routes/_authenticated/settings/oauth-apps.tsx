@@ -2,7 +2,7 @@ import { msg } from "@lingui/core/macro";
 import { Plural, Trans, useLingui } from "@lingui/react/macro";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
-import { PlusIcon } from "lucide-react";
+import { ChevronDownIcon, PlusIcon } from "lucide-react";
 import { useState } from "react";
 
 import { ActionsMenu } from "@/components/page/ActionsMenu";
@@ -19,10 +19,16 @@ import { PageHeader } from "@/components/page/Page";
 import { RelatedRecordsList } from "@/components/page/RelatedRecordsSummary";
 import { StateIndicator } from "@/components/page/StateIndicator";
 import { Button } from "@/components/ui/button";
-import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import type { OAuthAppDto } from "@/definitions/oauth.defn";
 import { orpc } from "@/lib/orpc";
 
+import { GoogleAppDialog } from "./-oauth/GoogleAppDialog";
 import { OAuthAppDialog } from "./-oauth/OAuthAppDialog";
 
 export const Route = createFileRoute("/_authenticated/settings/oauth-apps")({
@@ -31,7 +37,7 @@ export const Route = createFileRoute("/_authenticated/settings/oauth-apps")({
 });
 
 type Open =
-  | { kind: "new" }
+  | { kind: "new"; provider: OAuthAppDto["provider"] }
   | { kind: "edit" | "delete"; app: OAuthAppDto }
   | undefined;
 
@@ -53,22 +59,46 @@ function OAuthAppsPage() {
   };
   const list = apps.data?.apps ?? [];
   const actionsLabel = (name: string) => t`Actions for ${name}`;
+  const saved = (name: string, reconnectRequired: number) => {
+    setNotice(
+      reconnectRequired === 0
+        ? t`Saved the ${name} OAuth app.`
+        : t`Saved the ${name} OAuth app. Its account connections need reconnect.`,
+    );
+  };
   return (
     <div className="space-y-6">
       <PageHeader
         title={<Trans>OAuth apps</Trans>}
         count={apps.data?.apps.length}
         actions={
-          <Button
-            disabled={apps.data === undefined}
-            onClick={() => {
-              setNotice("");
-              setOpen({ kind: "new" });
-            }}
-          >
-            <PlusIcon aria-hidden />
-            <Trans>New OAuth app</Trans>
-          </Button>
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              disabled={apps.data === undefined}
+              render={<Button />}
+            >
+              <PlusIcon aria-hidden />
+              <Trans>New OAuth app</Trans>
+              <ChevronDownIcon aria-hidden />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-auto">
+              {(["google", "generic"] as const).map((provider) => (
+                <DropdownMenuItem
+                  key={provider}
+                  onClick={() => {
+                    setNotice("");
+                    setOpen({ kind: "new", provider });
+                  }}
+                >
+                  {provider === "google" ? (
+                    <Trans>Google</Trans>
+                  ) : (
+                    <Trans>Custom OAuth provider</Trans>
+                  )}
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
         }
       />
       <p role="status" className="sr-only">
@@ -185,18 +215,22 @@ function OAuthAppsPage() {
         />
       )}
       {open?.kind === "new" || open?.kind === "edit" ? (
-        <OAuthAppDialog
-          app={open.kind === "edit" ? open.app : undefined}
-          redirectUri={apps.data?.redirectUri ?? ""}
-          onClose={close}
-          onSaved={(name, reconnectRequired) => {
-            setNotice(
-              reconnectRequired === 0
-                ? t`Saved the ${name} OAuth app.`
-                : t`Saved the ${name} OAuth app. Its account connections need reconnect.`,
-            );
-          }}
-        />
+        (open.kind === "new" ? open.provider : open.app.provider) ===
+        "google" ? (
+          <GoogleAppDialog
+            app={open.kind === "edit" ? open.app : undefined}
+            redirectUri={apps.data?.redirectUri ?? ""}
+            onClose={close}
+            onSaved={saved}
+          />
+        ) : (
+          <OAuthAppDialog
+            app={open.kind === "edit" ? open.app : undefined}
+            redirectUri={apps.data?.redirectUri ?? ""}
+            onClose={close}
+            onSaved={saved}
+          />
+        )
       ) : null}
       {open?.kind === "delete" ? (
         <DeleteOAuthAppDialog

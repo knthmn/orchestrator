@@ -1,5 +1,4 @@
 import { Plural, Trans, useLingui } from "@lingui/react/macro";
-import { cn } from "cn";
 import {
   ChevronDownIcon,
   ChevronRightIcon,
@@ -11,6 +10,7 @@ import { type ReactNode, useId } from "react";
 
 import { Button } from "@/components/ui/button";
 import { formatExactTime } from "@/components/ui/relative-time";
+import { SegmentedControl } from "@/components/ui/segmented-control";
 import {
   Tooltip,
   TooltipContent,
@@ -43,54 +43,17 @@ export function ViewLevelSwitch({
           <Trans>View</Trans>
         </span>
       ) : null}
-      <div
-        role="radiogroup"
-        tabIndex={-1}
-        aria-label={t`View`}
-        className="inline-flex items-center gap-0.5 rounded-md bg-muted p-0.5 text-xs"
-        onKeyDown={(event) => {
-          const options = ViewLevel.options;
-          const index = options.indexOf(level);
-          const step =
-            event.key === "ArrowRight" || event.key === "ArrowDown"
-              ? 1
-              : event.key === "ArrowLeft" || event.key === "ArrowUp"
-                ? -1
-                : 0;
-          if (step === 0) return;
-          event.preventDefault();
-          const next =
-            options[(index + step + options.length) % options.length];
-          if (next === undefined) return;
-          onChoose(next);
-          const group = event.currentTarget;
-          requestAnimationFrame(() => {
-            group.querySelector<HTMLElement>(`[data-level="${next}"]`)?.focus();
-          });
-        }}
-      >
-        {ViewLevel.options.map((option) => (
-          <button
-            key={option}
-            type="button"
-            role="radio"
-            data-level={option}
-            aria-checked={level === option}
-            tabIndex={level === option ? 0 : -1}
-            onClick={() => {
-              onChoose(option);
-            }}
-            className={cn(
-              "min-w-12 rounded px-2.5 py-1.5 outline-none focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-11",
-              level === option
-                ? "bg-background font-medium text-foreground ring-1 ring-border ring-inset"
-                : "text-muted-foreground hover:bg-muted",
-            )}
-          >
-            {levelName(option)}
-          </button>
-        ))}
-      </div>
+      <SegmentedControl
+        label={t`View`}
+        options={ViewLevel.options.map((option) => ({
+          value: option,
+          label: levelName(option),
+        }))}
+        value={level}
+        onChange={onChoose}
+        className="text-xs"
+        itemClassName="min-w-12 py-1.5"
+      />
       <span className="inline-flex size-8 shrink-0 items-center justify-center pointer-coarse:size-11">
         {children}
       </span>

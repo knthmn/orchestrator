@@ -153,6 +153,9 @@ export const externalIdentityTable = snakeCase.table(
 
 export const oauthAppTable = snakeCase.table("oauth_app", {
   id: uuid().primaryKey(),
+  provider: text({ enum: ["generic", "google"] })
+    .notNull()
+    .default("generic"),
   name: text().notNull(),
   issuerUrl: text(),
   clientId: text().notNull(),

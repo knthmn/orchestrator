@@ -10,3 +10,5 @@ export const oauthKind: IntegrationKind = {
   handlers: [],
   tools: [],
 };
+
+export const GOOGLE_TOOLS_KEY = "google";
