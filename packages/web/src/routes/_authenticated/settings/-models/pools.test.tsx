@@ -270,13 +270,16 @@ describe("ModelPoolsSection", () => {
     );
     expect(dialog.getByLabelText("Model 1")).toHaveTextContent("Claude Sonnet");
     await user.click(dialog.getByLabelText("Model 1"));
+    await screen.findByRole("option", { name: /^Claude Sonnet/ });
     expect(
-      screen.queryByRole("option", { name: "Claude Haiku" }),
+      screen.queryByRole("option", { name: /^Claude Haiku/ }),
     ).not.toBeInTheDocument();
     await user.keyboard("{Escape}");
     await user.click(dialog.getByLabelText("Thinking level of model 1"));
     expect(
-      screen.getAllByRole("option").map((option) => option.textContent),
+      (await screen.findAllByRole("option")).map(
+        (option) => option.textContent,
+      ),
     ).toEqual(["High thinking"]);
     await user.keyboard("{Escape}");
     await chooseOption(
