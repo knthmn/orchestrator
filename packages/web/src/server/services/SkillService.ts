@@ -3,7 +3,17 @@ import { mkdirSync } from "node:fs";
 import { lstat, mkdir, readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 
-import { and, asc, eq, inArray, type SQL, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  eq,
+  inArray,
+  isNotNull,
+  ne,
+  or,
+  type SQL,
+  sql,
+} from "drizzle-orm";
 import { err, ok, type Result } from "neverthrow";
 import * as z from "zod";
 
@@ -16,6 +26,7 @@ import {
   type SkillAuthor,
   type SkillCreateInput,
   type SkillDto,
+  type SkillEnablementDto,
   type SkillFile,
   type SkillFiles,
   SkillName,
@@ -32,7 +43,10 @@ import { agentTable } from "@/server/database/agent.schema";
 import { userTable } from "@/server/database/auth.schema";
 import { violatedConstraint } from "@/server/database/database";
 import { scopeTable } from "@/server/database/scope.schema";
-import { skillTable } from "@/server/database/skill.schema";
+import {
+  skillEnablementTable,
+  skillTable,
+} from "@/server/database/skill.schema";
 import type { OverlayLayer } from "@/server/machines/Runner";
 import {
   describeSkill,
@@ -53,6 +67,9 @@ type Deps = Pick<
 export type SkillError =
   | { type: "SKILL_NOT_FOUND" }
   | { type: "SKILL_EXISTS" }
+  | { type: "SKILL_NOT_PUBLISHED" }
+  | { type: "SKILL_OWN_SCOPE" }
+  | { type: "SKILL_NAME_TAKEN"; data: { scope: string; name: string } }
   | { type: "SKILL_TOO_LARGE" }
   | { type: "INVALID_FILE_PATH" }
   | { type: "SCOPE_NOT_FOUND" };
@@ -60,7 +77,9 @@ export type SkillError =
 export const SKILL_SAVE_DELAY_MS = 500;
 export const SKILL_SAVE_MAX_WAIT_MS = 5000;
 
-export type VisibleSkill = SkillSummaryDto;
+export type VisibleSkill = SkillSummaryDto & { enabled: boolean };
+
+export type SkillActor = { agentId: string } | { userId: string };
 
 type SummaryRow = {
   id: string;
@@ -71,6 +90,7 @@ type SummaryRow = {
   name: string;
   skillFile: SkillFile | null;
   updatedAt: Date;
+  publishedAt: Date | null;
   agentId: string | null;
   agentName: string | null;
   userId: string | null;
@@ -89,7 +109,8 @@ const keyOf = (scopeId: string | null, name: string) =>
 /**
  * Skills belong to a scope. Each scope's skills are folders in
  * `$DATA_DIR/skills/<scope-id>/`. A machine mounts `/skills` as an overlay
- * whose single writable layer is the folder of its agent's scope.
+ * whose writable layer is the folder of its agent's scope, followed by
+ * read-only layers with the global skills that scope enabled.
  */
 export class SkillService {
   readonly hostDir: string;
@@ -145,15 +166,28 @@ export class SkillService {
 
   /**
    * Sets the folders that the machine of `owner` shows in `/skills`: its
-   * agent's scope, writable. Any other owner sees no skills.
+   * agent's scope, writable, then the global skills that scope enabled,
+   * read-only. Any other owner sees no skills.
    */
   async prepare(owner: string): Promise<void> {
     const generation = (this.#prepares.get(owner) ?? 0) + 1;
     this.#prepares.set(owner, generation);
     const agentScope = await this.#agentScope(owner);
-    if (agentScope !== undefined)
-      await mkdir(this.scopeDir(agentScope), { recursive: true });
+    const enabled =
+      agentScope === undefined ? [] : await this.#enabledIn(agentScope);
+    for (const scopeId of new Set([
+      ...(agentScope === undefined ? [] : [agentScope]),
+      ...enabled.map((row) => row.scopeId),
+    ])) {
+      await mkdir(this.scopeDir(scopeId), { recursive: true });
+    }
     if (this.#prepares.get(owner) !== generation) return;
+    const shared = new Map<string, Set<string>>();
+    for (const row of enabled) {
+      const names = shared.get(row.scopeId) ?? new Set<string>();
+      names.add(row.name);
+      shared.set(row.scopeId, names);
+    }
     this.#layers.set(
       owner,
       agentScope === undefined
@@ -164,8 +198,33 @@ export class SkillService {
               hostPath: this.scopeDir(agentScope),
               writable: true,
             },
+            ...[...shared].map(([scopeId, names]) => ({
+              id: scopeId,
+              hostPath: this.scopeDir(scopeId),
+              writable: false,
+              names,
+            })),
           ],
     );
+  }
+
+  async #refreshAll(): Promise<void> {
+    await Promise.all(
+      [...this.#layers.keys()].map((owner) => this.prepare(owner)),
+    );
+  }
+
+  #enabledIn(scopeId: string) {
+    return this.deps.database
+      .select({ scopeId: skillTable.scopeId, name: skillTable.name })
+      .from(skillEnablementTable)
+      .innerJoin(skillTable, eq(skillTable.id, skillEnablementTable.skillId))
+      .where(
+        and(
+          eq(skillEnablementTable.scopeId, scopeId),
+          isNotNull(skillTable.publishedAt),
+        ),
+      );
   }
 
   /** Applies an agent's new scope to its machine's `/skills` at once. */
@@ -252,13 +311,187 @@ export class SkillService {
   }
 
   async list(): Promise<SkillSummaryDto[]> {
-    const rows = await this.#selectSummaries();
-    return rows.map(toSummary);
+    return this.#summaries(await this.#selectSummaries());
   }
 
   async visibleFor(scopeId: string): Promise<VisibleSkill[]> {
-    const rows = await this.#selectSummaries(eq(skillTable.scopeId, scopeId));
-    return rows.map(toSummary);
+    const enabled = this.deps.database
+      .select({ id: skillEnablementTable.skillId })
+      .from(skillEnablementTable)
+      .where(eq(skillEnablementTable.scopeId, scopeId));
+    const rows = await this.#selectSummaries(
+      or(
+        eq(skillTable.scopeId, scopeId),
+        and(isNotNull(skillTable.publishedAt), inArray(skillTable.id, enabled)),
+      ),
+    );
+    const summaries = await this.#summaries(rows);
+    return summaries.map((skill) => ({
+      ...skill,
+      enabled: skill.scope.id !== scopeId,
+    }));
+  }
+
+  async listGlobal(query = ""): Promise<SkillSummaryDto[]> {
+    const rows = await this.#selectSummaries(isNotNull(skillTable.publishedAt));
+    const needle = query.trim().toLocaleLowerCase();
+    const summaries = await this.#summaries(rows);
+    return summaries.filter((skill) =>
+      `${skill.name}\n${skill.description}`
+        .toLocaleLowerCase()
+        .includes(needle),
+    );
+  }
+
+  async getById(id: string): Promise<Result<SkillDto, SkillError>> {
+    if (!z.uuid().safeParse(id).success)
+      return err({ type: "SKILL_NOT_FOUND" });
+    const [row] = await this.deps.database
+      .select({ scopeId: skillTable.scopeId, name: skillTable.name })
+      .from(skillTable)
+      .where(eq(skillTable.id, id));
+    if (row === undefined) return err({ type: "SKILL_NOT_FOUND" });
+    return this.#get(row.scopeId, row.name);
+  }
+
+  async publish(
+    ref: SkillRef,
+    userId: string,
+  ): Promise<Result<SkillDto, SkillError>> {
+    const scope = await this.deps.scopes.getBySlug(ref.scope);
+    if (scope.isErr()) return err({ type: "SKILL_NOT_FOUND" });
+    const [row] = await this.deps.database
+      .update(skillTable)
+      .set({
+        publishedAt: sql`coalesce(${skillTable.publishedAt}, now())`,
+        publishedByUserId: sql`coalesce(${skillTable.publishedByUserId}, ${userId})`,
+      })
+      .where(
+        and(
+          eq(skillTable.scopeId, scope.value.id),
+          eq(skillTable.name, ref.name),
+        ),
+      )
+      .returning({ id: skillTable.id });
+    if (row === undefined) return err({ type: "SKILL_NOT_FOUND" });
+    return this.#get(scope.value.id, ref.name);
+  }
+
+  async unpublish(ref: SkillRef): Promise<Result<SkillDto, SkillError>> {
+    const scope = await this.deps.scopes.getBySlug(ref.scope);
+    if (scope.isErr()) return err({ type: "SKILL_NOT_FOUND" });
+    const found = await this.deps.database.transaction(async (tx) => {
+      const [row] = await tx
+        .update(skillTable)
+        .set({ publishedAt: null, publishedByUserId: null })
+        .where(
+          and(
+            eq(skillTable.scopeId, scope.value.id),
+            eq(skillTable.name, ref.name),
+          ),
+        )
+        .returning({ id: skillTable.id });
+      if (row === undefined) return false;
+      await tx
+        .delete(skillEnablementTable)
+        .where(eq(skillEnablementTable.skillId, row.id));
+      return true;
+    });
+    if (!found) return err({ type: "SKILL_NOT_FOUND" });
+    await this.#refreshAll();
+    return this.#get(scope.value.id, ref.name);
+  }
+
+  async enable(
+    skillId: string,
+    scopeId: string,
+    actor: SkillActor,
+  ): Promise<Result<void, SkillError>> {
+    if (!z.uuid().safeParse(skillId).success) {
+      return err({ type: "SKILL_NOT_FOUND" });
+    }
+    const scope = await this.deps.scopes.get(scopeId);
+    if (scope.isErr()) return err({ type: "SCOPE_NOT_FOUND" });
+    const result = await this.deps.database.transaction(
+      async (tx): Promise<Result<void, SkillError>> => {
+        const [skill] = await tx
+          .select()
+          .from(skillTable)
+          .where(eq(skillTable.id, skillId))
+          .for("share");
+        if (skill === undefined) return err({ type: "SKILL_NOT_FOUND" });
+        if (skill.publishedAt === null) {
+          return err({ type: "SKILL_NOT_PUBLISHED" });
+        }
+        if (skill.scopeId === scopeId) return err({ type: "SKILL_OWN_SCOPE" });
+        const [taken] = await this.#namesIn(tx, scopeId, skill.name, skillId);
+        if (taken !== undefined) {
+          return err({ type: "SKILL_NAME_TAKEN", data: taken });
+        }
+        await tx
+          .insert(skillEnablementTable)
+          .values({
+            scopeId,
+            skillId,
+            enabledByAgentId: "agentId" in actor ? actor.agentId : null,
+            enabledByUserId: "userId" in actor ? actor.userId : null,
+          })
+          .onConflictDoNothing();
+        return ok(undefined);
+      },
+    );
+    if (result.isOk()) await this.#refreshAll();
+    return result;
+  }
+
+  async disable(
+    skillId: string,
+    scopeId: string,
+  ): Promise<Result<void, SkillError>> {
+    if (!z.uuid().safeParse(skillId).success) {
+      return err({ type: "SKILL_NOT_FOUND" });
+    }
+    const deleted = await this.deps.database
+      .delete(skillEnablementTable)
+      .where(
+        and(
+          eq(skillEnablementTable.skillId, skillId),
+          eq(skillEnablementTable.scopeId, scopeId),
+        ),
+      )
+      .returning({ skillId: skillEnablementTable.skillId });
+    if (deleted.length === 0) return err({ type: "SKILL_NOT_FOUND" });
+    await this.#refreshAll();
+    return ok(undefined);
+  }
+
+  #namesIn(
+    db: Pick<Deps["database"], "select">,
+    scopeId: string,
+    name: string,
+    exceptId?: string,
+  ) {
+    const enabled = db
+      .select({ id: skillEnablementTable.skillId })
+      .from(skillEnablementTable)
+      .where(eq(skillEnablementTable.scopeId, scopeId));
+    return db
+      .select({ scope: scopeTable.slug, name: skillTable.name })
+      .from(skillTable)
+      .innerJoin(scopeTable, eq(scopeTable.id, skillTable.scopeId))
+      .where(
+        and(
+          eq(skillTable.name, name),
+          exceptId === undefined ? undefined : ne(skillTable.id, exceptId),
+          or(
+            eq(skillTable.scopeId, scopeId),
+            and(
+              isNotNull(skillTable.publishedAt),
+              inArray(skillTable.id, enabled),
+            ),
+          ),
+        ),
+      );
   }
 
   async get(ref: SkillRef): Promise<Result<SkillDto, SkillError>> {
@@ -278,8 +511,10 @@ export class SkillService {
     if (row === undefined || files === undefined) {
       return err({ type: "SKILL_NOT_FOUND" });
     }
+    const [summary] = await this.#summaries([row]);
+    if (summary === undefined) return err({ type: "SKILL_NOT_FOUND" });
     return ok({
-      ...toSummary(row),
+      ...summary,
       files: Object.entries(files)
         .sort(([a], [b]) =>
           a === SKILL_FILE ? -1 : b === SKILL_FILE ? 1 : a.localeCompare(b),
@@ -438,6 +673,14 @@ export class SkillService {
     const scope = await this.deps.scopes.get(scopeId);
     if (scope.isErr()) return err({ type: "SCOPE_NOT_FOUND" });
     return this.#serialized([keyOf(scopeId, name)], async () => {
+      const [taken] = await this.#namesIn(this.deps.database, scopeId, name);
+      if (taken !== undefined) {
+        return err(
+          taken.scope === scope.value.slug
+            ? ({ type: "SKILL_EXISTS" } as const)
+            : ({ type: "SKILL_NAME_TAKEN", data: taken } as const),
+        );
+      }
       const files: SkillFiles = {
         [SKILL_FILE]: {
           encoding: "utf8",
@@ -524,6 +767,7 @@ export class SkillService {
       }
       this.#unsaved.delete(keyOf(scopeId, name));
       await this.#writeFolder(scopeId, name, undefined);
+      await this.#refreshAll();
       return ok(undefined);
     });
   }
@@ -554,12 +798,35 @@ export class SkillService {
       }
       let files: SkillFiles | undefined;
       try {
-        const [row] = await this.deps.database
-          .update(skillTable)
-          .set({ scopeId: toScopeId, updatedAt: new Date() })
-          .where(and(eq(skillTable.scopeId, fromId), eq(skillTable.name, name)))
-          .returning({ files: skillTable.files });
-        files = row?.files;
+        const moved = await this.deps.database.transaction(async (tx) => {
+          const [current] = await tx
+            .select({ id: skillTable.id })
+            .from(skillTable)
+            .where(
+              and(eq(skillTable.scopeId, fromId), eq(skillTable.name, name)),
+            );
+          if (current === undefined) return undefined;
+          const [taken] = await this.#namesIn(tx, toScopeId, name, current.id);
+          if (taken !== undefined) {
+            return { type: "SKILL_NAME_TAKEN", data: taken } as const;
+          }
+          await tx
+            .delete(skillEnablementTable)
+            .where(
+              and(
+                eq(skillEnablementTable.skillId, current.id),
+                eq(skillEnablementTable.scopeId, toScopeId),
+              ),
+            );
+          const [row] = await tx
+            .update(skillTable)
+            .set({ scopeId: toScopeId, updatedAt: new Date() })
+            .where(eq(skillTable.id, current.id))
+            .returning({ files: skillTable.files });
+          return row;
+        });
+        if (moved !== undefined && "type" in moved) return err(moved);
+        files = moved?.files;
       } catch (error) {
         if (violatedConstraint(error, "23505") === "skill_scope_name_index") {
           return err({ type: "SKILL_EXISTS" } as const);
@@ -574,6 +841,7 @@ export class SkillService {
       this.#unsaved.delete(keyOf(toScopeId, name));
       await this.#writeFolder(toScopeId, name, files);
       await this.#writeFolder(fromId, name, undefined);
+      await this.#refreshAll();
       return this.#get(toScopeId, name);
     });
   }
@@ -626,6 +894,58 @@ export class SkillService {
     return result;
   }
 
+  async #summaries(rows: SummaryRow[]): Promise<SkillSummaryDto[]> {
+    const published = rows.filter((row) => row.publishedAt !== null);
+    const usedBy = new Map<string, SkillEnablementDto[]>();
+    if (published.length > 0) {
+      const enablements = await this.deps.database
+        .select({
+          skillId: skillEnablementTable.skillId,
+          scopeId: scopeTable.id,
+          scopeSlug: scopeTable.slug,
+          scopeName: scopeTable.name,
+          scopeColor: scopeTable.color,
+          enabledAt: skillEnablementTable.enabledAt,
+          agentId: agentTable.id,
+          agentName: agentTable.name,
+          userId: userTable.id,
+          userName: userTable.name,
+        })
+        .from(skillEnablementTable)
+        .innerJoin(scopeTable, eq(scopeTable.id, skillEnablementTable.scopeId))
+        .leftJoin(
+          agentTable,
+          eq(agentTable.id, skillEnablementTable.enabledByAgentId),
+        )
+        .leftJoin(
+          userTable,
+          eq(userTable.id, skillEnablementTable.enabledByUserId),
+        )
+        .where(
+          inArray(
+            skillEnablementTable.skillId,
+            published.map((row) => row.id),
+          ),
+        )
+        .orderBy(asc(scopeTable.name));
+      for (const row of enablements) {
+        const list = usedBy.get(row.skillId) ?? [];
+        list.push({
+          scope: {
+            id: row.scopeId,
+            slug: row.scopeSlug,
+            name: row.scopeName,
+            color: row.scopeColor,
+          },
+          enabledAt: row.enabledAt,
+          enabledBy: author(row),
+        });
+        usedBy.set(row.skillId, list);
+      }
+    }
+    return rows.map((row) => toSummary(row, usedBy.get(row.id) ?? []));
+  }
+
   #selectSummaries(where?: SQL) {
     const query = this.deps.database
       .select({
@@ -637,6 +957,7 @@ export class SkillService {
         name: skillTable.name,
         skillFile: sql<SkillFile | null>`${skillTable.files} -> ${SKILL_FILE}`,
         updatedAt: skillTable.updatedAt,
+        publishedAt: skillTable.publishedAt,
         agentId: agentTable.id,
         agentName: agentTable.name,
         userId: userTable.id,
@@ -660,7 +981,10 @@ function scopeOf(row: SummaryRow): SkillScope {
   };
 }
 
-function toSummary(row: SummaryRow): SkillSummaryDto {
+function toSummary(
+  row: SummaryRow,
+  usedBy: SkillEnablementDto[],
+): SkillSummaryDto {
   const info = describeSkill(row.name, row.skillFile ?? undefined);
   return {
     id: row.id,
@@ -670,10 +994,17 @@ function toSummary(row: SummaryRow): SkillSummaryDto {
     problems: info.problems,
     updatedAt: row.updatedAt,
     updatedBy: author(row),
+    publishedAt: row.publishedAt,
+    usedBy,
   };
 }
 
-function author(row: SummaryRow): SkillAuthor | null {
+function author(row: {
+  agentId: string | null;
+  agentName: string | null;
+  userId: string | null;
+  userName: string | null;
+}): SkillAuthor | null {
   if (row.agentId !== null) {
     return { type: "agent", id: row.agentId, name: row.agentName ?? "" };
   }

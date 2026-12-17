@@ -55,13 +55,14 @@ import {
 import { repositoryGuidelines } from "./repositoryGuidelines";
 import { createSecretsExtensions } from "./secretsExtension";
 import { sessionAgent } from "./sessionAgent";
-import { createSkillsExtension } from "./skillsExtension";
+import { createSkillsExtensions } from "./skillsExtension";
 import { failure, json, text } from "./toolResults";
 import { createTriggersExtension } from "./triggersExtension";
 
 export type AgentExtensions = {
   agent: Extension;
   skills: Extension;
+  skillsManage: Extension;
   docs: Extension;
   manageScope: Extension;
   integrationSettings: Extension;
@@ -148,7 +149,7 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
         ? `You belong to the scope ${scope.value.name} (@${scope.value.slug}).`
         : "",
       agent.managesScope && scope.isOk()
-        ? `You manage the scope ${scope.value.name}: you create, update, archive and revive its agents, reset their machines, and declare its secrets and grant them to its agents. You cannot update or archive peer managers of your scope, give or take Manages scope, create, move or delete scopes, or change instructions and trust policies; a person can make those changes.`
+        ? `You manage the scope ${scope.value.name}: you create, update, archive and revive its agents, reset their machines, declare its secrets and grant them to its agents, and enable global skills for it. You cannot update or archive peer managers of your scope, give or take Manages scope, create, move or delete scopes, or change instructions and trust policies; a person can make those changes.`
         : "",
       managers.length === 0
         ? ""
@@ -588,6 +589,7 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
       manageScopeExtension,
       integrationSettings,
       secrets.secretsManage,
+      skills.skillsManage,
       triggers,
       objects,
     ],
@@ -613,9 +615,10 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
     triggers,
   ].flatMap((extension) => (extension.tools ?? []).map((tool) => tool.name));
   const secrets = createSecretsExtensions(deps, toolNames);
+  const skills = createSkillsExtensions(deps);
   return {
     agent: agentExtension,
-    skills: createSkillsExtension(deps),
+    ...skills,
     docs: createDocsExtension(deps),
     manageScope: manageScopeExtension,
     integrationSettings,

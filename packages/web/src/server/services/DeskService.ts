@@ -471,6 +471,7 @@ export class DeskService {
     const {
       agent: agentTools,
       skills,
+      skillsManage,
       docs,
       manageScope,
       integrationSettings,
@@ -495,6 +496,7 @@ export class DeskService {
               CodingTools,
               agentTools,
               skills,
+              skillsManage,
               docs,
               manageScope,
               integrationSettings,

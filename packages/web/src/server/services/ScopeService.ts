@@ -11,6 +11,7 @@ import {
   lte,
   sql,
 } from "drizzle-orm";
+import { unionAll } from "drizzle-orm/pg-core";
 import { err, ok, type Result } from "neverthrow";
 
 import {
@@ -35,7 +36,10 @@ import {
 import { scopeTable } from "@/server/database/scope.schema";
 import { scopeEventTable } from "@/server/database/scopeEvent.schema";
 import { secretTable } from "@/server/database/secret.schema";
-import { skillTable } from "@/server/database/skill.schema";
+import {
+  skillEnablementTable,
+  skillTable,
+} from "@/server/database/skill.schema";
 import { triggerTable } from "@/server/database/trigger.schema";
 
 import { recordScopeEvent } from "./scopeEvents";
@@ -264,6 +268,14 @@ export class ScopeService {
   async contents(): Promise<ScopeContentsDto[]> {
     const db = this.deps.database;
     const total = sql<number>`count(*)::int`;
+    const usable = unionAll(
+      db.select({ scopeId: skillTable.scopeId }).from(skillTable),
+      db
+        .select({ scopeId: skillEnablementTable.scopeId })
+        .from(skillEnablementTable)
+        .innerJoin(skillTable, eq(skillTable.id, skillEnablementTable.skillId))
+        .where(isNotNull(skillTable.publishedAt)),
+    ).as("usable_skill");
     const [scopes, agents, secrets, skills, triggers, integrations] =
       await Promise.all([
         this.list(),
@@ -276,9 +288,9 @@ export class ScopeService {
           .from(secretTable)
           .groupBy(secretTable.scopeId),
         db
-          .select({ scopeId: skillTable.scopeId, total })
-          .from(skillTable)
-          .groupBy(skillTable.scopeId),
+          .select({ scopeId: usable.scopeId, total })
+          .from(usable)
+          .groupBy(usable.scopeId),
         db
           .select({ scopeId: triggerTable.scopeId, total })
           .from(triggerTable)

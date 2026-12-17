@@ -1,5 +1,6 @@
 import {
   jsonb,
+  primaryKey,
   snakeCase,
   text,
   timestamp,
@@ -28,10 +29,34 @@ export const skillTable = snakeCase.table(
     updatedByUserId: text().references(() => userTable.id, {
       onDelete: "set null",
     }),
+    publishedAt: timestamp(),
+    publishedByUserId: text().references(() => userTable.id, {
+      onDelete: "set null",
+    }),
     createdAt: timestamp().notNull().defaultNow(),
     updatedAt: timestamp().notNull().defaultNow(),
   },
   (table) => [
     uniqueIndex("skill_scope_name_index").on(table.scopeId, table.name),
   ],
+);
+
+export const skillEnablementTable = snakeCase.table(
+  "skill_enablement",
+  {
+    scopeId: uuid()
+      .notNull()
+      .references(() => scopeTable.id, { onDelete: "cascade" }),
+    skillId: uuid()
+      .notNull()
+      .references(() => skillTable.id, { onDelete: "cascade" }),
+    enabledByAgentId: uuid().references(() => agentTable.id, {
+      onDelete: "set null",
+    }),
+    enabledByUserId: text().references(() => userTable.id, {
+      onDelete: "set null",
+    }),
+    enabledAt: timestamp().notNull().defaultNow(),
+  },
+  (table) => [primaryKey({ columns: [table.scopeId, table.skillId] })],
 );
