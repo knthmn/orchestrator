@@ -1,4 +1,4 @@
-import { Plural, Trans, useLingui } from "@lingui/react/macro";
+import { Trans, useLingui } from "@lingui/react/macro";
 import { useRef } from "react";
 
 import {
@@ -17,7 +17,6 @@ import type {
 } from "@/definitions/integration.defn";
 import type { ScopeDto } from "@/definitions/scope.defn";
 
-import { effectiveConnectionScopes } from "./effectiveConnectionScopes";
 import { inboundStopped } from "./InboundMail";
 import { PeopleList } from "./PeopleList";
 
@@ -162,7 +161,7 @@ export function IntegrationList({
             },
             {
               id: "owner",
-              header: t`Owner scope`,
+              header: t`Scope`,
               sortKey: "scope",
               className: "w-32",
               cell: (item) => {
@@ -171,22 +170,19 @@ export function IntegrationList({
               },
             },
             {
-              id: "native",
-              header: t`Native access`,
+              id: "fallback",
+              header: t`Fallback agent`,
               visibleFrom: "lg",
               className: "w-32",
               cell: (item) =>
                 item.agent ? (
-                  <Trans>Agent override</Trans>
+                  <Trans>Agent connection</Trans>
+                ) : item.fallbackAgent === null ? (
+                  <StateIndicator state="attention">
+                    <Trans>None</Trans>
+                  </StateIndicator>
                 ) : (
-                  <Plural
-                    value={
-                      effectiveConnectionScopes(item, integrations, scopes)
-                        .length
-                    }
-                    one="# scope"
-                    other="# scopes"
-                  />
+                  item.fallbackAgent.name
                 ),
             },
             {

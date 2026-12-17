@@ -28,12 +28,10 @@ const countClass = "tabular-nums underline underline-offset-4";
 
 export function DeleteScopeDialog({
   scope,
-  scopes,
   onClose,
   onDeleted,
 }: {
   scope: ScopeDto;
-  scopes: ScopeDto[];
   onClose: () => void;
   onDeleted: (name: string) => void;
 }) {
@@ -60,13 +58,7 @@ export function DeleteScopeDialog({
     (item) => item.scopeId === scope.id,
   );
   const slug = scope.slug;
-  const below = scopes.filter((item) => item.parentId === scope.id).length;
   const candidates: Blocker[] = [
-    {
-      label: t`Scopes below`,
-      count: below,
-      link: (count) => <span className="tabular-nums">{count}</span>,
-    },
     {
       label: t`Agents, archived ones included`,
       count: counts?.agents ?? 0,
@@ -206,8 +198,7 @@ export function DeleteScopeDialog({
               notEmpty ? (
                 <Trans>
                   The scope is not empty. Move its agents, secrets and skills,
-                  delete its triggers and integrations, and delete the scopes
-                  below it first.
+                  and delete its triggers and integrations first.
                 </Trans>
               ) : (
                 <Trans>The scope could not be deleted.</Trans>

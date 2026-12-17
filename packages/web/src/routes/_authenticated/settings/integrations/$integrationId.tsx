@@ -22,14 +22,15 @@ import {
   AccountConnectionFacts,
   AccountConnectionHeader,
 } from "../-integrations/AccountConnection";
+import { ConnectionAccess } from "../-integrations/ConnectionAccess";
 import { DeleteIntegrationDialog } from "../-integrations/DeleteIntegrationDialog";
+import { FallbackAgentFact } from "../-integrations/FallbackAgent";
 import { InboundMail } from "../-integrations/InboundMail";
 import {
   IntegrationDetail,
   type IntegrationAction,
 } from "../-integrations/IntegrationDetail";
 import { IntegrationDialog } from "../-integrations/IntegrationDialog";
-import { ScopeAccess } from "../-integrations/ScopeAccess";
 
 export const Route = createFileRoute(
   "/_authenticated/settings/integrations/$integrationId",
@@ -98,10 +99,6 @@ function ConnectionPage() {
   const close = () => {
     setAction(undefined);
   };
-  const ownAccess =
-    integration.account === null
-      ? connections.data.integrations
-      : [integration];
   if (integration.account !== null)
     return (
       <div className="space-y-6">
@@ -116,16 +113,10 @@ function ConnectionPage() {
           account={integration.account}
           owner={owner}
         />
-        <InboundMail
+        <InboundMail integration={integration} account={integration.account} />
+        <ConnectionAccess
           integration={integration}
-          account={integration.account}
-          scopes={scopes.data.scopes}
-        />
-        <ScopeAccess
-          key={integration.id}
-          integration={integration}
-          integrations={ownAccess}
-          scopes={scopes.data.scopes}
+          scope={owner}
           editable={session.data?.user.id === integration.account.owner.id}
         />
       </div>
@@ -170,16 +161,16 @@ function ConnectionPage() {
             integration.kindName
           )}
         </Fact>
-        <Fact label={<Trans>Owner scope</Trans>}>
+        <Fact label={<Trans>Scope</Trans>}>
           <ScopeLink scope={owner} />
         </Fact>
+        {integration.agent === null ? (
+          <Fact label={<Trans>Fallback agent</Trans>}>
+            <FallbackAgentFact integration={integration} scope={owner} />
+          </Fact>
+        ) : null}
       </Facts>
-      <ScopeAccess
-        key={integration.id}
-        integration={integration}
-        integrations={connections.data.integrations}
-        scopes={scopes.data.scopes}
-      />
+      <ConnectionAccess integration={integration} scope={owner} />
       <IntegrationDetail integration={integration} onAction={setAction} />
       {action === "edit" ? (
         <IntegrationDialog

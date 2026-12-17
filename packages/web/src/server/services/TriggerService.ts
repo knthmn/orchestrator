@@ -1076,7 +1076,7 @@ export class TriggerService {
       }
       if (route.type === "no receiver" || agent === undefined) {
         return failed(
-          "No agent receives this integration's events: its scope and the scopes above it have no default agent.",
+          "No agent receives this integration's events: it has no fallback agent.",
           log,
         );
       }

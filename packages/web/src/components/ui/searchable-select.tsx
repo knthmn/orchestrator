@@ -3,12 +3,7 @@ import { Select as BaseSelect } from "@base-ui/react/select";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { useVirtualizer, type Virtualizer } from "@tanstack/react-virtual";
 import { cn } from "cn";
-import {
-  CheckIcon,
-  ChevronDownIcon,
-  ChevronRightIcon,
-  SearchIcon,
-} from "lucide-react";
+import { CheckIcon, ChevronDownIcon, SearchIcon } from "lucide-react";
 import {
   useCallback,
   useImperativeHandle,
@@ -33,7 +28,6 @@ export interface SelectOption<T extends string = string> {
   group?: string | undefined;
   count?: number | undefined;
   leading?: ReactNode;
-  parent?: string | undefined;
   keywords?: string | undefined;
   context?: string | undefined;
 }
@@ -45,7 +39,6 @@ type Row<T extends string = string> =
       key: string;
       option: SelectOption<T>;
       index: number;
-      depth: number;
     };
 
 const ROW_HEIGHT = 32;
@@ -75,47 +68,7 @@ export function matchOptions<T extends string>(
   });
 }
 
-function ancestorsOf(
-  parentOf: Map<string, string | undefined>,
-  value: string,
-): string[] {
-  const out: string[] = [];
-  const seen = new Set([value]);
-  for (
-    let parent = parentOf.get(value);
-    parent !== undefined && !seen.has(parent);
-    parent = parentOf.get(parent)
-  ) {
-    seen.add(parent);
-    out.push(parent);
-  }
-  return out;
-}
-
-export function visibleTreeOptions<T extends string>(
-  options: SelectOption<T>[],
-  query: string,
-  collapsed: Set<string>,
-): SelectOption<T>[] {
-  const parentOf = new Map(
-    options.map((option) => [option.value as string, option.parent]),
-  );
-  if (query.trim() === "") {
-    return options.filter((option) =>
-      ancestorsOf(parentOf, option.value).every((id) => !collapsed.has(id)),
-    );
-  }
-  const keep = new Set<string>();
-  for (const option of matchOptions(options, query)) {
-    keep.add(option.value);
-    for (const id of ancestorsOf(parentOf, option.value)) keep.add(id);
-  }
-  return options.filter((option) => keep.has(option.value));
-}
-
 function toRows<T extends string>(options: SelectOption<T>[]): Row<T>[] {
-  const values = new Set<string>(options.map((option) => option.value));
-  const depths = new Map<string, number>();
   const rows: Row<T>[] = [];
   let group: string | undefined;
   options.forEach((option, index) => {
@@ -127,12 +80,7 @@ function toRows<T extends string>(options: SelectOption<T>[]): Row<T>[] {
       });
     }
     group = option.group;
-    const depth =
-      option.parent !== undefined && values.has(option.parent)
-        ? (depths.get(option.parent) ?? 0) + 1
-        : 0;
-    depths.set(option.value, depth);
-    rows.push({ kind: "option", key: option.value, option, index, depth });
+    rows.push({ kind: "option", key: option.value, option, index });
   });
   return rows;
 }
@@ -196,28 +144,18 @@ function OptionContent({
   );
 }
 
-interface TreeState {
-  parents: Set<string>;
-  collapsed: Set<string>;
-  searching: boolean;
-  toggle: (value: string) => void;
-  collapsedLabel: string;
-}
-
 function VirtualList({
   rows,
   open,
   multiple,
   selected,
   virtualizerRef,
-  tree,
 }: {
   rows: Row[];
   open: boolean;
   multiple: boolean;
   selected: Set<string>;
   virtualizerRef: RefObject<Virtualizer<HTMLDivElement, Element> | null>;
-  tree: TreeState | undefined;
 }) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const optionCount = rows.filter((row) => row.kind === "option").length;
@@ -282,55 +220,16 @@ function VirtualList({
             );
           }
           const { option } = row;
-          const isParent = tree?.parents.has(option.value) === true;
-          const expanded =
-            tree !== undefined &&
-            isParent &&
-            (tree.searching || !tree.collapsed.has(option.value));
           return (
             <div key={row.key} style={style} className="px-1">
               <Combobox.Item
                 value={option}
                 index={row.index}
-                aria-label={
-                  isParent && !expanded
-                    ? `${optionName(option)}, ${tree.collapsedLabel}`
-                    : optionName(option)
-                }
+                aria-label={optionName(option)}
                 aria-setsize={optionCount}
                 aria-posinset={row.index + 1}
                 className="flex h-full cursor-default items-center gap-2 rounded-sm px-2 text-sm outline-none select-none data-highlighted:bg-accent data-disabled:opacity-50"
-                style={
-                  tree === undefined
-                    ? undefined
-                    : { paddingInlineStart: 4 + row.depth * 16 }
-                }
               >
-                {tree === undefined ? null : isParent ? (
-                  <span
-                    aria-hidden
-                    data-testid="tree-toggle"
-                    className="flex size-5 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:bg-muted"
-                    onPointerDown={(event) => {
-                      event.preventDefault();
-                      event.stopPropagation();
-                    }}
-                    onClick={(event) => {
-                      event.preventDefault();
-                      event.stopPropagation();
-                      tree.toggle(option.value);
-                    }}
-                  >
-                    <ChevronRightIcon
-                      className={cn(
-                        "size-3.5 transition-transform duration-100",
-                        expanded && "rotate-90",
-                      )}
-                    />
-                  </span>
-                ) : (
-                  <span aria-hidden className="size-5 shrink-0" />
-                )}
                 <OptionContent
                   option={option}
                   multiple={multiple}
@@ -346,42 +245,8 @@ function VirtualList({
 }
 
 function useSelectList<T extends string>(options: SelectOption<T>[]) {
-  const { t } = useLingui();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
-  const [collapsed, setCollapsed] = useState(() => new Set<string>());
-  const highlighted = useRef<SelectOption<T> | undefined>(undefined);
-  const isTree = options.some((option) => option.parent !== undefined);
-  const parents = useMemo(
-    () =>
-      new Set(
-        options.flatMap((option) =>
-          option.parent === undefined ? [] : [option.parent],
-        ),
-      ),
-    [options],
-  );
-  const searching = query.trim() !== "";
-  const setCollapsedValue = (value: string, next: boolean) => {
-    setCollapsed((current) => {
-      if (current.has(value) === next) return current;
-      const copy = new Set(current);
-      if (next) copy.add(value);
-      else copy.delete(value);
-      return copy;
-    });
-  };
-  const tree: TreeState | undefined = isTree
-    ? {
-        parents,
-        collapsed,
-        searching,
-        toggle: (value) => {
-          setCollapsedValue(value, !collapsed.has(value));
-        },
-        collapsedLabel: t`collapsed`,
-      }
-    : undefined;
   const virtualizerRef = useRef<Virtualizer<HTMLDivElement, Element> | null>(
     null,
   );
@@ -393,11 +258,8 @@ function useSelectList<T extends string>(options: SelectOption<T>[]) {
     [options],
   );
   const filtered = useMemo(
-    () =>
-      isTree
-        ? visibleTreeOptions(options, query, collapsed)
-        : matchOptions(options, query),
-    [options, query, isTree, collapsed],
+    () => matchOptions(options, query),
+    [options, query],
   );
   const rows = useMemo(() => toRows(filtered), [filtered]);
   const rowIndexByOption = useMemo(() => {
@@ -425,19 +287,10 @@ function useSelectList<T extends string>(options: SelectOption<T>[]) {
     setQuery(event.key);
     setOpen(true);
   };
-  const onInputKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (!isTree || searching) return;
-    if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
-    const item = highlighted.current;
-    if (item === undefined || !parents.has(item.value)) return;
-    event.preventDefault();
-    setCollapsedValue(item.value, event.key === "ArrowLeft");
-  };
   const onItemHighlighted = (
     item: SelectOption<T> | undefined,
     { reason, index }: { reason: string; index: number },
   ) => {
-    highlighted.current = item;
     const virtualizer = virtualizerRef.current;
     if (item === undefined || virtualizer === null) return;
     const rowIndex = rowIndexByOption.get(index);
@@ -452,7 +305,6 @@ function useSelectList<T extends string>(options: SelectOption<T>[]) {
     }
   };
   return {
-    tree,
     open,
     query,
     setQuery,
@@ -462,7 +314,6 @@ function useSelectList<T extends string>(options: SelectOption<T>[]) {
     virtualizerRef,
     onOpenChange,
     onTriggerKeyDown,
-    onInputKeyDown,
     onItemHighlighted,
   };
 }
@@ -470,9 +321,7 @@ function useSelectList<T extends string>(options: SelectOption<T>[]) {
 interface PopupList {
   rows: Row[];
   open: boolean;
-  tree: TreeState | undefined;
   virtualizerRef: RefObject<Virtualizer<HTMLDivElement, Element> | null>;
-  onInputKeyDown: (event: KeyboardEvent<HTMLInputElement>) => void;
 }
 
 interface BaseProps<T extends string> {
@@ -693,7 +542,6 @@ function Popup({
             <Combobox.Input
               aria-label={searchPlaceholder}
               placeholder={searchPlaceholder}
-              onKeyDown={list.onInputKeyDown}
               className="h-9 w-full min-w-0 bg-transparent text-base outline-none placeholder:text-faint md:text-sm"
             />
           </div>
@@ -709,7 +557,6 @@ function Popup({
               multiple={multiple}
               selected={selected}
               virtualizerRef={list.virtualizerRef}
-              tree={list.tree}
             />
           </Combobox.List>
           {actions}

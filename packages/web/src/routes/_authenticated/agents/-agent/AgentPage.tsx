@@ -1,5 +1,4 @@
 import { Trans, useLingui } from "@lingui/react/macro";
-import { isDefinedError } from "@orpc/client";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { cn } from "cn";
@@ -24,7 +23,6 @@ import {
 import { SubagentUsageSummary } from "@/components/agent-chat/SubagentUsage";
 import { AgentAvatar } from "@/components/agent/AgentAvatar";
 import { useAgentKindLabels } from "@/components/agent/agentKindLabels";
-import { DefaultAgentError } from "@/components/DefaultAgentError";
 import { ActionsMenu } from "@/components/page/ActionsMenu";
 import { Fact, Facts } from "@/components/page/Facts";
 import {
@@ -432,14 +430,6 @@ export function AgentPage({
                   <Trans>Manager</Trans>
                 </span>
               ) : null}
-              {scope?.defaultAgentId === agent.id ? (
-                <span className="shrink-0">
-                  <span aria-hidden="true" className="text-muted-foreground">
-                    ·{" "}
-                  </span>
-                  <Trans>Default</Trans>
-                </span>
-              ) : null}
               <span className="ms-1.5 shrink-0">{status}</span>
             </div>
             <div className="flex shrink-0 items-center gap-2">
@@ -746,12 +736,7 @@ export function AgentPage({
           </AlertDialogHeader>
           {archive.isError ? (
             <p role="alert" className="text-sm text-destructive">
-              {isDefinedError(archive.error) &&
-              archive.error.code === "AGENT_IS_DEFAULT" ? (
-                <DefaultAgentError scope={archive.error.data.scope} />
-              ) : (
-                <Trans>The agent could not be archived. Try again.</Trans>
-              )}
+              <Trans>The agent could not be archived. Try again.</Trans>
             </p>
           ) : null}
           <AlertDialogFooter>

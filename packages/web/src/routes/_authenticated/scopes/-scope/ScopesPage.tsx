@@ -17,19 +17,20 @@ import type { AgentDto } from "@/definitions/agent.defn";
 import type { ScopeDto } from "@/definitions/scope.defn";
 import { orpc } from "@/lib/orpc";
 
-import { DefaultAgentDialog } from "./DefaultAgentDialog";
 import { DeleteScopeDialog } from "./DeleteScopeDialog";
 import { InstructionsDialog } from "./InstructionsDialog";
 import { MoveAgentDialog } from "./MoveAgentDialog";
+import { OrganizationDetail } from "./OrganizationDetail";
 import { ScopeDetail } from "./ScopeDetail";
 import { ScopeDialog } from "./ScopeDialog";
+import { ScopeList } from "./ScopeList";
 import type { ScopesSearchParams } from "./scopesSearch";
-import { ScopeTree } from "./ScopeTree";
 
 export type ScopeDialogState =
-  | { kind: "new"; parent: ScopeDto }
+  | { kind: "new" }
+  | { kind: "organization"; instructions: string }
   | {
-      kind: "edit" | "delete" | "default" | "instructions";
+      kind: "edit" | "delete" | "instructions" | "trust";
       scope: ScopeDto;
     }
   | { kind: "move"; agent: AgentDto }
@@ -50,9 +51,10 @@ export function ScopesPage({
   const [notice, setNotice] = useState("");
   const scopeList = scopes.data?.scopes ?? [];
   const agentList = agents.data?.agents ?? [];
-  const root = scopeList.find((scope) => scope.parentId === null);
   const selected =
-    slug === undefined ? root : scopeList.find((scope) => scope.slug === slug);
+    slug === undefined
+      ? undefined
+      : scopeList.find((scope) => scope.slug === slug);
 
   const open = (next: ScopeDialogState) => {
     setNotice("");
@@ -66,12 +68,16 @@ export function ScopesPage({
       document.querySelector<HTMLElement>(selector)?.focus();
     });
   };
-  const goTo = (scope: ScopeDto) => {
-    void navigate({
-      to: "/scopes/$scope",
-      params: { scope: scope.slug },
-      search: { ...search, historyPage: undefined },
-    });
+  const goTo = (scope: ScopeDto | undefined) => {
+    void navigate(
+      scope === undefined
+        ? { to: "/scopes", search: { ...search, historyPage: undefined } }
+        : {
+            to: "/scopes/$scope",
+            params: { scope: scope.slug },
+            search: { ...search, historyPage: undefined },
+          },
+    );
   };
 
   return (
@@ -99,8 +105,7 @@ export function ScopesPage({
       {scopes.isPending || agents.isPending ? (
         <SkeletonRows label={t`Loading scopes`} rows={6} />
       ) : (scopes.isError && scopes.data === undefined) ||
-        (agents.isError && agents.data === undefined) ||
-        root === undefined ? (
+        (agents.isError && agents.data === undefined) ? (
         <ErrorState
           message={<Trans>The scopes could not be loaded.</Trans>}
           onRetry={() => {
@@ -117,12 +122,15 @@ export function ScopesPage({
               slug !== undefined && "max-lg:hidden",
             )}
           >
-            <ScopeTree
+            <ScopeList
               scopes={scopeList}
               agents={agentList}
-              selectedId={slug === undefined ? undefined : selected?.id}
-              rootSelected={slug === undefined}
+              selectedId={selected?.id}
+              organizationSelected={slug === undefined}
               search={{ ...search, historyPage: undefined }}
+              onNew={() => {
+                open({ kind: "new" });
+              }}
             />
           </div>
           <div
@@ -139,7 +147,13 @@ export function ScopesPage({
               <ArrowLeftIcon aria-hidden className="size-4" />
               <Trans>All scopes</Trans>
             </Link>
-            {selected === undefined ? (
+            {slug === undefined ? (
+              <OrganizationDetail
+                onEdit={(instructions) => {
+                  open({ kind: "organization", instructions });
+                }}
+              />
+            ) : selected === undefined ? (
               <EmptyState
                 title={<Trans>No scope has the slug {slug}.</Trans>}
                 action={
@@ -152,7 +166,7 @@ export function ScopesPage({
                       />
                     }
                   >
-                    <Trans>Open the root scope</Trans>
+                    <Trans>Open Organization</Trans>
                   </Button>
                 }
               />
@@ -160,7 +174,7 @@ export function ScopesPage({
               <ScopeDetail
                 key={selected.id}
                 scope={selected}
-                scopes={scopeList}
+                canDelete={scopeList.length > 1}
                 agents={agentList}
                 list={agents.data}
                 search={search}
@@ -174,7 +188,6 @@ export function ScopesPage({
 
       {dialog?.kind === "new" ? (
         <ScopeDialog
-          parent={dialog.parent}
           onClose={close}
           onSaved={(saved) => {
             const name = saved.name;
@@ -183,14 +196,27 @@ export function ScopesPage({
           }}
         />
       ) : null}
-      {dialog?.kind === "instructions" ? (
+      {dialog?.kind === "organization" ? (
         <InstructionsDialog
-          key={dialog.scope.id}
-          scope={dialog.scope}
+          target={{ kind: "organization", instructions: dialog.instructions }}
+          onClose={close}
+          onSaved={() => {
+            setNotice(t`Saved the organization instructions.`);
+          }}
+        />
+      ) : null}
+      {dialog?.kind === "instructions" || dialog?.kind === "trust" ? (
+        <InstructionsDialog
+          key={`${dialog.kind}-${dialog.scope.id}`}
+          target={{ kind: dialog.kind, scope: dialog.scope }}
           onClose={close}
           onSaved={() => {
             const scopeName = dialog.scope.name;
-            setNotice(t`Saved the instructions of ${scopeName}.`);
+            setNotice(
+              dialog.kind === "trust"
+                ? t`Saved the trust policy of ${scopeName}.`
+                : t`Saved the instructions of ${scopeName}.`,
+            );
           }}
         />
       ) : null}
@@ -209,32 +235,12 @@ export function ScopesPage({
         <DeleteScopeDialog
           key={dialog.scope.id}
           scope={dialog.scope}
-          scopes={scopeList}
           onClose={close}
           onDeleted={(name) => {
-            const parent = scopeList.find(
-              (scope) => scope.id === dialog.scope.parentId,
-            );
             close();
             setNotice(t`Deleted the scope ${name}.`);
-            if (parent !== undefined) goTo(parent);
+            goTo(undefined);
             focusLater("#scope-heading");
-          }}
-        />
-      ) : null}
-      {dialog?.kind === "default" ? (
-        <DefaultAgentDialog
-          key={dialog.scope.id}
-          scope={dialog.scope}
-          agents={agentList}
-          onClose={close}
-          onSaved={(agentName) => {
-            const scopeName = dialog.scope.name;
-            setNotice(
-              agentName === undefined
-                ? t`Removed the default agent of ${scopeName}.`
-                : t`${agentName} is now the default agent of ${scopeName}.`,
-            );
           }}
         />
       ) : null}

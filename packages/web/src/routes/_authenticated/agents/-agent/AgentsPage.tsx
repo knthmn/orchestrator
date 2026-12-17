@@ -29,7 +29,7 @@ import {
 import { AgentKind, AgentShow } from "@/definitions/agent.defn";
 import { usePoolNames } from "@/hooks/usePoolNames";
 import { orpc } from "@/lib/orpc";
-import { scopeIdsForSlugs, scopeSlugList, scopesWithin } from "@/lib/scopeTree";
+import { scopeIdsForSlugs, scopeSlugList } from "@/lib/scopes";
 
 import type { AnalyticsSelections } from "./agentAnalyticsFilters";
 import {
@@ -77,8 +77,7 @@ export function AgentsPage({
   const { poolName, query: pools } = usePoolNames();
   const scopeList = scopes.data?.scopes ?? [];
   const scopeIds = scopeIdsForSlugs(scopeList, search.scope);
-  const scopeFilter =
-    search.scope.length === 0 ? undefined : scopesWithin(scopeList, scopeIds);
+  const scopeFilter = search.scope.length === 0 ? undefined : new Set(scopeIds);
   const allRows =
     list.data === undefined
       ? []

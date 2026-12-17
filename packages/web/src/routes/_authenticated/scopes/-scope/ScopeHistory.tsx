@@ -51,8 +51,8 @@ export function ScopeHistory({
           title={<Trans>No history yet.</Trans>}
           description={
             <Trans>
-              Scope creation, manager changes and default agent changes will
-              appear here.
+              Scope creation, manager changes and changes to the instructions
+              and trust policy will appear here.
             </Trans>
           }
         />
@@ -137,16 +137,10 @@ function Change({ change }: { change: ScopeEventChange }) {
           Took Manages scope from <AgentName agent={change.agent} />.
         </Trans>
       );
-    case "default":
-      return change.current === null ? (
-        <Trans>
-          Cleared the default agent. Inherits from the parent scope.
-        </Trans>
-      ) : (
-        <Trans>
-          Set <AgentName agent={change.current} /> as the default agent.
-        </Trans>
-      );
+    case "instructions":
+      return <Trans>Changed the instructions.</Trans>;
+    case "trust_policy":
+      return <Trans>Changed the trust policy.</Trans>;
   }
 }
 

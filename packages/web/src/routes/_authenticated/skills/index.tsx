@@ -32,7 +32,8 @@ import {
   scopeFilterIds,
   scopeIdsForSlugs,
   scopeSlugList,
-} from "@/lib/scopeTree";
+  sortedScopes,
+} from "@/lib/scopes";
 
 import { CreateSkillDialog } from "./-skill/CreateSkillDialog";
 import { ScopeGroups } from "./-skill/ScopeGroups";
@@ -193,7 +194,7 @@ function SkillsPage() {
         />
       ) : (
         <>
-          <ScopeGroups skills={visible} allSkills={allSkills} scopes={scopes} />
+          <ScopeGroups skills={visible} scopes={scopes} />
           {skills.length === 0 ? null : (
             <TableFooter
               page={page}
@@ -214,7 +215,7 @@ function SkillsPage() {
           scopes={scopes}
           defaultScopeId={
             (scopeIds.length === 1 ? scopeIds[0] : undefined) ??
-            scopes.find((scope) => scope.parentId === null)?.id ??
+            sortedScopes(scopes)[0]?.id ??
             ""
           }
           onClose={() => {

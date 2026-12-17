@@ -31,7 +31,7 @@ import {
 } from "@/definitions/attention.defn";
 import { parseMessageId, SEND_MESSAGE_TOOL } from "@/definitions/desk.defn";
 import { POOL_NAME_MAX_LENGTH } from "@/definitions/modelPool.defn";
-import { scopeSlugs } from "@/lib/scopeTree";
+import { scopeSlugs } from "@/lib/scopes";
 import { createSubagentExtension } from "@/server/agents/subagentExtension";
 import type { Cradle } from "@/server/cradle";
 import { escapeStampLines } from "@/server/messages/renderMessage";

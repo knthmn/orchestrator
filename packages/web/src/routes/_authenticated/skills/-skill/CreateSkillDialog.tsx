@@ -32,6 +32,7 @@ import {
   SkillName,
 } from "@/definitions/skill.defn";
 import { orpc } from "@/lib/orpc";
+import { sortedScopes } from "@/lib/scopes";
 
 export function CreateSkillDialog({
   scopes,
@@ -51,7 +52,7 @@ export function CreateSkillDialog({
   const [description, setDescription] = useState("");
   const [scopeId, setScopeId] = useState(
     scopes.find((scope) => scope.id === defaultScopeId)?.id ??
-      scopes.find((scope) => scope.parentId === null)?.id ??
+      sortedScopes(scopes)[0]?.id ??
       "",
   );
   const [checked, setChecked] = useState(false);

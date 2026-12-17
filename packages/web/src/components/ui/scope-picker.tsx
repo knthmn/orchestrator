@@ -7,29 +7,18 @@ import {
   type SelectOption,
 } from "@/components/ui/searchable-select";
 import type { ScopeDto } from "@/definitions/scope.defn";
-import { ancestorIds, scopeTree } from "@/lib/scopeTree";
+import { sortedScopes } from "@/lib/scopes";
 
-type ScopeLike = Pick<ScopeDto, "id" | "parentId" | "name">;
+type ScopeLike = Pick<ScopeDto, "id" | "name">;
 
 export function scopeOptions(
   scopes: ScopeLike[],
   excludeIds: string[] = [],
 ): SelectOption[] {
-  const names = new Map(scopes.map((scope) => [scope.id, scope.name]));
   const excluded = new Set(excludeIds);
-  return scopeTree(scopes)
-    .filter(({ scope }) => !excluded.has(scope.id))
-    .map(({ scope }) => {
-      const ancestors = ancestorIds(scopes, scope.id).slice(1);
-      const path = ancestors.toReversed().map((id) => names.get(id) ?? "");
-      return {
-        value: scope.id,
-        label: scope.name,
-        keywords: path.join(" "),
-        context: path.length === 0 ? undefined : path.join(" / "),
-        parent: ancestors.find((id) => !excluded.has(id)),
-      };
-    });
+  return sortedScopes(scopes)
+    .filter((scope) => !excluded.has(scope.id))
+    .map((scope) => ({ value: scope.id, label: scope.name }));
 }
 
 interface ScopePickerBase {
@@ -93,11 +82,6 @@ export function MultiScopePicker({
       value={value}
       onValueChange={onValueChange}
       searchPlaceholder={t`Search scopes`}
-      footer={
-        <p className="px-3 py-2 text-xs text-muted-foreground">
-          {t`Includes child scopes`}
-        </p>
-      }
     />
   );
 }

@@ -41,9 +41,8 @@ import {
   WEBHOOK_RATE_DEFAULT_PER_HOUR,
   WEBHOOK_RATE_MAX_PER_HOUR,
 } from "@/definitions/trigger.defn";
-import { eligibleSecrets } from "@/lib/eligibleSecrets";
 import { orpc } from "@/lib/orpc";
-import { isWithin } from "@/lib/scopeTree";
+import { sortedScopes } from "@/lib/scopes";
 import {
   browserTimeZone,
   checkSchedule,
@@ -131,13 +130,13 @@ export function TriggerForm({
     trigger?.scopeId ??
     chosenScopeId ??
     defaultScopeId ??
-    scopeList.find((scope) => scope.parentId === null)?.id ??
+    sortedScopes(scopeList)[0]?.id ??
     "";
-  const visibleSecrets = eligibleSecrets(
-    secrets.data?.secrets ?? [],
-    scopeList,
-    scopeId,
-  );
+  const secretsOf = (id: string) =>
+    (secrets.data?.secrets ?? [])
+      .filter((secret) => secret.scopeId === id)
+      .toSorted((a, b) => a.key.localeCompare(b.key));
+  const visibleSecrets = secretsOf(scopeId);
   const handlerKeys = [
     ...new Set([
       ...visibleSecrets.map((secret) => secret.key),
@@ -259,7 +258,7 @@ export function TriggerForm({
   const activeAgents = (agents.data?.agents ?? []).filter(
     (agent) =>
       (agent.archivedAt === null || targetIds.includes(agent.id)) &&
-      isWithin(scopeList, agent.scopeId, scopeId),
+      agent.scopeId === scopeId,
   );
 
   const describedBy = (key: FieldKey, hint?: string) => {
@@ -545,17 +544,8 @@ export function TriggerForm({
                 value={scopeId}
                 scopes={scopeList}
                 onValueChange={(next) => {
-                  const eligibleIds = new Set(
-                    eligibleSecrets(
-                      secrets.data?.secrets ?? [],
-                      scopeList,
-                      next,
-                    ).map((secret) => secret.id),
-                  );
                   const keys = new Set(
-                    visibleSecrets
-                      .filter((secret) => eligibleIds.has(secret.id))
-                      .map((secret) => secret.key),
+                    secretsOf(next).map((secret) => secret.key),
                   );
                   setScopeId(next);
                   setTargetIds((current) =>
@@ -563,10 +553,7 @@ export function TriggerForm({
                       const agent = agents.data?.agents.find(
                         (candidate) => candidate.id === id,
                       );
-                      return (
-                        agent !== undefined &&
-                        isWithin(scopeList, agent.scopeId, next)
-                      );
+                      return agent !== undefined && agent.scopeId === next;
                     }),
                   );
                   setSecretKeys((current) =>

@@ -28,12 +28,10 @@ import { slugify } from "@/lib/slugify";
 
 export function ScopeDialog({
   scope,
-  parent,
   onClose,
   onSaved,
 }: {
   scope?: ScopeDto | undefined;
-  parent?: ScopeDto | undefined;
   onClose: () => void;
   onSaved: (scope: ScopeDto) => void;
 }) {
@@ -84,12 +82,11 @@ export function ScopeDialog({
   const error =
     invalid ??
     (nameTaken
-      ? t`Another scope in the same place has this name. Choose another name.`
+      ? t`Another scope has this name. Choose another name.`
       : undefined);
   const max = SCOPE_NAME_MAX_LENGTH;
   const scopeName = scope?.name ?? "";
   const scopeSlug = scope?.slug ?? "";
-  const parentName = parent?.name ?? "";
 
   return (
     <Dialog
@@ -105,7 +102,7 @@ export function ScopeDialog({
           </DialogTitle>
           <DialogDescription>
             {scope === undefined ? (
-              <Trans>Under {parentName}.</Trans>
+              <Trans>People appoint its managers on the scope page.</Trans>
             ) : (
               <Trans>Agents keep addressing it by @{scopeSlug}.</Trans>
             )}
@@ -134,9 +131,8 @@ export function ScopeDialog({
                 name: trimmed,
                 color: picked,
               });
-            } else if (parent !== undefined) {
+            } else {
               create.mutate({
-                parentId: parent.id,
                 name: trimmed,
                 ...(picked === undefined ? {} : { color: picked }),
               });

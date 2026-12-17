@@ -1,12 +1,12 @@
 import type { ScopeDto } from "@/definitions/scope.defn";
 import type { SecretDto } from "@/definitions/secret.defn";
-import { scopeFilterIds } from "@/lib/scopeTree";
+import { scopeFilterIds } from "@/lib/scopes";
 
 export function filterSecrets<
   T extends Pick<SecretDto, "key" | "description" | "scopeId" | "valueSetAt">,
 >(
   secrets: T[],
-  scopes: Pick<ScopeDto, "id" | "parentId" | "slug">[],
+  scopes: Pick<ScopeDto, "id" | "slug">[],
   search: {
     scope?: string[] | undefined;
     q?: string | undefined;

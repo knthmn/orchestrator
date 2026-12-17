@@ -18,7 +18,7 @@ import {
   SECRET_VALUE_MAX_LENGTH,
   SECRET_VALUE_MIN_LENGTH,
 } from "@/definitions/secret.defn";
-import { scopeSlugs } from "@/lib/scopeTree";
+import { scopeSlugs } from "@/lib/scopes";
 import type { Cradle } from "@/server/cradle";
 import type { AgentRow, AgentService } from "@/server/services/AgentService";
 import { MachineDoc } from "@/server/services/AgentSessionService";

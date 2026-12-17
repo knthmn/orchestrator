@@ -28,8 +28,8 @@ import type {
 import type { OAuthProvider } from "@/definitions/oauth.defn";
 import type { ScopeDto } from "@/definitions/scope.defn";
 import { client, orpc } from "@/lib/orpc";
+import { sortedScopes } from "@/lib/scopes";
 
-import { AccessPreview } from "./AccessPreview";
 import { useStartLink } from "./AccountConnection";
 import {
   ConfigFields,
@@ -45,7 +45,6 @@ import {
 } from "./CredentialFields";
 import { GitHubCommandDisclosure } from "./GitHubCommandDisclosure";
 import { RequestedPermissions } from "./GooglePermissions";
-import { ReachField } from "./ReachField";
 
 const OAUTH_KIND = "oauth";
 const GOOGLE_SERVICE = "oauth:google";
@@ -68,17 +67,13 @@ export function IntegrationDialog({
   const { t } = useLingui();
   const queryClient = useQueryClient();
   const [scopeId, setScopeId] = useState(
-    integration?.scopeId ??
-      defaultScopeId ??
-      scopes.find((scope) => scope.parentId === null)?.id ??
-      "",
+    integration?.scopeId ?? defaultScopeId ?? sortedScopes(scopes)[0]?.id ?? "",
   );
   const [kindName, setKindName] = useState(
     integration?.kind ?? kinds[0]?.kind ?? "",
   );
   const [provider, setProvider] = useState<OAuthProvider>("google");
   const [tab, setTab] = useState<"connection" | "permissions">("connection");
-  const [includeDescendants, setIncludeDescendants] = useState(false);
   const linking = integration === undefined && kindName === OAUTH_KIND;
   const apps = useQuery({
     ...orpc.oauth.apps.queryOptions(),
@@ -99,14 +94,6 @@ export function IntegrationDialog({
           )
       : [];
   const link = useStartLink("new");
-  const preview = useQuery({
-    ...orpc.integrations.previewAccess.queryOptions({
-      input: { scopeId, kind: kindName, includeDescendants, commandGrants: [] },
-    }),
-    enabled: integration === undefined && kindName !== "" && scopeId !== "",
-    refetchOnWindowFocus: false,
-    retry: false,
-  });
   const [name, setName] = useState(integration?.name ?? "");
   const [removeCredential, setRemoveCredential] = useState(false);
   const [mode, setMode] = useState<AuthMode>(
@@ -223,22 +210,17 @@ export function IntegrationDialog({
       ? { config: configInput(configFields, config) }
       : {};
     if (linking) {
-      if (!preview.isSuccess || preview.isFetching || !selectedApp) return;
+      if (!selectedApp) return;
       link.mutate({
         appId: selectedApp.id,
         scopeId,
-        includeDescendants,
-        expectedAccessRevision: preview.data.revision,
         ...(name.trim() === "" ? {} : { name: name.trim() }),
       });
       return;
     }
     if (integration === undefined) {
-      if (!preview.isSuccess || preview.isFetching) return;
       create.mutate({
-        includeDescendants,
         commandGrants: [],
-        expectedAccessRevision: preview.data.revision,
         scopeId,
         kind: kindName,
         name: name.trim(),
@@ -360,37 +342,6 @@ export function IntegrationDialog({
           />
         </Field>
       ) : null}
-      {integration === undefined && (
-        <>
-          <ReachField
-            native
-            value={includeDescendants}
-            onChange={setIncludeDescendants}
-          />
-          {preview.isError ? (
-            <ErrorState
-              message={
-                isDefinedError(preview.error) &&
-                preview.error.code === "INTEGRATION_EXISTS"
-                  ? t`This scope already has a ${serviceName} integration.`
-                  : t`Access changes could not be loaded.`
-              }
-              onRetry={() => void preview.refetch()}
-              isRetrying={preview.isFetching}
-            />
-          ) : !preview.data || preview.isFetching ? (
-            <SkeletonRows label={t`Loading access changes`} />
-          ) : (
-            <AccessPreview
-              draftName={name}
-              data={preview.data}
-              native
-              scopes={scopes}
-              grants={[]}
-            />
-          )}
-        </>
-      )}
       {kindName === "github" && (
         <Field className="gap-1.5">
           <FieldLabel htmlFor={ids.mode}>
@@ -544,11 +495,7 @@ export function IntegrationDialog({
           <Button
             type="submit"
             form="integration-form"
-            disabled={
-              (integration === undefined &&
-                (!preview.isSuccess || preview.isFetching)) ||
-              (linking && selectedApp === undefined)
-            }
+            disabled={linking && selectedApp === undefined}
             isPending={save.isPending}
           >
             {linking ? (

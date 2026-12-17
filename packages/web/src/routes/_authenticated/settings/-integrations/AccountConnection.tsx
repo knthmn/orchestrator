@@ -1,5 +1,4 @@
 import { Plural, Trans, useLingui } from "@lingui/react/macro";
-import { isDefinedError } from "@orpc/client";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { AlertTriangleIcon } from "lucide-react";
@@ -7,7 +6,6 @@ import { useId, useState } from "react";
 
 import { Fact, Facts } from "@/components/page/Facts";
 import { ConfirmDialog, FormDialog } from "@/components/page/FormDialog";
-import { ErrorState, SkeletonRows } from "@/components/page/ListStates";
 import { PageHeader } from "@/components/page/Page";
 import { Section } from "@/components/page/Section";
 import { StateIndicator } from "@/components/page/StateIndicator";
@@ -24,9 +22,8 @@ import type { ScopeDto } from "@/definitions/scope.defn";
 import { authClient } from "@/lib/authClient";
 import { orpc } from "@/lib/orpc";
 
-import { AccessPreview } from "./AccessPreview";
+import { FallbackAgentFact } from "./FallbackAgent";
 import { GoogleAccess } from "./GooglePermissions";
-import { ReachField } from "./ReachField";
 
 type Action = "rename" | "move" | "unlink";
 
@@ -218,8 +215,15 @@ export function AccountConnectionFacts({
           )}
         </Fact>
         <Fact label={<Trans>Owner</Trans>}>{account.owner.name}</Fact>
-        <Fact label={<Trans>Owner scope</Trans>}>
+        <Fact label={<Trans>Scope</Trans>}>
           <ScopeLink scope={owner} />
+        </Fact>
+        <Fact label={<Trans>Fallback agent</Trans>}>
+          <FallbackAgentFact
+            integration={integration}
+            scope={owner}
+            editable={isOwner}
+          />
         </Fact>
         <Fact label={<Trans>Linked</Trans>}>
           <RelativeTime date={account.linkedAt} />
@@ -347,24 +351,7 @@ function MoveDialog({
   const id = useId();
   const scopes = useQuery(orpc.scopes.list.queryOptions());
   const [scopeId, setScopeId] = useState(integration.scopeId);
-  const [includeDescendants, setIncludeDescendants] = useState(
-    integration.includeDescendants,
-  );
   const changed = scopeId !== integration.scopeId;
-  const preview = useQuery({
-    ...orpc.integrations.previewAccess.queryOptions({
-      input: {
-        scopeId,
-        kind: integration.kind,
-        includeDescendants,
-        commandGrants: [],
-      },
-    }),
-    enabled: changed,
-    staleTime: 0,
-    refetchOnWindowFocus: false,
-    retry: false,
-  });
   const move = useMutation(
     orpc.oauth.move.mutationOptions({
       onSuccess: async () => {
@@ -382,36 +369,28 @@ function MoveDialog({
     <FormDialog
       title={<Trans>Move {name}</Trans>}
       submitLabel={<Trans>Move connection</Trans>}
-      isPending={move.isPending || (changed && preview.isFetching)}
+      isPending={move.isPending}
       error={
         attempted && !changed
-          ? t`Choose another scope. Change native reach under Scope access.`
+          ? t`Choose another scope.`
           : move.isError
-            ? isDefinedError(move.error) &&
-              move.error.code === "INTEGRATION_CHANGED"
-              ? t`Access changed while you were editing. Review it and try again.`
-              : t`The connection could not be moved. Try again.`
+            ? t`The connection could not be moved. Try again.`
             : undefined
       }
       onClose={onClose}
       onSubmit={() => {
         setAttempted(true);
-        if (!changed || !preview.data) return;
-        move.mutate({
-          integrationId: integration.id,
-          scopeId,
-          includeDescendants,
-          expectedAccessRevision: preview.data.revision,
-        });
+        if (!changed) return;
+        move.mutate({ integrationId: integration.id, scopeId });
       }}
     >
       <Field className="gap-1.5">
         <FieldLabel htmlFor={id}>
-          <Trans>Owner scope</Trans>
+          <Trans>Scope</Trans>
         </FieldLabel>
         <ScopePicker
           id={id}
-          label={t`Owner scope`}
+          label={t`Scope`}
           scopes={scopes.data?.scopes ?? []}
           value={scopeId}
           onValueChange={(value) => {
@@ -421,14 +400,6 @@ function MoveDialog({
           }}
         />
       </Field>
-      <ReachField
-        native
-        value={includeDescendants}
-        onChange={(value) => {
-          setIncludeDescendants(value);
-          move.reset();
-        }}
-      />
       <div role="status">
         {grants > 0 && changed ? (
           <p className="flex gap-2 text-sm">
@@ -438,29 +409,12 @@ function MoveDialog({
             />
             <Plural
               value={grants}
-              one="Moving removes # command grant."
-              other="Moving removes # command grants."
+              one="Moving removes # command grant, all owned objects and the fallback agent."
+              other="Moving removes # command grants, all owned objects and the fallback agent."
             />
           </p>
         ) : null}
       </div>
-      {!changed ? null : preview.isError ? (
-        <ErrorState
-          message={t`Access changes could not be loaded.`}
-          onRetry={() => void preview.refetch()}
-          isRetrying={preview.isFetching}
-        />
-      ) : !preview.data || preview.isFetching || !scopes.data ? (
-        <SkeletonRows label={t`Loading access changes`} />
-      ) : (
-        <AccessPreview
-          draftName={integration.name}
-          data={preview.data}
-          native
-          scopes={scopes.data.scopes}
-          grants={[]}
-        />
-      )}
     </FormDialog>
   );
 }

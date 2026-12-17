@@ -21,11 +21,7 @@ import { PageHeader } from "@/components/page/Page";
 import { Button } from "@/components/ui/button";
 import { MultiScopePicker } from "@/components/ui/scope-picker";
 import { orpc } from "@/lib/orpc";
-import {
-  scopeFilterIds,
-  scopeIdsForSlugs,
-  scopeSlugList,
-} from "@/lib/scopeTree";
+import { scopeFilterIds, scopeIdsForSlugs, scopeSlugList } from "@/lib/scopes";
 
 import { IntegrationDialog } from "../-integrations/IntegrationDialog";
 import {

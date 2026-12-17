@@ -5,7 +5,7 @@ import { ScopeLink } from "@/components/scope/ScopeLink";
 import type { AgentDto } from "@/definitions/agent.defn";
 import type { ScopeDto } from "@/definitions/scope.defn";
 import type { TriggerDto } from "@/definitions/trigger.defn";
-import { scopeTree } from "@/lib/scopeTree";
+import { sortedScopes } from "@/lib/scopes";
 
 export function secretRecipientRecords(
   agents: AgentDto[],
@@ -13,7 +13,7 @@ export function secretRecipientRecords(
   scopes: ScopeDto[],
 ): RelatedRecord[] {
   const order = new Map(
-    scopeTree(scopes).map(({ scope }, index) => [scope.id, index]),
+    sortedScopes(scopes).map((scope, index) => [scope.id, index]),
   );
   const scopesById = new Map(scopes.map((scope) => [scope.id, scope]));
   const sort = (
