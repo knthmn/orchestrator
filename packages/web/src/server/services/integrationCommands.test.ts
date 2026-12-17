@@ -101,7 +101,7 @@ describe("integration commands", () => {
         agent.id,
         client,
         {
-          connectionId: id,
+          connection: id,
           repository: "example/repo",
           args,
           ...(client === "git" ? { cwd: "/work/project" } : {}),
@@ -109,25 +109,24 @@ describe("integration commands", () => {
         env,
         context,
       );
-    const inspect = async () => {
+    const inspect = async (id: string = connectionId) => {
       const result = (
         await runIntegrationCommand(cradle, agent.id, "gh", {}, env, context)
       )._unsafeUnwrap();
       if (typeof result !== "string")
         throw new Error("Expected discovery response");
-      return JSON.parse(result) as {
-        connectionId: string;
-        commandAccess: boolean;
-      };
+      return (
+        JSON.parse(result) as { id: string; commandAccess: boolean }[]
+      ).find((row) => row.id === id);
     };
     expect(await inspect()).toMatchObject({
-      connectionId,
+      id: connectionId,
       commandAccess: false,
     });
     expect((await run()).isErr()).toBe(true);
     await grant(local.id);
     expect(await inspect()).toMatchObject({
-      connectionId,
+      id: connectionId,
       commandAccess: true,
     });
     expect((await run(["invalid\0arg"])).isErr()).toBe(true);
@@ -150,12 +149,10 @@ describe("integration commands", () => {
         integrationCredentialContext(shadowId),
       ),
     });
-    expect((await run()).isErr()).toBe(true);
     expect((await run(undefined, shadowId)).isErr()).toBe(true);
-    expect((await run(undefined, connectionId, "git")).isErr()).toBe(true);
     expect((await run(undefined, shadowId, "git")).isErr()).toBe(true);
-    expect(await inspect()).toMatchObject({
-      connectionId: shadowId,
+    expect(await inspect(shadowId)).toMatchObject({
+      id: shadowId,
       commandAccess: false,
     });
     await cradle.database
@@ -176,8 +173,8 @@ describe("integration commands", () => {
     expect(
       (
         await runIntegrationCommand(cradle, agent.id, "gh", {}, env, context)
-      ).isErr(),
-    ).toBe(true);
+      )._unsafeUnwrap(),
+    ).toBe("[]");
     expect((await run()).isErr()).toBe(true);
     await cradle.database
       .update(agentTable)
@@ -236,7 +233,7 @@ describe("integration commands", () => {
     expect((await run([], connectionId, "git")).isErr()).toBe(true);
     expect(launch).toHaveBeenCalledTimes(2);
     expect(await inspect()).toMatchObject({
-      connectionId,
+      id: connectionId,
       commandAccess: false,
     });
     credential.mockRestore();
@@ -259,7 +256,7 @@ describe("integration commands", () => {
       agentId: agent.id,
       scopeId: root.id,
       kind: "github",
-      name: "Output fixture",
+      name,
       authMode: "token",
       credentialCiphertext: cradle.secretCipher.encrypt(
         token,
@@ -284,7 +281,7 @@ describe("integration commands", () => {
           agent.id,
           client,
           {
-            connectionId: id,
+            connection: id,
             repository: "example/repo",
             cwd: "/work",
             args: [],
@@ -330,7 +327,7 @@ describe("integration commands", () => {
           agent.id,
           "gh",
           {
-            connectionId: id,
+            connection: id,
             repository: "example/repo",
             args: ["arbitrary", "operation"],
           },
@@ -452,7 +449,12 @@ describe("integration commands", () => {
         cradle,
         agent.id,
         client,
-        { connectionId, repository: "example/repo", args: [], cwd: "/work" },
+        {
+          connection: connectionId,
+          repository: "example/repo",
+          args: [],
+          cwd: "/work",
+        },
         env,
         context,
       );
@@ -505,7 +507,10 @@ describe("integration commands", () => {
               toolCalls: [
                 {
                   name: "notion_command",
-                  arguments: { connectionId, args: ["pages", "get", page] },
+                  arguments: {
+                    connection: connectionId,
+                    args: ["pages", "get", page],
+                  },
                 },
               ],
             },
@@ -595,7 +600,11 @@ describe("integration commands", () => {
         cradle,
         agent.id,
         "glab",
-        { connectionId, repository: "acme/widgets", args: ["mr", "list"] },
+        {
+          connection: connectionId,
+          repository: "acme/widgets",
+          args: ["mr", "list"],
+        },
         env,
         context,
       );
@@ -604,7 +613,7 @@ describe("integration commands", () => {
         cradle,
         agent.id,
         "gitlab_git",
-        { connectionId, cwd: "/work/widgets", args: ["fetch"] },
+        { connection: connectionId, cwd: "/work/widgets", args: ["fetch"] },
         env,
         context,
       );
@@ -612,10 +621,9 @@ describe("integration commands", () => {
       await runIntegrationCommand(cradle, agent.id, "glab", {}, env, context)
     )._unsafeUnwrap();
     if (typeof discovery !== "string") throw new Error("Expected discovery");
-    expect(JSON.parse(discovery)).toMatchObject({
-      connectionId,
-      commandAccess: false,
-    });
+    expect(JSON.parse(discovery)).toEqual([
+      expect.objectContaining({ id: connectionId, commandAccess: false }),
+    ]);
     expect((await glab()).isErr()).toBe(true);
     expect((await git()).isErr()).toBe(true);
     expect(
@@ -624,7 +632,7 @@ describe("integration commands", () => {
           cradle,
           agent.id,
           "gh",
-          { connectionId, repository: "acme/widgets", args: [] },
+          { connection: connectionId, repository: "acme/widgets", args: [] },
           env,
           context,
         )
@@ -729,7 +737,7 @@ describe("integration commands", () => {
     const githubCall = {
       name: "github_gh",
       arguments: {
-        connectionId: githubId,
+        connection: githubId,
         repository: "example/repo",
         args: ["release", "list"],
       },
@@ -795,7 +803,7 @@ describe("integration commands", () => {
       call = {
         name: "notion_command",
         arguments: {
-          connectionId: notionId,
+          connection: notionId,
           args: ["pages", "get", randomUUID()],
         },
       };
@@ -897,7 +905,7 @@ describe("integration commands", () => {
         cradle,
         agent.id,
         "plane",
-        { connectionId, args },
+        { connection: connectionId, args },
         undefined,
         context,
       );

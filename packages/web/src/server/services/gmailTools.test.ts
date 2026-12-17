@@ -228,7 +228,7 @@ describe("Gmail tools", () => {
       (
         await runGmailTool(cradle, agent, "gmail_search", {})
       )._unsafeUnwrapErr(),
-    ).toContain("reaches no Google account connection");
+    ).toContain("No Google account connection is available to you.");
     await link(await googleApp(), scope.id, kent);
     expect(await cradle.integrations.kindsFor(agent)).toEqual(
       expect.arrayContaining(["oauth", GOOGLE_TOOLS_KEY]),
@@ -331,25 +331,25 @@ describe("Gmail tools", () => {
     const two = await link(appId, scope.id, support);
     const ambiguous = await runGmailTool(cradle, agent, "gmail_search", {});
     expect(ambiguous._unsafeUnwrapErr()).toBe(
-      `Several Google accounts are reachable. Pass account as one of: kent@example.test (${one}), support@example.test (${two}).`,
+      `Several Google account connections are available. Pass connection as one of: kent@example.test (${one}), support@example.test (${two}).`,
     );
     const byEmail = await runGmailTool(cradle, agent, "gmail_search", {
-      account: "Support@example.test",
+      connection: "Support@example.test",
     });
     expect(byEmail._unsafeUnwrap()).toMatchObject({
       account: "support@example.test",
     });
     const byId = await runGmailTool(cradle, agent, "gmail_search", {
-      account: one,
+      connection: one,
     });
     expect(byId._unsafeUnwrap()).toMatchObject({
       account: "kent@example.test",
     });
     const unreachable = await runGmailTool(cradle, agent, "gmail_search", {
-      account: "ann@example.test",
+      connection: "ann@example.test",
     });
     expect(unreachable._unsafeUnwrapErr()).toContain(
-      "does not reach the Google account ann@example.test",
+      "No Google account connection named or with ID ann@example.test is available to you.",
     );
     expect(gmail.sent).toEqual([]);
   });

@@ -648,9 +648,11 @@ describe("OAuthService", () => {
     )._unsafeUnwrap();
     const one = (await link(appId, team.id, ann))._unsafeUnwrap().integrationId;
     const two = (await link(appId, team.id, bob))._unsafeUnwrap().integrationId;
-    expect((await cradle.integrations.resolve(agent, "github"))?.id).toBe(
-      github.id,
-    );
+    expect(
+      (
+        await cradle.integrations.eligibleConnections(agent, "github", "native")
+      ).map((row) => row.id),
+    ).toEqual([github.id]);
     expect(await cradle.integrations.kindsFor(agent)).toEqual(
       expect.arrayContaining(["github", "oauth"]),
     );
@@ -665,11 +667,15 @@ describe("OAuthService", () => {
       );
       return Promise.resolve(executed({ exitCode: 0 }));
     });
-    const run = (connectionId: string) =>
+    const run = (connection?: string) =>
       runOAuthCommand(
         cradle,
         agent.id,
-        { connectionId, command: "/usr/bin/curl", args: ["-s"] },
+        {
+          ...(connection === undefined ? {} : { connection }),
+          command: "/usr/bin/curl",
+          args: ["-s"],
+        },
         env,
         BACKGROUND_CONTEXT,
       );
@@ -677,17 +683,22 @@ describe("OAuthService", () => {
       (
         await runOAuthCommand(cradle, agent.id, {}, env, BACKGROUND_CONTEXT)
       )._unsafeUnwrap() as string,
-    ) as { connectionId: string; commandAccess: boolean }[];
-    expect(listed.map((row) => row.connectionId).toSorted()).toEqual(
+    ) as { id: string; commandAccess: boolean }[];
+    expect(listed.map((row) => row.id).toSorted()).toEqual(
       [one, two].toSorted(),
     );
     expect(listed.every((row) => !row.commandAccess)).toBe(true);
     expect((await run(one)).isErr()).toBe(true);
-    await cradle.database.insert(integrationCommandGrantTable).values([
-      { integrationId: one, scopeId: team.id },
-      { integrationId: two, scopeId: team.id },
-    ]);
-    const result = (await run(one))._unsafeUnwrap();
+    await cradle.database
+      .insert(integrationCommandGrantTable)
+      .values({ integrationId: one, scopeId: team.id });
+    const result = (await run())._unsafeUnwrap();
+    await cradle.database
+      .insert(integrationCommandGrantTable)
+      .values({ integrationId: two, scopeId: team.id });
+    expect((await run())._unsafeUnwrapErr()).toMatch(
+      /^Several OAuth account connections are available\./,
+    );
     expect(typeof result === "object" && result.stdout).toBe(
       "token [secret connection credential]",
     );
@@ -706,7 +717,7 @@ describe("OAuthService", () => {
         await runOAuthCommand(
           cradle,
           agent.id,
-          { connectionId: one, command: "/tmp/tool" },
+          { connection: one, command: "/tmp/tool" },
           env,
           BACKGROUND_CONTEXT,
         )
@@ -717,7 +728,7 @@ describe("OAuthService", () => {
         await runOAuthCommand(
           cradle,
           agent.id,
-          { connectionId: one, command: "/usr/bin/../../tmp/tool" },
+          { connection: one, command: "/usr/bin/../../tmp/tool" },
           env,
           BACKGROUND_CONTEXT,
         )
