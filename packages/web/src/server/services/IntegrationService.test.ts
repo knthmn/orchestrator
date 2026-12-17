@@ -757,7 +757,7 @@ describe("IntegrationService", () => {
 
   it("keeps encrypted connection credentials independent of raw secrets", async () => {
     const cradle = newProcess();
-    const { root, team } = await setup(cradle);
+    const { root } = await setup(cradle);
     const raw = await secret(cradle, "shared-name", "raw-only-token");
     const integration = (
       await cradle.integrations.create({
