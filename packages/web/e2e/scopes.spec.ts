@@ -169,5 +169,27 @@ test("opens scope details and keeps actions usable on narrow screens @mobile", a
     .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
     .toBeLessThanOrEqual(390);
   await page.getByRole("link", { name: "All scopes", exact: true }).click();
+  await page
+    .getByRole("navigation", { name: "Scopes" })
+    .getByRole("link", { name: /^Organization/ })
+    .click();
+  await expect(
+    page.getByRole("heading", { name: "Organization", level: 1 }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Edit instructions" }),
+  ).toBeVisible();
+  await page.getByRole("link", { name: "All scopes", exact: true }).click();
+  await page
+    .getByRole("navigation", { name: "Scopes" })
+    .getByRole("link", { name: /^General/ })
+    .click();
+  await page
+    .getByRole("link", { name: "organization instructions", exact: true })
+    .click();
+  await expect(
+    page.getByRole("heading", { name: "Organization", level: 1 }),
+  ).toBeVisible();
+  await page.getByRole("link", { name: "All scopes", exact: true }).click();
   await expect(page.getByRole("navigation", { name: "Scopes" })).toBeVisible();
 });

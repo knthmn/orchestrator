@@ -72,7 +72,7 @@ export function ScopeInstructions({
           Agents also get the{" "}
           <Link
             to="/scopes"
-            search={search}
+            search={{ ...search, historyPage: undefined, org: true }}
             className="underline underline-offset-4 hover:text-foreground"
           >
             organization instructions

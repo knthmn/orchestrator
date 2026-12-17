@@ -158,6 +158,7 @@ describe("MoveAgentDialog", () => {
           name: "Wes mail",
           agent: { id: wes.id, name: "Wes" },
           fallbackAgent: null,
+          commandGrants: [{ scopeId: WEB_ID }],
         },
       ] as IntegrationDto[],
     });
@@ -191,7 +192,9 @@ describe("MoveAgentDialog", () => {
     ).toBeVisible();
     expect(screen.queryByText("Manager role of the current scope")).toBeNull();
     expect(
-      screen.getByText("Its own connections move with it: Wes mail."),
+      screen.getByText(
+        "Its own connections move with it and lose command access: Wes mail.",
+      ),
     ).toBeVisible();
   });
 });

@@ -50,6 +50,9 @@ export function MoveAgentDialog({
     (integration) => integration.agent?.id === agent.id,
   );
   const movedNames = movedIntegrations.map(({ name }) => name).join(", ");
+  const movedGranted = movedIntegrations.some(
+    ({ commandGrants }) => commandGrants.length > 0,
+  );
   const checked =
     secrets.isSuccess && triggers.isSuccess && integrations.isSuccess;
   const move = useMutation(
@@ -186,7 +189,11 @@ export function MoveAgentDialog({
                   ))}
                 </ul>
                 {movedIntegrations.length > 0 ? (
-                  <p>{t`Its own connections move with it: ${movedNames}.`}</p>
+                  <p>
+                    {movedGranted
+                      ? t`Its own connections move with it and lose command access: ${movedNames}.`
+                      : t`Its own connections move with it: ${movedNames}.`}
+                  </p>
                 ) : null}
               </>
             )}

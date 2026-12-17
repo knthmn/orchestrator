@@ -415,8 +415,21 @@ describe("AgentService", () => {
         (await agents.move(inRoot.id, randomUUID()))._unsafeUnwrapErr(),
       ).toEqual({ type: "SCOPE_NOT_FOUND" });
       expect(
-        (await agents.move(lead.id, team.id))._unsafeUnwrap(),
+        (await agents.move(lead.id, team.id, person))._unsafeUnwrap(),
       ).toMatchObject({ scopeId: team.id, managesScope: false });
+      expect((await scopes.history(root.id, 0)).events[0]).toMatchObject({
+        actor: person,
+        change: {
+          kind: "manages",
+          agent: { id: lead.id },
+          manages: false,
+        },
+      });
+      expect(
+        (await scopes.history(team.id, 0)).events.map(
+          (event) => event.change.kind,
+        ),
+      ).toEqual(["created"]);
     });
 
     it("moves personal integrations but drops shared ownership and fallback roles", async () => {

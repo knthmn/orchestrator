@@ -298,6 +298,11 @@ describe("TriggerForm", () => {
       ),
     ).toBeVisible();
     await user.click(screen.getByRole("checkbox", { name: "github" }));
+    await chooseOption(
+      user,
+      screen.getByLabelText("Signing secret"),
+      "Use the secret github",
+    );
 
     await user.click(screen.getByLabelText("Scope"));
     await user.click(await screen.findByRole("option", { name: "Web" }));
@@ -317,6 +322,9 @@ describe("TriggerForm", () => {
         scopeId: WEB_ID,
         targetIds: [wes.id],
         secretKeys: ["npm"],
+        webhook: expect.objectContaining({
+          signingSecret: { type: "generate" },
+        }),
       }),
       expect.anything(),
     );

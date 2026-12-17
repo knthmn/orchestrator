@@ -200,7 +200,7 @@ export function IntegrationList({
                     </StateIndicator>
                   ))}
                   {item.agent === null && item.fallbackAgent === null ? (
-                    <span className="lg:hidden">
+                    <span className="@min-[44rem]:hidden">
                       <StateIndicator state="attention">
                         <span className="whitespace-normal">
                           <Trans>No fallback agent</Trans>
