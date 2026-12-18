@@ -1,6 +1,5 @@
 import { Trans, useLingui } from "@lingui/react/macro";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
 import { useId, useState } from "react";
 
 import { ActionsMenu } from "@/components/page/ActionsMenu";
@@ -43,7 +42,6 @@ export function IntegrationDetail({
 }) {
   const { t } = useLingui();
   const name = integration.name;
-  const agentName = integration.agent?.name;
 
   return (
     <section
@@ -87,24 +85,13 @@ export function IntegrationDetail({
         ) : null}
         <Fact label={<Trans>Unlisted senders</Trans>}>
           {integration.allowUnknownSenders ? (
-            <Trans>Wake fallback agent</Trans>
+            <Trans>Wake event agent</Trans>
           ) : (
             <Trans>Ignored</Trans>
           )}
         </Fact>
         {integration.tools.length === 0 ? null : (
           <Fact label={<Trans>Tools</Trans>}>{integration.tools.length}</Fact>
-        )}
-        {agentName === undefined || integration.agent === null ? null : (
-          <Fact label={<Trans>Only for agent</Trans>}>
-            <Link
-              to="/agents/$agentId"
-              params={{ agentId: integration.agent.id }}
-              className="underline underline-offset-2"
-            >
-              {agentName}
-            </Link>
-          </Fact>
         )}
       </Facts>
       {integration.handlers.length === 0 ? null : (
@@ -265,9 +252,7 @@ function UnknownSenders({ integration }: { integration: IntegrationDto }) {
           }}
         />
         <FieldLabel htmlFor={id}>
-          <Trans>
-            Wake the fallback agent for people not listed under People
-          </Trans>
+          <Trans>Wake the event agent for people not listed under People</Trans>
         </FieldLabel>
       </Field>
       {save.isError ? (

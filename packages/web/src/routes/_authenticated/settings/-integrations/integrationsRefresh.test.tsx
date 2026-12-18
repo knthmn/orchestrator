@@ -22,7 +22,7 @@ const fake = vi.hoisted(() => ({
       removeIdentity: vi.fn(),
     },
     scopes: { list: vi.fn() },
-    secrets: { list: vi.fn() },
+    agents: { list: vi.fn() },
   },
 }));
 vi.mock("@/lib/orpc", () => ({
@@ -45,14 +45,12 @@ it("keeps the integration list, People draft, focus and new action usable after 
     integrations: [
       {
         id: "integration-example",
-        scopeId: "scope-example",
         kind: "fake",
         kindName: "Fake",
         name: "Example connection",
         authMode: "token",
-        commandGrants: [],
-        agent: null,
-        fallbackAgent: null,
+        grants: [],
+        eventAgent: null,
         credential: {
           valueSet: true,
         },
@@ -101,7 +99,7 @@ it("keeps the integration list, People draft, focus and new action usable after 
       },
     ],
   });
-  fake.client.secrets.list.mockResolvedValue({ secrets: [] });
+  fake.client.agents.list.mockResolvedValue({ agents: [] });
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });

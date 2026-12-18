@@ -118,7 +118,7 @@ const old = agent(3, "Old", team.id, { archivedAt: new Date(0) });
 
 const scopeGrant = (scopeId: string) => ({
   id: `grant-${scopeId}`,
-  recipient: { kind: "scope", id: scopeId, name: scopeId },
+  recipient: { kind: "scope" as const, id: scopeId, name: scopeId },
 });
 
 const counts = (scopeId: string): ScopeContentsDto => ({
@@ -132,14 +132,20 @@ const counts = (scopeId: string): ScopeContentsDto => ({
 
 const notion: IntegrationDto = {
   id: "i1",
-  scopeId: root.id,
   kind: "notion",
   kindName: "Notion",
   name: "Handbook",
   authMode: "token",
-  commandGrants: [],
-  agent: null,
-  fallbackAgent: null,
+  grants: [
+    {
+      ...scopeGrant(root.id),
+      level: "native",
+      agentCount: 1,
+      grantedBy: null,
+      grantedAt: new Date(0),
+    },
+  ],
+  eventAgent: null,
   credential: { valueSet: true },
   credentialDescription: "Token",
   signingSecret: null,
@@ -265,7 +271,12 @@ describe("ScopesPage", () => {
     fake.client.integrations.list.mockResolvedValue({
       integrations: [
         notion,
-        { ...notion, id: "i2", scopeId: team.id, kindName: "GitHub" },
+        {
+          ...notion,
+          id: "i2",
+          grants: [scopeGrant(team.id)],
+          kindName: "GitHub",
+        },
       ],
     });
     fake.client.secrets.list.mockResolvedValue({
@@ -432,7 +443,9 @@ describe("ScopesPage", () => {
       ],
     });
     fake.client.integrations.list.mockResolvedValue({
-      integrations: [{ ...notion, scopeId: team.id, credential: null }],
+      integrations: [
+        { ...notion, grants: [scopeGrant(team.id)], credential: null },
+      ],
     });
     renderPage("team");
     const resources = await screen.findByRole("region", { name: "Resources" });

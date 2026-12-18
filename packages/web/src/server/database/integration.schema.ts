@@ -1,6 +1,7 @@
 import { isNotNull, sql } from "drizzle-orm";
 import {
   boolean,
+  check,
   index,
   integer,
   jsonb,
@@ -12,25 +13,22 @@ import {
   uuid,
 } from "drizzle-orm/pg-core";
 
-import type { IntegrationCommandGrant } from "@/definitions/integration.defn";
+import type { GrantLevel } from "@/definitions/grant.defn";
 import type { OAuthParameter } from "@/definitions/oauth.defn";
+import type { ScopeActor } from "@/definitions/scope.defn";
 import type { StoredConfig } from "@/server/integrations/config";
 
 import { agentTable } from "./agent.schema";
 import { sessionTable, userTable } from "./auth.schema";
 import { scopeTable } from "./scope.schema";
 
-export const INTEGRATION_NAME_INDEX = "integration_scope_kind_name_index";
+export const INTEGRATION_NAME_INDEX = "integration_name_index";
 
 export const integrationTable = snakeCase.table(
   "integration",
   {
     id: uuid().primaryKey(),
-    scopeId: uuid()
-      .notNull()
-      .references(() => scopeTable.id, { onDelete: "restrict" }),
-    agentId: uuid().references(() => agentTable.id, { onDelete: "cascade" }),
-    fallbackAgentId: uuid().references(() => agentTable.id, {
+    eventAgentId: uuid().references(() => agentTable.id, {
       onDelete: "set null",
     }),
     kind: text().notNull(),
@@ -48,43 +46,41 @@ export const integrationTable = snakeCase.table(
     updatedAt: timestamp().notNull().defaultNow(),
   },
   (table) => [
-    uniqueIndex(INTEGRATION_NAME_INDEX).on(
-      table.scopeId,
-      table.kind,
-      sql`lower(${table.name})`,
-    ),
-    index("integration_agent_index")
-      .on(table.agentId)
-      .where(isNotNull(table.agentId)),
+    uniqueIndex(INTEGRATION_NAME_INDEX).on(sql`lower(${table.name})`),
   ],
 );
 
-export const integrationCommandGrantTable = snakeCase.table(
-  "integration_command_grant",
-  {
-    integrationId: uuid()
-      .notNull()
-      .references(() => integrationTable.id, { onDelete: "cascade" }),
-    scopeId: uuid()
-      .notNull()
-      .references(() => scopeTable.id, { onDelete: "cascade" }),
-  },
-  (table) => [primaryKey({ columns: [table.integrationId, table.scopeId] })],
-);
-
-export const integrationReachChangeTable = snakeCase.table(
-  "integration_reach_change",
+export const integrationGrantTable = snakeCase.table(
+  "integration_grant",
   {
     id: uuid().primaryKey().defaultRandom(),
     integrationId: uuid()
       .notNull()
       .references(() => integrationTable.id, { onDelete: "cascade" }),
-    actorId: text().notNull(),
-    actorName: text().notNull(),
-    commandGrants: jsonb().$type<IntegrationCommandGrant[]>().notNull(),
-    changedAt: timestamp().notNull().defaultNow(),
+    agentId: uuid().references(() => agentTable.id, { onDelete: "cascade" }),
+    scopeId: uuid().references(() => scopeTable.id, { onDelete: "cascade" }),
+    level: text().$type<GrantLevel>().notNull(),
+    grantedBy: jsonb().$type<ScopeActor>(),
+    grantedAt: timestamp().notNull().defaultNow(),
   },
-  (table) => [index().on(table.integrationId, table.changedAt)],
+  (table) => [
+    uniqueIndex("integration_grant_agent_index")
+      .on(table.integrationId, table.agentId)
+      .where(isNotNull(table.agentId)),
+    uniqueIndex("integration_grant_scope_index")
+      .on(table.integrationId, table.scopeId)
+      .where(isNotNull(table.scopeId)),
+    index("integration_grant_agent_id_index").on(table.agentId),
+    index("integration_grant_scope_id_index").on(table.scopeId),
+    check(
+      "integration_grant_recipient_check",
+      sql`(${table.agentId} is null) <> (${table.scopeId} is null)`,
+    ),
+    check(
+      "integration_grant_level_check",
+      sql`${table.level} in ('native', 'command')`,
+    ),
+  ],
 );
 
 export const integrationConfigChangeTable = snakeCase.table(
@@ -231,7 +227,6 @@ export const oauthLinkStateTable = snakeCase.table(
     integrationId: uuid().references(() => integrationTable.id, {
       onDelete: "cascade",
     }),
-    scopeId: uuid().references(() => scopeTable.id, { onDelete: "cascade" }),
     name: text().notNull(),
     verifierCiphertext: text().notNull(),
     nonce: text().notNull(),

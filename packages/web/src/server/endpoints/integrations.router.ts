@@ -1,5 +1,6 @@
 import * as z from "zod";
 
+import { GrantHistoryDto } from "@/definitions/grant.defn";
 import {
   ConfigProblem,
   RecentIntegrationAccountsInput,
@@ -11,15 +12,19 @@ import {
   IntegrationConfigHistoryPage,
   IntegrationCreateInput,
   IntegrationDto,
-  IntegrationFallbackInput,
+  IntegrationEventAgentInput,
+  IntegrationGrantInput,
   IntegrationKindDto,
+  IntegrationLevelInput,
   IntegrationRef,
+  IntegrationRevokeInput,
   IntegrationUpdateInput,
   IntegrationUnknownSendersInput,
 } from "@/definitions/integration.defn";
 import {
   authenticatedProcedure,
   credentialProcedure,
+  personActor,
 } from "@/server/endpoints/procedure";
 import { unwrapOrThrowORPC } from "@/server/resultUtils";
 import { sharedEnv } from "@/shared-env";
@@ -27,14 +32,22 @@ import { sharedEnv } from "@/shared-env";
 const editErrors = {
   INTEGRATION_NOT_FOUND: { status: 404 },
   UNKNOWN_KIND: { status: 404 },
-  SCOPE_NOT_FOUND: { status: 404 },
   NAME_TAKEN: { status: 409 },
   AGENT_NOT_FOUND: { status: 404 },
-  AGENT_OUTSIDE_SCOPE: { status: 400 },
   AGENT_ARCHIVED: { status: 400 },
   SETTINGS_FORBIDDEN: { status: 403 },
   INTEGRATION_CHANGED: { status: 409 },
   CONFIG_INVALID: { status: 400, data: ConfigProblem },
+  NOT_ACCOUNT_OWNER: { status: 403, data: z.object({ owner: z.string() }) },
+  HANDLER_FAILED: { status: 500 },
+};
+
+const grantErrors = {
+  INTEGRATION_NOT_FOUND: { status: 404 },
+  GRANT_FORBIDDEN: { status: 403 },
+  RECIPIENT_NOT_FOUND: { status: 404 },
+  GRANT_NOT_FOUND: { status: 404 },
+  COMMAND_UNSUPPORTED: { status: 400 },
   NOT_ACCOUNT_OWNER: { status: 403, data: z.object({ owner: z.string() }) },
 };
 
@@ -105,16 +118,66 @@ export const integrationsRouter = {
               input.integrationId,
               context.user.id,
             )
-          : await context.cradle.integrations.delete(input.integrationId),
+          : await context.cradle.integrations.delete(
+              input.integrationId,
+              personActor(context.user),
+            ),
         errors,
       );
     }),
-  setFallbackAgent: authenticatedProcedure
-    .errors(editErrors)
-    .input(IntegrationFallbackInput)
+  history: credentialProcedure
+    .input(IntegrationRef)
+    .output(GrantHistoryDto)
+    .handler(async ({ context, input }) =>
+      context.cradle.integrations.history(input.integrationId),
+    ),
+  grant: credentialProcedure
+    .errors(grantErrors)
+    .input(IntegrationGrantInput)
     .handler(async ({ context, input, errors }) => {
       unwrapOrThrowORPC(
-        await context.cradle.integrations.setFallbackAgent(
+        await context.cradle.integrations.grant(
+          input.integrationId,
+          input.recipients,
+          input.level,
+          personActor(context.user),
+        ),
+        errors,
+      );
+    }),
+  setLevel: credentialProcedure
+    .errors(grantErrors)
+    .input(IntegrationLevelInput)
+    .handler(async ({ context, input, errors }) => {
+      unwrapOrThrowORPC(
+        await context.cradle.integrations.setLevel(
+          input.integrationId,
+          input.grantId,
+          input.level,
+          personActor(context.user),
+        ),
+        errors,
+      );
+    }),
+  revoke: credentialProcedure
+    .errors(grantErrors)
+    .input(IntegrationRevokeInput)
+    .handler(async ({ context, input, errors }) => {
+      unwrapOrThrowORPC(
+        await context.cradle.integrations.revoke(
+          input.integrationId,
+          { grantId: input.grantId },
+          personActor(context.user),
+        ),
+        errors,
+      );
+    }),
+  setEventAgent: authenticatedProcedure
+    .errors(editErrors)
+    .input(IntegrationEventAgentInput)
+    .handler(async ({ context, input, errors }) => {
+      unwrapOrThrowORPC(
+        await context.cradle.integrations.setEventAgent(
           input.integrationId,
           input.agentId,
           context.user,

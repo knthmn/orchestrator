@@ -106,15 +106,15 @@ describe("DeleteScopeDialog", () => {
     ).toBeDisabled();
   });
 
-  it("allows deleting a scope that only has secret grants and says they go", async () => {
+  it("allows deleting a scope that only has grants and says they go", async () => {
     fake.client.scopes.contents.mockResolvedValue({
-      scopes: [contents({ secrets: 2 })],
+      scopes: [contents({ secrets: 2, integrations: 1 })],
     });
     renderDialog();
 
     expect(
       await screen.findByText(
-        "The scope is empty. Deleting it also removes 2 secret grants to it, and cannot be undone.",
+        "The scope is empty. Deleting it also removes 3 grants of secrets and connections to it, and cannot be undone.",
       ),
     ).toBeVisible();
     expect(screen.getByRole("button", { name: "Delete scope" })).toBeEnabled();

@@ -23,13 +23,10 @@ export function createIntegrationSettingsExtension(
       maxLength: 64,
       description: "Integration kind, such as notion.",
     }),
-    connection: Type.Optional(
-      Type.String({
-        maxLength: CONNECTION_MAX_LENGTH,
-        description:
-          "The connection name or ID. Required when your scope has several connections of the kind.",
-      }),
-    ),
+    connection: Type.String({
+      maxLength: CONNECTION_MAX_LENGTH,
+      description: "The connection's ID, from list_all_grants.",
+    }),
   };
   return defineExtension({
     name: "integration-settings",
@@ -37,7 +34,7 @@ export function createIntegrationSettingsExtension(
       defineTool({
         name: "get_integration_settings",
         description:
-          "Read the marked settings of a scope connection of a kind; you must manage your scope. Returns entries with stored IDs and display names.",
+          "Read the marked settings of a connection; you must be an administrator. Returns entries with stored IDs and display names.",
         parameters: Type.Object(target),
         replay: "safe",
         execute: async ({ kind, connection }, api, context) => {
@@ -57,7 +54,7 @@ export function createIntegrationSettingsExtension(
       defineTool({
         name: "set_integration_settings",
         description:
-          "Replace the entries for each marked setting supplied on a scope connection of a kind; you must manage your scope. Omit a setting to keep it, or pass an empty list to clear it. For Notion, settings takes parentRelations with entries like { database: '<database ID or URL>', property: 'Projects' }; IDs also work.",
+          "Replace the entries for each marked setting supplied on a connection; you must be an administrator. Change settings only on a person's request. Omit a setting to keep it, or pass an empty list to clear it. For Notion, settings takes parentRelations with entries like { database: '<database ID or URL>', property: 'Projects' }; IDs also work.",
         parameters: Type.Object(
           {
             ...target,
@@ -118,11 +115,11 @@ function configProblemMessage({
 function settingsErrorMessage(error: SettingsError): string {
   switch (error.type) {
     case "SETTINGS_FORBIDDEN":
-      return "You can only access integration settings of your scope if you manage it.";
+      return "Only administrators and people change integration settings.";
     case "UNKNOWN_KIND":
       return "There is no integration kind with that name.";
     case "INTEGRATION_NOT_FOUND":
-      return "Your scope has no connection of that kind.";
+      return "No connection of that kind has that ID.";
     case "CONNECTION_CHOICE":
       return error.data.message;
     case "CONFIG_INVALID":

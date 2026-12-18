@@ -32,10 +32,11 @@ import type {
   UsableSecret,
 } from "@/server/services/SecretService";
 
+import { describeAllConnections } from "./connectionsExtension";
 import { sessionAgent } from "./sessionAgent";
 import { failure, text } from "./toolResults";
 
-type Deps = Pick<Cradle, "agents" | "secrets" | "scopes">;
+type Deps = Pick<Cradle, "agents" | "integrations" | "secrets" | "scopes">;
 
 type SecretsExtensions = {
   secrets: Extension;
@@ -103,7 +104,7 @@ export function createSecretsExtensions(
   const listAll = defineTool({
     name: "list_all_grants",
     description:
-      "List every raw secret with its grants: key, description, whether it has a value, and each scope or agent it is granted to, by whom and when. Never returns values.",
+      "List every integration connection and raw secret with its grants: each scope or agent it is granted to, the connection level, by whom and when. Never returns secret values or credentials.",
     parameters: Type.Object({}),
     replay: "safe",
     execute: async (_args, api, context) => {
@@ -111,9 +112,14 @@ export function createSecretsExtensions(
       if (!("administrator" in agent)) return agent;
       const all = await secrets().list();
       return text(
-        all.length === 0
-          ? "No raw secrets exist yet."
-          : all.map((secret) => describe(secret)).join("\n\n"),
+        [
+          "Connections:",
+          await describeAllConnections(deps),
+          "Raw secrets:",
+          all.length === 0
+            ? "No raw secrets exist yet."
+            : all.map((secret) => describe(secret)).join("\n\n"),
+        ].join("\n\n"),
       );
     },
   });
@@ -237,7 +243,7 @@ export function createSecretsExtensions(
   const manageUsage = section(
     "secrets-administer",
     () =>
-      "As an administrator, you can see every raw secret and its grants with list_all_grants, and grant or revoke them for agents or whole scopes with grant_secret and revoke_secret. Grant only when a person asks, and only to the agents or scopes that need the secret.",
+      "As an administrator, you can see every connection and raw secret and its grants with list_all_grants, and grant or revoke them for agents or whole scopes with grant_secret and revoke_secret. Grant only when a person asks, and only to the agents or scopes that need the secret.",
   );
 
   const bashWrap = (tool: ToolRegistration): ToolRegistration => {
@@ -326,6 +332,9 @@ export function createSecretsExtensions(
       ...wrappedToolNames,
       "list_secrets",
       "list_all_grants",
+      "list_connections",
+      "grant_connection",
+      "revoke_connection",
       "declare_secret",
       "grant_secret",
       "revoke_secret",

@@ -13,7 +13,6 @@ import {
   OAuthInboundInput,
   OAuthLinkInput,
   OAuthLinkProblem,
-  OAuthMoveInput,
 } from "@/definitions/oauth.defn";
 import {
   authenticatedProcedure,
@@ -145,15 +144,6 @@ export const oauthRouter = {
           : input.action === "disable"
             ? await gmailInbound.disable(input.integrationId, context.user.id)
             : await gmailInbound.retry(input.integrationId, context.user.id),
-        errors,
-      );
-    }),
-  move: credentialProcedure
-    .errors(linkErrors)
-    .input(OAuthMoveInput)
-    .handler(async ({ context, input, errors }) => {
-      unwrapOrThrowORPC(
-        await context.cradle.oauth.move(input, context.user.id),
         errors,
       );
     }),

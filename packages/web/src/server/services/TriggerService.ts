@@ -97,9 +97,8 @@ export type TriggerIntegration = Pick<
   | "id"
   | "kind"
   | "config"
-  | "scopeId"
-  | "agentId"
-  | "fallbackAgentId"
+  | "name"
+  | "eventAgentId"
   | "authMode"
   | "credentialCiphertext"
   | "signingCiphertext"
@@ -307,11 +306,12 @@ export class TriggerService {
     const existing = await this.get(id);
     if (existing.isErr()) return existing;
     const current = existing.value;
-    if (current.integrationId !== null) {
+    if (current.integrationId !== null || current.scopeId === null) {
       return err({ type: "TRIGGER_NOT_FOUND" });
     }
+    const scopeId = current.scopeId;
     const merged: TriggerInput = {
-      scopeId: current.scopeId,
+      scopeId,
       name: changes.name ?? current.name,
       kind: current.kind,
       schedule:
@@ -345,7 +345,7 @@ export class TriggerService {
       (current.schedule === null ||
         !sameRuns(changes.schedule, current.schedule));
     const signingKey = await this.#signingSecret(
-      current.scopeId,
+      scopeId,
       merged.name,
       changes.webhook?.signingSecret,
       options.actor ?? current.createdBy,
@@ -358,17 +358,11 @@ export class TriggerService {
       (key) => current.secretKeys.includes(key) && key !== signingKey.value,
     );
     merged.secretKeys = requestedKeys.filter((key) => !keepKeys.includes(key));
-    const checked = await this.#check(
-      current.scopeId,
-      merged,
-      now,
-      scheduleChanged,
-      {
-        targetsChanged: changes.targetIds !== undefined,
-        signingKey:
-          signingKey.value ?? current.webhook?.signingSecretKey ?? undefined,
-      },
-    );
+    const checked = await this.#check(scopeId, merged, now, scheduleChanged, {
+      targetsChanged: changes.targetIds !== undefined,
+      signingKey:
+        signingKey.value ?? current.webhook?.signingSecretKey ?? undefined,
+    });
     if (checked.isErr()) return err(checked.error);
     try {
       await this.deps.database.transaction(async (tx) => {
@@ -511,7 +505,6 @@ export class TriggerService {
 
   async createForIntegration(input: {
     integrationId: string;
-    scopeId: string;
     name: string;
     allowedHosts: string[];
     spec: InboundHandlerSpec;
@@ -522,10 +515,6 @@ export class TriggerService {
       input.spec.schedule === undefined
         ? null
         : nextRunAfter(input.spec.schedule, now);
-    const [scope] = (await this.deps.scopes.list()).filter(
-      (row) => row.id === input.scopeId,
-    );
-    if (scope === undefined) return err({ type: "SCOPE_NOT_FOUND" });
     for (let attempt = 1; ; attempt++) {
       const name =
         attempt === 1
@@ -535,7 +524,7 @@ export class TriggerService {
         await this.deps.database.transaction(async (tx) => {
           await tx.insert(triggerTable).values({
             id,
-            scopeId: input.scopeId,
+            scopeId: null,
             name,
             kind: input.spec.type,
             integrationId: input.integrationId,
@@ -1560,9 +1549,8 @@ export class TriggerService {
             .select({
               id: integrationTable.id,
               kind: integrationTable.kind,
-              scopeId: integrationTable.scopeId,
-              agentId: integrationTable.agentId,
-              fallbackAgentId: integrationTable.fallbackAgentId,
+              name: integrationTable.name,
+              eventAgentId: integrationTable.eventAgentId,
               authMode: integrationTable.authMode,
               credentialCiphertext: integrationTable.credentialCiphertext,
               signingCiphertext: integrationTable.signingCiphertext,
@@ -1573,7 +1561,7 @@ export class TriggerService {
             .where(inArray(integrationTable.id, integrationIds));
     const receiverIds = unique(
       integrations.flatMap((integration) => {
-        const id = integration.agentId ?? integration.fallbackAgentId;
+        const id = integration.eventAgentId;
         return id === null ? [] : [id];
       }),
     );
@@ -1585,7 +1573,7 @@ export class TriggerService {
             .from(agentTable)
             .where(inArray(agentTable.id, receiverIds));
     const receiverOf = (integration: TriggerIntegration): AgentRow[] => {
-      const id = integration.agentId ?? integration.fallbackAgentId;
+      const id = integration.eventAgentId;
       return receivers.filter((agent) => agent.id === id);
     };
     return rows.map((row) => ({

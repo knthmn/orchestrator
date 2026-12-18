@@ -7,30 +7,30 @@ import {
   routeEvent,
 } from "./routing";
 
-const agent = (id: string, scopeId: string, archived = false) => ({
+const agent = (id: string, archived = false) => ({
   id,
-  scopeId,
   archivedAt: archived ? new Date() : null,
 });
 const agents = new Map(
-  [
-    agent("lead", "root"),
-    agent("team-lead", "team"),
-    agent("dev", "team"),
-    agent("gone", "team", true),
-  ].map((item) => [item.id, item]),
+  [agent("lead"), agent("team-lead"), agent("dev"), agent("gone", true)].map(
+    (item) => [item.id, item],
+  ),
 );
+const usable = new Set(["team-lead", "dev", "gone"]);
 
 const byAgent = (agentId: string) => ({ type: "agent" as const, agentId });
 
+function connection(
+  eventAgentId: string | null = "team-lead",
+  allowUnknownSenders = false,
+) {
+  return { eventAgentId, allowUnknownSenders };
+}
+
 function route(input: Partial<RouteInput>) {
   return routeEvent({
-    integration: {
-      agentId: null,
-      fallbackAgentId: "team-lead",
-      scopeId: "team",
-      allowUnknownSenders: false,
-    },
+    integration: connection(),
+    usable,
     known: true,
     mention: false,
     ownedOnly: false,
@@ -46,25 +46,35 @@ describe("routeEvent", () => {
     expect(route({ ownerId: "dev", mention: true })).toEqual(byAgent("dev"));
   });
 
-  it("wakes the fallback agent for unowned objects and unowned mentions", () => {
+  it("wakes the event agent for unowned objects and unowned mentions", () => {
     expect(route({})).toEqual(byAgent("team-lead"));
     expect(route({ mention: true })).toEqual(byAgent("team-lead"));
-    expect(
-      route({
-        integration: {
-          agentId: "dev",
-          fallbackAgentId: null,
-          scopeId: "team",
-          allowUnknownSenders: false,
-        },
-      }),
-    ).toEqual(byAgent("dev"));
+    expect(route({ integration: connection("dev") })).toEqual(byAgent("dev"));
   });
 
-  it("uses the connection fallback for archived, missing or foreign owners", () => {
+  it("wakes the event agent instead of archived, missing or ungranted owners", () => {
     expect(route({ ownerId: "gone" })).toEqual(byAgent("team-lead"));
     expect(route({ ownerId: "lead" })).toEqual(byAgent("team-lead"));
     expect(route({ ownerId: "deleted" })).toEqual(byAgent("team-lead"));
+  });
+
+  it("skips an owner whose native grant was removed", () => {
+    expect(route({ ownerId: "dev", usable: new Set(["team-lead"]) })).toEqual(
+      byAgent("team-lead"),
+    );
+    expect(
+      route({
+        ownerId: "dev",
+        usable: new Set(),
+        integration: connection(null),
+      }),
+    ).toEqual({ type: "no receiver" });
+  });
+
+  it("wakes an event agent that holds no grant", () => {
+    expect(
+      route({ usable: new Set(), integration: connection("lead") }),
+    ).toEqual(byAgent("lead"));
   });
 
   it("drops unknown senders unless the integration allows them", () => {
@@ -75,28 +85,17 @@ describe("routeEvent", () => {
       route({
         known: false,
         ownerId: "dev",
-        integration: {
-          agentId: null,
-          fallbackAgentId: "team-lead",
-          scopeId: "team",
-          allowUnknownSenders: true,
-        },
+        integration: connection("team-lead", true),
       }),
     ).toEqual(byAgent("team-lead"));
   });
 
   it("follows owners for any sender when the kind asks for it", () => {
-    const allowed = {
-      agentId: null,
-      fallbackAgentId: "team-lead",
-      scopeId: "team",
-      allowUnknownSenders: true,
-    };
     expect(
       route({
         known: false,
         ownerId: "dev",
-        integration: allowed,
+        integration: connection("team-lead", true),
         ownersForAnySender: true,
       }),
     ).toEqual(byAgent("dev"));
@@ -113,18 +112,11 @@ describe("routeEvent", () => {
   });
 
   it.each([null, "gone", "deleted"])(
-    "reports no receiver for unavailable fallback %s",
-    (fallbackAgentId) => {
-      expect(
-        route({
-          integration: {
-            agentId: null,
-            scopeId: "team",
-            fallbackAgentId,
-            allowUnknownSenders: false,
-          },
-        }),
-      ).toEqual({ type: "no receiver" });
+    "reports no receiver for unavailable event agent %s",
+    (eventAgentId) => {
+      expect(route({ integration: connection(eventAgentId) })).toEqual({
+        type: "no receiver",
+      });
     },
   );
 
@@ -139,12 +131,7 @@ describe("routeEvent", () => {
         ownedOnly: true,
         known: false,
         ownerId: "dev",
-        integration: {
-          agentId: null,
-          fallbackAgentId: "team-lead",
-          scopeId: "team",
-          allowUnknownSenders: true,
-        },
+        integration: connection("team-lead", true),
       }),
     ).toEqual({ type: "not owned" });
   });

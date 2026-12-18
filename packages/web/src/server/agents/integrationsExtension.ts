@@ -245,7 +245,7 @@ function commandTool(deps: Deps, client: CommandKind) {
   const github = client !== "notion" && client !== "plane";
   const gitlab = client === "glab" || client === "gitlab_git";
   const common =
-    "Call with {} to list your connections of the service and their command access. Runs on the connection with command access for your scope; pass connection, a name or ID, when several have it.";
+    "Call with {} to list your connections of the service and their command access, or use list_connections. Runs on the connection granted to you or your scope with command access; pass connection, a name or ID, when several have it.";
   return defineTool({
     name: commandToolNames[client],
     description: `${common} ${commandDescriptions[client]}`,
@@ -321,7 +321,7 @@ function oauthCommandTool(deps: Deps) {
   return defineTool({
     name: "oauth_command",
     description:
-      "Call with {} to list your OAuth account connections and their command access. Runs on the connection with command access for your scope; pass connection, a name or ID, when several have it. Runs command, an absolute path in /usr/local/bin, /usr/bin or /bin, with literal args and optional cwd in your machine, with OAUTH_ACCESS_TOKEN set to an access token of the account that stays valid for at least 5 minutes. Returns exitCode, stdout and stderr.",
+      "Call with {} to list your OAuth account connections and their command access, or use list_connections. Runs on the connection granted to you or your scope with command access; pass connection, a name or ID, when several have it. Runs command, an absolute path in /usr/local/bin, /usr/bin or /bin, with literal args and optional cwd in your machine, with OAUTH_ACCESS_TOKEN set to an access token of the account that stays valid for at least 5 minutes. Returns exitCode, stdout and stderr.",
     parameters: Type.Object(
       {
         connection: CONNECTION,

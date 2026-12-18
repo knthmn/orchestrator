@@ -6,7 +6,7 @@ import type { Cradle } from "@/server/cradle";
 import { agentTable } from "@/server/database/agent.schema";
 import { sessionTable, userTable } from "@/server/database/auth.schema";
 import {
-  integrationCommandGrantTable,
+  integrationGrantTable,
   integrationTable,
   oauthAccountTable,
   oauthAppTable,
@@ -125,10 +125,7 @@ describe("oauth router", () => {
     const root = await cradle.scopes.first();
     const { url } = await call(
       oauthRouter.startLink,
-      {
-        appId,
-        scopeId: root.id,
-      },
+      { appId },
       context(owner),
     );
     const { code, state } = provider.authorize(url, {
@@ -143,18 +140,9 @@ describe("oauth router", () => {
     return { appId, integrationId, root };
   }
 
-  it("lets only the owner rename, move or unlink, and unlink revokes at the provider", async () => {
+  it("lets only the owner rename, grant, set the event agent or unlink, and unlink revokes at the provider", async () => {
     const { cradle } = getContainer();
     const { integrationId, root } = await linked();
-    const team = (
-      await cradle.scopes.create(
-        { name: "Router team" },
-        { kind: "person", id: "user-1", name: "Ann" },
-      )
-    )._unsafeUnwrap();
-    await cradle.database
-      .insert(integrationCommandGrantTable)
-      .values({ integrationId, scopeId: root.id });
     await expect(
       call(
         integrationsRouter.update,
@@ -170,6 +158,21 @@ describe("oauth router", () => {
       { integrationId, name: "Renamed" },
       context(owner),
     );
+    const grant = {
+      integrationId,
+      recipients: [{ kind: "scope" as const, id: root.id }],
+      level: "command" as const,
+    };
+    await expect(
+      call(integrationsRouter.grant, grant, context(other)),
+    ).rejects.toMatchObject({ code: "NOT_ACCOUNT_OWNER" });
+    await call(integrationsRouter.grant, grant, context(owner));
+    const grants = () =>
+      cradle.database
+        .select()
+        .from(integrationGrantTable)
+        .where(eq(integrationGrantTable.integrationId, integrationId));
+    expect(await grants()).toHaveLength(1);
     const helper = (
       await cradle.agents.create({
         name: "Mail helper",
@@ -180,52 +183,29 @@ describe("oauth router", () => {
     )._unsafeUnwrap();
     await expect(
       call(
-        integrationsRouter.setFallbackAgent,
+        integrationsRouter.setEventAgent,
         { integrationId, agentId: helper.id },
         context(other),
       ),
     ).rejects.toMatchObject({ code: "NOT_ACCOUNT_OWNER" });
     await call(
-      integrationsRouter.setFallbackAgent,
+      integrationsRouter.setEventAgent,
       { integrationId, agentId: helper.id },
       context(owner),
     );
-    const sameScope = {
-      integrationId,
-      scopeId: root.id,
-    };
-    await expect(
-      call(oauthRouter.move, sameScope, context(other)),
-    ).rejects.toMatchObject({ code: "NOT_ACCOUNT_OWNER" });
-    await call(oauthRouter.move, sameScope, context(owner));
-    expect(
-      await cradle.database
-        .select()
-        .from(integrationCommandGrantTable)
-        .where(eq(integrationCommandGrantTable.integrationId, integrationId)),
-    ).toHaveLength(1);
-    await call(
-      oauthRouter.move,
-      {
-        integrationId,
-        scopeId: team.id,
-      },
-      context(owner),
-    );
-    const [moved] = await cradle.database
+    const [row] = await cradle.database
       .select()
       .from(integrationTable)
       .where(eq(integrationTable.id, integrationId));
-    expect(moved).toMatchObject({
-      scopeId: team.id,
-      name: "Renamed",
-    });
-    expect(
-      await cradle.database
-        .select()
-        .from(integrationCommandGrantTable)
-        .where(eq(integrationCommandGrantTable.integrationId, integrationId)),
-    ).toEqual([]);
+    expect(row).toMatchObject({ name: "Renamed", eventAgentId: helper.id });
+    const [granted] = await grants();
+    await expect(
+      call(
+        integrationsRouter.revoke,
+        { integrationId, grantId: granted?.id ?? "" },
+        context(other),
+      ),
+    ).rejects.toMatchObject({ code: "NOT_ACCOUNT_OWNER" });
     await expect(
       call(integrationsRouter.delete, { integrationId }, context(other)),
     ).rejects.toMatchObject({ code: "NOT_ACCOUNT_OWNER" });
@@ -233,6 +213,7 @@ describe("oauth router", () => {
     await call(integrationsRouter.delete, { integrationId }, context(owner));
     expect(provider.calls.revoke).toBeGreaterThan(0);
     expect(await cradle.database.select().from(oauthAccountTable)).toEqual([]);
+    expect(await grants()).toEqual([]);
   });
 
   it("never sends a connection's tokens or the client secret to a new host without a reconnect", async () => {

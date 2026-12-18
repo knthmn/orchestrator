@@ -5,7 +5,7 @@ import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import type { Cradle } from "@/server/cradle";
-import { integrationCommandGrantTable } from "@/server/database/integration.schema";
+import { integrationGrantTable } from "@/server/database/integration.schema";
 import { integrationsRouter as router } from "@/server/endpoints/integrations.router";
 import { seededAgent, useTestDependencies } from "@/server/testUtils";
 
@@ -58,7 +58,7 @@ describe("integrations router", () => {
       await expect(
         call(
           router.create,
-          { scopeId: "not-a-scope-id", kind: "notion", credentialValue: token },
+          { kind: "notion", name: " ", credentialValue: token },
           context(),
         ),
       ).rejects.toMatchObject({ code: "BAD_REQUEST" });
@@ -75,7 +75,7 @@ describe("integrations router", () => {
     }
   });
 
-  it("sets and clears a local fallback and rejects foreign or archived agents", async () => {
+  it("sets and clears an event agent from any scope and rejects archived agents", async () => {
     const { cradle } = getContainer();
     const lead = await seededAgent(cradle);
     const other = (
@@ -94,40 +94,99 @@ describe("integrations router", () => {
     )._unsafeUnwrap();
     const { integrationId } = await call(
       router.create,
-      { scopeId: other.id, kind: "github" },
+      { kind: "github" },
       context(),
     );
     const set = (agentId: string | null) =>
-      call(router.setFallbackAgent, { integrationId, agentId }, context());
-    const fallback = async () =>
+      call(router.setEventAgent, { integrationId, agentId }, context());
+    const eventAgent = async () =>
       (await call(router.list, undefined, context())).integrations.find(
         (item) => item.id === integrationId,
-      )?.fallbackAgent;
-    await expect(set(lead.id)).rejects.toMatchObject({
-      code: "AGENT_OUTSIDE_SCOPE",
-    });
+      )?.eventAgent;
+    await set(lead.id);
+    expect(await eventAgent()).toMatchObject({ id: lead.id });
     await set(dev.id);
-    expect(await fallback()).toEqual({
+    expect(await eventAgent()).toEqual({
       id: dev.id,
       name: dev.name,
       archived: false,
     });
     await set(null);
-    expect(await fallback()).toBeNull();
+    expect(await eventAgent()).toBeNull();
+    await expect(
+      set("00000000-0000-4000-8000-000000000000"),
+    ).rejects.toMatchObject({ code: "AGENT_NOT_FOUND" });
     (await cradle.agents.archive(dev.id))._unsafeUnwrap();
     await expect(set(dev.id)).rejects.toMatchObject({ code: "AGENT_ARCHIVED" });
+    await call(router.delete, { integrationId }, context());
+  });
+
+  it("grants, changes and revokes access and records the history", async () => {
+    const { cradle } = getContainer();
+    const root = await cradle.scopes.first();
+    const { integrationId } = await call(
+      router.create,
+      { kind: "github", name: "Router grants" },
+      context(),
+    );
+    await call(
+      router.grant,
+      {
+        integrationId,
+        recipients: [{ kind: "scope", id: root.id }],
+        level: "native",
+      },
+      context(),
+    );
+    const listed = async () =>
+      (await call(router.list, undefined, context())).integrations.find(
+        (item) => item.id === integrationId,
+      );
+    const [grant] = (await listed())?.grants ?? [];
+    expect(grant).toMatchObject({
+      recipient: { kind: "scope", id: root.id },
+      level: "native",
+      grantedBy: { kind: "person", id: "user-1", name: "Ann" },
+    });
+    const grantId = grant?.id ?? "";
+    await call(
+      router.setLevel,
+      { integrationId, grantId, level: "command" },
+      context(),
+    );
+    expect((await listed())?.grants).toEqual([
+      expect.objectContaining({ id: grantId, level: "command" }),
+    ]);
+    await call(router.revoke, { integrationId, grantId }, context());
+    expect((await listed())?.grants).toEqual([]);
+    await expect(
+      call(router.revoke, { integrationId, grantId }, context()),
+    ).rejects.toMatchObject({ code: "GRANT_NOT_FOUND" });
+    await expect(
+      call(
+        router.grant,
+        {
+          integrationId,
+          recipients: [
+            { kind: "scope", id: "00000000-0000-4000-8000-000000000000" },
+          ],
+          level: "native",
+        },
+        context(),
+      ),
+    ).rejects.toMatchObject({ code: "RECIPIENT_NOT_FOUND" });
+    const { events } = await call(router.history, { integrationId }, context());
+    expect(events.map((event) => [event.change, event.level])).toEqual([
+      ["granted", "native"],
+      ["level_changed", "command"],
+      ["revoked", "command"],
+    ]);
     await call(router.delete, { integrationId }, context());
   });
 
   it("lists kinds, and creates, edits, reveals and deletes integrations", async () => {
     const { cradle } = getContainer();
     const root = await cradle.scopes.first();
-    const project = (
-      await cradle.scopes.create(
-        { name: "Project notes" },
-        { kind: "person", id: "user-1", name: "Ann" },
-      )
-    )._unsafeUnwrap();
     const { kinds } = await call(router.kinds, undefined, context());
     expect(kinds).toContainEqual(
       expect.objectContaining({
@@ -137,24 +196,35 @@ describe("integrations router", () => {
       }),
     );
 
-    const commandGrants = [{ scopeId: root.id }];
     const { integrationId } = await call(
       router.create,
       {
-        scopeId: root.id,
         kind: "notion",
         name: "Project notes",
-        commandGrants,
         credentialValue: "notion-token-value",
+      },
+      context(),
+    );
+    await call(
+      router.grant,
+      {
+        integrationId,
+        recipients: [{ kind: "scope", id: root.id }],
+        level: "command",
       },
       context(),
     );
     const grantedScopes = async () =>
       cradle.database
-        .select({ scopeId: integrationCommandGrantTable.scopeId })
-        .from(integrationCommandGrantTable)
-        .where(eq(integrationCommandGrantTable.integrationId, integrationId));
-    expect(await grantedScopes()).toEqual([{ scopeId: root.id }]);
+        .select({
+          scopeId: integrationGrantTable.scopeId,
+          level: integrationGrantTable.level,
+        })
+        .from(integrationGrantTable)
+        .where(eq(integrationGrantTable.integrationId, integrationId));
+    expect(await grantedScopes()).toEqual([
+      { scopeId: root.id, level: "command" },
+    ]);
     await expect(
       call(
         router.update,
@@ -162,16 +232,14 @@ describe("integrations router", () => {
           integrationId,
           name: "Rejected edit",
           credentialValue: "rejected-value",
-          commandGrants: [
-            {
-              scopeId: project.id,
-            },
-          ],
+          config: { unknownSetting: [] },
         },
         context(),
       ),
     ).rejects.toMatchObject({ code: "CONFIG_INVALID" });
-    expect(await grantedScopes()).toEqual([{ scopeId: root.id }]);
+    expect(await grantedScopes()).toEqual([
+      { scopeId: root.id, level: "command" },
+    ]);
     const unchanged = (
       await cradle.integrations.get(integrationId)
     )._unsafeUnwrap();
@@ -183,7 +251,6 @@ describe("integrations router", () => {
       call(
         router.create,
         {
-          scopeId: root.id,
           kind: "notion",
           name: "project NOTES",
         },
@@ -194,14 +261,12 @@ describe("integrations router", () => {
       call(router.revealSigningSecret, { integrationId }, context()),
     ).rejects.toMatchObject({ code: "SIGNING_SECRET_NOT_SET" });
 
-    const updatedGrants: { scopeId: string }[] = [];
     await call(
       router.update,
       {
         integrationId,
         signingSecretValue: "notion-hook-value",
         name: "Renamed notes",
-        commandGrants: updatedGrants,
       },
       context(),
     );
@@ -210,9 +275,13 @@ describe("integrations router", () => {
     expect(listed).toMatchObject({
       name: "Renamed notes",
       authMode: "token",
-      commandGrants: updatedGrants,
+      grants: [
+        expect.objectContaining({
+          recipient: { kind: "scope", id: root.id, name: root.name },
+          level: "command",
+        }),
+      ],
     });
-    expect(await grantedScopes()).toEqual([]);
     expect(listed?.credential).toEqual({ valueSet: true });
     expect(listed?.signingSecret).toEqual({ valueSet: true, recorded: false });
     expect(listed).not.toHaveProperty("credentialCiphertext");

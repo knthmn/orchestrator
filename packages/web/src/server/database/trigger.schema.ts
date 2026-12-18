@@ -30,9 +30,7 @@ export const triggerTable = snakeCase.table(
   "trigger",
   {
     id: uuid().primaryKey(),
-    scopeId: uuid()
-      .notNull()
-      .references(() => scopeTable.id, { onDelete: "restrict" }),
+    scopeId: uuid().references(() => scopeTable.id, { onDelete: "restrict" }),
     name: text().notNull(),
     kind: text().$type<TriggerKind>().notNull(),
     integrationId: uuid().references(() => integrationTable.id, {

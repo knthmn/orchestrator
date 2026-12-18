@@ -103,23 +103,9 @@ export function DeleteScopeDialog({
         </Link>
       ),
     },
-    {
-      label: t`Integrations`,
-      count: counts?.integrations ?? 0,
-      link: (count, onClick) => (
-        <Link
-          to="/settings/integrations"
-          search={{ scope: slug }}
-          className={countClass}
-          onClick={onClick}
-        >
-          {count}
-        </Link>
-      ),
-    },
   ];
   const blockers = candidates.filter((item) => item.count > 0);
-  const secretGrants = counts?.secrets ?? 0;
+  const grants = (counts?.secrets ?? 0) + (counts?.integrations ?? 0);
   const known =
     counts !== undefined && !contents.isFetching && !contents.isError;
   const blocked = blockers.length > 0;
@@ -141,11 +127,11 @@ export function DeleteScopeDialog({
               <Trans>
                 Only an empty scope can be deleted. Move or delete these first:
               </Trans>
-            ) : known && secretGrants > 0 ? (
+            ) : known && grants > 0 ? (
               <Plural
-                value={secretGrants}
-                one="The scope is empty. Deleting it also removes # secret grant to it, and cannot be undone."
-                other="The scope is empty. Deleting it also removes # secret grants to it, and cannot be undone."
+                value={grants}
+                one="The scope is empty. Deleting it also removes # grant of a secret or connection to it, and cannot be undone."
+                other="The scope is empty. Deleting it also removes # grants of secrets and connections to it, and cannot be undone."
               />
             ) : known ? (
               <Trans>The scope is empty. Deleting it cannot be undone.</Trans>

@@ -13,30 +13,30 @@ import type { IntegrationDto } from "@/definitions/integration.defn";
 import type { ScopeDto } from "@/definitions/scope.defn";
 import { orpc } from "@/lib/orpc";
 
-export function FallbackAgentFact({
+export function EventAgentFact({
   integration,
-  scope,
+  scopes,
   editable = true,
 }: {
   integration: IntegrationDto;
-  scope: ScopeDto | undefined;
+  scopes: ScopeDto[];
   editable?: boolean;
 }) {
   const [editing, setEditing] = useState(false);
-  const fallback = integration.fallbackAgent;
+  const eventAgent = integration.eventAgent;
   return (
     <span className="inline-flex flex-wrap items-center gap-2">
-      {fallback === null ? (
+      {eventAgent === null ? (
         <StateIndicator state="attention">
           <Trans>None</Trans>
         </StateIndicator>
       ) : (
         <Link
           to="/agents/$agentId"
-          params={{ agentId: fallback.id }}
+          params={{ agentId: eventAgent.id }}
           className="font-medium underline-offset-4 hover:underline"
         >
-          {fallback.name}
+          {eventAgent.name}
         </Link>
       )}
       {editable ? (
@@ -50,10 +50,10 @@ export function FallbackAgentFact({
           <Trans>Change</Trans>
         </Button>
       ) : null}
-      {editing && scope !== undefined ? (
-        <FallbackAgentDialog
+      {editing ? (
+        <EventAgentDialog
           integration={integration}
-          scope={scope}
+          scopes={scopes}
           onClose={() => {
             setEditing(false);
           }}
@@ -63,13 +63,13 @@ export function FallbackAgentFact({
   );
 }
 
-function FallbackAgentDialog({
+function EventAgentDialog({
   integration,
-  scope,
+  scopes,
   onClose,
 }: {
   integration: IntegrationDto;
-  scope: ScopeDto;
+  scopes: ScopeDto[];
   onClose: () => void;
 }) {
   const { t } = useLingui();
@@ -78,13 +78,13 @@ function FallbackAgentDialog({
   const hint = useId();
   const agents = useQuery(orpc.agents.list.queryOptions());
   const [agentId, setAgentId] = useState<string | null>(
-    integration.fallbackAgent?.id ?? null,
+    integration.eventAgent?.id ?? null,
   );
   const candidates = (agents.data?.agents ?? []).filter(
-    (agent) => agent.scopeId === scope.id && agent.archivedAt === null,
+    (agent) => agent.archivedAt === null,
   );
   const save = useMutation(
-    orpc.integrations.setFallbackAgent.mutationOptions({
+    orpc.integrations.setEventAgent.mutationOptions({
       onSuccess: async () => {
         await queryClient.invalidateQueries({
           queryKey: orpc.integrations.key(),
@@ -94,10 +94,9 @@ function FallbackAgentDialog({
     }),
   );
   const name = integration.name;
-  const scopeName = scope.name;
   return (
     <FormDialog
-      title={<Trans>Fallback agent for {name}</Trans>}
+      title={<Trans>Event agent for {name}</Trans>}
       submitLabel={<Trans>Save</Trans>}
       isPending={save.isPending}
       onClose={onClose}
@@ -106,7 +105,7 @@ function FallbackAgentDialog({
       }}
       error={
         save.isError
-          ? t`The fallback agent could not be saved. Try again.`
+          ? t`The event agent could not be saved. Try again.`
           : undefined
       }
     >
@@ -130,7 +129,7 @@ function FallbackAgentDialog({
             label={t`Agent`}
             aria-describedby={hint}
             agents={candidates}
-            scopes={[scope]}
+            scopes={scopes}
             value={agentId}
             onValueChange={setAgentId}
           />
@@ -138,7 +137,8 @@ function FallbackAgentDialog({
         <FieldDescription id={hint}>
           <Trans>
             Gets events on objects nobody owns, and events whose owner is
-            archived or left {scopeName}. Without one, such events wake nobody.
+            archived or no longer has native access. Without one, such events
+            wake nobody. It does not need access to the connection.
           </Trans>
         </FieldDescription>
       </Field>
@@ -152,7 +152,7 @@ function FallbackAgentDialog({
             setAgentId(null);
           }}
         >
-          <Trans>Remove fallback agent</Trans>
+          <Trans>Remove event agent</Trans>
         </Button>
       )}
     </FormDialog>

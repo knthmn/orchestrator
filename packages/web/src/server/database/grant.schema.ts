@@ -1,3 +1,4 @@
+import { sql } from "drizzle-orm";
 import {
   index,
   jsonb,
@@ -25,7 +26,9 @@ export const grantEventTable = snakeCase.table(
     change: text().$type<GrantChange>().notNull(),
     level: text(),
     actor: jsonb().$type<ScopeActor>(),
-    createdAt: timestamp().notNull().defaultNow(),
+    createdAt: timestamp()
+      .notNull()
+      .default(sql`clock_timestamp()`),
   },
   (table) => [
     index("grant_event_resource_index").on(

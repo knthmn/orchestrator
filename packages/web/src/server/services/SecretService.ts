@@ -534,7 +534,9 @@ export class SecretService {
           .where(
             and(eq(triggerTable.id, triggerId), isNull(triggerTable.deletedAt)),
           );
-        if (!trigger) return { secrets: {}, signingSecret: undefined };
+        if (!trigger || trigger.scopeId === null)
+          return { secrets: {}, signingSecret: undefined };
+        const scopeId = trigger.scopeId;
         const rows = await tx
           .select({
             id: secretTable.id,
@@ -547,18 +549,13 @@ export class SecretService {
             eq(secretTable.id, secretTriggerTable.secretId),
           )
           .where(eq(secretTriggerTable.triggerId, triggerId));
-        const principal = { kind: "scope", id: trigger.scopeId } as const;
+        const principal = { kind: "scope", id: scopeId } as const;
         const values = new Map<string, string>();
         let signingSecret: string | undefined;
         for (const row of rows) {
           if (row.value === null) continue;
           const signing = row.key === trigger.signingKey;
-          const granted = await this.#granted(
-            tx,
-            principal,
-            row.id,
-            trigger.scopeId,
-          );
+          const granted = await this.#granted(tx, principal, row.id, scopeId);
           if (!signing && !granted) continue;
           const value = this.deps.secretCipher.decrypt(row.value, row.id);
           this.redactor.add(row.key, value);

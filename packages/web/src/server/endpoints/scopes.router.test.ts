@@ -7,6 +7,7 @@ import { SCOPE_OWNED_OBJECTS_LIMIT } from "@/definitions/scope.defn";
 import type { Cradle } from "@/server/cradle";
 import { agentTable } from "@/server/database/agent.schema";
 import {
+  integrationGrantTable,
   integrationObjectTable,
   integrationTable,
 } from "@/server/database/integration.schema";
@@ -139,22 +140,25 @@ describe("scopes router", () => {
       ...extra,
     });
     const integration = randomUUID();
+    const personal = randomUUID();
     await database.insert(integrationTable).values([
       {
         id: integration,
-        scopeId: project.id,
         kind: "github",
-        name: "Github",
+        name: `Github ${integration}`,
         authMode: "token",
       },
       {
-        id: randomUUID(),
-        scopeId: project.id,
+        id: personal,
         kind: "notion",
-        name: "Notion",
+        name: `Notion ${personal}`,
         authMode: "token",
-        agentId: dev,
       },
+    ]);
+    await database.insert(integrationGrantTable).values([
+      { integrationId: integration, scopeId: project.id, level: "native" },
+      { integrationId: personal, agentId: dev, level: "native" },
+      { integrationId: personal, scopeId: root.id, level: "native" },
     ]);
     await database
       .insert(triggerTable)
@@ -186,6 +190,9 @@ describe("scopes router", () => {
       integrations: 1,
     });
     expect(contents.find((item) => item.scopeId === root.id)?.secrets).toBe(0);
+    expect(
+      contents.find((item) => item.scopeId === root.id)?.integrations,
+    ).toBe(1);
   });
 
   it("lists the objects owned by agents of a scope, newest first, capped per kind", async () => {
@@ -204,25 +211,21 @@ describe("scopes router", () => {
     await database.insert(integrationTable).values([
       {
         id: github,
-        scopeId: root.id,
         kind: "github",
-        name: "Github",
+        name: `Github ${github}`,
         authMode: "token",
       },
       {
         id: notion,
-        scopeId: root.id,
         kind: "notion",
-        name: "Notion",
+        name: `Notion ${notion}`,
         authMode: "token",
       },
       {
         id: personal,
-        scopeId: root.id,
         kind: "slack",
-        name: "Slack",
+        name: `Slack ${personal}`,
         authMode: "token",
-        agentId: inside,
       },
     ]);
     const start = Date.UTC(2026, 0, 1);
@@ -258,11 +261,15 @@ describe("scopes router", () => {
       { scopeId: project.id },
       context(),
     );
-    expect(owned.totals.toSorted((a, b) => b.total - a.total)).toEqual([
-      { integrationId: github, total: SCOPE_OWNED_OBJECTS_LIMIT + 2 },
-      { integrationId: notion, total: 1 },
-    ]);
-    expect(owned.objects).toHaveLength(SCOPE_OWNED_OBJECTS_LIMIT + 1);
+    expect(owned.totals).toHaveLength(3);
+    expect(owned.totals).toEqual(
+      expect.arrayContaining([
+        { integrationId: github, total: SCOPE_OWNED_OBJECTS_LIMIT + 2 },
+        { integrationId: notion, total: 1 },
+        { integrationId: personal, total: 1 },
+      ]),
+    );
+    expect(owned.objects).toHaveLength(SCOPE_OWNED_OBJECTS_LIMIT + 2);
     expect(owned.objects[0]?.objectRef).toBe(
       `o/r#${String(SCOPE_OWNED_OBJECTS_LIMIT + 1)}`,
     );

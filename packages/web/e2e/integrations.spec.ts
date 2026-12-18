@@ -6,7 +6,7 @@ import { uniqueSuffix } from "./helpers/uniqueSuffix";
 
 const expect = test.expect;
 
-test("opens a named connection on its own page and keeps entered credentials write-only", async ({
+test("opens a named connection on its own page, grants it with a level and keeps entered credentials write-only", async ({
   page,
 }) => {
   const scope = `Connections ${uniqueSuffix()}`;
@@ -30,7 +30,7 @@ test("opens a named connection on its own page and keeps entered credentials wri
     "GitHub",
   );
   await dialog.getByLabel("Connection name").fill(name);
-  await chooseOption(page, dialog.getByLabel("Owner scope"), scope);
+  await expect(dialog.getByLabel("Owner scope")).toHaveCount(0);
   await chooseOption(
     page,
     dialog.getByLabel("Authentication"),
@@ -44,31 +44,58 @@ test("opens a named connection on its own page and keeps entered credentials wri
   await page.getByRole("searchbox", { name: "Search integrations" }).fill(name);
   const table = page.getByRole("table", { name: "Integrations" });
   const row = table.getByRole("row").filter({ hasText: name });
-  await expect(row.getByRole("link", { name: new RegExp(name) })).toBeVisible();
+  await expect(row).toContainText("Nobody");
   await row.getByRole("link", { name: new RegExp(name) }).click();
   await expect(page).toHaveURL(/\/settings\/integrations\/[\da-f-]{36}$/);
   await expect(page.getByRole("heading", { name, level: 1 })).toBeVisible();
 
-  const access = page.getByRole("region", { name: "Access" });
-  await expect(access).toContainText(`Every agent of ${scope}`);
-  await expect(access).toContainText("Not granted");
-  await access.getByRole("button", { name: "Grant", exact: true }).click();
-  await expect(dialog).toContainText(
-    `Agents of ${scope} can run commands as this connection.`,
-  );
-  await expect(dialog).toContainText("gh and Git share access");
-  await expect(dialog).toContainText(
+  const access = page.getByRole("region", { name: /^Access/ });
+  await expect(access).toContainText("Nobody can use this connection yet.");
+  await access.getByRole("button", { name: "Add access" }).click();
+  const grant = page.getByRole("dialog", { name: `Add access to ${name}` });
+  await grant.getByRole("combobox", { name: "Scopes and agents" }).click();
+  await page.getByRole("option", { name: new RegExp(`^${scope}`) }).click();
+  await page.keyboard.press("Escape");
+  await grant.getByLabel("Access").click();
+  await page
+    .getByRole("option", { name: /^Native tools and commands/ })
+    .click();
+  await expect(grant).toContainText("gh and Git share access");
+  await expect(grant).toContainText(
     "personal access token keeps its full permissions",
   );
-  await expect(dialog).not.toContainText("short-lived");
-  await dialog.getByRole("button", { name: "Grant access" }).click();
-  await expect(dialog).toBeHidden();
-  await expect(access).toContainText("Granted");
-  await access.getByRole("button", { name: "Revoke", exact: true }).click();
-  await expect(dialog.getByText(/copy the token/)).toHaveCount(0);
-  await dialog.getByRole("button", { name: "Revoke access" }).click();
-  await expect(dialog).toBeHidden();
-  await expect(access).toContainText("Not granted");
+  await grant.getByRole("button", { name: "Add access" }).click();
+  await expect(grant).toBeHidden();
+  await expect(
+    access.getByRole("link", { name: scope, exact: true }),
+  ).toBeVisible();
+  await expect(access).toContainText("Native tools and commands");
+  await expect(page.getByText(`Granted to the scope ${scope}`)).toBeVisible();
+
+  await access
+    .getByRole("button", { name: `Access actions for ${scope} on ${name}` })
+    .click();
+  await page.getByRole("menuitem", { name: "Change level" }).click();
+  const level = page.getByRole("dialog", { name: `Change level for ${scope}` });
+  await level.getByLabel("Access").click();
+  await page.getByRole("option", { name: /^Native tools,/ }).click();
+  await level.getByRole("button", { name: "Save" }).click();
+  await expect(level).toBeHidden();
+  await expect(access).not.toContainText("Native tools and commands");
+  await expect(
+    page.getByText(`Changed the level of the scope ${scope} to native`),
+  ).toBeVisible();
+
+  await access
+    .getByRole("button", { name: `Access actions for ${scope} on ${name}` })
+    .click();
+  await page.getByRole("menuitem", { name: "Revoke access" }).click();
+  await page
+    .getByRole("alertdialog")
+    .getByRole("button", { name: "Revoke access" })
+    .click();
+  await expect(access).toContainText("Nobody can use this connection yet.");
+  await expect(page.getByText(`Revoked from the scope ${scope}`)).toBeVisible();
 
   await page
     .getByRole("button", { name: "Edit connection", exact: true })

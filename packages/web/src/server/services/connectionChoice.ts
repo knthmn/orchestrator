@@ -1,4 +1,3 @@
-import { and, eq } from "drizzle-orm";
 import { err, ok, type Result } from "neverthrow";
 
 import {
@@ -36,18 +35,18 @@ export function chooseConnection<T extends Named>(
   service: string,
   unauthorized: Named[] = [],
 ): Result<T, string> {
-  const none = `No ${service} connection is available to you. Ask the user to add one in Settings > Integrations.`;
+  const none = `No ${service} connection is granted to you or your scope. Ask the user to grant one in Settings > Integrations.`;
   if (requested === undefined) {
     const [only] = eligible;
     if (only === undefined)
       return err(
         unauthorized.length === 0
           ? none
-          : `No ${service} connection has command access for your scope. Ask the user to grant it in Settings > Integrations.`,
+          : `No ${service} connection grants you command access. Ask the user to grant it in Settings > Integrations.`,
       );
     if (eligible.length === 1) return ok(only);
     return err(
-      `Several ${service} connections are available. Pass connection as one of: ${connectionList(eligible)}.`,
+      `Several ${service} connections are available. Pass connection as one of: ${connectionList(eligible)}. Use list_connections to see them.`,
     );
   }
   const wanted = requested.trim();
@@ -79,7 +78,7 @@ export function chooseConnection<T extends Named>(
       ? wanted === ""
         ? `connection is empty; pass a name or ID, or leave it out.`
         : `No ${service} connection named or with ID ${wanted} is available to you.`
-      : `${denied.name} has no command access for your scope.`;
+      : `${denied.name} is not granted to you with command access.`;
   return err(
     eligible.length === 0
       ? `${reason} ${none}`
@@ -89,19 +88,11 @@ export function chooseConnection<T extends Named>(
 
 export async function freeConnectionName(
   database: Pick<Transaction, "select">,
-  scopeId: string,
-  kind: string,
   base: string,
 ): Promise<string> {
   const rows = await database
     .select({ name: integrationTable.name })
-    .from(integrationTable)
-    .where(
-      and(
-        eq(integrationTable.scopeId, scopeId),
-        eq(integrationTable.kind, kind),
-      ),
-    );
+    .from(integrationTable);
   return freeName(
     rows.map((row) => row.name),
     base,

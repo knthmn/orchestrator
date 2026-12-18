@@ -5,6 +5,10 @@ import { PlusIcon } from "lucide-react";
 import { useState } from "react";
 
 import {
+  recipientOptions,
+  type RecipientValue,
+} from "@/components/grants/recipientOptions";
+import {
   listSearchSchema,
   readListSort,
   nextListSort,
@@ -19,9 +23,8 @@ import {
 import { ListSearch, ListToolbar } from "@/components/page/ListToolbar";
 import { PageHeader } from "@/components/page/Page";
 import { Button } from "@/components/ui/button";
-import { MultiScopePicker } from "@/components/ui/scope-picker";
+import { MultiSelect } from "@/components/ui/searchable-select";
 import { orpc } from "@/lib/orpc";
-import { scopeFilterIds, scopeIdsForSlugs, scopeSlugList } from "@/lib/scopes";
 
 import { IntegrationDialog } from "../-integrations/IntegrationDialog";
 import {
@@ -33,6 +36,7 @@ export const Route = createFileRoute("/_authenticated/settings/integrations/")({
   component: IntegrationsPage,
   validateSearch: listSearchSchema(integrationSortKeys).extend({
     scope: scopeFilterSearch,
+    agent: scopeFilterSearch,
   }),
 });
 
@@ -41,6 +45,7 @@ function IntegrationsPage() {
   const navigate = Route.useNavigate();
   const integrations = useQuery(orpc.integrations.list.queryOptions());
   const scopes = useQuery(orpc.scopes.list.queryOptions());
+  const agents = useQuery(orpc.agents.list.queryOptions());
   const identities = useQuery(orpc.integrations.identities.queryOptions());
   const kinds = useQuery(orpc.integrations.kinds.queryOptions());
   const { t } = useLingui();
@@ -48,8 +53,37 @@ function IntegrationsPage() {
   const [notice, setNotice] = useState("");
 
   const scopeList = scopes.data?.scopes ?? [];
-  const scopeIds = scopeIdsForSlugs(scopeList, search.scope ?? []);
-  const initialReadFailed = [integrations, scopes, identities, kinds].some(
+  const agentList = agents.data?.agents ?? [];
+  const scopeIds = new Set(
+    scopeList
+      .filter((scope) => search.scope?.includes(scope.slug))
+      .map((scope) => scope.id),
+  );
+  const agentIds = new Set(
+    agentList
+      .filter((agent) => search.agent?.includes(agent.address))
+      .map((agent) => agent.id),
+  );
+  const filterValue: RecipientValue[] = [
+    ...[...scopeIds].map((id) => `scope:${id}` as const),
+    ...[...agentIds].map((id) => `agent:${id}` as const),
+  ];
+  const options = recipientOptions({
+    agents: agentList,
+    scopes: scopeList,
+    labels: {
+      scopes: t`Scopes`,
+      agentCount: (count) =>
+        count === 0
+          ? t`No agents yet`
+          : count === 1
+            ? t`1 agent`
+            : t`${count} agents`,
+      granted: "",
+    },
+  })(new Set());
+  const queries = [integrations, scopes, agents, identities, kinds];
+  const initialReadFailed = queries.some(
     (query) => query.isError && query.data === undefined,
   );
   const ReadError = initialReadFailed ? ErrorState : InlineError;
@@ -58,8 +92,6 @@ function IntegrationsPage() {
   };
   const dialogProps = {
     kinds: kinds.data?.kinds ?? [],
-    scopes: scopeList,
-    defaultScopeId: scopeIds.length === 1 ? scopeIds[0] : undefined,
     onSaved: (name: string) => {
       setNotice(t`Saved the ${name} integration.`);
     },
@@ -73,11 +105,7 @@ function IntegrationsPage() {
         count={integrations.data?.integrations.length}
         actions={
           <Button
-            disabled={
-              kinds.data === undefined ||
-              scopes.data === undefined ||
-              kinds.data.kinds.length === 0
-            }
+            disabled={kinds.data === undefined || kinds.data.kinds.length === 0}
             onClick={() => {
               setNotice("");
               setCreating(true);
@@ -111,25 +139,30 @@ function IntegrationsPage() {
               <Trans>People</Trans>
             </a>
           ) : null}
-          <MultiScopePicker
-            scopes={scopeList}
-            value={scopeIds}
-            onValueChange={(ids) => {
-              const slugs = scopeSlugList(scopeList, ids);
+          <MultiSelect
+            label={t`Granted to`}
+            options={options}
+            value={filterValue}
+            searchPlaceholder={t`Search scopes and agents`}
+            onValueChange={(values) => {
+              const slugs = scopeList
+                .filter((scope) => values.includes(`scope:${scope.id}`))
+                .map((scope) => scope.slug);
+              const addresses = agentList
+                .filter((agent) => values.includes(`agent:${agent.id}`))
+                .map((agent) => agent.address);
               void navigate({
                 search: {
                   ...search,
-                  scope: slugs.length === 0 ? undefined : slugs,
                   page: undefined,
+                  scope: slugs.length === 0 ? undefined : slugs,
+                  agent: addresses.length === 0 ? undefined : addresses,
                 },
               });
             }}
           />
         </ListToolbar>
-        {integrations.isError ||
-        scopes.isError ||
-        identities.isError ||
-        kinds.isError ? (
+        {queries.some((query) => query.isError) ? (
           <ReadError
             message={
               initialReadFailed ? (
@@ -138,27 +171,21 @@ function IntegrationsPage() {
                 <Trans>Integrations could not be refreshed.</Trans>
               )
             }
-            isRetrying={
-              integrations.isFetching ||
-              scopes.isFetching ||
-              identities.isFetching ||
-              kinds.isFetching
-            }
+            isRetrying={queries.some((query) => query.isFetching)}
             onRetry={() => {
-              void integrations.refetch();
-              void scopes.refetch();
-              void identities.refetch();
-              void kinds.refetch();
+              for (const query of queries) void query.refetch();
             }}
           />
         ) : null}
         {integrations.data !== undefined &&
         scopes.data !== undefined &&
+        agents.data !== undefined &&
         identities.data !== undefined &&
         kinds.data !== undefined ? (
           <IntegrationList
             integrations={integrations.data.integrations}
-            scopeIds={scopeFilterIds(scopes.data.scopes, search.scope)}
+            scopeIds={scopeIds}
+            agentIds={agentIds}
             scopes={scopes.data.scopes}
             identities={identities.data.identities}
             query={search.q}

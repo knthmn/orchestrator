@@ -10,7 +10,6 @@ import {
   ComponentTestingProvider,
 } from "@/components/testUtils";
 import type { AgentDto } from "@/definitions/agent.defn";
-import type { IntegrationDto } from "@/definitions/integration.defn";
 import type { ScopeDto } from "@/definitions/scope.defn";
 import type { SecretDto } from "@/definitions/secret.defn";
 import type { TriggerDto } from "@/definitions/trigger.defn";
@@ -131,7 +130,7 @@ describe("MoveAgentDialog", () => {
     expect(fake.client.agents.move).not.toHaveBeenCalled();
   });
 
-  it("lists the secret access, roles and ownership the move changes and the connections it moves", async () => {
+  it("lists changes to secret and connection access, roles and ownership", async () => {
     const user = userEvent.setup();
     fake.client.secrets.list.mockResolvedValue({
       secrets: [
@@ -171,18 +170,22 @@ describe("MoveAgentDialog", () => {
         {
           id: "i1",
           name: "GitHub",
-          agent: null,
-          fallbackAgent: { id: wes.id, name: "Wes" },
+          grants: [{ recipient: { kind: "scope", id: WEB_ID } }],
         },
-        { id: "i2", name: "Notion", agent: null, fallbackAgent: null },
+        {
+          id: "i2",
+          name: "Notion",
+          grants: [{ recipient: { kind: "scope", id: API_ID } }],
+        },
         {
           id: "i3",
           name: "Wes mail",
-          agent: { id: wes.id, name: "Wes" },
-          fallbackAgent: null,
-          commandGrants: [{ scopeId: WEB_ID }],
+          grants: [
+            { recipient: { kind: "agent", id: wes.id } },
+            { recipient: { kind: "scope", id: WEB_ID } },
+          ],
         },
-      ] as IntegrationDto[],
+      ],
     });
     renderWithProviders(
       <MoveAgentDialog
@@ -210,9 +213,13 @@ describe("MoveAgentDialog", () => {
     ).toBeVisible();
     expect(screen.getByText("Target of the trigger web-report")).toBeVisible();
     expect(
-      screen.getByText("Fallback agent of the integration GitHub"),
+      screen.getByText(
+        "Use of the connection GitHub, granted to the old scope",
+      ),
     ).toBeVisible();
-    expect(screen.queryByText(/Notion/)).toBeNull();
+    expect(
+      screen.getByText(/Gains the connections granted to the new scope/),
+    ).toContainElement(screen.getByRole("link", { name: "Notion" }));
     expect(
       screen.getByText(
         "Ownership of integration objects, such as issues and pages",
@@ -220,9 +227,8 @@ describe("MoveAgentDialog", () => {
     ).toBeVisible();
     expect(screen.queryByText("Manager role of the current scope")).toBeNull();
     expect(
-      screen.getByText(
-        "Its own connections move with it and lose command access: Wes mail.",
-      ),
-    ).toBeVisible();
+      screen.getByText(/Keeps the connections granted to the agent/),
+    ).toContainElement(screen.getByRole("link", { name: "Wes mail" }));
+    expect(screen.queryByText(/Use of the connection Wes mail/)).toBeNull();
   });
 });

@@ -101,7 +101,11 @@ function TriggersPage() {
           ? "done"
           : "active";
   const filtered = all.filter((trigger) => {
-    if (inScopes !== undefined && !inScopes.has(trigger.scopeId)) return false;
+    if (
+      inScopes !== undefined &&
+      (trigger.scopeId === null || !inScopes.has(trigger.scopeId))
+    )
+      return false;
     if (
       (search.state?.length ?? 0) > 0 &&
       !search.state?.includes(stateOf(trigger))

@@ -1,6 +1,7 @@
 import { Trans, useLingui } from "@lingui/react/macro";
 import { useRef } from "react";
 
+import { AccessSummary } from "@/components/grants/AccessSummary";
 import {
   DataTable,
   PrimaryCell,
@@ -10,7 +11,6 @@ import { clampPage, type ListSort } from "@/components/page/listSearch";
 import { EmptyState } from "@/components/page/ListStates";
 import { StateIndicator } from "@/components/page/StateIndicator";
 import { useStableOrder } from "@/components/page/useStableOrder";
-import { ScopeLink } from "@/components/scope/ScopeLink";
 import type {
   ExternalIdentityDto,
   IntegrationDto,
@@ -20,7 +20,7 @@ import type { ScopeDto } from "@/definitions/scope.defn";
 import { inboundStopped } from "./InboundMail";
 import { PeopleList } from "./PeopleList";
 
-export const integrationSortKeys = ["name", "scope", "state"] as const;
+export const integrationSortKeys = ["name", "state"] as const;
 type SortKey = (typeof integrationSortKeys)[number];
 const pageSize = 20;
 const getId = (row: IntegrationDto) => row.id;
@@ -28,6 +28,7 @@ const getId = (row: IntegrationDto) => row.id;
 export function IntegrationList({
   integrations,
   scopeIds,
+  agentIds,
   scopes,
   identities,
   query = "",
@@ -38,6 +39,7 @@ export function IntegrationList({
 }: {
   integrations: IntegrationDto[];
   scopeIds?: ReadonlySet<string> | undefined;
+  agentIds?: ReadonlySet<string> | undefined;
   scopes: ScopeDto[];
   identities: ExternalIdentityDto[];
   query?: string | undefined;
@@ -48,7 +50,6 @@ export function IntegrationList({
 }) {
   const { t } = useLingui();
   const ref = useRef<HTMLTableElement>(null);
-  const byId = new Map(scopes.map((scope) => [scope.id, scope]));
   const oauthMode = (appName: string) => t`OAuth account, ${appName}`;
   const mode = (item: IntegrationDto) =>
     item.kind === "github"
@@ -65,15 +66,20 @@ export function IntegrationList({
               ? t`Plane personal access token`
               : item.kindName;
   const needle = query.trim().toLocaleLowerCase();
+  const filtered = (scopeIds?.size ?? 0) > 0 || (agentIds?.size ?? 0) > 0;
   const matches = integrations.filter(
     (item) =>
-      (scopeIds === undefined || scopeIds.has(item.scopeId)) &&
+      (!filtered ||
+        item.grants.some((grant) =>
+          grant.recipient.kind === "scope"
+            ? scopeIds?.has(grant.recipient.id) === true
+            : agentIds?.has(grant.recipient.id) === true,
+        )) &&
       [
         item.name,
         mode(item),
-        byId.get(item.scopeId)?.name,
-        item.agent?.name,
-        item.fallbackAgent?.name,
+        item.eventAgent?.name,
+        ...item.grants.map((grant) => grant.recipient.name),
       ].some((value) => value?.toLocaleLowerCase().includes(needle)),
   );
   const states = (item: IntegrationDto) => {
@@ -94,13 +100,11 @@ export function IntegrationList({
       : [{ label: t`Credential set`, tone: "quiet" as const }];
   };
   const sortValue = (item: IntegrationDto) =>
-    sort.key === "scope"
-      ? (byId.get(item.scopeId)?.name ?? "")
-      : sort.key === "state"
-        ? states(item)
-            .map((state) => state.label)
-            .join(" ")
-        : item.name;
+    sort.key === "state"
+      ? states(item)
+          .map((state) => state.label)
+          .join(" ")
+      : item.name;
   const ordered = useStableOrder({
     rows: matches,
     getId,
@@ -108,6 +112,7 @@ export function IntegrationList({
       sort.key,
       sort.direction,
       scopeIds === undefined ? null : [...scopeIds],
+      agentIds === undefined ? null : [...agentIds],
       needle,
     ]),
     sort: (rows) =>
@@ -161,29 +166,27 @@ export function IntegrationList({
               ),
             },
             {
-              id: "owner",
-              header: t`Scope`,
-              sortKey: "scope",
-              className: "w-32",
-              cell: (item) => {
-                const owner = byId.get(item.scopeId);
-                return owner ? <ScopeLink scope={owner} /> : null;
-              },
+              id: "access",
+              header: t`Access`,
+              className: "w-1/3",
+              cell: (item) => (
+                <AccessSummary grants={item.grants} scopes={scopes} />
+              ),
             },
             {
-              id: "fallback",
-              header: t`Fallback agent`,
-              visibleFrom: "lg",
-              className: "w-32",
+              id: "event",
+              header: t`Event agent`,
+              visibleFrom: "xl",
+              className: "w-40",
               cell: (item) =>
-                item.agent ? (
-                  <Trans>Agent connection</Trans>
-                ) : item.fallbackAgent === null ? (
-                  <StateIndicator state="attention">
+                item.eventAgent === null ? (
+                  <span className="text-muted-foreground">
                     <Trans>None</Trans>
-                  </StateIndicator>
+                  </span>
                 ) : (
-                  item.fallbackAgent.name
+                  <span className="block truncate" title={item.eventAgent.name}>
+                    {item.eventAgent.name}
+                  </span>
                 ),
             },
             {
@@ -191,25 +194,8 @@ export function IntegrationList({
               header: t`State`,
               sortKey: "state",
               keepOnMobile: true,
-              className: "w-40",
-              cell: (item) => (
-                <div className="flex flex-col items-start gap-0.5">
-                  {states(item).map(({ label, tone }) => (
-                    <StateIndicator key={label} state={tone}>
-                      <span className="whitespace-normal">{label}</span>
-                    </StateIndicator>
-                  ))}
-                  {item.agent === null && item.fallbackAgent === null ? (
-                    <span className="@min-[44rem]:hidden">
-                      <StateIndicator state="attention">
-                        <span className="whitespace-normal">
-                          <Trans>No fallback agent</Trans>
-                        </span>
-                      </StateIndicator>
-                    </span>
-                  ) : null}
-                </div>
-              ),
+              className: "w-52",
+              cell: (item) => <States states={states(item)} />,
             },
           ]}
         />
@@ -224,12 +210,32 @@ export function IntegrationList({
         />
       </div>
       <div id="integration-people" className="scroll-mt-6">
-        <PeopleList
-          integrations={matches}
-          identities={identities}
-          scopes={scopes}
-        />
+        <PeopleList integrations={matches} identities={identities} />
       </div>
     </div>
+  );
+}
+
+function States({
+  states,
+}: {
+  states: { label: string; tone: "attention" | "quiet" }[];
+}) {
+  const [first, ...rest] = states;
+  if (first === undefined) return null;
+  return (
+    <span
+      className="flex min-w-0 items-center gap-1.5"
+      title={states.map((state) => state.label).join(", ")}
+    >
+      <span className="min-w-0 truncate">
+        <StateIndicator state={first.tone}>{first.label}</StateIndicator>
+      </span>
+      {rest.length === 0 ? null : (
+        <span className="shrink-0 text-xs text-muted-foreground">
+          +{rest.length}
+        </span>
+      )}
+    </span>
   );
 }

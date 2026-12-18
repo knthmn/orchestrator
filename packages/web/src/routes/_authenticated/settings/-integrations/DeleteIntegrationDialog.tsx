@@ -7,12 +7,10 @@ import { orpc } from "@/lib/orpc";
 
 export function DeleteIntegrationDialog({
   integration,
-  scopeName,
   onClose,
   onDeleted,
 }: {
   integration: IntegrationDto;
-  scopeName: string;
   onClose: () => void;
   onDeleted: (name: string) => void;
 }) {
@@ -31,16 +29,13 @@ export function DeleteIntegrationDialog({
 
   return (
     <ConfirmDialog
-      title={
-        <Trans>
-          Delete the {name} integration of {scopeName}?
-        </Trans>
-      }
+      title={<Trans>Delete the {name} integration?</Trans>}
       description={
         <Trans>
-          Its webhook addresses stop working, agents of the scope lose its
-          tools, and object ownership records are deleted along with its
-          credentials.
+          Its webhook addresses stop working, every agent and scope with access
+          loses its tools, and its grants and object ownership records are
+          deleted along with its credentials. The access history keeps the
+          removed grants.
         </Trans>
       }
       confirmLabel={<Trans>Delete integration</Trans>}

@@ -1,9 +1,8 @@
 import { Plural, Trans, useLingui } from "@lingui/react/macro";
 import { isDefinedError } from "@orpc/client";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { AlertTriangleIcon } from "lucide-react";
-import { useId, useRef, useState } from "react";
+import { useRef, useState } from "react";
 
 import { Fact, Facts } from "@/components/page/Facts";
 import { ConfirmDialog, FormDialog } from "@/components/page/FormDialog";
@@ -11,12 +10,9 @@ import { PageHeader } from "@/components/page/Page";
 import { Section } from "@/components/page/Section";
 import { StateIndicator } from "@/components/page/StateIndicator";
 import { TextField } from "@/components/page/TextField";
-import { ScopeLink } from "@/components/scope/ScopeLink";
 import { Button } from "@/components/ui/button";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
-import { Field, FieldLabel } from "@/components/ui/field";
 import { RelativeTime } from "@/components/ui/relative-time";
-import { ScopePicker } from "@/components/ui/scope-picker";
 import type { IntegrationDto } from "@/definitions/integration.defn";
 import type { OAuthAccountDto } from "@/definitions/oauth.defn";
 import type { ScopeDto } from "@/definitions/scope.defn";
@@ -24,10 +20,10 @@ import { authClient } from "@/lib/authClient";
 import { orpc } from "@/lib/orpc";
 
 import { ConnectionIdFact } from "./ConnectionIdFact";
-import { FallbackAgentFact } from "./FallbackAgent";
+import { EventAgentFact } from "./EventAgent";
 import { GoogleAccess } from "./GooglePermissions";
 
-type Action = "rename" | "move" | "unlink";
+type Action = "rename" | "unlink";
 
 export function useStartLink(key: string) {
   return useMutation({
@@ -96,13 +92,6 @@ export function AccountConnectionHeader({
                 <Trans>Rename</Trans>
               </DropdownMenuItem>
               <DropdownMenuItem
-                onClick={() => {
-                  setAction("move");
-                }}
-              >
-                <Trans>Move to another scope</Trans>
-              </DropdownMenuItem>
-              <DropdownMenuItem
                 variant="destructive"
                 onClick={() => {
                   setAction("unlink");
@@ -136,9 +125,6 @@ export function AccountConnectionHeader({
       {action === "rename" ? (
         <RenameDialog integration={integration} onClose={close} />
       ) : null}
-      {action === "move" ? (
-        <MoveDialog integration={integration} onClose={close} />
-      ) : null}
       {action === "unlink" ? (
         <UnlinkDialog
           integration={integration}
@@ -154,11 +140,11 @@ export function AccountConnectionHeader({
 export function AccountConnectionFacts({
   integration,
   account,
-  owner,
+  scopes,
 }: {
   integration: IntegrationDto;
   account: OAuthAccountDto;
-  owner: ScopeDto | undefined;
+  scopes: ScopeDto[];
 }) {
   const reconnect = useStartLink(integration.id);
   const session = authClient.useSession();
@@ -217,14 +203,11 @@ export function AccountConnectionFacts({
           )}
         </Fact>
         <Fact label={<Trans>Owner</Trans>}>{account.owner.name}</Fact>
-        <Fact label={<Trans>Scope</Trans>}>
-          <ScopeLink scope={owner} />
-        </Fact>
         <ConnectionIdFact id={integration.id} />
-        <Fact label={<Trans>Fallback agent</Trans>}>
-          <FallbackAgentFact
+        <Fact label={<Trans>Event agent</Trans>}>
+          <EventAgentFact
             integration={integration}
-            scope={owner}
+            scopes={scopes}
             editable={isOwner}
           />
         </Fact>
@@ -246,7 +229,7 @@ export function AccountConnectionFacts({
       <Section
         title={
           account.provider === "google" ? (
-            <Trans>Access</Trans>
+            <Trans>Google permissions</Trans>
           ) : (
             <Trans>Granted scopes</Trans>
           )
@@ -353,103 +336,13 @@ function RenameDialog({
         ref={nameInput}
         value={name}
         error={
-          nameTaken
-            ? t`This scope already has an account connection with this name.`
-            : undefined
+          nameTaken ? t`Another connection already has this name.` : undefined
         }
         onChange={(event) => {
           setName(event.target.value);
           save.reset();
         }}
       />
-    </FormDialog>
-  );
-}
-
-function MoveDialog({
-  integration,
-  onClose,
-}: {
-  integration: IntegrationDto;
-  onClose: () => void;
-}) {
-  const { t } = useLingui();
-  const queryClient = useQueryClient();
-  const id = useId();
-  const scopes = useQuery(orpc.scopes.list.queryOptions());
-  const [scopeId, setScopeId] = useState(integration.scopeId);
-  const changed = scopeId !== integration.scopeId;
-  const move = useMutation(
-    orpc.oauth.move.mutationOptions({
-      onSuccess: async () => {
-        await queryClient.invalidateQueries({
-          queryKey: orpc.integrations.key(),
-        });
-        onClose();
-      },
-    }),
-  );
-  const [attempted, setAttempted] = useState(false);
-  const grants = integration.commandGrants.length;
-  const name = integration.name;
-  return (
-    <FormDialog
-      title={<Trans>Move {name}</Trans>}
-      submitLabel={<Trans>Move connection</Trans>}
-      isPending={move.isPending}
-      error={
-        attempted && !changed
-          ? t`Choose another scope.`
-          : move.isError
-            ? isDefinedError(move.error) && move.error.code === "NAME_TAKEN"
-              ? t`The scope already has an account connection named ${name}. Rename one of them first.`
-              : t`The connection could not be moved. Try again.`
-            : undefined
-      }
-      onClose={onClose}
-      onSubmit={() => {
-        setAttempted(true);
-        if (!changed) return;
-        move.mutate({ integrationId: integration.id, scopeId });
-      }}
-    >
-      <Field className="gap-1.5">
-        <FieldLabel htmlFor={id}>
-          <Trans>Scope</Trans>
-        </FieldLabel>
-        <ScopePicker
-          id={id}
-          label={t`Scope`}
-          scopes={scopes.data?.scopes ?? []}
-          value={scopeId}
-          onValueChange={(value) => {
-            if (value !== null) setScopeId(value);
-            setAttempted(false);
-            move.reset();
-          }}
-        />
-      </Field>
-      <div role="status">
-        {changed ? (
-          <p className="flex gap-2 text-sm">
-            <AlertTriangleIcon
-              aria-hidden
-              className="mt-0.5 size-4 shrink-0 text-attention"
-            />
-            {grants > 0 ? (
-              <Plural
-                value={grants}
-                one="Moving removes # command grant, all owned objects and the fallback agent."
-                other="Moving removes # command grants, all owned objects and the fallback agent."
-              />
-            ) : (
-              <Trans>
-                Moving removes all owned objects and the fallback agent.
-              </Trans>
-            )}
-          </p>
-        ) : null}
-      </div>
     </FormDialog>
   );
 }
@@ -468,7 +361,7 @@ function UnlinkDialog({
   const queryClient = useQueryClient();
   const name = integration.name;
   const appName = account.appName;
-  const grants = integration.commandGrants.length;
+  const grants = integration.grants.length;
   const unlink = useMutation(
     orpc.oauth.unlink.mutationOptions({
       onSuccess: async () => {
@@ -496,8 +389,8 @@ function UnlinkDialog({
           <Plural
             value={grants}
             _0=""
-            one="Its command grant is deleted. "
-            other="Its # command grants are deleted. "
+            one="Its grant is deleted. "
+            other="Its # grants are deleted. "
           />
           <Trans>
             Access tokens already given to commands stay valid until they

@@ -58,7 +58,12 @@ export function ScopeResources({
   const paused = ownTriggers.filter((item) => item.paused).length;
   const failing = ownTriggers.filter((item) => item.failing).length;
   const used = (integrations.data?.integrations ?? [])
-    .filter((item) => item.agent === null && item.scopeId === scope.id)
+    .filter((item) =>
+      item.grants.some(
+        (grant) =>
+          grant.recipient.kind === "scope" && grant.recipient.id === scope.id,
+      ),
+    )
     .toSorted((a, b) => a.kindName.localeCompare(b.kindName));
   const missingCredentials = used.filter(
     (item) =>

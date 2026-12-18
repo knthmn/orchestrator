@@ -5,6 +5,7 @@ import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import {
   and,
   asc,
+  count,
   exists,
   desc,
   eq,
@@ -13,19 +14,26 @@ import {
   ne,
   notExists,
   or,
+  type SQL,
   sql,
 } from "drizzle-orm";
 import { err, ok, type Result } from "neverthrow";
 
+import type {
+  GrantHistoryDto,
+  GrantLevel,
+  GrantRecipient,
+  GrantRecipientRef,
+} from "@/definitions/grant.defn";
 import type {
   ConfigInput,
   ConfigProblem,
   ExternalIdentityDto,
   ExternalIdentityInput,
   ExternalIdentityRef,
-  IntegrationCommandGrant,
   IntegrationConfigHistoryPage,
   IntegrationDto,
+  IntegrationGrantDto,
   RecentIntegrationAccountsDto,
 } from "@/definitions/integration.defn";
 import {
@@ -33,6 +41,7 @@ import {
   INTEGRATION_FIELD_MAX_LENGTH,
 } from "@/definitions/integration.defn";
 import type { OAuthAccountDto } from "@/definitions/oauth.defn";
+import type { ScopeActor } from "@/definitions/scope.defn";
 import type { Cradle } from "@/server/cradle";
 import { agentTable } from "@/server/database/agent.schema";
 import { userTable } from "@/server/database/auth.schema";
@@ -40,11 +49,11 @@ import {
   type Transaction,
   violatedConstraint,
 } from "@/server/database/database";
+import { grantEventTable } from "@/server/database/grant.schema";
 import {
   externalIdentityTable,
   integrationConfigChangeTable,
-  integrationCommandGrantTable,
-  integrationReachChangeTable,
+  integrationGrantTable,
   integrationObjectTable,
   INTEGRATION_NAME_INDEX,
   integrationTable,
@@ -52,6 +61,7 @@ import {
   oauthAppTable,
 } from "@/server/database/integration.schema";
 import { deskMessageTable } from "@/server/database/message.schema";
+import { scopeTable } from "@/server/database/scope.schema";
 import {
   type ConfigRows,
   configValues,
@@ -109,7 +119,13 @@ import {
   freeConnectionName,
   matchesConnection,
 } from "./connectionChoice";
-import { managesLocal } from "./scopeAuthority";
+import {
+  logGrant,
+  logRemovedIntegrationGrants,
+  mayGrant,
+  recipientRef,
+} from "./grants";
+import { administers, managesLocal } from "./scopeAuthority";
 
 type AuthMode = "token" | "github_app" | "oauth_account";
 
@@ -130,29 +146,40 @@ type Deps = Pick<
 export type IntegrationRow = typeof integrationTable.$inferSelect;
 
 export type IntegrationInput = {
-  scopeId: string;
   kind: string;
   name?: string | undefined;
   authMode?: AuthMode | undefined;
   credentialValue?: string | null | undefined;
   signingSecretValue?: string | null | undefined;
-  commandGrants?: IntegrationCommandGrant[] | undefined;
-  agentId?: string | null | undefined;
   config?: ConfigInput | undefined;
 };
 
 export type IntegrationError =
   | { type: "INTEGRATION_NOT_FOUND" }
   | { type: "UNKNOWN_KIND" }
-  | { type: "SCOPE_NOT_FOUND" }
   | { type: "NAME_TAKEN" }
   | { type: "AGENT_NOT_FOUND" }
-  | { type: "AGENT_OUTSIDE_SCOPE" }
   | { type: "CONFIG_INVALID"; data: ConfigProblem }
   | { type: "INTEGRATION_CHANGED" }
   | { type: "SETTINGS_FORBIDDEN" }
   | { type: "AGENT_ARCHIVED" }
-  | { type: "NOT_ACCOUNT_OWNER"; data: { owner: string } };
+  | { type: "NOT_ACCOUNT_OWNER"; data: { owner: string } }
+  | { type: "HANDLER_FAILED" };
+
+export type IntegrationGrantError =
+  | { type: "INTEGRATION_NOT_FOUND" }
+  | { type: "NOT_ACCOUNT_OWNER"; data: { owner: string } }
+  | { type: "GRANT_FORBIDDEN" }
+  | { type: "RECIPIENT_NOT_FOUND" }
+  | { type: "GRANT_NOT_FOUND" }
+  | { type: "COMMAND_UNSUPPORTED" };
+
+export type ConnectionPrincipal = { kind: "agent" | "scope"; id: string };
+
+export type UsableConnection = IntegrationRow & {
+  level: GrantLevel;
+  via: ("agent" | "scope")[];
+};
 
 export type SettingsError =
   | IntegrationError
@@ -166,7 +193,6 @@ type IntegrationChanges = {
   authMode?: AuthMode | undefined;
   credentialValue?: string | null | undefined;
   signingSecretValue?: string | null | undefined;
-  commandGrants?: IntegrationCommandGrant[] | undefined;
   config?: ConfigInput | undefined;
 };
 
@@ -234,25 +260,9 @@ export class IntegrationService {
         type: "CONFIG_INVALID",
         data: { message: "Link an OAuth account by signing in." },
       });
-    const found = await this.deps.scopes.get(input.scopeId);
-    if (found.isErr()) return err({ type: "SCOPE_NOT_FOUND" });
-    const scope = found.value;
-    const agentId = input.agentId ?? null;
-    let agentAddress: string | undefined;
-    if (agentId !== null) {
-      const [agent] = await this.deps.database
-        .select()
-        .from(agentTable)
-        .where(eq(agentTable.id, agentId));
-      if (agent === undefined) return err({ type: "AGENT_NOT_FOUND" });
-      if (agent.scopeId !== scope.id) {
-        return err({ type: "AGENT_OUTSIDE_SCOPE" });
-      }
-      agentAddress = agent.address;
-    }
     const id = randomUUID();
     const authMode = input.authMode ?? "token";
-    const invalid = this.#invalidConnection(kind, authMode, input, scope.id);
+    const invalid = this.#invalidConnection(kind, authMode, input);
     if (invalid) return err(invalid);
     const credentialCiphertext = this.#seal(
       id,
@@ -275,25 +285,13 @@ export class IntegrationService {
       const created = await this.deps.database.transaction(async (tx) => {
         await tx.insert(integrationTable).values({
           id,
-          scopeId: scope.id,
-          agentId,
           kind: kind.kind,
-          name:
-            input.name?.trim() ||
-            (await this.freeName(scope.id, kind.kind, kind.name, tx)),
+          name: input.name?.trim() || (await this.freeName(kind.name, tx)),
           authMode,
           credentialCiphertext,
           signingCiphertext,
           config: config.value,
         });
-        await this.#setCommandGrants(tx, id, input.commandGrants ?? []);
-        if (person)
-          await tx.insert(integrationReachChangeTable).values({
-            integrationId: id,
-            actorId: person.id,
-            actorName: person.name,
-            commandGrants: input.commandGrants ?? [],
-          });
         const changes = configChanges(
           id,
           kind,
@@ -315,10 +313,7 @@ export class IntegrationService {
     for (const spec of kind.handlers) {
       const created = await this.deps.triggers.createForIntegration({
         integrationId: id,
-        scopeId: scope.id,
-        name: [kind.kind, scope.slug, agentAddress, spec.name]
-          .filter((part) => part !== undefined)
-          .join("-"),
+        name: `${kind.kind}-${id.slice(0, 8)}-${spec.name}`,
         allowedHosts: kind.allowedHosts,
         spec,
       });
@@ -327,11 +322,9 @@ export class IntegrationService {
         await this.deps.database
           .delete(integrationTable)
           .where(eq(integrationTable.id, id));
-        return err({ type: "SCOPE_NOT_FOUND" });
+        return err({ type: "HANDLER_FAILED" });
       }
     }
-    this.#auditAccess(id, person?.id, scope.id, input.commandGrants ?? []);
-    await this.#reconfigure(scope.id, agentId);
     return this.get(id);
   }
 
@@ -414,7 +407,7 @@ export class IntegrationService {
         id: agent.id,
         name: agent.name,
       },
-      agent.scopeId,
+      true,
     );
     return updated.map((row) => markedConfig(kind, row.config));
   }
@@ -429,38 +422,45 @@ export class IntegrationService {
       SettingsError
     >
   > {
-    if (!managesLocal(agent, agent.scopeId))
-      return err({ type: "SETTINGS_FORBIDDEN" });
+    if (!administers(agent)) return err({ type: "SETTINGS_FORBIDDEN" });
     const kind = this.kind(kindName);
     if (kind === undefined) return err({ type: "UNKNOWN_KIND" });
+    if (connection === undefined)
+      return err({
+        type: "CONNECTION_CHOICE",
+        data: {
+          message: `Pass connection as the ID of the ${kind.name} connection to change.`,
+        },
+      });
     const connections = await this.deps.database
       .select()
       .from(integrationTable)
-      .where(
-        and(
-          eq(integrationTable.kind, kindName),
-          isNull(integrationTable.agentId),
-          eq(integrationTable.scopeId, agent.scopeId),
-        ),
-      )
+      .where(eq(integrationTable.kind, kindName))
       .orderBy(asc(integrationTable.name), asc(integrationTable.id));
-    const chosen = chooseConnection(connections, connection, kind.name);
-    return chosen.isErr()
-      ? err({ type: "CONNECTION_CHOICE", data: { message: chosen.error } })
-      : ok({ integration: chosen.value, kind });
+    const found = connections.find(
+      (row) => row.id.toLowerCase() === connection.trim().toLowerCase(),
+    );
+    return found === undefined
+      ? err({
+          type: "CONNECTION_CHOICE",
+          data: {
+            message: `No ${kind.name} connection has the ID ${connection}. Pass one of: ${connections.map((row) => `${row.name} (${row.id})`).join(", ")}.`,
+          },
+        })
+      : ok({ integration: found, kind });
   }
 
   async #updateIntegration(
     existing: IntegrationRow,
     changes: IntegrationChanges,
     actor: ConfigActor | undefined,
-    managerScopeId?: string,
+    byAdministrator = false,
   ): Promise<Result<IntegrationRow, IntegrationError>> {
-    const { id, scopeId } = existing;
+    const { id } = existing;
     const kind = this.kind(existing.kind);
     if (kind === undefined) return err({ type: "UNKNOWN_KIND" });
     const authMode = changes.authMode ?? existing.authMode;
-    const invalid = this.#invalidConnection(kind, authMode, changes, scopeId);
+    const invalid = this.#invalidConnection(kind, authMode, changes);
     if (invalid) return err(invalid);
     if (authMode !== existing.authMode && changes.credentialValue === undefined)
       return err({
@@ -526,20 +526,16 @@ export class IntegrationService {
     const result = await this.deps.database
       .transaction(
         async (tx): Promise<Result<IntegrationRow, IntegrationError>> => {
-          if (actor?.type === "agent" && managerScopeId !== undefined) {
-            const [manager] = await tx
-              .select({ name: agentTable.name })
+          if (actor?.type === "agent" && byAdministrator) {
+            const [administrator] = await tx
+              .select({
+                administrator: agentTable.administrator,
+                archivedAt: agentTable.archivedAt,
+              })
               .from(agentTable)
-              .where(
-                and(
-                  eq(agentTable.id, actor.id),
-                  eq(agentTable.scopeId, managerScopeId),
-                  eq(agentTable.managesScope, true),
-                  isNull(agentTable.archivedAt),
-                ),
-              )
+              .where(eq(agentTable.id, actor.id))
               .for("share");
-            if (manager === undefined)
+            if (administrator === undefined || !administers(administrator))
               return err({ type: "SETTINGS_FORBIDDEN" });
           }
           const [row] = await tx
@@ -571,15 +567,6 @@ export class IntegrationService {
             )
             .returning();
           if (row === undefined) return err({ type: "INTEGRATION_CHANGED" });
-          if (changes.commandGrants !== undefined)
-            await this.#setCommandGrants(tx, id, changes.commandGrants);
-          if (changes.commandGrants !== undefined && actor)
-            await tx.insert(integrationReachChangeTable).values({
-              integrationId: id,
-              actorId: actor.id,
-              actorName: actor.name,
-              commandGrants: changes.commandGrants,
-            });
           if (history.length > 0)
             await tx.insert(integrationConfigChangeTable).values(history);
           return ok(row);
@@ -590,12 +577,12 @@ export class IntegrationService {
           return err({ type: "NAME_TAKEN" } as const);
         throw error;
       });
-    if (result.isOk() && changes.commandGrants !== undefined)
-      this.#auditAccess(id, actor?.id, scopeId, changes.commandGrants);
+    if (result.isOk() && changes.name !== undefined)
+      await this.#reconfigure(id);
     return result;
   }
 
-  async setFallbackAgent(
+  async setEventAgent(
     id: string,
     agentId: string | null,
     person?: Person,
@@ -608,13 +595,6 @@ export class IntegrationService {
         return err({ type: "NOT_ACCOUNT_OWNER", data: { owner: owner.name } });
     }
     return this.deps.database.transaction(async (tx) => {
-      const [integration] = await tx
-        .select()
-        .from(integrationTable)
-        .where(eq(integrationTable.id, id))
-        .for("update");
-      if (integration === undefined || integration.agentId !== null)
-        return err({ type: "INTEGRATION_NOT_FOUND" } as const);
       if (agentId !== null) {
         const [agent] = await tx
           .select()
@@ -623,14 +603,12 @@ export class IntegrationService {
           .for("share");
         if (agent === undefined)
           return err({ type: "AGENT_NOT_FOUND" } as const);
-        if (agent.scopeId !== integration.scopeId)
-          return err({ type: "AGENT_OUTSIDE_SCOPE" } as const);
         if (agent.archivedAt !== null)
           return err({ type: "AGENT_ARCHIVED" } as const);
       }
       const [row] = await tx
         .update(integrationTable)
-        .set({ fallbackAgentId: agentId, updatedAt: new Date() })
+        .set({ eventAgentId: agentId, updatedAt: new Date() })
         .where(eq(integrationTable.id, id))
         .returning();
       return row === undefined
@@ -657,8 +635,7 @@ export class IntegrationService {
     Result<RecentIntegrationAccountsDto, { type: "INTEGRATION_NOT_FOUND" }>
   > {
     const integration = await this.get(integrationId);
-    if (integration.isErr() || integration.value.agentId !== null)
-      return err({ type: "INTEGRATION_NOT_FOUND" });
+    if (integration.isErr()) return err({ type: "INTEGRATION_NOT_FOUND" });
     const windowDays = 30;
     const messageLimit = 500;
     const recent = this.deps.database
@@ -774,56 +751,359 @@ export class IntegrationService {
       : ok(undefined);
   }
 
-  async delete(id: string): Promise<Result<void, IntegrationError>> {
+  async delete(
+    id: string,
+    actor: ScopeActor | null = null,
+  ): Promise<Result<void, IntegrationError>> {
     const existing = await this.get(id);
     if (existing.isErr()) return err(existing.error);
+    const affected = await this.#grantedAgents(id);
     await this.deps.triggers.deleteForIntegration(id);
-    await this.deps.database
-      .delete(integrationTable)
-      .where(eq(integrationTable.id, id));
+    await this.deps.database.transaction(async (tx) => {
+      await logRemovedIntegrationGrants(tx, existing.value, actor);
+      await tx.delete(integrationTable).where(eq(integrationTable.id, id));
+    });
     this.minter.forget(id);
-    await this.#reconfigure(existing.value.scopeId, existing.value.agentId);
+    await this.#applySettings(affected);
     return ok(undefined);
   }
 
-  async eligibleConnections(
-    agent: Pick<AgentRow, "id" | "scopeId">,
-    kind: string | undefined,
-    mode: ConnectionMode,
-  ): Promise<IntegrationRow[]> {
-    const native = await this.deps.database
-      .select()
-      .from(integrationTable)
+  async usable(
+    principal: ConnectionPrincipal,
+    kind?: string,
+    level: GrantLevel = "native",
+  ): Promise<UsableConnection[]> {
+    const scopeId = await this.#principalScope(principal);
+    if (scopeId === null) return [];
+    const grants = await this.deps.database
+      .select({
+        integration: integrationTable,
+        agentId: integrationGrantTable.agentId,
+        level: integrationGrantTable.level,
+      })
+      .from(integrationGrantTable)
+      .innerJoin(
+        integrationTable,
+        eq(integrationTable.id, integrationGrantTable.integrationId),
+      )
       .where(
         and(
           kind === undefined ? undefined : eq(integrationTable.kind, kind),
-          eq(integrationTable.scopeId, agent.scopeId),
-          or(
-            isNull(integrationTable.agentId),
-            eq(integrationTable.agentId, agent.id),
-          ),
+          level === "command"
+            ? eq(integrationGrantTable.level, "command")
+            : undefined,
+          grantMatch(principal, scopeId),
         ),
       )
       .orderBy(asc(integrationTable.name), asc(integrationTable.id));
-    if (mode !== "command" || native.length === 0) return native;
-    const grants = await this.deps.database
-      .select({ id: integrationCommandGrantTable.integrationId })
-      .from(integrationCommandGrantTable)
+    const byId = new Map<string, UsableConnection>();
+    for (const grant of grants) {
+      const via = grant.agentId === null ? "scope" : "agent";
+      const found = byId.get(grant.integration.id);
+      if (found === undefined) {
+        byId.set(grant.integration.id, {
+          ...grant.integration,
+          level: grant.level,
+          via: [via],
+        });
+        continue;
+      }
+      if (grant.level === "command") found.level = "command";
+      if (!found.via.includes(via)) found.via.push(via);
+    }
+    return [...byId.values()];
+  }
+
+  async authorize(
+    principal: ConnectionPrincipal,
+    integrationId: string,
+    level: GrantLevel,
+  ): Promise<Result<void, { type: "NOT_GRANTED" }>> {
+    const scopeId = await this.#principalScope(principal);
+    if (scopeId === null) return err({ type: "NOT_GRANTED" });
+    const [row] = await this.deps.database
+      .select({ id: integrationGrantTable.id })
+      .from(integrationGrantTable)
       .where(
         and(
-          eq(integrationCommandGrantTable.scopeId, agent.scopeId),
-          inArray(
-            integrationCommandGrantTable.integrationId,
-            native.map((row) => row.id),
-          ),
+          eq(integrationGrantTable.integrationId, integrationId),
+          level === "command"
+            ? eq(integrationGrantTable.level, "command")
+            : undefined,
+          grantMatch(principal, scopeId),
+        ),
+      )
+      .limit(1);
+    return row === undefined ? err({ type: "NOT_GRANTED" }) : ok(undefined);
+  }
+
+  async find(
+    requested: string,
+  ): Promise<Result<IntegrationRow, { type: "INTEGRATION_NOT_FOUND" }>> {
+    const rows = await this.deps.database.select().from(integrationTable);
+    const found = rows.find((row) => matchesConnection(row, requested));
+    return found === undefined
+      ? err({ type: "INTEGRATION_NOT_FOUND" })
+      : ok(found);
+  }
+
+  async nativeAgentIds(integrationId: string): Promise<Set<string>> {
+    return new Set(await this.#grantedAgents(integrationId));
+  }
+
+  async grant(
+    integrationId: string,
+    recipients: GrantRecipient[],
+    level: GrantLevel,
+    actor: ScopeActor,
+  ): Promise<Result<IntegrationRow, IntegrationGrantError>> {
+    const before = await this.#grantedAgents(integrationId);
+    const result = await this.deps.database.transaction(async (tx) => {
+      if (!(await mayGrant(tx, actor)))
+        return err({ type: "GRANT_FORBIDDEN" } as const);
+      const [integration] = await tx
+        .select()
+        .from(integrationTable)
+        .where(eq(integrationTable.id, integrationId))
+        .for("update");
+      if (integration === undefined)
+        return err({ type: "INTEGRATION_NOT_FOUND" } as const);
+      const owner = await this.#accountOwnerRefusal(integration, actor);
+      if (owner !== undefined) return err(owner);
+      if (level === "command" && !COMMAND_KINDS.has(integration.kind))
+        return err({ type: "COMMAND_UNSUPPORTED" } as const);
+      const refs: GrantRecipientRef[] = [];
+      for (const recipient of uniqueRecipients(recipients)) {
+        const ref = await recipientRef(tx, recipient);
+        if (ref === undefined)
+          return err({ type: "RECIPIENT_NOT_FOUND" } as const);
+        refs.push(ref);
+      }
+      for (const ref of refs) {
+        const match =
+          ref.kind === "agent"
+            ? eq(integrationGrantTable.agentId, ref.id)
+            : eq(integrationGrantTable.scopeId, ref.id);
+        const [existing] = await tx
+          .select()
+          .from(integrationGrantTable)
+          .where(
+            and(eq(integrationGrantTable.integrationId, integrationId), match),
+          )
+          .for("update");
+        if (existing?.level === level) continue;
+        if (existing === undefined)
+          await tx.insert(integrationGrantTable).values({
+            integrationId,
+            ...(ref.kind === "agent"
+              ? { agentId: ref.id }
+              : { scopeId: ref.id }),
+            level,
+            grantedBy: actor,
+          });
+        else
+          await tx
+            .update(integrationGrantTable)
+            .set({ level, grantedBy: actor, grantedAt: new Date() })
+            .where(eq(integrationGrantTable.id, existing.id));
+        await logGrant(tx, {
+          resourceKind: "integration",
+          resourceId: integrationId,
+          resourceName: integration.name,
+          recipient: ref,
+          change: existing === undefined ? "granted" : "level_changed",
+          level,
+          actor,
+        });
+      }
+      return ok(undefined);
+    });
+    if (result.isErr()) return err(result.error);
+    await this.#applySettings([
+      ...before,
+      ...(await this.#grantedAgents(integrationId)),
+    ]);
+    return this.#found(integrationId);
+  }
+
+  async setLevel(
+    integrationId: string,
+    grantId: string,
+    level: GrantLevel,
+    actor: ScopeActor,
+  ): Promise<Result<IntegrationRow, IntegrationGrantError>> {
+    const [grant] = await this.deps.database
+      .select()
+      .from(integrationGrantTable)
+      .where(
+        and(
+          eq(integrationGrantTable.id, grantId),
+          eq(integrationGrantTable.integrationId, integrationId),
         ),
       );
-    const granted = new Set(grants.map((row) => row.id));
-    return native.filter((row) => granted.has(row.id));
+    if (grant === undefined) return err({ type: "GRANT_NOT_FOUND" });
+    return this.grant(
+      integrationId,
+      [
+        grant.agentId === null
+          ? { kind: "scope", id: grant.scopeId ?? "" }
+          : { kind: "agent", id: grant.agentId },
+      ],
+      level,
+      actor,
+    );
+  }
+
+  async revoke(
+    integrationId: string,
+    target: { grantId: string } | GrantRecipient,
+    actor: ScopeActor,
+  ): Promise<Result<IntegrationRow, IntegrationGrantError>> {
+    const before = await this.#grantedAgents(integrationId);
+    const result = await this.deps.database.transaction(async (tx) => {
+      if (!(await mayGrant(tx, actor)))
+        return err({ type: "GRANT_FORBIDDEN" } as const);
+      const [integration] = await tx
+        .select()
+        .from(integrationTable)
+        .where(eq(integrationTable.id, integrationId))
+        .for("update");
+      if (integration === undefined)
+        return err({ type: "INTEGRATION_NOT_FOUND" } as const);
+      const owner = await this.#accountOwnerRefusal(integration, actor);
+      if (owner !== undefined) return err(owner);
+      const match =
+        "grantId" in target
+          ? eq(integrationGrantTable.id, target.grantId)
+          : target.kind === "agent"
+            ? eq(integrationGrantTable.agentId, target.id)
+            : eq(integrationGrantTable.scopeId, target.id);
+      const [removed] = await tx
+        .delete(integrationGrantTable)
+        .where(
+          and(eq(integrationGrantTable.integrationId, integrationId), match),
+        )
+        .returning();
+      if (removed === undefined)
+        return err({ type: "GRANT_NOT_FOUND" } as const);
+      const ref = await recipientRef(
+        tx,
+        removed.agentId === null
+          ? { kind: "scope", id: removed.scopeId ?? "" }
+          : { kind: "agent", id: removed.agentId },
+      );
+      if (ref !== undefined)
+        await logGrant(tx, {
+          resourceKind: "integration",
+          resourceId: integrationId,
+          resourceName: integration.name,
+          recipient: ref,
+          change: "revoked",
+          level: removed.level,
+          actor,
+        });
+      return ok(undefined);
+    });
+    if (result.isErr()) return err(result.error);
+    await this.#applySettings(before);
+    return this.#found(integrationId);
+  }
+
+  async history(integrationId: string): Promise<GrantHistoryDto> {
+    const events = await this.deps.database
+      .select()
+      .from(grantEventTable)
+      .where(
+        and(
+          eq(grantEventTable.resourceKind, "integration"),
+          eq(grantEventTable.resourceId, integrationId),
+        ),
+      )
+      .orderBy(asc(grantEventTable.createdAt), asc(grantEventTable.id));
+    return {
+      events: events.map((event) => ({
+        id: event.id,
+        recipient: event.recipient,
+        change: event.change,
+        level: event.level,
+        actor: event.actor,
+        createdAt: event.createdAt,
+      })),
+    };
+  }
+
+  async #found(
+    id: string,
+  ): Promise<Result<IntegrationRow, { type: "INTEGRATION_NOT_FOUND" }>> {
+    const row = await this.get(id);
+    return row.isErr() ? err({ type: "INTEGRATION_NOT_FOUND" }) : ok(row.value);
+  }
+
+  async #accountOwnerRefusal(
+    integration: IntegrationRow,
+    actor: ScopeActor,
+  ): Promise<
+    { type: "NOT_ACCOUNT_OWNER"; data: { owner: string } } | undefined
+  > {
+    if (integration.kind !== OAUTH_KIND || actor.kind !== "person")
+      return undefined;
+    const owner = await this.deps.oauth.ownerOf(integration.id);
+    return owner === undefined || owner.id === actor.id
+      ? undefined
+      : { type: "NOT_ACCOUNT_OWNER", data: { owner: owner.name } };
+  }
+
+  async #principalScope(
+    principal: ConnectionPrincipal,
+  ): Promise<string | null> {
+    if (principal.kind === "scope") return principal.id;
+    const [agent] = await this.deps.database
+      .select({
+        scopeId: agentTable.scopeId,
+        archivedAt: agentTable.archivedAt,
+      })
+      .from(agentTable)
+      .where(eq(agentTable.id, principal.id));
+    return agent === undefined || agent.archivedAt !== null
+      ? null
+      : agent.scopeId;
+  }
+
+  async #grantedAgents(integrationId: string): Promise<string[]> {
+    const rows = await this.deps.database
+      .selectDistinct({ id: agentTable.id })
+      .from(agentTable)
+      .innerJoin(
+        integrationGrantTable,
+        or(
+          eq(integrationGrantTable.agentId, agentTable.id),
+          eq(integrationGrantTable.scopeId, agentTable.scopeId),
+        ),
+      )
+      .where(
+        and(
+          eq(integrationGrantTable.integrationId, integrationId),
+          isNull(agentTable.archivedAt),
+        ),
+      );
+    return rows.map((row) => row.id);
+  }
+
+  async eligibleConnections(
+    agent: Pick<AgentRow, "id">,
+    kind: string | undefined,
+    mode: ConnectionMode,
+  ): Promise<IntegrationRow[]> {
+    const usable = await this.usable(
+      { kind: "agent", id: agent.id },
+      kind,
+      mode === "command" ? "command" : "native",
+    );
+    return usable.map(({ level: _level, via: _via, ...row }) => row);
   }
 
   async chooseConnection(
-    agent: Pick<AgentRow, "id" | "scopeId">,
+    agent: Pick<AgentRow, "id">,
     kindName: string,
     mode: ConnectionMode,
     requested: string | undefined,
@@ -840,7 +1120,7 @@ export class IntegrationService {
     );
   }
 
-  async kindsFor(agent: Pick<AgentRow, "id" | "scopeId">): Promise<string[]> {
+  async kindsFor(agent: Pick<AgentRow, "id">): Promise<string[]> {
     const reached = await this.eligibleConnections(agent, undefined, "native");
     const kinds = [...new Set(reached.map((row) => row.kind))].filter(
       (kind) => kind !== OAUTH_KIND && this.kind(kind) !== undefined,
@@ -868,12 +1148,8 @@ export class IntegrationService {
     ];
   }
 
-  freeName(scopeId: string, kind: string, base: string, tx?: Transaction) {
-    return freeConnectionName(tx ?? this.deps.database, scopeId, kind, base);
-  }
-
-  async reconfigureScope(scopeId: string): Promise<void> {
-    await this.#reconfigure(scopeId, null);
+  freeName(base: string, tx?: Transaction) {
+    return freeConnectionName(tx ?? this.deps.database, base);
   }
 
   async credential(
@@ -945,7 +1221,6 @@ export class IntegrationService {
         and(
           eq(integrationTable.kind, receiving.kind),
           ne(integrationTable.id, receiving.id),
-          eq(integrationTable.scopeId, receiving.scopeId),
         ),
       )
       .orderBy(asc(integrationTable.createdAt), asc(integrationTable.id));
@@ -1237,7 +1512,7 @@ export class IntegrationService {
   }
 
   async #claimTarget(
-    agent: Pick<AgentRow, "id" | "scopeId">,
+    agent: Pick<AgentRow, "id">,
     kind: string,
     objectRef: string,
     connection: string | undefined,
@@ -1278,7 +1553,7 @@ export class IntegrationService {
   }
 
   async #gmailConnection(
-    agent: Pick<AgentRow, "id" | "scopeId">,
+    agent: Pick<AgentRow, "id">,
     objectRef: string,
   ): Promise<IntegrationRow | undefined> {
     const id = GMAIL_REF.exec(objectRef)?.[1];
@@ -1427,12 +1702,7 @@ export class IntegrationService {
   async route(
     integration: Pick<
       IntegrationRow,
-      | "id"
-      | "kind"
-      | "scopeId"
-      | "agentId"
-      | "fallbackAgentId"
-      | "allowUnknownSenders"
+      "id" | "kind" | "eventAgentId" | "allowUnknownSenders"
     >,
     events: InboundEvent[],
     options: { ownersForAnySender?: boolean; ignorePeople?: boolean } = {},
@@ -1474,6 +1744,7 @@ export class IntegrationService {
         agent,
       ]),
     );
+    const usable = await this.nativeAgentIds(integration.id);
     return events.map((event) => {
       const identity =
         options.ignorePeople === true
@@ -1491,6 +1762,7 @@ export class IntegrationService {
           : {}),
         ownerId: nearestOwner(ownerChain(event), owners),
         agents,
+        usable,
       });
       return {
         event,
@@ -1578,8 +1850,7 @@ export class IntegrationService {
           id: integrationTable.id,
           name: integrationTable.name,
           kind: integrationTable.kind,
-          scopeId: integrationTable.scopeId,
-          fallbackAgentId: integrationTable.fallbackAgentId,
+          eventAgentId: integrationTable.eventAgentId,
           authMode: integrationTable.authMode,
           config: integrationTable.config,
           createdAt: integrationTable.createdAt,
@@ -1589,9 +1860,6 @@ export class IntegrationService {
           credentialSet: sql<boolean>`${integrationTable.credentialCiphertext} is not null`,
           signingSet: sql<boolean>`${integrationTable.signingCiphertext} is not null`,
         },
-        commandGrants: sql<
-          IntegrationCommandGrant[]
-        >`coalesce((select jsonb_agg(jsonb_build_object('scopeId', ${integrationCommandGrantTable.scopeId}) order by ${integrationCommandGrantTable.scopeId}) from ${integrationCommandGrantTable} where ${integrationCommandGrantTable.integrationId} = ${integrationTable.id}), '[]'::jsonb)`,
         hasConfigChanges: sql<boolean>`${exists(
           this.deps.database
             .select({ id: integrationConfigChangeTable.id })
@@ -1603,29 +1871,25 @@ export class IntegrationService {
               ),
             ),
         )}`,
-        agent: {
-          id: agentTable.id,
-          name: agentTable.name,
-        },
       })
       .from(integrationTable)
-      .leftJoin(agentTable, eq(agentTable.id, integrationTable.agentId))
       .orderBy(asc(integrationTable.kind), asc(integrationTable.createdAt));
+    const grants = await this.#grantDtos(rows.map((row) => row.integration.id));
     const triggers = await this.deps.triggers.forIntegrations(
       rows.map((row) => row.integration.id),
     );
     const accounts = rows.some((row) => row.integration.kind === OAUTH_KIND)
       ? await this.deps.oauth.accounts()
       : new Map<string, OAuthAccountDto>();
-    const fallbackIds = unique(
+    const eventAgentIds = unique(
       rows.flatMap((row) =>
-        row.integration.fallbackAgentId === null
+        row.integration.eventAgentId === null
           ? []
-          : [row.integration.fallbackAgentId],
+          : [row.integration.eventAgentId],
       ),
     );
-    const fallbacks = new Map(
-      (fallbackIds.length === 0
+    const eventAgents = new Map(
+      (eventAgentIds.length === 0
         ? []
         : await this.deps.database
             .select({
@@ -1634,29 +1898,27 @@ export class IntegrationService {
               archivedAt: agentTable.archivedAt,
             })
             .from(agentTable)
-            .where(inArray(agentTable.id, fallbackIds))
+            .where(inArray(agentTable.id, eventAgentIds))
       ).map((row) => [
         row.id,
         { id: row.id, name: row.name, archived: row.archivedAt !== null },
       ]),
     );
     return rows.map((row) => {
-      const { integration, agent, hasConfigChanges } = row;
+      const { integration, hasConfigChanges } = row;
       const kind = this.kind(integration.kind);
       const config = storedConfig(kind, integration.config);
       return {
         id: integration.id,
-        scopeId: integration.scopeId,
         kind: integration.kind,
         kindName: kind?.name ?? integration.kind,
-        agent,
         name: integration.name,
         authMode: integration.authMode,
-        commandGrants: row.commandGrants,
-        fallbackAgent:
-          integration.fallbackAgentId === null
+        grants: grants.get(integration.id) ?? [],
+        eventAgent:
+          integration.eventAgentId === null
             ? null
-            : (fallbacks.get(integration.fallbackAgentId) ?? null),
+            : (eventAgents.get(integration.eventAgentId) ?? null),
         credential: { valueSet: integration.credentialSet },
         credentialDescription: kind?.credential.description ?? "",
         signingSecret: kind?.signingSecret
@@ -1706,6 +1968,66 @@ export class IntegrationService {
         createdAt: integration.createdAt,
       };
     });
+  }
+
+  async #grantDtos(ids: string[]): Promise<Map<string, IntegrationGrantDto[]>> {
+    const result = new Map<string, IntegrationGrantDto[]>();
+    if (ids.length === 0) return result;
+    const grants = await this.deps.database
+      .select({
+        grant: integrationGrantTable,
+        agentName: agentTable.name,
+        scopeName: scopeTable.name,
+      })
+      .from(integrationGrantTable)
+      .leftJoin(agentTable, eq(agentTable.id, integrationGrantTable.agentId))
+      .leftJoin(scopeTable, eq(scopeTable.id, integrationGrantTable.scopeId))
+      .where(inArray(integrationGrantTable.integrationId, ids))
+      .orderBy(
+        asc(integrationGrantTable.grantedAt),
+        asc(integrationGrantTable.id),
+      );
+    const scopeIds = unique(
+      grants.flatMap(({ grant }) =>
+        grant.scopeId === null ? [] : [grant.scopeId],
+      ),
+    );
+    const members = new Map(
+      (scopeIds.length === 0
+        ? []
+        : await this.deps.database
+            .select({ scopeId: agentTable.scopeId, total: count() })
+            .from(agentTable)
+            .where(
+              and(
+                inArray(agentTable.scopeId, scopeIds),
+                isNull(agentTable.archivedAt),
+              ),
+            )
+            .groupBy(agentTable.scopeId)
+      ).map((row) => [row.scopeId, row.total]),
+    );
+    for (const { grant, agentName, scopeName } of grants) {
+      const list = result.get(grant.integrationId) ?? [];
+      list.push({
+        id: grant.id,
+        recipient:
+          grant.agentId === null
+            ? {
+                kind: "scope",
+                id: grant.scopeId ?? "",
+                name: scopeName ?? "",
+              }
+            : { kind: "agent", id: grant.agentId, name: agentName ?? "" },
+        level: grant.level,
+        agentCount:
+          grant.scopeId === null ? null : (members.get(grant.scopeId) ?? 0),
+        grantedBy: grant.grantedBy,
+        grantedAt: grant.grantedAt,
+      });
+      result.set(grant.integrationId, list);
+    }
+    return result;
   }
 
   async #ownerOf(
@@ -1872,7 +2194,6 @@ export class IntegrationService {
     kind: IntegrationKind,
     authMode: AuthMode,
     changes: IntegrationChanges,
-    ownerScopeId: string,
   ): IntegrationError | undefined {
     const invalid = (message: string): IntegrationError => ({
       type: "CONFIG_INVALID",
@@ -1902,12 +2223,6 @@ export class IntegrationService {
       );
     if (changes.signingSecretValue && !kind.signingSecret)
       return invalid("This service does not use a webhook signing secret.");
-    if (changes.commandGrants?.length && !COMMAND_KINDS.has(kind.kind))
-      return invalid("Command access is not supported by this service.");
-    if (changes.commandGrants?.some(({ scopeId }) => scopeId !== ownerScopeId))
-      return invalid(
-        "Command access can only be granted to the connection's scope.",
-      );
     return undefined;
   }
 
@@ -1921,50 +2236,28 @@ export class IntegrationService {
       : this.deps.secretCipher.encrypt(value, `${id}:${purpose}`);
   }
 
-  async #setCommandGrants(
-    tx: Transaction,
-    integrationId: string,
-    grants: IntegrationCommandGrant[],
-  ) {
-    await tx
-      .delete(integrationCommandGrantTable)
-      .where(eq(integrationCommandGrantTable.integrationId, integrationId));
-    if (grants.length > 0)
-      await tx
-        .insert(integrationCommandGrantTable)
-        .values(grants.map((grant) => ({ integrationId, ...grant })));
+  async #reconfigure(integrationId: string): Promise<void> {
+    await this.#applySettings(await this.#grantedAgents(integrationId));
   }
 
-  #auditAccess(
-    integrationId: string,
-    actorId: string | undefined,
-    sourceScopeId: string,
-    commandGrants: IntegrationCommandGrant[],
-  ) {
-    this.deps.logger.info(
-      {
-        integrationId,
-        actorId,
-        sourceScopeId,
-        commandGrants,
-        changedAt: new Date(),
-      },
-      "Updated integration access",
+  async grantedAgents(integrationIds: string[]): Promise<string[]> {
+    const lists = await Promise.all(
+      integrationIds.map((id) => this.#grantedAgents(id)),
     );
+    return unique(lists.flat());
   }
 
-  async #reconfigure(scopeId: string, agentId: string | null): Promise<void> {
+  async applySettings(agentIds: string[]): Promise<void> {
+    await this.#applySettings(agentIds);
+  }
+
+  async #applySettings(agentIds: string[]): Promise<void> {
+    const ids = unique(agentIds);
+    if (ids.length === 0) return;
     const agents = await this.deps.database
       .select()
       .from(agentTable)
-      .where(
-        and(
-          agentId === null
-            ? eq(agentTable.scopeId, scopeId)
-            : eq(agentTable.id, agentId),
-          isNull(agentTable.archivedAt),
-        ),
-      );
+      .where(and(inArray(agentTable.id, ids), isNull(agentTable.archivedAt)));
     for (const agent of agents) {
       await this.deps.desks.applySettings(agent);
     }
@@ -1973,6 +2266,23 @@ export class IntegrationService {
 
 function unique<T>(values: T[]): T[] {
   return [...new Set(values)];
+}
+
+function grantMatch(principal: ConnectionPrincipal, scopeId: string): SQL {
+  const scopeGrant = eq(integrationGrantTable.scopeId, scopeId);
+  return principal.kind === "agent"
+    ? (or(eq(integrationGrantTable.agentId, principal.id), scopeGrant) as SQL)
+    : scopeGrant;
+}
+
+function uniqueRecipients(recipients: GrantRecipient[]): GrantRecipient[] {
+  const seen = new Set<string>();
+  return recipients.filter((recipient) => {
+    const key = `${recipient.kind}:${recipient.id}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
 }
 
 function markedConfig(kind: IntegrationKind, value: unknown): StoredConfig {

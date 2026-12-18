@@ -17,7 +17,6 @@ import type {
   OAuthAppUpdateInput,
   OAuthCompleteInput,
   OAuthEndpoints,
-  OAuthMoveInput,
   OAuthProvider,
 } from "@/definitions/oauth.defn";
 import type { Cradle } from "@/server/cradle";
@@ -26,14 +25,11 @@ import { violatedConstraint } from "@/server/database/database";
 import {
   gmailWatchTable,
   INTEGRATION_NAME_INDEX,
-  integrationCommandGrantTable,
-  integrationObjectTable,
   integrationTable,
   oauthAccountTable,
   oauthAppTable,
   oauthLinkStateTable,
 } from "@/server/database/integration.schema";
-import { scopeTable } from "@/server/database/scope.schema";
 import { OAUTH_KIND } from "@/server/integrations/oauthKind";
 import {
   authorizationUrl,
@@ -51,6 +47,7 @@ import {
   userinfoIdentity,
 } from "@/server/integrations/oauthProtocol";
 import { gmailPushUrl } from "@/server/services/GmailInboundService";
+import { logRemovedIntegrationGrants } from "@/server/services/grants";
 import { publicFetch } from "@/server/triggers/hosts";
 
 type Deps = Pick<
@@ -552,6 +549,14 @@ export class OAuthService {
       )
       .where(eq(oauthAccountTable.appId, appId));
     for (const { id } of watched) await this.deps.gmailInbound.stopWatch(id);
+    const affected = await this.deps.integrations.grantedAgents(
+      (
+        await this.deps.database
+          .select({ id: oauthAccountTable.integrationId })
+          .from(oauthAccountTable)
+          .where(eq(oauthAccountTable.appId, appId))
+      ).map((row) => row.id),
+    );
     const removed = await this.deps.database.transaction(async (tx) => {
       await tx
         .select({ id: oauthAppTable.id })
@@ -559,16 +564,19 @@ export class OAuthService {
         .where(eq(oauthAppTable.id, appId))
         .for("update");
       const rows = await tx
-        .select({
-          account: oauthAccountTable,
-          scopeId: integrationTable.scopeId,
-        })
+        .select({ account: oauthAccountTable, name: integrationTable.name })
         .from(oauthAccountTable)
         .innerJoin(
           integrationTable,
           eq(integrationTable.id, oauthAccountTable.integrationId),
         )
         .where(eq(oauthAccountTable.appId, appId));
+      for (const row of rows)
+        await logRemovedIntegrationGrants(
+          tx,
+          { id: row.account.integrationId, name: row.name },
+          null,
+        );
       const ids = rows.map((row) => row.account.integrationId);
       if (ids.length > 0)
         await tx
@@ -577,8 +585,7 @@ export class OAuthService {
       await tx.delete(oauthAppTable).where(eq(oauthAppTable.id, appId));
       return rows;
     });
-    for (const scopeId of new Set(removed.map((row) => row.scopeId)))
-      await this.deps.integrations.reconfigureScope(scopeId);
+    await this.deps.integrations.applySettings(affected);
     await Promise.all(
       removed.map(async ({ account }) => {
         this.#forget(account.integrationId);
@@ -695,7 +702,6 @@ export class OAuthService {
     input:
       | {
           appId: string;
-          scopeId: string;
           name?: string | undefined;
         }
       | { integrationId: string },
@@ -705,7 +711,6 @@ export class OAuthService {
     let appId: string;
     let target: {
       integrationId: string | null;
-      scopeId: string | null;
       name: string;
     };
     if ("integrationId" in input) {
@@ -719,26 +724,14 @@ export class OAuthService {
       appId = row.account.appId;
       target = {
         integrationId: input.integrationId,
-        scopeId: null,
         name: row.integration.name,
       };
     } else {
       appId = input.appId;
-      const scopes = await this.deps.scopes.list();
-      if (!scopes.some((scope) => scope.id === input.scopeId))
-        return err({ type: "SCOPE_NOT_FOUND" });
-      target = {
-        integrationId: null,
-        scopeId: input.scopeId,
-        name: input.name?.trim() ?? "",
-      };
+      target = { integrationId: null, name: input.name?.trim() ?? "" };
       if (
         target.name !== "" &&
-        (await this.deps.integrations.freeName(
-          input.scopeId,
-          OAUTH_KIND,
-          target.name,
-        )) !== target.name
+        (await this.deps.integrations.freeName(target.name)) !== target.name
       )
         return err({ type: "NAME_TAKEN" });
     }
@@ -1014,32 +1007,14 @@ export class OAuthService {
       return ok({ integrationId: target });
     }
     const id = randomUUID();
-    const scopeId = state.scopeId;
-    if (scopeId === null) {
-      discard();
-      return fail("state", "This sign-in link is not valid. Start again.");
-    }
     try {
-      const created = await this.deps.database.transaction(async (tx) => {
-        const [scope] = await tx
-          .select({ id: scopeTable.id })
-          .from(scopeTable)
-          .where(eq(scopeTable.id, scopeId))
-          .for("share");
-        if (scope === undefined) return false;
+      await this.deps.database.transaction(async (tx) => {
         await tx.insert(integrationTable).values({
           id,
-          scopeId,
-          agentId: null,
           kind: OAUTH_KIND,
           name:
             state.name === ""
-              ? await this.deps.integrations.freeName(
-                  scopeId,
-                  OAUTH_KIND,
-                  label,
-                  tx,
-                )
+              ? await this.deps.integrations.freeName(label, tx)
               : state.name,
           authMode: "oauth_account",
           credentialCiphertext: null,
@@ -1065,15 +1040,7 @@ export class OAuthService {
           generation: 1,
           refreshedAt: now,
         });
-        return true;
       });
-      if (!created) {
-        discard();
-        return fail(
-          "access_changed",
-          "Scope access changed while you signed in. Start again.",
-        );
-      }
     } catch (error) {
       return alreadyLinked(error);
     }
@@ -1083,7 +1050,6 @@ export class OAuthService {
       { integrationId: id, appId: app.value.id, actorId: session.userId },
       "Linked OAuth account",
     );
-    await this.deps.integrations.reconfigureScope(scopeId);
     return ok({ integrationId: id });
   }
 
@@ -1366,66 +1332,6 @@ export class OAuthService {
     if (row.account.ownerId !== userId)
       return err({ type: "NOT_ACCOUNT_OWNER", data: { owner: row.ownerName } });
     await this.#unlink(integrationId);
-    return ok(undefined);
-  }
-
-  async move(
-    input: OAuthMoveInput,
-    userId: string,
-  ): Promise<
-    Result<
-      void,
-      | { type: "INTEGRATION_NOT_FOUND" }
-      | { type: "SCOPE_NOT_FOUND" }
-      | { type: "NAME_TAKEN" }
-      | { type: "NOT_ACCOUNT_OWNER"; data: { owner: string } }
-    >
-  > {
-    const row = await this.#account(input.integrationId);
-    if (row === undefined) return err({ type: "INTEGRATION_NOT_FOUND" });
-    if (row.account.ownerId !== userId)
-      return err({ type: "NOT_ACCOUNT_OWNER", data: { owner: row.ownerName } });
-    const from = row.integration.scopeId;
-    const moved = await this.deps.database
-      .transaction(async (tx) => {
-        const [scope] = await tx
-          .select({ id: scopeTable.id })
-          .from(scopeTable)
-          .where(eq(scopeTable.id, input.scopeId))
-          .for("share");
-        if (scope === undefined) return "SCOPE_NOT_FOUND" as const;
-        if (input.scopeId === from) return undefined;
-        if (
-          (await this.deps.integrations.freeName(
-            input.scopeId,
-            OAUTH_KIND,
-            row.integration.name,
-            tx,
-          )) !== row.integration.name
-        )
-          return "NAME_TAKEN" as const;
-        await tx
-          .delete(integrationCommandGrantTable)
-          .where(
-            eq(integrationCommandGrantTable.integrationId, input.integrationId),
-          );
-        await tx
-          .delete(integrationObjectTable)
-          .where(eq(integrationObjectTable.integrationId, input.integrationId));
-        await tx
-          .update(integrationTable)
-          .set({ scopeId: input.scopeId, fallbackAgentId: null })
-          .where(eq(integrationTable.id, input.integrationId));
-        return undefined;
-      })
-      .catch((error: unknown) => {
-        if (violatedConstraint(error, "23505") === INTEGRATION_NAME_INDEX)
-          return "NAME_TAKEN" as const;
-        throw error;
-      });
-    if (moved !== undefined) return err({ type: moved });
-    await this.deps.integrations.reconfigureScope(from);
-    await this.deps.integrations.reconfigureScope(input.scopeId);
     return ok(undefined);
   }
 

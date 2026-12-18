@@ -31,6 +31,7 @@ import { agentTable } from "@/server/database/agent.schema";
 import { violatedConstraint } from "@/server/database/database";
 import {
   integrationObjectTable,
+  integrationGrantTable,
   integrationTable,
 } from "@/server/database/integration.schema";
 import { scopeTable } from "@/server/database/scope.schema";
@@ -313,10 +314,10 @@ export class ScopeService {
           )
           .groupBy(triggerTable.scopeId),
         db
-          .select({ scopeId: integrationTable.scopeId, total })
-          .from(integrationTable)
-          .where(isNull(integrationTable.agentId))
-          .groupBy(integrationTable.scopeId),
+          .select({ scopeId: integrationGrantTable.scopeId, total })
+          .from(integrationGrantTable)
+          .where(isNotNull(integrationGrantTable.scopeId))
+          .groupBy(integrationGrantTable.scopeId),
       ]);
     const counts = (rows: { scopeId: string | null; total: number }[]) =>
       new Map(rows.map((row) => [row.scopeId ?? "", row.total]));
@@ -362,9 +363,7 @@ export class ScopeService {
         eq(integrationTable.id, integrationObjectTable.integrationId),
       )
       .innerJoin(agentTable, eq(agentTable.id, integrationObjectTable.agentId))
-      .where(
-        and(eq(agentTable.scopeId, scopeId), isNull(integrationTable.agentId)),
-      )
+      .where(eq(agentTable.scopeId, scopeId))
       .as("owned");
     const rows = await db
       .select()

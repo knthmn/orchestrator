@@ -38,6 +38,7 @@ export function AccessList({
   onAdd,
   onRevoke,
   onChangeLevel,
+  readOnly = false,
 }: {
   grants: AccessGrant[];
   agents: Pick<AgentDto, "id" | "kind" | "scopeId">[];
@@ -47,6 +48,7 @@ export function AccessList({
   onAdd: () => void;
   onRevoke: (grant: AccessGrant) => void;
   onChangeLevel?: ((grant: AccessGrant) => void) | undefined;
+  readOnly?: boolean;
 }) {
   const { t } = useLingui();
   const [query, setQuery] = useState("");
@@ -84,10 +86,12 @@ export function AccessList({
       }
       count={grants.length}
       action={
-        <Button variant="ghost" onClick={onAdd}>
-          <PlusIcon aria-hidden />
-          <Trans>Add access</Trans>
-        </Button>
+        readOnly ? undefined : (
+          <Button variant="ghost" onClick={onAdd}>
+            <PlusIcon aria-hidden />
+            <Trans>Add access</Trans>
+          </Button>
+        )
       }
     >
       {grants.length === 0 ? (
@@ -137,27 +141,29 @@ export function AccessList({
                         <RelativeTime date={grant.grantedAt} />
                       </p>
                     </div>
-                    <ActionsMenu
-                      label={t`Access actions for ${recipientName} on ${resourceName}`}
-                    >
-                      {onChangeLevel === undefined ? null : (
+                    {readOnly ? null : (
+                      <ActionsMenu
+                        label={t`Access actions for ${recipientName} on ${resourceName}`}
+                      >
+                        {onChangeLevel === undefined ? null : (
+                          <DropdownMenuItem
+                            onClick={() => {
+                              onChangeLevel(grant);
+                            }}
+                          >
+                            <Trans>Change level</Trans>
+                          </DropdownMenuItem>
+                        )}
                         <DropdownMenuItem
+                          variant="destructive"
                           onClick={() => {
-                            onChangeLevel(grant);
+                            onRevoke(grant);
                           }}
                         >
-                          <Trans>Change level</Trans>
+                          <Trans>Revoke access</Trans>
                         </DropdownMenuItem>
-                      )}
-                      <DropdownMenuItem
-                        variant="destructive"
-                        onClick={() => {
-                          onRevoke(grant);
-                        }}
-                      >
-                        <Trans>Revoke access</Trans>
-                      </DropdownMenuItem>
-                    </ActionsMenu>
+                      </ActionsMenu>
+                    )}
                   </li>
                 );
               })}
