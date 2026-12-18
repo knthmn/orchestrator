@@ -35,7 +35,7 @@ vp run machine:build
   cp machine/Dockerfile data/machine/
   ```
 
-- Keep the Debian base and the shell tools of the repository's Dockerfile. The server runs `/bin/sh`, `chmod`, `grep`, `hostname` and `mkdir` to set up each machine, and the agents' tools need them.
+- Keep the Debian base and the shell tools of the repository's Dockerfile. The server runs `/bin/sh`, `chmod`, `grep`, `hostname` and `mkdir` to set up each machine, and `mkfs.ext4`, `resize2fs`, `mount` and `awk` for a [work disk](#work-disk), and the agents' tools need them.
 - Every file in `$DATA_DIR/machine/` is in the build context and can end up in the image. Keep credentials out of that folder.
 - The copy does not follow changes to the repository's Dockerfile. Merge them by hand.
 - Changes in `$DATA_DIR/machine/` take effect only after the next build.
@@ -45,15 +45,15 @@ vp run machine:build
 
 ## Folders
 
-| Path in the VM      | On the host                                    | Notes                                                                            |
-| ------------------- | ---------------------------------------------- | -------------------------------------------------------------------------------- |
-| `/`                 | `$DATA_DIR/machines/owners/<agent>/root.qcow2` | The agent's copy-on-write disk. The agent is root and can install software       |
-| `/work`             | `$DATA_DIR/machines/owners/<agent>/work/`      | The agent's work folder and working directory                                    |
-| `/attachments`      | `$DATA_DIR/attachments/`                       | Files users attached in the chat, read-only (see [Attachments](attachments.md))  |
-| `/docs`             | `$DATA_DIR/docs/`                              | These docs, read-only                                                            |
-| `/skills`           | `$DATA_DIR/skills/<scope id>/`                 | Skills of the agent's scope, writable (see [Skills](skills.md))                  |
-| `/opt/integrations` | `$DATA_DIR/integrations/mount/`                | Integration clients, read-only (see [Integration clients](#integration-clients)) |
-| mounts              | Folders listed in `machines.json`              | Read-only or read-write                                                          |
+| Path in the VM      | On the host                                    | Notes                                                                                           |
+| ------------------- | ---------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| `/`                 | `$DATA_DIR/machines/owners/<agent>/root.qcow2` | The agent's copy-on-write disk. The agent is root and can install software                      |
+| `/work`             | `$DATA_DIR/machines/owners/<agent>/work/`      | The agent's work folder and working directory. On a [work disk](#work-disk) for enrolled agents |
+| `/attachments`      | `$DATA_DIR/attachments/`                       | Files users attached in the chat, read-only (see [Attachments](attachments.md))                 |
+| `/docs`             | `$DATA_DIR/docs/`                              | These docs, read-only                                                                           |
+| `/skills`           | `$DATA_DIR/skills/<scope id>/`                 | Skills of the agent's scope, writable (see [Skills](skills.md))                                 |
+| `/opt/integrations` | `$DATA_DIR/integrations/mount/`                | Integration clients, read-only (see [Integration clients](#integration-clients))                |
+| mounts              | Folders listed in `machines.json`              | Read-only or read-write                                                                         |
 
 Files anywhere in the VM, including `/tmp` and `/root`, survive stops and restarts. Running processes end when the machine stops. A crash can lose recent changes outside `/work` (see Crashes below).
 
@@ -70,10 +70,22 @@ The integration command tools run pinned clients from `/opt/integrations/bin`, n
 - Only single static executables can be pinned. Put tools that need a runtime in a custom image.
 - `/opt/integrations/bin` is on the `PATH` of the command tools only, not of the agent's `bash`. A copy of a client in the image, such as `/usr/bin/gh`, stays as it is.
 
+## Work disk
+
+A host folder `/work` is 5 to 14 times slower than a disk in the VM. Agents created while `WORK_DISK_FOR_NEW_AGENTS=true` (see [Configuration](../setup/configuration.md)) keep `/work` on a disk of their own instead:
+
+- The disk is `$DATA_DIR/machines/owners/<agent>/work.img`, a sparse raw ext4 file of `workDiskSize`. It uses host space only for the files in it: deleting files in `/work` frees the space on the host. Its file system is formatted at the agent's first tool call.
+- The server writes `/work` in place, so it is not part of the saved root disk. It survives stops, crashes of the VM and the server, and a reset of the root disk.
+- Raising `workDiskSize` grows the disk and its file system at the next start. A lower size does not shrink it.
+- The host has no `work/` folder for these agents, and the server never mounts `work.img` on the host. The guest controls the ext4 data, so do not mount, `fsck` or `e2fsck` the file on the host, even read-only or on a copy. To get files out, read `/work` inside the agent's machine. If the machine cannot run, stop it, make a sparse copy with `cp --sparse=always work.img copy.img`, and mount only the copy in a disposable VM with no network, mounts or secrets besides the copy and an output folder.
+- If the disk is missing or cannot be mounted, the machine does not start and tool calls fail with the reason. The server never formats an existing disk, and never starts a saved machine on a new empty one: restore `work.img`, or reset with `/work`.
+- QEMU locks the file, so a second VM cannot open it while the machine runs.
+- The enrollment is stored per agent. Turning the setting off affects only agents created later. Existing agents and the agent the server creates first keep the host folder. There is no move between the two.
+
 ## Reset
 
 - **Reset machine**, in the agent page's action menu, stops the machine and deletes `root.qcow2` and `root.qcow2.orphaned`. The next tool call starts from the current image.
-- **Also delete /work**, off by default, deletes the work folder too. Without it, `/work` stays unchanged.
+- **Also delete /work**, off by default, deletes the work folder or the work disk too. Without it, `/work` stays unchanged.
 - Chat history and attachments stay, since they live outside the machine folder. Archived agents can be reset and stay archived. Resetting an archived agent with `/work` frees its disk space; if it is revived later, it starts with an empty `/work`.
 - Reset is refused while the agent or one of its subagents works, a tool call runs, the machine is starting or another reset runs. Try again when the agent is idle.
 - An agent that manages its scope resets machines of agents in its scope with `reset_machine` (`delete_work` for `/work`). It cannot reset its own machine.
@@ -86,6 +98,7 @@ The integration command tools run pinned clients from `/opt/integrations/bin`, n
   - If a machine's VM crashes, for example when the host runs out of memory, the server saves its disk as on a stop, and the next tool call starts the machine from it. Running processes end, and changes from up to the last 30 seconds can be lost, since the server syncs the VM's disk every 30 seconds.
   - If the server itself crashes, changes outside `/work` since the last stop are lost.
   - `/work` and mounts are host folders and keep every change.
+  - A [work disk](#work-disk) survives both crashes. Its file system replays its journal at the next start; as on the root disk, changes from up to the last 30 seconds that no program synced can be lost.
 - **One server:** only one server process at a time can run the machines of a `DATA_DIR`.
 - **Network:** the VM reaches HTTP and HTTPS on public addresses. Loopback, private and link-local addresses are blocked, so the VM cannot reach host services except those listed in `services`. Other TCP protocols, such as SSH, and UDP other than DNS do not work.
 - **Git:** the agent can clone public repositories over HTTPS. For an authorized GitHub or GitLab connection, use [`github_git`](github.md#running-gh-and-git) or [`gitlab_git`](gitlab.md#running-glab-and-git) with the checkout directory and matching HTTPS remote. Its credential helper lasts one invocation and supplies a [placeholder](integrations.md#placeholders), not the token; ordinary `bash` commands do not inherit it. A mounted checkout also works without a command grant.
@@ -103,6 +116,7 @@ Optional settings go in `$DATA_DIR/machines.json`, read at each machine start: a
   "memory": "2G",
   "cpus": 2,
   "diskSize": "16G",
+  "workDiskSize": "32G",
   "idleStopMinutes": 5,
   "allowSoftwareEmulation": false,
   "mounts": [],
@@ -111,6 +125,7 @@ Optional settings go in `$DATA_DIR/machines.json`, read at each machine start: a
 ```
 
 - Each running machine uses up to `memory` of the host's memory, and gives back what its processes free.
+- `workDiskSize` is the size of [work disks](#work-disk). Host folders ignore it.
 - `allowSoftwareEmulation: true` runs without hardware acceleration, about ten times slower.
 - An invalid file, such as one with unknown keys or a missing host folder, stops machines from starting. Tool calls then fail with the reason. Running machines keep running.
 

@@ -16,6 +16,7 @@ import type {
 } from "./driver.ts";
 import { configureGondolinState } from "./gondolinState.ts";
 import { machineArch } from "./images.ts";
+import { WORK_DISK_SERIAL } from "./Machine.ts";
 import { createOverlayProvider } from "./overlayProvider.ts";
 import type { MachinePaths } from "./paths.ts";
 
@@ -46,7 +47,13 @@ export function createGondolinDriver(paths: MachinePaths): MachineDriver {
       const options = {
         sandbox: {
           imagePath: source.imageDir,
-          qemuPath,
+          qemuPath:
+            settings.workDisk === undefined
+              ? qemuPath
+              : writeQemuWrapper(
+                  settings.workDisk.binDir,
+                  settings.workDisk.path,
+                ),
           mitmCertDir: paths.gondolin.certs,
           ...(settings.accel === undefined ? {} : { accel: settings.accel }),
         },
@@ -141,23 +148,36 @@ function wrapVm(vm: Vm): MachineVm {
   };
 }
 
-function writeQemuWrapper(binDir: string): string {
+export function qemuWrapperScript(qemu: string, workDisk?: string): string {
+  const disk =
+    workDisk === undefined
+      ? []
+      : [
+          `my $drive = 'file=${perlQuoted(workDisk.replaceAll(",", ",,"))},format=raw,if=none,id=work,cache=writeback,discard=unmap';`,
+          'my $device = (grep { /^microvm(?:,|$)/ } @ARGV) ? "virtio-blk-device" : "virtio-blk-pci";',
+          `push @ARGV, "-drive", $drive, "-device", "$device,drive=work,serial=${WORK_DISK_SERIAL}";`,
+        ];
+  return [
+    "#!/usr/bin/perl",
+    "use POSIX ();",
+    "POSIX::setsid();",
+    ...disk,
+    `exec { "${qemu}" } "${qemu}", @ARGV or die "${qemu}: $!\n";`,
+    "",
+  ].join("\n");
+}
+
+function perlQuoted(text: string): string {
+  return text.replaceAll("\\", "\\\\").replaceAll("'", "\\'");
+}
+
+function writeQemuWrapper(binDir: string, workDisk?: string): string {
   const qemu =
     machineArch() === "arm64" ? "qemu-system-aarch64" : "qemu-system-x86_64";
   const path = join(binDir, qemu);
   const temporary = `${path}.${String(process.pid)}`;
   mkdirSync(binDir, { recursive: true });
-  writeFileSync(
-    temporary,
-    [
-      "#!/usr/bin/perl",
-      "use POSIX ();",
-      "POSIX::setsid();",
-      `exec { "${qemu}" } "${qemu}", @ARGV or die "${qemu}: $!\n";`,
-      "",
-    ].join("\n"),
-    { mode: 0o755 },
-  );
+  writeFileSync(temporary, qemuWrapperScript(qemu, workDisk), { mode: 0o755 });
   renameSync(temporary, path);
   return path;
 }

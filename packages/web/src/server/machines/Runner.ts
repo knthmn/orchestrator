@@ -5,6 +5,8 @@ import type { PlaceholderRegistry } from "./placeholders.ts";
 
 export const AGENT_WORK_PATH = "/work";
 
+export type Workspace = "host" | "disk";
+
 export type DirectMount = {
   hostPath: string;
   readOnly?: boolean;
