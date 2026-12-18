@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { cn } from "cn";
 import { TriangleAlertIcon } from "lucide-react";
+import { type PointerEvent, useState } from "react";
 
 import { useQuotaWindowLabel } from "@/components/monitoring/quotaWindowLabel";
 import {
@@ -110,7 +111,11 @@ function PlanRows({ plan, now }: { plan: PlanDto; now: number }) {
   return (
     <div role="rowgroup" className="border-b py-3">
       <div role="row" className="mb-1.5 flex flex-wrap items-baseline gap-x-3">
-        <span role="rowheader" className="font-medium">
+        <span
+          role="rowheader"
+          title={plan.name}
+          className="max-w-full truncate font-medium"
+        >
           {plan.name}
         </span>
         {verdict === null ? null : (
@@ -185,7 +190,7 @@ function WindowRow({
 }
 
 const HEIGHT = 40;
-const LABEL_GAP = 12;
+const LABEL_GAP = 13;
 
 function CurrentWindow({
   window,
@@ -198,6 +203,7 @@ function CurrentWindow({
 }) {
   const { t, i18n } = useLingui();
   const percent = usePercent();
+  const [hover, setHover] = useState<number | null>(null);
   const current = window.current;
   const forecast = planForecast(current, now);
   if (current === null || forecast.state === "idle")
@@ -263,6 +269,36 @@ function CurrentWindow({
       ? { month: "short", day: "numeric" }
       : { hour: "numeric", minute: "2-digit" },
   );
+  const dayTime = new Intl.DateTimeFormat(i18n.locale, {
+    weekday: "short",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+  const readout = (fraction: number) => {
+    const at = current.start + fraction * span;
+    if (last !== undefined && at > last.at) {
+      if (end === null || at > end.at) return null;
+      const share = (at - last.at) / Math.max(1, end.at - last.at);
+      const used = last.used + share * (end.used - last.used);
+      const when = dayTime.format(at);
+      const value = percent(used);
+      return { at, used, text: t`Forecast ${when}: ${value}` };
+    }
+    const reading = current.readings.findLast((r) => r.at <= at);
+    if (reading === undefined) return null;
+    const when = dayTime.format(reading.at);
+    const value = percent(reading.used);
+    return {
+      at: reading.at,
+      used: reading.used,
+      text: t`Used ${when}: ${value}`,
+    };
+  };
+  const point = hover === null ? null : readout(hover);
+  const pointAt = (event: PointerEvent<HTMLElement>) => {
+    const box = event.currentTarget.getBoundingClientRect();
+    setHover(Math.min(1, Math.max(0, (event.clientX - box.left) / box.width)));
+  };
   const usedText = percent(forecast.used);
   const passedText = percent(forecast.elapsed);
   const summary =
@@ -274,52 +310,90 @@ function CurrentWindow({
   return (
     <figure aria-label={summary} className="block w-full">
       <span className="flex w-full items-stretch gap-1.5">
-        <svg
-          aria-hidden
-          viewBox="0 0 100 100"
-          preserveAspectRatio="none"
-          className="block w-full overflow-visible border-b"
-          style={{ height: HEIGHT }}
+        <span
+          className="relative block w-full touch-none"
+          onPointerMove={pointAt}
+          onPointerDown={pointAt}
+          onPointerLeave={(event) => {
+            if (event.pointerType === "mouse") setHover(null);
+          }}
         >
-          <rect
-            x="0"
-            y="0"
-            width={forecast.elapsed * 100}
-            height="100"
-            fill="var(--muted)"
-          />
-          <line
-            x1="0"
-            x2="100"
-            y1="0"
-            y2="0"
-            stroke="var(--border)"
-            vectorEffect="non-scaling-stroke"
-          />
-          {last !== undefined && end !== null ? (
+          <svg
+            aria-hidden
+            viewBox="0 0 100 100"
+            preserveAspectRatio="none"
+            className="block w-full overflow-visible border-b"
+            style={{ height: HEIGHT }}
+          >
+            <rect
+              x="0"
+              y="0"
+              width={forecast.elapsed * 100}
+              height="100"
+              fill="var(--muted)"
+            />
             <line
-              x1={x(last.at)}
-              y1={yPct(last.used)}
-              x2={x(end.at)}
-              y2={yPct(end.used)}
-              stroke={over ? "var(--attention)" : "var(--muted-foreground)"}
-              strokeDasharray="3 3"
+              x1="0"
+              x2="100"
+              y1="0"
+              y2="0"
+              stroke="var(--border)"
+              vectorEffect="non-scaling-stroke"
+            />
+            {last !== undefined && end !== null ? (
+              <line
+                x1={x(last.at)}
+                y1={yPct(last.used)}
+                x2={x(end.at)}
+                y2={yPct(end.used)}
+                stroke={over ? "var(--attention)" : "var(--muted-foreground)"}
+                strokeDasharray="3 3"
+                strokeWidth="1.5"
+                vectorEffect="non-scaling-stroke"
+              />
+            ) : null}
+            <path
+              d={path}
+              fill="none"
+              stroke={
+                forecast.state === "ranOut"
+                  ? "var(--failed)"
+                  : "var(--foreground)"
+              }
               strokeWidth="1.5"
               vectorEffect="non-scaling-stroke"
             />
-          ) : null}
-          <path
-            d={path}
-            fill="none"
-            stroke={
-              forecast.state === "ranOut"
-                ? "var(--failed)"
-                : "var(--foreground)"
-            }
-            strokeWidth="1.5"
-            vectorEffect="non-scaling-stroke"
-          />
-        </svg>
+            {point === null ? null : (
+              <line
+                x1={x(point.at)}
+                x2={x(point.at)}
+                y1="0"
+                y2="100"
+                stroke="var(--muted-foreground)"
+                vectorEffect="non-scaling-stroke"
+              />
+            )}
+          </svg>
+          {point === null ? null : (
+            <span
+              aria-hidden
+              className="pointer-events-none absolute size-2 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-background bg-foreground"
+              style={{
+                left: `${String(x(point.at))}%`,
+                top: `${String(yPct(point.used))}%`,
+              }}
+            />
+          )}
+          {point === null ? null : (
+            <span
+              aria-hidden
+              className="pointer-events-none absolute bottom-full z-10 mb-1 -translate-x-1/2 rounded-md border bg-popover px-2 py-1 text-xs whitespace-nowrap tabular-nums shadow-md"
+              style={{ left: `${String(x(point.at))}%` }}
+            >
+              {point.text}
+            </span>
+          )}
+        </span>
         <span
           aria-hidden
           className="relative w-20 shrink-0 text-[11px] leading-3 tabular-nums"
@@ -403,6 +477,9 @@ function PastWindows({
   }
   const typicalText = percent(typical);
   const highestText = percent(highest);
+  const same = typicalText === highestText;
+  const firstStart = Math.min(...past.map((p) => p.start));
+  const firstLeft = `${String(Math.max(0, ((firstStart - from) / (to - from)) * 100))}%`;
   const describe = (p: PlanWindowDto["past"][number]) => {
     const used = percent(p.used);
     const start = weekly ? day.format(p.start) : dayTime.format(p.start);
@@ -452,13 +529,13 @@ function PastWindows({
           ))}
           <span
             aria-hidden
-            className="pointer-events-none absolute inset-x-0 border-t border-dashed border-foreground"
-            style={{ top: y(typical) }}
+            className="pointer-events-none absolute right-0 border-t border-dashed border-foreground"
+            style={{ top: y(typical), left: firstLeft }}
           />
           <span
             aria-hidden
-            className="pointer-events-none absolute inset-x-0 border-t border-foreground/50"
-            style={{ top: y(highest) }}
+            className="pointer-events-none absolute right-0 border-t border-foreground/50"
+            style={{ top: y(highest), left: firstLeft }}
           />
         </span>
         <span
@@ -466,15 +543,17 @@ function PastWindows({
           className="relative w-20 shrink-0 text-[11px] leading-3 text-muted-foreground tabular-nums"
           style={{ height: HEIGHT }}
         >
-          <span
-            className="absolute left-0 -translate-y-1/2 whitespace-nowrap"
-            style={{ top: highestY }}
-          >
-            <Trans>highest {highestText}</Trans>
-          </span>
+          {same ? null : (
+            <span
+              className="absolute left-0 -translate-y-1/2 whitespace-nowrap"
+              style={{ top: highestY }}
+            >
+              <Trans>highest {highestText}</Trans>
+            </span>
+          )}
           <span
             className="absolute left-0 -translate-y-1/2 whitespace-nowrap text-foreground"
-            style={{ top: typicalY }}
+            style={{ top: same ? y(typical) : typicalY }}
           >
             <Trans>typical {typicalText}</Trans>
           </span>
