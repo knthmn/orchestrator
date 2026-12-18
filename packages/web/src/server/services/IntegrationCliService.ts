@@ -57,6 +57,10 @@ const DIGEST_SUFFIX = ".sha256";
 
 type Failure = { message: string; at: number };
 
+declare global {
+  var integrationCliMounts: Set<string> | undefined;
+}
+
 function integrationClis(kinds: Cradle["integrationKinds"]): IntegrationCli[] {
   const byName = new Map<string, IntegrationCli>();
   for (const kind of kinds) {
@@ -86,6 +90,7 @@ export class IntegrationCliService implements IntegrationClis {
   readonly #published = new Set<string>();
   readonly #downloads = new Map<string, Promise<Result<void, string>>>();
   readonly #failures = new Map<string, Failure>();
+  readonly #coldStart: boolean;
   #publishing: Promise<void> = Promise.resolve();
   #started: Promise<void> | undefined;
 
@@ -102,7 +107,11 @@ export class IntegrationCliService implements IntegrationClis {
       options.fetch ??
       ((url, init) => publicFetch(url, { signal: init.signal }));
     this.#now = options.now ?? Date.now;
-    rmSync(this.mountDir, { recursive: true, force: true });
+    globalThis.integrationCliMounts ??= new Set();
+    this.#coldStart = !globalThis.integrationCliMounts.has(this.mountDir);
+    globalThis.integrationCliMounts.add(this.mountDir);
+    if (this.#coldStart)
+      rmSync(this.mountDir, { recursive: true, force: true });
     mkdirSync(this.mountDir, { recursive: true });
     deps.runner.setSharedMount(INTEGRATIONS_GUEST_PATH, {
       hostPath: this.mountDir,
@@ -124,7 +133,7 @@ export class IntegrationCliService implements IntegrationClis {
     for (const cli of this.#clis) {
       if (await this.#storedIntact(cli)) this.#stored.add(cli.name);
     }
-    await this.#publish(true);
+    await this.#publish(this.#coldStart);
     for (const cli of this.#clis) {
       if (!this.#stored.has(cli.name)) void this.#download(cli);
     }

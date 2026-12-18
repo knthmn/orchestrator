@@ -106,6 +106,7 @@ describe("IntegrationCliService", () => {
   });
 
   afterEach(() => {
+    globalThis.integrationCliMounts = undefined;
     rmSync(dataDir, { recursive: true, force: true });
   });
 
@@ -285,6 +286,7 @@ describe("IntegrationCliService", () => {
     expect(readdirSync(join(dataDir, "integrations", "store", "x64"))).toEqual([
       second.cli.builds.x64.sha256,
     ]);
+    globalThis.integrationCliMounts = undefined;
     await service([second.cli]).start();
     expect(
       readdirSync(join(dataDir, "integrations", "mount", "generations")),
@@ -315,6 +317,7 @@ describe("IntegrationCliService", () => {
     writeFileSync(stored, fakeElf("x64", { marker: "evil" }));
     served.clear();
 
+    globalThis.integrationCliMounts = undefined;
     const second = service([cli]);
     await second.start();
 
@@ -377,6 +380,7 @@ describe("IntegrationCliService", () => {
     expect(readdirSync(root).length).toBeGreaterThanOrEqual(2);
     expect(readdirSync(mounted("")).toSorted()).toEqual(["one", "two"]);
 
+    globalThis.integrationCliMounts = undefined;
     await service([one.cli, two.cli]).start();
     expect(readdirSync(root)).toHaveLength(1);
     expect(readdirSync(mounted("")).toSorted()).toEqual(["one", "two"]);
@@ -392,6 +396,7 @@ describe("IntegrationCliService", () => {
     await first.start();
     await first.ready("tool");
 
+    globalThis.integrationCliMounts = undefined;
     const second = service([cli]);
 
     expect(readdirSync(join(dataDir, "integrations", "mount"))).toEqual([]);
@@ -430,11 +435,13 @@ describe("IntegrationCliService", () => {
     );
     chmodSync(stored, 0o644);
 
+    globalThis.integrationCliMounts = undefined;
     const second = service([pin("a/tool")]);
     await second.start();
     expect(statSync(mounted("tool")).mode & 0o777).toBe(0o755);
     expect(requests).toHaveLength(1);
 
+    globalThis.integrationCliMounts = undefined;
     const third = service([pin("b/tool")]);
     await third.start();
     expect((await third.ready("tool")).isOk()).toBe(true);
@@ -471,6 +478,25 @@ describe("IntegrationCliService", () => {
     time += 61_000;
     expect((await clis.ready("tool")).isOk()).toBe(true);
     expect(requests).toHaveLength(fetched);
+    expect(existsSync(mounted("tool"))).toBe(true);
+  });
+
+  it("keeps the live set mounted when the server reloads in the same process", async () => {
+    const { cli, archives } = archiveCli("tool", {
+      x64: fakeElf("x64"),
+      arm64: fakeElf("arm64"),
+    });
+    served.set(cli.builds.x64.url, archives.x64);
+    const first = service([cli]);
+    await first.start();
+    await first.ready("tool");
+    const live = realpathSync(mounted(""));
+
+    const reloaded = service([cli]);
+
+    expect(existsSync(join(live, "tool"))).toBe(true);
+    await reloaded.start();
+    expect(existsSync(join(live, "tool"))).toBe(true);
     expect(existsSync(mounted("tool"))).toBe(true);
   });
 
