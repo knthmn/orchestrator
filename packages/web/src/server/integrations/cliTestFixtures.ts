@@ -27,12 +27,16 @@ export function fakeElf(
   elf[6] = 1;
   elf.writeUInt16LE(kind === "static" ? 2 : 3, 16);
   elf.writeUInt16LE(MACHINES[arch], 18);
-  elf.writeBigUInt64LE(0x401000n, 24);
+  elf.writeBigUInt64LE(0x400040n, 24);
   elf.writeBigUInt64LE(BigInt(headerSize), 32);
   elf.writeUInt16LE(headerSize, 52);
   elf.writeUInt16LE(entrySize, 54);
   elf.writeUInt16LE(count, 56);
   elf.writeUInt32LE(1, headerSize);
+  elf.writeUInt32LE(5, headerSize + 4);
+  elf.writeBigUInt64LE(0x400000n, headerSize + 16);
+  elf.writeBigUInt64LE(BigInt(elf.length), headerSize + 32);
+  elf.writeBigUInt64LE(BigInt(elf.length), headerSize + 40);
   const second = headerSize + entrySize;
   elf.writeUInt32LE(kind === "interpreter" ? 3 : 2, second);
   elf.writeBigUInt64LE(BigInt(dynamicOffset), second + 8);

@@ -77,6 +77,15 @@ describe("integration client archives", () => {
         checkStaticElf(fakeElf("x64", { kind }), "x64")._unsafeUnwrapErr(),
       ).toBe("it is not statically linked");
     }
+    const truncated = fakeElf("x64").subarray(0, 64 + 56 * 2);
+    expect(checkStaticElf(truncated, "x64")._unsafeUnwrapErr()).toBe(
+      "its program headers are invalid",
+    );
+    const outside = fakeElf("x64");
+    outside.writeBigUInt64LE(0x900000n, 24);
+    expect(checkStaticElf(outside, "x64")._unsafeUnwrapErr()).toBe(
+      "its program headers are invalid",
+    );
     const headerless = fakeElf("x64");
     headerless.writeUInt16LE(0, 56);
     expect(checkStaticElf(headerless, "x64")._unsafeUnwrapErr()).toBe(

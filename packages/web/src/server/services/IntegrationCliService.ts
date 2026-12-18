@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, rmSync } from "node:fs";
 import {
   chmod,
   copyFile,
@@ -102,6 +102,7 @@ export class IntegrationCliService implements IntegrationClis {
       options.fetch ??
       ((url, init) => publicFetch(url, { signal: init.signal }));
     this.#now = options.now ?? Date.now;
+    rmSync(this.mountDir, { recursive: true, force: true });
     mkdirSync(this.mountDir, { recursive: true });
     deps.runner.setSharedMount(INTEGRATIONS_GUEST_PATH, {
       hostPath: this.mountDir,
@@ -167,17 +168,23 @@ export class IntegrationCliService implements IntegrationClis {
       const path = this.#storePath(cli);
       const stats = await lstat(path);
       if (!stats.isFile()) return false;
-      const expected = (
-        await readFile(`${path}${DIGEST_SUFFIX}`, "utf8")
-      ).trim();
+      const recorded = await readFile(`${path}${DIGEST_SUFFIX}`, "utf8");
       const binary = await readFile(path);
-      return (
-        digestOf(binary) === expected &&
-        checkStaticElf(binary, this.#arch).isOk()
-      );
+      if (
+        recorded !== this.#record(cli, digestOf(binary)) ||
+        checkStaticElf(binary, this.#arch).isErr()
+      ) {
+        return false;
+      }
+      await chmod(path, 0o755);
+      return true;
     } catch {
       return false;
     }
+  }
+
+  #record(cli: IntegrationCli, digest: string): string {
+    return `${digest} ${this.#build(cli).member ?? ""}\n`;
   }
 
   #download(cli: IntegrationCli): Promise<Result<void, string>> {
@@ -248,9 +255,11 @@ export class IntegrationCliService implements IntegrationClis {
     try {
       await writeFile(partial, binary.value, { mode: 0o755 });
       await chmod(partial, 0o755);
-      await writeFile(partialDigest, `${digestOf(binary.value)}\n`, {
-        mode: 0o644,
-      });
+      await writeFile(
+        partialDigest,
+        this.#record(cli, digestOf(binary.value)),
+        { mode: 0o644 },
+      );
       await rename(partialDigest, `${target}${DIGEST_SUFFIX}`);
       await rename(partial, target);
     } finally {
