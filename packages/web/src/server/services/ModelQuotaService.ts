@@ -24,7 +24,7 @@ import {
 } from "@/server/database/models.schema";
 import { claudeCodeQuota } from "@/server/models/claudeCodeQuota";
 import { quotaDto } from "@/server/models/quotaDto";
-import { recordQuota } from "@/server/models/quotaHistory";
+import { accountKey, recordQuota } from "@/server/models/quotaHistory";
 import { API_ID } from "@/server/vendor/pi-claude-code/model-catalog";
 
 const QUOTA_MAX_AGE_MS = 60_000;
@@ -262,10 +262,6 @@ function codexSnapshot(
       return unknown;
     }),
   };
-}
-
-function accountKey(id: string, generation: string | null | undefined): string {
-  return generation == null ? id : `${id}:${generation}`;
 }
 
 function cacheKey(account: string) {

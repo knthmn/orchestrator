@@ -1,4 +1,4 @@
-import { inArray } from "drizzle-orm";
+import { eq, inArray, sql } from "drizzle-orm";
 import { err, ok, type Result } from "neverthrow";
 
 import type { ModelConnectionId } from "@/definitions/modelConnection.defn";
@@ -16,7 +16,10 @@ import type {
 } from "@/definitions/monitoring.defn";
 import type { Cradle } from "@/server/cradle";
 import { agentTable } from "@/server/database/agent.schema";
-import { modelConnectionTable } from "@/server/database/models.schema";
+import {
+  modelConnectionTable,
+  modelQuotaTable,
+} from "@/server/database/models.schema";
 import { scopeTable } from "@/server/database/scope.schema";
 import { bucketStart, TIERS } from "@/server/metrics/buckets";
 import {
@@ -29,6 +32,7 @@ import {
   sortPlans,
   windowDuration,
 } from "@/server/models/planWindows";
+import { accountKey } from "@/server/models/quotaHistory";
 import type { MetricsPoint } from "@/server/services/MetricsService";
 
 export type MonitoringError = {
@@ -92,26 +96,25 @@ export class MonitoringService {
       .filter((group) => group.points.some((p) => p.value !== null))
       .flatMap((group) => (group.labelValue ? [group.labelValue] : []));
     if (connections.length === 0) return { now, plans: [] };
-    const names = new Map(
-      (
-        await this.deps.database
-          .select({
-            id: modelConnectionTable.id,
-            name: modelConnectionTable.name,
-          })
-          .from(modelConnectionTable)
-          .where(
-            inArray(
-              modelConnectionTable.id,
-              connections as ModelConnectionId[],
-            ),
-          )
-      ).map((row) => [row.id as string, row.name]),
-    );
+    const rows = await this.deps.database
+      .select({
+        id: modelConnectionTable.id,
+        name: modelConnectionTable.name,
+        generation: sql<string | null>`${modelQuotaTable.entry}->>'generation'`,
+      })
+      .from(modelConnectionTable)
+      .leftJoin(
+        modelQuotaTable,
+        eq(modelQuotaTable.connectionId, modelConnectionTable.id),
+      )
+      .where(
+        inArray(modelConnectionTable.id, connections as ModelConnectionId[]),
+      );
+    const names = new Map(rows.map((row) => [row.id as string, row]));
     const plans = await Promise.all(
       connections.flatMap((connection) => {
-        const name = names.get(connection);
-        if (name === undefined) return [];
+        const row = names.get(connection);
+        if (row === undefined) return [];
         return [
           Promise.all(
             spans.map(([span, step]) =>
@@ -127,11 +130,17 @@ export class MonitoringService {
                 ]);
             return {
               connectionId: connection,
-              name,
+              name: row.name,
               windows: [...points].flatMap(([id, list]) => {
                 const duration = windowDuration(id);
                 if (duration === null) return [];
-                const window = planWindow(id, duration, list, now);
+                const window = planWindow(
+                  id,
+                  duration,
+                  list,
+                  now,
+                  accountKey(connection, row.generation),
+                );
                 return window.current === null && window.past.length === 0
                   ? []
                   : [window];

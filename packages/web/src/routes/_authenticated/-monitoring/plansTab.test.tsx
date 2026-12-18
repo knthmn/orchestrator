@@ -73,9 +73,10 @@ describe("Plans tab", () => {
                 reset: now + 2 * DAY,
                 used: 0.9,
                 at: now - 60_000,
-                earlier: null,
+                earlier: { at: now - HOUR - 60_000, used: 0.8 },
                 readings: [
                   { at: now - 3 * DAY, used: 0.4 },
+                  { at: now - HOUR - 60_000, used: 0.8 },
                   { at: now - 60_000, used: 0.9 },
                 ],
               },
@@ -110,7 +111,12 @@ describe("Plans tab", () => {
     const [, weekly, short] = within(group).getAllByRole("row");
     expect(
       within(weekly as HTMLElement).getByRole("figure", {
-        name: /^Weekly: 90% used, 71% of the window passed, runs out in/,
+        name: /^Weekly: 90% used, 71% of the window passed, runs out in .+, faster in the last hour$/,
+      }),
+    ).toBeVisible();
+    expect(
+      within(weekly as HTMLElement).getByRole("button", {
+        name: /Faster in the last hour/,
       }),
     ).toBeVisible();
     expect(

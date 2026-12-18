@@ -8,6 +8,13 @@ import { isoTime } from "./quotaDto";
 
 const eventIds = new WeakMap<QuotaObservation, string>();
 
+export function accountKey(
+  id: string,
+  generation: string | null | undefined,
+): string {
+  return generation == null ? id : `${id}:${generation}`;
+}
+
 export function recordQuota(
   metrics: MetricsService,
   connection: string,

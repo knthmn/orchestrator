@@ -4,12 +4,6 @@ import { Link } from "@tanstack/react-router";
 import { cn } from "cn";
 import { TriangleAlertIcon } from "lucide-react";
 
-import {
-  median,
-  planForecast,
-  planVerdict,
-} from "@/components/monitoring/planForecast";
-import { PlanFaster, usePercent } from "@/components/monitoring/PlanQuota";
 import { useQuotaWindowLabel } from "@/components/monitoring/quotaWindowLabel";
 import {
   EmptyState,
@@ -31,6 +25,9 @@ import {
   type PlanWindowDto,
 } from "@/definitions/monitoring.defn";
 import { orpc } from "@/lib/orpc";
+
+import { median, planForecast, planVerdict } from "./planForecast";
+import { PlanFaster, usePercent } from "./PlanQuota";
 
 const SHORT_PAST_MS = PLAN_SHORT_PAST_DAYS * 86_400_000;
 const COLUMNS =
@@ -211,7 +208,8 @@ function CurrentWindow({
     );
   const weekly = isWeeklyWindow(window.durationMs);
   const span = current.reset - current.start;
-  const x = (at: number) => ((at - current.start) / span) * 100;
+  const x = (at: number) =>
+    Math.min(100, Math.max(0, ((at - current.start) / span) * 100));
   const yPct = (used: number) => (1 - Math.min(1, used)) * 100;
   const path = current.readings
     .map((r, i) =>
@@ -267,11 +265,14 @@ function CurrentWindow({
   );
   const usedText = percent(forecast.used);
   const passedText = percent(forecast.elapsed);
+  const summary =
+    label === null
+      ? t`${name}: ${usedText} used, ${passedText} of the window passed`
+      : forecast.faster
+        ? t`${name}: ${usedText} used, ${passedText} of the window passed, ${label}, faster in the last hour`
+        : t`${name}: ${usedText} used, ${passedText} of the window passed, ${label}`;
   return (
-    <figure
-      aria-label={`${t`${name}: ${usedText} used, ${passedText} of the window passed`}${label === null ? "" : `, ${label}`}`}
-      className="block w-full"
-    >
+    <figure aria-label={summary} className="block w-full">
       <span className="flex w-full items-stretch gap-1.5">
         <svg
           aria-hidden
@@ -341,13 +342,10 @@ function CurrentWindow({
           )}
         </span>
       </span>
-      <span
-        aria-hidden
-        className="mt-0.5 flex items-center justify-between pr-[5.375rem] text-[11px] leading-4 text-muted-foreground tabular-nums"
-      >
-        <span>{stamp.format(current.start)}</span>
+      <span className="mt-0.5 flex items-center justify-between pr-[5.375rem] text-[11px] leading-4 text-muted-foreground tabular-nums">
+        <span aria-hidden>{stamp.format(current.start)}</span>
         <PlanFaster forecast={forecast} />
-        <span>{stamp.format(current.reset)}</span>
+        <span aria-hidden>{stamp.format(current.reset)}</span>
       </span>
     </figure>
   );
@@ -369,8 +367,8 @@ function PastWindows({
   const from = weekly
     ? to - PLAN_WEEKLY_PAST * window.durationMs
     : now - SHORT_PAST_MS;
-  const shown = window.past.filter((p) => p.reset > from);
-  if (shown.length === 0)
+  const past = window.past;
+  if (past.length === 0)
     return (
       <span className="text-xs text-muted-foreground">
         <Trans>No past windows yet</Trans>
@@ -391,11 +389,11 @@ function PastWindows({
     hour: "numeric",
     minute: "2-digit",
   });
-  const finals = shown.map((p) => p.used);
+  const finals = past.map((p) => p.used);
   const typical = median(finals) ?? 0;
   const highest = Math.max(...finals);
-  const ranOut = shown.filter((p) => p.ranOutAt !== null).length;
-  const count = shown.length;
+  const ranOut = past.filter((p) => p.ranOutAt !== null).length;
+  const count = past.length;
   const y = (value: number) => HEIGHT - Math.min(1, value) * HEIGHT;
   let typicalY = y(typical);
   let highestY = y(highest);
@@ -423,7 +421,7 @@ function PastWindows({
           className="relative flex w-full items-end gap-px overflow-hidden border-b"
           style={{ height: HEIGHT }}
         >
-          {shown.map((p) => (
+          {past.map((p) => (
             <Tooltip key={p.reset}>
               <TooltipTrigger
                 render={<span />}
