@@ -40,6 +40,7 @@ import { Redactor } from "@/server/secrets/Redactor";
 
 import {
   grantHistory,
+  lockGrantRecipient,
   logGrant,
   mayGrant,
   recipientRef,
@@ -325,18 +326,21 @@ export class SecretService {
           : target.kind === "agent"
             ? eq(secretGrantTable.agentId, target.id)
             : eq(secretGrantTable.scopeId, target.id);
+      const where = and(eq(secretGrantTable.secretId, secretId), match);
+      const [peek] = await tx
+        .select({
+          agentId: secretGrantTable.agentId,
+          scopeId: secretGrantTable.scopeId,
+        })
+        .from(secretGrantTable)
+        .where(where);
+      const ref = await lockGrantRecipient(tx, peek);
       const [removed] = await tx
         .delete(secretGrantTable)
-        .where(and(eq(secretGrantTable.secretId, secretId), match))
+        .where(where)
         .returning();
       if (removed === undefined)
         return err({ type: "GRANT_NOT_FOUND" } as const);
-      const ref = await recipientRef(
-        tx,
-        removed.agentId === null
-          ? { kind: "scope", id: removed.scopeId ?? "" }
-          : { kind: "agent", id: removed.agentId },
-      );
       if (ref !== undefined) {
         await logGrant(tx, {
           resourceKind: "secret",
@@ -378,6 +382,54 @@ export class SecretService {
       })
       .where(eq(secretTable.id, id));
     return this.get(id);
+  }
+
+  async writeSigningSecret(
+    tx: Transaction,
+    plan: {
+      id: string;
+      key: string;
+      value?: string | undefined;
+      create?: {
+        description: string;
+        declarer?: ScopeActor & { kind: "agent" };
+      };
+    },
+  ): Promise<void> {
+    if (plan.create !== undefined) {
+      const declarer = plan.create.declarer;
+      await tx.insert(secretTable).values({
+        id: plan.id,
+        key: plan.key,
+        description: plan.create.description,
+        declaredByAgentId: declarer?.id ?? null,
+      });
+      if (declarer !== undefined) {
+        await tx.insert(secretGrantTable).values({
+          secretId: plan.id,
+          agentId: declarer.id,
+          grantedBy: declarer,
+        });
+        await logGrant(tx, {
+          resourceKind: "secret",
+          resourceId: plan.id,
+          resourceName: plan.key,
+          recipient: { kind: "agent", id: declarer.id, name: declarer.name },
+          change: "granted",
+          actor: declarer,
+        });
+      }
+    }
+    if (plan.value === undefined) return;
+    this.redactor.add(plan.key, plan.value);
+    await tx
+      .update(secretTable)
+      .set({
+        value: this.deps.secretCipher.encrypt(plan.value, plan.id),
+        valueSetAt: new Date(),
+        updatedAt: new Date(),
+      })
+      .where(eq(secretTable.id, plan.id));
   }
 
   async setDeclaredValue(input: {

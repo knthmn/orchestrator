@@ -19,6 +19,11 @@ import {
 import { err, ok, type Result } from "neverthrow";
 
 import { normalizeAgentRef } from "@/definitions/agent.defn";
+import type { ScopeActor } from "@/definitions/scope.defn";
+import {
+  SECRET_VALUE_MAX_LENGTH,
+  SECRET_VALUE_MIN_LENGTH,
+} from "@/definitions/secret.defn";
 import {
   type SigningSecretChoice,
   type TriggerCreator,
@@ -278,11 +283,17 @@ export class TriggerService {
           });
         }
         await setTargets(tx, id, input.targetIds);
+        if (signing.value !== undefined)
+          await this.deps.secrets.writeSigningSecret(tx, signing.value);
         await setGrants(tx, id, secretIds);
       });
     } catch (error) {
       if (error instanceof SecretGrantChanged)
         return err({ type: "SECRET_NOT_FOUND", data: { key: error.key } });
+      if (uniqueViolation(error) === "secret_key_index") {
+        const key = signing.value?.key ?? "";
+        return err({ type: "SECRET_KEY_TAKEN", data: { key } });
+      }
       if (uniqueViolation(error) === "trigger_name_live_index") {
         return err({ type: "NAME_TAKEN" });
       }
@@ -405,6 +416,8 @@ export class TriggerService {
         if (changes.targetIds !== undefined) {
           await setTargets(tx, id, changes.targetIds);
         }
+        if (signing.value !== undefined)
+          await this.deps.secrets.writeSigningSecret(tx, signing.value);
         if (grantsChanged) {
           await setGrants(tx, id, secretIds, keptKeys);
         }
@@ -412,6 +425,10 @@ export class TriggerService {
     } catch (error) {
       if (error instanceof SecretGrantChanged)
         return err({ type: "SECRET_NOT_FOUND", data: { key: error.key } });
+      if (uniqueViolation(error) === "secret_key_index") {
+        const key = signing.value?.key ?? "";
+        return err({ type: "SECRET_KEY_TAKEN", data: { key } });
+      }
       if (uniqueViolation(error) === "trigger_name_live_index") {
         return err({ type: "NAME_TAKEN" });
       }
@@ -1341,7 +1358,7 @@ export class TriggerService {
     choice: SigningSecretChoice | undefined,
     actor: TriggerCreator,
     boundId: string | undefined,
-  ): Promise<Result<SigningSecret | undefined, TriggerError>> {
+  ): Promise<Result<SigningPlan | undefined, TriggerError>> {
     if (choice === undefined || choice.type === "none") return ok(undefined);
     const { secrets } = this.deps;
     if (choice.type === "existing") {
@@ -1356,48 +1373,37 @@ export class TriggerService {
         ? ok({ id: found.value.id, key: choice.key })
         : err({ type: "SECRET_NOT_GRANTED", data: { key: choice.key } });
     }
-    const key = choice.key ?? `webhook-${name}`;
-    const existing = await secrets.find(key);
-    let id: string;
-    if (existing.isOk()) {
-      if (existing.value.id !== boundId)
-        return err({ type: "SECRET_KEY_TAKEN", data: { key } });
-      if (actor.type === "agent" && choice.type !== "user") {
-        const [row] = await this.deps.database
-          .select({ declaredBy: secretTable.declaredByAgentId })
-          .from(secretTable)
-          .where(eq(secretTable.id, existing.value.id));
-        if (row?.declaredBy !== actor.agentId)
-          return err({ type: "SECRET_KEY_TAKEN", data: { key } });
-      }
-      id = existing.value.id;
-    } else {
-      const created = await this.#createSigningSecret(name, key, actor);
-      if (created.isErr()) return err(created.error);
-      id = created.value;
-    }
-    if (choice.type === "user") return ok({ id, key });
     const value =
       choice.type === "generate"
         ? randomBytes(32).toString("base64url")
-        : choice.value;
-    const set = await secrets.setValue(id, value);
-    return set.isOk() ? ok({ id, key }) : err({ type: "INVALID_SECRET_VALUE" });
-  }
-
-  async #createSigningSecret(
-    name: string,
-    key: string,
-    actor: TriggerCreator,
-  ): Promise<Result<string, TriggerError>> {
-    const { secrets } = this.deps;
-    const description = `Signing secret of the webhook ${name}`;
-    if (actor.type !== "agent") {
-      const created = await secrets.create({ key, description });
-      return created.isOk()
-        ? ok(created.value.id)
-        : err({ type: "SECRET_KEY_TAKEN", data: { key } });
+        : choice.type === "record"
+          ? choice.value
+          : undefined;
+    if (
+      value !== undefined &&
+      (value.length < SECRET_VALUE_MIN_LENGTH ||
+        value.length > SECRET_VALUE_MAX_LENGTH)
+    )
+      return err({ type: "INVALID_SECRET_VALUE" });
+    const key = choice.key ?? `webhook-${name}`;
+    const [existing] = await this.deps.database
+      .select({ id: secretTable.id, declaredBy: secretTable.declaredByAgentId })
+      .from(secretTable)
+      .where(eq(secretTable.key, key));
+    if (existing !== undefined) {
+      if (existing.id !== boundId)
+        return err({ type: "SECRET_KEY_TAKEN", data: { key } });
+      if (
+        actor.type === "agent" &&
+        value !== undefined &&
+        existing.declaredBy !== actor.agentId
+      )
+        return err({ type: "SECRET_KEY_TAKEN", data: { key } });
+      return ok({ id: existing.id, key, value });
     }
+    const description = `Signing secret of the webhook ${name}`;
+    if (actor.type !== "agent")
+      return ok({ id: randomUUID(), key, value, create: { description } });
     const [agent] = await this.deps.database
       .select({
         id: agentTable.id,
@@ -1407,20 +1413,12 @@ export class TriggerService {
       .from(agentTable)
       .where(eq(agentTable.id, actor.agentId));
     if (agent === undefined) return err({ type: "AGENT_NOT_FOUND" });
-    const [taken] = await this.deps.database
-      .select({ id: secretTable.id })
-      .from(secretTable)
-      .where(eq(secretTable.key, key));
-    if (taken !== undefined)
-      return err({ type: "SECRET_KEY_TAKEN", data: { key } });
-    const declared = await secrets.declare({
-      agent: { kind: "agent", ...agent },
+    return ok({
+      id: randomUUID(),
       key,
-      description,
+      value,
+      create: { description, declarer: { kind: "agent", ...agent } },
     });
-    return declared.isOk()
-      ? ok(declared.value.id)
-      : err({ type: "SECRET_KEY_TAKEN", data: { key } });
   }
 
   async #check(
@@ -1861,6 +1859,14 @@ type Computed = {
 };
 
 type SigningSecret = { id: string; key: string };
+
+type SigningPlan = SigningSecret & {
+  value?: string | undefined;
+  create?: {
+    description: string;
+    declarer?: ScopeActor & { kind: "agent" };
+  };
+};
 
 function withSecret(
   secretIds: SigningSecret[],

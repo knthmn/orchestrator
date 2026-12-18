@@ -1450,6 +1450,42 @@ describe("TriggerService", () => {
       expect((await secrets.resolveForTrigger(created.id)).signingSecret).toBe(
         before,
       );
+      const other = (
+        await triggers.create(
+          { ...webhook({ type: "none" }), name: "other" },
+          user,
+          { now },
+        )
+      )._unsafeUnwrap();
+      expect(
+        (
+          await triggers.create(
+            {
+              ...webhook({ type: "generate", key: "orphan-key" }),
+              name: "other",
+            },
+            user,
+            { now },
+          )
+        )._unsafeUnwrapErr().type,
+      ).toBe("NAME_TAKEN");
+      expect((await secrets.find("orphan-key")).isErr()).toBe(true);
+      expect(
+        (
+          await triggers.update(created.id, {
+            name: other.name,
+            webhook: {
+              purpose: "",
+              maxBodyBytes: 1024 * 1024,
+              maxRequestsPerHour: 60,
+              signingSecret: { type: "generate", key: "hook-signing-2" },
+            },
+          })
+        )._unsafeUnwrapErr().type,
+      ).toBe("NAME_TAKEN");
+      expect((await secrets.resolveForTrigger(created.id)).signingSecret).toBe(
+        before,
+      );
     });
   });
 });

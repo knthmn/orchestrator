@@ -60,6 +60,19 @@ export async function recipientRef(
   return scope === undefined ? undefined : { kind: "scope", ...scope };
 }
 
+export async function lockGrantRecipient(
+  tx: Transaction,
+  grant: { agentId: string | null; scopeId: string | null } | undefined,
+): Promise<GrantRecipientRef | undefined> {
+  if (grant === undefined) return undefined;
+  return recipientRef(
+    tx,
+    grant.agentId === null
+      ? { kind: "scope", id: grant.scopeId ?? "" }
+      : { kind: "agent", id: grant.agentId },
+  );
+}
+
 export async function logGrant(
   tx: Transaction,
   event: {

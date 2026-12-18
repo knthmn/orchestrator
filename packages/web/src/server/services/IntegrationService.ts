@@ -120,6 +120,7 @@ import {
 } from "./connectionChoice";
 import {
   grantHistory,
+  lockGrantRecipient,
   logGrant,
   mayGrant,
   recipientRef,
@@ -947,15 +948,22 @@ export class IntegrationService {
       if (owner !== undefined) return err(owner);
       if (level === "command" && !COMMAND_KINDS.has(integration.kind))
         return err({ type: "COMMAND_UNSUPPORTED" } as const);
+      const byId = and(
+        eq(integrationGrantTable.id, grantId),
+        eq(integrationGrantTable.integrationId, integrationId),
+      );
+      const [peek] = await tx
+        .select({
+          agentId: integrationGrantTable.agentId,
+          scopeId: integrationGrantTable.scopeId,
+        })
+        .from(integrationGrantTable)
+        .where(byId);
+      const ref = await lockGrantRecipient(tx, peek);
       const [grant] = await tx
         .select()
         .from(integrationGrantTable)
-        .where(
-          and(
-            eq(integrationGrantTable.id, grantId),
-            eq(integrationGrantTable.integrationId, integrationId),
-          ),
-        )
+        .where(byId)
         .for("update");
       if (grant === undefined) return err({ type: "GRANT_NOT_FOUND" } as const);
       if (grant.level === level) return ok(undefined);
@@ -963,12 +971,6 @@ export class IntegrationService {
         .update(integrationGrantTable)
         .set({ level, grantedBy: actor, grantedAt: new Date() })
         .where(eq(integrationGrantTable.id, grant.id));
-      const ref = await recipientRef(
-        tx,
-        grant.agentId === null
-          ? { kind: "scope", id: grant.scopeId ?? "" }
-          : { kind: "agent", id: grant.agentId },
-      );
       if (ref !== undefined)
         await logGrant(tx, {
           resourceKind: "integration",
@@ -1010,20 +1012,24 @@ export class IntegrationService {
           : target.kind === "agent"
             ? eq(integrationGrantTable.agentId, target.id)
             : eq(integrationGrantTable.scopeId, target.id);
+      const where = and(
+        eq(integrationGrantTable.integrationId, integrationId),
+        match,
+      );
+      const [peek] = await tx
+        .select({
+          agentId: integrationGrantTable.agentId,
+          scopeId: integrationGrantTable.scopeId,
+        })
+        .from(integrationGrantTable)
+        .where(where);
+      const ref = await lockGrantRecipient(tx, peek);
       const [removed] = await tx
         .delete(integrationGrantTable)
-        .where(
-          and(eq(integrationGrantTable.integrationId, integrationId), match),
-        )
+        .where(where)
         .returning();
       if (removed === undefined)
         return err({ type: "GRANT_NOT_FOUND" } as const);
-      const ref = await recipientRef(
-        tx,
-        removed.agentId === null
-          ? { kind: "scope", id: removed.scopeId ?? "" }
-          : { kind: "agent", id: removed.agentId },
-      );
       if (ref !== undefined)
         await logGrant(tx, {
           resourceKind: "integration",
