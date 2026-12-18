@@ -1,6 +1,6 @@
 import { createTanstackQueryUtils } from "@orpc/tanstack-query";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -136,6 +136,17 @@ describe("Plans tab", () => {
     ).toBeVisible();
     expect(short).not.toHaveTextContent("on pace");
     expect(short).toHaveTextContent("No past windows yet");
+
+    const chart = within(weekly as HTMLElement).getByRole("figure", {
+      name: /^Weekly: 90% used/,
+    }).firstElementChild?.firstElementChild as HTMLElement;
+    chart.getBoundingClientRect = () => new DOMRect(0, 0, 1000, 40);
+    fireEvent.pointerMove(chart, { clientX: 500, pointerType: "mouse" });
+    expect(weekly?.textContent).toMatch(/Used .+: 40%/);
+    fireEvent.pointerMove(chart, { clientX: 718, pointerType: "mouse" });
+    expect(weekly?.textContent).toMatch(/Forecast .+: \d+%/);
+    fireEvent.pointerLeave(chart, { pointerType: "mouse" });
+    expect(weekly?.textContent).not.toMatch(/Forecast/);
   });
 
   it("points to model providers when no plan reported quota", async () => {
