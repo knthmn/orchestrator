@@ -81,6 +81,8 @@ import {
   untrustedMessage,
 } from "@/server/triggers/webhookFormat";
 
+import { declarerControls } from "./SecretService";
+
 type Deps = Pick<
   Cradle,
   | "database"
@@ -1387,7 +1389,10 @@ export class TriggerService {
       return err({ type: "INVALID_SECRET_VALUE" });
     const key = choice.key ?? `webhook-${name}`;
     const [existing] = await this.deps.database
-      .select({ id: secretTable.id, declaredBy: secretTable.declaredByAgentId })
+      .select({
+        id: secretTable.id,
+        declaredByAgentId: secretTable.declaredByAgentId,
+      })
       .from(secretTable)
       .where(eq(secretTable.key, key));
     if (existing !== undefined) {
@@ -1396,7 +1401,7 @@ export class TriggerService {
       if (
         actor.type === "agent" &&
         value !== undefined &&
-        existing.declaredBy !== actor.agentId
+        !(await declarerControls(this.deps.database, existing, actor.agentId))
       )
         return err({ type: "SECRET_KEY_TAKEN", data: { key } });
       return ok({ id: existing.id, key, value });

@@ -197,7 +197,7 @@ export class SecretService {
           .where(eq(secretTable.key, input.key))
           .for("update");
         if (existing !== undefined) {
-          if (existing.declaredByAgentId !== input.agent.id)
+          if (!(await declarerControls(tx, existing, input.agent.id)))
             return err({ type: "KEY_TAKEN" } as const);
           if (input.description !== undefined) {
             await tx
@@ -793,4 +793,24 @@ function uniqueViolation(error: unknown): string | undefined {
   const cause = (error as { cause?: unknown }).cause ?? error;
   const { code, constraint } = cause as { code?: string; constraint?: string };
   return code === "23505" ? constraint : undefined;
+}
+
+export async function declarerControls(
+  tx: Pick<Transaction, "select">,
+  secret: { id: string; declaredByAgentId: string | null },
+  agentId: string,
+): Promise<boolean> {
+  if (secret.declaredByAgentId !== agentId) return false;
+  const grants = await tx
+    .select({
+      agentId: secretGrantTable.agentId,
+      scopeId: secretGrantTable.scopeId,
+    })
+    .from(secretGrantTable)
+    .where(eq(secretGrantTable.secretId, secret.id));
+  return (
+    grants.length === 1 &&
+    grants[0]?.agentId === agentId &&
+    grants[0].scopeId === null
+  );
 }

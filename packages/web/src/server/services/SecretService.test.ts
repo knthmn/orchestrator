@@ -300,6 +300,29 @@ describe("SecretService", () => {
     expect(again.grants).toHaveLength(1);
   });
 
+  it("ends the declarer's control once the secret is shared or its grant is revoked", async () => {
+    const { secrets } = getContainer().cradle;
+    const web = await newScope("Web");
+    const dev = await newAgent("Dev", web.id);
+    const set = (key: string) =>
+      secrets.setDeclaredValue({
+        agent: actor(dev),
+        key,
+        value: "dev-token",
+        description: undefined,
+      });
+    const shared = (await set("shared"))._unsafeUnwrap();
+    (
+      await secrets.grant(shared.id, [{ kind: "scope", id: web.id }], kent)
+    )._unsafeUnwrap();
+    expect((await set("shared"))._unsafeUnwrapErr().type).toBe("NOT_DECLARER");
+    const revoked = (await set("revoked"))._unsafeUnwrap();
+    (
+      await secrets.revoke(revoked.id, { kind: "agent", id: dev.id }, kent)
+    )._unsafeUnwrap();
+    expect((await set("revoked"))._unsafeUnwrapErr().type).toBe("NOT_DECLARER");
+  });
+
   it("does not let an agent set the value of a secret a person created", async () => {
     const { secrets } = getContainer().cradle;
     const web = await newScope("Web");

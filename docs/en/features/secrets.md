@@ -27,7 +27,7 @@ Settings > Raw secrets (`/settings/secrets`) stores values granted to agents or 
 
 - **Every agent** lists the secrets it can use with `list_secrets`, which says whether the grant names the agent or its scope.
 - **In commands:** the `secrets` parameter of `bash` maps environment variables to keys. `{"REGISTRY_TOKEN": "registry-publish"}` sets `REGISTRY_TOKEN` for that command only. A key that is not granted or has no value fails the call before the command runs.
-- **Declaring:** every agent can declare a secret with `declare_secret`, for example for a token it needs from you. A declared secret is granted to the declaring agent only. The declaring agent can change its description and set its value with `set_secret_value`; an unknown key is declared the same way. A key that another secret already has is refused. People enter and replace any value in Settings.
+- **Declaring:** every agent can declare a secret with `declare_secret`, for example for a token it needs from you. A declared secret is granted to the declaring agent only. While the secret is granted to the declaring agent only, that agent can change its description and set its value with `set_secret_value`; an unknown key is declared the same way. Once someone grants the secret to anyone else, or revokes the declarer's grant, only people change it. A key that another secret already has is refused. People enter and replace any value in Settings.
 - **Administrators:** `list_all_grants` lists every secret with its grants. `grant_secret` and `revoke_secret` grant and revoke a secret for one agent (by address) or one scope (by slug), without your approval. Managing a scope gives no secret tools.
 
 ## How values reach commands
