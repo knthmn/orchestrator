@@ -294,7 +294,11 @@ describe("multiple connections per service", () => {
         person,
       )
     )._unsafeUnwrap();
-    expect(JSON.parse((await run({}))._unsafeUnwrap() as string)).toEqual([
+    const [json, note] = ((await run({}))._unsafeUnwrap() as string).split(
+      "\n",
+    );
+    expect(note).toMatch(/Use list_connections/);
+    expect(JSON.parse(json ?? "")).toEqual([
       { connection: "GitHub", id: main, commandAccess: false },
       { connection: "GitHub (releases)", id: releases, commandAccess: true },
     ]);
