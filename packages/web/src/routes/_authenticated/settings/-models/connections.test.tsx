@@ -829,9 +829,7 @@ describe("Model providers page", () => {
     expect(rows[0]).toHaveTextContent("Resets in 2h");
     expect(quota).not.toHaveTextContent("On pace");
     expect(quota).not.toHaveTextContent("Runs out");
-    expect(
-      within(quota).queryByRole("button", { name: /history/ }),
-    ).toBeNull();
+    expect(within(quota).queryByRole("button", { name: /history/ })).toBeNull();
     expect(
       screen.getByRole("link", { name: "History in Monitoring" }),
     ).toHaveAttribute("href", "/monitoring/plans");

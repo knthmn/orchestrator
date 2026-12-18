@@ -111,6 +111,27 @@ describe("plan windows", () => {
       now,
     );
     expect(window.current).toMatchObject({ used: 0.1, at: 9 * DAY });
+    expect(
+      planWindow(
+        "7d",
+        7 * DAY,
+        [reading("conn-a", 6 * DAY, 0.9, 12 * DAY)],
+        now,
+        "conn-a:g2",
+      ).current,
+    ).toBeNull();
+  });
+
+  it("keeps past weekly windows within 12 windows of the current start", () => {
+    const now = 200 * DAY;
+    const reset = (i: number) => now + DAY - i * 7 * DAY;
+    const window = planWindow(
+      "7d",
+      7 * DAY,
+      [0, 1, 13, 14].map((i) => point(reset(i) - DAY, 0.5, reset(i))),
+      now,
+    );
+    expect(window.past.map((p) => p.reset)).toEqual([reset(1)]);
   });
 
   it("leaves the hour-earlier reading empty without a reading an hour before", () => {

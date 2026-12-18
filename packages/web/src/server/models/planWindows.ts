@@ -73,21 +73,12 @@ export function planWindow(
   durationMs: number,
   points: readonly Point[],
   now: number,
+  account?: string,
 ): PlanWindowDto {
   const all = runs(readings(points), durationMs);
   const short = !isWeeklyWindow(durationMs);
-  const past = all
-    .filter(
-      (run) => run.reset <= now && (!short || run.reset > now - SHORT_PAST_MS),
-    )
-    .slice(short ? 0 : -PLAN_WEEKLY_PAST)
-    .map((run) => ({
-      start: run.start,
-      reset: run.reset,
-      used: run.readings.at(-1)?.used ?? 0,
-      ranOutAt: run.readings.find((r) => r.used >= FULL)?.at ?? null,
-    }));
   const newest = all
+    .filter((run) => account === undefined || run.owner === `quota:${account}`)
     .flatMap((run) => run.readings.map((reading) => ({ run, at: reading.at })))
     .reduce<{ run: Run; at: number } | undefined>(
       (best, item) => (best === undefined || item.at > best.at ? item : best),
@@ -97,6 +88,17 @@ export function planWindow(
     newest !== undefined && newest.reset > now && newest.start <= now
       ? newest
       : undefined;
+  const from = short
+    ? now - SHORT_PAST_MS
+    : (live?.start ?? now) - PLAN_WEEKLY_PAST * durationMs;
+  const past = all
+    .filter((run) => run.reset <= now && run.reset > from)
+    .map((run) => ({
+      start: run.start,
+      reset: run.reset,
+      used: run.readings.at(-1)?.used ?? 0,
+      ranOutAt: run.readings.find((r) => r.used >= FULL)?.at ?? null,
+    }));
   const last = live?.readings.at(-1);
   const earlier =
     last === undefined
