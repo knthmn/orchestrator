@@ -28,6 +28,7 @@ vi.mock("@tanstack/react-router", () => ({
 }));
 
 const { ScopeGroups } = await import("./ScopeGroups");
+const { skillEntries } = await import("./skillList");
 
 const scope = (id: string, name: string): ScopeDto => ({
   id,
@@ -39,60 +40,85 @@ const scope = (id: string, name: string): ScopeDto => ({
   createdAt: new Date(0),
 });
 
-const ROOT = "00000000-0000-4000-8000-000000000001";
+const RELEASE = "00000000-0000-4000-8000-000000000001";
 const WEB = "00000000-0000-4000-8000-000000000002";
-const EMPTY = "00000000-0000-4000-8000-000000000003";
-const scopes = [
-  scope(ROOT, "General"),
-  scope(WEB, "Web"),
-  scope(EMPTY, "Empty"),
-];
+const BILLING = "00000000-0000-4000-8000-000000000003";
+const release = scope(RELEASE, "Release");
+const web = scope(WEB, "Web");
+const billing = scope(BILLING, "Billing");
+const scopes = [release, web, billing];
+
+const skillScope = (s: ScopeDto) => ({
+  id: s.id,
+  slug: s.slug,
+  name: s.name,
+  color: s.color,
+});
 
 const skill = (
   id: string,
-  scopeDto: ScopeDto,
+  owner: ScopeDto,
   name: string,
+  usedBy: ScopeDto[] | null = null,
 ): SkillSummaryDto => ({
   id,
-  scope: {
-    id: scopeDto.id,
-    slug: scopeDto.slug,
-    name: scopeDto.name,
-    color: scopeDto.color,
-  },
+  scope: skillScope(owner),
   name,
   description: `About ${name}.`,
   problems: [],
   updatedAt: new Date(0),
   updatedBy: null,
+  publishedAt: usedBy === null ? null : new Date(0),
+  usedBy: (usedBy ?? []).map((used) => ({
+    scope: skillScope(used),
+    enabledAt: new Date(0),
+    enabledBy: null,
+  })),
 });
 
 describe("ScopeGroups", () => {
-  it("groups skills per scope by name and skips empty scopes", () => {
-    const [root, web] = scopes as [ScopeDto, ScopeDto];
+  it("shows enabled global skills in the scopes that use them, with their owner", () => {
     render(
       <ComponentTestingProvider>
         <ScopeGroups
           scopes={scopes}
-          skills={[
-            skill("00000000-0000-4000-8000-0000000000d1", web, "deploy"),
-            skill("00000000-0000-4000-8000-0000000000d2", root, "deploy"),
-            skill("00000000-0000-4000-8000-0000000000d3", web, "lint"),
-          ]}
+          entries={skillEntries(
+            [
+              skill(
+                "00000000-0000-4000-8000-0000000000d1",
+                release,
+                "checklist",
+                [web],
+              ),
+              skill("00000000-0000-4000-8000-0000000000d2", web, "lint"),
+            ],
+            { globalOnly: false },
+          )}
         />
       </ComponentTestingProvider>,
     );
 
     const headings = screen.getAllByRole("heading", { level: 2 });
     expect(headings.map((heading) => heading.textContent)).toEqual([
-      "General1",
+      "Release1",
       "Web2",
     ]);
     const webGroup = within(headings[1]?.closest("section") as HTMLElement);
-    expect(webGroup.getByRole("link", { name: /deploy/ })).toHaveAttribute(
+    expect(webGroup.getByRole("link", { name: /checklist/ })).toHaveAttribute(
       "href",
-      "/skills/web/deploy",
+      "/skills/release/checklist",
     );
-    expect(screen.queryByText(/Overrid/)).toBeNull();
+    expect(webGroup.getByText(/From/)).toBeVisible();
+    expect(webGroup.getByRole("link", { name: "Release" })).toHaveAttribute(
+      "href",
+      "/scopes/release",
+    );
+    const releaseGroup = within(headings[0]?.closest("section") as HTMLElement);
+    expect(releaseGroup.getByText("Used by")).toBeVisible();
+    expect(releaseGroup.getByText("Global")).toBeVisible();
+    expect(releaseGroup.getByRole("link", { name: "Web" })).toHaveAttribute(
+      "href",
+      "/scopes/web",
+    );
   });
 });

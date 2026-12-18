@@ -54,6 +54,7 @@ export const UnsavedSkillProblem = z.enum([
   "NOT_A_FOLDER",
   "INVALID_FILE_PATH",
   "NOT_SAVED",
+  "NAME_TAKEN",
   "OLD_LAYOUT",
 ]);
 export type UnsavedSkillProblem = z.infer<typeof UnsavedSkillProblem>;
@@ -73,6 +74,13 @@ export const UnsavedSkillDto = z.object({
 });
 export type UnsavedSkillDto = z.infer<typeof UnsavedSkillDto>;
 
+export const SkillEnablementDto = z.object({
+  scope: SkillScope,
+  enabledAt: z.date(),
+  enabledBy: SkillAuthor.nullable(),
+});
+export type SkillEnablementDto = z.infer<typeof SkillEnablementDto>;
+
 export const SkillSummaryDto = z.object({
   id: z.uuid(),
   scope: SkillScope,
@@ -81,6 +89,8 @@ export const SkillSummaryDto = z.object({
   problems: z.array(SkillProblem),
   updatedAt: z.date(),
   updatedBy: SkillAuthor.nullable(),
+  publishedAt: z.date().nullable(),
+  usedBy: z.array(SkillEnablementDto),
 });
 export type SkillSummaryDto = z.infer<typeof SkillSummaryDto>;
 
@@ -119,3 +129,6 @@ export type SkillSaveInput = z.infer<typeof SkillSaveInput>;
 
 export const SkillMoveInput = SkillRef.extend({ scopeId: ScopeId });
 export type SkillMoveInput = z.infer<typeof SkillMoveInput>;
+
+export const SkillEnableInput = SkillRef.extend({ scopeId: ScopeId });
+export type SkillEnableInput = z.infer<typeof SkillEnableInput>;

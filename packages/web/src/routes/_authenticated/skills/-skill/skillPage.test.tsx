@@ -76,6 +76,8 @@ const skill: SkillDto = {
   problems: [],
   updatedAt: new Date(0),
   updatedBy: { type: "agent", id: "a", name: "Web Dev" },
+  publishedAt: null,
+  usedBy: [],
   files: [
     {
       path: "SKILL.md",
@@ -110,11 +112,7 @@ describe("SkillPage", () => {
 
   it("shows scope and relative edit facts", () => {
     renderWithClient(<SkillPage skill={skill} />);
-    expect(
-      screen.getByText(
-        "Visible to agents of this scope, who can also edit it.",
-      ),
-    ).toBeVisible();
+    expect(screen.queryByText(/can also edit it/)).toBeNull();
     expect(screen.getByText("Last edited")).toBeVisible();
     expect(screen.getByRole("link", { name: "Web Dev" })).toBeVisible();
     expect(document.querySelector("time")).toHaveAttribute(

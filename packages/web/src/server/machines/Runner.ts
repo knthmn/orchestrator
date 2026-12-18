@@ -10,7 +10,12 @@ export type DirectMount = {
 };
 
 /** A host folder of an overlay mount. Only the first layer can be writable. */
-export type OverlayLayer = { id: string; hostPath: string; writable: boolean };
+export type OverlayLayer = {
+  id: string;
+  hostPath: string;
+  writable: boolean;
+  names?: ReadonlySet<string>;
+};
 
 /**
  * A mount that shows the top-level folders of several host folders, chosen

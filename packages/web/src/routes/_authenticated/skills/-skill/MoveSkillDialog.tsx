@@ -49,7 +49,9 @@ export function MoveSkillDialog({
   const nameTaken =
     move.isError &&
     isDefinedError(move.error) &&
-    move.error.code === "SKILL_EXISTS";
+    (move.error.code === "SKILL_EXISTS" ||
+      move.error.code === "SKILL_NAME_TAKEN");
+
   const name = skill.name;
 
   return (
@@ -63,7 +65,10 @@ export function MoveSkillDialog({
         <DialogHeader>
           <DialogTitle>{t`Move ${name}`}</DialogTitle>
           <DialogDescription>
-            <Trans>Only agents of the new scope see and edit the skill.</Trans>
+            <Trans>
+              Agents of the new scope can edit the skill. Scopes that enabled it
+              keep read-only access.
+            </Trans>
           </DialogDescription>
         </DialogHeader>
         <form

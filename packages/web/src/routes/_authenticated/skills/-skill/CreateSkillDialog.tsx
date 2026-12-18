@@ -58,7 +58,6 @@ export function CreateSkillDialog({
   const [checked, setChecked] = useState(false);
   const ids = {
     scope: useId(),
-    scopeHint: useId(),
     name: useId(),
     nameHint: useId(),
     nameError: useId(),
@@ -84,12 +83,16 @@ export function CreateSkillDialog({
   const descriptionMax = numbers.format(SKILL_DESCRIPTION_MAX_LENGTH);
   const trimmedName = name.trim();
   const trimmedDescription = description.trim();
+  const definedError =
+    create.isError && isDefinedError(create.error) ? create.error : undefined;
+  const usedGlobal =
+    definedError?.code === "SKILL_NAME_TAKEN" ? definedError.data : undefined;
   const nameTaken =
-    create.isError &&
-    isDefinedError(create.error) &&
-    create.error.code === "SKILL_EXISTS";
+    definedError?.code === "SKILL_EXISTS" || usedGlobal !== undefined;
   const nameError = nameTaken
-    ? t`This scope already has a skill with this name. Choose another name.`
+    ? usedGlobal === undefined
+      ? t`This scope already has a skill with this name. Choose another name.`
+      : t`This scope uses a global skill with this name. Choose another name.`
     : !checked
       ? undefined
       : trimmedName === ""
@@ -169,19 +172,12 @@ export function CreateSkillDialog({
               <ScopePicker
                 id={ids.scope}
                 value={scopeId}
-                aria-describedby={ids.scopeHint}
                 scopes={scopes}
                 onValueChange={(value) => {
                   setScopeId(value);
                   if (create.isError) create.reset();
                 }}
               />
-              <FieldDescription id={ids.scopeHint}>
-                <Trans>
-                  Agents in this scope and managers of this scope can edit the
-                  skill.
-                </Trans>
-              </FieldDescription>
             </Field>
             <Field data-invalid={nameError !== undefined}>
               <FieldLabel htmlFor={ids.name}>

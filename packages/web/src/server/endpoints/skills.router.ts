@@ -3,6 +3,7 @@ import * as z from "zod";
 import {
   SkillCreateInput,
   SkillDto,
+  SkillEnableInput,
   SkillListDto,
   SkillMoveInput,
   SkillRef,
@@ -17,6 +18,14 @@ const skillErrors = {
   SKILL_TOO_LARGE: { status: 413 },
   INVALID_FILE_PATH: { status: 400 },
   SCOPE_NOT_FOUND: { status: 404 },
+  SKILL_NOT_PUBLISHED: { status: 409 },
+  SKILL_OWN_SCOPE: { status: 409 },
+  SKILL_FORBIDDEN: { status: 403 },
+  SKILL_FOLDER_TAKEN: { status: 409 },
+  SKILL_NAME_TAKEN: {
+    status: 409,
+    data: z.object({ scope: z.string(), name: z.string() }),
+  },
 };
 
 export const skillsRouter = {
@@ -69,5 +78,56 @@ export const skillsRouter = {
     .output(z.void())
     .handler(async ({ context, input, errors }) => {
       unwrapOrThrowORPC(await context.cradle.skills.delete(input), errors);
+    }),
+  publish: authenticatedProcedure
+    .errors(skillErrors)
+    .input(SkillRef)
+    .output(SkillDto)
+    .handler(async ({ context, input, errors }) =>
+      unwrapOrThrowORPC(
+        await context.cradle.skills.publish(input, context.user.id),
+        errors,
+      ),
+    ),
+  unpublish: authenticatedProcedure
+    .errors(skillErrors)
+    .input(SkillRef)
+    .output(SkillDto)
+    .handler(async ({ context, input, errors }) =>
+      unwrapOrThrowORPC(await context.cradle.skills.unpublish(input), errors),
+    ),
+  enable: authenticatedProcedure
+    .errors(skillErrors)
+    .input(SkillEnableInput)
+    .output(SkillDto)
+    .handler(async ({ context, input, errors }) => {
+      const skill = unwrapOrThrowORPC(
+        await context.cradle.skills.get(input),
+        errors,
+      );
+      unwrapOrThrowORPC(
+        await context.cradle.skills.enable(skill.id, input.scopeId, {
+          userId: context.user.id,
+        }),
+        errors,
+      );
+      return unwrapOrThrowORPC(await context.cradle.skills.get(input), errors);
+    }),
+  disable: authenticatedProcedure
+    .errors(skillErrors)
+    .input(SkillEnableInput)
+    .output(SkillDto)
+    .handler(async ({ context, input, errors }) => {
+      const skill = unwrapOrThrowORPC(
+        await context.cradle.skills.get(input),
+        errors,
+      );
+      unwrapOrThrowORPC(
+        await context.cradle.skills.disable(skill.id, input.scopeId, {
+          userId: context.user.id,
+        }),
+        errors,
+      );
+      return unwrapOrThrowORPC(await context.cradle.skills.get(input), errors);
     }),
 };

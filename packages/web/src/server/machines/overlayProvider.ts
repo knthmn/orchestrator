@@ -77,13 +77,20 @@ export function createOverlayProvider(
     return { provider: layerProvider(layer, writable), writable };
   };
 
+  const shows = (layer: OverlayLayer, name: string) =>
+    layer.names === undefined || layer.names.has(name);
+
   const ownerOf = (
     all: readonly OverlayLayer[],
     name: string,
     isFolder: (index: number) => boolean,
   ): number => {
+    const claimed = all.findIndex((layer) => layer.names?.has(name) === true);
+    if (claimed !== -1) return claimed;
     const index = all.findIndex(
-      (layer, at) => isFolder(at) || spec.rewriting?.(layer.id, name) === true,
+      (layer, at) =>
+        shows(layer, name) &&
+        (isFolder(at) || spec.rewriting?.(layer.id, name) === true),
     );
     return index === -1 ? 0 : index;
   };

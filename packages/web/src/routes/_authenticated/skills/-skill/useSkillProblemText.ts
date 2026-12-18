@@ -50,6 +50,8 @@ export function useSkillProblemText() {
         return t`A file or folder name in it is not allowed.`;
       case "NOT_SAVED":
         return t`The server could not save it.`;
+      case "NAME_TAKEN":
+        return t`The scope uses a global skill with this name. Rename the folder or disable the global skill.`;
       case "OLD_LAYOUT":
         return t`This folder is from an older version of the server and was never saved. Agents cannot see it. Copy what you need from the skills folder in the server's data folder, then delete it there.`;
     }

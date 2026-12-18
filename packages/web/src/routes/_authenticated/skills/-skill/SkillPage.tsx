@@ -7,6 +7,7 @@ import { useId, useRef, useState } from "react";
 import { Fact, Facts } from "@/components/page/Facts";
 import { ErrorState, SkeletonRows } from "@/components/page/ListStates";
 import { Page, PageHeader } from "@/components/page/Page";
+import { Section } from "@/components/page/Section";
 import { ScopeLink } from "@/components/scope/ScopeLink";
 import {
   AlertDialog,
@@ -28,8 +29,16 @@ import {
 } from "@/definitions/skill.defn";
 import { orpc } from "@/lib/orpc";
 
+import {
+  AffectedScopes,
+  EnableSkillDialog,
+  PublishDialog,
+  UnpublishDialog,
+  useSkillMutationDone,
+} from "./GlobalSkillDialogs";
 import { MoveSkillDialog } from "./MoveSkillDialog";
-import { SkillUpdated } from "./SkillUpdated";
+import { GlobalLabel } from "./ScopeGroups";
+import { SkillUpdated, TimeAndAuthor } from "./SkillUpdated";
 import { useSkillProblemText } from "./useSkillProblemText";
 
 export function SkillPageStatus({
@@ -65,6 +74,9 @@ export function SkillPage({ skill }: { skill: SkillDto }) {
   const [edits, setEdits] = useState<Record<string, string>>({});
   const [deleting, setDeleting] = useState(false);
   const [moving, setMoving] = useState(false);
+  const [dialog, setDialog] = useState<
+    "publish" | "unpublish" | "enable" | undefined
+  >();
   const moved = useRef(false);
   const formId = useId();
   const scopes = useQuery(orpc.scopes.list.queryOptions());
@@ -75,6 +87,8 @@ export function SkillPage({ skill }: { skill: SkillDto }) {
   const changed = Object.keys(edits).length > 0;
   const skillName = skill.name;
   const maxSize = new Intl.NumberFormat(i18n.locale).format(SKILL_MAX_MIB);
+  const published = skill.publishedAt !== null;
+  const affected = skill.usedBy.map((used) => used.scope);
 
   const save = useMutation(
     orpc.skills.save.mutationOptions({
@@ -128,6 +142,7 @@ export function SkillPage({ skill }: { skill: SkillDto }) {
     <Page>
       <PageHeader
         title={skill.name}
+        status={published ? <GlobalLabel /> : undefined}
         description={skill.description === "" ? undefined : skill.description}
         actions={
           <Button type="submit" form={formId} isPending={save.isPending}>
@@ -136,6 +151,13 @@ export function SkillPage({ skill }: { skill: SkillDto }) {
         }
         menu={
           <>
+            <DropdownMenuItem
+              onClick={() => {
+                setDialog(published ? "unpublish" : "publish");
+              }}
+            >
+              {published ? <Trans>Unpublish</Trans> : <Trans>Publish</Trans>}
+            </DropdownMenuItem>
             <DropdownMenuItem
               disabled={scopes.data === undefined}
               onClick={() => {
@@ -172,9 +194,6 @@ export function SkillPage({ skill }: { skill: SkillDto }) {
           <SkillUpdated skill={skill} />
         </Fact>
       </Facts>
-      <p className="text-sm text-muted-foreground">
-        <Trans>Visible to agents of this scope, who can also edit it.</Trans>
-      </p>
       {scopes.isError ? (
         <ErrorState
           message={t`Scopes could not be loaded.`}
@@ -194,6 +213,15 @@ export function SkillPage({ skill }: { skill: SkillDto }) {
           </p>
         </div>
       )}
+      {published ? (
+        <UsedBySection
+          skill={skill}
+          canEnable={scopes.data !== undefined}
+          onEnable={() => {
+            setDialog("enable");
+          }}
+        />
+      ) : null}
       <form
         id={formId}
         className="space-y-4"
@@ -261,12 +289,21 @@ export function SkillPage({ skill }: { skill: SkillDto }) {
               <Trans>Delete {skillName}?</Trans>
             </AlertDialogTitle>
             <AlertDialogDescription>
-              <Trans>
-                The skill and all its files are removed for every agent of
-                {scopeName}. This cannot be undone.
-              </Trans>
+              {affected.length === 0 ? (
+                <Trans>
+                  The skill and all its files are removed for every agent of
+                  {scopeName}. This cannot be undone.
+                </Trans>
+              ) : (
+                <Trans>
+                  The skill and all its files are removed for every agent of
+                  {scopeName} and of these scopes, which use it. This cannot be
+                  undone.
+                </Trans>
+              )}
             </AlertDialogDescription>
           </AlertDialogHeader>
+          <AffectedScopes scopes={affected} />
           {remove.isError ? (
             <ErrorState
               message={t`The skill could not be deleted.`}
@@ -292,6 +329,31 @@ export function SkillPage({ skill }: { skill: SkillDto }) {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+      {dialog === "publish" ? (
+        <PublishDialog
+          skill={skill}
+          onClose={() => {
+            setDialog(undefined);
+          }}
+        />
+      ) : null}
+      {dialog === "unpublish" ? (
+        <UnpublishDialog
+          skill={skill}
+          onClose={() => {
+            setDialog(undefined);
+          }}
+        />
+      ) : null}
+      {dialog === "enable" && scopes.data !== undefined ? (
+        <EnableSkillDialog
+          skill={skill}
+          scopes={scopes.data.scopes}
+          onClose={() => {
+            setDialog(undefined);
+          }}
+        />
+      ) : null}
       {moving && scopes.data !== undefined ? (
         <MoveSkillDialog
           skill={skill}
@@ -382,4 +444,93 @@ function FileSize({ path, size }: { path: string; size: number }) {
     maximumFractionDigits: 1,
   }).format(size >= 1024 ? size / 1024 : size);
   return <>{t`${path}, ${formatted}`}</>;
+}
+
+function UsedBySection({
+  skill,
+  canEnable,
+  onEnable,
+}: {
+  skill: SkillDto;
+  canEnable: boolean;
+  onEnable: () => void;
+}) {
+  const { t } = useLingui();
+  const disable = useMutation(
+    orpc.skills.disable.mutationOptions({
+      onSuccess: useSkillMutationDone(),
+    }),
+  );
+  return (
+    <Section
+      title={<Trans>Used by</Trans>}
+      count={skill.usedBy.length}
+      action={
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={!canEnable}
+          onClick={onEnable}
+        >
+          <Trans>Enable for scope</Trans>
+        </Button>
+      }
+    >
+      {skill.usedBy.length === 0 ? (
+        <p className="border-y py-3 text-sm text-muted-foreground">
+          <Trans>No other scope uses it.</Trans>
+        </p>
+      ) : (
+        <ul className="divide-y border-y">
+          {skill.usedBy.map((used) => {
+            const scopeName = used.scope.name;
+            return (
+              <li
+                key={used.scope.id}
+                className="flex min-h-11 items-center justify-between gap-3 py-2"
+              >
+                <span className="flex min-w-0 flex-wrap items-baseline gap-x-3">
+                  <ScopeLink scope={used.scope} />
+                  <TimeAndAuthor at={used.enabledAt} by={used.enabledBy} />
+                </span>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  aria-label={t`Disable for ${scopeName}`}
+                  isPending={
+                    disable.isPending &&
+                    disable.variables.scopeId === used.scope.id
+                  }
+                  disabled={
+                    disable.isPending &&
+                    disable.variables.scopeId !== used.scope.id
+                  }
+                  onClick={() => {
+                    if (!disable.isPending) {
+                      disable.mutate({
+                        scope: skill.scope.slug,
+                        name: skill.name,
+                        scopeId: used.scope.id,
+                      });
+                    }
+                  }}
+                >
+                  <Trans>Disable</Trans>
+                </Button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {disable.isError ? (
+        <ErrorState
+          message={t`The skill could not be disabled.`}
+          onRetry={() => {
+            disable.mutate(disable.variables);
+          }}
+          isRetrying={disable.isPending}
+        />
+      ) : null}
+    </Section>
+  );
 }
