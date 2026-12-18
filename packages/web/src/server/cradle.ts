@@ -15,7 +15,6 @@ import type { DurableStorageService } from "@/server/services/DurableStorageServ
 import { EmailAdapter } from "@/server/services/EmailAdapter";
 import type { GmailInboundService } from "@/server/services/GmailInboundService";
 import type { IntegrationService } from "@/server/services/IntegrationService";
-import type { MemoryService } from "@/server/services/MemoryService";
 import type { MessageLogService } from "@/server/services/MessageLogService";
 import type { MetricsImportService } from "@/server/services/MetricsImportService";
 import type { MetricsRepository } from "@/server/services/MetricsRepository";
@@ -69,7 +68,6 @@ export type Cradle = {
   agentExtensions: AgentExtensions;
   skills: SkillService;
   messageLog: MessageLogService;
-  memory: MemoryService;
   runner: Runner;
   triggers: TriggerService;
   triggerScheduler: TriggerScheduler;

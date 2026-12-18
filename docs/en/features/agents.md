@@ -125,7 +125,7 @@ A message to an idle agent starts an answer at once. A message that arrives whil
 ## Messages between agents
 
 - **Tools:** every agent can list agents (`list_agents`) and scopes (`list_scopes`, with each scope's default agent). `send_message` sends to another agent's desk, by agent address in `to`, or by scope slug in `scope` for the scope's default agent.
-- **Addresses:** an address is the first 6 hex characters of the agent's ID, or more when a shorter one is taken. Tools accept it with or without `#`, in any case, and also the full ID. They do not accept names. Agents find an address with `list_agents` (by name or role) or `list_scopes` (a scope's default agent), and skills and memory name roles rather than addresses.
+- **Addresses:** an address is the first 6 hex characters of the agent's ID, or more when a shorter one is taken. Tools accept it with or without `#`, in any case, and also the full ID. They do not accept names. Agents find an address with `list_agents` (by name or role) or `list_scopes` (a scope's default agent), and skills name roles rather than addresses.
 - **Answers:** the recipient reads the message after its current step, or at once if it is idle, and answers with `send_message`. Its final answer stays on its own desk.
 - **Failures:** sending to an unknown or archived agent, or to yourself, fails.
 - **Display:** in the recipient's chat, an agent's message is a collapsed bubble on the left. In the sender's chat, each sent message is a short "To …" line.

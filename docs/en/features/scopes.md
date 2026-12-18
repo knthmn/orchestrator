@@ -1,6 +1,6 @@
 ---
 title: Scopes
-description: "The scope tree, which agents, secrets, skills, triggers and memory each scope sees, and default agents. Read when work crosses scopes."
+description: "The scope tree, which agents, secrets, skills and triggers each scope sees, and default agents. Read when work crosses scopes."
 order: 2
 ---
 
@@ -16,7 +16,7 @@ The Scopes page (`/scopes`) shows the tree on the left and one scope on the righ
 - **Header:** the scope's path, name, color and slug. Add scope creates a child of the selected scope. The menu opens dialogs to rename the scope or change its color, set its default agent, or delete it. The root cannot be deleted.
 - **Facts:** linked default agent, managers and parent. An inherited default links to the scope it comes from. Managers of scopes above also manage this scope. The manager count opens a searchable, paged list of linked agents grouped by their scope, including inherited managers.
 - **Agents:** avatar, name, role, [model pool](../setup/models.md) and state for each agent. The first five show; Show more expands the list. The row menu opens the desk, gives or takes Manages scope, makes an active agent the default, or moves it. Archived agents show on request. Agents here and below opens the Agents page filtered to the scope and its descendants.
-- **Resources:** full-row links to Raw secrets, Skills, Triggers, Memory and Integrations, filtered to the selected scope and its descendants. Summary counts cover the selected scope itself and, where labelled inherited, its ancestors, not descendants. They also show missing secret values, paused or failing triggers, and missing integration credentials. Resource pages show each record's ownership and inheritance details.
+- **Resources:** full-row links to Raw secrets, Skills, Triggers and Integrations, filtered to the selected scope and its descendants. Summary counts cover the selected scope itself and, where labelled inherited, its ancestors, not descendants. They also show missing secret values, paused or failing triggers, and missing integration credentials. Resource pages show each record's ownership and inheritance details.
 - **Linked objects:** objects owned by this scope or its agents, with links to the owner and relative ownership times. GitHub and Notion references link to their external pages. The first five show; Show more expands the list. Agent-owned objects show at most the newest 50 per integration.
 - **Instructions:** the scope's own text and the texts it inherits, root first. Edit instructions changes only the selected scope's text. See [Scope instructions](#scope-instructions).
 - **History:** scope creation, Manages scope changes and default agent changes, newest first. Each entry names the actor and time; agent names link to their desks. Hover over or focus a relative time for the exact time. Older and Newer page through the history. Earlier changes are not reconstructed.
@@ -44,7 +44,7 @@ Each scope has an instructions text, empty by default, for short rules that ever
 - **Agent tools:** `list_scopes` marks the scopes that the calling agent manages. A managing agent's `create_agent` takes a scope slug, its own scope by default. It creates, updates, archives and revives agents only in its scope or below. See [Starting a project](#starting-a-project) for scope creation and manager setup. A manager cannot update or archive another manager of its own scope.
 - **Integrations:** native tools use the nearest connection. Native reach and each command grant can apply only to their scope or include descendants. Commands always need a separate grant on the same effective connection. See [Native and command access](integrations.md#native-and-command-access).
 - **Owned objects:** a scope can own external objects, such as a repository or a project page, through `claim_object` with `scope` by an agent that manages it. Events on them wake the scope's current default agent. See [Integrations](integrations.md#routing).
-- **Deleting:** a scope cannot be deleted while it has scopes below it, agents (archived ones included), secrets, skills, triggers, integrations or memory entries. Objects the scope owns are released, so their events wake the default agent again. Deleted triggers of the scope move to its parent.
+- **Deleting:** a scope cannot be deleted while it has scopes below it, agents (archived ones included), secrets, skills, triggers or integrations. Objects the scope owns are released, so their events wake the default agent again. Deleted triggers of the scope move to its parent.
 
 ## Starting a project
 

@@ -3,7 +3,6 @@ import { msg } from "@lingui/core/macro";
 import { type LinkProps, useMatchRoute } from "@tanstack/react-router";
 import {
   BookOpenIcon,
-  BrainIcon,
   CalendarClockIcon,
   ChartNoAxesCombinedIcon,
   InboxIcon,
@@ -53,12 +52,6 @@ export const mainPages: FramePage[] = [
     activeFor: "/skills",
     label: msg`Skills`,
     icon: BookOpenIcon,
-  },
-  {
-    to: "/memory",
-    activeFor: "/memory",
-    label: msg`Memory`,
-    icon: BrainIcon,
   },
   {
     to: "/triggers",

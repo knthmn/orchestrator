@@ -14,10 +14,8 @@ import {
 } from "vite-plus/test";
 
 import { SUBAGENT_REPORT_KIND } from "@/definitions/subagent.defn";
-import { MEMORY_WRITE_TOOLS } from "@/server/agents/memoryExtension";
 import type { Cradle } from "@/server/cradle";
 import { agentTable } from "@/server/database/agent.schema";
-import { memoryEntryTable } from "@/server/database/memory.schema";
 import { desksRouter } from "@/server/endpoints/desks.router";
 import { newAgentProcess } from "@/server/testAgents";
 import {
@@ -505,9 +503,7 @@ describe("subagent tool", () => {
     const offered = offeredTools(childBodies(endpoint, "plain")[0]);
     expect(offered).toContain("subagent");
     expect(offered).toContain("bash");
-    expect(offered).toContain("memory_search");
     for (const tool of [
-      ...MEMORY_WRITE_TOOLS,
       "list_agents",
       "send_message",
       "require_attention",
@@ -519,32 +515,6 @@ describe("subagent tool", () => {
       "reset_machine",
     ]) {
       expect(offered).not.toContain(tool);
-    }
-  });
-
-  it("lets a subagent search the memory of its agent's scope", async () => {
-    const cradle = newProcess();
-    const lead = await rootDefaultAgent(cradle);
-    await cradle.memory.add(
-      { scopeId: lead.scopeId, category: "fact", content: "Root fact." },
-      { agentId: lead.id },
-    );
-    script.set("delegate recall", [
-      {
-        name: "subagent",
-        arguments: { action: "spawn", name: "recaller", task: "recall" },
-      },
-    ]);
-    childScript.set("recall", [{ name: "memory_search", arguments: {} }]);
-    try {
-      await ask(cradle, lead.id, "delegate recall");
-      await eventually(() =>
-        toolResults.some((result) => result.includes("Root fact.")),
-      ).toBe(true);
-    } finally {
-      await cradle.database
-        .delete(memoryEntryTable)
-        .where(isNotNull(memoryEntryTable.id));
     }
   });
 

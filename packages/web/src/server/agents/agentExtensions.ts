@@ -58,7 +58,6 @@ import type { ScopeRow, ScopeService } from "@/server/services/ScopeService";
 import { createDocsExtension } from "./docsExtension";
 import { createIntegrationSettingsExtension } from "./integrationSettingsExtension";
 import { createIntegrationExtensions } from "./integrationsExtension";
-import { createMemoryExtension, MEMORY_WRITE_TOOLS } from "./memoryExtension";
 import {
   createObjectsExtension,
   ObjectRefSchema,
@@ -73,7 +72,6 @@ import { createTriggersExtension } from "./triggersExtension";
 
 export type AgentExtensions = {
   agent: Extension;
-  memory: Extension;
   skills: Extension;
   docs: Extension;
   manageScope: Extension;
@@ -93,7 +91,6 @@ type Deps = Pick<
   | "secretCipher"
   | "agents"
   | "scopes"
-  | "memory"
   | "secrets"
   | "triggers"
   | "desks"
@@ -854,7 +851,6 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
       clearAttention,
     ],
   });
-  const memoryExtension = createMemoryExtension(deps);
   const manageScopeExtension = defineExtension({
     name: "agent-manage-scope",
     tools: [
@@ -884,7 +880,6 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
       objects,
     ],
     withheldTools: () => [
-      ...MEMORY_WRITE_TOOLS,
       "github_gh",
       "github_git",
       "notion_command",
@@ -900,7 +895,6 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
   const toolNames = [
     CodingTools,
     agentExtension,
-    memoryExtension,
     manageScopeExtension,
     integrationSettings,
     subagentExtension,
@@ -909,7 +903,6 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
   const secrets = createSecretsExtensions(deps, toolNames);
   return {
     agent: agentExtension,
-    memory: memoryExtension,
     skills: createSkillsExtension(deps),
     docs: createDocsExtension(deps),
     manageScope: manageScopeExtension,

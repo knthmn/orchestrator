@@ -10,7 +10,6 @@ import {
   integrationObjectTable,
   integrationTable,
 } from "@/server/database/integration.schema";
-import { memoryEntryTable } from "@/server/database/memory.schema";
 import { secretTable } from "@/server/database/secret.schema";
 import { triggerTable } from "@/server/database/trigger.schema";
 import { agentsRouter } from "@/server/endpoints/agents.router";
@@ -166,11 +165,6 @@ describe("scopes router", () => {
       { id: randomUUID(), scopeId: project.id, key: "a", description: "" },
       { id: randomUUID(), scopeId: project.id, key: "b", description: "" },
     ]);
-    await database.insert(memoryEntryTable).values([
-      { id: randomUUID(), scopeId: project.id, category: "fact", content: "x" },
-      { id: randomUUID(), scopeId: project.id, category: "fact", content: "y" },
-      { id: randomUUID(), scopeId: root.id, category: "lesson", content: "z" },
-    ]);
 
     const { scopes: contents } = await call(router.contents, {}, context());
     expect(contents.find((item) => item.scopeId === project.id)).toEqual({
@@ -180,11 +174,8 @@ describe("scopes router", () => {
       skills: 0,
       triggers: 1,
       integrations: 1,
-      memory: { preference: 0, convention: 0, lesson: 0, fact: 2 },
     });
-    expect(
-      contents.find((item) => item.scopeId === root.id)?.memory.lesson,
-    ).toBe(1);
+    expect(contents.find((item) => item.scopeId === root.id)?.secrets).toBe(0);
   });
 
   it("lists the objects owned by agents of a scope, newest first, capped per kind", async () => {
