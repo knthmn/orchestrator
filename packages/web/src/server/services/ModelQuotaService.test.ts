@@ -322,16 +322,6 @@ describe("ModelQuotaService", () => {
       expect(quotas.map((quota) => quota.connectionId)).toEqual([WORK]);
       const window = quotas[0]?.windows.find(({ id }) => id === "5h");
       expect(window?.used).toBe(0.62);
-      expect(
-        (
-          await restarted.history({
-            connectionId: WORK,
-            window: "5h",
-            generation: null,
-            reset: window?.resetsAt ?? null,
-          })
-        ).points,
-      ).toContainEqual({ at: observedAt, used: 62 });
     },
   );
 

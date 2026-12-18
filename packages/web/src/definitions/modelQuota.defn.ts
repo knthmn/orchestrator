@@ -31,18 +31,3 @@ export const ModelQuotaListDto = z.object({
   quotas: z.array(ConnectionQuotaDto),
 });
 export type ModelQuotaListDto = z.infer<typeof ModelQuotaListDto>;
-
-export const QuotaHistoryInput = z.object({
-  connectionId: ModelConnectionId,
-  window: z.string().min(1).max(256),
-  generation: z.string().max(64).nullable(),
-  reset: z.iso.datetime().nullable(),
-});
-export type QuotaHistoryInput = z.infer<typeof QuotaHistoryInput>;
-export const QuotaHistoryDto = z.object({
-  start: z.number(),
-  end: z.number(),
-  known: z.boolean(),
-  points: z.array(z.object({ at: z.number(), used: z.number().nullable() })),
-});
-export type QuotaHistoryDto = z.infer<typeof QuotaHistoryDto>;

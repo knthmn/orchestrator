@@ -1,8 +1,14 @@
-import { inArray } from "drizzle-orm";
+import { eq, inArray, sql } from "drizzle-orm";
 import { err, ok, type Result } from "neverthrow";
 
+import type { ModelConnectionId } from "@/definitions/modelConnection.defn";
+import {
+  PLAN_SHORT_PAST_DAYS,
+  PLAN_WEEKLY_PAST,
+} from "@/definitions/monitoring.defn";
 import type {
   MonitoringDto,
+  MonitoringPlansDto,
   MonitoringPointDto,
   MonitoringQuery,
   MonitoringRange,
@@ -10,6 +16,10 @@ import type {
 } from "@/definitions/monitoring.defn";
 import type { Cradle } from "@/server/cradle";
 import { agentTable } from "@/server/database/agent.schema";
+import {
+  modelConnectionTable,
+  modelQuotaTable,
+} from "@/server/database/models.schema";
 import { scopeTable } from "@/server/database/scope.schema";
 import { bucketStart, TIERS } from "@/server/metrics/buckets";
 import {
@@ -17,6 +27,13 @@ import {
   type MonitoringRead,
 } from "@/server/metrics/readMonitoring";
 import { METRIC_REGISTRY, type MetricName } from "@/server/metrics/types";
+import {
+  planWindow,
+  sortPlans,
+  windowDuration,
+} from "@/server/models/planWindows";
+import { accountKey } from "@/server/models/quotaHistory";
+import type { MetricsPoint } from "@/server/services/MetricsService";
 
 export type MonitoringError = {
   type: "INVALID_METRIC_QUERY" | "SCOPE_NOT_FOUND" | "AGENT_NOT_FOUND";
@@ -46,6 +63,98 @@ export class MonitoringService {
   constructor(
     private readonly deps: Pick<Cradle, "database" | "metrics" | "runner">,
   ) {}
+
+  async plans(now = Date.now()): Promise<MonitoringPlansDto> {
+    const spans = [
+      [(PLAN_WEEKLY_PAST + 1) * 7 * 86_400_000, 3600],
+      [(PLAN_SHORT_PAST_DAYS + 1) * 86_400_000, 600],
+      [2 * 3_600_000, 60],
+    ] as const;
+    const read = async (
+      span: number,
+      stepSeconds: number,
+      label: string,
+      labelFilters?: Record<string, string>,
+    ) => {
+      const result = await this.deps.metrics.read(
+        {
+          metric: "quota_used",
+          from: now - span,
+          to: now,
+          stepSeconds,
+          groupBy: { label },
+          aggregation: "last",
+          ...(labelFilters === undefined ? {} : { labelFilters }),
+        },
+        now,
+      );
+      if (result.isErr()) throw new Error("Plan quota could not be read");
+      return result.value.groups;
+    };
+    const [longest] = spans;
+    const connections = (await read(longest[0], longest[1], "connection"))
+      .filter((group) => group.points.some((p) => p.value !== null))
+      .flatMap((group) => (group.labelValue ? [group.labelValue] : []));
+    if (connections.length === 0) return { now, plans: [] };
+    const rows = await this.deps.database
+      .select({
+        id: modelConnectionTable.id,
+        name: modelConnectionTable.name,
+        generation: sql<string | null>`${modelQuotaTable.entry}->>'generation'`,
+      })
+      .from(modelConnectionTable)
+      .leftJoin(
+        modelQuotaTable,
+        eq(modelQuotaTable.connectionId, modelConnectionTable.id),
+      )
+      .where(
+        inArray(modelConnectionTable.id, connections as ModelConnectionId[]),
+      );
+    const names = new Map(rows.map((row) => [row.id as string, row]));
+    const plans = await Promise.all(
+      connections.flatMap((connection) => {
+        const row = names.get(connection);
+        if (row === undefined) return [];
+        return [
+          Promise.all(
+            spans.map(([span, step]) =>
+              read(span, step, "window", { connection }),
+            ),
+          ).then((reads) => {
+            const points = new Map<string, MetricsPoint[]>();
+            for (const group of reads.flat())
+              if (group.labelValue)
+                points.set(group.labelValue, [
+                  ...(points.get(group.labelValue) ?? []),
+                  ...group.points,
+                ]);
+            return {
+              connectionId: connection,
+              name: row.name,
+              windows: [...points].flatMap(([id, list]) => {
+                const duration = windowDuration(id);
+                if (duration === null) return [];
+                const window = planWindow(
+                  id,
+                  duration,
+                  list,
+                  now,
+                  accountKey(connection, row.generation),
+                );
+                return window.current === null && window.past.length === 0
+                  ? []
+                  : [window];
+              }),
+            };
+          }),
+        ];
+      }),
+    );
+    return {
+      now,
+      plans: sortPlans(plans.filter((plan) => plan.windows.length > 0)),
+    };
+  }
 
   async read(
     query: MonitoringQuery,

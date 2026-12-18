@@ -1,20 +1,14 @@
 import type { I18n } from "@lingui/core";
 import { Trans, useLingui } from "@lingui/react/macro";
+import { Link } from "@tanstack/react-router";
 import { cn } from "cn";
-import { ChevronRightIcon } from "lucide-react";
-import { lazy, Suspense, useId, useState } from "react";
 
-import { SkeletonRows } from "@/components/page/ListStates";
-import { Button } from "@/components/ui/button";
+import { useQuotaWindowLabel } from "@/components/monitoring/quotaWindowLabel";
 import { RelativeTime } from "@/components/ui/relative-time";
-import type { ModelConnectionId } from "@/definitions/modelConnection.defn";
 import type {
   ConnectionQuotaDto,
   QuotaWindowDto,
 } from "@/definitions/modelQuota.defn";
-
-import { useQuotaWindowLabel } from "./quotaWindowLabel";
-const QuotaHistory = lazy(() => import("./QuotaHistory"));
 
 export function ConnectionQuota({ quota }: { quota: ConnectionQuotaDto }) {
   const { t, i18n } = useLingui();
@@ -31,8 +25,6 @@ export function ConnectionQuota({ quota }: { quota: ConnectionQuotaDto }) {
             <WindowRow
               key={`${window.id}:${quota.generation ?? null}`}
               window={window}
-              connectionId={quota.connectionId}
-              generation={quota.generation ?? null}
             />
           ))}
           {quota.extraUsage === null ? null : (
@@ -61,11 +53,17 @@ export function ConnectionQuota({ quota }: { quota: ConnectionQuotaDto }) {
           <Trans>No quota reading yet</Trans>
         ) : (
           <>
-            <span className="block">
+            <span>
               <Trans>
                 Updated <RelativeTime date={new Date(quota.observedAt)} />
               </Trans>
-            </span>
+            </span>{" "}
+            <Link
+              to="/monitoring/plans"
+              className="ms-2 text-foreground underline-offset-2 hover:underline"
+            >
+              <Trans>History in Monitoring</Trans>
+            </Link>
           </>
         )}
       </p>
@@ -73,17 +71,7 @@ export function ConnectionQuota({ quota }: { quota: ConnectionQuotaDto }) {
   );
 }
 
-function WindowRow({
-  window,
-  connectionId,
-  generation,
-}: {
-  window: QuotaWindowDto;
-  connectionId: ModelConnectionId;
-  generation: string | null;
-}) {
-  const [open, setOpen] = useState(false);
-  const panelId = useId();
+function WindowRow({ window }: { window: QuotaWindowDto }) {
   const { t, i18n } = useLingui();
   const label = useQuotaWindowLabel()(window.id, window.durationMs);
   const used = window.used;
@@ -106,24 +94,7 @@ function WindowRow({
     );
   return (
     <li className="grid grid-cols-[1fr_auto] items-center gap-x-3 gap-y-1 @xl:grid-cols-[7.5rem_minmax(3rem,1fr)_3rem_9rem]">
-      <Button
-        type="button"
-        variant="ghost"
-        size="sm"
-        className="-ms-1 h-auto min-h-8 max-w-full justify-self-start px-1 text-start whitespace-normal"
-        aria-expanded={open}
-        aria-controls={panelId}
-        aria-label={open ? t`Hide ${label} history` : t`Show ${label} history`}
-        onClick={() => {
-          setOpen((v) => !v);
-        }}
-      >
-        <ChevronRightIcon
-          aria-hidden
-          className={open ? "rotate-90" : undefined}
-        />
-        {label}
-      </Button>
+      <span className="text-muted-foreground">{label}</span>
       <span
         role={used === null ? undefined : "meter"}
         aria-hidden={used === null || undefined}
@@ -192,32 +163,6 @@ function WindowRow({
       <span className="hidden text-xs text-muted-foreground @xl:block">
         {resets}
       </span>
-      <div
-        id={panelId}
-        hidden={!open}
-        className="order-last col-span-full min-w-0 pb-3"
-      >
-        {open ? (
-          <Suspense
-            fallback={
-              <SkeletonRows
-                rows={1}
-                variant="compact"
-                label={t`Loading quota history…`}
-              />
-            }
-          >
-            <QuotaHistory
-              input={{
-                connectionId,
-                generation,
-                window: window.id,
-                reset: window.resetsAt,
-              }}
-            />
-          </Suspense>
-        ) : null}
-      </div>
     </li>
   );
 }

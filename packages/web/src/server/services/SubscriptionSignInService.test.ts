@@ -338,18 +338,15 @@ describe("SubscriptionSignInService", () => {
     });
   });
 
-  it("resets quota history and catalog only for the replaced Claude account", async () => {
+  it("hides quota of the replaced Claude account and resets only its catalog", async () => {
     const work = await signInNew("Work", "work");
     const home = await signInNew("Home", "home");
-    const { database, metrics, modelQuota } = getContainer().cradle;
+    const { database, metrics, monitoring } = getContainer().cradle;
     const observedAt = Date.now() - 60_000;
-    const history = (connectionId: ModelConnectionId) =>
-      modelQuota.history({
-        connectionId,
-        window: "5h",
-        generation: null,
-        reset: null,
-      });
+    const current = async (connectionId: ModelConnectionId) =>
+      (await monitoring.plans()).plans
+        .find((plan) => plan.connectionId === connectionId)
+        ?.windows.find((window) => window.id === "5h")?.current ?? null;
     const catalog = async (id: ModelConnectionId) =>
       (await providers().list()).connections.find((item) => item.id === id)
         ?.catalog;
@@ -366,6 +363,7 @@ describe("SubscriptionSignInService", () => {
             source: "headers",
             observedAt,
             used: 0.25,
+            resetsAt: observedAt + 3 * 3_600_000,
           },
         ],
       };
@@ -389,10 +387,7 @@ describe("SubscriptionSignInService", () => {
     }
     await providers().reload();
     for (const id of [work, home]) {
-      expect((await history(id)).points).toContainEqual({
-        at: observedAt,
-        used: 25,
-      });
+      expect(await current(id)).toMatchObject({ at: observedAt, used: 0.25 });
       expect(await catalog(id)).toMatchObject({
         incomplete: [`synthetic-${id}`],
       });
@@ -403,14 +398,14 @@ describe("SubscriptionSignInService", () => {
     expect(await finish(run)).toEqual({ type: "done", id: work });
     expect(await storedAccess(work)).toBe("sk-ant-oat01-work2");
     expect(await storedAccess(home)).toBe("sk-ant-oat01-home");
-    expect((await history(work)).points).toEqual([]);
+    expect(await current(work)).toBeNull();
     const quotaRows = await database.select().from(modelQuotaTable);
     expect(
       quotaRows.find((row) => row.connectionId === work)?.entry.generation,
     ).toEqual(expect.any(String));
-    expect((await history(home)).points).toContainEqual({
+    expect(await current(home)).toMatchObject({
       at: observedAt,
-      used: 25,
+      used: 0.25,
     });
     expect(await catalog(work)).toMatchObject({
       checkedAt: null,

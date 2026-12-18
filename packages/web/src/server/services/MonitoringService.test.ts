@@ -4,8 +4,10 @@ import { call } from "@orpc/server";
 import { eq } from "drizzle-orm";
 import { describe, expect, it, vi } from "vite-plus/test";
 
+import { MonitoringPlansDto } from "@/definitions/monitoring.defn";
 import { agentTable } from "@/server/database/agent.schema";
 import { metricSeriesTable } from "@/server/database/metrics.schema";
+import { modelConnectionTable } from "@/server/database/models.schema";
 import { monitoringRouter } from "@/server/endpoints/monitoring.router";
 import { useTestDependencies } from "@/server/testUtils";
 
@@ -641,6 +643,43 @@ describe("Monitoring reads", () => {
     expect(result.overall[0]?.value).toBe(6);
     expect(result.series).toHaveLength(9);
     expect(result.series.at(-1)?.points[0]?.value).toBe(3);
+  });
+  it("lists plan windows by connection name from recorded quota", async () => {
+    const { database, monitoring, metrics } = getContainer().cradle;
+    await database
+      .insert(modelConnectionTable)
+      .values({ id: "conn-plans0000000", kind: "anthropic", name: "Max" });
+    const now = Date.now();
+    const hour = 3_600_000;
+    const reading = (
+      at: number,
+      used: number,
+      reset: number,
+      window: string,
+    ) => {
+      metrics.recordGauge({
+        metric: "quota_used",
+        at,
+        value: used,
+        labels: { connection: "conn-plans0000000", window },
+        sourceKey: `quota:conn-plans0000000|${reset}|${String(at)}:${window}`,
+      });
+    };
+    reading(now - 9 * hour, 0.4, now - 6 * hour, "5h");
+    reading(now - 7 * hour, 1, now - 6 * hour, "5h");
+    reading(now - 30 * 60_000, 0.2, now + 2 * hour, "5h");
+    reading(now - 30 * 60_000, 0.5, now + 3 * 86_400_000, "7d");
+    reading(now - 30 * 60_000, 0.5, now + hour, "credits");
+    await metrics.flush(now);
+    const result = MonitoringPlansDto.parse(await monitoring.plans(now));
+    expect(result.plans).toHaveLength(1);
+    expect(result.plans[0]?.name).toBe("Max");
+    expect(result.plans[0]?.windows.map((w) => w.id)).toEqual(["5h", "7d"]);
+    const short = result.plans[0]?.windows[0];
+    expect(short?.past).toEqual([
+      expect.objectContaining({ used: 1, ranOutAt: now - 7 * hour }),
+    ]);
+    expect(short?.current).toMatchObject({ used: 0.2, reset: now + 2 * hour });
   });
   it("bounds 30-day graphs to about 300 points and a whole retained bucket", () => {
     const now = Date.now();
