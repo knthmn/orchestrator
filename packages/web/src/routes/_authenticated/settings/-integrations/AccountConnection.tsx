@@ -1,4 +1,5 @@
 import { Plural, Trans, useLingui } from "@lingui/react/macro";
+import { isDefinedError } from "@orpc/client";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { AlertTriangleIcon } from "lucide-react";
@@ -316,13 +317,21 @@ function RenameDialog({
       },
     }),
   );
+  const nameTaken =
+    save.isError &&
+    isDefinedError(save.error) &&
+    save.error.code === "NAME_TAKEN";
   return (
     <FormDialog
       title={<Trans>Rename connection</Trans>}
       submitLabel={<Trans>Save</Trans>}
       submitDisabled={name.trim() === ""}
       isPending={save.isPending}
-      error={save.isError ? t`The connection could not be renamed.` : undefined}
+      error={
+        save.isError && !nameTaken
+          ? t`The connection could not be renamed.`
+          : undefined
+      }
       onClose={onClose}
       onSubmit={() => {
         save.mutate({ integrationId: integration.id, name: name.trim() });
@@ -333,8 +342,14 @@ function RenameDialog({
         maxLength={200}
         label={t`Connection name`}
         value={name}
+        error={
+          nameTaken
+            ? t`This scope already has an account connection with this name.`
+            : undefined
+        }
         onChange={(event) => {
           setName(event.target.value);
+          save.reset();
         }}
       />
     </FormDialog>
@@ -376,7 +391,9 @@ function MoveDialog({
         attempted && !changed
           ? t`Choose another scope.`
           : move.isError
-            ? t`The connection could not be moved. Try again.`
+            ? isDefinedError(move.error) && move.error.code === "NAME_TAKEN"
+              ? t`The scope already has an account connection named ${name}. Rename one of them first.`
+              : t`The connection could not be moved. Try again.`
             : undefined
       }
       onClose={onClose}

@@ -20,6 +20,7 @@ import {
   type AgentTagCountDto,
 } from "@/definitions/agent.defn";
 import type { DeskMessageSender } from "@/definitions/desk.defn";
+import { freeConnectionName } from "@/definitions/integration.defn";
 import type { PersonActor, ScopeActor } from "@/definitions/scope.defn";
 import type { Cradle } from "@/server/cradle";
 import { agentTable } from "@/server/database/agent.schema";
@@ -37,7 +38,6 @@ import { scopeTable } from "@/server/database/scope.schema";
 import { secretTriggerTable } from "@/server/database/secret.schema";
 import { triggerTable } from "@/server/database/trigger.schema";
 
-import { freeConnectionName } from "./connectionChoice";
 import {
   hasAdministration,
   hasScopeAuthority,
@@ -418,20 +418,29 @@ export class AgentService {
         .select()
         .from(integrationTable)
         .where(eq(integrationTable.agentId, id));
-      for (const connection of connections)
+      const taken =
+        connections.length === 0
+          ? []
+          : await tx
+              .select({
+                kind: integrationTable.kind,
+                name: integrationTable.name,
+              })
+              .from(integrationTable)
+              .where(eq(integrationTable.scopeId, scopeId));
+      for (const connection of connections) {
+        const name = freeConnectionName(
+          taken
+            .filter((item) => item.kind === connection.kind)
+            .map((item) => item.name),
+          connection.name,
+        );
+        taken.push({ kind: connection.kind, name });
         await tx
           .update(integrationTable)
-          .set({
-            scopeId,
-            name: await freeConnectionName(
-              tx,
-              scopeId,
-              connection.kind,
-              connection.name,
-            ),
-            updatedAt: new Date(),
-          })
+          .set({ scopeId, name, updatedAt: new Date() })
           .where(eq(integrationTable.id, connection.id));
+      }
       const personalTriggers = tx
         .select({ id: triggerTable.id })
         .from(triggerTable)

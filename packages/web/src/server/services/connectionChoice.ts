@@ -1,12 +1,18 @@
 import { and, eq } from "drizzle-orm";
 import { err, ok, type Result } from "neverthrow";
 
+import {
+  freeConnectionName as freeName,
+  INTEGRATION_FIELD_MAX_LENGTH,
+} from "@/definitions/integration.defn";
 import type { Transaction } from "@/server/database/database";
 import { integrationTable } from "@/server/database/integration.schema";
 
 export type ConnectionMode = "native" | "command" | "object";
 
-export const CONNECTION_MAX_LENGTH = 200;
+export const CONNECTION_MAX_LENGTH = INTEGRATION_FIELD_MAX_LENGTH;
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 type Named = { id: string; name: string };
 
@@ -23,7 +29,7 @@ export function chooseConnection<T extends Named>(
   unauthorized: Named[] = [],
 ): Result<T, string> {
   const none = `No ${service} connection is available to you. Ask the user to add one in Settings > Integrations.`;
-  if (requested === undefined || requested.trim() === "") {
+  if (requested === undefined) {
     const [only] = eligible;
     if (only === undefined)
       return err(
@@ -37,25 +43,34 @@ export function chooseConnection<T extends Named>(
     );
   }
   const wanted = requested.trim();
-  const byId = eligible.find((connection) => connection.id === wanted);
-  if (byId !== undefined) return ok(byId);
   const lower = wanted.toLowerCase();
-  const byName = eligible.filter(
-    (connection) => connection.name.toLowerCase() === lower,
-  );
+  const isId = UUID.test(wanted);
+  const byId = isId
+    ? eligible.find((connection) => connection.id.toLowerCase() === lower)
+    : undefined;
+  if (byId !== undefined) return ok(byId);
+  const byName =
+    isId || wanted === ""
+      ? []
+      : eligible.filter(
+          (connection) => connection.name.toLowerCase() === lower,
+        );
   const [match] = byName;
   if (match !== undefined && byName.length === 1) return ok(match);
   if (byName.length > 1)
     return err(
       `Several ${service} connections are named ${wanted}. Pass connection as one of these IDs: ${connectionList(byName)}.`,
     );
-  const denied = unauthorized.find(
-    (connection) =>
-      connection.id === wanted || connection.name.toLowerCase() === lower,
+  const denied = unauthorized.find((connection) =>
+    isId
+      ? connection.id.toLowerCase() === lower
+      : connection.name.toLowerCase() === lower,
   );
   const reason =
     denied === undefined
-      ? `No ${service} connection named or with ID ${wanted} is available to you.`
+      ? wanted === ""
+        ? `connection is empty; pass a name or ID, or leave it out.`
+        : `No ${service} connection named or with ID ${wanted} is available to you.`
       : `${denied.name} has no command access for your scope.`;
   return err(
     eligible.length === 0
@@ -79,10 +94,8 @@ export async function freeConnectionName(
         eq(integrationTable.kind, kind),
       ),
     );
-  const taken = new Set(rows.map((row) => row.name.toLowerCase()));
-  if (!taken.has(base.toLowerCase())) return base;
-  for (let number = 2; ; number++) {
-    const name = `${base} ${String(number)}`;
-    if (!taken.has(name.toLowerCase())) return name;
-  }
+  return freeName(
+    rows.map((row) => row.name),
+    base,
+  );
 }

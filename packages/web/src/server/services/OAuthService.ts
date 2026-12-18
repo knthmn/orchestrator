@@ -25,6 +25,7 @@ import { userTable } from "@/server/database/auth.schema";
 import { violatedConstraint } from "@/server/database/database";
 import {
   gmailWatchTable,
+  INTEGRATION_NAME_INDEX,
   integrationCommandGrantTable,
   integrationObjectTable,
   integrationTable,
@@ -941,6 +942,13 @@ export class OAuthService {
         discard();
         return fail("exchange", "The OAuth app was deleted.", null);
       }
+      if (violatedConstraint(error, "23505") === INTEGRATION_NAME_INDEX) {
+        discard();
+        return fail(
+          "access_changed",
+          "Another connection took this name while you signed in. Start again.",
+        );
+      }
       if (
         violatedConstraint(error, "23505") !== "oauth_account_app_account_index"
       )
@@ -1024,12 +1032,15 @@ export class OAuthService {
           scopeId,
           agentId: null,
           kind: OAUTH_KIND,
-          name: await this.deps.integrations.freeName(
-            scopeId,
-            OAUTH_KIND,
-            state.name === "" ? label : state.name,
-            tx,
-          ),
+          name:
+            state.name === ""
+              ? await this.deps.integrations.freeName(
+                  scopeId,
+                  OAUTH_KIND,
+                  label,
+                  tx,
+                )
+              : state.name,
           authMode: "oauth_account",
           credentialCiphertext: null,
           signingCiphertext: null,
@@ -1375,37 +1386,43 @@ export class OAuthService {
     if (row.account.ownerId !== userId)
       return err({ type: "NOT_ACCOUNT_OWNER", data: { owner: row.ownerName } });
     const from = row.integration.scopeId;
-    const moved = await this.deps.database.transaction(async (tx) => {
-      const [scope] = await tx
-        .select({ id: scopeTable.id })
-        .from(scopeTable)
-        .where(eq(scopeTable.id, input.scopeId))
-        .for("share");
-      if (scope === undefined) return "SCOPE_NOT_FOUND" as const;
-      if (input.scopeId === from) return undefined;
-      if (
-        (await this.deps.integrations.freeName(
-          input.scopeId,
-          OAUTH_KIND,
-          row.integration.name,
-          tx,
-        )) !== row.integration.name
-      )
-        return "NAME_TAKEN" as const;
-      await tx
-        .delete(integrationCommandGrantTable)
-        .where(
-          eq(integrationCommandGrantTable.integrationId, input.integrationId),
-        );
-      await tx
-        .delete(integrationObjectTable)
-        .where(eq(integrationObjectTable.integrationId, input.integrationId));
-      await tx
-        .update(integrationTable)
-        .set({ scopeId: input.scopeId, fallbackAgentId: null })
-        .where(eq(integrationTable.id, input.integrationId));
-      return undefined;
-    });
+    const moved = await this.deps.database
+      .transaction(async (tx) => {
+        const [scope] = await tx
+          .select({ id: scopeTable.id })
+          .from(scopeTable)
+          .where(eq(scopeTable.id, input.scopeId))
+          .for("share");
+        if (scope === undefined) return "SCOPE_NOT_FOUND" as const;
+        if (input.scopeId === from) return undefined;
+        if (
+          (await this.deps.integrations.freeName(
+            input.scopeId,
+            OAUTH_KIND,
+            row.integration.name,
+            tx,
+          )) !== row.integration.name
+        )
+          return "NAME_TAKEN" as const;
+        await tx
+          .delete(integrationCommandGrantTable)
+          .where(
+            eq(integrationCommandGrantTable.integrationId, input.integrationId),
+          );
+        await tx
+          .delete(integrationObjectTable)
+          .where(eq(integrationObjectTable.integrationId, input.integrationId));
+        await tx
+          .update(integrationTable)
+          .set({ scopeId: input.scopeId, fallbackAgentId: null })
+          .where(eq(integrationTable.id, input.integrationId));
+        return undefined;
+      })
+      .catch((error: unknown) => {
+        if (violatedConstraint(error, "23505") === INTEGRATION_NAME_INDEX)
+          return "NAME_TAKEN" as const;
+        throw error;
+      });
     if (moved !== undefined) return err({ type: moved });
     await this.deps.integrations.reconfigureScope(from);
     await this.deps.integrations.reconfigureScope(input.scopeId);

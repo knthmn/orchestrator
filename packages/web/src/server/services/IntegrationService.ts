@@ -1248,9 +1248,21 @@ export class IntegrationService {
           data: { kind, example: GMAIL_REF_EXAMPLE },
         });
       const found = await this.#gmailConnection(agent, objectRef);
-      return found === undefined
-        ? err({ type: "NO_INTEGRATION", data: { kind } })
-        : ok(found);
+      if (found === undefined)
+        return err({ type: "NO_INTEGRATION", data: { kind } });
+      const wanted = connection?.trim().toLowerCase();
+      if (
+        wanted !== undefined &&
+        wanted !== found.id.toLowerCase() &&
+        wanted !== found.name.toLowerCase()
+      )
+        return err({
+          type: "CONNECTION_CHOICE",
+          data: {
+            message: `The Gmail reference belongs to ${found.name} (${found.id}). Leave connection out or pass that connection.`,
+          },
+        });
+      return ok(found);
     }
     if (this.kind(kind) === undefined || kind === OAUTH_KIND)
       return err({ type: "NO_INTEGRATION", data: { kind } });
@@ -1280,7 +1292,20 @@ export class IntegrationService {
       OAUTH_KIND,
       "object",
     );
-    return connections.find((row) => row.id === id);
+    const found = connections.find((row) => row.id === id);
+    if (found === undefined) return undefined;
+    const [google] = await this.deps.database
+      .select({ id: oauthAccountTable.integrationId })
+      .from(oauthAccountTable)
+      .innerJoin(oauthAppTable, eq(oauthAppTable.id, oauthAccountTable.appId))
+      .where(
+        and(
+          eq(oauthAppTable.provider, "google"),
+          eq(oauthAccountTable.integrationId, found.id),
+        ),
+      )
+      .limit(1);
+    return google === undefined ? undefined : found;
   }
 
   async ownGmailThread(

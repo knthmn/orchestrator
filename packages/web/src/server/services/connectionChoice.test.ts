@@ -81,6 +81,29 @@ describe("chooseConnection", () => {
     ).toMatch(/^No GitHub connection has command access for your scope\./);
   });
 
+  it("refuses an empty choice instead of using the sole connection", () => {
+    expect(chooseConnection([first], " ", "GitHub")._unsafeUnwrapErr()).toMatch(
+      /^connection is empty/,
+    );
+  });
+
+  it("reads a UUID only as an ID, never as a name", () => {
+    const impostor = { ...first, name: second.id };
+    expect(
+      chooseConnection([impostor], second.id, "GitHub", [
+        impostor,
+        second,
+      ])._unsafeUnwrapErr(),
+    ).toMatch(/^GitHub \(releases\) has no command access for your scope\./);
+    expect(
+      chooseConnection(
+        [first],
+        first.id.toUpperCase(),
+        "GitHub",
+      )._unsafeUnwrap(),
+    ).toBe(first);
+  });
+
   it("treats a name shared by several connections as ambiguous", () => {
     const twin = { ...second, name: "github" };
     expect(
@@ -279,6 +302,41 @@ describe("multiple connections per service", () => {
       )._unsafeUnwrap(),
     ).toMatchObject({ connection: "Side", objectRef: "post-7" });
     expect(await cradle.integrations.owner(first.id, "post-7")).toBeUndefined();
+    const other = (
+      await cradle.agents.create({
+        name: `Peer ${randomUUID()}`,
+        role: "",
+        instructions: "",
+        scopeId: scope.id,
+      })
+    )._unsafeUnwrap();
+    (
+      await cradle.integrations.claim(agent, "fake", "post-7", "Main")
+    )._unsafeUnwrap();
+    (
+      await cradle.integrations.handOver(agent, "fake", "post-7", other, "Side")
+    )._unsafeUnwrap();
+    expect(await cradle.integrations.owner(second.id, "post-7")).toMatchObject({
+      agentId: other.id,
+    });
+    expect(await cradle.integrations.owner(first.id, "post-7")).toMatchObject({
+      agentId: agent.id,
+    });
+    const own = await connection(cradle, scope.id, "fake", "Mine", agent.id);
+    (
+      await cradle.integrations.claim(agent, "fake", "post-8", own.id)
+    )._unsafeUnwrap();
+    expect(
+      (
+        await cradle.integrations.handOver(
+          agent,
+          "fake",
+          "post-8",
+          other,
+          "Mine",
+        )
+      )._unsafeUnwrapErr(),
+    ).toEqual({ type: "OTHER_INTEGRATION" });
     const manager = { ...agent, managesScope: true };
     expect(
       (

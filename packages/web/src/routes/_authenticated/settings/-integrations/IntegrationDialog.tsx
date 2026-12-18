@@ -1,5 +1,5 @@
 import { Trans, useLingui } from "@lingui/react/macro";
-import { isDefinedError } from "@orpc/client";
+import { isDefinedError, ORPCError } from "@orpc/client";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useId, useRef, useState } from "react";
 
@@ -19,11 +19,12 @@ import { ScopePicker } from "@/components/ui/scope-picker";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@/components/ui/tabs";
 import { GOOGLE_IDENTITY_SCOPES } from "@/definitions/google/google";
-import type {
-  IntegrationCreateInput,
-  IntegrationUpdateInput,
-  IntegrationDto,
-  IntegrationKindDto,
+import {
+  freeConnectionName,
+  type IntegrationCreateInput,
+  type IntegrationDto,
+  type IntegrationKindDto,
+  type IntegrationUpdateInput,
 } from "@/definitions/integration.defn";
 import type { OAuthProvider } from "@/definitions/oauth.defn";
 import type { ScopeDto } from "@/definitions/scope.defn";
@@ -122,7 +123,7 @@ export function IntegrationDialog({
     typedName ??
     (linking || kindName === ""
       ? ""
-      : freeName(
+      : freeConnectionName(
           (connections.data?.integrations ?? [])
             .filter(
               (item) => item.scopeId === scopeId && item.kind === kindName,
@@ -169,6 +170,19 @@ export function IntegrationDialog({
     save.isError &&
     isDefinedError(save.error) &&
     save.error.code === "NAME_TAKEN";
+  const nameInput = useRef<HTMLInputElement>(null);
+  const showNameError = {
+    onError: (error: unknown) => {
+      if (
+        !(error instanceof ORPCError) ||
+        !isDefinedError(error) ||
+        error.code !== "NAME_TAKEN"
+      )
+        return;
+      setTab("connection");
+      requestAnimationFrame(() => nameInput.current?.focus());
+    },
+  };
   const staleConfig =
     save.isError &&
     isDefinedError(save.error) &&
@@ -229,33 +243,42 @@ export function IntegrationDialog({
       : {};
     if (linking) {
       if (!selectedApp) return;
-      link.mutate({
-        appId: selectedApp.id,
-        scopeId,
-        ...(name.trim() === "" ? {} : { name: name.trim() }),
-      });
+      link.mutate(
+        {
+          appId: selectedApp.id,
+          scopeId,
+          ...(name.trim() === "" ? {} : { name: name.trim() }),
+        },
+        showNameError,
+      );
       return;
     }
     if (integration === undefined) {
-      create.mutate({
-        commandGrants: [],
-        scopeId,
-        kind: kindName,
-        name: name.trim(),
-        authMode: mode,
-        ...configChange,
-      });
+      create.mutate(
+        {
+          commandGrants: [],
+          scopeId,
+          kind: kindName,
+          name: name.trim(),
+          authMode: mode,
+          ...configChange,
+        },
+        showNameError,
+      );
     } else {
-      update.mutate({
-        integrationId: integration.id,
-        ...(removeCredential ? { credentialValue: null } : {}),
-        ...(changed && expectedConfigRevision !== undefined
-          ? { expectedConfigRevision }
-          : {}),
-        ...(name.trim() === integration.name ? {} : { name: name.trim() }),
-        ...(mode === integration.authMode ? {} : { authMode: mode }),
-        ...configChange,
-      });
+      update.mutate(
+        {
+          integrationId: integration.id,
+          ...(removeCredential ? { credentialValue: null } : {}),
+          ...(changed && expectedConfigRevision !== undefined
+            ? { expectedConfigRevision }
+            : {}),
+          ...(name.trim() === integration.name ? {} : { name: name.trim() }),
+          ...(mode === integration.authMode ? {} : { authMode: mode }),
+          ...configChange,
+        },
+        showNameError,
+      );
     }
   };
 
@@ -351,6 +374,7 @@ export function IntegrationDialog({
               : t`${scopeName} already has a ${serviceName} connection with this name.`
             : undefined
         }
+        ref={nameInput}
         value={name}
         onChange={(event) => {
           setTypedName(event.target.value);
@@ -542,13 +566,4 @@ export function IntegrationDialog({
       </DialogContent>
     </Dialog>
   );
-}
-
-function freeName(taken: string[], base: string): string {
-  const lower = new Set(taken.map((name) => name.toLowerCase()));
-  if (!lower.has(base.toLowerCase())) return base;
-  for (let number = 2; ; number++) {
-    const name = `${base} ${String(number)}`;
-    if (!lower.has(name.toLowerCase())) return name;
-  }
 }

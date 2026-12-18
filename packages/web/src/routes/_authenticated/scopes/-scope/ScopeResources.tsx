@@ -62,7 +62,12 @@ export function ScopeResources({
   ).length;
   const serviceCounts = new Map<string, number>();
   for (const item of used) {
-    const service = item.account === null ? item.kindName : item.name;
+    const service =
+      item.account === null
+        ? item.kindName
+        : item.account.provider === "google"
+          ? t`Google account`
+          : item.account.appName;
     serviceCounts.set(service, (serviceCounts.get(service) ?? 0) + 1);
   }
   const integrationNames = [...serviceCounts]

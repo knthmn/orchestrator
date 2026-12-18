@@ -30,7 +30,7 @@ export const ObjectRefSchema = Type.Object({
     Type.String({
       maxLength: CONNECTION_MAX_LENGTH,
       description:
-        "The connection name or ID. Required when several connections of the kind are available to you. Not used with kind gmail, whose reference names the connection.",
+        "The connection name or ID. Required when several connections of the kind are available to you. With kind gmail, the reference names the connection already.",
     }),
   ),
 });

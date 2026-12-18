@@ -28,14 +28,16 @@ export function ConnectionIdFact({ id }: { id: string }) {
           size="icon-xs"
           aria-label={t`Copy connection ID`}
           onClick={() => {
-            navigator.clipboard.writeText(id).then(
-              () => {
-                setState("copied");
-              },
-              () => {
-                setState("failed");
-              },
-            );
+            Promise.resolve()
+              .then(() => navigator.clipboard.writeText(id))
+              .then(
+                () => {
+                  setState("copied");
+                },
+                () => {
+                  setState("failed");
+                },
+              );
           }}
         >
           {state === "copied" ? (
@@ -45,14 +47,18 @@ export function ConnectionIdFact({ id }: { id: string }) {
           )}
         </Button>
       </span>
-      <span role="status" className="sr-only">
-        {state === "copied" ? t`Copied.` : ""}
+      <span
+        role="status"
+        className={
+          state === "failed" ? "block text-xs text-destructive" : "sr-only"
+        }
+      >
+        {state === "copied"
+          ? t`Copied.`
+          : state === "failed"
+            ? t`Could not copy. Select the text and copy it.`
+            : ""}
       </span>
-      {state === "failed" ? (
-        <span className="block text-xs text-destructive">
-          <Trans>Could not copy. Select the text and copy it.</Trans>
-        </span>
-      ) : null}
     </Fact>
   );
 }

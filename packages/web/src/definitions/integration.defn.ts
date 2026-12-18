@@ -10,6 +10,17 @@ export const CONFIG_VALUE_MAX_LENGTH = INTEGRATION_FIELD_MAX_LENGTH;
 export const CONFIG_ROWS_MAX = 50;
 const Field = z.string().trim().min(1).max(INTEGRATION_FIELD_MAX_LENGTH);
 
+export function freeConnectionName(taken: Iterable<string>, base: string) {
+  const lower = new Set([...taken].map((name) => name.toLowerCase()));
+  const fit = (suffix: string) =>
+    base.slice(0, INTEGRATION_FIELD_MAX_LENGTH - suffix.length).trimEnd() +
+    suffix;
+  for (let number = 1; ; number++) {
+    const name = fit(number === 1 ? "" : ` ${String(number)}`);
+    if (!lower.has(name.toLowerCase())) return name;
+  }
+}
+
 export const ExternalUser = z.object({
   id: Field,
   handle: Field.exactOptional(),
