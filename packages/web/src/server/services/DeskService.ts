@@ -43,6 +43,7 @@ import { poolModel } from "@/server/models/pools";
 import type { AgentError, AgentRow } from "@/server/services/AgentService";
 import type { AgentSessionError } from "@/server/services/AgentSessionService";
 import type { AttachmentLinkError } from "@/server/services/AttachmentService";
+import { administers } from "@/server/services/scopeAuthority";
 
 type Deps = Pick<
   Cradle,
@@ -474,6 +475,7 @@ export class DeskService {
       skillsManage,
       docs,
       manageScope,
+      administer,
       integrationSettings,
       subagents,
       secrets,
@@ -514,6 +516,7 @@ export class DeskService {
               subagents,
               triggers,
             ]),
+        ...(administers(agent) ? [administer] : []),
         ...integrationExtensions,
       ],
     });

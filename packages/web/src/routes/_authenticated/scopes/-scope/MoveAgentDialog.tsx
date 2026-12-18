@@ -156,10 +156,7 @@ export function MoveAgentDialog({
             ) : scopeId === null ? null : (
               <>
                 <p>
-                  <Trans>
-                    The move removes these, because they belong to the current
-                    scope:
-                  </Trans>
+                  <Trans>The move removes:</Trans>
                 </p>
                 <ul className="list-disc pl-5">
                   <li>
@@ -170,6 +167,11 @@ export function MoveAgentDialog({
                   {agent.managesScope ? (
                     <li>
                       <Trans>Manager role of the current scope</Trans>
+                    </li>
+                  ) : null}
+                  {agent.administrator ? (
+                    <li>
+                      <Trans>Administrator</Trans>
                     </li>
                   ) : null}
                   {lostSecrets.map(({ id, key }) => (

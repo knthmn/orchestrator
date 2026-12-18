@@ -42,6 +42,7 @@ import {
 } from "@/server/database/skill.schema";
 import { triggerTable } from "@/server/database/trigger.schema";
 
+import { hasAdministration } from "./scopeAuthority";
 import { recordScopeEvent } from "./scopeEvents";
 
 type Deps = Pick<Cradle, "database">;
@@ -49,6 +50,7 @@ type Deps = Pick<Cradle, "database">;
 export type ScopeRow = typeof scopeTable.$inferSelect;
 
 export type ScopeError =
+  | { type: "NOT_ADMINISTRATOR" }
   | { type: "SCOPE_NOT_FOUND" }
   | { type: "NAME_TAKEN" }
   | { type: "LAST_SCOPE" }
@@ -127,6 +129,7 @@ export class ScopeService {
       try {
         const color = input.color ?? (await this.#nextColor());
         const row = await this.deps.database.transaction(async (tx) => {
+          if (!(await hasAdministration(tx, actor))) return undefined;
           const [created] = await tx
             .insert(scopeTable)
             .values({
@@ -142,7 +145,7 @@ export class ScopeService {
           await recordScopeEvent(tx, created.id, actor, { kind: "created" });
           return created;
         });
-        return ok(row);
+        return row === undefined ? err({ type: "NOT_ADMINISTRATOR" }) : ok(row);
       } catch (error) {
         const constraint = violatedConstraint(error, "23505");
         if (constraint === "scope_name_lower_index") {
@@ -199,6 +202,8 @@ export class ScopeService {
     actor: ScopeActor,
   ): Promise<Result<ScopeRow, ScopeError>> {
     return this.deps.database.transaction(async (tx) => {
+      if (!(await hasAdministration(tx, actor)))
+        return err({ type: "NOT_ADMINISTRATOR" } as const);
       const [scope] = await tx
         .select()
         .from(scopeTable)

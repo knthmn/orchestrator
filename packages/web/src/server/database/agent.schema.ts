@@ -3,6 +3,7 @@ import {
   type AnyPgColumn,
   boolean,
   index,
+  jsonb,
   snakeCase,
   text,
   timestamp,
@@ -12,6 +13,7 @@ import {
 
 import type { AgentKind, ViewLevel } from "@/definitions/agent.defn";
 import type { ModelPoolId } from "@/definitions/modelPool.defn";
+import type { PersonActor } from "@/definitions/scope.defn";
 
 import { modelPoolTable } from "./models.schema";
 import { scopeTable } from "./scope.schema";
@@ -39,6 +41,9 @@ export const agentTable = snakeCase.table(
       .references(() => modelPoolTable.id, { onDelete: "restrict" }),
     viewLevel: text().$type<ViewLevel>().notNull().default("team"),
     managesScope: boolean().notNull().default(false),
+    administrator: boolean().notNull().default(false),
+    administratorGrantedAt: timestamp(),
+    administratorGrantedBy: jsonb().$type<PersonActor>(),
     deskSessionId: text().notNull().unique(),
     archivedAt: timestamp(),
     createdAt: timestamp().notNull().defaultNow(),

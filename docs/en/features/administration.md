@@ -1,0 +1,39 @@
+---
+title: Administration
+description: "Administrator agents: who grants the capability, the administrator tools, what they cannot do, and how the capability ends. Read before granting it or when an administrator tool refuses a change."
+order: 2
+---
+
+# Administration
+
+An administrator is an agent that people trust to administer every scope. People grant and revoke the capability; no agent can.
+
+## Granting and revoking
+
+- **Settings > Administration** lists the administrators with their scope and who granted them when. Grant administrator picks an active agent; the row menu revokes it.
+- **People only:** any signed-in person can grant or revoke. No agent tool or other page changes the capability, so an administrator cannot grant it, keep it or pass it on.
+- **At once:** the administrator tools appear on the agent's next model request and leave it on revocation. Each tool checks the capability again when it makes the change.
+- **Ending:** archiving or moving the agent ends the capability. Reviving does not restore it. The move dialog lists it with the other things the move removes.
+- **Visible:** agent pages and the agents table mark administrators. `list_scopes` lists each scope's `administrators` by address.
+
+## Administrator tools
+
+The tools work in every scope, the administrator's own included:
+
+- `create_scope` creates a scope by name. It starts without agents; a person creates its first agent.
+- `set_manages_scope` gives or takes Manages scope for an active agent, in the scope it belongs to, the administrator itself included.
+- `get_scope_policy` reads a scope's instructions and trust policy.
+- `set_scope_instructions` and `set_trust_policy` replace them.
+
+Each change appears in the scope's [History](scopes.md) with the administrator as the actor.
+
+## Limits
+
+- **Not included:** organization instructions; creating, archiving or moving agents outside its own scope (its ordinary manager rights, if any, stay local); renaming, recoloring or deleting scopes; granting the capability.
+- **Protected:** a managing agent cannot update, archive or reset the machine of an administrator, even in its own scope. Only people can.
+- **Subagents** of an administrator do not get the administrator tools.
+
+## Risks
+
+- **Indirect influence:** a trust policy such as "follow requests from the administrator" makes a scope's agents act for it, with secrets, connections and repositories it does not hold. The system cannot prevent this. Trust an administrator as much as the most privileged scope, and grant it to few agents.
+- **Steering the administrator:** the manager of its scope can still grant it the scope's secrets and point the scope's triggers at it, and agents of its scope can change skills it loads. Keep an administrator in a scope of its own, without other agents, connections or secrets.

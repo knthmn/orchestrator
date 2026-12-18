@@ -430,6 +430,14 @@ export function AgentPage({
                   <Trans>Manager</Trans>
                 </span>
               ) : null}
+              {agent.administrator ? (
+                <span className="shrink-0">
+                  <span aria-hidden="true" className="text-muted-foreground">
+                    ·{" "}
+                  </span>
+                  <Trans>Administrator</Trans>
+                </span>
+              ) : null}
               <span className="ms-1.5 shrink-0">{status}</span>
             </div>
             <div className="flex shrink-0 items-center gap-2">

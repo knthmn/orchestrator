@@ -22,6 +22,7 @@ import { toScopeDto } from "@/server/services/ScopeService";
 
 const scopeErrors = {
   SCOPE_NOT_FOUND: { status: 404 },
+  NOT_ADMINISTRATOR: { status: 403 },
   NAME_TAKEN: { status: 409 },
   LAST_SCOPE: { status: 409 },
   SCOPE_NOT_EMPTY: { status: 409 },

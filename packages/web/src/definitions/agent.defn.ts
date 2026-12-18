@@ -1,7 +1,7 @@
 import * as z from "zod";
 
 import { ModelPoolId } from "@/definitions/modelPool.defn";
-import { ScopeId } from "@/definitions/scope.defn";
+import { PersonActor, ScopeId } from "@/definitions/scope.defn";
 
 export const AGENT_NAME_MAX_LENGTH = 60;
 export const AGENT_ROLE_MAX_LENGTH = 100;
@@ -105,6 +105,9 @@ export const AgentDto = z.object({
   viewLevel: ViewLevel,
   scopeId: ScopeId,
   managesScope: z.boolean(),
+  administrator: z.boolean(),
+  administratorGrantedAt: z.date().nullable(),
+  administratorGrantedBy: PersonActor.nullable(),
   archivedAt: z.date().nullable(),
   createdAt: z.date(),
 });
@@ -176,6 +179,11 @@ export const AgentManagesScopeInput = AgentRef.extend({
   managesScope: z.boolean(),
 });
 export type AgentManagesScopeInput = z.infer<typeof AgentManagesScopeInput>;
+
+export const AgentAdministratorInput = AgentRef.extend({
+  administrator: z.boolean(),
+});
+export type AgentAdministratorInput = z.infer<typeof AgentAdministratorInput>;
 
 export const AgentSortKey = z.enum([
   "agent",

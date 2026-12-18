@@ -124,6 +124,13 @@ export const ScopeOwnedObjectsDto = z.object({
 });
 export type ScopeOwnedObjectsDto = z.infer<typeof ScopeOwnedObjectsDto>;
 
+export const PersonActor = z.object({
+  kind: z.literal("person"),
+  id: z.string(),
+  name: z.string(),
+});
+export type PersonActor = z.infer<typeof PersonActor>;
+
 export const ScopeActor = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("agent"),
@@ -131,7 +138,7 @@ export const ScopeActor = z.discriminatedUnion("kind", [
     name: z.string(),
     address: z.string(),
   }),
-  z.object({ kind: z.literal("person"), id: z.string(), name: z.string() }),
+  PersonActor,
 ]);
 export type ScopeActor = z.infer<typeof ScopeActor>;
 

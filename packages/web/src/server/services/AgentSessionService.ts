@@ -119,6 +119,7 @@ export class AgentSessionService {
     this.#registry.install(deps.agentExtensions.skillsManage);
     this.#registry.install(deps.agentExtensions.docs);
     this.#registry.install(deps.agentExtensions.manageScope);
+    this.#registry.install(deps.agentExtensions.administer);
     this.#registry.install(deps.agentExtensions.integrationSettings);
     this.#registry.install(deps.agentExtensions.subagents);
     this.#registry.install(deps.agentExtensions.secrets);

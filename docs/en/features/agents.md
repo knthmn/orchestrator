@@ -108,6 +108,7 @@ The app opens on Agents. The table refreshes every 5 seconds and shows 25 agents
 ## Managing agents
 
 - **Managing agents:** an agent that manages its scope gets tools to create, update, archive and revive agents, reset their machines (see [Agent machines](machines.md#reset)), and to declare, grant and revoke secrets, in its own scope only. Other agents do not have these tools. People give and take the capability on the [Scopes](scopes.md) page. Managing agents cannot update or archive a peer manager of their own scope, create scopes, appoint managers, edit instructions or trust policies, move agents, or delete scopes.
+- **Administrators:** people can grant an agent the [administrator](administration.md) capability to create scopes, appoint managers and edit scope instructions and trust policies in every scope. Managing agents cannot update, archive or reset an administrator.
 - **First start:** on a fresh install, the server creates the scope `General` and the agent `Lead`, which manages it.
 
 ## Messages to a busy agent
@@ -122,7 +123,7 @@ A message to an idle agent starts an answer at once. A message that arrives whil
 
 ## Messages between agents
 
-- **Tools:** every agent can list agents (`list_agents`) and scopes (`list_scopes`, with each scope's managers). `send_message` sends to another agent's desk by agent address in `to`.
+- **Tools:** every agent can list agents (`list_agents`) and scopes (`list_scopes`, with each scope's managers and administrators). `send_message` sends to another agent's desk by agent address in `to`.
 - **Addresses:** an address is the first 6 hex characters of the agent's ID, or more when a shorter one is taken. Tools accept it with or without `#`, in any case, and also the full ID. They do not accept names. Agents find an address with `list_agents` (by name or role) or `list_scopes` (a scope's managers), and skills name roles rather than addresses.
 - **Answers:** the recipient reads the message after its current step, or at once if it is idle, and answers with `send_message`. Its final answer stays on its own desk.
 - **Failures:** sending to an unknown or archived agent, or to yourself, fails.
@@ -147,7 +148,7 @@ A message to an idle agent starts an answer at once. A message that arrives whil
 
 - Archiving stops the agent's answer, drops its waiting messages, closes its desk and stops its machine.
 - History and files stay. The chat is read-only and messages to the agent are refused.
-- Reviving continues on the same desk.
+- Reviving continues on the same desk. Archiving ends the [administrator](administration.md) capability; reviving does not restore it.
 - An archived agent can be edited (name, role, instructions, pool) from its page or with `update_agent`. It stays archived, and the changes apply when it is revived.
 - Agents cannot be deleted. Archiving keeps the machine folder; resetting the machine with `/work` frees it.
 - `list_agents` gives each agent's creation time and when its last turn ended, so a managing agent can find agents that are done.

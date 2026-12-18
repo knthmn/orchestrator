@@ -75,6 +75,9 @@ function agent(id: string, name: string, scopeId = ROOT_ID): AgentDto {
     viewLevel: "team",
     scopeId,
     managesScope: false,
+    administrator: false,
+    administratorGrantedAt: null,
+    administratorGrantedBy: null,
     archivedAt: null,
     createdAt: new Date(),
   };

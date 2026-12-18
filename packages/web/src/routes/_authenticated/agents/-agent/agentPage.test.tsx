@@ -129,6 +129,9 @@ const agent: AgentDto = {
   viewLevel: "team",
   scopeId: "00000000-0000-4000-8000-000000000001",
   managesScope: false,
+  administrator: false,
+  administratorGrantedAt: null,
+  administratorGrantedBy: null,
   archivedAt: null,
   createdAt: new Date(0),
 };

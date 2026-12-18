@@ -487,9 +487,16 @@ describe("subagent tool", () => {
     );
   });
 
-  it("offers a subagent the lead's tools except the agent tools", async () => {
+  it("offers a subagent the lead's tools except the agent and administrator tools", async () => {
     const cradle = newProcess();
     const lead = await seededAgent(cradle);
+    (
+      await cradle.agents.setAdministrator(lead.id, true, {
+        kind: "person",
+        id: "user-1",
+        name: "Ann",
+      })
+    )._unsafeUnwrap();
     script.set("delegate", [
       {
         name: "subagent",
@@ -513,6 +520,11 @@ describe("subagent tool", () => {
       "archive_agent",
       "revive_agent",
       "reset_machine",
+      "create_scope",
+      "set_manages_scope",
+      "get_scope_policy",
+      "set_scope_instructions",
+      "set_trust_policy",
     ]) {
       expect(offered).not.toContain(tool);
     }

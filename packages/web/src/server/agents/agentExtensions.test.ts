@@ -442,12 +442,14 @@ describe("agent tools", () => {
           slug: "general",
           name: "General",
           managers: [`#${lead.address}`],
+          administrators: [],
           yours: true,
         },
         {
           slug: "team-a",
           name: "Team A",
           managers: [],
+          administrators: [],
         },
       ]),
     );

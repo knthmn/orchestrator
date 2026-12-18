@@ -54,6 +54,9 @@ const agents: AgentDto[] = Array.from({ length: 21 }, (_, index) => ({
   viewLevel: "team",
   scopeId: scope.id,
   managesScope: false,
+  administrator: false,
+  administratorGrantedAt: null,
+  administratorGrantedBy: null,
   archivedAt: null,
   createdAt: new Date(),
 }));

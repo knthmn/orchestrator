@@ -1,6 +1,7 @@
 import * as z from "zod";
 
 import {
+  AgentAdministratorInput,
   AgentTag,
   AgentTagCountDto,
   AgentCreateInput,
@@ -26,6 +27,8 @@ const agentErrors = {
   SCOPE_NOT_FOUND: { status: 404 },
   SCOPE_NOT_MANAGED: { status: 403 },
   AGENT_BUSY: { status: 409 },
+  AGENT_ARCHIVED: { status: 409 },
+  NOT_ADMINISTRATOR: { status: 403 },
 };
 
 export const agentsRouter = {
@@ -116,6 +119,22 @@ export const agentsRouter = {
           await context.cradle.agents.setManagesScope(
             input.agentId,
             input.managesScope,
+            personActor(context.user),
+          ),
+          errors,
+        ),
+      ),
+    ),
+  setAdministrator: authenticatedProcedure
+    .errors(agentErrors)
+    .input(AgentAdministratorInput)
+    .output(AgentDto)
+    .handler(async ({ context, input, errors }) =>
+      toAgentDto(
+        unwrapOrThrowORPC(
+          await context.cradle.agents.setAdministrator(
+            input.agentId,
+            input.administrator,
             personActor(context.user),
           ),
           errors,

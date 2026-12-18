@@ -31,7 +31,7 @@ The organization and each scope have an instructions text, empty by default, for
 - **Changes** apply from each agent's next model request, also during a turn.
 - **Limit:** at most 4000 characters each. A longer text is refused. Leading and trailing whitespace is removed before the length is checked.
 - **Size:** every text is part of every request of every agent it applies to. A text of 4000 characters adds about 1000 tokens to each request. Keep the texts to rules needed on every turn; procedures go in [skills](skills.md).
-- **People only:** people edit the organization instructions, each scope's instructions and each trust policy on the Scopes page. Agents cannot change them.
+- **Who edits:** people edit the organization instructions, each scope's instructions and each trust policy on the Scopes page. [Administrators](administration.md) edit scope instructions and trust policies with agent tools. Other agents cannot change them.
 
 ## Trust policy
 
@@ -47,9 +47,9 @@ Each scope has a trust policy, a free text, empty by default, that says whose re
 - **Colors:** each scope has a color: gray, violet, pink, teal, olive or sand. It shows on the avatars of its agents (see [Agents](agents.md#avatars)), and as a dot next to the scope's name in scope links, scope pickers and filters, the scope list and the agents table. They avoid the colors of agent states. A new scope gets the color fewest scopes use.
 - **Membership:** every agent belongs to one scope, chosen at creation. `list_agents` shows each agent's scope, and the system prompt names the agent's own scope.
 - **Local resources:** an agent sees the secrets, skills, triggers and integrations of its own scope only.
-- **Moving agents:** only the Scopes page moves an agent to another scope. A move removes the agent's secret grants, Manages scope and ownership of integration objects, removes it as a trigger target and as the fallback agent of any integration, and moves the integrations that belong to the agent with it, without their command grants. A trigger left without targets is paused. The dialog lists what the move removes.
-- **Managers:** an agent that manages its scope manages the agents of that scope only. `list_scopes` lists every scope with its slug, name and managers, and marks the caller's own scope. A managing agent's `create_agent` creates agents in its own scope. A manager cannot update or archive another manager of its own scope.
-- **People only:** creating, renaming and deleting scopes, giving and taking Manages scope, moving agents, and editing instructions and trust policies. History records who made each change and when.
+- **Moving agents:** only the Scopes page moves an agent to another scope. A move removes the agent's secret grants, Manages scope, the [administrator](administration.md) capability and ownership of integration objects, removes it as a trigger target and as the fallback agent of any integration, and moves the integrations that belong to the agent with it, without their command grants. A trigger left without targets is paused. The dialog lists what the move removes.
+- **Managers:** an agent that manages its scope manages the agents of that scope only. `list_scopes` lists every scope with its slug, name, managers and administrators, and marks the caller's own scope. A managing agent's `create_agent` creates agents in its own scope. A manager cannot update or archive another manager of its own scope, or update, archive or reset an [administrator](administration.md).
+- **People only:** renaming and deleting scopes, and moving agents. People and [administrators](administration.md) create scopes, give and take Manages scope, and edit instructions and trust policies. History records who made each change and when.
 - **Messages:** agents send messages to agent addresses. There are no scope-addressed messages.
 - **Integrations:** each connection belongs to one scope, and its native tools serve that scope's agents. Commands need the connection's command grant. A connection can name a fallback agent of its scope for events that no owner takes. See [Integrations](integrations.md#routing).
 - **Deleting:** a scope cannot be deleted while it has agents (archived ones included), secrets, skills, triggers or integrations, or while it is the last scope.
