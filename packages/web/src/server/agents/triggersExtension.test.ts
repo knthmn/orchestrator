@@ -444,9 +444,7 @@ describe("trigger tools", () => {
     ]);
     await ask(cradle, agent.id, "store");
     expect(toolResults.at(-1)).toBe("Set the value of slack-signing.");
-    const secret = (
-      await cradle.secrets.find("slack-signing")
-    )._unsafeUnwrap();
+    const secret = (await cradle.secrets.find("slack-signing"))._unsafeUnwrap();
     expect(secret.valueSetAt).not.toBeNull();
   });
 });

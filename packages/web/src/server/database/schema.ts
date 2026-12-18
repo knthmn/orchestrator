@@ -22,6 +22,7 @@ import {
   durableSubmissionTable,
   durableTaskTable,
 } from "./durable.schema";
+import { grantEventTable } from "./grant.schema";
 import {
   externalIdentityTable,
   gmailDeliveredTable,
@@ -51,7 +52,6 @@ import {
   modelPoolTable,
   modelPoolPickTable,
 } from "./models.schema";
-import { grantEventTable } from "./grant.schema";
 import { organizationTable } from "./organization.schema";
 import { scopeTable } from "./scope.schema";
 import { scopeEventTable } from "./scopeEvent.schema";
