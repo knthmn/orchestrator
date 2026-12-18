@@ -1,6 +1,7 @@
 import * as z from "zod";
 
 import {
+  GrantHistoryPage,
   GrantLevel,
   GrantRecipient,
   GrantRecipientRef,
@@ -219,6 +220,10 @@ export const IntegrationKindDto = z.object({
 export type IntegrationKindDto = z.infer<typeof IntegrationKindDto>;
 
 export const IntegrationRef = z.object({ integrationId: z.uuid() });
+
+export const IntegrationHistoryQuery = IntegrationRef.extend({
+  page: GrantHistoryPage,
+});
 
 const connectionFields = {
   name: Field.optional(),

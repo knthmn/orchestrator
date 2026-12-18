@@ -19,6 +19,7 @@ import type {
   OAuthEndpoints,
   OAuthProvider,
 } from "@/definitions/oauth.defn";
+import type { ScopeActor } from "@/definitions/scope.defn";
 import type { Cradle } from "@/server/cradle";
 import { userTable } from "@/server/database/auth.schema";
 import { violatedConstraint } from "@/server/database/database";
@@ -47,7 +48,7 @@ import {
   userinfoIdentity,
 } from "@/server/integrations/oauthProtocol";
 import { gmailPushUrl } from "@/server/services/GmailInboundService";
-import { logRemovedIntegrationGrants } from "@/server/services/grants";
+import { removeIntegrationGrants } from "@/server/services/grants";
 import { publicFetch } from "@/server/triggers/hosts";
 
 type Deps = Pick<
@@ -536,7 +537,10 @@ export class OAuthService {
     return ok({ reconnectRequired: reconnect.length });
   }
 
-  async deleteApp(appId: string): Promise<Result<void, OAuthAppError>> {
+  async deleteApp(
+    appId: string,
+    actor: ScopeActor,
+  ): Promise<Result<void, OAuthAppError>> {
     const existing = await this.#app(appId);
     if (existing.isErr()) return err(existing.error);
     const app = existing.value;
@@ -572,10 +576,10 @@ export class OAuthService {
         )
         .where(eq(oauthAccountTable.appId, appId));
       for (const row of rows)
-        await logRemovedIntegrationGrants(
+        await removeIntegrationGrants(
           tx,
           { id: row.account.integrationId, name: row.name },
-          null,
+          actor,
         );
       const ids = rows.map((row) => row.account.integrationId);
       if (ids.length > 0)
@@ -1319,7 +1323,7 @@ export class OAuthService {
 
   async unlink(
     integrationId: string,
-    userId: string,
+    actor: ScopeActor & { kind: "person" },
   ): Promise<
     Result<
       void,
@@ -1329,13 +1333,13 @@ export class OAuthService {
   > {
     const row = await this.#account(integrationId);
     if (row === undefined) return err({ type: "INTEGRATION_NOT_FOUND" });
-    if (row.account.ownerId !== userId)
+    if (row.account.ownerId !== actor.id)
       return err({ type: "NOT_ACCOUNT_OWNER", data: { owner: row.ownerName } });
-    await this.#unlink(integrationId);
+    await this.#unlink(integrationId, actor);
     return ok(undefined);
   }
 
-  async #unlink(integrationId: string): Promise<void> {
+  async #unlink(integrationId: string, actor: ScopeActor): Promise<void> {
     const row = await this.#account(integrationId);
     if (row === undefined) return;
     await this.deps.gmailInbound.stopWatch(integrationId);
@@ -1355,7 +1359,7 @@ export class OAuthService {
         ? null
         : { app, tokens: this.#storedTokens(account) };
     });
-    (await this.deps.integrations.delete(integrationId)).match(
+    (await this.deps.integrations.delete(integrationId, actor)).match(
       () => undefined,
       () => undefined,
     );

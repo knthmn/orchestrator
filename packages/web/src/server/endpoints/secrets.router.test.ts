@@ -140,7 +140,7 @@ describe("secrets router", () => {
       { secretId: created.id },
       context(),
     );
-    expect(history.events.map((event) => event.change)).toEqual([
+    expect(history.events.toReversed().map((event) => event.change)).toEqual([
       "granted",
       "revoked",
     ]);

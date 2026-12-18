@@ -1,6 +1,10 @@
 import * as z from "zod";
 
-import { GrantRecipient, GrantRecipientRef } from "@/definitions/grant.defn";
+import {
+  GrantHistoryPage,
+  GrantRecipient,
+  GrantRecipientRef,
+} from "@/definitions/grant.defn";
 import { ScopeActor } from "@/definitions/scope.defn";
 
 export const SECRET_KEY_PATTERN = /^[A-Za-z0-9._-]{1,64}$/;
@@ -52,6 +56,8 @@ export type SecretListDto = z.infer<typeof SecretListDto>;
 
 export const SecretRef = z.object({ secretId: SecretId });
 export type SecretRef = z.infer<typeof SecretRef>;
+
+export const SecretHistoryQuery = SecretRef.extend({ page: GrantHistoryPage });
 
 export const SecretCreateInput = z.object({
   key: SecretKey,

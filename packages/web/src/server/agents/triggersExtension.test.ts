@@ -419,7 +419,7 @@ describe("trigger tools", () => {
     ]);
     await ask(cradle, agent.id, "hook");
     expect(toolResults.at(-1)).toContain(
-      "is not granted to this trigger's scope, or its key is taken",
+      "A secret with the key github already exists",
     );
     expect((await cradle.triggers.getByName("pushes")).isErr()).toBe(true);
     const github = (await cradle.secrets.find("github"))._unsafeUnwrap();

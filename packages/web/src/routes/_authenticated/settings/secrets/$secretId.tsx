@@ -64,10 +64,6 @@ function SecretPage() {
   const navigate = Route.useNavigate();
   const [action, setAction] = useState<Action>();
   const secrets = useQuery(orpc.secrets.list.queryOptions());
-  const history = useQuery({
-    ...orpc.secrets.history.queryOptions({ input: { secretId } }),
-    refetchOnMount: "always",
-  });
   const agents = useQuery(orpc.agents.list.queryOptions());
   const scopes = useQuery(orpc.scopes.list.queryOptions());
   const queries = [secrets, agents, scopes];
@@ -198,7 +194,11 @@ function SecretPage() {
           setAction({ kind: "revoke", grant });
         }}
       />
-      <GrantHistory history={history} />
+      <GrantHistory
+        query={(page) =>
+          orpc.secrets.history.queryOptions({ input: { secretId, page } })
+        }
+      />
       {action?.kind === "edit" ? (
         <SecretDialog secret={secret} onSaved={close} onClose={close} />
       ) : null}

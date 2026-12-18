@@ -89,7 +89,9 @@ const secret: SecretDto = {
 
 beforeEach(() => {
   fake.client.secrets.list.mockReset().mockResolvedValue({ secrets: [secret] });
-  fake.client.secrets.history.mockReset().mockResolvedValue({ events: [] });
+  fake.client.secrets.history
+    .mockReset()
+    .mockResolvedValue({ events: [], hasMore: false });
   fake.client.secrets.grant.mockReset().mockResolvedValue(secret);
   fake.client.secrets.revoke.mockReset().mockResolvedValue(secret);
   fake.client.agents.list.mockReset().mockResolvedValue({ agents: [dev] });
@@ -165,6 +167,7 @@ it("revokes a grant after confirmation and shows its history", async () => {
         createdAt: grantedAt,
       },
     ],
+    hasMore: false,
   });
   const user = userEvent.setup();
   show();

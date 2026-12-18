@@ -948,7 +948,7 @@ describe("IntegrationService", () => {
         )
       )._unsafeUnwrapErr(),
     ).toEqual({ type: "INTEGRATION_NOT_FOUND" });
-    const { events } = await integrations.history(github.id);
+    const events = (await integrations.history(github.id)).events.toReversed();
     const rows = events.map((event) => [
       event.recipient.kind,
       event.change,
@@ -1008,9 +1008,12 @@ describe("IntegrationService", () => {
     (
       await integrations.grant(github.id, [...recipients], "command", asAgent)
     )._unsafeUnwrap();
-    const [event] = (await integrations.history(github.id)).events;
+    const event = (await integrations.history(github.id)).events.at(-1);
     expect(event).toMatchObject({ change: "granted", actor: asAgent });
-    expect(await integrations.history(fake.id)).toEqual({ events: [] });
+    expect(await integrations.history(fake.id)).toEqual({
+      events: [],
+      hasMore: false,
+    });
   });
 
   it("logs removed grants when a connection is deleted", async () => {
@@ -1288,7 +1291,7 @@ describe("IntegrationService", () => {
     ).toEqual({ value: values[outcomes.indexOf("recorded")] });
   });
 
-  it("wakes the fallback agent with external events marked as external data", async () => {
+  it("wakes the event agent with external events marked as external data", async () => {
     const cradle = newProcess();
     const { lead, root } = await setup(cradle);
     const integration = (
@@ -1399,7 +1402,7 @@ describe("IntegrationService", () => {
     );
   });
 
-  it("routes events to the owner, the fallback agent, or nobody", async () => {
+  it("routes events to the owner, the event agent, or nobody", async () => {
     const cradle = newProcess();
     const { lead, root, dev } = await setup(cradle, true);
     const integration = (
@@ -1615,7 +1618,7 @@ describe("IntegrationService", () => {
     expect(await received(lead.id)).toEqual(["post-1"]);
   });
 
-  it("routes GitHub events to the agent that opened the PR, or the fallback agent", async () => {
+  it("routes GitHub events to the agent that opened the PR, or the event agent", async () => {
     const cradle = newProcess([githubKind]);
     const { lead, root, dev } = await setup(cradle, true);
     const integration = (

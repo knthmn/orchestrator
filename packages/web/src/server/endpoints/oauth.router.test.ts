@@ -214,6 +214,13 @@ describe("oauth router", () => {
     expect(provider.calls.revoke).toBeGreaterThan(0);
     expect(await cradle.database.select().from(oauthAccountTable)).toEqual([]);
     expect(await grants()).toEqual([]);
+    expect(
+      (await cradle.integrations.history(integrationId)).events.at(0),
+    ).toMatchObject({
+      change: "removed",
+      recipient: { kind: "scope", id: root.id },
+      actor: { kind: "person", id: owner.id },
+    });
   });
 
   it("never sends a connection's tokens or the client secret to a new host without a reconnect", async () => {
@@ -269,8 +276,29 @@ describe("oauth router", () => {
           context(owner),
         ),
       ).toEqual({ reconnectRequired: 1 });
+    const [account] = await getContainer()
+      .cradle.database.select()
+      .from(oauthAccountTable);
+    const integrationId = account?.integrationId ?? "";
+    const [scope] = await getContainer()
+      .cradle.database.select()
+      .from(scopeTable);
+    await getContainer().cradle.integrations.grant(
+      integrationId,
+      [{ kind: "scope", id: scope?.id ?? "" }],
+      "native",
+      { kind: "person", id: owner.id, name: owner.name },
+    );
     await call(oauthRouter.deleteApp, { appId }, context(other));
     expect(provider.calls.revoke).toBe(0);
+    expect(
+      (
+        await getContainer().cradle.integrations.history(integrationId)
+      ).events.at(0),
+    ).toMatchObject({
+      change: "removed",
+      actor: { kind: "person", id: other.id },
+    });
     expect(
       await getContainer().cradle.database.select().from(oauthAccountTable),
     ).toEqual([]);

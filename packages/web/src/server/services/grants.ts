@@ -1,7 +1,8 @@
-import { eq, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray } from "drizzle-orm";
 
 import type {
   GrantChange,
+  GrantHistoryDto,
   GrantRecipient,
   GrantRecipientRef,
   GrantResourceKind,
@@ -76,49 +77,100 @@ export async function logGrant(
     .values({ ...event, level: event.level ?? null });
 }
 
-export async function logRemovedScopeGrants(
+export async function removeScopeGrants(
   tx: Transaction,
   scope: { id: string; name: string },
   actor: ScopeActor | null,
 ): Promise<void> {
   const recipient = { kind: "scope", id: scope.id, name: scope.name } as const;
+  await tx
+    .select({ id: scopeTable.id })
+    .from(scopeTable)
+    .where(eq(scopeTable.id, scope.id))
+    .for("update");
   const secrets = await tx
-    .select({ id: secretTable.id, name: secretTable.key })
-    .from(secretGrantTable)
-    .innerJoin(secretTable, eq(secretTable.id, secretGrantTable.secretId))
-    .where(eq(secretGrantTable.scopeId, scope.id));
+    .delete(secretGrantTable)
+    .where(eq(secretGrantTable.scopeId, scope.id))
+    .returning({ resourceId: secretGrantTable.secretId });
   const connections = await tx
-    .select({
-      id: integrationTable.id,
-      name: integrationTable.name,
+    .delete(integrationGrantTable)
+    .where(eq(integrationGrantTable.scopeId, scope.id))
+    .returning({
+      resourceId: integrationGrantTable.integrationId,
       level: integrationGrantTable.level,
-    })
-    .from(integrationGrantTable)
-    .innerJoin(
-      integrationTable,
-      eq(integrationTable.id, integrationGrantTable.integrationId),
-    )
-    .where(eq(integrationGrantTable.scopeId, scope.id));
-  for (const row of secrets) {
-    await logGrant(tx, {
-      resourceKind: "secret",
-      resourceId: row.id,
-      resourceName: row.name,
-      recipient,
-      change: "removed",
-      actor,
     });
-  }
-  for (const row of connections) {
-    await logGrant(tx, {
-      resourceKind: "integration",
-      resourceId: row.id,
-      resourceName: row.name,
+  const secretNames = await names(
+    tx,
+    "secret",
+    secrets.map((row) => row.resourceId),
+  );
+  const connectionNames = await names(
+    tx,
+    "integration",
+    connections.map((row) => row.resourceId),
+  );
+  await logRemoved(tx, [
+    ...secrets.map((row) => ({
+      resourceKind: "secret" as const,
+      resourceId: row.resourceId,
+      resourceName: secretNames.get(row.resourceId) ?? "",
       recipient,
-      change: "removed",
+      level: null,
+      actor,
+    })),
+    ...connections.map((row) => ({
+      resourceKind: "integration" as const,
+      resourceId: row.resourceId,
+      resourceName: connectionNames.get(row.resourceId) ?? "",
+      recipient,
       level: row.level,
       actor,
-    });
+    })),
+  ]);
+}
+
+async function names(
+  tx: Transaction,
+  kind: GrantResourceKind,
+  ids: string[],
+): Promise<Map<string, string>> {
+  if (ids.length === 0) return new Map();
+  const rows =
+    kind === "secret"
+      ? await tx
+          .select({ id: secretTable.id, name: secretTable.key })
+          .from(secretTable)
+          .where(inArray(secretTable.id, ids))
+      : await tx
+          .select({ id: integrationTable.id, name: integrationTable.name })
+          .from(integrationTable)
+          .where(inArray(integrationTable.id, ids));
+  return new Map(rows.map((row) => [row.id, row.name]));
+}
+
+type RemovedEvent = {
+  resourceKind: GrantResourceKind;
+  resourceId: string;
+  resourceName: string;
+  recipient: GrantRecipientRef;
+  level: string | null;
+  actor: ScopeActor | null;
+};
+
+const LOG_BATCH = 500;
+
+async function logRemoved(
+  tx: Transaction,
+  events: RemovedEvent[],
+): Promise<void> {
+  for (let start = 0; start < events.length; start += LOG_BATCH) {
+    await tx
+      .insert(grantEventTable)
+      .values(
+        events
+          .slice(start, start + LOG_BATCH)
+          .map((event) => ({ ...event, change: "removed" as const })),
+      );
   }
 }
 
@@ -140,51 +192,73 @@ async function logRemovedGrants(
   const scopeIds = grants.flatMap((grant) =>
     grant.scopeId === null ? [] : [grant.scopeId],
   );
-  const agents =
-    agentIds.length === 0
+  const agents = new Map(
+    (agentIds.length === 0
       ? []
       : await tx
           .select({ id: agentTable.id, name: agentTable.name })
           .from(agentTable)
-          .where(inArray(agentTable.id, agentIds));
-  const scopes =
-    scopeIds.length === 0
+          .where(inArray(agentTable.id, agentIds))
+    ).map((agent) => [agent.id, agent.name]),
+  );
+  const scopes = new Map(
+    (scopeIds.length === 0
       ? []
       : await tx
           .select({ id: scopeTable.id, name: scopeTable.name })
           .from(scopeTable)
-          .where(inArray(scopeTable.id, scopeIds));
-  for (const grant of grants) {
-    const recipient: GrantRecipientRef | undefined =
-      grant.agentId === null
-        ? scopes
-            .filter((scope) => scope.id === grant.scopeId)
-            .map((scope) => ({ kind: "scope" as const, ...scope }))[0]
-        : agents
-            .filter((agent) => agent.id === grant.agentId)
-            .map((agent) => ({ kind: "agent" as const, ...agent }))[0];
-    if (recipient === undefined) continue;
-    await logGrant(tx, {
-      resourceKind: resource.kind,
-      resourceId: resource.id,
-      resourceName: resource.name,
-      recipient,
-      change: "removed",
-      level: grant.level ?? null,
-      actor,
-    });
-  }
+          .where(inArray(scopeTable.id, scopeIds))
+    ).map((scope) => [scope.id, scope.name]),
+  );
+  await logRemoved(
+    tx,
+    grants.flatMap((grant) => {
+      const recipient: GrantRecipientRef | undefined =
+        grant.agentId === null
+          ? grant.scopeId !== null && scopes.has(grant.scopeId)
+            ? {
+                kind: "scope",
+                id: grant.scopeId,
+                name: scopes.get(grant.scopeId) ?? "",
+              }
+            : undefined
+          : agents.has(grant.agentId)
+            ? {
+                kind: "agent",
+                id: grant.agentId,
+                name: agents.get(grant.agentId) ?? "",
+              }
+            : undefined;
+      return recipient === undefined
+        ? []
+        : [
+            {
+              resourceKind: resource.kind,
+              resourceId: resource.id,
+              resourceName: resource.name,
+              recipient,
+              level: grant.level ?? null,
+              actor,
+            },
+          ];
+    }),
+  );
 }
 
-export async function logRemovedSecretGrants(
+export async function removeSecretGrants(
   tx: Transaction,
   secret: { id: string; key: string },
   actor: ScopeActor | null,
 ): Promise<void> {
+  await tx
+    .select({ id: secretTable.id })
+    .from(secretTable)
+    .where(eq(secretTable.id, secret.id))
+    .for("update");
   const grants = await tx
-    .select()
-    .from(secretGrantTable)
-    .where(eq(secretGrantTable.secretId, secret.id));
+    .delete(secretGrantTable)
+    .where(eq(secretGrantTable.secretId, secret.id))
+    .returning();
   await logRemovedGrants(
     tx,
     { kind: "secret", id: secret.id, name: secret.key },
@@ -193,19 +267,57 @@ export async function logRemovedSecretGrants(
   );
 }
 
-export async function logRemovedIntegrationGrants(
+export async function removeIntegrationGrants(
   tx: Transaction,
   integration: { id: string; name: string },
   actor: ScopeActor | null,
 ): Promise<void> {
+  await tx
+    .select({ id: integrationTable.id })
+    .from(integrationTable)
+    .where(eq(integrationTable.id, integration.id))
+    .for("update");
   const grants = await tx
-    .select()
-    .from(integrationGrantTable)
-    .where(eq(integrationGrantTable.integrationId, integration.id));
+    .delete(integrationGrantTable)
+    .where(eq(integrationGrantTable.integrationId, integration.id))
+    .returning();
   await logRemovedGrants(
     tx,
     { kind: "integration", id: integration.id, name: integration.name },
     grants,
     actor,
   );
+}
+
+const HISTORY_PAGE = 25;
+
+export async function grantHistory(
+  database: Pick<Transaction, "select">,
+  resourceKind: GrantResourceKind,
+  resourceId: string,
+  page: number,
+): Promise<GrantHistoryDto> {
+  const events = await database
+    .select()
+    .from(grantEventTable)
+    .where(
+      and(
+        eq(grantEventTable.resourceKind, resourceKind),
+        eq(grantEventTable.resourceId, resourceId),
+      ),
+    )
+    .orderBy(desc(grantEventTable.createdAt), desc(grantEventTable.id))
+    .limit(HISTORY_PAGE + 1)
+    .offset(page * HISTORY_PAGE);
+  return {
+    events: events.slice(0, HISTORY_PAGE).map((event) => ({
+      id: event.id,
+      recipient: event.recipient,
+      change: event.change,
+      level: event.level,
+      actor: event.actor,
+      createdAt: event.createdAt,
+    })),
+    hasMore: events.length > HISTORY_PAGE,
+  };
 }

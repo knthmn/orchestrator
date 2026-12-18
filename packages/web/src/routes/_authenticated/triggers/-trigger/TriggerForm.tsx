@@ -12,6 +12,7 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
   Field,
+  FieldContent,
   FieldDescription,
   FieldError,
   FieldLabel,
@@ -328,6 +329,16 @@ export function TriggerForm({
         case "SECRET_NOT_FOUND": {
           const key = error.data.key;
           serverErrors.other = t`The secret ${key} no longer exists.`;
+          break;
+        }
+        case "SECRET_NOT_GRANTED": {
+          const key = error.data.key;
+          serverErrors.other = t`The secret ${key} is not granted to the trigger's scope.`;
+          break;
+        }
+        case "SECRET_KEY_TAKEN": {
+          const key = error.data.key;
+          serverErrors.other = t`A secret named ${key} already exists. Rename the webhook or choose that secret.`;
           break;
         }
         default:
@@ -1012,6 +1023,11 @@ export function TriggerForm({
                       <CheckboxItem
                         key={key}
                         label={key}
+                        description={
+                          visibleSecrets.some((secret) => secret.key === key)
+                            ? undefined
+                            : t`Not granted to this scope, so the handler cannot read it. Clear it or grant the secret to the scope.`
+                        }
                         checked={secretKeys.includes(key)}
                         onChange={(checked) => {
                           setSecretKeys((current) =>
@@ -1050,10 +1066,12 @@ export function TriggerForm({
 
 function CheckboxItem({
   label,
+  description,
   checked,
   onChange,
 }: {
   label: string;
+  description?: string | undefined;
   checked: boolean;
   onChange: (checked: boolean) => void;
 }) {
@@ -1061,8 +1079,20 @@ function CheckboxItem({
   return (
     <li>
       <Field orientation="horizontal">
-        <Checkbox id={id} checked={checked} onCheckedChange={onChange} />
-        <FieldLabel htmlFor={id}>{label}</FieldLabel>
+        <Checkbox
+          id={id}
+          checked={checked}
+          onCheckedChange={onChange}
+          aria-describedby={
+            description === undefined ? undefined : `${id}-hint`
+          }
+        />
+        <FieldContent>
+          <FieldLabel htmlFor={id}>{label}</FieldLabel>
+          {description === undefined ? null : (
+            <FieldDescription id={`${id}-hint`}>{description}</FieldDescription>
+          )}
+        </FieldContent>
       </Field>
     </li>
   );

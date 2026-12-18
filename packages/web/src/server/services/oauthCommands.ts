@@ -99,6 +99,10 @@ export async function runOAuthCommand(
     }
     if (Object.keys(input).length === 0) {
       audit("inspected");
+      if (connections.length === 0)
+        return ok(
+          "No account connection is granted to you or your scope. Use list_connections to see the connections you can use, and ask the user to grant one.",
+        );
       const accounts = await deps.oauth.accounts(
         connections.map((row) => row.id),
       );

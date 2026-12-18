@@ -262,7 +262,7 @@ describe("Gmail inbound", () => {
     return row;
   }
 
-  it("watches the inbox and wakes the fallback agent once per message", async () => {
+  it("watches the inbox and wakes the event agent once per message", async () => {
     const { lead, id, token } = await connected();
     expect(gmail.watches).toEqual([
       {
@@ -431,7 +431,13 @@ describe("Gmail inbound", () => {
     await deliver(token, gmail.receive(mail("m1", "ann@example.test")));
     expect(await desk(lead.id)).toHaveLength(0);
     (await cradle.gmailInbound.enable(id, person.id))._unsafeUnwrap();
-    (await cradle.oauth.unlink(id, person.id))._unsafeUnwrap();
+    (
+      await cradle.oauth.unlink(id, {
+        kind: "person",
+        id: person.id,
+        name: person.name,
+      })
+    )._unsafeUnwrap();
     expect(gmail.stops).toHaveLength(2);
     expect(
       await cradle.database

@@ -46,7 +46,11 @@ export function DeleteScopeDialog({
     orpc.scopes.delete.mutationOptions({
       onSuccess: async () => {
         onDeleted(name);
-        await queryClient.invalidateQueries({ queryKey: orpc.scopes.key() });
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: orpc.scopes.key() }),
+          queryClient.invalidateQueries({ queryKey: orpc.secrets.key() }),
+          queryClient.invalidateQueries({ queryKey: orpc.integrations.key() }),
+        ]);
       },
     }),
   );

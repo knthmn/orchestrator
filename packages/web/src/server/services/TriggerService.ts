@@ -146,6 +146,7 @@ export type TriggerError =
   | { type: "SCOPE_NOT_FOUND" }
   | { type: "SECRET_NOT_FOUND"; data: { key: string } }
   | { type: "SECRET_NOT_GRANTED"; data: { key: string } }
+  | { type: "SECRET_KEY_TAKEN"; data: { key: string } }
   | { type: "RUN_NOT_FOUND" }
   | { type: "TRIGGER_DONE" }
   | { type: "INVALID_HOST"; data: { host: string } }
@@ -238,24 +239,17 @@ export class TriggerService {
         return err({ type: "TOO_MANY_WEBHOOKS" });
       }
     }
-    const signingKey = await this.#signingSecret(
+    const checked = await this.#check(scopeId, input, now, true);
+    if (checked.isErr()) return err(checked.error);
+    const signing = await this.#signingSecret(
       scopeId,
       input.name,
       input.webhook?.signingSecret,
       createdBy,
+      undefined,
     );
-    if (signingKey.isErr()) return err(signingKey.error);
-    const checked = await this.#check(
-      scopeId,
-      {
-        ...input,
-        secretKeys: withKey(input.secretKeys, signingKey.value),
-      },
-      now,
-      true,
-      { targetsChanged: true, signingKey: signingKey.value },
-    );
-    if (checked.isErr()) return err(checked.error);
+    if (signing.isErr()) return err(signing.error);
+    const secretIds = withSecret(checked.value.secretIds, signing.value);
     try {
       await this.deps.database.transaction(async (tx) => {
         await tx.insert(triggerTable).values({
@@ -277,14 +271,14 @@ export class TriggerService {
             triggerId: id,
             token: randomBytes(WEBHOOK_TOKEN_BYTES).toString("base64url"),
             purpose: input.webhook.purpose,
-            signingSecretKey: signingKey.value ?? null,
+            signingSecretKey: signing.value?.key ?? null,
             maxBodyBytes: input.webhook.maxBodyBytes,
             maxRequestsPerHour: input.webhook.maxRequestsPerHour,
             requestCount: 0,
           });
         }
         await setTargets(tx, id, input.targetIds);
-        await setGrants(tx, id, checked.value.secretIds);
+        await setGrants(tx, id, secretIds);
       });
     } catch (error) {
       if (error instanceof SecretGrantChanged)
@@ -344,26 +338,29 @@ export class TriggerService {
       changes.schedule != null &&
       (current.schedule === null ||
         !sameRuns(changes.schedule, current.schedule));
-    const signingKey = await this.#signingSecret(
-      scopeId,
-      merged.name,
-      changes.webhook?.signingSecret,
-      options.actor ?? current.createdBy,
+    const signingChoice = changes.webhook?.signingSecret;
+    const keepKeys = merged.secretKeys.filter((key) =>
+      current.secretKeys.includes(key),
     );
-    if (signingKey.isErr()) return err(signingKey.error);
-    const grantsChanged =
-      changes.secretKeys !== undefined || signingKey.value !== undefined;
-    const requestedKeys = withKey(merged.secretKeys, signingKey.value);
-    const keepKeys = requestedKeys.filter(
-      (key) => current.secretKeys.includes(key) && key !== signingKey.value,
+    merged.secretKeys = merged.secretKeys.filter(
+      (key) => !keepKeys.includes(key),
     );
-    merged.secretKeys = requestedKeys.filter((key) => !keepKeys.includes(key));
     const checked = await this.#check(scopeId, merged, now, scheduleChanged, {
       targetsChanged: changes.targetIds !== undefined,
-      signingKey:
-        signingKey.value ?? current.webhook?.signingSecretKey ?? undefined,
     });
     if (checked.isErr()) return err(checked.error);
+    const signing = await this.#signingSecret(
+      scopeId,
+      merged.name,
+      signingChoice,
+      options.actor ?? current.createdBy,
+      await this.#boundSigningSecret(id, current.webhook?.signingSecretKey),
+    );
+    if (signing.isErr()) return err(signing.error);
+    const grantsChanged =
+      changes.secretKeys !== undefined || signing.value !== undefined;
+    const secretIds = withSecret(checked.value.secretIds, signing.value);
+    const keptKeys = keepKeys.filter((key) => key !== signing.value?.key);
     try {
       await this.deps.database.transaction(async (tx) => {
         const [locked] = await tx
@@ -395,9 +392,9 @@ export class TriggerService {
               purpose: changes.webhook.purpose,
               maxBodyBytes: changes.webhook.maxBodyBytes,
               maxRequestsPerHour: changes.webhook.maxRequestsPerHour,
-              ...(changes.webhook.signingSecret === undefined
+              ...(signingChoice === undefined
                 ? {}
-                : { signingSecretKey: signingKey.value ?? null }),
+                : { signingSecretKey: signing.value?.key ?? null }),
             })
             .where(eq(webhookTable.triggerId, id));
         }
@@ -405,7 +402,7 @@ export class TriggerService {
           await setTargets(tx, id, changes.targetIds);
         }
         if (grantsChanged) {
-          await setGrants(tx, id, checked.value.secretIds, keepKeys);
+          await setGrants(tx, id, secretIds, keptKeys);
         }
       });
     } catch (error) {
@@ -1316,12 +1313,31 @@ export class TriggerService {
     return row;
   }
 
+  async #boundSigningSecret(
+    triggerId: string,
+    key: string | null | undefined,
+  ): Promise<string | undefined> {
+    if (key === null || key === undefined) return undefined;
+    const [row] = await this.deps.database
+      .select({ id: secretTable.id })
+      .from(secretTriggerTable)
+      .innerJoin(secretTable, eq(secretTable.id, secretTriggerTable.secretId))
+      .where(
+        and(
+          eq(secretTriggerTable.triggerId, triggerId),
+          eq(secretTable.key, key),
+        ),
+      );
+    return row?.id;
+  }
+
   async #signingSecret(
     scopeId: string,
     name: string,
     choice: SigningSecretChoice | undefined,
     actor: TriggerCreator,
-  ): Promise<Result<string | undefined, TriggerError>> {
+    boundId: string | undefined,
+  ): Promise<Result<SigningSecret | undefined, TriggerError>> {
     if (choice === undefined || choice.type === "none") return ok(undefined);
     const { secrets } = this.deps;
     if (choice.type === "existing") {
@@ -1333,53 +1349,66 @@ export class TriggerService {
         found.value.id,
       );
       return allowed.isOk()
-        ? ok(choice.key)
+        ? ok({ id: found.value.id, key: choice.key })
         : err({ type: "SECRET_NOT_GRANTED", data: { key: choice.key } });
     }
     const key = choice.key ?? `webhook-${name}`;
-    const agent =
-      actor.type === "agent"
-        ? await this.deps.database
-            .select({
-              id: agentTable.id,
-              name: agentTable.name,
-              address: agentTable.address,
-            })
-            .from(agentTable)
-            .where(eq(agentTable.id, actor.agentId))
-            .then((rows) => rows[0])
-        : undefined;
-    if (actor.type === "agent" && agent === undefined)
-      return err({ type: "AGENT_NOT_FOUND" });
-    const declared =
-      agent === undefined
-        ? await secrets.find(key).then((found) =>
-            found.isOk()
-              ? found
-              : secrets.create({
-                  key,
-                  description: `Signing secret of the webhook ${name}`,
-                }),
-          )
-        : await secrets.declare({
-            agent: { kind: "agent", ...agent },
-            key,
-            description: `Signing secret of the webhook ${name}`,
-          });
-    if (declared.isErr()) {
-      return err(
-        declared.error.type === "KEY_TAKEN"
-          ? { type: "SECRET_NOT_GRANTED", data: { key } }
-          : { type: "SECRET_NOT_FOUND", data: { key } },
-      );
+    const existing = await secrets.find(key);
+    let id: string;
+    if (existing.isOk()) {
+      if (existing.value.id !== boundId)
+        return err({ type: "SECRET_KEY_TAKEN", data: { key } });
+      id = existing.value.id;
+    } else {
+      const created = await this.#createSigningSecret(name, key, actor);
+      if (created.isErr()) return err(created.error);
+      id = created.value;
     }
-    if (choice.type === "user") return ok(key);
+    if (choice.type === "user") return ok({ id, key });
     const value =
       choice.type === "generate"
         ? randomBytes(32).toString("base64url")
         : choice.value;
-    const set = await secrets.setValue(declared.value.id, value);
-    return set.isOk() ? ok(key) : err({ type: "INVALID_SECRET_VALUE" });
+    const set = await secrets.setValue(id, value);
+    return set.isOk() ? ok({ id, key }) : err({ type: "INVALID_SECRET_VALUE" });
+  }
+
+  async #createSigningSecret(
+    name: string,
+    key: string,
+    actor: TriggerCreator,
+  ): Promise<Result<string, TriggerError>> {
+    const { secrets } = this.deps;
+    const description = `Signing secret of the webhook ${name}`;
+    if (actor.type !== "agent") {
+      const created = await secrets.create({ key, description });
+      return created.isOk()
+        ? ok(created.value.id)
+        : err({ type: "SECRET_KEY_TAKEN", data: { key } });
+    }
+    const [agent] = await this.deps.database
+      .select({
+        id: agentTable.id,
+        name: agentTable.name,
+        address: agentTable.address,
+      })
+      .from(agentTable)
+      .where(eq(agentTable.id, actor.agentId));
+    if (agent === undefined) return err({ type: "AGENT_NOT_FOUND" });
+    const [taken] = await this.deps.database
+      .select({ id: secretTable.id })
+      .from(secretTable)
+      .where(eq(secretTable.key, key));
+    if (taken !== undefined)
+      return err({ type: "SECRET_KEY_TAKEN", data: { key } });
+    const declared = await secrets.declare({
+      agent: { kind: "agent", ...agent },
+      key,
+      description,
+    });
+    return declared.isOk()
+      ? ok(declared.value.id)
+      : err({ type: "SECRET_KEY_TAKEN", data: { key } });
   }
 
   async #check(
@@ -1387,9 +1416,7 @@ export class TriggerService {
     input: TriggerInput,
     now: Date,
     scheduleChanged: boolean,
-    options: { targetsChanged?: boolean; signingKey?: string | undefined } = {
-      targetsChanged: true,
-    },
+    options: { targetsChanged?: boolean } = { targetsChanged: true },
   ): Promise<
     Result<
       {
@@ -1475,7 +1502,7 @@ export class TriggerService {
         { kind: "scope", id: scopeId },
         secret.value.id,
       );
-      if (allowed.isErr() && key !== options.signingKey) {
+      if (allowed.isErr()) {
         return err({ type: "SECRET_NOT_GRANTED", data: { key } });
       }
       secretIds.push({ id: secret.value.id, key });
@@ -1821,8 +1848,16 @@ type Computed = {
   log: TriggerLogEntry[];
 };
 
-function withKey(keys: string[], key: string | undefined): string[] {
-  return key === undefined || keys.includes(key) ? keys : [...keys, key];
+type SigningSecret = { id: string; key: string };
+
+function withSecret(
+  secretIds: SigningSecret[],
+  signing: SigningSecret | undefined,
+): SigningSecret[] {
+  return signing === undefined ||
+    secretIds.some((secret) => secret.id === signing.id)
+    ? secretIds
+    : [...secretIds, signing];
 }
 
 function eventForStorage(event: HandlerEvent): unknown {

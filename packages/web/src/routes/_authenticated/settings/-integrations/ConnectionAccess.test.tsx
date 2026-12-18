@@ -102,7 +102,10 @@ function renderWithProviders(node: ReactNode) {
 beforeEach(() => {
   for (const mock of Object.values(fake.client.integrations))
     mock.mockReset().mockResolvedValue(undefined);
-  fake.client.integrations.history.mockResolvedValue({ events: [] });
+  fake.client.integrations.history.mockResolvedValue({
+    events: [],
+    hasMore: false,
+  });
 });
 
 const granted: IntegrationDto = {
@@ -158,7 +161,16 @@ describe("ConnectionAccess", () => {
     const dialog = await screen.findByRole("dialog", {
       name: "Add access to Release",
     });
-    await user.click(within(dialog).getByLabelText("Scopes and agents"));
+    await user.click(
+      within(dialog).getByRole("button", { name: "Add access" }),
+    );
+    const picker = within(dialog).getByLabelText("Scopes and agents");
+    expect(
+      within(dialog).getByText("Choose at least one scope or agent."),
+    ).toBeVisible();
+    expect(picker).toHaveFocus();
+    expect(fake.client.integrations.grant).not.toHaveBeenCalled();
+    await user.click(picker);
     await user.click(await screen.findByRole("option", { name: /^Team/ }));
     await user.keyboard("{Escape}");
     await chooseCommands(user, dialog);
@@ -308,5 +320,36 @@ describe("EventAgentFact", () => {
         { integrationId: "i1", agentId: null },
       );
     });
+  });
+
+  it("shows the level of each grant event and pages older history", async () => {
+    const event = (n: number, change: "granted" | "revoked") => ({
+      id: `00000000-0000-4000-8000-00000000000${n}`,
+      recipient: { kind: "scope" as const, id: scope.id, name: "Team" },
+      change,
+      level: "command",
+      actor: { kind: "person" as const, id: "user-1", name: "Kent" },
+      createdAt: new Date(0),
+    });
+    fake.client.integrations.history
+      .mockResolvedValueOnce({ events: [event(1, "revoked")], hasMore: true })
+      .mockResolvedValueOnce({ events: [event(2, "granted")], hasMore: false });
+    const user = showAccess();
+    expect(
+      await screen.findByText(
+        "Revoked native tools and commands from the scope Team",
+      ),
+    ).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Older" }));
+    expect(
+      await screen.findByText(
+        "Granted to the scope Team with native tools and commands",
+      ),
+    ).toBeVisible();
+    expect(fake.client.integrations.history.mock.calls[1]?.[0]).toEqual({
+      integrationId: "i1",
+      page: 1,
+    });
+    expect(screen.getByRole("button", { name: "Newer" })).toBeVisible();
   });
 });

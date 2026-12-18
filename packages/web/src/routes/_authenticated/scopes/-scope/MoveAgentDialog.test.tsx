@@ -1,6 +1,6 @@
 import { createTanstackQueryUtils } from "@orpc/tanstack-query";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -185,6 +185,14 @@ describe("MoveAgentDialog", () => {
             { recipient: { kind: "scope", id: WEB_ID } },
           ],
         },
+        {
+          id: "i4",
+          name: "Plane",
+          grants: [
+            { recipient: { kind: "agent", id: wes.id }, level: "native" },
+            { recipient: { kind: "scope", id: API_ID }, level: "command" },
+          ],
+        },
       ],
     });
     renderWithProviders(
@@ -226,9 +234,14 @@ describe("MoveAgentDialog", () => {
       ),
     ).toBeVisible();
     expect(screen.queryByText("Manager role of the current scope")).toBeNull();
-    expect(
-      screen.getByText(/Keeps the connections granted to the agent/),
-    ).toContainElement(screen.getByRole("link", { name: "Wes mail" }));
+    expect(screen.getByText(/Keeps the connections/)).toContainElement(
+      screen.getByRole("link", { name: "Wes mail" }),
+    );
+    expect(screen.getByText(/Gains command access to/)).toContainElement(
+      within(screen.getByText(/Gains command access to/)).getByRole("link", {
+        name: "Plane",
+      }),
+    );
     expect(screen.queryByText(/Use of the connection Wes mail/)).toBeNull();
   });
 });

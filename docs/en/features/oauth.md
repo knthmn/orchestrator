@@ -70,12 +70,12 @@ Editing permissions, the name or the secret keeps connections. A new client ID s
 
 The detail page of an account connection shows the auth mode, the OAuth app, the account, the owner, the event agent, when it was linked, the last refresh and the granted scopes.
 
-For a Google connection, **Access** replaces the granted scopes with two tabs, each with search and a state filter:
+For a Google connection, **Google permissions** replaces the granted scopes with two tabs, each with search and a state filter:
 
 - **Permissions:** the requested scopes grouped by API, each with Google's description, the tools it enables, and **Granted** or **Not granted**. Groups with every scope granted start collapsed. Scopes granted earlier that the app no longer requests are listed too.
 - **Tools:** each tool, the scope it needs, and **Available** or **Blocked**.
 
-The owner sees **Reconnect to grant** while a requested scope is not granted. A reconnect keeps earlier grants. To revoke one, use the Google account's security settings, or unlink. The **Access** section lists its grants as for other connections.
+The owner sees **Reconnect to grant** while a requested scope is not granted. A reconnect keeps earlier grants. To revoke one, use the Google account's security settings, or unlink. The separate **Access** section lists who can use the connection, as for other connections.
 
 The owner's actions menu has:
 

@@ -4,6 +4,7 @@ import {
   SecretDto,
   SecretGrantInput,
   SecretListDto,
+  SecretHistoryQuery,
   SecretRef,
   SecretRevokeInput,
   SecretSetValueInput,
@@ -29,10 +30,10 @@ export const secretsRouter = {
       secrets: await context.cradle.secrets.list(),
     })),
   history: credentialProcedure
-    .input(SecretRef)
+    .input(SecretHistoryQuery)
     .output(GrantHistoryDto)
     .handler(async ({ context, input }) =>
-      context.cradle.secrets.history(input.secretId),
+      context.cradle.secrets.history(input.secretId, input.page),
     ),
   create: credentialProcedure
     .errors(secretErrors)

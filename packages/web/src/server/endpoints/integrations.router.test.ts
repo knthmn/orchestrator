@@ -175,7 +175,9 @@ describe("integrations router", () => {
         context(),
       ),
     ).rejects.toMatchObject({ code: "RECIPIENT_NOT_FOUND" });
-    const { events } = await call(router.history, { integrationId }, context());
+    const events = (
+      await call(router.history, { integrationId }, context())
+    ).events.toReversed();
     expect(events.map((event) => [event.change, event.level])).toEqual([
       ["granted", "native"],
       ["level_changed", "command"],

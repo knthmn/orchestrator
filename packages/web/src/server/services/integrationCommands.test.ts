@@ -84,7 +84,7 @@ describe("integration commands", () => {
     await getContainer().cradle.durableStorage.close();
   });
 
-  it("uses local command grants only for the effective connection and rechecks them before running", async () => {
+  it("uses command grants only for the effective connection and rechecks them before running", async () => {
     const cradle = processCradle();
     await seededAgent(cradle);
     const local = (
@@ -204,7 +204,7 @@ describe("integration commands", () => {
       (
         await runIntegrationCommand(cradle, agent.id, "gh", {}, env, context)
       )._unsafeUnwrap(),
-    ).toBe("[]");
+    ).toMatch(/Use list_connections/);
     expect((await run()).isErr()).toBe(true);
     await cradle.database
       .update(agentTable)

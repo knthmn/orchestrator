@@ -230,12 +230,14 @@ describe("connections extension", () => {
     expect(toolResults[4]).toContain("Granted to: nobody");
     expect(toolResults[5]).toContain("not granted to that agent or scope");
     expect(
-      (await cradle.integrations.history(github.id)).events.map((event) => [
-        event.change,
-        event.level,
-        event.recipient.name,
-        event.actor?.name,
-      ]),
+      (await cradle.integrations.history(github.id)).events
+        .toReversed()
+        .map((event) => [
+          event.change,
+          event.level,
+          event.recipient.name,
+          event.actor?.name,
+        ]),
     ).toEqual([
       ["granted", "native", "Web", "Admin"],
       ["level_changed", "command", "Web", "Admin"],

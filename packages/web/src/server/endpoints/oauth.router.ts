@@ -17,6 +17,7 @@ import {
 import {
   authenticatedProcedure,
   credentialProcedure,
+  personActor,
 } from "@/server/endpoints/procedure";
 import { unwrapOrThrowORPC } from "@/server/resultUtils";
 import { oauthRedirectUri } from "@/server/services/OAuthService";
@@ -79,7 +80,10 @@ export const oauthRouter = {
     .input(OAuthAppRef)
     .handler(async ({ context, input, errors }) => {
       unwrapOrThrowORPC(
-        await context.cradle.oauth.deleteApp(input.appId),
+        await context.cradle.oauth.deleteApp(
+          input.appId,
+          personActor(context.user),
+        ),
         errors,
       );
     }),
@@ -129,7 +133,10 @@ export const oauthRouter = {
     .input(IntegrationRef)
     .handler(async ({ context, input, errors }) => {
       unwrapOrThrowORPC(
-        await context.cradle.oauth.unlink(input.integrationId, context.user.id),
+        await context.cradle.oauth.unlink(
+          input.integrationId,
+          personActor(context.user),
+        ),
         errors,
       );
     }),

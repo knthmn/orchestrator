@@ -49,7 +49,6 @@ import {
   type Transaction,
   violatedConstraint,
 } from "@/server/database/database";
-import { grantEventTable } from "@/server/database/grant.schema";
 import {
   externalIdentityTable,
   integrationConfigChangeTable,
@@ -120,10 +119,11 @@ import {
   matchesConnection,
 } from "./connectionChoice";
 import {
+  grantHistory,
   logGrant,
-  logRemovedIntegrationGrants,
   mayGrant,
   recipientRef,
+  removeIntegrationGrants,
 } from "./grants";
 import { administers, managesLocal } from "./scopeAuthority";
 
@@ -760,7 +760,7 @@ export class IntegrationService {
     const affected = await this.#grantedAgents(id);
     await this.deps.triggers.deleteForIntegration(id);
     await this.deps.database.transaction(async (tx) => {
-      await logRemovedIntegrationGrants(tx, existing.value, actor);
+      await removeIntegrationGrants(tx, existing.value, actor);
       await tx.delete(integrationTable).where(eq(integrationTable.id, id));
     });
     this.minter.forget(id);
@@ -932,26 +932,58 @@ export class IntegrationService {
     level: GrantLevel,
     actor: ScopeActor,
   ): Promise<Result<IntegrationRow, IntegrationGrantError>> {
-    const [grant] = await this.deps.database
-      .select()
-      .from(integrationGrantTable)
-      .where(
-        and(
-          eq(integrationGrantTable.id, grantId),
-          eq(integrationGrantTable.integrationId, integrationId),
-        ),
-      );
-    if (grant === undefined) return err({ type: "GRANT_NOT_FOUND" });
-    return this.grant(
-      integrationId,
-      [
+    const before = await this.#grantedAgents(integrationId);
+    const result = await this.deps.database.transaction(async (tx) => {
+      if (!(await mayGrant(tx, actor)))
+        return err({ type: "GRANT_FORBIDDEN" } as const);
+      const [integration] = await tx
+        .select()
+        .from(integrationTable)
+        .where(eq(integrationTable.id, integrationId))
+        .for("update");
+      if (integration === undefined)
+        return err({ type: "INTEGRATION_NOT_FOUND" } as const);
+      const owner = await this.#accountOwnerRefusal(integration, actor);
+      if (owner !== undefined) return err(owner);
+      if (level === "command" && !COMMAND_KINDS.has(integration.kind))
+        return err({ type: "COMMAND_UNSUPPORTED" } as const);
+      const [grant] = await tx
+        .select()
+        .from(integrationGrantTable)
+        .where(
+          and(
+            eq(integrationGrantTable.id, grantId),
+            eq(integrationGrantTable.integrationId, integrationId),
+          ),
+        )
+        .for("update");
+      if (grant === undefined) return err({ type: "GRANT_NOT_FOUND" } as const);
+      if (grant.level === level) return ok(undefined);
+      await tx
+        .update(integrationGrantTable)
+        .set({ level, grantedBy: actor, grantedAt: new Date() })
+        .where(eq(integrationGrantTable.id, grant.id));
+      const ref = await recipientRef(
+        tx,
         grant.agentId === null
           ? { kind: "scope", id: grant.scopeId ?? "" }
           : { kind: "agent", id: grant.agentId },
-      ],
-      level,
-      actor,
-    );
+      );
+      if (ref !== undefined)
+        await logGrant(tx, {
+          resourceKind: "integration",
+          resourceId: integrationId,
+          resourceName: integration.name,
+          recipient: ref,
+          change: "level_changed",
+          level,
+          actor,
+        });
+      return ok(undefined);
+    });
+    if (result.isErr()) return err(result.error);
+    await this.#applySettings(before);
+    return this.#found(integrationId);
   }
 
   async revoke(
@@ -1009,27 +1041,8 @@ export class IntegrationService {
     return this.#found(integrationId);
   }
 
-  async history(integrationId: string): Promise<GrantHistoryDto> {
-    const events = await this.deps.database
-      .select()
-      .from(grantEventTable)
-      .where(
-        and(
-          eq(grantEventTable.resourceKind, "integration"),
-          eq(grantEventTable.resourceId, integrationId),
-        ),
-      )
-      .orderBy(asc(grantEventTable.createdAt), asc(grantEventTable.id));
-    return {
-      events: events.map((event) => ({
-        id: event.id,
-        recipient: event.recipient,
-        change: event.change,
-        level: event.level,
-        actor: event.actor,
-        createdAt: event.createdAt,
-      })),
-    };
+  async history(integrationId: string, page = 0): Promise<GrantHistoryDto> {
+    return grantHistory(this.deps.database, "integration", integrationId, page);
   }
 
   async #found(

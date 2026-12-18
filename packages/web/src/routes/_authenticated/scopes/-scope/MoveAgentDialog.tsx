@@ -158,6 +158,8 @@ export function MoveAgentDialog({
                 <AccessChanges
                   secrets={secretChanges}
                   connections={connectionChanges}
+                  agent={agent}
+                  scopeId={scopeId}
                 />
                 <p>
                   <Trans>The move removes:</Trans>
@@ -231,47 +233,71 @@ export function MoveAgentDialog({
 
 type Granted = {
   id: string;
-  grants: { recipient: { kind: "agent" | "scope"; id: string } }[];
+  grants: {
+    recipient: { kind: "agent" | "scope"; id: string };
+    level?: "native" | "command";
+  }[];
 };
 
-type Changes<T> = { kept: T[]; gained: T[]; lost: T[] };
+type Changes<T> = { kept: T[]; gained: T[]; lost: T[]; commands: T[] };
+
+const RANK = { none: 0, native: 1, command: 2 } as const;
+type Level = keyof typeof RANK;
 
 function accessChanges<T extends Granted>(
   resources: T[],
   agent: Pick<AgentDto, "id" | "scopeId">,
   scopeId: string | null,
 ): Changes<T> {
-  const named = (resource: T, kind: "agent" | "scope", id: string | null) =>
-    resource.grants.some(
-      (grant) => grant.recipient.kind === kind && grant.recipient.id === id,
-    );
-  const kept = resources.filter((resource) =>
-    named(resource, "agent", agent.id),
-  );
-  if (scopeId === null) return { kept, gained: [], lost: [] };
-  const rest = resources.filter((resource) => !kept.includes(resource));
-  return {
-    kept,
-    gained: rest.filter(
-      (resource) =>
-        named(resource, "scope", scopeId) &&
-        !named(resource, "scope", agent.scopeId),
-    ),
-    lost: rest.filter(
-      (resource) =>
-        named(resource, "scope", agent.scopeId) &&
-        !named(resource, "scope", scopeId),
-    ),
-  };
+  const levelIn = (resource: T, scope: string | null): Level =>
+    resource.grants.reduce<Level>((best, grant) => {
+      const applies =
+        grant.recipient.kind === "agent"
+          ? grant.recipient.id === agent.id
+          : grant.recipient.id === scope;
+      const level = applies ? (grant.level ?? "native") : "none";
+      return RANK[level] > RANK[best] ? level : best;
+    }, "none");
+  const changes: Changes<T> = { kept: [], gained: [], lost: [], commands: [] };
+  if (scopeId === null) return changes;
+  for (const resource of resources) {
+    const before = levelIn(resource, agent.scopeId);
+    const after = levelIn(resource, scopeId);
+    if (before === "none" && after === "none") continue;
+    if (before === "none") changes.gained.push(resource);
+    else if (after === "none") changes.lost.push(resource);
+    else changes.kept.push(resource);
+    if (before !== "none" && after !== "none" && before !== after)
+      changes.commands.push(resource);
+  }
+  return changes;
 }
 
 function AccessChanges({
   secrets,
   connections,
+  agent,
+  scopeId,
 }: {
   secrets: Changes<SecretDto>;
   connections: Changes<IntegrationDto>;
+  agent: Pick<AgentDto, "id" | "scopeId">;
+  scopeId: string;
 }) {
+  const commandsNow = (connection: IntegrationDto, scope: string | null) =>
+    connection.grants.some(
+      (grant) =>
+        grant.level === "command" &&
+        (grant.recipient.kind === "agent"
+          ? grant.recipient.id === agent.id
+          : grant.recipient.id === scope),
+    );
+  const gainsCommands = connections.commands.filter((connection) =>
+    commandsNow(connection, scopeId),
+  );
+  const losesCommands = connections.commands.filter(
+    (connection) => !commandsNow(connection, scopeId),
+  );
   if (
     secrets.kept.length === 0 &&
     secrets.gained.length === 0 &&
@@ -283,13 +309,13 @@ function AccessChanges({
     <div className="mb-3 space-y-1">
       {secrets.kept.length === 0 ? null : (
         <p>
-          <Trans>Keeps the secrets granted to the agent:</Trans>{" "}
+          <Trans>Keeps the secrets:</Trans>{" "}
           <SecretLinks secrets={secrets.kept} />
         </p>
       )}
       {connections.kept.length === 0 ? null : (
         <p>
-          <Trans>Keeps the connections granted to the agent:</Trans>{" "}
+          <Trans>Keeps the connections:</Trans>{" "}
           <ConnectionLinks connections={connections.kept} />
         </p>
       )}
@@ -303,6 +329,18 @@ function AccessChanges({
         <p>
           <Trans>Gains the connections granted to the new scope:</Trans>{" "}
           <ConnectionLinks connections={connections.gained} />
+        </p>
+      )}
+      {gainsCommands.length === 0 ? null : (
+        <p>
+          <Trans>Gains command access to:</Trans>{" "}
+          <ConnectionLinks connections={gainsCommands} />
+        </p>
+      )}
+      {losesCommands.length === 0 ? null : (
+        <p>
+          <Trans>Loses command access to:</Trans>{" "}
+          <ConnectionLinks connections={losesCommands} />
         </p>
       )}
     </div>

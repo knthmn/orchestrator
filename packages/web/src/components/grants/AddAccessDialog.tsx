@@ -1,9 +1,9 @@
 import { useLingui } from "@lingui/react/macro";
 import { InfoIcon } from "lucide-react";
-import { useId, useState, type ReactNode } from "react";
+import { useId, useRef, useState, type ReactNode } from "react";
 
 import { FormDialog } from "@/components/page/FormDialog";
-import { Field, FieldLabel } from "@/components/ui/field";
+import { Field, FieldError, FieldLabel } from "@/components/ui/field";
 import { MultiSelect } from "@/components/ui/searchable-select";
 import type { AgentDto } from "@/definitions/agent.defn";
 import type { GrantRecipient } from "@/definitions/grant.defn";
@@ -44,6 +44,8 @@ export function AddAccessDialog({
   const { t } = useLingui();
   const id = useId();
   const [value, setValue] = useState<RecipientValue[]>([]);
+  const [missing, setMissing] = useState(false);
+  const picker = useRef<HTMLButtonElement>(null);
   const options = recipientOptions({
     agents,
     scopes,
@@ -62,15 +64,19 @@ export function AddAccessDialog({
     <FormDialog
       title={title}
       submitLabel={t`Add access`}
-      submitDisabled={value.length === 0}
       isPending={isPending}
       error={error}
       onClose={onClose}
       onSubmit={() => {
+        if (value.length === 0) {
+          setMissing(true);
+          picker.current?.focus();
+          return;
+        }
         onSubmit(value.map(parseRecipient));
       }}
     >
-      <Field>
+      <Field data-invalid={missing}>
         <FieldLabel htmlFor={id}>{t`Scopes and agents`}</FieldLabel>
         <MultiSelect
           id={id}
@@ -78,10 +84,21 @@ export function AddAccessDialog({
           label={t`Scopes and agents`}
           options={options}
           value={value}
-          onValueChange={setValue}
+          onValueChange={(next) => {
+            setValue(next);
+            setMissing(false);
+          }}
           searchPlaceholder={t`Search scopes and agents`}
           placeholder={t`Choose scopes or agents`}
+          triggerRef={picker}
+          aria-invalid={missing}
+          aria-describedby={missing ? `${id}-error` : undefined}
         />
+        {missing ? (
+          <FieldError id={`${id}-error`}>
+            {t`Choose at least one scope or agent.`}
+          </FieldError>
+        ) : null}
       </Field>
       {extraFields}
       {warning === undefined ? null : (

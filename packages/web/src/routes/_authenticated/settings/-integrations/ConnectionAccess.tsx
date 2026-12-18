@@ -1,5 +1,5 @@
 import { Trans, useLingui } from "@lingui/react/macro";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { InfoIcon } from "lucide-react";
 import { useId, useState } from "react";
 
@@ -39,12 +39,6 @@ export function ConnectionAccess({
   editable?: boolean;
 }) {
   const [action, setAction] = useState<Action>();
-  const history = useQuery({
-    ...orpc.integrations.history.queryOptions({
-      input: { integrationId: integration.id },
-    }),
-    refetchOnMount: "always",
-  });
   const commands = COMMAND_KINDS.has(integration.kind);
   const grantOf = (grant: AccessGrant) =>
     integration.grants.find((item) => item.id === grant.id);
@@ -80,7 +74,13 @@ export function ConnectionAccess({
             : undefined
         }
       />
-      <GrantHistory history={history} />
+      <GrantHistory
+        query={(page) =>
+          orpc.integrations.history.queryOptions({
+            input: { integrationId: integration.id, page },
+          })
+        }
+      />
       {action?.kind === "add" ? (
         <AddConnectionAccess
           integration={integration}

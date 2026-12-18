@@ -697,7 +697,11 @@ function triggerFailure(error: TriggerError): ToolExecutionResult {
       );
     case "SECRET_NOT_GRANTED":
       return failure(
-        `The secret ${error.data.key} is not granted to this trigger's scope, or its key is taken by a secret you did not declare. Ask the user or an administrator to grant it to the scope.`,
+        `The secret ${error.data.key} is not granted to this trigger's scope. Ask the user or an administrator to grant it to the scope.`,
+      );
+    case "SECRET_KEY_TAKEN":
+      return failure(
+        `A secret with the key ${error.data.key} already exists. Pass signing_secret_key with a new key, or use "existing" with a secret granted to this trigger's scope.`,
       );
     case "RUN_NOT_FOUND":
       return failure("No run has that ID.");

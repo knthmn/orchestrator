@@ -5,6 +5,7 @@ import { err, ok } from "neverthrow";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import type { DeskQueuedMessage } from "@/definitions/desk.defn";
+import type { SigningSecretChoice } from "@/definitions/trigger.defn";
 import { agentTable } from "@/server/database/agent.schema";
 import { triggerRunTable } from "@/server/database/trigger.schema";
 import type { DeskMessage, DeskService } from "@/server/services/DeskService";
@@ -1297,6 +1298,133 @@ describe("TriggerService", () => {
       )._unsafeUnwrap();
       await scheduler(triggers).tick(at("2026-01-02T09:00:10Z"));
       expect(fake.sent.at(-1)?.content).toContain("has:false");
+    });
+
+    it("never binds a signing secret to a key held by another secret", async () => {
+      const { secrets } = getContainer().cradle;
+      const triggers = service();
+      const web = await newScope("Web");
+      const dev = await newAgent("dev", false, web.id);
+      const now = at("2026-01-01T00:00:00Z");
+      const webhook = (signingSecret: SigningSecretChoice) =>
+        input({
+          scopeId: web.id,
+          kind: "webhook",
+          schedule: null,
+          webhook: {
+            purpose: "",
+            maxBodyBytes: 1024 * 1024,
+            maxRequestsPerHour: 60,
+            signingSecret,
+          },
+          targetIds: [dev.id],
+          message: null,
+          handler: "function handle() { return { messages: [] }; }",
+        });
+      const planted = (
+        await secrets.declare({
+          agent: {
+            kind: "agent",
+            id: dev.id,
+            name: dev.name,
+            address: dev.address,
+          },
+          key: "webhook-daily",
+          description: undefined,
+        })
+      )._unsafeUnwrap();
+      for (const type of ["generate", "user"] as const)
+        expect(
+          (
+            await triggers.create(webhook({ type }), user, { now })
+          )._unsafeUnwrapErr(),
+        ).toEqual({ type: "SECRET_KEY_TAKEN", data: { key: "webhook-daily" } });
+      expect(
+        (
+          await triggers.create(webhook({ type: "user" }), {
+            type: "agent",
+            agentId: dev.id,
+          })
+        )._unsafeUnwrapErr().type,
+      ).toBe("SECRET_KEY_TAKEN");
+      expect((await secrets.get(planted.id))._unsafeUnwrap().valueSetAt).toBe(
+        null,
+      );
+      expect(
+        (
+          await triggers.create(
+            webhook({ type: "existing", key: "webhook-daily" }),
+            user,
+            { now },
+          )
+        )._unsafeUnwrapErr(),
+      ).toEqual({
+        type: "SECRET_NOT_GRANTED",
+        data: { key: "webhook-daily" },
+      });
+
+      const created = (
+        await triggers.create(
+          webhook({ type: "generate", key: "hook-signing" }),
+          user,
+          { now },
+        )
+      )._unsafeUnwrap();
+      const bound = (await secrets.find("hook-signing"))._unsafeUnwrap();
+      (await secrets.delete(bound.id, kent))._unsafeUnwrap();
+      const replacement = (
+        await secrets.create({ key: "hook-signing", description: "" })
+      )._unsafeUnwrap();
+      await secrets.setValue(replacement.id, "replacement-value");
+      expect(
+        (
+          await triggers.update(
+            created.id,
+            {
+              webhook: {
+                purpose: "",
+                maxBodyBytes: 1024 * 1024,
+                maxRequestsPerHour: 60,
+                signingSecret: { type: "generate", key: "hook-signing" },
+              },
+            },
+            { actor: { type: "agent", agentId: dev.id } },
+          )
+        )._unsafeUnwrapErr().type,
+      ).toBe("SECRET_KEY_TAKEN");
+      expect(
+        (
+          await triggers.update(created.id, {
+            secretKeys: ["hook-signing"],
+          })
+        )._unsafeUnwrapErr().type,
+      ).toBe("SECRET_NOT_GRANTED");
+      expect(
+        (await secrets.resolveForTrigger(created.id)).signingSecret,
+      ).toBeUndefined();
+
+      const kept = (
+        await triggers.update(created.id, {
+          webhook: {
+            purpose: "",
+            maxBodyBytes: 1024 * 1024,
+            maxRequestsPerHour: 60,
+            signingSecret: { type: "generate", key: "hook-signing-2" },
+          },
+        })
+      )._unsafeUnwrap();
+      expect(kept.webhook?.signingSecretSet).toBe(true);
+      const rotated = (
+        await triggers.update(created.id, {
+          webhook: {
+            purpose: "",
+            maxBodyBytes: 1024 * 1024,
+            maxRequestsPerHour: 60,
+            signingSecret: { type: "generate", key: "hook-signing-2" },
+          },
+        })
+      )._unsafeUnwrap();
+      expect(rotated.webhook?.signingSecretKey).toBe("hook-signing-2");
     });
   });
 });

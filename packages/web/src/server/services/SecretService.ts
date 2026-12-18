@@ -28,7 +28,6 @@ import {
 import type { Cradle } from "@/server/cradle";
 import { agentTable } from "@/server/database/agent.schema";
 import type { Transaction } from "@/server/database/database";
-import { grantEventTable } from "@/server/database/grant.schema";
 import { scopeTable } from "@/server/database/scope.schema";
 import {
   secretGrantTable,
@@ -40,10 +39,11 @@ import { webhookTable } from "@/server/database/webhook.schema";
 import { Redactor } from "@/server/secrets/Redactor";
 
 import {
+  grantHistory,
   logGrant,
-  logRemovedSecretGrants,
   mayGrant,
   recipientRef,
+  removeSecretGrants,
 } from "./grants";
 
 type Deps = Pick<Cradle, "database" | "secretCipher">;
@@ -352,27 +352,8 @@ export class SecretService {
     return result.isErr() ? err(result.error) : this.get(secretId);
   }
 
-  async history(secretId: string): Promise<GrantHistoryDto> {
-    const events = await this.deps.database
-      .select()
-      .from(grantEventTable)
-      .where(
-        and(
-          eq(grantEventTable.resourceKind, "secret"),
-          eq(grantEventTable.resourceId, secretId),
-        ),
-      )
-      .orderBy(asc(grantEventTable.createdAt), asc(grantEventTable.id));
-    return {
-      events: events.map((event) => ({
-        id: event.id,
-        recipient: event.recipient,
-        change: event.change,
-        level: event.level,
-        actor: event.actor,
-        createdAt: event.createdAt,
-      })),
-    };
+  async history(secretId: string, page = 0): Promise<GrantHistoryDto> {
+    return grantHistory(this.deps.database, "secret", secretId, page);
   }
 
   async setValue(
@@ -434,7 +415,7 @@ export class SecretService {
         .where(eq(secretTable.id, id))
         .for("update");
       if (secret === undefined) return err({ type: "SECRET_NOT_FOUND" });
-      await logRemovedSecretGrants(tx, secret, actor);
+      await removeSecretGrants(tx, secret, actor);
       await tx.delete(secretTable).where(eq(secretTable.id, id));
       return ok(undefined);
     });

@@ -39,5 +39,10 @@ export const GrantEventDto = z.object({
 });
 export type GrantEventDto = z.infer<typeof GrantEventDto>;
 
-export const GrantHistoryDto = z.object({ events: z.array(GrantEventDto) });
+export const GrantHistoryDto = z.object({
+  events: z.array(GrantEventDto),
+  hasMore: z.boolean(),
+});
 export type GrantHistoryDto = z.infer<typeof GrantHistoryDto>;
+
+export const GrantHistoryPage = z.number().int().min(0).max(10_000).default(0);

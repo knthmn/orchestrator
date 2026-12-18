@@ -358,7 +358,9 @@ describe("secrets extension", () => {
         await cradle.secrets.history(
           (await cradle.secrets.find("npm"))._unsafeUnwrap().id,
         )
-      ).events.map((event) => [event.change, event.recipient.name]),
+      ).events
+        .toReversed()
+        .map((event) => [event.change, event.recipient.name]),
     ).toEqual([
       ["granted", "Web"],
       ["granted", "Admin"],

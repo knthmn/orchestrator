@@ -297,9 +297,15 @@ describe("OAuthService", () => {
         await cradle.oauth.startLink({ integrationId }, session(second), origin)
       )._unsafeUnwrapErr(),
     ).toEqual({ type: "NOT_ACCOUNT_OWNER", data: { owner: "Ann Example" } });
-    expect((await cradle.oauth.unlink(integrationId, second.id)).isErr()).toBe(
-      true,
-    );
+    expect(
+      (
+        await cradle.oauth.unlink(integrationId, {
+          kind: "person",
+          id: second.id,
+          name: second.name,
+        })
+      ).isErr(),
+    ).toBe(true);
   });
 
   it("links unverified accounts without identity lookup and reads userinfo fields", async () => {
@@ -378,7 +384,13 @@ describe("OAuthService", () => {
     expect(next).not.toBe(original);
     expect(redactor.redact(next)).not.toContain(next);
     expect(redactor.redact(original)).toBe(original);
-    (await cradle.oauth.unlink(integrationId, first.id))._unsafeUnwrap();
+    (
+      await cradle.oauth.unlink(integrationId, {
+        kind: "person",
+        id: first.id,
+        name: first.name,
+      })
+    )._unsafeUnwrap();
     expect(redactor.redact(next)).toBe(next);
     const shared = "access-shared-synthetic";
     provider.options.fixedAccessToken = shared;
@@ -394,9 +406,21 @@ describe("OAuthService", () => {
     provider.options.issueRefreshToken = false;
     expect((await reconnect(one, ann)).isErr()).toBe(true);
     expect(redactor.redact(shared)).not.toContain(shared);
-    (await cradle.oauth.unlink(one, first.id))._unsafeUnwrap();
+    (
+      await cradle.oauth.unlink(one, {
+        kind: "person",
+        id: first.id,
+        name: first.name,
+      })
+    )._unsafeUnwrap();
     expect(redactor.redact(shared)).not.toContain(shared);
-    (await cradle.oauth.unlink(two, first.id))._unsafeUnwrap();
+    (
+      await cradle.oauth.unlink(two, {
+        kind: "person",
+        id: first.id,
+        name: first.name,
+      })
+    )._unsafeUnwrap();
     expect(redactor.redact(shared)).toBe(shared);
   });
 
@@ -601,7 +625,13 @@ describe("OAuthService", () => {
     expect((await account(integrationId))?.reconnectRequiredAt).toBeInstanceOf(
       Date,
     );
-    (await cradle.oauth.deleteApp(appId))._unsafeUnwrap();
+    (
+      await cradle.oauth.deleteApp(appId, {
+        kind: "person",
+        id: "user-1",
+        name: "Kent",
+      })
+    )._unsafeUnwrap();
     expect(await cradle.database.select().from(integrationTable)).toEqual([]);
     expect(await cradle.database.select().from(oauthAppTable)).toEqual([]);
   });

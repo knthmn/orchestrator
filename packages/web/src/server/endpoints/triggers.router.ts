@@ -53,6 +53,7 @@ const triggerErrors = {
   SCOPE_NOT_FOUND: { status: 404 },
   SECRET_NOT_FOUND: { status: 404, data: z.object({ key: z.string() }) },
   SECRET_NOT_GRANTED: { status: 403, data: z.object({ key: z.string() }) },
+  SECRET_KEY_TAKEN: { status: 409, data: z.object({ key: z.string() }) },
   INVALID_HOST: { status: 400, data: z.object({ host: z.string() }) },
   HANDLER_REQUIRED: { status: 400 },
   INVALID_WEBHOOK: { status: 400, data: message },

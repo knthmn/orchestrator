@@ -240,11 +240,9 @@ describe("ScopeService", () => {
     expect((await scopes().delete(withSecret.id, kent)).isOk()).toBe(true);
     expect((await secrets.get(github.id))._unsafeUnwrap().grants).toEqual([]);
     expect(
-      (await secrets.history(github.id)).events.map((event) => [
-        event.change,
-        event.recipient.name,
-        event.actor,
-      ]),
+      (await secrets.history(github.id)).events
+        .toReversed()
+        .map((event) => [event.change, event.recipient.name, event.actor]),
     ).toEqual([
       ["granted", "Keys", kent],
       ["removed", "Keys", kent],

@@ -42,7 +42,7 @@ import {
   skillTable,
 } from "@/server/database/skill.schema";
 import { triggerTable } from "@/server/database/trigger.schema";
-import { logRemovedScopeGrants } from "@/server/services/grants";
+import { removeScopeGrants } from "@/server/services/grants";
 
 import { hasAdministration } from "./scopeAuthority";
 import { recordScopeEvent } from "./scopeEvents";
@@ -250,7 +250,7 @@ export class ScopeService {
               isNotNull(triggerTable.deletedAt),
             ),
           );
-        await logRemovedScopeGrants(tx, scope.value, actor);
+        await removeScopeGrants(tx, scope.value, actor);
         await tx.delete(scopeTable).where(eq(scopeTable.id, id));
         return ok(scope.value);
       });

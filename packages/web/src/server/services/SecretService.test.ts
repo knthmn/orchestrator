@@ -209,7 +209,7 @@ describe("SecretService", () => {
       true,
     );
 
-    const { events } = await secrets.history(secret.id);
+    const events = (await secrets.history(secret.id)).events.toReversed();
     expect(
       events.map((event) => [event.change, event.recipient.name, event.actor]),
     ).toEqual([

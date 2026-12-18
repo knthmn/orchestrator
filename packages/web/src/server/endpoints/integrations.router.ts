@@ -16,6 +16,7 @@ import {
   IntegrationGrantInput,
   IntegrationKindDto,
   IntegrationLevelInput,
+  IntegrationHistoryQuery,
   IntegrationRef,
   IntegrationRevokeInput,
   IntegrationUpdateInput,
@@ -116,7 +117,7 @@ export const integrationsRouter = {
         (await context.cradle.oauth.ownerOf(input.integrationId))
           ? await context.cradle.oauth.unlink(
               input.integrationId,
-              context.user.id,
+              personActor(context.user),
             )
           : await context.cradle.integrations.delete(
               input.integrationId,
@@ -126,10 +127,10 @@ export const integrationsRouter = {
       );
     }),
   history: credentialProcedure
-    .input(IntegrationRef)
+    .input(IntegrationHistoryQuery)
     .output(GrantHistoryDto)
     .handler(async ({ context, input }) =>
-      context.cradle.integrations.history(input.integrationId),
+      context.cradle.integrations.history(input.integrationId, input.page),
     ),
   grant: credentialProcedure
     .errors(grantErrors)
