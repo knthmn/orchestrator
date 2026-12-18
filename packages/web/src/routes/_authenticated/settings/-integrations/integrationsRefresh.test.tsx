@@ -50,9 +50,9 @@ it("keeps the integration list, People draft, focus and new action usable after 
         kindName: "Fake",
         name: "Example connection",
         authMode: "token",
-        includeDescendants: true,
         commandGrants: [],
         agent: null,
+        fallbackAgent: null,
         credential: {
           valueSet: true,
         },
@@ -64,7 +64,6 @@ it("keeps the integration list, People draft, focus and new action usable after 
         configFields: [],
         hasConfigChanges: false,
         configRevision: "revision-example",
-        scopeObjects: [],
         handlers: [],
         tools: [],
         account: null,
@@ -93,12 +92,11 @@ it("keeps the integration list, People draft, focus and new action usable after 
     scopes: [
       {
         id: "scope-example",
-        parentId: null,
         slug: "example",
         name: "Example",
         color: "gray",
         instructions: "",
-        defaultAgentId: null,
+        trustPolicy: "",
         createdAt: new Date(),
       },
     ],

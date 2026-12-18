@@ -155,6 +155,7 @@ export const TriggerLogEntry = z.discriminatedUnion("type", [
     objectRef: z.string(),
   }),
   z.object({ type: z.literal("not owned"), objectRef: z.string() }),
+  z.object({ type: z.literal("no receiver"), objectRef: z.string() }),
   z.object({
     type: z.literal("no integration"),
     routingKey: z.string(),
@@ -219,7 +220,7 @@ const TriggerFields = z.object({
 });
 
 export const TriggerCreateInput = TriggerFields.extend({
-  scopeId: ScopeId.optional(),
+  scopeId: ScopeId,
 });
 export type TriggerCreateInput = z.infer<typeof TriggerCreateInput>;
 

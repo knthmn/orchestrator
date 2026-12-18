@@ -76,3 +76,11 @@ export const sessionErrors = {
   SESSION_NOT_FOUND: { status: 404 },
   SESSION_LOCKED: { status: 409 },
 };
+
+export function personActor(user: { id: string; name: string; email: string }) {
+  return {
+    kind: "person" as const,
+    id: user.id,
+    name: user.name || user.email,
+  };
+}

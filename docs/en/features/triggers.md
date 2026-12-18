@@ -6,9 +6,9 @@ order: 8
 
 # Triggers
 
-Triggers wake agents with a message on their desk. Manage them under Triggers (`/triggers`). Search by name, purpose or target agent; filter by one or more scopes (including child scopes) and states. The table sorts by next run by default and shows the last error for failing triggers. A trigger is a `schedule` or a [`webhook`](webhooks.md).
+Triggers wake agents with a message on their desk. Manage them under Triggers (`/triggers`). Search by name, purpose or target agent; filter by one or more scopes and states. The table sorts by next run by default and shows the last error for failing triggers. A trigger is a `schedule` or a [`webhook`](webhooks.md).
 
-The form offers schedule presets, a searchable time zone picker and a preview of the next runs. When creating a trigger, its identifier fills from the purpose until edited. For schedules, the purpose is only a naming aid and is not saved. Targets are selected from agents in the chosen scope and below.
+The form offers schedule presets, a searchable time zone picker and a preview of the next runs. When creating a trigger, its identifier fills from the purpose until edited. For schedules, the purpose is only a naming aid and is not saved. Targets are selected from agents of the chosen scope.
 
 Run history shows the result, duration and error; the first failed run opens by default. Load older runs on demand. **Run test** uses the handler in the editor with saved state, hosts and secrets. It delivers no messages and saves no state.
 
@@ -16,9 +16,9 @@ Run history shows the result, duration and error; the first failed run opens by 
 
 - A trigger has a unique **name** (lowercase with dashes), one or more **target** agents, a **schedule**, and either a **fixed message** or a **handler**.
 - A schedule is a one-off time or a 5-field cron expression with an IANA time zone.
-- A trigger belongs to one **scope**, set at creation and never changed. Agents create triggers in their own scope. The dashboard defaults to the root scope.
-- Targets are agents in the trigger's scope or below.
-- A handler reads only secrets granted to its trigger. Selecting a key grants the nearest eligible identity without falling back past a nearer local-only secret. An existing trigger grant stays bound to its selected secret: a new secret with the same key does not switch it. Each run checks the grant and the selected secret’s reach again.
+- A trigger belongs to one **scope**, set at creation and never changed. Agents create triggers in their own scope. The dashboard defaults to the first scope by name.
+- Targets are agents of the trigger's scope. Moving an agent to another scope removes it as a target; a trigger left without targets is paused.
+- A handler reads only secrets of its scope granted to its trigger. Each run checks the grant again. Moving a secret to another scope removes its trigger grants.
 - A generated or recorded signing secret is created in the trigger's scope.
 
 ## Delivery
@@ -65,4 +65,4 @@ Run history shows the result, duration and error; the first failed run opens by 
 - Agents manage the triggers that target them with `create_trigger`, `update_trigger`, `list_triggers`, `delete_trigger`, `test_trigger`, `list_trigger_runs` and `get_trigger_run`.
 - `test_trigger` is a dry run that delivers nothing.
 - A trigger an agent creates targets only that agent.
-- Any agent can set the allowed hosts of its triggers and select raw secrets eligible for their scope, without your approval.
+- Any agent can set the allowed hosts of its triggers and select raw secrets of their scope, without your approval.

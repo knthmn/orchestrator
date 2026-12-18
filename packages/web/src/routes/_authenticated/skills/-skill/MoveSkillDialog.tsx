@@ -63,10 +63,7 @@ export function MoveSkillDialog({
         <DialogHeader>
           <DialogTitle>{t`Move ${name}`}</DialogTitle>
           <DialogDescription>
-            <Trans>
-              Agents in the new scope and below see the skill. Agents in that
-              scope and managers of that scope can edit the skill.
-            </Trans>
+            <Trans>Only agents of the new scope see and edit the skill.</Trans>
           </DialogDescription>
         </DialogHeader>
         <form

@@ -1,4 +1,4 @@
-import { Plural, Trans, useLingui } from "@lingui/react/macro";
+import { Trans, useLingui } from "@lingui/react/macro";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useId, useState } from "react";
@@ -6,9 +6,7 @@ import { useId, useState } from "react";
 import { ActionsMenu } from "@/components/page/ActionsMenu";
 import { Fact, Facts } from "@/components/page/Facts";
 import { InlineError } from "@/components/page/ListStates";
-import { RelatedRecordsSummary } from "@/components/page/RelatedRecordsSummary";
 import { StateIndicator } from "@/components/page/StateIndicator";
-import { ScopeLink } from "@/components/scope/ScopeLink";
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -89,7 +87,7 @@ export function IntegrationDetail({
         ) : null}
         <Fact label={<Trans>Unlisted senders</Trans>}>
           {integration.allowUnknownSenders ? (
-            <Trans>Wake default agent</Trans>
+            <Trans>Wake fallback agent</Trans>
           ) : (
             <Trans>Ignored</Trans>
           )}
@@ -130,11 +128,8 @@ export function IntegrationDetail({
         )}
         <UnknownSenders integration={integration} />
       </IntegrationDisclosure>
-      {integration.configFields.some((field) => field.rows.length > 0) ||
-      integration.scopeObjects.length > 0 ? (
-        <IntegrationDisclosure
-          title={<Trans>Configuration and ownership</Trans>}
-        >
+      {integration.configFields.some((field) => field.rows.length > 0) ? (
+        <IntegrationDisclosure title={<Trans>Configuration</Trans>}>
           {integration.configFields.map((field) =>
             field.rows.length === 0 ? null : (
               <div key={field.name} className="text-sm">
@@ -154,34 +149,6 @@ export function IntegrationDetail({
                 </ul>
               </div>
             ),
-          )}
-          {integration.scopeObjects.length === 0 ? null : (
-            <RelatedRecordsSummary
-              title={t`Objects owned by scopes`}
-              maxVisible={0}
-              summary={
-                <Plural
-                  value={integration.scopeObjects.length}
-                  one="# owned object"
-                  other="# owned objects"
-                />
-              }
-              items={integration.scopeObjects
-                .toSorted(
-                  (a, b) =>
-                    a.scope.name.localeCompare(b.scope.name) ||
-                    a.objectRef.localeCompare(b.objectRef),
-                )
-                .map((object) => ({
-                  id: object.objectRef,
-                  label: object.objectRef,
-                  group: {
-                    id: object.scope.id,
-                    label: <ScopeLink scope={object.scope} />,
-                    searchText: object.scope.name,
-                  },
-                }))}
-            />
           )}
         </IntegrationDisclosure>
       ) : null}
@@ -299,7 +266,7 @@ function UnknownSenders({ integration }: { integration: IntegrationDto }) {
         />
         <FieldLabel htmlFor={id}>
           <Trans>
-            Wake the default agent for people not listed under People
+            Wake the fallback agent for people not listed under People
           </Trans>
         </FieldLabel>
       </Field>

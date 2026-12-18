@@ -17,6 +17,8 @@ import {
   visibleCount,
 } from "./MonitoringService";
 
+const person = { kind: "person" as const, id: "user-1", name: "Ann" };
+
 describe("Monitoring reads", () => {
   const { getContainer } = useTestDependencies();
   it("requires a signed-in person", async () => {
@@ -28,20 +30,20 @@ describe("Monitoring reads", () => {
       ),
     ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
   });
-  it("sums per-machine averages, includes archived descendants, and never multiplies host samples", async () => {
+  it("sums per-machine averages, includes archived agents in selected scopes, and never multiplies host samples", async () => {
     const { scopes, database, monitoring, metrics } = getContainer().cradle;
-    const root = await scopes.root();
-    const child = (
-      await scopes.create({ parentId: root.id, name: "Example" })
+    const root = await scopes.first();
+    const firstScope = (
+      await scopes.create({ name: "Example" }, person)
     )._unsafeUnwrap();
-    const grandchild = (
-      await scopes.create({ parentId: child.id, name: "Nested" })
+    const secondScope = (
+      await scopes.create({ name: "Nested" }, person)
     )._unsafeUnwrap();
     const now = Date.now();
     const at = Math.floor((now - 30000) / 10000) * 10000;
     for (const [scopeId, values] of [
-      [child.id, [10, 30]],
-      [grandchild.id, [50]],
+      [firstScope.id, [10, 30]],
+      [secondScope.id, [50]],
       [root.id, [100]],
     ] as const) {
       const id = randomUUID();
@@ -76,7 +78,7 @@ describe("Monitoring reads", () => {
     const params = {
       range: { from: at - 10000, to: now },
       stepSeconds: 10,
-      scopeIds: [child.id] as string[],
+      scopeIds: [firstScope.id, secondScope.id] as string[],
     } as const;
     const all = (
       await monitoring.read(
@@ -105,33 +107,33 @@ describe("Monitoring reads", () => {
     )._unsafeUnwrap();
     expect(host.system).toBe(true);
     expect(host.series[0]?.points.find((p) => p.at === at)?.value).toBe(12);
-    const sibling = (
-      await scopes.create({ parentId: root.id, name: "Sibling" })
+    const thirdScope = (
+      await scopes.create({ name: "Sibling" }, person)
     )._unsafeUnwrap();
-    const siblingAgent = randomUUID();
+    const thirdScopeAgent = randomUUID();
     await database.insert(agentTable).values({
-      id: siblingAgent,
-      scopeId: sibling.id,
-      address: siblingAgent.slice(0, 6),
-      name: siblingAgent,
+      id: thirdScopeAgent,
+      scopeId: thirdScope.id,
+      address: thirdScopeAgent.slice(0, 6),
+      name: thirdScopeAgent,
       role: "",
       instructions: "",
       poolId: await getContainer().cradle.modelPools.defaultPoolId(),
-      deskSessionId: siblingAgent,
+      deskSessionId: thirdScopeAgent,
     });
     metrics.recordGauge({
       metric: "machine_cpu_percent",
-      agentId: siblingAgent,
+      agentId: thirdScopeAgent,
       at,
       value: 7,
-      sourceKey: `${siblingAgent}:0`,
+      sourceKey: `${thirdScopeAgent}:0`,
       labels: {},
     });
     const both = (
       await monitoring.read(
         {
           ...params,
-          scopeIds: [grandchild.id, sibling.id],
+          scopeIds: [secondScope.id, thirdScope.id],
           metric: "machine_cpu_percent",
           group: "scope",
         },
@@ -146,14 +148,14 @@ describe("Monitoring reads", () => {
       await database
         .select({ id: agentTable.id })
         .from(agentTable)
-        .where(eq(agentTable.scopeId, grandchild.id))
+        .where(eq(agentTable.scopeId, secondScope.id))
     ).map((row) => row.id);
     const picked = (
       await monitoring.read(
         {
           range: params.range,
           stepSeconds: 10,
-          agentIds: [...agents, siblingAgent],
+          agentIds: [...agents, thirdScopeAgent],
           metric: "machine_cpu_percent",
           group: "all",
         },
@@ -169,10 +171,12 @@ describe("Monitoring reads", () => {
       getContainer().cradle;
     const id = randomUUID();
     const scope = (
-      await scopes.create({
-        parentId: (await scopes.root()).id,
-        name: "Archive fixture",
-      })
+      await scopes.create(
+        {
+          name: "Archive fixture",
+        },
+        person,
+      )
     )._unsafeUnwrap();
     const now = Date.now();
     const at = now - 20000;
@@ -224,7 +228,7 @@ describe("Monitoring reads", () => {
   it("keeps missing, unknown and observed counter coverage at the actual elapsed rate", async () => {
     const { database, scopes, monitoring, metricsRepository } =
       getContainer().cradle;
-    const scope = await scopes.root();
+    const scope = await scopes.first();
     const id = randomUUID();
     await database.insert(agentTable).values({
       id,
@@ -304,10 +308,12 @@ describe("Monitoring reads", () => {
     const { database, scopes, modelPools, metricsRepository, monitoring } =
       getContainer().cradle;
     const scope = (
-      await scopes.create({
-        parentId: (await scopes.root()).id,
-        name: "Kind fixture",
-      })
+      await scopes.create(
+        {
+          name: "Kind fixture",
+        },
+        person,
+      )
     )._unsafeUnwrap();
     const start = Math.floor((Date.now() - 10000) / 10000) * 10000;
     const now = start + 5000;
@@ -389,10 +395,12 @@ describe("Monitoring reads", () => {
   it("marks unrecorded time and fills recorded silence with zero", async () => {
     const { monitoring, metrics, database, scopes } = getContainer().cradle;
     const scope = (
-      await scopes.create({
-        parentId: (await scopes.root()).id,
-        name: "Bands fixture",
-      })
+      await scopes.create(
+        {
+          name: "Bands fixture",
+        },
+        person,
+      )
     )._unsafeUnwrap();
     const id = randomUUID();
     await database.insert(agentTable).values({
@@ -450,9 +458,8 @@ describe("Monitoring reads", () => {
   });
   it("reads agents beyond a single History ID batch without dropping later values", async () => {
     const { database, metrics, monitoring, scopes } = getContainer().cradle;
-    const parent = await scopes.root();
     const scope = (
-      await scopes.create({ parentId: parent.id, name: "Batch fixture" })
+      await scopes.create({ name: "Batch fixture" }, person)
     )._unsafeUnwrap();
     const poolId = await getContainer().cradle.modelPools.defaultPoolId();
     const agents = Array.from({ length: 1001 }, () => {
@@ -500,7 +507,7 @@ describe("Monitoring reads", () => {
   });
   it("splits a high-cardinality agent without counting shared edge buckets twice", async () => {
     const { scopes, database, metrics, monitoring } = getContainer().cradle;
-    const root = await scopes.root();
+    const root = await scopes.first();
     const id = randomUUID();
     await database.insert(agentTable).values({
       id,
@@ -556,7 +563,7 @@ describe("Monitoring reads", () => {
   });
   it("keeps the current runner sample separate from an empty open bucket", async () => {
     const { database, scopes, runner, monitoring } = getContainer().cradle;
-    const root = await scopes.root();
+    const root = await scopes.first();
     const id = randomUUID();
     await database.insert(agentTable).values({
       id,
@@ -588,7 +595,7 @@ describe("Monitoring reads", () => {
       expect(data.current).toBe(0.37);
       expect(data.series[0]?.points.at(-1)?.value).toBeNull();
       const excluded = (
-        await scopes.create({ parentId: root.id, name: "Unrelated selection" })
+        await scopes.create({ name: "Unrelated selection" }, person)
       )._unsafeUnwrap();
       const filtered = (
         await monitoring.read(

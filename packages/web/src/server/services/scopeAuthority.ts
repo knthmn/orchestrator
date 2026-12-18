@@ -1,16 +1,24 @@
 import { asc, eq, inArray } from "drizzle-orm";
 
 import type { ScopeActor } from "@/definitions/scope.defn";
-import { managesScope } from "@/lib/scopeTree";
 import { agentTable } from "@/server/database/agent.schema";
 import type { Transaction } from "@/server/database/database";
-import { scopeTable } from "@/server/database/scope.schema";
+
+export function managesLocal(
+  agent: { managesScope: boolean; scopeId: string; archivedAt?: Date | null },
+  scopeId: string,
+): boolean {
+  return (
+    agent.managesScope &&
+    agent.scopeId === scopeId &&
+    (agent.archivedAt ?? null) === null
+  );
+}
 
 export async function hasScopeAuthority(
   tx: Transaction,
   actor: ScopeActor | undefined,
   scopeId: string,
-  strict: boolean,
   protectPeer = false,
 ) {
   if (actor?.kind !== "agent") return true;
@@ -19,9 +27,8 @@ export async function hasScopeAuthority(
     .from(agentTable)
     .where(eq(agentTable.id, actor.id))
     .for("share");
-  if (caller === undefined || caller.archivedAt !== null) return false;
-  if ((strict || protectPeer) && caller.scopeId === scopeId) return false;
-  return managesScope(caller, await tx.select().from(scopeTable), scopeId);
+  if (caller === undefined || protectPeer) return false;
+  return managesLocal(caller, scopeId);
 }
 
 export async function lockScopeAgents(

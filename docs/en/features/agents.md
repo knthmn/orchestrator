@@ -14,7 +14,7 @@ Agents are named members of the team, managed under Agents (`/agents`). Each age
 - a **desk**: its one main session. Messages to the agent land there. All signed-in users share each desk;
 - its own **machine**, stored by agent ID. See [Agent machines](machines.md).
 
-The system prompt contains the agent's name, address and role, the name, address and role of its manager (the agent that manages its scope, or the nearest scope above), the [instructions of its scope and the scopes above it](scopes.md#scope-instructions), then its own instructions. Changes apply from the next model request.
+The system prompt contains the agent's name, address and role, the name, address and role of its scope's managers, the [organization instructions, its scope's instructions and trust policy](scopes.md#instructions), then its own instructions. Changes apply from the next model request.
 
 ## Repository guidelines
 
@@ -43,7 +43,7 @@ The app opens on Agents. The table refreshes every 5 seconds and shows 25 agents
 | Column     | Shows                                                                                       |
 | ---------- | ------------------------------------------------------------------------------------------- |
 | Agent      | Linked name, role, avatar and the start of the attention reason                             |
-| Scope      | Linked scope and Manager or Default agent markers where applicable                          |
+| Scope      | Linked scope and a Manager marker where applicable                                          |
 | State      | Needs attention, Working, Failed, Idle or Archived, and the machine state                   |
 | Tags       | Current agent tags                                                                          |
 | Created by | Linked creator, when known                                                                  |
@@ -53,14 +53,14 @@ The app opens on Agents. The table refreshes every 5 seconds and shows 25 agents
 | CPU        | CPU use while the machine is on                                                             |
 
 - **Order:** last run, newest first by default, with Never last. Every column sorts. Live values update in place without moving rows or changing filter membership. Re-sort applies the latest order and membership, keeping the current page, or the last available page if the result shrinks. Changing a filter, sort or page also refreshes the order.
-- **Filters:** search matches name, role and tags. Kind, Tag and Created by accept multiple values. Scope accepts several scopes and includes child scopes. State accepts several values, with counts; Needs attention can overlap Working or Failed. Last run accepts a preset, custom date/time range or Never ran. Show chooses Active (the default), Archived or All.
+- **Filters:** search matches name, role and tags. Kind, Tag and Created by accept multiple values. Scope accepts several scopes. State accepts several values, with counts; Needs attention can overlap Working or Failed. Last run accepts a preset, custom date/time range or Never ran. Show chooses Active (the default), Archived or All.
 - **Attention:** a Needs attention quick filter appears when agents need help, without a reload. Click it again to clear the state filter; the button stays while its count is nonzero.
 - **Links:** names open their records. Search, filters, sort and page stay in the URL. Create agent defaults to the selected scope when exactly one is selected.
 - **Mobile:** the table keeps the agent and state columns; other facts are on the agent's page.
 
 ## Chat
 
-- **Header:** avatar, name, address and state, followed by the role. Facts show the linked scope, manager/default markers, model pool, machine state and memory, and relative last-run time. On narrow or short screens, Details opens the full role and facts in a side panel. Edit, reset, archive and revive remain in the actions menu.
+- **Header:** avatar, name, address and state, followed by the role. Facts show the linked scope, the manager marker, model pool, machine state and memory, and relative last-run time. On narrow or short screens, Details opens the full role and facts in a side panel. Edit, reset, archive and revive remain in the actions menu.
 - **Sender metadata:** the sender's display name and relative time stay compact. Focus or hover reveals the full name and exact time.
 - **Composer:** click its background to focus the message field. Attach, send, queue and Stop keep their own actions.
 
@@ -102,15 +102,13 @@ The app opens on Agents. The table refreshes every 5 seconds and shows 25 agents
 - **Desk:** Needs attention appears before secondary facts, with relative time and the exact time on hover. Long reasons show a two-line preview; Show full reason expands it without hiding the conversation controls.
 - **Badge:** Agents and Inbox in the sidebar show how many agents need attention, not counting archived agents. The inbox's scope filter does not change it.
 - **Agent table:** the [agent table](#agent-table) shows the start of the reason and offers a Needs attention filter.
-- **Inbox:** the Inbox page groups agents by scope, with the oldest request first within each group and the oldest waiting group first. Each row shows the reason, relative time, last visible agent answer and last person to reply. Long reasons and last messages have expandable previews. Its reply box sends an ordinary desk message without clearing the attention status. Agent and scope names link to their pages. The scope filter accepts several scopes and includes child scopes.
+- **Inbox:** the Inbox page groups agents by scope, with the oldest request first within each group and the oldest waiting group first. Each row shows the reason, relative time, last visible agent answer and last person to reply. Long reasons and last messages have expandable previews. Its reply box sends an ordinary desk message without clearing the attention status. Agent and scope names link to their pages. The scope filter accepts several scopes.
 - **Refresh:** the badge and the inbox refresh every 5 seconds.
 
-## Managing and default agents
+## Managing agents
 
-- **Managing agents:** an agent that manages its scope gets tools to create, update, archive and revive agents, reset their machines (see [Agent machines](machines.md#reset)), and to declare, grant and revoke secrets, in its scope and the scopes below. It also changes the [instructions](scopes.md#scope-instructions) of the scopes strictly below its own. Other agents do not have these tools. People give and take the capability on the [Scopes](scopes.md) page. Managing agents also [start projects](scopes.md#starting-a-project), give or take the capability strictly below their own scope, and set default agents in their own scope or below. They cannot update or archive a peer manager of their own scope, move agents, or delete scopes.
-- **Default agents:** the [Scopes](scopes.md) page sets the default agent of a scope, one of its own agents. Messages addressed to the scope reach it. A scope without one uses the default agent of the nearest scope above. The root scope always has one.
-- **Locked defaults:** a scope's default agent cannot be archived or moved until another agent is the default. Below the root, removing the scope's default also works.
-- **First start:** on a database without agents, the server creates the agent `Lead`, which manages the root scope and is its default agent.
+- **Managing agents:** an agent that manages its scope gets tools to create, update, archive and revive agents, reset their machines (see [Agent machines](machines.md#reset)), and to declare, grant and revoke secrets, in its own scope only. Other agents do not have these tools. People give and take the capability on the [Scopes](scopes.md) page. Managing agents cannot update or archive a peer manager of their own scope, create scopes, appoint managers, edit instructions or trust policies, move agents, or delete scopes.
+- **First start:** on a fresh install, the server creates the scope `General` and the agent `Lead`, which manages it.
 
 ## Messages to a busy agent
 
@@ -124,8 +122,8 @@ A message to an idle agent starts an answer at once. A message that arrives whil
 
 ## Messages between agents
 
-- **Tools:** every agent can list agents (`list_agents`) and scopes (`list_scopes`, with each scope's default agent). `send_message` sends to another agent's desk, by agent address in `to`, or by scope slug in `scope` for the scope's default agent.
-- **Addresses:** an address is the first 6 hex characters of the agent's ID, or more when a shorter one is taken. Tools accept it with or without `#`, in any case, and also the full ID. They do not accept names. Agents find an address with `list_agents` (by name or role) or `list_scopes` (a scope's default agent), and skills name roles rather than addresses.
+- **Tools:** every agent can list agents (`list_agents`) and scopes (`list_scopes`, with each scope's managers). `send_message` sends to another agent's desk by agent address in `to`.
+- **Addresses:** an address is the first 6 hex characters of the agent's ID, or more when a shorter one is taken. Tools accept it with or without `#`, in any case, and also the full ID. They do not accept names. Agents find an address with `list_agents` (by name or role) or `list_scopes` (a scope's managers), and skills name roles rather than addresses.
 - **Answers:** the recipient reads the message after its current step, or at once if it is idle, and answers with `send_message`. Its final answer stays on its own desk.
 - **Failures:** sending to an unknown or archived agent, or to yourself, fails.
 - **Display:** in the recipient's chat, an agent's message is a collapsed bubble on the left. In the sender's chat, each sent message is a short "To …" line.
@@ -133,7 +131,7 @@ A message to an idle agent starts an answer at once. A message that arrives whil
 ## Sender stamps
 
 - Every desk message gets an id such as `m42` and a sender stamp that only the server sets: a user, an agent with an optional human it acts for, or a trigger.
-- The model text starts with a stamp line that names the sender and when the message was sent, in UTC to the minute, for example `[message m42 from Ann, 2026-12-09 12:55 UTC]` or `[message m43 from Web Dev (#9a058e), Builds the web app, 2026-12-09 13:02 UTC]`. The stamp shows the sender's address at delivery.
+- The model text starts with a stamp line that names the sender and when the message was sent, in UTC to the minute, for example `[message m42 from Ann, 2026-12-09 12:55 UTC]` or `[message m43 from Web Dev (#9a058e, @web), Builds the web app, 2026-12-09 13:02 UTC]`. The stamp shows the sender's address and scope slug at delivery.
 - The message text follows between `<<<m42 TAG` and `m42 TAG>>>`. `TAG` is random for each delivery.
 - A line in the text that looks like a stamp or a quote header gets a backslash before its bracket.
 - The chat and the message log hide these lines and fences and read the sender from the stamp.
@@ -158,6 +156,6 @@ A message to an idle agent starts an answer at once. A message that arrives whil
 
 Messages (`/messages`) lists each desk message and reply, newest first, with date separators and relative times. Hover a time for the exact timestamp. It has no view level. From and To use separate identity fields. Long messages have a preview of up to four lines with an action to show the whole message.
 
-- **Filters:** multiple agents grouped by scope, multiple scopes including child scopes, sender kinds (people, agents, triggers or integrations), date range and text search. The agent filter matches messages to and from the selected agents. Filters live in the URL and survive refresh and shared links.
+- **Filters:** multiple agents grouped by scope, multiple scopes, sender kinds (people, agents, triggers or integrations), date range and text search. The agent filter matches messages to and from the selected agents. Filters live in the URL and survive refresh and shared links.
 - **Older messages:** load as you scroll. The Load older messages button also works with a keyboard.
 - **Reading:** agent names link to their desks. Long messages expand in place; quotes and attachments keep their controls. Empty-answer placeholders stay hidden.

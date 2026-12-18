@@ -48,7 +48,6 @@ A Notion page often belongs to a project through a relation property, not throug
 ## Claiming
 
 - `claim_object` accepts `page:<id>`, `discussion:<id>` and `database:<id>`. Claiming a database catches comments on its pages that no nearer owner has.
-- With `scope`, a scope owns the object. For example, a project manager claims the project page for the project scope, so the project's tasks reach the scope's default agent.
 
 ## Tools
 

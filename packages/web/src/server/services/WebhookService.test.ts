@@ -76,7 +76,7 @@ describe("WebhookService", () => {
         instructions: "",
         deskSessionId: randomUUID(),
         poolId: await getContainer().cradle.modelPools.defaultPoolId(),
-        scopeId: (await getContainer().cradle.scopes.root()).id,
+        scopeId: (await getContainer().cradle.scopes.first()).id,
       })
       .returning();
     if (row === undefined) throw new Error("No agent");
@@ -90,6 +90,7 @@ describe("WebhookService", () => {
       await triggers.create(
         {
           name: "github",
+          scopeId: dev.scopeId,
           kind: "webhook",
           schedule: null,
           webhook: {
@@ -411,6 +412,7 @@ describe("WebhookService", () => {
     const created = await triggers.create(
       {
         name: "nohandler",
+        scopeId: ops.scopeId,
         kind: "webhook",
         schedule: null,
         webhook: { purpose: "", maxBodyBytes: 1024, maxRequestsPerHour: 1 },

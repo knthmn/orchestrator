@@ -141,12 +141,13 @@ export async function firstDeskUpdate(
   return first.value;
 }
 
-export async function rootDefaultAgent(
-  cradle: Pick<Cradle, "agents" | "scopes">,
+export async function seededAgent(
+  cradle: Pick<Cradle, "agents">,
 ): Promise<AgentRow> {
   await cradle.agents.seed();
-  const root = await cradle.scopes.root();
-  return (await cradle.agents.defaultAgent(root.id))._unsafeUnwrap();
+  const [agent] = await cradle.agents.list({ archived: false });
+  if (agent === undefined) throw new Error("No seeded agent");
+  return agent;
 }
 
 function databaseUrl(databaseName: string): string {

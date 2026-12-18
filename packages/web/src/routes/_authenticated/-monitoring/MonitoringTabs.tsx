@@ -23,7 +23,7 @@ import type {
   MonitoringRange,
 } from "@/definitions/monitoring.defn";
 import { orpc } from "@/lib/orpc";
-import { scopeIdsForSlugs, scopeSlugList } from "@/lib/scopeTree";
+import { scopeIdsForSlugs, scopeSlugList } from "@/lib/scopes";
 
 export type RangeSearch = {
   range?: "1h" | "24h" | "7d" | "30d" | "custom" | undefined;

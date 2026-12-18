@@ -89,11 +89,6 @@ export function AgentTable({
                 <Trans>Manager</Trans>
               </span>
             ) : null}
-            {row.isDefault === true ? (
-              <span aria-label={t`Default agent`}>
-                <Trans>Default</Trans>
-              </span>
-            ) : null}
           </div>
         </div>
       ),

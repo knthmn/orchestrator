@@ -581,20 +581,6 @@ function guestMounts(
     [AGENT_WORK_PATH]: { hostPath: ownerPaths.work, readOnly: false },
     ...Object.fromEntries(
       [...shared].map(([guestPath, mount]): [string, MachineMount] => {
-        if ("scopes" in mount) {
-          return [
-            guestPath,
-            {
-              scopes: () => mount.scopes(owner),
-              onWrite: (layerId, path) => {
-                mount.onWrite(owner, layerId, path);
-              },
-              ...(mount.rewriting === undefined
-                ? {}
-                : { rewriting: mount.rewriting }),
-            },
-          ];
-        }
         if (isOverlayMount(mount)) {
           return [
             guestPath,

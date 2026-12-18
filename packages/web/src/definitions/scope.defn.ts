@@ -37,12 +37,11 @@ const ScopeName = z
 
 export const ScopeDto = z.object({
   id: ScopeId,
-  parentId: ScopeId.nullable(),
   slug: z.string(),
   name: z.string(),
   color: ScopeColor,
   instructions: z.string(),
-  defaultAgentId: z.uuid().nullable(),
+  trustPolicy: z.string(),
   createdAt: z.date(),
 });
 export type ScopeDto = z.infer<typeof ScopeDto>;
@@ -54,7 +53,6 @@ export const ScopeRef = z.object({ scopeId: ScopeId });
 export type ScopeRef = z.infer<typeof ScopeRef>;
 
 export const ScopeCreateInput = z.object({
-  parentId: ScopeId,
   name: ScopeName,
   color: ScopeColor.optional(),
 });
@@ -76,10 +74,23 @@ export const ScopeInstructionsInput = ScopeRef.extend({
 });
 export type ScopeInstructionsInput = z.infer<typeof ScopeInstructionsInput>;
 
-export const ScopeDefaultAgentInput = ScopeRef.extend({
-  agentId: z.uuid().nullable(),
+export const ScopeTrustPolicyInput = ScopeRef.extend({
+  trustPolicy: ScopeInstructions,
 });
-export type ScopeDefaultAgentInput = z.infer<typeof ScopeDefaultAgentInput>;
+export type ScopeTrustPolicyInput = z.infer<typeof ScopeTrustPolicyInput>;
+
+export const OrganizationDto = z.object({
+  instructions: z.string(),
+  updatedAt: z.date(),
+});
+export type OrganizationDto = z.infer<typeof OrganizationDto>;
+
+export const OrganizationInstructionsInput = z.object({
+  instructions: ScopeInstructions,
+});
+export type OrganizationInstructionsInput = z.infer<
+  typeof OrganizationInstructionsInput
+>;
 
 export const SCOPE_OWNED_OBJECTS_LIMIT = 50;
 
@@ -134,14 +145,19 @@ export type ScopeEventAgent = z.infer<typeof ScopeEventAgent>;
 export const ScopeEventChange = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("created") }),
   z.object({
-    kind: z.literal("default"),
-    previous: ScopeEventAgent.nullable(),
-    current: ScopeEventAgent.nullable(),
-  }),
-  z.object({
     kind: z.literal("manages"),
     agent: ScopeEventAgent,
     manages: z.boolean(),
+  }),
+  z.object({
+    kind: z.literal("instructions"),
+    previous: z.string(),
+    current: z.string(),
+  }),
+  z.object({
+    kind: z.literal("trust_policy"),
+    previous: z.string(),
+    current: z.string(),
   }),
 ]);
 export type ScopeEventChange = z.infer<typeof ScopeEventChange>;

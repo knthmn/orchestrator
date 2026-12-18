@@ -34,42 +34,19 @@ vi.mock("@/lib/orpc", () => ({
 
 const { MoveSecretDialog } = await import("./MoveSecretDialog");
 
-const ROOT_ID = "00000000-0000-4000-8000-000000000001";
 const WEB_ID = "00000000-0000-4000-8000-000000000002";
 const API_ID = "00000000-0000-4000-8000-000000000003";
 
 const scopes: ScopeDto[] = [
-  {
-    id: ROOT_ID,
-    parentId: null,
-    slug: "organization",
-    name: "Organization",
-    color: "gray",
-    instructions: "",
-    defaultAgentId: null,
-    createdAt: new Date(),
-  },
-  {
-    id: WEB_ID,
-    parentId: ROOT_ID,
-    slug: "web",
-    name: "Web",
-    color: "gray",
-    instructions: "",
-    defaultAgentId: null,
-    createdAt: new Date(),
-  },
-  {
-    id: API_ID,
-    parentId: ROOT_ID,
-    slug: "api",
-    name: "Api",
-    color: "gray",
-    instructions: "",
-    defaultAgentId: null,
-    createdAt: new Date(),
-  },
-];
+  { id: WEB_ID, slug: "web", name: "Web" },
+  { id: API_ID, slug: "api", name: "Api" },
+].map((scope) => ({
+  ...scope,
+  color: "gray",
+  instructions: "",
+  trustPolicy: "",
+  createdAt: new Date(),
+}));
 
 function agent(id: string, name: string, scopeId: string): AgentDto {
   return {
@@ -90,7 +67,7 @@ function agent(id: string, name: string, scopeId: string): AgentDto {
   };
 }
 
-const wes = agent("00000000-0000-4000-8000-0000000000a1", "Wes", WEB_ID);
+const wes = agent("00000000-0000-4000-8000-0000000000a1", "Wes", API_ID);
 const amy = agent("00000000-0000-4000-8000-0000000000a2", "Amy", API_ID);
 
 const triggers = [
@@ -101,23 +78,20 @@ const triggers = [
   },
   {
     id: "00000000-0000-4000-8000-0000000000b2",
-    name: "web-check",
+    name: "other-check",
     scopeId: WEB_ID,
   },
 ] as TriggerDto[];
 
 const secret: SecretDto = {
   id: "00000000-0000-4000-8000-0000000000c1",
-  scopeId: ROOT_ID,
+  scopeId: API_ID,
   key: "github",
   description: "",
-  includeChildScopes: true,
-  reachChangedAt: null,
-  reachChangedBy: null,
   valueSetAt: null,
-  agentIds: [wes.id, amy.id],
+  agentIds: [amy.id],
   grants: [],
-  triggerNames: ["api-check", "web-check"],
+  triggerNames: ["api-check", "other-check"],
   createdAt: new Date(),
 };
 
@@ -135,110 +109,6 @@ function renderWithProviders(node: ReactNode) {
 mockElementSize();
 
 describe("MoveSecretDialog", () => {
-  it("previews passed-on losses inside the destination scope", async () => {
-    const user = userEvent.setup();
-    const nested: ScopeDto = {
-      color: "gray",
-      instructions: "",
-      defaultAgentId: null,
-      createdAt: new Date(),
-      id: "00000000-0000-4000-8000-000000000004",
-      parentId: WEB_ID,
-      slug: "nested",
-      name: "Nested",
-    };
-    const worker = agent(
-      "00000000-0000-4000-8000-0000000000a3",
-      "Worker",
-      nested.id,
-    );
-    const direct = {
-      id: "00000000-0000-4000-8000-0000000000d1",
-      agentId: wes.id,
-      grantedByAgentId: null,
-      grantedByUserId: null,
-      grantedByName: null,
-      grantedAt: null,
-      delegated: false,
-    };
-    const passed = {
-      ...direct,
-      id: "00000000-0000-4000-8000-0000000000d2",
-      agentId: worker.id,
-      grantedByAgentId: wes.id,
-      delegated: true,
-    };
-    renderWithProviders(
-      <MoveSecretDialog
-        secret={{
-          ...secret,
-          agentIds: [wes.id, worker.id],
-          grants: [direct, passed],
-          triggerNames: [],
-        }}
-        scopes={[...scopes, nested]}
-        agents={[wes, worker]}
-        triggers={[]}
-        onClose={vi.fn()}
-        onMoved={vi.fn()}
-      />,
-    );
-    await chooseOption(
-      user,
-      screen.getByLabelText("Scope"),
-      "Nested, Organization / Web",
-    );
-    expect(screen.getByText("Wes")).toBeVisible();
-    expect(screen.getByText("Worker")).toBeVisible();
-    expect(
-      screen.getByText("The move also removes 1 passed-on grant."),
-    ).toBeVisible();
-  });
-
-  it("removes grants below a local-only secret's destination", async () => {
-    const user = userEvent.setup();
-    const web = scopes.find((scope) => scope.id === WEB_ID);
-    const check = triggers.find((trigger) => trigger.scopeId === WEB_ID);
-    if (!web || !check) throw new Error("Missing Web fixture");
-    const nested = {
-      ...web,
-      id: "nested",
-      parentId: WEB_ID,
-      slug: "nested",
-      name: "Nested",
-    };
-    const worker = agent("nested-agent", "Worker", nested.id);
-    const trigger = {
-      ...check,
-      id: "nested-trigger",
-      name: "Nested trigger",
-      scopeId: nested.id,
-    };
-    renderWithProviders(
-      <MoveSecretDialog
-        secret={{
-          ...secret,
-          includeChildScopes: false,
-          agentIds: [worker.id, wes.id],
-          triggerNames: [trigger.name],
-        }}
-        scopes={[...scopes, nested]}
-        agents={[worker, wes]}
-        triggers={[trigger]}
-        onClose={vi.fn()}
-        onMoved={vi.fn()}
-      />,
-    );
-    await chooseOption(
-      user,
-      screen.getByLabelText("Scope"),
-      "Web, Organization",
-    );
-    expect(screen.getByText("Worker")).toBeVisible();
-    expect(screen.getByText("Nested trigger")).toBeVisible();
-    expect(screen.queryByText("Wes")).not.toBeInTheDocument();
-  });
-
   it("lists the grants the move removes and moves the secret", async () => {
     const user = userEvent.setup();
     const onMoved = vi.fn();
@@ -254,16 +124,17 @@ describe("MoveSecretDialog", () => {
       />,
     );
 
-    expect(screen.queryByText(/removes these grants/)).toBeNull();
-    await chooseOption(
-      user,
-      screen.getByLabelText("Scope"),
-      "Web, Organization",
-    );
+    expect(
+      screen.getByText("The move removes access for 1 agent, 1 trigger."),
+    ).toBeVisible();
+    await chooseOption(user, screen.getByLabelText("Scope"), "Web");
+    expect(
+      screen.getByText("The move removes access for 1 agent, 1 trigger."),
+    ).toBeVisible();
     expect(screen.getByText("Amy")).toBeVisible();
     expect(screen.getByText("api-check")).toBeVisible();
     expect(screen.queryByText("Wes")).toBeNull();
-    expect(screen.queryByText("web-check")).toBeNull();
+    expect(screen.queryByText("other-check")).toBeNull();
 
     await user.click(screen.getByRole("button", { name: "Move secret" }));
     await waitFor(() => {
@@ -300,11 +171,7 @@ describe("MoveSecretDialog", () => {
         onMoved={vi.fn()}
       />,
     );
-    await chooseOption(
-      user,
-      screen.getByLabelText("Scope"),
-      "Web, Organization",
-    );
+    await chooseOption(user, screen.getByLabelText("Scope"), "Web");
     const list = screen.getByRole("dialog", { name: "Move github" });
     expect(within(list).getAllByRole("listitem")).toHaveLength(20);
     expect(screen.queryByText("R26")).not.toBeInTheDocument();

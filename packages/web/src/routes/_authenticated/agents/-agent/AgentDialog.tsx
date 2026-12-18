@@ -35,7 +35,7 @@ import {
 import { usePoolNames } from "@/hooks/usePoolNames";
 import { useViewLevelLabels } from "@/hooks/useViewLevelLabels";
 import { orpc } from "@/lib/orpc";
-import { scopeTree } from "@/lib/scopeTree";
+import { sortedScopes } from "@/lib/scopes";
 
 type Draft = {
   name: string;
@@ -81,11 +81,11 @@ export function AgentDialog({
   }));
   const suggestions = useQuery(orpc.agents.listTags.queryOptions());
   const scopes = useQuery(orpc.scopes.list.queryOptions());
-  const scopeNodes = scopeTree(scopes.data?.scopes ?? []);
+  const firstScope = sortedScopes(scopes.data?.scopes ?? [])[0];
   const scopeId =
     draft.scopeId === ""
       ? (scopes.data?.scopes.find((scope) => scope.slug === defaultScopeSlug)
-          ?.id ?? scopeNodes[0]?.scope.id)
+          ?.id ?? firstScope?.id)
       : draft.scopeId;
   const scopeColor = scopes.data?.scopes.find(
     (item) => item.id === (agent?.scopeId ?? scopeId),

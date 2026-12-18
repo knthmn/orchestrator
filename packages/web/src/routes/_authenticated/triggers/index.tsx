@@ -43,11 +43,7 @@ import { MultiSelect } from "@/components/ui/searchable-select";
 import type { TriggerDto } from "@/definitions/trigger.defn";
 import { useRunStatusLabel } from "@/hooks/useRunStatusLabel";
 import { orpc } from "@/lib/orpc";
-import {
-  scopeFilterIds,
-  scopeIdsForSlugs,
-  scopeSlugList,
-} from "@/lib/scopeTree";
+import { scopeFilterIds, scopeIdsForSlugs, scopeSlugList } from "@/lib/scopes";
 import { browserTimeZone, describeSchedule } from "@/lib/triggerSchedule";
 
 import { DeleteTriggerDialog } from "./-trigger/DeleteTriggerDialog";

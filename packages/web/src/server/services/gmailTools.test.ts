@@ -29,7 +29,7 @@ import {
   type FakeOAuthProvider,
   startFakeOAuthProvider,
 } from "@/server/integrations/testFakeOAuthProvider";
-import { rootDefaultAgent, useTestDependencies } from "@/server/testUtils";
+import { seededAgent, useTestDependencies } from "@/server/testUtils";
 
 import { runGmailTool } from "./gmailTools";
 
@@ -105,12 +105,8 @@ describe("Gmail tools", () => {
       .delete(integrationTable)
       .where(isNotNull(integrationTable.id));
     await database.delete(oauthAppTable).where(isNotNull(oauthAppTable.id));
-    await database
-      .update(scopeTable)
-      .set({ defaultAgentId: null })
-      .where(isNotNull(scopeTable.id));
     await database.delete(agentTable).where(isNotNull(agentTable.id));
-    await database.delete(scopeTable).where(isNotNull(scopeTable.parentId));
+    await database.delete(scopeTable).where(isNotNull(scopeTable.id));
     await database
       .delete(sessionTable)
       .where(eq(sessionTable.userId, person.id));
@@ -137,21 +133,11 @@ describe("Gmail tools", () => {
   }
 
   async function link(appId: string, scopeId: string, account: FakeAccount) {
-    const revision = (
-      await cradle.integrations.previewAccess({
-        scopeId,
-        kind: "oauth",
-        includeDescendants: true,
-        commandGrants: [],
-      })
-    )._unsafeUnwrap().revision;
     const started = (
       await cradle.oauth.startLink(
         {
           appId,
           scopeId,
-          includeDescendants: true,
-          expectedAccessRevision: revision,
         },
         { id: person.session, userId: person.id },
         origin,
@@ -169,10 +155,12 @@ describe("Gmail tools", () => {
   }
 
   async function team(name = "Mail team") {
-    await rootDefaultAgent(cradle);
-    const root = await cradle.scopes.root();
+    await seededAgent(cradle);
     const scope = (
-      await cradle.scopes.create({ name, parentId: root.id })
+      await cradle.scopes.create(
+        { name },
+        { kind: "person", id: "user-1", name: "Ann" },
+      )
     )._unsafeUnwrap();
     const agent = (
       await cradle.agents.create({

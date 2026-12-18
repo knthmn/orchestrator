@@ -10,14 +10,14 @@ import {
 } from "@/components/ui/searchable-select";
 import type { AgentDto } from "@/definitions/agent.defn";
 import type { ScopeDto } from "@/definitions/scope.defn";
-import { scopeTree } from "@/lib/scopeTree";
+import { sortedScopes } from "@/lib/scopes";
 
 type AgentLike = Pick<
   AgentDto,
   "id" | "name" | "role" | "scopeId" | "archivedAt"
 > &
   Partial<Pick<AgentDto, "kind">>;
-type ScopeLike = Pick<ScopeDto, "id" | "parentId" | "name"> &
+type ScopeLike = Pick<ScopeDto, "id" | "name"> &
   Partial<Pick<ScopeDto, "color">>;
 
 export function agentOptions(
@@ -26,7 +26,7 @@ export function agentOptions(
   { showArchived, keep }: { showArchived: boolean; keep: string[] },
 ): SelectOption[] {
   const order = new Map(
-    scopeTree(scopes).map(({ scope }, index) => [scope.id, index]),
+    sortedScopes(scopes).map((scope, index) => [scope.id, index]),
   );
   const names = new Map(scopes.map((scope) => [scope.id, scope.name]));
   const colors = new Map(scopes.map((scope) => [scope.id, scope.color]));

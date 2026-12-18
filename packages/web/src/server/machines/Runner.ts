@@ -24,18 +24,7 @@ export type OverlayMount = {
   rewriting?: (layerId: string, name: string) => boolean;
 };
 
-export type ScopeSkillsMount = {
-  scopes: (owner: string) => Promise<readonly ScopeSkillsView[]>;
-  onWrite: (owner: string, layerId: string, path: string) => void;
-  rewriting?: (layerId: string, name: string) => boolean;
-};
-
-export type ScopeSkillsView = {
-  slug: string;
-  layers: readonly OverlayLayer[];
-};
-
-export type SharedMount = DirectMount | OverlayMount | ScopeSkillsMount;
+export type SharedMount = DirectMount | OverlayMount;
 
 export function isOverlayMount(mount: SharedMount): mount is OverlayMount {
   return "layers" in mount;

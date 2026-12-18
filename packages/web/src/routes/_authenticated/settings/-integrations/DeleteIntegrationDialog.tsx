@@ -38,9 +38,9 @@ export function DeleteIntegrationDialog({
       }
       description={
         <Trans>
-          Its webhook addresses stop working, agents lose its tools unless a
-          scope above has the same service, and object ownership records are
-          deleted along with its credentials.
+          Its webhook addresses stop working, agents of the scope lose its
+          tools, and object ownership records are deleted along with its
+          credentials.
         </Trans>
       }
       confirmLabel={<Trans>Delete integration</Trans>}

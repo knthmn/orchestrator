@@ -3,6 +3,7 @@ import { eq, isNotNull } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 
 import type { Cradle } from "@/server/cradle";
+import { agentTable } from "@/server/database/agent.schema";
 import { sessionTable, userTable } from "@/server/database/auth.schema";
 import {
   integrationCommandGrantTable,
@@ -91,7 +92,8 @@ describe("oauth router", () => {
       .delete(integrationTable)
       .where(isNotNull(integrationTable.id));
     await database.delete(oauthAppTable).where(isNotNull(oauthAppTable.id));
-    await database.delete(scopeTable).where(isNotNull(scopeTable.parentId));
+    await database.delete(agentTable).where(isNotNull(agentTable.id));
+    await database.delete(scopeTable).where(isNotNull(scopeTable.id));
     for (const person of people) {
       await database
         .delete(sessionTable)
@@ -120,24 +122,12 @@ describe("oauth router", () => {
       },
       context(owner),
     );
-    const root = await cradle.scopes.root();
-    const { revision } = await call(
-      integrationsRouter.previewAccess,
-      {
-        scopeId: root.id,
-        kind: "oauth",
-        includeDescendants: true,
-        commandGrants: [],
-      },
-      context(owner),
-    );
+    const root = await cradle.scopes.first();
     const { url } = await call(
       oauthRouter.startLink,
       {
         appId,
         scopeId: root.id,
-        includeDescendants: true,
-        expectedAccessRevision: revision,
       },
       context(owner),
     );
@@ -157,7 +147,10 @@ describe("oauth router", () => {
     const { cradle } = getContainer();
     const { integrationId, root } = await linked();
     const team = (
-      await cradle.scopes.create({ name: "Router team", parentId: root.id })
+      await cradle.scopes.create(
+        { name: "Router team" },
+        { kind: "person", id: "user-1", name: "Ann" },
+      )
     )._unsafeUnwrap();
     await cradle.database
       .insert(integrationCommandGrantTable)
@@ -177,19 +170,29 @@ describe("oauth router", () => {
       { integrationId, name: "Renamed" },
       context(owner),
     );
-    const preview = async (scopeId: string, includeDescendants: boolean) =>
-      (
-        await call(
-          integrationsRouter.previewAccess,
-          { scopeId, kind: "oauth", includeDescendants, commandGrants: [] },
-          context(owner),
-        )
-      ).revision;
+    const helper = (
+      await cradle.agents.create({
+        name: "Mail helper",
+        scopeId: root.id,
+        role: "",
+        instructions: "",
+      })
+    )._unsafeUnwrap();
+    await expect(
+      call(
+        integrationsRouter.setFallbackAgent,
+        { integrationId, agentId: helper.id },
+        context(other),
+      ),
+    ).rejects.toMatchObject({ code: "NOT_ACCOUNT_OWNER" });
+    await call(
+      integrationsRouter.setFallbackAgent,
+      { integrationId, agentId: helper.id },
+      context(owner),
+    );
     const sameScope = {
       integrationId,
       scopeId: root.id,
-      includeDescendants: false,
-      expectedAccessRevision: await preview(root.id, false),
     };
     await expect(
       call(oauthRouter.move, sameScope, context(other)),
@@ -206,8 +209,6 @@ describe("oauth router", () => {
       {
         integrationId,
         scopeId: team.id,
-        includeDescendants: false,
-        expectedAccessRevision: await preview(team.id, false),
       },
       context(owner),
     );
@@ -217,7 +218,6 @@ describe("oauth router", () => {
       .where(eq(integrationTable.id, integrationId));
     expect(moved).toMatchObject({
       scopeId: team.id,
-      includeDescendants: false,
       name: "Renamed",
     });
     expect(

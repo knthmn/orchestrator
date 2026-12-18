@@ -23,36 +23,64 @@ import {
   SCOPE_INSTRUCTIONS_MAX_LENGTH,
   type ScopeDto,
 } from "@/definitions/scope.defn";
-import { orpc } from "@/lib/orpc";
+import { client, orpc } from "@/lib/orpc";
+
+export type TextTarget =
+  | { kind: "organization"; instructions: string }
+  | { kind: "instructions" | "trust"; scope: ScopeDto };
+
+function initialText(target: TextTarget) {
+  if (target.kind === "organization") return target.instructions;
+  return target.kind === "trust"
+    ? target.scope.trustPolicy
+    : target.scope.instructions;
+}
+
+async function saveText(target: TextTarget, text: string) {
+  if (target.kind === "organization") {
+    await client.scopes.setOrganizationInstructions({ instructions: text });
+  } else if (target.kind === "trust") {
+    await client.scopes.setTrustPolicy({
+      scopeId: target.scope.id,
+      trustPolicy: text,
+    });
+  } else {
+    await client.scopes.setInstructions({
+      scopeId: target.scope.id,
+      instructions: text,
+    });
+  }
+}
 
 export function InstructionsDialog({
-  scope,
+  target,
   onClose,
   onSaved,
 }: {
-  scope: ScopeDto;
+  target: TextTarget;
   onClose: () => void;
   onSaved: () => void;
 }) {
   const queryClient = useQueryClient();
-  const [text, setText] = useState(scope.instructions);
+  const original = initialText(target);
+  const [text, setText] = useState(original);
   const [tooLong, setTooLong] = useState(false);
   const ids = { text: useId(), hint: useId(), error: useId() };
   const textarea = useRef<HTMLTextAreaElement>(null);
-  const save = useMutation(
-    orpc.scopes.setInstructions.mutationOptions({
-      onSuccess: async () => {
-        await queryClient.invalidateQueries({ queryKey: orpc.scopes.key() });
-        onSaved();
-        onClose();
-      },
-    }),
-  );
+  const save = useMutation({
+    mutationFn: (value: string) => saveText(target, value),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: orpc.scopes.key() });
+      onSaved();
+      onClose();
+    },
+  });
+  const trust = target.kind === "trust";
   const max = SCOPE_INSTRUCTIONS_MAX_LENGTH;
   const length = text.trim().length;
   const left = max - length;
-  const scopeName = scope.name;
-  const dirty = text !== scope.instructions;
+  const scopeName = target.kind === "organization" ? "" : target.scope.name;
+  const dirty = text !== original;
   const [announced, setAnnounced] = useState(left);
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -74,13 +102,30 @@ export function InstructionsDialog({
       <DialogContent className="sm:max-w-xl">
         <DialogHeader>
           <DialogTitle>
-            <Trans>Instructions for {scopeName}</Trans>
+            {target.kind === "organization" ? (
+              <Trans>Organization instructions</Trans>
+            ) : trust ? (
+              <Trans>Trust policy for {scopeName}</Trans>
+            ) : (
+              <Trans>Instructions for {scopeName}</Trans>
+            )}
           </DialogTitle>
           <DialogDescription>
-            <Trans>
-              Agents of this scope and the scopes below see this in every
-              prompt, after the instructions of the scopes above.
-            </Trans>
+            {target.kind === "organization" ? (
+              <Trans>
+                Every agent follows these, before the instructions of its scope.
+              </Trans>
+            ) : trust ? (
+              <Trans>
+                Whose requests agents of {scopeName} follow, on which topics,
+                and what they share with other scopes. It grants no access.
+              </Trans>
+            ) : (
+              <Trans>
+                Every agent of {scopeName} follows these, after the organization
+                instructions.
+              </Trans>
+            )}
           </DialogDescription>
         </DialogHeader>
         <form
@@ -94,12 +139,16 @@ export function InstructionsDialog({
               return;
             }
             setTooLong(false);
-            save.mutate({ scopeId: scope.id, instructions: text.trim() });
+            save.mutate(text.trim());
           }}
         >
           <Field data-invalid={tooLong}>
             <FieldLabel htmlFor={ids.text}>
-              <Trans>Instructions</Trans>
+              {trust ? (
+                <Trans>Trust policy</Trans>
+              ) : (
+                <Trans>Instructions</Trans>
+              )}
             </FieldLabel>
             <Textarea
               ref={textarea}
@@ -115,9 +164,15 @@ export function InstructionsDialog({
             />
             {tooLong ? (
               <FieldError id={ids.error}>
-                <Trans>
-                  Shorten the instructions to {max} characters or fewer.
-                </Trans>
+                {trust ? (
+                  <Trans>
+                    Shorten the trust policy to {max} characters or fewer.
+                  </Trans>
+                ) : (
+                  <Trans>
+                    Shorten the instructions to {max} characters or fewer.
+                  </Trans>
+                )}
               </FieldError>
             ) : null}
             <FieldDescription id={ids.hint}>
@@ -129,10 +184,15 @@ export function InstructionsDialog({
           </Field>
           {save.isError ? (
             <ErrorState
-              message={<Trans>The instructions could not be saved.</Trans>}
+              message={
+                trust ? (
+                  <Trans>The trust policy could not be saved.</Trans>
+                ) : (
+                  <Trans>The instructions could not be saved.</Trans>
+                )
+              }
               onRetry={() => {
-                if (length <= max)
-                  save.mutate({ scopeId: scope.id, instructions: text.trim() });
+                if (length <= max) save.mutate(text.trim());
               }}
               isRetrying={save.isPending}
             />
@@ -147,7 +207,11 @@ export function InstructionsDialog({
             form="instructions-form"
             isPending={save.isPending}
           >
-            <Trans>Save instructions</Trans>
+            {trust ? (
+              <Trans>Save trust policy</Trans>
+            ) : (
+              <Trans>Save instructions</Trans>
+            )}
           </Button>
         </DialogFooter>
       </DialogContent>

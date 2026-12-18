@@ -1,30 +1,30 @@
 import {
+  OrganizationDto,
+  OrganizationInstructionsInput,
   ScopeContentsListDto,
   ScopeHistoryQuery,
   ScopeHistoryDto,
   ScopeCreateInput,
-  ScopeDefaultAgentInput,
   ScopeDto,
   ScopeInstructionsInput,
   ScopeListDto,
   ScopeOwnedObjectsDto,
   ScopeRef,
+  ScopeTrustPolicyInput,
   ScopeUpdateInput,
 } from "@/definitions/scope.defn";
-import { authenticatedProcedure } from "@/server/endpoints/procedure";
+import {
+  authenticatedProcedure,
+  personActor,
+} from "@/server/endpoints/procedure";
 import { unwrapOrThrowORPC } from "@/server/resultUtils";
 import { toScopeDto } from "@/server/services/ScopeService";
 
 const scopeErrors = {
   SCOPE_NOT_FOUND: { status: 404 },
-  SCOPE_NOT_MANAGED: { status: 403 },
   NAME_TAKEN: { status: 409 },
-  ROOT_IS_PERMANENT: { status: 409 },
+  LAST_SCOPE: { status: 409 },
   SCOPE_NOT_EMPTY: { status: 409 },
-  AGENT_NOT_FOUND: { status: 404 },
-  AGENT_NOT_IN_SCOPE: { status: 409 },
-  AGENT_ARCHIVED: { status: 409 },
-  ROOT_NEEDS_DEFAULT: { status: 409 },
 };
 
 export const scopesRouter = {
@@ -61,13 +61,7 @@ export const scopesRouter = {
     .handler(async ({ context, input, errors }) =>
       toScopeDto(
         unwrapOrThrowORPC(
-          await context.cradle.scopes.create(input, {
-            actor: {
-              kind: "person",
-              id: context.user.id,
-              name: context.user.name || context.user.email,
-            },
-          }),
+          await context.cradle.scopes.create(input, personActor(context.user)),
           errors,
         ),
       ),
@@ -87,26 +81,6 @@ export const scopesRouter = {
         ),
       ),
     ),
-  setDefaultAgent: authenticatedProcedure
-    .errors(scopeErrors)
-    .input(ScopeDefaultAgentInput)
-    .output(ScopeDto)
-    .handler(async ({ context, input, errors }) =>
-      toScopeDto(
-        unwrapOrThrowORPC(
-          await context.cradle.scopes.setDefaultAgent(
-            input.scopeId,
-            input.agentId,
-            {
-              kind: "person",
-              id: context.user.id,
-              name: context.user.name || context.user.email,
-            },
-          ),
-          errors,
-        ),
-      ),
-    ),
   setInstructions: authenticatedProcedure
     .errors(scopeErrors)
     .input(ScopeInstructionsInput)
@@ -117,6 +91,23 @@ export const scopesRouter = {
           await context.cradle.scopes.setInstructions(
             input.scopeId,
             input.instructions,
+            personActor(context.user),
+          ),
+          errors,
+        ),
+      ),
+    ),
+  setTrustPolicy: authenticatedProcedure
+    .errors(scopeErrors)
+    .input(ScopeTrustPolicyInput)
+    .output(ScopeDto)
+    .handler(async ({ context, input, errors }) =>
+      toScopeDto(
+        unwrapOrThrowORPC(
+          await context.cradle.scopes.setTrustPolicy(
+            input.scopeId,
+            input.trustPolicy,
+            personActor(context.user),
           ),
           errors,
         ),
@@ -133,5 +124,14 @@ export const scopesRouter = {
           errors,
         ),
       ),
+    ),
+  organization: authenticatedProcedure
+    .output(OrganizationDto)
+    .handler(({ context }) => context.cradle.organization.get()),
+  setOrganizationInstructions: authenticatedProcedure
+    .input(OrganizationInstructionsInput)
+    .output(OrganizationDto)
+    .handler(({ context, input }) =>
+      context.cradle.organization.setInstructions(input.instructions),
     ),
 };

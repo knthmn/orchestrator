@@ -32,11 +32,7 @@ import type { AgentDto } from "@/definitions/agent.defn";
 import type { AttentionEntryDto } from "@/definitions/attention.defn";
 import type { ScopeColor } from "@/definitions/scope.defn";
 import { orpc } from "@/lib/orpc";
-import {
-  scopeFilterIds,
-  scopeIdsForSlugs,
-  scopeSlugList,
-} from "@/lib/scopeTree";
+import { scopeFilterIds, scopeIdsForSlugs, scopeSlugList } from "@/lib/scopes";
 
 export function InboxPage({
   scope,

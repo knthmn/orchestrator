@@ -28,6 +28,7 @@ import { ModelProvidersService } from "@/server/services/ModelProvidersService";
 import { ModelQuotaService } from "@/server/services/ModelQuotaService";
 import { MonitoringService } from "@/server/services/MonitoringService";
 import { OAuthService } from "@/server/services/OAuthService";
+import { OrganizationService } from "@/server/services/OrganizationService";
 import { ScopeService } from "@/server/services/ScopeService";
 import { SecretService } from "@/server/services/SecretService";
 import { SkillService } from "@/server/services/SkillService";
@@ -60,6 +61,7 @@ export const serviceRegistrations: NameAndRegistrationPair<Cradle> = {
   attachments: asClass(AttachmentService).singleton(),
   docs: asClass(DocsService).singleton(),
   attention: asClass(AttentionService).singleton(),
+  organization: asClass(OrganizationService).singleton(),
   scopes: asClass(ScopeService).singleton(),
   agents: asClass(AgentService).singleton(),
   agentExtensions: asFunction(createAgentExtensions).singleton(),

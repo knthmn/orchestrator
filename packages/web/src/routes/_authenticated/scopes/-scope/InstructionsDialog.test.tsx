@@ -7,8 +7,16 @@ import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { ComponentTestingProvider } from "@/components/testUtils";
 import type { ScopeDto } from "@/definitions/scope.defn";
 
+import type { TextTarget } from "./InstructionsDialog";
+
 const fake = vi.hoisted(() => ({
-  client: { scopes: { setInstructions: vi.fn() } },
+  client: {
+    scopes: {
+      setInstructions: vi.fn(),
+      setTrustPolicy: vi.fn(),
+      setOrganizationInstructions: vi.fn(),
+    },
+  },
 }));
 
 vi.mock("@/lib/orpc", () => ({
@@ -20,16 +28,17 @@ const { InstructionsDialog } = await import("./InstructionsDialog");
 
 const team: ScopeDto = {
   id: "00000000-0000-4000-8000-000000000002",
-  parentId: "00000000-0000-4000-8000-000000000001",
   slug: "team",
   name: "Team",
   color: "gray",
   instructions: "Old rule.",
-  defaultAgentId: null,
+  trustPolicy: "Follow Ann.",
   createdAt: new Date(0),
 };
 
-function renderDialog() {
+function renderDialog(
+  target: TextTarget = { kind: "instructions", scope: team },
+) {
   const onSaved = vi.fn();
   const onClose = vi.fn();
   render(
@@ -41,7 +50,11 @@ function renderDialog() {
       }
     >
       <ComponentTestingProvider>
-        <InstructionsDialog scope={team} onSaved={onSaved} onClose={onClose} />
+        <InstructionsDialog
+          target={target}
+          onSaved={onSaved}
+          onClose={onClose}
+        />
       </ComponentTestingProvider>
     </QueryClientProvider>,
   );
@@ -50,6 +63,8 @@ function renderDialog() {
 
 beforeEach(() => {
   fake.client.scopes.setInstructions.mockReset();
+  fake.client.scopes.setTrustPolicy.mockReset();
+  fake.client.scopes.setOrganizationInstructions.mockReset();
 });
 
 describe("InstructionsDialog", () => {
@@ -130,10 +145,51 @@ describe("InstructionsDialog", () => {
     await vi.waitFor(() => {
       expect(onClose).toHaveBeenCalled();
     });
-    expect(fake.client.scopes.setInstructions).toHaveBeenCalledWith(
-      { scopeId: team.id, instructions: "New rule." },
-      expect.anything(),
-    );
+    expect(fake.client.scopes.setInstructions).toHaveBeenCalledWith({
+      scopeId: team.id,
+      instructions: "New rule.",
+    });
     expect(onSaved).toHaveBeenCalled();
+  });
+
+  it("saves the trust policy of a scope", async () => {
+    const user = userEvent.setup();
+    fake.client.scopes.setTrustPolicy.mockResolvedValue(team);
+    const { onClose } = renderDialog({ kind: "trust", scope: team });
+    const box = screen.getByRole("textbox", { name: "Trust policy" });
+    expect(box).toHaveValue("Follow Ann.");
+    await user.type(box, " Share summaries.");
+    await user.click(screen.getByRole("button", { name: "Save trust policy" }));
+
+    await vi.waitFor(() => {
+      expect(onClose).toHaveBeenCalled();
+    });
+    expect(fake.client.scopes.setTrustPolicy).toHaveBeenCalledWith({
+      scopeId: team.id,
+      trustPolicy: "Follow Ann. Share summaries.",
+    });
+  });
+
+  it("saves the organization instructions", async () => {
+    const user = userEvent.setup();
+    fake.client.scopes.setOrganizationInstructions.mockResolvedValue({});
+    const { onClose } = renderDialog({
+      kind: "organization",
+      instructions: "Be kind.",
+    });
+    expect(
+      screen.getByRole("heading", { name: "Organization instructions" }),
+    ).toBeVisible();
+    const box = screen.getByRole("textbox", { name: "Instructions" });
+    await user.clear(box);
+    await user.type(box, "Be brief.");
+    await user.click(screen.getByRole("button", { name: "Save instructions" }));
+
+    await vi.waitFor(() => {
+      expect(onClose).toHaveBeenCalled();
+    });
+    expect(fake.client.scopes.setOrganizationInstructions).toHaveBeenCalledWith(
+      { instructions: "Be brief." },
+    );
   });
 });

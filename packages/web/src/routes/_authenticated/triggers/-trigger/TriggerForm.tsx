@@ -41,9 +41,8 @@ import {
   WEBHOOK_RATE_DEFAULT_PER_HOUR,
   WEBHOOK_RATE_MAX_PER_HOUR,
 } from "@/definitions/trigger.defn";
-import { eligibleSecrets } from "@/lib/eligibleSecrets";
 import { orpc } from "@/lib/orpc";
-import { isWithin } from "@/lib/scopeTree";
+import { sortedScopes } from "@/lib/scopes";
 import {
   browserTimeZone,
   checkSchedule,
@@ -131,13 +130,13 @@ export function TriggerForm({
     trigger?.scopeId ??
     chosenScopeId ??
     defaultScopeId ??
-    scopeList.find((scope) => scope.parentId === null)?.id ??
+    sortedScopes(scopeList)[0]?.id ??
     "";
-  const visibleSecrets = eligibleSecrets(
-    secrets.data?.secrets ?? [],
-    scopeList,
-    scopeId,
-  );
+  const secretsOf = (id: string) =>
+    (secrets.data?.secrets ?? [])
+      .filter((secret) => secret.scopeId === id)
+      .toSorted((a, b) => a.key.localeCompare(b.key));
+  const visibleSecrets = secretsOf(scopeId);
   const handlerKeys = [
     ...new Set([
       ...visibleSecrets.map((secret) => secret.key),
@@ -259,7 +258,7 @@ export function TriggerForm({
   const activeAgents = (agents.data?.agents ?? []).filter(
     (agent) =>
       (agent.archivedAt === null || targetIds.includes(agent.id)) &&
-      isWithin(scopeList, agent.scopeId, scopeId),
+      agent.scopeId === scopeId,
   );
 
   const describedBy = (key: FieldKey, hint?: string) => {
@@ -319,7 +318,7 @@ export function TriggerForm({
           serverErrors.targets = t`An archived agent cannot be a target. Revive it or remove it.`;
           break;
         case "AGENT_OUTSIDE_SCOPE":
-          serverErrors.targets = t`Choose agents in the trigger's scope or below it.`;
+          serverErrors.targets = t`Choose agents of the trigger's scope.`;
           break;
         case "SECRET_NOT_FOUND": {
           const key = error.data.key;
@@ -545,45 +544,25 @@ export function TriggerForm({
                 value={scopeId}
                 scopes={scopeList}
                 onValueChange={(next) => {
-                  const eligibleIds = new Set(
-                    eligibleSecrets(
-                      secrets.data?.secrets ?? [],
-                      scopeList,
-                      next,
-                    ).map((secret) => secret.id),
-                  );
-                  const keys = new Set(
-                    visibleSecrets
-                      .filter((secret) => eligibleIds.has(secret.id))
-                      .map((secret) => secret.key),
-                  );
                   setScopeId(next);
                   setTargetIds((current) =>
                     current.filter((id) => {
                       const agent = agents.data?.agents.find(
                         (candidate) => candidate.id === id,
                       );
-                      return (
-                        agent !== undefined &&
-                        isWithin(scopeList, agent.scopeId, next)
-                      );
+                      return agent !== undefined && agent.scopeId === next;
                     }),
                   );
-                  setSecretKeys((current) =>
-                    current.filter((key) => keys.has(key)),
-                  );
+                  setSecretKeys([]);
                   setSigning((current) =>
-                    current.startsWith("existing:") &&
-                    !keys.has(current.slice("existing:".length))
-                      ? "generate"
-                      : current,
+                    current.startsWith("existing:") ? "generate" : current,
                   );
                 }}
               />
               <FieldDescription>
                 <Trans>
-                  The trigger can wake agents in this scope and below it, and
-                  use secrets eligible for grants here. It cannot move later.
+                  The trigger can wake agents of this scope and use its secrets.
+                  It cannot move later.
                 </Trans>
               </FieldDescription>
             </Field>
@@ -676,7 +655,7 @@ export function TriggerForm({
             />
             {activeAgents.length === 0 ? (
               <FieldDescription>
-                <Trans>No agents are in this scope or below it.</Trans>
+                <Trans>This scope has no agents.</Trans>
               </FieldDescription>
             ) : null}
             {shown.targets === undefined ? null : (

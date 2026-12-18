@@ -7,7 +7,6 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { constants } from "node:os";
 import { join } from "node:path";
 
 import * as gondolin from "@earendil-works/gondolin";
@@ -21,7 +20,6 @@ import { skillTable } from "@/server/database/skill.schema";
 import { writtenPaths } from "@/server/machines/gondolinDriver";
 import { createOverlayProvider } from "@/server/machines/overlayProvider";
 import { isOverlayMount, type SharedMount } from "@/server/machines/Runner";
-import { createScopeSkillsProvider } from "@/server/machines/scopeSkillsProvider";
 import type { TestLocalRunner } from "@/server/machines/testLocalRunner";
 import {
   SKILL_SAVE_DELAY_MS,
@@ -32,6 +30,8 @@ import { useTestDependencies } from "@/server/testUtils";
 const skillMd = (name: string, description = "Deploy the web app.") =>
   `---\nname: ${name}\ndescription: ${description}\n---\n\n1. Run it.\n`;
 
+const person = { kind: "person" as const, id: "user-1", name: "Ann" };
+
 describe("SkillService", () => {
   const { getContainer } = useTestDependencies();
   const userId = randomUUID();
@@ -40,8 +40,8 @@ describe("SkillService", () => {
   let projectId = "";
   const rootScope = () => ({
     id: rootId,
-    slug: "organization",
-    name: "Organization",
+    slug: "general",
+    name: "General",
     color: "gray",
   });
 
@@ -55,7 +55,7 @@ describe("SkillService", () => {
   };
   const saveDisk = (name: string, scopeId = rootId) =>
     skills().saveFromDisk(scopeId, name, null);
-  const ref = (name: string, scope = "organization") => ({ scope, name });
+  const ref = (name: string, scope = "general") => ({ scope, name });
   const mount = () => {
     const runner = getContainer().cradle.runner as TestLocalRunner;
     const shared = runner.sharedMounts.get("/skills");
@@ -91,103 +91,11 @@ describe("SkillService", () => {
       updatedAt: new Date(),
     });
     const { scopes } = getContainer().cradle;
-    rootId = (await scopes.root()).id;
+    rootId = (await scopes.first()).id;
     projectId = (
-      await scopes.create({ parentId: rootId, name: "Project", color: "teal" })
+      await scopes.create({ name: "Project", color: "teal" }, person)
     )._unsafeUnwrap().id;
     await skills().start();
-  });
-
-  it("saves manager writes through descendant mounts with normal validation and authorship", async () => {
-    const { database, runner } = getContainer().cradle;
-    const owner = await insertAgent(rootId);
-    await database
-      .update(agentTable)
-      .set({ managesScope: true })
-      .where(eq(agentTable.id, owner));
-    const shared = (runner as TestLocalRunner).sharedMounts.get("/scopes");
-    if (shared === undefined || !("scopes" in shared))
-      throw new Error("/scopes is not mounted");
-    const provider = createScopeSkillsProvider(
-      gondolin,
-      {
-        scopes: () => shared.scopes(owner),
-        onWrite: (scopeId, path) => {
-          shared.onWrite(owner, scopeId, path);
-        },
-      },
-      writtenPaths,
-    );
-    await provider.mkdir("/project/skills/managed");
-    const handle = await provider.open("/project/skills/managed/SKILL.md", "w");
-    await handle.writeFile(skillMd("managed"));
-    await handle.close();
-    await skills().flush();
-    const saved = (
-      await skills().get(ref("managed", "project"))
-    )._unsafeUnwrap();
-    expect(saved.updatedBy).toEqual({
-      type: "agent",
-      id: owner,
-      name: "Web Dev",
-    });
-    expect(saved.scope.id).toBe(projectId);
-    await provider.mkdir("/project/skills/invalid_name");
-    await skills().flush();
-    expect(await skills().unsaved(projectId)).toEqual([
-      expect.objectContaining({
-        name: "invalid_name",
-        problem: "INVALID_FOLDER_NAME",
-      }),
-    ]);
-    await provider.unlink("/project/skills/managed/SKILL.md");
-    await provider.rmdir("/project/skills/managed");
-    await skills().flush();
-    expect((await skills().get(ref("managed", "project"))).isErr()).toBe(true);
-  });
-
-  it("exposes only strict descendants for managers and discovers permission and scope changes", async () => {
-    const { scopes, database, runner } = getContainer().cradle;
-    const owner = await insertAgent(projectId);
-    const shared = (runner as TestLocalRunner).sharedMounts.get("/scopes");
-    if (shared === undefined || !("scopes" in shared))
-      throw new Error("/scopes is not mounted");
-    expect(await shared.scopes(owner)).toEqual([]);
-    await database
-      .update(agentTable)
-      .set({ managesScope: true })
-      .where(eq(agentTable.id, owner));
-    const child = (
-      await scopes.create({ parentId: projectId, name: "Mount child" })
-    )._unsafeUnwrap();
-    const grandchild = (
-      await scopes.create({ parentId: child.id, name: "Mount grandchild" })
-    )._unsafeUnwrap();
-    const sibling = (
-      await scopes.create({ parentId: rootId, name: "Mount sibling" })
-    )._unsafeUnwrap();
-    const views = await shared.scopes(owner);
-    expect(views.map((view) => view.slug).toSorted()).toEqual(
-      [child.slug, grandchild.slug].toSorted(),
-    );
-    expect(views.find((view) => view.slug === child.slug)?.layers).toEqual([
-      { id: child.id, hostPath: skills().scopeDir(child.id), writable: true },
-      {
-        id: projectId,
-        hostPath: skills().scopeDir(projectId),
-        writable: false,
-      },
-      { id: rootId, hostPath: skills().scopeDir(rootId), writable: false },
-    ]);
-    await database
-      .update(agentTable)
-      .set({ managesScope: false })
-      .where(eq(agentTable.id, owner));
-    expect(await shared.scopes(owner)).toEqual([]);
-    expect(await shared.scopes("non-agent")).toEqual([]);
-    await scopes.delete(grandchild.id);
-    await scopes.delete(child.id);
-    await scopes.delete(sibling.id);
   });
 
   afterEach(async () => {
@@ -251,7 +159,7 @@ describe("SkillService", () => {
     await skills().start();
   });
 
-  it("shows an agent the folders of its scope and the scopes above it", async () => {
+  it("shows an agent the folders of its scope only", async () => {
     const agentId = await insertAgent(projectId);
     rmSync(skills().hostDir, { recursive: true, force: true });
 
@@ -260,13 +168,9 @@ describe("SkillService", () => {
 
     expect(mount().layers(agentId)).toEqual([
       { id: projectId, hostPath: skills().scopeDir(projectId), writable: true },
-      { id: rootId, hostPath: skills().scopeDir(rootId), writable: false },
     ]);
     expect(existsSync(skills().scopeDir(projectId))).toBe(true);
-    expect(existsSync(skills().scopeDir(rootId))).toBe(true);
-    expect(mount().layers("not-an-agent")).toEqual([
-      { id: rootId, hostPath: skills().scopeDir(rootId), writable: false },
-    ]);
+    expect(mount().layers("not-an-agent")).toEqual([]);
 
     await getContainer()
       .cradle.database.update(agentTable)
@@ -311,19 +215,14 @@ describe("SkillService", () => {
     const handle = await provider.open("/notes/SKILL.md", "w");
     await handle.writeFile(skillMd("notes", "Take notes."));
     await handle.close();
-    await expect(provider.mkdir("/deploy/x")).rejects.toMatchObject({
-      errno: constants.errno.EROFS,
-    });
+    expect(await provider.readdir("/")).toEqual(["notes"]);
     await skills().flush();
 
     const visible = await skills().visibleFor(projectId);
-    expect(
-      visible.map((skill) => [skill.name, skill.scope.slug, skill.inherited]),
-    ).toEqual([
-      ["deploy", "organization", true],
-      ["notes", "project", false],
+    expect(visible.map((skill) => [skill.name, skill.scope.slug])).toEqual([
+      ["notes", "project"],
     ]);
-    expect(visible[1]?.updatedBy).toEqual({
+    expect(visible[0]?.updatedBy).toEqual({
       type: "agent",
       id: agentId,
       name: "Web Dev",
@@ -614,7 +513,7 @@ describe("SkillService", () => {
     expect(await skills().unsaved()).toEqual([]);
   });
 
-  it("keeps one skill per name in each scope, and shows the nearest one", async () => {
+  it("keeps one skill per name in each scope, and shows only local skills", async () => {
     write("deploy/SKILL.md", skillMd("deploy", "Root deploy."));
     write("org/SKILL.md", skillMd("org", "Root only."));
     write("deploy/SKILL.md", skillMd("deploy", "Project deploy."), projectId);
@@ -625,30 +524,20 @@ describe("SkillService", () => {
     expect(
       (await skills().list()).map((skill) => [skill.name, skill.scope.slug]),
     ).toEqual([
-      ["deploy", "organization"],
+      ["deploy", "general"],
       ["deploy", "project"],
-      ["org", "organization"],
+      ["org", "general"],
     ]);
     const project = await skills().visibleFor(projectId);
     expect(
       project.map((skill) => ({
         name: skill.name,
         description: skill.description,
-        inherited: skill.inherited,
-        overrides: skill.overrides?.slug ?? null,
       })),
     ).toEqual([
       {
         name: "deploy",
         description: "Project deploy.",
-        inherited: false,
-        overrides: "organization",
-      },
-      {
-        name: "org",
-        description: "Root only.",
-        inherited: true,
-        overrides: null,
       },
     ]);
     expect(

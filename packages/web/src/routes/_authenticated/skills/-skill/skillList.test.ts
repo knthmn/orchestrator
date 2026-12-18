@@ -2,22 +2,17 @@ import { describe, expect, it } from "vite-plus/test";
 
 import type { ScopeDto } from "@/definitions/scope.defn";
 import type { SkillSummaryDto } from "@/definitions/skill.defn";
-import { scopeFilterIds } from "@/lib/scopeTree";
+import { scopeFilterIds } from "@/lib/scopes";
 
 import { filterSkills } from "./skillList";
 
-const scope = (
-  id: string,
-  parentId: string | null,
-  name: string,
-): ScopeDto => ({
+const scope = (id: string, name: string): ScopeDto => ({
   id,
-  parentId,
   slug: name.toLowerCase(),
   name,
   color: "gray",
   instructions: "",
-  defaultAgentId: null,
+  trustPolicy: "",
   createdAt: new Date(0),
 });
 
@@ -25,9 +20,9 @@ const ROOT = "00000000-0000-4000-8000-000000000001";
 const WEB = "00000000-0000-4000-8000-000000000002";
 const EMPTY = "00000000-0000-4000-8000-000000000003";
 const scopes = [
-  scope(ROOT, null, "Organization"),
-  scope(WEB, ROOT, "Web"),
-  scope(EMPTY, ROOT, "Empty"),
+  scope(ROOT, "General"),
+  scope(WEB, "Web"),
+  scope(EMPTY, "Empty"),
 ];
 
 const skill = (
@@ -50,10 +45,8 @@ const skill = (
 });
 
 describe("skill list", () => {
-  it("includes descendants, excludes siblings, and treats unknown scope as empty", () => {
-    expect(
-      [...(scopeFilterIds(scopes, ["organization"]) ?? [])].toSorted(),
-    ).toEqual([ROOT, WEB, EMPTY].toSorted());
+  it("keeps only the chosen scopes and treats unknown scope as empty", () => {
+    expect([...(scopeFilterIds(scopes, ["general"]) ?? [])]).toEqual([ROOT]);
     expect([...(scopeFilterIds(scopes, ["web"]) ?? [])]).toEqual([WEB]);
     expect([...(scopeFilterIds(scopes, ["web", "empty"]) ?? [])]).toEqual([
       WEB,

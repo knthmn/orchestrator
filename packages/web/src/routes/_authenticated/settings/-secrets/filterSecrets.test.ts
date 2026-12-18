@@ -3,9 +3,9 @@ import { describe, expect, it } from "vite-plus/test";
 import { filterSecrets } from "./filterSecrets";
 
 const scopes = [
-  { id: "root", parentId: null, slug: "organization" },
-  { id: "child", parentId: "root", slug: "web" },
-  { id: "other", parentId: null, slug: "other" },
+  { id: "root", slug: "general" },
+  { id: "child", slug: "web" },
+  { id: "other", slug: "other" },
 ];
 const secrets = [
   { key: "zulu", description: "Web token", scopeId: "child", valueSetAt: null },
@@ -24,17 +24,20 @@ const secrets = [
 ];
 
 describe("filterSecrets", () => {
-  it("includes descendant scopes and sorts keys", () => {
+  it("keeps only the chosen scope and sorts keys", () => {
     expect(
-      filterSecrets(secrets, scopes, { scope: ["organization"] }).map(
+      filterSecrets(secrets, scopes, { scope: ["general"] }).map(
         (secret) => secret.key,
       ),
-    ).toEqual(["alpha", "zulu"]);
+    ).toEqual(["alpha"]);
+    expect(
+      filterSecrets(secrets, scopes, {}).map((secret) => secret.key),
+    ).toEqual(["alpha", "beta", "zulu"]);
   });
   it("combines search, scope and needs value", () => {
     expect(
       filterSecrets(secrets, scopes, {
-        scope: ["organization"],
+        scope: ["web"],
         q: " TOKEN ",
         needsValue: true,
       }).map((secret) => secret.key),

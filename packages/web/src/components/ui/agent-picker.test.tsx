@@ -13,8 +13,8 @@ import { AgentPicker, agentOptions } from "./agent-picker";
 mockElementSize();
 
 const scopes = [
-  { id: "org", parentId: null, name: "Organization" },
-  { id: "ao", parentId: "org", name: "Agent Orchestrator" },
+  { id: "general", name: "General" },
+  { id: "ao", name: "Agent Orchestrator" },
 ];
 const agents = [
   {
@@ -24,19 +24,25 @@ const agents = [
     scopeId: "ao",
     archivedAt: null,
   },
-  { id: "t", name: "Team Lead", role: "", scopeId: "org", archivedAt: null },
+  {
+    id: "t",
+    name: "Team Lead",
+    role: "",
+    scopeId: "general",
+    archivedAt: null,
+  },
   { id: "o", name: "Old", role: "Gone", scopeId: "ao", archivedAt: new Date() },
 ];
 
 describe("agentOptions", () => {
-  it("groups by scope in tree order and hides archived agents", () => {
+  it("groups by scope sorted by name and hides archived agents", () => {
     const options = agentOptions(agents, scopes, {
       showArchived: false,
       keep: [],
     });
     expect(options.map((o) => [o.label, o.group, o.description])).toEqual([
-      ["Team Lead", "Organization", undefined],
       ["Manager", "Agent Orchestrator", "Project manager"],
+      ["Team Lead", "General", undefined],
     ]);
   });
 

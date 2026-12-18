@@ -29,7 +29,7 @@ import {
   startFakeEndpoint,
   useEndpointAsPool,
 } from "@/server/testFakeEndpoint";
-import { rootDefaultAgent, useTestDependencies } from "@/server/testUtils";
+import { seededAgent, useTestDependencies } from "@/server/testUtils";
 
 const from = { type: "user", userId: "user-1", name: "Ann" } as const;
 
@@ -136,7 +136,7 @@ describe("DeskService", () => {
   async function newProcess() {
     const process = newAgentProcess(getContainer().cradle);
     processes.push(process);
-    leadId = (await rootDefaultAgent(process.cradle)).id;
+    leadId = (await seededAgent(process.cradle)).id;
     return process.cradle;
   }
 
@@ -239,7 +239,7 @@ describe("DeskService", () => {
     )._unsafeUnwrap();
     await watch.settled(fromAgent.submissionId);
     expect(maskMessage(lastUserMessage(endpoint.bodies.at(-1)))).toBe(
-      `[message mN from Web Dev (#${sender.address}), Builds the web app]\n<<<mN TAG\ndone\nmN TAG>>>`,
+      `[message mN from Web Dev (#${sender.address}, @general), Builds the web app]\n<<<mN TAG\ndone\nmN TAG>>>`,
     );
 
     const quiet = (
@@ -262,7 +262,7 @@ describe("DeskService", () => {
     )._unsafeUnwrap();
     await watch.settled(fromQuiet.submissionId);
     expect(maskMessage(lastUserMessage(endpoint.bodies.at(-1)))).toBe(
-      `[message mN from Quiet (#${quiet.address})]\n<<<mN TAG\nhi\nmN TAG>>>`,
+      `[message mN from Quiet (#${quiet.address}, @general)]\n<<<mN TAG\nhi\nmN TAG>>>`,
     );
     expect(
       watch
@@ -368,7 +368,7 @@ describe("DeskService", () => {
       .at(-1);
     expect(entry?.data).toMatchObject({ attachments: [notes, data] });
 
-    const lead = await rootDefaultAgent(cradle);
+    const lead = await seededAgent(cradle);
     const helper = (
       await cradle.agents.create({
         name: "Helper",
@@ -423,7 +423,7 @@ describe("DeskService", () => {
     };
     const alice = await agent("Alice");
     const bob = await agent("Bob");
-    const leadRow = await rootDefaultAgent(cradle);
+    const leadRow = await seededAgent(cradle);
     const lead = leadRow.id;
     const leadFrom = {
       type: "agent" as const,
@@ -478,7 +478,7 @@ describe("DeskService", () => {
     expect(lines).toEqual([
       expect.stringMatching(
         new RegExp(
-          String.raw`^\[message ${fyi.messageId} from Lead \(#${leadRow.address}\)`,
+          String.raw`^\[message ${fyi.messageId} from Lead \(#${leadRow.address}, @general\)`,
         ),
       ),
       `<<<${fyi.messageId}`,
@@ -486,7 +486,7 @@ describe("DeskService", () => {
       `${fyi.messageId}>>>`,
       expect.stringMatching(
         new RegExp(
-          String.raw`^\[quoted message ${forward.messageId} from Alice \(#${alice.address}\), \S+\]$`,
+          String.raw`^\[quoted message ${forward.messageId} from Alice \(#${alice.address}, @general\), \S+\]$`,
         ),
       ),
       `<<<${forward.messageId}`,

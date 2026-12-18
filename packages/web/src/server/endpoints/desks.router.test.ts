@@ -12,7 +12,7 @@ import {
 } from "@/server/testFakeEndpoint";
 import {
   firstDeskUpdate,
-  rootDefaultAgent,
+  seededAgent,
   useTestDependencies,
 } from "@/server/testUtils";
 
@@ -66,7 +66,7 @@ describe("desks router", () => {
       },
     });
     await useEndpointAsPool(getContainer().cradle, endpoint);
-    leadId = (await rootDefaultAgent(getContainer().cradle)).id;
+    leadId = (await seededAgent(getContainer().cradle)).id;
   });
 
   afterAll(async () => {

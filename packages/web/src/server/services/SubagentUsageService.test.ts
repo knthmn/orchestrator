@@ -16,7 +16,7 @@ import {
   claimDurableSession,
   PostgresDurableStorage,
 } from "@/server/services/PostgresDurableStorage";
-import { rootDefaultAgent, useTestDependencies } from "@/server/testUtils";
+import { seededAgent, useTestDependencies } from "@/server/testUtils";
 
 async function ledger(
   storage: PostgresDurableStorage,
@@ -63,7 +63,7 @@ describe("SubagentUsageService", () => {
 
   it("keeps reused conversation IDs in different desks separate and includes root and child calls once", async () => {
     const { cradle } = getContainer();
-    const first = await rootDefaultAgent(cradle);
+    const first = await seededAgent(cradle);
     const second = {
       ...first,
       id: randomUUID(),
@@ -117,7 +117,7 @@ describe("SubagentUsageService", () => {
 
   it("distinguishes an unused desk from an unknown agent", async () => {
     const { cradle } = getContainer();
-    const first = await rootDefaultAgent(cradle);
+    const first = await seededAgent(cradle);
     const agent = {
       ...first,
       id: randomUUID(),

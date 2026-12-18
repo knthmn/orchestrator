@@ -41,14 +41,12 @@ const fake = vi.hoisted(() => ({
           scopes: [
             {
               id: "00000000-0000-4000-8000-000000000001",
-              parentId: null,
-              slug: "organization",
-              name: "Organization",
+              slug: "general",
+              name: "General",
               createdAt: new Date(0),
             },
             {
               id: "00000000-0000-4000-8000-000000000002",
-              parentId: "00000000-0000-4000-8000-000000000001",
               slug: "team-a",
               name: "Team A",
               createdAt: new Date(0),
@@ -200,11 +198,7 @@ describe("AgentDialog", () => {
     await vi.waitFor(() => {
       expect(screen.getByLabelText("Scope")).toBeEnabled();
     });
-    await chooseOption(
-      user,
-      screen.getByLabelText("Scope"),
-      "Team A, Organization",
-    );
+    await chooseOption(user, screen.getByLabelText("Scope"), "Team A");
     await user.type(screen.getByLabelText("Instructions"), "Run the tests.");
     await user.click(screen.getByRole("button", { name: "Create agent" }));
 
@@ -1039,39 +1033,6 @@ describe("AgentPage", () => {
     );
     expect(await within(dialog).findByRole("alert")).toHaveTextContent(
       "The agent or one of its subagents is working",
-    );
-  });
-
-  it("explains why a default agent cannot be archived", async () => {
-    const user = userEvent.setup();
-    fake.client.agents.archive.mockRejectedValue(
-      new ORPCError("AGENT_IS_DEFAULT", {
-        defined: true,
-        data: { scope: "Organization" },
-      }),
-    );
-    renderWithClient(
-      <AgentPage
-        agent={{
-          ...agent,
-          address: "1ead00",
-          name: "Lead",
-          managesScope: true,
-        }}
-      />,
-    );
-
-    await user.click(screen.getByRole("button", { name: "Agent actions" }));
-    await user.click(
-      await screen.findByRole("menuitem", { name: "Archive agent" }),
-    );
-    const dialog = screen.getByRole("alertdialog");
-    await user.click(
-      within(dialog).getByRole("button", { name: "Archive agent" }),
-    );
-
-    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
-      "The agent is the default agent of Organization. Set another default agent on the Scopes page first.",
     );
   });
 });

@@ -2,8 +2,6 @@ import * as z from "zod";
 
 import {
   ConfigProblem,
-  IntegrationAccessPreviewInput,
-  IntegrationAccessPreview,
   RecentIntegrationAccountsInput,
   RecentIntegrationAccountsDto,
   ExternalIdentityDto,
@@ -13,6 +11,7 @@ import {
   IntegrationConfigHistoryPage,
   IntegrationCreateInput,
   IntegrationDto,
+  IntegrationFallbackInput,
   IntegrationKindDto,
   IntegrationRef,
   IntegrationUpdateInput,
@@ -32,6 +31,7 @@ const editErrors = {
   INTEGRATION_EXISTS: { status: 409 },
   AGENT_NOT_FOUND: { status: 404 },
   AGENT_OUTSIDE_SCOPE: { status: 400 },
+  AGENT_ARCHIVED: { status: 400 },
   SETTINGS_FORBIDDEN: { status: 403 },
   INTEGRATION_CHANGED: { status: 409 },
   CONFIG_INVALID: { status: 400, data: ConfigProblem },
@@ -72,16 +72,6 @@ export const integrationsRouter = {
         configFields: kind.config?.fields ?? [],
       })),
     })),
-  previewAccess: credentialProcedure
-    .errors(editErrors)
-    .input(IntegrationAccessPreviewInput)
-    .output(IntegrationAccessPreview)
-    .handler(async ({ context, input, errors }) =>
-      unwrapOrThrowORPC(
-        await context.cradle.integrations.previewAccess(input),
-        errors,
-      ),
-    ),
   create: credentialProcedure
     .errors(editErrors)
     .input(IntegrationCreateInput)
@@ -116,6 +106,19 @@ export const integrationsRouter = {
               context.user.id,
             )
           : await context.cradle.integrations.delete(input.integrationId),
+        errors,
+      );
+    }),
+  setFallbackAgent: authenticatedProcedure
+    .errors(editErrors)
+    .input(IntegrationFallbackInput)
+    .handler(async ({ context, input, errors }) => {
+      unwrapOrThrowORPC(
+        await context.cradle.integrations.setFallbackAgent(
+          input.integrationId,
+          input.agentId,
+          context.user,
+        ),
         errors,
       );
     }),

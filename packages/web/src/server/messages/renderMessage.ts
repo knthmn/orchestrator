@@ -12,7 +12,7 @@ import type {
 
 const TAG_ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789";
 const STAMP_LINE =
-  /^([\p{Zs}\p{Cf}\t]*)([[\uFF3B])(?=(?:message|quoted message|trigger|attachments|instructions of scope)\b)/gimu;
+  /^([\p{Zs}\p{Cf}\t]*)([[\uFF3B])(?=(?:message|quoted message|trigger|attachments|instructions of scope|instructions of the organization|trust policy of scope)\b)/gimu;
 
 export function fenceTag(): string {
   return Array.from(
@@ -25,7 +25,10 @@ export function escapeStampLines(text: string): string {
   return text.replace(STAMP_LINE, "$1\\$2");
 }
 
-export type AgentAddresses = ReadonlyMap<string, string>;
+export type AgentAddresses = ReadonlyMap<
+  string,
+  { address: string; scopeSlug: string }
+>;
 
 function senderText(
   from: DeskMessageSender,
@@ -42,8 +45,9 @@ function senderText(
           : ` for ${personName(from.actingFor.name)}`;
       const roleText =
         role === "" ? "" : `, ${oneLine(role).replaceAll(",", " ")}`;
-      const address = addresses.get(from.agentId);
-      const shown = address === undefined ? "" : ` (#${address})`;
+      const found = addresses.get(from.agentId);
+      const shown =
+        found === undefined ? "" : ` (#${found.address}, @${found.scopeSlug})`;
       return `${oneLine(from.name)}${shown}${actingFor}${roleText}`;
     }
     case "trigger":

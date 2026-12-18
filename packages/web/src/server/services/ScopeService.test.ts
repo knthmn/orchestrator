@@ -3,26 +3,13 @@ import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 
-import { ancestorIds } from "@/lib/scopeTree";
 import { agentTable } from "@/server/database/agent.schema";
 import { scopeEventTable } from "@/server/database/scopeEvent.schema";
 import { triggerTable } from "@/server/database/trigger.schema";
 import { newAgentProcess } from "@/server/testAgents";
 import { useTestDependencies } from "@/server/testUtils";
 
-describe("ancestorIds", () => {
-  it("walks from a scope up to the root", () => {
-    const scopes = [
-      { id: "root", parentId: null },
-      { id: "team", parentId: "root" },
-      { id: "project", parentId: "team" },
-      { id: "other", parentId: "root" },
-    ];
-    expect(ancestorIds(scopes, "project")).toEqual(["project", "team", "root"]);
-    expect(ancestorIds(scopes, "other")).toEqual(["other", "root"]);
-    expect(ancestorIds(scopes, "missing")).toEqual([]);
-  });
-});
+const person = { kind: "person" as const, id: "user-1", name: "Ann" };
 
 describe("ScopeService", () => {
   const { getContainer, nukeAppState } = useTestDependencies();
@@ -41,8 +28,8 @@ describe("ScopeService", () => {
     await nukeAppState();
   });
 
-  async function newScope(parentId: string, name: string) {
-    const created = await scopes().create({ parentId, name });
+  async function newScope(name: string) {
+    const created = await scopes().create({ name }, person);
     return created._unsafeUnwrap();
   }
 
@@ -64,142 +51,47 @@ describe("ScopeService", () => {
     return id;
   }
 
-  it("records actor-aware creation, default and manager changes once, newest first", async () => {
+  it("records actor-aware creation, text and manager changes once, newest first", async () => {
     const cradle = newProcess();
-    const person = { kind: "person" as const, id: "test-person", name: "Alex" };
-    const root = await scopes().root();
-    const scope = (
-      await scopes().create(
-        { parentId: root.id, name: "History" },
-        { actor: person },
-      )
-    )._unsafeUnwrap();
+    const scope = await newScope("History");
     const id = await newAgent(scope.id);
-    const agent = (await cradle.agents.get(id))._unsafeUnwrap();
-    const actor = {
-      kind: "agent" as const,
-      id,
-      name: agent.name,
-      address: agent.address,
-    };
     (await cradle.agents.setManagesScope(id, true, person))._unsafeUnwrap();
     (await cradle.agents.setManagesScope(id, true, person))._unsafeUnwrap();
-    (await scopes().setDefaultAgent(scope.id, id, actor))._unsafeUnwrap();
-    (await scopes().setDefaultAgent(scope.id, id, actor))._unsafeUnwrap();
-    (await scopes().setDefaultAgent(scope.id, null, person))._unsafeUnwrap();
+    (
+      await scopes().setInstructions(scope.id, "Check results.", person)
+    )._unsafeUnwrap();
+    (
+      await scopes().setInstructions(scope.id, "Check results.", person)
+    )._unsafeUnwrap();
+    (
+      await scopes().setTrustPolicy(scope.id, "Verify senders.", person)
+    )._unsafeUnwrap();
     const history = await scopes().history(scope.id, 0);
     expect(history.hasMore).toBe(false);
     expect(history.events.map((event) => event.change.kind)).toEqual([
-      "default",
-      "default",
+      "trust_policy",
+      "instructions",
       "manages",
       "created",
     ]);
     expect(history.events[0]).toMatchObject({
       actor: person,
-      change: { current: null, previous: { id } },
+      change: { previous: "", current: "Verify senders." },
     });
     expect(history.events[1]).toMatchObject({
-      actor,
-      change: { current: { id }, previous: null },
+      actor: person,
+      change: { previous: "", current: "Check results." },
     });
     expect(history.events[2]).toMatchObject({
       actor: person,
       change: { agent: { id }, manages: true },
     });
     expect(history.events[2]?.change).not.toHaveProperty("agent.instructions");
-    (
-      await scopes().setDefaultAgent(scope.id, randomUUID(), person)
-    )._unsafeUnwrapErr();
     expect((await scopes().history(scope.id, 0)).events).toHaveLength(4);
   });
 
-  it("creates an agent with its manager and default setup in one transaction", async () => {
-    const cradle = newProcess();
-    const root = await scopes().root();
-    const scope = await newScope(root.id, "Setup");
-    const actor = { kind: "person" as const, id: "test-person", name: "Alex" };
-    const id = randomUUID();
-    const input = {
-      name: "Project Manager",
-      role: "Manager",
-      instructions: "",
-      scopeId: scope.id,
-    };
-    const agent = (
-      await cradle.agents.create(input, {
-        id,
-        manages: true,
-        default: true,
-        actor,
-      })
-    )._unsafeUnwrap();
-    expect(agent.managesScope).toBe(true);
-    expect((await scopes().get(scope.id))._unsafeUnwrap().defaultAgentId).toBe(
-      id,
-    );
-    expect((await scopes().history(scope.id, 0)).events).toHaveLength(2);
-    (
-      await cradle.agents.create(input, {
-        id,
-        manages: true,
-        default: true,
-        actor,
-      })
-    )._unsafeUnwrap();
-    expect((await scopes().history(scope.id, 0)).events).toHaveLength(2);
-  });
-
-  it("serializes concurrent default-agent setup without deadlocking", async () => {
-    const cradle = newProcess();
-    const root = await scopes().root();
-    const scope = await newScope(root.id, "Parallel setup");
-    const actor = { kind: "person" as const, id: "person", name: "Ann" };
-    const results = await Promise.all(
-      ["First", "Second"].map((name) =>
-        cradle.agents.create(
-          {
-            name,
-            role: "",
-            instructions: "",
-            scopeId: scope.id,
-          },
-          { default: true, actor },
-        ),
-      ),
-    );
-    expect(results.every((result) => result.isOk())).toBe(true);
-    expect((await scopes().history(scope.id, 0)).events).toHaveLength(2);
-  });
-
-  it("revalidates strict-descendant authority at the capability mutation", async () => {
-    const cradle = newProcess();
-    const root = await scopes().root();
-    const scope = await newScope(root.id, "Moved target");
-    const callerId = await newAgent(root.id);
-    (await cradle.agents.setManagesScope(callerId, true))._unsafeUnwrap();
-    const caller = (await cradle.agents.get(callerId))._unsafeUnwrap();
-    const actor = {
-      kind: "agent" as const,
-      id: callerId,
-      name: caller.name,
-      address: caller.address,
-    };
-    const targetId = await newAgent(scope.id);
-    (await cradle.agents.move(targetId, root.id))._unsafeUnwrap();
-    expect(
-      (
-        await cradle.agents.setManagesScope(targetId, true, actor)
-      )._unsafeUnwrapErr(),
-    ).toEqual({ type: "SCOPE_NOT_MANAGED" });
-    expect(
-      (await cradle.agents.get(targetId))._unsafeUnwrap().managesScope,
-    ).toBe(false);
-    expect((await scopes().history(root.id, 0)).events).toHaveLength(0);
-  });
-
   it("pages history newest first without losing tied timestamps", async () => {
-    const root = await scopes().root();
+    const root = await scopes().first();
     const actor = { kind: "person" as const, id: "person", name: "Ann" };
     await getContainer()
       .cradle.database.insert(scopeEventTable)
@@ -223,88 +115,31 @@ describe("ScopeService", () => {
     expect(ids).toEqual([...ids].sort().reverse());
   });
 
-  it("orders default and capability locks when the target sorts before the caller", async () => {
-    const { agents } = newProcess();
-    const root = await scopes().root();
-    const scope = await newScope(root.id, "Ordered locks");
-    const input = { role: "", instructions: "" };
-    const caller = (
-      await agents.create(
-        { ...input, name: "Ordered caller", scopeId: root.id },
-        { id: "ffffffff-0000-4000-8000-000000000001", manages: true },
-      )
-    )._unsafeUnwrap();
-    const target = (
-      await agents.create(
-        { ...input, name: "Ordered target", scopeId: scope.id },
-        { id: "00000000-0000-4000-8000-000000000001", manages: true },
-      )
-    )._unsafeUnwrap();
-    const actor = {
-      kind: "agent" as const,
-      id: caller.id,
-      name: caller.name,
-      address: caller.address,
-    };
-    for (let i = 0; i < 4; i++) {
-      (await scopes().setDefaultAgent(scope.id, null))._unsafeUnwrap();
-      (await agents.setManagesScope(target.id, true))._unsafeUnwrap();
-      const [defaultChange, capabilityChange] = await Promise.all([
-        scopes().setDefaultAgent(scope.id, target.id, actor),
-        agents.setManagesScope(target.id, false, actor),
-      ]);
-      expect(defaultChange.isOk()).toBe(true);
-      expect(capabilityChange.isOk()).toBe(true);
-    }
-  });
-
-  it("creates one root and reuses it", async () => {
+  it("creates General once and reuses it", async () => {
     const [first, second] = await Promise.all([
-      scopes().root(),
-      scopes().root(),
+      scopes().first(),
+      scopes().first(),
     ]);
     expect(first).toEqual(second);
     expect(first).toMatchObject({
-      parentId: null,
-      slug: "organization",
-      name: "Organization",
+      slug: "general",
+      name: "General",
     });
     expect(await scopes().list()).toHaveLength(1);
   });
 
-  it("builds a tree with unique slugs and sibling names", async () => {
-    const root = await scopes().root();
-    const team = await newScope(root.id, "Team A");
-    const project = await newScope(team.id, "Web");
-    const otherWeb = await newScope(root.id, "Web");
-
-    expect(team).toMatchObject({ parentId: root.id, slug: "team-a" });
-    expect(project.slug).toBe("web");
-    expect(otherWeb.slug).toBe("web-2");
+  it("keeps names unique and disambiguates colliding slugs", async () => {
+    const team = await newScope("Team A");
+    expect(team.slug).toBe("team-a");
+    expect((await newScope("Team-A")).slug).toBe("team-a-2");
     expect(
-      (
-        await scopes().create({ parentId: root.id, name: "team a" })
-      )._unsafeUnwrapErr(),
+      (await scopes().create({ name: "team a" }, person))._unsafeUnwrapErr(),
     ).toEqual({ type: "NAME_TAKEN" });
-    expect(
-      (
-        await scopes().create({ parentId: randomUUID(), name: "Lost" })
-      )._unsafeUnwrapErr(),
-    ).toEqual({ type: "SCOPE_NOT_FOUND" });
-
-    expect(await scopes().ancestorIds(project.id)).toEqual([
-      project.id,
-      team.id,
-      root.id,
-    ]);
-    expect(await scopes().isWithin(project.id, team.id)).toBe(true);
-    expect(await scopes().isWithin(otherWeb.id, team.id)).toBe(false);
   });
-
   it("renames a scope and keeps its slug", async () => {
-    const root = await scopes().root();
-    const team = await newScope(root.id, "Team A");
-    await newScope(root.id, "Team B");
+    const root = await scopes().first();
+    const team = await newScope("Team A");
+    await newScope("Team B");
 
     const renamed = (
       await scopes().update(team.id, { name: "Platform" })
@@ -319,11 +154,11 @@ describe("ScopeService", () => {
   });
 
   it("gives new scopes the least used color and lets it change", async () => {
-    const root = await scopes().root();
+    const root = await scopes().first();
     expect(root.color).toBe("gray");
     const colors = [];
     for (const name of ["A", "B", "C", "D", "E", "F"]) {
-      colors.push((await newScope(root.id, name)).color);
+      colors.push((await newScope(name)).color);
     }
     expect(colors).toEqual([
       "violet",
@@ -333,42 +168,44 @@ describe("ScopeService", () => {
       "sand",
       "violet",
     ]);
-    const team = await newScope(root.id, "Picked");
+    const team = await newScope("Picked");
     const changed = (
       await scopes().update(team.id, { color: "teal" })
     )._unsafeUnwrap();
     expect(changed).toMatchObject({ name: "Picked", color: "teal" });
   });
 
-  it("deletes only empty scopes and never the root", async () => {
-    const root = await scopes().root();
-    const team = await newScope(root.id, "Team");
-    const project = await newScope(team.id, "Project");
-    const staffed = await newScope(root.id, "Staffed");
-    const retired = await newScope(root.id, "Retired");
+  it("allows deletion of General but not the last scope", async () => {
+    const first = await scopes().first();
+    const last = await newScope("Last");
+    expect((await scopes().delete(first.id)).isOk()).toBe(true);
+    expect((await scopes().delete(last.id))._unsafeUnwrapErr()).toEqual({
+      type: "LAST_SCOPE",
+    });
+    expect(await scopes().first()).toEqual(last);
+  });
+  it("refuses to delete scopes with active or archived agents", async () => {
+    const team = await newScope("Team");
+    const staffed = await newScope("Staffed");
+    const retired = await newScope("Retired");
     await newAgent(staffed.id);
     await newAgent(retired.id, true);
 
-    expect((await scopes().delete(root.id))._unsafeUnwrapErr()).toEqual({
-      type: "ROOT_IS_PERMANENT",
-    });
-    for (const scope of [team, staffed, retired]) {
+    for (const scope of [staffed, retired]) {
       expect((await scopes().delete(scope.id))._unsafeUnwrapErr()).toEqual({
         type: "SCOPE_NOT_EMPTY",
       });
     }
-    expect((await scopes().delete(project.id)).isOk()).toBe(true);
     expect((await scopes().delete(team.id)).isOk()).toBe(true);
     expect((await scopes().get(team.id))._unsafeUnwrapErr()).toEqual({
       type: "SCOPE_NOT_FOUND",
     });
   });
 
-  it("refuses to delete a scope with secrets or live triggers, and moves deleted triggers up", async () => {
+  it("refuses to delete a scope with secrets or live triggers, and removes deleted triggers", async () => {
     const { secrets, triggers, database } = getContainer().cradle;
-    const root = await scopes().root();
-    const team = await newScope(root.id, "Team");
-    const withSecret = await newScope(root.id, "Keys");
+    const team = await newScope("Team");
+    const withSecret = await newScope("Keys");
     await secrets.create({
       scopeId: withSecret.id,
       key: "github",
@@ -407,43 +244,6 @@ describe("ScopeService", () => {
       .select({ scopeId: triggerTable.scopeId })
       .from(triggerTable)
       .where(eq(triggerTable.id, created.id));
-    expect(row?.scopeId).toBe(root.id);
-  });
-
-  it("sets a default agent from the scope itself, and keeps one on the root", async () => {
-    const root = await scopes().root();
-    const team = await newScope(root.id, "Team");
-    const project = await newScope(team.id, "Project");
-    const rootAgent = await newAgent(root.id);
-    const teamAgent = await newAgent(team.id);
-    const retired = await newAgent(team.id, true);
-
-    expect(
-      (await scopes().setDefaultAgent(root.id, rootAgent))._unsafeUnwrap()
-        .defaultAgentId,
-    ).toBe(rootAgent);
-    expect(await scopes().defaultAgentId(project.id)).toBe(rootAgent);
-    (await scopes().setDefaultAgent(team.id, teamAgent))._unsafeUnwrap();
-    expect(await scopes().defaultAgentId(project.id)).toBe(teamAgent);
-    expect((await scopes().defaultFor(teamAgent)).map((row) => row.id)).toEqual(
-      [team.id],
-    );
-
-    expect(
-      (await scopes().setDefaultAgent(team.id, rootAgent))._unsafeUnwrapErr(),
-    ).toEqual({ type: "AGENT_NOT_IN_SCOPE" });
-    expect(
-      (await scopes().setDefaultAgent(team.id, retired))._unsafeUnwrapErr(),
-    ).toEqual({ type: "AGENT_ARCHIVED" });
-    expect(
-      (
-        await scopes().setDefaultAgent(team.id, randomUUID())
-      )._unsafeUnwrapErr(),
-    ).toEqual({ type: "AGENT_NOT_FOUND" });
-    expect(
-      (await scopes().setDefaultAgent(root.id, null))._unsafeUnwrapErr(),
-    ).toEqual({ type: "ROOT_NEEDS_DEFAULT" });
-    (await scopes().setDefaultAgent(team.id, null))._unsafeUnwrap();
-    expect(await scopes().defaultAgentId(project.id)).toBe(rootAgent);
+    expect(row).toBeUndefined();
   });
 });

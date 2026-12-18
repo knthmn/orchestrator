@@ -7,10 +7,9 @@ import { scopeEventTable } from "@/server/database/scopeEvent.schema";
 export async function recordScopeEvent(
   tx: Transaction,
   scopeId: string,
-  actor: ScopeActor | undefined,
+  actor: ScopeActor,
   change: ScopeEventChange,
 ) {
-  if (actor === undefined) return;
   await tx.insert(scopeEventTable).values({
     id: randomUUID(),
     scopeId,

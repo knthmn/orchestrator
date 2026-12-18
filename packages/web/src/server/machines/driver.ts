@@ -1,15 +1,10 @@
-import type { OverlayLayer, ScopeSkillsView } from "./Runner.ts";
+import type { OverlayLayer } from "./Runner.ts";
 
 export type MachineBootSource =
   | { kind: "image"; imageDir: string }
   | { kind: "checkpoint"; path: string; imageDir: string };
 
 export type MachineMount =
-  | {
-      scopes: () => Promise<readonly ScopeSkillsView[]>;
-      onWrite: (layerId: string, path: string) => void;
-      rewriting?: (layerId: string, name: string) => boolean;
-    }
   | {
       hostPath: string;
       readOnly: boolean;

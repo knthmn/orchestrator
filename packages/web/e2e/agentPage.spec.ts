@@ -9,6 +9,7 @@ import {
   systemText,
 } from "../src/server/testFakeEndpoint";
 import { send, signIn, useEndpointAsPool } from "./helpers/chat";
+import { chooseOption } from "./helpers/select";
 
 const expect = test.expect;
 
@@ -28,6 +29,11 @@ async function createAgent(page: Page, slug: string, chosenName?: string) {
   await page.getByRole("button", { name: "Create agent" }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Name").fill(name);
+  await chooseOption(
+    page,
+    dialog.getByRole("combobox", { name: "Scope", exact: true }),
+    "General",
+  );
   await dialog.getByLabel("Role").fill("Tests the agent page");
   await dialog.getByRole("button", { name: "Create agent" }).click();
   await expect(page.getByRole("heading", { name })).toBeVisible();
@@ -145,7 +151,7 @@ test.describe("Agent page", () => {
     await expect(
       page
         .getByRole("region", { name: "Agent header" })
-        .getByRole("link", { name: "Organization" }),
+        .getByRole("link", { name: "General" }),
     ).toBeVisible();
     const dimensions = await page.evaluate(() => ({
       width: document.documentElement.clientWidth,

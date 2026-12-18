@@ -26,7 +26,6 @@ export type AgentRow = {
   scopeColor: ScopeColor | undefined;
   poolName: string;
   creatorName?: string | undefined;
-  isDefault?: boolean;
   attention: AttentionEntryDto | undefined;
   work: WorkState;
   activity: AgentActivityDto | undefined;
@@ -42,7 +41,6 @@ export function agentRows(
       name: string;
       slug: string;
       color: ScopeColor;
-      defaultAgentId?: string | null;
     }
   >,
   poolName: (poolId: string) => string | undefined = () => undefined,
@@ -67,7 +65,6 @@ export function agentRows(
       scopeSlug: scopes.get(agent.scopeId)?.slug ?? "",
       scopeColor: scopes.get(agent.scopeId)?.color,
       poolName: poolName(agent.poolId) ?? "",
-      isDefault: scopes.get(agent.scopeId)?.defaultAgentId === agent.id,
       attention: archived ? undefined : needs.get(agent.id),
       work: archived
         ? "archived"

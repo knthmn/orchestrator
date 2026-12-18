@@ -5,7 +5,7 @@ import {
   type Context,
 } from "@earendil-works/chord/context";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
-import { and, eq, inArray, or } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { err, ok, type Result } from "neverthrow";
 
 import type { Cradle } from "@/server/cradle";
@@ -71,8 +71,9 @@ export async function runOAuthCommand(
     const agent = await deps.agents.get(agentId);
     if (agent.isErr() || agent.value.archivedAt !== null) return;
     scopeId = agent.value.scopeId;
-    const { connections, ancestors } =
-      await deps.integrations.accountConnections(agent.value);
+    const { connections } = await deps.integrations.accountConnections(
+      agent.value,
+    );
     const grants =
       connections.length === 0
         ? []
@@ -85,13 +86,7 @@ export async function runOAuthCommand(
                   integrationCommandGrantTable.integrationId,
                   connections.map((row) => row.id),
                 ),
-                or(
-                  eq(integrationCommandGrantTable.scopeId, agent.value.scopeId),
-                  and(
-                    eq(integrationCommandGrantTable.includeDescendants, true),
-                    inArray(integrationCommandGrantTable.scopeId, ancestors),
-                  ),
-                ),
+                eq(integrationCommandGrantTable.scopeId, agent.value.scopeId),
               ),
             );
     const granted = new Set(grants.map((row) => row.id));
@@ -130,7 +125,7 @@ export async function runOAuthCommand(
     if (!connection?.commandAccess) {
       audit("denied", input.connectionId);
       return err(
-        "Command access requires a grant for that connection on your scope or an ancestor grant that includes child scopes.",
+        "Command access requires the command grant of that connection for your scope.",
       );
     }
     const command =

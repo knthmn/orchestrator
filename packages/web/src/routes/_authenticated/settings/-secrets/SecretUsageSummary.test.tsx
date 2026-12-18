@@ -34,12 +34,11 @@ vi.mock("@tanstack/react-router", () => ({
 const { SecretUsageSummary } = await import("./SecretUsageSummary");
 const scope: ScopeDto = {
   id: "00000000-0000-4000-8000-000000000001",
-  parentId: null,
-  slug: "organization",
-  name: "Organization",
+  slug: "general",
+  name: "General",
   color: "gray",
   instructions: "",
-  defaultAgentId: null,
+  trustPolicy: "",
   createdAt: new Date(),
 };
 const agents: AgentDto[] = Array.from({ length: 21 }, (_, index) => ({
@@ -86,9 +85,6 @@ const secret: SecretDto = {
   scopeId: scope.id,
   key: "github",
   description: "Repository access",
-  includeChildScopes: true,
-  reachChangedAt: null,
-  reachChangedBy: null,
   valueSetAt: null,
   agentIds: agents.map((agent) => agent.id),
   grants: [],

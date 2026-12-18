@@ -10,6 +10,7 @@ import {
   ComponentTestingProvider,
 } from "@/components/testUtils";
 import type { AgentDto } from "@/definitions/agent.defn";
+import type { IntegrationDto } from "@/definitions/integration.defn";
 import type { ScopeDto } from "@/definitions/scope.defn";
 import type { SecretDto } from "@/definitions/secret.defn";
 import type { TriggerDto } from "@/definitions/trigger.defn";
@@ -20,6 +21,7 @@ const fake = vi.hoisted(() => ({
     agents: { list: vi.fn(), move: vi.fn() },
     secrets: { list: vi.fn() },
     triggers: { list: vi.fn() },
+    integrations: { list: vi.fn() },
   },
 }));
 
@@ -32,42 +34,19 @@ mockElementSize();
 
 const { MoveAgentDialog } = await import("./MoveAgentDialog");
 
-const ROOT_ID = "00000000-0000-4000-8000-000000000001";
 const WEB_ID = "00000000-0000-4000-8000-000000000002";
 const API_ID = "00000000-0000-4000-8000-000000000003";
 
 const scopes: ScopeDto[] = [
-  {
-    id: ROOT_ID,
-    parentId: null,
-    slug: "organization",
-    name: "Organization",
-    color: "gray",
-    instructions: "",
-    defaultAgentId: null,
-    createdAt: new Date(0),
-  },
-  {
-    id: WEB_ID,
-    parentId: ROOT_ID,
-    slug: "web",
-    name: "Web",
-    color: "gray",
-    instructions: "",
-    defaultAgentId: null,
-    createdAt: new Date(0),
-  },
-  {
-    id: API_ID,
-    parentId: ROOT_ID,
-    slug: "api",
-    name: "Api",
-    color: "gray",
-    instructions: "",
-    defaultAgentId: null,
-    createdAt: new Date(0),
-  },
-];
+  { id: WEB_ID, slug: "web", name: "Web" },
+  { id: API_ID, slug: "api", name: "Api" },
+].map((scope) => ({
+  ...scope,
+  color: "gray",
+  instructions: "",
+  trustPolicy: "",
+  createdAt: new Date(0),
+}));
 
 const wes: AgentDto = {
   id: "00000000-0000-4000-8000-0000000000a1",
@@ -86,17 +65,14 @@ const wes: AgentDto = {
   createdAt: new Date(0),
 };
 
-function secret(key: string, scopeId: string): SecretDto {
+function secret(key: string, agentIds: string[]): SecretDto {
   return {
     id: `00000000-0000-4000-8000-${key.padStart(12, "0")}`,
-    scopeId,
+    scopeId: WEB_ID,
     key,
     description: "",
-    includeChildScopes: true,
-    reachChangedAt: null,
-    reachChangedBy: null,
     valueSetAt: null,
-    agentIds: [wes.id],
+    agentIds,
     grants: [],
     triggerNames: [],
     createdAt: new Date(0),
@@ -118,6 +94,7 @@ describe("MoveAgentDialog", () => {
   it("lets the user submit an empty destination and focuses the explained error", async () => {
     fake.client.secrets.list.mockResolvedValue({ secrets: [] });
     fake.client.triggers.list.mockResolvedValue({ triggers: [] });
+    fake.client.integrations.list.mockResolvedValue({ integrations: [] });
     fake.client.agents.move.mockClear();
     renderWithProviders(
       <MoveAgentDialog
@@ -137,40 +114,53 @@ describe("MoveAgentDialog", () => {
     expect(fake.client.agents.move).not.toHaveBeenCalled();
   });
 
-  it("lists the grants and trigger targets the move removes", async () => {
+  it("lists the grants, roles and ownership the move removes and the connections it moves", async () => {
     const user = userEvent.setup();
     fake.client.secrets.list.mockResolvedValue({
-      secrets: [secret("000a", ROOT_ID), secret("000b", WEB_ID)],
+      secrets: [secret("000a", []), secret("000b", [wes.id])],
     });
+    const target = {
+      agentId: wes.id,
+      address: "wes000",
+      name: "Wes",
+      archived: false,
+    };
     fake.client.triggers.list.mockResolvedValue({
       triggers: [
         {
           id: "00000000-0000-4000-8000-0000000000c1",
           name: "web-check",
           scopeId: WEB_ID,
-          targets: [
-            {
-              agentId: wes.id,
-              address: "wes000",
-              name: "Wes",
-              archived: false,
-            },
-          ],
+          targets: [target],
         },
         {
           id: "00000000-0000-4000-8000-0000000000c2",
-          name: "org-check",
-          scopeId: ROOT_ID,
+          name: "web-report",
+          scopeId: WEB_ID,
           targets: [
-            {
-              agentId: wes.id,
-              address: "wes000",
-              name: "Wes",
-              archived: false,
-            },
+            target,
+            { ...target, agentId: "00000000-0000-4000-8000-0000000000a2" },
           ],
         },
       ] as TriggerDto[],
+    });
+    fake.client.integrations.list.mockResolvedValue({
+      integrations: [
+        {
+          id: "i1",
+          name: "GitHub",
+          agent: null,
+          fallbackAgent: { id: wes.id, name: "Wes" },
+        },
+        { id: "i2", name: "Notion", agent: null, fallbackAgent: null },
+        {
+          id: "i3",
+          name: "Wes mail",
+          agent: { id: wes.id, name: "Wes" },
+          fallbackAgent: null,
+          commandGrants: [{ scopeId: WEB_ID }],
+        },
+      ] as IntegrationDto[],
     });
     renderWithProviders(
       <MoveAgentDialog
@@ -182,18 +172,29 @@ describe("MoveAgentDialog", () => {
     );
 
     await user.click(screen.getByLabelText("Scope"));
-    await screen.findByRole("option", { name: "Api, Organization" });
-    expect(
-      screen.queryByRole("option", { name: "Web, Organization" }),
-    ).toBeNull();
-    await user.click(
-      await screen.findByRole("option", { name: "Api, Organization" }),
-    );
+    await screen.findByRole("option", { name: "Api" });
+    expect(screen.queryByRole("option", { name: "Web" })).toBeNull();
+    await user.click(screen.getByRole("option", { name: "Api" }));
     expect(await screen.findByText("Grant of the secret 000b")).toBeVisible();
+    expect(screen.queryByText("Grant of the secret 000a")).toBeNull();
     expect(
       screen.getByText("Target of the trigger web-check, which is then paused"),
     ).toBeVisible();
-    expect(screen.queryByText("Grant of the secret 000a")).toBeNull();
-    expect(screen.queryByText(/org-check/)).toBeNull();
+    expect(screen.getByText("Target of the trigger web-report")).toBeVisible();
+    expect(
+      screen.getByText("Fallback agent of the integration GitHub"),
+    ).toBeVisible();
+    expect(screen.queryByText(/Notion/)).toBeNull();
+    expect(
+      screen.getByText(
+        "Ownership of integration objects, such as issues and pages",
+      ),
+    ).toBeVisible();
+    expect(screen.queryByText("Manager role of the current scope")).toBeNull();
+    expect(
+      screen.getByText(
+        "Its own connections move with it and lose command access: Wes mail.",
+      ),
+    ).toBeVisible();
   });
 });

@@ -20,52 +20,20 @@ import type { ScopeDto } from "@/definitions/scope.defn";
 import type { SecretDto } from "@/definitions/secret.defn";
 import type { TriggerDto } from "@/definitions/trigger.defn";
 import { orpc } from "@/lib/orpc";
-import { isWithin } from "@/lib/scopeTree";
-import { cascadingGrants } from "@/lib/secretGrants";
 
 import { secretRecipientRecords } from "./secretRecipientRecords";
 
 function secretMoveLosses(
   secret: SecretDto,
-  scopeId: string,
-  scopes: ScopeDto[],
   agents: AgentDto[],
   triggers: TriggerDto[],
-): { agents: AgentDto[]; triggers: TriggerDto[]; passedOn: number } {
-  const eligible = (recipientScopeId: string) =>
-    recipientScopeId === scopeId ||
-    (secret.includeChildScopes && isWithin(scopes, recipientScopeId, scopeId));
-  const outside = agents.filter(
-    (agent) => secret.agentIds.includes(agent.id) && !eligible(agent.scopeId),
-  );
-  const lost = new Set(
-    cascadingGrants(
-      secret.grants,
-      outside.map((agent) => agent.id),
-    ).map((grant) => grant.id),
-  );
-  const removed = new Set(
-    secret.grants
-      .filter(
-        (grant) =>
-          lost.has(grant.id) &&
-          !secret.grants.some(
-            (other) => other.agentId === grant.agentId && !lost.has(other.id),
-          ),
-      )
-      .map((grant) => grant.agentId),
-  );
+): { agents: AgentDto[]; triggers: TriggerDto[] } {
   return {
-    passedOn: lost.size,
-    agents: agents.filter(
-      (agent) =>
-        secret.agentIds.includes(agent.id) &&
-        (!eligible(agent.scopeId) || removed.has(agent.id)),
-    ),
+    agents: agents.filter((agent) => secret.agentIds.includes(agent.id)),
     triggers: triggers.filter(
       (trigger) =>
-        secret.triggerNames.includes(trigger.name) &&
-        !eligible(trigger.scopeId),
+        trigger.scopeId === secret.scopeId &&
+        secret.triggerNames.includes(trigger.name),
     ),
   };
 }
@@ -103,13 +71,7 @@ export function MoveSecretDialog({
       },
     }),
   );
-  const losses = secretMoveLosses(
-    secret,
-    scopeId ?? secret.scopeId,
-    scopes,
-    agents,
-    triggers,
-  );
+  const losses = secretMoveLosses(secret, agents, triggers);
   const keyTaken =
     move.isError &&
     isDefinedError(move.error) &&
@@ -127,17 +89,10 @@ export function MoveSecretDialog({
         <DialogHeader>
           <DialogTitle>{t`Move ${key}`}</DialogTitle>
           <DialogDescription>
-            {secret.includeChildScopes ? (
-              <Trans>
-                Agents and triggers in the new scope and below it can be granted
-                the secret. Grants outside it are removed.
-              </Trans>
-            ) : (
-              <Trans>
-                Only agents and triggers in the new scope can be granted the
-                secret. Grants outside it are removed.
-              </Trans>
-            )}
+            <Trans>
+              Only agents and triggers in the new scope can be granted the
+              secret. The move removes all its grants.
+            </Trans>
           </DialogDescription>
         </DialogHeader>
         <form
@@ -198,15 +153,6 @@ export function MoveSecretDialog({
                     other="# triggers"
                   />
                   .
-                </p>
-              )}
-              {losses.passedOn === 0 ? null : (
-                <p className="text-destructive">
-                  <Plural
-                    value={losses.passedOn}
-                    one="The move also removes # passed-on grant."
-                    other="The move also removes # passed-on grants."
-                  />
                 </p>
               )}
             </div>

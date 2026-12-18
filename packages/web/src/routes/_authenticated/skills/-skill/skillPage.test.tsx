@@ -53,34 +53,22 @@ const ROOT_ID = "00000000-0000-4000-8000-000000000001";
 const WEB_ID = "00000000-0000-4000-8000-000000000002";
 
 const scopes: ScopeDto[] = [
-  {
-    id: ROOT_ID,
-    parentId: null,
-    slug: "organization",
-    name: "Organization",
-    color: "gray",
-    instructions: "",
-    defaultAgentId: null,
-    createdAt: new Date(0),
-  },
-  {
-    id: WEB_ID,
-    parentId: ROOT_ID,
-    slug: "web",
-    name: "Web",
-    color: "gray",
-    instructions: "",
-    defaultAgentId: null,
-    createdAt: new Date(0),
-  },
-];
+  { id: ROOT_ID, slug: "general", name: "General" },
+  { id: WEB_ID, slug: "web", name: "Web" },
+].map((scope) => ({
+  ...scope,
+  color: "gray",
+  instructions: "",
+  trustPolicy: "",
+  createdAt: new Date(0),
+}));
 
 const skill: SkillDto = {
   id: "00000000-0000-4000-8000-0000000000d1",
   scope: {
     id: ROOT_ID,
-    slug: "organization",
-    name: "Organization",
+    slug: "general",
+    name: "General",
     color: "gray",
   },
   name: "deploy",
@@ -122,6 +110,11 @@ describe("SkillPage", () => {
 
   it("shows scope and relative edit facts", () => {
     renderWithClient(<SkillPage skill={skill} />);
+    expect(
+      screen.getByText(
+        "Visible to agents of this scope, who can also edit it.",
+      ),
+    ).toBeVisible();
     expect(screen.getByText("Last edited")).toBeVisible();
     expect(screen.getByRole("link", { name: "Web Dev" })).toBeVisible();
     expect(document.querySelector("time")).toHaveAttribute(
@@ -204,7 +197,7 @@ describe("SkillPage", () => {
 
     expect(fake.client.skills.save).toHaveBeenCalledWith(
       {
-        scope: "organization",
+        scope: "general",
         name: "deploy",
         textFiles: { "SKILL.md": "New text" },
       },
@@ -247,7 +240,7 @@ describe("SkillPage", () => {
     expect(fake.blocker.shouldBlock()).toBe(true);
     await user.click(screen.getByRole("button", { name: "Save skill" }));
     expect(fake.client.skills.save.mock.calls.at(-1)?.[0]).toEqual({
-      scope: "organization",
+      scope: "general",
       name: "deploy",
       textFiles: { "run.sh": "A" },
     });
@@ -282,7 +275,7 @@ describe("SkillPage", () => {
     await user.click(buttons.at(-1) as HTMLElement);
 
     expect(fake.client.skills.delete).toHaveBeenCalledWith(
-      { scope: "organization", name: "deploy" },
+      { scope: "general", name: "deploy" },
       expect.anything(),
     );
     expect(fake.navigate).toHaveBeenCalledWith({ to: "/skills" });
@@ -293,7 +286,7 @@ describe("SkillPage", () => {
     const web = { id: WEB_ID, slug: "web", name: "Web" };
     fake.client.skills.move.mockResolvedValue({ ...skill, scope: web });
     renderWithClient(<SkillPage skill={skill} />);
-    expect(screen.getByRole("link", { name: "Organization" })).toBeVisible();
+    expect(screen.getByRole("link", { name: "General" })).toBeVisible();
 
     await user.click(screen.getByRole("button", { name: "More actions" }));
     const open = await screen.findByRole("menuitem", { name: "Move to scope" });
@@ -301,11 +294,7 @@ describe("SkillPage", () => {
       expect(open).toBeEnabled();
     });
     await user.click(open);
-    await chooseOption(
-      user,
-      screen.getByLabelText("Scope"),
-      "Web, Organization",
-    );
+    await chooseOption(user, screen.getByLabelText("Scope"), "Web");
     await user.click(screen.getByRole("button", { name: "Move skill" }));
 
     await waitFor(() => {
@@ -316,7 +305,7 @@ describe("SkillPage", () => {
       });
     });
     expect(fake.client.skills.move.mock.calls[0]?.[0]).toEqual({
-      scope: "organization",
+      scope: "general",
       name: "deploy",
       scopeId: WEB_ID,
     });
@@ -339,11 +328,7 @@ describe("SkillPage", () => {
     expect(
       screen.getByRole("button", { name: "Move skill" }),
     ).toHaveAccessibleDescription(/The move discards them/);
-    await chooseOption(
-      user,
-      screen.getByLabelText("Scope"),
-      "Web, Organization",
-    );
+    await chooseOption(user, screen.getByLabelText("Scope"), "Web");
     await user.click(screen.getByRole("button", { name: "Move skill" }));
 
     await waitFor(() => {
@@ -365,11 +350,7 @@ describe("SkillPage", () => {
       expect(open).toBeEnabled();
     });
     await user.click(open);
-    await chooseOption(
-      user,
-      screen.getByLabelText("Scope"),
-      "Web, Organization",
-    );
+    await chooseOption(user, screen.getByLabelText("Scope"), "Web");
     await user.click(screen.getByRole("button", { name: "Move skill" }));
 
     expect(
@@ -396,11 +377,8 @@ describe("CreateSkillDialog", () => {
     expect(screen.getByLabelText("Scope")).toHaveTextContent("Web");
     await user.click(screen.getByLabelText("Scope"));
     await user.type(await screen.findByPlaceholderText("Search scopes"), "Web");
-    expect(
-      screen.getByRole("option", { name: "Web, Organization" }),
-    ).toBeVisible();
-    expect(screen.getByRole("option", { name: "Organization" })).toBeVisible();
-    expect(screen.getAllByRole("option")).toHaveLength(2);
+    expect(screen.getByRole("option", { name: "Web" })).toBeVisible();
+    expect(screen.getAllByRole("option")).toHaveLength(1);
   });
 
   it("checks the name before it creates a skill", async () => {
@@ -450,7 +428,7 @@ describe("CreateSkillDialog", () => {
     expect(screen.getByLabelText("Name")).toHaveFocus();
   });
 
-  it("creates the skill in the chosen scope, the root by default", async () => {
+  it("creates the skill in the chosen scope, the first by name by default", async () => {
     const user = userEvent.setup();
     const onCreated = vi.fn();
     fake.client.skills.create.mockResolvedValue(skill);
@@ -462,12 +440,8 @@ describe("CreateSkillDialog", () => {
       />,
     );
 
-    expect(screen.getByLabelText("Scope")).toHaveTextContent("Organization");
-    await chooseOption(
-      user,
-      screen.getByLabelText("Scope"),
-      "Web, Organization",
-    );
+    expect(screen.getByLabelText("Scope")).toHaveTextContent("General");
+    await chooseOption(user, screen.getByLabelText("Scope"), "Web");
     await user.type(screen.getByLabelText("Name"), "deploy");
     await user.type(screen.getByLabelText("Description"), "Use it.");
     await user.click(screen.getByRole("button", { name: "Create skill" }));

@@ -1,9 +1,7 @@
 import { Trans, useLingui } from "@lingui/react/macro";
-import { isDefinedError } from "@orpc/client";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useId, useState } from "react";
 
-import { DefaultAgentError } from "@/components/DefaultAgentError";
 import { ErrorState, SkeletonRows } from "@/components/page/ListStates";
 import { Button } from "@/components/ui/button";
 import {
@@ -19,7 +17,6 @@ import { ScopePicker } from "@/components/ui/scope-picker";
 import type { AgentDto } from "@/definitions/agent.defn";
 import type { ScopeDto } from "@/definitions/scope.defn";
 import { orpc } from "@/lib/orpc";
-import { ancestorIds, isWithin } from "@/lib/scopeTree";
 
 export function MoveAgentDialog({
   agent,
@@ -39,19 +36,25 @@ export function MoveAgentDialog({
   const ids = { select: useId(), error: useId(), losses: useId() };
   const secrets = useQuery(orpc.secrets.list.queryOptions());
   const triggers = useQuery(orpc.triggers.list.queryOptions());
-  const visible = ancestorIds(scopes, scopeId ?? agent.scopeId);
-  const lostSecrets = (secrets.data?.secrets ?? []).filter(
-    (secret) =>
-      secret.agentIds.includes(agent.id) &&
-      (!visible.includes(secret.scopeId) ||
-        (!secret.includeChildScopes &&
-          secret.scopeId !== (scopeId ?? agent.scopeId))),
+  const integrations = useQuery(orpc.integrations.list.queryOptions());
+  const lostSecrets = (secrets.data?.secrets ?? []).filter((secret) =>
+    secret.agentIds.includes(agent.id),
   );
-  const lostTriggers = (triggers.data?.triggers ?? []).filter(
-    (trigger) =>
-      trigger.targets.some((target) => target.agentId === agent.id) &&
-      !isWithin(scopes, scopeId ?? agent.scopeId, trigger.scopeId),
+  const lostTriggers = (triggers.data?.triggers ?? []).filter((trigger) =>
+    trigger.targets.some((target) => target.agentId === agent.id),
   );
+  const lostFallbacks = (integrations.data?.integrations ?? []).filter(
+    (integration) => integration.fallbackAgent?.id === agent.id,
+  );
+  const movedIntegrations = (integrations.data?.integrations ?? []).filter(
+    (integration) => integration.agent?.id === agent.id,
+  );
+  const movedNames = movedIntegrations.map(({ name }) => name).join(", ");
+  const movedGranted = movedIntegrations.some(
+    ({ commandGrants }) => commandGrants.length > 0,
+  );
+  const checked =
+    secrets.isSuccess && triggers.isSuccess && integrations.isSuccess;
   const move = useMutation(
     orpc.agents.move.mutationOptions({
       onSuccess: async (moved) => {
@@ -61,6 +64,7 @@ export function MoveAgentDialog({
           queryClient.invalidateQueries({ queryKey: orpc.secrets.key() }),
           queryClient.invalidateQueries({ queryKey: orpc.triggers.key() }),
           queryClient.invalidateQueries({ queryKey: orpc.skills.key() }),
+          queryClient.invalidateQueries({ queryKey: orpc.integrations.key() }),
         ]);
         const target = scopes.find((scope) => scope.id === moved.scopeId);
         onMoved(moved.name, target?.name ?? "");
@@ -97,7 +101,7 @@ export function MoveAgentDialog({
               document.getElementById(ids.select)?.focus();
               return;
             }
-            if (!secrets.isSuccess || !triggers.isSuccess) return;
+            if (!checked) return;
             move.mutate({ agentId: agent.id, scopeId });
           }}
         >
@@ -126,12 +130,14 @@ export function MoveAgentDialog({
             ) : null}
           </Field>
           <div id={ids.losses} role="status" className="mt-4 space-y-1 text-sm">
-            {secrets.isPending || triggers.isPending ? (
+            {secrets.isPending ||
+            triggers.isPending ||
+            integrations.isPending ? (
               <SkeletonRows
                 label={t`Checking what the move removes`}
                 rows={2}
               />
-            ) : secrets.isError || triggers.isError ? (
+            ) : secrets.isError || triggers.isError || integrations.isError ? (
               <ErrorState
                 message={
                   <Trans>What the move removes could not be checked.</Trans>
@@ -139,19 +145,33 @@ export function MoveAgentDialog({
                 onRetry={() => {
                   void secrets.refetch();
                   void triggers.refetch();
+                  void integrations.refetch();
                 }}
-                isRetrying={secrets.isFetching || triggers.isFetching}
+                isRetrying={
+                  secrets.isFetching ||
+                  triggers.isFetching ||
+                  integrations.isFetching
+                }
               />
-            ) : scopeId === null ||
-              (lostSecrets.length === 0 && lostTriggers.length === 0) ? null : (
+            ) : scopeId === null ? null : (
               <>
                 <p>
                   <Trans>
-                    The move removes these, because they belong to scopes that
-                    no longer allow access:
+                    The move removes these, because they belong to the current
+                    scope:
                   </Trans>
                 </p>
                 <ul className="list-disc pl-5">
+                  <li>
+                    <Trans>
+                      Ownership of integration objects, such as issues and pages
+                    </Trans>
+                  </li>
+                  {agent.managesScope ? (
+                    <li>
+                      <Trans>Manager role of the current scope</Trans>
+                    </li>
+                  ) : null}
                   {lostSecrets.map(({ id, key }) => (
                     <li key={id}>{t`Grant of the secret ${key}`}</li>
                   ))}
@@ -162,7 +182,19 @@ export function MoveAgentDialog({
                         : t`Target of the trigger ${name}`}
                     </li>
                   ))}
+                  {lostFallbacks.map(({ id, name }) => (
+                    <li
+                      key={id}
+                    >{t`Fallback agent of the integration ${name}`}</li>
+                  ))}
                 </ul>
+                {movedIntegrations.length > 0 ? (
+                  <p>
+                    {movedGranted
+                      ? t`Its own connections move with it and lose command access: ${movedNames}.`
+                      : t`Its own connections move with it: ${movedNames}.`}
+                  </p>
+                ) : null}
               </>
             )}
           </div>
@@ -173,17 +205,7 @@ export function MoveAgentDialog({
                   move.mutate({ agentId: agent.id, scopeId });
               }}
               isRetrying={move.isPending}
-              message={
-                isDefinedError(move.error) &&
-                move.error.code === "AGENT_IS_DEFAULT" ? (
-                  <DefaultAgentError scope={move.error.data.scope} />
-                ) : isDefinedError(move.error) &&
-                  move.error.code === "HAS_AGENT_INTEGRATION" ? (
-                  <AgentIntegrationError kind={move.error.data.kind} />
-                ) : (
-                  <Trans>The agent could not be moved. Try again.</Trans>
-                )
-              }
+              message={<Trans>The agent could not be moved. Try again.</Trans>}
             />
           ) : null}
         </form>
@@ -196,21 +218,12 @@ export function MoveAgentDialog({
             form="move-agent-form"
             isPending={move.isPending}
             aria-describedby={ids.losses}
-            disabled={!secrets.isSuccess || !triggers.isSuccess}
+            disabled={!checked}
           >
             <Trans>Move agent</Trans>
           </Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
-  );
-}
-
-function AgentIntegrationError({ kind }: { kind: string }) {
-  return (
-    <Trans>
-      The agent has its own {kind} integration in its current scope, so it
-      cannot move.
-    </Trans>
   );
 }

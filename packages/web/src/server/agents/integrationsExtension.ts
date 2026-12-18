@@ -231,7 +231,7 @@ function commandTool(deps: Deps, client: CommandKind) {
   const github = client !== "notion" && client !== "plane";
   const gitlab = client === "glab" || client === "gitlab_git";
   const common =
-    "Call with {} to discover the effective connection. Execution requires connectionId and a command grant for that connection on your scope or an ancestor grant that includes child scopes.";
+    "Call with {} to discover the effective connection. Execution requires connectionId and the command grant of that connection for your scope.";
   return defineTool({
     name: commandToolNames[client],
     description: `${common} ${commandDescriptions[client]}`,
@@ -307,7 +307,7 @@ function oauthCommandTool(deps: Deps) {
   return defineTool({
     name: "oauth_command",
     description:
-      "Call with {} to list the OAuth account connections your scope reaches. Execution requires connectionId and a command grant for that connection on your scope or an ancestor grant that includes child scopes. Runs command, an absolute path in /usr/local/bin, /usr/bin or /bin, with literal args and optional cwd in your machine, with OAUTH_ACCESS_TOKEN set to an access token of the account that stays valid for at least 5 minutes. Returns exitCode, stdout and stderr.",
+      "Call with {} to list the OAuth account connections of your scope. Execution requires connectionId and the command grant of that connection for your scope. Runs command, an absolute path in /usr/local/bin, /usr/bin or /bin, with literal args and optional cwd in your machine, with OAUTH_ACCESS_TOKEN set to an access token of the account that stays valid for at least 5 minutes. Returns exitCode, stdout and stderr.",
     parameters: Type.Object(
       {
         connectionId: Type.Optional(Type.String({ format: "uuid" })),

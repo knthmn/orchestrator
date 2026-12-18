@@ -9,7 +9,6 @@ import * as z from "zod";
 
 import type { ScopeColor } from "@/definitions/scope.defn";
 import {
-  SCOPES_GUEST_PATH,
   SKILL_FILE,
   SKILLS_GUEST_PATH,
   SKILL_MAX_BYTES,
@@ -28,7 +27,6 @@ import {
   type UnsavedSkillProblem,
   UNSAVED_SKILLS_MAX,
 } from "@/definitions/skill.defn";
-import { ancestorIds } from "@/lib/scopeTree";
 import type { Cradle } from "@/server/cradle";
 import { agentTable } from "@/server/database/agent.schema";
 import { userTable } from "@/server/database/auth.schema";
@@ -62,11 +60,7 @@ export type SkillError =
 export const SKILL_SAVE_DELAY_MS = 500;
 export const SKILL_SAVE_MAX_WAIT_MS = 5000;
 
-/** A skill that an agent sees, nearest scope first for each name. */
-export type VisibleSkill = SkillSummaryDto & {
-  inherited: boolean;
-  overrides: SkillScope | null;
-};
+export type VisibleSkill = SkillSummaryDto;
 
 type SummaryRow = {
   id: string;
@@ -94,10 +88,8 @@ const keyOf = (scopeId: string | null, name: string) =>
 
 /**
  * Skills belong to a scope. Each scope's skills are folders in
- * `$DATA_DIR/skills/<scope-id>/`. A machine mounts `/skills` as one view of
- * the folders of its agent's scope and the scopes above it: the nearest scope
- * wins for a name, only the agent's own scope is writable, and a new folder
- * belongs to the agent's own scope.
+ * `$DATA_DIR/skills/<scope-id>/`. A machine mounts `/skills` as an overlay
+ * whose single writable layer is the folder of its agent's scope.
  */
 export class SkillService {
   readonly hostDir: string;
@@ -144,13 +136,6 @@ export class SkillService {
       },
       rewriting: (scopeId, name) => this.#rewriting.has(keyOf(scopeId, name)),
     });
-    this.deps.runner.setSharedMount(SCOPES_GUEST_PATH, {
-      scopes: (owner) => this.#descendantViews(owner),
-      onWrite: (owner, scopeId, path) => {
-        this.markChanged(scopeId, path, owner);
-      },
-      rewriting: (scopeId, name) => this.#rewriting.has(keyOf(scopeId, name)),
-    });
     this.#started ??= this.#start().catch((error: unknown) => {
       this.#started = undefined;
       throw error;
@@ -159,86 +144,33 @@ export class SkillService {
   }
 
   /**
-   * Sets the folders that the machine of `owner` shows in `/skills`. An
-   * agent writes in its own scope; any other owner sees the root read-only.
+   * Sets the folders that the machine of `owner` shows in `/skills`: its
+   * agent's scope, writable. Any other owner sees no skills.
    */
   async prepare(owner: string): Promise<void> {
     const generation = (this.#prepares.get(owner) ?? 0) + 1;
     this.#prepares.set(owner, generation);
     const agentScope = await this.#agentScope(owner);
-    const scopes = await this.deps.scopes.list();
-    const root = scopes.find((scope) => scope.parentId === null);
-    const chain =
-      agentScope === undefined
-        ? root === undefined
-          ? []
-          : [root.id]
-        : ancestorIds(scopes, agentScope);
-    for (const scopeId of chain) {
-      await mkdir(this.scopeDir(scopeId), { recursive: true });
-    }
+    if (agentScope !== undefined)
+      await mkdir(this.scopeDir(agentScope), { recursive: true });
     if (this.#prepares.get(owner) !== generation) return;
     this.#layers.set(
       owner,
-      chain.map((scopeId, index) => ({
-        id: scopeId,
-        hostPath: this.scopeDir(scopeId),
-        writable: index === 0 && agentScope !== undefined,
-      })),
+      agentScope === undefined
+        ? []
+        : [
+            {
+              id: agentScope,
+              hostPath: this.scopeDir(agentScope),
+              writable: true,
+            },
+          ],
     );
   }
 
   /** Applies an agent's new scope to its machine's `/skills` at once. */
   async refreshAgent(agentId: string): Promise<void> {
     if (this.#layers.has(agentId)) await this.prepare(agentId);
-  }
-
-  async #descendantViews(owner: string) {
-    if (!z.uuid().safeParse(owner).success) return [];
-    const [agent] = await this.deps.database
-      .select({
-        scopeId: agentTable.scopeId,
-        managesScope: agentTable.managesScope,
-        archivedAt: agentTable.archivedAt,
-      })
-      .from(agentTable)
-      .where(eq(agentTable.id, owner));
-    if (agent?.managesScope !== true || agent.archivedAt !== null) return [];
-    const scopes = await this.deps.scopes.list();
-    const byId = new Map(scopes.map((scope) => [scope.id, scope]));
-    const children = new Map<string, string[]>();
-    for (const scope of scopes) {
-      if (scope.parentId === null) continue;
-      const siblings = children.get(scope.parentId) ?? [];
-      siblings.push(scope.id);
-      children.set(scope.parentId, siblings);
-    }
-    const descendants = [...(children.get(agent.scopeId) ?? [])];
-    for (let index = 0; index < descendants.length; index++) {
-      const id = descendants[index];
-      if (id !== undefined) descendants.push(...(children.get(id) ?? []));
-    }
-    return descendants.flatMap((id) => {
-      const scope = byId.get(id);
-      if (scope === undefined) return [];
-      const chain: string[] = [];
-      let current: typeof scope | undefined = scope;
-      while (current !== undefined) {
-        chain.push(current.id);
-        current =
-          current.parentId === null ? undefined : byId.get(current.parentId);
-      }
-      return [
-        {
-          slug: scope.slug,
-          layers: chain.map((scopeId, index) => ({
-            id: scopeId,
-            hostPath: this.scopeDir(scopeId),
-            writable: index === 0,
-          })),
-        },
-      ];
-    });
   }
 
   async #agentScope(owner: string): Promise<string | undefined> {
@@ -324,31 +256,9 @@ export class SkillService {
     return rows.map(toSummary);
   }
 
-  /** The skills of a scope and the scopes above it, nearest first per name. */
   async visibleFor(scopeId: string): Promise<VisibleSkill[]> {
-    const chain = await this.deps.scopes.ancestorIds(scopeId);
-    if (chain.length === 0) return [];
-    const rows = await this.#selectSummaries(
-      inArray(skillTable.scopeId, chain),
-    );
-    const byName = new Map<string, SummaryRow[]>();
-    for (const row of rows) {
-      byName.set(row.name, [...(byName.get(row.name) ?? []), row]);
-    }
-    return [...byName.values()].flatMap((candidates) => {
-      const sorted = candidates.toSorted(
-        (a, b) => chain.indexOf(a.scopeId) - chain.indexOf(b.scopeId),
-      );
-      const [nearest, hidden] = sorted;
-      if (nearest === undefined) return [];
-      return [
-        {
-          ...toSummary(nearest),
-          inherited: nearest.scopeId !== scopeId,
-          overrides: hidden === undefined ? null : scopeOf(hidden),
-        },
-      ];
-    });
+    const rows = await this.#selectSummaries(eq(skillTable.scopeId, scopeId));
+    return rows.map(toSummary);
   }
 
   async get(ref: SkillRef): Promise<Result<SkillDto, SkillError>> {

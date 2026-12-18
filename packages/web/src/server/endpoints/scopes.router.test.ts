@@ -60,16 +60,15 @@ describe("scopes router", () => {
   };
 
   it("records changes made by people with the authenticated actor", async () => {
-    const root = await getContainer().cradle.scopes.root();
     const scope = await call(
       router.create,
-      { parentId: root.id, name: `History ${randomUUID()}` },
+      { name: `History ${randomUUID()}` },
       context(),
     );
     const id = await addAgent(scope.id, `manager-${randomUUID()}`);
     await call(
-      router.setDefaultAgent,
-      { scopeId: scope.id, agentId: id },
+      router.setTrustPolicy,
+      { scopeId: scope.id, trustPolicy: "  Verify senders.  " },
       context(),
     );
     await call(
@@ -83,9 +82,13 @@ describe("scopes router", () => {
       context(),
     );
     expect(result.events).toHaveLength(3);
+    expect(result.events[1]?.change).toMatchObject({
+      previous: "",
+      current: "Verify senders.",
+    });
     expect(result.events.map((event) => event.change.kind)).toEqual([
       "manages",
-      "default",
+      "trust_policy",
       "created",
     ]);
     expect(
@@ -99,10 +102,9 @@ describe("scopes router", () => {
   });
 
   it("uses the account email when a person has no display name", async () => {
-    const root = await getContainer().cradle.scopes.root();
     const scope = await call(
       router.create,
-      { parentId: root.id, name: `Unnamed ${randomUUID()}` },
+      { name: `Unnamed ${randomUUID()}` },
       context(""),
     );
     const result = await call(
@@ -119,10 +121,10 @@ describe("scopes router", () => {
 
   it("counts what each scope holds", async () => {
     const { database, scopes } = getContainer().cradle;
-    const root = await scopes.root();
+    const root = await scopes.first();
     const project = await call(
       router.create,
-      { parentId: root.id, name: `Project ${randomUUID()}` },
+      { name: `Project ${randomUUID()}` },
       context(),
     );
     const dev = await addAgent(project.id, `dev-${randomUUID()}`);
@@ -180,10 +182,10 @@ describe("scopes router", () => {
 
   it("lists the objects owned by agents of a scope, newest first, capped per kind", async () => {
     const { database, scopes } = getContainer().cradle;
-    const root = await scopes.root();
+    const root = await scopes.first();
     const project = await call(
       router.create,
-      { parentId: root.id, name: `Project ${randomUUID()}` },
+      { name: `Project ${randomUUID()}` },
       context(),
     );
     const inside = await addAgent(project.id, `inside-${randomUUID()}`);
@@ -265,7 +267,7 @@ describe("scopes router", () => {
   });
 
   it("saves trimmed instructions and refuses more than 4000 characters", async () => {
-    const root = await getContainer().cradle.scopes.root();
+    const root = await getContainer().cradle.scopes.first();
     const saved = await call(
       router.setInstructions,
       { scopeId: root.id, instructions: "  Be brief.  " },
@@ -285,6 +287,15 @@ describe("scopes router", () => {
     ).toBe("Be brief.");
   });
 
+  it("saves organization instructions independently of scope instructions", async () => {
+    const saved = await call(
+      router.setOrganizationInstructions,
+      { instructions: "  Always verify.  " },
+      context(),
+    );
+    expect(saved.instructions).toBe("Always verify.");
+    expect(await call(router.organization, {}, context())).toEqual(saved);
+  });
   it("refuses owned objects of an unknown scope", async () => {
     await expect(
       call(router.ownedObjects, { scopeId: randomUUID() }, context()),

@@ -15,7 +15,7 @@ App memory, host swap, running machines and working agents. These are system-wid
 
 Machine memory and busy machines, then output tokens, input tokens, model calls, errors, fallbacks and list-price cost.
 
-- **Scope**, **Tag**, **Kind** and **Agent** each accept several values. Scopes include child scopes. Filters together narrow the selection.
+- **Scope**, **Tag**, **Kind** and **Agent** each accept several values. Filters together narrow the selection.
 - **Group by** is **None** by default, which shows one line. **Scope** uses each agent's own scope. **Kind** and **Tag** use current membership, even for past usage; an agent can count in several tag lines, and the total counts it once. **Model** applies to model graphs only.
 - Groups are added largest first until **Other** holds at most a tenth of the total, up to eight lines. **Other** shows how many groups it combines.
 - Input tokens include cache reads and writes; the heading shows the cached share.

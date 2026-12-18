@@ -120,7 +120,7 @@ export class MessageLogService {
         LIMIT 1
       ) previous ON true`;
     const result = await this.deps.database.execute<Row>(sql`
-      WITH RECURSIVE selected_scopes AS (
+      WITH selected_scopes AS (
         SELECT id FROM scope WHERE id IN (${
           scopeIds.length === 0
             ? sql`NULL`
@@ -129,8 +129,6 @@ export class MessageLogService {
                 sql`, `,
               )
         })
-        UNION ALL
-        SELECT child.id FROM scope child JOIN selected_scopes parent ON child.parent_id = parent.id
       ), entries AS (
         SELECT a.id AS agent_id, a.name AS agent_name, e.session_key, e.id AS entry_id,
           ${parsed(sql`e.record`)} AS r

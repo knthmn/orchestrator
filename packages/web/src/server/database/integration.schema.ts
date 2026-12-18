@@ -1,7 +1,6 @@
 import { isNotNull, sql } from "drizzle-orm";
 import {
   boolean,
-  check,
   index,
   integer,
   jsonb,
@@ -25,11 +24,13 @@ export const integrationTable = snakeCase.table(
   "integration",
   {
     id: uuid().primaryKey(),
-    includeDescendants: boolean().notNull().default(true),
     scopeId: uuid()
       .notNull()
       .references(() => scopeTable.id, { onDelete: "restrict" }),
     agentId: uuid().references(() => agentTable.id, { onDelete: "cascade" }),
+    fallbackAgentId: uuid().references(() => agentTable.id, {
+      onDelete: "set null",
+    }),
     kind: text().notNull(),
     name: text().notNull(),
     authMode: text({
@@ -60,7 +61,6 @@ export const integrationCommandGrantTable = snakeCase.table(
     integrationId: uuid()
       .notNull()
       .references(() => integrationTable.id, { onDelete: "cascade" }),
-    includeDescendants: boolean().notNull().default(true),
     scopeId: uuid()
       .notNull()
       .references(() => scopeTable.id, { onDelete: "cascade" }),
@@ -77,7 +77,6 @@ export const integrationReachChangeTable = snakeCase.table(
       .references(() => integrationTable.id, { onDelete: "cascade" }),
     actorId: text().notNull(),
     actorName: text().notNull(),
-    includeDescendants: boolean().notNull(),
     commandGrants: jsonb().$type<IntegrationCommandGrant[]>().notNull(),
     changedAt: timestamp().notNull().defaultNow(),
   },
@@ -119,18 +118,14 @@ export const integrationObjectTable = snakeCase.table(
       .notNull()
       .references(() => integrationTable.id, { onDelete: "cascade" }),
     objectRef: text().notNull(),
-    agentId: uuid().references(() => agentTable.id, { onDelete: "cascade" }),
-    scopeId: uuid().references(() => scopeTable.id, { onDelete: "cascade" }),
+    agentId: uuid()
+      .notNull()
+      .references(() => agentTable.id, { onDelete: "cascade" }),
     ownedAt: timestamp().notNull().defaultNow(),
   },
   (table) => [
     primaryKey({ columns: [table.integrationId, table.objectRef] }),
     index("integration_object_agent_index").on(table.agentId),
-    index("integration_object_scope_index").on(table.scopeId),
-    check(
-      "integration_object_one_owner",
-      sql`(${table.agentId} is null) <> (${table.scopeId} is null)`,
-    ),
   ],
 );
 
@@ -234,8 +229,6 @@ export const oauthLinkStateTable = snakeCase.table(
     }),
     scopeId: uuid().references(() => scopeTable.id, { onDelete: "cascade" }),
     name: text().notNull(),
-    includeDescendants: boolean().notNull(),
-    accessRevision: text(),
     verifierCiphertext: text().notNull(),
     nonce: text().notNull(),
     expiresAt: timestamp().notNull(),

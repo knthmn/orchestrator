@@ -20,21 +20,14 @@ import { Section } from "@/components/page/Section";
 import { Button } from "@/components/ui/button";
 import { RelativeTime } from "@/components/ui/relative-time";
 import type { AgentDto } from "@/definitions/agent.defn";
-import type { IntegrationDto } from "@/definitions/integration.defn";
 import type { ScopeDto } from "@/definitions/scope.defn";
-import { eligibleSecrets } from "@/lib/eligibleSecrets";
 import { orpc } from "@/lib/orpc";
-import { ancestorIds } from "@/lib/scopeTree";
-
-import { layered } from "./scopeDetails";
 
 export function ScopeResources({
   scope,
-  scopes,
   agents,
 }: {
   scope: ScopeDto;
-  scopes: ScopeDto[];
   agents: AgentDto[];
 }) {
   const { t } = useLingui();
@@ -46,21 +39,12 @@ export function ScopeResources({
   const owned = useQuery(
     orpc.scopes.ownedObjects.queryOptions({ input: { scopeId: scope.id } }),
   );
-  const chain = ancestorIds(scopes, scope.id);
-  const visibleSecrets = eligibleSecrets(
-    secrets.data?.secrets ?? [],
-    scopes,
-    scope.id,
-  );
-  const skillLayers = layered(
-    scopes,
-    scope.id,
-    skills.data?.skills ?? [],
-    (item) => item.scope.id,
-    (item) => item.name,
-  );
-  const inheritedSkills = skillLayers.inherited.flatMap((layer) => layer.items);
-  const missingValues = visibleSecrets.filter(
+  const ownSecrets =
+    secrets.data?.secrets.filter((item) => item.scopeId === scope.id) ?? [];
+  const ownSkillCount =
+    skills.data?.skills.filter((item) => item.scope.id === scope.id).length ??
+    0;
+  const missingValues = ownSecrets.filter(
     (item) => item.valueSetAt === null,
   ).length;
   const ownTriggers =
@@ -68,15 +52,8 @@ export function ScopeResources({
   const triggerCount = ownTriggers.length;
   const paused = ownTriggers.filter((item) => item.paused).length;
   const failing = ownTriggers.filter((item) => item.failing).length;
-  const effective = new Map<string, IntegrationDto>();
-  for (const item of (integrations.data?.integrations ?? [])
-    .filter((item) => item.agent === null && chain.includes(item.scopeId))
-    .toSorted((a, b) => chain.indexOf(a.scopeId) - chain.indexOf(b.scopeId))) {
-    const key = item.account === null ? item.kind : item.id;
-    if (!effective.has(key)) effective.set(key, item);
-  }
-  const used = [...effective.values()]
-    .filter((item) => item.scopeId === scope.id || item.includeDescendants)
+  const used = (integrations.data?.integrations ?? [])
+    .filter((item) => item.agent === null && item.scopeId === scope.id)
     .toSorted((a, b) => a.kindName.localeCompare(b.kindName));
   const missingCredentials = used.filter(
     (item) =>
@@ -89,46 +66,15 @@ export function ScopeResources({
   const queries = [secrets, skills, triggers, integrations];
   const failed = queries.filter((query) => query.isError);
   const isPending = queries.some((query) => query.isPending);
-  const ownSecretCount = visibleSecrets.filter(
-    (secret) => secret.scopeId === scope.id,
-  ).length;
-  const inheritedSecretCount = visibleSecrets.length - ownSecretCount;
-  const ownSkillCount = skillLayers.own.length;
-  const inheritedSkillCount = inheritedSkills.length;
+  const ownSecretCount = ownSecrets.length;
   const status = (query: { isError: boolean }, summary: ReactNode) =>
     query.isError ? t`Unavailable` : summary;
-  const scopeObjects = (integrations.data?.integrations ?? []).flatMap(
-    (integration) =>
-      integration.scopeObjects
-        .filter((object) => object.scope.id === scope.id)
-        .map((object) => ({
-          ...object,
-          kind: integration.kind,
-          kindName: integration.kindName,
-        })),
-  );
   const agentObjects = owned.data?.objects ?? [];
   const totalObjects =
-    scopeObjects.length +
-    (owned.data?.totals.reduce((sum, item) => sum + item.total, 0) ?? 0);
+    owned.data?.totals.reduce((sum, item) => sum + item.total, 0) ?? 0;
 
-  const objectRows = [
-    ...scopeObjects.map((object) => ({
-      key: `scope-${object.kind}-${object.objectRef}`,
-      kind: object.kind,
-      objectRef: object.objectRef,
-      date: object.ownedAt,
-      owner: (
-        <Link
-          to="/scopes/$scope"
-          params={{ scope: scope.slug }}
-          className="hover:underline"
-        >
-          {scope.name}
-        </Link>
-      ),
-    })),
-    ...agentObjects.map((object) => {
+  const objectRows = agentObjects
+    .map((object) => {
       const agent = agents.find((item) => item.id === object.agentId);
       return {
         key: `${object.integrationId}-${object.objectRef}`,
@@ -148,10 +94,11 @@ export function ScopeResources({
             </Link>
           ),
       };
-    }),
-  ].toSorted(
-    (a, b) => b.date.getTime() - a.date.getTime() || a.key.localeCompare(b.key),
-  );
+    })
+    .toSorted(
+      (a, b) =>
+        b.date.getTime() - a.date.getTime() || a.key.localeCompare(b.key),
+    );
   const hiddenObjects = Math.max(0, objectRows.length - 5);
 
   return (
@@ -180,9 +127,11 @@ export function ScopeResources({
               summary={status(
                 secrets,
                 <>
-                  <Trans>
-                    {ownSecretCount} own, {inheritedSecretCount} inherited
-                  </Trans>
+                  <Plural
+                    value={ownSecretCount}
+                    one="# secret"
+                    other="# secrets"
+                  />
                   {missingValues > 0 ? (
                     <Attention>
                       <Plural
@@ -202,9 +151,7 @@ export function ScopeResources({
               link={{ to: "/skills", search: { scope: scope.slug } }}
               summary={status(
                 skills,
-                <Trans>
-                  {ownSkillCount} own, {inheritedSkillCount} inherited
-                </Trans>,
+                <Plural value={ownSkillCount} one="# skill" other="# skills" />,
               )}
             />
             <ResourceRow
@@ -256,31 +203,6 @@ export function ScopeResources({
             />
           </ResourceList>
         )}
-        {used.some((item) => item.scopeId !== scope.id) ? (
-          <ul className="mt-2 space-y-1 text-xs text-muted-foreground">
-            {used
-              .filter((item) => item.scopeId !== scope.id)
-              .map((item) => {
-                const from = scopes.find((value) => value.id === item.scopeId);
-                const fromName = from?.name ?? "";
-                const name = item.kindName;
-                return from === undefined ? null : (
-                  <li key={item.id}>
-                    <Trans>
-                      {name} inherited from{" "}
-                      <Link
-                        to="/scopes/$scope"
-                        params={{ scope: from.slug }}
-                        className="hover:underline"
-                      >
-                        {fromName}
-                      </Link>
-                    </Trans>
-                  </li>
-                );
-              })}
-          </ul>
-        ) : null}
       </Section>
       <Section title={<Trans>Linked objects</Trans>} count={totalObjects}>
         {owned.isError || integrations.isError ? (
@@ -299,7 +221,7 @@ export function ScopeResources({
             title={<Trans>No linked objects.</Trans>}
             description={
               <Trans>
-                Objects owned by this scope or its agents appear here.
+                Objects owned by the agents of this scope appear here.
               </Trans>
             }
           />
@@ -333,7 +255,7 @@ export function ScopeResources({
             )}
           </Button>
         ) : null}
-        {totalObjects > scopeObjects.length + agentObjects.length ? (
+        {totalObjects > agentObjects.length ? (
           <p className="mt-2 text-xs text-muted-foreground">
             <Trans>Only the newest objects per integration are shown.</Trans>
           </p>

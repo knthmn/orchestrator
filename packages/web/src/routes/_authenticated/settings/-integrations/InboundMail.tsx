@@ -14,10 +14,8 @@ import {
 } from "@/definitions/google/google";
 import type { IntegrationDto } from "@/definitions/integration.defn";
 import type { OAuthAccountDto } from "@/definitions/oauth.defn";
-import type { ScopeDto } from "@/definitions/scope.defn";
 import { authClient } from "@/lib/authClient";
 import { orpc } from "@/lib/orpc";
-import { effectiveDefault } from "@/lib/scopeTree";
 
 import { useStartLink } from "./AccountConnection";
 
@@ -36,11 +34,9 @@ function linkClass() {
 export function InboundMail({
   integration,
   account,
-  scopes,
 }: {
   integration: IntegrationDto;
   account: OAuthAccountDto;
-  scopes: ScopeDto[];
 }) {
   const { t } = useLingui();
   const queryClient = useQueryClient();
@@ -77,8 +73,9 @@ export function InboundMail({
         {label}
       </Button>
     ) : undefined;
-  const defaultAgentId = effectiveDefault(scopes, integration.scopeId)?.agentId;
-  const agent = agents.data?.agents.find((row) => row.id === defaultAgentId);
+  const agent = agents.data?.agents.find(
+    (row) => row.id === integration.fallbackAgent?.id,
+  );
   const agentName = agent?.name ?? "";
   const wakes =
     agent === undefined ? (

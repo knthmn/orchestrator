@@ -12,7 +12,6 @@ import {
   MultiSelect,
   SearchableSelect,
   matchOptions,
-  visibleTreeOptions,
   type SelectOption,
 } from "./searchable-select";
 
@@ -427,53 +426,5 @@ describe("required selects", () => {
     await user.click(screen.getByRole("combobox", { name: "Status: Working" }));
     await user.click(await screen.findByRole("option", { name: "Working, 5" }));
     expect(onValueChange).not.toHaveBeenCalledWith(null);
-  });
-});
-
-const tree: SelectOption[] = [
-  { value: "org", label: "Organization" },
-  { value: "ao", label: "Agent Orchestrator", parent: "org" },
-  { value: "ui", label: "UI Redesign", parent: "ao" },
-  { value: "ai", label: "AI Assistant", parent: "org" },
-];
-
-describe("visibleTreeOptions", () => {
-  it("hides the descendants of collapsed options", () => {
-    expect(
-      visibleTreeOptions(tree, "", new Set(["ao"])).map((o) => o.value),
-    ).toEqual(["org", "ao", "ai"]);
-  });
-
-  it("keeps the ancestors of matches and ignores collapsed options", () => {
-    expect(
-      visibleTreeOptions(tree, "redesign", new Set(["org"])).map(
-        (o) => o.value,
-      ),
-    ).toEqual(["org", "ao", "ui"]);
-  });
-});
-
-describe("tree selects", () => {
-  it("collapses and expands a parent", async () => {
-    const user = userEvent.setup();
-    renderWithI18n(
-      <MultiSelect
-        label="Scope"
-        options={tree}
-        value={[]}
-        onValueChange={vi.fn()}
-      />,
-    );
-    await user.click(screen.getByRole("combobox", { name: "Scope" }));
-    const parent = await screen.findByRole("option", {
-      name: "Agent Orchestrator",
-    });
-    expect(parent).not.toHaveAttribute("aria-expanded");
-    expect(screen.getAllByRole("option")).toHaveLength(4);
-    await user.click(within(parent).getByTestId("tree-toggle"));
-    expect(screen.getAllByRole("option")).toHaveLength(3);
-    expect(
-      screen.getByRole("option", { name: "Agent Orchestrator, collapsed" }),
-    ).toBeVisible();
   });
 });

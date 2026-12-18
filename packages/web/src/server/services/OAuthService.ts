@@ -26,11 +26,13 @@ import { violatedConstraint } from "@/server/database/database";
 import {
   gmailWatchTable,
   integrationCommandGrantTable,
+  integrationObjectTable,
   integrationTable,
   oauthAccountTable,
   oauthAppTable,
   oauthLinkStateTable,
 } from "@/server/database/integration.schema";
+import { scopeTable } from "@/server/database/scope.schema";
 import { OAUTH_KIND } from "@/server/integrations/oauthKind";
 import {
   authorizationUrl,
@@ -49,11 +51,6 @@ import {
 } from "@/server/integrations/oauthProtocol";
 import { gmailPushUrl } from "@/server/services/GmailInboundService";
 import { publicFetch } from "@/server/triggers/hosts";
-
-import {
-  integrationAccessPreview,
-  lockIntegrationAccess,
-} from "./integrationAccess";
 
 type Deps = Pick<
   Cradle,
@@ -698,8 +695,6 @@ export class OAuthService {
           appId: string;
           scopeId: string;
           name?: string | undefined;
-          includeDescendants: boolean;
-          expectedAccessRevision: string;
         }
       | { integrationId: string },
     session: { id: string; userId: string },
@@ -710,8 +705,6 @@ export class OAuthService {
       integrationId: string | null;
       scopeId: string | null;
       name: string;
-      includeDescendants: boolean;
-      accessRevision: string | null;
     };
     if ("integrationId" in input) {
       const row = await this.#account(input.integrationId);
@@ -726,8 +719,6 @@ export class OAuthService {
         integrationId: input.integrationId,
         scopeId: null,
         name: row.integration.name,
-        includeDescendants: row.integration.includeDescendants,
-        accessRevision: null,
       };
     } else {
       appId = input.appId;
@@ -738,8 +729,6 @@ export class OAuthService {
         integrationId: null,
         scopeId: input.scopeId,
         name: input.name?.trim() ?? "",
-        includeDescendants: input.includeDescendants,
-        accessRevision: input.expectedAccessRevision,
       };
     }
     const app = await this.#app(appId);
@@ -1014,15 +1003,12 @@ export class OAuthService {
     }
     try {
       const created = await this.deps.database.transaction(async (tx) => {
-        await lockIntegrationAccess(tx);
-        const preview = await integrationAccessPreview(tx, {
-          scopeId,
-          kind: OAUTH_KIND,
-          includeDescendants: state.includeDescendants,
-          commandGrants: [],
-        });
-        if (preview.isErr() || preview.value.revision !== state.accessRevision)
-          return false;
+        const [scope] = await tx
+          .select({ id: scopeTable.id })
+          .from(scopeTable)
+          .where(eq(scopeTable.id, scopeId))
+          .for("share");
+        if (scope === undefined) return false;
         await tx.insert(integrationTable).values({
           id,
           scopeId,
@@ -1032,7 +1018,6 @@ export class OAuthService {
           authMode: "oauth_account",
           credentialCiphertext: null,
           signingCiphertext: null,
-          includeDescendants: state.includeDescendants,
           config: {},
         });
         await tx.insert(oauthAccountTable).values({
@@ -1366,7 +1351,6 @@ export class OAuthService {
       void,
       | { type: "INTEGRATION_NOT_FOUND" }
       | { type: "SCOPE_NOT_FOUND" }
-      | { type: "INTEGRATION_CHANGED" }
       | { type: "NOT_ACCOUNT_OWNER"; data: { owner: string } }
     >
   > {
@@ -1376,31 +1360,24 @@ export class OAuthService {
       return err({ type: "NOT_ACCOUNT_OWNER", data: { owner: row.ownerName } });
     const from = row.integration.scopeId;
     const moved = await this.deps.database.transaction(async (tx) => {
-      await lockIntegrationAccess(tx);
-      const preview = await integrationAccessPreview(tx, {
-        scopeId: input.scopeId,
-        kind: OAUTH_KIND,
-        includeDescendants: input.includeDescendants,
-        commandGrants: [],
-      });
-      if (preview.isErr())
-        return preview.error.type === "SCOPE_NOT_FOUND"
-          ? ("SCOPE_NOT_FOUND" as const)
-          : ("INTEGRATION_CHANGED" as const);
-      if (preview.value.revision !== input.expectedAccessRevision)
-        return "INTEGRATION_CHANGED" as const;
-      if (input.scopeId !== from)
-        await tx
-          .delete(integrationCommandGrantTable)
-          .where(
-            eq(integrationCommandGrantTable.integrationId, input.integrationId),
-          );
+      const [scope] = await tx
+        .select({ id: scopeTable.id })
+        .from(scopeTable)
+        .where(eq(scopeTable.id, input.scopeId))
+        .for("share");
+      if (scope === undefined) return "SCOPE_NOT_FOUND" as const;
+      if (input.scopeId === from) return undefined;
+      await tx
+        .delete(integrationCommandGrantTable)
+        .where(
+          eq(integrationCommandGrantTable.integrationId, input.integrationId),
+        );
+      await tx
+        .delete(integrationObjectTable)
+        .where(eq(integrationObjectTable.integrationId, input.integrationId));
       await tx
         .update(integrationTable)
-        .set({
-          scopeId: input.scopeId,
-          includeDescendants: input.includeDescendants,
-        })
+        .set({ scopeId: input.scopeId, fallbackAgentId: null })
         .where(eq(integrationTable.id, input.integrationId));
       return undefined;
     });

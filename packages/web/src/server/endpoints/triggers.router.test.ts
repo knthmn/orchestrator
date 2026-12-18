@@ -44,7 +44,7 @@ describe("triggers router", () => {
         instructions: "",
         deskSessionId: randomUUID(),
         poolId: await getContainer().cradle.modelPools.defaultPoolId(),
-        scopeId: (await getContainer().cradle.scopes.root()).id,
+        scopeId: (await getContainer().cradle.scopes.first()).id,
       })
       .returning();
     if (agent === undefined) throw new Error("No agent");
@@ -53,6 +53,7 @@ describe("triggers router", () => {
       router.create,
       {
         name: "poll",
+        scopeId: agent.scopeId,
         kind: "schedule",
         webhook: null,
         schedule: { type: "cron", cron: "*/5 * * * *", timeZone: "UTC" },
@@ -80,6 +81,7 @@ describe("triggers router", () => {
         router.create,
         {
           name: "bad",
+          scopeId: agent.scopeId,
           kind: "schedule",
           webhook: null,
           schedule: { type: "cron", cron: "*/5 * * * *", timeZone: "UTC" },
@@ -223,7 +225,7 @@ describe("triggers router", () => {
         instructions: "",
         poolId: await getContainer().cradle.modelPools.defaultPoolId(),
         deskSessionId: randomUUID(),
-        scopeId: (await scopes.root()).id,
+        scopeId: (await scopes.first()).id,
       })
       .returning();
     if (agent === undefined) throw new Error("No agent");
@@ -232,6 +234,7 @@ describe("triggers router", () => {
       router.create,
       {
         name: "once",
+        scopeId: agent.scopeId,
         kind: "schedule",
         webhook: null,
         schedule: { type: "once", runAt: runAt.toISOString() },

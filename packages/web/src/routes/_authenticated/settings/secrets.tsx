@@ -41,10 +41,9 @@ import {
 import { MultiScopePicker } from "@/components/ui/scope-picker";
 import type { SecretDto } from "@/definitions/secret.defn";
 import { orpc } from "@/lib/orpc";
-import { scopeIdsForSlugs, scopeSlugList } from "@/lib/scopeTree";
+import { scopeIdsForSlugs, scopeSlugList } from "@/lib/scopes";
 
 import { DeleteSecretDialog } from "./-secrets/DeleteSecretDialog";
-import { EligibilityDialog } from "./-secrets/EligibilityDialog";
 import { filterSecrets } from "./-secrets/filterSecrets";
 import { MoveSecretDialog } from "./-secrets/MoveSecretDialog";
 import { SecretDialog } from "./-secrets/SecretDialog";
@@ -66,14 +65,7 @@ export const Route = createFileRoute("/_authenticated/settings/secrets")({
 type OpenDialog =
   | { kind: "new" }
   | {
-      kind:
-        | "usage"
-        | "eligibility"
-        | "edit"
-        | "value"
-        | "move"
-        | "deleteValue"
-        | "delete";
+      kind: "usage" | "edit" | "value" | "move" | "deleteValue" | "delete";
       secret: SecretDto;
     }
   | undefined;
@@ -293,23 +285,11 @@ function SecretsPage() {
                 },
                 {
                   id: "scope",
-                  header: t`Owner scope`,
+                  header: t`Scope`,
                   sortKey: "scope",
                   className: "w-1/5",
                   cell: (secret) => (
-                    <div>
-                      <ScopeLink
-                        compact
-                        scope={scopeById.get(secret.scopeId)}
-                      />
-                      <p className="text-xs text-muted-foreground">
-                        {secret.includeChildScopes ? (
-                          <Trans>Includes child scopes</Trans>
-                        ) : (
-                          <Trans>This scope only</Trans>
-                        )}
-                      </p>
-                    </div>
+                    <ScopeLink compact scope={scopeById.get(secret.scopeId)} />
                   ),
                 },
                 {
@@ -379,19 +359,6 @@ function SecretsPage() {
         )}
       </div>
 
-      {dialog?.kind === "eligibility" ? (
-        <EligibilityDialog
-          key={dialog.secret.id}
-          secret={dialog.secret}
-          agents={agentList}
-          scopes={scopeList}
-          onClose={close}
-          onSaved={() => {
-            const key = dialog.secret.key;
-            setNotice(t`Saved grant eligibility for ${key}.`);
-          }}
-        />
-      ) : null}
       {dialog?.kind === "usage" ? (
         <SecretUsageDialog
           secret={dialog.secret}
@@ -405,8 +372,6 @@ function SecretsPage() {
         <SecretDialog
           agents={agentList}
           scopes={scopeList}
-          triggers={triggerList}
-          existingSecrets={all}
           defaultScopeId={scopeIds.length === 1 ? scopeIds[0] : undefined}
           onSaved={(key) => {
             setNotice(t`Saved the secret ${key}.`);
@@ -418,7 +383,6 @@ function SecretsPage() {
         <SecretDialog
           key={dialog.secret.id}
           secret={dialog.secret}
-          existingSecrets={all}
           agents={agentList}
           scopes={scopeList}
           onSaved={(key) => {
@@ -483,14 +447,7 @@ function SecretActions({
 }: {
   secret: SecretDto;
   onAction: (
-    kind:
-      | "usage"
-      | "eligibility"
-      | "edit"
-      | "value"
-      | "move"
-      | "deleteValue"
-      | "delete",
+    kind: "usage" | "edit" | "value" | "move" | "deleteValue" | "delete",
   ) => void;
 }) {
   const { t } = useLingui();
@@ -536,13 +493,6 @@ function SecretActions({
           }}
         >
           <Trans>Edit</Trans>
-        </DropdownMenuItem>
-        <DropdownMenuItem
-          onClick={() => {
-            onAction("eligibility");
-          }}
-        >
-          <Trans>Edit grant eligibility</Trans>
         </DropdownMenuItem>
         <DropdownMenuItem
           onClick={() => {

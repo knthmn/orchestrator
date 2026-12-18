@@ -35,7 +35,7 @@ import {
   type FakeOAuthProvider,
   startFakeOAuthProvider,
 } from "@/server/integrations/testFakeOAuthProvider";
-import { rootDefaultAgent, useTestDependencies } from "@/server/testUtils";
+import { seededAgent, useTestDependencies } from "@/server/testUtils";
 
 import { gmailPushUrl } from "./GmailInboundService";
 import { runGmailTool } from "./gmailTools";
@@ -127,12 +127,8 @@ describe("Gmail inbound", () => {
       .delete(integrationTable)
       .where(isNotNull(integrationTable.id));
     await database.delete(oauthAppTable).where(isNotNull(oauthAppTable.id));
-    await database
-      .update(scopeTable)
-      .set({ defaultAgentId: null })
-      .where(isNotNull(scopeTable.id));
     await database.delete(agentTable).where(isNotNull(agentTable.id));
-    await database.delete(scopeTable).where(isNotNull(scopeTable.parentId));
+    await database.delete(scopeTable).where(isNotNull(scopeTable.id));
     await database
       .delete(sessionTable)
       .where(eq(sessionTable.userId, person.id));
@@ -160,21 +156,11 @@ describe("Gmail inbound", () => {
   }
 
   async function link(appId: string, scopeId: string, account: FakeAccount) {
-    const revision = (
-      await cradle.integrations.previewAccess({
-        scopeId,
-        kind: "oauth",
-        includeDescendants: true,
-        commandGrants: [],
-      })
-    )._unsafeUnwrap().revision;
     const started = (
       await cradle.oauth.startLink(
         {
           appId,
           scopeId,
-          includeDescendants: true,
-          expectedAccessRevision: revision,
         },
         { id: person.session, userId: person.id },
         origin,
@@ -191,10 +177,12 @@ describe("Gmail inbound", () => {
   }
 
   async function team(name = "Mail team") {
-    await rootDefaultAgent(cradle);
-    const root = await cradle.scopes.root();
+    await seededAgent(cradle);
     const scope = (
-      await cradle.scopes.create({ name, parentId: root.id })
+      await cradle.scopes.create(
+        { name },
+        { kind: "person", id: "user-1", name: "Ann" },
+      )
     )._unsafeUnwrap();
     const lead = (
       await cradle.agents.create({
@@ -204,10 +192,6 @@ describe("Gmail inbound", () => {
         instructions: "",
       })
     )._unsafeUnwrap();
-    await cradle.database
-      .update(scopeTable)
-      .set({ defaultAgentId: lead.id })
-      .where(eq(scopeTable.id, scope.id));
     const worker = (
       await cradle.agents.create({
         name: `${name} worker`,
@@ -223,6 +207,12 @@ describe("Gmail inbound", () => {
     const { scope, lead, worker } = await team();
     const appId = await googleApp();
     const id = await link(appId, scope.id, kent);
+    (
+      await cradle.integrations.setFallbackAgent(id, lead.id, {
+        id: person.id,
+        name: person.name,
+      })
+    )._unsafeUnwrap();
     (await cradle.gmailInbound.enable(id, person.id))._unsafeUnwrap();
     const [app] = await cradle.database
       .select()
@@ -266,7 +256,7 @@ describe("Gmail inbound", () => {
     return row;
   }
 
-  it("watches the inbox and wakes the default agent once per message", async () => {
+  it("watches the inbox and wakes the fallback agent once per message", async () => {
     const { lead, id, token } = await connected();
     expect(gmail.watches).toEqual([
       {

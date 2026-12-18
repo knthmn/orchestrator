@@ -173,10 +173,7 @@ export function SkillPage({ skill }: { skill: SkillDto }) {
         </Fact>
       </Facts>
       <p className="text-sm text-muted-foreground">
-        <Trans>
-          Visible to agents in this scope and below. Agents in this scope and
-          managers of this scope can edit the skill.
-        </Trans>
+        <Trans>Visible to agents of this scope, who can also edit it.</Trans>
       </p>
       {scopes.isError ? (
         <ErrorState
@@ -266,7 +263,7 @@ export function SkillPage({ skill }: { skill: SkillDto }) {
             <AlertDialogDescription>
               <Trans>
                 The skill and all its files are removed for every agent of
-                {scopeName} and the scopes below it. This cannot be undone.
+                {scopeName}. This cannot be undone.
               </Trans>
             </AlertDialogDescription>
           </AlertDialogHeader>
