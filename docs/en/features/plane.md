@@ -12,7 +12,7 @@ The `plane` kind reads and writes Plane work items and comments through API v1, 
 
 1. In Plane, add a dedicated member for agents to the workspace and the projects they work in. Agent actions appear as this member.
 2. Signed in as that member, create a personal access token in Profile settings > Personal access tokens.
-3. In Settings > Integrations, create a Plane connection in the scope that needs it. Enter the token, and under **Workspace** the instance URL (such as `https://plane.example.com`, or `https://api.plane.so` for Plane Cloud) and the workspace slug (such as `acme` in `/acme/projects`).
+3. In Settings > Integrations, create a Plane connection and grant it under Access to the scopes or agents that need it. Enter the token, and under **Workspace** the instance URL (such as `https://plane.example.com`, or `https://api.plane.so` for Plane Cloud) and the workspace slug (such as `acme` in `/acme/projects`).
 4. Saving checks the token with `GET /api/v1/users/me/` and the workspace with its project list, and refuses a wrong token, an unknown workspace or an instance that does not answer.
 5. As a workspace admin, create a webhook in Workspace settings > Webhooks with the integration's webhook address, and enable work item and work item comment events. Copy its secret key into the connection's signing secret.
 6. Under People, add the Plane user ID of each person, so their comments wake agents.

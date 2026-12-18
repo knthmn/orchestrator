@@ -6,7 +6,7 @@ order: 7
 
 # Raw secrets
 
-Settings > Raw secrets (`/settings/secrets`) stores values granted to agents or triggers, such as a package registry token. Configure GitHub and Notion connections under [Integrations](integrations.md) instead. Raw-secret management tools cannot list, read or grant connection credentials.
+Settings > Raw secrets (`/settings/secrets`) stores values granted to agents or triggers, such as a package registry token. Configure GitHub and Notion connections under [Integrations](integrations.md) instead. Raw-secret tools cannot read connection credentials; connections have their own [grants](integrations.md#access).
 
 ## Secrets and access
 

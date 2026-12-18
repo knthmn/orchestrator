@@ -24,9 +24,11 @@ The tools work in every scope, the administrator's own included:
 - `set_manages_scope` gives or takes Manages scope for an active agent, in the scope it belongs to, the administrator itself included.
 - `get_scope_policy` reads a scope's instructions and trust policy.
 - `set_scope_instructions` and `set_trust_policy` replace them.
-- `list_all_grants`, `grant_secret` and `revoke_secret` list, grant and revoke [raw secrets](secrets.md) for any agent or scope, itself included.
+- `list_all_grants`, `grant_secret` and `revoke_secret` list, grant and revoke [raw secrets](secrets.md) for any agent or scope, itself included. `list_all_grants` also lists every connection with its grants.
+- `grant_connection` and `revoke_connection` grant and revoke [connections](integrations.md#access) for any agent or scope, at the native tools or commands level, itself included, OAuth account connections too.
+- `get_integration_settings` and `set_integration_settings` read and change the agent-editable [settings](integrations.md#integration-settings-for-administrators) of any connection.
 
-Each change appears in the scope's [History](scopes.md), or the secret's History, with the administrator as the actor.
+Each change appears in the scope's [History](scopes.md), or the secret's or connection's History, with the administrator as the actor.
 
 ## Limits
 
@@ -36,6 +38,6 @@ Each change appears in the scope's [History](scopes.md), or the secret's History
 
 ## Risks
 
-- **Granting itself:** an administrator can grant any secret to itself and use it in commands. Treat the capability as access to every raw secret.
+- **Granting itself:** an administrator can grant any secret or connection to itself and use it in commands. Treat the capability as access to every raw secret and connection credential.
 - **Indirect influence:** a trust policy such as "follow requests from the administrator" makes a scope's agents act for it, with secrets, connections and repositories it does not hold. The system cannot prevent this. Trust an administrator as much as the most privileged scope, and grant it to few agents.
 - **Steering the administrator:** the manager of its scope can still point the scope's triggers at it, and agents of its scope can change skills it loads. Keep an administrator in a scope of its own, without other agents, connections or secret grants to the scope.

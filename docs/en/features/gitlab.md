@@ -19,7 +19,7 @@ Posts appear as the token's account. Project and group access tokens act as a bo
 
 ## Running glab and git
 
-`gitlab_glab` and `gitlab_git` run the corresponding client in the [agent machine](machines.md). Install `glab` 1.126.0 or later at `/usr/bin/glab`, and Git at `/usr/bin/git`. One [command grant](integrations.md#native-and-command-access) authorizes both tools and their full command lines, including writes, on every project the token reaches.
+`gitlab_glab` and `gitlab_git` run the corresponding client in the [agent machine](machines.md). Install `glab` 1.126.0 or later at `/usr/bin/glab`, and Git at `/usr/bin/git`. One [grant at the commands level](integrations.md#access) authorizes both tools and their full command lines, including writes, on every project the token reaches.
 
 [Choose the connection](integrations.md#choosing-a-connection) as for any command tool. To execute, pass `args` as literal strings without the executable name.
 
@@ -33,7 +33,7 @@ Both tools have a 60-second process timeout; a write may have reached GitLab whe
 - The handler checks `webhook-signature` (Standard Webhooks HMAC over `webhook-id`, `webhook-timestamp` and the body). It answers 401 for a missing or wrong signature, a missing signing secret, or a timestamp more than five minutes off.
 - A repeated `webhook-id` is answered 200 and wakes nobody. The handler remembers the last 500 IDs. Deliveries to one connection run one at a time, so in a burst later deliveries wait for earlier ones; GitLab.com waits 10 seconds for an answer.
 - **Mapped events:** merge requests opened, reopened, closed and merged; approvals and unapprovals; submitted reviews (reviewed or changes requested, GitLab 19.3 and later); merge request comments, replies and diff comments. Other updates, system notes and issue comments are dropped.
-- **Object reference:** `<project ID>!<IID>`, such as `123!4`. Equal IIDs in different projects are different objects. The `parentRef` is the project ID. An event wakes the owner of the merge request, else the owner of the project, else the fallback agent, as described in [Integrations](integrations.md).
+- **Object reference:** `<project ID>!<IID>`, such as `123!4`. Equal IIDs in different projects are different objects. The `parentRef` is the project ID. An event wakes the owner of the merge request, else the owner of the project, else the event agent, as described in [Integrations](integrations.md).
 - **Sender:** the external user ID is the numeric GitLab user ID, with the username as handle. Link it under People.
 - **Own account:** the handler reads the token's account once per token and keeps it in the integration state. Events from that account are dropped. `@username` in a text makes the event a mention.
 
