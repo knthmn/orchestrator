@@ -16,6 +16,14 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 type Named = { id: string; name: string };
 
+export function matchesConnection(connection: Named, requested: string) {
+  const wanted = requested.trim().toLowerCase();
+  if (wanted === "") return false;
+  return UUID.test(wanted)
+    ? connection.id.toLowerCase() === wanted
+    : connection.name.toLowerCase() === wanted;
+}
+
 export function connectionList(connections: Named[]): string {
   return connections
     .map((connection) => `${connection.name} (${connection.id})`)

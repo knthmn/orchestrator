@@ -284,6 +284,8 @@ describe("IntegrationDialog", () => {
       />,
       queryClient,
     );
+    expect(screen.getByLabelText("Connection name")).toHaveValue("GitHub");
+    await user.clear(screen.getByLabelText("Connection name"));
     await user.type(
       screen.getByLabelText("Connection name"),
       "Release engineering",
@@ -323,11 +325,32 @@ describe("IntegrationDialog", () => {
     expect(variables).not.toHaveProperty("credentialValue");
     expect(variables).not.toHaveProperty("signingSecretValue");
   });
+  it("prefills a free connection name in the chosen scope", async () => {
+    fake.client.integrations.list.mockResolvedValue({
+      integrations: [
+        { scopeId: TEAM_ID, kind: "github", name: "GitHub" },
+        { scopeId: TEAM_ID, kind: "github", name: "github 2" },
+        { scopeId: ROOT_ID, kind: "github", name: "GitHub 3" },
+      ],
+    });
+    renderWithProviders(
+      <IntegrationDialog
+        kinds={kinds}
+        scopes={scopes}
+        defaultScopeId={TEAM_ID}
+        onSaved={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+    await waitFor(() => {
+      expect(screen.getByLabelText("Connection name")).toHaveValue("GitHub 3");
+    });
+  });
   it("saves a PAT, reports duplicate connections, and discards credential drafts when switching services", async () => {
     const user = userEvent.setup();
     fake.client.integrations.create
       .mockRejectedValueOnce(
-        new ORPCError("INTEGRATION_EXISTS", { defined: true, status: 409 }),
+        new ORPCError("NAME_TAKEN", { defined: true, status: 409 }),
       )
       .mockResolvedValue(undefined);
     renderWithProviders(
@@ -338,6 +361,7 @@ describe("IntegrationDialog", () => {
         onClose={vi.fn()}
       />,
     );
+    await user.clear(screen.getByLabelText("Connection name"));
     await user.type(screen.getByLabelText("Connection name"), "Mirror");
     await chooseOption(
       user,
@@ -356,8 +380,13 @@ describe("IntegrationDialog", () => {
     const create = screen.getByRole("button", { name: "Create integration" });
     await user.click(create);
     expect(
-      await screen.findByText("This scope already has a GitHub integration."),
+      await screen.findByText(
+        "General already has a GitHub connection with this name.",
+      ),
     ).toBeVisible();
+    await waitFor(() => {
+      expect(screen.getByLabelText("Connection name")).toHaveFocus();
+    });
     expect(fake.client.integrations.create.mock.calls[0]?.[0]).toMatchObject({
       authMode: "token",
       credentialValue: "sample-pat",

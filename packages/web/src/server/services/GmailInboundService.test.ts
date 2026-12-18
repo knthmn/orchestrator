@@ -609,6 +609,35 @@ describe("Gmail inbound", () => {
     });
   });
 
+  it("claims Gmail references only through the connection they name", async () => {
+    const { id, lead, worker, appId, scope } = await connected();
+    const other = await link(appId, scope.id, {
+      sub: "ann-1",
+      email: "ann@example.test",
+    });
+    const ref = `gmail:${other}/thread/t-choice`;
+    await cradle.database
+      .update(integrationTable)
+      .set({ name: id })
+      .where(eq(integrationTable.id, other));
+    expect(
+      (
+        await cradle.integrations.claim(lead, "gmail", ref, id)
+      )._unsafeUnwrapErr(),
+    ).toMatchObject({ type: "CONNECTION_CHOICE" });
+    (
+      await cradle.integrations.claim(lead, "gmail", ref, other)
+    )._unsafeUnwrap();
+    expect(
+      (
+        await cradle.integrations.handOver(lead, "gmail", ref, worker, id)
+      )._unsafeUnwrapErr(),
+    ).toMatchObject({ type: "CONNECTION_CHOICE" });
+    expect(await cradle.integrations.owner(other, ref)).toMatchObject({
+      agentId: lead.id,
+    });
+  });
+
   it("does not report ownership another active agent holds", async () => {
     const { id, lead, worker } = await connected();
     const ref = `gmail:${id}/thread/thread-sent-1`;

@@ -60,19 +60,21 @@ export function ScopeResources({
       item.account === null &&
       (item.credential === null || !item.credential.valueSet),
   ).length;
-  const serviceCounts = new Map<string, number>();
+  const serviceCounts = new Map<string, { label: string; count: number }>();
   for (const item of used) {
-    const service =
+    const [key, label] =
       item.account === null
-        ? item.kindName
+        ? [`kind:${item.kind}`, item.kindName]
         : item.account.provider === "google"
-          ? t`Google account`
-          : item.account.appName;
-    serviceCounts.set(service, (serviceCounts.get(service) ?? 0) + 1);
+          ? ["oauth:google", t`Google account`]
+          : [`oauth-app:${item.account.appId}`, item.account.appName];
+    const entry = serviceCounts.get(key) ?? { label, count: 0 };
+    entry.count += 1;
+    serviceCounts.set(key, entry);
   }
-  const integrationNames = [...serviceCounts]
-    .map(([service, count]) =>
-      count === 1 ? service : `${service} (${String(count)})`,
+  const integrationNames = [...serviceCounts.values()]
+    .map(({ label, count }) =>
+      count === 1 ? label : `${label} (${String(count)})`,
     )
     .join(", ");
   const queries = [secrets, skills, triggers, integrations];

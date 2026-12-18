@@ -113,13 +113,12 @@ describe("GitHub command tools on the agent desk", () => {
         return result;
       };
       for (const client of ["github_git", "github_gh"]) {
-        expect(JSON.parse(await ask(client, {}))).toMatchObject({
-          connectionId: connection.id,
-          commandAccess: true,
-        });
+        expect(JSON.parse(await ask(client, {}))).toMatchObject([
+          { id: connection.id, commandAccess: true },
+        ]);
       }
       const inputs = {
-        connectionId: connection.id,
+        connection: connection.id,
         repository: "example/offline",
         cwd,
       };

@@ -11,7 +11,13 @@ export const CONFIG_ROWS_MAX = 50;
 const Field = z.string().trim().min(1).max(INTEGRATION_FIELD_MAX_LENGTH);
 
 export function freeConnectionName(taken: Iterable<string>, base: string) {
-  const lower = new Set([...taken].map((name) => name.toLowerCase()));
+  return freeLowerName(
+    new Set([...taken].map((name) => name.toLowerCase())),
+    base,
+  );
+}
+
+export function freeLowerName(lower: ReadonlySet<string>, base: string) {
   const fit = (suffix: string) =>
     base.slice(0, INTEGRATION_FIELD_MAX_LENGTH - suffix.length).trimEnd() +
     suffix;

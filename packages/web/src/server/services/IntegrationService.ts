@@ -107,6 +107,7 @@ import {
   chooseConnection,
   type ConnectionMode,
   freeConnectionName,
+  matchesConnection,
 } from "./connectionChoice";
 import { managesLocal } from "./scopeAuthority";
 
@@ -1250,12 +1251,7 @@ export class IntegrationService {
       const found = await this.#gmailConnection(agent, objectRef);
       if (found === undefined)
         return err({ type: "NO_INTEGRATION", data: { kind } });
-      const wanted = connection?.trim().toLowerCase();
-      if (
-        wanted !== undefined &&
-        wanted !== found.id.toLowerCase() &&
-        wanted !== found.name.toLowerCase()
-      )
+      if (connection !== undefined && !matchesConnection(found, connection))
         return err({
           type: "CONNECTION_CHOICE",
           data: {

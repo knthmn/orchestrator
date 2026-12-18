@@ -3,7 +3,7 @@ import { isDefinedError } from "@orpc/client";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { AlertTriangleIcon } from "lucide-react";
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 
 import { Fact, Facts } from "@/components/page/Facts";
 import { ConfirmDialog, FormDialog } from "@/components/page/FormDialog";
@@ -307,6 +307,7 @@ function RenameDialog({
   const { t } = useLingui();
   const queryClient = useQueryClient();
   const [name, setName] = useState(integration.name);
+  const nameInput = useRef<HTMLInputElement>(null);
   const save = useMutation(
     orpc.integrations.update.mutationOptions({
       onSuccess: async () => {
@@ -334,13 +335,22 @@ function RenameDialog({
       }
       onClose={onClose}
       onSubmit={() => {
-        save.mutate({ integrationId: integration.id, name: name.trim() });
+        save.mutate(
+          { integrationId: integration.id, name: name.trim() },
+          {
+            onError: (error) => {
+              if (isDefinedError(error) && error.code === "NAME_TAKEN")
+                requestAnimationFrame(() => nameInput.current?.focus());
+            },
+          },
+        );
       }}
     >
       <TextField
         required
         maxLength={200}
         label={t`Connection name`}
+        ref={nameInput}
         value={name}
         error={
           nameTaken
