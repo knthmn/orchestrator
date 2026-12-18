@@ -1274,7 +1274,7 @@ describe("TriggerService", () => {
       )._unsafeUnwrap();
       await secrets.setValue(token.id, "token-secret-value");
       await grantToScope(token.id, web.id);
-      const created = (
+      (
         await triggers.create(
           input({
             scopeId: web.id,
