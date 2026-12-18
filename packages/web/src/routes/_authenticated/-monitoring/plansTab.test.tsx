@@ -74,6 +74,10 @@ describe("Plans tab", () => {
                 used: 0.9,
                 at: now - 60_000,
                 earlier: null,
+                readings: [
+                  { at: now - 3 * DAY, used: 0.4 },
+                  { at: now - 60_000, used: 0.9 },
+                ],
               },
               past: weeks([1, 0.6, 1, 0.8], [0, 2]),
             },
@@ -86,6 +90,7 @@ describe("Plans tab", () => {
                 used: 0.2,
                 at: now - 60_000,
                 earlier: null,
+                readings: [{ at: now - 60_000, used: 0.2 }],
               },
               past: [],
             },
@@ -103,7 +108,11 @@ describe("Plans tab", () => {
       "Overused, weekly limits ran out in 2 of the last 4 weeks",
     );
     const [, weekly, short] = within(group).getAllByRole("row");
-    expect(weekly).toHaveTextContent("Runs out in about");
+    expect(
+      within(weekly as HTMLElement).getByRole("figure", {
+        name: /^Weekly: 90% used, 71% of the window passed, runs out in/,
+      }),
+    ).toBeVisible();
     expect(
       within(weekly as HTMLElement).getByRole("figure", {
         name: "Weekly past windows: typical 90%, highest 100%, 2 of 4 ran out",
@@ -114,8 +123,12 @@ describe("Plans tab", () => {
         name: /used, ran out/,
       }),
     ).toHaveLength(2);
-    expect(short).toHaveTextContent("Resets in");
-    expect(short).not.toHaveTextContent("On pace");
+    expect(
+      within(short as HTMLElement).getByRole("figure", {
+        name: "5-hour: 20% used, 10% of the window passed",
+      }),
+    ).toBeVisible();
+    expect(short).not.toHaveTextContent("on pace");
     expect(short).toHaveTextContent("No past windows yet");
   });
 

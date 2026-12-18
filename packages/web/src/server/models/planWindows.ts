@@ -119,6 +119,11 @@ export function planWindow(
               earlier === undefined
                 ? null
                 : { at: earlier.at, used: earlier.used },
+            readings: [
+              ...new Map(
+                live.readings.map((r) => [r.at, { at: r.at, used: r.used }]),
+              ).values(),
+            ].sort((a, b) => a.at - b.at),
           },
     past,
   };

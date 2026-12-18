@@ -44,6 +44,10 @@ describe("plan windows", () => {
       used: 0.3,
       at: 11.2 * HOUR,
       earlier: { at: 10.1 * HOUR, used: 0.1 },
+      readings: [
+        { at: 10.1 * HOUR, used: 0.1 },
+        { at: 11.2 * HOUR, used: 0.3 },
+      ],
     });
   });
 

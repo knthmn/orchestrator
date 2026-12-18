@@ -2,25 +2,13 @@ import type { I18n } from "@lingui/core";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { Link } from "@tanstack/react-router";
 import { cn } from "cn";
-import { ChevronRightIcon } from "lucide-react";
-import { lazy, Suspense, useId, useState } from "react";
 
-import { planForecast } from "@/components/monitoring/planForecast";
-import {
-  PlanNowBar,
-  PlanStatus,
-  useMinuteNow,
-} from "@/components/monitoring/PlanQuota";
 import { useQuotaWindowLabel } from "@/components/monitoring/quotaWindowLabel";
-import { SkeletonRows } from "@/components/page/ListStates";
-import { Button } from "@/components/ui/button";
 import { RelativeTime } from "@/components/ui/relative-time";
-import type { ModelConnectionId } from "@/definitions/modelConnection.defn";
 import type {
   ConnectionQuotaDto,
   QuotaWindowDto,
 } from "@/definitions/modelQuota.defn";
-const QuotaHistory = lazy(() => import("./QuotaHistory"));
 
 export function ConnectionQuota({ quota }: { quota: ConnectionQuotaDto }) {
   const { t, i18n } = useLingui();
@@ -37,9 +25,6 @@ export function ConnectionQuota({ quota }: { quota: ConnectionQuotaDto }) {
             <WindowRow
               key={`${window.id}:${quota.generation ?? null}`}
               window={window}
-              connectionId={quota.connectionId}
-              generation={quota.generation ?? null}
-              observedAt={quota.observedAt}
             />
           ))}
           {quota.extraUsage === null ? null : (
@@ -86,19 +71,7 @@ export function ConnectionQuota({ quota }: { quota: ConnectionQuotaDto }) {
   );
 }
 
-function WindowRow({
-  window,
-  connectionId,
-  generation,
-  observedAt,
-}: {
-  window: QuotaWindowDto;
-  connectionId: ModelConnectionId;
-  generation: string | null;
-  observedAt: string | null;
-}) {
-  const [open, setOpen] = useState(false);
-  const panelId = useId();
+function WindowRow({ window }: { window: QuotaWindowDto }) {
   const { t, i18n } = useLingui();
   const label = useQuotaWindowLabel()(window.id, window.durationMs);
   const used = window.used;
@@ -111,41 +84,48 @@ function WindowRow({
           style: "percent",
           maximumFractionDigits: 0,
         }).format(used);
-  const reset = window.resetsAt === null ? null : Date.parse(window.resetsAt);
-  const now = useMinuteNow();
-  const forecast = planForecast(
-    used === null || reset === null || window.durationMs === null
-      ? null
-      : {
-          start: reset - window.durationMs,
-          reset,
-          used,
-          at: Math.min(now, observedAt === null ? now : Date.parse(observedAt)),
-        },
-    now,
-  );
+  const resets =
+    window.resetsAt === null ? null : (
+      <span>
+        <Trans>
+          Resets <RelativeTime date={new Date(window.resetsAt)} />
+        </Trans>
+      </span>
+    );
   return (
-    <li className="grid grid-cols-[1fr_auto] items-center gap-x-3 gap-y-1 @xl:grid-cols-[7.5rem_minmax(3rem,1fr)_3rem_15rem]">
-      <Button
-        type="button"
-        variant="ghost"
-        size="sm"
-        className="-ms-1 h-auto min-h-8 max-w-full justify-self-start px-1 text-start whitespace-normal"
-        aria-expanded={open}
-        aria-controls={panelId}
-        aria-label={open ? t`Hide ${label} history` : t`Show ${label} history`}
-        onClick={() => {
-          setOpen((v) => !v);
-        }}
+    <li className="grid grid-cols-[1fr_auto] items-center gap-x-3 gap-y-1 @xl:grid-cols-[7.5rem_minmax(3rem,1fr)_3rem_9rem]">
+      <span className="text-muted-foreground">{label}</span>
+      <span
+        role={used === null ? undefined : "meter"}
+        aria-hidden={used === null || undefined}
+        aria-label={used === null ? undefined : t`${label} quota used`}
+        aria-valuemin={used === null ? undefined : 0}
+        aria-valuemax={used === null ? undefined : 100}
+        aria-valuenow={
+          used === null ? undefined : Math.round(Math.min(1, used) * 100)
+        }
+        aria-valuetext={
+          used === null
+            ? undefined
+            : full
+              ? t`${percent} used, limit reached`
+              : near
+                ? t`${percent} used, near the limit`
+                : t`${percent} used`
+        }
+        className="relative order-3 col-span-2 block h-3 @xl:order-none @xl:col-span-1"
       >
-        <ChevronRightIcon
-          aria-hidden
-          className={open ? "rotate-90" : undefined}
-        />
-        {label}
-      </Button>
-      <span className="order-3 col-span-2 @xl:order-none @xl:col-span-1">
-        <PlanNowBar forecast={forecast} label={label} />
+        <span className="absolute inset-x-0 top-1/2 block h-1.5 -translate-y-1/2 overflow-hidden rounded-full bg-muted">
+          <span
+            className={cn(
+              "block h-full rounded-full",
+              full ? "bg-failed" : near ? "bg-attention" : "bg-foreground/60",
+            )}
+            style={{
+              width: `${String(Math.round(Math.min(1, used ?? 0) * 100))}%`,
+            }}
+          />
+        </span>
       </span>
       <span
         className={cn(
@@ -174,38 +154,15 @@ function WindowRow({
             <Trans>near the limit</Trans>
           </span>
         ) : null}
-      </span>
-      <span className="order-4 col-span-2 text-xs @xl:order-none @xl:col-span-1">
-        {used === null ? null : (
-          <PlanStatus forecast={forecast} reset={reset} />
+        {resets === null ? null : (
+          <span className="block text-xs text-muted-foreground @xl:hidden">
+            {resets}
+          </span>
         )}
       </span>
-      <div
-        id={panelId}
-        hidden={!open}
-        className="order-last col-span-full min-w-0 pb-3"
-      >
-        {open ? (
-          <Suspense
-            fallback={
-              <SkeletonRows
-                rows={1}
-                variant="compact"
-                label={t`Loading quota history…`}
-              />
-            }
-          >
-            <QuotaHistory
-              input={{
-                connectionId,
-                generation,
-                window: window.id,
-                reset: window.resetsAt,
-              }}
-            />
-          </Suspense>
-        ) : null}
-      </div>
+      <span className="hidden text-xs text-muted-foreground @xl:block">
+        {resets}
+      </span>
     </li>
   );
 }

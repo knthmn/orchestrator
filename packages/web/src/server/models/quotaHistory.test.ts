@@ -3,7 +3,7 @@ import { describe, it, expect } from "vite-plus/test";
 
 import { useTestDependencies } from "@/server/testUtils";
 
-import { recordQuota, readQuotaHistory } from "./quotaHistory";
+import { recordQuota } from "./quotaHistory";
 
 const now = Date.now();
 const start = now - 149_123;
@@ -18,60 +18,55 @@ const rolling: QuotaWindow = {
 
 describe("quota history", () => {
   const { getContainer } = useTestDependencies();
-  it("separates cycles in one bucket, accounts, windows and connections, without bridging missing buckets", async () => {
+  const read = async (connection: string, window: string) =>
+    (
+      await getContainer()
+        .resolve("metrics")
+        .read(
+          {
+            metric: "quota_used",
+            labelFilters: { connection, window },
+            aggregation: "last",
+            groupBy: "total",
+            from: start - 400_000,
+            to: now,
+            stepSeconds: 10,
+          },
+          now,
+        )
+    )._unsafeUnwrap().groups[0]?.points ?? [];
+
+  it("records each observation once per window with its account and reset", async () => {
     const metrics = getContainer().resolve("metrics");
     const id = "conn-history00000";
-    const write = (
-      at: number,
-      used: number,
-      account = id,
-      connection = id,
-      w = rolling,
-    ) => {
+    const write = (at: number, used: number, account = id, w = rolling) => {
       const observation: QuotaObservation = {
         source: "headers",
         observedAt: at,
         windows: [{ ...w, used, observedAt: at }],
       };
-      recordQuota(metrics, connection, account, observation);
-      recordQuota(metrics, connection, account, observation);
+      recordQuota(metrics, id, account, observation);
+      recordQuota(metrics, id, account, observation);
     };
-    write(start - 1, 0.98);
     write(start + 1, 0);
-    write(start + 1, 0);
-    write(start + 60_000, 0.88, id + ":retired");
+    write(start + 60_000, 0.88, `${id}:retired`);
     write(start + 120_000, 0.34);
-    write(start + 122_000, 0.9, id, id, { ...rolling, id: "7d" });
-    write(start + 123_000, 0.7, "other", "other");
-    const result = await readQuotaHistory(metrics, id, rolling, id, now);
-    expect(result).toMatchObject({ known: true, start, end: rolling.resetsAt });
-    expect(result.points.filter((p) => p.used !== null)).toEqual([
-      { at: start + 1, used: 0 },
-      { at: start + 120_000, used: 34 },
+    write(start + 122_000, 0.9, id, { ...rolling, id: "7d" });
+    const points = (await read(id, "5h")).filter((p) => p.value !== null);
+    expect(points.reduce((n, p) => n + p.sampleCount, 0)).toBe(3);
+    expect(
+      points.map((p) => [p.value, p.lastSourceKey?.split("|", 2)]),
+    ).toEqual([
+      [0, [`quota:${id}`, String(rolling.resetsAt)]],
+      [0.88, [`quota:${id}:retired`, String(rolling.resetsAt)]],
+      [0.34, [`quota:${id}`, String(rolling.resetsAt)]],
     ]);
-    expect(
-      result.points.some(
-        (p) => p.at > start + 1 && p.at < start + 120_000 && p.used === null,
-      ),
-    ).toBe(true);
-    const counts = (
-      await metrics.read(
-        {
-          metric: "quota_used",
-          labelFilters: { connection: id, window: "5h" },
-          aggregation: "last",
-          groupBy: "total",
-          from: start - 20_000,
-          to: now,
-        },
-        now,
-      )
-    )._unsafeUnwrap();
-    expect(
-      counts.groups[0]?.points.reduce((n, p) => n + p.sampleCount, 0),
-    ).toBe(5);
+    expect((await read(id, "7d")).filter((p) => p.value !== null)).toHaveLength(
+      1,
+    );
   });
-  it("keeps an observed zero with unknown bounds, skips missing usage, and clips a known expired reset", async () => {
+
+  it("records an unknown reset as 0, keeps a reset after the observation, and skips missing usage", async () => {
     const metrics = getContainer().resolve("metrics");
     const connection = "conn-unknown00000";
     const at = now - 60_000;
@@ -96,36 +91,14 @@ describe("quota history", () => {
         { ...w, observedAt: at - 300000, used: 0.93, resetsAt: at - 30000 },
       ],
     });
-    const result = await readQuotaHistory(
-      metrics,
-      connection,
-      w,
-      connection,
-      now,
+    const points = (await read(connection, "custom")).filter(
+      (p) => p.value !== null,
     );
-    expect(result).toMatchObject({
-      known: false,
-      start: now - 86_400_000,
-      end: now,
-    });
-    expect(result.points.filter((p) => p.used !== null)).toEqual([
-      { at, used: 0 },
+    expect(
+      points.map((p) => [p.value, p.lastSourceKey?.split("|", 2)[1]]),
+    ).toEqual([
+      [0.93, String(at - 30000)],
+      [0, "0"],
     ]);
-    const invalid = await readQuotaHistory(
-      metrics,
-      connection,
-      { ...w, resetsAt: 1e20, durationMs: 12345.5 },
-      connection,
-      now,
-    );
-    expect(invalid).toEqual(result);
-    const reset = await readQuotaHistory(
-      metrics,
-      connection,
-      { ...w, resetsAt: at + 1000 },
-      connection,
-      now,
-    );
-    expect(reset.points.filter((p) => p.used !== null)).toEqual([]);
   });
 });

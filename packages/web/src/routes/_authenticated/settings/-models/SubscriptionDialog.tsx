@@ -334,11 +334,6 @@ export function SubscriptionDialog({
                   ),
                 },
             );
-            queryClient.removeQueries({
-              queryKey: orpc.modelConnections.quotaHistory.key({
-                input: { connectionId: event.id },
-              }),
-            });
           }
           await Promise.all([
             refreshList(),

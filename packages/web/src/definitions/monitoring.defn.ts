@@ -117,6 +117,7 @@ export const PlanWindowDto = z.object({
       used: z.number(),
       at: z.number(),
       earlier: z.object({ at: z.number(), used: z.number() }).nullable(),
+      readings: z.array(z.object({ at: z.number(), used: z.number() })),
     })
     .nullable(),
   past: z.array(

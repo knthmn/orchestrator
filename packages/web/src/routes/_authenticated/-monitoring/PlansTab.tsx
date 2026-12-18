@@ -9,12 +9,7 @@ import {
   planForecast,
   planVerdict,
 } from "@/components/monitoring/planForecast";
-import {
-  PlanFaster,
-  PlanNowBar,
-  PlanStatus,
-  usePercent,
-} from "@/components/monitoring/PlanQuota";
+import { PlanFaster, usePercent } from "@/components/monitoring/PlanQuota";
 import { useQuotaWindowLabel } from "@/components/monitoring/quotaWindowLabel";
 import {
   EmptyState,
@@ -39,7 +34,7 @@ import { orpc } from "@/lib/orpc";
 
 const SHORT_PAST_MS = PLAN_SHORT_PAST_DAYS * 86_400_000;
 const COLUMNS =
-  "@4xl:grid-cols-[6.5rem_minmax(7rem,1fr)_2.5rem_19rem_minmax(14rem,1.6fr)]";
+  "@4xl:grid-cols-[6.5rem_2.5rem_minmax(14rem,1fr)_minmax(14rem,1fr)]";
 
 export function PlansTab() {
   const { t } = useLingui();
@@ -83,14 +78,11 @@ export function PlansTab() {
           <span role="columnheader">
             <Trans>Window</Trans>
           </span>
-          <span role="columnheader">
-            <Trans>Now</Trans>
-          </span>
           <span role="columnheader" className="text-right">
             <Trans>Used</Trans>
           </span>
           <span role="columnheader">
-            <Trans>Forecast</Trans>
+            <Trans>Current window</Trans>
           </span>
           <span role="columnheader" className="inline-flex items-center gap-1">
             <Trans>Past windows</Trans>
@@ -143,55 +135,223 @@ function PlanRows({ plan, now }: { plan: PlanDto; now: number }) {
           </span>
         )}
       </div>
-      {plan.windows.map((window) => {
-        const name = label(window.id, window.durationMs);
-        const forecast = planForecast(window.current, now);
-        return (
-          <div
-            key={window.id}
-            role="row"
-            className={cn(
-              "grid grid-cols-[1fr_auto] items-center gap-x-4 gap-y-1 py-1.5 @4xl:py-1",
-              COLUMNS,
-            )}
-          >
-            <span role="cell" className="text-muted-foreground">
-              {name}
-            </span>
-            <span
-              role="cell"
-              className="order-3 col-span-2 @4xl:order-none @4xl:col-span-1"
-            >
-              <PlanNowBar forecast={forecast} label={name} />
-            </span>
-            <span role="cell" className="text-right tabular-nums">
-              {window.current === null ? "–" : percent(window.current.used)}
-            </span>
-            <span
-              role="cell"
-              className="order-4 col-span-2 flex flex-wrap items-center gap-x-2 @4xl:order-none @4xl:col-span-1"
-            >
-              <PlanStatus
-                forecast={forecast}
-                reset={window.current?.reset ?? null}
-              />
-              <PlanFaster forecast={forecast} />
-            </span>
-            <span
-              role="cell"
-              className="order-5 col-span-2 @4xl:order-none @4xl:col-span-1"
-            >
-              <PastWindows window={window} name={name} now={now} />
-            </span>
-          </div>
-        );
-      })}
+      {plan.windows.map((window) => (
+        <WindowRow
+          key={window.id}
+          window={window}
+          name={label(window.id, window.durationMs)}
+          now={now}
+        />
+      ))}
+    </div>
+  );
+}
+
+function WindowRow({
+  window,
+  name,
+  now,
+}: {
+  window: PlanWindowDto;
+  name: string;
+  now: number;
+}) {
+  const percent = usePercent();
+  return (
+    <div
+      role="row"
+      className={cn(
+        "grid grid-cols-[1fr_auto] items-center gap-x-4 gap-y-1 py-1.5 @4xl:py-1",
+        COLUMNS,
+      )}
+    >
+      <span role="cell" className="text-muted-foreground">
+        {name}
+      </span>
+      <span role="cell" className="text-right tabular-nums">
+        {window.current === null ? "–" : percent(window.current.used)}
+      </span>
+      <span
+        role="cell"
+        className="order-3 col-span-2 @4xl:order-none @4xl:col-span-1"
+      >
+        <CurrentWindow window={window} name={name} now={now} />
+      </span>
+      <span
+        role="cell"
+        className="order-4 col-span-2 @4xl:order-none @4xl:col-span-1"
+      >
+        <PastWindows window={window} name={name} now={now} />
+      </span>
     </div>
   );
 }
 
 const HEIGHT = 40;
 const LABEL_GAP = 12;
+
+function CurrentWindow({
+  window,
+  name,
+  now,
+}: {
+  window: PlanWindowDto;
+  name: string;
+  now: number;
+}) {
+  const { t, i18n } = useLingui();
+  const percent = usePercent();
+  const current = window.current;
+  const forecast = planForecast(current, now);
+  if (current === null || forecast.state === "idle")
+    return (
+      <span className="text-xs text-muted-foreground">
+        <Trans>Starts with the next call</Trans>
+      </span>
+    );
+  const weekly = isWeeklyWindow(window.durationMs);
+  const span = current.reset - current.start;
+  const x = (at: number) => ((at - current.start) / span) * 100;
+  const yPct = (used: number) => (1 - Math.min(1, used)) * 100;
+  const path = current.readings
+    .map((r, i) =>
+      i === 0
+        ? `M${String(x(r.at))},${String(yPct(r.used))}`
+        : `H${String(x(r.at))}V${String(yPct(r.used))}`,
+    )
+    .join("");
+  const last = current.readings.at(-1);
+  const over = forecast.state === "runsOut" || forecast.state === "ranOut";
+  const out =
+    forecast.state === "runsOut"
+      ? Math.min(current.reset, now + forecast.runsOutIn)
+      : null;
+  const end =
+    last === undefined || forecast.state === "early"
+      ? null
+      : out !== null
+        ? { at: out, used: 1 }
+        : { at: current.reset, used: Math.min(1, forecast.projected) };
+  const short = (ms: number) => {
+    const [value, unit]: [number, "minute" | "hour" | "day"] =
+      ms < 3_600_000
+        ? [Math.max(5, Math.round(ms / 300_000) * 5), "minute"]
+        : ms < 2 * 86_400_000
+          ? [Math.round(ms / 3_600_000), "hour"]
+          : [Math.round(ms / 86_400_000), "day"];
+    return new Intl.NumberFormat(i18n.locale, {
+      style: "unit",
+      unit,
+      unitDisplay: "narrow",
+    }).format(value);
+  };
+  const left = forecast.state === "runsOut" ? short(forecast.runsOutIn) : "";
+  const lands = percent(Math.min(1, forecast.projected));
+  const label =
+    forecast.state === "ranOut"
+      ? t`ran out`
+      : forecast.state === "runsOut"
+        ? t`runs out in ${left}`
+        : forecast.state === "ok"
+          ? t`on pace ${lands}`
+          : null;
+  const labelY =
+    end === null
+      ? 0
+      : Math.max(5, Math.min(HEIGHT - 5, (yPct(end.used) / 100) * HEIGHT));
+  const stamp = new Intl.DateTimeFormat(
+    i18n.locale,
+    weekly
+      ? { month: "short", day: "numeric" }
+      : { hour: "numeric", minute: "2-digit" },
+  );
+  const usedText = percent(forecast.used);
+  const passedText = percent(forecast.elapsed);
+  return (
+    <figure
+      aria-label={`${t`${name}: ${usedText} used, ${passedText} of the window passed`}${label === null ? "" : `, ${label}`}`}
+      className="block w-full"
+    >
+      <span className="flex w-full items-stretch gap-1.5">
+        <svg
+          aria-hidden
+          viewBox="0 0 100 100"
+          preserveAspectRatio="none"
+          className="block w-full overflow-visible border-b"
+          style={{ height: HEIGHT }}
+        >
+          <rect
+            x="0"
+            y="0"
+            width={forecast.elapsed * 100}
+            height="100"
+            fill="var(--muted)"
+          />
+          <line
+            x1="0"
+            x2="100"
+            y1="0"
+            y2="0"
+            stroke="var(--border)"
+            vectorEffect="non-scaling-stroke"
+          />
+          {last !== undefined && end !== null ? (
+            <line
+              x1={x(last.at)}
+              y1={yPct(last.used)}
+              x2={x(end.at)}
+              y2={yPct(end.used)}
+              stroke={over ? "var(--attention)" : "var(--muted-foreground)"}
+              strokeDasharray="3 3"
+              strokeWidth="1.5"
+              vectorEffect="non-scaling-stroke"
+            />
+          ) : null}
+          <path
+            d={path}
+            fill="none"
+            stroke={
+              forecast.state === "ranOut"
+                ? "var(--failed)"
+                : "var(--foreground)"
+            }
+            strokeWidth="1.5"
+            vectorEffect="non-scaling-stroke"
+          />
+        </svg>
+        <span
+          aria-hidden
+          className="relative w-20 shrink-0 text-[11px] leading-3 tabular-nums"
+          style={{ height: HEIGHT }}
+        >
+          {label === null ? null : (
+            <span
+              className={cn(
+                "absolute left-0 -translate-y-1/2 whitespace-nowrap",
+                forecast.state === "ranOut"
+                  ? "text-failed"
+                  : forecast.state === "runsOut"
+                    ? "font-medium text-attention"
+                    : "text-foreground",
+              )}
+              style={{ top: labelY }}
+            >
+              {label}
+            </span>
+          )}
+        </span>
+      </span>
+      <span
+        aria-hidden
+        className="mt-0.5 flex items-center justify-between pr-[5.375rem] text-[11px] leading-4 text-muted-foreground tabular-nums"
+      >
+        <span>{stamp.format(current.start)}</span>
+        <PlanFaster forecast={forecast} />
+        <span>{stamp.format(current.reset)}</span>
+      </span>
+    </figure>
+  );
+}
 
 function PastWindows({
   window,
@@ -204,14 +364,18 @@ function PastWindows({
 }) {
   const { t, i18n } = useLingui();
   const percent = usePercent();
-  const past = window.past;
-  if (past.length === 0)
+  const weekly = isWeeklyWindow(window.durationMs);
+  const to = weekly ? (window.current?.start ?? now) : now;
+  const from = weekly
+    ? to - PLAN_WEEKLY_PAST * window.durationMs
+    : now - SHORT_PAST_MS;
+  const shown = window.past.filter((p) => p.reset > from);
+  if (shown.length === 0)
     return (
       <span className="text-xs text-muted-foreground">
         <Trans>No past windows yet</Trans>
       </span>
     );
-  const weekly = isWeeklyWindow(window.durationMs);
   const day = new Intl.DateTimeFormat(i18n.locale, {
     month: "short",
     day: "numeric",
@@ -227,16 +391,11 @@ function PastWindows({
     hour: "numeric",
     minute: "2-digit",
   });
-  const from = Math.min(
-    past[0]?.start ?? now,
-    weekly ? now : now - SHORT_PAST_MS,
-  );
-  const to = weekly ? (past.at(-1)?.reset ?? now) : now;
-  const finals = past.map((p) => p.used);
+  const finals = shown.map((p) => p.used);
   const typical = median(finals) ?? 0;
   const highest = Math.max(...finals);
-  const ranOut = past.filter((p) => p.ranOutAt !== null).length;
-  const count = past.length;
+  const ranOut = shown.filter((p) => p.ranOutAt !== null).length;
+  const count = shown.length;
   const y = (value: number) => HEIGHT - Math.min(1, value) * HEIGHT;
   let typicalY = y(typical);
   let highestY = y(highest);
@@ -261,10 +420,10 @@ function PastWindows({
     >
       <span className="flex w-full items-stretch gap-1.5">
         <span
-          className="relative flex w-full items-end gap-px border-b"
+          className="relative flex w-full items-end gap-px overflow-hidden border-b"
           style={{ height: HEIGHT }}
         >
-          {past.map((p) => (
+          {shown.map((p) => (
             <Tooltip key={p.reset}>
               <TooltipTrigger
                 render={<span />}
@@ -273,16 +432,12 @@ function PastWindows({
                 tabIndex={0}
                 className={cn(
                   "relative block h-full cursor-default bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
-                  weekly ? "flex-1" : "absolute bottom-0",
+                  "absolute bottom-0",
                 )}
-                style={
-                  weekly
-                    ? undefined
-                    : {
-                        left: `${String(((p.start - from) / (to - from)) * 100)}%`,
-                        width: `max(2px, calc(${String((window.durationMs / (to - from)) * 100)}% - 1px))`,
-                      }
-                }
+                style={{
+                  left: `${String(((p.start - from) / (to - from)) * 100)}%`,
+                  width: `max(2px, calc(${String((window.durationMs / (to - from)) * 100)}% - ${weekly ? "2px" : "1px"}))`,
+                }}
               >
                 <span
                   className={cn(
