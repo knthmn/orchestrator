@@ -27,6 +27,7 @@ export type MachineVmSettings = {
   cpus: number;
   diskSize: string;
   accel: string | undefined;
+  workDisk?: { path: string; binDir: string };
   mounts: MachineMounts;
   services: Readonly<Record<string, string>>;
 };

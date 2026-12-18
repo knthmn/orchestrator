@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import {
   mkdir,
@@ -22,7 +23,11 @@ import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 
 import { GondolinRunner } from "@/server/machines/GondolinRunner";
 import { stopOrphanedVms } from "@/server/machines/leftovers";
-import { machinePaths, type MachinePaths } from "@/server/machines/paths";
+import {
+  machinePaths,
+  type MachinePaths,
+  ownerPaths,
+} from "@/server/machines/paths";
 import type { MachineSettings } from "@/server/machines/settings";
 
 const enabled = process.env["MACHINE_IT"] === "1";
@@ -55,6 +60,8 @@ describe.skipIf(!enabled)("machines on real VMs", () => {
       logger: pino({ level: process.env["MACHINE_IT_LOG"] ?? "silent" }),
       paths,
       settings: () => ok(settings),
+      workspace: (owner) =>
+        Promise.resolve(owner.startsWith("disk-") ? "disk" : "host"),
     });
   }
 
@@ -83,6 +90,7 @@ describe.skipIf(!enabled)("machines on real VMs", () => {
       memory: "1G",
       cpus: 2,
       diskSize: "8G",
+      workDiskSize: "1G",
       idleStopMinutes: 10,
       allowSoftwareEmulation: false,
       mounts: [
@@ -347,6 +355,67 @@ describe.skipIf(!enabled)("machines on real VMs", () => {
         await crashing.close();
         runner = newRunner();
       }
+    },
+    timeout,
+  );
+
+  it(
+    "keeps /work on a work disk across a stop, a VM kill and a root reset",
+    async () => {
+      const owner = "disk-a";
+      const files = ownerPaths(paths, owner);
+      const env = () => runner.env(owner, "/work");
+      const first = await run(
+        env(),
+        "pwd; awk '$2 == \"/work\" { print $1, $3 }' /proc/mounts; echo one > one; sync",
+      );
+      expect(first.output).toMatch(/^\/work\n\/dev\/vd[b-z] ext4\n$/);
+      expect(existsSync(files.work)).toBe(false);
+      expect(existsSync(files.workDisk)).toBe(true);
+      const second = spawnSync(
+        "qemu-io",
+        ["-f", "raw", "-c", "write 0 512", files.workDisk],
+        { encoding: "utf8" },
+      );
+      expect(second.status).not.toBe(0);
+      expect(second.stderr).toContain('Failed to get "write" lock');
+
+      await runner.stop(owner);
+      expect((await run(env(), "cat one; echo two > two; sync")).output).toBe(
+        "one\n",
+      );
+
+      const busy = run(env(), "sleep 600").catch(() => undefined);
+      await new Promise((done) => setTimeout(done, 1000));
+      expect(stopOrphanedVms(paths.images).length).toBeGreaterThan(0);
+      await busy;
+      expect((await run(env(), "cat one two")).output).toBe("one\ntwo\n");
+
+      expect(await runner.reset(owner, { deleteWork: false })).toBe("reset");
+      expect((await run(env(), "cat one two")).output).toBe("one\ntwo\n");
+
+      expect(await runner.reset(owner, { deleteWork: true })).toBe("reset");
+      expect(existsSync(files.workDisk)).toBe(false);
+      expect((await run(env(), "ls -A /work")).output).toBe("lost+found\n");
+    },
+    timeout,
+  );
+
+  it(
+    "refuses to start a saved machine whose work disk is missing",
+    async () => {
+      const owner = "disk-b";
+      const files = ownerPaths(paths, owner);
+      await run(runner.env(owner, "/work"), "true");
+      await runner.stop(owner);
+      await rm(files.workDisk);
+      await mkdir(files.work);
+
+      const result = await runner.env(owner, "/work").exec("true", {}, context);
+
+      expect(result.ok).toBe(false);
+      expect(String(result.ok ? "" : result.error)).toContain("its /work disk");
+      expect(existsSync(files.workDisk)).toBe(false);
     },
     timeout,
   );
