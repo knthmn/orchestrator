@@ -121,7 +121,16 @@ const DT_NEEDED = 1n;
 const PROGRAM_HEADER_BYTES = 56;
 const DYNAMIC_ENTRY_BYTES = 16;
 
-type Segment = { type: number; offset: number; size: number };
+type Segment = {
+  type: number;
+  flags: number;
+  offset: number;
+  address: bigint;
+  fileSize: number;
+  memorySize: bigint;
+};
+
+const PF_X = 1;
 
 function segments(view: Buffer): Segment[] | undefined {
   const headerOffset = view.readBigUInt64LE(32);
@@ -137,18 +146,23 @@ function segments(view: Buffer): Segment[] | undefined {
   const list: Segment[] = [];
   for (let index = 0; index < count; index++) {
     const at = Number(headerOffset) + index * entrySize;
+    const offset = view.readBigUInt64LE(at + 8);
+    const fileSize = view.readBigUInt64LE(at + 32);
+    if (offset + fileSize > BigInt(view.length)) return undefined;
     list.push({
       type: view.readUInt32LE(at),
-      offset: Number(view.readBigUInt64LE(at + 8)),
-      size: Number(view.readBigUInt64LE(at + 32)),
+      flags: view.readUInt32LE(at + 4),
+      offset: Number(offset),
+      address: view.readBigUInt64LE(at + 16),
+      fileSize: Number(fileSize),
+      memorySize: view.readBigUInt64LE(at + 40),
     });
   }
   return list;
 }
 
 function needsLibraries(view: Buffer, dynamic: Segment): boolean | undefined {
-  const end = dynamic.offset + dynamic.size;
-  if (end > view.length) return undefined;
+  const end = dynamic.offset + dynamic.fileSize;
   for (
     let at = dynamic.offset;
     at + DYNAMIC_ENTRY_BYTES <= end;
@@ -175,17 +189,31 @@ export function checkStaticElf(
     return err("it is not a 64-bit little-endian ELF executable");
   }
   const type = view.readUInt16LE(16);
-  if (
-    (type !== ET_EXEC && type !== ET_DYN) ||
-    view.readBigUInt64LE(24) === 0n
-  ) {
+  const entry = view.readBigUInt64LE(24);
+  if ((type !== ET_EXEC && type !== ET_DYN) || entry === 0n) {
     return err("it is not an ELF executable");
   }
   if (view.readUInt16LE(18) !== ELF_MACHINE[arch]) {
     return err(`it is not built for ${arch}`);
   }
   const list = segments(view);
-  if (list === undefined || !list.some((segment) => segment.type === PT_LOAD)) {
+  const loads = list?.filter(
+    (segment) =>
+      segment.type === PT_LOAD &&
+      BigInt(segment.fileSize) <= segment.memorySize,
+  );
+  if (
+    list === undefined ||
+    loads === undefined ||
+    loads.length !==
+      list.filter((segment) => segment.type === PT_LOAD).length ||
+    !loads.some(
+      (segment) =>
+        (segment.flags & PF_X) !== 0 &&
+        entry >= segment.address &&
+        entry < segment.address + BigInt(segment.fileSize),
+    )
+  ) {
     return err("its program headers are invalid");
   }
   if (list.some((segment) => segment.type === PT_INTERP)) {

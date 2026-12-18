@@ -1,5 +1,6 @@
 // @vitest-environment node
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -379,6 +380,98 @@ describe("IntegrationCliService", () => {
     await service([one.cli, two.cli]).start();
     expect(readdirSync(root)).toHaveLength(1);
     expect(readdirSync(mounted("")).toSorted()).toEqual(["one", "two"]);
+  });
+
+  it("mounts nothing from an earlier run until stored clients are verified", async () => {
+    const { cli, archives } = archiveCli("tool", {
+      x64: fakeElf("x64"),
+      arm64: fakeElf("arm64"),
+    });
+    served.set(cli.builds.x64.url, archives.x64);
+    const first = service([cli]);
+    await first.start();
+    await first.ready("tool");
+
+    const second = service([cli]);
+
+    expect(readdirSync(join(dataDir, "integrations", "mount"))).toEqual([]);
+    await second.start();
+    expect(existsSync(mounted("tool"))).toBe(true);
+  });
+
+  it("restores the mode of a stored client and refetches when the member changes", async () => {
+    const binary = fakeElf("x64", { marker: "first" });
+    const other = fakeElf("x64", { marker: "second" });
+    const archive = tarGz([
+      { name: "a/tool", data: binary },
+      { name: "b/tool", data: other },
+    ]);
+    const build = (member: string) => ({
+      url: "https://downloads.example.test/tool/x64.tar.gz",
+      sha256: sha256(archive),
+      member,
+    });
+    const pin = (member: string): IntegrationCli => ({
+      name: "tool",
+      version: "1.0.0",
+      builds: { x64: build(member), arm64: build(member) },
+    });
+    served.set(build("a/tool").url, archive);
+    const first = service([pin("a/tool")]);
+    await first.start();
+    await first.ready("tool");
+    const stored = join(
+      dataDir,
+      "integrations",
+      "store",
+      "x64",
+      sha256(archive),
+      "tool",
+    );
+    chmodSync(stored, 0o644);
+
+    const second = service([pin("a/tool")]);
+    await second.start();
+    expect(statSync(mounted("tool")).mode & 0o777).toBe(0o755);
+    expect(requests).toHaveLength(1);
+
+    const third = service([pin("b/tool")]);
+    await third.start();
+    expect((await third.ready("tool")).isOk()).toBe(true);
+    expect(requests).toHaveLength(2);
+    expect(readFileSync(mounted("tool"))).toEqual(other);
+  });
+
+  it("reports a publication failure and publishes on retry without downloading again", async () => {
+    const { cli, archives } = archiveCli("tool", {
+      x64: fakeElf("x64"),
+      arm64: fakeElf("arm64"),
+    });
+    let time = 0;
+    const clis = service([cli], { now: () => time });
+    await clis.start();
+    expect((await clis.ready("tool")).isErr()).toBe(true);
+    served.set(cli.builds.x64.url, archives.x64);
+    const generations = join(dataDir, "integrations", "mount", "generations");
+    rmSync(generations, { recursive: true, force: true });
+    writeFileSync(generations, "");
+    time += 61_000;
+
+    const [failed, concurrent] = await Promise.all([
+      clis.ready("tool"),
+      clis.ready("tool"),
+    ]);
+    expect(failed.isErr()).toBe(true);
+    expect(concurrent.isErr()).toBe(true);
+    expect(existsSync(mounted("tool"))).toBe(false);
+    const fetched = requests.length;
+
+    rmSync(generations, { force: true });
+    expect((await clis.ready("tool")).isErr()).toBe(true);
+    time += 61_000;
+    expect((await clis.ready("tool")).isOk()).toBe(true);
+    expect(requests).toHaveLength(fetched);
+    expect(existsSync(mounted("tool"))).toBe(true);
   });
 
   it("removes stray files from the mount folder", async () => {
