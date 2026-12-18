@@ -93,20 +93,6 @@ export function DeleteScopeDialog({
         </Link>
       ),
     },
-    {
-      label: t`Triggers`,
-      count: counts?.triggers ?? 0,
-      link: (count, onClick) => (
-        <Link
-          to="/triggers"
-          search={{ scope: slug }}
-          className={countClass}
-          onClick={onClick}
-        >
-          {count}
-        </Link>
-      ),
-    },
   ];
   const blockers = candidates.filter((item) => item.count > 0);
   const grants = (counts?.secrets ?? 0) + (counts?.integrations ?? 0);
@@ -181,7 +167,7 @@ export function DeleteScopeDialog({
               notEmpty ? (
                 <Trans>
                   The scope is not empty. Move its agents and skills, and delete
-                  its triggers and integrations first.
+                  its integrations first.
                 </Trans>
               ) : (
                 <Trans>The scope could not be deleted.</Trans>

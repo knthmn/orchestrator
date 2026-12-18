@@ -53,7 +53,6 @@ describe("triggers router", () => {
       router.create,
       {
         name: "poll",
-        scopeId: agent.scopeId,
         kind: "schedule",
         webhook: null,
         schedule: { type: "cron", cron: "*/5 * * * *", timeZone: "UTC" },
@@ -81,7 +80,6 @@ describe("triggers router", () => {
         router.create,
         {
           name: "bad",
-          scopeId: agent.scopeId,
           kind: "schedule",
           webhook: null,
           schedule: { type: "cron", cron: "*/5 * * * *", timeZone: "UTC" },
@@ -234,7 +232,6 @@ describe("triggers router", () => {
       router.create,
       {
         name: "once",
-        scopeId: agent.scopeId,
         kind: "schedule",
         webhook: null,
         schedule: { type: "once", runAt: runAt.toISOString() },

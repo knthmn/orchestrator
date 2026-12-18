@@ -396,9 +396,7 @@ function isRecipient(
 }
 
 function recipientText(grant: SecretDto["grants"][number]): string {
-  return grant.recipient.kind === "agent"
-    ? `agent ${grant.recipient.name}`
-    : `scope ${grant.recipient.name}`;
+  return `${grant.recipient.kind} ${grant.recipient.name}`;
 }
 
 function describe(secret: SecretDto): string {

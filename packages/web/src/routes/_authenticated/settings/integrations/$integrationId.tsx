@@ -31,6 +31,7 @@ import {
   type IntegrationAction,
 } from "../-integrations/IntegrationDetail";
 import { IntegrationDialog } from "../-integrations/IntegrationDialog";
+import { ObjectOwners } from "../-integrations/ObjectOwners";
 
 export const Route = createFileRoute(
   "/_authenticated/settings/integrations/$integrationId",
@@ -120,6 +121,7 @@ function ConnectionPage() {
           scopes={scopeList}
           editable={session.data?.user.id === integration.account.owner.id}
         />
+        <ObjectOwners integrationId={integration.id} />
       </div>
     );
   return (
@@ -172,6 +174,7 @@ function ConnectionPage() {
         agents={agentList}
         scopes={scopeList}
       />
+      <ObjectOwners integrationId={integration.id} />
       <IntegrationDetail integration={integration} onAction={setAction} />
       {action === "edit" ? (
         <IntegrationDialog

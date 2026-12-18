@@ -1,6 +1,6 @@
 import { Plural, Trans, useLingui } from "@lingui/react/macro";
 import { Link } from "@tanstack/react-router";
-import { PlusIcon } from "lucide-react";
+import { ClockIcon, PlusIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
 import { AgentAvatar } from "@/components/agent/AgentAvatar";
@@ -19,6 +19,12 @@ import type { GrantRecipientRef } from "@/definitions/grant.defn";
 import type { ScopeActor, ScopeDto } from "@/definitions/scope.defn";
 
 const ACCESS_PAGE_SIZE = 10;
+
+const ORDER: Record<GrantRecipientRef["kind"], number> = {
+  scope: 0,
+  agent: 1,
+  trigger: 2,
+};
 
 export interface AccessGrant {
   id: string;
@@ -56,8 +62,7 @@ export function AccessList({
   const needle = query.trim().toLocaleLowerCase();
   const sorted = grants.toSorted(
     (a, b) =>
-      Number(a.recipient.kind === "agent") -
-        Number(b.recipient.kind === "agent") ||
+      ORDER[a.recipient.kind] - ORDER[b.recipient.kind] ||
       a.recipient.name.localeCompare(b.recipient.name),
   );
   const matches = sorted.filter((grant) =>
@@ -217,6 +222,27 @@ function Recipient({
           )}
           <span className="shrink-0 text-muted-foreground">
             <Plural value={count} one="(# agent)" other="(# agents)" />
+          </span>
+        </span>
+      </div>
+    );
+  }
+  if (recipient.kind === "trigger") {
+    return (
+      <div className="flex min-w-0 items-center gap-3">
+        <span className="flex size-6 shrink-0 items-center justify-center">
+          <ClockIcon aria-hidden className="size-4 text-muted-foreground" />
+        </span>
+        <span className="min-w-0">
+          <Link
+            to="/triggers/$triggerId"
+            params={{ triggerId: recipient.id }}
+            className={linkClass}
+          >
+            {recipient.name}
+          </Link>
+          <span className="block truncate text-xs text-muted-foreground">
+            <Trans>Trigger made by people</Trans>
           </span>
         </span>
       </div>

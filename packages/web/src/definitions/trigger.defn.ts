@@ -3,7 +3,6 @@ import * as z from "zod";
 import { AgentId } from "@/definitions/agent.defn";
 import { AGENT_MESSAGE_MAX_LENGTH } from "@/definitions/agentSession.defn";
 import { ExternalEvent } from "@/definitions/integration.defn";
-import { ScopeId } from "@/definitions/scope.defn";
 import { SecretKey } from "@/definitions/secret.defn";
 
 export const TRIGGER_NAME_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -161,6 +160,7 @@ export const TriggerLogEntry = z.discriminatedUnion("type", [
     routingKey: z.string(),
     reason: z.enum(["no match", "not minted"]).optional(),
   }),
+  z.object({ type: z.literal("secret left out"), key: z.string() }),
   z.object({
     type: z.literal("signing secret"),
     outcome: z.enum(["recorded", "already set", "not recorded in a test"]),
@@ -178,7 +178,7 @@ export type TriggerTargetDto = z.infer<typeof TriggerTargetDto>;
 
 export const TriggerDto = z.object({
   id: TriggerId,
-  scopeId: ScopeId.nullable(),
+  owner: TriggerTargetDto.nullable(),
   name: z.string(),
   kind: TriggerKind,
   schedule: TriggerSchedule.nullable(),
@@ -188,6 +188,7 @@ export const TriggerDto = z.object({
   handler: z.string().nullable(),
   allowedHosts: z.array(z.string()),
   secretKeys: z.array(z.string()),
+  unusableKeys: z.array(z.string()),
   state: z.unknown(),
   paused: z.boolean(),
   failing: z.boolean(),
@@ -219,9 +220,7 @@ const TriggerFields = z.object({
   secretKeys: z.array(SecretKey).max(TRIGGER_SECRETS_MAX),
 });
 
-export const TriggerCreateInput = TriggerFields.extend({
-  scopeId: ScopeId,
-});
+export const TriggerCreateInput = TriggerFields;
 export type TriggerCreateInput = z.infer<typeof TriggerCreateInput>;
 
 export const TriggerUpdateInput = TriggerRef.extend(

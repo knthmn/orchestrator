@@ -5,6 +5,7 @@ import { EllipsisIcon, PlusIcon } from "lucide-react";
 import { useRef, useState } from "react";
 import * as z from "zod";
 
+import { AgentAvatar } from "@/components/agent/AgentAvatar";
 import {
   DataTable,
   PrimaryCell,
@@ -16,7 +17,6 @@ import {
   listSearchSchema,
   nextListSort,
   readListSort,
-  scopeFilterSearch,
   writeListSort,
 } from "@/components/page/listSearch";
 import {
@@ -29,7 +29,6 @@ import { ListSearch, ListToolbar } from "@/components/page/ListToolbar";
 import { Page, PageHeader } from "@/components/page/Page";
 import { RelatedRecordsSummary } from "@/components/page/RelatedRecordsSummary";
 import { useStableOrder } from "@/components/page/useStableOrder";
-import { ScopeLink } from "@/components/scope/ScopeLink";
 import { Button, buttonVariants } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -38,12 +37,12 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { RelativeTime } from "@/components/ui/relative-time";
-import { MultiScopePicker } from "@/components/ui/scope-picker";
 import { MultiSelect } from "@/components/ui/searchable-select";
+import type { AgentDto } from "@/definitions/agent.defn";
+import type { ScopeDto } from "@/definitions/scope.defn";
 import type { TriggerDto } from "@/definitions/trigger.defn";
 import { useRunStatusLabel } from "@/hooks/useRunStatusLabel";
 import { orpc } from "@/lib/orpc";
-import { scopeFilterIds, scopeIdsForSlugs, scopeSlugList } from "@/lib/scopes";
 import { browserTimeZone, describeSchedule } from "@/lib/triggerSchedule";
 
 import { DeleteTriggerDialog } from "./-trigger/DeleteTriggerDialog";
@@ -56,6 +55,7 @@ import {
 
 const SORT_KEYS = ["next", "name", "last"] as const;
 const STATES = ["active", "paused", "failing", "done"] as const;
+const OWNERS = ["people", "agents"] as const;
 type SortKey = (typeof SORT_KEYS)[number];
 const PAGE_SIZE = 20;
 const rowId = (trigger: TriggerDto) => trigger.id;
@@ -63,7 +63,7 @@ const rowId = (trigger: TriggerDto) => trigger.id;
 export const Route = createFileRoute("/_authenticated/triggers/")({
   component: TriggersPage,
   validateSearch: listSearchSchema(SORT_KEYS).extend({
-    scope: scopeFilterSearch,
+    owner: z.array(z.enum(OWNERS)).optional().catch(undefined),
     state: z.array(z.enum(STATES)).optional().catch(undefined),
   }),
 });
@@ -75,6 +75,7 @@ function TriggersPage() {
     refetchInterval: REFRESH_MS,
   });
   const scopes = useQuery(orpc.scopes.list.queryOptions());
+  const agents = useQuery(orpc.agents.list.queryOptions());
   const [deleting, setDeleting] = useState<TriggerDto>();
   const [notice, setNotice] = useState("");
   const newLinkRef = useRef<HTMLAnchorElement>(null);
@@ -82,8 +83,7 @@ function TriggersPage() {
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
   const scopeList = scopes.data?.scopes ?? [];
-  const scopeIds = scopeIdsForSlugs(scopeList, search.scope ?? []);
-  const inScopes = scopeFilterIds(scopeList, search.scope);
+  const agentList = agents.data?.agents ?? [];
   const all = list.data?.triggers ?? [];
   const statusLabel = useRunStatusLabel();
   const labels = {
@@ -102,8 +102,8 @@ function TriggersPage() {
           : "active";
   const filtered = all.filter((trigger) => {
     if (
-      inScopes !== undefined &&
-      (trigger.scopeId === null || !inScopes.has(trigger.scopeId))
+      (search.owner?.length ?? 0) > 0 &&
+      !search.owner?.includes(trigger.owner === null ? "people" : "agents")
     )
       return false;
     if (
@@ -115,6 +115,7 @@ function TriggersPage() {
       trigger.name,
       trigger.webhook?.purpose ?? "",
       ...trigger.targets.map((target) => target.name),
+      trigger.owner?.name ?? "",
     ]
       .join(" ")
       .toLocaleLowerCase();
@@ -184,16 +185,22 @@ function TriggersPage() {
       ),
     },
     {
-      id: "scope",
+      id: "owner",
       visibleFrom: "xl",
-      className: "w-28",
-      header: t`Scope`,
-      cell: (trigger) => (
-        <ScopeLink
-          compact
-          scope={scopeList.find((scope) => scope.id === trigger.scopeId)}
-        />
-      ),
+      className: "w-32",
+      header: t`Belongs to`,
+      cell: (trigger) =>
+        trigger.owner === null ? (
+          <span className="text-muted-foreground">
+            <Trans>People</Trans>
+          </span>
+        ) : (
+          <OwnerLink
+            owner={trigger.owner}
+            agents={agentList}
+            scopes={scopeList}
+          />
+        ),
     },
     {
       id: "targets",
@@ -309,12 +316,7 @@ function TriggersPage() {
     },
   ];
   const create = (
-    <Link
-      ref={newLinkRef}
-      to="/triggers/new"
-      search={{ scope: scopeIds.length === 1 ? scopeIds[0] : undefined }}
-      className={buttonVariants()}
-    >
+    <Link ref={newLinkRef} to="/triggers/new" className={buttonVariants()}>
       <PlusIcon aria-hidden />
       <Trans>New trigger</Trans>
     </Link>
@@ -340,15 +342,19 @@ function TriggersPage() {
             });
           }}
         />
-        <MultiScopePicker
-          scopes={scopeList}
-          value={scopeIds}
-          onValueChange={(ids) => {
-            const slugs = scopeSlugList(scopeList, ids);
+        <MultiSelect
+          search={false}
+          label={t`Belongs to`}
+          options={[
+            { value: "people" as const, label: t`People` },
+            { value: "agents" as const, label: t`Agents` },
+          ]}
+          value={search.owner ?? []}
+          onValueChange={(owner) => {
             void navigate({
               search: {
                 ...search,
-                scope: slugs.length === 0 ? undefined : slugs,
+                owner: owner.length === 0 ? undefined : owner,
                 page: undefined,
               },
             });
@@ -466,5 +472,28 @@ function TriggersPage() {
         />
       )}
     </Page>
+  );
+}
+
+function OwnerLink({
+  owner,
+  agents,
+  scopes,
+}: {
+  owner: NonNullable<TriggerDto["owner"]>;
+  agents: Pick<AgentDto, "id" | "kind" | "scopeId">[];
+  scopes: Pick<ScopeDto, "id" | "color">[];
+}) {
+  const agent = agents.find((item) => item.id === owner.agentId);
+  const color = scopes.find((scope) => scope.id === agent?.scopeId)?.color;
+  return (
+    <Link
+      to="/agents/$agentId"
+      params={{ agentId: owner.agentId }}
+      className="flex min-w-0 items-center gap-2 underline-offset-4 hover:underline"
+    >
+      <AgentAvatar kind={agent?.kind} color={color} size={20} />
+      <span className="truncate">{owner.name}</span>
+    </Link>
   );
 }

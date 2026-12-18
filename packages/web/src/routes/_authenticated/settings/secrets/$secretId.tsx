@@ -272,6 +272,10 @@ function AddSecretAccess({
   const { t } = useLingui();
   const key = target.key;
   const queryClient = useQueryClient();
+  const triggers = useQuery(orpc.triggers.list.queryOptions());
+  const personTriggers = (triggers.data?.triggers ?? []).filter(
+    (trigger) => trigger.owner === null && trigger.handler !== null,
+  );
   const grant = useMutation(
     orpc.secrets.grant.mutationOptions({
       onSuccess: async () => {
@@ -287,6 +291,7 @@ function AddSecretAccess({
       title={t`Add access to ${key}`}
       agents={agents}
       scopes={scopes}
+      triggers={personTriggers}
       granted={
         new Set(target.grants.map((item) => recipientValue(item.recipient)))
       }
@@ -337,7 +342,9 @@ function RevokeSecretAccess({
       description={
         grant.recipient.kind === "scope"
           ? t`Agents in ${name} can no longer use ${key}, unless another grant names them. Copies already made stay.`
-          : t`${name} can no longer use ${key}, unless another grant names it or its scope. Copies already made stay.`
+          : grant.recipient.kind === "trigger"
+            ? t`The trigger ${name} can no longer read ${key} from its next run on.`
+            : t`${name} can no longer use ${key}, unless another grant names it or its scope. Copies already made stay.`
       }
       confirmLabel={t`Revoke access`}
       isPending={revoke.isPending}

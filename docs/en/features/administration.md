@@ -40,4 +40,4 @@ Each change appears in the scope's [History](scopes.md), or the secret's or conn
 
 - **Granting itself:** an administrator can grant any secret or connection to itself and use it in commands. Treat the capability as access to every raw secret and connection credential.
 - **Indirect influence:** a trust policy such as "follow requests from the administrator" makes a scope's agents act for it, with secrets, connections and repositories it does not hold. The system cannot prevent this. Trust an administrator as much as the most privileged scope, and grant it to few agents.
-- **Steering the administrator:** the manager of its scope can still point the scope's triggers at it, and agents of its scope can change skills it loads. Keep an administrator in a scope of its own, without other agents, connections or secret grants to the scope.
+- **Steering the administrator:** agents of its scope can change skills it loads. Keep an administrator in a scope of its own, without other agents, connections or secret grants to the scope.

@@ -49,7 +49,6 @@ const contents = (overrides: Partial<ScopeContentsDto>): ScopeContentsDto => ({
   agents: 0,
   secrets: 0,
   skills: 0,
-  triggers: 0,
   integrations: 0,
   ...overrides,
 });

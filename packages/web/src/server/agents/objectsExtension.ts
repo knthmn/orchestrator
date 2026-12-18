@@ -49,8 +49,6 @@ export function objectErrorMessage(error: ObjectError): string {
       return `${error.data.owner} owns this object. Only the owner, or an agent that manages the owner's scope, can hand it over.`;
     case "AGENT_ARCHIVED":
       return "The agent is archived.";
-    case "OTHER_SCOPE":
-      return "Objects can be handed over only to an agent in the owner's scope.";
     case "OTHER_INTEGRATION":
       return "The new owner cannot use this connection, so events would not reach it through this one.";
     case "INVALID_REF":
@@ -85,7 +83,7 @@ export function createObjectsExtension(deps: Deps): Extension {
   const handOverObject = defineTool({
     name: "hand_over_object",
     description:
-      "Hand an external object you own, or one owned by an agent of the scope you manage, over to another active agent of the owner's scope. Its later events wake that agent.",
+      "Hand an external object you own, or one owned by an agent of the scope you manage, over to another active agent that can use the connection. Its later events wake that agent.",
     parameters: Type.Object({
       ...ObjectRefSchema.properties,
       agent: Type.String({

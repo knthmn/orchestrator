@@ -433,7 +433,7 @@ describe("AgentService", () => {
       ).toEqual(["created"]);
     });
 
-    it("keeps agent connection grants and the event agent role but drops object ownership", async () => {
+    it("keeps agent connection grants, the event agent role and owned objects", async () => {
       const { agents, scopes, database } = newProcess();
       const agent = (await agents.create(agentInput))._unsafeUnwrap();
       const target = (
@@ -474,17 +474,19 @@ describe("AgentService", () => {
         .where(eq(integrationTable.id, shared));
       expect(row?.eventAgentId).toBe(agent.id);
       expect(
-        await database
-          .select()
-          .from(integrationObjectTable)
-          .where(eq(integrationObjectTable.integrationId, shared)),
-      ).toEqual([]);
+        (
+          await database
+            .select()
+            .from(integrationObjectTable)
+            .where(eq(integrationObjectTable.integrationId, shared))
+        ).map((row) => [row.agentId, row.objectRef]),
+      ).toEqual([[agent.id, "o/r#1"]]);
       await database
         .delete(integrationTable)
         .where(inArray(integrationTable.id, [personal, shared]));
     });
 
-    it("keeps agent secret grants and removes trigger targets a move leaves outside", async () => {
+    it("keeps agent secret grants, its own triggers and people's triggers that wake it", async () => {
       const { agents, scopes, secrets, triggers } = newProcess();
       const web = (
         await scopes.create({ name: `Web ${randomUUID()}` }, person)
@@ -507,7 +509,6 @@ describe("AgentService", () => {
       const trigger = (name: string, targetIds: string[]) =>
         triggers.create(
           {
-            scopeId: web.id,
             name,
             kind: "schedule",
             schedule: { type: "cron", cron: "0 9 * * *", timeZone: "UTC" },
@@ -529,6 +530,22 @@ describe("AgentService", () => {
           other.id,
         ])
       )._unsafeUnwrap();
+      const own = (
+        await triggers.create(
+          {
+            name: `own-${randomUUID().slice(0, 8)}`,
+            kind: "schedule",
+            schedule: { type: "cron", cron: "0 9 * * *", timeZone: "UTC" },
+            webhook: null,
+            targetIds: [],
+            message: "Mine",
+            handler: null,
+            allowedHosts: [],
+            secretKeys: [],
+          },
+          { type: "agent", agentId: dev.id },
+        )
+      )._unsafeUnwrap();
 
       (await agents.move(dev.id, api.id))._unsafeUnwrap();
 
@@ -538,13 +555,15 @@ describe("AgentService", () => {
           .grants.map((grant) => grant.recipient.id),
       ).toEqual([dev.id]);
       const aloneAfter = (await triggers.get(alone.id))._unsafeUnwrap();
-      expect(aloneAfter.targets).toEqual([]);
-      expect(aloneAfter.pausedAt).not.toBeNull();
+      expect(aloneAfter.targets.map((agent) => agent.id)).toEqual([dev.id]);
+      expect(aloneAfter.pausedAt).toBeNull();
       const togetherAfter = (await triggers.get(together.id))._unsafeUnwrap();
-      expect(togetherAfter.targets.map((agent) => agent.id)).toEqual([
-        other.id,
-      ]);
-      expect(togetherAfter.pausedAt).toBeNull();
+      expect(togetherAfter.targets.map((agent) => agent.id).toSorted()).toEqual(
+        [dev.id, other.id].toSorted(),
+      );
+      const ownAfter = (await triggers.get(own.id))._unsafeUnwrap();
+      expect(ownAfter.ownerAgentId).toBe(dev.id);
+      expect(ownAfter.targets.map((agent) => agent.id)).toEqual([dev.id]);
     });
   });
 

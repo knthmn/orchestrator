@@ -50,11 +50,38 @@ export function MoveAgentDialog({
     agent,
     scopeId,
   );
-  const lostTriggers = (triggers.data?.triggers ?? []).filter((trigger) =>
-    trigger.targets.some((target) => target.agentId === agent.id),
+  const owned = useQuery(
+    orpc.scopes.ownedObjects.queryOptions({
+      input: { scopeId: agent.scopeId, agentId: agent.id },
+    }),
   );
+  const ownedObjects = owned.data?.objects ?? [];
+  const ownedTotal = (owned.data?.totals ?? []).reduce(
+    (sum, { total }) => sum + total,
+    0,
+  );
+  const moreOwned = ownedTotal - ownedObjects.length;
+  const ownedRefs = ownedObjects.map(({ objectRef }) => objectRef).join(", ");
+  const ownTriggers = (triggers.data?.triggers ?? []).filter(
+    (trigger) => trigger.owner?.agentId === agent.id,
+  );
+  const wakingTriggers = (triggers.data?.triggers ?? []).filter(
+    (trigger) =>
+      trigger.owner === null &&
+      trigger.targets.some((target) => target.agentId === agent.id),
+  );
+  const ownNames = ownTriggers.map(({ name }) => name).join(", ");
+  const wakingNames = wakingTriggers.map(({ name }) => name).join(", ");
+  const removes =
+    agent.managesScope ||
+    agent.administrator ||
+    secretChanges.lost.length > 0 ||
+    connectionChanges.lost.length > 0;
   const checked =
-    secrets.isSuccess && triggers.isSuccess && integrations.isSuccess;
+    secrets.isSuccess &&
+    triggers.isSuccess &&
+    integrations.isSuccess &&
+    owned.isSuccess;
   const move = useMutation(
     orpc.agents.move.mutationOptions({
       onSuccess: async (moved) => {
@@ -132,12 +159,16 @@ export function MoveAgentDialog({
           <div id={ids.losses} role="status" className="mt-4 space-y-1 text-sm">
             {secrets.isPending ||
             triggers.isPending ||
-            integrations.isPending ? (
+            integrations.isPending ||
+            owned.isPending ? (
               <SkeletonRows
                 label={t`Checking what the move removes`}
                 rows={2}
               />
-            ) : secrets.isError || triggers.isError || integrations.isError ? (
+            ) : secrets.isError ||
+              triggers.isError ||
+              integrations.isError ||
+              owned.isError ? (
               <ErrorState
                 message={
                   <Trans>What the move removes could not be checked.</Trans>
@@ -146,11 +177,13 @@ export function MoveAgentDialog({
                   void secrets.refetch();
                   void triggers.refetch();
                   void integrations.refetch();
+                  void owned.refetch();
                 }}
                 isRetrying={
                   secrets.isFetching ||
                   triggers.isFetching ||
-                  integrations.isFetching
+                  integrations.isFetching ||
+                  owned.isFetching
                 }
               />
             ) : scopeId === null ? null : (
@@ -162,42 +195,50 @@ export function MoveAgentDialog({
                   scopeId={scopeId}
                 />
                 <p>
-                  <Trans>The move removes:</Trans>
+                  {t`Keeps the integration objects it owns, such as issues and pages. Their events go to the connection's event agent while it cannot use the connection.`}
                 </p>
-                <ul className="list-disc pl-5">
-                  <li>
-                    <Trans>
-                      Ownership of integration objects, such as issues and pages
-                    </Trans>
-                  </li>
-                  {agent.managesScope ? (
-                    <li>
-                      <Trans>Manager role of the current scope</Trans>
-                    </li>
-                  ) : null}
-                  {agent.administrator ? (
-                    <li>
-                      <Trans>Administrator</Trans>
-                    </li>
-                  ) : null}
-                  {secretChanges.lost.map(({ id, key }) => (
-                    <li
-                      key={id}
-                    >{t`Use of the secret ${key}, granted to the old scope`}</li>
-                  ))}
-                  {connectionChanges.lost.map(({ id, name }) => (
-                    <li
-                      key={id}
-                    >{t`Use of the connection ${name}, granted to the old scope`}</li>
-                  ))}
-                  {lostTriggers.map(({ id, name, targets }) => (
-                    <li key={id}>
-                      {targets.length === 1
-                        ? t`Target of the trigger ${name}, which is then paused`
-                        : t`Target of the trigger ${name}`}
-                    </li>
-                  ))}
-                </ul>
+                {ownedRefs === "" ? null : (
+                  <p>
+                    {moreOwned > 0
+                      ? t`Owned objects: ${ownedRefs} and ${moreOwned} more.`
+                      : t`Owned objects: ${ownedRefs}.`}
+                  </p>
+                )}
+                {ownTriggers.length === 0 ? null : (
+                  <p>{t`Keeps its triggers, which run with its own access: ${ownNames}.`}</p>
+                )}
+                {wakingTriggers.length === 0 ? null : (
+                  <p>{t`People's triggers keep waking it: ${wakingNames}.`}</p>
+                )}
+                {removes ? (
+                  <>
+                    <p className="mt-3">
+                      <Trans>The move removes:</Trans>
+                    </p>
+                    <ul className="list-disc pl-5">
+                      {agent.managesScope ? (
+                        <li>
+                          <Trans>Manager role of the current scope</Trans>
+                        </li>
+                      ) : null}
+                      {agent.administrator ? (
+                        <li>
+                          <Trans>Administrator</Trans>
+                        </li>
+                      ) : null}
+                      {secretChanges.lost.map(({ id, key }) => (
+                        <li
+                          key={id}
+                        >{t`Use of the secret ${key}, granted to the old scope`}</li>
+                      ))}
+                      {connectionChanges.lost.map(({ id, name }) => (
+                        <li
+                          key={id}
+                        >{t`Use of the connection ${name}, granted to the old scope`}</li>
+                      ))}
+                    </ul>
+                  </>
+                ) : null}
               </>
             )}
           </div>
@@ -234,7 +275,7 @@ export function MoveAgentDialog({
 type Granted = {
   id: string;
   grants: {
-    recipient: { kind: "agent" | "scope"; id: string };
+    recipient: { kind: "agent" | "scope" | "trigger"; id: string };
     level?: "native" | "command";
   }[];
 };

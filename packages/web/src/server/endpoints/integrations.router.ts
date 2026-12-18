@@ -17,6 +17,9 @@ import {
   IntegrationKindDto,
   IntegrationLevelInput,
   IntegrationHistoryQuery,
+  IntegrationObjectRef,
+  IntegrationObjectsInput,
+  IntegrationObjectsPage,
   IntegrationRef,
   IntegrationRevokeInput,
   IntegrationUpdateInput,
@@ -184,6 +187,31 @@ export const integrationsRouter = {
           context.user,
         ),
         errors,
+      );
+    }),
+  objects: authenticatedProcedure
+    .errors(editErrors)
+    .input(IntegrationObjectsInput)
+    .output(IntegrationObjectsPage)
+    .handler(async ({ context, input, errors }) => {
+      const { integrationId, ...query } = input;
+      const integration = unwrapOrThrowORPC(
+        await context.cradle.integrations.get(integrationId),
+        errors,
+      );
+      return context.cradle.integrations.objects(integration, query);
+    }),
+  removeObject: authenticatedProcedure
+    .errors(editErrors)
+    .input(IntegrationObjectRef)
+    .handler(async ({ context, input, errors }) => {
+      unwrapOrThrowORPC(
+        await context.cradle.integrations.get(input.integrationId),
+        errors,
+      );
+      await context.cradle.integrations.removeObject(
+        input.integrationId,
+        input.objectRef,
       );
     }),
   setAllowUnknownSenders: authenticatedProcedure

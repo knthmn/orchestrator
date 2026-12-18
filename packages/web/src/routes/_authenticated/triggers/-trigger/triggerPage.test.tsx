@@ -67,7 +67,8 @@ const { Route } = await import("../$triggerId");
 
 const trigger = (overrides: Partial<TriggerDto>): TriggerDto => ({
   id: "00000000-0000-4000-8000-000000000010",
-  scopeId: "00000000-0000-4000-8000-000000000001",
+  owner: null,
+  unusableKeys: [],
   name: "check-ci",
   kind: "schedule",
   schedule: { type: "once", runAt: "2026-12-09T12:30:00.000Z" },

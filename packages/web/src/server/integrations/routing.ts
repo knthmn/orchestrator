@@ -12,7 +12,7 @@ export type RouteInput = {
   mention: boolean;
   ownedOnly: boolean;
   ownersForAnySender?: boolean;
-  ownerId: string | undefined;
+  ownerIds: readonly string[];
   agents: ReadonlyMap<string, RoutedAgent>;
 };
 
@@ -36,15 +36,21 @@ export function ownerChain(event: {
   ];
 }
 
-export function nearestOwner(
+export function chainOwners(
   chain: readonly string[],
   owners: readonly OwnerRow[],
-): string | undefined {
-  for (const ref of chain) {
+): string[] {
+  return chain.flatMap((ref) => {
     const owner = owners.find((row) => row.objectRef === ref);
-    if (owner !== undefined) return owner.agentId;
-  }
-  return undefined;
+    return owner === undefined ? [] : [owner.agentId];
+  });
+}
+
+export function ownerSkipped(
+  owner: RoutedAgent,
+  usable: ReadonlySet<string>,
+): boolean {
+  return owner.archivedAt !== null || !usable.has(owner.id);
 }
 
 export function routeEvent(input: RouteInput): Route {
@@ -60,23 +66,26 @@ export function routeEvent(input: RouteInput): Route {
       ? { type: "no receiver" }
       : { type: "agent", agentId: agent.id };
   };
-  const ownerId =
+  const owner =
     input.known || input.ownersForAnySender === true
-      ? input.ownerId
+      ? input.ownerIds
+          .map((id) => input.agents.get(id))
+          .find(
+            (agent) =>
+              agent !== undefined && !ownerSkipped(agent, input.usable),
+          )
       : undefined;
   if (
     !input.known &&
-    ownerId === undefined &&
+    owner === undefined &&
     !input.integration.allowUnknownSenders
   ) {
     return { type: "unknown sender" };
   }
-  if (ownerId === undefined) {
+  if (owner === undefined) {
     return input.ownedOnly && !input.mention
       ? { type: "not owned" }
       : fallback();
   }
-  const owner = active(ownerId);
-  if (owner === undefined || !input.usable.has(owner.id)) return fallback();
   return { type: "agent", agentId: owner.id };
 }

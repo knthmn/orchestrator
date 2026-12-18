@@ -1,25 +1,32 @@
+import { ClockIcon } from "lucide-react";
+
 import { AgentAvatar } from "@/components/agent/AgentAvatar";
 import { ScopeDot } from "@/components/scope/ScopeDot";
 import type { SelectOption } from "@/components/ui/searchable-select";
 import type { AgentDto } from "@/definitions/agent.defn";
 import type { GrantRecipient } from "@/definitions/grant.defn";
 import type { ScopeDto } from "@/definitions/scope.defn";
+import type { TriggerDto } from "@/definitions/trigger.defn";
 import { sortedScopes } from "@/lib/scopes";
 
-export type RecipientValue = `scope:${string}` | `agent:${string}`;
+export type RecipientValue =
+  | `scope:${string}`
+  | `agent:${string}`
+  | `trigger:${string}`;
 
 export function recipientValue(recipient: GrantRecipient): RecipientValue {
   return `${recipient.kind}:${recipient.id}`;
 }
 
 export function parseRecipient(value: RecipientValue): GrantRecipient {
-  const [kind, id] = value.split(":") as ["scope" | "agent", string];
+  const [kind, id] = value.split(":") as [GrantRecipient["kind"], string];
   return { kind, id };
 }
 
 export function recipientOptions({
   agents,
   scopes,
+  triggers = [],
   labels,
 }: {
   agents: Pick<
@@ -27,8 +34,10 @@ export function recipientOptions({
     "id" | "name" | "role" | "kind" | "scopeId" | "archivedAt"
   >[];
   scopes: Pick<ScopeDto, "id" | "name" | "color">[];
+  triggers?: Pick<TriggerDto, "id" | "name">[];
   labels: {
     scopes: string;
+    triggers?: string;
     agentCount: (count: number) => string;
     granted: string;
   };
@@ -71,5 +80,19 @@ export function recipientOptions({
           };
         }),
     ),
+    ...triggers
+      .toSorted((a, b) => a.name.localeCompare(b.name))
+      .map((trigger) => {
+        const value = recipientValue({ kind: "trigger", id: trigger.id });
+        return {
+          value,
+          label: trigger.name,
+          description: granted.has(value) ? labels.granted : undefined,
+          group: labels.triggers ?? "",
+          leading: (
+            <ClockIcon aria-hidden className="size-4 text-muted-foreground" />
+          ),
+        };
+      }),
   ];
 }

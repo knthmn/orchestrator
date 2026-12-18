@@ -126,7 +126,6 @@ const counts = (scopeId: string): ScopeContentsDto => ({
   agents: 0,
   secrets: 0,
   skills: 0,
-  triggers: 0,
   integrations: 0,
 });
 
@@ -437,11 +436,6 @@ describe("ScopesPage", () => {
         },
       ],
     });
-    fake.client.triggers.list.mockResolvedValue({
-      triggers: [
-        { id: "trigger", scopeId: team.id, paused: true, failing: true },
-      ],
-    });
     fake.client.integrations.list.mockResolvedValue({
       integrations: [
         { ...notion, grants: [scopeGrant(team.id)], credential: null },
@@ -449,7 +443,7 @@ describe("ScopesPage", () => {
     });
     renderPage("team");
     const resources = await screen.findByRole("region", { name: "Resources" });
-    for (const name of ["Secrets", "Skills", "Triggers", "Integrations"]) {
+    for (const name of ["Secrets", "Skills", "Integrations"]) {
       expect(
         await within(resources).findByRole("link", {
           name: new RegExp(`^${name}`),
@@ -457,7 +451,7 @@ describe("ScopesPage", () => {
       ).toHaveAttribute("data-search", JSON.stringify({ scope: "team" }));
     }
     expect(await within(resources).findByText("1 missing value")).toBeVisible();
-    expect(within(resources).getByText("1 failing")).toBeVisible();
+    expect(within(resources).queryByText(/^Triggers/)).toBeNull();
     expect(within(resources).getByText("1 missing credential")).toBeVisible();
   });
 

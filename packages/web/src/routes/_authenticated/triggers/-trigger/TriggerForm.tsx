@@ -6,13 +6,11 @@ import { useId, useState } from "react";
 import { ErrorState, SkeletonRows } from "@/components/page/ListStates";
 import { Section } from "@/components/page/Section";
 import { slugFromName } from "@/components/page/TextField";
-import { ScopeLink } from "@/components/scope/ScopeLink";
 import { MultiAgentPicker } from "@/components/ui/agent-picker";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
   Field,
-  FieldContent,
   FieldDescription,
   FieldError,
   FieldLabel,
@@ -21,7 +19,6 @@ import {
 } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { RelativeTime } from "@/components/ui/relative-time";
-import { ScopePicker } from "@/components/ui/scope-picker";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { Textarea } from "@/components/ui/textarea";
 import { TimeZonePicker } from "@/components/ui/time-zone-picker";
@@ -43,7 +40,6 @@ import {
   WEBHOOK_RATE_MAX_PER_HOUR,
 } from "@/definitions/trigger.defn";
 import { orpc } from "@/lib/orpc";
-import { sortedScopes } from "@/lib/scopes";
 import {
   browserTimeZone,
   checkSchedule,
@@ -108,14 +104,12 @@ function toLocalInput(iso: string): string {
 export function TriggerForm({
   trigger,
   triggerKind,
-  defaultScopeId,
   onSaved,
   handler,
   onHandlerChange,
 }: {
   trigger?: TriggerDto | undefined;
   triggerKind: TriggerKind;
-  defaultScopeId?: string | undefined;
   onSaved: (trigger: TriggerDto) => void;
   handler: string;
   onHandlerChange: (handler: string) => void;
@@ -126,29 +120,15 @@ export function TriggerForm({
   const secrets = useQuery(orpc.secrets.list.queryOptions());
   const scopes = useQuery(orpc.scopes.list.queryOptions());
   const scopeList = scopes.data?.scopes ?? [];
-  const [chosenScopeId, setScopeId] = useState<string>();
-  const scopeId =
-    trigger?.scopeId ??
-    chosenScopeId ??
-    defaultScopeId ??
-    sortedScopes(scopeList)[0]?.id ??
-    "";
-  const secretsOf = (id: string) =>
-    (secrets.data?.secrets ?? [])
-      .filter((secret) =>
-        secret.grants.some(
-          (grant) =>
-            grant.recipient.kind === "scope" && grant.recipient.id === id,
-        ),
-      )
-      .toSorted((a, b) => a.key.localeCompare(b.key));
-  const visibleSecrets = secretsOf(scopeId);
-  const signingKey = trigger?.webhook?.signingSecretKey ?? null;
-  const boundKeys = (trigger?.secretKeys ?? []).filter(
-    (key) => key !== signingKey,
+  const allSecrets = (secrets.data?.secrets ?? []).toSorted((a, b) =>
+    a.key.localeCompare(b.key),
   );
+  const signingKey = trigger?.webhook?.signingSecretKey ?? null;
   const handlerKeys = [
-    ...new Set([...visibleSecrets.map((secret) => secret.key), ...boundKeys]),
+    ...new Set([
+      ...allSecrets.map((secret) => secret.key),
+      ...(trigger?.secretKeys ?? []),
+    ]),
   ]
     .filter((key) => key !== signingKey)
     .toSorted();
@@ -185,9 +165,7 @@ export function TriggerForm({
   const [message, setMessage] = useState(trigger?.message ?? "");
   const [hosts, setHosts] = useState(trigger?.allowedHosts.join("\n") ?? "");
   const [secretKeys, setSecretKeys] = useState<string[]>(
-    (trigger?.secretKeys ?? []).filter(
-      (key) => key !== trigger?.webhook?.signingSecretKey,
-    ),
+    (trigger?.secretKeys ?? []).filter((key) => key !== signingKey),
   );
   const [errors, setErrors] = useState<Errors>({});
   const errorIds: Record<FieldKey, string> = {
@@ -203,7 +181,6 @@ export function TriggerForm({
   };
   const ids = {
     targets: useId(),
-    scope: useId(),
     name: useId(),
     nameHint: useId(),
     kind: useId(),
@@ -226,7 +203,6 @@ export function TriggerForm({
 
   const initialRunAt = runAtInitial(trigger);
   const snapshot = JSON.stringify([
-    trigger?.scopeId ?? chosenScopeId ?? defaultScopeId ?? null,
     name,
     targetIds,
     kind,
@@ -267,9 +243,7 @@ export function TriggerForm({
   };
 
   const activeAgents = (agents.data?.agents ?? []).filter(
-    (agent) =>
-      (agent.archivedAt === null || targetIds.includes(agent.id)) &&
-      agent.scopeId === scopeId,
+    (agent) => agent.archivedAt === null || targetIds.includes(agent.id),
   );
 
   const describedBy = (key: FieldKey, hint?: string) => {
@@ -328,8 +302,8 @@ export function TriggerForm({
         case "AGENT_ARCHIVED":
           serverErrors.targets = t`An archived agent cannot be a target. Revive it or remove it.`;
           break;
-        case "AGENT_OUTSIDE_SCOPE":
-          serverErrors.targets = t`Choose agents of the trigger's scope.`;
+        case "OWNED_BY_AGENT":
+          serverErrors.other = t`This trigger belongs to an agent, so only that agent can change it.`;
           break;
         case "SECRET_NOT_FOUND": {
           const key = error.data.key;
@@ -338,7 +312,7 @@ export function TriggerForm({
         }
         case "SECRET_NOT_GRANTED": {
           const key = error.data.key;
-          serverErrors.other = t`The secret ${key} is not granted to the trigger's scope.`;
+          serverErrors.other = t`The secret ${key} is not granted to the agent that owns this trigger.`;
           break;
         }
         case "SECRET_KEY_TAKEN": {
@@ -509,14 +483,16 @@ export function TriggerForm({
     if (trigger === undefined) {
       create.mutate({
         kind: triggerKind,
-        scopeId,
         ...fields,
         secretKeys: selectedKeys,
       });
     } else {
+      const currentKeys = trigger.secretKeys.filter(
+        (key) => key !== signingKey,
+      );
       const grantsChanged =
-        selectedKeys.length !== boundKeys.length ||
-        selectedKeys.some((key) => !boundKeys.includes(key));
+        selectedKeys.length !== currentKeys.length ||
+        selectedKeys.some((key) => !currentKeys.includes(key));
       update.mutate({
         triggerId: trigger.id,
         ...fields,
@@ -525,6 +501,12 @@ export function TriggerForm({
     }
   };
 
+  const droppedKeys =
+    content === "message"
+      ? (trigger?.secretKeys ?? [])
+          .filter((key) => key !== signingKey)
+          .join(", ")
+      : "";
   const failedQuery = [scopes, agents, secrets].find((query) => query.isError);
   if (failedQuery !== undefined) {
     return (
@@ -555,49 +537,6 @@ export function TriggerForm({
     >
       <Section title={t`Trigger`}>
         <div className="space-y-5">
-          {trigger === undefined ? (
-            <Field>
-              <FieldLabel htmlFor={ids.scope}>
-                <Trans>Scope</Trans>
-              </FieldLabel>
-              <ScopePicker
-                id={ids.scope}
-                value={scopeId}
-                scopes={scopeList}
-                onValueChange={(next) => {
-                  setScopeId(next);
-                  setTargetIds((current) =>
-                    current.filter((id) => {
-                      const agent = agents.data?.agents.find(
-                        (candidate) => candidate.id === id,
-                      );
-                      return agent !== undefined && agent.scopeId === next;
-                    }),
-                  );
-                  setSecretKeys([]);
-                  setSigning((current) =>
-                    current.startsWith("existing:") ? "generate" : current,
-                  );
-                }}
-              />
-              <FieldDescription>
-                <Trans>
-                  The trigger can wake agents of this scope and use its secrets.
-                  It cannot move later.
-                </Trans>
-              </FieldDescription>
-            </Field>
-          ) : (
-            <p className="text-sm text-muted-foreground">
-              <Trans>
-                Scope{" "}
-                <ScopeLink
-                  scope={scopeList.find((scope) => scope.id === scopeId)}
-                />
-              </Trans>
-            </p>
-          )}
-
           {triggerKind === "webhook" || trigger === undefined ? (
             <Field>
               <FieldLabel htmlFor={ids.purpose}>
@@ -674,11 +613,11 @@ export function TriggerForm({
               aria-invalid={shown.targets !== undefined}
               aria-describedby={describedBy("targets")}
             />
-            {activeAgents.length === 0 ? (
-              <FieldDescription>
-                <Trans>This scope has no agents.</Trans>
-              </FieldDescription>
-            ) : null}
+            <FieldDescription>
+              <Trans>
+                Agents of any scope. Waking an agent gives it no access.
+              </Trans>
+            </FieldDescription>
             {shown.targets === undefined ? null : (
               <FieldError id={errorIds.targets}>{shown.targets}</FieldError>
             )}
@@ -751,7 +690,7 @@ export function TriggerForm({
                       label: t`I will enter it in Settings, Secrets`,
                     },
                     { value: "none", label: t`No signing secret` },
-                    ...visibleSecrets.map((secret) => {
+                    ...allSecrets.map((secret) => {
                       const secretKey = secret.key;
                       return {
                         value: `existing:${secretKey}` as const,
@@ -933,7 +872,15 @@ export function TriggerForm({
                   { value: "handler", label: t`The messages of a handler` },
                 ]}
                 onValueChange={setContent}
+                aria-describedby={
+                  droppedKeys === "" ? undefined : `${ids.content}-hint`
+                }
               />
+              {droppedKeys === "" ? null : (
+                <FieldDescription id={`${ids.content}-hint`}>
+                  {t`A fixed message reads no secrets, so saving revokes this trigger's access to ${droppedKeys}.`}
+                </FieldDescription>
+              )}
             </Field>
           ) : null}
 
@@ -1014,7 +961,7 @@ export function TriggerForm({
               </Field>
               <FieldSet>
                 <FieldLegend variant="label">
-                  <Trans>Secrets the handler can read</Trans>
+                  <Trans>Secrets granted to this trigger</Trans>
                 </FieldLegend>
                 {handlerKeys.length === 0 ? (
                   <p className="text-sm text-muted-foreground">
@@ -1028,11 +975,6 @@ export function TriggerForm({
                       <CheckboxItem
                         key={key}
                         label={key}
-                        description={
-                          visibleSecrets.some((secret) => secret.key === key)
-                            ? undefined
-                            : t`Not granted to this scope, so the handler cannot read it. Clear it or grant the secret to the scope.`
-                        }
                         checked={secretKeys.includes(key)}
                         onChange={(checked) => {
                           setSecretKeys((current) =>
@@ -1045,6 +987,12 @@ export function TriggerForm({
                     ))}
                   </ul>
                 )}
+                <FieldDescription>
+                  <Trans>
+                    Checking a secret grants it to this trigger only; no agent
+                    gets it. Each run checks the grants again.
+                  </Trans>
+                </FieldDescription>
               </FieldSet>
             </>
           )}
@@ -1071,12 +1019,10 @@ export function TriggerForm({
 
 function CheckboxItem({
   label,
-  description,
   checked,
   onChange,
 }: {
   label: string;
-  description?: string | undefined;
   checked: boolean;
   onChange: (checked: boolean) => void;
 }) {
@@ -1084,20 +1030,8 @@ function CheckboxItem({
   return (
     <li>
       <Field orientation="horizontal">
-        <Checkbox
-          id={id}
-          checked={checked}
-          onCheckedChange={onChange}
-          aria-describedby={
-            description === undefined ? undefined : `${id}-hint`
-          }
-        />
-        <FieldContent>
-          <FieldLabel htmlFor={id}>{label}</FieldLabel>
-          {description === undefined ? null : (
-            <FieldDescription id={`${id}-hint`}>{description}</FieldDescription>
-          )}
-        </FieldContent>
+        <Checkbox id={id} checked={checked} onCheckedChange={onChange} />
+        <FieldLabel htmlFor={id}>{label}</FieldLabel>
       </Field>
     </li>
   );

@@ -1,13 +1,14 @@
 import * as z from "zod";
 
+import { AgentKind } from "@/definitions/agent.defn";
 import {
   GrantHistoryPage,
   GrantLevel,
-  GrantRecipient,
+  AgentOrScopeRecipient,
   GrantRecipientRef,
 } from "@/definitions/grant.defn";
 import { OAuthAccountDto } from "@/definitions/oauth.defn";
-import { ScopeActor } from "@/definitions/scope.defn";
+import { ScopeActor, ScopeId } from "@/definitions/scope.defn";
 
 export const INTEGRATION_FIELD_MAX_LENGTH = 200;
 export const INTEGRATION_EVENTS_MAX = 100;
@@ -252,6 +253,42 @@ export type IntegrationConfigHistoryPage = z.infer<
   typeof IntegrationConfigHistoryPage
 >;
 
+export const OBJECT_OWNERS_PAGE_SIZE = 25;
+
+export const IntegrationObjectsInput = z.object({
+  integrationId: z.uuid(),
+  page: z.number().int().min(1).max(1000000).default(1),
+  search: z.string().trim().max(200).default(""),
+  scopeIds: z.array(ScopeId).max(100).default([]),
+});
+export type IntegrationObjectsInput = z.infer<typeof IntegrationObjectsInput>;
+
+export const IntegrationObjectDto = z.object({
+  objectRef: z.string(),
+  owner: z.object({
+    id: z.uuid(),
+    name: z.string(),
+    kind: AgentKind,
+    scopeId: ScopeId,
+    archived: z.boolean(),
+  }),
+  skipped: z.boolean(),
+  ownedAt: z.date(),
+});
+export type IntegrationObjectDto = z.infer<typeof IntegrationObjectDto>;
+
+export const IntegrationObjectsPage = z.object({
+  objects: z.array(IntegrationObjectDto),
+  total: z.number().int(),
+});
+export type IntegrationObjectsPage = z.infer<typeof IntegrationObjectsPage>;
+
+export const IntegrationObjectRef = z.object({
+  integrationId: z.uuid(),
+  objectRef: z.string().min(1),
+});
+export type IntegrationObjectRef = z.infer<typeof IntegrationObjectRef>;
+
 export const IntegrationUpdateInput = z.strictObject({
   integrationId: z.uuid(),
   ...connectionFields,
@@ -277,7 +314,7 @@ export type IntegrationEventAgentInput = z.infer<
 >;
 
 export const IntegrationGrantInput = IntegrationRef.extend({
-  recipients: z.array(GrantRecipient).min(1).max(200),
+  recipients: z.array(AgentOrScopeRecipient).min(1).max(200),
   level: GrantLevel,
 });
 export type IntegrationGrantInput = z.infer<typeof IntegrationGrantInput>;

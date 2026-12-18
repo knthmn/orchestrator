@@ -5,7 +5,6 @@ import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 
 import { agentTable } from "@/server/database/agent.schema";
 import { scopeEventTable } from "@/server/database/scopeEvent.schema";
-import { triggerTable } from "@/server/database/trigger.schema";
 import { newAgentProcess } from "@/server/testAgents";
 import { useTestDependencies } from "@/server/testUtils";
 
@@ -202,7 +201,7 @@ describe("ScopeService", () => {
     });
   });
 
-  it("removes and logs a deleted scope's secret grants, refuses live triggers and removes deleted triggers", async () => {
+  it("removes and logs a deleted scope's secret grants and leaves triggers without a scope", async () => {
     const { secrets, triggers, database } = getContainer().cradle;
     const team = await newScope("Team");
     await newScope("Spare");
@@ -222,7 +221,6 @@ describe("ScopeService", () => {
     const created = (
       await triggers.create(
         {
-          scopeId: team.id,
           name: "daily",
           kind: "schedule",
           schedule: { type: "cron", cron: "0 9 * * *", timeZone: "UTC" },
@@ -250,13 +248,10 @@ describe("ScopeService", () => {
     expect((await scopes().delete(team.id))._unsafeUnwrapErr()).toEqual({
       type: "SCOPE_NOT_EMPTY",
     });
-    (await triggers.delete(created.id))._unsafeUnwrap();
     await database.delete(agentTable).where(eq(agentTable.id, dev));
     expect((await scopes().delete(team.id)).isOk()).toBe(true);
-    const [row] = await database
-      .select({ scopeId: triggerTable.scopeId })
-      .from(triggerTable)
-      .where(eq(triggerTable.id, created.id));
-    expect(row).toBeUndefined();
+    expect((await triggers.get(created.id))._unsafeUnwrap().targets).toEqual(
+      [],
+    );
   });
 });

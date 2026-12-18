@@ -17,6 +17,7 @@ import {
 } from "@/server/database/integration.schema";
 import { scopeTable } from "@/server/database/scope.schema";
 import { secretGrantTable, secretTable } from "@/server/database/secret.schema";
+import { triggerTable } from "@/server/database/trigger.schema";
 
 import { administers } from "./scopeAuthority";
 
@@ -52,6 +53,14 @@ export async function recipientRef(
       .for("share");
     return agent === undefined ? undefined : { kind: "agent", ...agent };
   }
+  if (recipient.kind === "trigger") {
+    const [trigger] = await tx
+      .select({ id: triggerTable.id, name: triggerTable.name })
+      .from(triggerTable)
+      .where(eq(triggerTable.id, recipient.id))
+      .for("share");
+    return trigger === undefined ? undefined : { kind: "trigger", ...trigger };
+  }
   const [scope] = await tx
     .select({ id: scopeTable.id, name: scopeTable.name })
     .from(scopeTable)
@@ -62,14 +71,22 @@ export async function recipientRef(
 
 export async function lockGrantRecipient(
   tx: Transaction,
-  grant: { agentId: string | null; scopeId: string | null } | undefined,
+  grant:
+    | {
+        agentId: string | null;
+        scopeId: string | null;
+        triggerId?: string | null;
+      }
+    | undefined,
 ): Promise<GrantRecipientRef | undefined> {
   if (grant === undefined) return undefined;
   return recipientRef(
     tx,
-    grant.agentId === null
-      ? { kind: "scope", id: grant.scopeId ?? "" }
-      : { kind: "agent", id: grant.agentId },
+    grant.agentId !== null
+      ? { kind: "agent", id: grant.agentId }
+      : grant.triggerId != null
+        ? { kind: "trigger", id: grant.triggerId }
+        : { kind: "scope", id: grant.scopeId ?? "" },
   );
 }
 
@@ -142,6 +159,38 @@ export async function removeScopeGrants(
   ]);
 }
 
+export async function removeTriggerGrants(
+  tx: Transaction,
+  trigger: { id: string; name: string },
+  actor: ScopeActor | null,
+): Promise<void> {
+  const recipient = {
+    kind: "trigger",
+    id: trigger.id,
+    name: trigger.name,
+  } as const;
+  const secrets = await tx
+    .delete(secretGrantTable)
+    .where(eq(secretGrantTable.triggerId, trigger.id))
+    .returning({ resourceId: secretGrantTable.secretId });
+  const secretNames = await names(
+    tx,
+    "secret",
+    secrets.map((row) => row.resourceId),
+  );
+  await logRemoved(
+    tx,
+    secrets.map((row) => ({
+      resourceKind: "secret" as const,
+      resourceId: row.resourceId,
+      resourceName: secretNames.get(row.resourceId) ?? "",
+      recipient,
+      level: null,
+      actor,
+    })),
+  );
+}
+
 async function names(
   tx: Transaction,
   kind: GrantResourceKind,
@@ -190,6 +239,7 @@ async function logRemoved(
 type GrantHolder = {
   agentId: string | null;
   scopeId: string | null;
+  triggerId?: string | null;
   level?: string | null;
 };
 
@@ -223,25 +273,41 @@ async function logRemovedGrants(
           .where(inArray(scopeTable.id, scopeIds))
     ).map((scope) => [scope.id, scope.name]),
   );
+  const triggerIds = grants.flatMap((grant) =>
+    grant.triggerId == null ? [] : [grant.triggerId],
+  );
+  const triggers = new Map(
+    (triggerIds.length === 0
+      ? []
+      : await tx
+          .select({ id: triggerTable.id, name: triggerTable.name })
+          .from(triggerTable)
+          .where(inArray(triggerTable.id, triggerIds))
+    ).map((trigger) => [trigger.id, trigger.name]),
+  );
+  const recipientOf = (grant: GrantHolder): GrantRecipientRef | undefined => {
+    if (grant.agentId !== null) {
+      const name = agents.get(grant.agentId);
+      return name === undefined
+        ? undefined
+        : { kind: "agent", id: grant.agentId, name };
+    }
+    if (grant.scopeId !== null) {
+      const name = scopes.get(grant.scopeId);
+      return name === undefined
+        ? undefined
+        : { kind: "scope", id: grant.scopeId, name };
+    }
+    if (grant.triggerId == null) return undefined;
+    const name = triggers.get(grant.triggerId);
+    return name === undefined
+      ? undefined
+      : { kind: "trigger", id: grant.triggerId, name };
+  };
   await logRemoved(
     tx,
     grants.flatMap((grant) => {
-      const recipient: GrantRecipientRef | undefined =
-        grant.agentId === null
-          ? grant.scopeId !== null && scopes.has(grant.scopeId)
-            ? {
-                kind: "scope",
-                id: grant.scopeId,
-                name: scopes.get(grant.scopeId) ?? "",
-              }
-            : undefined
-          : agents.has(grant.agentId)
-            ? {
-                kind: "agent",
-                id: grant.agentId,
-                name: agents.get(grant.agentId) ?? "",
-              }
-            : undefined;
+      const recipient = recipientOf(grant);
       return recipient === undefined
         ? []
         : [

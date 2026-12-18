@@ -1,6 +1,6 @@
 ---
 title: Raw secrets
-description: "Secrets that agents use in commands: grants to agents and scopes, values, redaction and its limits. Read before using or declaring a credential."
+description: "Secrets that agents use in commands: grants to agents, scopes and triggers, values, redaction and its limits. Read before using or declaring a credential."
 order: 7
 ---
 
@@ -14,9 +14,10 @@ Settings > Raw secrets (`/settings/secrets`) stores values granted to agents or 
 - The value is stored encrypted with `SECRETS_ENCRYPTION_KEY`. Nobody sees it again after it is saved.
 - Leading and trailing spaces of a value are removed.
 - A secret belongs to no scope. A new secret has no access: nobody can use it until someone adds access.
-- **Access** lists the grants of a secret. A grant names one agent or one scope:
+- **Access** lists the grants of a secret. A grant names one agent, one scope or one person [trigger](triggers.md) with a handler:
   - An agent grant follows the agent when it moves to another scope.
   - A scope grant covers the scope's current agents and the agents that join it later. An agent that leaves the scope loses that grant.
+  - A trigger grant gives that trigger's handler the value and no agent access. Only people grant to triggers; administrators cannot. Deleting the trigger removes its grants.
   - Archived agents use no secrets.
 - Only people and [administrators](administration.md) grant and revoke access. Using a secret never allows an agent to grant it to others, and a message or trust policy cannot create a grant.
 - Each grant records its issuing agent or person and time. A secret's **History** lists every grant, revocation and removal.

@@ -12,7 +12,6 @@ import {
   integrationTable,
 } from "@/server/database/integration.schema";
 import { secretGrantTable, secretTable } from "@/server/database/secret.schema";
-import { triggerTable } from "@/server/database/trigger.schema";
 import { agentsRouter } from "@/server/endpoints/agents.router";
 import { scopesRouter as router } from "@/server/endpoints/scopes.router";
 import { useTestDependencies } from "@/server/testUtils";
@@ -129,16 +128,6 @@ describe("scopes router", () => {
       context(),
     );
     const dev = await addAgent(project.id, `dev-${randomUUID()}`);
-    const trigger = (name: string, extra: object = {}) => ({
-      id: randomUUID(),
-      scopeId: project.id,
-      name,
-      kind: "schedule" as const,
-      allowedHosts: [],
-      createdBy: { type: "user" as const, userId: "user-1", name: "Ann" },
-      failing: false,
-      ...extra,
-    });
     const integration = randomUUID();
     const personal = randomUUID();
     await database.insert(integrationTable).values([
@@ -160,13 +149,6 @@ describe("scopes router", () => {
       { integrationId: personal, agentId: dev, level: "native" },
       { integrationId: personal, scopeId: root.id, level: "native" },
     ]);
-    await database
-      .insert(triggerTable)
-      .values([
-        trigger(`live-${randomUUID()}`),
-        trigger(`gone-${randomUUID()}`, { deletedAt: new Date() }),
-        trigger(`inbound-${randomUUID()}`, { integrationId: integration }),
-      ]);
     const secretIds = [randomUUID(), randomUUID()];
     await database.insert(secretTable).values([
       { id: secretIds[0] ?? "", key: `a-${randomUUID()}`, description: "" },
@@ -186,7 +168,6 @@ describe("scopes router", () => {
       agents: 1,
       secrets: 2,
       skills: 0,
-      triggers: 1,
       integrations: 1,
     });
     expect(contents.find((item) => item.scopeId === root.id)?.secrets).toBe(0);
@@ -279,6 +260,20 @@ describe("scopes router", () => {
       objectRef: "page:1",
       agentId: inside,
     });
+    const peer = await addAgent(project.id, `peer-${randomUUID()}`);
+    await database.insert(integrationObjectTable).values({
+      integrationId: notion,
+      objectRef: "page:3",
+      agentId: peer,
+      ownedAt: new Date(start),
+    });
+    const own = await call(
+      router.ownedObjects,
+      { scopeId: project.id, agentId: peer },
+      context(),
+    );
+    expect(own.objects.map((object) => object.objectRef)).toEqual(["page:3"]);
+    expect(own.totals).toEqual([{ integrationId: notion, total: 1 }]);
   });
 
   it("saves trimmed instructions and refuses more than 4000 characters", async () => {

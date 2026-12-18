@@ -21,6 +21,7 @@ const fake = vi.hoisted(() => ({
     secrets: { list: vi.fn() },
     triggers: { list: vi.fn() },
     integrations: { list: vi.fn() },
+    scopes: { ownedObjects: vi.fn() },
   },
 }));
 
@@ -111,6 +112,10 @@ describe("MoveAgentDialog", () => {
     fake.client.secrets.list.mockResolvedValue({ secrets: [] });
     fake.client.triggers.list.mockResolvedValue({ triggers: [] });
     fake.client.integrations.list.mockResolvedValue({ integrations: [] });
+    fake.client.scopes.ownedObjects.mockResolvedValue({
+      objects: [],
+      totals: [],
+    });
     fake.client.agents.move.mockClear();
     renderWithProviders(
       <MoveAgentDialog
@@ -151,13 +156,13 @@ describe("MoveAgentDialog", () => {
         {
           id: "00000000-0000-4000-8000-0000000000c1",
           name: "web-check",
-          scopeId: WEB_ID,
+          owner: target,
           targets: [target],
         },
         {
           id: "00000000-0000-4000-8000-0000000000c2",
           name: "web-report",
-          scopeId: WEB_ID,
+          owner: null,
           targets: [
             target,
             { ...target, agentId: "00000000-0000-4000-8000-0000000000a2" },
@@ -195,6 +200,18 @@ describe("MoveAgentDialog", () => {
         },
       ],
     });
+    fake.client.scopes.ownedObjects.mockResolvedValue({
+      objects: [
+        {
+          integrationId: "i1",
+          kind: "github",
+          objectRef: "acme/web#12",
+          agentId: wes.id,
+          ownedAt: new Date(),
+        },
+      ],
+      totals: [{ integrationId: "i1", total: 3 }],
+    });
     renderWithProviders(
       <MoveAgentDialog
         agent={wes}
@@ -217,9 +234,13 @@ describe("MoveAgentDialog", () => {
     expect(screen.getByRole("link", { name: "000c" })).toBeVisible();
     expect(screen.getByRole("link", { name: "000d" })).toBeVisible();
     expect(
-      screen.getByText("Target of the trigger web-check, which is then paused"),
+      screen.getByText(
+        "Keeps its triggers, which run with its own access: web-check.",
+      ),
     ).toBeVisible();
-    expect(screen.getByText("Target of the trigger web-report")).toBeVisible();
+    expect(
+      screen.getByText("People's triggers keep waking it: web-report."),
+    ).toBeVisible();
     expect(
       screen.getByText(
         "Use of the connection GitHub, granted to the old scope",
@@ -229,9 +250,10 @@ describe("MoveAgentDialog", () => {
       screen.getByText(/Gains the connections granted to the new scope/),
     ).toContainElement(screen.getByRole("link", { name: "Notion" }));
     expect(
-      screen.getByText(
-        "Ownership of integration objects, such as issues and pages",
-      ),
+      screen.getByText(/Keeps the integration objects it owns/),
+    ).toBeVisible();
+    expect(
+      screen.getByText("Owned objects: acme/web#12 and 2 more."),
     ).toBeVisible();
     expect(screen.queryByText("Manager role of the current scope")).toBeNull();
     expect(screen.getByText(/Keeps the connections/)).toContainElement(

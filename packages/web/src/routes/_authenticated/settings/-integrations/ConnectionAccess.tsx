@@ -248,7 +248,13 @@ function AddConnectionAccess({
       }
       onClose={onClose}
       onSubmit={(recipients) => {
-        grant.mutate({ integrationId: integration.id, recipients, level });
+        grant.mutate({
+          integrationId: integration.id,
+          recipients: recipients.flatMap((recipient) =>
+            recipient.kind === "trigger" ? [] : [recipient],
+          ),
+          level,
+        });
       }}
     />
   );

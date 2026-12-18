@@ -38,15 +38,15 @@ A webhook is a [trigger](triggers.md) that outside services call over HTTP.
 
 ## Signing secret
 
-- The signing secret is a normal [secret](secrets.md) granted to the webhook, `webhook-NAME` by default.
+- The signing secret is a normal [secret](secrets.md) bound to the webhook, `webhook-NAME` by default. The binding is exempt from the [secret checks](triggers.md#definition) of each run, so revoking a grant never breaks signature checks. A person webhook's signing secret is granted to no one; an agent webhook's is granted to that agent.
 - The server can generate it, an agent can record it, or you enter it in Settings > Raw secrets.
 - Generating, recording or entering a value creates a new secret. It fails if another secret already has the key, unless that secret is already this webhook's signing secret.
-- To use an existing secret instead, choose it by key. The secret must be granted to the webhook's scope.
+- To use an existing secret instead, choose it by key. For an agent webhook, the secret must be granted to that agent.
 - The handler reads it as `trigger.signingSecret`.
 - Agents use a generated secret in commands through the `secrets` parameter of `bash`, for example to register the webhook with a service's API.
 
 ## Agent tools
 
 - `create_trigger` with `kind: "webhook"` creates a webhook.
-- `list_webhook_requests` and `get_webhook_request` read stored requests.
-- `test_trigger` with `request_id` reruns the handler on a stored request.
+- `list_webhook_requests` and `get_webhook_request` read stored requests of the agent's own webhooks and of person webhooks that target it.
+- `test_trigger` with `request_id` reruns the handler of the agent's own webhook on a stored request.

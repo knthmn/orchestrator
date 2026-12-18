@@ -818,10 +818,10 @@ describe("IntegrationService", () => {
 
     expect(
       await cradle.database
-        .select({ scopeId: triggerTable.scopeId })
+        .select({ ownerAgentId: triggerTable.ownerAgentId })
         .from(triggerTable)
         .where(eq(triggerTable.integrationId, own.id)),
-    ).toEqual([{ scopeId: null }]);
+    ).toEqual([{ ownerAgentId: null }]);
     const listed = await cradle.integrations.list("https://app.test");
     const orgDto = listed.find((item) => item.id === org.id);
     expect(orgDto?.grants).toEqual([
@@ -2142,7 +2142,7 @@ describe("IntegrationService", () => {
       (
         await integrations.handOver(dev, "fake", "pr-1", outsider)
       )._unsafeUnwrapErr(),
-    ).toEqual({ type: "OTHER_SCOPE" });
+    ).toEqual({ type: "OTHER_INTEGRATION" });
     expect(
       (await integrations.handOver(dev, "fake", "pr-1", peer)).isOk(),
     ).toBe(true);
@@ -2160,6 +2160,93 @@ describe("IntegrationService", () => {
     await cradle.agents.archive(dev.id);
     expect((await integrations.claim(peer, "fake", "pr-1")).isOk()).toBe(true);
     expect(await owner()).toBe(peer.id);
+  });
+
+  it("pages, searches and filters object owners, marks skipped owners and removes an owner", async () => {
+    const cradle = newProcess();
+    const { root, team, dev } = await setup(cradle);
+    const integration = (
+      await connected(cradle, team.id, {
+        kind: "fake",
+        credentialValue: "org-token",
+      })
+    )._unsafeUnwrap();
+    const outsider = (
+      await cradle.agents.create({
+        name: "Outsider",
+        role: "",
+        instructions: "",
+        scopeId: team.id,
+      })
+    )._unsafeUnwrap();
+    await cradle.database.insert(integrationObjectTable).values([
+      ...Array.from({ length: 26 }, (_, index) => ({
+        integrationId: integration.id,
+        objectRef: `post-${String(index).padStart(2, "0")}`,
+        agentId: dev.id,
+      })),
+      { integrationId: integration.id, objectRef: "a_b", agentId: outsider.id },
+    ]);
+    const moved = { integrationId: integration.id, agentId: outsider.id };
+    const peer = (
+      await cradle.agents.create({
+        name: "Peer",
+        role: "",
+        instructions: "",
+        scopeId: team.id,
+      })
+    )._unsafeUnwrap();
+    (await cradle.agents.move(outsider.id, root.id))._unsafeUnwrap();
+    const { integrations } = cradle;
+    const query = { page: 1, search: "", scopeIds: [] };
+
+    const first = await integrations.objects(integration, query);
+    expect(first.total).toBe(27);
+    expect(first.objects).toHaveLength(25);
+    expect(first.objects[0]).toMatchObject({
+      objectRef: "a_b",
+      owner: { id: outsider.id, scopeId: root.id, archived: false },
+      skipped: true,
+    });
+    expect(first.objects[1]).toMatchObject({
+      objectRef: "post-00",
+      skipped: false,
+    });
+    expect(
+      (await integrations.objects(integration, { ...query, page: 2 })).objects,
+    ).toHaveLength(2);
+    expect(
+      (
+        await integrations.objects(integration, { ...query, search: "_" })
+      ).objects.map((row) => row.objectRef),
+    ).toEqual(["a_b"]);
+    expect(
+      (
+        await integrations.objects(integration, {
+          ...query,
+          scopeIds: [root.id],
+        })
+      ).total,
+    ).toBe(1);
+
+    expect(
+      (await integrations.claim(peer, "fake", "post-00"))._unsafeUnwrapErr()
+        .type,
+    ).toBe("OWNED_BY_OTHER");
+    await cradle.database
+      .insert(integrationObjectTable)
+      .values({ ...moved, objectRef: "post-99" });
+    expect((await integrations.claim(peer, "fake", "post-99")).isOk()).toBe(
+      true,
+    );
+    expect((await integrations.owner(integration.id, "post-99"))?.agentId).toBe(
+      peer.id,
+    );
+    await integrations.removeObject(integration.id, "post-99");
+
+    await integrations.removeObject(integration.id, "a_b");
+    expect(await integrations.owner(integration.id, "a_b")).toBeUndefined();
+    expect((await integrations.objects(integration, query)).total).toBe(26);
   });
 
   it("gives agents claim_object and create_agent objects", async () => {
@@ -2274,9 +2361,10 @@ describe("IntegrationService", () => {
 
     const root = await cradle.scopes.first();
     (await cradle.agents.move(dev.id, root.id))._unsafeUnwrap();
-    expect(
-      await cradle.integrations.owner(integration.id, "post-1"),
-    ).toBeUndefined();
+    expect(await cradle.integrations.owner(integration.id, "post-1")).toEqual({
+      agentId: dev.id,
+      ownedAt: expect.any(Date) as unknown,
+    });
   });
 
   it("fills ctx in the server, with the integration's credential only", async () => {
