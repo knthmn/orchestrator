@@ -146,8 +146,10 @@ describe("integration commands", () => {
       )._unsafeUnwrap();
       if (typeof result !== "string")
         throw new Error("Expected discovery response");
+      const [json, note] = result.split("\n");
+      expect(note).toMatch(/Use list_connections/);
       return (
-        JSON.parse(result) as { id: string; commandAccess: boolean }[]
+        JSON.parse(json ?? "") as { id: string; commandAccess: boolean }[]
       ).find((row) => row.id === id);
     };
     expect(await inspect()).toMatchObject({
@@ -640,7 +642,7 @@ describe("integration commands", () => {
       await runIntegrationCommand(cradle, agent.id, "glab", {}, env, context)
     )._unsafeUnwrap();
     if (typeof discovery !== "string") throw new Error("Expected discovery");
-    expect(JSON.parse(discovery)).toEqual([
+    expect(JSON.parse(discovery.split("\n")[0] ?? "")).toEqual([
       expect.objectContaining({ id: connectionId, commandAccess: false }),
     ]);
     expect((await glab()).isErr()).toBe(true);

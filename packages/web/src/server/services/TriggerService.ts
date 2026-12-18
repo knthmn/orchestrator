@@ -360,7 +360,11 @@ export class TriggerService {
     const grantsChanged =
       changes.secretKeys !== undefined || signing.value !== undefined;
     const secretIds = withSecret(checked.value.secretIds, signing.value);
-    const keptKeys = keepKeys.filter((key) => key !== signing.value?.key);
+    const boundKey = current.webhook?.signingSecretKey;
+    const keptKeys = [
+      ...keepKeys.filter((key) => key !== signing.value?.key),
+      ...(signingChoice === undefined && boundKey != null ? [boundKey] : []),
+    ];
     try {
       await this.deps.database.transaction(async (tx) => {
         const [locked] = await tx
@@ -1358,6 +1362,14 @@ export class TriggerService {
     if (existing.isOk()) {
       if (existing.value.id !== boundId)
         return err({ type: "SECRET_KEY_TAKEN", data: { key } });
+      if (actor.type === "agent" && choice.type !== "user") {
+        const [row] = await this.deps.database
+          .select({ declaredBy: secretTable.declaredByAgentId })
+          .from(secretTable)
+          .where(eq(secretTable.id, existing.value.id));
+        if (row?.declaredBy !== actor.agentId)
+          return err({ type: "SECRET_KEY_TAKEN", data: { key } });
+      }
       id = existing.value.id;
     } else {
       const created = await this.#createSigningSecret(name, key, actor);

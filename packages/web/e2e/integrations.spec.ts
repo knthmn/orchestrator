@@ -83,7 +83,7 @@ test("opens a named connection on its own page, grants it with a level and keeps
   await expect(level).toBeHidden();
   await expect(access).not.toContainText("Native tools and commands");
   await expect(
-    page.getByText(`Changed the level of the scope ${scope} to native`),
+    page.getByText(`Changed the scope ${scope} to native tools`),
   ).toBeVisible();
 
   await access
@@ -95,7 +95,9 @@ test("opens a named connection on its own page, grants it with a level and keeps
     .getByRole("button", { name: "Revoke access" })
     .click();
   await expect(access).toContainText("Nobody can use this connection yet.");
-  await expect(page.getByText(`Revoked from the scope ${scope}`)).toBeVisible();
+  await expect(
+    page.getByText(`Revoked native tools from the scope ${scope}`),
+  ).toBeVisible();
 
   await page
     .getByRole("button", { name: "Edit connection", exact: true })

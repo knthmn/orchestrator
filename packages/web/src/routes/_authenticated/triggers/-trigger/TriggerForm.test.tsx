@@ -436,10 +436,8 @@ describe("TriggerForm", () => {
         onSaved={() => {}}
       />,
     );
-    expect(
-      await screen.findByRole("checkbox", { name: "signing" }),
-    ).toBeChecked();
-    await user.type(screen.getByLabelText("Purpose"), " docs");
+    await user.type(await screen.findByLabelText("Purpose"), " docs");
+    expect(screen.queryByRole("checkbox", { name: "signing" })).toBeNull();
     await user.click(screen.getByRole("button", { name: "Save trigger" }));
     await waitFor(() => {
       expect(fake.client.triggers.update).toHaveBeenCalled();

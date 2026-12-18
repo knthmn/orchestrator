@@ -1425,6 +1425,31 @@ describe("TriggerService", () => {
         })
       )._unsafeUnwrap();
       expect(rotated.webhook?.signingSecretKey).toBe("hook-signing-2");
+      const before = (await secrets.resolveForTrigger(created.id))
+        .signingSecret;
+      expect(
+        (
+          await triggers.update(
+            created.id,
+            {
+              webhook: {
+                purpose: "",
+                maxBodyBytes: 1024 * 1024,
+                maxRequestsPerHour: 60,
+                signingSecret: { type: "generate", key: "hook-signing-2" },
+              },
+            },
+            { actor: { type: "agent", agentId: dev.id } },
+          )
+        )._unsafeUnwrapErr().type,
+      ).toBe("SECRET_KEY_TAKEN");
+      const unchanged = (
+        await triggers.update(created.id, { secretKeys: [] })
+      )._unsafeUnwrap();
+      expect(unchanged.webhook?.signingSecretKey).toBe("hook-signing-2");
+      expect((await secrets.resolveForTrigger(created.id)).signingSecret).toBe(
+        before,
+      );
     });
   });
 });

@@ -143,12 +143,15 @@ export function TriggerForm({
       )
       .toSorted((a, b) => a.key.localeCompare(b.key));
   const visibleSecrets = secretsOf(scopeId);
+  const signingKey = trigger?.webhook?.signingSecretKey ?? null;
+  const boundKeys = (trigger?.secretKeys ?? []).filter(
+    (key) => key !== signingKey,
+  );
   const handlerKeys = [
-    ...new Set([
-      ...visibleSecrets.map((secret) => secret.key),
-      ...(trigger?.secretKeys ?? []),
-    ]),
-  ].toSorted();
+    ...new Set([...visibleSecrets.map((secret) => secret.key), ...boundKeys]),
+  ]
+    .filter((key) => key !== signingKey)
+    .toSorted();
   const schedule = trigger?.schedule;
   const [name, setName] = useState(trigger?.name ?? "");
   const [targetIds, setTargetIds] = useState<string[]>(
@@ -182,7 +185,9 @@ export function TriggerForm({
   const [message, setMessage] = useState(trigger?.message ?? "");
   const [hosts, setHosts] = useState(trigger?.allowedHosts.join("\n") ?? "");
   const [secretKeys, setSecretKeys] = useState<string[]>(
-    trigger?.secretKeys ?? [],
+    (trigger?.secretKeys ?? []).filter(
+      (key) => key !== trigger?.webhook?.signingSecretKey,
+    ),
   );
   const [errors, setErrors] = useState<Errors>({});
   const errorIds: Record<FieldKey, string> = {
@@ -510,8 +515,8 @@ export function TriggerForm({
       });
     } else {
       const grantsChanged =
-        selectedKeys.length !== trigger.secretKeys.length ||
-        selectedKeys.some((key) => !trigger.secretKeys.includes(key));
+        selectedKeys.length !== boundKeys.length ||
+        selectedKeys.some((key) => !boundKeys.includes(key));
       update.mutate({
         triggerId: trigger.id,
         ...fields,

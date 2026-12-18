@@ -706,11 +706,16 @@ describe("OAuthService", () => {
         env,
         BACKGROUND_CONTEXT,
       );
-    const listed = JSON.parse(
+    const [json, note] = (
       (
         await runOAuthCommand(cradle, agent.id, {}, env, BACKGROUND_CONTEXT)
-      )._unsafeUnwrap() as string,
-    ) as { id: string; commandAccess: boolean }[];
+      )._unsafeUnwrap() as string
+    ).split("\n");
+    expect(note).toMatch(/Use list_connections/);
+    const listed = JSON.parse(json ?? "") as {
+      id: string;
+      commandAccess: boolean;
+    }[];
     expect(listed.map((row) => row.id).toSorted()).toEqual(
       [one, two].toSorted(),
     );

@@ -11,6 +11,9 @@ export type ConnectionMode = "native" | "command" | "object";
 
 export const CONNECTION_MAX_LENGTH = INTEGRATION_FIELD_MAX_LENGTH;
 
+export const DISCOVERY_NOTE =
+  "Use list_connections to see every connection granted to you or your scope.";
+
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 type Named = { id: string; name: string };

@@ -11,7 +11,7 @@ import type { IntegrationRow } from "@/server/services/IntegrationService";
 import { callTool } from "@/server/triggers/handlerSandbox";
 import { publicFetch } from "@/server/triggers/hosts";
 
-import { chooseConnection } from "./connectionChoice";
+import { chooseConnection, DISCOVERY_NOTE } from "./connectionChoice";
 import { githubGitEnvironment } from "./githubGitEnvironment";
 import {
   GITLAB_GIT_USERNAME,
@@ -176,13 +176,13 @@ export async function runIntegrationCommand(
           "No connection of this service is granted to you or your scope. Use list_connections to see the connections you can use, and ask the user to grant one.",
         );
       return ok(
-        JSON.stringify(
+        `${JSON.stringify(
           access.native.map((row) => ({
             connection: row.name,
             id: row.id,
             commandAccess: granted.has(row.id),
           })),
-        ),
+        )}\n${DISCOVERY_NOTE}`,
       );
     }
     if (access.choice.isErr()) return denied(access.choice.error);
