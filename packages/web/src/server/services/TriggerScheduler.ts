@@ -61,6 +61,8 @@ export class TriggerScheduler {
       const finished = new Date(now.getTime() + (Date.now() - started));
       await triggers.advance(trigger, scheduledFor, finished);
     } catch (error) {
+      // Logs a trigger ID and the run error; handler errors are redacted before they are stored.
+      // bearer:disable javascript_lang_logger_leak
       logger.error(
         { err: error, triggerId: trigger.id },
         "A trigger run failed",

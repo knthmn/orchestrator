@@ -176,6 +176,8 @@ export class TurnRelay {
     this.capture = new AnthropicCapture(onEvent);
     this.transformRequest = transformRequest;
     this.requestBetas = requestBetas;
+    // Loopback-only relay that Claude Code calls as ANTHROPIC_BASE_URL; upstream calls use HTTPS.
+    // bearer:disable javascript_express_https_protocol_missing_http_server
     this.server = http.createServer((request, response) => {
       const operation = this.handle(request, response).finally(() => this.active.delete(operation));
       this.active.add(operation);

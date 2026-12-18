@@ -36,6 +36,8 @@ function encode(value: object): string {
 export function startFakeOAuthProvider(initial: FakeOAuthOptions = {}) {
   const options: Required<FakeOAuthOptions> = {
     clientId: "synthetic-client",
+    // Synthetic client secret of the in-process fake OAuth provider used only by tests.
+    // bearer:disable javascript_lang_hardcoded_secret
     clientSecret: "synthetic-client-secret",
     issueRefreshToken: true,
     rotateRefreshTokens: false,
@@ -164,6 +166,8 @@ export function startFakeOAuthProvider(initial: FakeOAuthOptions = {}) {
       return new Response("", { status: 200 });
     }
     if (url.pathname !== "/token") return new Response("", { status: 404 });
+    // The test-only fake OAuth provider compares a synthetic client secret.
+    // bearer:disable javascript_lang_observable_timing
     if (
       caller.id !== options.clientId ||
       caller.secret !== options.clientSecret
