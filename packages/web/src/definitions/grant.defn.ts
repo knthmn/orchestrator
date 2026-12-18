@@ -17,9 +17,14 @@ export const GrantChange = z.enum([
 ]);
 export type GrantChange = z.infer<typeof GrantChange>;
 
-export const GrantRecipient = z.discriminatedUnion("kind", [
+export const AgentOrScopeRecipient = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("agent"), id: AgentId }),
   z.object({ kind: z.literal("scope"), id: ScopeId }),
+]);
+export type AgentOrScopeRecipient = z.infer<typeof AgentOrScopeRecipient>;
+
+export const GrantRecipient = z.discriminatedUnion("kind", [
+  ...AgentOrScopeRecipient.options,
   z.object({ kind: z.literal("trigger"), id: z.uuid() }),
 ]);
 export type GrantRecipient = z.infer<typeof GrantRecipient>;

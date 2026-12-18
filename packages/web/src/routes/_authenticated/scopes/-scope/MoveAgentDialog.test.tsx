@@ -250,14 +250,10 @@ describe("MoveAgentDialog", () => {
       screen.getByText(/Gains the connections granted to the new scope/),
     ).toContainElement(screen.getByRole("link", { name: "Notion" }));
     expect(
-      screen.getByText(
-        "Keeps the integration objects it owns, such as issues and pages.",
-      ),
+      screen.getByText(/Keeps the integration objects it owns/),
     ).toBeVisible();
     expect(
-      screen.getByText(
-        "Events for objects it owns on this scope's connections go to their fallback agents while it is in another scope: acme/web#12 and 2 more.",
-      ),
+      screen.getByText("Owned objects: acme/web#12 and 2 more."),
     ).toBeVisible();
     expect(screen.queryByText("Manager role of the current scope")).toBeNull();
     expect(screen.getByText(/Keeps the connections/)).toContainElement(

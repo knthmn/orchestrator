@@ -53,6 +53,14 @@ export async function recipientRef(
       .for("share");
     return agent === undefined ? undefined : { kind: "agent", ...agent };
   }
+  if (recipient.kind === "trigger") {
+    const [trigger] = await tx
+      .select({ id: triggerTable.id, name: triggerTable.name })
+      .from(triggerTable)
+      .where(eq(triggerTable.id, recipient.id))
+      .for("share");
+    return trigger === undefined ? undefined : { kind: "trigger", ...trigger };
+  }
   const [scope] = await tx
     .select({ id: scopeTable.id, name: scopeTable.name })
     .from(scopeTable)

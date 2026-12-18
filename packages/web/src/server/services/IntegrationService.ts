@@ -23,7 +23,7 @@ import { err, ok, type Result } from "neverthrow";
 import type {
   GrantHistoryDto,
   GrantLevel,
-  GrantRecipient,
+  AgentOrScopeRecipient,
   GrantRecipientRef,
 } from "@/definitions/grant.defn";
 import type {
@@ -858,7 +858,7 @@ export class IntegrationService {
 
   async grant(
     integrationId: string,
-    recipients: GrantRecipient[],
+    recipients: AgentOrScopeRecipient[],
     level: GrantLevel,
     actor: ScopeActor,
   ): Promise<Result<IntegrationRow, IntegrationGrantError>> {
@@ -994,7 +994,7 @@ export class IntegrationService {
 
   async revoke(
     integrationId: string,
-    target: { grantId: string } | GrantRecipient,
+    target: { grantId: string } | AgentOrScopeRecipient,
     actor: ScopeActor,
   ): Promise<Result<IntegrationRow, IntegrationGrantError>> {
     const before = await this.#grantedAgents(integrationId);
@@ -2372,7 +2372,9 @@ function grantMatch(principal: ConnectionPrincipal, scopeId: string): SQL {
     : scopeGrant;
 }
 
-function uniqueRecipients(recipients: GrantRecipient[]): GrantRecipient[] {
+function uniqueRecipients(
+  recipients: AgentOrScopeRecipient[],
+): AgentOrScopeRecipient[] {
   const seen = new Set<string>();
   return recipients.filter((recipient) => {
     const key = `${recipient.kind}:${recipient.id}`;

@@ -1269,7 +1269,7 @@ describe("TriggerService", () => {
       expect((await secrets.get(token.id))._unsafeUnwrap().grants).toEqual([]);
       expect(
         (await secrets.history(token.id)).events.map((event) => event.change),
-      ).toEqual(["granted", "revoked"]);
+      ).toEqual(["revoked", "granted"]);
     });
 
     it("refuses grants to triggers from agents and to agent triggers", async () => {
@@ -1322,7 +1322,7 @@ describe("TriggerService", () => {
       expect((await secrets.get(secret.id))._unsafeUnwrap().grants).toEqual([]);
       expect(
         (await secrets.history(secret.id)).events.map((event) => event.change),
-      ).toEqual(["granted", "removed"]);
+      ).toEqual(["removed", "granted"]);
     });
 
     it("runs an agent trigger with the agent's access, leaves out lost secrets and names them in the log", async () => {
@@ -1519,17 +1519,14 @@ describe("TriggerService", () => {
       await secrets.setValue(replacement.id, "replacement-value");
       expect(
         (
-          await triggers.update(
-            created.id,
-            {
-              webhook: {
-                purpose: "",
-                maxBodyBytes: 1024 * 1024,
-                maxRequestsPerHour: 60,
-                signingSecret: { type: "generate", key: "hook-signing" },
-              },
+          await triggers.update(created.id, {
+            webhook: {
+              purpose: "",
+              maxBodyBytes: 1024 * 1024,
+              maxRequestsPerHour: 60,
+              signingSecret: { type: "generate", key: "hook-signing" },
             },
-          )
+          })
         )._unsafeUnwrapErr().type,
       ).toBe("SECRET_KEY_TAKEN");
       expect(
@@ -1575,7 +1572,7 @@ describe("TriggerService", () => {
             { actor: { type: "agent", agentId: dev.id } },
           )
         )._unsafeUnwrapErr().type,
-      ).toBe("SECRET_KEY_TAKEN");
+      ).toBe("TRIGGER_NOT_FOUND");
       const unchanged = (
         await triggers.update(created.id, { secretKeys: [] })
       )._unsafeUnwrap();

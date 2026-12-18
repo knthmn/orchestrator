@@ -4,7 +4,7 @@ import { AgentKind } from "@/definitions/agent.defn";
 import {
   GrantHistoryPage,
   GrantLevel,
-  GrantRecipient,
+  AgentOrScopeRecipient,
   GrantRecipientRef,
 } from "@/definitions/grant.defn";
 import { OAuthAccountDto } from "@/definitions/oauth.defn";
@@ -314,7 +314,7 @@ export type IntegrationEventAgentInput = z.infer<
 >;
 
 export const IntegrationGrantInput = IntegrationRef.extend({
-  recipients: z.array(GrantRecipient).min(1).max(200),
+  recipients: z.array(AgentOrScopeRecipient).min(1).max(200),
   level: GrantLevel,
 });
 export type IntegrationGrantInput = z.infer<typeof IntegrationGrantInput>;

@@ -9,7 +9,7 @@ import {
 } from "@earendil-works/pi-durable";
 import { Type } from "typebox";
 
-import type { GrantRecipient } from "@/definitions/grant.defn";
+import type { AgentOrScopeRecipient } from "@/definitions/grant.defn";
 import type { IntegrationDto } from "@/definitions/integration.defn";
 import type { Cradle } from "@/server/cradle";
 import type { AgentRow } from "@/server/services/AgentService";
@@ -48,7 +48,7 @@ export function createConnectionsExtensions(deps: Deps): {
   const recipient = async (args: {
     agent?: string | undefined;
     scope?: string | undefined;
-  }): Promise<GrantRecipient | ToolExecutionResult> => {
+  }): Promise<AgentOrScopeRecipient | ToolExecutionResult> => {
     if ((args.agent === undefined) === (args.scope === undefined))
       return failure("Give exactly one of agent or scope.");
     if (args.agent !== undefined) {
@@ -241,8 +241,8 @@ function actorOf(agent: AgentRow) {
 }
 
 function isRecipient(
-  value: GrantRecipient | ToolExecutionResult,
-): value is GrantRecipient {
+  value: AgentOrScopeRecipient | ToolExecutionResult,
+): value is AgentOrScopeRecipient {
   return "kind" in value && (value.kind === "agent" || value.kind === "scope");
 }
 

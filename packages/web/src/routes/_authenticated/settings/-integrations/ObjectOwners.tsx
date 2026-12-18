@@ -242,7 +242,7 @@ function RemoveOwnerDialog({
           <Trans>Remove the owner of {ref}?</Trans>
         </span>
       }
-      description={t`${owner} stops receiving its events. They go to the connection's fallback agent until an agent claims the object again.`}
+      description={t`${owner} stops receiving its events. They go to the connection's event agent until an agent claims the object again.`}
       confirmLabel={t`Remove owner`}
       isPending={isPending}
       error={failed ? t`The owner could not be removed. Try again.` : undefined}

@@ -195,11 +195,7 @@ export function MoveAgentDialog({
                   scopeId={scopeId}
                 />
                 <p>
-                  <Trans>
-                    Keeps the integration objects it owns, such as issues and
-                    pages. Their events go to the connection's event agent
-                    while it cannot use the connection.
-                  </Trans>
+                  {t`Keeps the integration objects it owns, such as issues and pages. Their events go to the connection's event agent while it cannot use the connection.`}
                 </p>
                 {ownedRefs === "" ? null : (
                   <p>
