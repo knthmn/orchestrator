@@ -1,22 +1,34 @@
 import { randomUUID } from "node:crypto";
 
 import { eq } from "drizzle-orm";
-import { beforeEach, describe, expect, it } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 
 import type { ScopeActor } from "@/definitions/scope.defn";
 import { agentTable } from "@/server/database/agent.schema";
 import { secretTable } from "@/server/database/secret.schema";
 import { CredentialCipher } from "@/server/models/CredentialCipher";
 import { SecretService } from "@/server/services/SecretService";
+import { newAgentProcess } from "@/server/testAgents";
 import { useTestDependencies } from "@/server/testUtils";
 
 const kent = { kind: "person", id: "user-1", name: "Kent" } as const;
 
 describe("SecretService", () => {
-  const { getContainer, nukeAppState } = useTestDependencies();
+  const { getContainer: getBase, nukeAppState } = useTestDependencies();
+  let agentProcess: ReturnType<typeof newAgentProcess> | undefined;
+
+  function getContainer() {
+    agentProcess ??= newAgentProcess(getBase().cradle);
+    return { cradle: agentProcess.cradle };
+  }
 
   beforeEach(async () => {
     await nukeAppState();
+  });
+
+  afterEach(async () => {
+    await agentProcess?.close();
+    agentProcess = undefined;
   });
 
   async function newScope(name: string) {
