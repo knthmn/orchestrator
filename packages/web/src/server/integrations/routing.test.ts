@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  nearestOwner,
+  chainOwners,
   ownerChain,
   type RouteInput,
   routeEvent,
@@ -34,7 +34,7 @@ function route(input: Partial<RouteInput>) {
     known: true,
     mention: false,
     ownedOnly: false,
-    ownerId: undefined,
+    ownerIds: [],
     agents,
     ...input,
   });
@@ -42,8 +42,8 @@ function route(input: Partial<RouteInput>) {
 
 describe("routeEvent", () => {
   it("wakes the owner of an owned object, also for a mention", () => {
-    expect(route({ ownerId: "dev" })).toEqual(byAgent("dev"));
-    expect(route({ ownerId: "dev", mention: true })).toEqual(byAgent("dev"));
+    expect(route({ ownerIds: ["dev"] })).toEqual(byAgent("dev"));
+    expect(route({ ownerIds: ["dev"], mention: true })).toEqual(byAgent("dev"));
   });
 
   it("wakes the event agent for unowned objects and unowned mentions", () => {
@@ -53,22 +53,36 @@ describe("routeEvent", () => {
   });
 
   it("wakes the event agent instead of archived, missing or ungranted owners", () => {
-    expect(route({ ownerId: "gone" })).toEqual(byAgent("team-lead"));
-    expect(route({ ownerId: "lead" })).toEqual(byAgent("team-lead"));
-    expect(route({ ownerId: "deleted" })).toEqual(byAgent("team-lead"));
+    expect(route({ ownerIds: ["gone"] })).toEqual(byAgent("team-lead"));
+    expect(route({ ownerIds: ["lead"] })).toEqual(byAgent("team-lead"));
+    expect(route({ ownerIds: ["deleted"] })).toEqual(byAgent("team-lead"));
   });
 
   it("skips an owner whose native grant was removed", () => {
-    expect(route({ ownerId: "dev", usable: new Set(["team-lead"]) })).toEqual(
-      byAgent("team-lead"),
-    );
+    expect(
+      route({ ownerIds: ["dev"], usable: new Set(["team-lead"]) }),
+    ).toEqual(byAgent("team-lead"));
     expect(
       route({
-        ownerId: "dev",
+        ownerIds: ["dev"],
         usable: new Set(),
         integration: connection(null),
       }),
     ).toEqual({ type: "no receiver" });
+  });
+
+  it("passes over skipped owners to the next owner in the chain", () => {
+    expect(route({ ownerIds: ["gone", "dev"] })).toEqual(byAgent("dev"));
+    expect(route({ ownerIds: ["lead", "gone"] })).toEqual(byAgent("team-lead"));
+  });
+
+  it("drops an owned-only event whose owner is skipped, unless it is a mention", () => {
+    expect(route({ ownedOnly: true, ownerIds: ["lead"] })).toEqual({
+      type: "not owned",
+    });
+    expect(
+      route({ ownedOnly: true, mention: true, ownerIds: ["lead"] }),
+    ).toEqual(byAgent("team-lead"));
   });
 
   it("wakes an event agent that holds no grant", () => {
@@ -78,13 +92,13 @@ describe("routeEvent", () => {
   });
 
   it("drops unknown senders unless the integration allows them", () => {
-    expect(route({ known: false, ownerId: "dev" })).toEqual({
+    expect(route({ known: false, ownerIds: ["dev"] })).toEqual({
       type: "unknown sender",
     });
     expect(
       route({
         known: false,
-        ownerId: "dev",
+        ownerIds: ["dev"],
         integration: connection("team-lead", true),
       }),
     ).toEqual(byAgent("team-lead"));
@@ -94,7 +108,7 @@ describe("routeEvent", () => {
     expect(
       route({
         known: false,
-        ownerId: "dev",
+        ownerIds: ["dev"],
         integration: connection("team-lead", true),
         ownersForAnySender: true,
       }),
@@ -102,12 +116,12 @@ describe("routeEvent", () => {
     expect(
       route({
         known: false,
-        ownerId: "dev",
+        ownerIds: ["dev"],
         ownersForAnySender: true,
       }),
     ).toEqual(byAgent("dev"));
     expect(
-      route({ known: false, ownerId: undefined, ownersForAnySender: true }),
+      route({ known: false, ownerIds: [], ownersForAnySender: true }),
     ).toEqual({ type: "unknown sender" });
   });
 
@@ -122,7 +136,9 @@ describe("routeEvent", () => {
 
   it("drops owned-only events that nobody owns", () => {
     expect(route({ ownedOnly: true })).toEqual({ type: "not owned" });
-    expect(route({ ownedOnly: true, ownerId: "dev" })).toEqual(byAgent("dev"));
+    expect(route({ ownedOnly: true, ownerIds: ["dev"] })).toEqual(
+      byAgent("dev"),
+    );
     expect(route({ ownedOnly: true, mention: true })).toEqual(
       byAgent("team-lead"),
     );
@@ -130,7 +146,7 @@ describe("routeEvent", () => {
       route({
         ownedOnly: true,
         known: false,
-        ownerId: "dev",
+        ownerIds: ["dev"],
         integration: connection("team-lead", true),
       }),
     ).toEqual({ type: "not owned" });
@@ -157,7 +173,7 @@ describe("ownerChain", () => {
   });
 });
 
-describe("nearestOwner", () => {
+describe("chainOwners", () => {
   const owners = [
     { objectRef: "page:top", agentId: "lead" },
     { objectRef: "page:mid", agentId: "dev" },
@@ -165,13 +181,13 @@ describe("nearestOwner", () => {
     { objectRef: "database:tasks", agentId: "writer" },
   ];
 
-  it("takes the owner of the object, then of its parent and ancestors in order", () => {
+  it("lists the owners of the object, then of its parent and ancestors in order", () => {
     const chain = (
       objectRef: string,
       parentRef?: string,
       ancestorRefs?: string[],
     ) =>
-      nearestOwner(
+      chainOwners(
         ownerChain({
           objectRef,
           ...(parentRef === undefined ? {} : { parentRef }),
@@ -179,18 +195,18 @@ describe("nearestOwner", () => {
         }),
         owners,
       );
-    expect(chain("discussion:own", "page:mid", ["page:top"])).toEqual("helper");
-    expect(chain("discussion:new", "page:mid", ["page:top"])).toEqual("dev");
-    expect(chain("discussion:new", "page:sub", ["page:x", "page:top"])).toEqual(
+    expect(chain("discussion:own", "page:mid", ["page:top"])).toEqual([
+      "helper",
+      "dev",
       "lead",
+    ]);
+    expect(chain("discussion:new", "page:sub", ["page:x", "page:top"])).toEqual(
+      ["lead"],
     );
     expect(
       chain("discussion:new", "page:sub", ["page:mid", "database:tasks"]),
-    ).toEqual("dev");
-    expect(chain("discussion:new", "page:sub", ["database:tasks"])).toEqual(
-      "writer",
-    );
-    expect(chain("discussion:new", "page:sub", ["page:x"])).toBeUndefined();
-    expect(chain("discussion:new")).toBeUndefined();
+    ).toEqual(["dev", "writer"]);
+    expect(chain("discussion:new", "page:sub", ["page:x"])).toEqual([]);
+    expect(chain("discussion:new")).toEqual([]);
   });
 });

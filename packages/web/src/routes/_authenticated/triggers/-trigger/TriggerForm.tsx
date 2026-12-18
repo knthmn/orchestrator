@@ -501,6 +501,12 @@ export function TriggerForm({
     }
   };
 
+  const droppedKeys =
+    content === "message"
+      ? (trigger?.secretKeys ?? [])
+          .filter((key) => key !== signingKey)
+          .join(", ")
+      : "";
   const failedQuery = [scopes, agents, secrets].find((query) => query.isError);
   if (failedQuery !== undefined) {
     return (
@@ -866,7 +872,15 @@ export function TriggerForm({
                   { value: "handler", label: t`The messages of a handler` },
                 ]}
                 onValueChange={setContent}
+                aria-describedby={
+                  droppedKeys === "" ? undefined : `${ids.content}-hint`
+                }
               />
+              {droppedKeys === "" ? null : (
+                <FieldDescription id={`${ids.content}-hint`}>
+                  {t`A fixed message reads no secrets, so saving revokes this trigger's access to ${droppedKeys}.`}
+                </FieldDescription>
+              )}
             </Field>
           ) : null}
 

@@ -427,6 +427,58 @@ describe("TriggerForm", () => {
     );
   });
 
+  it("warns that a fixed message revokes the trigger's secrets", async () => {
+    const user = userEvent.setup();
+    const trigger = {
+      id: "schedule-id",
+      owner: null,
+      unusableKeys: [],
+      name: "nightly",
+      kind: "schedule" as const,
+      schedule: { type: "cron" as const, cron: "0 9 * * *", timeZone: "UTC" },
+      webhook: null,
+      targets: [
+        {
+          agentId: lead.id,
+          address: lead.address,
+          name: lead.name,
+          archived: false,
+        },
+      ],
+      message: null,
+      handler: "return {}",
+      allowedHosts: [],
+      secretKeys: ["token"],
+      state: null,
+      paused: false,
+      failing: false,
+      done: false,
+      nextRunAt: null,
+      lastRunAt: null,
+      lastRunStatus: null,
+      lastRunError: null,
+      createdBy: { type: "user" as const, userId: "user", name: "User" },
+      createdAt: new Date(0),
+    };
+    renderWithClient(
+      <TriggerForm
+        triggerKind="schedule"
+        trigger={trigger}
+        handler="return {}"
+        onHandlerChange={() => {}}
+        onSaved={() => {}}
+      />,
+    );
+    const field = await screen.findByLabelText("What it sends");
+    expect(screen.queryByText(/saving revokes/)).toBeNull();
+    await chooseOption(user, field, "A fixed message");
+    expect(
+      screen.getByText(
+        "A fixed message reads no secrets, so saving revokes this trigger's access to token.",
+      ),
+    ).toBeVisible();
+  });
+
   it("does not offer an unsaved purpose when editing a schedule", async () => {
     renderWithClient(
       <TriggerForm

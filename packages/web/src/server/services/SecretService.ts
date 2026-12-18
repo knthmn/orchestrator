@@ -883,6 +883,7 @@ async function isPersonTrigger(
         isNull(triggerTable.ownerAgentId),
         isNull(triggerTable.integrationId),
         isNull(triggerTable.deletedAt),
+        isNotNull(triggerTable.handler),
       ),
     );
   return trigger !== undefined;

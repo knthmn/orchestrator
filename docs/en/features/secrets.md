@@ -14,7 +14,7 @@ Settings > Raw secrets (`/settings/secrets`) stores values granted to agents or 
 - The value is stored encrypted with `SECRETS_ENCRYPTION_KEY`. Nobody sees it again after it is saved.
 - Leading and trailing spaces of a value are removed.
 - A secret belongs to no scope. A new secret has no access: nobody can use it until someone adds access.
-- **Access** lists the grants of a secret. A grant names one agent, one scope or one person [trigger](triggers.md):
+- **Access** lists the grants of a secret. A grant names one agent, one scope or one person [trigger](triggers.md) with a handler:
   - An agent grant follows the agent when it moves to another scope.
   - A scope grant covers the scope's current agents and the agents that join it later. An agent that leaves the scope loses that grant.
   - A trigger grant gives that trigger's handler the value and no agent access. Only people grant to triggers; administrators cannot. Deleting the trigger removes its grants.

@@ -340,7 +340,13 @@ describe("TriggerService", () => {
         (await create({ targetIds: [randomUUID()] }))._unsafeUnwrapErr().type,
       ).toBe("AGENT_NOT_FOUND");
       expect(
-        (await create({ secretKeys: ["missing"] }))._unsafeUnwrapErr(),
+        (
+          await create({
+            message: null,
+            handler: "function handle() { return { messages: [] }; }",
+            secretKeys: ["missing"],
+          })
+        )._unsafeUnwrapErr(),
       ).toEqual({ type: "SECRET_NOT_FOUND", data: { key: "missing" } });
       const created = (await create({}))._unsafeUnwrap();
       expect(created.nextRunAt).toEqual(at("2026-01-01T09:00:00Z"));
@@ -1270,6 +1276,41 @@ describe("TriggerService", () => {
       expect(
         (await secrets.history(token.id)).events.map((event) => event.change),
       ).toEqual(["revoked", "granted"]);
+
+      const regranted = (
+        await triggers.update(
+          created.id,
+          { secretKeys: ["token"] },
+          { actor: user },
+        )
+      )._unsafeUnwrap();
+      expect(regranted.secretKeys).toEqual(["token"]);
+      const scheduled = (
+        await triggers.create(
+          input({
+            name: "nightly",
+            targetIds: [webDev.id],
+            message: null,
+            handler: "function handle() { return { messages: [] }; }",
+            secretKeys: ["token"],
+          }),
+          user,
+          { now },
+        )
+      )._unsafeUnwrap();
+      const fixed = (
+        await triggers.update(
+          scheduled.id,
+          { message: "Check CI" },
+          { actor: user },
+        )
+      )._unsafeUnwrap();
+      expect(fixed.secretKeys).toEqual([]);
+      expect(
+        (await secrets.get(token.id))
+          ._unsafeUnwrap()
+          .grants.map((grant) => grant.recipient.id),
+      ).toEqual([created.id]);
     });
 
     it("refuses grants to triggers from agents and to agent triggers", async () => {
@@ -1280,7 +1321,20 @@ describe("TriggerService", () => {
         await secrets.create({ key: "token", description: "" })
       )._unsafeUnwrap();
       const personTrigger = (
-        await triggers.create(input({ targetIds: [dev.id] }), user)
+        await triggers.create(
+          input({
+            targetIds: [dev.id],
+            message: null,
+            handler: "function handle() { return { messages: [] }; }",
+          }),
+          user,
+        )
+      )._unsafeUnwrap();
+      const messageTrigger = (
+        await triggers.create(
+          input({ name: "fixed", targetIds: [dev.id] }),
+          user,
+        )
       )._unsafeUnwrap();
       const agentTrigger = (
         await triggers.create(input({ name: "mine", targetIds: [] }), {
@@ -1307,6 +1361,15 @@ describe("TriggerService", () => {
           await secrets.grant(
             secret.id,
             [{ kind: "trigger", id: agentTrigger.id }],
+            kent,
+          )
+        )._unsafeUnwrapErr().type,
+      ).toBe("RECIPIENT_NOT_FOUND");
+      expect(
+        (
+          await secrets.grant(
+            secret.id,
+            [{ kind: "trigger", id: messageTrigger.id }],
             kent,
           )
         )._unsafeUnwrapErr().type,

@@ -93,7 +93,7 @@ import {
   OAUTH_KIND,
 } from "@/server/integrations/oauthKind";
 import {
-  nearestOwner,
+  chainOwners,
   ownerChain,
   ownerSkipped,
   type Route,
@@ -1855,7 +1855,7 @@ export class IntegrationService {
         ...(options.ownersForAnySender === true
           ? { ownersForAnySender: true }
           : {}),
-        ownerId: nearestOwner(ownerChain(event), owners),
+        ownerIds: chainOwners(ownerChain(event), owners),
         agents,
         usable,
       });

@@ -274,7 +274,7 @@ function AddSecretAccess({
   const queryClient = useQueryClient();
   const triggers = useQuery(orpc.triggers.list.queryOptions());
   const personTriggers = (triggers.data?.triggers ?? []).filter(
-    (trigger) => trigger.owner === null,
+    (trigger) => trigger.owner === null && trigger.handler !== null,
   );
   const grant = useMutation(
     orpc.secrets.grant.mutationOptions({

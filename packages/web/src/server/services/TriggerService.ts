@@ -254,7 +254,10 @@ export class TriggerService {
       {
         ...input,
         targetIds,
-        secretKeys: input.secretKeys.filter((key) => key !== signingKey),
+        secretKeys:
+          input.handler === null
+            ? []
+            : input.secretKeys.filter((key) => key !== signingKey),
       },
       now,
       true,
@@ -365,6 +368,9 @@ export class TriggerService {
     if (changes.handler != null && changes.message === undefined) {
       merged.message = null;
     }
+    const dropsGrants =
+      merged.handler === null && current.secretKeys.length > 0;
+    if (merged.handler === null) merged.secretKeys = [];
     const now = options.now ?? new Date();
     const scheduleChanged =
       changes.schedule != null &&
@@ -388,6 +394,7 @@ export class TriggerService {
         : signing.value;
     const nextSigningKey = nextSigning?.key;
     const grantsChanged =
+      dropsGrants ||
       changes.secretKeys !== undefined ||
       changes.webhook?.signingSecret !== undefined;
     const keepKeys =
