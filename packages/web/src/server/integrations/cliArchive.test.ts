@@ -42,6 +42,17 @@ describe("integration client archives", () => {
     ).toBe("the archive is not a readable .tar.gz file");
   });
 
+  it("refuses invalid member sizes instead of looping", () => {
+    const archive = tarGz([
+      { name: "bin/other", size: "-1000\0" },
+      { name: "bin/tool", data: fakeElf("x64") },
+    ]);
+
+    expect(extractTarGzMember(archive, "bin/tool")._unsafeUnwrapErr()).toBe(
+      "the archive is truncated",
+    );
+  });
+
   it("accepts only relative member paths without dot segments", () => {
     expect(isSafeMemberPath("bin/glab")).toBe(true);
     for (const path of [
@@ -61,12 +72,16 @@ describe("integration client archives", () => {
     expect(checkStaticElf(fakeElf("x64"), "arm64")._unsafeUnwrapErr()).toBe(
       "it is not built for arm64",
     );
-    expect(
-      checkStaticElf(
-        fakeElf("x64", { dynamic: true }),
-        "x64",
-      )._unsafeUnwrapErr(),
-    ).toBe("it is not statically linked");
+    for (const kind of ["library", "interpreter"] as const) {
+      expect(
+        checkStaticElf(fakeElf("x64", { kind }), "x64")._unsafeUnwrapErr(),
+      ).toBe("it is not statically linked");
+    }
+    const headerless = fakeElf("x64");
+    headerless.writeUInt16LE(0, 56);
+    expect(checkStaticElf(headerless, "x64")._unsafeUnwrapErr()).toBe(
+      "its program headers are invalid",
+    );
     expect(
       checkStaticElf(Buffer.from("#!/bin/sh\n"), "x64")._unsafeUnwrapErr(),
     ).toBe("it is not a 64-bit little-endian ELF executable");

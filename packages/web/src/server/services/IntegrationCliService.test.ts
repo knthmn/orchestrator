@@ -221,7 +221,7 @@ describe("IntegrationCliService", () => {
       arm64: fakeElf("arm64"),
     });
     const dynamic = archiveCli("dynamic", {
-      x64: fakeElf("x64", { dynamic: true }),
+      x64: fakeElf("x64", { kind: "library" }),
       arm64: fakeElf("arm64"),
     });
     served.set(wrongArch.cli.builds.x64.url, wrongArch.archives.x64);
@@ -284,12 +284,101 @@ describe("IntegrationCliService", () => {
     expect(readdirSync(join(dataDir, "integrations", "store", "x64"))).toEqual([
       second.cli.builds.x64.sha256,
     ]);
+    await service([second.cli]).start();
     expect(
       readdirSync(join(dataDir, "integrations", "mount", "generations")),
     ).toHaveLength(1);
     expect(
       readdirSync(join(dataDir, "integrations", "mount")).toSorted(),
     ).toEqual(["bin", "generations"]);
+  });
+
+  it("does not trust a stored binary that changed after it was verified", async () => {
+    const { cli, archives } = archiveCli("tool", {
+      x64: fakeElf("x64", { marker: "good" }),
+      arm64: fakeElf("arm64"),
+    });
+    served.set(cli.builds.x64.url, archives.x64);
+    const first = service([cli]);
+    await first.start();
+    expect((await first.ready("tool")).isOk()).toBe(true);
+    const stored = join(
+      dataDir,
+      "integrations",
+      "store",
+      "x64",
+      cli.builds.x64.sha256,
+      "tool",
+    );
+    rmSync(stored);
+    writeFileSync(stored, fakeElf("x64", { marker: "evil" }));
+    served.clear();
+
+    const second = service([cli]);
+    await second.start();
+
+    expect(existsSync(mounted("tool"))).toBe(false);
+    expect((await second.ready("tool")).isErr()).toBe(true);
+    expect(existsSync(mounted("tool"))).toBe(false);
+  });
+
+  it("stops reading a download that exceeds the size limit", async () => {
+    const { cli } = archiveCli("tool", {
+      x64: fakeElf("x64"),
+      arm64: fakeElf("arm64"),
+    });
+    let pulled = 0;
+    const endless: CliFetch = () =>
+      Promise.resolve(
+        new Response(
+          new ReadableStream<Uint8Array>({
+            pull(controller) {
+              pulled++;
+              controller.enqueue(new Uint8Array(16 * 1024 * 1024));
+            },
+          }),
+        ),
+      );
+    const clis = new IntegrationCliService(
+      {
+        dataDir,
+        runner,
+        logger: pino({ level: "silent" }),
+        integrationKinds: [kindWith(cli)],
+      },
+      { fetch: endless, arch: "x64" },
+    );
+    await clis.start();
+
+    expect((await clis.ready("tool"))._unsafeUnwrapErr()).toContain(
+      "the download is too large",
+    );
+    expect(pulled).toBeLessThan(20);
+  });
+
+  it("keeps earlier sets mounted while another client is added", async () => {
+    const one = archiveCli("one", {
+      x64: fakeElf("x64"),
+      arm64: fakeElf("arm64"),
+    });
+    const two = archiveCli("two", {
+      x64: fakeElf("x64"),
+      arm64: fakeElf("arm64"),
+    });
+    served.set(one.cli.builds.x64.url, one.archives.x64);
+    served.set(two.cli.builds.x64.url, two.archives.x64);
+    const clis = service([one.cli, two.cli]);
+    await clis.start();
+    await clis.ready("one");
+    await clis.ready("two");
+
+    const root = join(dataDir, "integrations", "mount", "generations");
+    expect(readdirSync(root).length).toBeGreaterThanOrEqual(2);
+    expect(readdirSync(mounted("")).toSorted()).toEqual(["one", "two"]);
+
+    await service([one.cli, two.cli]).start();
+    expect(readdirSync(root)).toHaveLength(1);
+    expect(readdirSync(mounted("")).toSorted()).toEqual(["one", "two"]);
   });
 
   it("removes stray files from the mount folder", async () => {

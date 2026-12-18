@@ -227,6 +227,10 @@ describe("integration commands", () => {
       env: {
         GH_TOKEN: token,
         GH_HOST: "github.com",
+        GH_TELEMETRY: "false",
+        GH_NO_UPDATE_NOTIFIER: "1",
+        GH_NO_EXTENSION_UPDATE_NOTIFIER: "1",
+        PATH: "/opt/integrations/bin:/usr/local/bin:/usr/bin:/bin",
         ORCHESTRATOR_GIT_REPOSITORY: "example/repo",
         GIT_CONFIG_VALUE_0: "",
       },

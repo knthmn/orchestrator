@@ -293,6 +293,8 @@ export async function runIntegrationCommand(
                       GH_HOST: "github.com",
                       GH_PROMPT_DISABLED: "1",
                       GH_NO_UPDATE_NOTIFIER: "1",
+                      GH_NO_EXTENSION_UPDATE_NOTIFIER: "1",
+                      GH_TELEMETRY: "false",
                     }
                   : {}),
               }

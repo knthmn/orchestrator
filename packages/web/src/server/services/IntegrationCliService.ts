@@ -1,11 +1,13 @@
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import {
   chmod,
   copyFile,
   link,
+  lstat,
   mkdir,
   readdir,
+  readFile,
   readlink,
   rename,
   rm,
@@ -36,22 +38,26 @@ export type CliFetch = (
   init: { signal: AbortSignal },
 ) => Promise<Response>;
 
-export type IntegrationCliOptions = {
+type IntegrationCliOptions = {
   fetch?: CliFetch;
   arch?: MachineArch;
   now?: () => number;
+};
+
+export type IntegrationClis = {
+  start(): Promise<void>;
+  ready(name: string): Promise<Result<void, string>>;
 };
 
 const ARCHES: readonly MachineArch[] = ["arm64", "x64"];
 const RETRY_AFTER_MS = 60_000;
 const DOWNLOAD_TIMEOUT_MS = 120_000;
 const MAX_ARCHIVE_BYTES = 256 * 1024 * 1024;
+const DIGEST_SUFFIX = ".sha256";
 
 type Failure = { message: string; at: number };
 
-export function integrationClis(
-  kinds: Cradle["integrationKinds"],
-): IntegrationCli[] {
+function integrationClis(kinds: Cradle["integrationKinds"]): IntegrationCli[] {
   const byName = new Map<string, IntegrationCli>();
   for (const kind of kinds) {
     if (kind.cli !== undefined && !byName.has(kind.cli.name)) {
@@ -61,20 +67,23 @@ export function integrationClis(
   return [...byName.values()];
 }
 
-export type IntegrationClis = {
-  start(): Promise<void>;
-  ready(name: string): Promise<Result<void, string>>;
-};
+function digestOf(data: Uint8Array): string {
+  return createHash("sha256").update(data).digest("hex");
+}
+
+function message(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
 
 export class IntegrationCliService implements IntegrationClis {
-  readonly root: string;
   readonly mountDir: string;
   readonly #storeDir: string;
   readonly #arch: MachineArch;
   readonly #clis: IntegrationCli[];
   readonly #fetch: CliFetch;
   readonly #now: () => number;
-  readonly #available = new Set<string>();
+  readonly #stored = new Set<string>();
+  readonly #published = new Set<string>();
   readonly #downloads = new Map<string, Promise<Result<void, string>>>();
   readonly #failures = new Map<string, Failure>();
   #publishing: Promise<void> = Promise.resolve();
@@ -84,9 +93,9 @@ export class IntegrationCliService implements IntegrationClis {
     private readonly deps: Deps,
     options: IntegrationCliOptions = {},
   ) {
-    this.root = join(deps.dataDir, "integrations");
-    this.mountDir = join(this.root, "mount");
-    this.#storeDir = join(this.root, "store");
+    const root = join(deps.dataDir, "integrations");
+    this.mountDir = join(root, "mount");
+    this.#storeDir = join(root, "store");
     this.#arch = options.arch ?? machineArch();
     this.#clis = integrationClis(deps.integrationKinds);
     this.#fetch =
@@ -112,21 +121,23 @@ export class IntegrationCliService implements IntegrationClis {
     await mkdir(this.#storeDir, { recursive: true });
     await this.#removeUnnamed();
     for (const cli of this.#clis) {
-      if (existsSync(this.#storePath(cli, this.#build(cli)))) {
-        this.#available.add(cli.name);
-      }
+      if (await this.#storedIntact(cli)) this.#stored.add(cli.name);
     }
-    await this.#publish();
+    await this.#publish(true);
     for (const cli of this.#clis) {
-      if (!this.#available.has(cli.name)) void this.#download(cli);
+      if (!this.#stored.has(cli.name)) void this.#download(cli);
     }
   }
 
   async ready(name: string): Promise<Result<void, string>> {
     const cli = this.#clis.find((item) => item.name === name);
     if (cli === undefined) return err(`No integration declares ${name}.`);
-    await this.start().catch(() => undefined);
-    if (this.#available.has(name)) return ok(undefined);
+    try {
+      await this.start();
+    } catch (error) {
+      return err(unavailable(cli, message(error)));
+    }
+    if (this.#published.has(name)) return ok(undefined);
     const failure = this.#failures.get(name);
     if (
       failure !== undefined &&
@@ -136,67 +147,86 @@ export class IntegrationCliService implements IntegrationClis {
       return err(unavailable(cli, failure.message));
     }
     const result = await this.#download(cli);
-    return result.mapErr((message) => unavailable(cli, message));
+    return result.mapErr((reason) => unavailable(cli, reason));
   }
 
   #build(cli: IntegrationCli): CliBuild {
     return cli.builds[this.#arch];
   }
 
-  #storePath(cli: IntegrationCli, build: CliBuild) {
-    return join(this.#storeDir, this.#arch, build.sha256, cli.name);
+  #storeFolder(cli: IntegrationCli): string {
+    return join(this.#storeDir, this.#arch, this.#build(cli).sha256);
+  }
+
+  #storePath(cli: IntegrationCli): string {
+    return join(this.#storeFolder(cli), cli.name);
+  }
+
+  async #storedIntact(cli: IntegrationCli): Promise<boolean> {
+    try {
+      const path = this.#storePath(cli);
+      const stats = await lstat(path);
+      if (!stats.isFile()) return false;
+      const expected = (
+        await readFile(`${path}${DIGEST_SUFFIX}`, "utf8")
+      ).trim();
+      const binary = await readFile(path);
+      return (
+        digestOf(binary) === expected &&
+        checkStaticElf(binary, this.#arch).isOk()
+      );
+    } catch {
+      return false;
+    }
   }
 
   #download(cli: IntegrationCli): Promise<Result<void, string>> {
     const running = this.#downloads.get(cli.name);
     if (running !== undefined) return running;
-    const promise = this.#fetchAndStore(cli)
-      .catch((error: unknown): Result<void, string> =>
-        err(error instanceof Error ? error.message : String(error)),
-      )
-      .then(async (result) => {
-        if (result.isOk()) {
-          this.#failures.delete(cli.name);
-          this.#available.add(cli.name);
-          await this.#publish();
-          this.deps.logger.info(
-            { cli: cli.name, version: cli.version, arch: this.#arch },
-            "Stored an integration client",
-          );
-        } else {
-          this.#failures.set(cli.name, {
-            message: result.error,
-            at: this.#now(),
-          });
-          this.deps.logger.error(
-            { cli: cli.name, version: cli.version, reason: result.error },
-            "Could not store an integration client",
-          );
-        }
-        return result;
-      })
-      .finally(() => {
-        this.#downloads.delete(cli.name);
-      });
+    const promise = this.#downloadOnce(cli).finally(() => {
+      this.#downloads.delete(cli.name);
+    });
     this.#downloads.set(cli.name, promise);
     return promise;
   }
 
+  async #downloadOnce(cli: IntegrationCli): Promise<Result<void, string>> {
+    let result: Result<void, string>;
+    try {
+      result = this.#stored.has(cli.name)
+        ? ok(undefined)
+        : await this.#fetchAndStore(cli);
+      if (result.isOk()) {
+        this.#stored.add(cli.name);
+        await this.#publish(false);
+        if (!this.#published.has(cli.name)) {
+          result = err("it could not be published");
+        }
+      }
+    } catch (error) {
+      result = err(message(error));
+    }
+    if (result.isOk()) {
+      this.#failures.delete(cli.name);
+      this.deps.logger.info(
+        { cli: cli.name, version: cli.version, arch: this.#arch },
+        "Stored an integration client",
+      );
+    } else {
+      this.#failures.set(cli.name, { message: result.error, at: this.#now() });
+      this.deps.logger.error(
+        { cli: cli.name, version: cli.version, reason: result.error },
+        "Could not store an integration client",
+      );
+    }
+    return result;
+  }
+
   async #fetchAndStore(cli: IntegrationCli): Promise<Result<void, string>> {
     const build = this.#build(cli);
-    const response = await this.#fetch(build.url, {
-      signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS),
-    });
-    if (!response.ok) {
-      return err(`the download failed with HTTP ${String(response.status)}`);
-    }
-    const length = Number(response.headers.get("content-length") ?? "0");
-    if (length > MAX_ARCHIVE_BYTES) return err("the download is too large");
-    const archive = new Uint8Array(await response.arrayBuffer());
-    if (archive.length > MAX_ARCHIVE_BYTES) {
-      return err("the download is too large");
-    }
-    const digest = createHash("sha256").update(archive).digest("hex");
+    const archive = await this.#fetchArchive(build.url);
+    if (archive.isErr()) return err(archive.error);
+    const digest = digestOf(archive.value);
     if (digest !== build.sha256) {
       return err(
         `the download has SHA-256 ${digest}, but the manifest pins ${build.sha256}`,
@@ -204,62 +234,97 @@ export class IntegrationCliService implements IntegrationClis {
     }
     const binary =
       build.member === undefined
-        ? ok(Buffer.from(archive))
-        : extractTarGzMember(archive, build.member);
+        ? ok(Buffer.from(archive.value))
+        : extractTarGzMember(archive.value, build.member);
     if (binary.isErr()) return err(binary.error);
     const elf = checkStaticElf(binary.value, this.#arch);
     if (elf.isErr()) return err(`${cli.name} is unusable: ${elf.error}`);
-    const target = this.#storePath(cli, build);
-    const folder = join(this.#storeDir, this.#arch, build.sha256);
+    const folder = this.#storeFolder(cli);
+    const target = this.#storePath(cli);
     await mkdir(folder, { recursive: true });
-    const partial = join(folder, `.${cli.name}.${randomUUID()}`);
+    const id = randomUUID();
+    const partial = join(folder, `.${cli.name}.${id}`);
+    const partialDigest = join(folder, `.${cli.name}${DIGEST_SUFFIX}.${id}`);
     try {
       await writeFile(partial, binary.value, { mode: 0o755 });
       await chmod(partial, 0o755);
+      await writeFile(partialDigest, `${digestOf(binary.value)}\n`, {
+        mode: 0o644,
+      });
+      await rename(partialDigest, `${target}${DIGEST_SUFFIX}`);
       await rename(partial, target);
     } finally {
       await rm(partial, { force: true });
+      await rm(partialDigest, { force: true });
     }
     return ok(undefined);
   }
 
-  #publish(): Promise<void> {
-    const next = this.#publishing.then(() => this.#publishNow());
+  async #fetchArchive(url: string): Promise<Result<Uint8Array, string>> {
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      controller.abort();
+    }, DOWNLOAD_TIMEOUT_MS);
+    try {
+      const response = await this.#fetch(url, { signal: controller.signal });
+      if (!response.ok) {
+        await response.body?.cancel().catch(() => undefined);
+        return err(`the download failed with HTTP ${String(response.status)}`);
+      }
+      if (response.body === null) return err("the download is empty");
+      const chunks: Uint8Array[] = [];
+      let total = 0;
+      const reader = response.body.getReader();
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        total += value.length;
+        if (total > MAX_ARCHIVE_BYTES) {
+          await reader.cancel().catch(() => undefined);
+          return err("the download is too large");
+        }
+        chunks.push(value);
+      }
+      return ok(Buffer.concat(chunks));
+    } catch (error) {
+      return err(`the download failed: ${message(error)}`);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  #publish(pruneGenerations: boolean): Promise<void> {
+    const next = this.#publishing.then(() =>
+      this.#publishNow(pruneGenerations),
+    );
     this.#publishing = next.catch(() => undefined);
     return next;
   }
 
-  async #publishNow(): Promise<void> {
+  async #publishNow(pruneGenerations: boolean): Promise<void> {
     const generations = join(this.mountDir, "generations");
     await mkdir(generations, { recursive: true });
-    const available = this.#clis.filter((cli) => this.#available.has(cli.name));
-    const id = createHash("sha256")
-      .update(
-        available
-          .map((cli) => `${cli.name}:${this.#build(cli).sha256}`)
-          .join("\n"),
-      )
-      .digest("hex")
-      .slice(0, 16);
-    const generation = join(generations, id);
-    const bin = join(this.mountDir, "bin");
-    const current = await readlink(bin).catch(() => undefined);
-    if (current !== join("generations", id) || !existsSync(generation)) {
-      const staging = join(generations, `.${id}.${randomUUID()}`);
-      await mkdir(staging);
-      for (const cli of available) {
-        const source = this.#storePath(cli, this.#build(cli));
-        const target = join(staging, cli.name);
-        await link(source, target).catch(() => copyFile(source, target));
-      }
-      await rm(generation, { recursive: true, force: true });
-      await rename(staging, generation);
-      const swap = join(this.mountDir, `.bin.${randomUUID()}`);
-      await symlink(join("generations", id), swap);
-      await rename(swap, bin);
+    const stored = this.#clis.filter((cli) => this.#stored.has(cli.name));
+    const id = randomUUID();
+    const staging = join(generations, `.${id}`);
+    await mkdir(staging);
+    for (const cli of stored) {
+      const source = this.#storePath(cli);
+      const target = join(staging, cli.name);
+      await link(source, target).catch(() => copyFile(source, target));
     }
+    await rename(staging, join(generations, id));
+    const swap = join(this.mountDir, `.bin.${id}`);
+    await symlink(join("generations", id), swap);
+    await rename(swap, join(this.mountDir, "bin"));
+    this.#published.clear();
+    for (const cli of stored) this.#published.add(cli.name);
+    const current = await readlink(join(this.mountDir, "bin"));
     for (const entry of await readdir(generations)) {
-      if (entry !== id) {
+      const keep =
+        join("generations", entry) === current ||
+        (!pruneGenerations && !entry.startsWith("."));
+      if (!keep) {
         await rm(join(generations, entry), { recursive: true, force: true });
       }
     }
@@ -273,12 +338,13 @@ export class IntegrationCliService implements IntegrationClis {
   async #removeUnnamed(): Promise<void> {
     const named = new Map<string, Set<string>>();
     for (const arch of ARCHES) {
-      named.set(
-        arch,
-        new Set(
-          this.#clis.map((cli) => `${cli.builds[arch].sha256}/${cli.name}`),
-        ),
-      );
+      const files = new Set<string>();
+      for (const cli of this.#clis) {
+        const hash = cli.builds[arch].sha256;
+        files.add(`${hash}/${cli.name}`);
+        files.add(`${hash}/${cli.name}${DIGEST_SUFFIX}`);
+      }
+      named.set(arch, files);
     }
     for (const entry of await readdir(this.#storeDir)) {
       const wanted = named.get(entry);

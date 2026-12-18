@@ -29,7 +29,8 @@ function field(header: Buffer, start: number, length: number): string {
 
 function octal(header: Buffer, start: number, length: number): number {
   const text = field(header, start, length).trim();
-  return text === "" ? 0 : Number.parseInt(text, 8);
+  if (text === "") return 0;
+  return /^[0-7]+$/.test(text) ? Number.parseInt(text, 8) : Number.NaN;
 }
 
 function paxPath(data: Buffer): string | undefined {
@@ -111,6 +112,55 @@ export function extractTarGzMember(
   return err(`the archive has no ${member}`);
 }
 
+const ET_EXEC = 2;
+const ET_DYN = 3;
+const PT_LOAD = 1;
+const PT_DYNAMIC = 2;
+const DT_NULL = 0n;
+const DT_NEEDED = 1n;
+const PROGRAM_HEADER_BYTES = 56;
+const DYNAMIC_ENTRY_BYTES = 16;
+
+type Segment = { type: number; offset: number; size: number };
+
+function segments(view: Buffer): Segment[] | undefined {
+  const headerOffset = view.readBigUInt64LE(32);
+  const entrySize = view.readUInt16LE(54);
+  const count = view.readUInt16LE(56);
+  if (
+    count === 0 ||
+    entrySize < PROGRAM_HEADER_BYTES ||
+    headerOffset + BigInt(entrySize * count) > BigInt(view.length)
+  ) {
+    return undefined;
+  }
+  const list: Segment[] = [];
+  for (let index = 0; index < count; index++) {
+    const at = Number(headerOffset) + index * entrySize;
+    list.push({
+      type: view.readUInt32LE(at),
+      offset: Number(view.readBigUInt64LE(at + 8)),
+      size: Number(view.readBigUInt64LE(at + 32)),
+    });
+  }
+  return list;
+}
+
+function needsLibraries(view: Buffer, dynamic: Segment): boolean | undefined {
+  const end = dynamic.offset + dynamic.size;
+  if (end > view.length) return undefined;
+  for (
+    let at = dynamic.offset;
+    at + DYNAMIC_ENTRY_BYTES <= end;
+    at += DYNAMIC_ENTRY_BYTES
+  ) {
+    const tag = view.readBigInt64LE(at);
+    if (tag === DT_NULL) return false;
+    if (tag === DT_NEEDED) return true;
+  }
+  return false;
+}
+
 export function checkStaticElf(
   binary: Uint8Array,
   arch: MachineArch,
@@ -124,19 +174,27 @@ export function checkStaticElf(
   ) {
     return err("it is not a 64-bit little-endian ELF executable");
   }
+  const type = view.readUInt16LE(16);
+  if (
+    (type !== ET_EXEC && type !== ET_DYN) ||
+    view.readBigUInt64LE(24) === 0n
+  ) {
+    return err("it is not an ELF executable");
+  }
   if (view.readUInt16LE(18) !== ELF_MACHINE[arch]) {
     return err(`it is not built for ${arch}`);
   }
-  const headerOffset = Number(view.readBigUInt64LE(32));
-  const entrySize = view.readUInt16LE(54);
-  const count = view.readUInt16LE(56);
-  if (entrySize < 4 || headerOffset + entrySize * count > view.length) {
+  const list = segments(view);
+  if (list === undefined || !list.some((segment) => segment.type === PT_LOAD)) {
     return err("its program headers are invalid");
   }
-  for (let index = 0; index < count; index++) {
-    if (view.readUInt32LE(headerOffset + index * entrySize) === PT_INTERP) {
-      return err("it is not statically linked");
-    }
+  if (list.some((segment) => segment.type === PT_INTERP)) {
+    return err("it is not statically linked");
+  }
+  for (const segment of list.filter((item) => item.type === PT_DYNAMIC)) {
+    const needs = needsLibraries(view, segment);
+    if (needs === undefined) return err("its program headers are invalid");
+    if (needs) return err("it is not statically linked");
   }
   return ok(undefined);
 }
