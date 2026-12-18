@@ -83,10 +83,10 @@ describe("GitHub command tools on the agent desk", () => {
       vi.spyOn(env, "exec").mockImplementation((argv, options, ctx) => {
         if (
           typeof argv !== "string" &&
-          ["/usr/bin/git", "/usr/bin/gh"].includes(String(argv[0]))
+          ["/usr/bin/git", "/opt/integrations/bin/gh"].includes(String(argv[0]))
         ) {
           if (options?.env?.["HOME"]) homes.push(options.env["HOME"]);
-          if (argv[0] === "/usr/bin/gh")
+          if (argv[0] === "/opt/integrations/bin/gh")
             return exec(
               [
                 process.execPath,

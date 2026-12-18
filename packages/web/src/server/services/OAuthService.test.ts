@@ -749,6 +749,9 @@ describe("OAuthService", () => {
     expect(seen[0]?.["OAUTH_ACCESS_TOKEN"]).not.toBe(
       seen[1]?.["OAUTH_ACCESS_TOKEN"],
     );
+    expect(seen[0]?.["PATH"]).toBe(
+      "/opt/integrations/bin:/usr/local/bin:/usr/bin:/bin",
+    );
     expect(Object.keys(seen[0] ?? {}).toSorted()).toEqual([
       "HOME",
       "OAUTH_ACCESS_TOKEN",
@@ -771,6 +774,28 @@ describe("OAuthService", () => {
           cradle,
           agent.id,
           { connection: one, command: "/usr/bin/../../tmp/tool" },
+          env,
+          BACKGROUND_CONTEXT,
+        )
+      ).isErr(),
+    ).toBe(true);
+    expect(
+      (
+        await runOAuthCommand(
+          cradle,
+          agent.id,
+          { connection: one, command: "/opt/integrations/bin/gh" },
+          env,
+          BACKGROUND_CONTEXT,
+        )
+      ).isOk(),
+    ).toBe(true);
+    expect(
+      (
+        await runOAuthCommand(
+          cradle,
+          agent.id,
+          { connection: one, command: "/opt/integrations/gh" },
           env,
           BACKGROUND_CONTEXT,
         )

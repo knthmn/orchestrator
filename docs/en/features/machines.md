@@ -45,16 +45,30 @@ vp run machine:build
 
 ## Folders
 
-| Path in the VM | On the host                                    | Notes                                                                           |
-| -------------- | ---------------------------------------------- | ------------------------------------------------------------------------------- |
-| `/`            | `$DATA_DIR/machines/owners/<agent>/root.qcow2` | The agent's copy-on-write disk. The agent is root and can install software      |
-| `/work`        | `$DATA_DIR/machines/owners/<agent>/work/`      | The agent's work folder and working directory                                   |
-| `/attachments` | `$DATA_DIR/attachments/`                       | Files users attached in the chat, read-only (see [Attachments](attachments.md)) |
-| `/docs`        | `$DATA_DIR/docs/`                              | These docs, read-only                                                           |
-| `/skills`      | `$DATA_DIR/skills/<scope id>/`                 | Skills of the agent's scope, writable (see [Skills](skills.md))                 |
-| mounts         | Folders listed in `machines.json`              | Read-only or read-write                                                         |
+| Path in the VM      | On the host                                    | Notes                                                                            |
+| ------------------- | ---------------------------------------------- | -------------------------------------------------------------------------------- |
+| `/`                 | `$DATA_DIR/machines/owners/<agent>/root.qcow2` | The agent's copy-on-write disk. The agent is root and can install software       |
+| `/work`             | `$DATA_DIR/machines/owners/<agent>/work/`      | The agent's work folder and working directory                                    |
+| `/attachments`      | `$DATA_DIR/attachments/`                       | Files users attached in the chat, read-only (see [Attachments](attachments.md))  |
+| `/docs`             | `$DATA_DIR/docs/`                              | These docs, read-only                                                            |
+| `/skills`           | `$DATA_DIR/skills/<scope id>/`                 | Skills of the agent's scope, writable (see [Skills](skills.md))                  |
+| `/opt/integrations` | `$DATA_DIR/integrations/mount/`                | Integration clients, read-only (see [Integration clients](#integration-clients)) |
+| mounts              | Folders listed in `machines.json`              | Read-only or read-write                                                          |
 
 Files anywhere in the VM, including `/tmp` and `/root`, survive stops and restarts. Running processes end when the machine stops. A crash can lose recent changes outside `/work` (see Crashes below).
+
+## Integration clients
+
+The integration command tools run pinned clients from `/opt/integrations/bin`, not from the image: `gh` for [`github_gh`](github.md#running-gh-and-git), `glab` for [`gitlab_glab`](gitlab.md#running-glab-and-git) and `ntn` for [`notion_command`](notion.md#command-access). Images need none of them.
+
+- Each integration in the repository pins its client: a version, and for arm64 and x64 a download URL and SHA-256. The current pins are `gh` 2.108.0, `glab` 1.140.0 and `ntn` 0.23.38.
+- The server downloads the clients for its own architecture in the background at start, checks the SHA-256, extracts only the named file and accepts it only as a static executable of that architecture. It stores each client once under `$DATA_DIR/integrations/store/<arch>/<sha256>/`. Machines never download clients.
+- A client that is not stored yet is downloaded on the first command that needs it. If the download or a check fails, the command fails with the reason, nothing is mounted, and the server tries again on a call a minute later or more.
+- Every machine sees every stored client, read-only. Access to a provider still needs a command grant.
+- The server keeps each client's verified SHA-256 and checks the stored file against it at start. A changed file is downloaded again.
+- A new pin applies at the next server start and is visible in running machines once stored. A newly stored client replaces the whole folder at once, so a running command never sees a partial set. At start the server deletes stored clients that no pin names.
+- Only single static executables can be pinned. Put tools that need a runtime in a custom image.
+- `/opt/integrations/bin` is on the `PATH` of the command tools only, not of the agent's `bash`. A copy of a client in the image, such as `/usr/bin/gh`, stays as it is.
 
 ## Reset
 
@@ -105,7 +119,7 @@ Optional settings go in `$DATA_DIR/machines.json`, read at each machine start: a
 `mounts` lists host folders to mount in every agent's machine: `{ "hostPath": "/home/me/app", "guestPath": "/repos/app", "readOnly": false }`.
 
 - `readOnly` defaults to `false`.
-- `guestPath` is absolute. It cannot be `/`, `/work`, `/attachments`, `/docs`, `/skills`, or a system folder such as `/etc`, `/root`, `/tmp` or `/usr`.
+- `guestPath` is absolute. It cannot be `/`, `/work`, `/attachments`, `/docs`, `/skills`, `/opt/integrations`, or a system folder such as `/etc`, `/root`, `/tmp` or `/usr`.
 - `hostPath` must be an existing folder outside `DATA_DIR` and must not contain it.
 - To let an agent work on a private repository, mount a checkout read-write. The agent edits and commits in it, and you fetch and push on the host, so no git credential enters the VM.
 

@@ -95,6 +95,8 @@ describe("readMachineSettings", () => {
     "/attachments/x",
     "/docs",
     "/docs/x",
+    "/opt/integrations",
+    "/opt/integrations/bin",
     "/etc",
     "/tmp/x",
     "/root",

@@ -16,6 +16,7 @@ import { DeskService } from "@/server/services/DeskService";
 import { DocsService } from "@/server/services/DocsService";
 import { DurableStorageService } from "@/server/services/DurableStorageService";
 import { GmailInboundService } from "@/server/services/GmailInboundService";
+import { IntegrationCliService } from "@/server/services/IntegrationCliService";
 import { IntegrationService } from "@/server/services/IntegrationService";
 import { MessageLogService } from "@/server/services/MessageLogService";
 import { MetricsImportService } from "@/server/services/MetricsImportService";
@@ -60,6 +61,7 @@ export const serviceRegistrations: NameAndRegistrationPair<Cradle> = {
   desks: asClass(DeskService).singleton(),
   attachments: asClass(AttachmentService).singleton(),
   docs: asClass(DocsService).singleton(),
+  integrationClis: asClass(IntegrationCliService).singleton(),
   attention: asClass(AttentionService).singleton(),
   organization: asClass(OrganizationService).singleton(),
   scopes: asClass(ScopeService).singleton(),

@@ -321,7 +321,7 @@ function oauthCommandTool(deps: Deps) {
   return defineTool({
     name: "oauth_command",
     description:
-      "Call with {} to list your OAuth account connections and their command access, or use list_connections. Runs on the connection granted to you or your scope with command access; pass connection, a name or ID, when several have it. Runs command, an absolute path in /usr/local/bin, /usr/bin or /bin, with literal args and optional cwd in your machine, with OAUTH_ACCESS_TOKEN set to an access token of the account that stays valid for at least 5 minutes. Returns exitCode, stdout and stderr.",
+      "Call with {} to list your OAuth account connections and their command access, or use list_connections. Runs on the connection granted to you or your scope with command access; pass connection, a name or ID, when several have it. Runs command, an absolute path in /opt/integrations/bin, /usr/local/bin, /usr/bin or /bin, with literal args and optional cwd in your machine, with OAUTH_ACCESS_TOKEN set to an access token of the account that stays valid for at least 5 minutes. Returns exitCode, stdout and stderr.",
     parameters: Type.Object(
       {
         connection: CONNECTION,
