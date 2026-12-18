@@ -87,6 +87,12 @@ const startTriggerScheduler = createServerOnlyFn(() => {
   void container.cradle.docs.start().catch((error: unknown) => {
     container.cradle.logger.error(error, "The docs did not load");
   });
+  void container.cradle.integrationClis.start().catch((error: unknown) => {
+    container.cradle.logger.error(
+      error,
+      "The integration clients did not load",
+    );
+  });
   void globalThis.stopTriggerScheduler?.();
   container.cradle.triggerScheduler.start();
   container.cradle.gmailInbound.start();

@@ -40,7 +40,7 @@ Native tools and commands use the same connection but require [different access]
 
 ## Running gh and git
 
-`github_gh` and `github_git` run the corresponding client in the [agent machine](machines.md). Install `gh` at `/usr/bin/gh` and Git at `/usr/bin/git` for the clients you need. One [grant at the commands level](integrations.md#access) authorizes both tools and their full command lines, not just reads. There is no per-grantee repository list or permission selector. An authorized agent can request any repository accessible to the connection.
+`github_gh` and `github_git` run the corresponding client in the [agent machine](machines.md): `gh` from [`/opt/integrations/bin`](machines.md#integration-clients) and Git at `/usr/bin/git`, which the image provides. One [grant at the commands level](integrations.md#access) authorizes both tools and their full command lines, not just reads. There is no per-grantee repository list or permission selector. An authorized agent can request any repository accessible to the connection.
 
 [Choose the connection](integrations.md#choosing-a-connection) as for any command tool. To execute, pass `repository` as `owner/repo` and `args` as literal strings without the executable name. Give each argument its own array element; the tool does not parse a shell command.
 

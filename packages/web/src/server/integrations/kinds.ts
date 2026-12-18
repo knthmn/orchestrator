@@ -4,6 +4,8 @@ import {
   type TriggerSchedule,
   WEBHOOK_RATE_MAX_PER_HOUR,
 } from "@/definitions/trigger.defn";
+import { isSafeMemberPath } from "@/server/integrations/cliArchive";
+import type { IntegrationCli } from "@/server/integrations/clis";
 import { githubKind } from "@/server/integrations/github";
 import { gitlabKind } from "@/server/integrations/gitlab";
 import { builtInMintedTypes } from "@/server/integrations/mintedTypes";
@@ -59,6 +61,7 @@ export type IntegrationKind = {
   handlers: InboundHandlerSpec[];
   tools: OutboundToolSpec[];
   commandSource?: string | undefined;
+  cli?: IntegrationCli | undefined;
   objectRef?: { pattern: RegExp; example: string };
 };
 
@@ -144,6 +147,7 @@ export function checkKinds(
         `The host setting of integration kind ${kind.kind} must name a column of a single-entry config field`,
       );
     }
+    if (kind.cli !== undefined) checkCli(kind.kind, kind.cli);
     const tools = new Set<string>();
     for (const tool of kind.tools) {
       if (!NAME.test(tool.name) || tools.has(tool.name)) {
@@ -155,6 +159,25 @@ export function checkKinds(
     }
   }
   return kinds;
+}
+
+const CLI_NAME = /^[a-z][a-z0-9-]{0,31}$/;
+const SHA256 = /^[0-9a-f]{64}$/;
+
+function checkCli(kind: string, cli: IntegrationCli) {
+  const valid =
+    CLI_NAME.test(cli.name) &&
+    cli.version !== "" &&
+    Object.values(cli.builds).every(
+      (build) =>
+        build.url.startsWith("https://") &&
+        URL.canParse(build.url) &&
+        SHA256.test(build.sha256) &&
+        (build.member === undefined || isSafeMemberPath(build.member)),
+    );
+  if (!valid) {
+    throw new Error(`Invalid client of integration kind ${kind}`);
+  }
 }
 
 export function toolName(kind: string, tool: string): string {
