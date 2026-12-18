@@ -52,6 +52,11 @@ export type ScopeListDto = z.infer<typeof ScopeListDto>;
 export const ScopeRef = z.object({ scopeId: ScopeId });
 export type ScopeRef = z.infer<typeof ScopeRef>;
 
+export const ScopeOwnedObjectsQuery = ScopeRef.extend({
+  agentId: z.uuid().optional(),
+});
+export type ScopeOwnedObjectsQuery = z.infer<typeof ScopeOwnedObjectsQuery>;
+
 export const ScopeCreateInput = z.object({
   name: ScopeName,
   color: ScopeColor.optional(),

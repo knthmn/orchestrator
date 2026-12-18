@@ -164,7 +164,9 @@ export class SecretService {
         ),
       )
       .innerJoin(secretTable, eq(secretTable.id, secretGrantTable.secretId))
-      .where(inArray(agentTable.id, agentIds));
+      .where(
+        and(inArray(agentTable.id, agentIds), isNull(agentTable.archivedAt)),
+      );
     for (const row of rows) keys.get(row.agentId)?.add(row.key);
     return keys;
   }

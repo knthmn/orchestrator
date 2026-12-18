@@ -260,6 +260,20 @@ describe("scopes router", () => {
       objectRef: "page:1",
       agentId: inside,
     });
+    const peer = await addAgent(project.id, `peer-${randomUUID()}`);
+    await database.insert(integrationObjectTable).values({
+      integrationId: notion,
+      objectRef: "page:3",
+      agentId: peer,
+      ownedAt: new Date(start),
+    });
+    const own = await call(
+      router.ownedObjects,
+      { scopeId: project.id, agentId: peer },
+      context(),
+    );
+    expect(own.objects.map((object) => object.objectRef)).toEqual(["page:3"]);
+    expect(own.totals).toEqual([{ integrationId: notion, total: 1 }]);
   });
 
   it("saves trimmed instructions and refuses more than 4000 characters", async () => {

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 
-import { sql } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { err, ok } from "neverthrow";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -1368,6 +1368,17 @@ describe("TriggerService", () => {
       expect(created.ownerAgentId).toBe(dev.id);
       expect(created.targets.map((agent) => agent.id)).toEqual([dev.id]);
       expect(created.unusableKeys).toEqual([]);
+      await getContainer()
+        .cradle.database.update(agentTable)
+        .set({ archivedAt: new Date() })
+        .where(eq(agentTable.id, dev.id));
+      expect(
+        (await triggers.get(created.id))._unsafeUnwrap().unusableKeys,
+      ).toEqual(["token"]);
+      await getContainer()
+        .cradle.database.update(agentTable)
+        .set({ archivedAt: null })
+        .where(eq(agentTable.id, dev.id));
 
       await scheduler(triggers).tick(at("2026-01-01T09:00:10Z"));
       expect(fake.sent.at(-1)?.content).toContain("has:true");

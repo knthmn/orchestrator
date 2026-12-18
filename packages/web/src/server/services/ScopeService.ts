@@ -318,7 +318,10 @@ export class ScopeService {
     });
   }
 
-  async ownedObjects(scopeId: string): Promise<ScopeOwnedObjectsDto> {
+  async ownedObjects(
+    scopeId: string,
+    agentId?: string,
+  ): Promise<ScopeOwnedObjectsDto> {
     const db = this.deps.database;
     const owned = db
       .select({
@@ -341,7 +344,14 @@ export class ScopeService {
         eq(integrationTable.id, integrationObjectTable.integrationId),
       )
       .innerJoin(agentTable, eq(agentTable.id, integrationObjectTable.agentId))
-      .where(eq(agentTable.scopeId, scopeId))
+      .where(
+        and(
+          eq(agentTable.scopeId, scopeId),
+          agentId === undefined
+            ? undefined
+            : eq(integrationObjectTable.agentId, agentId),
+        ),
+      )
       .as("owned");
     const rows = await db
       .select()

@@ -9,6 +9,7 @@ import {
   ScopeInstructionsInput,
   ScopeListDto,
   ScopeOwnedObjectsDto,
+  ScopeOwnedObjectsQuery,
   ScopeRef,
   ScopeTrustPolicyInput,
   ScopeUpdateInput,
@@ -41,11 +42,11 @@ export const scopesRouter = {
     })),
   ownedObjects: authenticatedProcedure
     .errors(scopeErrors)
-    .input(ScopeRef)
+    .input(ScopeOwnedObjectsQuery)
     .output(ScopeOwnedObjectsDto)
     .handler(async ({ context, input, errors }) => {
       unwrapOrThrowORPC(await context.cradle.scopes.get(input.scopeId), errors);
-      return context.cradle.scopes.ownedObjects(input.scopeId);
+      return context.cradle.scopes.ownedObjects(input.scopeId, input.agentId);
     }),
   history: authenticatedProcedure
     .errors(scopeErrors)

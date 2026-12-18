@@ -209,15 +209,8 @@ describe("MoveAgentDialog", () => {
           agentId: wes.id,
           ownedAt: new Date(),
         },
-        {
-          integrationId: "i1",
-          kind: "github",
-          objectRef: "acme/web#13",
-          agentId: "other",
-          ownedAt: new Date(),
-        },
       ],
-      totals: [{ integrationId: "i1", total: 2 }],
+      totals: [{ integrationId: "i1", total: 3 }],
     });
     renderWithProviders(
       <MoveAgentDialog
@@ -263,7 +256,7 @@ describe("MoveAgentDialog", () => {
     ).toBeVisible();
     expect(
       screen.getByText(
-        "Events for objects it owns on this scope's connections go to their fallback agents while it is in another scope: acme/web#12.",
+        "Events for objects it owns on this scope's connections go to their fallback agents while it is in another scope: acme/web#12 and 2 more.",
       ),
     ).toBeVisible();
     expect(screen.queryByText("Manager role of the current scope")).toBeNull();
