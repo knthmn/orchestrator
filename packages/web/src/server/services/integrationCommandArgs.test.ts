@@ -13,12 +13,14 @@ describe("integration client arguments", () => {
       "$(fixture)",
     ];
     for (const client of ["git", "gh"] as const) {
+      const executable =
+        client === "gh" ? "/opt/integrations/bin/gh" : "/usr/bin/git";
       expect(
         commandInvocation(client, { repository, cwd: "/work/example", args }),
-      ).toMatchObject({ argv: [`/usr/bin/${client}`, ...args] });
+      ).toMatchObject({ argv: [executable, ...args] });
       expect(
         commandInvocation(client, { repository, cwd: "/work", args: [] }),
-      ).toMatchObject({ argv: [`/usr/bin/${client}`] });
+      ).toMatchObject({ argv: [executable] });
       expect(
         commandInvocation(client, { repository, args, cwd: "relative" }),
       ).toBeUndefined();
@@ -69,7 +71,7 @@ describe("integration client arguments", () => {
       '{"query":"a page"}',
     ];
     expect(commandInvocation("notion", { args })).toMatchObject({
-      argv: ["/usr/local/bin/ntn", ...args],
+      argv: ["/opt/integrations/bin/ntn", ...args],
     });
     for (const invalid of [
       ["login"],
@@ -83,7 +85,7 @@ describe("integration client arguments", () => {
   it("runs glab and GitLab Git with literal arguments, an optional project and an absolute cwd", () => {
     const args = ["mr", "list", "$(fixture)"];
     expect(commandInvocation("glab", { args })).toMatchObject({
-      argv: ["/usr/bin/glab", ...args],
+      argv: ["/opt/integrations/bin/glab", ...args],
     });
     expect(
       commandInvocation("glab", { args, repository: "acme/sub/widgets" }),

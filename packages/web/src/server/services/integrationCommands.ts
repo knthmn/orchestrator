@@ -1,3 +1,5 @@
+import { posix } from "node:path";
+
 import {
   BACKGROUND_CONTEXT,
   type Context,
@@ -6,6 +8,10 @@ import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { err, ok, type Result } from "neverthrow";
 
 import type { Cradle } from "@/server/cradle";
+import {
+  COMMAND_PATH,
+  INTEGRATIONS_BIN_PATH,
+} from "@/server/integrations/clis";
 import { mintGithubCommandToken } from "@/server/integrations/githubApp";
 import type { IntegrationRow } from "@/server/services/IntegrationService";
 import { callTool } from "@/server/triggers/handlerSandbox";
@@ -40,11 +46,21 @@ export type CommandDeps = Pick<
   | "database"
   | "integrations"
   | "integrationKinds"
+  | "integrationClis"
   | "agents"
   | "secretCipher"
   | "secrets"
   | "logger"
 >;
+const NTN_API_VERSION = "2025-09-03";
+
+function cliName(executable: string | undefined): string | undefined {
+  if (executable === undefined) return undefined;
+  return posix.dirname(executable) === INTEGRATIONS_BIN_PATH
+    ? posix.basename(executable)
+    : undefined;
+}
+
 export function integrationCredentialContext(id: string) {
   return `${id}:credential`;
 }
@@ -207,6 +223,14 @@ export async function runIntegrationCommand(
         denied,
       });
     if (!env) return denied("Unsupported command or unavailable machine.");
+    const cli = cliName(command.argv[0]);
+    if (cli !== undefined) {
+      const ready = await deps.integrationClis.ready(cli);
+      if (ready.isErr()) {
+        audit("failed");
+        return err(ready.error);
+      }
+    }
     const home = await env.createTempDir("connection-", context);
     if (!home.ok) return denied("Could not isolate client configuration.");
     try {
@@ -272,7 +296,11 @@ export async function runIntegrationCommand(
                     }
                   : {}),
               }
-            : { NOTION_API_TOKEN: credential.value, NOTION_KEYRING: "0" };
+            : {
+                NOTION_API_TOKEN: credential.value,
+                NOTION_KEYRING: "0",
+                NOTION_API_VERSION: NTN_API_VERSION,
+              };
       const result = await env.exec(
         command.argv,
         {
@@ -280,7 +308,7 @@ export async function runIntegrationCommand(
           inheritEnv: false,
           timeout: 60,
           env: {
-            PATH: "/usr/local/bin:/usr/bin:/bin",
+            PATH: COMMAND_PATH,
             HOME: home.value,
             ...variables,
           },

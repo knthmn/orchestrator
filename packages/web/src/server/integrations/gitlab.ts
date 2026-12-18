@@ -4,6 +4,7 @@ import {
   TRIGGER_MESSAGE_MAX_LENGTH,
   WEBHOOK_RATE_MAX_PER_HOUR,
 } from "@/definitions/trigger.defn";
+import { glabCli } from "@/server/integrations/clis";
 import type { IntegrationKind } from "@/server/integrations/kinds";
 
 const REVIEW_COMMENTS_MAX = 10;
@@ -391,6 +392,7 @@ export const gitlabKind: IntegrationKind = {
       "Signing token of the GitLab project webhook (whsec_…). Enable merge request and comment events.",
   },
   allowedHosts: ["gitlab.com"],
+  cli: glabCli,
   objectRef: {
     pattern: /^[1-9][0-9]*(?:![1-9][0-9]*)?$/,
     example: "123!4 or 123",

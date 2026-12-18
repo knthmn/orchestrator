@@ -7,7 +7,9 @@ import {
   err as runnerError,
   ExecutionError,
 } from "@earendil-works/pi-durable/env";
+import { asValue } from "awilix";
 import { and, eq } from "drizzle-orm";
+import { err } from "neverthrow";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { agentTable } from "@/server/database/agent.schema";
@@ -232,7 +234,11 @@ describe("integration commands", () => {
     expect(
       launch.mock.calls[0]?.[1]?.env?.["ORCHESTRATOR_GIT_TOKEN"] === token,
     ).toBe(true);
-    expect(launch.mock.calls[0]?.[0]).toEqual(["/usr/bin/gh", "pr", "list"]);
+    expect(launch.mock.calls[0]?.[0]).toEqual([
+      "/opt/integrations/bin/gh",
+      "pr",
+      "list",
+    ]);
     expect(launch.mock.calls[0]?.[1]).toMatchObject({
       cwd: env.cwd,
       env: { GH_REPO: "example/repo" },
@@ -570,13 +576,17 @@ describe("integration commands", () => {
       (await cradle.desks.settled(agent.id, sent.submissionId))._unsafeUnwrap();
       expect(lastToolResult(endpoint.bodies.at(-1))).toContain("Page title");
       expect(launch.mock.calls[0]?.[0]).toEqual([
-        "/usr/local/bin/ntn",
+        "/opt/integrations/bin/ntn",
         "pages",
         "get",
         page,
         "--json",
       ]);
       expect(launch.mock.calls[0]?.[1]?.env?.["NOTION_API_TOKEN"]).toBe(token);
+      expect(launch.mock.calls[0]?.[1]?.env).toMatchObject({
+        NOTION_API_VERSION: "2025-09-03",
+        PATH: "/opt/integrations/bin:/usr/local/bin:/usr/bin:/bin",
+      });
       expect(launch.mock.calls[0]?.[1]?.env?.["GH_TOKEN"]).toBeUndefined();
       expect(JSON.stringify(endpoint.bodies)).not.toContain(token);
       const events = audit.mock.calls.filter((args) =>
@@ -664,7 +674,11 @@ describe("integration commands", () => {
     await grantCommand(cradle.database, connectionId, agent.scopeId);
     const listed = (await glab())._unsafeUnwrap();
     expect(JSON.stringify(listed)).not.toContain(token);
-    expect(launch.mock.calls[0]?.[0]).toEqual(["/usr/bin/glab", "mr", "list"]);
+    expect(launch.mock.calls[0]?.[0]).toEqual([
+      "/opt/integrations/bin/glab",
+      "mr",
+      "list",
+    ]);
     const glabEnv = launch.mock.calls[0]?.[1]?.env ?? {};
     expect(glabEnv["GITLAB_TOKEN"] === token).toBe(true);
     expect(glabEnv).toMatchObject({
@@ -774,7 +788,9 @@ describe("integration commands", () => {
       .mockImplementation((argv, options, ctx) => {
         if (
           !Array.isArray(argv) ||
-          !["/usr/bin/gh", "/usr/local/bin/ntn"].includes(String(argv[0]))
+          !["/opt/integrations/bin/gh", "/opt/integrations/bin/ntn"].includes(
+            String(argv[0]),
+          )
         )
           return exec(argv, options, ctx);
         const variables = Object.values(options?.env ?? {});
@@ -786,7 +802,9 @@ describe("integration commands", () => {
           ),
         );
         const variable =
-          argv[0] === "/usr/bin/gh" ? "GH_TOKEN" : "NOTION_API_TOKEN";
+          argv[0] === "/opt/integrations/bin/gh"
+            ? "GH_TOKEN"
+            : "NOTION_API_TOKEN";
         return exec(
           [
             process.execPath,
@@ -877,6 +895,61 @@ describe("integration commands", () => {
       vi.unstubAllEnvs();
       await endpoint.close();
     }
+  });
+
+  it("refuses a command whose client is unavailable without running it or reading the credential", async () => {
+    const unavailable =
+      "The glab 1.140.0 client is not available: fixture reason.";
+    const ready = vi.fn(() => Promise.resolve(err(unavailable)));
+    const process = newAgentProcess(getContainer().cradle, {
+      integrationClis: asValue({ start: () => Promise.resolve(), ready }),
+    });
+    processes.push(process);
+    const cradle = process.cradle;
+    const agent = await seededAgent(cradle);
+    const connectionId = randomUUID();
+    await cradle.database.insert(integrationTable).values({
+      id: connectionId,
+      name: "Unavailable client fixture",
+      kind: "gitlab",
+      authMode: "token",
+      credentialCiphertext: cradle.secretCipher.encrypt(
+        token,
+        integrationCredentialContext(connectionId),
+      ),
+    });
+    await grantNative(cradle.database, connectionId, {
+      scopeId: agent.scopeId,
+    });
+    await grantCommand(cradle.database, connectionId, agent.scopeId);
+    const env = cradle.runner.env(agent.id, "/work");
+    const launch = vi.spyOn(env, "exec");
+    const credential = vi.spyOn(cradle.integrations, "credential");
+
+    const result = await runIntegrationCommand(
+      cradle,
+      agent.id,
+      "glab",
+      { connection: connectionId, args: ["mr", "list"] },
+      env,
+      context,
+    );
+
+    expect(result._unsafeUnwrapErr()).toBe(unavailable);
+    expect(ready).toHaveBeenCalledWith("glab");
+    expect(launch).not.toHaveBeenCalled();
+    expect(credential).not.toHaveBeenCalled();
+    launch.mockResolvedValue(executed({ exitCode: 0 }));
+    const git = await runIntegrationCommand(
+      cradle,
+      agent.id,
+      "gitlab_git",
+      { connection: connectionId, cwd: "/work/widgets", args: ["status"] },
+      env,
+      context,
+    );
+    expect(git.isOk()).toBe(true);
+    expect(ready).toHaveBeenCalledTimes(1);
   });
 
   it("sends Plane command requests from the server to the connection's instance only under a grant", async () => {
