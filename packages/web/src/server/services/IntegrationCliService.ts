@@ -11,6 +11,7 @@ import {
   readlink,
   rename,
   rm,
+  rmdir,
   symlink,
   writeFile,
 } from "node:fs/promises";
@@ -379,9 +380,7 @@ export class IntegrationCliService implements IntegrationClis {
             await rm(join(hashDir, file), { recursive: true, force: true });
           }
         }
-        if ((await readdir(hashDir).catch(() => [])).length === 0) {
-          await rm(hashDir, { recursive: true, force: true });
-        }
+        await rmdir(hashDir).catch(() => undefined);
       }
     }
   }
