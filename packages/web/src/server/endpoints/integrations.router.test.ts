@@ -185,11 +185,11 @@ describe("integrations router", () => {
         {
           scopeId: root.id,
           kind: "notion",
-          name: "Another connection",
+          name: "project NOTES",
         },
         context(),
       ),
-    ).rejects.toMatchObject({ code: "INTEGRATION_EXISTS" });
+    ).rejects.toMatchObject({ code: "NAME_TAKEN" });
     await expect(
       call(router.revealSigningSecret, { integrationId }, context()),
     ).rejects.toMatchObject({ code: "SIGNING_SECRET_NOT_SET" });

@@ -7,6 +7,7 @@ import { Type } from "typebox";
 
 import { INTEGRATION_FIELD_MAX_LENGTH } from "@/definitions/integration.defn";
 import type { Cradle } from "@/server/cradle";
+import { CONNECTION_MAX_LENGTH } from "@/server/services/connectionChoice";
 import type { ObjectError } from "@/server/services/IntegrationService";
 
 import { sessionAgent } from "./sessionAgent";
@@ -25,12 +26,21 @@ export const ObjectRefSchema = Type.Object({
     description:
       "The object reference, in the same form as the objectRef of the integration's events.",
   }),
+  connection: Type.Optional(
+    Type.String({
+      maxLength: CONNECTION_MAX_LENGTH,
+      description:
+        "The connection name or ID. Required when several connections of the kind are available to you. With kind gmail, the reference names the connection already.",
+    }),
+  ),
 });
 
 export function objectErrorMessage(error: ObjectError): string {
   switch (error.type) {
     case "NO_INTEGRATION":
-      return `Your scope has no ${error.data.kind} integration.`;
+      return `No ${error.data.kind} connection is available to you.`;
+    case "CONNECTION_CHOICE":
+      return error.data.message;
     case "OWNED_BY_OTHER":
       return `${error.data.name} (#${error.data.address}) owns this object. Ask it to hand the object over to you with hand_over_object.`;
     case "NOT_OWNED":
@@ -42,7 +52,7 @@ export function objectErrorMessage(error: ObjectError): string {
     case "OTHER_SCOPE":
       return "Objects can be handed over only to an agent in the owner's scope.";
     case "OTHER_INTEGRATION":
-      return "The new owner uses a different integration of this kind, so events would not reach it through this one.";
+      return "The new owner cannot use this connection, so events would not reach it through this one.";
     case "INVALID_REF":
       return `That is not a ${error.data.kind} object reference, so events would never match it. Write it in the form ${error.data.example}.`;
   }
@@ -64,6 +74,7 @@ export function createObjectsExtension(deps: Deps): Extension {
         agent,
         args.kind,
         args.object,
+        args.connection,
       );
       return claimed.isOk()
         ? json(claimed.value)
@@ -98,6 +109,7 @@ export function createObjectsExtension(deps: Deps): Extension {
         args.kind,
         args.object,
         target.value,
+        args.connection,
       );
       return handed.isOk()
         ? json({ ...handed.value, owner: `#${target.value.address}` })
@@ -107,7 +119,8 @@ export function createObjectsExtension(deps: Deps): Extension {
 
   const listObjects = defineTool({
     name: "list_objects",
-    description: "List the external objects you own, newest first.",
+    description:
+      "List the external objects you own, newest first, with the connection of each.",
     parameters: Type.Object({}),
     replay: "safe",
     execute: async (_args, api, context) => {

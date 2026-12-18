@@ -427,6 +427,7 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
           object.kind,
           object.object,
           created.value,
+          object.connection,
         );
         handed.push({
           ...object,

@@ -20,6 +20,7 @@ import {
   type AgentTagCountDto,
 } from "@/definitions/agent.defn";
 import type { DeskMessageSender } from "@/definitions/desk.defn";
+import { freeLowerName } from "@/definitions/integration.defn";
 import type { PersonActor, ScopeActor } from "@/definitions/scope.defn";
 import type { Cradle } from "@/server/cradle";
 import { agentTable } from "@/server/database/agent.schema";
@@ -31,6 +32,7 @@ import {
 import {
   integrationCommandGrantTable,
   integrationObjectTable,
+  INTEGRATION_NAME_INDEX,
   integrationTable,
 } from "@/server/database/integration.schema";
 import { scopeTable } from "@/server/database/scope.schema";
@@ -391,7 +393,39 @@ export class AgentService {
     if (agent.value.scopeId === scopeId) return ok(agent.value);
     const scope = await this.deps.scopes.get(scopeId);
     if (scope.isErr()) return err({ type: "SCOPE_NOT_FOUND" });
-    const row = await this.deps.database.transaction(async (tx) => {
+    const row = await this.#moveRow(id, scopeId, agent.value, actor);
+    if (row === undefined) return err({ type: "AGENT_NOT_FOUND" });
+    await this.deps.skills.refreshAgent(id);
+    await this.deps.desks.applySettings(row);
+    return ok(row);
+  }
+
+  async #moveRow(
+    id: string,
+    scopeId: string,
+    agent: AgentRow,
+    actor: ScopeActor | undefined,
+    attempt = 1,
+  ): Promise<AgentRow | undefined> {
+    try {
+      return await this.#moveTransaction(id, scopeId, agent, actor);
+    } catch (error) {
+      if (
+        attempt < 3 &&
+        violatedConstraint(error, "23505") === INTEGRATION_NAME_INDEX
+      )
+        return this.#moveRow(id, scopeId, agent, actor, attempt + 1);
+      throw error;
+    }
+  }
+
+  #moveTransaction(
+    id: string,
+    scopeId: string,
+    agent: AgentRow,
+    actor: ScopeActor | undefined,
+  ) {
+    return this.deps.database.transaction(async (tx) => {
       const [updated] = await tx
         .update(agentTable)
         .set({
@@ -403,8 +437,8 @@ export class AgentService {
         .where(eq(agentTable.id, id))
         .returning();
       if (updated === undefined) return undefined;
-      if (agent.value.managesScope && actor !== undefined)
-        await recordScopeEvent(tx, agent.value.scopeId, actor, {
+      if (agent.managesScope && actor !== undefined)
+        await recordScopeEvent(tx, agent.scopeId, actor, {
           kind: "manages",
           agent: updated,
           manages: false,
@@ -413,10 +447,30 @@ export class AgentService {
         .select({ id: integrationTable.id })
         .from(integrationTable)
         .where(eq(integrationTable.agentId, id));
-      await tx
-        .update(integrationTable)
-        .set({ scopeId, updatedAt: new Date() })
+      const connections = await tx
+        .select()
+        .from(integrationTable)
         .where(eq(integrationTable.agentId, id));
+      const taken = new Map<string, Set<string>>();
+      if (connections.length > 0)
+        for (const item of await tx
+          .select({ kind: integrationTable.kind, name: integrationTable.name })
+          .from(integrationTable)
+          .where(eq(integrationTable.scopeId, scopeId))) {
+          const names = taken.get(item.kind) ?? new Set<string>();
+          names.add(item.name.toLowerCase());
+          taken.set(item.kind, names);
+        }
+      for (const connection of connections) {
+        const names = taken.get(connection.kind) ?? new Set<string>();
+        const name = freeLowerName(names, connection.name);
+        names.add(name.toLowerCase());
+        taken.set(connection.kind, names);
+        await tx
+          .update(integrationTable)
+          .set({ scopeId, name, updatedAt: new Date() })
+          .where(eq(integrationTable.id, connection.id));
+      }
       const personalTriggers = tx
         .select({ id: triggerTable.id })
         .from(triggerTable)
@@ -442,10 +496,6 @@ export class AgentService {
         .where(eq(integrationObjectTable.agentId, id));
       return updated;
     });
-    if (row === undefined) return err({ type: "AGENT_NOT_FOUND" });
-    await this.deps.skills.refreshAgent(id);
-    await this.deps.desks.applySettings(row);
-    return ok(row);
   }
 
   async archive(

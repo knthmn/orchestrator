@@ -19,18 +19,22 @@ import {
   gmailSend,
   type GmailSendInput,
 } from "@/server/integrations/gmail";
+import { OAUTH_KIND } from "@/server/integrations/oauthKind";
 import { gmailRefs } from "@/server/services/GmailInboundService";
 import { publicFetch } from "@/server/triggers/hosts";
 
+import { chooseConnection } from "./connectionChoice";
+
 type Deps = Pick<Cradle, "agents" | "integrations" | "oauth" | "logger">;
 
-export type GmailToolInput = { account?: string | undefined } & Record<
+export type GmailToolInput = { connection?: string | undefined } & Record<
   string,
   unknown
 >;
 
 type Connection = {
   id: string;
+  name: string;
   email: string;
   owner: string;
   requested: string[];
@@ -40,9 +44,13 @@ type Connection = {
 
 async function googleConnections(
   deps: Pick<Deps, "integrations" | "oauth">,
-  agent: { scopeId: string },
+  agent: { id: string; scopeId: string },
 ): Promise<Connection[]> {
-  const { connections } = await deps.integrations.accountConnections(agent);
+  const connections = await deps.integrations.eligibleConnections(
+    agent,
+    OAUTH_KIND,
+    "native",
+  );
   if (connections.length === 0) return [];
   const accounts = await deps.oauth.accounts(connections.map((row) => row.id));
   return connections.flatMap((row) => {
@@ -51,6 +59,7 @@ async function googleConnections(
       ? [
           {
             id: row.id,
+            name: row.name,
             email: account.accountLabel,
             owner: account.owner.name,
             requested: account.requestedScopes,
@@ -60,42 +69,6 @@ async function googleConnections(
         ]
       : [];
   });
-}
-
-function choices(connections: Connection[]): string {
-  return connections
-    .map((connection) => `${connection.email} (${connection.id})`)
-    .join(", ");
-}
-
-function chooseConnection(
-  connections: Connection[],
-  account: string | undefined,
-): Result<Connection, string> {
-  if (connections.length === 0)
-    return err(
-      "Your scope reaches no Google account connection. Ask the user to link one in Settings > Integrations.",
-    );
-  if (account === undefined || account === "") {
-    const [only] = connections;
-    if (connections.length === 1 && only !== undefined) return ok(only);
-    return err(
-      `Several Google accounts are reachable. Pass account as one of: ${choices(connections)}.`,
-    );
-  }
-  const byId = connections.find((connection) => connection.id === account);
-  if (byId) return ok(byId);
-  const lower = account.toLowerCase();
-  const byEmail = connections.filter(
-    (connection) => connection.email.toLowerCase() === lower,
-  );
-  const [match] = byEmail;
-  if (byEmail.length === 1 && match !== undefined) return ok(match);
-  return err(
-    byEmail.length > 1
-      ? `${account} is linked through several Google apps. Pass account as one of: ${choices(byEmail)}.`
-      : `Your scope does not reach the Google account ${account}. Pass account as one of: ${choices(connections)}.`,
-  );
 }
 
 function permissionName(scope: string): string {
@@ -158,9 +131,11 @@ export async function runGmailTool(
     audit("denied");
     return err("Archived agents cannot use integrations.");
   }
+  const { connection: requested, ...toolInput } = input;
   const chosen = chooseConnection(
     await googleConnections(deps, agent),
-    input.account,
+    requested,
+    "Google account",
   );
   if (chosen.isErr()) {
     audit("denied");
@@ -229,13 +204,13 @@ export async function runGmailTool(
   const result = await (async () => {
     switch (name) {
       case "gmail_search":
-        return gmailSearch(call, input as Parameters<typeof gmailSearch>[1]);
+        return gmailSearch(call, toolInput);
       case "gmail_read":
-        return gmailRead(call, input as Parameters<typeof gmailRead>[1]);
+        return gmailRead(call, toolInput);
       case "gmail_send":
-        return gmailSend(call, input as unknown as GmailSendInput);
+        return gmailSend(call, toolInput as unknown as GmailSendInput);
       case "gmail_label":
-        return gmailLabel(call, input as Parameters<typeof gmailLabel>[1]);
+        return gmailLabel(call, toolInput);
     }
   })();
   if (result.isErr()) {

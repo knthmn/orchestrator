@@ -1,8 +1,9 @@
 import { Plural, Trans, useLingui } from "@lingui/react/macro";
+import { isDefinedError } from "@orpc/client";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { AlertTriangleIcon } from "lucide-react";
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 
 import { Fact, Facts } from "@/components/page/Facts";
 import { ConfirmDialog, FormDialog } from "@/components/page/FormDialog";
@@ -22,6 +23,7 @@ import type { ScopeDto } from "@/definitions/scope.defn";
 import { authClient } from "@/lib/authClient";
 import { orpc } from "@/lib/orpc";
 
+import { ConnectionIdFact } from "./ConnectionIdFact";
 import { FallbackAgentFact } from "./FallbackAgent";
 import { GoogleAccess } from "./GooglePermissions";
 
@@ -218,6 +220,7 @@ export function AccountConnectionFacts({
         <Fact label={<Trans>Scope</Trans>}>
           <ScopeLink scope={owner} />
         </Fact>
+        <ConnectionIdFact id={integration.id} />
         <Fact label={<Trans>Fallback agent</Trans>}>
           <FallbackAgentFact
             integration={integration}
@@ -304,6 +307,7 @@ function RenameDialog({
   const { t } = useLingui();
   const queryClient = useQueryClient();
   const [name, setName] = useState(integration.name);
+  const nameInput = useRef<HTMLInputElement>(null);
   const save = useMutation(
     orpc.integrations.update.mutationOptions({
       onSuccess: async () => {
@@ -314,25 +318,48 @@ function RenameDialog({
       },
     }),
   );
+  const nameTaken =
+    save.isError &&
+    isDefinedError(save.error) &&
+    save.error.code === "NAME_TAKEN";
   return (
     <FormDialog
       title={<Trans>Rename connection</Trans>}
       submitLabel={<Trans>Save</Trans>}
       submitDisabled={name.trim() === ""}
       isPending={save.isPending}
-      error={save.isError ? t`The connection could not be renamed.` : undefined}
+      error={
+        save.isError && !nameTaken
+          ? t`The connection could not be renamed.`
+          : undefined
+      }
       onClose={onClose}
       onSubmit={() => {
-        save.mutate({ integrationId: integration.id, name: name.trim() });
+        save.mutate(
+          { integrationId: integration.id, name: name.trim() },
+          {
+            onError: (error) => {
+              if (isDefinedError(error) && error.code === "NAME_TAKEN")
+                requestAnimationFrame(() => nameInput.current?.focus());
+            },
+          },
+        );
       }}
     >
       <TextField
         required
         maxLength={200}
         label={t`Connection name`}
+        ref={nameInput}
         value={name}
+        error={
+          nameTaken
+            ? t`This scope already has an account connection with this name.`
+            : undefined
+        }
         onChange={(event) => {
           setName(event.target.value);
+          save.reset();
         }}
       />
     </FormDialog>
@@ -374,7 +401,9 @@ function MoveDialog({
         attempted && !changed
           ? t`Choose another scope.`
           : move.isError
-            ? t`The connection could not be moved. Try again.`
+            ? isDefinedError(move.error) && move.error.code === "NAME_TAKEN"
+              ? t`The scope already has an account connection named ${name}. Rename one of them first.`
+              : t`The connection could not be moved. Try again.`
             : undefined
       }
       onClose={onClose}

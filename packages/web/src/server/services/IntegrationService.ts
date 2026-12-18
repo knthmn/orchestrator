@@ -46,6 +46,7 @@ import {
   integrationCommandGrantTable,
   integrationReachChangeTable,
   integrationObjectTable,
+  INTEGRATION_NAME_INDEX,
   integrationTable,
   oauthAccountTable,
   oauthAppTable,
@@ -102,6 +103,12 @@ import {
 } from "@/server/triggers/handlerSandbox";
 import { publicFetch } from "@/server/triggers/hosts";
 
+import {
+  chooseConnection,
+  type ConnectionMode,
+  freeConnectionName,
+  matchesConnection,
+} from "./connectionChoice";
 import { managesLocal } from "./scopeAuthority";
 
 type AuthMode = "token" | "github_app" | "oauth_account";
@@ -138,7 +145,7 @@ export type IntegrationError =
   | { type: "INTEGRATION_NOT_FOUND" }
   | { type: "UNKNOWN_KIND" }
   | { type: "SCOPE_NOT_FOUND" }
-  | { type: "INTEGRATION_EXISTS" }
+  | { type: "NAME_TAKEN" }
   | { type: "AGENT_NOT_FOUND" }
   | { type: "AGENT_OUTSIDE_SCOPE" }
   | { type: "CONFIG_INVALID"; data: ConfigProblem }
@@ -147,7 +154,9 @@ export type IntegrationError =
   | { type: "AGENT_ARCHIVED" }
   | { type: "NOT_ACCOUNT_OWNER"; data: { owner: string } };
 
-export type SettingsError = IntegrationError;
+export type SettingsError =
+  | IntegrationError
+  | { type: "CONNECTION_CHOICE"; data: { message: string } };
 
 type ConfigActor = typeof integrationConfigChangeTable.$inferInsert.actor;
 type Person = Pick<ConfigActor, "id" | "name">;
@@ -168,6 +177,7 @@ export type IdentityError =
 
 export type ObjectError =
   | { type: "NO_INTEGRATION"; data: { kind: string } }
+  | { type: "CONNECTION_CHOICE"; data: { message: string } }
   | { type: "OWNED_BY_OTHER"; data: { name: string; address: string } }
   | { type: "NOT_OWNED" }
   | { type: "NOT_ALLOWED"; data: { owner: string } }
@@ -178,6 +188,7 @@ export type ObjectError =
 
 export type OwnedObject = {
   kind: string;
+  connection: string;
   objectRef: string;
   ownedAt: Date;
 };
@@ -267,7 +278,9 @@ export class IntegrationService {
           scopeId: scope.id,
           agentId,
           kind: kind.kind,
-          name: input.name?.trim() ?? kind.name,
+          name:
+            input.name?.trim() ||
+            (await this.freeName(scope.id, kind.kind, kind.name, tx)),
           authMode,
           credentialCiphertext,
           signingCiphertext,
@@ -294,8 +307,8 @@ export class IntegrationService {
       });
       if (created.isErr()) return err(created.error);
     } catch (error) {
-      if (violatedConstraint(error, "23505") !== undefined) {
-        return err({ type: "INTEGRATION_EXISTS" });
+      if (violatedConstraint(error, "23505") === INTEGRATION_NAME_INDEX) {
+        return err({ type: "NAME_TAKEN" });
       }
       throw error;
     }
@@ -356,8 +369,13 @@ export class IntegrationService {
   async readManagerSettings(
     agent: AgentRow,
     kindName: string,
+    connection?: string,
   ): Promise<Result<StoredConfig, SettingsError>> {
-    const target = await this.#managerSettingsTarget(agent, kindName);
+    const target = await this.#managerSettingsTarget(
+      agent,
+      kindName,
+      connection,
+    );
     if (target.isErr()) return err(target.error);
     const { integration, kind } = target.value;
     return ok(markedConfig(kind, integration.config));
@@ -367,8 +385,13 @@ export class IntegrationService {
     agent: AgentRow,
     kindName: string,
     config: ConfigInput,
+    connection?: string,
   ): Promise<Result<StoredConfig, SettingsError>> {
-    const target = await this.#managerSettingsTarget(agent, kindName);
+    const target = await this.#managerSettingsTarget(
+      agent,
+      kindName,
+      connection,
+    );
     if (target.isErr()) return err(target.error);
     const { integration, kind } = target.value;
     for (const field of Object.keys(config)) {
@@ -399,6 +422,7 @@ export class IntegrationService {
   async #managerSettingsTarget(
     agent: AgentRow,
     kindName: string,
+    connection: string | undefined,
   ): Promise<
     Result<
       { integration: IntegrationRow; kind: IntegrationKind },
@@ -409,7 +433,7 @@ export class IntegrationService {
       return err({ type: "SETTINGS_FORBIDDEN" });
     const kind = this.kind(kindName);
     if (kind === undefined) return err({ type: "UNKNOWN_KIND" });
-    const [integration] = await this.deps.database
+    const connections = await this.deps.database
       .select()
       .from(integrationTable)
       .where(
@@ -418,10 +442,12 @@ export class IntegrationService {
           isNull(integrationTable.agentId),
           eq(integrationTable.scopeId, agent.scopeId),
         ),
-      );
-    return integration === undefined
-      ? err({ type: "INTEGRATION_NOT_FOUND" })
-      : ok({ integration, kind });
+      )
+      .orderBy(asc(integrationTable.name), asc(integrationTable.id));
+    const chosen = chooseConnection(connections, connection, kind.name);
+    return chosen.isErr()
+      ? err({ type: "CONNECTION_CHOICE", data: { message: chosen.error } })
+      : ok({ integration: chosen.value, kind });
   }
 
   async #updateIntegration(
@@ -497,66 +523,73 @@ export class IntegrationService {
     if (config.isErr()) return err(config.error);
     const history = configChanges(id, kind, before, config.value, actor);
     const changedAt = new Date();
-    const result = await this.deps.database.transaction(
-      async (tx): Promise<Result<IntegrationRow, IntegrationError>> => {
-        if (actor?.type === "agent" && managerScopeId !== undefined) {
-          const [manager] = await tx
-            .select({ name: agentTable.name })
-            .from(agentTable)
+    const result = await this.deps.database
+      .transaction(
+        async (tx): Promise<Result<IntegrationRow, IntegrationError>> => {
+          if (actor?.type === "agent" && managerScopeId !== undefined) {
+            const [manager] = await tx
+              .select({ name: agentTable.name })
+              .from(agentTable)
+              .where(
+                and(
+                  eq(agentTable.id, actor.id),
+                  eq(agentTable.scopeId, managerScopeId),
+                  eq(agentTable.managesScope, true),
+                  isNull(agentTable.archivedAt),
+                ),
+              )
+              .for("share");
+            if (manager === undefined)
+              return err({ type: "SETTINGS_FORBIDDEN" });
+          }
+          const [row] = await tx
+            .update(integrationTable)
+            .set({
+              ...(changes.name === undefined
+                ? {}
+                : { name: changes.name.trim() }),
+              authMode,
+              credentialCiphertext,
+              signingCiphertext,
+              ...(changes.config === undefined ? {} : { config: config.value }),
+              ...(changes.signingSecretValue === undefined
+                ? {}
+                : {
+                    signingSecretIgnoredAt: null,
+                    signingSecretRecordedAt: null,
+                  }),
+              updatedAt: changedAt,
+            })
             .where(
               and(
-                eq(agentTable.id, actor.id),
-                eq(agentTable.scopeId, managerScopeId),
-                eq(agentTable.managesScope, true),
-                isNull(agentTable.archivedAt),
+                eq(integrationTable.id, id),
+                eq(integrationTable.config, existing.config),
+                eq(integrationTable.authMode, existing.authMode),
+                sql`${integrationTable.credentialCiphertext} is not distinct from ${existing.credentialCiphertext}`,
+                sql`${integrationTable.signingCiphertext} is not distinct from ${existing.signingCiphertext}`,
               ),
             )
-            .for("share");
-          if (manager === undefined) return err({ type: "SETTINGS_FORBIDDEN" });
-        }
-        const [row] = await tx
-          .update(integrationTable)
-          .set({
-            ...(changes.name === undefined
-              ? {}
-              : { name: changes.name.trim() }),
-            authMode,
-            credentialCiphertext,
-            signingCiphertext,
-            ...(changes.config === undefined ? {} : { config: config.value }),
-            ...(changes.signingSecretValue === undefined
-              ? {}
-              : {
-                  signingSecretIgnoredAt: null,
-                  signingSecretRecordedAt: null,
-                }),
-            updatedAt: changedAt,
-          })
-          .where(
-            and(
-              eq(integrationTable.id, id),
-              eq(integrationTable.config, existing.config),
-              eq(integrationTable.authMode, existing.authMode),
-              sql`${integrationTable.credentialCiphertext} is not distinct from ${existing.credentialCiphertext}`,
-              sql`${integrationTable.signingCiphertext} is not distinct from ${existing.signingCiphertext}`,
-            ),
-          )
-          .returning();
-        if (row === undefined) return err({ type: "INTEGRATION_CHANGED" });
-        if (changes.commandGrants !== undefined)
-          await this.#setCommandGrants(tx, id, changes.commandGrants);
-        if (changes.commandGrants !== undefined && actor)
-          await tx.insert(integrationReachChangeTable).values({
-            integrationId: id,
-            actorId: actor.id,
-            actorName: actor.name,
-            commandGrants: changes.commandGrants,
-          });
-        if (history.length > 0)
-          await tx.insert(integrationConfigChangeTable).values(history);
-        return ok(row);
-      },
-    );
+            .returning();
+          if (row === undefined) return err({ type: "INTEGRATION_CHANGED" });
+          if (changes.commandGrants !== undefined)
+            await this.#setCommandGrants(tx, id, changes.commandGrants);
+          if (changes.commandGrants !== undefined && actor)
+            await tx.insert(integrationReachChangeTable).values({
+              integrationId: id,
+              actorId: actor.id,
+              actorName: actor.name,
+              commandGrants: changes.commandGrants,
+            });
+          if (history.length > 0)
+            await tx.insert(integrationConfigChangeTable).values(history);
+          return ok(row);
+        },
+      )
+      .catch((error: unknown) => {
+        if (violatedConstraint(error, "23505") === INTEGRATION_NAME_INDEX)
+          return err({ type: "NAME_TAKEN" } as const);
+        throw error;
+      });
     if (result.isOk() && changes.commandGrants !== undefined)
       this.#auditAccess(id, actor?.id, scopeId, changes.commandGrants);
     return result;
@@ -753,19 +786,66 @@ export class IntegrationService {
     return ok(undefined);
   }
 
-  async resolve(
+  async eligibleConnections(
     agent: Pick<AgentRow, "id" | "scopeId">,
-    kind: string,
-  ): Promise<IntegrationRow | undefined> {
-    return (await this.#resolveAll(agent)).get(kind);
+    kind: string | undefined,
+    mode: ConnectionMode,
+  ): Promise<IntegrationRow[]> {
+    const native = await this.deps.database
+      .select()
+      .from(integrationTable)
+      .where(
+        and(
+          kind === undefined ? undefined : eq(integrationTable.kind, kind),
+          eq(integrationTable.scopeId, agent.scopeId),
+          or(
+            isNull(integrationTable.agentId),
+            eq(integrationTable.agentId, agent.id),
+          ),
+        ),
+      )
+      .orderBy(asc(integrationTable.name), asc(integrationTable.id));
+    if (mode !== "command" || native.length === 0) return native;
+    const grants = await this.deps.database
+      .select({ id: integrationCommandGrantTable.integrationId })
+      .from(integrationCommandGrantTable)
+      .where(
+        and(
+          eq(integrationCommandGrantTable.scopeId, agent.scopeId),
+          inArray(
+            integrationCommandGrantTable.integrationId,
+            native.map((row) => row.id),
+          ),
+        ),
+      );
+    const granted = new Set(grants.map((row) => row.id));
+    return native.filter((row) => granted.has(row.id));
+  }
+
+  async chooseConnection(
+    agent: Pick<AgentRow, "id" | "scopeId">,
+    kindName: string,
+    mode: ConnectionMode,
+    requested: string | undefined,
+  ): Promise<Result<IntegrationRow, string>> {
+    const service = this.kind(kindName)?.name ?? kindName;
+    const eligible = await this.eligibleConnections(agent, kindName, mode);
+    return chooseConnection(
+      eligible,
+      requested,
+      service,
+      mode === "command"
+        ? await this.eligibleConnections(agent, kindName, "native")
+        : [],
+    );
   }
 
   async kindsFor(agent: Pick<AgentRow, "id" | "scopeId">): Promise<string[]> {
-    const resolved = await this.#resolveAll(agent);
-    const kinds = [...resolved.keys()].filter(
-      (kind) => this.kind(kind) !== undefined,
+    const reached = await this.eligibleConnections(agent, undefined, "native");
+    const kinds = [...new Set(reached.map((row) => row.kind))].filter(
+      (kind) => kind !== OAUTH_KIND && this.kind(kind) !== undefined,
     );
-    const { connections } = await this.accountConnections(agent);
+    const connections = reached.filter((row) => row.kind === OAUTH_KIND);
     if (connections.length === 0) return kinds;
     const [google] = await this.deps.database
       .select({ id: oauthAccountTable.integrationId })
@@ -788,19 +868,8 @@ export class IntegrationService {
     ];
   }
 
-  async accountConnections(agent: Pick<AgentRow, "scopeId">) {
-    const connections = await this.deps.database
-      .select()
-      .from(integrationTable)
-      .where(
-        and(
-          eq(integrationTable.kind, OAUTH_KIND),
-          isNull(integrationTable.agentId),
-          eq(integrationTable.scopeId, agent.scopeId),
-        ),
-      )
-      .orderBy(asc(integrationTable.name), asc(integrationTable.id));
-    return { connections };
+  freeName(scopeId: string, kind: string, base: string, tx?: Transaction) {
+    return freeConnectionName(tx ?? this.deps.database, scopeId, kind, base);
   }
 
   async reconfigureScope(scopeId: string): Promise<void> {
@@ -1024,7 +1093,17 @@ export class IntegrationService {
     if (kind === undefined || tool === undefined) {
       return err(`The server has no ${kindName} tool named ${toolName}.`);
     }
-    const integration = await this.resolve(agent, kind.kind);
+    const { connection: requested, ...toolArgs } = args;
+    const chosen =
+      agent.archivedAt === null
+        ? await this.chooseConnection(
+            agent,
+            kind.kind,
+            "native",
+            typeof requested === "string" ? requested : undefined,
+          )
+        : err("Archived agents cannot use integrations.");
+    const integration = chosen.isOk() ? chosen.value : undefined;
     const audit = (outcome: "allowed" | "denied" | "failed" | "succeeded") => {
       this.deps.logger.info(
         {
@@ -1039,14 +1118,12 @@ export class IntegrationService {
         "Integration native tool request",
       );
     };
-    if (integration === undefined || agent.archivedAt !== null) {
+    if (chosen.isErr() || integration === undefined) {
       audit("denied");
-      return err(
-        `Your scope has no ${kind.name} integration. Ask the user to add one.`,
-      );
+      return err(chosen.isErr() ? chosen.error : "No connection.");
     }
     audit("allowed");
-    const files = await this.#readFiles(agent, tool.files ?? {}, args);
+    const files = await this.#readFiles(agent, tool.files ?? {}, toolArgs);
     if (typeof files === "string") {
       audit("failed");
       return err(files);
@@ -1057,7 +1134,9 @@ export class IntegrationService {
         .from(agentTable)
         .where(and(eq(agentTable.id, agent.id), isNull(agentTable.archivedAt)));
       if (!liveAgent || liveAgent.scopeId !== agent.scopeId) return false;
-      const current = await this.resolve(liveAgent, kind.kind);
+      const current = (
+        await this.eligibleConnections(liveAgent, kind.kind, "native")
+      ).find((row) => row.id === integration.id);
       return (
         current?.id === integration.id &&
         current.authMode === integration.authMode &&
@@ -1079,7 +1158,7 @@ export class IntegrationService {
     const redact = (text: string) => this.deps.secrets.redactor.redact(text);
     const outcome = await callTool(
       tool.source,
-      { ...args, ...files },
+      { ...toolArgs, ...files },
       {
         credential: credential.value.token,
         config: this.configOf(integration),
@@ -1157,20 +1236,11 @@ export class IntegrationService {
     return read;
   }
 
-  async #gmailConnection(
-    agent: Pick<AgentRow, "scopeId">,
-    objectRef: string,
-  ): Promise<IntegrationRow | undefined> {
-    const id = GMAIL_REF.exec(objectRef)?.[1];
-    if (id === undefined) return undefined;
-    const { connections } = await this.accountConnections(agent);
-    return connections.find((row) => row.id === id);
-  }
-
   async #claimTarget(
     agent: Pick<AgentRow, "id" | "scopeId">,
     kind: string,
     objectRef: string,
+    connection: string | undefined,
   ): Promise<Result<IntegrationRow, ObjectError>> {
     if (kind === GMAIL_KIND) {
       if (!GMAIL_CLAIM_REF.test(objectRef))
@@ -1179,15 +1249,59 @@ export class IntegrationService {
           data: { kind, example: GMAIL_REF_EXAMPLE },
         });
       const found = await this.#gmailConnection(agent, objectRef);
-      return found === undefined
-        ? err({ type: "NO_INTEGRATION", data: { kind } })
-        : ok(found);
+      if (found === undefined)
+        return err({ type: "NO_INTEGRATION", data: { kind } });
+      if (connection !== undefined && !matchesConnection(found, connection))
+        return err({
+          type: "CONNECTION_CHOICE",
+          data: {
+            message: `The Gmail reference belongs to ${found.name} (${found.id}). Leave connection out or pass that connection.`,
+          },
+        });
+      return ok(found);
     }
-    const integration = await this.resolve(agent, kind);
-    if (integration === undefined)
+    if (this.kind(kind) === undefined || kind === OAUTH_KIND)
       return err({ type: "NO_INTEGRATION", data: { kind } });
+    const chosen = await this.chooseConnection(
+      agent,
+      kind,
+      "object",
+      connection,
+    );
+    if (chosen.isErr())
+      return err({
+        type: "CONNECTION_CHOICE",
+        data: { message: chosen.error },
+      });
     const invalid = this.#invalidRef(kind, objectRef);
-    return invalid === undefined ? ok(integration) : err(invalid);
+    return invalid === undefined ? ok(chosen.value) : err(invalid);
+  }
+
+  async #gmailConnection(
+    agent: Pick<AgentRow, "id" | "scopeId">,
+    objectRef: string,
+  ): Promise<IntegrationRow | undefined> {
+    const id = GMAIL_REF.exec(objectRef)?.[1];
+    if (id === undefined) return undefined;
+    const connections = await this.eligibleConnections(
+      agent,
+      OAUTH_KIND,
+      "object",
+    );
+    const found = connections.find((row) => row.id === id);
+    if (found === undefined) return undefined;
+    const [google] = await this.deps.database
+      .select({ id: oauthAccountTable.integrationId })
+      .from(oauthAccountTable)
+      .innerJoin(oauthAppTable, eq(oauthAppTable.id, oauthAccountTable.appId))
+      .where(
+        and(
+          eq(oauthAppTable.provider, "google"),
+          eq(oauthAccountTable.integrationId, found.id),
+        ),
+      )
+      .limit(1);
+    return google === undefined ? undefined : found;
   }
 
   async ownGmailThread(
@@ -1207,8 +1321,9 @@ export class IntegrationService {
     agent: AgentRow,
     kind: string,
     objectRef: string,
+    connection?: string,
   ): Promise<Result<OwnedObject, ObjectError>> {
-    const target = await this.#claimTarget(agent, kind, objectRef);
+    const target = await this.#claimTarget(agent, kind, objectRef, connection);
     if (target.isErr()) return err(target.error);
     const integration = target.value;
     const owner = await this.#ownerOf(integration.id, objectRef);
@@ -1223,7 +1338,7 @@ export class IntegrationService {
       });
     }
     const ownedAt = await this.#own(integration.id, [objectRef], agent.id);
-    return ok({ kind, objectRef, ownedAt });
+    return ok({ kind, connection: integration.name, objectRef, ownedAt });
   }
 
   async handOver(
@@ -1231,8 +1346,9 @@ export class IntegrationService {
     kind: string,
     objectRef: string,
     target: AgentRow,
+    connection?: string,
   ): Promise<Result<OwnedObject, ObjectError>> {
-    const found = await this.#claimTarget(caller, kind, objectRef);
+    const found = await this.#claimTarget(caller, kind, objectRef, connection);
     if (found.isErr()) return err(found.error);
     const integration = found.value;
     const owner = await this.#ownerOf(integration.id, objectRef);
@@ -1245,15 +1361,16 @@ export class IntegrationService {
     }
     if (target.archivedAt !== null) return err({ type: "AGENT_ARCHIVED" });
     if (target.scopeId !== owner.scopeId) return err({ type: "OTHER_SCOPE" });
-    const reached =
-      kind === GMAIL_KIND
-        ? await this.#gmailConnection(target, objectRef)
-        : await this.resolve(target, kind);
-    if (reached?.id !== integration.id) {
+    const reached = await this.eligibleConnections(
+      target,
+      integration.kind,
+      "object",
+    );
+    if (!reached.some((row) => row.id === integration.id)) {
       return err({ type: "OTHER_INTEGRATION" });
     }
     const ownedAt = await this.#own(integration.id, [objectRef], target.id);
-    return ok({ kind, objectRef, ownedAt });
+    return ok({ kind, connection: integration.name, objectRef, ownedAt });
   }
 
   #invalidRef(kind: string, objectRef: string): ObjectError | undefined {
@@ -1267,6 +1384,7 @@ export class IntegrationService {
     const rows = await this.deps.database
       .select({
         kind: integrationTable.kind,
+        connection: integrationTable.name,
         objectRef: integrationObjectTable.objectRef,
         ownedAt: integrationObjectTable.ownedAt,
       })
@@ -1588,30 +1706,6 @@ export class IntegrationService {
         createdAt: integration.createdAt,
       };
     });
-  }
-
-  async #resolveAll(
-    agent: Pick<AgentRow, "id" | "scopeId">,
-  ): Promise<Map<string, IntegrationRow>> {
-    const rows = await this.deps.database
-      .select()
-      .from(integrationTable)
-      .where(
-        and(
-          eq(integrationTable.scopeId, agent.scopeId),
-          or(
-            isNull(integrationTable.agentId),
-            eq(integrationTable.agentId, agent.id),
-          ),
-        ),
-      );
-    const resolved = new Map<string, IntegrationRow>();
-    for (const row of rows) {
-      if (row.kind === OAUTH_KIND) continue;
-      if (row.agentId !== null || !resolved.has(row.kind))
-        resolved.set(row.kind, row);
-    }
-    return resolved;
   }
 
   async #ownerOf(

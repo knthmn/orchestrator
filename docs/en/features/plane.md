@@ -53,7 +53,7 @@ Plane allows 60 requests per minute per token by default. A tool that reaches th
 
 ## Command access
 
-After [discovering the connection](integrations.md#native-and-command-access), call `plane_command` with its `connectionId` and `args` such as `["api", "v1/workspaces/acme/projects/<project-id>/cycles/"]`. It covers cycles, modules, links and the rest of API v1.
+Call `plane_command` with `args` such as `["api", "v1/workspaces/acme/projects/<project-id>/cycles/"]`. Add `connection` when [several connections](integrations.md#choosing-a-connection) have command access. It covers cycles, modules, links and the rest of API v1.
 
 - The path starts with `v1/` and is relative to the instance's `/api/`. Pass `-X` or `--method` with `GET`, `POST`, `PATCH`, `PUT` or `DELETE`, and an inline JSON object after `-d` or `--data`. Without a method, the request is a GET, or a POST if data is present.
 - The server sends the request to the connection's instance with the token and returns the status and the JSON body. The token does not reach the agent's machine.

@@ -20,6 +20,8 @@ import { agentTable } from "./agent.schema";
 import { sessionTable, userTable } from "./auth.schema";
 import { scopeTable } from "./scope.schema";
 
+export const INTEGRATION_NAME_INDEX = "integration_scope_kind_name_index";
+
 export const integrationTable = snakeCase.table(
   "integration",
   {
@@ -46,11 +48,13 @@ export const integrationTable = snakeCase.table(
     updatedAt: timestamp().notNull().defaultNow(),
   },
   (table) => [
-    uniqueIndex("integration_scope_kind_index")
-      .on(table.scopeId, table.kind)
-      .where(sql`${table.agentId} is null and ${table.kind} <> 'oauth'`),
-    uniqueIndex("integration_agent_kind_index")
-      .on(table.agentId, table.kind)
+    uniqueIndex(INTEGRATION_NAME_INDEX).on(
+      table.scopeId,
+      table.kind,
+      sql`lower(${table.name})`,
+    ),
+    index("integration_agent_index")
+      .on(table.agentId)
       .where(isNotNull(table.agentId)),
   ],
 );

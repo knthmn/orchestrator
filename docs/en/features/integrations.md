@@ -19,19 +19,30 @@ Settings > Integrations (`/settings/integrations`) manages connections, their cr
 
 ## Native and command access
 
-Native tools run on the server. A connection serves the agents of its own scope, and only them. An agent-specific connection takes precedence over its scope's connection of the same kind for that agent.
+Native tools run on the server. A connection serves the agents of its own scope, and only them. When several connections of the requested kind are available, the call [chooses one](#choosing-a-connection).
 
 Command access is separate: the connection's **Access** section shows whether the agents of its scope may run commands with it, with **Grant** or **Revoke**. A command requires both native access and the command grant on the same connection. Neither grants a raw-secret key or supplies an ambient token to `bash`.
 
 To run a command from an agent desk:
 
-1. Call [`github_gh` or `github_git`](github.md#running-gh-and-git), [`gitlab_glab` or `gitlab_git`](gitlab.md#running-glab-and-git), [`notion_command`](notion.md#command-access), [`plane_command`](plane.md#command-access) or [`oauth_command`](oauth.md#running-commands) with `{}`. The response gives the effective `connectionId`, name and `commandAccess` state. A known ID is not a grant.
-2. Pass that UUID as `connectionId` and supply `args` as individual strings, without the executable name. Supply the other fields listed for that tool, not a shell command or a native tool’s object reference. For GitHub, the same grant covers both `gh` and `git`, and for GitLab both `glab` and `git`; Notion keeps its own command forms.
+1. Optionally call [`github_gh` or `github_git`](github.md#running-gh-and-git), [`gitlab_glab` or `gitlab_git`](gitlab.md#running-glab-and-git), [`notion_command`](notion.md#command-access), [`plane_command`](plane.md#command-access) or [`oauth_command`](oauth.md#running-commands) with `{}`. It runs nothing and lists the agent's connections of the service with their `connection` name, `id` and `commandAccess`. A known ID is not a grant.
+2. Supply `args` as individual strings, without the executable name, and `connection` when several connections have command access (see [Choosing a connection](#choosing-a-connection)). Supply the other fields listed for that tool, not a shell command or a native tool’s object reference. For GitHub, the same grant covers both `gh` and `git`, and for GitLab both `glab` and `git`; Notion keeps its own command forms.
 
 **Warning:** an authorized command runs with the permissions of the credential it receives. Its process can copy, retain, transmit or print the token. Never rely on output filtering to keep credentials out of logs, transcripts or files. Limit access at the provider and grant command access only to trusted scopes.
 
 - Revoking the command grant blocks the next command of every agent of the scope. Revocation does not affect native access, stop running processes or recall copied credentials. Revoke or rotate exposed credentials at the provider.
 - The server logs command discovery, authorization and client success or failure with the provider, agent, scope, connection and operation when known. These records omit the token, arguments and output. A successful client exit does not prove a particular provider action; check the provider’s records.
+
+## Choosing a connection
+
+A scope can hold several connections of one service, for example two GitHub accounts. Each connection has a name, unique among the scope's connections of that service ignoring case, and an ID, shown on its detail page with a copy button. New integration fills in the service name, or the service name and a number when that is taken.
+
+Every native tool, command tool, Gmail tool, `claim_object`, `hand_over_object`, `get_integration_settings` and `set_integration_settings` takes an optional `connection`: a connection ID, or a name matched ignoring case.
+
+- The eligible connections of a native tool are the scope connections of the service in the agent's scope, plus the agent's own connections of the service. A command tool counts only those with the command grant for the agent's scope.
+- With one eligible connection, `connection` can be left out. With several, leaving it out fails and lists them as `name (ID)`. With none, the call fails.
+- A name or ID that is not eligible fails with the list, and says when the connection lacks command access. A call never falls back to another connection.
+- An agent's own connection is one more choice for that agent; it does not replace the scope's connection.
 
 ## How it works
 
@@ -39,7 +50,7 @@ To run a command from an agent desk:
 - **Service URL:** a kind for a self-hosted service can name one single-entry setting column as its service URL. Saving requires an https URL with a public host name, and that host joins the kind's allowed hosts for this connection's handlers, tools and setting checks only. Changing the URL requires entering the credential again, and replacing the credential checks the settings again.
 - **Settings of a kind:** a kind can declare settings, each a list of entries with named columns, which Settings > Integrations edits. On save, the kind's `resolve(config, ctx)` checks the entries against the service with the integration's credential, and returns for each entry the stored values (such as IDs) and the labels Settings shows (such as names). A failed check refuses the save with the kind's message, on the entry and column it names. Handlers get the stored values as `integration.config`, from the integration that received the event, also when a `routingKey` routes the events through another integration. The names Settings shows are those found at the last save. Columns are ordered so that a later one may depend on an earlier one: when editing, a cell you did not edit keeps its stored value only while you did not edit the cells before it, so changing a Notion entry's database makes its property be looked up again by name. A cell you edit is always looked up again, even when you type the name it showed. A save that leaves a setting out keeps it.
 - **Sandbox:** inbound handlers and native tools run JavaScript in the [trigger](triggers.md) sandbox. Handlers receive the connection’s provider credential and, when configured, its webhook signing secret. Native tools receive only the provider credential and the connection's setting values.
-- **One per scope:** a scope has at most one scope connection of each kind. An agent-specific integration overrides it for that agent. Settings does not create agent-specific integrations. OAuth account connections are the exception: a scope can hold several, and each serves the agents of the scope.
+- **Several per scope:** a scope can hold any number of connections of each kind, and tool calls [choose one](#choosing-a-connection). Settings does not create agent-specific integrations.
 
 ## Inbound
 
@@ -66,7 +77,7 @@ To run a command from an agent desk:
 ## Integration settings for managers
 
 - A manager can read and change only settings the integration kind marks as agent-editable. Notion marks `parentRelations`. All other settings are people-only unless the kind marks them.
-- `get_integration_settings` takes `kind`. It returns each marked setting's entries with `values` (stored IDs or other values) and `labels` (the names shown in Settings).
+- `get_integration_settings` takes `kind` and an optional `connection`, needed when the scope has several connections of the kind. It returns each marked setting's entries with `values` (stored IDs or other values) and `labels` (the names shown in Settings).
 - `set_integration_settings` takes the same target and a `settings` object. Each supplied setting replaces its list of entries. Pass `[]` to clear a setting or omit it to keep it. For Notion, each `parentRelations` entry takes `database` (database ID or URL) and `property` (relation name or ID). The server runs the same validation as Settings and saves nothing if any entry fails.
 - Both tools work on the manager's own scope, which must have an integration of the requested kind. Neither tool accesses agent-specific integrations, credentials, or signing secrets.
 - **Settings changes** under an integration shows who changed its kind settings, when, and which entries changed. It logs both tool and Settings changes, but not credentials or signing secrets.
@@ -101,8 +112,9 @@ Each event wakes exactly one agent, or none.
 
 Agents that have an integration get these tools. Subagents do not.
 
+- `claim_object` and `hand_over_object` take an optional `connection`, needed when several connections of the kind are available, since ownership is recorded per connection. Gmail references name their connection already.
 - `claim_object` records ownership of an object the agent created outside the integration tools, for example a PR opened with `gh`, or of a container, such as a repository `owner/repo` or a Notion database `database:<id>`. With kind `gmail` it takes a Gmail thread or mailbox of a reachable Google account connection, see [Inbound mail](oauth.md#inbound-mail). It refuses an object that another active agent owns. It refuses a reference that does not match the form the kind declares, since events would never match it.
 - `hand_over_object` passes an object to another agent in the owner's scope. The owner can call it, and so can an agent that manages the owner's scope.
-- `list_objects` lists the objects the agent owns.
+- `list_objects` lists the objects the agent owns, with the connection of each.
 - `list_people` lists the people of Settings > Integrations > People, with their accounts per kind, such as their Notion user ID. Agents use it to mention a person.
 - `create_agent` takes `objects`, so the new agent starts with those objects, under the same rules.

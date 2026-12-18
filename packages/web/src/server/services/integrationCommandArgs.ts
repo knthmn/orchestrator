@@ -8,7 +8,7 @@ export type CommandKind =
   | "gitlab_git"
   | "plane";
 export type CommandRequest = {
-  connectionId?: string;
+  connection?: string;
   args?: string[];
   repository?: string;
   cwd?: string;
@@ -142,7 +142,7 @@ export function commandInvocation(
     return;
   if (kind === "notion" || kind === "plane") {
     if (
-      Object.keys(input).some((key) => key !== "args" && key !== "connectionId")
+      Object.keys(input).some((key) => key !== "args" && key !== "connection")
     )
       return;
     if (kind === "plane") return args[0] === "api" ? planeApi(args) : undefined;
@@ -159,7 +159,7 @@ export function commandInvocation(
   if (kind === "glab" || kind === "gitlab_git") {
     if (
       Object.keys(input).some(
-        (key) => !["args", "connectionId", "repository", "cwd"].includes(key),
+        (key) => !["args", "connection", "repository", "cwd"].includes(key),
       )
     )
       return;

@@ -42,14 +42,13 @@ Native tools and commands use the same connection but require [different access]
 
 `github_gh` and `github_git` run the corresponding client in the [agent machine](machines.md). Install `gh` at `/usr/bin/gh` and Git at `/usr/bin/git` for the clients you need. One [command grant](integrations.md#native-and-command-access) authorizes both tools and their full command lines, not just reads. There is no per-grantee repository list or permission selector. An authorized agent can request any repository accessible to the connection.
 
-Call either tool with `{}` to discover the effective `connectionId`, name and command-access state. To execute, pass that `connectionId`, `repository` as `owner/repo`, and `args` as literal strings without the executable name. Give each argument its own array element; the tool does not parse a shell command.
+[Choose the connection](integrations.md#choosing-a-connection) as for any command tool. To execute, pass `repository` as `owner/repo` and `args` as literal strings without the executable name. Give each argument its own array element; the tool does not parse a shell command.
 
-- **`github_gh`:** `cwd` is optional. It defaults to the machine’s working directory (normally `/work`); pass an absolute path to select another directory. The tool sets `GH_REPO` to the named repository as the client's default and supplies `GH_TOKEN` for this invocation. For example, use `repository: "owner/repo"` and `args: ["pr", "list", "--state", "open"]` with the discovered ID. Pass the checkout directory as `cwd` for commands that need local files or branches.
-- **`github_git`:** `cwd` must be an absolute directory in the agent machine. Git uses the checkout and remotes in that directory; the `repository` field does not select a checkout or rewrite `origin`. To fetch a private repository, pass the following fields to `github_git` (replace the ID and paths):
+- **`github_gh`:** `cwd` is optional. It defaults to the machine’s working directory (normally `/work`); pass an absolute path to select another directory. The tool sets `GH_REPO` to the named repository as the client's default and supplies `GH_TOKEN` for this invocation. For example, use `repository: "owner/repo"` and `args: ["pr", "list", "--state", "open"]`. Pass the checkout directory as `cwd` for commands that need local files or branches.
+- **`github_git`:** `cwd` must be an absolute directory in the agent machine. Git uses the checkout and remotes in that directory; the `repository` field does not select a checkout or rewrite `origin`. To fetch a private repository, pass the following fields to `github_git` (replace the paths, and add `connection` when several connections have command access):
 
 ```json
 {
-  "connectionId": "<discovered UUID>",
   "repository": "owner/repo",
   "cwd": "/work/repo",
   "args": ["fetch", "origin"]

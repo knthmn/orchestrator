@@ -21,7 +21,7 @@ Posts appear as the token's account. Project and group access tokens act as a bo
 
 `gitlab_glab` and `gitlab_git` run the corresponding client in the [agent machine](machines.md). Install `glab` 1.126.0 or later at `/usr/bin/glab`, and Git at `/usr/bin/git`. One [command grant](integrations.md#native-and-command-access) authorizes both tools and their full command lines, including writes, on every project the token reaches.
 
-Call either tool with `{}` to discover the effective `connectionId`, name and command-access state. To execute, pass that `connectionId` and `args` as literal strings without the executable name.
+[Choose the connection](integrations.md#choosing-a-connection) as for any command tool. To execute, pass `args` as literal strings without the executable name.
 
 - **`gitlab_glab`:** `repository` as `group/project` is optional and sets `GITLAB_REPO`. `cwd` is optional and defaults to the machine's working directory. The tool supplies `GITLAB_TOKEN`, pins `GITLAB_HOST` to `gitlab.com` and uses an empty, temporary `glab` configuration. From 1.126.0, `glab` sends a token from the environment only to that host; older versions send it to any host an argument or Git remote names.
 - **`gitlab_git`:** `cwd` must be an absolute directory in the agent machine. The credential helper answers only HTTPS requests to `gitlab.com`, for this invocation. It does not configure later `bash` commands. To push, pass `cwd: "/work/project"` and `args: ["push", "origin", "my-branch"]`, with `origin` set to the project's `https://gitlab.com/…` URL. To clone, set `cwd` to the existing parent directory.

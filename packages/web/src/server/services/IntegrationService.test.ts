@@ -360,12 +360,12 @@ describe("IntegrationService", () => {
       (
         await integrations.readManagerSettings(manager, "fake")
       )._unsafeUnwrapErr(),
-    ).toEqual({ type: "INTEGRATION_NOT_FOUND" });
+    ).toMatchObject({ type: "CONNECTION_CHOICE" });
     expect(
       (
         await integrations.writeManagerSettings(manager, "fake", config)
       )._unsafeUnwrapErr(),
-    ).toEqual({ type: "INTEGRATION_NOT_FOUND" });
+    ).toMatchObject({ type: "CONNECTION_CHOICE" });
     expect(
       (await integrations.readManagerSettings(lead, "fake"))._unsafeUnwrap(),
     ).toEqual(config);
@@ -686,28 +686,27 @@ describe("IntegrationService", () => {
         await cradle.integrations.create({
           scopeId: root.id,
           kind: "fake",
+          name: org.name.toUpperCase(),
         })
       )._unsafeUnwrapErr(),
-    ).toEqual({ type: "INTEGRATION_EXISTS" });
-    expect(
-      (await cradle.integrations.resolve(dev, "fake"))?.id,
-    ).toBeUndefined();
+    ).toEqual({ type: "NAME_TAKEN" });
+    const ids = async (agent: { id: string; scopeId: string }) =>
+      (
+        await cradle.integrations.eligibleConnections(agent, "fake", "native")
+      ).map((row) => row.id);
+    expect(await ids(dev)).toEqual([]);
 
     const teamRow = (
       await cradle.integrations.create({ scopeId: team.id, kind: "fake" })
     )._unsafeUnwrap();
-    expect((await cradle.integrations.resolve(dev, "fake"))?.id).toBe(
-      teamRow.id,
-    );
-    expect((await cradle.integrations.resolve(lead, "fake"))?.id).toBe(org.id);
+    expect(await ids(dev)).toEqual([teamRow.id]);
+    expect(await ids(lead)).toEqual([org.id]);
 
     const leaf = (
       await cradle.scopes.create({ name: "Leaf" }, actor)
     )._unsafeUnwrap();
     const leafAgent = { id: dev.id, scopeId: leaf.id };
-    expect(
-      await cradle.integrations.resolve(leafAgent, "fake"),
-    ).toBeUndefined();
+    expect(await ids(leafAgent)).toEqual([]);
     expect(await cradle.integrations.kindsFor(leafAgent)).not.toContain("fake");
     const own = (
       await cradle.integrations.create({
@@ -720,14 +719,14 @@ describe("IntegrationService", () => {
     await cradle.database
       .insert(integrationCommandGrantTable)
       .values({ integrationId: own.id, scopeId: team.id });
-    expect((await cradle.integrations.resolve(dev, "fake"))?.id).toBe(own.id);
+    expect((await ids(dev)).sort()).toEqual([teamRow.id, own.id].sort());
     expect(
       (
         await cradle.integrations.setFallbackAgent(own.id, dev.id)
       )._unsafeUnwrapErr(),
     ).toEqual({ type: "INTEGRATION_NOT_FOUND" });
     const moved = (await cradle.agents.move(dev.id, root.id))._unsafeUnwrap();
-    expect((await cradle.integrations.resolve(moved, "fake"))?.id).toBe(own.id);
+    expect((await ids(moved)).sort()).toEqual([org.id, own.id].sort());
     expect(
       await cradle.database
         .select({ scopeId: triggerTable.scopeId })

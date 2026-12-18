@@ -34,6 +34,7 @@ const linkErrors = {
   SCOPE_NOT_FOUND: { status: 404 },
   INTEGRATION_CHANGED: { status: 409 },
   NOT_ACCOUNT_OWNER: { status: 403, data: z.object({ owner: z.string() }) },
+  NAME_TAKEN: { status: 409 },
   CONFIG_INVALID: { status: 400, data: OAuthLinkProblem },
 };
 
