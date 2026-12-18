@@ -26,7 +26,7 @@ test("creates a secret, grants it, sets a value that is never shown, and deletes
   const access = page.getByRole("region", { name: /^Access/ });
   await access.getByRole("button", { name: "Add access" }).click();
   const grant = page.getByRole("dialog", { name: `Add access to ${key}` });
-  await grant.getByRole("combobox", { name: "Scopes and agents" }).click();
+  await grant.getByRole("combobox", { name: "Recipients" }).click();
   await page.getByRole("option", { name: /^General/ }).click();
   await page.keyboard.press("Escape");
   await grant.getByRole("button", { name: "Add access" }).click();
