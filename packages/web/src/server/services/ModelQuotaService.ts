@@ -15,10 +15,7 @@ import { codex } from "pi-quota/adapters";
 import { withQuota } from "pi-quota/with-quota";
 
 import type { ModelConnectionId } from "@/definitions/modelConnection.defn";
-import type {
-  ModelQuotaListDto,
-  QuotaHistoryInput,
-} from "@/definitions/modelQuota.defn";
+import type { ModelQuotaListDto } from "@/definitions/modelQuota.defn";
 import type { Cradle } from "@/server/cradle";
 import type { Transaction } from "@/server/database/database";
 import {
@@ -26,8 +23,8 @@ import {
   modelQuotaTable,
 } from "@/server/database/models.schema";
 import { claudeCodeQuota } from "@/server/models/claudeCodeQuota";
-import { quotaDto, isoTime } from "@/server/models/quotaDto";
-import { readQuotaHistory, recordQuota } from "@/server/models/quotaHistory";
+import { quotaDto } from "@/server/models/quotaDto";
+import { recordQuota } from "@/server/models/quotaHistory";
 import { API_ID } from "@/server/vendor/pi-claude-code/model-catalog";
 
 const QUOTA_MAX_AGE_MS = 60_000;
@@ -174,43 +171,6 @@ export class ModelQuotaService {
           ? codexSnapshot(snapshot, Date.now())
           : snapshot,
     };
-  }
-
-  async history(input: QuotaHistoryInput) {
-    const [row] = await this.deps.database
-      .select({ entry: modelQuotaTable.entry })
-      .from(modelConnectionTable)
-      .leftJoin(
-        modelQuotaTable,
-        eq(modelQuotaTable.connectionId, modelConnectionTable.id),
-      )
-      .where(eq(modelConnectionTable.id, input.connectionId));
-    const entry = row?.entry;
-    const account = accountKey(input.connectionId, entry?.generation);
-    const now = Date.now();
-    const snapshot = this.tracker.peek(account) ?? entry?.snapshot;
-    const window = snapshot?.windows.find(
-      (w) =>
-        w.id === input.window &&
-        w.id !== "overage" &&
-        w.kind !== "token-bucket",
-    );
-    const generation = entry?.generation ?? null;
-    const reset =
-      window?.resetsAt !== undefined && window.resetsAt > now
-        ? isoTime(window.resetsAt)
-        : null;
-    const matches =
-      row !== undefined &&
-      generation === input.generation &&
-      reset === input.reset;
-    return readQuotaHistory(
-      this.deps.metrics,
-      input.connectionId,
-      matches ? window : undefined,
-      account,
-      now,
-    );
   }
 
   async list(): Promise<ModelQuotaListDto> {

@@ -22,7 +22,6 @@ const fake = vi.hoisted(() => ({
       signIn: vi.fn(),
       answerSignIn: vi.fn(),
       quotas: vi.fn(),
-      quotaHistory: vi.fn(),
     },
     modelPools: { list: vi.fn() },
   },
@@ -193,7 +192,7 @@ describe("SubscriptionDialog for new suppliers", () => {
   });
 
   it.each(["anthropic", "openai-codex"] as const)(
-    "clears old %s quota and cached charts on account replacement",
+    "clears old %s quota on account replacement",
     async (kind) => {
       const connection: ModelConnectionDto = {
         id: "conn-work00000000",
@@ -213,14 +212,6 @@ describe("SubscriptionDialog for new suppliers", () => {
       api.list.mockResolvedValue(data);
       queryClient.setQueryData(orpc.modelConnections.list.queryKey(), data);
       const quotasKey = orpc.modelConnections.quotas.queryKey();
-      const historyKey = orpc.modelConnections.quotaHistory.queryKey({
-        input: {
-          connectionId: connection.id,
-          window: "5h",
-          generation: null,
-          reset: null,
-        },
-      });
       queryClient.setQueryData(quotasKey, {
         quotas: [
           {
@@ -230,12 +221,6 @@ describe("SubscriptionDialog for new suppliers", () => {
             observedAt: null,
           },
         ],
-      });
-      queryClient.setQueryData(historyKey, {
-        start: 1,
-        end: 2,
-        known: true,
-        points: [{ at: 1, used: 34 }],
       });
       api.signIn.mockImplementation(async function* () {
         yield await Promise.resolve({ type: "done", id: connection.id });
@@ -254,7 +239,6 @@ describe("SubscriptionDialog for new suppliers", () => {
       await waitFor(() => {
         expect(queryClient.getQueryData(quotasKey)).toEqual({ quotas: [] });
       });
-      expect(queryClient.getQueryData(historyKey)).toBeUndefined();
     },
   );
   it("warns before discarding an unsaved subscription capacity", async () => {
