@@ -38,12 +38,18 @@ describe("GitHub command tools on the agent desk", () => {
       const token = `synthetic-${randomUUID()}`;
       const connection = (
         await cradle.integrations.create({
-          scopeId: agent.scopeId,
           kind: "github",
           name: "Local client fixture",
           credentialValue: token,
-          commandGrants: [{ scopeId: agent.scopeId }],
         })
+      )._unsafeUnwrap();
+      (
+        await cradle.integrations.grant(
+          connection.id,
+          [{ kind: "scope", id: agent.scopeId }],
+          "command",
+          { kind: "person", id: "user-1", name: "Kent" },
+        )
       )._unsafeUnwrap();
       const provider = vi.fn(() =>
         Promise.reject(new Error("Unexpected provider request")),
@@ -113,9 +119,9 @@ describe("GitHub command tools on the agent desk", () => {
         return result;
       };
       for (const client of ["github_git", "github_gh"]) {
-        expect(JSON.parse(await ask(client, {}))).toMatchObject([
-          { id: connection.id, commandAccess: true },
-        ]);
+        expect(
+          JSON.parse((await ask(client, {})).split("\n")[0] ?? ""),
+        ).toMatchObject([{ id: connection.id, commandAccess: true }]);
       }
       const inputs = {
         connection: connection.id,

@@ -10,6 +10,7 @@ import {
 
 import type { Cradle } from "@/server/cradle";
 import { agentTable } from "@/server/database/agent.schema";
+import { grantEventTable } from "@/server/database/grant.schema";
 import { scopeTable } from "@/server/database/scope.schema";
 import { secretTable } from "@/server/database/secret.schema";
 import { newAgentProcess } from "@/server/testAgents";
@@ -23,14 +24,13 @@ import {
   systemText,
   useEndpointAsPool,
 } from "@/server/testFakeEndpoint";
-import { seededAgent, useTestDependencies } from "@/server/testUtils";
+import { useTestDependencies } from "@/server/testUtils";
 
 const from = { type: "user", userId: "user-1", name: "Ann" } as const;
+const kent = { kind: "person", id: "user-1", name: "Kent" } as const;
 const VALUE = "ghp_very_secret_value";
 
 const script = new Map<string, FakeToolCall[]>();
-
-const person = { kind: "person" as const, id: "user-1", name: "Ann" };
 
 describe("secrets extension", () => {
   const { getContainer } = useTestDependencies();
@@ -61,8 +61,11 @@ describe("secrets extension", () => {
     await Promise.all(processes.splice(0).map((process) => process.close()));
     const { database } = getContainer().cradle;
     await database.delete(secretTable).where(isNotNull(secretTable.id));
+    await database.delete(grantEventTable).where(isNotNull(grantEventTable.id));
     await database.delete(agentTable).where(isNotNull(agentTable.id));
-    await database.delete(scopeTable).where(isNotNull(scopeTable.id));
+    await database
+      .delete(scopeTable)
+      .where(sql`${scopeTable.slug} <> 'general'`);
   });
 
   afterAll(async () => {
@@ -110,21 +113,31 @@ describe("secrets extension", () => {
     return JSON.stringify(rows.map((result) => result.rows));
   }
 
-  async function devWithSecret(cradle: Cradle) {
-    const dev = (
+  async function newAgent(cradle: Cradle, name: string, scopeId?: string) {
+    return (
       await cradle.agents.create({
-        name: "Dev",
+        name,
         role: "",
         instructions: "",
+        ...(scopeId === undefined ? {} : { scopeId }),
       })
     )._unsafeUnwrap();
+  }
+
+  async function devWithSecret(cradle: Cradle) {
+    const dev = await newAgent(cradle, "Dev");
     const secret = (
       await cradle.secrets.create({
-        scopeId: dev.scopeId,
         key: "github",
         description: "GitHub token",
-        agentIds: [dev.id],
       })
+    )._unsafeUnwrap();
+    (
+      await cradle.secrets.grant(
+        secret.id,
+        [{ kind: "agent", id: dev.id }],
+        kent,
+      )
     )._unsafeUnwrap();
     await cradle.secrets.setValue(secret.id, VALUE);
     return { dev, secret };
@@ -144,12 +157,7 @@ describe("secrets extension", () => {
     ]);
     script.set("read it", [{ name: "read", arguments: { path: "token.txt" } }]);
     script.set("list", [{ name: "list_secrets", arguments: {} }]);
-    await cradle.secrets.create({
-      scopeId: dev.scopeId,
-      key: "npm",
-      description: "npm token",
-      agentIds: [],
-    });
+    await cradle.secrets.create({ key: "npm", description: "npm token" });
 
     await ask(cradle, dev.id, "use it");
     await ask(cradle, dev.id, "read it");
@@ -159,19 +167,19 @@ describe("secrets extension", () => {
     expect(toolResults[0]).toContain("token=[secret github]");
     expect(toolResults[1]).toContain("[secret github]");
     expect(toolResults[2]).toContain("Key: github");
+    expect(toolResults[2]).toContain("Granted to: you");
     expect(toolResults[2]).not.toContain("npm");
     expect(JSON.stringify(endpoint.bodies)).not.toContain(VALUE);
     expect(await storedText(cradle)).not.toContain(VALUE);
     expect(systemText(endpoint.bodies.at(-1))).toContain(
       "Settings > Raw secrets",
     );
-    expect(offeredTools(endpoint.bodies.at(-1))).toContain("list_secrets");
-    expect(offeredTools(endpoint.bodies.at(-1))).not.toContain(
-      "declare_secret",
+    const tools = offeredTools(endpoint.bodies.at(-1));
+    expect(tools).toEqual(
+      expect.arrayContaining(["list_secrets", "declare_secret"]),
     );
-    expect(offeredTools(endpoint.bodies.at(-1))).not.toContain(
-      "list_all_secrets",
-    );
+    expect(tools).not.toContain("grant_secret");
+    expect(tools).not.toContain("list_all_grants");
   });
 
   it("refuses a secret that is not granted, revoked or without a value", async () => {
@@ -195,9 +203,21 @@ describe("secrets extension", () => {
       },
     ]);
 
-    await cradle.secrets.revoke(secret.id, dev.id);
+    (
+      await cradle.secrets.revoke(
+        secret.id,
+        { kind: "agent", id: dev.id },
+        kent,
+      )
+    )._unsafeUnwrap();
     await ask(cradle, dev.id, "revoked");
-    await cradle.secrets.grant(secret.id, dev.id);
+    (
+      await cradle.secrets.grant(
+        secret.id,
+        [{ kind: "agent", id: dev.id }],
+        kent,
+      )
+    )._unsafeUnwrap();
     await cradle.secrets.deleteValue(secret.id);
     await ask(cradle, dev.id, "deleted");
     await ask(cradle, dev.id, "unknown");
@@ -205,118 +225,154 @@ describe("secrets extension", () => {
     await ask(cradle, dev.id, "check");
 
     expect(toolResults[3]).toMatch(/ENOENT|not found|no such file/i);
-    expect(toolResults[0]).toContain("not granted to you");
+    expect(toolResults[0]).toContain("not granted to you or your scope");
     expect(toolResults[1]).toContain("has no value yet");
-    expect(toolResults[2]).toContain(
-      "No secret with the key npm belongs to your scope",
-    );
+    expect(toolResults[2]).toContain("No secret has the key npm");
     expect(
       toolResults.slice(0, 3).every((result) => result.includes("did not run")),
     ).toBe(true);
   });
 
-  it("lets an agent that manages its scope declare, grant and revoke secrets", async () => {
+  it("uses a secret granted to the agent's scope and loses it on moving away", async () => {
     const cradle = newProcess();
-    const lead = await seededAgent(cradle);
-    const dev = (
-      await cradle.agents.create({
-        name: "Dev",
-        role: "",
-        instructions: "",
-      })
+    const web = (
+      await cradle.scopes.create({ name: "Web" }, kent)
     )._unsafeUnwrap();
+    const ops = (
+      await cradle.scopes.create({ name: "Ops" }, kent)
+    )._unsafeUnwrap();
+    const dev = await newAgent(cradle, "Dev", web.id);
+    const secret = (
+      await cradle.secrets.create({ key: "github", description: "" })
+    )._unsafeUnwrap();
+    await cradle.secrets.setValue(secret.id, VALUE);
+    (
+      await cradle.secrets.grant(
+        secret.id,
+        [{ kind: "scope", id: web.id }],
+        kent,
+      )
+    )._unsafeUnwrap();
+    const run = [
+      {
+        name: "bash",
+        arguments: { command: "echo ok", secrets: { T: "github" } },
+      },
+    ];
+    script.set("before", run);
+    script.set("after", run);
+    script.set("list", [{ name: "list_secrets", arguments: {} }]);
+
+    await ask(cradle, dev.id, "before");
+    await ask(cradle, dev.id, "list");
+    (await cradle.agents.move(dev.id, ops.id))._unsafeUnwrap();
+    await ask(cradle, dev.id, "after");
+
+    expect(toolResults[0]).toContain("ok");
+    expect(toolResults[1]).toContain("Granted to: your scope");
+    expect(toolResults[2]).toContain("not granted to you or your scope");
+  });
+
+  it("declares a secret for the caller only and keeps other agents from its value", async () => {
+    const cradle = newProcess();
+    const dev = await newAgent(cradle, "Dev");
+    const peer = await newAgent(cradle, "Peer");
     script.set("declare", [
       {
         name: "declare_secret",
         arguments: { key: "npm", description: "npm publish token" },
       },
     ]);
-    script.set("grant", [
-      { name: "grant_secret", arguments: { key: "npm", agent: dev.address } },
+    script.set("set", [
+      { name: "set_secret_value", arguments: { key: "npm", value: VALUE } },
     ]);
-    script.set("declare duplicate", [
+    script.set("take", [
       {
-        name: "declare_secret",
-        arguments: { key: "npm", agents: [dev.address, `#${dev.address}`] },
+        name: "set_secret_value",
+        arguments: { key: "npm", value: "other-value" },
+      },
+    ]);
+    script.set("grant", [
+      { name: "grant_secret", arguments: { key: "npm", agent: peer.address } },
+    ]);
+
+    await ask(cradle, dev.id, "declare");
+    await ask(cradle, dev.id, "set");
+    await ask(cradle, peer.id, "take");
+    await ask(cradle, dev.id, "grant");
+
+    const npm = (await cradle.secrets.find("npm"))._unsafeUnwrap();
+    expect(npm.description).toBe("npm publish token");
+    expect(npm.grants.map((grant) => grant.recipient.id)).toEqual([dev.id]);
+    expect(toolResults[0]).toContain("Settings > Raw secrets");
+    expect(toolResults[1]).toContain("Set the value of npm");
+    expect(toolResults[2]).toContain("you did not declare it");
+    expect(toolResults[3]).toMatch(/not available|unknown tool|grant_secret/i);
+    expect(
+      (await cradle.secrets.resolve(dev.id, { T: "npm" }))._unsafeUnwrap(),
+    ).toEqual({ T: VALUE });
+  });
+
+  it("lets an administrator list, grant and revoke secrets for agents and scopes", async () => {
+    const cradle = newProcess();
+    const admin = await newAgent(cradle, "Admin");
+    const web = (
+      await cradle.scopes.create({ name: "Web" }, kent)
+    )._unsafeUnwrap();
+    await newAgent(cradle, "Dev", web.id);
+    (
+      await cradle.agents.setAdministrator(admin.id, true, kent)
+    )._unsafeUnwrap();
+    await cradle.secrets.create({ key: "npm", description: "npm token" });
+    script.set("grant scope", [
+      { name: "grant_secret", arguments: { key: "npm", scope: web.slug } },
+    ]);
+    script.set("grant self", [
+      {
+        name: "grant_secret",
+        arguments: { key: "npm", agent: `#${admin.address}` },
+      },
+    ]);
+    script.set("both", [
+      {
+        name: "grant_secret",
+        arguments: { key: "npm", agent: admin.address, scope: web.slug },
       },
     ]);
     script.set("revoke", [
-      {
-        name: "revoke_secret",
-        arguments: { key: "npm", agent: `#${lead.address}` },
-      },
+      { name: "revoke_secret", arguments: { key: "npm", scope: web.slug } },
     ]);
-    script.set("list", [{ name: "list_all_secrets", arguments: {} }]);
+    script.set("list", [{ name: "list_all_grants", arguments: {} }]);
 
-    await ask(cradle, lead.id, "declare");
-    await ask(cradle, lead.id, "grant");
-    await ask(cradle, lead.id, "declare duplicate");
-    await ask(cradle, lead.id, "revoke");
-    await ask(cradle, lead.id, "list");
+    await ask(cradle, admin.id, "grant scope");
+    await ask(cradle, admin.id, "grant self");
+    await ask(cradle, admin.id, "both");
+    await ask(cradle, admin.id, "revoke");
+    await ask(cradle, admin.id, "list");
 
-    const npm = (
-      await cradle.secrets.find((await cradle.scopes.first()).id, "npm")
-    )._unsafeUnwrap();
-    expect(npm.description).toBe("npm publish token");
-    expect(npm.agentIds).toEqual([dev.id]);
-    expect(toolResults[0]).toContain("Settings > Raw secrets");
-    expect(toolResults.at(-1)).toContain(`Granted to: #${dev.address}`);
+    expect(toolResults[2]).toContain("Give exactly one of agent or scope");
+    expect(toolResults[4]).toContain("- agent Admin, by Admin");
+    expect(toolResults[4]).not.toContain("scope Web");
     expect(
-      cradle.agentExtensions.secretsManage.tools?.map((tool) => tool.name),
-    ).not.toContain("list_secrets");
-  });
-
-  it("grants secrets only to agents in the caller's scope", async () => {
-    const cradle = newProcess();
-    await seededAgent(cradle);
-    const root = await cradle.scopes.first();
-    const team = (
-      await cradle.scopes.create({ name: "Secret Team" }, person)
-    )._unsafeUnwrap();
-    const newAgent = async (name: string, scopeId: string) =>
       (
-        await cradle.agents.create({
-          name,
-          role: "",
-          instructions: "",
-          scopeId,
-        })
-      )._unsafeUnwrap();
-    const manager = await newAgent("Team Lead", team.id);
-    const teamDev = await newAgent("Team Dev", team.id);
-    const outsider = await newAgent("Outsider", root.id);
-    (
-      await cradle.agents.setManagesScope(manager.id, true, person)
-    )._unsafeUnwrap();
-    script.set("declare", [
-      { name: "declare_secret", arguments: { key: "gh" } },
+        await cradle.secrets.history(
+          (await cradle.secrets.find("npm"))._unsafeUnwrap().id,
+        )
+      ).events
+        .toReversed()
+        .map((event) => [event.change, event.recipient.name]),
+    ).toEqual([
+      ["granted", "Web"],
+      ["granted", "Admin"],
+      ["revoked", "Web"],
     ]);
-    script.set("grant dev", [
-      {
-        name: "grant_secret",
-        arguments: { key: "gh", agent: teamDev.address },
-      },
-    ]);
-    script.set("grant outsider", [
-      {
-        name: "grant_secret",
-        arguments: {
-          key: "gh",
-          agent: `#${outsider.address}`,
-        },
-      },
-    ]);
-
-    await ask(cradle, manager.id, "declare");
-    await ask(cradle, manager.id, "grant dev");
-    await ask(cradle, manager.id, "grant outsider");
-
-    const gh = (await cradle.secrets.find(team.id, "gh"))._unsafeUnwrap();
-    expect(gh.agentAddresses.toSorted()).toEqual(
-      [teamDev.address, manager.address].toSorted(),
+    expect(offeredTools(endpoint.bodies.at(-1))).toEqual(
+      expect.arrayContaining([
+        "grant_secret",
+        "revoke_secret",
+        "list_all_grants",
+      ]),
     );
-    expect(toolResults.at(-1)).toBe(
-      `The agent #${outsider.address} is not in your scope. Grant secrets only to agents of your scope.`,
-    );
+    expect(systemText(endpoint.bodies.at(-1))).toContain("list_all_grants");
   });
 });

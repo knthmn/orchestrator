@@ -20,7 +20,6 @@ import {
   type AgentTagCountDto,
 } from "@/definitions/agent.defn";
 import type { DeskMessageSender } from "@/definitions/desk.defn";
-import { freeLowerName } from "@/definitions/integration.defn";
 import type { PersonActor, ScopeActor } from "@/definitions/scope.defn";
 import type { Cradle } from "@/server/cradle";
 import { agentTable } from "@/server/database/agent.schema";
@@ -29,15 +28,8 @@ import {
   type Transaction,
   violatedConstraint,
 } from "@/server/database/database";
-import {
-  integrationCommandGrantTable,
-  integrationObjectTable,
-  INTEGRATION_NAME_INDEX,
-  integrationTable,
-} from "@/server/database/integration.schema";
+import { integrationObjectTable } from "@/server/database/integration.schema";
 import { scopeTable } from "@/server/database/scope.schema";
-import { secretTriggerTable } from "@/server/database/secret.schema";
-import { triggerTable } from "@/server/database/trigger.schema";
 
 import {
   hasAdministration,
@@ -393,30 +385,11 @@ export class AgentService {
     if (agent.value.scopeId === scopeId) return ok(agent.value);
     const scope = await this.deps.scopes.get(scopeId);
     if (scope.isErr()) return err({ type: "SCOPE_NOT_FOUND" });
-    const row = await this.#moveRow(id, scopeId, agent.value, actor);
+    const row = await this.#moveTransaction(id, scopeId, agent.value, actor);
     if (row === undefined) return err({ type: "AGENT_NOT_FOUND" });
     await this.deps.skills.refreshAgent(id);
     await this.deps.desks.applySettings(row);
     return ok(row);
-  }
-
-  async #moveRow(
-    id: string,
-    scopeId: string,
-    agent: AgentRow,
-    actor: ScopeActor | undefined,
-    attempt = 1,
-  ): Promise<AgentRow | undefined> {
-    try {
-      return await this.#moveTransaction(id, scopeId, agent, actor);
-    } catch (error) {
-      if (
-        attempt < 3 &&
-        violatedConstraint(error, "23505") === INTEGRATION_NAME_INDEX
-      )
-        return this.#moveRow(id, scopeId, agent, actor, attempt + 1);
-      throw error;
-    }
   }
 
   #moveTransaction(
@@ -443,53 +416,6 @@ export class AgentService {
           agent: updated,
           manages: false,
         });
-      const personal = tx
-        .select({ id: integrationTable.id })
-        .from(integrationTable)
-        .where(eq(integrationTable.agentId, id));
-      const connections = await tx
-        .select()
-        .from(integrationTable)
-        .where(eq(integrationTable.agentId, id));
-      const taken = new Map<string, Set<string>>();
-      if (connections.length > 0)
-        for (const item of await tx
-          .select({ kind: integrationTable.kind, name: integrationTable.name })
-          .from(integrationTable)
-          .where(eq(integrationTable.scopeId, scopeId))) {
-          const names = taken.get(item.kind) ?? new Set<string>();
-          names.add(item.name.toLowerCase());
-          taken.set(item.kind, names);
-        }
-      for (const connection of connections) {
-        const names = taken.get(connection.kind) ?? new Set<string>();
-        const name = freeLowerName(names, connection.name);
-        names.add(name.toLowerCase());
-        taken.set(connection.kind, names);
-        await tx
-          .update(integrationTable)
-          .set({ scopeId, name, updatedAt: new Date() })
-          .where(eq(integrationTable.id, connection.id));
-      }
-      const personalTriggers = tx
-        .select({ id: triggerTable.id })
-        .from(triggerTable)
-        .where(inArray(triggerTable.integrationId, personal));
-      await tx
-        .delete(secretTriggerTable)
-        .where(inArray(secretTriggerTable.triggerId, personalTriggers));
-      await tx
-        .update(triggerTable)
-        .set({ scopeId, updatedAt: new Date() })
-        .where(inArray(triggerTable.integrationId, personal));
-      await tx
-        .delete(integrationCommandGrantTable)
-        .where(inArray(integrationCommandGrantTable.integrationId, personal));
-      await tx
-        .update(integrationTable)
-        .set({ fallbackAgentId: null, updatedAt: new Date() })
-        .where(eq(integrationTable.fallbackAgentId, id));
-      await this.deps.secrets.pruneAgentGrants(tx, id, scopeId);
       await this.deps.triggers.pruneAgentTargets(tx, id, scopeId);
       await tx
         .delete(integrationObjectTable)

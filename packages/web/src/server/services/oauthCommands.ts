@@ -10,7 +10,7 @@ import { err, ok, type Result } from "neverthrow";
 import type { Cradle } from "@/server/cradle";
 import { OAUTH_KIND } from "@/server/integrations/oauthKind";
 
-import { chooseConnection } from "./connectionChoice";
+import { chooseConnection, DISCOVERY_NOTE } from "./connectionChoice";
 import { redactedCommandOutput } from "./integrationCommandOutput";
 
 export type OAuthCommandRequest = {
@@ -99,11 +99,15 @@ export async function runOAuthCommand(
     }
     if (Object.keys(input).length === 0) {
       audit("inspected");
+      if (connections.length === 0)
+        return ok(
+          "No account connection is granted to you or your scope. Use list_connections to see the connections you can use, and ask the user to grant one.",
+        );
       const accounts = await deps.oauth.accounts(
         connections.map((row) => row.id),
       );
       return ok(
-        JSON.stringify(
+        `${JSON.stringify(
           connections.map((row) => ({
             connection: row.name,
             id: row.id,
@@ -113,7 +117,7 @@ export async function runOAuthCommand(
               accounts.get(row.id)?.reconnectRequiredAt != null,
             grantedScopes: accounts.get(row.id)?.grantedScopes ?? [],
           })),
-        ),
+        )}\n${DISCOVERY_NOTE}`,
       );
     }
     const chosen = chooseConnection(

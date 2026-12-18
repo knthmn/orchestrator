@@ -116,6 +116,11 @@ const lead = agent(1, "Lead", root.id, { managesScope: true });
 const dev = agent(2, "Dev", team.id);
 const old = agent(3, "Old", team.id, { archivedAt: new Date(0) });
 
+const scopeGrant = (scopeId: string) => ({
+  id: `grant-${scopeId}`,
+  recipient: { kind: "scope" as const, id: scopeId, name: scopeId },
+});
+
 const counts = (scopeId: string): ScopeContentsDto => ({
   scopeId,
   agents: 0,
@@ -127,14 +132,20 @@ const counts = (scopeId: string): ScopeContentsDto => ({
 
 const notion: IntegrationDto = {
   id: "i1",
-  scopeId: root.id,
   kind: "notion",
   kindName: "Notion",
   name: "Handbook",
   authMode: "token",
-  commandGrants: [],
-  agent: null,
-  fallbackAgent: null,
+  grants: [
+    {
+      ...scopeGrant(root.id),
+      level: "native",
+      agentCount: 1,
+      grantedBy: null,
+      grantedAt: new Date(0),
+    },
+  ],
+  eventAgent: null,
   credential: { valueSet: true },
   credentialDescription: "Token",
   signingSecret: null,
@@ -260,16 +271,26 @@ describe("ScopesPage", () => {
     fake.client.integrations.list.mockResolvedValue({
       integrations: [
         notion,
-        { ...notion, id: "i2", scopeId: team.id, kindName: "GitHub" },
+        {
+          ...notion,
+          id: "i2",
+          grants: [scopeGrant(team.id)],
+          kindName: "GitHub",
+        },
       ],
     });
     fake.client.secrets.list.mockResolvedValue({
       secrets: [
-        { id: "root-key", key: "release", scopeId: root.id, valueSetAt: null },
+        {
+          id: "root-key",
+          key: "release",
+          grants: [scopeGrant(root.id)],
+          valueSetAt: null,
+        },
         {
           id: "team-key",
           key: "deploy",
-          scopeId: team.id,
+          grants: [scopeGrant(team.id)],
           valueSetAt: new Date(0),
         },
       ],
@@ -408,7 +429,12 @@ describe("ScopesPage", () => {
   it("links every resource summary to the selected scope and keeps warnings visible", async () => {
     fake.client.secrets.list.mockResolvedValue({
       secrets: [
-        { id: "secret", scopeId: team.id, key: "api", valueSetAt: null },
+        {
+          id: "secret",
+          key: "api",
+          grants: [scopeGrant(team.id)],
+          valueSetAt: null,
+        },
       ],
     });
     fake.client.triggers.list.mockResolvedValue({
@@ -417,7 +443,9 @@ describe("ScopesPage", () => {
       ],
     });
     fake.client.integrations.list.mockResolvedValue({
-      integrations: [{ ...notion, scopeId: team.id, credential: null }],
+      integrations: [
+        { ...notion, grants: [scopeGrant(team.id)], credential: null },
+      ],
     });
     renderPage("team");
     const resources = await screen.findByRole("region", { name: "Resources" });

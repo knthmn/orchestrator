@@ -7,13 +7,14 @@ import {
   err as runnerError,
   ExecutionError,
 } from "@earendil-works/pi-durable/env";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { agentTable } from "@/server/database/agent.schema";
+import type { Drizzle } from "@/server/database/database";
 import {
+  integrationGrantTable,
   integrationTable,
-  integrationCommandGrantTable,
 } from "@/server/database/integration.schema";
 import { Redactor } from "@/server/secrets/Redactor";
 import {
@@ -33,6 +34,41 @@ import { seededAgent, useTestDependencies } from "@/server/testUtils";
 const context = BACKGROUND_CONTEXT;
 const token = "synthetic-command-only";
 
+async function grantNative(
+  database: Drizzle,
+  integrationId: string,
+  recipient: { agentId: string } | { scopeId: string },
+) {
+  await database
+    .insert(integrationGrantTable)
+    .values({ integrationId, ...recipient, level: "native" });
+}
+
+async function grantCommand(
+  database: Drizzle,
+  integrationId: string,
+  scopeId: string,
+) {
+  await database
+    .delete(integrationGrantTable)
+    .where(
+      and(
+        eq(integrationGrantTable.integrationId, integrationId),
+        eq(integrationGrantTable.scopeId, scopeId),
+      ),
+    );
+  await database
+    .insert(integrationGrantTable)
+    .values({ integrationId, scopeId, level: "command" });
+}
+
+async function revokeCommand(database: Drizzle, integrationId: string) {
+  await database
+    .update(integrationGrantTable)
+    .set({ level: "native" })
+    .where(eq(integrationGrantTable.integrationId, integrationId));
+}
+
 describe("integration commands", () => {
   const { getContainer } = useTestDependencies();
 
@@ -48,7 +84,7 @@ describe("integration commands", () => {
     await getContainer().cradle.durableStorage.close();
   });
 
-  it("uses local command grants only for the effective connection and rechecks them before running", async () => {
+  it("uses command grants only for the effective connection and rechecks them before running", async () => {
     const cradle = processCradle();
     await seededAgent(cradle);
     const local = (
@@ -69,7 +105,6 @@ describe("integration commands", () => {
     await cradle.database.insert(integrationTable).values({
       id: connectionId,
       name: "Command fixture",
-      scopeId: local.id,
       kind: "github",
       authMode: "token",
       credentialCiphertext: cradle.secretCipher.encrypt(
@@ -77,14 +112,10 @@ describe("integration commands", () => {
         integrationCredentialContext(connectionId),
       ),
     });
+    await grantNative(cradle.database, connectionId, { scopeId: local.id });
     const grant = async (scopeId: string) =>
-      cradle.database
-        .insert(integrationCommandGrantTable)
-        .values({ integrationId: connectionId, scopeId });
-    const revoke = async () =>
-      cradle.database
-        .delete(integrationCommandGrantTable)
-        .where(eq(integrationCommandGrantTable.integrationId, connectionId));
+      grantCommand(cradle.database, connectionId, scopeId);
+    const revoke = async () => revokeCommand(cradle.database, connectionId);
     const env = cradle.runner.env(agent.id, "/work");
     const launch = vi
       .spyOn(env, "exec")
@@ -115,8 +146,10 @@ describe("integration commands", () => {
       )._unsafeUnwrap();
       if (typeof result !== "string")
         throw new Error("Expected discovery response");
+      const [json, note] = result.split("\n");
+      expect(note).toMatch(/Use list_connections/);
       return (
-        JSON.parse(result) as { id: string; commandAccess: boolean }[]
+        JSON.parse(json ?? "") as { id: string; commandAccess: boolean }[]
       ).find((row) => row.id === id);
     };
     expect(await inspect()).toMatchObject({
@@ -139,8 +172,6 @@ describe("integration commands", () => {
     const shadowId = randomUUID();
     await cradle.database.insert(integrationTable).values({
       id: shadowId,
-      scopeId: local.id,
-      agentId: agent.id,
       kind: "github",
       name: "Overriding connection",
       authMode: "token",
@@ -149,6 +180,7 @@ describe("integration commands", () => {
         integrationCredentialContext(shadowId),
       ),
     });
+    await grantNative(cradle.database, shadowId, { agentId: agent.id });
     expect((await run(undefined, shadowId)).isErr()).toBe(true);
     expect((await run(undefined, shadowId, "git")).isErr()).toBe(true);
     expect(await inspect(shadowId)).toMatchObject({
@@ -174,7 +206,7 @@ describe("integration commands", () => {
       (
         await runIntegrationCommand(cradle, agent.id, "gh", {}, env, context)
       )._unsafeUnwrap(),
-    ).toBe("[]");
+    ).toMatch(/Use list_connections/);
     expect((await run()).isErr()).toBe(true);
     await cradle.database
       .update(agentTable)
@@ -253,8 +285,6 @@ describe("integration commands", () => {
     const id = randomUUID();
     await cradle.database.insert(integrationTable).values({
       id,
-      agentId: agent.id,
-      scopeId: root.id,
       kind: "github",
       name,
       authMode: "token",
@@ -263,9 +293,7 @@ describe("integration commands", () => {
         integrationCredentialContext(id),
       ),
     });
-    await cradle.database
-      .insert(integrationCommandGrantTable)
-      .values({ integrationId: id, scopeId: root.id });
+    await grantCommand(cradle.database, id, root.id);
     const env = cradle.runner.env(agent.id, "/work");
     return { cradle, agent, id, env };
   }
@@ -395,8 +423,6 @@ describe("integration commands", () => {
     await cradle.database.insert(integrationTable).values({
       id: connectionId,
       name: "App fixture",
-      scopeId: agent.scopeId,
-      agentId: agent.id,
       kind: "github",
       authMode: "github_app",
       credentialCiphertext: cradle.secretCipher.encrypt(
@@ -404,9 +430,7 @@ describe("integration commands", () => {
         integrationCredentialContext(connectionId),
       ),
     });
-    await cradle.database
-      .insert(integrationCommandGrantTable)
-      .values({ integrationId: connectionId, scopeId: agent.scopeId });
+    await grantCommand(cradle.database, connectionId, agent.scopeId);
     const credential = vi.spyOn(cradle.integrations, "credential");
     const active = new Set<string>();
     const provider = vi.fn(
@@ -472,9 +496,7 @@ describe("integration commands", () => {
     const issued = launch.mock.calls[0]?.[1]?.env?.["GH_TOKEN"];
     expect(issued === token).toBe(true);
     const headers = { authorization: `Bearer ${issued ?? ""}` };
-    await cradle.database
-      .delete(integrationCommandGrantTable)
-      .where(eq(integrationCommandGrantTable.integrationId, connectionId));
+    await revokeCommand(cradle.database, connectionId);
     const before = provider.mock.calls.length;
     expect((await run("gh")).isErr()).toBe(true);
     expect((await run("git")).isErr()).toBe(true);
@@ -529,7 +551,6 @@ describe("integration commands", () => {
       await cradle.database.insert(integrationTable).values({
         id: connectionId,
         name: "Notion fixture",
-        scopeId: agent.scopeId,
         kind: "notion",
         authMode: "token",
         credentialCiphertext: cradle.secretCipher.encrypt(
@@ -537,9 +558,7 @@ describe("integration commands", () => {
           integrationCredentialContext(connectionId),
         ),
       });
-      await cradle.database
-        .insert(integrationCommandGrantTable)
-        .values({ integrationId: connectionId, scopeId: agent.scopeId });
+      await grantCommand(cradle.database, connectionId, agent.scopeId);
       await cradle.desks.applySettings(agent);
       const sent = (
         await cradle.desks.send(agent.id, {
@@ -579,13 +598,15 @@ describe("integration commands", () => {
     await cradle.database.insert(integrationTable).values({
       id: connectionId,
       name: "GitLab fixture",
-      scopeId: agent.scopeId,
       kind: "gitlab",
       authMode: "token",
       credentialCiphertext: cradle.secretCipher.encrypt(
         token,
         integrationCredentialContext(connectionId),
       ),
+    });
+    await grantNative(cradle.database, connectionId, {
+      scopeId: agent.scopeId,
     });
     const env = cradle.runner.env(agent.id, "/work");
     const launch = vi
@@ -621,7 +642,7 @@ describe("integration commands", () => {
       await runIntegrationCommand(cradle, agent.id, "glab", {}, env, context)
     )._unsafeUnwrap();
     if (typeof discovery !== "string") throw new Error("Expected discovery");
-    expect(JSON.parse(discovery)).toEqual([
+    expect(JSON.parse(discovery.split("\n")[0] ?? "")).toEqual([
       expect.objectContaining({ id: connectionId, commandAccess: false }),
     ]);
     expect((await glab()).isErr()).toBe(true);
@@ -640,9 +661,7 @@ describe("integration commands", () => {
     ).toBe(true);
     expect(credential).not.toHaveBeenCalled();
     expect(launch).not.toHaveBeenCalled();
-    await cradle.database
-      .insert(integrationCommandGrantTable)
-      .values({ integrationId: connectionId, scopeId: agent.scopeId });
+    await grantCommand(cradle.database, connectionId, agent.scopeId);
     const listed = (await glab())._unsafeUnwrap();
     expect(JSON.stringify(listed)).not.toContain(token);
     expect(launch.mock.calls[0]?.[0]).toEqual(["/usr/bin/glab", "mr", "list"]);
@@ -659,9 +678,7 @@ describe("integration commands", () => {
     expect(gitOptions?.cwd).toBe("/work/widgets");
     expect(gitOptions?.env?.["ORCHESTRATOR_GIT_TOKEN"] === token).toBe(true);
     expect(gitOptions?.env?.["GITLAB_TOKEN"]).toBeUndefined();
-    await cradle.database
-      .delete(integrationCommandGrantTable)
-      .where(eq(integrationCommandGrantTable.integrationId, connectionId));
+    await revokeCommand(cradle.database, connectionId);
     expect((await glab()).isErr()).toBe(true);
     expect(launch).toHaveBeenCalledTimes(2);
   });
@@ -703,10 +720,8 @@ describe("integration commands", () => {
     ] as const) {
       await cradle.database.insert(integrationTable).values({
         id,
-        scopeId: root.id,
-        agentId: agent.id,
         kind,
-        name: "Failure fixture",
+        name: `Failure fixture ${kind}`,
         authMode: "token",
         credentialCiphertext: cradle.secretCipher.encrypt(
           value,
@@ -717,9 +732,7 @@ describe("integration commands", () => {
           `${id}:signing`,
         ),
       });
-      await cradle.database
-        .insert(integrationCommandGrantTable)
-        .values({ integrationId: id, scopeId: root.id });
+      await grantCommand(cradle.database, id, root.id);
     }
     cradle.integrations.fetch = (_url, init) =>
       Promise.resolve(
@@ -873,7 +886,6 @@ describe("integration commands", () => {
     await cradle.database.insert(integrationTable).values({
       id: connectionId,
       name: "Plane fixture",
-      scopeId: agent.scopeId,
       kind: "plane",
       authMode: "token",
       credentialCiphertext: cradle.secretCipher.encrypt(
@@ -910,9 +922,7 @@ describe("integration commands", () => {
         context,
       );
     expect((await run(["api", "v1/users/me/"])).isErr()).toBe(true);
-    await cradle.database
-      .insert(integrationCommandGrantTable)
-      .values({ integrationId: connectionId, scopeId: agent.scopeId });
+    await grantCommand(cradle.database, connectionId, agent.scopeId);
     for (const args of [
       ["api", "v2/users/me/"],
       ["api", "v1/../admin/"],

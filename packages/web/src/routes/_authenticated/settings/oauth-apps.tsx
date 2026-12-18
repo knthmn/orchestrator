@@ -280,8 +280,8 @@ function DeleteOAuthAppDialog({
           <>
             <Plural
               value={count}
-              one="It unlinks # account connection and deletes its tokens and command grants."
-              other="It unlinks # account connections and deletes their tokens and command grants."
+              one="It unlinks # account connection and deletes its tokens and grants."
+              other="It unlinks # account connections and deletes their tokens and grants."
             />{" "}
             {app.revocationEndpoint === null ? (
               <Trans>

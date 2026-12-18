@@ -20,7 +20,6 @@ import {
   INTEGRATION_FIELD_MAX_LENGTH,
   type IntegrationDto,
 } from "@/definitions/integration.defn";
-import type { ScopeDto } from "@/definitions/scope.defn";
 import { orpc } from "@/lib/orpc";
 
 import { IntegrationDisclosure } from "./IntegrationDisclosure";
@@ -28,14 +27,12 @@ import { IntegrationDisclosure } from "./IntegrationDisclosure";
 export function PeopleList({
   integrations,
   identities,
-  scopes = [],
 }: {
   integrations: IntegrationDto[];
   identities: ExternalIdentityDto[];
-  scopes?: ScopeDto[];
 }) {
   const scopeIntegrations = integrations.filter(
-    (item) => item.agent === null && item.kind !== "oauth",
+    (item) => item.kind !== "oauth",
   );
   const kinds = [
     ...new Map(
@@ -45,9 +42,7 @@ export function PeopleList({
   return (
     <Section title={<Trans>People</Trans>}>
       {kinds.length === 0 ? (
-        <EmptyState
-          title={<Trans>No scope integrations to link accounts.</Trans>}
-        />
+        <EmptyState title={<Trans>No integrations to link accounts.</Trans>} />
       ) : null}
       <div className="grid gap-x-8 gap-y-6 xl:grid-cols-2">
         {kinds.map(([kind, kindName]) => (
@@ -58,7 +53,6 @@ export function PeopleList({
               .join(",")}`}
             kind={kind}
             kindName={kindName}
-            scopes={scopes}
             integrations={scopeIntegrations.filter(
               (item) => item.kind === kind,
             )}
@@ -75,13 +69,11 @@ function KindPeople({
   kindName,
   integrations,
   identities,
-  scopes,
 }: {
   kind: string;
   kindName: string;
   integrations: IntegrationDto[];
   identities: ExternalIdentityDto[];
-  scopes: ScopeDto[];
 }) {
   const { t } = useLingui();
   const queryClient = useQueryClient();
@@ -244,9 +236,7 @@ function KindPeople({
                 options={integrations.map((item) => ({
                   value: item.id,
                   label: item.name,
-                  description:
-                    scopes.find((scope) => scope.id === item.scopeId)?.name ??
-                    item.kindName,
+                  description: item.kindName,
                 }))}
                 onValueChange={(value) => {
                   setIntegrationId(value);

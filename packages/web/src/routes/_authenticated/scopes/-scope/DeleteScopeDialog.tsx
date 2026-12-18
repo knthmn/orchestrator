@@ -1,4 +1,4 @@
-import { Trans, useLingui } from "@lingui/react/macro";
+import { Plural, Trans, useLingui } from "@lingui/react/macro";
 import { isDefinedError } from "@orpc/client";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
@@ -46,7 +46,11 @@ export function DeleteScopeDialog({
     orpc.scopes.delete.mutationOptions({
       onSuccess: async () => {
         onDeleted(name);
-        await queryClient.invalidateQueries({ queryKey: orpc.scopes.key() });
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: orpc.scopes.key() }),
+          queryClient.invalidateQueries({ queryKey: orpc.secrets.key() }),
+          queryClient.invalidateQueries({ queryKey: orpc.integrations.key() }),
+        ]);
       },
     }),
   );
@@ -68,20 +72,6 @@ export function DeleteScopeDialog({
           params={{ scope: slug }}
           search={{ archived: true }}
           hash="scope-agents"
-          className={countClass}
-          onClick={onClick}
-        >
-          {count}
-        </Link>
-      ),
-    },
-    {
-      label: t`Secrets`,
-      count: counts?.secrets ?? 0,
-      link: (count, onClick) => (
-        <Link
-          to="/settings/secrets"
-          search={{ scope: slug }}
           className={countClass}
           onClick={onClick}
         >
@@ -117,22 +107,9 @@ export function DeleteScopeDialog({
         </Link>
       ),
     },
-    {
-      label: t`Integrations`,
-      count: counts?.integrations ?? 0,
-      link: (count, onClick) => (
-        <Link
-          to="/settings/integrations"
-          search={{ scope: slug }}
-          className={countClass}
-          onClick={onClick}
-        >
-          {count}
-        </Link>
-      ),
-    },
   ];
   const blockers = candidates.filter((item) => item.count > 0);
+  const grants = (counts?.secrets ?? 0) + (counts?.integrations ?? 0);
   const known =
     counts !== undefined && !contents.isFetching && !contents.isError;
   const blocked = blockers.length > 0;
@@ -154,6 +131,12 @@ export function DeleteScopeDialog({
               <Trans>
                 Only an empty scope can be deleted. Move or delete these first:
               </Trans>
+            ) : known && grants > 0 ? (
+              <Plural
+                value={grants}
+                one="The scope is empty. Deleting it also removes # grant of a secret or connection to it, and cannot be undone."
+                other="The scope is empty. Deleting it also removes # grants of secrets and connections to it, and cannot be undone."
+              />
             ) : known ? (
               <Trans>The scope is empty. Deleting it cannot be undone.</Trans>
             ) : null}
@@ -197,8 +180,8 @@ export function DeleteScopeDialog({
             message={
               notEmpty ? (
                 <Trans>
-                  The scope is not empty. Move its agents, secrets and skills,
-                  and delete its triggers and integrations first.
+                  The scope is not empty. Move its agents and skills, and delete
+                  its triggers and integrations first.
                 </Trans>
               ) : (
                 <Trans>The scope could not be deleted.</Trans>

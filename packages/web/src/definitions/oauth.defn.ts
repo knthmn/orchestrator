@@ -1,7 +1,5 @@
 import * as z from "zod";
 
-import { ScopeId } from "@/definitions/scope.defn";
-
 export const OAUTH_PARAMETERS_MAX = 10;
 const OAUTH_URL_MAX_LENGTH = 2000;
 
@@ -145,18 +143,11 @@ export type OAuthAppsDto = z.infer<typeof OAuthAppsDto>;
 export const OAuthLinkInput = z.union([
   z.strictObject({
     appId: z.uuid(),
-    scopeId: ScopeId,
     name: Text.optional(),
   }),
   z.strictObject({ integrationId: z.uuid() }),
 ]);
 export type OAuthLinkInput = z.infer<typeof OAuthLinkInput>;
-
-export const OAuthMoveInput = z.strictObject({
-  integrationId: z.uuid(),
-  scopeId: ScopeId,
-});
-export type OAuthMoveInput = z.infer<typeof OAuthMoveInput>;
 
 export const OAuthInboundInput = z.strictObject({
   integrationId: z.uuid(),

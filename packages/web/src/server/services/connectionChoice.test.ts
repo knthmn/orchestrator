@@ -6,10 +6,7 @@ import { asValue } from "awilix";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import type { Cradle } from "@/server/cradle";
-import {
-  integrationCommandGrantTable,
-  integrationTable,
-} from "@/server/database/integration.schema";
+import { integrationTable } from "@/server/database/integration.schema";
 import { fakeKind } from "@/server/integrations/testFakeKind";
 import { chooseConnection } from "@/server/services/connectionChoice";
 import {
@@ -37,14 +34,14 @@ describe("chooseConnection", () => {
   it("refuses when no connection is eligible", () => {
     expect(
       chooseConnection([], undefined, "GitHub")._unsafeUnwrapErr(),
-    ).toMatch(/^No GitHub connection is available to you\./);
+    ).toMatch(/^No GitHub connection is granted to you or your scope\./);
   });
 
   it("requires a choice among several and lists them", () => {
     expect(
       chooseConnection([first, second], undefined, "GitHub")._unsafeUnwrapErr(),
     ).toBe(
-      `Several GitHub connections are available. Pass connection as one of: GitHub (${first.id}), GitHub (releases) (${second.id}).`,
+      `Several GitHub connections are available. Pass connection as one of: GitHub (${first.id}), GitHub (releases) (${second.id}). Use list_connections to see them.`,
     );
   });
 
@@ -75,10 +72,12 @@ describe("chooseConnection", () => {
         first,
         second,
       ])._unsafeUnwrapErr(),
-    ).toMatch(/^GitHub \(releases\) has no command access for your scope\./);
+    ).toMatch(
+      /^GitHub \(releases\) is not granted to you with command access\./,
+    );
     expect(
       chooseConnection([], undefined, "GitHub", [second])._unsafeUnwrapErr(),
-    ).toMatch(/^No GitHub connection has command access for your scope\./);
+    ).toMatch(/^No GitHub connection grants you command access\./);
   });
 
   it("refuses an empty choice instead of using the sole connection", () => {
@@ -94,7 +93,9 @@ describe("chooseConnection", () => {
         impostor,
         second,
       ])._unsafeUnwrapErr(),
-    ).toMatch(/^GitHub \(releases\) has no command access for your scope\./);
+    ).toMatch(
+      /^GitHub \(releases\) is not granted to you with command access\./,
+    );
     expect(
       chooseConnection(
         [first],
@@ -153,15 +154,26 @@ describe("multiple connections per service", () => {
     name?: string,
     agentId?: string,
   ) {
-    return (
+    const created = (
       await cradle.integrations.create({
-        scopeId,
         kind,
         ...(name === undefined ? {} : { name }),
-        ...(agentId === undefined ? {} : { agentId }),
         credentialValue: `token-${randomUUID()}`,
       })
     )._unsafeUnwrap();
+    (
+      await cradle.integrations.grant(
+        created.id,
+        [
+          agentId === undefined
+            ? { kind: "scope", id: scopeId }
+            : { kind: "agent", id: agentId },
+        ],
+        "native",
+        person,
+      )
+    )._unsafeUnwrap();
+    return created;
   }
 
   it("holds several connections of a service with unique names", async () => {
@@ -173,7 +185,6 @@ describe("multiple connections per service", () => {
     expect(
       (
         await cradle.integrations.create({
-          scopeId: scope.id,
           kind: "fake",
           name: "fake 2",
         })
@@ -203,14 +214,14 @@ describe("multiple connections per service", () => {
         ...args,
       });
     expect((await call({}))._unsafeUnwrapErr()).toMatch(
-      /^No Fake connection is available to you\./,
+      /^No Fake connection is granted to you or your scope\./,
     );
     const first = await connection(cradle, scope.id, "fake", "Main");
     (await call({}))._unsafeUnwrap();
     expect(posted).toHaveLength(1);
     const own = await connection(cradle, scope.id, "fake", "Mine", agent.id);
     expect((await call({}))._unsafeUnwrapErr()).toBe(
-      `Several Fake connections are available. Pass connection as one of: Main (${first.id}), Mine (${own.id}).`,
+      `Several Fake connections are available. Pass connection as one of: Main (${first.id}), Mine (${own.id}). Use list_connections to see them.`,
     );
     expect((await call({ connection: "Other" }))._unsafeUnwrapErr()).toMatch(
       /^No Fake connection named or with ID Other/,
@@ -235,7 +246,6 @@ describe("multiple connections per service", () => {
       await cradle.database.insert(integrationTable).values({
         id,
         name,
-        scopeId: scope.id,
         kind: "github",
         authMode: "token",
         credentialCiphertext: cradle.secretCipher.encrypt(
@@ -243,6 +253,14 @@ describe("multiple connections per service", () => {
           integrationCredentialContext(id),
         ),
       });
+      (
+        await cradle.integrations.grant(
+          id,
+          [{ kind: "scope", id: scope.id }],
+          "native",
+          person,
+        )
+      )._unsafeUnwrap();
       return id;
     };
     const main = await add("GitHub");
@@ -266,12 +284,21 @@ describe("multiple connections per service", () => {
       );
     const request = { repository: "example/repo", args: ["pr", "list"] };
     expect((await run(request))._unsafeUnwrapErr()).toMatch(
-      /^No GitHub connection has command access for your scope\./,
+      /^No GitHub connection grants you command access\./,
     );
-    await cradle.database
-      .insert(integrationCommandGrantTable)
-      .values({ integrationId: releases, scopeId: scope.id });
-    expect(JSON.parse((await run({}))._unsafeUnwrap() as string)).toEqual([
+    (
+      await cradle.integrations.grant(
+        releases,
+        [{ kind: "scope", id: scope.id }],
+        "command",
+        person,
+      )
+    )._unsafeUnwrap();
+    const [json, note] = ((await run({}))._unsafeUnwrap() as string).split(
+      "\n",
+    );
+    expect(note).toMatch(/Use list_connections/);
+    expect(JSON.parse(json ?? "")).toEqual([
       { connection: "GitHub", id: main, commandAccess: false },
       { connection: "GitHub (releases)", id: releases, commandAccess: true },
     ]);
@@ -282,14 +309,14 @@ describe("multiple connections per service", () => {
     );
     expect(
       (await run({ ...request, connection: "GitHub" }))._unsafeUnwrapErr(),
-    ).toMatch(/^GitHub has no command access for your scope\./);
+    ).toMatch(/^GitHub is not granted to you with command access\./);
     expect(exec).toHaveBeenCalledTimes(1);
   });
 
   it("chooses the connection of object and settings tools", async () => {
     const cradle = newProcess();
     const { scope, agent } = await setup(cradle);
-    const first = await connection(cradle, scope.id, "fake", "Main");
+    const first = await connection(cradle, scope.id, "fake", "Primary");
     const second = await connection(cradle, scope.id, "fake", "Side");
     expect(
       (
@@ -311,7 +338,7 @@ describe("multiple connections per service", () => {
       })
     )._unsafeUnwrap();
     (
-      await cradle.integrations.claim(agent, "fake", "post-7", "Main")
+      await cradle.integrations.claim(agent, "fake", "post-7", "Primary")
     )._unsafeUnwrap();
     (
       await cradle.integrations.handOver(agent, "fake", "post-7", other, "Side")
@@ -322,7 +349,13 @@ describe("multiple connections per service", () => {
     expect(await cradle.integrations.owner(first.id, "post-7")).toMatchObject({
       agentId: agent.id,
     });
-    const own = await connection(cradle, scope.id, "fake", "Mine", agent.id);
+    const own = await connection(
+      cradle,
+      scope.id,
+      "fake",
+      "Personal",
+      agent.id,
+    );
     (
       await cradle.integrations.claim(agent, "fake", "post-8", own.id)
     )._unsafeUnwrap();
@@ -333,11 +366,11 @@ describe("multiple connections per service", () => {
           "fake",
           "post-8",
           other,
-          "Mine",
+          "Personal",
         )
       )._unsafeUnwrapErr(),
     ).toEqual({ type: "OTHER_INTEGRATION" });
-    const manager = { ...agent, managesScope: true };
+    const manager = { ...agent, administrator: true };
     expect(
       (
         await cradle.integrations.readManagerSettings(manager, "fake")

@@ -202,16 +202,22 @@ describe("ScopeService", () => {
     });
   });
 
-  it("refuses to delete a scope with secrets or live triggers, and removes deleted triggers", async () => {
+  it("removes and logs a deleted scope's secret grants, refuses live triggers and removes deleted triggers", async () => {
     const { secrets, triggers, database } = getContainer().cradle;
     const team = await newScope("Team");
+    await newScope("Spare");
     const withSecret = await newScope("Keys");
-    await secrets.create({
-      scopeId: withSecret.id,
-      key: "github",
-      description: "",
-      agentIds: [],
-    });
+    const github = (
+      await secrets.create({ key: "github", description: "" })
+    )._unsafeUnwrap();
+    const kent = { kind: "person", id: "user-1", name: "Kent" } as const;
+    (
+      await secrets.grant(
+        github.id,
+        [{ kind: "scope", id: withSecret.id }],
+        kent,
+      )
+    )._unsafeUnwrap();
     const dev = await newAgent(team.id);
     const created = (
       await triggers.create(
@@ -231,9 +237,16 @@ describe("ScopeService", () => {
       )
     )._unsafeUnwrap();
 
-    expect((await scopes().delete(withSecret.id))._unsafeUnwrapErr()).toEqual({
-      type: "SCOPE_NOT_EMPTY",
-    });
+    expect((await scopes().delete(withSecret.id, kent)).isOk()).toBe(true);
+    expect((await secrets.get(github.id))._unsafeUnwrap().grants).toEqual([]);
+    expect(
+      (await secrets.history(github.id)).events
+        .toReversed()
+        .map((event) => [event.change, event.recipient.name, event.actor]),
+    ).toEqual([
+      ["granted", "Keys", kent],
+      ["removed", "Keys", kent],
+    ]);
     expect((await scopes().delete(team.id))._unsafeUnwrapErr()).toEqual({
       type: "SCOPE_NOT_EMPTY",
     });

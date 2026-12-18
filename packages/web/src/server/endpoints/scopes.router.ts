@@ -121,7 +121,10 @@ export const scopesRouter = {
     .handler(async ({ context, input, errors }) =>
       toScopeDto(
         unwrapOrThrowORPC(
-          await context.cradle.scopes.delete(input.scopeId),
+          await context.cradle.scopes.delete(
+            input.scopeId,
+            personActor(context.user),
+          ),
           errors,
         ),
       ),

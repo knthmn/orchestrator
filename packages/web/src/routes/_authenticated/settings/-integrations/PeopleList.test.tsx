@@ -30,8 +30,7 @@ const integration = {
   id: "00000000-0000-4000-8000-000000000001",
   kind: "github",
   kindName: "GitHub",
-  agent: null,
-  scopeId: "root",
+  name: "Release",
 } as IntegrationDto;
 afterEach(cleanup);
 
@@ -104,14 +103,12 @@ it("keeps manual linking available when recent accounts fail to load", async () 
   });
 });
 
-it("does not suggest accounts from agent-only integrations", () => {
+it("does not suggest accounts from OAuth integrations", () => {
   render(
     <QueryClientProvider client={new QueryClient()}>
       <ComponentTestingProvider>
         <PeopleList
-          integrations={[
-            { ...integration, agent: { id: "agent-1", name: "Example agent" } },
-          ]}
+          integrations={[{ ...integration, kind: "oauth" }]}
           identities={[]}
         />
       </ComponentTestingProvider>

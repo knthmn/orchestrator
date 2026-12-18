@@ -158,22 +158,28 @@ describe("Gmail inbound", () => {
   async function link(appId: string, scopeId: string, account: FakeAccount) {
     const started = (
       await cradle.oauth.startLink(
-        {
-          appId,
-          scopeId,
-        },
+        { appId },
         { id: person.session, userId: person.id },
         origin,
       )
     )._unsafeUnwrap();
     const { code, state } = provider.authorize(started.url, account);
-    return (
+    const integrationId = (
       await cradle.oauth.completeLink(
         { code, state },
         { id: person.session, userId: person.id, name: person.name },
         origin,
       )
     )._unsafeUnwrap().integrationId;
+    (
+      await cradle.integrations.grant(
+        integrationId,
+        [{ kind: "scope", id: scopeId }],
+        "native",
+        { kind: "person", id: person.id, name: person.name },
+      )
+    )._unsafeUnwrap();
+    return integrationId;
   }
 
   async function team(name = "Mail team") {
@@ -208,7 +214,7 @@ describe("Gmail inbound", () => {
     const appId = await googleApp();
     const id = await link(appId, scope.id, kent);
     (
-      await cradle.integrations.setFallbackAgent(id, lead.id, {
+      await cradle.integrations.setEventAgent(id, lead.id, {
         id: person.id,
         name: person.name,
       })
@@ -256,7 +262,7 @@ describe("Gmail inbound", () => {
     return row;
   }
 
-  it("watches the inbox and wakes the fallback agent once per message", async () => {
+  it("watches the inbox and wakes the event agent once per message", async () => {
     const { lead, id, token } = await connected();
     expect(gmail.watches).toEqual([
       {
@@ -425,7 +431,13 @@ describe("Gmail inbound", () => {
     await deliver(token, gmail.receive(mail("m1", "ann@example.test")));
     expect(await desk(lead.id)).toHaveLength(0);
     (await cradle.gmailInbound.enable(id, person.id))._unsafeUnwrap();
-    (await cradle.oauth.unlink(id, person.id))._unsafeUnwrap();
+    (
+      await cradle.oauth.unlink(id, {
+        kind: "person",
+        id: person.id,
+        name: person.name,
+      })
+    )._unsafeUnwrap();
     expect(gmail.stops).toHaveLength(2);
     expect(
       await cradle.database

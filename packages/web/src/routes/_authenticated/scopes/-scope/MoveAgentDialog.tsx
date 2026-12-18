@@ -1,5 +1,6 @@
 import { Trans, useLingui } from "@lingui/react/macro";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { useId, useState } from "react";
 
 import { ErrorState, SkeletonRows } from "@/components/page/ListStates";
@@ -15,7 +16,9 @@ import {
 import { Field, FieldError, FieldLabel } from "@/components/ui/field";
 import { ScopePicker } from "@/components/ui/scope-picker";
 import type { AgentDto } from "@/definitions/agent.defn";
+import type { IntegrationDto } from "@/definitions/integration.defn";
 import type { ScopeDto } from "@/definitions/scope.defn";
+import type { SecretDto } from "@/definitions/secret.defn";
 import { orpc } from "@/lib/orpc";
 
 export function MoveAgentDialog({
@@ -37,21 +40,18 @@ export function MoveAgentDialog({
   const secrets = useQuery(orpc.secrets.list.queryOptions());
   const triggers = useQuery(orpc.triggers.list.queryOptions());
   const integrations = useQuery(orpc.integrations.list.queryOptions());
-  const lostSecrets = (secrets.data?.secrets ?? []).filter((secret) =>
-    secret.agentIds.includes(agent.id),
+  const secretChanges = accessChanges(
+    secrets.data?.secrets ?? [],
+    agent,
+    scopeId,
+  );
+  const connectionChanges = accessChanges(
+    integrations.data?.integrations ?? [],
+    agent,
+    scopeId,
   );
   const lostTriggers = (triggers.data?.triggers ?? []).filter((trigger) =>
     trigger.targets.some((target) => target.agentId === agent.id),
-  );
-  const lostFallbacks = (integrations.data?.integrations ?? []).filter(
-    (integration) => integration.fallbackAgent?.id === agent.id,
-  );
-  const movedIntegrations = (integrations.data?.integrations ?? []).filter(
-    (integration) => integration.agent?.id === agent.id,
-  );
-  const movedNames = movedIntegrations.map(({ name }) => name).join(", ");
-  const movedGranted = movedIntegrations.some(
-    ({ commandGrants }) => commandGrants.length > 0,
   );
   const checked =
     secrets.isSuccess && triggers.isSuccess && integrations.isSuccess;
@@ -155,6 +155,12 @@ export function MoveAgentDialog({
               />
             ) : scopeId === null ? null : (
               <>
+                <AccessChanges
+                  secrets={secretChanges}
+                  connections={connectionChanges}
+                  agent={agent}
+                  scopeId={scopeId}
+                />
                 <p>
                   <Trans>The move removes:</Trans>
                 </p>
@@ -174,8 +180,15 @@ export function MoveAgentDialog({
                       <Trans>Administrator</Trans>
                     </li>
                   ) : null}
-                  {lostSecrets.map(({ id, key }) => (
-                    <li key={id}>{t`Grant of the secret ${key}`}</li>
+                  {secretChanges.lost.map(({ id, key }) => (
+                    <li
+                      key={id}
+                    >{t`Use of the secret ${key}, granted to the old scope`}</li>
+                  ))}
+                  {connectionChanges.lost.map(({ id, name }) => (
+                    <li
+                      key={id}
+                    >{t`Use of the connection ${name}, granted to the old scope`}</li>
                   ))}
                   {lostTriggers.map(({ id, name, targets }) => (
                     <li key={id}>
@@ -184,19 +197,7 @@ export function MoveAgentDialog({
                         : t`Target of the trigger ${name}`}
                     </li>
                   ))}
-                  {lostFallbacks.map(({ id, name }) => (
-                    <li
-                      key={id}
-                    >{t`Fallback agent of the integration ${name}`}</li>
-                  ))}
                 </ul>
-                {movedIntegrations.length > 0 ? (
-                  <p>
-                    {movedGranted
-                      ? t`Its own connections move with it and lose command access: ${movedNames}.`
-                      : t`Its own connections move with it: ${movedNames}.`}
-                  </p>
-                ) : null}
               </>
             )}
           </div>
@@ -227,5 +228,159 @@ export function MoveAgentDialog({
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  );
+}
+
+type Granted = {
+  id: string;
+  grants: {
+    recipient: { kind: "agent" | "scope"; id: string };
+    level?: "native" | "command";
+  }[];
+};
+
+type Changes<T> = { kept: T[]; gained: T[]; lost: T[]; commands: T[] };
+
+const RANK = { none: 0, native: 1, command: 2 } as const;
+type Level = keyof typeof RANK;
+
+function accessChanges<T extends Granted>(
+  resources: T[],
+  agent: Pick<AgentDto, "id" | "scopeId">,
+  scopeId: string | null,
+): Changes<T> {
+  const levelIn = (resource: T, scope: string | null): Level =>
+    resource.grants.reduce<Level>((best, grant) => {
+      const applies =
+        grant.recipient.kind === "agent"
+          ? grant.recipient.id === agent.id
+          : grant.recipient.id === scope;
+      const level = applies ? (grant.level ?? "native") : "none";
+      return RANK[level] > RANK[best] ? level : best;
+    }, "none");
+  const changes: Changes<T> = { kept: [], gained: [], lost: [], commands: [] };
+  if (scopeId === null) return changes;
+  for (const resource of resources) {
+    const before = levelIn(resource, agent.scopeId);
+    const after = levelIn(resource, scopeId);
+    if (before === "none" && after === "none") continue;
+    if (before === "none") changes.gained.push(resource);
+    else if (after === "none") changes.lost.push(resource);
+    else changes.kept.push(resource);
+    if (before !== "none" && after !== "none" && before !== after)
+      changes.commands.push(resource);
+  }
+  return changes;
+}
+
+function AccessChanges({
+  secrets,
+  connections,
+  agent,
+  scopeId,
+}: {
+  secrets: Changes<SecretDto>;
+  connections: Changes<IntegrationDto>;
+  agent: Pick<AgentDto, "id" | "scopeId">;
+  scopeId: string;
+}) {
+  const commandsNow = (connection: IntegrationDto, scope: string | null) =>
+    connection.grants.some(
+      (grant) =>
+        grant.level === "command" &&
+        (grant.recipient.kind === "agent"
+          ? grant.recipient.id === agent.id
+          : grant.recipient.id === scope),
+    );
+  const gainsCommands = connections.commands.filter((connection) =>
+    commandsNow(connection, scopeId),
+  );
+  const losesCommands = connections.commands.filter(
+    (connection) => !commandsNow(connection, scopeId),
+  );
+  if (
+    secrets.kept.length === 0 &&
+    secrets.gained.length === 0 &&
+    connections.kept.length === 0 &&
+    connections.gained.length === 0
+  )
+    return null;
+  return (
+    <div className="mb-3 space-y-1">
+      {secrets.kept.length === 0 ? null : (
+        <p>
+          <Trans>Keeps the secrets:</Trans>{" "}
+          <SecretLinks secrets={secrets.kept} />
+        </p>
+      )}
+      {connections.kept.length === 0 ? null : (
+        <p>
+          <Trans>Keeps the connections:</Trans>{" "}
+          <ConnectionLinks connections={connections.kept} />
+        </p>
+      )}
+      {secrets.gained.length === 0 ? null : (
+        <p>
+          <Trans>Gains the secrets granted to the new scope:</Trans>{" "}
+          <SecretLinks secrets={secrets.gained} />
+        </p>
+      )}
+      {connections.gained.length === 0 ? null : (
+        <p>
+          <Trans>Gains the connections granted to the new scope:</Trans>{" "}
+          <ConnectionLinks connections={connections.gained} />
+        </p>
+      )}
+      {gainsCommands.length === 0 ? null : (
+        <p>
+          <Trans>Gains command access to:</Trans>{" "}
+          <ConnectionLinks connections={gainsCommands} />
+        </p>
+      )}
+      {losesCommands.length === 0 ? null : (
+        <p>
+          <Trans>Loses command access to:</Trans>{" "}
+          <ConnectionLinks connections={losesCommands} />
+        </p>
+      )}
+    </div>
+  );
+}
+
+function ConnectionLinks({ connections }: { connections: IntegrationDto[] }) {
+  return (
+    <>
+      {connections.map((connection, index) => (
+        <span key={connection.id}>
+          {index === 0 ? null : ", "}
+          <Link
+            to="/settings/integrations/$integrationId"
+            params={{ integrationId: connection.id }}
+            className="underline underline-offset-4"
+          >
+            {connection.name}
+          </Link>
+        </span>
+      ))}
+    </>
+  );
+}
+
+function SecretLinks({ secrets }: { secrets: SecretDto[] }) {
+  return (
+    <>
+      {secrets.map((secret, index) => (
+        <span key={secret.id}>
+          {index === 0 ? null : ", "}
+          <Link
+            to="/settings/secrets/$secretId"
+            params={{ secretId: secret.id }}
+            className="font-mono text-xs underline underline-offset-4"
+          >
+            {secret.key}
+          </Link>
+        </span>
+      ))}
+    </>
   );
 }

@@ -12,7 +12,7 @@ The `notion` kind reads and writes pages and comments with the token of an inter
 
 1. In Notion's developer portal, create an internal connection with these capabilities: read content, update content, insert content, read comments, insert comments, and read user information so messages name the person.
 2. Share the pages the connection should see with it.
-3. In Settings > Integrations, create a Notion connection in the scope that needs it and enter its internal connection token. Leave the signing secret empty.
+3. In Settings > Integrations, create a Notion connection, enter its internal connection token and leave the signing secret empty. Then grant it under Access to the scopes or agents that need it.
 4. In the connection's Webhooks tab, create a subscription to the integration's webhook address, with `comment.created` and the page events.
 5. Notion sends a verification token, which the server stores on the connection. Click **Show** next to the signing secret, paste the value into Notion's **Verify** form, and verify.
 6. Under People, add the Notion user ID of each person, so their comments wake agents.

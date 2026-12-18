@@ -135,23 +135,29 @@ describe("Gmail tools", () => {
   async function link(appId: string, scopeId: string, account: FakeAccount) {
     const started = (
       await cradle.oauth.startLink(
-        {
-          appId,
-          scopeId,
-        },
+        { appId },
         { id: person.session, userId: person.id },
         origin,
       )
     )._unsafeUnwrap();
     const { code, state } = provider.authorize(started.url, account);
 
-    return (
+    const integrationId = (
       await cradle.oauth.completeLink(
         { code, state },
         { id: person.session, userId: person.id, name: person.name },
         origin,
       )
     )._unsafeUnwrap().integrationId;
+    (
+      await cradle.integrations.grant(
+        integrationId,
+        [{ kind: "scope", id: scopeId }],
+        "native",
+        { kind: "person", id: person.id, name: person.name },
+      )
+    )._unsafeUnwrap();
+    return integrationId;
   }
 
   async function team(name = "Mail team") {
@@ -228,7 +234,9 @@ describe("Gmail tools", () => {
       (
         await runGmailTool(cradle, agent, "gmail_search", {})
       )._unsafeUnwrapErr(),
-    ).toContain("No Google account connection is available to you.");
+    ).toContain(
+      "No Google account connection is granted to you or your scope.",
+    );
     await link(await googleApp(), scope.id, kent);
     expect(await cradle.integrations.kindsFor(agent)).toEqual(
       expect.arrayContaining(["oauth", GOOGLE_TOOLS_KEY]),
@@ -331,7 +339,7 @@ describe("Gmail tools", () => {
     const two = await link(appId, scope.id, support);
     const ambiguous = await runGmailTool(cradle, agent, "gmail_search", {});
     expect(ambiguous._unsafeUnwrapErr()).toBe(
-      `Several Google account connections are available. Pass connection as one of: kent@example.test (${one}), support@example.test (${two}).`,
+      `Several Google account connections are available. Pass connection as one of: kent@example.test (${one}), support@example.test (${two}). Use list_connections to see them.`,
     );
     const byEmail = await runGmailTool(cradle, agent, "gmail_search", {
       connection: "Support@example.test",

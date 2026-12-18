@@ -1,7 +1,13 @@
 import * as z from "zod";
 
+import {
+  GrantHistoryPage,
+  GrantLevel,
+  GrantRecipient,
+  GrantRecipientRef,
+} from "@/definitions/grant.defn";
 import { OAuthAccountDto } from "@/definitions/oauth.defn";
-import { ScopeId } from "@/definitions/scope.defn";
+import { ScopeActor } from "@/definitions/scope.defn";
 
 export const INTEGRATION_FIELD_MAX_LENGTH = 200;
 export const INTEGRATION_EVENTS_MAX = 100;
@@ -118,19 +124,24 @@ export type ConfigInput = z.infer<typeof ConfigInput>;
 
 const IntegrationAuthMode = z.enum(["token", "github_app", "oauth_account"]);
 
-export const IntegrationCommandGrant = z.object({ scopeId: ScopeId });
-export type IntegrationCommandGrant = z.infer<typeof IntegrationCommandGrant>;
+export const IntegrationGrantDto = z.object({
+  id: z.uuid(),
+  recipient: GrantRecipientRef,
+  level: GrantLevel,
+  agentCount: z.number().int().nullable(),
+  grantedBy: ScopeActor.nullable(),
+  grantedAt: z.date(),
+});
+export type IntegrationGrantDto = z.infer<typeof IntegrationGrantDto>;
 
 export const IntegrationDto = z.object({
   id: z.string(),
-  scopeId: z.string(),
   kind: z.string(),
   kindName: z.string(),
   name: Field,
   authMode: IntegrationAuthMode,
-  commandGrants: z.array(IntegrationCommandGrant),
-  agent: z.object({ id: z.string(), name: z.string() }).nullable(),
-  fallbackAgent: z
+  grants: z.array(IntegrationGrantDto),
+  eventAgent: z
     .object({ id: z.string(), name: z.string(), archived: z.boolean() })
     .nullable(),
   credential: z.object({ valueSet: z.boolean() }).nullable(),
@@ -210,16 +221,18 @@ export type IntegrationKindDto = z.infer<typeof IntegrationKindDto>;
 
 export const IntegrationRef = z.object({ integrationId: z.uuid() });
 
+export const IntegrationHistoryQuery = IntegrationRef.extend({
+  page: GrantHistoryPage,
+});
+
 const connectionFields = {
   name: Field.optional(),
   authMode: IntegrationAuthMode.optional(),
-  commandGrants: z.array(IntegrationCommandGrant).max(1).optional(),
   credentialValue: z.string().trim().min(1).max(32768).nullable().optional(),
   signingSecretValue: z.string().trim().min(1).max(8192).nullable().optional(),
 };
 
 export const IntegrationCreateInput = z.strictObject({
-  scopeId: ScopeId,
   kind: z.string(),
   ...connectionFields,
   config: ConfigInput.optional(),
@@ -255,8 +268,26 @@ export const COMMAND_KINDS: ReadonlySet<string> = new Set([
   "plane",
 ]);
 
-export const IntegrationFallbackInput = z.object({
+export const IntegrationEventAgentInput = z.object({
   integrationId: z.uuid(),
   agentId: z.uuid().nullable(),
 });
-export type IntegrationFallbackInput = z.infer<typeof IntegrationFallbackInput>;
+export type IntegrationEventAgentInput = z.infer<
+  typeof IntegrationEventAgentInput
+>;
+
+export const IntegrationGrantInput = IntegrationRef.extend({
+  recipients: z.array(GrantRecipient).min(1).max(200),
+  level: GrantLevel,
+});
+export type IntegrationGrantInput = z.infer<typeof IntegrationGrantInput>;
+
+export const IntegrationRevokeInput = IntegrationRef.extend({
+  grantId: z.uuid(),
+});
+export type IntegrationRevokeInput = z.infer<typeof IntegrationRevokeInput>;
+
+export const IntegrationLevelInput = IntegrationRevokeInput.extend({
+  level: GrantLevel,
+});
+export type IntegrationLevelInput = z.infer<typeof IntegrationLevelInput>;

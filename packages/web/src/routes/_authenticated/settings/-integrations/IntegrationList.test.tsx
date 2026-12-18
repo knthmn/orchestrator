@@ -111,16 +111,29 @@ const scopes: ScopeDto[] = [
   createdAt: new Date(),
 }));
 
+const teamGrant: IntegrationDto["grants"][number] = {
+  id: "team-grant",
+  recipient: { kind: "scope", id: TEAM_ID, name: "Team" },
+  level: "native",
+  agentCount: 2,
+  grantedAt: new Date(0),
+  grantedBy: null,
+};
+const agentGrant: IntegrationDto["grants"][number] = {
+  ...teamGrant,
+  id: "agent-grant",
+  recipient: { kind: "agent", id: "a2", name: "Ann" },
+  agentCount: null,
+};
+
 const integration: IntegrationDto = {
   id: "i1",
-  scopeId: TEAM_ID,
   kind: "fake",
   kindName: "Fake",
-  agent: null,
   name: "Fake connection",
   authMode: "token",
-  commandGrants: [],
-  fallbackAgent: null,
+  grants: [teamGrant],
+  eventAgent: null,
   credential: { valueSet: true },
   credentialDescription: "Token of the fake service",
   signingSecret: null,
@@ -192,7 +205,12 @@ describe("IntegrationList", () => {
             ...integration,
             id: "i2",
             name: "Root connection",
-            scopeId: ROOT_ID,
+            grants: [
+              {
+                ...teamGrant,
+                recipient: { kind: "scope", id: ROOT_ID, name: "General" },
+              },
+            ],
           },
         ]}
         scopes={scopes}
@@ -212,7 +230,7 @@ describe("IntegrationList", () => {
       screen.getByText("Needs credential").closest(".text-attention"),
     ).toBeVisible();
   });
-  it("shows the fallback agent of each scope connection", () => {
+  it("shows access separately from the event agent", () => {
     renderWithProviders(
       <IntegrationList
         integrations={[
@@ -221,13 +239,14 @@ describe("IntegrationList", () => {
             ...integration,
             id: "i2",
             name: "Routed",
-            fallbackAgent: { id: "a1", name: "Lead", archived: false },
+            eventAgent: { id: "a1", name: "Lead", archived: false },
+            grants: [],
           },
           {
             ...integration,
             id: "i3",
             name: "Personal",
-            agent: { id: "a2", name: "Ann" },
+            grants: [teamGrant, agentGrant],
           },
         ]}
         scopes={scopes}
@@ -240,15 +259,38 @@ describe("IntegrationList", () => {
     const row = (name: RegExp) =>
       table.getByRole("link", { name }).closest("tr") as HTMLElement;
     expect(within(row(/Fake connection/)).getByText("None")).toBeVisible();
+    expect(table.getByRole("columnheader", { name: "Access" })).toBeVisible();
     expect(
-      within(row(/Fake connection/)).getByText("No fallback agent"),
-    ).toBeInTheDocument();
+      table.getByRole("columnheader", { name: "Event agent" }),
+    ).toBeVisible();
+    expect(row(/Fake connection/)).toHaveTextContent("Team");
     expect(row(/Routed/)).toHaveTextContent("Lead");
-    expect(row(/Routed/)).not.toHaveTextContent("No fallback agent");
-    expect(row(/Personal/)).toHaveTextContent("Agent connection");
-    expect(row(/Personal/)).not.toHaveTextContent("No fallback agent");
+    expect(row(/Routed/)).toHaveTextContent("Nobody");
+    const mixed = within(row(/Personal/)).getByTitle("Team, Ann");
+    expect(mixed).toHaveTextContent("Team");
+    expect(mixed).toHaveTextContent("1 agent");
   });
-  it("sorts by the visible state and keeps all signing alerts in the mobile state column", () => {
+  it("filters by explicit agent grants, not event routing", () => {
+    renderWithProviders(
+      <IntegrationList
+        integrations={[
+          {
+            ...integration,
+            eventAgent: { id: "a2", name: "Ann", archived: false },
+          },
+          { ...integration, id: "i2", name: "Direct", grants: [agentGrant] },
+        ]}
+        agentIds={new Set(["a2"])}
+        scopes={scopes}
+        identities={[]}
+        onPage={vi.fn()}
+        onSort={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole("link", { name: /Direct/ })).toBeVisible();
+    expect(screen.queryByRole("link", { name: /Fake connection/ })).toBeNull();
+  });
+  it("sorts by the visible state and counts additional alerts in the mobile state column", () => {
     const needs = {
       ...integration,
       id: "1",
@@ -266,10 +308,7 @@ describe("IntegrationList", () => {
     };
     renderWithProviders(
       <IntegrationList
-        integrations={[ignored, needs, integration].map((item) => ({
-          ...item,
-          fallbackAgent: { id: "a1", name: "Lead", archived: false },
-        }))}
+        integrations={[ignored, needs, integration]}
         scopes={scopes}
         identities={[]}
         sort={{ key: "state", direction: "asc" }}
@@ -286,14 +325,13 @@ describe("IntegrationList", () => {
         .map((row) => within(row).getAllByRole("cell").at(-1)?.textContent),
     ).toEqual([
       "Credential set",
-      "Needs credentialMissing signing secret",
+      "Needs credential+1",
       "New signing secret ignored",
     ]);
-    for (const label of [
-      "Needs credential",
-      "Missing signing secret",
-      "New signing secret ignored",
-    ]) {
+    expect(
+      screen.getByTitle("Needs credential, Missing signing secret"),
+    ).toHaveTextContent("+1");
+    for (const label of ["Needs credential", "New signing secret ignored"]) {
       const indicator = screen.getByText(label).closest(".text-attention");
       expect(indicator).toBeVisible();
       expect(indicator?.closest("td")?.className).not.toContain(":hidden");
@@ -727,11 +765,7 @@ describe("IntegrationList", () => {
     renderWithProviders(
       <>
         <IntegrationDetail integration={integration} onAction={vi.fn()} />
-        <PeopleList
-          integrations={[integration]}
-          scopes={scopes}
-          identities={[alex]}
-        />
+        <PeopleList integrations={[integration]} identities={[alex]} />
       </>,
     );
 
@@ -740,7 +774,7 @@ describe("IntegrationList", () => {
     );
     await user.click(
       screen.getByRole("checkbox", {
-        name: "Wake the fallback agent for people not listed under People",
+        name: "Wake the event agent for people not listed under People",
       }),
     );
     await waitFor(() => {

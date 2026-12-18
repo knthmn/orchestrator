@@ -17,7 +17,13 @@ import { POOL_IDS } from "@/testModelPools";
 const fake = vi.hoisted(() => ({
   client: {
     agents: { list: vi.fn() },
-    integrations: { update: vi.fn(), setFallbackAgent: vi.fn() },
+    integrations: {
+      history: vi.fn(),
+      grant: vi.fn(),
+      setLevel: vi.fn(),
+      revoke: vi.fn(),
+      setEventAgent: vi.fn(),
+    },
   },
 }));
 
@@ -39,7 +45,7 @@ vi.mock("@tanstack/react-router", () => ({
 mockElementSize();
 
 const { ConnectionAccess } = await import("./ConnectionAccess");
-const { FallbackAgentFact } = await import("./FallbackAgent");
+const { EventAgentFact } = await import("./EventAgent");
 
 const scope: ScopeDto = {
   id: "00000000-0000-4000-8000-000000000002",
@@ -53,14 +59,12 @@ const scope: ScopeDto = {
 
 const integration = {
   id: "i1",
-  scopeId: scope.id,
   kind: "github",
   name: "Release",
   authMode: "token",
-  commandGrants: [],
-  agent: null,
-  fallbackAgent: null,
-} as unknown as IntegrationDto;
+  grants: [] as IntegrationDto["grants"],
+  eventAgent: null,
+} as IntegrationDto;
 
 function agent(n: number, name: string, scopeId: string): AgentDto {
   return {
@@ -96,69 +100,166 @@ function renderWithProviders(node: ReactNode) {
 }
 
 beforeEach(() => {
-  fake.client.integrations.update.mockReset().mockResolvedValue(integration);
-  fake.client.integrations.setFallbackAgent
-    .mockReset()
-    .mockResolvedValue(integration);
+  for (const mock of Object.values(fake.client.integrations))
+    mock.mockReset().mockResolvedValue(undefined);
+  fake.client.integrations.history.mockResolvedValue({
+    events: [],
+    hasMore: false,
+  });
 });
+
+const granted: IntegrationDto = {
+  ...integration,
+  grants: [
+    {
+      id: "g1",
+      recipient: { kind: "scope", id: scope.id, name: scope.name },
+      level: "native",
+      agentCount: 1,
+      grantedBy: null,
+      grantedAt: new Date(0),
+    },
+  ],
+};
+
+function showAccess(connection = granted, editable = true) {
+  renderWithProviders(
+    <ConnectionAccess
+      integration={connection}
+      scopes={[scope]}
+      agents={[agent(1, "Lead", scope.id)]}
+      editable={editable}
+    />,
+  );
+  return userEvent.setup();
+}
+
+const actions = "Access actions for Team on Release";
+
+async function chooseCommands(
+  user: ReturnType<typeof userEvent.setup>,
+  dialog: HTMLElement,
+) {
+  const access = within(dialog).getByLabelText("Access");
+  expect(access).toHaveTextContent("Native tools");
+  await user.click(access);
+  await user.click(
+    await screen.findByRole("option", { name: /^Native tools and commands/ }),
+  );
+  expect(
+    within(dialog).getByText(/Commands receive the credential and can copy it/),
+  ).toBeVisible();
+}
 
 describe("ConnectionAccess", () => {
-  it("grants command access to its own scope only", async () => {
-    const user = userEvent.setup();
-    renderWithProviders(
-      <ConnectionAccess integration={integration} scope={scope} />,
-    );
-    expect(screen.getByText("Every agent of Team")).toBeVisible();
-    expect(screen.getByText("Not granted")).toBeVisible();
-    await user.click(screen.getByRole("button", { name: "Grant" }));
-    const dialog = await screen.findByRole("dialog", {
-      name: "Grant command access",
-    });
+  it("adds scope access at the chosen level", async () => {
+    const user = showAccess(integration);
     expect(
-      within(dialog).getByText(
-        "Agents of Team can run commands as this connection.",
-      ),
+      screen.getByText("Nobody can use this connection yet."),
     ).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Add access" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Add access to Release",
+    });
     await user.click(
-      within(dialog).getByRole("button", { name: "Grant access" }),
+      within(dialog).getByRole("button", { name: "Add access" }),
+    );
+    const picker = within(dialog).getByLabelText("Scopes and agents");
+    expect(
+      within(dialog).getByText("Choose at least one scope or agent."),
+    ).toBeVisible();
+    expect(picker).toHaveFocus();
+    expect(fake.client.integrations.grant).not.toHaveBeenCalled();
+    await user.click(picker);
+    await user.click(await screen.findByRole("option", { name: /^Team/ }));
+    await user.keyboard("{Escape}");
+    await chooseCommands(user, dialog);
+    await user.click(
+      within(dialog).getByRole("button", { name: "Add access" }),
     );
     await waitFor(() => {
-      expect(fake.client.integrations.update.mock.calls[0]?.[0]).toEqual({
+      expect(fake.client.integrations.grant.mock.calls[0]?.[0]).toEqual({
         integrationId: "i1",
-        commandGrants: [{ scopeId: scope.id }],
+        recipients: [{ kind: "scope", id: scope.id }],
+        level: "command",
       });
     });
   });
 
-  it("revokes a granted command access", async () => {
-    const user = userEvent.setup();
-    renderWithProviders(
-      <ConnectionAccess
-        integration={{ ...integration, commandGrants: [{ scopeId: scope.id }] }}
-        scope={scope}
-      />,
-    );
-    expect(screen.getByText("Granted")).toBeVisible();
-    await user.click(screen.getByRole("button", { name: "Revoke" }));
+  it("changes the level of an existing grant", async () => {
+    const user = showAccess();
+    await user.click(screen.getByRole("button", { name: actions }));
     await user.click(
-      await screen.findByRole("button", { name: "Revoke access" }),
+      await screen.findByRole("menuitem", { name: "Change level" }),
     );
+    const dialog = await screen.findByRole("dialog", {
+      name: "Change level for Team",
+    });
+    const save = within(dialog).getByRole("button", { name: "Save" });
+    expect(save).toBeDisabled();
+    await chooseCommands(user, dialog);
+    await user.click(save);
     await waitFor(() => {
-      expect(fake.client.integrations.update.mock.calls[0]?.[0]).toEqual({
+      expect(fake.client.integrations.setLevel.mock.calls[0]?.[0]).toEqual({
         integrationId: "i1",
-        commandGrants: [],
+        grantId: "g1",
+        level: "command",
       });
     });
+  });
+
+  it("revokes a grant only after confirmation", async () => {
+    const user = showAccess();
+    await user.click(screen.getByRole("button", { name: actions }));
+    await user.click(
+      await screen.findByRole("menuitem", { name: "Revoke access" }),
+    );
+    const confirm = await screen.findByRole("alertdialog", {
+      name: "Revoke access for Team?",
+    });
+    expect(fake.client.integrations.revoke).not.toHaveBeenCalled();
+    await user.click(
+      within(confirm).getByRole("button", { name: "Revoke access" }),
+    );
+    await waitFor(() => {
+      expect(fake.client.integrations.revoke.mock.calls[0]?.[0]).toEqual({
+        integrationId: "i1",
+        grantId: "g1",
+      });
+    });
+  });
+
+  it("shows grants without edit controls when read-only", () => {
+    showAccess(granted, false);
+    expect(screen.getByText("Native tools")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Add access" })).toBeNull();
+    expect(screen.queryByRole("button", { name: actions })).toBeNull();
+  });
+
+  it("offers only revocation for kinds without commands", async () => {
+    const user = showAccess({ ...granted, kind: "fake" });
+    await user.click(screen.getByRole("button", { name: actions }));
+    expect(
+      await screen.findByRole("menuitem", { name: "Revoke access" }),
+    ).toBeVisible();
+    expect(screen.queryByRole("menuitem", { name: "Change level" })).toBeNull();
   });
 });
 
-describe("FallbackAgentFact", () => {
-  it("offers only active agents of the scope and saves the choice", async () => {
+describe("EventAgentFact", () => {
+  it("offers active agents across scopes and saves the choice", async () => {
     const user = userEvent.setup();
+    const other = {
+      ...scope,
+      id: "00000000-0000-4000-8000-000000000009",
+      name: "Other",
+      slug: "other",
+    };
+    const elsewhere = agent(2, "Elsewhere", other.id);
     fake.client.agents.list.mockResolvedValue({
       agents: [
         agent(1, "Lead", scope.id),
-        agent(2, "Elsewhere", "00000000-0000-4000-8000-000000000009"),
+        elsewhere,
         { ...agent(3, "Retired", scope.id), archivedAt: new Date(0) },
       ],
       unread: [],
@@ -166,29 +267,28 @@ describe("FallbackAgentFact", () => {
       activity: [],
     });
     renderWithProviders(
-      <FallbackAgentFact integration={integration} scope={scope} />,
+      <EventAgentFact integration={integration} scopes={[scope, other]} />,
     );
     expect(screen.getByText("None")).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Change" }));
     const dialog = await screen.findByRole("dialog", {
-      name: "Fallback agent for Release",
+      name: "Event agent for Release",
     });
     await user.click(within(dialog).getByLabelText("Agent"));
     expect(
       await screen.findByRole("option", { name: "Lead, Team" }),
     ).toBeVisible();
-    expect(screen.queryByRole("option", { name: /Elsewhere/ })).toBeNull();
     expect(screen.queryByRole("option", { name: /Retired/ })).toBeNull();
-    await user.click(screen.getByRole("option", { name: "Lead, Team" }));
+    await user.click(screen.getByRole("option", { name: "Elsewhere, Other" }));
     await user.click(within(dialog).getByRole("button", { name: "Save" }));
     await waitFor(() => {
-      expect(
-        fake.client.integrations.setFallbackAgent.mock.calls[0]?.[0],
-      ).toEqual({ integrationId: "i1", agentId: agent(1, "", "").id });
+      expect(fake.client.integrations.setEventAgent.mock.calls[0]?.[0]).toEqual(
+        { integrationId: "i1", agentId: elsewhere.id },
+      );
     });
   });
 
-  it("links the current fallback agent and can remove it", async () => {
+  it("links the current event agent and can remove it", async () => {
     const user = userEvent.setup();
     fake.client.agents.list.mockResolvedValue({
       agents: [agent(1, "Lead", scope.id)],
@@ -198,12 +298,12 @@ describe("FallbackAgentFact", () => {
     });
     const lead = agent(1, "Lead", scope.id);
     renderWithProviders(
-      <FallbackAgentFact
+      <EventAgentFact
         integration={{
           ...integration,
-          fallbackAgent: { id: lead.id, name: "Lead", archived: false },
+          eventAgent: { id: lead.id, name: "Lead", archived: false },
         }}
-        scope={scope}
+        scopes={[scope]}
       />,
     );
     expect(screen.getByRole("link", { name: "Lead" })).toHaveAttribute(
@@ -212,13 +312,44 @@ describe("FallbackAgentFact", () => {
     );
     await user.click(screen.getByRole("button", { name: "Change" }));
     await user.click(
-      await screen.findByRole("button", { name: "Remove fallback agent" }),
+      await screen.findByRole("button", { name: "Remove event agent" }),
     );
     await user.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => {
-      expect(
-        fake.client.integrations.setFallbackAgent.mock.calls[0]?.[0],
-      ).toEqual({ integrationId: "i1", agentId: null });
+      expect(fake.client.integrations.setEventAgent.mock.calls[0]?.[0]).toEqual(
+        { integrationId: "i1", agentId: null },
+      );
     });
+  });
+
+  it("shows the level of each grant event and pages older history", async () => {
+    const event = (n: number, change: "granted" | "revoked") => ({
+      id: `00000000-0000-4000-8000-00000000000${n}`,
+      recipient: { kind: "scope" as const, id: scope.id, name: "Team" },
+      change,
+      level: "command",
+      actor: { kind: "person" as const, id: "user-1", name: "Kent" },
+      createdAt: new Date(0),
+    });
+    fake.client.integrations.history
+      .mockResolvedValueOnce({ events: [event(1, "revoked")], hasMore: true })
+      .mockResolvedValueOnce({ events: [event(2, "granted")], hasMore: false });
+    const user = showAccess();
+    expect(
+      await screen.findByText(
+        "Revoked native tools and commands from the scope Team",
+      ),
+    ).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Older" }));
+    expect(
+      await screen.findByText(
+        "Granted to the scope Team with native tools and commands",
+      ),
+    ).toBeVisible();
+    expect(fake.client.integrations.history.mock.calls[1]?.[0]).toEqual({
+      integrationId: "i1",
+      page: 1,
+    });
+    expect(screen.getByRole("button", { name: "Newer" })).toBeVisible();
   });
 });

@@ -178,7 +178,7 @@ export type TriggerTargetDto = z.infer<typeof TriggerTargetDto>;
 
 export const TriggerDto = z.object({
   id: TriggerId,
-  scopeId: ScopeId,
+  scopeId: ScopeId.nullable(),
   name: z.string(),
   kind: TriggerKind,
   schedule: TriggerSchedule.nullable(),

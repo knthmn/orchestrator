@@ -1,8 +1,24 @@
 import { randomUUID } from "node:crypto";
 
-import { and, asc, eq, inArray, isNotNull, isNull, ne } from "drizzle-orm";
+import {
+  and,
+  asc,
+  count,
+  eq,
+  inArray,
+  isNotNull,
+  isNull,
+  or,
+  type SQL,
+} from "drizzle-orm";
 import { err, ok, type Result } from "neverthrow";
 
+import type {
+  GrantHistoryDto,
+  GrantRecipient,
+  GrantRecipientRef,
+} from "@/definitions/grant.defn";
+import type { ScopeActor } from "@/definitions/scope.defn";
 import {
   ENV_NAME_PATTERN,
   SECRET_VALUE_MAX_LENGTH,
@@ -12,8 +28,9 @@ import {
 import type { Cradle } from "@/server/cradle";
 import { agentTable } from "@/server/database/agent.schema";
 import type { Transaction } from "@/server/database/database";
+import { scopeTable } from "@/server/database/scope.schema";
 import {
-  secretAgentTable,
+  secretGrantTable,
   secretTable,
   secretTriggerTable,
 } from "@/server/database/secret.schema";
@@ -21,28 +38,30 @@ import { triggerTable } from "@/server/database/trigger.schema";
 import { webhookTable } from "@/server/database/webhook.schema";
 import { Redactor } from "@/server/secrets/Redactor";
 
-import { managesLocal } from "./scopeAuthority";
+import {
+  grantHistory,
+  lockGrantRecipient,
+  logGrant,
+  mayGrant,
+  recipientRef,
+  removeSecretGrants,
+} from "./grants";
 
-type Deps = Pick<Cradle, "database" | "secretCipher" | "scopes">;
-
-type GrantAgent = Pick<
-  typeof agentTable.$inferSelect,
-  "id" | "name" | "scopeId" | "managesScope"
->;
+type Deps = Pick<Cradle, "database" | "secretCipher">;
 
 type SecretRow = typeof secretTable.$inferSelect;
 
-export type SecretGranter =
-  | { agentId: string }
-  | { userId: string; name: string };
+export type SecretPrincipal =
+  | { kind: "agent"; id: string }
+  | { kind: "scope"; id: string };
 
 export type SecretError =
   | { type: "GRANT_FORBIDDEN" }
   | { type: "SECRET_NOT_FOUND" }
+  | { type: "GRANT_NOT_FOUND" }
   | { type: "KEY_TAKEN" }
-  | { type: "AGENT_NOT_FOUND" }
-  | { type: "AGENT_OUTSIDE_SCOPE" }
-  | { type: "SCOPE_NOT_FOUND" }
+  | { type: "NOT_DECLARER" }
+  | { type: "RECIPIENT_NOT_FOUND" }
   | { type: "INVALID_VALUE" };
 
 export type SecretResolveError =
@@ -51,7 +70,9 @@ export type SecretResolveError =
   | { type: "NO_VALUE"; data: { key: string } }
   | { type: "INVALID_ENV_NAME"; data: { name: string } };
 
-export type SecretWithAgents = SecretDto & { agentAddresses: string[] };
+export type UsableSecret = SecretDto & {
+  via: ("agent" | "scope")[];
+};
 
 export class SecretKeyError extends Error {
   constructor(options?: ErrorOptions) {
@@ -69,104 +90,92 @@ export class SecretService {
 
   constructor(private readonly deps: Deps) {}
 
-  async list(): Promise<SecretWithAgents[]> {
+  async list(): Promise<SecretDto[]> {
     const rows = await this.deps.database
       .select()
       .from(secretTable)
       .orderBy(asc(secretTable.key));
-    return this.#withAgents(rows);
+    return this.#withDetails(rows);
   }
 
-  async listForAgent(agentId: string): Promise<SecretWithAgents[]> {
+  async usable(principal: SecretPrincipal): Promise<UsableSecret[]> {
+    const scopeId = await this.#principalScope(this.deps.database, principal);
+    if (scopeId === null) return [];
+    const grants = await this.deps.database
+      .select({
+        secretId: secretGrantTable.secretId,
+        agentId: secretGrantTable.agentId,
+      })
+      .from(secretGrantTable)
+      .where(grantMatch(principal, scopeId));
+    const ids = [...new Set(grants.map((grant) => grant.secretId))];
+    if (ids.length === 0) return [];
     const rows = await this.deps.database
-      .select({ secret: secretTable })
+      .select()
       .from(secretTable)
-      .innerJoin(
-        secretAgentTable,
-        and(
-          eq(secretAgentTable.secretId, secretTable.id),
-          eq(secretAgentTable.agentId, agentId),
-        ),
-      )
-      .innerJoin(
-        agentTable,
-        and(
-          eq(agentTable.id, agentId),
-          eq(agentTable.scopeId, secretTable.scopeId),
-        ),
-      )
+      .where(inArray(secretTable.id, ids))
       .orderBy(asc(secretTable.key));
-    return this.#withAgents(rows.map((row) => row.secret));
+    const details = await this.#withDetails(rows);
+    return details.map((secret) => ({
+      ...secret,
+      via: [
+        ...new Set(
+          grants
+            .filter((grant) => grant.secretId === secret.id)
+            .map((grant) =>
+              grant.agentId === null ? ("scope" as const) : ("agent" as const),
+            ),
+        ),
+      ],
+    }));
   }
 
-  async get(id: string): Promise<Result<SecretWithAgents, SecretError>> {
+  async authorize(
+    principal: SecretPrincipal,
+    secretId: string,
+  ): Promise<Result<void, { type: "NOT_GRANTED" }>> {
+    const allowed = await this.#granted(
+      this.deps.database,
+      principal,
+      secretId,
+    );
+    return allowed ? ok(undefined) : err({ type: "NOT_GRANTED" });
+  }
+
+  async get(id: string): Promise<Result<SecretDto, SecretError>> {
     const [row] = await this.deps.database
       .select()
       .from(secretTable)
       .where(eq(secretTable.id, id));
     if (row === undefined) return err({ type: "SECRET_NOT_FOUND" });
-    const [secret] = await this.#withAgents([row]);
+    const [secret] = await this.#withDetails([row]);
     return secret === undefined
       ? err({ type: "SECRET_NOT_FOUND" })
       : ok(secret);
   }
 
-  async find(
-    scopeId: string,
-    key: string,
-  ): Promise<Result<SecretWithAgents, SecretError>> {
+  async find(key: string): Promise<Result<SecretDto, SecretError>> {
     const [row] = await this.deps.database
       .select({ id: secretTable.id })
       .from(secretTable)
-      .where(and(eq(secretTable.scopeId, scopeId), eq(secretTable.key, key)));
+      .where(eq(secretTable.key, key));
     if (row === undefined) return err({ type: "SECRET_NOT_FOUND" });
     return this.get(row.id);
   }
 
   async create(input: {
-    scopeId: string;
     key: string;
     description: string;
-    agentIds: string[];
-    granter?: SecretGranter;
-  }): Promise<Result<SecretWithAgents, SecretError>> {
-    const { scopeId } = input;
-    if ((await this.deps.scopes.get(scopeId)).isErr()) {
-      return err({ type: "SCOPE_NOT_FOUND" });
-    }
+  }): Promise<Result<SecretDto, SecretError>> {
     const id = randomUUID();
     try {
-      const result = await this.deps.database.transaction(async (tx) => {
-        const agents = await this.#lockAgents(
-          tx,
-          input.agentIds,
-          input.granter,
-        );
-        const outside = this.#checkAgents(scopeId, input.agentIds, agents);
-        if (outside) return outside;
-        await tx.insert(secretTable).values({
-          id,
-          scopeId,
-          key: input.key,
-          description: input.description,
-        });
-        if (input.agentIds.length > 0) {
-          await tx
-            .insert(secretAgentTable)
-            .values(
-              input.agentIds.map((agentId) => ({
-                secretId: id,
-                agentId,
-                ...this.#source(input.granter, agents),
-              })),
-            )
-            .onConflictDoNothing();
-        }
-        return undefined;
+      await this.deps.database.insert(secretTable).values({
+        id,
+        key: input.key,
+        description: input.description,
       });
-      if (result) return err(result);
     } catch (error) {
-      if (uniqueViolation(error) === "secret_scope_key_index") {
+      if (uniqueViolation(error) === "secret_key_index") {
         return err({ type: "KEY_TAKEN" });
       }
       throw error;
@@ -174,118 +183,123 @@ export class SecretService {
     return this.get(id);
   }
 
-  async update(
-    id: string,
-    changes: {
-      description?: string | undefined;
-      grant?: string[] | undefined;
-      revoke?: string[] | undefined;
-    },
-    granter?: SecretGranter,
-  ): Promise<Result<SecretWithAgents, SecretError>> {
-    const existing = await this.get(id);
-    if (existing.isErr()) return existing;
-    const { description, grant = [], revoke = [] } = changes;
-    const result = await this.deps.database.transaction(async (tx) => {
-      const agents = await this.#lockAgents(tx, grant, granter);
-      const [locked] = await tx
-        .select()
-        .from(secretTable)
-        .where(eq(secretTable.id, id))
-        .for("update");
-      if (!locked) return { type: "SECRET_NOT_FOUND" } as const;
-      const outside = this.#checkAgents(locked.scopeId, grant, agents);
-      if (outside !== undefined) return outside;
-      await tx
-        .update(secretTable)
-        .set({
-          ...(description === undefined ? {} : { description }),
-          updatedAt: new Date(),
-        })
-        .where(eq(secretTable.id, id));
-      if (revoke.length > 0) {
-        await tx
-          .delete(secretAgentTable)
-          .where(
-            and(
-              eq(secretAgentTable.secretId, id),
-              inArray(secretAgentTable.agentId, revoke),
-            ),
-          );
-      }
-      if (grant.length > 0) {
-        await tx
-          .insert(secretAgentTable)
-          .values(
-            [...new Set(grant)].map((agentId) => ({
-              secretId: id,
-              agentId,
-              ...this.#source(granter, agents),
-            })),
-          )
-          .onConflictDoNothing();
-      }
-      return undefined;
-    });
-    return result === undefined ? this.get(id) : err(result);
-  }
-
   async declare(input: {
-    scopeId: string;
+    agent: ScopeActor & { kind: "agent" };
     key: string;
     description: string | undefined;
-    agentIds: string[];
-    granter?: SecretGranter;
-  }): Promise<Result<SecretWithAgents, SecretError>> {
-    const { scopeId } = input;
-    const existing = await this.find(scopeId, input.key);
-    if (existing.isErr()) {
-      const created = await this.create({
-        scopeId,
-        key: input.key,
-        description: input.description ?? "",
-        agentIds: input.agentIds,
-        ...(input.granter === undefined ? {} : { granter: input.granter }),
+  }): Promise<Result<SecretDto, SecretError>> {
+    const id = randomUUID();
+    try {
+      const result = await this.deps.database.transaction(async (tx) => {
+        const [existing] = await tx
+          .select()
+          .from(secretTable)
+          .where(eq(secretTable.key, input.key))
+          .for("update");
+        if (existing !== undefined) {
+          if (!(await declarerControls(tx, existing, input.agent.id)))
+            return err({ type: "KEY_TAKEN" } as const);
+          if (input.description !== undefined) {
+            await tx
+              .update(secretTable)
+              .set({ description: input.description, updatedAt: new Date() })
+              .where(eq(secretTable.id, existing.id));
+          }
+          return ok(existing.id);
+        }
+        await tx.insert(secretTable).values({
+          id,
+          key: input.key,
+          description: input.description ?? "",
+          declaredByAgentId: input.agent.id,
+        });
+        await tx.insert(secretGrantTable).values({
+          secretId: id,
+          agentId: input.agent.id,
+          grantedBy: input.agent,
+        });
+        await logGrant(tx, {
+          resourceKind: "secret",
+          resourceId: id,
+          resourceName: input.key,
+          recipient: {
+            kind: "agent",
+            id: input.agent.id,
+            name: input.agent.name,
+          },
+          change: "granted",
+          actor: input.agent,
+        });
+        return ok(id);
       });
-      if (created.isErr() && created.error.type === "KEY_TAKEN") {
-        return this.declare({ ...input, scopeId });
+      if (result.isErr()) return err(result.error);
+      return await this.get(result.value);
+    } catch (error) {
+      if (uniqueViolation(error) === "secret_key_index") {
+        return this.declare(input);
       }
-      return created;
+      throw error;
     }
-    return this.update(
-      existing.value.id,
-      {
-        description: input.description,
-        grant: input.agentIds,
-      },
-      input.granter,
-    );
+  }
+
+  async update(
+    id: string,
+    description: string,
+  ): Promise<Result<SecretDto, SecretError>> {
+    const updated = await this.deps.database
+      .update(secretTable)
+      .set({ description, updatedAt: new Date() })
+      .where(eq(secretTable.id, id))
+      .returning({ id: secretTable.id });
+    return updated.length === 0
+      ? err({ type: "SECRET_NOT_FOUND" })
+      : this.get(id);
   }
 
   async grant(
     secretId: string,
-    agentId: string,
-    granter?: SecretGranter,
-  ): Promise<Result<SecretWithAgents, SecretError>> {
-    const existing = await this.get(secretId);
-    if (existing.isErr()) return existing;
+    recipients: GrantRecipient[],
+    actor: ScopeActor,
+  ): Promise<Result<SecretDto, SecretError>> {
     const result = await this.deps.database.transaction(async (tx) => {
-      const agents = await this.#lockAgents(tx, [agentId], granter);
-      const [locked] = await tx
+      if (!(await mayGrant(tx, actor)))
+        return err({ type: "GRANT_FORBIDDEN" } as const);
+      const [secret] = await tx
         .select()
         .from(secretTable)
         .where(eq(secretTable.id, secretId))
         .for("update");
-      if (locked === undefined)
+      if (secret === undefined)
         return err({ type: "SECRET_NOT_FOUND" } as const);
-      const outside = this.#checkAgents(locked.scopeId, [agentId], agents);
-      if (outside !== undefined) return err(outside);
-      if (!this.#mayGrant(locked.scopeId, granter, agents))
-        return err({ type: "GRANT_FORBIDDEN" } as const);
-      await tx
-        .insert(secretAgentTable)
-        .values({ secretId, agentId, ...this.#source(granter, agents) })
-        .onConflictDoNothing();
+      const refs: GrantRecipientRef[] = [];
+      for (const recipient of unique(recipients)) {
+        const ref = await recipientRef(tx, recipient);
+        if (ref === undefined)
+          return err({ type: "RECIPIENT_NOT_FOUND" } as const);
+        refs.push(ref);
+      }
+      for (const ref of refs) {
+        const inserted = await tx
+          .insert(secretGrantTable)
+          .values({
+            secretId,
+            ...(ref.kind === "agent"
+              ? { agentId: ref.id }
+              : { scopeId: ref.id }),
+            grantedBy: actor,
+          })
+          .onConflictDoNothing()
+          .returning({ id: secretGrantTable.id });
+        if (inserted.length === 0) continue;
+        await logGrant(tx, {
+          resourceKind: "secret",
+          resourceId: secretId,
+          resourceName: secret.key,
+          recipient: ref,
+          change: "granted",
+          actor,
+        });
+      }
       return ok(undefined);
     });
     return result.isErr() ? err(result.error) : this.get(secretId);
@@ -293,138 +307,63 @@ export class SecretService {
 
   async revoke(
     secretId: string,
-    agentId: string,
-    granter?: SecretGranter,
-  ): Promise<Result<SecretWithAgents, SecretError>> {
-    const existing = await this.get(secretId);
-    if (existing.isErr()) return existing;
+    target: { grantId: string } | GrantRecipient,
+    actor: ScopeActor,
+  ): Promise<Result<SecretDto, SecretError>> {
     const result = await this.deps.database.transaction(async (tx) => {
-      const agents = await this.#lockAgents(tx, [agentId], granter);
-      const [locked] = await tx
+      if (!(await mayGrant(tx, actor)))
+        return err({ type: "GRANT_FORBIDDEN" } as const);
+      const [secret] = await tx
         .select()
         .from(secretTable)
         .where(eq(secretTable.id, secretId))
         .for("update");
-      if (locked === undefined)
+      if (secret === undefined)
         return err({ type: "SECRET_NOT_FOUND" } as const);
-      if (!this.#mayGrant(locked.scopeId, granter, agents))
-        return err({ type: "GRANT_FORBIDDEN" } as const);
-      await tx
-        .delete(secretAgentTable)
-        .where(
-          and(
-            eq(secretAgentTable.secretId, secretId),
-            eq(secretAgentTable.agentId, agentId),
-          ),
-        );
+      const match =
+        "grantId" in target
+          ? eq(secretGrantTable.id, target.grantId)
+          : target.kind === "agent"
+            ? eq(secretGrantTable.agentId, target.id)
+            : eq(secretGrantTable.scopeId, target.id);
+      const where = and(eq(secretGrantTable.secretId, secretId), match);
+      const [peek] = await tx
+        .select({
+          agentId: secretGrantTable.agentId,
+          scopeId: secretGrantTable.scopeId,
+        })
+        .from(secretGrantTable)
+        .where(where);
+      const ref = await lockGrantRecipient(tx, peek);
+      const [removed] = await tx
+        .delete(secretGrantTable)
+        .where(where)
+        .returning();
+      if (removed === undefined)
+        return err({ type: "GRANT_NOT_FOUND" } as const);
+      if (ref !== undefined) {
+        await logGrant(tx, {
+          resourceKind: "secret",
+          resourceId: secretId,
+          resourceName: secret.key,
+          recipient: ref,
+          change: "revoked",
+          actor,
+        });
+      }
       return ok(undefined);
     });
     return result.isErr() ? err(result.error) : this.get(secretId);
   }
 
-  async #lockAgents(
-    tx: Transaction,
-    targets: string[],
-    granter: SecretGranter | undefined,
-  ): Promise<ReadonlyMap<string, GrantAgent>> {
-    const ids = new Set(targets);
-    if (granter && "agentId" in granter) ids.add(granter.agentId);
-    if (ids.size === 0) return new Map();
-    const rows = await tx
-      .select({
-        id: agentTable.id,
-        scopeId: agentTable.scopeId,
-        managesScope: agentTable.managesScope,
-        name: agentTable.name,
-      })
-      .from(agentTable)
-      .where(inArray(agentTable.id, [...ids]))
-      .orderBy(asc(agentTable.id))
-      .for("share");
-    return new Map(rows.map((agent) => [agent.id, agent]));
-  }
-
-  #source(
-    granter: SecretGranter | undefined,
-    agents: ReadonlyMap<string, GrantAgent>,
-  ) {
-    if (granter === undefined) return {};
-    if ("userId" in granter)
-      return { grantedByUserId: granter.userId, grantedByName: granter.name };
-    const agent = agents.get(granter.agentId);
-    return {
-      grantedByAgentId: granter.agentId,
-      grantedByName: agent?.name ?? null,
-    };
-  }
-
-  #mayGrant(
-    scopeId: string,
-    granter: SecretGranter | undefined,
-    agents: ReadonlyMap<string, GrantAgent>,
-  ): boolean {
-    if (granter === undefined || "userId" in granter) return true;
-    const agent = agents.get(granter.agentId);
-    return agent !== undefined && managesLocal(agent, scopeId);
-  }
-
-  async move(
-    id: string,
-    scopeId: string,
-  ): Promise<Result<SecretWithAgents, SecretError>> {
-    const existing = await this.get(id);
-    if (existing.isErr()) return existing;
-    if ((await this.deps.scopes.get(scopeId)).isErr()) {
-      return err({ type: "SCOPE_NOT_FOUND" });
-    }
-    if (existing.value.scopeId === scopeId) return ok(existing.value);
-    try {
-      await this.deps.database.transaction(async (tx) => {
-        await tx
-          .update(secretTable)
-          .set({ scopeId, updatedAt: new Date() })
-          .where(eq(secretTable.id, id));
-        await tx
-          .delete(secretAgentTable)
-          .where(eq(secretAgentTable.secretId, id));
-        await tx
-          .delete(secretTriggerTable)
-          .where(eq(secretTriggerTable.secretId, id));
-      });
-    } catch (error) {
-      if (uniqueViolation(error) === "secret_scope_key_index") {
-        return err({ type: "KEY_TAKEN" });
-      }
-      throw error;
-    }
-    return this.get(id);
-  }
-
-  async pruneAgentGrants(
-    tx: Transaction,
-    agentId: string,
-    scopeId: string,
-  ): Promise<void> {
-    await tx
-      .delete(secretAgentTable)
-      .where(
-        and(
-          eq(secretAgentTable.agentId, agentId),
-          inArray(
-            secretAgentTable.secretId,
-            tx
-              .select({ id: secretTable.id })
-              .from(secretTable)
-              .where(ne(secretTable.scopeId, scopeId)),
-          ),
-        ),
-      );
+  async history(secretId: string, page = 0): Promise<GrantHistoryDto> {
+    return grantHistory(this.deps.database, "secret", secretId, page);
   }
 
   async setValue(
     id: string,
     value: string,
-  ): Promise<Result<SecretWithAgents, SecretError>> {
+  ): Promise<Result<SecretDto, SecretError>> {
     if (
       value.length < SECRET_VALUE_MIN_LENGTH ||
       value.length > SECRET_VALUE_MAX_LENGTH
@@ -445,9 +384,69 @@ export class SecretService {
     return this.get(id);
   }
 
-  async deleteValue(
-    id: string,
-  ): Promise<Result<SecretWithAgents, SecretError>> {
+  async writeSigningSecret(
+    tx: Transaction,
+    plan: {
+      id: string;
+      key: string;
+      value?: string | undefined;
+      create?: {
+        description: string;
+        declarer?: ScopeActor & { kind: "agent" };
+      };
+    },
+  ): Promise<void> {
+    if (plan.create !== undefined) {
+      const declarer = plan.create.declarer;
+      await tx.insert(secretTable).values({
+        id: plan.id,
+        key: plan.key,
+        description: plan.create.description,
+        declaredByAgentId: declarer?.id ?? null,
+      });
+      if (declarer !== undefined) {
+        await tx.insert(secretGrantTable).values({
+          secretId: plan.id,
+          agentId: declarer.id,
+          grantedBy: declarer,
+        });
+        await logGrant(tx, {
+          resourceKind: "secret",
+          resourceId: plan.id,
+          resourceName: plan.key,
+          recipient: { kind: "agent", id: declarer.id, name: declarer.name },
+          change: "granted",
+          actor: declarer,
+        });
+      }
+    }
+    if (plan.value === undefined) return;
+    this.redactor.add(plan.key, plan.value);
+    await tx
+      .update(secretTable)
+      .set({
+        value: this.deps.secretCipher.encrypt(plan.value, plan.id),
+        valueSetAt: new Date(),
+        updatedAt: new Date(),
+      })
+      .where(eq(secretTable.id, plan.id));
+  }
+
+  async setDeclaredValue(input: {
+    agent: ScopeActor & { kind: "agent" };
+    key: string;
+    value: string;
+    description: string | undefined;
+  }): Promise<Result<SecretDto, SecretError>> {
+    const declared = await this.declare(input);
+    if (declared.isErr())
+      return declared.error.type === "KEY_TAKEN"
+        ? err({ type: "NOT_DECLARER" })
+        : declared;
+    return this.setValue(declared.value.id, input.value);
+  }
+
+  async deleteValue(id: string): Promise<Result<SecretDto, SecretError>> {
     const existing = await this.get(id);
     if (existing.isErr()) return existing;
     await this.deps.database
@@ -457,14 +456,21 @@ export class SecretService {
     return this.get(id);
   }
 
-  async delete(id: string): Promise<Result<void, SecretError>> {
-    const deleted = await this.deps.database
-      .delete(secretTable)
-      .where(eq(secretTable.id, id))
-      .returning({ id: secretTable.id });
-    return deleted.length === 0
-      ? err({ type: "SECRET_NOT_FOUND" })
-      : ok(undefined);
+  async delete(
+    id: string,
+    actor: ScopeActor,
+  ): Promise<Result<void, SecretError>> {
+    return this.deps.database.transaction(async (tx) => {
+      const [secret] = await tx
+        .select({ id: secretTable.id, key: secretTable.key })
+        .from(secretTable)
+        .where(eq(secretTable.id, id))
+        .for("update");
+      if (secret === undefined) return err({ type: "SECRET_NOT_FOUND" });
+      await removeSecretGrants(tx, secret, actor);
+      await tx.delete(secretTable).where(eq(secretTable.id, id));
+      return ok(undefined);
+    });
   }
 
   async resolve(
@@ -481,36 +487,16 @@ export class SecretService {
     if (keys.length === 0) return ok({});
     return this.deps.database.transaction(
       async (tx) => {
-        const [agent] = await tx
-          .select({ scopeId: agentTable.scopeId })
-          .from(agentTable)
-          .where(eq(agentTable.id, agentId));
-        if (agent === undefined)
-          return err({
-            type: "SECRET_NOT_FOUND",
-            data: { key: keys[0] ?? "" },
-          } as const);
+        const principal = { kind: "agent", id: agentId } as const;
+        const scopeId = await this.#principalScope(tx, principal);
         const rows = await tx
-          .selectDistinctOn([secretTable.id], {
+          .select({
             id: secretTable.id,
             key: secretTable.key,
             value: secretTable.value,
-            grantedTo: secretAgentTable.agentId,
           })
           .from(secretTable)
-          .leftJoin(
-            secretAgentTable,
-            and(
-              eq(secretAgentTable.secretId, secretTable.id),
-              eq(secretAgentTable.agentId, agentId),
-            ),
-          )
-          .where(
-            and(
-              inArray(secretTable.key, keys),
-              eq(secretTable.scopeId, agent.scopeId),
-            ),
-          );
+          .where(inArray(secretTable.key, keys));
         const authorized: { id: string; key: string; ciphertext: string }[] =
           [];
         for (const key of keys) {
@@ -518,7 +504,10 @@ export class SecretService {
           if (row === undefined) {
             return err({ type: "SECRET_NOT_FOUND", data: { key } } as const);
           }
-          if (row.grantedTo === null) {
+          if (
+            scopeId === null ||
+            !(await this.#granted(tx, principal, row.id, scopeId))
+          ) {
             return err({ type: "NOT_GRANTED", data: { key } } as const);
           }
           if (row.value === null)
@@ -578,12 +567,13 @@ export class SecretService {
           .where(
             and(eq(triggerTable.id, triggerId), isNull(triggerTable.deletedAt)),
           );
-        if (!trigger) return { secrets: {}, signingSecret: undefined };
+        if (!trigger || trigger.scopeId === null)
+          return { secrets: {}, signingSecret: undefined };
+        const scopeId = trigger.scopeId;
         const rows = await tx
           .select({
             id: secretTable.id,
             key: secretTable.key,
-            scopeId: secretTable.scopeId,
             value: secretTable.value,
           })
           .from(secretTriggerTable)
@@ -592,20 +582,20 @@ export class SecretService {
             eq(secretTable.id, secretTriggerTable.secretId),
           )
           .where(eq(secretTriggerTable.triggerId, triggerId));
+        const principal = { kind: "scope", id: scopeId } as const;
         const values = new Map<string, string>();
+        let signingSecret: string | undefined;
         for (const row of rows) {
-          if (row.value === null || row.scopeId !== trigger.scopeId) continue;
+          if (row.value === null) continue;
+          const signing = row.key === trigger.signingKey;
+          const granted = await this.#granted(tx, principal, row.id, scopeId);
+          if (!signing && !granted) continue;
           const value = this.deps.secretCipher.decrypt(row.value, row.id);
           this.redactor.add(row.key, value);
-          values.set(row.key, value);
+          if (signing) signingSecret = value;
+          if (granted) values.set(row.key, value);
         }
-        return {
-          secrets: Object.fromEntries(values),
-          signingSecret:
-            trigger.signingKey === null
-              ? undefined
-              : values.get(trigger.signingKey),
-        };
+        return { secrets: Object.fromEntries(values), signingSecret };
       },
       { isolationLevel: "repeatable read", accessMode: "read only" },
     );
@@ -635,59 +625,144 @@ export class SecretService {
     }
   }
 
-  async #withAgents(rows: SecretRow[]): Promise<SecretWithAgents[]> {
+  async #principalScope(
+    tx: Pick<Transaction, "select">,
+    principal: SecretPrincipal,
+  ): Promise<string | null> {
+    if (principal.kind === "scope") return principal.id;
+    const [agent] = await tx
+      .select({
+        scopeId: agentTable.scopeId,
+        archivedAt: agentTable.archivedAt,
+      })
+      .from(agentTable)
+      .where(eq(agentTable.id, principal.id));
+    return agent === undefined || agent.archivedAt !== null
+      ? null
+      : agent.scopeId;
+  }
+
+  async #granted(
+    tx: Pick<Transaction, "select">,
+    principal: SecretPrincipal,
+    secretId: string,
+    knownScopeId?: string,
+  ): Promise<boolean> {
+    const scopeId = knownScopeId ?? (await this.#principalScope(tx, principal));
+    if (scopeId === null) return false;
+    const [row] = await tx
+      .select({ id: secretGrantTable.id })
+      .from(secretGrantTable)
+      .where(
+        and(
+          eq(secretGrantTable.secretId, secretId),
+          grantMatch(principal, scopeId),
+        ),
+      )
+      .limit(1);
+    return row !== undefined;
+  }
+
+  async #withDetails(rows: SecretRow[]): Promise<SecretDto[]> {
     const ids = rows.map((row) => row.id);
-    const grants =
-      ids.length === 0
+    if (ids.length === 0) return [];
+    const grants = await this.deps.database
+      .select({
+        grant: secretGrantTable,
+        agentName: agentTable.name,
+        scopeName: scopeTable.name,
+      })
+      .from(secretGrantTable)
+      .leftJoin(agentTable, eq(agentTable.id, secretGrantTable.agentId))
+      .leftJoin(scopeTable, eq(scopeTable.id, secretGrantTable.scopeId))
+      .where(inArray(secretGrantTable.secretId, ids))
+      .orderBy(asc(secretGrantTable.grantedAt), asc(secretGrantTable.id));
+    const scopeIds = [
+      ...new Set(
+        grants.flatMap(({ grant }) =>
+          grant.scopeId === null ? [] : [grant.scopeId],
+        ),
+      ),
+    ];
+    const members =
+      scopeIds.length === 0
         ? []
         : await this.deps.database
-            .select({
-              id: secretAgentTable.id,
-              grantedByAgentId: secretAgentTable.grantedByAgentId,
-              grantedByUserId: secretAgentTable.grantedByUserId,
-              grantedByName: secretAgentTable.grantedByName,
-              grantedAt: secretAgentTable.grantedAt,
-              secretId: secretAgentTable.secretId,
-              agentId: agentTable.id,
-              address: agentTable.address,
-            })
-            .from(secretAgentTable)
-            .innerJoin(agentTable, eq(agentTable.id, secretAgentTable.agentId))
-            .where(inArray(secretAgentTable.secretId, ids))
-            .orderBy(asc(agentTable.address));
-    const triggerGrants =
-      ids.length === 0
-        ? []
-        : await this.deps.database
-            .select({
-              secretId: secretTriggerTable.secretId,
-              name: triggerTable.name,
-            })
-            .from(secretTriggerTable)
-            .innerJoin(
-              triggerTable,
-              eq(triggerTable.id, secretTriggerTable.triggerId),
-            )
+            .select({ scopeId: agentTable.scopeId, total: count() })
+            .from(agentTable)
             .where(
               and(
-                inArray(secretTriggerTable.secretId, ids),
-                isNull(triggerTable.deletedAt),
+                inArray(agentTable.scopeId, scopeIds),
+                isNull(agentTable.archivedAt),
               ),
             )
-            .orderBy(asc(triggerTable.name));
+            .groupBy(agentTable.scopeId);
+    const declarerIds = [
+      ...new Set(
+        rows.flatMap((row) =>
+          row.declaredByAgentId === null ? [] : [row.declaredByAgentId],
+        ),
+      ),
+    ];
+    const declarers =
+      declarerIds.length === 0
+        ? []
+        : await this.deps.database
+            .select({ id: agentTable.id, name: agentTable.name })
+            .from(agentTable)
+            .where(inArray(agentTable.id, declarerIds));
+    const triggerGrants = await this.deps.database
+      .select({
+        secretId: secretTriggerTable.secretId,
+        name: triggerTable.name,
+      })
+      .from(secretTriggerTable)
+      .innerJoin(
+        triggerTable,
+        eq(triggerTable.id, secretTriggerTable.triggerId),
+      )
+      .where(
+        and(
+          inArray(secretTriggerTable.secretId, ids),
+          isNull(triggerTable.deletedAt),
+        ),
+      )
+      .orderBy(asc(triggerTable.name));
     return rows.map((row) => {
-      const own = grants.filter((grant) => grant.secretId === row.id);
+      const declarer = declarers.find(
+        (agent) => agent.id === row.declaredByAgentId,
+      );
       return {
         id: row.id,
-        scopeId: row.scopeId,
         key: row.key,
         description: row.description,
+        declaredBy:
+          declarer === undefined ? null : { kind: "agent", ...declarer },
         valueSetAt: row.valueSetAt,
-        agentIds: [...new Set(own.map((grant) => grant.agentId))],
-        grants: own.map(
-          ({ secretId: _secretId, address: _address, ...grant }) => grant,
-        ),
-        agentAddresses: [...new Set(own.map((grant) => grant.address))],
+        grants: grants
+          .filter(({ grant }) => grant.secretId === row.id)
+          .map(({ grant, agentName, scopeName }) => ({
+            id: grant.id,
+            recipient:
+              grant.agentId === null
+                ? {
+                    kind: "scope" as const,
+                    id: grant.scopeId ?? "",
+                    name: scopeName ?? "",
+                  }
+                : {
+                    kind: "agent" as const,
+                    id: grant.agentId,
+                    name: agentName ?? "",
+                  },
+            agentCount:
+              grant.scopeId === null
+                ? null
+                : (members.find((member) => member.scopeId === grant.scopeId)
+                    ?.total ?? 0),
+            grantedBy: grant.grantedBy,
+            grantedAt: grant.grantedAt,
+          })),
         triggerNames: triggerGrants
           .filter((grant) => grant.secretId === row.id)
           .map((grant) => grant.name),
@@ -695,37 +770,47 @@ export class SecretService {
       };
     });
   }
-
-  #checkAgents(
-    scopeId: string,
-    agentIds: string[],
-    agents: ReadonlyMap<string, GrantAgent>,
-  ): SecretError | undefined {
-    for (const id of new Set(agentIds)) {
-      const agent = agents.get(id);
-      if (!agent) return { type: "AGENT_NOT_FOUND" };
-      if (agent.scopeId !== scopeId) return { type: "AGENT_OUTSIDE_SCOPE" };
-    }
-    return undefined;
-  }
 }
 
-export function toSecretDto(secret: SecretWithAgents): SecretDto {
-  return {
-    id: secret.id,
-    scopeId: secret.scopeId,
-    key: secret.key,
-    description: secret.description,
-    valueSetAt: secret.valueSetAt,
-    agentIds: secret.agentIds,
-    grants: secret.grants,
-    triggerNames: secret.triggerNames,
-    createdAt: secret.createdAt,
-  };
+function grantMatch(principal: SecretPrincipal, scopeId: string): SQL {
+  const scopeGrant = eq(secretGrantTable.scopeId, scopeId);
+  return principal.kind === "agent"
+    ? (or(eq(secretGrantTable.agentId, principal.id), scopeGrant) as SQL)
+    : scopeGrant;
+}
+
+function unique(recipients: GrantRecipient[]): GrantRecipient[] {
+  const seen = new Set<string>();
+  return recipients.filter((recipient) => {
+    const key = `${recipient.kind}:${recipient.id}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
 }
 
 function uniqueViolation(error: unknown): string | undefined {
   const cause = (error as { cause?: unknown }).cause ?? error;
   const { code, constraint } = cause as { code?: string; constraint?: string };
   return code === "23505" ? constraint : undefined;
+}
+
+export async function declarerControls(
+  tx: Pick<Transaction, "select">,
+  secret: { id: string; declaredByAgentId: string | null },
+  agentId: string,
+): Promise<boolean> {
+  if (secret.declaredByAgentId !== agentId) return false;
+  const grants = await tx
+    .select({
+      agentId: secretGrantTable.agentId,
+      scopeId: secretGrantTable.scopeId,
+    })
+    .from(secretGrantTable)
+    .where(eq(secretGrantTable.secretId, secret.id));
+  return (
+    grants.length === 1 &&
+    grants[0]?.agentId === agentId &&
+    grants[0].scopeId === null
+  );
 }

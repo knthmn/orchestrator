@@ -40,7 +40,12 @@ export function ScopeResources({
     orpc.scopes.ownedObjects.queryOptions({ input: { scopeId: scope.id } }),
   );
   const ownSecrets =
-    secrets.data?.secrets.filter((item) => item.scopeId === scope.id) ?? [];
+    secrets.data?.secrets.filter((item) =>
+      item.grants.some(
+        (grant) =>
+          grant.recipient.kind === "scope" && grant.recipient.id === scope.id,
+      ),
+    ) ?? [];
   const ownSkillCount =
     skills.data?.skills.filter((item) => item.scope.id === scope.id).length ??
     0;
@@ -53,7 +58,12 @@ export function ScopeResources({
   const paused = ownTriggers.filter((item) => item.paused).length;
   const failing = ownTriggers.filter((item) => item.failing).length;
   const used = (integrations.data?.integrations ?? [])
-    .filter((item) => item.agent === null && item.scopeId === scope.id)
+    .filter((item) =>
+      item.grants.some(
+        (grant) =>
+          grant.recipient.kind === "scope" && grant.recipient.id === scope.id,
+      ),
+    )
     .toSorted((a, b) => a.kindName.localeCompare(b.kindName));
   const missingCredentials = used.filter(
     (item) =>

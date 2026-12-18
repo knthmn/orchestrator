@@ -15,7 +15,6 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Field, FieldLabel } from "@/components/ui/field";
-import { ScopePicker } from "@/components/ui/scope-picker";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@/components/ui/tabs";
 import { GOOGLE_IDENTITY_SCOPES } from "@/definitions/google/google";
@@ -27,9 +26,7 @@ import {
   type IntegrationUpdateInput,
 } from "@/definitions/integration.defn";
 import type { OAuthProvider } from "@/definitions/oauth.defn";
-import type { ScopeDto } from "@/definitions/scope.defn";
 import { client, orpc } from "@/lib/orpc";
-import { sortedScopes } from "@/lib/scopes";
 
 import { useStartLink } from "./AccountConnection";
 import {
@@ -52,24 +49,17 @@ const GOOGLE_SERVICE = "oauth:google";
 
 export function IntegrationDialog({
   integration,
-  defaultScopeId,
   kinds,
-  scopes,
   onSaved,
   onClose,
 }: {
   integration?: IntegrationDto | undefined;
-  defaultScopeId?: string | undefined;
   kinds: IntegrationKindDto[];
-  scopes: ScopeDto[];
   onSaved: (name: string) => void;
   onClose: () => void;
 }) {
   const { t } = useLingui();
   const queryClient = useQueryClient();
-  const [scopeId, setScopeId] = useState(
-    integration?.scopeId ?? defaultScopeId ?? sortedScopes(scopes)[0]?.id ?? "",
-  );
   const [kindName, setKindName] = useState(
     integration?.kind ?? kinds[0]?.kind ?? "",
   );
@@ -109,7 +99,7 @@ export function IntegrationDialog({
         : "token",
   );
   const form = useRef<HTMLFormElement>(null);
-  const ids = { scope: useId(), kind: useId(), mode: useId(), app: useId() };
+  const ids = { kind: useId(), mode: useId(), app: useId() };
   const [noKind, setNoKind] = useState(false);
   const kind = kinds.find((item) => item.kind === kindName);
   const configFields = integration?.configFields ?? kind?.configFields ?? [];
@@ -124,14 +114,9 @@ export function IntegrationDialog({
     (linking || kindName === ""
       ? ""
       : freeConnectionName(
-          (connections.data?.integrations ?? [])
-            .filter(
-              (item) => item.scopeId === scopeId && item.kind === kindName,
-            )
-            .map((item) => item.name),
+          (connections.data?.integrations ?? []).map((item) => item.name),
           serviceName,
         ));
-  const scopeName = scopes.find((item) => item.id === scopeId)?.name ?? "";
   const readCredentials = () => {
     if (form.current === null) throw new Error("Form closed");
     return credentialsFromForm(form.current);
@@ -246,7 +231,6 @@ export function IntegrationDialog({
       link.mutate(
         {
           appId: selectedApp.id,
-          scopeId,
           ...(name.trim() === "" ? {} : { name: name.trim() }),
         },
         showNameError,
@@ -256,8 +240,6 @@ export function IntegrationDialog({
     if (integration === undefined) {
       create.mutate(
         {
-          commandGrants: [],
-          scopeId,
           kind: kindName,
           name: name.trim(),
           authMode: mode,
@@ -368,11 +350,7 @@ export function IntegrationDialog({
               : t`Agents choose a connection by its name or ID.`
         }
         error={
-          nameTaken
-            ? linking
-              ? t`${scopeName} already has an account connection with this name.`
-              : t`${scopeName} already has a ${serviceName} connection with this name.`
-            : undefined
+          nameTaken ? t`Another connection already has this name.` : undefined
         }
         ref={nameInput}
         value={name}
@@ -381,23 +359,6 @@ export function IntegrationDialog({
           save.reset();
         }}
       />
-      {integration === undefined ? (
-        <Field className="gap-1.5">
-          <FieldLabel htmlFor={ids.scope}>
-            <Trans>Owner scope</Trans>
-          </FieldLabel>
-          <ScopePicker
-            label={t`Owner scope`}
-            id={ids.scope}
-            value={scopeId}
-            scopes={scopes}
-            onValueChange={(value) => {
-              setScopeId(value);
-              save.reset();
-            }}
-          />
-        </Field>
-      ) : null}
       {kindName === "github" && (
         <Field className="gap-1.5">
           <FieldLabel htmlFor={ids.mode}>
@@ -421,16 +382,13 @@ export function IntegrationDialog({
           />
         </Field>
       )}
-      {kindName === "github" && integration === undefined && (
+      {integration === undefined && !linking ? (
         <p className="text-sm text-muted-foreground">
-          <Trans>Native tools do not grant gh or Git command access.</Trans>
+          <Trans>
+            Nobody can use the connection until you add access on its page.
+          </Trans>
         </p>
-      )}
-      {kindName === "gitlab" && integration === undefined && (
-        <p className="text-sm text-muted-foreground">
-          <Trans>Native tools do not grant glab or Git command access.</Trans>
-        </p>
-      )}
+      ) : null}
       {kindName === "github" &&
         integration &&
         mode !== integration.authMode && (
@@ -442,7 +400,7 @@ export function IntegrationDialog({
         <p className="text-sm text-muted-foreground">
           <Trans>
             You sign in at the provider in this tab and own the connection.
-            Command access needs a separate grant.
+            Nobody can use it until you add access on its page.
           </Trans>
         </p>
       ) : (

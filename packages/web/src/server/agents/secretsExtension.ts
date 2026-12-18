@@ -12,33 +12,35 @@ import {
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { Type } from "typebox";
 
+import type { GrantRecipient } from "@/definitions/grant.defn";
 import {
   SECRET_DESCRIPTION_MAX_LENGTH,
   SECRET_KEY_PATTERN,
   SECRET_VALUE_MAX_LENGTH,
   SECRET_VALUE_MIN_LENGTH,
+  type SecretDto,
 } from "@/definitions/secret.defn";
-import { scopeSlugs } from "@/lib/scopes";
 import type { Cradle } from "@/server/cradle";
 import type { AgentRow, AgentService } from "@/server/services/AgentService";
 import { MachineDoc } from "@/server/services/AgentSessionService";
-import { managesLocal } from "@/server/services/scopeAuthority";
+import { administers } from "@/server/services/scopeAuthority";
 import type { ScopeService } from "@/server/services/ScopeService";
 import type {
   SecretError,
   SecretResolveError,
   SecretService,
-  SecretWithAgents,
+  UsableSecret,
 } from "@/server/services/SecretService";
 
+import { describeAllConnections } from "./connectionsExtension";
 import { sessionAgent } from "./sessionAgent";
 import { failure, text } from "./toolResults";
 
-type Deps = Pick<Cradle, "agents" | "secrets" | "scopes">;
+type Deps = Pick<Cradle, "agents" | "integrations" | "secrets" | "scopes">;
 
 type SecretsExtensions = {
   secrets: Extension;
-  secretsManage: Extension;
+  secretsAdminister: Extension;
 };
 
 const BINDINGS_MAX = 20;
@@ -74,92 +76,93 @@ export function createSecretsExtensions(
 
   const notDesk = failure("This session is not an agent's desk.");
 
+  const actorOf = (agent: AgentRow) => ({
+    kind: "agent" as const,
+    id: agent.id,
+    name: agent.name,
+    address: agent.address,
+  });
+
   const listOwn = defineTool({
     name: "list_secrets",
     description:
-      "List the secrets granted to you: key, description and whether the user has entered a value. Never returns values.",
+      "List the raw secrets you can use: key, description, whether the user has entered a value, and whether the grant names you or your scope. Never returns values.",
     parameters: Type.Object({}),
     replay: "safe",
     execute: async (_args, api, context) => {
       const agentId = await owner(api, context);
       if (agentId === undefined) return notDesk;
-      const [granted, all] = await Promise.all([
-        secrets().listForAgent(agentId),
-        scopes().list(),
-      ]);
-      const slugs = scopeSlugs(all);
+      const granted = await secrets().usable({ kind: "agent", id: agentId });
       return text(
         granted.length === 0
-          ? "No secrets are granted to you."
-          : granted.map((secret) => describe(secret, slugs)).join("\n\n"),
+          ? "No secrets are granted to you or your scope."
+          : granted.map((secret) => describeUsable(secret)).join("\n\n"),
       );
     },
   });
 
   const listAll = defineTool({
-    name: "list_all_secrets",
+    name: "list_all_grants",
     description:
-      "List the secrets of your scope: key, description, whether the user has entered a value, and the agents they are granted to. Never returns values.",
+      "List every integration connection and raw secret with its grants: each scope or agent it is granted to, the connection level, by whom and when. Never returns secret values or credentials.",
     parameters: Type.Object({}),
     replay: "safe",
     execute: async (_args, api, context) => {
-      const agent = await caller(api, context);
-      if (agent === undefined) return notDesk;
-      const [all, scopeRows] = await Promise.all([
-        secrets().list(),
-        scopes().list(),
-      ]);
-      const slugs = scopeSlugs(scopeRows);
-      const shown = all.filter((secret) => secret.scopeId === agent.scopeId);
+      const agent = await administrator(api, context);
+      if (!("administrator" in agent)) return agent;
+      const all = await secrets().list();
       return text(
-        shown.length === 0
-          ? "No secrets are declared in your scope."
-          : shown
-              .map((secret) => describe(secret, slugs, { withAgents: true }))
-              .join("\n\n"),
+        [
+          "Connections:",
+          await describeAllConnections(deps),
+          "Raw secrets:",
+          all.length === 0
+            ? "No raw secrets exist yet."
+            : all.map((secret) => describe(secret)).join("\n\n"),
+        ].join("\n\n"),
       );
     },
   });
 
-  const manager = async (
+  const administrator = async (
     read: Pick<ToolExecutionApi, "snapshot">,
     context: Context,
   ): Promise<AgentRow | ToolExecutionResult> => {
     const agent = await caller(read, context);
     if (agent === undefined) return notDesk;
-    if (!managesLocal(agent, agent.scopeId))
+    if (!administers(agent))
       return failure(
-        "You do not manage your scope, so you cannot declare, grant or revoke secrets.",
+        "Only administrators and people grant secrets. Ask the user to grant it in Settings > Raw secrets.",
       );
     return agent;
   };
 
-  const agentIds = async (
-    caller: AgentRow,
-    refs: readonly string[],
-  ): Promise<string[] | ToolExecutionResult> => {
-    const ids: string[] = [];
-    for (const ref of refs) {
-      const agent = await agents().resolve(ref);
-      if (agent.isErr()) {
-        return failure(
-          `No agent has the address ${ref}. Use list_agents to find the agent.`,
-        );
-      }
-      if (agent.value.scopeId !== caller.scopeId) {
-        return failure(
-          `The agent ${ref} is not in your scope. Grant secrets only to agents of your scope.`,
-        );
-      }
-      ids.push(agent.value.id);
+  const recipient = async (args: {
+    agent?: string | undefined;
+    scope?: string | undefined;
+  }): Promise<GrantRecipient | ToolExecutionResult> => {
+    if ((args.agent === undefined) === (args.scope === undefined))
+      return failure("Give exactly one of agent or scope.");
+    if (args.agent !== undefined) {
+      const agent = await agents().resolve(args.agent);
+      return agent.isOk()
+        ? { kind: "agent", id: agent.value.id }
+        : failure(
+            `No agent has the address ${args.agent}. Use list_agents to find the agent.`,
+          );
     }
-    return ids;
+    const scope = await scopes().getBySlug(args.scope ?? "");
+    return scope.isOk()
+      ? { kind: "scope", id: scope.value.id }
+      : failure(
+          `No scope has the slug ${args.scope}. Use list_scopes to see the slugs.`,
+        );
   };
 
   const declare = defineTool({
     name: "declare_secret",
     description:
-      "Declare a secret in your scope, or change the description of an existing one, and grant it to agents of your scope. The user enters the value in Settings > Raw secrets. Never returns values.",
+      "Declare a new raw secret, or change the description of one you declared. It is granted to you only; the user enters the value in Settings > Raw secrets, or you set it with set_secret_value. Never returns values.",
     parameters: Type.Object({
       key: keyParameter,
       description: Type.Optional(
@@ -169,31 +172,20 @@ export function createSecretsExtensions(
             "What the secret is for, shown to the user in Settings, such as GitHub token for the web repositories. Omit to keep the current description.",
         }),
       ),
-      agents: Type.Optional(
-        Type.Array(Type.String(), {
-          maxItems: 50,
-          description:
-            "Addresses of the agents to grant the secret to, in addition to its current grants. Default: you.",
-        }),
-      ),
     }),
     replay: "safe",
     execute: async (args, api, context) => {
-      const agent = await manager(api, context);
-      if (!("managesScope" in agent)) return agent;
-      const ids = await agentIds(agent, args.agents ?? [agent.id]);
-      if (!Array.isArray(ids)) return ids;
+      const agent = await caller(api, context);
+      if (agent === undefined) return notDesk;
       const declared = await secrets().declare({
-        scopeId: agent.scopeId,
+        agent: actorOf(agent),
         key: args.key,
         description: args.description?.trim(),
-        agentIds: ids,
-        granter: { agentId: agent.id },
       });
       if (declared.isErr()) return secretFailure(declared.error);
       const secret = declared.value;
       return text(
-        `${secret.valueSetAt === null ? `Declared ${secret.key}. Ask the user to enter its value in Settings > Raw secrets.` : `Updated ${secret.key}.`}\n\n${describe(secret, scopeSlugs(await scopes().list()), { withAgents: true })}`,
+        `${secret.valueSetAt === null ? `Declared ${secret.key}. Ask the user to enter its value in Settings > Raw secrets, or set it with set_secret_value.` : `Updated ${secret.key}.`}\n\n${describe(secret)}`,
       );
     },
   });
@@ -203,45 +195,35 @@ export function createSecretsExtensions(
       name,
       description:
         name === "grant_secret"
-          ? "Grant a secret of your scope to an agent of your scope, so its commands can use it."
-          : "Revoke a secret of your scope from an agent, including grants made by others. Its next command can no longer use it.",
+          ? "Grant a raw secret to an agent or a whole scope, so their commands can use it. A scope grant covers agents that join later. Grant only on a person's request."
+          : "Revoke a raw secret from an agent or a scope. Their next command can no longer use it; it cannot recall copies.",
       parameters: Type.Object({
         key: keyParameter,
-        agent: Type.String({
-          description: "The agent's address, for example #9a058e",
-        }),
+        agent: Type.Optional(
+          Type.String({
+            description: "The agent's address, for example #9a058e.",
+          }),
+        ),
+        scope: Type.Optional(
+          Type.String({
+            description: "The scope's slug, for example web-app.",
+          }),
+        ),
       }),
       replay: "safe",
       execute: async (args, api, context) => {
-        const agent = await manager(api, context);
-        if (!("managesScope" in agent)) return agent;
-        const target = await agents().resolve(args.agent);
-        if (target.isErr()) {
-          return failure(
-            `No agent has the address ${args.agent}. Use list_agents to find the agent.`,
-          );
-        }
-        if (target.value.scopeId !== agent.scopeId) {
-          return failure(
-            `The agent ${args.agent} is not in your scope. Grant secrets only to agents of your scope.`,
-          );
-        }
-        const secret = await secrets().find(agent.scopeId, args.key);
+        const agent = await administrator(api, context);
+        if (!("administrator" in agent)) return agent;
+        const target = await recipient(args);
+        if (!isRecipient(target)) return target;
+        const secret = await secrets().find(args.key);
         if (secret.isErr()) return secretFailure(secret.error);
         const changed =
           name === "grant_secret"
-            ? await secrets().grant(secret.value.id, target.value.id, {
-                agentId: agent.id,
-              })
-            : await secrets().revoke(secret.value.id, target.value.id, {
-                agentId: agent.id,
-              });
+            ? await secrets().grant(secret.value.id, [target], actorOf(agent))
+            : await secrets().revoke(secret.value.id, target, actorOf(agent));
         return changed.isOk()
-          ? text(
-              describe(changed.value, scopeSlugs(await scopes().list()), {
-                withAgents: true,
-              }),
-            )
+          ? text(describe(changed.value))
           : secretFailure(changed.error);
       },
     });
@@ -250,8 +232,8 @@ export function createSecretsExtensions(
     [
       "Raw secrets are values that the user enters in Settings > Raw secrets. The secret tools do not reveal their values.",
       'To give a bash command secrets, map environment variable names to secret keys in its secrets parameter, for example {"REGISTRY_TOKEN": "registry-publish"}. Only that command gets the values.',
-      "Use list_secrets to see the raw secrets granted to you. Connection credentials are separate: use native integration tools or the authorized command tool for that connection.",
-      "Your commands use the secret with the requested key of your own scope, once it is granted to you.",
+      "Use list_secrets to see the raw secrets you can use: those granted to you or to your scope. Connection credentials are separate: use native integration tools or the authorized command tool for that connection.",
+      "A person or an administrator grants secrets. A secret you declare with declare_secret is granted to you only.",
       "Never print, echo or write values to files that you later read. Output that contains a value shows [secret KEY] instead.",
       "When a secret has no value, ask the user to enter it in Settings > Raw secrets and to tell you when it is done. Never ask for a value in chat.",
       "When a service gives you a token or signing secret, store it with set_secret_value instead of keeping it in the conversation.",
@@ -259,9 +241,9 @@ export function createSecretsExtensions(
   );
 
   const manageUsage = section(
-    "secrets-manage",
+    "secrets-administer",
     () =>
-      "As an agent that manages your scope, you manage its secrets: list them with list_all_secrets, declare them with declare_secret, and grant or revoke them for agents of your scope with grant_secret and revoke_secret. Grant a secret only to the agents that need it.",
+      "As an administrator, you can see every connection and raw secret and its grants with list_all_grants, and grant or revoke them for agents or whole scopes with grant_secret and revoke_secret. Grant only when a person asks, and only to the agents or scopes that need the secret.",
   );
 
   const bashWrap = (tool: ToolRegistration): ToolRegistration => {
@@ -315,7 +297,7 @@ export function createSecretsExtensions(
   const setValue = defineTool({
     name: "set_secret_value",
     description:
-      "Set the value of a secret of your scope, and create the secret in your scope if it does not exist there. Use it to store a token or signing secret that a service gave you. The value is never shown again.",
+      "Set the value of a raw secret you declared, and declare it, granted to you only, if no secret has that key. Use it to store a token or signing secret that a service gave you. The value is never shown again.",
     parameters: Type.Object({
       key: keyParameter,
       value: Type.String({
@@ -330,14 +312,12 @@ export function createSecretsExtensions(
     execute: async (args, api, context) => {
       const agent = await caller(api, context);
       if (agent === undefined) return notDesk;
-      const declared = await secrets().declare({
-        scopeId: agent.scopeId,
+      const set = await secrets().setDeclaredValue({
+        agent: actorOf(agent),
         key: args.key,
+        value: args.value,
         description: args.description?.trim(),
-        agentIds: [],
       });
-      if (declared.isErr()) return secretFailure(declared.error);
-      const set = await secrets().setValue(declared.value.id, args.value);
       return set.isOk()
         ? text(`Set the value of ${args.key}.`)
         : secretFailure(set.error);
@@ -351,7 +331,10 @@ export function createSecretsExtensions(
     ...new Set([
       ...wrappedToolNames,
       "list_secrets",
-      "list_all_secrets",
+      "list_all_grants",
+      "list_connections",
+      "grant_connection",
+      "revoke_connection",
       "declare_secret",
       "grant_secret",
       "revoke_secret",
@@ -363,7 +346,7 @@ export function createSecretsExtensions(
     secrets: defineExtension({
       name: "secrets",
       sections: [usage],
-      tools: [listOwn, setValue],
+      tools: [listOwn, declare, setValue],
       wraps: [
         wrapTool({ name: "bash" } as ToolRegistration, bashWrap),
         ...names.map((name) =>
@@ -371,12 +354,11 @@ export function createSecretsExtensions(
         ),
       ],
     }),
-    secretsManage: defineExtension({
-      name: "secrets-manage",
+    secretsAdminister: defineExtension({
+      name: "secrets-administer",
       sections: [manageUsage],
       tools: [
         listAll,
-        declare,
         changeGrant("grant_secret"),
         changeGrant("revoke_secret"),
       ],
@@ -407,28 +389,47 @@ function withEnv(
   });
 }
 
-function describe(
-  secret: SecretWithAgents,
-  slugs: Map<string, string>,
-  options: { withAgents?: boolean; note?: string | undefined } = {},
-): string {
+function isRecipient(
+  value: GrantRecipient | ToolExecutionResult,
+): value is GrantRecipient {
+  return "kind" in value && (value.kind === "agent" || value.kind === "scope");
+}
+
+function recipientText(grant: SecretDto["grants"][number]): string {
+  return grant.recipient.kind === "agent"
+    ? `agent ${grant.recipient.name}`
+    : `scope ${grant.recipient.name}`;
+}
+
+function describe(secret: SecretDto): string {
   return [
     `Key: ${secret.key}`,
-    `Scope: ${slugs.get(secret.scopeId) ?? "unknown"}`,
     ...(secret.description === ""
       ? []
       : [`Description: ${secret.description}`]),
     `Value: ${secret.valueSetAt === null ? "not entered yet" : "entered"}`,
-    ...(options.withAgents === true
-      ? [
-          `Granted to: ${secret.agentAddresses.length === 0 ? "no agent" : secret.agentAddresses.map((address) => `#${address}`).join(", ")}`,
-        ]
-      : []),
-    ...secret.grants.map(
-      (grant) =>
-        `Grant to ${secret.agentAddresses[secret.agentIds.indexOf(grant.agentId)] ?? grant.agentId}: ${grant.grantedByName === null ? "made before grants were recorded" : `by ${grant.grantedByName}${grant.grantedByAgentId === null ? " (person)" : " (agent)"}`}${grant.grantedAt === null ? "" : ` on ${grant.grantedAt.toISOString()}`}`,
-    ),
-    ...(options.note === undefined ? [] : [options.note]),
+    ...(secret.declaredBy === null
+      ? []
+      : [`Declared by: ${secret.declaredBy.name}`]),
+    secret.grants.length === 0
+      ? "Granted to: nobody"
+      : `Granted to:\n${secret.grants
+          .map(
+            (grant) =>
+              `- ${recipientText(grant)}, by ${grant.grantedBy?.name ?? "unknown"} on ${grant.grantedAt.toISOString()}`,
+          )
+          .join("\n")}`,
+  ].join("\n");
+}
+
+function describeUsable(secret: UsableSecret): string {
+  return [
+    `Key: ${secret.key}`,
+    ...(secret.description === ""
+      ? []
+      : [`Description: ${secret.description}`]),
+    `Value: ${secret.valueSetAt === null ? "not entered yet" : "entered"}`,
+    `Granted to: ${secret.via.map((via) => (via === "agent" ? "you" : "your scope")).join(" and ")}`,
   ].join("\n");
 }
 
@@ -437,9 +438,9 @@ function resolveText(error: SecretResolveError): string {
     case "INVALID_ENV_NAME":
       return `${error.data.name} is not a valid environment variable name.`;
     case "SECRET_NOT_FOUND":
-      return `No secret with the key ${error.data.key} belongs to your scope. Use list_secrets to see your secrets.`;
+      return `No secret has the key ${error.data.key}. Use list_secrets to see your secrets.`;
     case "NOT_GRANTED":
-      return `The secret ${error.data.key} is not granted to you. Ask an agent that manages your scope, or the user, to grant it.`;
+      return `The secret ${error.data.key} is not granted to you or your scope. Ask the user to grant it.`;
     case "NO_VALUE":
       return `The secret ${error.data.key} has no value yet. Ask the user to enter it in Settings > Raw secrets and to tell you when it is done.`;
   }
@@ -448,25 +449,18 @@ function resolveText(error: SecretResolveError): string {
 function secretFailure(error: SecretError): ToolExecutionResult {
   switch (error.type) {
     case "GRANT_FORBIDDEN":
-      return failure(
-        "You may grant or revoke only the secrets of the scope you manage.",
-      );
+      return failure("Only administrators and people grant or revoke secrets.");
     case "SECRET_NOT_FOUND":
-      return failure(
-        "No secret has that key in that scope. Use list_all_secrets to see the keys.",
-      );
+      return failure("No secret has that key. Use list_secrets to see yours.");
+    case "GRANT_NOT_FOUND":
+      return failure("The secret is not granted to that agent or scope.");
     case "KEY_TAKEN":
-      return failure("Another secret of the scope already has that key.");
-    case "AGENT_NOT_FOUND":
+    case "NOT_DECLARER":
       return failure(
-        "No agent has that address. Use list_agents to find the agent.",
+        "Another secret already has that key, and you did not declare it. Choose another key, or ask the user to set the value.",
       );
-    case "AGENT_OUTSIDE_SCOPE":
-      return failure("A secret can be granted only to agents of its scope.");
-    case "SCOPE_NOT_FOUND":
-      return failure(
-        "No scope has that slug. Use list_scopes to see the slugs.",
-      );
+    case "RECIPIENT_NOT_FOUND":
+      return failure("No agent or scope matches.");
     case "INVALID_VALUE":
       return failure("The value is not valid.");
   }

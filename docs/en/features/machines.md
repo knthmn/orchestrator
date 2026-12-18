@@ -62,7 +62,7 @@ Files anywhere in the VM, including `/tmp` and `/root`, survive stops and restar
 - **Also delete /work**, off by default, deletes the work folder too. Without it, `/work` stays unchanged.
 - Chat history and attachments stay, since they live outside the machine folder. Archived agents can be reset and stay archived. Resetting an archived agent with `/work` frees its disk space; if it is revived later, it starts with an empty `/work`.
 - Reset is refused while the agent or one of its subagents works, a tool call runs, the machine is starting or another reset runs. Try again when the agent is idle.
-- An agent that manages its scope resets machines of agents in its scope and below with `reset_machine` (`delete_work` for `/work`). It cannot reset its own machine.
+- An agent that manages its scope resets machines of agents in its scope with `reset_machine` (`delete_work` for `/work`). It cannot reset its own machine.
 - Nothing is reset or deleted automatically. Archiving keeps the machine folder.
 
 ## Behavior

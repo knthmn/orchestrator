@@ -178,7 +178,7 @@ function LogLine({ entry }: { entry: TriggerLogEntry }) {
       return (
         <Trans>
           Dropped the event on {objectRef}: no agent owns it and the integration
-          has no fallback agent.
+          has no event agent.
         </Trans>
       );
     }

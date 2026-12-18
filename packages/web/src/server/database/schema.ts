@@ -22,13 +22,13 @@ import {
   durableSubmissionTable,
   durableTaskTable,
 } from "./durable.schema";
+import { grantEventTable } from "./grant.schema";
 import {
   externalIdentityTable,
   gmailDeliveredTable,
   gmailWatchTable,
   integrationConfigChangeTable,
-  integrationCommandGrantTable,
-  integrationReachChangeTable,
+  integrationGrantTable,
   integrationObjectTable,
   integrationTable,
   oauthAccountTable,
@@ -55,7 +55,7 @@ import { organizationTable } from "./organization.schema";
 import { scopeTable } from "./scope.schema";
 import { scopeEventTable } from "./scopeEvent.schema";
 import {
-  secretAgentTable,
+  secretGrantTable,
   secretTable,
   secretTriggerTable,
 } from "./secret.schema";
@@ -101,7 +101,8 @@ export const schema = {
   attachment: attachmentTable,
   deskMessageAttachment: deskMessageAttachmentTable,
   secret: secretTable,
-  secretAgent: secretAgentTable,
+  secretGrant: secretGrantTable,
+  grantEvent: grantEventTable,
   secretTrigger: secretTriggerTable,
   trigger: triggerTable,
   triggerTarget: triggerTargetTable,
@@ -109,8 +110,7 @@ export const schema = {
   skill: skillTable,
   skillEnablement: skillEnablementTable,
   integration: integrationTable,
-  integrationCommandGrant: integrationCommandGrantTable,
-  integrationReachChange: integrationReachChangeTable,
+  integrationGrant: integrationGrantTable,
   integrationConfigChange: integrationConfigChangeTable,
   integrationObject: integrationObjectTable,
   externalIdentity: externalIdentityTable,

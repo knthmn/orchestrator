@@ -74,7 +74,7 @@ export function InboundMail({
       </Button>
     ) : undefined;
   const agent = agents.data?.agents.find(
-    (row) => row.id === integration.fallbackAgent?.id,
+    (row) => row.id === integration.eventAgent?.id,
   );
   const agentName = agent?.name ?? "";
   const wakes =

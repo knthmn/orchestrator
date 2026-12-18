@@ -15,7 +15,6 @@ import type {
   IntegrationDto,
   IntegrationKindDto,
 } from "@/definitions/integration.defn";
-import type { ScopeDto } from "@/definitions/scope.defn";
 import { orpc } from "@/lib/orpc";
 
 const fake = vi.hoisted(() => ({
@@ -63,21 +62,8 @@ beforeEach(() => {
     ...Object.values(fake.client.oauth),
   ])
     mock.mockReset();
+  fake.client.integrations.list.mockResolvedValue({ integrations: [] });
 });
-
-const ROOT_ID = "00000000-0000-4000-8000-000000000001";
-const TEAM_ID = "00000000-0000-4000-8000-000000000002";
-
-const scopes: ScopeDto[] = [
-  { id: ROOT_ID, slug: "general", name: "General" },
-  { id: TEAM_ID, slug: "team", name: "Team" },
-].map((scope) => ({
-  ...scope,
-  color: "gray",
-  instructions: "",
-  trustPolicy: "",
-  createdAt: new Date(),
-}));
 
 const kinds: IntegrationKindDto[] = [
   {
@@ -131,8 +117,6 @@ describe("IntegrationDialog", () => {
             configFields: [],
           },
         ]}
-        scopes={scopes}
-        defaultScopeId={TEAM_ID}
         onSaved={vi.fn()}
         onClose={vi.fn()}
       />,
@@ -158,7 +142,7 @@ describe("IntegrationDialog", () => {
     ).toBeVisible();
   });
 
-  it("links an OAuth account by starting sign-in with the chosen app and scope", async () => {
+  it("links an OAuth account by starting sign-in with the chosen app", async () => {
     const user = userEvent.setup();
     const assign = vi.fn();
     vi.stubGlobal("location", { href: window.location.href, assign });
@@ -188,8 +172,6 @@ describe("IntegrationDialog", () => {
             configFields: [],
           },
         ]}
-        scopes={scopes}
-        defaultScopeId={TEAM_ID}
         onSaved={vi.fn()}
         onClose={vi.fn()}
       />,
@@ -215,73 +197,56 @@ describe("IntegrationDialog", () => {
     });
     expect(fake.client.oauth.startLink.mock.calls[0]?.[0]).toEqual({
       appId: "00000000-0000-4000-8000-0000000000a1",
-      scopeId: TEAM_ID,
     });
     vi.unstubAllGlobals();
   });
-  it("defaults new integrations to the viewed scope", () => {
+  it("creates connections without an owner scope or implicit access", () => {
+    renderWithProviders(
+      <IntegrationDialog kinds={kinds} onSaved={vi.fn()} onClose={vi.fn()} />,
+    );
+    expect(screen.queryByRole("combobox", { name: "Owner scope" })).toBeNull();
+    expect(
+      screen.getByText(
+        "Nobody can use the connection until you add access on its page.",
+      ),
+    ).toBeVisible();
+  });
+  it("discloses the PAT exposure before saving even when the open editor has no grants", async () => {
+    const user = userEvent.setup();
     renderWithProviders(
       <IntegrationDialog
+        integration={
+          {
+            id: "i1",
+            kind: "github",
+            name: "Release",
+            authMode: "github_app",
+            grants: [] as IntegrationDto["grants"],
+            eventAgent: null,
+          } as IntegrationDto
+        }
         kinds={kinds}
-        scopes={scopes}
-        defaultScopeId={scopes[1]?.id}
         onSaved={vi.fn()}
         onClose={vi.fn()}
       />,
     );
-    expect(
-      screen.getByRole("combobox", { name: "Owner scope" }),
-    ).toHaveTextContent("Team");
-    expect(
-      screen.getByText("Native tools do not grant gh or Git command access."),
-    ).toBeVisible();
+    await chooseOption(
+      user,
+      screen.getByLabelText("Authentication"),
+      "Personal access token",
+    );
+    const warning = screen.getByText(/gh and Git share access/);
+    expect(warning).toHaveTextContent(
+      "The personal access token keeps its full permissions.",
+    );
+    expect(warning).not.toHaveTextContent("short-lived");
   });
-  it.each([{ commandGrants: [] }, { commandGrants: [{ scopeId: ROOT_ID }] }])(
-    "discloses the PAT exposure before saving even when the open editor has no command grants (%j)",
-    async ({ commandGrants }) => {
-      const user = userEvent.setup();
-      renderWithProviders(
-        <IntegrationDialog
-          integration={
-            {
-              id: "i1",
-              kind: "github",
-              name: "Release",
-              scopeId: ROOT_ID,
-              authMode: "github_app",
-              commandGrants,
-            } as IntegrationDto
-          }
-          kinds={kinds}
-          scopes={scopes}
-          onSaved={vi.fn()}
-          onClose={vi.fn()}
-        />,
-      );
-      await chooseOption(
-        user,
-        screen.getByLabelText("Authentication"),
-        "Personal access token",
-      );
-      const warning = screen.getByText(/gh and Git share access/);
-      expect(warning).toHaveTextContent(
-        "The personal access token keeps its full permissions.",
-      );
-      expect(warning).not.toHaveTextContent("short-lived");
-    },
-  );
   it("validates GitHub App fields together, preserves a pasted multiline private key, and keeps credentials out of mutation variables", async () => {
     const user = userEvent.setup();
     const queryClient = new QueryClient();
     const onSaved = vi.fn();
     renderWithProviders(
-      <IntegrationDialog
-        kinds={kinds}
-        scopes={scopes}
-        defaultScopeId={TEAM_ID}
-        onSaved={onSaved}
-        onClose={vi.fn()}
-      />,
+      <IntegrationDialog kinds={kinds} onSaved={onSaved} onClose={vi.fn()} />,
       queryClient,
     );
     expect(screen.getByLabelText("Connection name")).toHaveValue("GitHub");
@@ -308,9 +273,7 @@ describe("IntegrationDialog", () => {
       expect(onSaved).toHaveBeenCalledWith("Release engineering");
     });
     expect(fake.client.integrations.create.mock.calls[0]?.[0]).toEqual({
-      commandGrants: [],
       kind: "github",
-      scopeId: TEAM_ID,
       name: "Release engineering",
       authMode: "github_app",
       credentialValue: JSON.stringify({
@@ -325,25 +288,19 @@ describe("IntegrationDialog", () => {
     expect(variables).not.toHaveProperty("credentialValue");
     expect(variables).not.toHaveProperty("signingSecretValue");
   });
-  it("prefills a free connection name in the chosen scope", async () => {
+  it("prefills a free connection name across all connections", async () => {
     fake.client.integrations.list.mockResolvedValue({
       integrations: [
-        { scopeId: TEAM_ID, kind: "github", name: "GitHub" },
-        { scopeId: TEAM_ID, kind: "github", name: "github 2" },
-        { scopeId: ROOT_ID, kind: "github", name: "GitHub 3" },
+        { kind: "github", name: "GitHub" },
+        { kind: "github", name: "github 2" },
+        { kind: "notion", name: "GitHub 3" },
       ],
     });
     renderWithProviders(
-      <IntegrationDialog
-        kinds={kinds}
-        scopes={scopes}
-        defaultScopeId={TEAM_ID}
-        onSaved={vi.fn()}
-        onClose={vi.fn()}
-      />,
+      <IntegrationDialog kinds={kinds} onSaved={vi.fn()} onClose={vi.fn()} />,
     );
     await waitFor(() => {
-      expect(screen.getByLabelText("Connection name")).toHaveValue("GitHub 3");
+      expect(screen.getByLabelText("Connection name")).toHaveValue("GitHub 4");
     });
   });
   it("saves a PAT, reports duplicate connections, and discards credential drafts when switching services", async () => {
@@ -354,12 +311,7 @@ describe("IntegrationDialog", () => {
       )
       .mockResolvedValue(undefined);
     renderWithProviders(
-      <IntegrationDialog
-        kinds={kinds}
-        scopes={scopes}
-        onSaved={vi.fn()}
-        onClose={vi.fn()}
-      />,
+      <IntegrationDialog kinds={kinds} onSaved={vi.fn()} onClose={vi.fn()} />,
     );
     await user.clear(screen.getByLabelText("Connection name"));
     await user.type(screen.getByLabelText("Connection name"), "Mirror");
@@ -380,9 +332,7 @@ describe("IntegrationDialog", () => {
     const create = screen.getByRole("button", { name: "Create integration" });
     await user.click(create);
     expect(
-      await screen.findByText(
-        "General already has a GitHub connection with this name.",
-      ),
+      await screen.findByText("Another connection already has this name."),
     ).toBeVisible();
     await waitFor(() => {
       expect(screen.getByLabelText("Connection name")).toHaveFocus();
@@ -403,9 +353,7 @@ describe("IntegrationDialog", () => {
     await user.click(create);
     await waitFor(() => {
       expect(fake.client.integrations.create.mock.calls[1]?.[0]).toEqual({
-        commandGrants: [],
         kind: "notion",
-        scopeId: ROOT_ID,
         name: "Mirror",
         authMode: "token",
         credentialValue: "sample-notion",
@@ -426,7 +374,6 @@ describe("IntegrationDialog", () => {
       <IntegrationDialog
         integration={integration}
         kinds={kinds}
-        scopes={scopes}
         onSaved={vi.fn()}
         onClose={vi.fn()}
       />,
@@ -469,7 +416,6 @@ describe("IntegrationDialog", () => {
       <IntegrationDialog
         integration={integration}
         kinds={kinds}
-        scopes={scopes}
         onSaved={vi.fn()}
         onClose={vi.fn()}
       />,
@@ -541,7 +487,7 @@ describe("IntegrationDialog", () => {
         integration={{
           ...({
             id: "i1",
-            scopeId: ROOT_ID,
+            eventAgent: null,
             name: "Sample",
             authMode: "token",
             kindName: "Plain",
@@ -562,7 +508,6 @@ describe("IntegrationDialog", () => {
           ],
         }}
         kinds={[]}
-        scopes={scopes}
         onSaved={vi.fn()}
         onClose={vi.fn()}
       />,
@@ -675,7 +620,7 @@ describe("IntegrationDialog", () => {
           ...({
             id: "i1",
             configRevision: "a".repeat(64),
-            scopeId: ROOT_ID,
+            eventAgent: null,
             name: "Sample",
             authMode: "token",
             kindName: "Plain",
@@ -696,7 +641,6 @@ describe("IntegrationDialog", () => {
           ],
         }}
         kinds={[]}
-        scopes={scopes}
         onSaved={vi.fn()}
         onClose={vi.fn()}
       />,
@@ -732,7 +676,7 @@ describe("IntegrationDialog", () => {
     ): IntegrationDto => ({
       ...({
         id: "i1",
-        scopeId: ROOT_ID,
+        eventAgent: null,
         kind: "plain",
         name: "Sample",
         authMode: "token",
@@ -771,7 +715,6 @@ describe("IntegrationDialog", () => {
         <IntegrationDialog
           integration={integration}
           kinds={kinds}
-          scopes={scopes}
           onSaved={vi.fn()}
           onClose={vi.fn()}
         />,
@@ -811,14 +754,11 @@ describe("IntegrationDialog", () => {
     renderWithProviders(
       <DeleteIntegrationDialog
         integration={{ id: "i1", name: "Signed" } as IntegrationDto}
-        scopeName="Team"
         onClose={vi.fn()}
         onDeleted={onDeleted}
       />,
     );
-    expect(
-      screen.getByText("Delete the Signed integration of Team?"),
-    ).toBeVisible();
+    expect(screen.getByText("Delete the Signed integration?")).toBeVisible();
     await user.click(
       screen.getByRole("button", { name: "Delete integration" }),
     );

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 
-import { eq, isNotNull } from "drizzle-orm";
+import { eq, inArray, isNotNull } from "drizzle-orm";
 import { err } from "neverthrow";
 import {
   afterAll,
@@ -15,6 +15,7 @@ import {
 import type { Cradle } from "@/server/cradle";
 import { agentTable } from "@/server/database/agent.schema";
 import {
+  integrationGrantTable,
   integrationObjectTable,
   integrationTable,
 } from "@/server/database/integration.schema";
@@ -432,7 +433,7 @@ describe("AgentService", () => {
       ).toEqual(["created"]);
     });
 
-    it("moves personal integrations but drops shared ownership and fallback roles", async () => {
+    it("keeps agent connection grants and the event agent role but drops object ownership", async () => {
       const { agents, scopes, database } = newProcess();
       const agent = (await agents.create(agentInput))._unsafeUnwrap();
       const target = (
@@ -440,30 +441,38 @@ describe("AgentService", () => {
       )._unsafeUnwrap();
       const personal = randomUUID();
       const shared = randomUUID();
-      const connection = {
-        scopeId: agent.scopeId,
-        kind: "github",
-        authMode: "token" as const,
-      };
+      const connection = { kind: "github", authMode: "token" as const };
       await database.insert(integrationTable).values([
-        { ...connection, id: personal, name: "Personal", agentId: agent.id },
-        { ...connection, id: shared, name: "Team", fallbackAgentId: agent.id },
+        { ...connection, id: personal, name: `Personal ${personal}` },
+        {
+          ...connection,
+          id: shared,
+          name: `Team ${shared}`,
+          eventAgentId: agent.id,
+        },
       ]);
+      await database.insert(integrationGrantTable).values({
+        integrationId: personal,
+        agentId: agent.id,
+        level: "native",
+      });
       await database.insert(integrationObjectTable).values({
         integrationId: shared,
         agentId: agent.id,
         objectRef: "o/r#1",
       });
       (await agents.move(agent.id, target.id))._unsafeUnwrap();
-      const integrations = await database.select().from(integrationTable);
-      expect(integrations.find((row) => row.id === personal)).toMatchObject({
-        scopeId: target.id,
-        agentId: agent.id,
-      });
-      expect(integrations.find((row) => row.id === shared)).toMatchObject({
-        scopeId: agent.scopeId,
-        fallbackAgentId: null,
-      });
+      expect(
+        await database
+          .select({ agentId: integrationGrantTable.agentId })
+          .from(integrationGrantTable)
+          .where(eq(integrationGrantTable.integrationId, personal)),
+      ).toEqual([{ agentId: agent.id }]);
+      const [row] = await database
+        .select()
+        .from(integrationTable)
+        .where(eq(integrationTable.id, shared));
+      expect(row?.eventAgentId).toBe(agent.id);
       expect(
         await database
           .select()
@@ -472,10 +481,10 @@ describe("AgentService", () => {
       ).toEqual([]);
       await database
         .delete(integrationTable)
-        .where(eq(integrationTable.id, shared));
+        .where(inArray(integrationTable.id, [personal, shared]));
     });
 
-    it("removes the grants and trigger targets a move leaves outside", async () => {
+    it("keeps agent secret grants and removes trigger targets a move leaves outside", async () => {
       const { agents, scopes, secrets, triggers } = newProcess();
       const web = (
         await scopes.create({ name: `Web ${randomUUID()}` }, person)
@@ -489,13 +498,11 @@ describe("AgentService", () => {
       const other = (
         await agents.create({ ...agentInput, name: "Other", scopeId: web.id })
       )._unsafeUnwrap();
-      const local = (
-        await secrets.create({
-          scopeId: web.id,
-          key: `local-${randomUUID()}`,
-          description: "",
-          agentIds: [dev.id],
-        })
+      const shared = (
+        await secrets.create({ key: `shared-${randomUUID()}`, description: "" })
+      )._unsafeUnwrap();
+      (
+        await secrets.grant(shared.id, [{ kind: "agent", id: dev.id }], person)
       )._unsafeUnwrap();
       const trigger = (name: string, targetIds: string[]) =>
         triggers.create(
@@ -525,9 +532,11 @@ describe("AgentService", () => {
 
       (await agents.move(dev.id, api.id))._unsafeUnwrap();
 
-      expect((await secrets.get(local.id))._unsafeUnwrap().agentIds).toEqual(
-        [],
-      );
+      expect(
+        (await secrets.get(shared.id))
+          ._unsafeUnwrap()
+          .grants.map((grant) => grant.recipient.id),
+      ).toEqual([dev.id]);
       const aloneAfter = (await triggers.get(alone.id))._unsafeUnwrap();
       expect(aloneAfter.targets).toEqual([]);
       expect(aloneAfter.pausedAt).not.toBeNull();

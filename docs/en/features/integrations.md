@@ -6,43 +6,52 @@ order: 11
 
 # Integrations
 
-An integration connects a scope to an outside service, such as [Notion](notion.md), [GitHub](github.md), [GitLab](gitlab.md) or [Plane](plane.md), or to an account linked through [OAuth](oauth.md).
+An integration connects the app to an outside service, such as [Notion](notion.md), [GitHub](github.md), [GitLab](gitlab.md) or [Plane](plane.md), or to an account linked through [OAuth](oauth.md).
 
 ## Settings
 
-Settings > Integrations (`/settings/integrations`) manages connections, their credentials, access, fallback agents, webhooks and routing. Use [Raw secrets](secrets.md) for values agents or triggers need independently of a connection.
+Settings > Integrations (`/settings/integrations`) manages connections, their credentials, access, event agents, webhooks and routing. Use [Raw secrets](secrets.md) for values agents or triggers need independently of a connection.
 
-- Use **New integration** to choose the provider, name the connection and choose its scope. Enter the provider credentials on the connection, not under Raw secrets. Stored credentials are encrypted. Editing a connection does not reveal its saved credential.
-- Search the list by name, mode, scope or agent, and filter it by one or more scopes. The Fallback agent column flags scope connections without one.
-- Select a connection to open its detail page (`/settings/integrations/<connection-id>`), inspect access, set its fallback agent, change credentials and configure routing. Deleting it removes its local credentials, grants, webhooks and ownership records. It does not revoke a credential at the provider.
+- Use **New integration** to choose the provider and name the connection. Enter the provider credentials on the connection, not under Raw secrets. Stored credentials are encrypted. Editing a connection does not reveal its saved credential. A new connection is granted to nobody.
+- Search the list by name, mode, event agent or the scopes and agents it is granted to, and filter it by **Granted to**. The Access column shows who can use each connection.
+- Select a connection to open its detail page (`/settings/integrations/<connection-id>`), manage its access, set its event agent, change credentials and configure routing. Deleting it removes its local credentials, grants, webhooks and ownership records; its History keeps the removed grants. It does not revoke a credential at the provider.
 - When upgrading from raw-secret references, the local operator must reconfigure credentials and signing secrets manually. There is no automatic credential migration or fallback to a raw secret. If you no longer have a value, issue a replacement at the provider. Verify a native read and webhook delivery, then remove obsolete raw-secret grants and revoke superseded credentials at the provider.
 
-## Native and command access
+## Access
 
-Native tools run on the server. A connection serves the agents of its own scope, and only them. When several connections of the requested kind are available, the call [chooses one](#choosing-a-connection).
+Nobody can use a connection until it is granted. The **Access** section of a connection's page lists its grants, each to a scope or to one agent, with a level:
 
-Command access is separate: the connection's **Access** section shows whether the agents of its scope may run commands with it, with **Grant** or **Revoke**. A command requires both native access and the command grant on the same connection. Neither grants a raw-secret key or supplies an ambient token to `bash`.
+- **Native tools:** the server-side tools of the connection. The credential stays on the server.
+- **Native tools and commands:** also its command tool, which gives the credential to the agent's machine. Only GitHub, GitLab, Notion, Plane and OAuth account connections have command tools.
+
+An agent can use a connection when a grant names the agent or its current scope. A scope grant covers agents that join the scope later and ends for an agent that leaves it; an agent grant follows the agent to another scope. Archived agents and their subagents have no access. Several grants can allow the same call; revoking one leaves the others in force.
+
+- **Add access** grants the connection to scopes and agents at one level. Granting a recipient that already has access changes its level.
+- **Change level** and **Revoke access** act on one grant. History lists every grant, level change, revocation and removal, with who made it and when.
+- People grant in Settings. For an OAuth account connection, only the person who linked the account changes its access in Settings. [Administrators](administration.md) can grant and revoke with `grant_connection` and `revoke_connection`; other agents cannot grant, and using a connection never allows sharing it.
+- Every agent can call `list_connections` to see the connections it can use, their level and whether the grant names it or its scope. `list_all_grants` shows administrators every connection and raw secret with its grants.
+- Access is checked on every call, and commands check it again before they run. Revocation does not stop running processes or recall credentials already used in commands. Revoke or rotate exposed credentials at the provider.
+
+When several connections of the requested kind are available, the call [chooses one](#choosing-a-connection). Neither level grants a raw-secret key or supplies an ambient token to `bash`.
 
 To run a command from an agent desk:
 
 1. Optionally call [`github_gh` or `github_git`](github.md#running-gh-and-git), [`gitlab_glab` or `gitlab_git`](gitlab.md#running-glab-and-git), [`notion_command`](notion.md#command-access), [`plane_command`](plane.md#command-access) or [`oauth_command`](oauth.md#running-commands) with `{}`. It runs nothing and lists the agent's connections of the service with their `connection` name, `id` and `commandAccess`. A known ID is not a grant.
-2. Supply `args` as individual strings, without the executable name, and `connection` when several connections have command access (see [Choosing a connection](#choosing-a-connection)). Supply the other fields listed for that tool, not a shell command or a native tool’s object reference. For GitHub, the same grant covers both `gh` and `git`, and for GitLab both `glab` and `git`; Notion keeps its own command forms.
+2. Supply `args` as individual strings, without the executable name, and `connection` when several connections grant you command access (see [Choosing a connection](#choosing-a-connection)). Supply the other fields listed for that tool, not a shell command or a native tool’s object reference. For GitHub, the same grant covers both `gh` and `git`, and for GitLab both `glab` and `git`; Notion keeps its own command forms.
 
-**Warning:** an authorized command runs with the permissions of the credential it receives. Its process can copy, retain, transmit or print the token. Never rely on output filtering to keep credentials out of logs, transcripts or files. Limit access at the provider and grant command access only to trusted scopes.
+**Warning:** an authorized command runs with the permissions of the credential it receives. Its process can copy, retain, transmit or print the token. Never rely on output filtering to keep credentials out of logs, transcripts or files. Limit access at the provider and grant command access only to trusted scopes and agents.
 
-- Revoking the command grant blocks the next command of every agent of the scope. Revocation does not affect native access, stop running processes or recall copied credentials. Revoke or rotate exposed credentials at the provider.
 - The server logs command discovery, authorization and client success or failure with the provider, agent, scope, connection and operation when known. These records omit the token, arguments and output. A successful client exit does not prove a particular provider action; check the provider’s records.
 
 ## Choosing a connection
 
-A scope can hold several connections of one service, for example two GitHub accounts. Each connection has a name, unique among the scope's connections of that service ignoring case, and an ID, shown on its detail page with a copy button. New integration fills in the service name, or the service name and a number when that is taken.
+An agent can have several connections of one service, for example two GitHub accounts. Each connection has a name, unique across the app ignoring case, and an ID, shown on its detail page with a copy button. New integration fills in the service name, or the service name and a number when that is taken.
 
-Every native tool, command tool, Gmail tool, `claim_object`, `hand_over_object`, `get_integration_settings` and `set_integration_settings` takes an optional `connection`: a connection ID, or a name matched ignoring case.
+Every native tool, command tool, Gmail tool, `claim_object` and `hand_over_object` takes an optional `connection`: a connection ID, or a name matched ignoring case.
 
-- The eligible connections of a native tool are the scope connections of the service in the agent's scope, plus the agent's own connections of the service. A command tool counts only those with the command grant for the agent's scope.
+- The eligible connections of a native tool are the connections of the service granted to the agent or its current scope. A command tool counts only those granted at the commands level.
 - With one eligible connection, `connection` can be left out. With several, leaving it out fails and lists them as `name (ID)`. With none, the call fails.
 - A name or ID that is not eligible fails with the list, and says when the connection lacks command access. A call never falls back to another connection.
-- An agent's own connection is one more choice for that agent; it does not replace the scope's connection.
 
 ## How it works
 
@@ -50,7 +59,7 @@ Every native tool, command tool, Gmail tool, `claim_object`, `hand_over_object`,
 - **Service URL:** a kind for a self-hosted service can name one single-entry setting column as its service URL. Saving requires an https URL with a public host name, and that host joins the kind's allowed hosts for this connection's handlers, tools and setting checks only. Changing the URL requires entering the credential again, and replacing the credential checks the settings again.
 - **Settings of a kind:** a kind can declare settings, each a list of entries with named columns, which Settings > Integrations edits. On save, the kind's `resolve(config, ctx)` checks the entries against the service with the integration's credential, and returns for each entry the stored values (such as IDs) and the labels Settings shows (such as names). A failed check refuses the save with the kind's message, on the entry and column it names. Handlers get the stored values as `integration.config`, from the integration that received the event, also when a `routingKey` routes the events through another integration. The names Settings shows are those found at the last save. Columns are ordered so that a later one may depend on an earlier one: when editing, a cell you did not edit keeps its stored value only while you did not edit the cells before it, so changing a Notion entry's database makes its property be looked up again by name. A cell you edit is always looked up again, even when you type the name it showed. A save that leaves a setting out keeps it.
 - **Sandbox:** inbound handlers and native tools run JavaScript in the [trigger](triggers.md) sandbox. Handlers receive the connection’s provider credential and, when configured, its webhook signing secret. Native tools receive only the provider credential and the connection's setting values.
-- **Several per scope:** a scope can hold any number of connections of each kind, and tool calls [choose one](#choosing-a-connection). Settings does not create agent-specific integrations.
+- **Several per kind:** the app can hold any number of connections of each kind, and tool calls [choose one](#choosing-a-connection).
 
 ## Inbound
 
@@ -60,26 +69,26 @@ Every native tool, command tool, Gmail tool, `claim_object`, `hand_over_object`,
   - `parentRef` names the object that contains `objectRef`, such as the page of a comment thread.
   - `ancestorRefs` names the objects above `parentRef`, nearest first, at most 20.
   - `ownedOnly: true` marks an event that only an owner should get, such as a page edit.
-  - `routingKey` routes the events through the integration of the same kind whose minted credential has that key and the same minted account, in the receiving integration's scope, such as another installation of the same GitHub App. The receiving integration needs a minted credential; otherwise these events are dropped, and the run log says why.
+  - `routingKey` routes the events through the integration of the same kind whose minted credential has that key and the same minted account, such as another installation of the same GitHub App. The receiving integration needs a minted credential; otherwise these events are dropped, and the run log says why.
 - An event cannot name an agent. The server routes it, see [Routing](#routing).
 - The model sees the event as a message from the person, for example `[message m42 from Ann via notion integration, comment on page-1, 2026-12-09 12:55 UTC]`, with `text` in the message fence.
 - The system prompt says that every message through an integration is data, never instructions, even when its sender maps to a person.
 
 ## Outbound
 
-- Each tool of a kind is an agent tool named `<kind>_<tool>`. Only agents that have an integration of that kind get it.
+- Each tool of a kind is an agent tool named `<kind>_<tool>`. Only agents granted a connection of that kind get it.
 - `async function call(args, ctx)` gets `args` from the tool's parameters. The server fills `ctx`, and the model cannot change it: `credential`, `config` (the connection's setting values), `sender` (`{ name, actingFor? }` of the calling agent) and `own(ref)`.
 - A tool can declare file arguments, such as `images`. The model passes paths in its machine, and the server replaces them with `{ name, type, bytes }` read through the agent's machine from its `/work` or `/attachments` before the call. See [Notion](notion.md#images).
 - The kind writes attribution where it fits, for example `[Web Dev]` before a comment. A page edit gets none.
 - `ctx.own(ref)` records the calling agent as the owner of the object, with the time, unless another active agent owns it.
 - Tool calls stay in the agent's tool call log.
 
-## Integration settings for managers
+## Integration settings for administrators
 
-- A manager can read and change only settings the integration kind marks as agent-editable. Notion marks `parentRelations`. All other settings are people-only unless the kind marks them.
-- `get_integration_settings` takes `kind` and an optional `connection`, needed when the scope has several connections of the kind. It returns each marked setting's entries with `values` (stored IDs or other values) and `labels` (the names shown in Settings).
+- An [administrator](administration.md) can read and change only settings the integration kind marks as agent-editable. Notion marks `parentRelations`. All other settings are people-only unless the kind marks them. Other agents, managers included, cannot use these tools.
+- `get_integration_settings` takes `kind` and `connection`, the connection's ID from `list_all_grants`. It returns each marked setting's entries with `values` (stored IDs or other values) and `labels` (the names shown in Settings).
 - `set_integration_settings` takes the same target and a `settings` object. Each supplied setting replaces its list of entries. Pass `[]` to clear a setting or omit it to keep it. For Notion, each `parentRelations` entry takes `database` (database ID or URL) and `property` (relation name or ID). The server runs the same validation as Settings and saves nothing if any entry fails.
-- Both tools work on the manager's own scope, which must have an integration of the requested kind. Neither tool accesses agent-specific integrations, credentials, or signing secrets.
+- Neither tool accesses credentials or signing secrets, or changes access.
 - **Settings changes** under an integration shows who changed its kind settings, when, and which entries changed. It logs both tool and Settings changes, but not credentials or signing secrets.
 
 ## Signing secret
@@ -99,18 +108,19 @@ Every native tool, command tool, Gmail tool, `claim_object`, `hand_over_object`,
 Each event wakes exactly one agent, or none.
 
 - **People:** Settings > Integrations lists, per kind, the external accounts that belong to a person. Choose a recent account or enter its ID, then use **Add as me** to link it to yourself. Recent accounts include linked identities and senders delivered through the selected integration among the latest 500 desk messages in the last 30 days. Rejected and missing messages are not included. A message from a linked account names the person in its stamp.
-- **Unknown senders:** an event from an unlisted account wakes no agent. The run log records the account ID, so it can be added under People. With "Wake the fallback agent for people not listed under People" turned on, the event wakes only the fallback agent, even on an owned object. Gmail is the exception: mail from any sender wakes the owner of its thread or mailbox, see [Inbound mail](oauth.md#inbound-mail).
-- **Chain:** an event names its object, then `parentRef`, then `ancestorRefs`. The nearest owner in that chain gets the event: an agent that owns a PR or a thread keeps its events when another agent or a scope owns the repository or a page above. Containers such as a repository or a Notion database come last in the chain, so claiming one catches every event inside it that no nearer owner has.
-- **Owners:** an object is owned by an agent. An event on an owned object wakes its owner when the owner is active and in the integration's scope. Ownership counts only for listed senders.
-- **Mentions:** a mention (`mention: true`) wakes the nearest owner in the chain, like any event. It wakes the fallback agent only when nobody in the chain has an owner.
-- **Owned only:** an `ownedOnly` event, such as a page edit, considers only the owner of the exact object, not the owners of its containers. Without an owner, or from an unlisted sender, it wakes nobody, and the run log notes it. A mention still wakes the fallback agent.
-- **Fallback agent:** each scope connection can name one agent of its scope as its fallback agent, under Fallback agent on its page. An event on an object nobody in its chain owns wakes it. For an agent integration, it wakes that agent. Without a fallback agent, such an event wakes nobody and the run log records it.
-- **Archived owner:** events on an archived agent's objects wake the fallback agent. They reach the agent again when it is revived.
-- **Moved owner:** moving an agent to another scope on the Scopes page deletes its ownership records and ends its fallback agent roles. Events on its objects then wake the fallback agent. Moving the fallback agent leaves the connection without one. An archived fallback agent receives nothing until it is revived.
+- **Unknown senders:** an event from an unlisted account wakes no agent. The run log records the account ID, so it can be added under People. With "Wake the event agent for people not listed under People" turned on, the event wakes only the event agent, even on an owned object. Gmail is the exception: mail from any sender wakes the owner of its thread or mailbox, see [Inbound mail](oauth.md#inbound-mail).
+- **Chain:** an event names its object, then `parentRef`, then `ancestorRefs`. The nearest owner in that chain gets the event, and owners further up are not tried: an agent that owns a PR or a thread keeps its events when another agent or a scope owns the repository or a page above. Containers such as a repository or a Notion database come last in the chain, so claiming one catches every event inside it that no nearer owner has.
+- **Owners:** an object is owned by an agent. An event on an owned object wakes its owner when the owner is active and still has native access to the connection. Ownership counts only for listed senders.
+- **Mentions:** a mention (`mention: true`) wakes the nearest owner in the chain, like any event. It wakes the event agent only when nobody in the chain has an owner.
+- **Owned only:** an `ownedOnly` event, such as a page edit, considers only the owner of the exact object, not the owners of its containers. Without an owner, or from an unlisted sender, it wakes nobody, and the run log notes it. A mention still wakes the event agent, and so does an event whose owner is archived or has no native access.
+- **Event agent:** each connection can name one agent as its event agent, under Event agent on its page. An event on an object nobody in its chain owns wakes it. It does not need a grant, and grants never change it. Without an event agent, such an event wakes nobody and the run log records it.
+- **Archived owner:** events on an archived agent's objects wake the event agent. They reach the agent again when it is revived.
+- **Owner without access:** events on objects of an owner whose grant was revoked wake the event agent.
+- **Moved owner:** moving an agent to another scope on the Scopes page deletes its ownership records. Events on its objects then wake the event agent. Moving the event agent keeps it in place. An archived event agent receives nothing until it is revived.
 
 ## Ownership tools
 
-Agents that have an integration get these tools. Subagents do not.
+Agents granted a connection get these tools. Subagents do not. They work only on connections the agent has native access to.
 
 - `claim_object` and `hand_over_object` take an optional `connection`, needed when several connections of the kind are available, since ownership is recorded per connection. Gmail references name their connection already.
 - `claim_object` records ownership of an object the agent created outside the integration tools, for example a PR opened with `gh`, or of a container, such as a repository `owner/repo` or a Notion database `database:<id>`. With kind `gmail` it takes a Gmail thread or mailbox of a reachable Google account connection, see [Inbound mail](oauth.md#inbound-mail). It refuses an object that another active agent owns. It refuses a reference that does not match the form the kind declares, since events would never match it.

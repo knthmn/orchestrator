@@ -13,7 +13,6 @@ import {
 } from "@/components/page/ListStates";
 import { PageHeader } from "@/components/page/Page";
 import { StateIndicator } from "@/components/page/StateIndicator";
-import { ScopeLink } from "@/components/scope/ScopeLink";
 import { Button } from "@/components/ui/button";
 import { authClient } from "@/lib/authClient";
 import { orpc } from "@/lib/orpc";
@@ -25,7 +24,7 @@ import {
 import { ConnectionAccess } from "../-integrations/ConnectionAccess";
 import { ConnectionIdFact } from "../-integrations/ConnectionIdFact";
 import { DeleteIntegrationDialog } from "../-integrations/DeleteIntegrationDialog";
-import { FallbackAgentFact } from "../-integrations/FallbackAgent";
+import { EventAgentFact } from "../-integrations/EventAgent";
 import { InboundMail } from "../-integrations/InboundMail";
 import {
   IntegrationDetail,
@@ -66,8 +65,9 @@ function ConnectionPage() {
   const [action, setAction] = useState<IntegrationAction>();
   const connections = useQuery(orpc.integrations.list.queryOptions());
   const scopes = useQuery(orpc.scopes.list.queryOptions());
+  const agents = useQuery(orpc.agents.list.queryOptions());
   const kinds = useQuery(orpc.integrations.kinds.queryOptions());
-  const queries = [connections, scopes, kinds];
+  const queries = [connections, scopes, agents, kinds];
   const failed = queries.filter((query) => query.isError);
   const ReadError = failed.some((query) => query.data === undefined)
     ? ErrorState
@@ -82,7 +82,7 @@ function ConnectionPage() {
         isRetrying={failed.some((query) => query.isFetching)}
       />
     );
-  if (!connections.data || !scopes.data || !kinds.data)
+  if (!connections.data || !scopes.data || !agents.data || !kinds.data)
     return error ?? <SkeletonRows label={t`Loading connection…`} />;
   const integration = connections.data.integrations.find(
     (row) => row.id === integrationId,
@@ -94,9 +94,8 @@ function ConnectionPage() {
         {error}
       </>
     );
-  const owner = scopes.data.scopes.find(
-    (scope) => scope.id === integration.scopeId,
-  );
+  const scopeList = scopes.data.scopes;
+  const agentList = agents.data.agents;
   const close = () => {
     setAction(undefined);
   };
@@ -112,12 +111,13 @@ function ConnectionPage() {
         <AccountConnectionFacts
           integration={integration}
           account={integration.account}
-          owner={owner}
+          scopes={scopeList}
         />
         <InboundMail integration={integration} account={integration.account} />
         <ConnectionAccess
           integration={integration}
-          scope={owner}
+          agents={agentList}
+          scopes={scopeList}
           editable={session.data?.user.id === integration.account.owner.id}
         />
       </div>
@@ -162,22 +162,20 @@ function ConnectionPage() {
             integration.kindName
           )}
         </Fact>
-        <Fact label={<Trans>Scope</Trans>}>
-          <ScopeLink scope={owner} />
-        </Fact>
         <ConnectionIdFact id={integration.id} />
-        {integration.agent === null ? (
-          <Fact label={<Trans>Fallback agent</Trans>}>
-            <FallbackAgentFact integration={integration} scope={owner} />
-          </Fact>
-        ) : null}
+        <Fact label={<Trans>Event agent</Trans>}>
+          <EventAgentFact integration={integration} scopes={scopeList} />
+        </Fact>
       </Facts>
-      <ConnectionAccess integration={integration} scope={owner} />
+      <ConnectionAccess
+        integration={integration}
+        agents={agentList}
+        scopes={scopeList}
+      />
       <IntegrationDetail integration={integration} onAction={setAction} />
       {action === "edit" ? (
         <IntegrationDialog
           integration={integration}
-          scopes={scopes.data.scopes}
           kinds={kinds.data.kinds}
           onSaved={close}
           onClose={close}
@@ -186,7 +184,6 @@ function ConnectionPage() {
       {action === "delete" ? (
         <DeleteIntegrationDialog
           integration={integration}
-          scopeName={owner?.name ?? ""}
           onClose={close}
           onDeleted={() => void navigate({ to: "/settings/integrations" })}
         />

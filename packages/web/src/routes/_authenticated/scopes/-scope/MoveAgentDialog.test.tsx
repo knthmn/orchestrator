@@ -1,6 +1,6 @@
 import { createTanstackQueryUtils } from "@orpc/tanstack-query";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -10,7 +10,6 @@ import {
   ComponentTestingProvider,
 } from "@/components/testUtils";
 import type { AgentDto } from "@/definitions/agent.defn";
-import type { IntegrationDto } from "@/definitions/integration.defn";
 import type { ScopeDto } from "@/definitions/scope.defn";
 import type { SecretDto } from "@/definitions/secret.defn";
 import type { TriggerDto } from "@/definitions/trigger.defn";
@@ -28,6 +27,12 @@ const fake = vi.hoisted(() => ({
 vi.mock("@/lib/orpc", () => ({
   client: fake.client,
   orpc: createTanstackQueryUtils(fake.client as never),
+}));
+
+vi.mock("@tanstack/react-router", () => ({
+  Link: ({ children }: { children: ReactNode }) => (
+    <a href="/settings/secrets">{children}</a>
+  ),
 }));
 
 mockElementSize();
@@ -68,15 +73,23 @@ const wes: AgentDto = {
   createdAt: new Date(0),
 };
 
-function secret(key: string, agentIds: string[]): SecretDto {
+function secret(
+  key: string,
+  recipients: { kind: "agent" | "scope"; id: string }[],
+): SecretDto {
   return {
     id: `00000000-0000-4000-8000-${key.padStart(12, "0")}`,
-    scopeId: WEB_ID,
     key,
     description: "",
+    declaredBy: null,
     valueSetAt: null,
-    agentIds,
-    grants: [],
+    grants: recipients.map((recipient, index) => ({
+      id: `${key}-${String(index)}`,
+      recipient: { ...recipient, name: recipient.id },
+      agentCount: null,
+      grantedBy: null,
+      grantedAt: new Date(0),
+    })),
     triggerNames: [],
     createdAt: new Date(0),
   };
@@ -117,10 +130,15 @@ describe("MoveAgentDialog", () => {
     expect(fake.client.agents.move).not.toHaveBeenCalled();
   });
 
-  it("lists the grants, roles and ownership the move removes and the connections it moves", async () => {
+  it("lists changes to secret and connection access, roles and ownership", async () => {
     const user = userEvent.setup();
     fake.client.secrets.list.mockResolvedValue({
-      secrets: [secret("000a", []), secret("000b", [wes.id])],
+      secrets: [
+        secret("000a", []),
+        secret("000b", [{ kind: "scope", id: WEB_ID }]),
+        secret("000c", [{ kind: "agent", id: wes.id }]),
+        secret("000d", [{ kind: "scope", id: API_ID }]),
+      ],
     });
     const target = {
       agentId: wes.id,
@@ -152,18 +170,30 @@ describe("MoveAgentDialog", () => {
         {
           id: "i1",
           name: "GitHub",
-          agent: null,
-          fallbackAgent: { id: wes.id, name: "Wes" },
+          grants: [{ recipient: { kind: "scope", id: WEB_ID } }],
         },
-        { id: "i2", name: "Notion", agent: null, fallbackAgent: null },
+        {
+          id: "i2",
+          name: "Notion",
+          grants: [{ recipient: { kind: "scope", id: API_ID } }],
+        },
         {
           id: "i3",
           name: "Wes mail",
-          agent: { id: wes.id, name: "Wes" },
-          fallbackAgent: null,
-          commandGrants: [{ scopeId: WEB_ID }],
+          grants: [
+            { recipient: { kind: "agent", id: wes.id } },
+            { recipient: { kind: "scope", id: WEB_ID } },
+          ],
         },
-      ] as IntegrationDto[],
+        {
+          id: "i4",
+          name: "Plane",
+          grants: [
+            { recipient: { kind: "agent", id: wes.id }, level: "native" },
+            { recipient: { kind: "scope", id: API_ID }, level: "command" },
+          ],
+        },
+      ],
     });
     renderWithProviders(
       <MoveAgentDialog
@@ -178,26 +208,40 @@ describe("MoveAgentDialog", () => {
     await screen.findByRole("option", { name: "Api" });
     expect(screen.queryByRole("option", { name: "Web" })).toBeNull();
     await user.click(screen.getByRole("option", { name: "Api" }));
-    expect(await screen.findByText("Grant of the secret 000b")).toBeVisible();
-    expect(screen.queryByText("Grant of the secret 000a")).toBeNull();
+    expect(
+      await screen.findByText(
+        "Use of the secret 000b, granted to the old scope",
+      ),
+    ).toBeVisible();
+    expect(screen.queryByText(/secret 000a/)).toBeNull();
+    expect(screen.getByRole("link", { name: "000c" })).toBeVisible();
+    expect(screen.getByRole("link", { name: "000d" })).toBeVisible();
     expect(
       screen.getByText("Target of the trigger web-check, which is then paused"),
     ).toBeVisible();
     expect(screen.getByText("Target of the trigger web-report")).toBeVisible();
     expect(
-      screen.getByText("Fallback agent of the integration GitHub"),
+      screen.getByText(
+        "Use of the connection GitHub, granted to the old scope",
+      ),
     ).toBeVisible();
-    expect(screen.queryByText(/Notion/)).toBeNull();
+    expect(
+      screen.getByText(/Gains the connections granted to the new scope/),
+    ).toContainElement(screen.getByRole("link", { name: "Notion" }));
     expect(
       screen.getByText(
         "Ownership of integration objects, such as issues and pages",
       ),
     ).toBeVisible();
     expect(screen.queryByText("Manager role of the current scope")).toBeNull();
-    expect(
-      screen.getByText(
-        "Its own connections move with it and lose command access: Wes mail.",
-      ),
-    ).toBeVisible();
+    expect(screen.getByText(/Keeps the connections/)).toContainElement(
+      screen.getByRole("link", { name: "Wes mail" }),
+    );
+    expect(screen.getByText(/Gains command access to/)).toContainElement(
+      within(screen.getByText(/Gains command access to/)).getByRole("link", {
+        name: "Plane",
+      }),
+    );
+    expect(screen.queryByText(/Use of the connection Wes mail/)).toBeNull();
   });
 });

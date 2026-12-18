@@ -1,37 +1,38 @@
 ---
 title: Raw secrets
-description: "Secrets that agents use in commands: scopes, grants, values, redaction and its limits. Read before using or declaring a credential."
+description: "Secrets that agents use in commands: grants to agents and scopes, values, redaction and its limits. Read before using or declaring a credential."
 order: 7
 ---
 
 # Raw secrets
 
-Settings > Raw secrets (`/settings/secrets`) stores values granted to agents or triggers, such as a package registry token. Configure GitHub and Notion connections under [Integrations](integrations.md) instead. Raw-secret management tools cannot list, read or grant connection credentials.
+Settings > Raw secrets (`/settings/secrets`) stores values granted to agents or triggers, such as a package registry token. Configure GitHub and Notion connections under [Integrations](integrations.md) instead. Raw-secret tools cannot read connection credentials; connections have their own [grants](integrations.md#access).
 
-## Secrets and scopes
+## Secrets and access
 
-- A secret has a **key** that never changes, such as `registry-publish`, a description, an optional value, and the agents that may use it.
+- A secret has a **key** that never changes, such as `registry-publish`, a description and an optional value. Keys are unique across the app.
 - The value is stored encrypted with `SECRETS_ENCRYPTION_KEY`. Nobody sees it again after it is saved.
 - Leading and trailing spaces of a value are removed.
-- Every secret belongs to one **scope**. A key is unique within its scope. Two scopes can each have a secret with the same key.
-- A secret can be granted only to agents and triggers of its own scope. Agents of other scopes cannot see or use it.
-- In Settings, secrets are grouped by scope. Search by key or description, or filter to secrets that need a value. The scope filter accepts several scopes; a new secret defaults to the selected scope when exactly one is selected. **Move to scope** moves a secret and removes all its grants to agents and triggers. The dialog lists those grants first.
-- Secret rows show agent and trigger usage counts. Select **Used by** to search and page through linked recipients grouped by type.
-- Each grant records its issuing agent or person and time.
+- A secret belongs to no scope. A new secret has no access: nobody can use it until someone adds access.
+- **Access** lists the grants of a secret. A grant names one agent or one scope:
+  - An agent grant follows the agent when it moves to another scope.
+  - A scope grant covers the scope's current agents and the agents that join it later. An agent that leaves the scope loses that grant.
+  - Archived agents use no secrets.
+- Only people and [administrators](administration.md) grant and revoke access. Using a secret never allows an agent to grant it to others, and a message or trust policy cannot create a grant.
+- Each grant records its issuing agent or person and time. A secret's **History** lists every grant, revocation and removal.
+- In Settings, the list shows who has access to each secret, or **Nobody**. Search by key or description, filter to secrets that need a value, or filter by **Granted to** several scopes and agents. Open a secret to add or revoke access, set or delete its value, or delete it.
+- Deleting a scope removes its grants and records them as removed in each secret's history. Deleting a secret removes all its grants.
 
 ## Agent tools
 
-- **Every agent** lists its granted secrets with `list_secrets`.
+- **Every agent** lists the secrets it can use with `list_secrets`, which says whether the grant names the agent or its scope.
 - **In commands:** the `secrets` parameter of `bash` maps environment variables to keys. `{"REGISTRY_TOKEN": "registry-publish"}` sets `REGISTRY_TOKEN` for that command only. A key that is not granted or has no value fails the call before the command runs.
-- **Setting values:** every agent can set the value of a secret of its own scope with `set_secret_value`, for example a token or signing secret a service gave it. An unknown key is created in its scope. People enter and replace any value in Settings.
-- **Managing agents:** an agent that manages its scope manages the secrets of its scope, without your approval:
-  - `list_all_secrets` lists them with the agents they are granted to.
-  - `declare_secret` declares a secret. `grant_secret` and `revoke_secret` grant and revoke it for agents of its scope.
-- **Revoking:** `revoke_secret` removes the grant for the named agent, whoever made it. Unchecking an agent in Settings does the same. Deleting a secret removes all its grants. Moving an agent to another scope removes its grants.
+- **Declaring:** every agent can declare a secret with `declare_secret`, for example for a token it needs from you. A declared secret is granted to the declaring agent only. While the secret is granted to the declaring agent only, that agent can change its description and set its value with `set_secret_value`; an unknown key is declared the same way. Once someone grants the secret to anyone else, or revokes the declarer's grant, only people change it. A key that another secret already has is refused. People enter and replace any value in Settings.
+- **Administrators:** `list_all_grants` lists every secret with its grants. `grant_secret` and `revoke_secret` grant and revoke a secret for one agent (by address) or one scope (by slug), without your approval. Managing a scope gives no secret tools.
 
 ## How values reach commands
 
-- Grants and values are read on each command and each handler run. A change or revoked grant applies to the next one, in running and stopped machines alike.
+- Grants and values are read on each command and each handler run. A change or revoked grant applies to the next one, in running and stopped machines alike. Revoking cannot recall copies that a command already made.
 - The server supplies values to the invoked process, not to the machine’s persistent environment. The process can still save a copy.
 
 ## Redaction

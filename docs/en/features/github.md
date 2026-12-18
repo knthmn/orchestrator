@@ -17,7 +17,7 @@ The `github` kind connects repositories through a GitHub App or a token, and a w
 2. Generate a private key. Note the App ID and the installation ID (the number at the end of the installation’s settings URL).
 3. In Settings > Integrations, create a GitHub connection and choose **GitHub App**. Enter the App ID, installation ID, private key and a random webhook signing secret.
 4. In the GitHub App’s webhook settings, enable the webhook, enter the connection’s webhook address and the same signing secret. Subscribe to Issues, Issue comment, Pull request, Pull request review and Pull request review comment.
-5. For another installation of the same app, create a connection in the appropriate scope with that installation’s ID. It needs no separate webhook; see [Inbound](#inbound).
+5. For another installation of the same app, create a connection with that installation’s ID and grant it. It needs no separate webhook; see [Inbound](#inbound).
 
 A GitHub integration accepts up to 3,600 webhook requests per hour. One created before this limit keeps 60. Re-creating it raises the limit, but deleting drops its ownership records, and the new integration has a new webhook address that must be entered in the app's settings.
 
@@ -33,14 +33,14 @@ A GitHub integration accepts up to 3,600 webhook requests per hour. One created 
 
 ## Credentials
 
-Native tools and commands use the same connection but require [different access](integrations.md#native-and-command-access).
+Native tools and commands use the same connection but require [different access](integrations.md#access).
 
 - **App:** for each command, the server requests a short-lived installation token limited to the named repository, with the installation’s permissions there, including write access if granted. The App private key never enters the agent machine.
 - **PAT:** the command uses the PAT itself, with its existing repository access and permissions. Naming a repository does not narrow a PAT. Revoke it at GitHub if exposed.
 
 ## Running gh and git
 
-`github_gh` and `github_git` run the corresponding client in the [agent machine](machines.md). Install `gh` at `/usr/bin/gh` and Git at `/usr/bin/git` for the clients you need. One [command grant](integrations.md#native-and-command-access) authorizes both tools and their full command lines, not just reads. There is no per-grantee repository list or permission selector. An authorized agent can request any repository accessible to the connection.
+`github_gh` and `github_git` run the corresponding client in the [agent machine](machines.md). Install `gh` at `/usr/bin/gh` and Git at `/usr/bin/git` for the clients you need. One [grant at the commands level](integrations.md#access) authorizes both tools and their full command lines, not just reads. There is no per-grantee repository list or permission selector. An authorized agent can request any repository accessible to the connection.
 
 [Choose the connection](integrations.md#choosing-a-connection) as for any command tool. To execute, pass `repository` as `owner/repo` and `args` as literal strings without the executable name. Give each argument its own array element; the tool does not parse a shell command.
 
@@ -67,13 +67,13 @@ Both clients return `exitCode`, `stdout` and `stderr`. Check `exitCode` before t
 - **Mapped events:** issues opened and closed, issue and PR comments, PRs opened, closed and merged, submitted reviews and review comments. Empty comment-only reviews are dropped.
 - **Object reference:** `owner/repo#N` in lower case, for issues and PRs alike. Every event carries the repository `owner/repo` as `parentRef`, so whoever claims the repository gets its events that no agent owns, including new issues, PRs opened with `gh` and mentions of the bot.
 - **Sender:** the external user ID is the numeric GitHub user ID, with the login as handle. The run log shows it for unknown senders, so it can be added under People.
-- **Own account:** with an app, the handler uses the app's bot account. With a token, it reads the token's account once (`GET /user`) and keeps it in the integration state. Events sent by that account are dropped, so an agent's own comment does not wake it. `@login` in a text makes the event a mention (`@my-app` for an app). A mention wakes the owner of the issue or PR, else the owner of the repository, else the fallback agent.
+- **Own account:** with an app, the handler uses the app's bot account. With a token, it reads the token's account once (`GET /user`) and keeps it in the integration state. Events sent by that account are dropped, so an agent's own comment does not wake it. `@login` in a text makes the event a mention (`@my-app` for an app). A mention wakes the owner of the issue or PR, else the owner of the repository, else the event agent.
 - **Routing by installation:** with an app, the handler returns the payload's installation ID as `routingKey`. The events are routed through the GitHub integration of the same app whose credential has that installation, in the receiving integration's scope or below: its scope, owners, People and unknown-sender setting. The receiving integration wins when it matches, otherwise the oldest match.
 - **Dropped app events:** an event from an installation that no such integration has is dropped, and the run log names the installation. A receiving integration with a token drops app events too, since it cannot recognize the bot; the run log says to give it the app credential. Repository webhooks carry no installation and route as before.
 
 ## Claiming a repository
 
-- `claim_object` with kind `github` and object `owner/repo` claims a whole repository, so its events that no nearer owner has wake the claiming agent. Events that nobody owns wake the connection's [fallback agent](integrations.md#routing).
+- `claim_object` with kind `github` and object `owner/repo` claims a whole repository, so its events that no nearer owner has wake the claiming agent. Events that nobody owns wake the connection's [event agent](integrations.md#routing).
 - An agent that owns a PR keeps its events.
 
 ## Tools

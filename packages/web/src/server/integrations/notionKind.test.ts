@@ -240,13 +240,20 @@ describe("notion integration", () => {
     )._unsafeUnwrap();
     const integration = (
       await cradle.integrations.create({
-        scopeId: root.id,
         kind: "notion",
         credentialValue: "ntn_token",
       })
     )._unsafeUnwrap();
     (
-      await cradle.integrations.setFallbackAgent(integration.id, lead.id)
+      await cradle.integrations.grant(
+        integration.id,
+        [{ kind: "scope", id: root.id }],
+        "native",
+        { kind: "person", id: "user-1", name: "Kent" },
+      )
+    )._unsafeUnwrap();
+    (
+      await cradle.integrations.setEventAgent(integration.id, lead.id)
     )._unsafeUnwrap();
     const [dto] = await cradle.integrations.list("https://app.test");
     const hook = dto?.handlers[0]?.webhookUrl?.split("/").at(-1) ?? "";

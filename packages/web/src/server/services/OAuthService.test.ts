@@ -14,7 +14,6 @@ import type { Cradle } from "@/server/cradle";
 import { agentTable } from "@/server/database/agent.schema";
 import { sessionTable, userTable } from "@/server/database/auth.schema";
 import {
-  integrationCommandGrantTable,
   integrationTable,
   oauthAccountTable,
   oauthAppTable,
@@ -126,17 +125,24 @@ describe("OAuthService", () => {
     person: (typeof people)[number] = first,
   ) {
     const started = (
-      await cradle.oauth.startLink(
-        {
-          appId,
-          scopeId,
-        },
-        session(person),
-        origin,
-      )
+      await cradle.oauth.startLink({ appId }, session(person), origin)
     )._unsafeUnwrap();
     const { code, state } = provider.authorize(started.url, account);
-    return cradle.oauth.completeLink({ code, state }, session(person), origin);
+    const linked = await cradle.oauth.completeLink(
+      { code, state },
+      session(person),
+      origin,
+    );
+    if (linked.isOk())
+      (
+        await cradle.integrations.grant(
+          linked.value.integrationId,
+          [{ kind: "scope", id: scopeId }],
+          "native",
+          { kind: "person", id: person.id, name: person.name },
+        )
+      )._unsafeUnwrap();
+    return linked;
   }
 
   async function reconnect(
@@ -173,16 +179,8 @@ describe("OAuthService", () => {
     expect(app?.clientSecretCiphertext).not.toContain(
       "synthetic-client-secret",
     );
-    const root = await cradle.scopes.first();
     const started = (
-      await cradle.oauth.startLink(
-        {
-          appId,
-          scopeId: root.id,
-        },
-        session(first),
-        origin,
-      )
+      await cradle.oauth.startLink({ appId }, session(first), origin)
     )._unsafeUnwrap();
     const url = new URL(started.url);
     expect(url.searchParams.get("code_challenge_method")).toBe("S256");
@@ -216,17 +214,9 @@ describe("OAuthService", () => {
 
   it("rejects replayed, expired and other-session states", async () => {
     const appId = await createApp();
-    const root = await cradle.scopes.first();
     const start = async () =>
       (
-        await cradle.oauth.startLink(
-          {
-            appId,
-            scopeId: root.id,
-          },
-          session(first),
-          origin,
-        )
+        await cradle.oauth.startLink({ appId }, session(first), origin)
       )._unsafeUnwrap().url;
     const firstUrl = await start();
     const granted = provider.authorize(firstUrl, ann);
@@ -307,9 +297,15 @@ describe("OAuthService", () => {
         await cradle.oauth.startLink({ integrationId }, session(second), origin)
       )._unsafeUnwrapErr(),
     ).toEqual({ type: "NOT_ACCOUNT_OWNER", data: { owner: "Ann Example" } });
-    expect((await cradle.oauth.unlink(integrationId, second.id)).isErr()).toBe(
-      true,
-    );
+    expect(
+      (
+        await cradle.oauth.unlink(integrationId, {
+          kind: "person",
+          id: second.id,
+          name: second.name,
+        })
+      ).isErr(),
+    ).toBe(true);
   });
 
   it("links unverified accounts without identity lookup and reads userinfo fields", async () => {
@@ -388,7 +384,13 @@ describe("OAuthService", () => {
     expect(next).not.toBe(original);
     expect(redactor.redact(next)).not.toContain(next);
     expect(redactor.redact(original)).toBe(original);
-    (await cradle.oauth.unlink(integrationId, first.id))._unsafeUnwrap();
+    (
+      await cradle.oauth.unlink(integrationId, {
+        kind: "person",
+        id: first.id,
+        name: first.name,
+      })
+    )._unsafeUnwrap();
     expect(redactor.redact(next)).toBe(next);
     const shared = "access-shared-synthetic";
     provider.options.fixedAccessToken = shared;
@@ -404,9 +406,21 @@ describe("OAuthService", () => {
     provider.options.issueRefreshToken = false;
     expect((await reconnect(one, ann)).isErr()).toBe(true);
     expect(redactor.redact(shared)).not.toContain(shared);
-    (await cradle.oauth.unlink(one, first.id))._unsafeUnwrap();
+    (
+      await cradle.oauth.unlink(one, {
+        kind: "person",
+        id: first.id,
+        name: first.name,
+      })
+    )._unsafeUnwrap();
     expect(redactor.redact(shared)).not.toContain(shared);
-    (await cradle.oauth.unlink(two, first.id))._unsafeUnwrap();
+    (
+      await cradle.oauth.unlink(two, {
+        kind: "person",
+        id: first.id,
+        name: first.name,
+      })
+    )._unsafeUnwrap();
     expect(redactor.redact(shared)).toBe(shared);
   });
 
@@ -611,7 +625,13 @@ describe("OAuthService", () => {
     expect((await account(integrationId))?.reconnectRequiredAt).toBeInstanceOf(
       Date,
     );
-    (await cradle.oauth.deleteApp(appId))._unsafeUnwrap();
+    (
+      await cradle.oauth.deleteApp(appId, {
+        kind: "person",
+        id: "user-1",
+        name: "Kent",
+      })
+    )._unsafeUnwrap();
     expect(await cradle.database.select().from(integrationTable)).toEqual([]);
     expect(await cradle.database.select().from(oauthAppTable)).toEqual([]);
   });
@@ -640,11 +660,18 @@ describe("OAuthService", () => {
     )._unsafeUnwrap();
     const github = (
       await cradle.integrations.create({
-        scopeId: team.id,
         kind: "github",
         authMode: "token",
         credentialValue: "synthetic-github",
       })
+    )._unsafeUnwrap();
+    (
+      await cradle.integrations.grant(
+        github.id,
+        [{ kind: "scope", id: team.id }],
+        "native",
+        { kind: "person", id: "user-1", name: "Ann" },
+      )
     )._unsafeUnwrap();
     const one = (await link(appId, team.id, ann))._unsafeUnwrap().integrationId;
     const two = (await link(appId, team.id, bob))._unsafeUnwrap().integrationId;
@@ -679,23 +706,38 @@ describe("OAuthService", () => {
         env,
         BACKGROUND_CONTEXT,
       );
-    const listed = JSON.parse(
+    const [json, note] = (
       (
         await runOAuthCommand(cradle, agent.id, {}, env, BACKGROUND_CONTEXT)
-      )._unsafeUnwrap() as string,
-    ) as { id: string; commandAccess: boolean }[];
+      )._unsafeUnwrap() as string
+    ).split("\n");
+    expect(note).toMatch(/Use list_connections/);
+    const listed = JSON.parse(json ?? "") as {
+      id: string;
+      commandAccess: boolean;
+    }[];
     expect(listed.map((row) => row.id).toSorted()).toEqual(
       [one, two].toSorted(),
     );
     expect(listed.every((row) => !row.commandAccess)).toBe(true);
     expect((await run(one)).isErr()).toBe(true);
-    await cradle.database
-      .insert(integrationCommandGrantTable)
-      .values({ integrationId: one, scopeId: team.id });
+    (
+      await cradle.integrations.grant(
+        one,
+        [{ kind: "scope", id: team.id }],
+        "command",
+        { kind: "person", id: first.id, name: first.name },
+      )
+    )._unsafeUnwrap();
     const result = (await run())._unsafeUnwrap();
-    await cradle.database
-      .insert(integrationCommandGrantTable)
-      .values({ integrationId: two, scopeId: team.id });
+    (
+      await cradle.integrations.grant(
+        two,
+        [{ kind: "scope", id: team.id }],
+        "command",
+        { kind: "person", id: first.id, name: first.name },
+      )
+    )._unsafeUnwrap();
     expect((await run())._unsafeUnwrapErr()).toMatch(
       /^Several OAuth account connections are available\./,
     );

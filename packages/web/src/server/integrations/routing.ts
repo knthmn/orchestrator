@@ -1,14 +1,13 @@
-type RoutedAgent = { id: string; scopeId: string; archivedAt: Date | null };
+type RoutedAgent = { id: string; archivedAt: Date | null };
 
 export type OwnerRow = { objectRef: string; agentId: string };
 
 export type RouteInput = {
   integration: {
-    agentId: string | null;
-    fallbackAgentId: string | null;
-    scopeId: string;
+    eventAgentId: string | null;
     allowUnknownSenders: boolean;
   };
+  usable: ReadonlySet<string>;
   known: boolean;
   mention: boolean;
   ownedOnly: boolean;
@@ -56,9 +55,7 @@ export function routeEvent(input: RouteInput): Route {
     return agent === undefined || agent.archivedAt !== null ? undefined : agent;
   };
   const fallback = (): Route => {
-    const agent = active(
-      input.integration.agentId ?? input.integration.fallbackAgentId,
-    );
+    const agent = active(input.integration.eventAgentId);
     return agent === undefined
       ? { type: "no receiver" }
       : { type: "agent", agentId: agent.id };
@@ -80,11 +77,6 @@ export function routeEvent(input: RouteInput): Route {
       : fallback();
   }
   const owner = active(ownerId);
-  if (
-    owner === undefined ||
-    (input.integration.agentId === null &&
-      owner.scopeId !== input.integration.scopeId)
-  )
-    return fallback();
+  if (owner === undefined || !input.usable.has(owner.id)) return fallback();
   return { type: "agent", agentId: owner.id };
 }

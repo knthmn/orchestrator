@@ -10,13 +10,18 @@ import type { ScopeDto } from "@/definitions/scope.defn";
 import type { SecretDto } from "@/definitions/secret.defn";
 
 const fake = vi.hoisted(() => ({
-  search: {} as { q?: string; page?: number; sort?: string; dir?: string },
+  search: {} as {
+    q?: string;
+    page?: number;
+    sort?: string;
+    dir?: string;
+    scope?: string[];
+  },
   navigate: vi.fn(),
   client: {
     secrets: { list: vi.fn(), update: vi.fn() },
     agents: { list: vi.fn() },
     scopes: { list: vi.fn() },
-    triggers: { list: vi.fn() },
   },
 }));
 vi.mock("@/lib/orpc", () => ({
@@ -31,7 +36,7 @@ vi.mock("@tanstack/react-router", () => ({
   }),
   Link: ({ children }: { children: ReactNode }) => <span>{children}</span>,
 }));
-const { Route } = await import("../secrets");
+const { Route } = await import("../secrets/index");
 const { orpc } = await import("@/lib/orpc");
 const SecretsPage = Route.options.component as ComponentType;
 const scope: ScopeDto = {
@@ -45,11 +50,10 @@ const scope: ScopeDto = {
 };
 const secret: SecretDto = {
   id: "00000000-0000-4000-8000-000000000002",
-  scopeId: scope.id,
   key: "repo-read",
   description: "Repository review access",
+  declaredBy: null,
   valueSetAt: null,
-  agentIds: [],
   grants: [],
   triggerNames: [],
   createdAt: new Date(),
@@ -61,7 +65,6 @@ beforeEach(() => {
   fake.client.secrets.list.mockReset().mockResolvedValue({ secrets: [secret] });
   fake.client.agents.list.mockReset().mockResolvedValue({ agents: [] });
   fake.client.scopes.list.mockReset().mockResolvedValue({ scopes: [scope] });
-  fake.client.triggers.list.mockReset().mockResolvedValue({ triggers: [] });
 });
 
 function show() {
@@ -144,17 +147,31 @@ it("uses URL sort and pagination for the raw inventory", async () => {
   });
 });
 
-it("offers the secret actions without grant eligibility", async () => {
-  const user = userEvent.setup();
+it("shows who can use each secret and filters by recipient", async () => {
+  fake.client.secrets.list.mockResolvedValue({
+    secrets: [
+      secret,
+      {
+        ...secret,
+        id: "00000000-0000-4000-8000-000000000003",
+        key: "web-token",
+        grants: [
+          {
+            id: "00000000-0000-4000-8000-000000000004",
+            recipient: { kind: "scope", id: scope.id, name: "General" },
+            agentCount: 2,
+            grantedBy: { kind: "person", id: "user-1", name: "Kent" },
+            grantedAt: new Date(),
+          },
+        ],
+      },
+    ],
+  });
   show();
-  (
-    await screen.findByRole("button", { name: "Actions for repo-read" })
-  ).focus();
-  await user.keyboard("{Enter}");
-  expect(
-    await screen.findByRole("menuitem", { name: "Move to scope" }),
-  ).toBeVisible();
-  expect(
-    screen.queryByRole("menuitem", { name: /eligibility/ }),
-  ).not.toBeInTheDocument();
+  expect(await screen.findByText("Nobody")).toBeVisible();
+  expect(screen.getAllByText("General").length).toBeGreaterThan(0);
+
+  fake.search = { scope: ["general"] };
+  show();
+  expect((await screen.findAllByText("web-token")).length).toBeGreaterThan(0);
 });
