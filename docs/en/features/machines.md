@@ -65,7 +65,8 @@ The integration command tools run pinned clients from `/opt/integrations/bin`, n
 - The server downloads the clients for its own architecture in the background at start, checks the SHA-256, extracts only the named file and accepts it only as a static executable of that architecture. It stores each client once under `$DATA_DIR/integrations/store/<arch>/<sha256>/`. Machines never download clients.
 - A client that is not stored yet is downloaded on the first command that needs it. If the download or a check fails, the command fails with the reason, nothing is mounted, and the server tries again on a call a minute later or more.
 - Every machine sees every stored client, read-only. Access to a provider still needs a command grant.
-- A new pin applies at the next server start and is visible in running machines once stored. The server deletes stored clients that no pin names.
+- The server keeps each client's verified SHA-256 and checks the stored file against it at start. A changed file is downloaded again.
+- A new pin applies at the next server start and is visible in running machines once stored. A newly stored client replaces the whole folder at once, so a running command never sees a partial set. At start the server deletes stored clients that no pin names.
 - Only single static executables can be pinned. Put tools that need a runtime in a custom image.
 - `/opt/integrations/bin` is on the `PATH` of the command tools only, not of the agent's `bash`. A copy of a client in the image, such as `/usr/bin/gh`, stays as it is.
 

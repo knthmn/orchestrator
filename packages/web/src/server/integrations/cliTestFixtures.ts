@@ -7,42 +7,54 @@ const MACHINES: Record<MachineArch, number> = { x64: 62, arm64: 183 };
 
 export function fakeElf(
   arch: MachineArch,
-  options: { dynamic?: boolean; marker?: string } = {},
+  options: {
+    kind?: "static" | "interpreter" | "library";
+    marker?: string;
+  } = {},
 ): Buffer {
+  const kind = options.kind ?? "static";
   const headerSize = 64;
   const entrySize = 56;
-  const count = 1;
+  const count = 2;
+  const dynamicOffset = headerSize + entrySize * count;
+  const dynamic = Buffer.alloc(32);
+  dynamic.writeBigInt64LE(kind === "library" ? 1n : 0n, 0);
   const marker = Buffer.from(options.marker ?? "fixture");
-  const elf = Buffer.alloc(headerSize + entrySize * count + marker.length);
+  const elf = Buffer.concat([Buffer.alloc(dynamicOffset), dynamic, marker]);
   elf.writeUInt32BE(0x7f454c46, 0);
   elf[4] = 2;
   elf[5] = 1;
   elf[6] = 1;
-  elf.writeUInt16LE(2, 16);
+  elf.writeUInt16LE(kind === "static" ? 2 : 3, 16);
   elf.writeUInt16LE(MACHINES[arch], 18);
+  elf.writeBigUInt64LE(0x401000n, 24);
   elf.writeBigUInt64LE(BigInt(headerSize), 32);
   elf.writeUInt16LE(headerSize, 52);
   elf.writeUInt16LE(entrySize, 54);
   elf.writeUInt16LE(count, 56);
-  elf.writeUInt32LE(options.dynamic === true ? 3 : 1, headerSize);
-  marker.copy(elf, headerSize + entrySize * count);
+  elf.writeUInt32LE(1, headerSize);
+  const second = headerSize + entrySize;
+  elf.writeUInt32LE(kind === "interpreter" ? 3 : 2, second);
+  elf.writeBigUInt64LE(BigInt(dynamicOffset), second + 8);
+  elf.writeBigUInt64LE(BigInt(dynamic.length), second + 32);
   return elf;
 }
 
-export type TarEntry = {
+type TarEntry = {
   name: string;
   data?: Buffer;
   type?: "0" | "2" | "5";
   linkName?: string;
+  size?: string;
 };
 
-function header(name: string, size: number, type: string, linkName = "") {
+function header(name: string, size: string, type: string, linkName = "") {
   const block = Buffer.alloc(512);
   block.write(name, 0, 100, "utf8");
   block.write("0000755\0", 100);
   block.write("0000000\0", 108);
   block.write("0000000\0", 116);
-  block.write(`${size.toString(8).padStart(11, "0")}\0`, 124);
+  block.write(size, 124);
   block.write("00000000000\0", 136);
   block.write("        ", 148);
   block.write(type, 156);
@@ -60,7 +72,12 @@ export function tarGz(entries: readonly TarEntry[]): Buffer {
   for (const entry of entries) {
     const data = entry.data ?? Buffer.alloc(0);
     parts.push(
-      header(entry.name, data.length, entry.type ?? "0", entry.linkName),
+      header(
+        entry.name,
+        entry.size ?? `${data.length.toString(8).padStart(11, "0")}\0`,
+        entry.type ?? "0",
+        entry.linkName,
+      ),
     );
     parts.push(data);
     const padding = (512 - (data.length % 512)) % 512;
