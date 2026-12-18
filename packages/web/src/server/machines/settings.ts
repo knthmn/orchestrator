@@ -35,7 +35,8 @@ const RESERVED_GUEST_PATHS = [
   AGENT_WORK_PATH,
 ];
 
-const size = z.string().regex(/^\d+[KMGT]?$/, "Use a size such as 2G or 512M");
+const SIZE_PATTERN = /^(\d+)([KMGT]?)$/;
+const size = z.string().regex(SIZE_PATTERN, "Use a size such as 2G or 512M");
 
 const guestPath = z
   .string()
@@ -83,6 +84,7 @@ const MachineSettingsSchema = z
     memory: size.default("2G"),
     cpus: z.int().min(1).max(64).default(2),
     diskSize: size.default("16G"),
+    workDiskSize: size.default("32G"),
     idleStopMinutes: z.number().positive().max(35_000).default(5),
     allowSoftwareEmulation: z.boolean().default(false),
     mounts: z
@@ -98,6 +100,15 @@ const MachineSettingsSchema = z
   })
   .strict();
 export type MachineSettings = z.infer<typeof MachineSettingsSchema>;
+
+const SIZE_UNITS = { "": 1, K: 2 ** 10, M: 2 ** 20, G: 2 ** 30, T: 2 ** 40 };
+
+export function sizeInBytes(value: string): number {
+  const match = SIZE_PATTERN.exec(value);
+  if (match === null) throw new Error(`Invalid size: ${value}`);
+  const [, digits = "0", unit = ""] = match;
+  return Number(digits) * SIZE_UNITS[unit as keyof typeof SIZE_UNITS];
+}
 
 export function readMachineSettings(
   file: string,

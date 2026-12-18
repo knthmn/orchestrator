@@ -30,7 +30,7 @@ import {
   type MachineStatus,
 } from "./machineStats.ts";
 import { type MachinePaths, ownerPaths } from "./paths.ts";
-import type { ResetResult, Runner, SharedMount } from "./Runner.ts";
+import type { ResetResult, Runner, SharedMount, Workspace } from "./Runner.ts";
 
 export type Leftovers = {
   claim: () => number | undefined;
@@ -49,6 +49,7 @@ export type GondolinRunnerDeps = {
   daemonCommand?: DaemonCommand;
   leftovers?: Leftovers;
   settings?: MachineDeps["settings"];
+  workspace?: (owner: string) => Promise<Workspace>;
   sampleIntervalMs?: number;
 };
 
@@ -113,6 +114,8 @@ export class GondolinRunner implements Runner {
       await rm(files.orphanedRootDisk, { force: true });
       if (options.deleteWork) {
         await rm(files.work, { recursive: true, force: true });
+        await rm(files.workDisk, { force: true });
+        await rm(files.newWorkDisk, { force: true });
       }
       this.deps.logger.info(
         { owner, deleteWork: options.deleteWork },
@@ -193,7 +196,7 @@ export class GondolinRunner implements Runner {
   #machine(owner: string): OwnedMachine {
     const existing = this.#machines.get(owner);
     if (existing !== undefined) return existing;
-    const { logger, paths } = this.deps;
+    const { logger, paths, workspace } = this.deps;
     const machine = new Machine({
       owner,
       driver: (this.#driver ??=
@@ -209,6 +212,7 @@ export class GondolinRunner implements Runner {
           arch: machineArch(),
         }),
       sharedMounts: () => this.#sharedMounts,
+      ...(workspace === undefined ? {} : { workspace: () => workspace(owner) }),
       beforeBoot: () => {
         if (this.#resetting.has(owner)) {
           throw new MachineUnavailableError(

@@ -73,11 +73,14 @@ describe("GondolinRunner", () => {
       daemonFile: join(dataDir, "daemon"),
       daemonCommand: () => [localDaemon()],
       leftovers,
+      workspace: (owner) =>
+        Promise.resolve(owner === "disk-agent" ? "disk" : "host"),
       settings: () =>
         ok({
           memory: "2G",
           cpus: 2,
           diskSize: "16G",
+          workDiskSize: "32G",
           idleStopMinutes: 5,
           allowSoftwareEmulation: false,
           mounts: [],
@@ -147,6 +150,31 @@ describe("GondolinRunner", () => {
 
     expect(await runner.reset("agent-1", { deleteWork: true })).toBe("reset");
     expect(existsSync(files.work)).toBe(false);
+    expect(existsSync(files.rootDisk)).toBe(false);
+  });
+
+  it("keeps a work disk on a root reset and deletes it with /work", async () => {
+    const files = ownerPaths(paths, "disk-agent");
+    await run(runner.env("disk-agent", dataDir), "true");
+    expect(driver.boots[0]?.settings.workDisk?.path).toBe(files.newWorkDisk);
+    expect(driver.boots[0]?.settings.mounts).not.toHaveProperty("/work");
+    await runner.stop("disk-agent");
+    expect(existsSync(files.workDisk)).toBe(true);
+    expect(existsSync(files.work)).toBe(false);
+
+    expect(await runner.reset("disk-agent", { deleteWork: false })).toBe(
+      "reset",
+    );
+    expect(existsSync(files.rootDisk)).toBe(false);
+    expect(existsSync(files.workDisk)).toBe(true);
+
+    await run(runner.env("disk-agent", dataDir), "true");
+    expect(driver.boots[1]?.settings.workDisk?.path).toBe(files.workDisk);
+
+    expect(await runner.reset("disk-agent", { deleteWork: true })).toBe(
+      "reset",
+    );
+    expect(existsSync(files.workDisk)).toBe(false);
     expect(existsSync(files.rootDisk)).toBe(false);
   });
 

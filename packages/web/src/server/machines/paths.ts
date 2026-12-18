@@ -24,6 +24,9 @@ export type OwnerPaths = {
   rootDisk: string;
   orphanedRootDisk: string;
   work: string;
+  workDisk: string;
+  newWorkDisk: string;
+  workDiskBin: string;
 };
 
 const OWNER_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
@@ -66,5 +69,8 @@ export function ownerPaths(paths: MachinePaths, owner: string): OwnerPaths {
     rootDisk: join(dir, "root.qcow2"),
     orphanedRootDisk: join(dir, "root.qcow2.orphaned"),
     work: join(dir, "work"),
+    workDisk: join(dir, "work.img"),
+    newWorkDisk: join(dir, "work.img.new"),
+    workDiskBin: join(dir, "bin"),
   };
 }

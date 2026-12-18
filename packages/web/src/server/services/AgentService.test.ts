@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 
+import { asValue } from "awilix";
 import { isNotNull } from "drizzle-orm";
 import { err } from "neverthrow";
 import {
@@ -18,6 +19,7 @@ import { skillTable } from "@/server/database/skill.schema";
 import { isOverlayMount } from "@/server/machines/Runner";
 import type { TestLocalRunner } from "@/server/machines/testLocalRunner";
 import { addressCandidates } from "@/server/services/AgentService";
+import { agentWorkspace } from "@/server/services/agentWorkspace";
 import { newAgentProcess } from "@/server/testAgents";
 import {
   type FakeEndpoint,
@@ -135,6 +137,36 @@ describe("AgentService", () => {
       });
       expect(first.instructions).not.toBe("");
       expect((await scopes.root()).defaultAgentId).toBe(first.id);
+    });
+
+    it("stores new agents' /work on a disk only when enrolled, never the seeded lead", async () => {
+      const base = newProcess();
+      const existing = (await base.agents.create(agentInput))._unsafeUnwrap();
+      const enrolling = newAgentProcess(getContainer().cradle, {
+        newAgentWorkspace: asValue("disk"),
+      });
+      processes.push(enrolling);
+      const { agents, scopes } = enrolling.cradle;
+
+      const lead = await rootDefaultAgent({ agents, scopes });
+      const again = (
+        await agents.create(agentInput, { id: existing.id })
+      )._unsafeUnwrap();
+      const enrolled = (
+        await agents.create({ ...agentInput, name: "Disk Dev" })
+      )._unsafeUnwrap();
+
+      expect(existing.workspace).toBe("host");
+      expect(lead.workspace).toBe("host");
+      expect(again.workspace).toBe("host");
+      expect(enrolled.workspace).toBe("disk");
+      expect(
+        (await base.agents.get(enrolled.id))._unsafeUnwrap().workspace,
+      ).toBe("disk");
+      expect(await agentWorkspace(base.database, enrolled.id)).toBe("disk");
+      expect(await agentWorkspace(base.database, existing.id)).toBe("host");
+      expect(await agentWorkspace(base.database, randomUUID())).toBe("host");
+      expect(await agentWorkspace(base.database, "conformance")).toBe("host");
     });
 
     it("gives each agent an address that stays when it is renamed", async () => {
