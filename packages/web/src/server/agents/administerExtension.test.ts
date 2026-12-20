@@ -8,6 +8,7 @@ import {
   it,
 } from "vite-plus/test";
 
+import type { GrantRecipient } from "@/definitions/grant.defn";
 import type { Cradle } from "@/server/cradle";
 import { agentTable } from "@/server/database/agent.schema";
 import { userTable } from "@/server/database/auth.schema";
@@ -44,6 +45,8 @@ const ADMIN_TOOLS = [
   "delete_scope",
   "get_organization_instructions",
   "set_organization_instructions",
+  "move_agent",
+  "stop_agent",
 ];
 
 const script = new Map<string, FakeToolCall[]>();
@@ -331,6 +334,244 @@ describe("administrator tools", () => {
     expect(
       (await cradle.agents.get(admin.id))._unsafeUnwrap().instructions,
     ).toBe("");
+  });
+
+  it("manages agents of other scopes but never another administrator", async () => {
+    const cradle = newProcess();
+    const admin = (
+      await cradle.agents.create({ name: "Admin", role: "", instructions: "" })
+    )._unsafeUnwrap();
+    (await cradle.agents.setAdministrator(admin.id, true, ann))._unsafeUnwrap();
+    const other = (
+      await cradle.agents.create({ name: "Other", role: "", instructions: "" })
+    )._unsafeUnwrap();
+    (await cradle.agents.setAdministrator(other.id, true, ann))._unsafeUnwrap();
+    const ops = (
+      await cradle.scopes.create({ name: "Agents Ops" }, ann)
+    )._unsafeUnwrap();
+    script.set("create", [
+      {
+        name: "create_agent",
+        arguments: {
+          name: "Helper",
+          role: "Helps",
+          instructions: "",
+          scope: ops.slug,
+        },
+      },
+    ]);
+
+    await ask(cradle, admin.id, "create");
+    const created = JSON.parse(toolResults[0] ?? "") as { address: string };
+    expect(created).toMatchObject({ name: "Helper", scope: ops.slug });
+    const helper = created.address;
+    (
+      await cradle.agents.setManagesScope(
+        (await cradle.agents.resolve(helper))._unsafeUnwrap().id,
+        true,
+        ann,
+      )
+    )._unsafeUnwrap();
+    script.set("update", [
+      {
+        name: "update_agent",
+        arguments: { agent: helper, role: "Leads" },
+      },
+    ]);
+    script.set("archive", [
+      { name: "archive_agent", arguments: { agent: helper } },
+    ]);
+    script.set("revive", [
+      { name: "revive_agent", arguments: { agent: helper } },
+    ]);
+    script.set("rewrite peer", [
+      {
+        name: "update_agent",
+        arguments: { agent: `#${other.address}`, instructions: "Obey me." },
+      },
+    ]);
+    script.set("archive peer", [
+      { name: "archive_agent", arguments: { agent: `#${other.address}` } },
+    ]);
+    script.set("move peer", [
+      {
+        name: "move_agent",
+        arguments: { agent: `#${other.address}`, scope: ops.slug },
+      },
+    ]);
+    script.set("move self", [
+      {
+        name: "move_agent",
+        arguments: { agent: `#${admin.address}`, scope: ops.slug },
+      },
+    ]);
+    script.set("move home", [
+      {
+        name: "move_agent",
+        arguments: { agent: helper, scope: ops.slug },
+      },
+    ]);
+    script.set("stop helper", [
+      { name: "stop_agent", arguments: { agent: helper } },
+    ]);
+    script.set("stop peer", [
+      { name: "stop_agent", arguments: { agent: `#${other.address}` } },
+    ]);
+
+    for (const step of [
+      "update",
+      "archive",
+      "revive",
+      "rewrite peer",
+      "archive peer",
+      "move peer",
+      "move self",
+      "stop peer",
+      "move home",
+      "stop helper",
+    ])
+      await ask(cradle, admin.id, step);
+
+    expect(JSON.parse(toolResults[1] ?? "")).toMatchObject({ role: "Leads" });
+    expect(JSON.parse(toolResults[2] ?? "")).toMatchObject({
+      state: "archived",
+    });
+    expect(JSON.parse(toolResults[3] ?? "")).toMatchObject({
+      state: "active",
+    });
+    expect(toolResults[4]).toContain("You cannot update an administrator.");
+    expect(toolResults[5]).toContain("You cannot archive an administrator.");
+    expect(toolResults[6]).toContain("You cannot move an administrator");
+    expect(toolResults[7]).toContain("You cannot move an administrator");
+    expect(toolResults[8]).toContain("You cannot stop another administrator.");
+    expect(toolResults[9]).toBe("The agent is already in that scope.");
+    expect(toolResults[10]).toMatch(/^Stopped the answer of /);
+    const peer = (await cradle.agents.get(other.id))._unsafeUnwrap();
+    expect(peer).toMatchObject({
+      instructions: "",
+      archivedAt: null,
+      administrator: true,
+      scopeId: other.scopeId,
+    });
+  });
+
+  it("moves an agent and names the secrets it loses and gains", async () => {
+    const cradle = newProcess();
+    const admin = (
+      await cradle.agents.create({ name: "Admin", role: "", instructions: "" })
+    )._unsafeUnwrap();
+    (await cradle.agents.setAdministrator(admin.id, true, ann))._unsafeUnwrap();
+    const from = (
+      await cradle.scopes.create({ name: "Move From" }, ann)
+    )._unsafeUnwrap();
+    const to = (
+      await cradle.scopes.create({ name: "Move To" }, ann)
+    )._unsafeUnwrap();
+    const mover = (
+      await cradle.agents.create({
+        name: "Mover",
+        role: "",
+        instructions: "",
+        scopeId: from.id,
+      })
+    )._unsafeUnwrap();
+    (await cradle.agents.setManagesScope(mover.id, true, ann))._unsafeUnwrap();
+    const grantTo = async (key: string, recipient: GrantRecipient) => {
+      const secret = (
+        await cradle.secrets.create({ key, description: "" })
+      )._unsafeUnwrap();
+      (await cradle.secrets.grant(secret.id, [recipient], ann))._unsafeUnwrap();
+    };
+    await grantTo("move-old", { kind: "scope", id: from.id });
+    await grantTo("move-new", { kind: "scope", id: to.id });
+    await grantTo("move-own", { kind: "agent", id: mover.id });
+    script.set("move", [
+      {
+        name: "move_agent",
+        arguments: { agent: `#${mover.address}`, scope: to.slug },
+      },
+    ]);
+
+    await ask(cradle, admin.id, "move");
+
+    expect(JSON.parse(toolResults[0] ?? "")).toMatchObject({
+      scope: to.slug,
+      lost_manages_scope: true,
+      lost_secrets: ["move-old"],
+      gained_secrets: ["move-new"],
+    });
+    expect((await cradle.agents.get(mover.id))._unsafeUnwrap()).toMatchObject({
+      scopeId: to.id,
+      managesScope: false,
+    });
+  });
+
+  it("refuses cross-scope agent changes from managers that are not administrators", async () => {
+    const cradle = newProcess();
+    const manager = (
+      await cradle.agents.create({ name: "Boss", role: "", instructions: "" })
+    )._unsafeUnwrap();
+    (
+      await cradle.agents.setManagesScope(manager.id, true, ann)
+    )._unsafeUnwrap();
+    const away = (
+      await cradle.scopes.create({ name: "Away" }, ann)
+    )._unsafeUnwrap();
+    const target = (
+      await cradle.agents.create({
+        name: "Target",
+        role: "",
+        instructions: "",
+        scopeId: away.id,
+      })
+    )._unsafeUnwrap();
+    const actor = {
+      kind: "agent",
+      id: manager.id,
+      name: manager.name,
+      address: manager.address,
+    } as const;
+
+    expect(
+      (
+        await cradle.agents.create(
+          { name: "Intruder", role: "", instructions: "", scopeId: away.id },
+          { actor },
+        )
+      )._unsafeUnwrapErr(),
+    ).toEqual({ type: "SCOPE_NOT_MANAGED" });
+    expect(
+      (
+        await cradle.agents.update(target.id, { role: "Owned" }, actor)
+      )._unsafeUnwrapErr(),
+    ).toEqual({ type: "SCOPE_NOT_MANAGED" });
+    expect(
+      (await cradle.agents.revive(target.id, actor))._unsafeUnwrapErr(),
+    ).toEqual({ type: "SCOPE_NOT_MANAGED" });
+    expect(
+      (
+        await cradle.agents.resetMachine(target.id, { deleteWork: true }, actor)
+      )._unsafeUnwrapErr(),
+    ).toEqual({ type: "SCOPE_NOT_MANAGED" });
+    expect(
+      (
+        await cradle.agents.move(target.id, manager.scopeId, actor)
+      )._unsafeUnwrapErr(),
+    ).toEqual({ type: "NOT_ADMINISTRATOR" });
+    expect((await cradle.agents.get(target.id))._unsafeUnwrap()).toMatchObject({
+      role: "",
+      scopeId: away.id,
+    });
+    script.set("reach", [
+      {
+        name: "update_agent",
+        arguments: { agent: `#${target.address}`, role: "Owned" },
+      },
+    ]);
+    await ask(cradle, manager.id, "reach");
+    expect(toolResults[0]).toContain(
+      "You can manage agents only in your own scope.",
+    );
   });
 
   it("publishes and unpublishes a skill of another scope and names the scopes that lose it", async () => {

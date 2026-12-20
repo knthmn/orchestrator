@@ -458,7 +458,7 @@ describe("agent tools", () => {
       .set({ scopeId: team.id })
       .where(eq(agentTable.id, lead.id));
     const outside =
-      "You can manage agents only in your own scope. A person can make changes elsewhere.";
+      "You can manage agents only in your own scope. A person or an administrator can make changes elsewhere.";
 
     await ask(cradle, lead.id, "archive outsider");
     expect(toolResults.at(-1)).toBe(outside);
@@ -841,7 +841,7 @@ describe("agent tools", () => {
     await ask(cradle, lead.id, "hire");
 
     expect(toolResults.at(-1)).toBe(
-      "You can manage agents only in your own scope. A person can make changes elsewhere.",
+      "You can manage agents only in your own scope. A person or an administrator can make changes elsewhere.",
     );
     expect(
       (await cradle.agents.listAll()).some((agent) => agent.name === "Helper"),
