@@ -4,6 +4,7 @@ import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 
+import { useAgentLabels } from "@/components/agent/AgentName";
 import { staticCrumb } from "@/components/page/Breadcrumbs";
 import {
   EmptyState,
@@ -49,6 +50,7 @@ type MessagePageParam = {
 
 function MessagesPage() {
   const { t, i18n } = useLingui();
+  const labels = useAgentLabels();
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
   const agents = useQuery(orpc.agents.list.queryOptions());
@@ -292,7 +294,7 @@ function MessagesPage() {
                     }).format(entry.time)}
                   </h2>
                 ) : null}
-                <LogEntry entry={entry} />
+                <LogEntry entry={entry} labels={labels} />
               </li>
             );
           })}

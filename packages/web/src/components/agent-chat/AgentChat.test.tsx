@@ -185,6 +185,9 @@ describe("AgentChat", () => {
     api.stop.mockResolvedValue({ withdrawn: [] });
     api.agentAttention.mockResolvedValue(null);
     fake.client.agents.list.mockResolvedValue({ agents: [] });
+    fake.client.scopes.list.mockResolvedValue({
+      scopes: [{ id: "scope-web", name: "Web team", slug: "web" }],
+    });
     vi.spyOn(window, "scrollTo").mockImplementation(() => {});
   });
 
@@ -749,7 +752,9 @@ describe("AgentChat", () => {
     const user = userEvent.setup();
     const bobId = "0b0b0b0b-8b86-4011-b42d-00c04fc964ff";
     fake.client.agents.list.mockResolvedValue({
-      agents: [{ id: bobId, address: "0b0b0b", name: "Bob" }],
+      agents: [
+        { id: bobId, scopeId: "scope-web", address: "0b0b0b", name: "Bob" },
+      ],
     });
     fake.client.scopes.list.mockResolvedValue({
       scopes: [{ id: "scope-web", slug: "web", name: "Web team" }],
@@ -828,11 +833,13 @@ describe("AgentChat", () => {
       }),
     ).toBeVisible();
     const messages = screen.getAllByRole("article", {
-      name: "Message from Bob",
+      name: "Message from Bob in Web team",
     });
     expect(messages).toHaveLength(2);
     const [received, waiting] = messages as [HTMLElement, HTMLElement];
-    expect(within(received).getByRole("link", { name: "Bob" })).toBeVisible();
+    expect(
+      within(received).getByRole("link", { name: "Bob in Web team" }),
+    ).toBeVisible();
     expect(within(received).getByText(/second line/)).not.toBeVisible();
     await user.click(within(received).getByText("looks good"));
     expect(within(received).getByText(/second line/)).toBeVisible();
@@ -842,7 +849,9 @@ describe("AgentChat", () => {
   it("shows the current name of an agent that sent a message before a rename", async () => {
     const bobId = "0b0b0b0b-8b86-4011-b42d-00c04fc964ff";
     fake.client.agents.list.mockResolvedValue({
-      agents: [{ id: bobId, address: "0b0b0b", name: "Robert" }],
+      agents: [
+        { id: bobId, scopeId: "scope-web", address: "0b0b0b", name: "Robert" },
+      ],
     });
     renderChat();
     stream.push(
@@ -868,13 +877,18 @@ describe("AgentChat", () => {
     );
 
     const message = await screen.findByRole("article", {
-      name: "Message from Robert",
+      name: "Message from Robert in Web team",
     });
-    expect(within(message).getByRole("link", { name: "Robert" })).toBeVisible();
+    expect(
+      within(message).getByRole("link", { name: "Robert in Web team" }),
+    ).toBeVisible();
   });
   it("shows the messages an agent quoted, with their senders", async () => {
     const user = userEvent.setup();
     const bobId = "0b0b0b0b-8b86-4011-b42d-00c04fc964ff";
+    fake.client.agents.list.mockResolvedValue({
+      agents: [{ id: bobId, scopeId: "scope-web", name: "Bob" }],
+    });
     renderChat();
     stream.push(
       snapshot([
@@ -920,9 +934,9 @@ describe("AgentChat", () => {
     );
 
     const message = await screen.findByRole("article", {
-      name: "Message from Bob",
+      name: "Message from Bob in Web team",
     });
-    expect(message.textContent).toMatch(/Bob for Alex/);
+    expect(message.textContent).toMatch(/Bob in Web team for Alex/);
     expect(within(message).getAllByText("see below").length).toBeGreaterThan(0);
     await user.click(within(message).getByText("Quotes 2 messages"));
     expect(within(message).getByText("the spec")).toBeVisible();

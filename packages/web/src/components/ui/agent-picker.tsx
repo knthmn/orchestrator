@@ -1,8 +1,12 @@
 import { Switch } from "@base-ui/react/switch";
-import { Trans, useLingui } from "@lingui/react/macro";
+import type { I18n } from "@lingui/core";
+import { msg } from "@lingui/core/macro";
+import { useLingui } from "@lingui/react";
+import { Trans } from "@lingui/react/macro";
 import { useId, useMemo } from "react";
 
 import { AgentAvatar } from "@/components/agent/AgentAvatar";
+import { AgentName } from "@/components/agent/AgentName";
 import {
   MultiSelect,
   SearchableSelect,
@@ -21,6 +25,7 @@ type ScopeLike = Pick<ScopeDto, "id" | "name"> &
   Partial<Pick<ScopeDto, "color">>;
 
 export function agentOptions(
+  translate: I18n["_"],
   agents: AgentLike[],
   scopes: ScopeLike[],
   { showArchived, keep }: { showArchived: boolean; keep: string[] },
@@ -28,8 +33,7 @@ export function agentOptions(
   const order = new Map(
     sortedScopes(scopes).map((scope, index) => [scope.id, index]),
   );
-  const names = new Map(scopes.map((scope) => [scope.id, scope.name]));
-  const colors = new Map(scopes.map((scope) => [scope.id, scope.color]));
+  const byId = new Map(scopes.map((scope) => [scope.id, scope]));
   return agents
     .filter(
       (agent) =>
@@ -41,19 +45,31 @@ export function agentOptions(
           (order.get(b.scopeId) ?? Number.MAX_SAFE_INTEGER) ||
         a.name.localeCompare(b.name),
     )
-    .map((agent) => ({
-      value: agent.id,
-      label: agent.name,
-      description: agent.role === "" ? undefined : agent.role,
-      group: names.get(agent.scopeId),
-      leading: (
-        <AgentAvatar
-          kind={agent.kind}
-          color={colors.get(agent.scopeId)}
-          size={20}
-        />
-      ),
-    }));
+    .flatMap((agent) => {
+      const scope = byId.get(agent.scopeId);
+      if (!scope) return [];
+      const { name } = agent;
+      const scopeName = scope.name;
+      const description = [
+        agent.role,
+        agent.archivedAt === null ? "" : translate(msg`Archived`),
+      ]
+        .filter(Boolean)
+        .join(", ");
+      return [
+        {
+          value: agent.id,
+          label: name,
+          selectedLabel: translate(msg`${name} in ${scopeName}`),
+          renderSelected: (wrap: boolean) => (
+            <AgentName name={name} scopeName={scopeName} wrap={wrap} />
+          ),
+          description: description || undefined,
+          group: scopeName,
+          leading: <AgentAvatar kind={agent.kind} color={scope.color} />,
+        },
+      ];
+    });
 }
 
 function ArchivedSwitch({
@@ -107,25 +123,26 @@ export function AgentPicker({
   value: string | null;
   onValueChange: (value: string) => void;
 }) {
-  const { t } = useLingui();
+  const { _: translate } = useLingui();
   const options = useMemo(
     () =>
-      agentOptions(agents, scopes, {
+      agentOptions(translate, agents, scopes, {
         showArchived,
         keep: value === null ? [] : [value],
       }),
-    [agents, scopes, showArchived, value],
+    [agents, scopes, showArchived, value, translate],
   );
   return (
     <SearchableSelect
       {...props}
       required
-      label={label ?? t`Agent`}
+      label={label ?? translate(msg`Agent`)}
       options={options}
+      unknownLabel={translate(msg`Agent unavailable`)}
       value={value}
       onValueChange={onValueChange}
-      searchPlaceholder={t`Search agents`}
-      placeholder={t`Select an agent`}
+      searchPlaceholder={translate(msg`Search agents`)}
+      placeholder={translate(msg`Select an agent`)}
       footer={
         onShowArchivedChange === undefined ? undefined : (
           <ArchivedSwitch
@@ -153,21 +170,23 @@ export function MultiAgentPicker({
   value: string[];
   onValueChange: (value: string[]) => void;
 }) {
-  const { t } = useLingui();
+  const { _: translate } = useLingui();
   const options = useMemo(
-    () => agentOptions(agents, scopes, { showArchived, keep: value }),
-    [agents, scopes, showArchived, value],
+    () =>
+      agentOptions(translate, agents, scopes, { showArchived, keep: value }),
+    [agents, scopes, showArchived, value, translate],
   );
   return (
     <MultiSelect
       {...props}
-      label={label ?? t`Agent`}
+      label={label ?? translate(msg`Agent`)}
       options={options}
+      unknownLabel={translate(msg`Agent unavailable`)}
       value={value}
       onValueChange={onValueChange}
       variant={variant}
       selectAll={variant === "field"}
-      searchPlaceholder={t`Search agents`}
+      searchPlaceholder={translate(msg`Search agents`)}
       footer={
         onShowArchivedChange === undefined ? undefined : (
           <ArchivedSwitch

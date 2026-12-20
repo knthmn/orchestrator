@@ -3,6 +3,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { InfoIcon } from "lucide-react";
 import { useId, useState } from "react";
 
+import { AgentNameById } from "@/components/agent/AgentName";
 import { AccessList, type AccessGrant } from "@/components/grants/AccessList";
 import { AddAccessDialog } from "@/components/grants/AddAccessDialog";
 import { GrantHistory } from "@/components/grants/GrantHistory";
@@ -270,7 +271,12 @@ function ChangeLevel({
   onClose: () => void;
 }) {
   const { t } = useLingui();
-  const name = grant.recipient.name;
+  const name =
+    grant.recipient.kind === "agent" ? (
+      <AgentNameById agentId={grant.recipient.id} wrap />
+    ) : (
+      grant.recipient.name
+    );
   const [level, setLevel] = useState<GrantLevel>(grant.level);
   const save = useMutation(
     orpc.integrations.setLevel.mutationOptions({
@@ -279,7 +285,7 @@ function ChangeLevel({
   );
   return (
     <FormDialog
-      title={t`Change level for ${name}`}
+      title={<Trans>Change level for {name}</Trans>}
       submitLabel={t`Save`}
       submitDisabled={level === grant.level}
       isPending={save.isPending}
@@ -316,14 +322,28 @@ function RevokeConnectionAccess({
       onSuccess: useInvalidate(onClose),
     }),
   );
-  const name = grant.recipient.name;
+  const name =
+    grant.recipient.kind === "agent" ? (
+      <AgentNameById agentId={grant.recipient.id} wrap />
+    ) : (
+      grant.recipient.name
+    );
   return (
     <ConfirmDialog
-      title={t`Revoke access for ${name}?`}
+      title={<Trans>Revoke access for {name}?</Trans>}
       description={
-        grant.recipient.kind === "scope"
-          ? t`Agents in ${name} can no longer use ${connection}, unless another grant names them. Credentials already used in commands stay with them.`
-          : t`${name} can no longer use ${connection}, unless another grant names it or its scope. Credentials already used in commands stay with it.`
+        grant.recipient.kind === "scope" ? (
+          <Trans>
+            Agents in {name} can no longer use {connection}, unless another
+            grant names them. Credentials already used in commands stay with
+            them.
+          </Trans>
+        ) : (
+          <Trans>
+            {name} can no longer use {connection}, unless another grant names it
+            or its scope. Credentials already used in commands stay with it.
+          </Trans>
+        )
       }
       confirmLabel={t`Revoke access`}
       isPending={revoke.isPending}

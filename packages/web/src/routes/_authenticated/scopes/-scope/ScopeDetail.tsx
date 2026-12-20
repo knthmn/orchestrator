@@ -5,6 +5,7 @@ import { EllipsisIcon } from "lucide-react";
 import { useState } from "react";
 
 import { AgentAvatarById } from "@/components/agent/AgentAvatar";
+import { AgentName, useAgentLabels } from "@/components/agent/AgentName";
 import { Facts, Fact } from "@/components/page/Facts";
 import {
   EmptyState,
@@ -31,7 +32,7 @@ import { managersOf } from "./scopeDetails";
 import { ScopeHistory } from "./ScopeHistory";
 import { ScopeInstructions, TrustPolicy } from "./ScopeInstructions";
 import { ScopeResources } from "./ScopeResources";
-import type { ScopeDialogState } from "./ScopesPage";
+import type { AgentNotice, ScopeDialogState } from "./ScopesPage";
 import type { ScopesSearchParams } from "./scopesSearch";
 
 export function ScopeDetail({
@@ -49,7 +50,7 @@ export function ScopeDetail({
   list: AgentListDto | undefined;
   search: ScopesSearchParams;
   onDialog: (dialog: ScopeDialogState) => void;
-  onNotice: (notice: string) => void;
+  onNotice: (notice: AgentNotice) => void;
 }) {
   const name = scope.name;
   const scopeSearch = { ...search, historyPage: undefined };
@@ -98,7 +99,7 @@ export function ScopeDetail({
         onDialog={onDialog}
         onNotice={onNotice}
       />
-      <ScopeResources scope={scope} agents={agents} />
+      <ScopeResources scope={scope} />
       <ScopeInstructions
         scope={scope}
         search={scopeSearch}
@@ -112,6 +113,7 @@ export function ScopeDetail({
 
 function Summary({ scope, agents }: { scope: ScopeDto; agents: AgentDto[] }) {
   const { t } = useLingui();
+  const { label } = useAgentLabels();
   const managers = managersOf(scope.id, agents);
   return (
     <Facts>
@@ -133,26 +135,16 @@ function Summary({ scope, agents }: { scope: ScopeDto; agents: AgentDto[] }) {
             }
             items={managers.map((agent) => ({
               id: agent.id,
-              label: agent.name,
+              label: label(agent.id),
+              content: (
+                <AgentName name={agent.name} scopeName={scope.name} wrap />
+              ),
               link: { to: "/agents/$agentId", params: { agentId: agent.id } },
             }))}
           />
         )}
       </Fact>
     </Facts>
-  );
-}
-
-function AgentLink({ agent }: { agent: AgentDto }) {
-  return (
-    <Link
-      to="/agents/$agentId"
-      params={{ agentId: agent.id }}
-      className="line-clamp-2 max-w-full min-w-0 font-medium [overflow-wrap:anywhere] underline-offset-4 hover:underline"
-      title={agent.name}
-    >
-      {agent.name}
-    </Link>
   );
 }
 
@@ -169,9 +161,10 @@ function AgentsSection({
   list: AgentListDto | undefined;
   search: ScopesSearchParams;
   onDialog: (dialog: ScopeDialogState) => void;
-  onNotice: (notice: string) => void;
+  onNotice: (notice: AgentNotice) => void;
 }) {
   const { t } = useLingui();
+  const { label } = useAgentLabels();
   const [expanded, setExpanded] = useState(false);
   const pools = useQuery(orpc.modelPools.list.queryOptions());
   const poolNames = new Map(
@@ -233,6 +226,8 @@ function AgentsSection({
               <AgentRow
                 key={agent.id}
                 agent={agent}
+                name={label(agent.id)}
+                scopeName={scopeName}
                 poolName={poolNames.get(agent.poolId) ?? t`Pool unavailable`}
                 state={
                   agent.archivedAt !== null
@@ -290,20 +285,23 @@ function AgentsSection({
 
 function AgentRow({
   agent,
+  name,
+  scopeName,
   state,
   onDialog,
   onNotice,
   poolName,
 }: {
+  name: string;
+  scopeName: string;
   poolName: string;
   agent: AgentDto;
   state: "working" | "failed" | "idle" | "archived";
   onDialog: (dialog: ScopeDialogState) => void;
-  onNotice: (notice: string) => void;
+  onNotice: (notice: AgentNotice) => void;
 }) {
   const { t } = useLingui();
   const queryClient = useQueryClient();
-  const name = agent.name;
   const archived = agent.archivedAt !== null;
   const refresh = async () => {
     await Promise.all([
@@ -315,11 +313,10 @@ function AgentRow({
     orpc.agents.setManagesScope.mutationOptions({
       onSuccess: async (saved) => {
         await refresh();
-        onNotice(
-          saved.managesScope
-            ? t`${name} now manages its scope.`
-            : t`${name} no longer manages its scope.`,
-        );
+        onNotice({
+          agentId: saved.id,
+          kind: saved.managesScope ? "granted" : "revoked",
+        });
       },
     }),
   );
@@ -337,7 +334,13 @@ function AgentRow({
         <AgentAvatarById agentId={agent.id} size={32} className="shrink-0" />
         <div className="min-w-0 flex-1">
           <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <AgentLink agent={agent} />
+            <Link
+              to="/agents/$agentId"
+              params={{ agentId: agent.id }}
+              className="max-w-full min-w-0 underline-offset-4 hover:underline"
+            >
+              <AgentName name={agent.name} scopeName={scopeName} stacked />
+            </Link>
             {agent.managesScope ? (
               <span className="text-xs text-muted-foreground">
                 <Trans>Manager</Trans>
@@ -403,7 +406,7 @@ function AgentRow({
             )}
             <DropdownMenuItem
               onClick={() => {
-                onDialog({ kind: "move", agent });
+                onDialog({ kind: "move", agentId: agent.id });
               }}
             >
               <Trans>Move to scope…</Trans>

@@ -2,6 +2,7 @@ import { Trans } from "@lingui/react/macro";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 
+import { AgentNameById } from "@/components/agent/AgentName";
 import { matchesAgentRef } from "@/definitions/agent.defn";
 import type {
   TriggerLogEntry,
@@ -9,12 +10,6 @@ import type {
   TriggerResponse,
 } from "@/definitions/trigger.defn";
 import { orpc } from "@/lib/orpc";
-
-function useRecipientName(): (to: string) => string {
-  const agents = useQuery(orpc.agents.list.queryOptions());
-  return (to) =>
-    agents.data?.agents.find((agent) => matchesAgentRef(agent, to))?.name ?? to;
-}
 
 export function RunDetails({
   messages,
@@ -104,7 +99,6 @@ export function RunDetails({
 }
 
 function LogLine({ entry }: { entry: TriggerLogEntry }) {
-  const recipient = useRecipientName();
   switch (entry.type) {
     case "console":
       return <>{entry.text}</>;
@@ -187,7 +181,7 @@ function LogLine({ entry }: { entry: TriggerLogEntry }) {
       );
     }
     case "dropped": {
-      const to = recipient(entry.to);
+      const to = <Recipient to={entry.to} />;
       switch (entry.reason) {
         case "archived":
           return (
@@ -219,7 +213,7 @@ function Recipient({ to }: { to: string }) {
       params={{ agentId: agent.id }}
       className="hover:underline"
     >
-      {agent.name}
+      <AgentNameById agentId={agent.id} />
     </Link>
   );
 }

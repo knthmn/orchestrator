@@ -192,20 +192,22 @@ it("revokes a grant after confirmation and shows its history", async () => {
   });
   const user = userEvent.setup();
   show();
-  expect(await screen.findByText("Granted to Dev")).toBeVisible();
+  expect(await screen.findByText(/Granted to/)).toHaveTextContent(
+    "Granted to Dev in Web",
+  );
 
   await user.click(
-    screen.getByRole("button", { name: "Access actions for Dev on npm-token" }),
+    screen.getByRole("button", {
+      name: "Access actions for Dev in Web on npm-token",
+    }),
   );
   await user.click(
     await screen.findByRole("menuitem", { name: "Revoke access" }),
   );
   const confirm = await screen.findByRole("alertdialog");
-  expect(
-    within(confirm).getByText(
-      "Dev can no longer use npm-token, unless another grant names it or its scope. Copies already made stay.",
-    ),
-  ).toBeVisible();
+  expect(confirm).toHaveTextContent(
+    "Dev in Web can no longer use npm-token, unless another grant names it or its scope. Copies already made stay.",
+  );
   await user.click(
     within(confirm).getByRole("button", { name: "Revoke access" }),
   );

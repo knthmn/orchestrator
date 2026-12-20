@@ -1,6 +1,7 @@
 import { Trans, useLingui } from "@lingui/react/macro";
 import { Link } from "@tanstack/react-router";
 
+import { AgentNameById } from "@/components/agent/AgentName";
 import { RelativeTime } from "@/components/ui/relative-time";
 import type { SkillAuthor, SkillSummaryDto } from "@/definitions/skill.defn";
 
@@ -16,7 +17,6 @@ export function TimeAndAuthor({
   by: SkillAuthor | null;
 }) {
   const { t } = useLingui();
-  const authorName = by?.name.trim() || t`Person`;
   const author =
     by === null ? undefined : by.type === "agent" ? (
       <Link
@@ -24,16 +24,16 @@ export function TimeAndAuthor({
         params={{ agentId: by.id }}
         className="underline-offset-4 hover:underline"
       >
-        {authorName}
+        <AgentNameById agentId={by.id} />
       </Link>
     ) : (
-      authorName
+      by.name.trim() || t`Person`
     );
   return (
-    <span className="inline-flex flex-wrap items-baseline gap-x-1 text-xs text-muted-foreground">
+    <span className="inline-flex max-w-full min-w-0 flex-wrap items-baseline gap-x-1 text-xs text-muted-foreground">
       <RelativeTime date={at} />
       {author === undefined ? null : (
-        <span className="text-muted-foreground">
+        <span className="max-w-full min-w-0">
           <Trans>by {author}</Trans>
         </span>
       )}

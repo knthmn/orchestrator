@@ -118,7 +118,10 @@ describe("Administration settings", () => {
   it("lists administrators with who granted them", async () => {
     renderPage();
     const table = await screen.findByRole("table", { name: "Administrators" });
-    expect(within(table).getByRole("link", { name: "Admin" })).toBeVisible();
+    expect(
+      within(table).getByRole("link", { name: "Admin in General" }),
+    ).toBeVisible();
+    expect(within(table).getByText("General")).toBeVisible();
     expect(within(table).queryByText("Worker")).toBeNull();
     expect(within(table).getByText(/Ann/)).toBeVisible();
   });
@@ -156,7 +159,7 @@ describe("Administration settings", () => {
       expect.anything(),
     );
     expect(
-      await screen.findByText("Worker is now an administrator."),
+      await screen.findByText("Worker in General is now an administrator."),
     ).toBeInTheDocument();
   });
 
@@ -168,12 +171,17 @@ describe("Administration settings", () => {
     });
     renderPage();
     await user.click(
-      await screen.findByRole("button", { name: "Actions for Admin" }),
+      await screen.findByRole("button", {
+        name: "Actions for Admin in General",
+      }),
     );
     await user.click(
       await screen.findByRole("menuitem", { name: "Revoke administrator" }),
     );
     const dialog = await screen.findByRole("alertdialog");
+    expect(dialog).toHaveTextContent(
+      "Revoke administrator from Admin in General?",
+    );
     await user.click(
       within(dialog).getByRole("button", { name: "Revoke administrator" }),
     );
@@ -181,5 +189,10 @@ describe("Administration settings", () => {
       { agentId: admin.id, administrator: false },
       expect.anything(),
     );
+    expect(
+      await screen.findByText(
+        "Admin in General is no longer an administrator.",
+      ),
+    ).toBeInTheDocument();
   });
 });

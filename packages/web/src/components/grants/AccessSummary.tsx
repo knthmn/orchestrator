@@ -7,9 +7,11 @@ import type { ScopeDto } from "@/definitions/scope.defn";
 const SHOWN_SCOPES = 1;
 
 export function AccessSummary({
+  agentLabel,
   grants,
   scopes,
 }: {
+  agentLabel: (id: string) => string;
   grants: { id: string; recipient: GrantRecipientRef }[];
   scopes: Pick<ScopeDto, "id" | "color">[];
 }) {
@@ -50,7 +52,7 @@ export function AccessSummary({
             : t`${triggers} triggers`;
   const everyone = [
     ...scopeGrants.map((grant) => grant.recipient.name),
-    ...agentGrants.map((grant) => grant.recipient.name),
+    ...agentGrants.map((grant) => agentLabel(grant.recipient.id)),
     ...triggerGrants.map((grant) => grant.recipient.name),
   ].join(", ");
   return (

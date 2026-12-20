@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useState } from "react";
 
+import { AgentNameById } from "@/components/agent/AgentName";
 import { AccessList, type AccessGrant } from "@/components/grants/AccessList";
 import { AddAccessDialog } from "@/components/grants/AddAccessDialog";
 import { GrantHistory } from "@/components/grants/GrantHistory";
@@ -251,10 +252,10 @@ function DeclaredBy({
       params={{ agentId: agent.id }}
       className="underline underline-offset-4"
     >
-      {agent.name}
+      <AgentNameById agentId={agent.id} />
     </Link>
   ) : (
-    <span>{agent.name}</span>
+    <AgentNameById agentId={agent.id} />
   );
 }
 
@@ -335,16 +336,31 @@ function RevokeSecretAccess({
       },
     }),
   );
-  const name = grant.recipient.name;
+  const name =
+    grant.recipient.kind === "agent" ? (
+      <AgentNameById agentId={grant.recipient.id} wrap />
+    ) : (
+      grant.recipient.name
+    );
   return (
     <ConfirmDialog
-      title={t`Revoke access for ${name}?`}
+      title={<Trans>Revoke access for {name}?</Trans>}
       description={
-        grant.recipient.kind === "scope"
-          ? t`Agents in ${name} can no longer use ${key}, unless another grant names them. Copies already made stay.`
-          : grant.recipient.kind === "trigger"
-            ? t`The trigger ${name} can no longer read ${key} from its next run on.`
-            : t`${name} can no longer use ${key}, unless another grant names it or its scope. Copies already made stay.`
+        grant.recipient.kind === "scope" ? (
+          <Trans>
+            Agents in {name} can no longer use {key}, unless another grant names
+            them. Copies already made stay.
+          </Trans>
+        ) : grant.recipient.kind === "trigger" ? (
+          <Trans>
+            The trigger {name} can no longer read {key} from its next run on.
+          </Trans>
+        ) : (
+          <Trans>
+            {name} can no longer use {key}, unless another grant names it or its
+            scope. Copies already made stay.
+          </Trans>
+        )
       }
       confirmLabel={t`Revoke access`}
       isPending={revoke.isPending}

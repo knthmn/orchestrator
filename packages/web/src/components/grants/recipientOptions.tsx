@@ -1,7 +1,8 @@
+import type { I18n } from "@lingui/core";
 import { ClockIcon } from "lucide-react";
 
-import { AgentAvatar } from "@/components/agent/AgentAvatar";
 import { ScopeDot } from "@/components/scope/ScopeDot";
+import { agentOptions } from "@/components/ui/agent-picker";
 import type { SelectOption } from "@/components/ui/searchable-select";
 import type { AgentDto } from "@/definitions/agent.defn";
 import type { GrantRecipient } from "@/definitions/grant.defn";
@@ -24,11 +25,15 @@ export function parseRecipient(value: RecipientValue): GrantRecipient {
 }
 
 export function recipientOptions({
+  i18n,
+  keepAgentIds = [],
   agents,
   scopes,
   triggers = [],
   labels,
 }: {
+  i18n: I18n;
+  keepAgentIds?: string[];
   agents: Pick<
     AgentDto,
     "id" | "name" | "role" | "kind" | "scopeId" | "archivedAt"
@@ -59,27 +64,19 @@ export function recipientOptions({
         leading: <ScopeDot color={scope.color} />,
       };
     }),
-    ...ordered.flatMap((scope) =>
-      active
-        .filter((agent) => agent.scopeId === scope.id)
-        .toSorted((a, b) => a.name.localeCompare(b.name))
-        .map((agent) => {
-          const value = recipientValue({ kind: "agent", id: agent.id });
-          const parts = [
-            ...(agent.role === "" ? [] : [agent.role]),
-            ...(granted.has(value) ? [labels.granted] : []),
-          ];
-          return {
-            value,
-            label: agent.name,
-            description: parts.length === 0 ? undefined : parts.join(", "),
-            group: scope.name,
-            leading: (
-              <AgentAvatar kind={agent.kind} color={scope.color} size={20} />
-            ),
-          };
-        }),
-    ),
+    ...agentOptions(i18n._.bind(i18n), agents, scopes, {
+      showArchived: false,
+      keep: keepAgentIds,
+    }).map((option) => {
+      const value = recipientValue({ kind: "agent", id: option.value });
+      return {
+        ...option,
+        value,
+        description: granted.has(value)
+          ? [option.description, labels.granted].filter(Boolean).join(", ")
+          : option.description,
+      };
+    }),
     ...triggers
       .toSorted((a, b) => a.name.localeCompare(b.name))
       .map((trigger) => {

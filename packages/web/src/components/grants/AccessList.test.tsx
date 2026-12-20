@@ -1,9 +1,26 @@
+import { createTanstackQueryUtils } from "@orpc/tanstack-query";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { ComponentTestingProvider } from "@/components/testUtils";
+
+vi.mock("@/lib/orpc", () => ({
+  orpc: createTanstackQueryUtils({
+    agents: {
+      list: () =>
+        Promise.resolve({
+          agents: [{ id: "a1", name: "Release Lead", scopeId: "s1" }],
+        }),
+    },
+    scopes: {
+      list: () =>
+        Promise.resolve({ scopes: [{ id: "s1", name: "Engineering" }] }),
+    },
+  } as never),
+}));
 
 vi.mock("@tanstack/react-router", () => ({
   Link: ({ children }: { children: ReactNode }) => (
@@ -38,6 +55,7 @@ describe("AccessSummary", () => {
     render(
       <ComponentTestingProvider>
         <AccessSummary
+          agentLabel={() => "Release Lead in Engineering"}
           grants={[
             ...Array.from({ length: 6 }, (_, i) => scopeGrant(i)),
             agentGrant,
@@ -54,7 +72,11 @@ describe("AccessSummary", () => {
   it("counts agents when every scope fits", () => {
     render(
       <ComponentTestingProvider>
-        <AccessSummary grants={[scopeGrant(1), agentGrant]} scopes={[]} />
+        <AccessSummary
+          agentLabel={() => "Release Lead in Engineering"}
+          grants={[scopeGrant(1), agentGrant]}
+          scopes={[]}
+        />
       </ComponentTestingProvider>,
     );
     expect(screen.getByText("1 agent")).toBeVisible();
@@ -66,18 +88,20 @@ describe("AccessList", () => {
     const user = userEvent.setup();
     render(
       <ComponentTestingProvider>
-        <AccessList
-          grants={[
-            ...Array.from({ length: 24 }, (_, i) => scopeGrant(i)),
-            agentGrant,
-          ]}
-          agents={[]}
-          scopes={[]}
-          resourceName="npm-token"
-          emptyText="Nobody"
-          onAdd={vi.fn()}
-          onRevoke={vi.fn()}
-        />
+        <QueryClientProvider client={new QueryClient()}>
+          <AccessList
+            grants={[
+              ...Array.from({ length: 24 }, (_, i) => scopeGrant(i)),
+              agentGrant,
+            ]}
+            agents={[]}
+            scopes={[]}
+            resourceName="npm-token"
+            emptyText="Nobody"
+            onAdd={vi.fn()}
+            onRevoke={vi.fn()}
+          />
+        </QueryClientProvider>
       </ComponentTestingProvider>,
     );
     const list = screen.getByRole("list");
@@ -86,24 +110,26 @@ describe("AccessList", () => {
 
     await user.type(
       screen.getByRole("searchbox", { name: "Search access" }),
-      "release",
+      "engineering",
     );
     expect(screen.getAllByRole("listitem")).toHaveLength(1);
-    expect(screen.getByText("Release Lead")).toBeVisible();
+    expect(screen.getByTitle("Release Lead in Engineering")).toBeVisible();
   });
 
   it("shows short lists without search or paging", () => {
     render(
       <ComponentTestingProvider>
-        <AccessList
-          grants={[scopeGrant(1), agentGrant]}
-          agents={[]}
-          scopes={[]}
-          resourceName="npm-token"
-          emptyText="Nobody"
-          onAdd={vi.fn()}
-          onRevoke={vi.fn()}
-        />
+        <QueryClientProvider client={new QueryClient()}>
+          <AccessList
+            grants={[scopeGrant(1), agentGrant]}
+            agents={[]}
+            scopes={[]}
+            resourceName="npm-token"
+            emptyText="Nobody"
+            onAdd={vi.fn()}
+            onRevoke={vi.fn()}
+          />
+        </QueryClientProvider>
       </ComponentTestingProvider>,
     );
     expect(screen.queryByRole("searchbox")).toBeNull();

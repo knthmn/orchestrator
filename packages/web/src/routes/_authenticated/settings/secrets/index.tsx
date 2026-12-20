@@ -5,6 +5,7 @@ import { PlusIcon } from "lucide-react";
 import { useId, useRef, useState } from "react";
 import * as z from "zod";
 
+import { AgentNameById, useAgentLabels } from "@/components/agent/AgentName";
 import { AccessSummary } from "@/components/grants/AccessSummary";
 import {
   recipientOptions,
@@ -51,7 +52,8 @@ export const Route = createFileRoute("/_authenticated/settings/secrets/")({
 });
 
 function SecretsPage() {
-  const { t } = useLingui();
+  const { t, i18n } = useLingui();
+  const { label } = useAgentLabels();
   const searchId = useId();
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
@@ -124,7 +126,9 @@ function SecretsPage() {
   const pageSize = 20;
   const page = clampPage(search.page, list.length, pageSize);
   const options = recipientOptions({
+    i18n,
     agents: agentList,
+    keepAgentIds: [...agentIds],
     scopes: scopeList,
     labels: {
       scopes: t`Scopes`,
@@ -171,6 +175,7 @@ function SecretsPage() {
           <MultiSelect
             label={t`Granted to`}
             options={options}
+            unknownLabel={t`Agent unavailable`}
             value={filterValue}
             searchPlaceholder={t`Search scopes and agents`}
             onValueChange={(values) => {
@@ -288,7 +293,11 @@ function SecretsPage() {
                   header: t`Access`,
                   className: "w-2/5",
                   cell: (secret) => (
-                    <AccessSummary grants={secret.grants} scopes={scopeList} />
+                    <AccessSummary
+                      agentLabel={label}
+                      grants={secret.grants}
+                      scopes={scopeList}
+                    />
                   ),
                 },
                 {
@@ -340,9 +349,15 @@ function SecretsPage() {
     </div>
   );
 
-  function secondary(secret: SecretDto): string | undefined {
+  function secondary(secret: SecretDto) {
     if (secret.description !== "") return secret.description;
-    const name = secret.declaredBy?.name;
-    return name === undefined ? undefined : t`Declared by ${name}`;
+    if (!secret.declaredBy) return undefined;
+    return (
+      <span className="flex min-w-0 items-baseline gap-1">
+        <Trans>
+          Declared by <AgentNameById agentId={secret.declaredBy.id} />
+        </Trans>
+      </span>
+    );
   }
 }

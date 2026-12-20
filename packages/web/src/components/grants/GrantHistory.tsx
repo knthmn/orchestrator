@@ -2,6 +2,7 @@ import { Trans, useLingui } from "@lingui/react/macro";
 import { type UseQueryOptions, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 
+import { AgentNameById } from "@/components/agent/AgentName";
 import {
   EmptyState,
   ErrorState,
@@ -49,7 +50,11 @@ export function GrantHistory({
                 <Change event={event} />
               </p>
               <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-                <span>{event.actor?.name ?? <Trans>System</Trans>}</span>
+                {event.actor?.kind === "agent" ? (
+                  <AgentNameById agentId={event.actor.id} />
+                ) : (
+                  <span>{event.actor?.name ?? <Trans>System</Trans>}</span>
+                )}
                 <RelativeTime date={event.createdAt} />
               </p>
             </li>
@@ -88,7 +93,12 @@ export function GrantHistory({
 
 function Change({ event }: { event: GrantEventDto }) {
   const { t } = useLingui();
-  const name = event.recipient.name;
+  const name =
+    event.recipient.kind === "agent" ? (
+      <AgentNameById agentId={event.recipient.id} />
+    ) : (
+      event.recipient.name
+    );
   const level =
     event.level === "command"
       ? t`native tools and commands`

@@ -1,7 +1,11 @@
 import { Combobox } from "@base-ui/react/combobox";
 import { Select as BaseSelect } from "@base-ui/react/select";
 import { Trans, useLingui } from "@lingui/react/macro";
-import { useVirtualizer, type Virtualizer } from "@tanstack/react-virtual";
+import {
+  defaultRangeExtractor,
+  useVirtualizer,
+  type Virtualizer,
+} from "@tanstack/react-virtual";
 import { cn } from "cn";
 import { CheckIcon, ChevronDownIcon, SearchIcon } from "lucide-react";
 import {
@@ -24,6 +28,8 @@ import { popoverSurface } from "@/components/ui/popover";
 export interface SelectOption<T extends string = string> {
   value: T;
   label: string;
+  selectedLabel?: string | undefined;
+  renderSelected?: (wrap: boolean) => ReactNode;
   description?: string | undefined;
   group?: string | undefined;
   count?: number | undefined;
@@ -33,12 +39,13 @@ export interface SelectOption<T extends string = string> {
 }
 
 type Row<T extends string = string> =
-  | { kind: "group"; key: string; label: string }
+  | { kind: "group"; key: string; label: string; height: number }
   | {
       kind: "option";
       key: string;
       option: SelectOption<T>;
       index: number;
+      heading: number | undefined;
     };
 
 const ROW_HEIGHT = 32;
@@ -60,7 +67,13 @@ export function matchOptions<T extends string>(
   if (terms.length === 0) return options;
   return options.filter((option) => {
     const haystack = normalize(
-      [option.label, option.description, option.group, option.keywords]
+      [
+        option.label,
+        option.group === undefined ? option.selectedLabel : undefined,
+        option.description,
+        option.group,
+        option.keywords,
+      ]
         .filter(Boolean)
         .join(" "),
     );
@@ -70,17 +83,28 @@ export function matchOptions<T extends string>(
 
 function toRows<T extends string>(options: SelectOption<T>[]): Row<T>[] {
   const rows: Row<T>[] = [];
-  let group: string | undefined;
+  let heading: number | undefined;
   options.forEach((option, index) => {
-    if (option.group !== undefined && option.group !== group) {
+    if (option.group === undefined) heading = undefined;
+    else if (option.group !== options[index - 1]?.group) {
+      heading = rows.length;
       rows.push({
         kind: "group",
         key: `group:${option.group}:${String(index)}`,
         label: option.group,
+        height: GROUP_HEIGHT,
       });
     }
-    group = option.group;
-    rows.push({ kind: "option", key: option.value, option, index });
+    const row: Row<T> = {
+      kind: "option",
+      key: option.value,
+      option,
+      index,
+      heading,
+    };
+    const group = heading === undefined ? undefined : rows[heading];
+    if (group?.kind === "group") group.height += rowHeight(row);
+    rows.push(row);
   });
   return rows;
 }
@@ -123,7 +147,20 @@ function OptionContent({
       {multiple ? <OptionCheck checked={checked} /> : null}
       {option.leading}
       <span className="min-w-0 flex-1">
-        <span className="block truncate">{option.label}</span>
+        <span
+          className={cn(
+            "block truncate",
+            option.group !== undefined &&
+              option.selectedLabel !== undefined &&
+              "font-semibold",
+          )}
+        >
+          {option.group === undefined
+            ? (option.renderSelected?.(false) ??
+              option.selectedLabel ??
+              option.label)
+            : option.label}
+        </span>
         {option.description === undefined ? null : (
           <span className="block truncate text-xs text-muted-foreground">
             {option.description}
@@ -166,10 +203,22 @@ function VirtualList({
     getScrollElement: () => scrollRef.current,
     estimateSize: (index) => rowHeight(rows[index]),
     getItemKey: (index) => rows[index]?.key ?? index,
+    rangeExtractor: (range) => {
+      const indices = defaultRangeExtractor(range);
+      const row = rows[range.startIndex];
+      if (
+        row?.kind === "option" &&
+        row.heading !== undefined &&
+        !indices.includes(row.heading)
+      ) {
+        indices.unshift(row.heading);
+      }
+      return indices;
+    },
     overscan: 12,
     paddingStart: 4,
     paddingEnd: 4,
-    scrollPaddingStart: 4,
+    scrollPaddingStart: rows.length === optionCount ? 4 : GROUP_HEIGHT + 4,
     scrollPaddingEnd: 4,
     initialRect: { width: 280, height: 320 },
   });
@@ -200,11 +249,10 @@ function VirtualList({
           if (row === undefined) return null;
           const style: CSSProperties = {
             position: "absolute",
-            top: 0,
+            top: virtualRow.start,
             left: 0,
             width: "100%",
             height: virtualRow.size,
-            transform: `translateY(${String(virtualRow.start)}px)`,
           };
           if (row.kind === "group") {
             return (
@@ -212,10 +260,16 @@ function VirtualList({
                 key={row.key}
                 role="presentation"
                 aria-hidden
-                style={style}
-                className="flex items-end px-3 pb-1 text-xs font-medium text-muted-foreground"
+                style={{ ...style, height: row.height }}
+                className="pointer-events-none z-10"
               >
-                {row.label}
+                <div
+                  title={row.label}
+                  style={{ height: GROUP_HEIGHT }}
+                  className="pointer-events-auto sticky top-0 flex items-end bg-background px-3 pb-1 text-xs font-medium text-muted-foreground"
+                >
+                  <span className="truncate">{row.label}</span>
+                </div>
               </div>
             );
           }
@@ -225,6 +279,7 @@ function VirtualList({
               <Combobox.Item
                 value={option}
                 index={row.index}
+                title={option.selectedLabel}
                 aria-label={optionName(option)}
                 aria-setsize={optionCount}
                 aria-posinset={row.index + 1}
@@ -295,6 +350,12 @@ function useSelectList<T extends string>(options: SelectOption<T>[]) {
     if (item === undefined || virtualizer === null) return;
     const rowIndex = rowIndexByOption.get(index);
     if (rowIndex === undefined) return;
+    if (reason === "keyboard" && item.group !== undefined) {
+      queueMicrotask(() => {
+        virtualizer.scrollToIndex(rowIndex, { align: "auto" });
+      });
+      return;
+    }
     const isEdge = index === 0 || index === filtered.length - 1;
     if (reason === "none" || (reason === "keyboard" && isEdge)) {
       queueMicrotask(() => {
@@ -327,6 +388,7 @@ interface PopupList {
 interface BaseProps<T extends string> {
   label: string;
   options: SelectOption<T>[];
+  unknownLabel?: string | undefined;
   search?: boolean | undefined;
   searchPlaceholder?: string | undefined;
   footer?: ReactNode;
@@ -358,7 +420,7 @@ function FieldTrigger({
   leading,
   ...props
 }: ComponentProps<"button"> & {
-  text: string;
+  text: ReactNode;
   placeholder: string;
   leading?: ReactNode;
 }) {
@@ -368,13 +430,17 @@ function FieldTrigger({
       {...props}
       className={cn(
         "flex h-9 w-full min-w-0 items-center justify-between gap-1.5 rounded-md border border-input bg-background ps-2.5 pe-2 text-sm whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-destructive",
+        typeof text !== "string" && "h-auto min-h-9 py-1.5 text-start",
         props.className,
       )}
     >
       <span className="flex min-w-0 items-center gap-2">
         {text === "" ? null : leading}
         <span
-          className={cn("truncate", text === "" && "text-muted-foreground")}
+          className={cn(
+            typeof text === "string" ? "truncate" : "min-w-0 whitespace-normal",
+            text === "" && "text-muted-foreground",
+          )}
         >
           {text === "" ? placeholder : text}
         </span>
@@ -386,10 +452,10 @@ function FieldTrigger({
 
 function optionName(option: SelectOption): string {
   return [
-    option.label,
+    option.selectedLabel ?? option.label,
     option.description,
     option.context,
-    option.group,
+    option.selectedLabel === undefined ? option.group : undefined,
     option.count === undefined ? undefined : String(option.count),
   ]
     .filter((part) => part !== undefined && part !== "")
@@ -481,6 +547,7 @@ function FixedList<T extends string>({
                   key={row.key}
                   value={row.option.value}
                   label={row.option.label}
+                  title={row.option.selectedLabel}
                   aria-label={
                     optionName(row.option) === row.option.label
                       ? undefined
@@ -594,7 +661,11 @@ export function SearchableSelect<T extends string = string>(
   const current =
     value === null
       ? null
-      : (list.byValue.get(value) ?? { value, label: value });
+      : (list.byValue.get(value) ?? {
+          value,
+          label: props.unknownLabel ?? value,
+        });
+  const selectedLabel = current?.selectedLabel ?? current?.label;
   const selected = new Set(current === null ? [] : [current.value]);
   const change = (next: T | null) => {
     if (next === null) {
@@ -618,7 +689,8 @@ export function SearchableSelect<T extends string = string>(
         name={label}
         clearable={!required}
         disabled={disabled}
-        values={current === null ? [] : [current.label]}
+        values={selectedLabel === undefined ? [] : [selectedLabel]}
+        summary={current?.renderSelected?.(false)}
         onClear={() => {
           change(null);
         }}
@@ -635,7 +707,8 @@ export function SearchableSelect<T extends string = string>(
         render={
           <FieldTrigger
             className={className}
-            text={current?.label ?? ""}
+            title={selectedLabel}
+            text={current?.renderSelected?.(true) ?? selectedLabel ?? ""}
             leading={current?.leading}
             placeholder={placeholder ?? t`Select…`}
           />
@@ -680,7 +753,7 @@ export function SearchableSelect<T extends string = string>(
       inputValue={list.query}
       onInputValueChange={list.setQuery}
       onItemHighlighted={list.onItemHighlighted}
-      itemToStringLabel={(option) => option.label}
+      itemToStringLabel={(option) => option.selectedLabel ?? option.label}
       isItemEqualToValue={(a, b) => a.value === b.value}
       disabled={disabled}
     >
@@ -699,6 +772,7 @@ export function SearchableSelect<T extends string = string>(
 
 export function MultiSelect<T extends string = string>({
   selectAll: showSelectAll = false,
+  unknownLabel,
   search = true,
   label,
   options,
@@ -722,10 +796,34 @@ export function MultiSelect<T extends string = string>({
   const { t } = useLingui();
   const list = useSelectList(options);
   const current = value.map(
-    (item) => list.byValue.get(item) ?? { value: item, label: item },
+    (item) =>
+      list.byValue.get(item) ?? { value: item, label: unknownLabel ?? item },
   );
   const selected = new Set<string>(value);
-  const labels = current.map((option) => option.label);
+  const labels = current.map((option) => option.selectedLabel ?? option.label);
+  const [first, second] = current;
+  const summary =
+    first?.renderSelected || second?.renderSelected ? (
+      <span
+        className={
+          variant === "field"
+            ? "[overflow-wrap:anywhere] whitespace-normal"
+            : "flex min-w-0 items-baseline"
+        }
+      >
+        {first?.renderSelected?.(variant === "field") ?? labels[0]}
+        {current.length > 2 ? (
+          <span className="ms-1 shrink-0">+{current.length - 1}</span>
+        ) : second ? (
+          <>
+            <span className="me-1 shrink-0">, </span>
+            {second.renderSelected?.(variant === "field") ?? labels[1]}
+          </>
+        ) : null}
+      </span>
+    ) : (
+      filterSummary(labels)
+    );
   const selectAll = () => {
     if (list.filtered.length === 0) return;
     const next = new Set<string>(value);
@@ -760,6 +858,7 @@ export function MultiSelect<T extends string = string>({
         name={label}
         disabled={disabled}
         values={labels}
+        summary={summary}
         onClear={() => {
           onValueChange([]);
         }}
@@ -776,7 +875,8 @@ export function MultiSelect<T extends string = string>({
         render={
           <FieldTrigger
             className={className}
-            text={filterSummary(labels)}
+            title={labels.join(", ") || undefined}
+            text={summary}
             placeholder={placeholder ?? t`Select…`}
           />
         }
@@ -827,7 +927,7 @@ export function MultiSelect<T extends string = string>({
       inputValue={list.query}
       onInputValueChange={list.setQuery}
       onItemHighlighted={list.onItemHighlighted}
-      itemToStringLabel={(option) => option.label}
+      itemToStringLabel={(option) => option.selectedLabel ?? option.label}
       isItemEqualToValue={(a, b) => a.value === b.value}
       disabled={disabled}
     >

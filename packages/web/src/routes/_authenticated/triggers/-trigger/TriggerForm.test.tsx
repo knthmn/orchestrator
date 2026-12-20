@@ -114,14 +114,10 @@ async function selectAgent(
   name: string,
 ) {
   await user.click(await screen.findByLabelText("Agents to wake"));
-  await user.click(
-    await screen.findByRole("option", { name: new RegExp(`^${name},`) }),
-  );
+  await user.click(await screen.findByRole("option", { name }));
   await user.keyboard("{Escape}");
   await waitFor(() => {
-    expect(
-      screen.queryByRole("option", { name: new RegExp(`^${name},`) }),
-    ).toBeNull();
+    expect(screen.queryByRole("option", { name })).toBeNull();
   });
 }
 
@@ -197,7 +193,7 @@ describe("TriggerForm", () => {
     expect(
       screen.getByText("At 09:00, Monday through Friday (UTC)"),
     ).toBeVisible();
-    await selectAgent(user, "Lead");
+    await selectAgent(user, "Lead in General");
     await user.type(screen.getByLabelText("Message"), "Check CI");
     await user.click(screen.getByRole("button", { name: "Create trigger" }));
 
@@ -232,7 +228,7 @@ describe("TriggerForm", () => {
     await screen.findByLabelText("Identifier");
     expect(screen.queryByLabelText("Cron expression")).toBeNull();
     await user.type(await screen.findByLabelText("Identifier"), "github");
-    await selectAgent(user, "Lead");
+    await selectAgent(user, "Lead in General");
     await user.type(screen.getByLabelText("Purpose"), "Pushes");
     await user.clear(screen.getByLabelText("Requests per hour"));
     await user.type(screen.getByLabelText("Requests per hour"), "5000");
@@ -304,7 +300,7 @@ describe("TriggerForm", () => {
       ),
     ).toBeVisible();
     await user.click(screen.getByLabelText("Agents to wake"));
-    await user.click(await screen.findByRole("option", { name: "Wes, Web" }));
+    await user.click(await screen.findByRole("option", { name: "Wes in Web" }));
     await user.keyboard("{Escape}");
     await user.click(screen.getByRole("checkbox", { name: "npm" }));
     await user.type(screen.getByLabelText("Identifier"), "web-hook");
@@ -537,10 +533,10 @@ describe("TriggerForm", () => {
     expect(screen.queryByLabelText("Scope")).toBeNull();
     await user.click(screen.getByLabelText("Agents to wake"));
     expect(
-      await screen.findByRole("option", { name: "Lead, General" }),
+      await screen.findByRole("option", { name: "Lead in General" }),
     ).toBeVisible();
     expect(
-      screen.getByRole("option", { name: "Web agent, Web" }),
+      screen.getByRole("option", { name: "Web agent in Web" }),
     ).toBeVisible();
   });
 
@@ -558,7 +554,7 @@ describe("TriggerForm", () => {
       />,
     );
     await user.type(await screen.findByLabelText("Identifier"), "daily");
-    await selectAgent(user, "Lead");
+    await selectAgent(user, "Lead in General");
     await user.type(screen.getByLabelText("Message"), "Check CI");
     await user.click(screen.getByRole("button", { name: "Create trigger" }));
     expect(

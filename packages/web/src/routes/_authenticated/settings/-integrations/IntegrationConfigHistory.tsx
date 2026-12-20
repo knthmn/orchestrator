@@ -4,6 +4,7 @@ import { Link } from "@tanstack/react-router";
 import { ChevronRightIcon } from "lucide-react";
 import { useId, useRef, useState } from "react";
 
+import { AgentNameById } from "@/components/agent/AgentName";
 import {
   EmptyState,
   ErrorState,
@@ -218,8 +219,10 @@ function HistoryTable({
                   params={{ agentId: change.actor.id }}
                   className="underline decoration-muted-foreground underline-offset-2"
                 >
-                  {change.actor.name}
+                  <AgentNameById agentId={change.actor.id} stacked />
                 </Link>
+              ) : change.actor.type === "agent" ? (
+                <AgentNameById agentId={change.actor.id} stacked />
               ) : (
                 change.actor.name
               )}

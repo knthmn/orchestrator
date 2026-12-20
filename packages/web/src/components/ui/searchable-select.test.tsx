@@ -54,6 +54,22 @@ function MultiHarness({
 }
 
 describe("matchOptions", () => {
+  it("matches scope names but not the generated separator", () => {
+    const general = {
+      value: "a",
+      label: "Manager",
+      group: "General",
+      selectedLabel: "Manager in General",
+    };
+    const infra = {
+      value: "b",
+      label: "Manager",
+      group: "Infra",
+      selectedLabel: "Manager in Infra",
+    };
+    expect(matchOptions([general, infra], "in")).toEqual([infra]);
+  });
+
   it("matches every term against label, description and group", () => {
     const options: SelectOption[] = [
       {
@@ -92,6 +108,66 @@ describe("matchOptions", () => {
 });
 
 describe("SearchableSelect", () => {
+  it("keeps the current scope mounted beyond overscan and replaces it on scroll", async () => {
+    const user = userEvent.setup();
+    const options = Array.from({ length: 100 }, (_, i) => ({
+      value: String(i),
+      label: `Agent ${i}`,
+      group: i < 50 ? "Design" : "Operations",
+    }));
+    renderWithI18n(
+      <SearchableSelect
+        options={options}
+        value={null}
+        label="Agent"
+        onValueChange={vi.fn()}
+      />,
+    );
+    await user.click(screen.getByRole("combobox"));
+    const scroller = (await screen.findByTitle("Design")).closest(
+      ".overflow-auto",
+    );
+    if (!scroller) throw new Error("Missing option scroller");
+    fireEvent.scroll(scroller, { target: { scrollTop: 800 } });
+    expect(await screen.findByText("Agent 25")).toBeVisible();
+    expect(screen.queryByText("Agent 0")).toBeNull();
+    expect(screen.getByTitle("Design")).toBeVisible();
+    fireEvent.scroll(scroller, { target: { scrollTop: 2400 } });
+    expect(await screen.findByText("Agent 75")).toBeVisible();
+    expect(screen.queryByTitle("Design")).toBeNull();
+    expect(screen.getByTitle("Operations")).toBeVisible();
+  });
+
+  it("shows the full label on an ungrouped option and its filter", async () => {
+    const user = userEvent.setup();
+    const option = {
+      value: "a",
+      label: "Manager",
+      selectedLabel: "Manager in Design",
+    };
+    renderWithI18n(
+      <SearchableSelect
+        label="Agent"
+        variant="filter"
+        options={[option]}
+        value="a"
+        onValueChange={vi.fn()}
+      />,
+    );
+    const trigger = screen.getByRole("combobox", {
+      name: "Agent: Manager in Design",
+    });
+    expect(trigger).toHaveTextContent(option.selectedLabel);
+    await user.click(trigger);
+    await user.type(
+      await screen.findByRole("combobox", { name: "Search" }),
+      "design",
+    );
+    expect(
+      screen.getByRole("option", { name: option.selectedLabel }),
+    ).toHaveTextContent(option.selectedLabel);
+  });
+
   it("searches and picks an option with the keyboard", async () => {
     const user = userEvent.setup();
     const onValueChange = vi.fn();

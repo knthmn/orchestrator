@@ -5,6 +5,7 @@ import { cn } from "cn";
 import { ArrowLeftIcon } from "lucide-react";
 import { useState } from "react";
 
+import { useAgentLabels } from "@/components/agent/AgentName";
 import {
   EmptyState,
   ErrorState,
@@ -13,7 +14,6 @@ import {
 } from "@/components/page/ListStates";
 import { Page } from "@/components/page/Page";
 import { Button } from "@/components/ui/button";
-import type { AgentDto } from "@/definitions/agent.defn";
 import type { ScopeDto } from "@/definitions/scope.defn";
 import { orpc } from "@/lib/orpc";
 
@@ -26,6 +26,11 @@ import { ScopeDialog } from "./ScopeDialog";
 import { ScopeList } from "./ScopeList";
 import type { ScopesSearchParams } from "./scopesSearch";
 
+export type AgentNotice = {
+  agentId: string;
+  kind: "moved" | "granted" | "revoked";
+};
+
 export type ScopeDialogState =
   | { kind: "new" }
   | { kind: "organization"; instructions: string }
@@ -33,7 +38,7 @@ export type ScopeDialogState =
       kind: "edit" | "delete" | "instructions" | "trust";
       scope: ScopeDto;
     }
-  | { kind: "move"; agent: AgentDto }
+  | { kind: "move"; agentId: string }
   | undefined;
 
 export function ScopesPage({
@@ -48,9 +53,14 @@ export function ScopesPage({
   const scopes = useQuery(orpc.scopes.list.queryOptions());
   const agents = useQuery(orpc.agents.list.queryOptions());
   const [dialog, setDialog] = useState<ScopeDialogState>();
-  const [notice, setNotice] = useState("");
+  const { label } = useAgentLabels();
+  const [notice, setNotice] = useState<string | AgentNotice>("");
   const scopeList = scopes.data?.scopes ?? [];
   const agentList = agents.data?.agents ?? [];
+  const moving =
+    dialog?.kind === "move"
+      ? agentList.find((agent) => agent.id === dialog.agentId)
+      : undefined;
   const selected =
     slug === undefined
       ? undefined
@@ -83,6 +93,18 @@ export function ScopesPage({
     );
   };
 
+  function agentNotice({ agentId, kind }: AgentNotice) {
+    const name = label(agentId);
+    switch (kind) {
+      case "moved":
+        return t`Moved ${name}.`;
+      case "granted":
+        return t`${name} now manages its scope.`;
+      case "revoked":
+        return t`${name} no longer manages its scope.`;
+    }
+  }
+
   return (
     <Page className="max-w-7xl">
       {slug === undefined ? (
@@ -91,7 +113,7 @@ export function ScopesPage({
         </h1>
       ) : null}
       <p role="status" className="sr-only">
-        {notice}
+        {typeof notice === "string" ? notice : agentNotice(notice)}
       </p>
       {(scopes.isError || agents.isError) &&
       scopes.data !== undefined &&
@@ -251,14 +273,14 @@ export function ScopesPage({
           }}
         />
       ) : null}
-      {dialog?.kind === "move" ? (
+      {moving !== undefined ? (
         <MoveAgentDialog
-          key={dialog.agent.id}
-          agent={dialog.agent}
+          key={moving.id}
+          agent={moving}
           scopes={scopeList}
           onClose={close}
-          onMoved={(agentName, scopeName) => {
-            setNotice(t`Moved ${agentName} to ${scopeName}.`);
+          onMoved={() => {
+            setNotice({ kind: "moved", agentId: moving.id });
             focusLater("#scope-heading");
           }}
         />

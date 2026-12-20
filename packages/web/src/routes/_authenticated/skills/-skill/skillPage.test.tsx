@@ -18,8 +18,15 @@ mockElementSize();
 
 const fake = vi.hoisted(() => ({
   client: {
-    skills: { save: vi.fn(), delete: vi.fn(), create: vi.fn(), move: vi.fn() },
+    skills: {
+      disable: vi.fn(),
+      save: vi.fn(),
+      delete: vi.fn(),
+      create: vi.fn(),
+      move: vi.fn(),
+    },
     scopes: { list: vi.fn() },
+    agents: { list: vi.fn() },
   },
   navigate: vi.fn(),
   blocker: {
@@ -108,13 +115,21 @@ describe("SkillPage", () => {
     vi.resetAllMocks();
     fake.blocker.status = "idle";
     fake.client.scopes.list.mockResolvedValue({ scopes });
+    fake.client.agents.list.mockResolvedValue({
+      agents: [
+        { id: "a", name: "Dev", scopeId: WEB_ID, archivedAt: new Date(0) },
+        { id: "b", name: "Dev", scopeId: ROOT_ID, archivedAt: null },
+      ],
+    });
   });
 
-  it("shows scope and relative edit facts", () => {
+  it("shows scope and relative edit facts", async () => {
     renderWithClient(<SkillPage skill={skill} />);
     expect(screen.queryByText(/can also edit it/)).toBeNull();
     expect(screen.getByText("Last edited")).toBeVisible();
-    expect(screen.getByRole("link", { name: "Web Dev" })).toBeVisible();
+    expect(
+      await screen.findByRole("link", { name: /Dev\s*in\s*Web/ }),
+    ).toBeVisible();
     expect(document.querySelector("time")).toHaveAttribute(
       "dateTime",
       skill.updatedAt.toISOString(),
@@ -122,6 +137,28 @@ describe("SkillPage", () => {
     expect(
       screen.queryByRole("button", { name: "Move to scope" }),
     ).not.toBeInTheDocument();
+  });
+
+  it("distinguishes the agents who edited and enabled a global skill", async () => {
+    renderWithClient(
+      <SkillPage
+        skill={{
+          ...skill,
+          publishedAt: new Date(0),
+          usedBy: [
+            {
+              scope: { id: WEB_ID, slug: "web", name: "Web", color: "gray" },
+              enabledAt: new Date(0),
+              enabledBy: { type: "agent", id: "b", name: "Web Dev" },
+            },
+          ],
+        }}
+      />,
+    );
+    expect(
+      await screen.findByRole("link", { name: /Dev\s*in\s*General/ }),
+    ).toBeVisible();
+    expect(screen.getByRole("link", { name: /Dev\s*in\s*Web/ })).toBeVisible();
   });
 
   it("uses Person for an unnamed user", () => {

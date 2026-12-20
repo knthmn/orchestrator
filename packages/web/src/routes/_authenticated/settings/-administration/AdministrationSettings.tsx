@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useId, useRef, useState } from "react";
 
 import { AgentAvatarById } from "@/components/agent/AgentAvatar";
+import { AgentNameById, useAgentLabels } from "@/components/agent/AgentName";
 import { ActionsMenu } from "@/components/page/ActionsMenu";
 import {
   type DataColumn,
@@ -32,8 +33,10 @@ export function AdministrationSettings() {
   const agents = useQuery(orpc.agents.list.queryOptions());
   const scopes = useQuery(orpc.scopes.list.queryOptions());
   const [granting, setGranting] = useState(false);
-  const [revoking, setRevoking] = useState<AgentDto>();
-  const [notice, setNotice] = useState("");
+  const { label } = useAgentLabels();
+  const [revoking, setRevoking] = useState<string>();
+  const [notice, setNotice] = useState<{ id: string; granted: boolean }>();
+  const name = notice && label(notice.id);
   const heading = useRef<HTMLHeadingElement>(null);
   const scopeById = new Map(
     (scopes.data?.scopes ?? []).map((scope) => [scope.id, scope]),
@@ -42,9 +45,9 @@ export function AdministrationSettings() {
   const administrators = all.filter(
     (agent) => agent.administrator && agent.archivedAt === null,
   );
-  const saved = async (message: string) => {
+  const saved = async (id: string, granted: boolean) => {
     await client.invalidateQueries({ queryKey: orpc.agents.key() });
-    setNotice(message);
+    setNotice({ id, granted });
   };
   const retry = () => {
     void agents.refetch();
@@ -65,7 +68,11 @@ export function AdministrationSettings() {
             />
           }
           name={agent.name}
-          link={{ to: "/agents/$agentId", params: { agentId: agent.id } }}
+          link={{
+            to: "/agents/$agentId",
+            params: { agentId: agent.id },
+            "aria-label": label(agent.id),
+          }}
         />
       ),
     },
@@ -102,14 +109,14 @@ export function AdministrationSettings() {
       className: "w-16",
       align: "end",
       cell: (agent) => {
-        const name = agent.name;
+        const name = label(agent.id);
         return (
           <ActionsMenu label={t`Actions for ${name}`}>
             <DropdownMenuItem
               variant="destructive"
               onClick={() => {
-                setNotice("");
-                setRevoking(agent);
+                setNotice(undefined);
+                setRevoking(agent.id);
               }}
             >
               <Trans>Revoke administrator</Trans>
@@ -131,7 +138,7 @@ export function AdministrationSettings() {
           <Button
             disabled={failed}
             onClick={() => {
-              setNotice("");
+              setNotice(undefined);
               setGranting(true);
             }}
           >
@@ -140,7 +147,11 @@ export function AdministrationSettings() {
         }
       />
       <p role="status" className="sr-only">
-        {notice}
+        {notice === undefined
+          ? null
+          : notice.granted
+            ? t`${name} is now an administrator.`
+            : t`${name} is no longer an administrator.`}
       </p>
       {(agents.isError && agents.data !== undefined) ||
       (scopes.isError && scopes.data !== undefined) ? (
@@ -180,24 +191,23 @@ export function AdministrationSettings() {
           onClose={() => {
             setGranting(false);
           }}
-          onSaved={async ({ name }) => {
+          onSaved={async ({ id }) => {
             setGranting(false);
-            await saved(t`${name} is now an administrator.`);
+            await saved(id, true);
           }}
         />
       ) : null}
       {revoking === undefined ? null : (
         <RevokeDialog
-          agent={revoking}
+          agentId={revoking}
           onClose={() => {
             setRevoking(undefined);
             heading.current?.focus();
           }}
           onSaved={async () => {
-            const name = revoking.name;
             setRevoking(undefined);
             heading.current?.focus();
-            await saved(t`${name} is no longer an administrator.`);
+            await saved(revoking, false);
           }}
         />
       )}
@@ -282,16 +292,15 @@ function GrantDialog({
 }
 
 function RevokeDialog({
-  agent,
+  agentId,
   onClose,
   onSaved,
 }: {
-  agent: AgentDto;
+  agentId: string;
   onClose: () => void;
   onSaved: () => Promise<void>;
 }) {
   const { t } = useLingui();
-  const name = agent.name;
   const revoke = useMutation(
     orpc.agents.setAdministrator.mutationOptions({ onSuccess: onSaved }),
   );
@@ -299,7 +308,9 @@ function RevokeDialog({
     <ConfirmDialog
       title={
         <span className="break-words">
-          <Trans>Revoke administrator from {name}?</Trans>
+          <Trans>
+            Revoke administrator from <AgentNameById agentId={agentId} wrap />?
+          </Trans>
         </span>
       }
       description={t`It loses the administrator tools at once. Changes it made stay in place.`}
@@ -311,7 +322,7 @@ function RevokeDialog({
           : undefined
       }
       onConfirm={() => {
-        revoke.mutate({ agentId: agent.id, administrator: false });
+        revoke.mutate({ agentId, administrator: false });
       }}
       onClose={() => {
         if (!revoke.isPending) onClose();
