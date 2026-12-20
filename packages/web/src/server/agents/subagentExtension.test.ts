@@ -545,6 +545,9 @@ describe("subagent tool", () => {
       "set_event_agent",
       "list_object_owners",
       "remove_object_owner",
+      "list_model_pools",
+      "save_model_pool",
+      "remove_model_connection",
     ]) {
       expect(offered).not.toContain(tool);
     }

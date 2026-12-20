@@ -13,6 +13,7 @@ const saveErrors = {
   NAME_TAKEN: { status: 409 },
   MODEL_NOT_FOUND: { status: 404 },
   UNSUPPORTED_THINKING_LEVEL: { status: 400 },
+  NOT_ADMINISTRATOR: { status: 403 },
 } as const;
 
 export const modelPoolsRouter = {
@@ -37,7 +38,10 @@ export const modelPoolsRouter = {
       ),
     ),
   makeDefault: authenticatedProcedure
-    .errors({ POOL_NOT_FOUND: { status: 404 } })
+    .errors({
+      POOL_NOT_FOUND: { status: 404 },
+      NOT_ADMINISTRATOR: { status: 403 },
+    })
     .input(ModelPoolRef)
     .output(ModelPoolListDto)
     .handler(async ({ context, input, errors }) =>
@@ -49,6 +53,7 @@ export const modelPoolsRouter = {
   remove: authenticatedProcedure
     .errors({
       POOL_NOT_FOUND: { status: 404 },
+      NOT_ADMINISTRATOR: { status: 403 },
       POOL_IS_DEFAULT: { status: 409 },
       POOL_IN_USE: { status: 409, data: z.object({ agents: z.number() }) },
     })
