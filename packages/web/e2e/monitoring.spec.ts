@@ -1,4 +1,4 @@
-import test, { type Page, type Locator } from "@playwright/test";
+import test, { type Page } from "@playwright/test";
 
 import { scanForA11yViolations, summarizeViolations } from "./helpers/a11y";
 import { signIn } from "./helpers/chat";
@@ -76,14 +76,11 @@ test("inspects a stopped machine and follows its one-hour filter", async ({
   await dialog.getByRole("button", { name: "Create agent" }).click();
   await expect(page.getByRole("heading", { name })).toBeVisible();
   const id = new URL(page.url()).pathname.split("/").at(-1);
-  await openDetails(page, isMobile);
-  const trigger = page.getByRole("button", { name: "Show Memory history" });
-  await expect(trigger).toContainText("Machine off");
-  await expect(trigger).toHaveAccessibleDescription("Machine off");
-  await inspectFact(page, trigger, isMobile);
-  const link = page.getByRole("link", { name: "Open agent in Monitoring" });
-  await expect(link).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Last hour" })).toBeVisible();
+  const details = await openDetails(page, isMobile);
+  const machine = details.getByRole("region", { name: "Machine" });
+  await expect(machine).toContainText("Off");
+  await expect(machine).toContainText("Starts at the next tool call.");
+  const link = machine.getByRole("link", { name: "Open in Monitoring" });
   await link.click();
   await expect(
     page.getByRole("heading", { name: "Monitoring", exact: true }),
@@ -101,12 +98,5 @@ async function openDetails(page: Page, touch: boolean) {
     : page.getByRole("complementary", { name: "Subagents and details" });
   if (touch) await page.getByRole("button", { name: /^Subagents/ }).click();
   await container.getByRole("tab", { name: "Details" }).click();
-}
-
-async function inspectFact(page: Page, trigger: Locator, touch: boolean) {
-  if (touch) await trigger.tap();
-  else {
-    await page.keyboard.press("Tab");
-    await trigger.focus();
-  }
+  return container.getByRole("tabpanel", { name: "Details" });
 }

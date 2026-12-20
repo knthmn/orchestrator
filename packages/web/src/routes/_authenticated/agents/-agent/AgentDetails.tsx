@@ -65,42 +65,46 @@ export function AgentDetails({
           </span>
         }
       >
-        {state === "on" ? (
-          <div className="flex flex-col gap-3">
-            <Usage
-              agentId={agent.id}
-              metric="machine_cpu_percent"
-              label={t`CPU, last hour`}
-              max={1}
-              value={
-                machine?.cpuPercent === undefined
-                  ? undefined
-                  : percent.format(machine.cpuPercent / 100)
-              }
-            />
-            <Usage
-              agentId={agent.id}
-              metric="machine_memory_bytes"
-              label={t`Memory, last hour`}
-              max={total}
-              value={
-                used === undefined ? undefined : `${gib.format(used / GIB)} GiB`
-              }
-              of={total === undefined ? undefined : t`of ${totalGib} GiB`}
-            />
-            <Link
-              to="/monitoring/agents"
-              search={{ range: "1h", agent: [agent.id] }}
-              className="self-start text-xs text-muted-foreground underline underline-offset-4 hover:text-foreground"
-            >
-              <Trans>Open in Monitoring</Trans>
-            </Link>
-          </div>
-        ) : state === "off" && agent.archivedAt === null ? (
-          <p className="text-sm text-muted-foreground">
-            <Trans>Starts at the next tool call.</Trans>
-          </p>
-        ) : null}
+        <div className="flex flex-col gap-3">
+          {state === "on" ? (
+            <div className="flex flex-col gap-3">
+              <Usage
+                agentId={agent.id}
+                metric="machine_cpu_percent"
+                label={t`CPU, last hour`}
+                max={1}
+                value={
+                  machine?.cpuPercent === undefined
+                    ? undefined
+                    : percent.format(machine.cpuPercent / 100)
+                }
+              />
+              <Usage
+                agentId={agent.id}
+                metric="machine_memory_bytes"
+                label={t`Memory, last hour`}
+                max={total}
+                value={
+                  used === undefined
+                    ? undefined
+                    : `${gib.format(used / GIB)} GiB`
+                }
+                of={total === undefined ? undefined : t`of ${totalGib} GiB`}
+              />
+            </div>
+          ) : state === "off" && agent.archivedAt === null ? (
+            <p className="text-sm text-muted-foreground">
+              <Trans>Starts at the next tool call.</Trans>
+            </p>
+          ) : null}
+          <Link
+            to="/monitoring/agents"
+            search={{ range: "1h", agent: [agent.id] }}
+            className="self-start text-xs text-muted-foreground underline underline-offset-4 hover:text-foreground"
+          >
+            <Trans>Open in Monitoring</Trans>
+          </Link>
+        </div>
       </Section>
       <Section title={<Trans>Model</Trans>}>
         <p className="text-sm">
