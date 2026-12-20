@@ -22,7 +22,7 @@ Settings > Integrations (`/settings/integrations`) manages connections, their cr
 Nobody can use a connection until it is granted. The **Access** section of a connection's page lists its grants, each to a scope or to one agent, with a level:
 
 - **Native tools:** the server-side tools of the connection. The credential stays on the server.
-- **Native tools and commands:** also its command tool, which gives the credential to the agent's machine. Only GitHub, GitLab, Notion, Plane and OAuth account connections have command tools.
+- **Native tools and commands:** also its command tool, which lets a command in the agent's machine act with the credential (see [Placeholders](#placeholders)). Only GitHub, GitLab, Notion, Plane and OAuth account connections have command tools.
 
 An agent can use a connection when a grant names the agent or its current scope. A scope grant covers agents that join the scope later and ends for an agent that leaves it; an agent grant follows the agent to another scope. Archived agents and their subagents have no access. Several grants can allow the same call; revoking one leaves the others in force.
 
@@ -30,7 +30,7 @@ An agent can use a connection when a grant names the agent or its current scope.
 - **Change level** and **Revoke access** act on one grant. History lists every grant, level change, revocation and removal, with who made it and when.
 - People grant in Settings. For an OAuth account connection, only the person who linked the account changes its access in Settings. [Administrators](administration.md) can grant and revoke with `grant_connection` and `revoke_connection`; other agents cannot grant, and using a connection never allows sharing it.
 - Every agent can call `list_connections` to see the connections it can use, their level and whether the grant names it or its scope. `list_all_grants` shows administrators every connection and raw secret with its grants.
-- Access is checked on every call, and commands check it again before they run. Revocation does not stop running processes or recall credentials already used in commands. Revoke or rotate exposed credentials at the provider.
+- Access is checked on every call, and commands check it again before they run. A running command's placeholder stops working at its next request once access ends, but revocation does not stop the process, undo requests already sent or recall credentials a command created at the provider.
 
 When several connections of the requested kind are available, the call [chooses one](#choosing-a-connection). Neither level grants a raw-secret key or supplies an ambient token to `bash`.
 
@@ -39,9 +39,20 @@ To run a command from an agent desk:
 1. Optionally call [`github_gh` or `github_git`](github.md#running-gh-and-git), [`gitlab_glab` or `gitlab_git`](gitlab.md#running-glab-and-git), [`notion_command`](notion.md#command-access), [`plane_command`](plane.md#command-access) or [`oauth_command`](oauth.md#running-commands) with `{}`. It runs nothing and lists the agent's connections of the service with their `connection` name, `id` and `commandAccess`. A known ID is not a grant.
 2. Supply `args` as individual strings, without the executable name, and `connection` when several connections grant you command access (see [Choosing a connection](#choosing-a-connection)). Supply the other fields listed for that tool, not a shell command or a native tool’s object reference. For GitHub, the same grant covers both `gh` and `git`, and for GitLab both `glab` and `git`; Notion keeps its own command forms.
 
-**Warning:** an authorized command runs with the permissions of the credential it receives. Its process can copy, retain, transmit or print the token. Never rely on output filtering to keep credentials out of logs, transcripts or files. Limit access at the provider and grant command access only to trusted scopes and agents.
+**Warning:** an authorized command runs with the permissions of the credential while it runs. It can make any request the credential allows to the connection's hosts, including writes. Limit access at the provider and grant command access only to trusted scopes and agents.
 
-- The server logs command discovery, authorization and client success or failure with the provider, agent, scope, connection and operation when known. These records omit the token, arguments and output. A successful client exit does not prove a particular provider action; check the provider’s records.
+- The server logs command discovery, authorization and client success or failure with the provider, agent, scope, connection and operation when known. These records omit the credential, arguments and output. A successful client exit does not prove a particular provider action; check the provider’s records.
+
+### Placeholders
+
+The GitHub, GitLab, Notion and OAuth command tools give the command a placeholder, not the credential. Plane commands run on the server instead.
+
+- Each call gets its own random placeholder in the variable the client reads, such as `GH_TOKEN`. It works only from the agent's own machine, only while the call runs, and for at most 5 minutes.
+- When the command sends an HTTPS request to one of the connection's hosts on port 443 with the placeholder in an authorization header, the machine's network layer replaces it with the credential on the way out. The stored token does not enter the machine, but responses do: a command can use the provider's API to create or rotate a credential and receive the new one. Revoke or rotate exposed credentials at the provider.
+- Other hosts, plain HTTP, other ports, and a GitHub repository other than the one named for `github.com`, receive the request without that header. The machine also removes a known credential from headers sent to other hosts, for example after a redirect.
+- A placeholder in a URL, a query or another header is refused with status 403, as is an expired or released one or placeholders from several calls in one request. The request body is never changed, so a placeholder in a body stays a placeholder.
+- Access is checked again on every request that carries a placeholder. A revoked grant or an archived agent ends it at once.
+- The server logs each placeholder request with the agent, connection, call, method, host, path and outcome, not the query, headers or body.
 
 ## Choosing a connection
 

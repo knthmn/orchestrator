@@ -72,7 +72,7 @@ Native tools accept `page:` and `discussion:` references, IDs and Notion URLs. T
 - `["pages", "get", "<page-id>"]` returns the page as JSON. Use the page UUID, with or without hyphens, not a URL or a native `page:` reference.
 - `["api", "v1/search", "-X", "POST", "-d", "{}"]` calls the workspace search API. Use a `v1/...` endpoint, not a URL or an OAuth endpoint. Pass `-X` or `--method` with `GET`, `POST`, `PATCH`, `PUT` or `DELETE`; pass an inline JSON object as a string after `-d` or `--data`. Without a method, the client uses GET, or POST if data is present.
 
-The tool supplies `NOTION_API_TOKEN` for this invocation only, and pins `NOTION_API_VERSION` to `2025-09-03`. This is the internal connection token with its existing capabilities and access to shared pages, not a narrowed token or the webhook verification token.
+The tool supplies a [placeholder](integrations.md#placeholders) in `NOTION_API_TOKEN` for this invocation only, which works only for `api.notion.com`, and pins `NOTION_API_VERSION` to `2025-09-03`. Requests act with the internal connection token with its existing capabilities and access to shared pages, not a narrowed token or the webhook verification token.
 
 ## Images
 
