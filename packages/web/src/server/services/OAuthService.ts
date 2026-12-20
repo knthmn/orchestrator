@@ -1239,7 +1239,7 @@ export class OAuthService {
       return ok({ identityKind: kind });
     return fail(
       "already_linked",
-      `${account.label} is already linked to ${existing.name}. Nothing changed.`,
+      `${account.label} is already linked to ${existing.name}. Remove it under People to link it to you.`,
     );
   }
 

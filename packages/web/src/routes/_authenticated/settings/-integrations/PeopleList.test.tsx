@@ -121,11 +121,12 @@ it("shows why a sign-in did not link the account", async () => {
   show({
     identityLink: {
       kind: "github",
-      error: "octo-ann is already linked to Bob Ortiz. Nothing changed.",
+      error:
+        "octo-ann is already linked to Bob Ortiz. Remove it under People to link it to you.",
     },
   });
   expect(await screen.findByRole("alert")).toHaveTextContent(
-    "octo-ann is already linked to Bob Ortiz. Nothing changed.",
+    "octo-ann is already linked to Bob Ortiz. Remove it under People to link it to you.",
   );
 });
 
@@ -150,7 +151,8 @@ it("offers a retry when the sign-in options fail and still shows a link error", 
   show({
     identityLink: {
       kind: "github",
-      error: "octo-ann is already linked to Bob Ortiz. Nothing changed.",
+      error:
+        "octo-ann is already linked to Bob Ortiz. Remove it under People to link it to you.",
     },
   });
   expect(
@@ -158,7 +160,7 @@ it("offers a retry when the sign-in options fail and still shows a link error", 
   ).toBeVisible();
   expect(
     screen.getByText(
-      "octo-ann is already linked to Bob Ortiz. Nothing changed.",
+      "octo-ann is already linked to Bob Ortiz. Remove it under People to link it to you.",
     ),
   ).toBeVisible();
   fake.client.oauth.identityApps.mockResolvedValue({

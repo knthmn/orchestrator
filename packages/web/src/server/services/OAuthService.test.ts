@@ -286,7 +286,7 @@ describe("OAuthService", () => {
       type: "LINK_FAILED",
       data: {
         reason: "already_linked",
-        message: `octo-501 is already linked to ${first.name}. Nothing changed.`,
+        message: `octo-501 is already linked to ${first.name}. Remove it under People to link it to you.`,
         integrationId: null,
         identityKind: "github",
       },
