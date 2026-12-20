@@ -220,6 +220,7 @@ describe("Gmail inbound", () => {
     const id = await link(appId, scope.id, kent);
     (
       await cradle.integrations.setEventAgent(id, lead.id, {
+        kind: "person",
         id: person.id,
         name: person.name,
       })
@@ -266,6 +267,46 @@ describe("Gmail inbound", () => {
       .where(eq(gmailWatchTable.integrationId, id));
     return row;
   }
+
+  it("lets only the account owner or an administrator set the event agent", async () => {
+    const { scope, lead, worker } = await team("Routing team");
+    const id = await link(await googleApp(), scope.id, kent);
+    const ann = { kind: "person", id: "user-1", name: "Ann" } as const;
+    const asAgent = (agent: typeof lead) =>
+      ({
+        kind: "agent",
+        id: agent.id,
+        name: agent.name,
+        address: agent.address,
+      }) as const;
+    expect(
+      (
+        await cradle.integrations.setEventAgent(id, lead.id, ann)
+      )._unsafeUnwrapErr(),
+    ).toEqual({ type: "NOT_ACCOUNT_OWNER", data: { owner: person.name } });
+    expect(
+      (
+        await cradle.integrations.setEventAgent(id, lead.id, asAgent(worker))
+      )._unsafeUnwrapErr(),
+    ).toEqual({ type: "NOT_ADMINISTRATOR" });
+    (
+      await cradle.agents.setAdministrator(worker.id, true, ann)
+    )._unsafeUnwrap();
+    (
+      await cradle.integrations.setEventAgent(id, lead.id, asAgent(worker))
+    )._unsafeUnwrap();
+    (await cradle.agents.archive(lead.id))._unsafeUnwrap();
+    expect(
+      (
+        await cradle.integrations.setEventAgent(id, lead.id, asAgent(worker))
+      )._unsafeUnwrapErr(),
+    ).toEqual({ type: "AGENT_ARCHIVED" });
+    expect(
+      (
+        await cradle.integrations.removeObject(id, "thread-1", asAgent(lead))
+      )._unsafeUnwrapErr(),
+    ).toEqual({ type: "NOT_ADMINISTRATOR" });
+  });
 
   it("watches the inbox and wakes the event agent once per message", async () => {
     const { lead, id, token } = await connected();

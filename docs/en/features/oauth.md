@@ -93,7 +93,7 @@ The owner's actions menu has:
 - **Rename.**
 - **Unlink.**
 
-Only the owner can change the access and event agent of an account connection in Settings. [Administrators](administration.md) can still grant and revoke it.
+Only the owner can change the access and event agent of an account connection in Settings. [Administrators](administration.md) can still grant and revoke it and set its event agent.
 
 ## Tokens
 

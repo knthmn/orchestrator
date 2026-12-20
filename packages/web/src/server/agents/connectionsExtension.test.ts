@@ -11,7 +11,10 @@ import {
 import type { Cradle } from "@/server/cradle";
 import { agentTable } from "@/server/database/agent.schema";
 import { grantEventTable } from "@/server/database/grant.schema";
-import { integrationTable } from "@/server/database/integration.schema";
+import {
+  integrationObjectTable,
+  integrationTable,
+} from "@/server/database/integration.schema";
 import { scopeTable } from "@/server/database/scope.schema";
 import { newAgentProcess } from "@/server/testAgents";
 import {
@@ -149,6 +152,77 @@ describe("connections extension", () => {
     const tools = offeredTools(endpoint.bodies.at(-1));
     expect(tools).toContain("list_connections");
     expect(tools).not.toContain("grant_connection");
+  });
+
+  it("lets an administrator set the event agent and remove object owners", async () => {
+    const cradle = newProcess();
+    const admin = await newAgent(cradle, "Admin");
+    const lead = await newAgent(cradle, "Routing lead");
+    const dev = await newAgent(cradle, "Routing dev");
+    (
+      await cradle.agents.setAdministrator(admin.id, true, kent)
+    )._unsafeUnwrap();
+    const github = (
+      await cradle.integrations.create({
+        kind: "github",
+        name: "Owners GitHub",
+      })
+    )._unsafeUnwrap();
+    await cradle.database.insert(integrationObjectTable).values({
+      integrationId: github.id,
+      objectRef: "acme/web#7",
+      agentId: dev.id,
+    });
+    expect(
+      (
+        await cradle.integrations.setEventAgent(github.id, lead.id, {
+          kind: "agent",
+          id: dev.id,
+          name: dev.name,
+          address: dev.address,
+        })
+      )._unsafeUnwrapErr(),
+    ).toEqual({ type: "NOT_ADMINISTRATOR" });
+    script.set("event", [
+      {
+        name: "set_event_agent",
+        arguments: { connection: "owners github", agent: `#${lead.address}` },
+      },
+    ]);
+    script.set("owners", [
+      {
+        name: "list_object_owners",
+        arguments: { connection: "owners github" },
+      },
+    ]);
+    script.set("remove", [
+      {
+        name: "remove_object_owner",
+        arguments: { connection: "owners github", object: "acme/web#7" },
+      },
+    ]);
+    script.set("clear", [
+      { name: "set_event_agent", arguments: { connection: "owners github" } },
+    ]);
+
+    for (const step of ["event", "owners", "remove", "clear"])
+      await ask(cradle, admin.id, step);
+
+    expect(toolResults[0]).toContain(
+      "is now the event agent of Owners GitHub.",
+    );
+    expect(JSON.parse(toolResults[1] ?? "")).toMatchObject({
+      total: 1,
+      objects: [{ object: "acme/web#7" }],
+    });
+    expect(toolResults[2]).toBe("Removed the owner of acme/web#7.");
+    expect(toolResults[3]).toBe("Owners GitHub has no event agent now.");
+    expect(
+      await cradle.integrations.owner(github.id, "acme/web#7"),
+    ).toBeUndefined();
+    expect(
+      (await cradle.integrations.get(github.id))._unsafeUnwrap().eventAgentId,
+    ).toBeNull();
   });
 
   it("lets an administrator grant and revoke connections and records the history", async () => {
