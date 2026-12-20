@@ -19,13 +19,13 @@ A skill is a procedure for agents, stored as a folder in the [Agent Skills](http
 
 ## Global skills
 
-- **Publish:** a person publishes a skill on its page in the dashboard. It becomes global: every scope can find it. Publishing enables it nowhere. Only people publish and unpublish.
+- **Publish:** a person publishes a skill on its page in the dashboard, or an [administrator](administration.md) with `publish_skill`. It becomes global: every scope can find it. Publishing enables it nowhere. Only people and administrators publish and unpublish.
 - **Enable:** a scope uses a global skill only after it is enabled for that scope. A manager enables one for its own scope with `enable_skill` and disables it with `disable_skill`; people enable and disable for any scope on the skill page. Enabling gives no right to change the skill: it still belongs to its owner scope.
 - **Use:** an enabled global skill appears at `/skills/<name>/` and is read-only there: writing, deleting or renaming it fails with "read-only file system". Other skills of the owner scope stay hidden.
 - **Edit:** agents of the owner scope edit and delete a published skill like any other skill of their scope, and changes reach every scope that enabled it at once. Nothing asks for approval. Agents of other scopes propose changes by message to an agent of the owner scope.
 - **Find:** `list_global_skills` lists published skills with ID, name, owner scope, whether the caller's scope enabled it, and description. `query` searches names and descriptions; `id` also returns that skill's `SKILL.md`. Every agent has it.
 - **Names:** within a scope a name means one skill. Enabling is refused when the scope has its own skill or folder, or another enabled global skill, with that name. Creating or moving in a skill with the name of an enabled global skill is refused too, and a folder an agent creates with that name is not saved. Two published skills of different scopes may share a name.
-- **Unpublish, delete and move:** allowed while other scopes use the skill; the dialog lists the scopes that lose it. Unpublishing removes all enablements, and publishing again restores none. Moving keeps the enablements, except the new owner's own.
+- **Unpublish, delete and move:** allowed while other scopes use the skill; the dialog, and the result of `unpublish_skill`, lists the scopes that lose it. Unpublishing removes all enablements, and publishing again restores none. Moving keeps the enablements, except the new owner's own.
 
 ## Saving from a machine
 

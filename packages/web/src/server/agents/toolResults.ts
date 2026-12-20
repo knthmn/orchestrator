@@ -11,3 +11,7 @@ export function json(value: unknown): ToolExecutionResult {
 export function failure(message: string): ToolExecutionResult {
   return { output: [{ type: "text", text: message }], isError: true };
 }
+
+export const notAdministrator = failure(
+  "You are not an administrator. A person grants this capability.",
+);

@@ -473,6 +473,7 @@ export class DeskService {
       agent: agentTools,
       skills,
       skillsManage,
+      skillsAdminister,
       docs,
       manageScope,
       administer,
@@ -521,6 +522,7 @@ export class DeskService {
         ...(administers(agent)
           ? [
               administer,
+              skillsAdminister,
               secretsAdminister,
               connectionsAdminister,
               integrationSettings,

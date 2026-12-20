@@ -143,7 +143,7 @@ describe("global skills", () => {
         await skills().enable(checklist.id, webId, { userId })
       )._unsafeUnwrapErr(),
     ).toEqual({ type: "SKILL_NOT_PUBLISHED" });
-    await skills().publish({ scope: release, name: "checklist" }, userId);
+    await skills().publish({ scope: release, name: "checklist" }, { userId });
     (await skills().enable(checklist.id, webId, { userId }))._unsafeUnwrap();
 
     const fs = provider(agentId);
@@ -179,7 +179,7 @@ describe("global skills", () => {
   it("lets the owner scope's agents edit a published skill", async () => {
     const release = await slug(releaseId);
     const skill = await create(releaseId, "owner-edit");
-    await skills().publish({ scope: release, name: "owner-edit" }, userId);
+    await skills().publish({ scope: release, name: "owner-edit" }, { userId });
     const agentId = await insertAgent(releaseId);
     await mount().prepare(agentId);
 
@@ -198,7 +198,7 @@ describe("global skills", () => {
     const release = await slug(releaseId);
     const web = await slug(webId);
     const deploy = await create(releaseId, "deploy");
-    await skills().publish({ scope: release, name: "deploy" }, userId);
+    await skills().publish({ scope: release, name: "deploy" }, { userId });
     await create(webId, "deploy");
 
     expect(
@@ -216,7 +216,7 @@ describe("global skills", () => {
     const other = await create(billingId, "deploy");
     await skills().publish(
       { scope: await slug(billingId), name: "deploy" },
-      userId,
+      { userId },
     );
     const thirdId = (
       await getContainer().cradle.scopes.create({ name: "Third" }, person)
@@ -245,16 +245,16 @@ describe("global skills", () => {
     const release = await slug(releaseId);
     const ref = { scope: release, name: "rollback" };
     const skill = await create(releaseId, "rollback");
-    await skills().publish(ref, userId);
+    await skills().publish(ref, { userId });
     (await skills().enable(skill.id, webId, { userId }))._unsafeUnwrap();
     (await skills().enable(skill.id, billingId, { userId }))._unsafeUnwrap();
     const agentId = await insertAgent(webId);
     await mount().prepare(agentId);
     expect(await provider(agentId).readdir("/")).toContain("rollback");
 
-    await skills().unpublish(ref);
+    await skills().unpublish(ref, { userId });
     expect(await provider(agentId).readdir("/")).not.toContain("rollback");
-    await skills().publish(ref, userId);
+    await skills().publish(ref, { userId });
 
     const again = (await skills().getGlobal(skill.id))._unsafeUnwrap().skill;
     expect(again.usedBy).toEqual([]);
@@ -268,7 +268,7 @@ describe("global skills", () => {
   it("keeps enablements on move, except the new owner's own", async () => {
     const release = await slug(releaseId);
     const skill = await create(releaseId, "handover");
-    await skills().publish({ scope: release, name: "handover" }, userId);
+    await skills().publish({ scope: release, name: "handover" }, { userId });
     (await skills().enable(skill.id, webId, { userId }))._unsafeUnwrap();
     (await skills().enable(skill.id, billingId, { userId }))._unsafeUnwrap();
 
@@ -285,7 +285,7 @@ describe("global skills", () => {
     const release = await slug(releaseId);
     const ref = { scope: release, name: "gone" };
     const skill = await create(releaseId, "gone");
-    await skills().publish(ref, userId);
+    await skills().publish(ref, { userId });
     (await skills().enable(skill.id, webId, { userId }))._unsafeUnwrap();
     const agentId = await insertAgent(webId);
     await mount().prepare(agentId);
@@ -305,7 +305,7 @@ describe("global skills", () => {
       skillMd("audit-trail", "Record who changed what."),
     );
     await skills().saveFromDisk(releaseId, "audit-trail", null);
-    await skills().publish({ scope: release, name: "audit-trail" }, userId);
+    await skills().publish({ scope: release, name: "audit-trail" }, { userId });
 
     const found = await skills().listGlobal("who changed");
     expect(found.map((skill) => skill.name)).toEqual(["audit-trail"]);
@@ -320,7 +320,7 @@ describe("global skills", () => {
   it("hides a published skill that an owner agent deletes, also from a private folder of the same name", async () => {
     const release = await slug(releaseId);
     const skill = await create(releaseId, "secret-plan");
-    await skills().publish({ scope: release, name: "secret-plan" }, userId);
+    await skills().publish({ scope: release, name: "secret-plan" }, { userId });
     (await skills().enable(skill.id, webId, { userId }))._unsafeUnwrap();
     const owner = await insertAgent(releaseId);
     const consumer = await insertAgent(webId);
@@ -346,7 +346,7 @@ describe("global skills", () => {
   it("refuses enabling over a local folder and does not save a folder over an enabled skill", async () => {
     const release = await slug(releaseId);
     const skill = await create(releaseId, "lint-rules");
-    await skills().publish({ scope: release, name: "lint-rules" }, userId);
+    await skills().publish({ scope: release, name: "lint-rules" }, { userId });
     const thirdId = (
       await getContainer().cradle.scopes.create({ name: "Fourth" }, person)
     )._unsafeUnwrap().id;
@@ -391,7 +391,7 @@ describe("global skills", () => {
   it("enables and disables only for a current manager of the scope", async () => {
     const release = await slug(releaseId);
     const skill = await create(releaseId, "on-call");
-    await skills().publish({ scope: release, name: "on-call" }, userId);
+    await skills().publish({ scope: release, name: "on-call" }, { userId });
     const agentId = await insertAgent(webId);
 
     expect(
@@ -419,7 +419,7 @@ describe("global skills", () => {
   it("refuses enabling in the owner scope given with an uppercase ID", async () => {
     const release = await slug(releaseId);
     const skill = await create(releaseId, "upper-case");
-    await skills().publish({ scope: release, name: "upper-case" }, userId);
+    await skills().publish({ scope: release, name: "upper-case" }, { userId });
     expect(
       (
         await skills().enable(skill.id, releaseId.toUpperCase(), { userId })
@@ -440,13 +440,16 @@ describe("global skills", () => {
     )._unsafeUnwrap();
     const skill = await create(owner.id, "counted");
     await create(user.id, "own-one");
-    await skills().publish({ scope: owner.slug, name: "counted" }, userId);
+    await skills().publish({ scope: owner.slug, name: "counted" }, { userId });
     expect(await count(user.id)).toBe(1);
 
     (await skills().enable(skill.id, user.id, { userId }))._unsafeUnwrap();
     expect(await count(user.id)).toBe(2);
     expect(await count(owner.id)).toBe(1);
-    await skills().unpublish({ scope: owner.slug, name: "counted" });
+    await skills().unpublish(
+      { scope: owner.slug, name: "counted" },
+      { userId },
+    );
     expect(await count(user.id)).toBe(1);
   });
 
@@ -461,9 +464,9 @@ describe("global skills", () => {
     const b = await create(other.id, "twin");
     await skills().publish(
       { scope: await slug(releaseId), name: "twin" },
-      userId,
+      { userId },
     );
-    await skills().publish({ scope: other.slug, name: "twin" }, userId);
+    await skills().publish({ scope: other.slug, name: "twin" }, { userId });
 
     const results = await Promise.all([
       skills().enable(a.id, target, { userId }),
@@ -487,7 +490,7 @@ describe("global skills", () => {
       await getContainer().cradle.scopes.create({ name: "User" }, person)
     )._unsafeUnwrap();
     const skill = await create(owner.id, "roaming");
-    await skills().publish({ scope: owner.slug, name: "roaming" }, userId);
+    await skills().publish({ scope: owner.slug, name: "roaming" }, { userId });
     (await skills().enable(skill.id, user.id, { userId }))._unsafeUnwrap();
     const agentId = await insertAgent(user.id);
     await mount().prepare(agentId);
@@ -521,7 +524,7 @@ describe("global skills", () => {
     )._unsafeUnwrap();
     const skill = await create(owner.id, "racy");
     const ref = { scope: owner.slug, name: "racy" };
-    await skills().publish(ref, userId);
+    await skills().publish(ref, { userId });
     (await skills().enable(skill.id, user.id, { userId }))._unsafeUnwrap();
     const agentId = await insertAgent(user.id);
 
@@ -529,7 +532,7 @@ describe("global skills", () => {
     try {
       const preparing = mount().prepare(agentId);
       await hold.held;
-      await skills().unpublish(ref);
+      await skills().unpublish(ref, { userId });
       hold.release();
       await preparing;
     } finally {
@@ -552,8 +555,14 @@ describe("global skills", () => {
     )._unsafeUnwrap();
     const first = await create(owner.id, "first-one");
     const second = await create(owner.id, "second-one");
-    await skills().publish({ scope: owner.slug, name: "first-one" }, userId);
-    await skills().publish({ scope: owner.slug, name: "second-one" }, userId);
+    await skills().publish(
+      { scope: owner.slug, name: "first-one" },
+      { userId },
+    );
+    await skills().publish(
+      { scope: owner.slug, name: "second-one" },
+      { userId },
+    );
     (await skills().enable(first.id, user.id, { userId }))._unsafeUnwrap();
     (await skills().enable(second.id, user.id, { userId }))._unsafeUnwrap();
     const agentId = await insertAgent(user.id);

@@ -10,6 +10,8 @@ import {
 
 import type { Cradle } from "@/server/cradle";
 import { agentTable } from "@/server/database/agent.schema";
+import { userTable } from "@/server/database/auth.schema";
+import { skillTable } from "@/server/database/skill.schema";
 import { newAgentProcess } from "@/server/testAgents";
 import {
   type FakeEndpoint,
@@ -31,6 +33,8 @@ const ADMIN_TOOLS = [
   "get_scope_policy",
   "set_scope_instructions",
   "set_trust_policy",
+  "publish_skill",
+  "unpublish_skill",
 ];
 
 const script = new Map<string, FakeToolCall[]>();
@@ -42,6 +46,17 @@ describe("administrator tools", () => {
   const toolResults: string[] = [];
 
   beforeAll(async () => {
+    await getContainer()
+      .cradle.database.insert(userTable)
+      .values({
+        id: "user-1",
+        name: "Ann",
+        email: "ann@example.com",
+        emailVerified: true,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      })
+      .onConflictDoNothing();
     endpoint = await startFakeEndpoint({
       answer: (body) => {
         const answersTool = chatMessages(body).at(-1)?.role === "tool";
@@ -61,6 +76,9 @@ describe("administrator tools", () => {
     script.clear();
     toolResults.length = 0;
     await Promise.all(processes.splice(0).map((process) => process.close()));
+    await getContainer()
+      .cradle.database.delete(skillTable)
+      .where(isNotNull(skillTable.id));
     await getContainer()
       .cradle.database.delete(agentTable)
       .where(isNotNull(agentTable.id));
@@ -196,5 +214,102 @@ describe("administrator tools", () => {
     expect(
       (await cradle.agents.get(admin.id))._unsafeUnwrap().instructions,
     ).toBe("");
+  });
+
+  it("publishes and unpublishes a skill of another scope and names the scopes that lose it", async () => {
+    const cradle = newProcess();
+    const admin = (
+      await cradle.agents.create({ name: "Admin", role: "", instructions: "" })
+    )._unsafeUnwrap();
+    (await cradle.agents.setAdministrator(admin.id, true, ann))._unsafeUnwrap();
+    const release = (
+      await cradle.scopes.create({ name: "Release" }, ann)
+    )._unsafeUnwrap();
+    const web = (
+      await cradle.scopes.create({ name: "Web" }, ann)
+    )._unsafeUnwrap();
+    const skill = (
+      await cradle.skills.create(
+        {
+          scopeId: release.id,
+          name: "checklist",
+          description: "Cut a release.",
+        },
+        "user-1",
+      )
+    )._unsafeUnwrap();
+    const ref = { scope: release.slug, name: "checklist" };
+    script.set("publish", [{ name: "publish_skill", arguments: ref }]);
+    script.set("unpublish", [{ name: "unpublish_skill", arguments: ref }]);
+
+    await ask(cradle, admin.id, "publish");
+    expect(toolResults.at(-1)).toBe(
+      `Published checklist of @${release.slug} (id ${skill.id}). It is enabled in no scope yet.`,
+    );
+    const [row] = await cradle.database
+      .select()
+      .from(skillTable)
+      .where(isNotNull(skillTable.publishedAt));
+    expect(row?.publishedByAgentId).toBe(admin.id);
+    expect(row?.publishedByUserId).toBeNull();
+
+    (
+      await cradle.skills.enable(skill.id, web.id, { userId: "user-1" })
+    )._unsafeUnwrap();
+    await ask(cradle, admin.id, "unpublish");
+    expect(toolResults.at(-1)).toBe(
+      `Unpublished checklist of @${release.slug}. These scopes lost it: @${web.slug}. Publishing it again enables it nowhere.`,
+    );
+    expect(
+      (await cradle.skills.get(ref))._unsafeUnwrap().publishedAt,
+    ).toBeNull();
+  });
+
+  it("refuses publishing and unpublishing for agents that are not administrators", async () => {
+    const cradle = newProcess();
+    const admin = (
+      await cradle.agents.create({ name: "Admin", role: "", instructions: "" })
+    )._unsafeUnwrap();
+    (await cradle.agents.setAdministrator(admin.id, true, ann))._unsafeUnwrap();
+    const worker = (
+      await cradle.agents.create({ name: "Worker", role: "", instructions: "" })
+    )._unsafeUnwrap();
+    const release = (
+      await cradle.scopes.create({ name: "Archive" }, ann)
+    )._unsafeUnwrap();
+    const web = (
+      await cradle.scopes.create({ name: "Docs" }, ann)
+    )._unsafeUnwrap();
+    const skill = (
+      await cradle.skills.create(
+        { scopeId: release.id, name: "notes", description: "Notes." },
+        "user-1",
+      )
+    )._unsafeUnwrap();
+    const ref = { scope: release.slug, name: "notes" };
+
+    expect(
+      (
+        await cradle.skills.publish(ref, { agentId: worker.id })
+      )._unsafeUnwrapErr(),
+    ).toEqual({ type: "SKILL_FORBIDDEN" });
+    (await cradle.skills.publish(ref, { agentId: admin.id }))._unsafeUnwrap();
+    (
+      await cradle.skills.enable(skill.id, web.id, { userId: "user-1" })
+    )._unsafeUnwrap();
+    (
+      await cradle.agents.setAdministrator(admin.id, false, ann)
+    )._unsafeUnwrap();
+    for (const agentId of [worker.id, admin.id]) {
+      expect(
+        (await cradle.skills.unpublish(ref, { agentId }))._unsafeUnwrapErr(),
+      ).toEqual({ type: "SKILL_FORBIDDEN" });
+    }
+    const kept = (await cradle.skills.get(ref))._unsafeUnwrap();
+    expect(kept.publishedAt).not.toBeNull();
+    expect(kept.usedBy.map((used) => used.scope.id)).toEqual([web.id]);
+
+    await ask(cradle, worker.id, "before");
+    expect(offeredTools(endpoint.bodies.at(-1))).not.toContain("publish_skill");
   });
 });

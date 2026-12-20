@@ -85,7 +85,9 @@ export const skillsRouter = {
     .output(SkillDto)
     .handler(async ({ context, input, errors }) =>
       unwrapOrThrowORPC(
-        await context.cradle.skills.publish(input, context.user.id),
+        await context.cradle.skills.publish(input, {
+          userId: context.user.id,
+        }),
         errors,
       ),
     ),
@@ -93,8 +95,14 @@ export const skillsRouter = {
     .errors(skillErrors)
     .input(SkillRef)
     .output(SkillDto)
-    .handler(async ({ context, input, errors }) =>
-      unwrapOrThrowORPC(await context.cradle.skills.unpublish(input), errors),
+    .handler(
+      async ({ context, input, errors }) =>
+        unwrapOrThrowORPC(
+          await context.cradle.skills.unpublish(input, {
+            userId: context.user.id,
+          }),
+          errors,
+        ).skill,
     ),
   enable: authenticatedProcedure
     .errors(skillErrors)

@@ -146,7 +146,7 @@ describe("global skill tools", () => {
     )._unsafeUnwrap();
     await cradle.skills.publish(
       { scope: release.slug, name: "checklist" },
-      "user-1",
+      { userId: "user-1" },
     );
 
     script.set("list", [{ name: "list_global_skills", arguments: {} }]);
