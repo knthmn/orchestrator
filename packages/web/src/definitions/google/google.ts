@@ -4,6 +4,10 @@ export type GoogleScope = { scope: string; api: string; description: string };
 
 export const GOOGLE_ISSUER = "https://accounts.google.com";
 export const GOOGLE_IDENTITY_SCOPES = ["openid", "email"];
+export const GOOGLE_RESOURCE_ORIGINS = [
+  "https://gmail.googleapis.com",
+  "https://www.googleapis.com",
+];
 export const GOOGLE_SCOPE_BASE = "https://www.googleapis.com/auth/";
 
 const GOOGLE_SCOPE_ALIASES = new Map([

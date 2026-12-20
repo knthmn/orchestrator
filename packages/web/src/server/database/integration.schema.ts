@@ -160,6 +160,10 @@ export const oauthAppTable = snakeCase.table("oauth_app", {
   revocationEndpoint: text(),
   userinfoEndpoint: text(),
   scopes: text().notNull(),
+  resourceOrigins: text()
+    .array()
+    .notNull()
+    .default(sql`'{}'::text[]`),
   clientAuth: text({ enum: ["header", "body", "none"] }).notNull(),
   pkce: boolean().notNull(),
   extraParameters: jsonb().$type<OAuthParameter[]>().notNull(),
