@@ -118,7 +118,7 @@ describe("agent tools", () => {
 
     const prompt = systemText(endpoint.bodies.at(-1));
     expect(prompt).toContain(
-      `You are Web Dev (#${agent.address}), Builds the web app.`,
+      `You are Web Dev (#${agent.address}, @general), Builds the web app.`,
     );
     expect(prompt).toContain("Run the tests.");
     expect(offeredTools(endpoint.bodies.at(-1))).not.toContain("create_agent");
@@ -147,7 +147,7 @@ describe("agent tools", () => {
 
     await ask(cradle, worker.id, "hello");
     expect(systemText(endpoint.bodies.at(-1))).toContain(
-      `Your manager is Team Manager (#${manager.address}), Team Manager role.`,
+      `Your manager is Team Manager (#${manager.address}, @team), Team Manager role.`,
     );
 
     await ask(cradle, manager.id, "hello");
@@ -386,14 +386,14 @@ describe("agent tools", () => {
       runner.resets.filter((reset) => reset.owner === id);
     await ask(cradle, lead.id, "reset");
     expect(toolResults.at(-1)).toBe(
-      `Reset the machine of Archived Reviewer (#${created.address}) and deleted its /work.`,
+      `Reset the machine of Archived Reviewer (#${created.address}, @general) and deleted its /work.`,
     );
     expect(resetsOf(created.id)).toEqual([
       { owner: created.id, deleteWork: true },
     ]);
     await ask(cradle, lead.id, "reset keeping work");
     expect(toolResults.at(-1)).toBe(
-      `Reset the machine of Archived Reviewer (#${created.address}). Its /work stays.`,
+      `Reset the machine of Archived Reviewer (#${created.address}, @general). Its /work stays.`,
     );
     expect(resetsOf(created.id).at(-1)).toEqual({
       owner: created.id,
@@ -526,7 +526,7 @@ describe("agent tools", () => {
       `[message mN from Alice (#${alice.address}, @general), Plans work]\n<<<mN TAG\nplease review\nmN TAG>>>`,
     );
     expect(toolResults.map(maskMessage)).toContain(
-      `Sent mN to Bob (#${bob.address}). A reply, if any, arrives on your desk as a new message.`,
+      `Sent mN to Bob (#${bob.address}, @general). A reply, if any, arrives on your desk as a new message.`,
     );
     const fromAgents = send.mock.calls.filter(
       ([, message]) => message.from.type === "agent",
@@ -709,6 +709,86 @@ describe("agent tools", () => {
         tags: ["project:site"],
         created_by: `#${manager.address}`,
       }),
+    );
+  });
+
+  it("lists agents of one scope with scope-qualified identities", async () => {
+    const cradle = newProcess();
+    const lead = await seededAgent(cradle);
+    const team = (
+      await cradle.scopes.create({ name: "Twin Team" }, person)
+    )._unsafeUnwrap();
+    const here = await newAgent(cradle, "Twin");
+    const there = (
+      await cradle.agents.create({
+        name: "Twin",
+        role: "",
+        instructions: "",
+        scopeId: team.id,
+      })
+    )._unsafeUnwrap();
+    script.set("list team", [
+      { name: "list_agents", arguments: { scope: team.slug } },
+    ]);
+    script.set("list nowhere", [
+      { name: "list_agents", arguments: { scope: "nowhere" } },
+    ]);
+    script.set("message twin", [
+      { name: "send_message", arguments: { to: there.address, text: "hi" } },
+    ]);
+    script.set("list at team", [
+      { name: "list_agents", arguments: { scope: `@${team.slug}` } },
+    ]);
+    script.set("rename twin", [
+      {
+        name: "update_agent",
+        arguments: { agent: `#${here.address}`, name: "lead twin" },
+      },
+    ]);
+    script.set("clash", [
+      {
+        name: "update_agent",
+        arguments: { agent: `#${here.address}`, name: lead.name },
+      },
+    ]);
+
+    await ask(cradle, lead.id, "list team");
+    expect(JSON.parse(toolResults.at(-1) ?? "[]")).toEqual([
+      expect.objectContaining({
+        address: `#${there.address}`,
+        name: "Twin",
+        scope: team.slug,
+        scope_name: "Twin Team",
+      }),
+    ]);
+    await ask(cradle, lead.id, "list nowhere");
+    expect(toolResults.at(-1)).toBe(
+      "No scope has the slug nowhere. Use list_scopes to see the slugs.",
+    );
+    await ask(cradle, lead.id, "message twin");
+    expect(maskMessage(toolResults.at(-1) ?? "")).toBe(
+      `Sent mN to Twin (#${there.address}, @${team.slug}). A reply, if any, arrives on your desk as a new message.`,
+    );
+    await ask(cradle, lead.id, "list at team");
+    expect(JSON.parse(toolResults.at(-1) ?? "[]")).toHaveLength(1);
+    await ask(cradle, lead.id, "rename twin");
+    expect(
+      Object.entries(JSON.parse(toolResults.at(-1) ?? "{}") as object).slice(
+        0,
+        4,
+      ),
+    ).toEqual([
+      ["address", `#${here.address}`],
+      ["name", "lead twin"],
+      ["scope", "general"],
+      ["scope_name", "General"],
+    ]);
+    await ask(cradle, lead.id, "clash");
+    expect(toolResults.at(-1)).toBe(
+      `Another agent in @general already has the name ${lead.name}, archived agents included. Choose another name.`,
+    );
+    expect(systemText(endpoint.bodies.at(-1))).toContain(
+      "Find an agent with list_agents by scope and role or name; if several match, ask before you choose.",
     );
   });
 

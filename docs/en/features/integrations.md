@@ -77,9 +77,9 @@ Every native tool, command tool, Gmail tool, `claim_object` and `hand_over_objec
 ## Outbound
 
 - Each tool of a kind is an agent tool named `<kind>_<tool>`. Only agents granted a connection of that kind get it.
-- `async function call(args, ctx)` gets `args` from the tool's parameters. The server fills `ctx`, and the model cannot change it: `credential`, `config` (the connection's setting values), `sender` (`{ name, actingFor? }` of the calling agent) and `own(ref)`.
+- `async function call(args, ctx)` gets `args` from the tool's parameters. The server fills `ctx`, and the model cannot change it: `credential`, `config` (the connection's setting values), `sender` (`{ name, localName, actingFor? }` of the calling agent: `name` is the scope name and agent name, such as `Web / Web Dev`, and `localName` the agent name alone) and `own(ref)`.
 - A tool can declare file arguments, such as `images`. The model passes paths in its machine, and the server replaces them with `{ name, type, bytes }` read through the agent's machine from its `/work` or `/attachments` before the call. See [Notion](notion.md#images).
-- The kind writes attribution where it fits, for example `[Web Dev]` before a comment. A page edit gets none.
+- The kind writes attribution where it fits, for example `[Web / Web Dev]` before a comment. A page edit gets none.
 - `ctx.own(ref)` records the calling agent as the owner of the object, with the time, unless another active agent owns it.
 - Tool calls stay in the agent's tool call log.
 

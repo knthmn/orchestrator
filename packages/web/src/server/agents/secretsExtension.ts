@@ -32,6 +32,7 @@ import type {
   UsableSecret,
 } from "@/server/services/SecretService";
 
+import { actorText, agentTokens } from "./agentIdentity";
 import { describeAllConnections } from "./connectionsExtension";
 import { sessionAgent } from "./sessionAgent";
 import { failure, text } from "./toolResults";
@@ -110,7 +111,10 @@ export function createSecretsExtensions(
     execute: async (_args, api, context) => {
       const agent = await administrator(api, context);
       if (!("administrator" in agent)) return agent;
-      const all = await secrets().list();
+      const [all, tokens] = await Promise.all([
+        secrets().list(),
+        agentTokens(deps),
+      ]);
       return text(
         [
           "Connections:",
@@ -118,7 +122,7 @@ export function createSecretsExtensions(
           "Raw secrets:",
           all.length === 0
             ? "No raw secrets exist yet."
-            : all.map((secret) => describe(secret)).join("\n\n"),
+            : all.map((secret) => describe(secret, tokens)).join("\n\n"),
         ].join("\n\n"),
       );
     },
@@ -185,7 +189,7 @@ export function createSecretsExtensions(
       if (declared.isErr()) return secretFailure(declared.error);
       const secret = declared.value;
       return text(
-        `${secret.valueSetAt === null ? `Declared ${secret.key}. Ask the user to enter its value in Settings > Raw secrets, or set it with set_secret_value.` : `Updated ${secret.key}.`}\n\n${describe(secret)}`,
+        `${secret.valueSetAt === null ? `Declared ${secret.key}. Ask the user to enter its value in Settings > Raw secrets, or set it with set_secret_value.` : `Updated ${secret.key}.`}\n\n${describe(secret, await agentTokens(deps))}`,
       );
     },
   });
@@ -223,7 +227,7 @@ export function createSecretsExtensions(
             ? await secrets().grant(secret.value.id, [target], actorOf(agent))
             : await secrets().revoke(secret.value.id, target, actorOf(agent));
         return changed.isOk()
-          ? text(describe(changed.value))
+          ? text(describe(changed.value, await agentTokens(deps)))
           : secretFailure(changed.error);
       },
     });
@@ -395,11 +399,17 @@ function isRecipient(
   return "kind" in value && (value.kind === "agent" || value.kind === "scope");
 }
 
-function recipientText(grant: SecretDto["grants"][number]): string {
-  return `${grant.recipient.kind} ${grant.recipient.name}`;
+function recipientText(
+  grant: SecretDto["grants"][number],
+  tokens: ReadonlyMap<string, string>,
+): string {
+  return `${grant.recipient.kind} ${actorText(grant.recipient, tokens)}`;
 }
 
-function describe(secret: SecretDto): string {
+function describe(
+  secret: SecretDto,
+  tokens: ReadonlyMap<string, string>,
+): string {
   return [
     `Key: ${secret.key}`,
     ...(secret.description === ""
@@ -408,13 +418,13 @@ function describe(secret: SecretDto): string {
     `Value: ${secret.valueSetAt === null ? "not entered yet" : "entered"}`,
     ...(secret.declaredBy === null
       ? []
-      : [`Declared by: ${secret.declaredBy.name}`]),
+      : [`Declared by: ${actorText(secret.declaredBy, tokens)}`]),
     secret.grants.length === 0
       ? "Granted to: nobody"
       : `Granted to:\n${secret.grants
           .map(
             (grant) =>
-              `- ${recipientText(grant)}, by ${grant.grantedBy?.name ?? "unknown"} on ${grant.grantedAt.toISOString()}`,
+              `- ${recipientText(grant, tokens)}, by ${actorText(grant.grantedBy, tokens)} on ${grant.grantedAt.toISOString()}`,
           )
           .join("\n")}`,
   ].join("\n");

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 import {
+  and,
   asc,
   arrayContains,
   sql,
@@ -8,6 +9,7 @@ import {
   inArray,
   isNotNull,
   isNull,
+  ne,
 } from "drizzle-orm";
 import { err, ok, type Result } from "neverthrow";
 
@@ -29,6 +31,7 @@ import {
   violatedConstraint,
 } from "@/server/database/database";
 import { scopeTable } from "@/server/database/scope.schema";
+import type { ScopeRow } from "@/server/services/ScopeService";
 
 import {
   hasAdministration,
@@ -56,7 +59,7 @@ export type AgentRow = typeof agentTable.$inferSelect;
 export type AgentError =
   | { type: "SCOPE_NOT_MANAGED" }
   | { type: "AGENT_NOT_FOUND" }
-  | { type: "NAME_TAKEN" }
+  | { type: "NAME_TAKEN"; data: { scope: string; name: string } }
   | { type: "POOL_NOT_FOUND" }
   | { type: "SCOPE_NOT_FOUND" }
   | { type: "AGENT_BUSY" }
@@ -69,6 +72,7 @@ const NO_ADMINISTRATOR = {
   administratorGrantedBy: null,
 } as const;
 
+const AGENT_NAME_INDEX = "agent_scope_name_lower_index";
 const ADDRESS_MIN_LENGTH = 6;
 const AGENT_POOL_FOREIGN_KEY = "agent_pool_id_model_pool_id_fkey";
 const ADDRESS_PATTERN = /^#?([0-9a-f]{6,32})$/i;
@@ -276,6 +280,8 @@ export class AgentService {
             return err({ type: "SCOPE_NOT_FOUND" } as const);
           if (!(await hasScopeAuthority(tx, options.actor, scopeId)))
             return err({ type: "SCOPE_NOT_MANAGED" } as const);
+          const taken = await nameTaken(tx, scope, input.name, id);
+          if (taken !== undefined) return err(taken);
           const [row] = await tx
             .insert(agentTable)
             .values({
@@ -308,8 +314,8 @@ export class AgentService {
           return err({ type: "POOL_NOT_FOUND" });
         }
         const constraint = uniqueViolation(error);
-        if (constraint === "agent_name_lower_index") {
-          return err({ type: "NAME_TAKEN" });
+        if (constraint === AGENT_NAME_INDEX) {
+          return err(nameTakenError(scope.value, input.name));
         }
         if (constraint === "agent_address_key") continue;
         if (constraint === "agent_pkey" && options.id !== undefined) {
@@ -350,6 +356,17 @@ export class AgentService {
           ))
         )
           return err({ type: "SCOPE_NOT_MANAGED" } as const);
+        if (typeof values["name"] === "string") {
+          const [scope] = await tx
+            .select()
+            .from(scopeTable)
+            .where(eq(scopeTable.id, target.scopeId));
+          const taken =
+            scope === undefined
+              ? undefined
+              : await nameTaken(tx, scope, values["name"], id);
+          if (taken !== undefined) return err(taken);
+        }
         const [row] = await tx
           .update(agentTable)
           .set({ ...values, updatedAt: new Date() })
@@ -367,8 +384,14 @@ export class AgentService {
       if (violatedConstraint(error, "23503") === AGENT_POOL_FOREIGN_KEY) {
         return err({ type: "POOL_NOT_FOUND" });
       }
-      if (uniqueViolation(error) === "agent_name_lower_index") {
-        return err({ type: "NAME_TAKEN" });
+      if (uniqueViolation(error) === AGENT_NAME_INDEX) {
+        const scope = await this.deps.scopes.get(agent.value.scopeId);
+        return err(
+          nameTakenError(
+            scope.isOk() ? scope.value : { slug: "" },
+            typeof values["name"] === "string" ? values["name"] : "",
+          ),
+        );
       }
       throw error;
     }
@@ -384,20 +407,45 @@ export class AgentService {
     if (agent.value.scopeId === scopeId) return ok(agent.value);
     const scope = await this.deps.scopes.get(scopeId);
     if (scope.isErr()) return err({ type: "SCOPE_NOT_FOUND" });
-    const row = await this.#moveTransaction(id, scopeId, agent.value, actor);
-    if (row === undefined) return err({ type: "AGENT_NOT_FOUND" });
+    let moved: Result<AgentRow, AgentError>;
+    try {
+      moved = await this.#moveTransaction(scope.value, agent.value, actor);
+    } catch (error) {
+      if (uniqueViolation(error) === AGENT_NAME_INDEX) {
+        const current = await this.get(id);
+        return err(
+          nameTakenError(
+            scope.value,
+            current.isOk() ? current.value.name : agent.value.name,
+          ),
+        );
+      }
+      throw error;
+    }
+    if (moved.isErr()) return moved;
+    const row = moved.value;
     await this.deps.skills.refreshAgent(id);
     await this.deps.desks.applySettings(row);
     return ok(row);
   }
 
   #moveTransaction(
-    id: string,
-    scopeId: string,
+    scope: ScopeRow,
     agent: AgentRow,
     actor: ScopeActor | undefined,
-  ) {
+  ): Promise<Result<AgentRow, AgentError>> {
+    const { id } = agent;
+    const scopeId = scope.id;
     return this.deps.database.transaction(async (tx) => {
+      const [current] = await tx
+        .select({ name: agentTable.name })
+        .from(agentTable)
+        .where(eq(agentTable.id, id))
+        .for("update");
+      if (current === undefined)
+        return err({ type: "AGENT_NOT_FOUND" } as const);
+      const taken = await nameTaken(tx, scope, current.name, id);
+      if (taken !== undefined) return err(taken);
       const [updated] = await tx
         .update(agentTable)
         .set({
@@ -408,14 +456,15 @@ export class AgentService {
         })
         .where(eq(agentTable.id, id))
         .returning();
-      if (updated === undefined) return undefined;
+      if (updated === undefined)
+        return err({ type: "AGENT_NOT_FOUND" } as const);
       if (agent.managesScope && actor !== undefined)
         await recordScopeEvent(tx, agent.scopeId, actor, {
           kind: "manages",
           agent: updated,
           manages: false,
         });
-      return updated;
+      return ok(updated);
     });
   }
 
@@ -631,6 +680,33 @@ export function toAgentDto(row: AgentRow): AgentDto {
     archivedAt: row.archivedAt,
     createdAt: row.createdAt,
   };
+}
+
+async function nameTaken(
+  tx: Transaction,
+  scope: Pick<ScopeRow, "id" | "slug">,
+  name: string,
+  exceptId: string,
+): Promise<AgentError | undefined> {
+  const [found] = await tx
+    .select({ id: agentTable.id })
+    .from(agentTable)
+    .where(
+      and(
+        eq(agentTable.scopeId, scope.id),
+        sql`lower(${agentTable.name}) = lower(${name})`,
+        ne(agentTable.id, exceptId),
+      ),
+    )
+    .limit(1);
+  return found === undefined ? undefined : nameTakenError(scope, name);
+}
+
+function nameTakenError(
+  scope: Pick<ScopeRow, "slug">,
+  name: string,
+): AgentError {
+  return { type: "NAME_TAKEN", data: { scope: scope.slug, name } };
 }
 
 function uniqueViolation(error: unknown): string | undefined {

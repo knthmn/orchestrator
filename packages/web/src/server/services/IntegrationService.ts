@@ -46,6 +46,11 @@ import {
 } from "@/definitions/integration.defn";
 import type { OAuthAccountDto } from "@/definitions/oauth.defn";
 import type { ScopeActor } from "@/definitions/scope.defn";
+import {
+  agentLabel,
+  agentToken,
+  scopesById,
+} from "@/server/agents/agentIdentity";
 import type { Cradle } from "@/server/cradle";
 import { agentTable } from "@/server/database/agent.schema";
 import { userTable } from "@/server/database/auth.schema";
@@ -210,7 +215,7 @@ export type IdentityError =
 export type ObjectError =
   | { type: "NO_INTEGRATION"; data: { kind: string } }
   | { type: "CONNECTION_CHOICE"; data: { message: string } }
-  | { type: "OWNED_BY_OTHER"; data: { name: string; address: string } }
+  | { type: "OWNED_BY_OTHER"; data: { token: string } }
   | { type: "NOT_OWNED" }
   | { type: "NOT_ALLOWED"; data: { owner: string } }
   | { type: "AGENT_ARCHIVED" }
@@ -1460,7 +1465,7 @@ export class IntegrationService {
       {
         credential: credential.value.token,
         config: this.configOf(integration),
-        sender: { name: agent.name },
+        sender: await this.#sender(agent),
       },
       {
         allowedHosts: this.allowedHosts(integration),
@@ -1632,7 +1637,7 @@ export class IntegrationService {
     ) {
       return err({
         type: "OWNED_BY_OTHER",
-        data: { name: owner.name, address: owner.address },
+        data: await this.#ownerData(owner),
       });
     }
     const ownedAt = await this.#own(integration.id, [objectRef], agent.id);
@@ -1654,7 +1659,7 @@ export class IntegrationService {
     if (owner.id !== caller.id && !managesLocal(caller, owner.scopeId)) {
       return err({
         type: "NOT_ALLOWED",
-        data: { owner: `${owner.name} (#${owner.address})` },
+        data: { owner: (await this.#ownerData(owner)).token },
       });
     }
     if (target.archivedAt !== null) return err({ type: "AGENT_ARCHIVED" });
@@ -2123,6 +2128,20 @@ export class IntegrationService {
       result.set(grant.integrationId, list);
     }
     return result;
+  }
+
+  async #ownerData(owner: AgentRow): Promise<{ token: string }> {
+    return {
+      token: agentToken(owner, scopesById(await this.deps.scopes.list())),
+    };
+  }
+
+  async #sender(agent: AgentRow): Promise<{ name: string; localName: string }> {
+    const scope = await this.deps.scopes.get(agent.scopeId);
+    return {
+      name: agentLabel(agent.name, scope.isOk() ? scope.value.name : undefined),
+      localName: agent.name,
+    };
   }
 
   async #ownerOf(

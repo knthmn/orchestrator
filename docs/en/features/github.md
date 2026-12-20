@@ -78,6 +78,6 @@ Both clients return `exitCode`, `stdout` and `stderr`. Check `exitCode` before t
 
 ## Tools
 
-- `github_comment` and `github_review` put the agent's name in brackets, such as `[Web Dev]`, before the comment, the review and each line comment.
+- `github_comment` and `github_review` put the agent's scope name and name in brackets, such as `[Web / Web Dev]`, before the comment, the review and each line comment.
 - `github_create_pull_request` leaves the PR title and body unchanged and adds no attribution. The calling agent becomes the owner of the PR, so reviews and comments on it wake that agent.
 - A PR opened with `gh` needs `claim_object` with its reference.

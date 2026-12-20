@@ -2128,7 +2128,7 @@ describe("IntegrationService", () => {
       (await integrations.claim(peer, "fake", "pr-1"))._unsafeUnwrapErr(),
     ).toEqual({
       type: "OWNED_BY_OTHER",
-      data: { name: "Dev", address: dev.address },
+      data: { token: `Dev (#${dev.address}, @${team.slug})` },
     });
     expect(
       (
@@ -2136,7 +2136,7 @@ describe("IntegrationService", () => {
       )._unsafeUnwrapErr(),
     ).toEqual({
       type: "NOT_ALLOWED",
-      data: { owner: `Dev (#${dev.address})` },
+      data: { owner: `Dev (#${dev.address}, @${team.slug})` },
     });
     expect(
       (
@@ -2293,6 +2293,24 @@ describe("IntegrationService", () => {
     expect(
       (await cradle.integrations.owner(integration.id, "pr-7"))?.agentId,
     ).toBe(fixer?.id);
+
+    script.set("give back", [
+      {
+        name: "hand_over_object",
+        arguments: { kind: "fake", object: "pr-7", agent: `#${lead.address}` },
+      },
+    ]);
+    await ask(cradle, fixer?.id ?? "", "give back");
+    expect(
+      JSON.parse(lastToolResult(endpoint.bodies.at(-1)) ?? "{}"),
+    ).toMatchObject({
+      owner: {
+        address: `#${lead.address}`,
+        name: lead.name,
+        scope: root.slug,
+        scope_name: root.name,
+      },
+    });
   });
 
   it("lists people with their accounts for mentions", async () => {
@@ -2346,7 +2364,7 @@ describe("IntegrationService", () => {
     expect(posted).toEqual([
       {
         authorization: "Bearer org-token",
-        body: { object: "page-1", body: "[Dev] [Lead] I am the lead" },
+        body: { object: "page-1", body: "[Team / Dev] [Lead] I am the lead" },
       },
     ]);
     expect(JSON.parse(lastToolResult(endpoint.bodies.at(-1)) ?? "")).toEqual({
@@ -2414,7 +2432,7 @@ describe("IntegrationService", () => {
         },
         ctx: {
           credential: expect.stringMatching(/^\[secret .+\]$/) as unknown,
-          sender: { name: "Dev" },
+          sender: { name: "Team / Dev", localName: "Dev" },
           own: "function",
         },
       },

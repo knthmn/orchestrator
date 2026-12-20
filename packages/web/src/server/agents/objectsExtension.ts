@@ -10,10 +10,11 @@ import type { Cradle } from "@/server/cradle";
 import { CONNECTION_MAX_LENGTH } from "@/server/services/connectionChoice";
 import type { ObjectError } from "@/server/services/IntegrationService";
 
+import { agentIdentity, scopesById } from "./agentIdentity";
 import { sessionAgent } from "./sessionAgent";
 import { failure, json } from "./toolResults";
 
-type Deps = Pick<Cradle, "agents" | "integrations">;
+type Deps = Pick<Cradle, "agents" | "integrations" | "scopes">;
 
 export const ObjectRefSchema = Type.Object({
   kind: Type.String({
@@ -42,7 +43,7 @@ export function objectErrorMessage(error: ObjectError): string {
     case "CONNECTION_CHOICE":
       return error.data.message;
     case "OWNED_BY_OTHER":
-      return `${error.data.name} (#${error.data.address}) owns this object. Ask it to hand the object over to you with hand_over_object.`;
+      return `${error.data.token} owns this object. Ask it to hand the object over to you with hand_over_object.`;
     case "NOT_OWNED":
       return "Nobody owns this object. Claim it first with claim_object.";
     case "NOT_ALLOWED":
@@ -110,7 +111,13 @@ export function createObjectsExtension(deps: Deps): Extension {
         args.connection,
       );
       return handed.isOk()
-        ? json({ ...handed.value, owner: `#${target.value.address}` })
+        ? json({
+            ...handed.value,
+            owner: agentIdentity(
+              target.value,
+              scopesById(await deps.scopes.list()),
+            ),
+          })
         : failure(objectErrorMessage(handed.error));
     },
   });

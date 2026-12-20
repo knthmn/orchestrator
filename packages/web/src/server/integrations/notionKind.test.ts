@@ -643,11 +643,13 @@ describe("notion integration", () => {
 
     await cradle.integrations.callTool(dev, "notion", "comment", {
       page: PAGE,
-      body: "[Dev] [Dev] Thanks",
+      body: "[General / Dev] [Dev] Thanks",
     });
     expect(calls.at(-1)?.body).toEqual({
       parent: { page_id: PAGE },
-      rich_text: [{ type: "text", text: { content: "[Dev] Thanks" } }],
+      rich_text: [
+        { type: "text", text: { content: "[General / Dev] Thanks" } },
+      ],
     });
     await cradle.integrations.callTool(lead, "notion", "comment", {
       discussion: `discussion:${NEW_DISCUSSION}`,
@@ -655,7 +657,9 @@ describe("notion integration", () => {
     });
     expect(calls.at(-1)?.body).toEqual({
       discussion_id: NEW_DISCUSSION,
-      rich_text: [{ type: "text", text: { content: "[Lead] Agreed" } }],
+      rich_text: [
+        { type: "text", text: { content: "[General / Lead] Agreed" } },
+      ],
     });
     expect(
       await cradle.database
@@ -1207,7 +1211,7 @@ describe("notion integration", () => {
     expect(calls.at(-1)?.body).toEqual({
       parent: { page_id: PAGE },
       rich_text: [
-        { type: "text", text: { content: "[Dev] Ready " } },
+        { type: "text", text: { content: "[General / Dev] Ready " } },
         {
           type: "text",
           text: { content: "now" },

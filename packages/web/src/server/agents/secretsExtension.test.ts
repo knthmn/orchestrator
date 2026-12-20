@@ -351,7 +351,9 @@ describe("secrets extension", () => {
     await ask(cradle, admin.id, "list");
 
     expect(toolResults[2]).toContain("Give exactly one of agent or scope");
-    expect(toolResults[4]).toContain("- agent Admin, by Admin");
+    expect(toolResults[4]).toContain(
+      `- agent Admin (#${admin.address}, @general), by Admin (#${admin.address}, @general)`,
+    );
     expect(toolResults[4]).not.toContain("scope Web");
     expect(
       (

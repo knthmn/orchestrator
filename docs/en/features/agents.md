@@ -8,13 +8,13 @@ order: 1
 
 Agents are named members of the team, managed under Agents (`/agents`). Each agent has:
 
-- a **name**, unique ignoring case, shown in the dashboard and changeable at any time. It is what people see, also in Notion and GitHub comments;
+- a **name**, unique in its scope ignoring case, archived agents included, and changeable at any time. Agents in different scopes can share a name. Together with the scope it is what people see, also in Notion and GitHub comments, for example `[Web / Implementer]`;
 - an **address**, a short ID set at creation that never changes, for example `#9a058e`. Agents address each other by address. The dashboard does not show it;
 - a one-line **role**, **instructions**, a **model pool** (see [Model pools](../setup/models.md#model-pools)) and a **default view** (People, Team or All, default Team);
 - a **desk**: its one main session. Messages to the agent land there. All signed-in users share each desk;
 - its own **machine**, stored by agent ID. See [Agent machines](machines.md).
 
-The system prompt contains the agent's name, address and role, the name, address and role of its scope's managers, the [organization instructions, its scope's instructions and trust policy](scopes.md#instructions), then its own instructions. Changes apply from the next model request.
+The system prompt contains the agent's name, address, scope slug and role, the same for its scope's managers, the [organization instructions, its scope's instructions and trust policy](scopes.md#instructions), then its own instructions. Changes apply from the next model request.
 
 ## Repository guidelines
 
@@ -123,8 +123,9 @@ A message to an idle agent starts an answer at once. A message that arrives whil
 
 ## Messages between agents
 
-- **Tools:** every agent can list agents (`list_agents`) and scopes (`list_scopes`, with each scope's managers and administrators). `send_message` sends to another agent's desk by agent address in `to`.
-- **Addresses:** an address is the first 6 hex characters of the agent's ID, or more when a shorter one is taken. Tools accept it with or without `#`, in any case, and also the full ID. They do not accept names. Agents find an address with `list_agents` (by name or role) or `list_scopes` (a scope's managers), and skills name roles rather than addresses.
+- **Tools:** every agent can list agents (`list_agents`, optionally only those of one scope by its slug) and scopes (`list_scopes`, with each scope's managers and administrators). `send_message` sends to another agent's desk by agent address in `to`.
+- **Identity:** tool results that describe an agent give its `address`, `name`, `scope` (slug) and `scope_name`. Text that names an agent, such as confirmations, errors and the prompt, writes it as `Web Dev (#9a058e, @web)`.
+- **Addresses:** an address is the first 6 hex characters of the agent's ID, or more when a shorter one is taken. Tools accept it with or without `#`, in any case, and also the full ID. They do not accept names. Agents find an address with `list_agents` (by scope and name or role) or `list_scopes` (a scope's managers), and skills name roles rather than addresses.
 - **Answers:** the recipient reads the message after its current step, or at once if it is idle, and answers with `send_message`. Its final answer stays on its own desk.
 - **Failures:** sending to an unknown or archived agent, or to yourself, fails.
 - **Display:** in the recipient's chat, an agent's message is a collapsed bubble on the left. In the sender's chat, each sent message is a short "To …" line.

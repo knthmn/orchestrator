@@ -465,9 +465,14 @@ async function call(args, ctx) {
   const onPage = args.page !== undefined;
   if (onPage === (args.discussion !== undefined)) throw new Error("Give exactly one of page or discussion.");
   const own = "[" + ctx.sender.name + "]";
+  const signatures = [own, "[" + (ctx.sender.localName ?? ctx.sender.name) + "]"];
   const images = args.images ?? [];
   let text = String(args.body).trim();
-  while (text.startsWith(own)) text = text.slice(own.length).trimStart();
+  for (;;) {
+    const found = signatures.find((item) => text.startsWith(item));
+    if (found === undefined) break;
+    text = text.slice(found.length).trimStart();
+  }
   if (text === "" && images.length === 0) throw new Error("The comment is empty.");
   const richText = inlineRichText(ctx.sender.actingFor ? text + "\n\n(via assistant)" : own + " " + text);
   const target = onPage ? { parent: { page_id: notionId(args.page, "page") } } : { discussion_id: notionId(args.discussion, "discussion") };
