@@ -23,7 +23,7 @@ export async function signIn(page: Page, slug: string, redirectUrl: string) {
 }
 
 export function agentLink(name: string) {
-  return new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} in `);
+  return `${name} in `;
 }
 
 export async function openAgent(page: Page, name: string) {
