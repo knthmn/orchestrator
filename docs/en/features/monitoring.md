@@ -5,7 +5,7 @@ description: "Read system and agent graphs and interpret their filters, groups, 
 
 # Monitoring
 
-Open **Monitoring** after **Triggers**. The page has two tabs, each with its own address: **System** (`/monitoring/system`, the default) and **Agents** (`/monitoring/agents`). Each tab has its own range; the default is 24 hours. Choose a preset or enter a custom range in your local time zone. The URL keeps the range and, on Agents, the filters and group. Agents keeps its filters while you visit System. Plan quota is in **Settings > Model providers**.
+Open **Monitoring** after **Triggers**. The page has three tabs, each with its own address: **System** (`/monitoring/system`, the default), **Agents** (`/monitoring/agents`) and **Plans** (`/monitoring/plans`). System and Agents each have their own range; the default is 24 hours. Choose a preset or enter a custom range in your local time zone. The URL keeps the range and, on Agents, the filters and group. Agents keeps its filters while you visit System.
 
 ## System
 
@@ -21,6 +21,15 @@ Machine memory and busy machines, then output tokens, input tokens, model calls,
 - Input tokens include cache reads and writes; the heading shows the cached share.
 
 Hover or tap a graph to read each group at that time, largest first, with the total.
+
+## Plans
+
+One row group per subscription connection that reported quota, and one row per window, such as 5-hour and weekly. Plans has no range: it counts windows, not time.
+
+- **Current window** charts the readings of the window so far, from its start to its reset. The shaded part is the time that has passed. A dashed line continues at the window's average rate and ends labelled "on pace N%" at the reset, or "runs out in N" (amber) where it reaches 100%. In the first quarter of a window, no forecast shows. Point at or tap the chart to read the time and used value, or the forecast value past the last reading. **Faster in the last hour** appears when use in the last hour ran at least 1.4 times the window's average rate; the forecast then uses the faster rate if it runs out sooner.
+- **Past windows** shows one bar per window, always spanning the last 12 weekly windows or the last 7 days of 5-hour windows, so a plan with less history leaves the left part empty. The height is the last reading before the reset, so it can be slightly low. Red bars ran out. A dashed line marks typical (median) use and a solid line the highest. Hover or focus a bar for its dates, final use and when it ran out.
+- A plan is **Overused** when weekly limits ran out in at least 2 of the past weeks, and **Underused** when typical weekly use is under 50% over at least 4 weeks.
+- Windows group by account and by the reset time that the provider reported; after a new sign-in, the newest account's window is current. Readings without a reset time are left out. Time spent blocked or on a fallback after running out is not recorded.
 
 ## Lines, gaps and peaks
 

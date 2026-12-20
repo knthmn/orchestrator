@@ -102,3 +102,42 @@ export const MonitoringDto = z.object({
   }),
 });
 export type MonitoringDto = z.infer<typeof MonitoringDto>;
+export const PLAN_WEEKLY_PAST = 12;
+export const PLAN_SHORT_PAST_DAYS = 7;
+export function isWeeklyWindow(durationMs: number) {
+  return durationMs >= 86_400_000;
+}
+export const PlanWindowDto = z.object({
+  id: z.string(),
+  durationMs: z.number().positive(),
+  current: z
+    .object({
+      start: z.number(),
+      reset: z.number(),
+      used: z.number(),
+      at: z.number(),
+      earlier: z.object({ at: z.number(), used: z.number() }).nullable(),
+      readings: z.array(z.object({ at: z.number(), used: z.number() })),
+    })
+    .nullable(),
+  past: z.array(
+    z.object({
+      start: z.number(),
+      reset: z.number(),
+      used: z.number(),
+      ranOutAt: z.number().nullable(),
+    }),
+  ),
+});
+export type PlanWindowDto = z.infer<typeof PlanWindowDto>;
+export const PlanDto = z.object({
+  connectionId: z.string(),
+  name: z.string(),
+  windows: z.array(PlanWindowDto),
+});
+export type PlanDto = z.infer<typeof PlanDto>;
+export const MonitoringPlansDto = z.object({
+  now: z.number(),
+  plans: z.array(PlanDto),
+});
+export type MonitoringPlansDto = z.infer<typeof MonitoringPlansDto>;

@@ -1,4 +1,8 @@
-import { MonitoringDto, MonitoringQuery } from "@/definitions/monitoring.defn";
+import {
+  MonitoringDto,
+  MonitoringPlansDto,
+  MonitoringQuery,
+} from "@/definitions/monitoring.defn";
 import { authenticatedProcedure } from "@/server/endpoints/procedure";
 import { unwrapOrThrowORPC } from "@/server/resultUtils";
 
@@ -14,4 +18,7 @@ export const monitoringRouter = {
     .handler(async ({ context, input, errors }) =>
       unwrapOrThrowORPC(await context.cradle.monitoring.read(input), errors),
     ),
+  plans: authenticatedProcedure
+    .output(MonitoringPlansDto)
+    .handler(({ context }) => context.cradle.monitoring.plans()),
 };
