@@ -1,4 +1,5 @@
 import type { Context } from "@earendil-works/chord/context";
+import type { JsonValue } from "@earendil-works/chord/json";
 import {
   defineExtension,
   defineTool,
@@ -28,7 +29,7 @@ import type { SkillError, VisibleSkill } from "@/server/services/SkillService";
 import { sessionAgent } from "./sessionAgent";
 import { failure, notAdministrator, text } from "./toolResults";
 
-type Deps = Pick<Cradle, "agents" | "skills">;
+type Deps = Pick<Cradle, "agents" | "scopes" | "skills">;
 
 export type SkillsExtensions = {
   skills: Extension;
@@ -50,11 +51,15 @@ const SkillRefParameters = Type.Object({
   name: Type.String({
     minLength: 1,
     maxLength: SKILL_NAME_MAX_LENGTH,
-    description: "The skill's name, equal to its folder name.",
+    pattern: "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+    description:
+      "The skill's name, equal to its folder name: lowercase letters, digits and single hyphens.",
   }),
 });
 
 const UNSAVED_SHOWN = 20;
+const LISTED_SKILLS_MAX = 200;
+const READ_TEXT_MAX = 50_000;
 
 const PROBLEM_TEXT: Record<SkillProblem, string> = {
   SKILL_FILE_MISSING: `${SKILL_FILE} is missing`,
@@ -127,31 +132,55 @@ export function createSkillsExtensions(deps: Deps): SkillsExtensions {
   const manager = async (
     read: Pick<ToolExecutionApi, "snapshot">,
     context: Context,
-  ): Promise<AgentRow | ToolExecutionResult> => {
+    scope: string | undefined,
+  ): Promise<{ agent: AgentRow; scopeId: string } | ToolExecutionResult> => {
     const agent = await caller(read, context);
     if (agent === undefined) return notDesk;
-    if (!managesLocal(agent, agent.scopeId)) {
+    if (scope === undefined) {
+      return managesLocal(agent, agent.scopeId) || administers(agent)
+        ? { agent, scopeId: agent.scopeId }
+        : failure(
+            "You do not manage your scope, so you cannot enable or disable global skills.",
+          );
+    }
+    if (!administers(agent)) {
       return failure(
-        "You do not manage your scope, so you cannot enable or disable global skills.",
+        "Only administrators give scope. Leave it out to use your own scope.",
       );
     }
-    return agent;
+    const found = await deps.scopes.getBySlug(scope);
+    return found.isErr()
+      ? failure("No scope has this slug. Use list_scopes to see the slugs.")
+      : { agent, scopeId: found.value.id };
   };
+
+  const ScopeOption = Type.Optional(
+    Type.String({
+      minLength: 1,
+      description:
+        "Administrators only: the slug of the scope to change. Leave it out for your own scope.",
+    }),
+  );
 
   const enable = defineTool({
     name: "enable_skill",
     description:
       "Enable a global skill for your scope: its agents can then read and use it in /skills, but not change it.",
-    parameters: Type.Object({ id: SkillIdParameter }),
+    parameters: Type.Object({ id: SkillIdParameter, scope: ScopeOption }),
     execute: async (args, api, context) => {
-      const agent = await manager(api, context);
-      if (!("managesScope" in agent)) return agent;
-      const enabled = await deps.skills.enable(args.id, agent.scopeId, {
-        agentId: agent.id,
+      const target = await manager(api, context, args.scope);
+      if (!("scopeId" in target)) return target;
+      const enabled = await deps.skills.enable(args.id, target.scopeId, {
+        agentId: target.agent.id,
       });
+      if (enabled.isErr() && args.scope !== undefined) {
+        return failure(enableErrorText(enabled.error, args.scope));
+      }
       return enabled.isOk()
         ? text(
-            "Enabled. Your scope's agents see the skill from their next turn.",
+            args.scope === undefined
+              ? "Enabled. Your scope's agents see the skill from their next turn."
+              : `Enabled for @${args.scope}. Its agents see the skill from their next turn.`,
           )
         : failure(skillErrorText(enabled.error));
     },
@@ -160,13 +189,20 @@ export function createSkillsExtensions(deps: Deps): SkillsExtensions {
   const disable = defineTool({
     name: "disable_skill",
     description: "Disable a global skill that your scope enabled.",
-    parameters: Type.Object({ id: SkillIdParameter }),
+    parameters: Type.Object({ id: SkillIdParameter, scope: ScopeOption }),
     execute: async (args, api, context) => {
-      const agent = await manager(api, context);
-      if (!("managesScope" in agent)) return agent;
-      const disabled = await deps.skills.disable(args.id, agent.scopeId, {
-        agentId: agent.id,
+      const target = await manager(api, context, args.scope);
+      if (!("scopeId" in target)) return target;
+      const disabled = await deps.skills.disable(args.id, target.scopeId, {
+        agentId: target.agent.id,
       });
+      if (disabled.isErr() && args.scope !== undefined) {
+        return failure(
+          disabled.error.type === "SKILL_NOT_FOUND"
+            ? `@${args.scope} has not enabled a global skill with this ID.`
+            : adminSkillErrorText(disabled.error),
+        );
+      }
       return disabled.isOk()
         ? text("Disabled.")
         : failure(
@@ -244,7 +280,209 @@ export function createSkillsExtensions(deps: Deps): SkillsExtensions {
         ));
       if ("error" in result) return failure(result.error);
       return text(
-        `Unpublished ${result.name} of @${result.scope}. ${result.lostBy.length === 0 ? "No scope had enabled it." : `These scopes lost it: ${result.lostBy.map((slug) => `@${slug}`).join(", ")}.`} Publishing it again enables it nowhere.`,
+        `Unpublished ${result.name} of @${result.scope}. ${lostText(result.lostBy)} Publishing it again enables it nowhere.`,
+      );
+    },
+  });
+
+  const once = async <T extends JsonValue>(
+    api: Pick<ToolExecutionApi, "memo">,
+    key: string,
+    run: () => Promise<T>,
+    context: Context,
+  ): Promise<T> =>
+    (await api.memo<T>(key, context)) ??
+    (await api.memo<T>(key, await run(), context));
+
+  const list = defineTool({
+    name: "list_skills",
+    description:
+      "List the skills of every scope, or of one scope: name, scope slug, whether it is published and which scopes enabled it, and description. Give query to search names and descriptions.",
+    parameters: Type.Object({
+      scope: Type.Optional(
+        Type.String({ minLength: 1, description: "Only this scope's slug." }),
+      ),
+      query: Type.Optional(Type.String({ maxLength: 200 })),
+    }),
+    replay: "safe",
+    execute: async (args, api, context) => {
+      const agent = await administrator(api, context);
+      if (!("administrator" in agent)) return agent;
+      const needle = (args.query ?? "").trim().toLocaleLowerCase();
+      const skills = (await deps.skills.list()).filter(
+        (skill) =>
+          (args.scope === undefined || skill.scope.slug === args.scope) &&
+          `${skill.name}\n${skill.description}`
+            .toLocaleLowerCase()
+            .includes(needle),
+      );
+      return text(
+        skills.length === 0
+          ? "No skills match."
+          : [
+              ...skills
+                .slice(0, LISTED_SKILLS_MAX)
+                .map(
+                  (skill) =>
+                    `- ${skill.name} (scope ${skill.scope.slug}, ${skill.publishedAt === null ? "not published" : `published, enabled in ${usedByText(skill.usedBy)}`}): ${oneLine(skill.description, SKILL_DESCRIPTION_MAX_LENGTH)}`,
+                ),
+              ...(skills.length > LISTED_SKILLS_MAX
+                ? [
+                    `${String(skills.length - LISTED_SKILLS_MAX)} more skills match. Give scope or query to narrow the list.`,
+                  ]
+                : []),
+            ].join("\n"),
+      );
+    },
+  });
+
+  const read = defineTool({
+    name: "read_skill",
+    description: `Read a skill of any scope: its files with sizes, and the text of one file, ${SKILL_FILE} unless you give path.`,
+    parameters: Type.Object({
+      ...SkillRefParameters.properties,
+      path: Type.Optional(
+        Type.String({
+          minLength: 1,
+          description: "A file path inside the skill folder.",
+        }),
+      ),
+    }),
+    replay: "safe",
+    execute: async (args, api, context) => {
+      const agent = await administrator(api, context);
+      if (!("administrator" in agent)) return agent;
+      const found = await deps.skills.get(args);
+      if (found.isErr()) return failure(adminSkillErrorText(found.error));
+      const skill = found.value;
+      const path = args.path ?? SKILL_FILE;
+      const file = skill.files.find((entry) => entry.path === path);
+      return text(
+        [
+          `${skill.name} of @${skill.scope.slug}, ${skill.publishedAt === null ? "not published" : `published, enabled in ${usedByText(skill.usedBy)}`}.`,
+          "Files:",
+          ...skill.files.map(
+            (entry) => `- ${entry.path} (${String(entry.size)} bytes)`,
+          ),
+          "",
+          file === undefined
+            ? `${path} is not in this skill.`
+            : file.text === null
+              ? `${path} is not text.`
+              : file.text.length > READ_TEXT_MAX
+                ? `${path}, first ${String(READ_TEXT_MAX)} characters of ${String(file.text.length)}:\n${file.text.slice(0, READ_TEXT_MAX)}`
+                : `${path}:\n${file.text}`,
+        ].join("\n"),
+      );
+    },
+  });
+
+  const save = defineTool({
+    name: "save_skill",
+    description: `Create or change a skill of any scope. files maps paths to their full text; other files stay. A new skill needs ${SKILL_FILE} with front matter (name equal to the skill name, and description). Changes reach the scope's agents, and every scope that enabled the skill, at once.`,
+    parameters: Type.Object({
+      ...SkillRefParameters.properties,
+      files: Type.Record(Type.String({ minLength: 1 }), Type.String(), {
+        description: "File paths inside the skill folder and their text.",
+      }),
+    }),
+    replay: "safe",
+    execute: async (args, api, context) => {
+      const agent = await administrator(api, context);
+      if (!("administrator" in agent)) return agent;
+      const result = await once<{ error: string } | { text: string }>(
+        api,
+        "saved",
+        async () => {
+          const saved = await deps.skills.save(
+            { scope: args.scope, name: args.name, textFiles: args.files },
+            { agentId: agent.id },
+            { create: true },
+          );
+          if (saved.isErr()) return { error: adminSkillErrorText(saved.error) };
+          const skill = saved.value;
+          const problems = skill.problems.map(
+            (problem) => PROBLEM_TEXT[problem],
+          );
+          return {
+            text: `Saved ${skill.name} of @${skill.scope.slug}.${problems.length === 0 ? "" : ` Problem: ${problems.join(", ")}.`}`,
+          };
+        },
+        context,
+      );
+      return "error" in result ? failure(result.error) : text(result.text);
+    },
+  });
+
+  const remove = defineTool({
+    name: "delete_skill",
+    description:
+      "Delete a skill of any scope. If it is published, every scope that enabled it loses it at once. Delete only on a person's request.",
+    parameters: SkillRefParameters,
+    replay: "safe",
+    execute: async (args, api, context) => {
+      const agent = await administrator(api, context);
+      if (!("administrator" in agent)) return agent;
+      const result = await once<{ error: string } | { lostBy: string[] }>(
+        api,
+        "deleted",
+        async () => {
+          const deleted = await deps.skills.delete(args, { agentId: agent.id });
+          return deleted.isErr()
+            ? { error: adminSkillErrorText(deleted.error) }
+            : deleted.value;
+        },
+        context,
+      );
+      if ("error" in result) return failure(result.error);
+      return text(
+        `Deleted ${args.name} of @${args.scope}. ${lostText(result.lostBy)}`,
+      );
+    },
+  });
+
+  const move = defineTool({
+    name: "move_skill",
+    description:
+      "Move a skill to another scope, whose agents can then edit it. Scopes that enabled it keep it, except the new owner, which now owns it.",
+    parameters: Type.Object({
+      ...SkillRefParameters.properties,
+      to: Type.String({
+        minLength: 1,
+        description: "The slug of the scope to move the skill to.",
+      }),
+    }),
+    replay: "safe",
+    execute: async (args, api, context) => {
+      const agent = await administrator(api, context);
+      if (!("administrator" in agent)) return agent;
+      const target = await deps.scopes.getBySlug(args.to);
+      if (target.isErr()) {
+        return failure(
+          "No scope has the slug in to. Use list_scopes to see the slugs.",
+        );
+      }
+      if (target.value.slug === args.scope) {
+        return failure("The skill is already in this scope.");
+      }
+      const result = await once<{ error: string } | { usedBy: string }>(
+        api,
+        "moved",
+        async () => {
+          const moved = await deps.skills.move(
+            { scope: args.scope, name: args.name },
+            target.value.id,
+            { agentId: agent.id },
+          );
+          return moved.isErr()
+            ? { error: adminSkillErrorText(moved.error) }
+            : { usedBy: usedByText(moved.value.usedBy) };
+        },
+        context,
+      );
+      if ("error" in result) return failure(result.error);
+      return text(
+        `Moved ${args.name} from @${args.scope} to @${args.to}. It is enabled in ${result.usedBy}.`,
       );
     },
   });
@@ -276,7 +514,7 @@ export function createSkillsExtensions(deps: Deps): SkillsExtensions {
     }),
     skillsAdminister: defineExtension({
       name: "skills-administer",
-      tools: [publish, unpublish],
+      tools: [list, read, save, remove, move, publish, unpublish],
     }),
   };
 }
@@ -318,15 +556,49 @@ function skillErrorText(error: SkillError): string {
   }
 }
 
+function enableErrorText(error: SkillError, scope: string): string {
+  switch (error.type) {
+    case "SKILL_FORBIDDEN":
+      return adminSkillErrorText(error);
+    case "SKILL_OWN_SCOPE":
+      return `@${scope} owns this skill, so it is already in its /skills.`;
+    case "SKILL_FOLDER_TAKEN":
+      return `@${scope} has a folder with this name in /skills that is not saved.`;
+    case "SKILL_NAME_TAKEN":
+      return `@${scope} already has a skill named ${error.data.name} (scope ${error.data.scope}).`;
+    case "SKILL_NOT_PUBLISHED":
+    case "SKILL_NOT_FOUND":
+      return "No global skill has this ID. Use list_global_skills to find it.";
+    default:
+      return "The skill could not be enabled.";
+  }
+}
+
 function adminSkillErrorText(error: SkillError): string {
   switch (error.type) {
     case "SKILL_NOT_FOUND":
-      return "No skill has this name in this scope. Check the slug with list_scopes and the name with list_global_skills or the scope's agents.";
+      return "No skill has this name in this scope. Use list_skills to find it.";
     case "SKILL_FORBIDDEN":
       return "You are no longer an administrator. A person grants this capability.";
+    case "SKILL_EXISTS":
+      return "That scope already has a skill with this name.";
+    case "SKILL_NAME_TAKEN":
+      return `That scope uses a global skill named ${error.data.name} of @${error.data.scope}. Choose another name or disable that skill first.`;
+    case "SCOPE_NOT_FOUND":
+      return "No scope has this slug. Use list_scopes to see the slugs.";
+    case "INVALID_FILE_PATH":
+      return `A file path is not allowed, or a new skill has no ${SKILL_FILE}.`;
+    case "SKILL_TOO_LARGE":
+      return `The skill would be larger than ${String(SKILL_MAX_MIB)} MiB or ${String(SKILL_MAX_ENTRIES)} files and folders.`;
     default:
       return "The skill could not be changed.";
   }
+}
+
+function lostText(lostBy: readonly string[]): string {
+  return lostBy.length === 0
+    ? "No scope had enabled it."
+    : `These scopes lost it: ${lostBy.map((slug) => `@${slug}`).join(", ")}.`;
 }
 
 function usedByText(usedBy: readonly { scope: { slug: string } }[]): string {

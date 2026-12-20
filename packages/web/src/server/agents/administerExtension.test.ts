@@ -35,6 +35,11 @@ const ADMIN_TOOLS = [
   "set_trust_policy",
   "publish_skill",
   "unpublish_skill",
+  "list_skills",
+  "read_skill",
+  "save_skill",
+  "delete_skill",
+  "move_skill",
 ];
 
 const script = new Map<string, FakeToolCall[]>();
@@ -311,5 +316,219 @@ describe("administrator tools", () => {
 
     await ask(cradle, worker.id, "before");
     expect(offeredTools(endpoint.bodies.at(-1))).not.toContain("publish_skill");
+  });
+
+  it("saves, reads, moves, enables and deletes skills of other scopes", async () => {
+    const cradle = newProcess();
+    const admin = (
+      await cradle.agents.create({ name: "Admin", role: "", instructions: "" })
+    )._unsafeUnwrap();
+    (await cradle.agents.setAdministrator(admin.id, true, ann))._unsafeUnwrap();
+    const ops = (
+      await cradle.scopes.create({ name: "Ops" }, ann)
+    )._unsafeUnwrap();
+    const site = (
+      await cradle.scopes.create({ name: "Site" }, ann)
+    )._unsafeUnwrap();
+    const lab = (
+      await cradle.scopes.create({ name: "Lab" }, ann)
+    )._unsafeUnwrap();
+    const ref = { scope: ops.slug, name: "rollout" };
+    const skillMd =
+      "---\nname: rollout\ndescription: Roll out a release.\n---\n\nSteps.\n";
+    script.set("save", [
+      {
+        name: "save_skill",
+        arguments: { ...ref, files: { "SKILL.md": skillMd, "run.sh": "echo" } },
+      },
+    ]);
+    script.set("read", [
+      { name: "read_skill", arguments: { ...ref, path: "run.sh" } },
+    ]);
+    script.set("list", [
+      { name: "list_skills", arguments: { scope: ops.slug } },
+    ]);
+    script.set("move", [
+      { name: "move_skill", arguments: { ...ref, to: site.slug } },
+    ]);
+    script.set("delete", [
+      {
+        name: "delete_skill",
+        arguments: { scope: site.slug, name: "rollout" },
+      },
+    ]);
+
+    await ask(cradle, admin.id, "save");
+    expect(toolResults.at(-1)).toBe(`Saved rollout of @${ops.slug}.`);
+    const saved = (await cradle.skills.get(ref))._unsafeUnwrap();
+    expect(saved.updatedBy).toEqual({
+      type: "agent",
+      id: admin.id,
+      name: "Admin",
+    });
+
+    await ask(cradle, admin.id, "read");
+    expect(toolResults.at(-1)).toContain("- run.sh (4 bytes)");
+    expect(toolResults.at(-1)).toContain("run.sh:\necho");
+    await ask(cradle, admin.id, "list");
+    expect(toolResults.at(-1)).toBe(
+      `- rollout (scope ${ops.slug}, not published): Roll out a release.`,
+    );
+
+    (await cradle.skills.publish(ref, { userId: "user-1" }))._unsafeUnwrap();
+    script.set("enable", [
+      {
+        name: "enable_skill",
+        arguments: { id: saved.id, scope: lab.slug },
+      },
+    ]);
+    await ask(cradle, admin.id, "enable");
+    expect(toolResults.at(-1)).toBe(
+      `Enabled for @${lab.slug}. Its agents see the skill from their next turn.`,
+    );
+
+    script.set("disable", [
+      {
+        name: "disable_skill",
+        arguments: { id: saved.id, scope: lab.slug },
+      },
+    ]);
+    script.set("enable-again", [
+      {
+        name: "enable_skill",
+        arguments: { id: saved.id, scope: lab.slug },
+      },
+    ]);
+    await ask(cradle, admin.id, "disable");
+    expect(toolResults.at(-1)).toBe("Disabled.");
+    await ask(cradle, admin.id, "enable-again");
+    expect(toolResults.at(-1)).toBe(
+      `Enabled for @${lab.slug}. Its agents see the skill from their next turn.`,
+    );
+
+    await ask(cradle, admin.id, "move");
+    expect(toolResults.at(-1)).toBe(
+      `Moved rollout from @${ops.slug} to @${site.slug}. It is enabled in @${lab.slug}.`,
+    );
+    await ask(cradle, admin.id, "delete");
+    expect(toolResults.at(-1)).toBe(
+      `Deleted rollout of @${site.slug}. These scopes lost it: @${lab.slug}.`,
+    );
+    expect(
+      (
+        await cradle.skills.get({ scope: site.slug, name: "rollout" })
+      )._unsafeUnwrapErr(),
+    ).toEqual({ type: "SKILL_NOT_FOUND" });
+  });
+
+  it("explains refused skill saves and disables of an administrator", async () => {
+    const cradle = newProcess();
+    const admin = (
+      await cradle.agents.create({ name: "Admin", role: "", instructions: "" })
+    )._unsafeUnwrap();
+    (await cradle.agents.setAdministrator(admin.id, true, ann))._unsafeUnwrap();
+    const owner = (
+      await cradle.scopes.create({ name: "Base" }, ann)
+    )._unsafeUnwrap();
+    const user = (
+      await cradle.scopes.create({ name: "User" }, ann)
+    )._unsafeUnwrap();
+    const skill = (
+      await cradle.skills.create(
+        { scopeId: owner.id, name: "shared", description: "Shared." },
+        "user-1",
+      )
+    )._unsafeUnwrap();
+    const ref = { scope: owner.slug, name: "shared" };
+    (await cradle.skills.publish(ref, { userId: "user-1" }))._unsafeUnwrap();
+    (
+      await cradle.skills.enable(skill.id, user.id, { userId: "user-1" })
+    )._unsafeUnwrap();
+    const save = (scope: string, name: string, files: object) => [
+      { name: "save_skill", arguments: { scope, name, files } },
+    ];
+    script.set("bare", save(user.slug, "bare", { "a.txt": "a" }));
+    script.set("escape", save(owner.slug, "shared", { "../x.txt": "x" }));
+    script.set(
+      "clash",
+      save(user.slug, "shared", {
+        "SKILL.md": "---\nname: shared\ndescription: Mine.\n---\n",
+      }),
+    );
+    script.set("disable", [
+      {
+        name: "disable_skill",
+        arguments: { id: skill.id, scope: owner.slug },
+      },
+    ]);
+
+    for (const request of ["bare", "escape"]) {
+      await ask(cradle, admin.id, request);
+      expect(toolResults.at(-1)).toContain(
+        "A file path is not allowed, or a new skill has no SKILL.md.",
+      );
+    }
+    await ask(cradle, admin.id, "clash");
+    expect(toolResults.at(-1)).toContain(
+      `That scope uses a global skill named shared of @${owner.slug}.`,
+    );
+    await ask(cradle, admin.id, "disable");
+    expect(toolResults.at(-1)).toContain(
+      `@${owner.slug} has not enabled a global skill with this ID.`,
+    );
+  });
+
+  it("refuses skill changes for agents that are not administrators", async () => {
+    const cradle = newProcess();
+    const worker = (
+      await cradle.agents.create({ name: "Worker", role: "", instructions: "" })
+    )._unsafeUnwrap();
+    const owner = (
+      await cradle.scopes.create({ name: "Owner" }, ann)
+    )._unsafeUnwrap();
+    const other = (
+      await cradle.scopes.create({ name: "Other" }, ann)
+    )._unsafeUnwrap();
+    const skill = (
+      await cradle.skills.create(
+        { scopeId: owner.id, name: "guarded", description: "Guarded." },
+        "user-1",
+      )
+    )._unsafeUnwrap();
+    const ref = { scope: owner.slug, name: "guarded" };
+    const actor = { agentId: worker.id };
+
+    expect(
+      (
+        await cradle.skills.save({ ...ref, textFiles: { "a.txt": "a" } }, actor)
+      )._unsafeUnwrapErr(),
+    ).toEqual({ type: "SKILL_FORBIDDEN" });
+    expect(
+      (await cradle.skills.move(ref, other.id, actor))._unsafeUnwrapErr(),
+    ).toEqual({ type: "SKILL_FORBIDDEN" });
+    expect((await cradle.skills.delete(ref, actor))._unsafeUnwrapErr()).toEqual(
+      { type: "SKILL_FORBIDDEN" },
+    );
+    (await cradle.skills.publish(ref, { userId: "user-1" }))._unsafeUnwrap();
+    expect(
+      (
+        await cradle.skills.enable(skill.id, other.id, actor)
+      )._unsafeUnwrapErr(),
+    ).toEqual({ type: "SKILL_FORBIDDEN" });
+    expect((await cradle.skills.get(ref))._unsafeUnwrap().scope.id).toBe(
+      owner.id,
+    );
+
+    script.set("enable-other", [
+      {
+        name: "enable_skill",
+        arguments: { id: skill.id, scope: other.slug },
+      },
+    ]);
+    (await cradle.agents.setManagesScope(worker.id, true, ann))._unsafeUnwrap();
+    await ask(cradle, worker.id, "enable-other");
+    expect(toolResults.at(-1)).toBe(
+      "Only administrators give scope. Leave it out to use your own scope.",
+    );
   });
 });

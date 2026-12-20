@@ -58,7 +58,9 @@ export const skillsRouter = {
     .output(SkillDto)
     .handler(async ({ context, input, errors }) =>
       unwrapOrThrowORPC(
-        await context.cradle.skills.save(input, context.user.id),
+        await context.cradle.skills.save(input, {
+          userId: context.user.id,
+        }),
         errors,
       ),
     ),
@@ -68,7 +70,9 @@ export const skillsRouter = {
     .output(SkillDto)
     .handler(async ({ context, input, errors }) =>
       unwrapOrThrowORPC(
-        await context.cradle.skills.move(input, input.scopeId),
+        await context.cradle.skills.move(input, input.scopeId, {
+          userId: context.user.id,
+        }),
         errors,
       ),
     ),
@@ -77,7 +81,10 @@ export const skillsRouter = {
     .input(SkillRef)
     .output(z.void())
     .handler(async ({ context, input, errors }) => {
-      unwrapOrThrowORPC(await context.cradle.skills.delete(input), errors);
+      unwrapOrThrowORPC(
+        await context.cradle.skills.delete(input, { userId: context.user.id }),
+        errors,
+      );
     }),
   publish: authenticatedProcedure
     .errors(skillErrors)

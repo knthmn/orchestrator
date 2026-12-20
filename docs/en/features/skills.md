@@ -15,12 +15,13 @@ A skill is a procedure for agents, stored as a folder in the [Agent Skills](http
 - **New skills:** a folder that an agent creates in `/skills` belongs to the agent's scope. Every agent of the scope can create, edit and delete its skills.
 - **Names:** a name is unique within a scope. Two scopes can each have a skill with the same name; each agent sees the one of its own scope.
 - **Propagation:** all machines read the same host folder of each scope. A change to a skill, from an agent or the dashboard, reaches every running machine of its scope, and of the scopes that enabled it, at once. The prompt is rebuilt at each model request.
-- **Scope moves:** when an agent moves to another scope on the Scopes page, its `/skills` shows the new scope from the next file operation, without a restart. Moving a skill to another scope is done on the Skills page.
+- **Scope moves:** when an agent moves to another scope on the Scopes page, its `/skills` shows the new scope from the next file operation, without a restart. Moving a skill to another scope is done on the Skills page, or by an administrator with `move_skill`.
+- **Administrators:** an [administrator](administration.md) lists, reads, creates, changes and deletes the skills of any scope with `list_skills`, `read_skill`, `save_skill` and `delete_skill`.
 
 ## Global skills
 
 - **Publish:** a person publishes a skill on its page in the dashboard, or an [administrator](administration.md) with `publish_skill`. It becomes global: every scope can find it. Publishing enables it nowhere. Only people and administrators publish and unpublish.
-- **Enable:** a scope uses a global skill only after it is enabled for that scope. A manager enables one for its own scope with `enable_skill` and disables it with `disable_skill`; people enable and disable for any scope on the skill page. Enabling gives no right to change the skill: it still belongs to its owner scope.
+- **Enable:** a scope uses a global skill only after it is enabled for that scope. A manager enables one for its own scope with `enable_skill` and disables it with `disable_skill`; people on the skill page, and [administrators](administration.md) with the tools' `scope`, enable and disable for any scope. Enabling gives no right to change the skill: it still belongs to its owner scope.
 - **Use:** an enabled global skill appears at `/skills/<name>/` and is read-only there: writing, deleting or renaming it fails with "read-only file system". Other skills of the owner scope stay hidden.
 - **Edit:** agents of the owner scope edit and delete a published skill like any other skill of their scope, and changes reach every scope that enabled it at once. Nothing asks for approval. Agents of other scopes propose changes by message to an agent of the owner scope.
 - **Find:** `list_global_skills` lists published skills with ID, name, owner scope, whether the caller's scope enabled it, and description. `query` searches names and descriptions; `id` also returns that skill's `SKILL.md`. Every agent has it.
