@@ -7,15 +7,19 @@ import {
   getGlobalStartContext,
 } from "@tanstack/react-start";
 import { asFunction, asValue, createContainer, InjectionMode } from "awilix";
+import { eq } from "drizzle-orm";
 import { pino } from "pino";
 import pinoPretty from "pino-pretty";
 
+import { AgentId } from "@/definitions/agent.defn";
 import { getServerEnv } from "@/env";
 import { createI18n } from "@/lib/lingui";
 import { handleRequestLocaleCookies } from "@/lib/lingui.server";
 import { getAuth } from "@/server/auth";
 import type { Cradle } from "@/server/cradle";
+import { agentTable } from "@/server/database/agent.schema";
 import { getDatabase } from "@/server/database/database";
+import { assertExperimentalRootRecoveryAvailable } from "@/server/machines/rootRecovery";
 import { getSharedRunner } from "@/server/machines/sharedRunner";
 import {
   CredentialCipher,
@@ -34,18 +38,36 @@ function getContainerFromEnv() {
   });
 
   const env = getServerEnv();
+  if (env.EXPERIMENTAL_GUEST_WORKSPACE_FOR_NEW_AGENTS) {
+    assertExperimentalRootRecoveryAvailable();
+  }
   const logger = pino(
     { level: env.LOG_LEVEL ?? "info" },
     process.env["NODE_ENV"] === "development" ? pinoPretty() : undefined,
   );
 
+  const database = getDatabase({ logger }, env.DATABASE_URL);
+  const runner = getSharedRunner(logger, env.DATA_DIR, async (owner) => {
+    if (!AgentId.safeParse(owner).success) return false;
+    const [agent] = await database
+      .select({
+        experimentalGuestWorkspace: agentTable.experimentalGuestWorkspace,
+      })
+      .from(agentTable)
+      .where(eq(agentTable.id, owner));
+    return agent?.experimentalGuestWorkspace ?? false;
+  });
+
   container.register({
     ...serviceRegistrations,
     logger: asValue(logger),
-    database: asValue(getDatabase({ logger }, env.DATABASE_URL)),
+    database: asValue(database),
     dataDir: asValue(resolve(env.DATA_DIR)),
+    experimentalGuestWorkspaceForNewAgents: asValue(
+      env.EXPERIMENTAL_GUEST_WORKSPACE_FOR_NEW_AGENTS,
+    ),
     claudeCommand: asValue(env.CLAUDE_PATH ?? "claude"),
-    runner: asValue(getSharedRunner(logger, env.DATA_DIR)),
+    runner: asValue(runner),
     email: asFunction(
       () =>
         new EmailAdapter({

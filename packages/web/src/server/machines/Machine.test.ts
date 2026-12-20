@@ -33,6 +33,7 @@ import {
   type OwnerPaths,
   ownerPaths,
 } from "@/server/machines/paths";
+import * as rootRecovery from "@/server/machines/rootRecovery";
 import type { MachineSettings } from "@/server/machines/settings";
 import { FakeDriver } from "@/server/machines/testFakeDriver";
 
@@ -75,6 +76,7 @@ describe("Machine", () => {
       beforeBoot?: () => void;
       owner?: string;
       sharedMounts?: MachineDeps["sharedMounts"];
+      experimentalWorkspace?: MachineDeps["experimentalWorkspace"];
     } = {},
   ) {
     const machine = new Machine({
@@ -93,6 +95,9 @@ describe("Machine", () => {
       ...(options.sharedMounts === undefined
         ? {}
         : { sharedMounts: options.sharedMounts }),
+      ...(options.experimentalWorkspace === undefined
+        ? {}
+        : { experimentalWorkspace: options.experimentalWorkspace }),
       ...(options.beforeBoot === undefined
         ? {}
         : { beforeBoot: options.beforeBoot }),
@@ -130,6 +135,83 @@ describe("Machine", () => {
     );
     await expect(machine.ensureRunning()).rejects.toThrow("machine:build");
     expect(driver.boots).toHaveLength(0);
+  });
+
+  it("uses guest-local /work only for an experimental owner", async () => {
+    await addImage("image-a");
+    const fence = vi
+      .spyOn(rootRecovery, "assertExperimentalRootRecoveryAvailable")
+      .mockReturnValue("09247457-e814-45b6-a8a8-7bcab6869611");
+    try {
+      const sharedMounts = () =>
+        new Map([
+          ["/attachments", { hostPath: "/data/attachments", readOnly: true }],
+        ]);
+      await createMachine({
+        sharedMounts,
+        experimentalWorkspace: () => Promise.resolve(true),
+      }).ensureRunning();
+      expect(driver.boots[0]?.settings).toMatchObject({
+        experimentalWorkspace: true,
+        mounts: {
+          "/attachments": { hostPath: "/data/attachments", readOnly: true },
+        },
+      });
+      expect(driver.boots[0]?.settings.mounts).not.toHaveProperty("/work");
+      expect(driver.vms[0]?.commands[0]?.[2]).toContain("mkdir -p /work");
+      expect(existsSync(owner.work)).toBe(false);
+
+      await createMachine({ owner: "legacy", sharedMounts }).ensureRunning();
+      expect(driver.boots[1]?.settings.mounts["/work"]).toEqual({
+        hostPath: ownerPaths(paths, "legacy").work,
+        readOnly: false,
+      });
+      expect(driver.vms[1]?.commands[0]?.[2]).not.toContain("mkdir -p /work");
+    } finally {
+      fence.mockRestore();
+    }
+  });
+
+  it("does not start a guest workspace over existing host work", async () => {
+    await addImage("image-a");
+    await mkdir(owner.work, { recursive: true });
+    const marker = join(owner.work, "marker");
+    await writeFile(marker, "host work");
+    const fence = vi
+      .spyOn(rootRecovery, "assertExperimentalRootRecoveryAvailable")
+      .mockReturnValue("09247457-e814-45b6-a8a8-7bcab6869611");
+    try {
+      await expect(
+        createMachine({
+          experimentalWorkspace: () => Promise.resolve(true),
+        }).ensureRunning(),
+      ).rejects.toThrow("a host workspace already exists");
+      expect(await readFile(marker, "utf8")).toBe("host work");
+      expect(driver.boots).toHaveLength(0);
+    } finally {
+      fence.mockRestore();
+    }
+  });
+
+  it("does not replace an unreadable guest workspace checkpoint with a blank disk", async () => {
+    await addImage("image-a");
+    await mkdir(dirname(owner.rootDisk), { recursive: true });
+    await writeFile(owner.rootDisk, "missing-image");
+    const fence = vi
+      .spyOn(rootRecovery, "assertExperimentalRootRecoveryAvailable")
+      .mockReturnValue("09247457-e814-45b6-a8a8-7bcab6869611");
+    try {
+      await expect(
+        createMachine({
+          experimentalWorkspace: () => Promise.resolve(true),
+        }).ensureRunning(),
+      ).rejects.toThrow("Restore it before starting this machine");
+      expect(await readFile(owner.rootDisk, "utf8")).toBe("missing-image");
+      expect(existsSync(owner.orphanedRootDisk)).toBe(false);
+      expect(driver.boots).toHaveLength(0);
+    } finally {
+      fence.mockRestore();
+    }
   });
 
   it("is unavailable with invalid settings", async () => {

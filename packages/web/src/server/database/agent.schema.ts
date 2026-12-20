@@ -45,6 +45,7 @@ export const agentTable = snakeCase.table(
     administratorGrantedAt: timestamp(),
     administratorGrantedBy: jsonb().$type<PersonActor>(),
     deskSessionId: text().notNull().unique(),
+    experimentalGuestWorkspace: boolean().notNull().default(false),
     archivedAt: timestamp(),
     createdAt: timestamp().notNull().defaultNow(),
     updatedAt: timestamp().notNull().defaultNow(),

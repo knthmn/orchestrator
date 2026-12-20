@@ -29,6 +29,8 @@ import {
 } from "@/server/machines/paths";
 import { FakeDriver } from "@/server/machines/testFakeDriver";
 
+import * as rootRecovery from "./rootRecovery.ts";
+
 const context = BACKGROUND_CONTEXT;
 
 async function run(env: ExecutionEnv, command: string) {
@@ -48,6 +50,7 @@ describe("GondolinRunner", () => {
   let driver: FakeDriver;
   let leftovers: Leftovers;
   let runner: GondolinRunner;
+  let workspaceLookupGate: Promise<void> | undefined;
 
   beforeEach(async () => {
     dataDir = await realpath(await mkdtemp(join(tmpdir(), "runner-")));
@@ -58,6 +61,7 @@ describe("GondolinRunner", () => {
     await writeFile(paths.currentImageFile, "image-a\n");
     await writeFile(join(dataDir, "daemon"), "daemon-binary");
     driver = new FakeDriver();
+    workspaceLookupGate = undefined;
     leftovers = {
       claim: vi.fn(() => undefined),
       release: vi.fn(),
@@ -72,6 +76,10 @@ describe("GondolinRunner", () => {
       accelerator: () => ({ available: true, accel: "kvm" }),
       daemonFile: join(dataDir, "daemon"),
       daemonCommand: () => [localDaemon()],
+      experimentalWorkspace: async (owner) => {
+        await workspaceLookupGate;
+        return owner === "experimental-agent";
+      },
       leftovers,
       settings: () =>
         ok({
@@ -89,6 +97,7 @@ describe("GondolinRunner", () => {
   afterEach(async () => {
     await runner.close();
     await rm(dataDir, { recursive: true, force: true });
+    vi.restoreAllMocks();
   });
 
   it("gives each owner its own machine and work folder", async () => {
@@ -116,6 +125,28 @@ describe("GondolinRunner", () => {
     expect(leftovers.stopVms).toHaveBeenCalledTimes(1);
     expect(leftovers.removeFiles).toHaveBeenCalledTimes(1);
     expect(leftovers.onExit).toHaveBeenCalledTimes(1);
+  });
+
+  it("waits for recovery before cleanup and concurrent owners boot", async () => {
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const recovery = vi
+      .spyOn(rootRecovery, "recoverRootDisks")
+      .mockImplementationOnce(() => gate);
+    const first = run(runner.env("agent-1", dataDir), "true");
+    const second = run(runner.env("agent-2", dataDir), "true");
+    await vi.waitFor(() => {
+      expect(recovery).toHaveBeenCalledTimes(1);
+    });
+    expect(leftovers.stopVms).toHaveBeenCalledTimes(1);
+    expect(leftovers.removeFiles).not.toHaveBeenCalled();
+    expect(driver.boots).toHaveLength(0);
+    release();
+    await Promise.all([first, second]);
+    expect(leftovers.removeFiles).toHaveBeenCalledTimes(1);
+    expect(driver.boots).toHaveLength(2);
   });
 
   it("stops one owner's machine and starts it again on the next call", async () => {
@@ -150,6 +181,33 @@ describe("GondolinRunner", () => {
     expect(existsSync(files.rootDisk)).toBe(false);
   });
 
+  it("preserves the guest workspace when a runner reset is attempted", async () => {
+    const owner = "experimental-agent";
+    const { rootDisk } = ownerPaths(paths, owner);
+    await mkdir(join(paths.owners, owner), { recursive: true });
+    await writeFile(rootDisk, "checkpoint");
+
+    for (const deleteWork of [false, true]) {
+      expect(await runner.reset(owner, { deleteWork })).toBe(
+        "experimental-workspace",
+      );
+    }
+    expect(existsSync(rootDisk)).toBe(true);
+  });
+
+  it("does not reset a host-backed owner with unresolved experimental disk state", async () => {
+    const owner = "legacy-owner";
+    const { rootDisk } = ownerPaths(paths, owner);
+    const { receipt } = rootRecovery.recoveryPaths(paths, owner);
+    await mkdir(join(paths.owners, owner), { recursive: true });
+    await writeFile(rootDisk, "checkpoint");
+    await writeFile(receipt, "recovery evidence");
+
+    await expect(runner.reset(owner, { deleteWork: true })).rejects.toThrow();
+    expect(existsSync(rootDisk)).toBe(true);
+    expect(existsSync(receipt)).toBe(true);
+  });
+
   it("refuses to reset a machine while a call runs", async () => {
     const env = runner.env("agent-1", dataDir);
     const running = run(env, "sleep 0.5");
@@ -158,6 +216,33 @@ describe("GondolinRunner", () => {
     expect(await runner.reset("agent-1", { deleteWork: true })).toBe("busy");
     await running;
     expect(existsSync(ownerPaths(paths, "agent-1").work)).toBe(true);
+  });
+
+  it("refuses reset if a warm tool starts while it checks workspace mode", async () => {
+    const env = runner.env("agent-1", dataDir);
+    await run(env, "true");
+    let releaseLookup = () => {};
+    workspaceLookupGate = new Promise<void>((resolve) => {
+      releaseLookup = resolve;
+    });
+    const reset = runner.reset("agent-1", { deleteWork: true });
+    let notifyStarted = () => {};
+    const started = new Promise<void>((resolve) => {
+      notifyStarted = resolve;
+    });
+    const result = env.exec(
+      "echo running; sleep 0.5",
+      { onOutput: notifyStarted },
+      context,
+    );
+    try {
+      await started;
+      releaseLookup();
+      expect(await reset).toBe("busy");
+      expect((await result).ok).toBe(true);
+    } finally {
+      releaseLookup();
+    }
   });
 
   it("refuses calls and a second reset while a reset saves the machine", async () => {

@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 
+import { asValue } from "awilix";
 import { eq, inArray, isNotNull } from "drizzle-orm";
 import { err } from "neverthrow";
 import {
@@ -110,6 +111,39 @@ describe("AgentService", () => {
     processes.push(process);
     return process.cradle;
   }
+
+  it("enrolls only newly created agents and does not reset experimental workspaces", async () => {
+    const base = newProcess();
+    const existing = (await base.agents.create(agentInput))._unsafeUnwrap();
+    const experiment = newAgentProcess(getContainer().cradle, {
+      experimentalGuestWorkspaceForNewAgents: asValue(true),
+    });
+    processes.push(experiment);
+    const { agents } = experiment.cradle;
+    const repeated = (
+      await agents.create(agentInput, { id: existing.id })
+    )._unsafeUnwrap();
+    const enrolled = (
+      await agents.create({ ...agentInput, name: "Experimental Dev" })
+    )._unsafeUnwrap();
+    expect(repeated.experimentalGuestWorkspace).toBe(false);
+    expect(enrolled.experimentalGuestWorkspace).toBe(true);
+    expect(
+      (await base.agents.get(enrolled.id))._unsafeUnwrap()
+        .experimentalGuestWorkspace,
+    ).toBe(true);
+    const runner = base.runner as TestLocalRunner;
+    for (const deleteWork of [false, true]) {
+      expect(
+        (
+          await base.agents.resetMachine(enrolled.id, { deleteWork })
+        )._unsafeUnwrapErr(),
+      ).toEqual({ type: "EXPERIMENTAL_WORKSPACE_RESET_DISABLED" });
+    }
+    expect(runner.resets.some(({ owner }) => owner === enrolled.id)).toBe(
+      false,
+    );
+  });
 
   async function ask(cradle: Cradle, agentId: string, content: string) {
     const sent = (

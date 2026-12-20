@@ -54,7 +54,9 @@ vp run machine:build
 | `/skills`      | `$DATA_DIR/skills/<scope id>/`                 | Skills of the agent's scope, writable (see [Skills](skills.md))                 |
 | mounts         | Folders listed in `machines.json`              | Read-only or read-write                                                         |
 
-Files anywhere in the VM, including `/tmp` and `/root`, survive stops and restarts. Running processes end when the machine stops. A crash can lose recent changes outside `/work` (see Crashes below).
+Files survive a graceful stop and restart. Running processes end when the machine stops. A crash can lose recent changes (see Crashes below).
+
+The table describes the default host-backed `/work`. In the [guest workspace experiment](../setup/guest-workspace-experiment.md), enrolled agents store `/work` on the guest root disk. Its files follow the disk's checkpoint and recovery rules. Normal reset is disabled for these agents.
 
 ## Reset
 
@@ -68,7 +70,7 @@ Files anywhere in the VM, including `/tmp` and `/root`, survive stops and restar
 ## Behavior
 
 - **Lifecycle:** a machine starts on the first tool call. It saves its disk and stops after `idleStopMinutes` without a tool call, and when the server stops on `SIGINT`, `SIGTERM` or `SIGHUP`.
-- **Crashes:**
+- **Crashes (host-backed workspace):**
   - If a machine's VM crashes, for example when the host runs out of memory, the server saves its disk as on a stop, and the next tool call starts the machine from it. Running processes end, and changes from up to the last 30 seconds can be lost, since the server syncs the VM's disk every 30 seconds.
   - If the server itself crashes, changes outside `/work` since the last stop are lost.
   - `/work` and mounts are host folders and keep every change.

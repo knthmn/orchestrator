@@ -48,10 +48,8 @@ export function ResetMachineDialog({
       },
     }),
   );
-  const busy =
-    reset.isError &&
-    isDefinedError(reset.error) &&
-    reset.error.code === "AGENT_BUSY";
+  const resetError =
+    reset.isError && isDefinedError(reset.error) ? reset.error.code : undefined;
 
   return (
     <AlertDialog
@@ -96,10 +94,15 @@ export function ResetMachineDialog({
         </Field>
         {reset.isError ? (
           <p role="alert" className="text-sm text-destructive">
-            {busy ? (
+            {resetError === "AGENT_BUSY" ? (
               <Trans>
                 The agent or one of its subagents is working, or its machine is
                 starting. Reset the machine when the agent is idle.
+              </Trans>
+            ) : resetError === "EXPERIMENTAL_WORKSPACE_RESET_DISABLED" ? (
+              <Trans>
+                Reset is disabled because this experimental workspace is on the
+                machine disk.
               </Trans>
             ) : (
               <Trans>The machine could not be reset. Try again.</Trans>

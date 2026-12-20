@@ -29,6 +29,7 @@ const agentErrors = {
   AGENT_BUSY: { status: 409 },
   AGENT_ARCHIVED: { status: 409 },
   NOT_ADMINISTRATOR: { status: 403 },
+  EXPERIMENTAL_WORKSPACE_RESET_DISABLED: { status: 409 },
 };
 
 export const agentsRouter = {
