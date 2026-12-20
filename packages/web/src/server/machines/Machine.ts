@@ -7,6 +7,7 @@ import {
 } from "node:fs";
 import { dirname } from "node:path";
 
+import type { HttpHooks } from "@earendil-works/gondolin";
 import type { Logger } from "pino";
 
 import type {
@@ -75,6 +76,7 @@ export type MachineDeps = {
   settings?: () => ReturnType<typeof readMachineSettings>;
   sharedMounts?: () => ReadonlyMap<string, SharedMount>;
   beforeBoot?: () => void;
+  httpHooks?: () => HttpHooks;
   closeTimeoutMs?: number;
   platform?: NodeJS.Platform;
 };
@@ -473,6 +475,9 @@ export class Machine {
       accel: accelerator.available ? accelerator.accel : undefined,
       mounts: guestMounts(settings.value, ownerPaths, owner, shared),
       services: settings.value.services,
+      ...(this.deps.httpHooks === undefined
+        ? {}
+        : { httpHooks: this.deps.httpHooks() }),
     });
     try {
       await this.#prepare(vm, source);

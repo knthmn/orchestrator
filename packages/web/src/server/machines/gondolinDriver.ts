@@ -74,6 +74,9 @@ export function createGondolinDriver(paths: MachinePaths): MachineDriver {
         ...(Object.keys(settings.services).length === 0
           ? {}
           : { tcp: { hosts: { ...settings.services } } }),
+        ...(settings.httpHooks === undefined
+          ? {}
+          : { httpHooks: settings.httpHooks }),
         sessionLabel: "agent-orchestrator",
       };
       const vm: Vm =
