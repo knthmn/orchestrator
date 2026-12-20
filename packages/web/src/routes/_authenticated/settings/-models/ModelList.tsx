@@ -57,14 +57,16 @@ export function ModelList<T>({
         </ul>
       )}
       {searchable ? (
-        <TableFooter
-          total={filtered.length}
-          page={page}
-          pageSize={PAGE_SIZE}
-          onPage={(next) => {
-            onSearch({ q: search.q, page: next });
-          }}
-        />
+        <div className="min-w-0 [&_nav]:flex-wrap">
+          <TableFooter
+            total={filtered.length}
+            page={page}
+            pageSize={PAGE_SIZE}
+            onPage={(next) => {
+              onSearch({ q: search.q, page: next });
+            }}
+          />
+        </div>
       ) : null}
     </>
   );

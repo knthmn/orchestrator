@@ -116,7 +116,10 @@ export function AddConnectionMenu({
         <Trans>Add connection</Trans>
         <ChevronDownIcon aria-hidden />
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-auto">
+      <DropdownMenuContent
+        align="end"
+        className="w-auto max-md:max-w-[56vw] max-md:[overflow-wrap:anywhere]"
+      >
         <MenuSection label={<Trans>Subscriptions</Trans>}>
           <MenuEntries group="subscriptions" {...menuProps} />
         </MenuSection>
@@ -200,7 +203,7 @@ function MenuEntries({
           <ProviderIcon supplier={entry.supplier} />
           {entry.brand}
         </DropdownMenuSubTrigger>
-        <DropdownMenuSubContent>
+        <DropdownMenuSubContent className="max-md:max-w-[35vw] max-md:[overflow-wrap:anywhere]">
           {entry.kinds.map((kind) => (
             <DropdownMenuItem
               key={kind}
