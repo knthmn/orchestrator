@@ -121,11 +121,43 @@ function LogLine({ entry }: { entry: TriggerLogEntry }) {
     case "unknown sender": {
       const user = entry.externalUserId;
       const objectRef = entry.objectRef;
+      const error = entry.error ?? "";
+      return (
+        <>
+          <Trans>
+            Dropped the event on {objectRef}: external user {user} maps to no
+            person. Add them under People in Settings &gt; Integrations.
+          </Trans>{" "}
+          {entry.lookup === "no email" ? (
+            <Trans>The service shows no email for them.</Trans>
+          ) : entry.lookup === "no match" ? (
+            <Trans>Their email matches no person.</Trans>
+          ) : entry.lookup === "failed" ? (
+            <span className="text-destructive">
+              <Trans>The email lookup failed: {error}</Trans>
+            </span>
+          ) : null}
+        </>
+      );
+    }
+    case "linked by email": {
+      const user = entry.externalUserId;
+      const name = entry.name;
       return (
         <Trans>
-          Dropped the event on {objectRef}: external user {user} maps to no
-          person. Add them under People in Settings &gt; Integrations.
+          Linked external user {user} to {name} by email.
         </Trans>
+      );
+    }
+    case "email lookup failed": {
+      const user = entry.externalUserId;
+      const error = entry.error;
+      return (
+        <span className="text-destructive">
+          <Trans>
+            The email lookup for external user {user} failed: {error}
+          </Trans>
+        </span>
       );
     }
     case "signing secret": {

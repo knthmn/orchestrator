@@ -132,12 +132,13 @@ describe("oauth router", () => {
       sub: "ann-1",
       email: "ann@example.test",
     });
-    const { integrationId } = await call(
+    const completed = await call(
       oauthRouter.completeLink,
       { code, state },
       context(owner),
     );
-    return { appId, integrationId, root };
+    if (!("integrationId" in completed)) throw new Error("Not a connection.");
+    return { appId, integrationId: completed.integrationId, root };
   }
 
   it("lets only the owner rename, grant, set the event agent or unlink, and unlink revokes at the provider", async () => {

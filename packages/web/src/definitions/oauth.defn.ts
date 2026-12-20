@@ -17,7 +17,7 @@ const Text = z.string().trim().max(200);
 export const OAuthClientAuth = z.enum(["header", "body", "none"]);
 export type OAuthClientAuth = z.infer<typeof OAuthClientAuth>;
 
-export const OAuthProvider = z.enum(["generic", "google"]);
+export const OAuthProvider = z.enum(["generic", "google", "github", "gitlab"]);
 export type OAuthProvider = z.infer<typeof OAuthProvider>;
 
 export const OAuthIdentity = z.enum(["id_token", "userinfo", "none"]);
@@ -150,6 +150,13 @@ export const OAuthLinkInput = z.union([
   z.strictObject({ integrationId: z.uuid() }),
 ]);
 export type OAuthLinkInput = z.infer<typeof OAuthLinkInput>;
+
+export const IDENTITY_PROVIDERS = ["github", "gitlab"] as const;
+
+export const OAuthIdentityLinkInput = z.strictObject({
+  kind: z.enum(IDENTITY_PROVIDERS),
+});
+export type OAuthIdentityLinkInput = z.infer<typeof OAuthIdentityLinkInput>;
 
 export const OAuthInboundInput = z.strictObject({
   integrationId: z.uuid(),

@@ -59,6 +59,7 @@ import {
   violatedConstraint,
 } from "@/server/database/database";
 import {
+  externalIdentityMissTable,
   externalIdentityTable,
   integrationConfigChangeTable,
   integrationGrantTable,
@@ -117,6 +118,7 @@ import {
 } from "@/server/services/TriggerService";
 import {
   callConfig,
+  callLookup,
   callTool,
   type HandlerOptions,
 } from "@/server/triggers/handlerSandbox";
@@ -234,15 +236,38 @@ const CONFIG_HISTORY_PAGE_SIZE = 20;
 
 export type ToolCallResult = { result: unknown; owned: string[] };
 
+export type EmailLookup =
+  | { type: "linked"; name: string }
+  | { type: "no email" | "no match" }
+  | { type: "failed"; error: string };
+
+type FoundLookup = EmailLookup & { userId?: string; existing?: true };
+
 export type RoutedEvent = {
   event: InboundEvent;
   route: Route;
   agent: AgentRow | undefined;
   human: { userId: string; name: string } | undefined;
+  lookup?: EmailLookup | undefined;
 };
+
+type RouteIntegration = Pick<
+  IntegrationRow,
+  | "id"
+  | "kind"
+  | "config"
+  | "eventAgentId"
+  | "allowUnknownSenders"
+  | "authMode"
+  | "credentialCiphertext"
+>;
+
+const EMAIL_MISS_TTL_MS = 24 * 60 * 60_000;
+const EMAIL_LOOKUPS_MAX = 10;
 
 export class IntegrationService {
   fetch: HandlerOptions["fetch"] = undefined;
+  readonly #lookupsInFlight = new Map<string, Promise<FoundLookup>>();
   readonly minter = new CredentialMinter(builtInMintedTypes);
 
   constructor(private readonly deps: Deps) {}
@@ -706,6 +731,8 @@ export class IntegrationService {
         kind: externalIdentityTable.kind,
         externalUserId: externalIdentityTable.externalUserId,
         handle: externalIdentityTable.handle,
+        source: externalIdentityTable.source,
+        email: externalIdentityTable.email,
         user: { id: userTable.id, name: userTable.name },
       })
       .from(externalIdentityTable)
@@ -756,9 +783,9 @@ export class IntegrationService {
         ),
       )
       .returning();
-    return deleted.length === 0
-      ? err({ type: "IDENTITY_NOT_FOUND" })
-      : ok(undefined);
+    if (deleted.length === 0) return err({ type: "IDENTITY_NOT_FOUND" });
+    await this.#forgetMisses(ref.kind, ref.externalUserId);
+    return ok(undefined);
   }
 
   async delete(
@@ -1799,32 +1826,218 @@ export class IntegrationService {
     return row;
   }
 
+  async #listed(kind: string, userIds: string[]) {
+    return this.deps.database
+      .select({
+        externalUserId: externalIdentityTable.externalUserId,
+        userId: userTable.id,
+        name: userTable.name,
+      })
+      .from(externalIdentityTable)
+      .innerJoin(userTable, eq(userTable.id, externalIdentityTable.userId))
+      .where(
+        and(
+          eq(externalIdentityTable.kind, kind),
+          inArray(externalIdentityTable.externalUserId, userIds),
+        ),
+      );
+  }
+
+  async #forgetMisses(kind: string, externalUserId: string) {
+    await this.deps.database
+      .delete(externalIdentityMissTable)
+      .where(
+        and(
+          eq(externalIdentityMissTable.externalUserId, externalUserId),
+          inArray(
+            externalIdentityMissTable.integrationId,
+            this.deps.database
+              .select({ id: integrationTable.id })
+              .from(integrationTable)
+              .where(eq(integrationTable.kind, kind)),
+          ),
+        ),
+      );
+  }
+
+  async #usersByEmail(emails: string[]) {
+    if (emails.length === 0) return [];
+    return this.deps.database
+      .select({
+        id: userTable.id,
+        name: userTable.name,
+        email: userTable.email,
+      })
+      .from(userTable)
+      .where(
+        inArray(
+          sql`lower(${userTable.email})`,
+          emails.map((email) => email.toLowerCase()),
+        ),
+      );
+  }
+
+  async #lookupEmails(
+    integration: RouteIntegration,
+    unknown: InboundEvent["externalUser"][],
+    dryRun: boolean,
+  ): Promise<Map<string, FoundLookup>> {
+    const found = new Map<string, FoundLookup>();
+    const source = this.kind(integration.kind)?.emailSource;
+    if (source === undefined || unknown.length === 0) return found;
+    const now = new Date();
+    const misses = await this.deps.database
+      .select()
+      .from(externalIdentityMissTable)
+      .where(
+        and(
+          eq(externalIdentityMissTable.integrationId, integration.id),
+          inArray(
+            externalIdentityMissTable.externalUserId,
+            unknown.map((user) => user.id),
+          ),
+        ),
+      );
+    const fresh = new Map(
+      misses
+        .filter(
+          (miss) =>
+            now.getTime() - miss.checkedAt.getTime() < EMAIL_MISS_TTL_MS,
+        )
+        .map((miss) => [miss.externalUserId, miss.reason]),
+    );
+    const pending = unknown.filter((user) => {
+      const reason = fresh.get(user.id);
+      if (reason !== undefined) found.set(user.id, { type: reason });
+      return reason === undefined;
+    });
+    if (pending.length === 0) return found;
+    const credential = await this.credential(integration);
+    if (credential.isErr()) {
+      for (const user of pending)
+        found.set(user.id, { type: "failed", error: credential.error });
+      return found;
+    }
+    const redact = (text: string) => this.deps.secrets.redactor.redact(text);
+    const miss = async (
+      user: InboundEvent["externalUser"],
+      reason: "no email" | "no match",
+    ): Promise<EmailLookup> => {
+      if (dryRun) return { type: reason };
+      await this.deps.database
+        .insert(externalIdentityMissTable)
+        .values({
+          integrationId: integration.id,
+          externalUserId: user.id,
+          reason,
+          checkedAt: now,
+        })
+        .onConflictDoUpdate({
+          target: [
+            externalIdentityMissTable.integrationId,
+            externalIdentityMissTable.externalUserId,
+          ],
+          set: { reason, checkedAt: now },
+        });
+      return { type: reason };
+    };
+    const lookupOne = async (
+      user: InboundEvent["externalUser"],
+    ): Promise<FoundLookup> => {
+      const outcome = await callLookup(
+        source,
+        {
+          id: user.id,
+          ...(user.handle === undefined ? {} : { handle: user.handle }),
+        },
+        {
+          credential: credential.value.token,
+          config: this.configOf(integration),
+        },
+        {
+          allowedHosts: this.allowedHosts(integration),
+          redact,
+          ...(this.fetch === undefined ? {} : { fetch: this.fetch }),
+        },
+      );
+      if (outcome.type === "error") {
+        return { type: "failed", error: redact(outcome.message) };
+      }
+      const email = outcome.value.result;
+      if (typeof email !== "string" || email.trim() === "") {
+        return miss(user, "no email");
+      }
+      const [match] = await this.#usersByEmail([email.trim()]);
+      if (match === undefined) {
+        return miss(user, "no match");
+      }
+      if (dryRun) return { type: "linked", name: match.name, userId: match.id };
+      const inserted = await this.deps.database
+        .insert(externalIdentityTable)
+        .values({
+          kind: integration.kind,
+          externalUserId: user.id,
+          userId: match.id,
+          handle: user.handle ?? null,
+          source: "email",
+          email: match.email,
+        })
+        .onConflictDoNothing()
+        .returning({ userId: externalIdentityTable.userId });
+      await this.#forgetMisses(integration.kind, user.id);
+      return {
+        type: "linked",
+        name: match.name,
+        userId: match.id,
+        ...(inserted.length === 0 ? { existing: true as const } : {}),
+      };
+    };
+    for (const [index, user] of pending.entries()) {
+      if (index >= EMAIL_LOOKUPS_MAX) {
+        found.set(user.id, {
+          type: "failed",
+          error: `Looked up at most ${String(EMAIL_LOOKUPS_MAX)} senders in one request.`,
+        });
+        continue;
+      }
+      if (dryRun) {
+        found.set(user.id, await lookupOne(user));
+        continue;
+      }
+      const key = `${integration.id}:${user.id}`;
+      const shared = this.#lookupsInFlight.get(key);
+      if (shared !== undefined) {
+        const result = await shared;
+        found.set(
+          user.id,
+          result.type === "linked" ? { ...result, existing: true } : result,
+        );
+        continue;
+      }
+      const running = lookupOne(user).finally(() =>
+        this.#lookupsInFlight.delete(key),
+      );
+      this.#lookupsInFlight.set(key, running);
+      found.set(user.id, await running);
+    }
+    return found;
+  }
+
   async route(
-    integration: Pick<
-      IntegrationRow,
-      "id" | "kind" | "eventAgentId" | "allowUnknownSenders"
-    >,
+    integration: RouteIntegration,
     events: InboundEvent[],
-    options: { ownersForAnySender?: boolean; ignorePeople?: boolean } = {},
+    options: {
+      ownersForAnySender?: boolean;
+      ignorePeople?: boolean;
+      senderIsEmail?: boolean;
+      dryRun?: boolean;
+    } = {},
   ): Promise<RoutedEvent[]> {
     if (events.length === 0) return [];
     const userIds = unique(events.map((event) => event.externalUser.id));
     const refs = unique(events.flatMap(ownerChain));
-    const [identities, owners] = await Promise.all([
-      this.deps.database
-        .select({
-          externalUserId: externalIdentityTable.externalUserId,
-          userId: userTable.id,
-          name: userTable.name,
-        })
-        .from(externalIdentityTable)
-        .innerJoin(userTable, eq(userTable.id, externalIdentityTable.userId))
-        .where(
-          and(
-            eq(externalIdentityTable.kind, integration.kind),
-            inArray(externalIdentityTable.externalUserId, userIds),
-          ),
-        ),
+    const [listed, owners] = await Promise.all([
+      this.#listed(integration.kind, userIds),
       this.deps.database
         .select({
           objectRef: integrationObjectTable.objectRef,
@@ -1838,6 +2051,62 @@ export class IntegrationService {
           ),
         ),
     ]);
+    const identities: {
+      externalUserId: string;
+      userId: string;
+      name: string;
+    }[] = [...listed];
+    const lookups = new Map<string, EmailLookup>();
+    if (options.ignorePeople !== true) {
+      const unknown = unique(
+        userIds.filter(
+          (id) => !listed.some((row) => row.externalUserId === id),
+        ),
+      ).map(
+        (id) =>
+          events.find((event) => event.externalUser.id === id)
+            ?.externalUser ?? {
+            id,
+          },
+      );
+      if (options.senderIsEmail === true) {
+        const users = await this.#usersByEmail(unknown.map((user) => user.id));
+        for (const user of unknown) {
+          const match = users.find(
+            (row) => row.email.toLowerCase() === user.id.toLowerCase(),
+          );
+          if (match !== undefined)
+            identities.push({
+              externalUserId: user.id,
+              userId: match.id,
+              name: match.name,
+            });
+        }
+      } else {
+        const looked = await this.#lookupEmails(
+          integration,
+          unknown,
+          options.dryRun === true,
+        );
+        for (const [id, { userId, existing, ...lookup }] of looked) {
+          if (existing !== true) lookups.set(id, lookup);
+          if (userId !== undefined && lookup.type === "linked")
+            identities.push({ externalUserId: id, userId, name: lookup.name });
+        }
+        if ([...looked.values()].some((item) => item.type === "linked")) {
+          const linked = await this.#listed(integration.kind, [
+            ...looked.keys(),
+          ]);
+          for (const row of linked) {
+            const index = identities.findIndex(
+              (item) => item.externalUserId === row.externalUserId,
+            );
+            if (index >= 0) identities[index] = row;
+          }
+        }
+      }
+    }
+    const reported = new Set<string>();
     const agents = new Map(
       (await this.deps.database.select().from(agentTable)).map((agent) => [
         agent.id,
@@ -1852,6 +2121,10 @@ export class IntegrationService {
           : identities.find(
               (row) => row.externalUserId === event.externalUser.id,
             );
+      const lookup = reported.has(event.externalUser.id)
+        ? undefined
+        : lookups.get(event.externalUser.id);
+      if (lookup?.type === "linked") reported.add(event.externalUser.id);
       const route = routeEvent({
         integration,
         known: identity !== undefined,
@@ -1872,6 +2145,7 @@ export class IntegrationService {
           identity === undefined
             ? undefined
             : { userId: identity.userId, name: identity.name },
+        lookup,
       };
     });
   }

@@ -30,6 +30,7 @@ import { orpc } from "@/lib/orpc";
 
 import { GoogleAppDialog } from "./-oauth/GoogleAppDialog";
 import { OAuthAppDialog } from "./-oauth/OAuthAppDialog";
+import { SignInAppDialog } from "./-oauth/SignInAppDialog";
 
 export const Route = createFileRoute("/_authenticated/settings/oauth-apps")({
   component: OAuthAppsPage,
@@ -82,21 +83,27 @@ function OAuthAppsPage() {
               <ChevronDownIcon aria-hidden />
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-auto">
-              {(["google", "generic"] as const).map((provider) => (
-                <DropdownMenuItem
-                  key={provider}
-                  onClick={() => {
-                    setNotice("");
-                    setOpen({ kind: "new", provider });
-                  }}
-                >
-                  {provider === "google" ? (
-                    <Trans>Google</Trans>
-                  ) : (
-                    <Trans>Custom OAuth provider</Trans>
-                  )}
-                </DropdownMenuItem>
-              ))}
+              {(["google", "github", "gitlab", "generic"] as const).map(
+                (provider) => (
+                  <DropdownMenuItem
+                    key={provider}
+                    onClick={() => {
+                      setNotice("");
+                      setOpen({ kind: "new", provider });
+                    }}
+                  >
+                    {provider === "google" ? (
+                      <Trans>Google</Trans>
+                    ) : provider === "github" ? (
+                      <Trans>GitHub</Trans>
+                    ) : provider === "gitlab" ? (
+                      <Trans>GitLab</Trans>
+                    ) : (
+                      <Trans>Custom OAuth provider</Trans>
+                    )}
+                  </DropdownMenuItem>
+                ),
+              )}
             </DropdownMenuContent>
           </DropdownMenu>
         }
@@ -157,7 +164,11 @@ function OAuthAppsPage() {
               className: "w-44",
               visibleFrom: "lg",
               cell: (app) =>
-                app.connections.length === 0 ? (
+                app.provider === "github" || app.provider === "gitlab" ? (
+                  <span className="text-muted-foreground">
+                    <Trans>Links people</Trans>
+                  </span>
+                ) : app.connections.length === 0 ? (
                   <span className="text-muted-foreground">
                     <Trans>None</Trans>
                   </span>
@@ -215,22 +226,13 @@ function OAuthAppsPage() {
         />
       )}
       {open?.kind === "new" || open?.kind === "edit" ? (
-        (open.kind === "new" ? open.provider : open.app.provider) ===
-        "google" ? (
-          <GoogleAppDialog
-            app={open.kind === "edit" ? open.app : undefined}
-            redirectUri={apps.data?.redirectUri ?? ""}
-            onClose={close}
-            onSaved={saved}
-          />
-        ) : (
-          <OAuthAppDialog
-            app={open.kind === "edit" ? open.app : undefined}
-            redirectUri={apps.data?.redirectUri ?? ""}
-            onClose={close}
-            onSaved={saved}
-          />
-        )
+        <AppDialog
+          provider={open.kind === "new" ? open.provider : open.app.provider}
+          app={open.kind === "edit" ? open.app : undefined}
+          redirectUri={apps.data?.redirectUri ?? ""}
+          onClose={close}
+          onSaved={saved}
+        />
       ) : null}
       {open?.kind === "delete" ? (
         <DeleteOAuthAppDialog
@@ -243,6 +245,22 @@ function OAuthAppsPage() {
       ) : null}
     </div>
   );
+}
+
+function AppDialog({
+  provider,
+  ...props
+}: {
+  provider: OAuthAppDto["provider"];
+  app: OAuthAppDto | undefined;
+  redirectUri: string;
+  onSaved: (name: string, reconnectRequired: number) => void;
+  onClose: () => void;
+}) {
+  if (provider === "github" || provider === "gitlab")
+    return <SignInAppDialog provider={provider} {...props} />;
+  if (provider === "google") return <GoogleAppDialog {...props} />;
+  return <OAuthAppDialog {...props} />;
 }
 
 function DeleteOAuthAppDialog({

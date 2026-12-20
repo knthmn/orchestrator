@@ -203,10 +203,15 @@ export const ExternalIdentityInput = ExternalIdentityRef.extend({
 });
 export type ExternalIdentityInput = z.infer<typeof ExternalIdentityInput>;
 
+export const ExternalIdentitySource = z.enum(["manual", "email", "signin"]);
+export type ExternalIdentitySource = z.infer<typeof ExternalIdentitySource>;
+
 export const ExternalIdentityDto = z.object({
   kind: z.string(),
   externalUserId: z.string(),
   handle: z.string().nullable(),
+  source: ExternalIdentitySource,
+  email: z.string().nullable(),
   user: z.object({ id: z.string(), name: z.string() }),
 });
 export type ExternalIdentityDto = z.infer<typeof ExternalIdentityDto>;

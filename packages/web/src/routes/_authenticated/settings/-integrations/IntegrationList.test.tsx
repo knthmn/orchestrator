@@ -38,6 +38,7 @@ const fake = vi.hoisted(() => ({
       revealSigningSecret: vi.fn(),
       resetSigningSecret: vi.fn(),
     },
+    oauth: { identityApps: vi.fn(), startIdentityLink: vi.fn() },
   },
 }));
 
@@ -100,6 +101,7 @@ beforeEach(() => {
     ],
   });
   for (const mock of Object.values(fake.client.integrations)) mock.mockReset();
+  fake.client.oauth.identityApps.mockResolvedValue({});
   fake.client.integrations.recentAccounts.mockResolvedValue({
     accounts: [],
     windowDays: 30,
@@ -763,6 +765,8 @@ describe("IntegrationList", () => {
       kind: "fake",
       externalUserId: "u1",
       handle: "alex",
+      source: "manual",
+      email: null,
       user: { id: "user-1", name: "Ann" },
     };
     fake.client.integrations.setAllowUnknownSenders.mockResolvedValue(
@@ -797,7 +801,7 @@ describe("IntegrationList", () => {
 
     const people = screen.getByRole("region", { name: "People" });
     expect(people).toHaveTextContent("alex");
-    expect(people).toHaveTextContent("Ann");
+    expect(people).toHaveTextContent("Ann, linked by ID");
     await user.click(within(people).getByRole("button", { name: "Remove u1" }));
     expect(fake.client.integrations.removeIdentity).not.toHaveBeenCalled();
     await user.click(screen.getByRole("button", { name: "Remove account" }));
@@ -810,7 +814,7 @@ describe("IntegrationList", () => {
     });
 
     await user.click(
-      within(people).getByRole("button", { name: "Link a Fake account" }),
+      within(people).getByRole("button", { name: "Link by account ID" }),
     );
     await user.click(
       within(people).getByRole("button", { name: "Enter account ID" }),

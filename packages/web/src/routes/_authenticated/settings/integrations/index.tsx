@@ -26,6 +26,7 @@ import { Button } from "@/components/ui/button";
 import { MultiSelect } from "@/components/ui/searchable-select";
 import { orpc } from "@/lib/orpc";
 
+import { takeIdentityLinkResult } from "../-integrations/identityLinkResult";
 import { IntegrationDialog } from "../-integrations/IntegrationDialog";
 import {
   integrationSortKeys,
@@ -42,6 +43,7 @@ export const Route = createFileRoute("/_authenticated/settings/integrations/")({
 
 function IntegrationsPage() {
   const search = Route.useSearch();
+  const [identityLink] = useState(takeIdentityLinkResult);
   const navigate = Route.useNavigate();
   const integrations = useQuery(orpc.integrations.list.queryOptions());
   const scopes = useQuery(orpc.scopes.list.queryOptions());
@@ -191,6 +193,7 @@ function IntegrationsPage() {
             agentIds={agentIds}
             scopes={scopes.data.scopes}
             identities={identities.data.identities}
+            identityLink={identityLink}
             query={search.q}
             sort={readListSort(search)}
             page={search.page}

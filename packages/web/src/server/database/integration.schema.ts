@@ -138,6 +138,10 @@ export const externalIdentityTable = snakeCase.table(
       .notNull()
       .references(() => userTable.id, { onDelete: "cascade" }),
     handle: text(),
+    source: text({ enum: ["manual", "email", "signin"] })
+      .notNull()
+      .default("manual"),
+    email: text(),
     createdAt: timestamp().notNull().defaultNow(),
   },
   (table) => [
@@ -146,9 +150,24 @@ export const externalIdentityTable = snakeCase.table(
   ],
 );
 
+export const externalIdentityMissTable = snakeCase.table(
+  "external_identity_miss",
+  {
+    integrationId: uuid()
+      .notNull()
+      .references(() => integrationTable.id, { onDelete: "cascade" }),
+    externalUserId: text().notNull(),
+    reason: text({ enum: ["no email", "no match"] }).notNull(),
+    checkedAt: timestamp().notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.integrationId, table.externalUserId] }),
+  ],
+);
+
 export const oauthAppTable = snakeCase.table("oauth_app", {
   id: uuid().primaryKey(),
-  provider: text({ enum: ["generic", "google"] })
+  provider: text({ enum: ["generic", "google", "github", "gitlab"] })
     .notNull()
     .default("generic"),
   name: text().notNull(),
@@ -232,6 +251,7 @@ export const oauthLinkStateTable = snakeCase.table(
       onDelete: "cascade",
     }),
     name: text().notNull(),
+    identityKind: text(),
     verifierCiphertext: text().notNull(),
     nonce: text().notNull(),
     expiresAt: timestamp().notNull(),

@@ -11,6 +11,8 @@ import { buttonVariants } from "@/components/ui/button";
 import { getI18n } from "@/lib/lingui";
 import { orpc } from "@/lib/orpc";
 
+import { setIdentityLinkResult } from "../settings/-integrations/identityLinkResult";
+
 export const Route = createFileRoute("/_authenticated/oauth/callback")({
   component: OAuthCallbackPage,
   validateSearch: z.object({
@@ -26,14 +28,39 @@ function OAuthCallbackPage() {
   const [search] = useState(initial);
   const navigate = Route.useNavigate();
   const started = useRef(false);
+  const toPeople = () =>
+    navigate({
+      to: "/settings/integrations",
+      hash: "integration-people",
+      replace: true,
+    });
   const complete = useMutation({
     ...orpc.oauth.completeLink.mutationOptions({
-      onSuccess: ({ integrationId }) =>
-        navigate({
-          to: "/settings/integrations/$integrationId",
-          params: { integrationId },
-          replace: true,
-        }),
+      onSuccess: async (result) => {
+        if ("integrationId" in result) {
+          await navigate({
+            to: "/settings/integrations/$integrationId",
+            params: { integrationId: result.integrationId },
+            replace: true,
+          });
+          return;
+        }
+        setIdentityLinkResult({ kind: result.identityKind });
+        await toPeople();
+      },
+      onError: async (error) => {
+        if (
+          !isDefinedError(error) ||
+          error.code !== "LINK_FAILED" ||
+          error.data.identityKind === undefined
+        )
+          return;
+        setIdentityLinkResult({
+          kind: error.data.identityKind,
+          error: error.data.message,
+        });
+        await toPeople();
+      },
     }),
     retry: false,
   });

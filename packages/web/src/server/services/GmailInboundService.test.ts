@@ -35,7 +35,11 @@ import {
   type FakeOAuthProvider,
   startFakeOAuthProvider,
 } from "@/server/integrations/testFakeOAuthProvider";
-import { seededAgent, useTestDependencies } from "@/server/testUtils";
+import {
+  seededAgent,
+  useTestDependencies,
+  completeConnection,
+} from "@/server/testUtils";
 
 import { gmailPushUrl } from "./GmailInboundService";
 import { runGmailTool } from "./gmailTools";
@@ -165,7 +169,8 @@ describe("Gmail inbound", () => {
     )._unsafeUnwrap();
     const { code, state } = provider.authorize(started.url, account);
     const integrationId = (
-      await cradle.oauth.completeLink(
+      await completeConnection(
+        cradle,
         { code, state },
         { id: person.session, userId: person.id, name: person.name },
         origin,
@@ -619,6 +624,45 @@ describe("Gmail inbound", () => {
       integrationId: id,
       human: { userId: person.id, name: person.name },
     });
+    const now = new Date();
+    await cradle.database.insert(userTable).values({
+      id: "inbound-user-bea",
+      name: "Bea Example",
+      email: "bea@example.test",
+      emailVerified: true,
+      createdAt: now,
+      updatedAt: now,
+    });
+    await deliver(
+      token,
+      gmail.receive(
+        mail("m3", "BEA@example.test", {
+          auth: "mx.google.com; dmarc=fail (p=NONE) header.from=example.test",
+        }),
+      ),
+    );
+    await deliver(
+      token,
+      gmail.receive(
+        mail("m4", "BEA@example.test", {
+          auth: "mx.google.com; dkim=pass; dmarc=pass (p=REJECT) header.from=example.test",
+        }),
+      ),
+    );
+    const matched = await desk(lead.id);
+    expect(matched[4]?.sender).not.toHaveProperty("human");
+    expect(matched[5]?.sender).toMatchObject({
+      human: { userId: "inbound-user-bea", name: "Bea Example" },
+    });
+    expect(
+      await cradle.database
+        .select()
+        .from(externalIdentityTable)
+        .where(eq(externalIdentityTable.userId, "inbound-user-bea")),
+    ).toEqual([]);
+    await cradle.database
+      .delete(userTable)
+      .where(eq(userTable.id, "inbound-user-bea"));
   });
 
   it("claims Gmail references only through the connection they name", async () => {

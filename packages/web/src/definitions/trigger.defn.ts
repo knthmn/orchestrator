@@ -152,6 +152,18 @@ export const TriggerLogEntry = z.discriminatedUnion("type", [
     externalUserId: z.string(),
     handle: z.string().optional(),
     objectRef: z.string(),
+    lookup: z.enum(["no email", "no match", "failed"]).optional(),
+    error: z.string().optional(),
+  }),
+  z.object({
+    type: z.literal("linked by email"),
+    externalUserId: z.string(),
+    name: z.string(),
+  }),
+  z.object({
+    type: z.literal("email lookup failed"),
+    externalUserId: z.string(),
+    error: z.string(),
   }),
   z.object({ type: z.literal("not owned"), objectRef: z.string() }),
   z.object({ type: z.literal("no receiver"), objectRef: z.string() }),

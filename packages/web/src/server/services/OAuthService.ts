@@ -25,6 +25,7 @@ import type { Cradle } from "@/server/cradle";
 import { userTable } from "@/server/database/auth.schema";
 import { violatedConstraint } from "@/server/database/database";
 import {
+  externalIdentityTable,
   gmailWatchTable,
   INTEGRATION_NAME_INDEX,
   integrationTable,
@@ -81,8 +82,48 @@ export type OAuthLinkError =
 
 export type OAuthCompleteError = {
   type: "LINK_FAILED";
-  data: { reason: LinkFailure; message: string; integrationId: string | null };
+  data: {
+    reason: LinkFailure;
+    message: string;
+    integrationId: string | null;
+    identityKind?: string;
+  };
 };
+
+export type OAuthIdentityLinkError = { type: "NO_SIGN_IN_APP" };
+
+const IDENTITY_PRESETS = {
+  github: {
+    issuerUrl: undefined,
+    scopes: "",
+    authorizationEndpoint: "https://github.com/login/oauth/authorize",
+    tokenEndpoint: "https://github.com/login/oauth/access_token",
+    revocationEndpoint: undefined,
+    userinfoEndpoint: "https://api.github.com/user",
+    clientAuth: "body",
+    pkce: true,
+    extraParameters: [],
+    identity: "userinfo",
+    identityIdField: "id",
+    identityLabelField: "login",
+    tokensExpire: false,
+  },
+  gitlab: {
+    issuerUrl: "https://gitlab.com",
+    scopes: "openid",
+    authorizationEndpoint: "https://gitlab.com/oauth/authorize",
+    tokenEndpoint: "https://gitlab.com/oauth/token",
+    revocationEndpoint: "https://gitlab.com/oauth/revoke",
+    userinfoEndpoint: "https://gitlab.com/oauth/userinfo",
+    clientAuth: "body",
+    pkce: true,
+    extraParameters: [],
+    identity: "id_token",
+    identityIdField: "sub",
+    identityLabelField: "nickname",
+    tokensExpire: false,
+  },
+} as const;
 
 type LinkFailure =
   | "state"
@@ -236,6 +277,12 @@ export class OAuthService {
     provider: OAuthProvider,
     input: T,
   ): T {
+    if (provider === "github" || provider === "gitlab")
+      return {
+        ...input,
+        ...IDENTITY_PRESETS[provider],
+        extraParameters: [],
+      };
     if (provider !== "google") return input;
     return {
       ...input,
@@ -762,6 +809,58 @@ export class OAuthService {
     }
     const app = await this.#app(appId);
     if (app.isErr()) return err(app.error);
+    if (app.value.provider === "github" || app.value.provider === "gitlab")
+      return err({
+        type: "OAUTH_APP_INVALID",
+        data: {
+          message:
+            "This app links GitHub or GitLab accounts to people. Use it under People.",
+        },
+      });
+    return ok({
+      url: await this.#authorize(app.value, session, origin, target),
+    });
+  }
+
+  async identityApps(): Promise<Record<string, string>> {
+    const rows = await this.deps.database
+      .select({ id: oauthAppTable.id, provider: oauthAppTable.provider })
+      .from(oauthAppTable)
+      .where(inArray(oauthAppTable.provider, ["github", "gitlab"]))
+      .orderBy(asc(oauthAppTable.name));
+    const apps: Record<string, string> = {};
+    for (const row of rows) apps[row.provider] ??= row.id;
+    return apps;
+  }
+
+  async startIdentityLink(
+    kind: "github" | "gitlab",
+    session: { id: string; userId: string },
+    origin: string,
+  ): Promise<Result<{ url: string }, OAuthIdentityLinkError>> {
+    const appId = (await this.identityApps())[kind];
+    if (appId === undefined) return err({ type: "NO_SIGN_IN_APP" });
+    const app = await this.#app(appId);
+    if (app.isErr()) return err({ type: "NO_SIGN_IN_APP" });
+    return ok({
+      url: await this.#authorize(app.value, session, origin, {
+        integrationId: null,
+        name: "",
+        identityKind: kind,
+      }),
+    });
+  }
+
+  async #authorize(
+    app: AppRow,
+    session: { id: string; userId: string },
+    origin: string,
+    target: {
+      integrationId: string | null;
+      name: string;
+      identityKind?: string;
+    },
+  ): Promise<string> {
     const state = randomToken();
     const verifier = randomToken();
     const nonce = randomToken();
@@ -773,31 +872,35 @@ export class OAuthService {
       stateHash: hashToken(state),
       sessionId: session.id,
       userId: session.userId,
-      appId,
+      appId: app.id,
       ...target,
       verifierCiphertext: this.#seal(verifier, `${hashToken(state)}:verifier`),
       nonce,
       expiresAt: new Date(now.getTime() + STATE_TTL_MS),
     });
-    return ok({
-      url: authorizationUrl({
-        endpoint: app.value.authorizationEndpoint,
-        clientId: app.value.clientId,
-        redirectUri: oauthRedirectUri(origin),
-        scopes: app.value.scopes,
-        state,
-        nonce: app.value.identity === "id_token" ? nonce : null,
-        challenge: app.value.pkce ? pkceChallenge(verifier) : null,
-        extraParameters: app.value.extraParameters,
-      }),
+    return authorizationUrl({
+      endpoint: app.authorizationEndpoint,
+      clientId: app.clientId,
+      redirectUri: oauthRedirectUri(origin),
+      scopes: app.scopes,
+      state,
+      nonce: app.identity === "id_token" ? nonce : null,
+      challenge: app.pkce ? pkceChallenge(verifier) : null,
+      extraParameters: app.extraParameters,
     });
   }
 
-  async completeLink(
+  async complete(
     input: OAuthCompleteInput,
     session: { id: string; userId: string; name: string },
     origin: string,
-  ): Promise<Result<{ integrationId: string }, OAuthCompleteError>> {
+  ): Promise<
+    Result<
+      { integrationId: string } | { identityKind: string },
+      OAuthCompleteError
+    >
+  > {
+    let identityKind: string | null = null;
     const fail = (
       reason: LinkFailure,
       message: string,
@@ -805,12 +908,18 @@ export class OAuthService {
     ) =>
       err({
         type: "LINK_FAILED" as const,
-        data: { reason, message, integrationId },
+        data: {
+          reason,
+          message,
+          integrationId,
+          ...(identityKind === null ? {} : { identityKind }),
+        },
       });
     const [state] = await this.deps.database
       .delete(oauthLinkStateTable)
       .where(eq(oauthLinkStateTable.stateHash, hashToken(input.state)))
       .returning();
+    identityKind = state?.identityKind ?? null;
     if (
       state === undefined ||
       state.sessionId !== session.id ||
@@ -897,6 +1006,17 @@ export class OAuthService {
       return fail("identity", identity.error, target);
     }
     const account = identity.value;
+    if (state.identityKind !== null) {
+      discard();
+      if (account === null)
+        return fail("identity", "The provider did not return the account.");
+      return this.#linkIdentity(
+        state.identityKind,
+        account,
+        session.userId,
+        fail,
+      );
+    }
     const existing = target === null ? undefined : await this.#account(target);
     if (target !== null) {
       if (existing === undefined) {
@@ -1076,6 +1196,51 @@ export class OAuthService {
       "Linked OAuth account",
     );
     return ok({ integrationId: id });
+  }
+
+  async #linkIdentity(
+    kind: string,
+    account: { id: string; label: string },
+    userId: string,
+    fail: (
+      reason: LinkFailure,
+      message: string,
+    ) => Result<never, OAuthCompleteError>,
+  ): Promise<Result<{ identityKind: string }, OAuthCompleteError>> {
+    const [inserted] = await this.deps.database
+      .insert(externalIdentityTable)
+      .values({
+        kind,
+        externalUserId: account.id,
+        userId,
+        handle: account.label,
+        source: "signin",
+      })
+      .onConflictDoNothing()
+      .returning();
+    if (inserted !== undefined) {
+      this.deps.logger.info(
+        { kind, actorId: userId },
+        "Linked an external account by sign-in",
+      );
+      return ok({ identityKind: kind });
+    }
+    const [existing] = await this.deps.database
+      .select({ userId: externalIdentityTable.userId, name: userTable.name })
+      .from(externalIdentityTable)
+      .innerJoin(userTable, eq(userTable.id, externalIdentityTable.userId))
+      .where(
+        and(
+          eq(externalIdentityTable.kind, kind),
+          eq(externalIdentityTable.externalUserId, account.id),
+        ),
+      );
+    if (existing === undefined || existing.userId === userId)
+      return ok({ identityKind: kind });
+    return fail(
+      "already_linked",
+      `${account.label} is already linked to ${existing.name}. Nothing changed.`,
+    );
   }
 
   #expiry(app: AppRow, tokens: TokenSet, now: Date): Date | null {

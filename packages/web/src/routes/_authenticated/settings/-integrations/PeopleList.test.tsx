@@ -9,7 +9,10 @@ import {
   ComponentTestingProvider,
   mockElementSize,
 } from "@/components/testUtils";
-import type { IntegrationDto } from "@/definitions/integration.defn";
+import type {
+  ExternalIdentityDto,
+  IntegrationDto,
+} from "@/definitions/integration.defn";
 
 mockElementSize();
 const fake = vi.hoisted(() => ({
@@ -20,6 +23,7 @@ const fake = vi.hoisted(() => ({
       addIdentity: vi.fn(),
       removeIdentity: vi.fn(),
     },
+    oauth: { identityApps: vi.fn(), startIdentityLink: vi.fn() },
   },
 }));
 vi.mock("@/lib/orpc", () => ({
@@ -36,6 +40,8 @@ afterEach(cleanup);
 
 beforeEach(() => {
   for (const mock of Object.values(fake.client.integrations)) mock.mockReset();
+  for (const mock of Object.values(fake.client.oauth)) mock.mockReset();
+  fake.client.oauth.identityApps.mockResolvedValue({});
   fake.client.integrations.recentAccounts.mockResolvedValue({
     accounts: [{ id: "123", handle: "ann", label: "Ann" }],
     windowDays: 30,
@@ -43,26 +49,139 @@ beforeEach(() => {
   });
   fake.client.integrations.addIdentity.mockResolvedValue({});
 });
-function show() {
+function show(
+  props: Partial<Parameters<typeof PeopleList>[0]> = {},
+): QueryClient {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   render(
     <QueryClientProvider client={queryClient}>
       <ComponentTestingProvider>
-        <PeopleList integrations={[integration]} identities={[]} />
+        <PeopleList integrations={[integration]} identities={[]} {...props} />
       </ComponentTestingProvider>
     </QueryClientProvider>,
   );
   return queryClient;
 }
 
+const identity = (
+  fields: Partial<ExternalIdentityDto>,
+): ExternalIdentityDto => ({
+  kind: "github",
+  externalUserId: "1",
+  handle: null,
+  source: "manual",
+  email: null,
+  user: { id: "u1", name: "Ann Lee" },
+  ...fields,
+});
+
+it("shows how each account was linked", () => {
+  show({
+    identities: [
+      identity({ externalUserId: "1", handle: "ann", source: "signin" }),
+      identity({
+        externalUserId: "2",
+        source: "email",
+        email: "bob@example.test",
+        user: { id: "u2", name: "Bob Ortiz" },
+      }),
+      identity({ externalUserId: "3", user: { id: "u3", name: "Cara Ng" } }),
+    ],
+  });
+  expect(screen.getByText("Ann Lee, signed in")).toBeVisible();
+  expect(screen.getByText("bob@example.test")).toBeVisible();
+  expect(screen.getByText("Bob Ortiz, matched by email")).toBeVisible();
+  expect(screen.getByText("Cara Ng, linked by ID")).toBeVisible();
+  expect(screen.getByTitle("3")).toHaveTextContent("3");
+});
+
+it("links an account by signing in when the kind has a sign-in app", async () => {
+  const user = userEvent.setup();
+  fake.client.oauth.identityApps.mockResolvedValue({
+    github: "00000000-0000-4000-8000-000000000009",
+  });
+  fake.client.oauth.startIdentityLink.mockReturnValue(new Promise(() => {}));
+  show();
+  await user.click(
+    await screen.findByRole("button", { name: "Link with GitHub" }),
+  );
+  await waitFor(() => {
+    expect(fake.client.oauth.startIdentityLink.mock.calls[0]?.[0]).toEqual({
+      kind: "github",
+    });
+  });
+});
+
+it("shows why a sign-in did not link the account", async () => {
+  fake.client.oauth.identityApps.mockResolvedValue({
+    github: "00000000-0000-4000-8000-000000000009",
+  });
+  show({
+    identityLink: {
+      kind: "github",
+      error: "octo-ann is already linked to Bob Ortiz. Nothing changed.",
+    },
+  });
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "octo-ann is already linked to Bob Ortiz. Nothing changed.",
+  );
+});
+
+it("confirms a finished sign-in", async () => {
+  fake.client.oauth.identityApps.mockResolvedValue({
+    github: "00000000-0000-4000-8000-000000000009",
+  });
+  show({ identityLink: { kind: "github" } });
+  expect(
+    await screen.findByText("Your GitHub account is linked."),
+  ).toBeVisible();
+  fake.client.oauth.startIdentityLink.mockReturnValue(new Promise(() => {}));
+  await userEvent
+    .setup()
+    .click(screen.getByRole("button", { name: "Link with GitHub" }));
+  expect(screen.queryByText("Your GitHub account is linked.")).toBeNull();
+});
+
+it("offers a retry when the sign-in options fail and still shows a link error", async () => {
+  const user = userEvent.setup();
+  fake.client.oauth.identityApps.mockRejectedValueOnce(new Error("down"));
+  show({
+    identityLink: {
+      kind: "github",
+      error: "octo-ann is already linked to Bob Ortiz. Nothing changed.",
+    },
+  });
+  expect(
+    await screen.findByText("Sign-in options could not load."),
+  ).toBeVisible();
+  expect(
+    screen.getByText(
+      "octo-ann is already linked to Bob Ortiz. Nothing changed.",
+    ),
+  ).toBeVisible();
+  fake.client.oauth.identityApps.mockResolvedValue({
+    github: "00000000-0000-4000-8000-000000000009",
+  });
+  await user.click(screen.getByRole("button", { name: "Retry" }));
+  expect(
+    await screen.findByRole("button", { name: "Link with GitHub" }),
+  ).toBeVisible();
+});
+
+it("offers no sign-in without a sign-in app", async () => {
+  show();
+  await waitFor(() => {
+    expect(fake.client.oauth.identityApps).toHaveBeenCalled();
+  });
+  expect(screen.queryByRole("button", { name: /Link with/ })).toBeNull();
+});
+
 it("links a recent sender without asking for an account ID", async () => {
   const user = userEvent.setup();
   show();
-  await user.click(
-    screen.getByRole("button", { name: "Link a GitHub account" }),
-  );
+  await user.click(screen.getByRole("button", { name: "Link by account ID" }));
   await waitFor(() => {
     expect(fake.client.integrations.recentAccounts).toHaveBeenCalled();
   });
@@ -88,9 +207,7 @@ it("keeps manual linking available when recent accounts fail to load", async () 
     new Error("offline"),
   );
   show();
-  await user.click(
-    screen.getByRole("button", { name: "Link a GitHub account" }),
-  );
+  await user.click(screen.getByRole("button", { name: "Link by account ID" }));
   expect(await screen.findByRole("button", { name: "Retry" })).toBeVisible();
   await user.click(screen.getByRole("button", { name: "Enter account ID" }));
   await user.type(screen.getByLabelText("Account ID"), "456");
@@ -114,16 +231,14 @@ it("does not suggest accounts from OAuth integrations", () => {
       </ComponentTestingProvider>
     </QueryClientProvider>,
   );
-  expect(screen.queryByRole("button", { name: /Link a/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /Link by/ })).toBeNull();
   expect(fake.client.integrations.recentAccounts).not.toHaveBeenCalled();
 });
 
 it("retains cached account choices and a focused manual draft after a refresh failure", async () => {
   const user = userEvent.setup();
   const queryClient = show();
-  await user.click(
-    screen.getByRole("button", { name: "Link a GitHub account" }),
-  );
+  await user.click(screen.getByRole("button", { name: "Link by account ID" }));
   await chooseOption(
     user,
     screen.getByRole("combobox", { name: "Recent accounts" }),
