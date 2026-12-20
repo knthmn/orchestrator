@@ -8,6 +8,8 @@ import { scopeEventTable } from "@/server/database/scopeEvent.schema";
 import { newAgentProcess } from "@/server/testAgents";
 import { useTestDependencies } from "@/server/testUtils";
 
+const kent = { kind: "person", id: "user-1", name: "Kent" } as const;
+
 const person = { kind: "person" as const, id: "user-1", name: "Ann" };
 
 describe("ScopeService", () => {
@@ -141,14 +143,17 @@ describe("ScopeService", () => {
     await newScope("Team B");
 
     const renamed = (
-      await scopes().update(team.id, { name: "Platform" })
+      await scopes().update(team.id, { name: "Platform" }, kent)
     )._unsafeUnwrap();
     expect(renamed).toMatchObject({ name: "Platform", slug: "team-a" });
     expect(
-      (await scopes().update(team.id, { name: "team b" }))._unsafeUnwrapErr(),
+      (
+        await scopes().update(team.id, { name: "team b" }, kent)
+      )._unsafeUnwrapErr(),
     ).toEqual({ type: "NAME_TAKEN" });
     expect(
-      (await scopes().update(root.id, { name: "Acme" }))._unsafeUnwrap().name,
+      (await scopes().update(root.id, { name: "Acme" }, kent))._unsafeUnwrap()
+        .name,
     ).toBe("Acme");
   });
 
@@ -169,7 +174,7 @@ describe("ScopeService", () => {
     ]);
     const team = await newScope("Picked");
     const changed = (
-      await scopes().update(team.id, { color: "teal" })
+      await scopes().update(team.id, { color: "teal" }, kent)
     )._unsafeUnwrap();
     expect(changed).toMatchObject({ name: "Picked", color: "teal" });
   });
@@ -209,7 +214,6 @@ describe("ScopeService", () => {
     const github = (
       await secrets.create({ key: "github", description: "" })
     )._unsafeUnwrap();
-    const kent = { kind: "person", id: "user-1", name: "Kent" } as const;
     (
       await secrets.grant(
         github.id,

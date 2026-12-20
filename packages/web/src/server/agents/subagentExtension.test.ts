@@ -531,6 +531,10 @@ describe("subagent tool", () => {
       "delete_secret",
       "delete_secret_value",
       "set_secret_description",
+      "update_scope",
+      "delete_scope",
+      "get_organization_instructions",
+      "set_organization_instructions",
     ]) {
       expect(offered).not.toContain(tool);
     }

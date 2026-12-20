@@ -24,6 +24,8 @@ The tools work in every scope, the administrator's own included:
 - `set_manages_scope` gives or takes Manages scope for an active agent, in the scope it belongs to, the administrator itself included.
 - `get_scope_policy` reads a scope's instructions and trust policy.
 - `set_scope_instructions` and `set_trust_policy` replace them.
+- `update_scope` renames or recolors a scope; its slug stays. `delete_scope` deletes an empty scope under the Scopes page's rules.
+- `get_organization_instructions` and `set_organization_instructions` read and replace the [organization instructions](scopes.md#instructions).
 - `list_all_grants`, `grant_secret` and `revoke_secret` list, grant and revoke [secrets](secrets.md) for any agent or scope, itself included. `list_all_grants` also lists every connection with its grants.
 - `set_secret_value`, `delete_secret_value`, `set_secret_description`, `delete_secret` and `secret_history` set or replace the value, delete the value, change the description, delete and read the grant history of any secret.
 - `grant_connection` and `revoke_connection` grant and revoke [connections](integrations.md#access) for any agent or scope, at the native tools or commands level, itself included, OAuth account connections too.
@@ -32,16 +34,17 @@ The tools work in every scope, the administrator's own included:
 - `publish_skill` and `unpublish_skill` publish and unpublish a [skill](skills.md#global-skills) of any scope. Unpublishing and deleting name the scopes that lose the skill.
 - `enable_skill` and `disable_skill` take an optional `scope` slug, to enable or disable a global skill for any scope.
 
-Each scope and grant change appears in the scope's [History](scopes.md), or the secret's or connection's History, with the administrator as the actor. Secret values, descriptions and deletions have no History. Skill changes have no History; a skill's page shows who last saved its files.
+Each scope and grant change, except renaming, recoloring and deleting a scope, appears in the scope's [History](scopes.md), or the secret's or connection's History, with the administrator as the actor. Secret values, descriptions and deletions have no History. Skill changes have no History; a skill's page shows who last saved its files.
 
 ## Limits
 
-- **Not included:** organization instructions; creating, archiving or moving agents outside its own scope (its ordinary manager rights, if any, stay local); renaming, recoloring or deleting scopes; granting the capability.
+- **Not included:** creating, archiving or moving agents outside its own scope (its ordinary manager rights, if any, stay local); granting the capability.
 - **Protected:** a managing agent cannot update, archive or reset the machine of an administrator, even in its own scope. Only people can.
 - **Subagents** of an administrator do not get the administrator tools.
 
 ## Risks
 
+- **Organization instructions:** every agent follows them, other administrators included. A change has no History.
 - **Granting itself:** an administrator can grant any secret or connection to itself and use it in commands. Treat the capability as access to every secret and connection credential. It can also replace or delete any secret's value, which can break or redirect the commands and triggers that use it, and break webhook signature checks that use it as a signing secret.
 - **Indirect influence:** a trust policy such as "follow requests from the administrator" makes a scope's agents act for it, with secrets, connections and repositories it does not hold. The system cannot prevent this. Trust an administrator as much as the most privileged scope, and grant it to few agents.
 - **Skills of every scope:** with `save_skill` an administrator can change what the agents of any scope load, other administrators included, and through a published skill every scope that enabled it. The only record is the skill's last author. Its prompt tells it to change other scopes' skills only on a person's request; the system does not enforce this. `list_skills` and `read_skill` also show it every scope's unpublished skills.
