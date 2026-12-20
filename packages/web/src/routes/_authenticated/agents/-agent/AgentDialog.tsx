@@ -146,11 +146,23 @@ export function AgentDialog({
     save.isError &&
     isDefinedError(save.error) &&
     save.error.code === "NAME_TAKEN";
+  const taken =
+    nameTaken && isDefinedError(save.error) && save.error.code === "NAME_TAKEN"
+      ? save.error.data
+      : undefined;
+  const takenScope =
+    taken === undefined
+      ? undefined
+      : (scopes.data?.scopes.find((item) => item.slug === taken.scope)?.name ??
+        taken.scope);
+  const takenName = taken?.name;
   const nameError =
     errors.name ??
-    (nameTaken
-      ? t`Another agent already has this name. Choose another name.`
-      : undefined);
+    (takenScope === undefined
+      ? nameTaken
+        ? t`Another agent in this scope already has this name. Choose another name.`
+        : undefined
+      : t`${takenScope} already has an agent named ${takenName}.`);
   const poolMissing =
     save.isError &&
     isDefinedError(save.error) &&

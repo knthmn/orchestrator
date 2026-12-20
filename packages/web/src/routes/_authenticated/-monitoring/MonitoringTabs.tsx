@@ -31,7 +31,7 @@ export type RangeSearch = {
   to?: number | undefined;
 };
 export type AgentsSearch = RangeSearch & {
-  group?: MonitoringGroup | undefined;
+  group?: Exclude<MonitoringGroup, "agent"> | undefined;
   scope?: string[] | undefined;
   agent?: string[] | undefined;
   tag?: string[] | undefined;
@@ -288,7 +288,7 @@ export function AgentsTab({
             change({ ...search, agent: ids.length ? ids : undefined });
           }}
         />
-        <SearchableSelect<MonitoringGroup>
+        <SearchableSelect<Exclude<MonitoringGroup, "agent">>
           search={false}
           required
           label={t`Group by`}

@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 
 import { routeCrumbs } from "@/components/page/Breadcrumbs";
-import { orpc } from "@/lib/orpc";
+import { client, orpc } from "@/lib/orpc";
 
 import { AgentPage } from "./-agent/AgentPage";
 import { AgentPageSearch } from "./-agent/agentPageSearch";
@@ -12,13 +12,37 @@ import { AgentPageStatus } from "./-agent/AgentPageStatus";
 export const Route = createFileRoute("/_authenticated/agents/$agentId")({
   staticData: {
     crumbs: routeCrumbs({
-      query: ({ params }) =>
-        orpc.agents.get.queryOptions({
-          input: { agentId: params["agentId"] ?? "" },
-        }),
-      crumbs: ({ i18n, data }) => [
-        { label: data?.name, fallback: i18n._(msg`Agent`) },
-      ],
+      query: ({ params }) => {
+        const input = { agentId: params["agentId"] ?? "" };
+        return {
+          queryKey: [...orpc.agents.get.queryKey({ input }), "label"],
+          queryFn: async () => {
+            const [agent, scopes] = await Promise.all([
+              client.agents.get(input),
+              client.scopes.list().catch(() => undefined),
+            ]);
+            const scope = scopes?.scopes.find(
+              (item) => item.id === agent.scopeId,
+            );
+            return { name: agent.name, scopeName: scope?.name };
+          },
+        };
+      },
+      crumbs: ({ i18n, data }) => {
+        const name = data?.name;
+        const scopeName = data?.scopeName;
+        return [
+          {
+            label:
+              name === undefined
+                ? undefined
+                : scopeName === undefined
+                  ? name
+                  : i18n._(msg`${name} in ${scopeName}`),
+            fallback: i18n._(msg`Agent`),
+          },
+        ];
+      },
     }),
   },
   component: AgentRoute,

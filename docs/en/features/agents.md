@@ -40,27 +40,25 @@ The Subagents panel shows each helper's model input and output tokens and its sh
 
 The app opens on Agents. The table refreshes every 5 seconds and shows 25 agents per page.
 
-| Column     | Shows                                                                                       |
-| ---------- | ------------------------------------------------------------------------------------------- |
-| Agent      | Linked name, role, avatar and the start of the attention reason                             |
-| Scope      | Linked scope and a Manager marker where applicable                                          |
-| State      | Needs attention, Working, Failed, Idle or Archived, and the machine state                   |
-| Tags       | Current agent tags                                                                          |
-| Created by | Linked creator, when known                                                                  |
-| Pool       | The agent's model pool                                                                      |
-| Last run   | The latest run's start while working, otherwise its end, or Never; hover for the exact time |
-| Memory     | Used and total memory while the machine is on                                               |
-| CPU        | CPU use while the machine is on                                                             |
+| Column   | Shows                                                                                                                     |
+| -------- | ------------------------------------------------------------------------------------------------------------------------- |
+| Agent    | Linked name, avatar, scope and role; the start of the attention reason instead of the role when the agent needs attention |
+| State    | Working, Failed, Attention, Idle or Archived; an attention icon follows Working or Failed                                 |
+| Last run | The latest run's start while working, otherwise its end, or Never; hover for the exact time                               |
+| Pool     | The agent's model pool                                                                                                    |
+| CPU      | Off or Starting, or a one-hour spark line and current CPU use while the machine is on                                     |
+| Memory   | A one-hour spark line against total memory and current use while the machine is on                                        |
 
 - **Order:** last run, newest first by default, with Never last. Every column sorts. Live values update in place without moving rows or changing filter membership. Re-sort applies the latest order and membership, keeping the current page, or the last available page if the result shrinks. Changing a filter, sort or page also refreshes the order.
 - **Filters:** search matches name, role and tags. Kind, Tag and Created by accept multiple values. Scope accepts several scopes. State accepts several values, with counts; Needs attention can overlap Working or Failed. Last run accepts a preset, custom date/time range or Never ran. Show chooses Active (the default), Archived or All.
-- **Attention:** a Needs attention quick filter appears when agents need help, without a reload. Click it again to clear the state filter; the button stays while its count is nonzero.
+- **Attention:** the page header shows how many agents need attention, without a reload. Clicking it filters to those agents; clicking again clears the state filter. It is hidden when no agent needs attention. The old /inbox address opens this filter.
 - **Links:** names open their records. Search, filters, sort and page stay in the URL. Create agent defaults to the selected scope when exactly one is selected.
-- **Mobile:** the table keeps the agent and state columns; other facts are on the agent's page.
+- **Mobile:** the table keeps the agent and state columns; other facts are on the agent's page. Medium screens hide Pool and Memory; small screens also hide Last run and CPU.
 
 ## Chat
 
-- **Header:** avatar, name, address and state, followed by the role. Facts show the linked scope, the manager marker, model pool, machine state and memory, and relative last-run time. On narrow or short screens, Details opens the full role and facts in a side panel. Edit, reset, archive and revive remain in the actions menu.
+- **Header:** avatar and name, then one line with the state and last run, the linked scope, the Manager or Administrator marker and the role. The actions menu holds the transcript view, edit, reset, archive and revive.
+- **Details:** the side panel opens on Details: the machine state with one-hour CPU and memory spark lines and a link to Monitoring, the model pool and model, token usage, then kind, tags, creator and the copyable address. Subagents is the second tab. On narrow screens the panel opens as a sheet.
 - **Sender metadata:** the sender's display name and relative time stay compact. Focus or hover reveals the full name and exact time.
 - **Composer:** click its background to focus the message field. Attach, send, queue and Stop keep their own actions.
 
@@ -87,8 +85,8 @@ The app opens on Agents. The table refreshes every 5 seconds and shows 25 agents
 | All    | Adds narration, thinking and tool calls                                                                |
 
 - **Classification:** each entry gets its level from its own type, never from the run it belongs to, so a transcript shows the same rows however its messages arrived. Text from a step that an error or Stop cut off counts as narration.
-- **Switch:** People, Team and All sit in the conversation toolbar. A choice applies to that desk in that browser and survives a reload. The reset icon returns to the agent's default. View changes affect the display, not the session.
-- **Default:** the agent's default view, set in its settings, applies until a person picks another level.
+- **Switch:** People, Team and All sit under Transcript view in the agent's actions menu, with a pin on the default. A choice applies to that desk in that browser and survives a reload. View changes affect the display, not the session.
+- **Default:** the agent's default view, set in its settings, applies until a person picks another level. "Make … the default" in the same menu saves the shown level as the default.
 - **Folding:** entries the level hides fold into one row between visible entries, with the senders of the hidden messages, the number of tool calls and the time range. Opening the row shows its entries as All does. While the agent works, the last row shows the tool that runs.
 - **Place on screen:** opening a row or changing the level keeps the row in view.
 - **Subagent transcripts:** have the same switch, with All as their default. A choice applies to all subagents of that agent, and "Reset view" removes it.
@@ -99,11 +97,10 @@ The app opens on Agents. The table refreshes every 5 seconds and shows 25 agents
 - **One status:** an agent has at most one. A new call replaces the reason and keeps the time it was first set. An agent blocked on several things names them all in the reason.
 - **Clearing:** the agent clears it with `clear_attention` once it can continue. A person's reply reaches the agent like any desk message and does not clear it. Archiving clears it. People cannot clear it.
 - **Where else blocks go:** work from a Notion task, a GitHub issue or pull request, or another agent raises its blocks there. Subagents do not have the tools.
-- **Desk:** Needs attention appears before secondary facts, with relative time and the exact time on hover. Long reasons show a two-line preview; Show full reason expands it without hiding the conversation controls.
-- **Badge:** Agents and Inbox in the sidebar show how many agents need attention, not counting archived agents. The inbox's scope filter does not change it.
-- **Agent table:** the [agent table](#agent-table) shows the start of the reason and offers a Needs attention filter.
-- **Inbox:** the Inbox page groups agents by scope, with the oldest request first within each group and the oldest waiting group first. Each row shows the reason, relative time, last visible agent answer and last person to reply. Long reasons and last messages have expandable previews. Its reply box sends an ordinary desk message without clearing the attention status. Agent and scope names link to their pages. The scope filter accepts several scopes.
-- **Refresh:** the badge and the inbox refresh every 5 seconds.
+- **Desk:** Needs attention appears above the message box, with relative time and the exact time on hover. Long reasons show a two-line preview; Show full reason expands it. A reply in the message box reaches the agent like any desk message.
+- **Badge:** Agents in the sidebar shows how many agents need attention, not counting archived agents.
+- **Agent table:** the [agent table](#agent-table) shows the count, the start of each reason and a filter for agents that need attention.
+- **Refresh:** the badge and the table refresh every 5 seconds.
 
 ## Managing agents
 

@@ -4,7 +4,7 @@ import { ChevronDownIcon } from "lucide-react";
 import { useId, useState } from "react";
 
 import { useAgentAttention } from "@/components/agent-attention/useAttention";
-import { ErrorState, SkeletonRows } from "@/components/page/ListStates";
+import { ErrorState } from "@/components/page/ListStates";
 import { StateIndicator } from "@/components/page/StateIndicator";
 import { Button } from "@/components/ui/button";
 import { RelativeTime } from "@/components/ui/relative-time";
@@ -17,18 +17,17 @@ import type { AttentionDto } from "@/definitions/attention.defn";
 
 import { ChatMarkdown } from "./ChatMarkdown";
 
-export function AttentionBanner({ agentId }: { agentId: string }) {
+export function AttentionBanner({
+  agentId,
+  className,
+}: {
+  agentId: string;
+  className?: string;
+}) {
   const { t } = useLingui();
   const query = useAgentAttention(agentId);
   const attention = query.data;
-  if (query.isPending)
-    return (
-      <SkeletonRows
-        rows={1}
-        variant="prose"
-        label={t`Loading attention status`}
-      />
-    );
+  if (query.isPending) return null;
   const error = query.isError ? (
     <ErrorState
       message={t`The attention status could not be loaded.`}
@@ -39,9 +38,10 @@ export function AttentionBanner({ agentId }: { agentId: string }) {
       }}
     />
   ) : null;
-  if (attention === undefined || attention === null) return error;
+  if (attention === undefined || attention === null)
+    return error === null ? null : <div className={className}>{error}</div>;
   return (
-    <div className="space-y-2">
+    <div data-slot="attention-notice" className={cn("space-y-2", className)}>
       <AttentionNotice attention={attention} />
       {error}
     </div>

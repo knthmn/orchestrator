@@ -22,12 +22,22 @@ export async function signIn(page: Page, slug: string, redirectUrl: string) {
   await page.getByRole("button", { name: /verify and sign in/i }).click();
 }
 
+export function agentLink(name: string) {
+  return new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} in `);
+}
+
 export async function openAgent(page: Page, name: string) {
   await page
     .getByRole("table", { name: "Agents" })
-    .getByRole("link", { name, exact: true })
+    .getByRole("link", { name: agentLink(name) })
     .click();
   await expect(page.getByRole("heading", { name })).toBeVisible();
+}
+
+export async function chooseView(page: Page, level: "People" | "Team" | "All") {
+  await page.getByRole("button", { name: "Agent actions" }).click();
+  await page.getByRole("menuitemradio", { name: level }).click();
+  await page.keyboard.press("Escape");
 }
 
 export async function useEndpointAsPool(browser: Browser, baseUrl: string) {

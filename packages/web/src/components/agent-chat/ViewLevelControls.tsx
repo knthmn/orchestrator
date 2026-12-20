@@ -3,7 +3,6 @@ import {
   ChevronDownIcon,
   ChevronRightIcon,
   LoaderCircleIcon,
-  PinIcon,
   RotateCcwIcon,
 } from "lucide-react";
 import { type ReactNode, useId } from "react";
@@ -95,67 +94,6 @@ export function ResetViewButton({
             }}
           >
             <RotateCcwIcon aria-hidden />
-          </Button>
-        }
-      />
-      <TooltipContent>{label}</TooltipContent>
-    </Tooltip>
-  );
-}
-
-export function DefaultViewPin({
-  level,
-  defaultLevel,
-  isPending,
-  onMakeDefault,
-}: {
-  level: ViewLevel;
-  defaultLevel: ViewLevel;
-  isPending: boolean;
-  onMakeDefault: () => Promise<boolean>;
-}) {
-  const { t } = useLingui();
-  const levelName = useViewLevelLabels();
-  const name = levelName(level);
-  if (level === defaultLevel) {
-    const label = t`${name} is the default view`;
-    return (
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <span
-              role="img"
-              aria-label={label}
-              className="inline-flex size-8 items-center justify-center text-foreground"
-            >
-              <PinIcon aria-hidden className="size-4 fill-current" />
-            </span>
-          }
-        />
-        <TooltipContent>{label}</TooltipContent>
-      </Tooltip>
-    );
-  }
-  const label = t`Make ${name} the default view`;
-  return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            className="text-muted-foreground pointer-coarse:size-11"
-            aria-label={label}
-            isPending={isPending}
-            onClick={(event) => {
-              const button = event.currentTarget;
-              const container = button.closest("[data-view-switch]");
-              void onMakeDefault().then((saved) => {
-                if (saved) focusCheckedIn(container);
-              });
-            }}
-          >
-            <PinIcon aria-hidden />
           </Button>
         }
       />

@@ -1,18 +1,20 @@
 import { Trans, useLingui } from "@lingui/react/macro";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
 import { cn } from "cn";
 import {
   ArchiveIcon,
   ArchiveRestoreIcon,
   PencilIcon,
+  PinIcon,
   RotateCcwIcon,
   WorkflowIcon,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
-import { AgentChat } from "@/components/agent-chat/AgentChat";
-import { AttentionBanner } from "@/components/agent-chat/AttentionBanner";
+import {
+  AgentChat,
+  type AgentChatHandle,
+} from "@/components/agent-chat/AgentChat";
 import { latestModel } from "@/components/agent-chat/chatState";
 import {
   SubagentList,
@@ -20,17 +22,15 @@ import {
   SubagentUnavailable,
   useSubagents,
 } from "@/components/agent-chat/Subagents";
-import { SubagentUsageSummary } from "@/components/agent-chat/SubagentUsage";
+import { useViewLevel } from "@/components/agent-chat/useViewLevel";
 import { AgentAvatar } from "@/components/agent/AgentAvatar";
 import { useAgentKindLabels } from "@/components/agent/agentKindLabels";
 import { ActionsMenu } from "@/components/page/ActionsMenu";
-import { Fact, Facts } from "@/components/page/Facts";
 import {
   EmptyState,
   ErrorState,
   SkeletonRows,
 } from "@/components/page/ListStates";
-import { PageHeader } from "@/components/page/Page";
 import { StateIndicator } from "@/components/page/StateIndicator";
 import { ScopeLink } from "@/components/scope/ScopeLink";
 import {
@@ -44,7 +44,11 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import {
+  DropdownMenuGroup,
   DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuSeparator,
 } from "@/components/ui/dropdown-menu";
 import { formatExactTime, RelativeTime } from "@/components/ui/relative-time";
@@ -61,14 +65,15 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
-import type { AgentDto } from "@/definitions/agent.defn";
+import { type AgentDto, ViewLevel } from "@/definitions/agent.defn";
 import { useDeskChat } from "@/hooks/useDeskChat";
 import { usePoolNames } from "@/hooks/usePoolNames";
+import { useViewLevelLabels } from "@/hooks/useViewLevelLabels";
 import { authClient } from "@/lib/authClient";
 import { orpc } from "@/lib/orpc";
 
+import { AgentDetails } from "./AgentDetails";
 import { AgentDialog } from "./AgentDialog";
-import { AgentMetric } from "./AgentMetric";
 import { ResetMachineDialog } from "./ResetMachineDialog";
 import { type PanelTab, SidePanel } from "./SidePanel";
 
@@ -110,11 +115,6 @@ export function AgentPage({
     lastRunEndedAt === undefined
       ? undefined
       : formatExactTime(i18n.locale, lastRunEndedAt);
-  const memory =
-    machine?.memoryUsedBytes === undefined ||
-    machine.memoryTotalBytes === undefined
-      ? undefined
-      : `${new Intl.NumberFormat(i18n.locale, { maximumFractionDigits: 1 }).format(machine.memoryUsedBytes / 1024 ** 3)} / ${new Intl.NumberFormat(i18n.locale, { maximumFractionDigits: 1 }).format(machine.memoryTotalBytes / 1024 ** 3)} GiB`;
   const chat = useDeskChat(agent.id, authState?.user.id ?? "");
   const model = latestModel(chat.state);
   const updateView = useMutation(
@@ -128,8 +128,13 @@ export function AgentPage({
       },
     }),
   );
-  const [viewSlot, setViewSlot] = useState<HTMLDivElement | null>(null);
-  const [panelTab, setPanelTab] = useState<PanelTab>("subagents");
+  const chatHandle = useRef<AgentChatHandle>(null);
+  const view = useViewLevel(agent.id, agent.viewLevel);
+  const viewLevelName = useViewLevelLabels();
+  const shownViewName = viewLevelName(view.level);
+  const [panelTab, setPanelTab] = useState<PanelTab>(
+    subagent === undefined ? "details" : "subagents",
+  );
 
   const heading = useRef<HTMLHeadingElement>(null);
   const [changed, setChanged] = useState<{
@@ -203,23 +208,6 @@ export function AgentPage({
     subagentsQuery.isError && subagentsQuery.data === undefined;
   const subagentList = (onNavigate?: () => void) => (
     <>
-      <div className="px-3 pb-2">
-        {usageQuery.isPending ? (
-          <SkeletonRows rows={1} label={t`Loading token usage`} />
-        ) : usageQuery.data !== undefined ? (
-          <SubagentUsageSummary usage={usageQuery.data} />
-        ) : null}
-        {usageQuery.isError ? (
-          <ErrorState
-            message={t`Token usage could not be loaded.`}
-            variant="inline"
-            isRetrying={usageQuery.isFetching}
-            onRetry={() => {
-              void usageQuery.refetch();
-            }}
-          />
-        ) : null}
-      </div>
       {subagentsQuery.isPending ? (
         <SkeletonRows rows={3} variant="prose" label={t`Loading subagents`} />
       ) : listFailed ? null : subagents.length === 0 ? (
@@ -312,79 +300,34 @@ export function AgentPage({
       )}
     </StateIndicator>
   );
-  const machineLabel =
-    machine === undefined
-      ? t`Machine unavailable`
-      : machine.state === "on"
-        ? t`Machine on`
-        : machine.state === "starting"
-          ? t`Machine starting`
-          : t`Machine off`;
-  const modelName = model?.model;
   const details = (
     <>
       {scopes.isPending || activityQuery.isPending || pools.isPending ? (
-        <SkeletonRows rows={1} label={t`Loading agent details`} />
+        <SkeletonRows rows={3} label={t`Loading agent details`} />
       ) : (
-        <Facts className="grid-cols-1 gap-y-3">
-          <Fact label={t`Kind`}>{kindLabels[agent.kind].label}</Fact>
-          <Fact label={t`Tags`}>
-            {agent.tags.length === 0
-              ? t`None`
-              : new Intl.ListFormat(i18n.locale, {
-                  style: "short",
-                  type: "unit",
-                }).format(agent.tags)}
-          </Fact>
-          <Fact label={t`Created by`}>
-            {agent.createdByAgentId === null ? (
-              t`None`
-            ) : (
-              <Link
-                to="/agents/$agentId"
-                params={{ agentId: agent.createdByAgentId }}
-                className="underline underline-offset-4"
-              >
-                {creator?.name ?? agent.createdByAgentId}
-              </Link>
-            )}
-          </Fact>
-          <Fact label={t`Created`}>
-            <RelativeTime date={agent.createdAt} />
-          </Fact>
-          <Fact label={t`Model`}>
-            {pool === undefined ? t`Unavailable` : t`Pool ${pool}`}
-            {model === undefined ? null : (
-              <span className="block font-mono text-xs break-all text-muted-foreground">
-                {model.provider}/{model.model}
-              </span>
-            )}
-          </Fact>
-          <Fact label={t`Machine`}>
-            {machineLabel}
-            {memory === undefined ? null : (
-              <span className="block text-xs text-muted-foreground tabular-nums">
-                {t`Memory ${memory}`}
-              </span>
-            )}
-          </Fact>
-          <Fact label={t`Usage`}>
-            <span className="flex flex-col items-start gap-1">
-              <AgentMetric agentId={agent.id} metric="machine_cpu_percent" />
-              <AgentMetric agentId={agent.id} metric="machine_memory_bytes" />
-            </span>
-          </Fact>
-          <Fact label={t`Tokens`}>
-            {usageQuery.data === undefined ? (
-              t`Unavailable`
-            ) : (
-              <SubagentUsageSummary usage={usageQuery.data} />
-            )}
-          </Fact>
-          <Fact label={t`Address`}>
-            <span className="font-mono text-xs">#{agent.address}</span>
-          </Fact>
-        </Facts>
+        <AgentDetails
+          agent={agent}
+          machine={machine}
+          kindLabel={kindLabels[agent.kind].label}
+          pool={pool}
+          model={
+            model === undefined ? undefined : `${model.provider}/${model.model}`
+          }
+          usage={usageQuery.data}
+          usageStatus={
+            usageQuery.isError ? (
+              <ErrorState
+                message={t`Token usage could not be loaded.`}
+                variant="inline"
+                isRetrying={usageQuery.isFetching}
+                onRetry={() => {
+                  void usageQuery.refetch();
+                }}
+              />
+            ) : null
+          }
+          creatorName={creator?.name}
+        />
       )}
       {scopes.isError || activityQuery.isError || pools.isError ? (
         <ErrorState
@@ -416,175 +359,196 @@ export function AgentPage({
     <div className="@container/workspace flex h-[calc(100svh-3rem)] w-full min-w-0 flex-col">
       <section
         aria-label={t`Agent header`}
-        className="max-h-[45svh] shrink-0 overflow-y-auto outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+        className="shrink-0 border-b px-4 py-3 md:px-6"
       >
-        <div className="space-y-1.5 px-4 pt-3 pb-3 md:px-6">
-          <div className="flex min-h-8 items-center justify-between gap-3">
-            <div className="flex min-w-0 items-center gap-x-1.5 text-sm font-medium">
-              {scope === undefined ? null : <ScopeLink scope={scope} compact />}
-              {agent.managesScope ? (
-                <span className="shrink-0">
-                  <span aria-hidden="true" className="text-muted-foreground">
-                    ·{" "}
-                  </span>
-                  <Trans>Manager</Trans>
-                </span>
-              ) : null}
-              {agent.administrator ? (
-                <span className="shrink-0">
-                  <span aria-hidden="true" className="text-muted-foreground">
-                    ·{" "}
-                  </span>
-                  <Trans>Administrator</Trans>
-                </span>
-              ) : null}
-              <span className="ms-1.5 shrink-0">{status}</span>
-            </div>
-            <div className="flex shrink-0 items-center gap-2">
-              <Sheet open={sheetOpen} onOpenChange={setSheetOpen}>
-                <SheetTrigger
-                  render={
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="@min-[56rem]/workspace:hidden pointer-coarse:h-11"
-                      aria-label={
-                        !hasSubagentCount
-                          ? t`Subagents and details`
-                          : workingCount > 0
-                            ? t`Subagents: ${subagentCount}, ${workingCount} working`
-                            : t`Subagents: ${subagentCount}`
-                      }
-                    />
-                  }
-                >
-                  <WorkflowIcon aria-hidden />
-                  <span className="max-sm:sr-only">
-                    <Trans>Subagents</Trans>
-                  </span>
-                  <span className="min-w-2.5 tabular-nums">
-                    {hasSubagentCount ? subagentCount : null}
-                  </span>
-                  {workingCount > 0 ? (
-                    <span
-                      aria-hidden
-                      className="size-1.5 rounded-full bg-working motion-safe:animate-pulse"
-                    />
-                  ) : null}
-                </SheetTrigger>
-                <SheetContent className="w-full gap-0 sm:max-w-sm">
-                  <SheetHeader>
-                    <SheetTitle>
-                      <Trans>Subagents and details</Trans>
-                    </SheetTitle>
-                    <SheetDescription className="[overflow-wrap:anywhere]">
-                      {agent.name}
-                    </SheetDescription>
-                  </SheetHeader>
-                  {panel(() => {
-                    setSheetOpen(false);
-                  })}
-                </SheetContent>
-              </Sheet>
-              <ActionsMenu label={t`Agent actions`}>
-                {archived ? (
-                  <>
-                    <DropdownMenuItem
-                      onClick={() => {
-                        revive.mutate({ agentId: agent.id });
-                      }}
-                    >
-                      <ArchiveRestoreIcon aria-hidden />
-                      <Trans>Revive agent</Trans>
-                    </DropdownMenuItem>
-                    <DropdownMenuItem
-                      onClick={() => {
-                        setEditing(true);
-                      }}
-                    >
-                      <PencilIcon aria-hidden />
-                      <Trans>Edit agent</Trans>
-                    </DropdownMenuItem>
-                    <DropdownMenuItem
-                      onClick={() => {
-                        setResetting(true);
-                      }}
-                    >
-                      <RotateCcwIcon aria-hidden />
-                      <Trans>Reset machine</Trans>
-                    </DropdownMenuItem>
-                  </>
-                ) : (
-                  <>
-                    <DropdownMenuItem
-                      onClick={() => {
-                        setEditing(true);
-                      }}
-                    >
-                      <PencilIcon aria-hidden />
-                      <Trans>Edit agent</Trans>
-                    </DropdownMenuItem>
-                    <DropdownMenuItem
-                      onClick={() => {
-                        setResetting(true);
-                      }}
-                    >
-                      <RotateCcwIcon aria-hidden />
-                      <Trans>Reset machine</Trans>
-                    </DropdownMenuItem>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem
-                      variant="destructive"
-                      onClick={() => {
-                        archive.reset();
-                        setArchiving(true);
-                      }}
-                    >
-                      <ArchiveIcon aria-hidden />
-                      <Trans>Archive agent</Trans>
-                    </DropdownMenuItem>
-                  </>
-                )}
-              </ActionsMenu>
-            </div>
-          </div>
-          <PageHeader
-            title={
-              <span className="flex max-w-full min-w-0 items-center gap-3">
-                <AgentAvatar kind={agent.kind} color={scope?.color} size={40} />
-                <span
-                  className="line-clamp-2 min-w-0 [overflow-wrap:anywhere] [@media(max-height:44rem)]:line-clamp-1"
-                  title={agent.name}
-                >
-                  {agent.name}
-                </span>
-              </span>
-            }
-            headingProps={{
-              ref: heading,
-              tabIndex: -1,
-              className: "min-w-0 max-w-full",
-            }}
-          />
-          {agent.role === "" ? null : (
-            <div className="flex min-w-0 items-baseline gap-x-3 text-sm [@media(max-height:44rem)]:hidden">
-              <p
-                className="line-clamp-2 min-w-0 flex-1 text-pretty [overflow-wrap:anywhere] text-muted-foreground"
-                title={agent.role}
+        <div className="flex min-w-0 items-start justify-between gap-3">
+          <div className="flex min-w-0 items-start gap-3">
+            <AgentAvatar kind={agent.kind} color={scope?.color} size={40} />
+            <div className="min-w-0">
+              <h1
+                ref={heading}
+                tabIndex={-1}
+                title={agent.name}
+                className="line-clamp-2 min-w-0 text-title [overflow-wrap:anywhere] outline-none"
               >
-                {agent.role}
-              </p>
-              <span className="hidden shrink-0 font-mono text-xs text-muted-foreground @min-[48rem]/workspace:inline">
-                #{agent.address}
-              </span>
+                {agent.name}
+              </h1>
+              <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground">
+                <span className="shrink-0">{status}</span>
+                {scope === undefined ? null : (
+                  <span className="min-w-0 font-medium text-foreground">
+                    <ScopeLink scope={scope} compact />
+                  </span>
+                )}
+                {agent.managesScope ? (
+                  <span className="shrink-0">
+                    <Trans>Manager</Trans>
+                  </span>
+                ) : null}
+                {agent.administrator ? (
+                  <span className="shrink-0">
+                    <Trans>Administrator</Trans>
+                  </span>
+                ) : null}
+                {agent.role === "" ? null : (
+                  <span
+                    className="min-w-0 truncate max-sm:hidden"
+                    title={agent.role}
+                  >
+                    {agent.role}
+                  </span>
+                )}
+              </div>
             </div>
-          )}
-        </div>
-        {archived ? null : (
-          <div className="px-4 pb-3 empty:hidden md:px-6">
-            <AttentionBanner agentId={agent.id} />
           </div>
-        )}
+          <div className="flex shrink-0 items-center gap-2">
+            <Sheet open={sheetOpen} onOpenChange={setSheetOpen}>
+              <SheetTrigger
+                render={
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="@min-[56rem]/workspace:hidden pointer-coarse:h-11"
+                    aria-label={
+                      !hasSubagentCount
+                        ? t`Subagents and details`
+                        : workingCount > 0
+                          ? t`Subagents: ${subagentCount}, ${workingCount} working`
+                          : t`Subagents: ${subagentCount}`
+                    }
+                  />
+                }
+              >
+                <WorkflowIcon aria-hidden />
+                <span className="max-sm:sr-only">
+                  <Trans>Subagents</Trans>
+                </span>
+                <span className="min-w-2.5 tabular-nums">
+                  {hasSubagentCount ? subagentCount : null}
+                </span>
+                {workingCount > 0 ? (
+                  <span
+                    aria-hidden
+                    className="size-1.5 rounded-full bg-working motion-safe:animate-pulse"
+                  />
+                ) : null}
+              </SheetTrigger>
+              <SheetContent className="w-full gap-0 sm:max-w-sm">
+                <SheetHeader>
+                  <SheetTitle>
+                    <Trans>Subagents and details</Trans>
+                  </SheetTitle>
+                  <SheetDescription className="[overflow-wrap:anywhere]">
+                    {agent.name}
+                  </SheetDescription>
+                </SheetHeader>
+                {panel(() => {
+                  setSheetOpen(false);
+                })}
+              </SheetContent>
+            </Sheet>
+            <ActionsMenu label={t`Agent actions`}>
+              {subagent === undefined ? (
+                <>
+                  <DropdownMenuGroup>
+                    <DropdownMenuLabel>
+                      <Trans>Transcript view</Trans>
+                    </DropdownMenuLabel>
+                    <DropdownMenuRadioGroup
+                      value={view.level}
+                      onValueChange={(level: ViewLevel) => {
+                        chatHandle.current?.chooseView(level);
+                      }}
+                    >
+                      {ViewLevel.options.map((option) => (
+                        <DropdownMenuRadioItem key={option} value={option}>
+                          {viewLevelName(option)}
+                          {option === agent.viewLevel ? (
+                            <PinIcon
+                              role="img"
+                              aria-label={t`Default`}
+                              className="ms-auto size-3.5 fill-current text-muted-foreground"
+                            />
+                          ) : null}
+                        </DropdownMenuRadioItem>
+                      ))}
+                    </DropdownMenuRadioGroup>
+                    {archived || view.level === agent.viewLevel ? null : (
+                      <DropdownMenuItem
+                        disabled={updateView.isPending}
+                        onClick={() => {
+                          chatHandle.current?.makeDefaultView(view.level);
+                        }}
+                      >
+                        <PinIcon aria-hidden />
+                        {t`Make ${shownViewName} the default`}
+                      </DropdownMenuItem>
+                    )}
+                  </DropdownMenuGroup>
+                  <DropdownMenuSeparator />
+                </>
+              ) : null}
+              {archived ? (
+                <>
+                  <DropdownMenuItem
+                    onClick={() => {
+                      revive.mutate({ agentId: agent.id });
+                    }}
+                  >
+                    <ArchiveRestoreIcon aria-hidden />
+                    <Trans>Revive agent</Trans>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    onClick={() => {
+                      setEditing(true);
+                    }}
+                  >
+                    <PencilIcon aria-hidden />
+                    <Trans>Edit agent</Trans>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    onClick={() => {
+                      setResetting(true);
+                    }}
+                  >
+                    <RotateCcwIcon aria-hidden />
+                    <Trans>Reset machine</Trans>
+                  </DropdownMenuItem>
+                </>
+              ) : (
+                <>
+                  <DropdownMenuItem
+                    onClick={() => {
+                      setEditing(true);
+                    }}
+                  >
+                    <PencilIcon aria-hidden />
+                    <Trans>Edit agent</Trans>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    onClick={() => {
+                      setResetting(true);
+                    }}
+                  >
+                    <RotateCcwIcon aria-hidden />
+                    <Trans>Reset machine</Trans>
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    variant="destructive"
+                    onClick={() => {
+                      archive.reset();
+                      setArchiving(true);
+                    }}
+                  >
+                    <ArchiveIcon aria-hidden />
+                    <Trans>Archive agent</Trans>
+                  </DropdownMenuItem>
+                </>
+              )}
+            </ActionsMenu>
+          </div>
+        </div>
         <p role="status" className="sr-only">
           {changed?.state === "archived" ? (
             <Trans>Agent archived</Trans>
@@ -593,7 +557,7 @@ export function AgentPage({
           ) : null}
         </p>
         {revive.isError ? (
-          <div className="px-4 pb-4 md:px-6">
+          <div className="pt-3">
             <ErrorState
               message={t`The agent could not be revived.`}
               isRetrying={revive.isPending}
@@ -604,55 +568,6 @@ export function AgentPage({
           </div>
         ) : null}
       </section>
-      <div className="flex min-h-11 shrink-0 items-center justify-between gap-x-4 border-y px-4 py-1.5 md:px-6 pointer-coarse:py-0">
-        <div className="flex min-w-0 flex-1 items-center gap-x-4 overflow-hidden whitespace-nowrap">
-          <span className="inline-flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
-            <span
-              aria-hidden
-              className={cn(
-                "size-2 rounded-full",
-                machine?.state === "on"
-                  ? "bg-success"
-                  : machine?.state === "starting"
-                    ? "bg-working"
-                    : "border border-muted-foreground",
-              )}
-            />
-            {machineLabel}
-          </span>
-          {machine?.state === "on" ? (
-            <>
-              <AgentMetric
-                agentId={agent.id}
-                metric="machine_cpu_percent"
-                className="[&_[data-slot=chart]]:hidden @min-[64rem]/workspace:[&_[data-slot=chart]]:flex"
-              />
-              <AgentMetric
-                agentId={agent.id}
-                metric="machine_memory_bytes"
-                className="[&_[data-slot=chart]]:hidden @min-[64rem]/workspace:[&_[data-slot=chart]]:flex"
-              />
-            </>
-          ) : null}
-          {pool === undefined ? null : (
-            <span className="hidden min-w-0 items-baseline gap-1 text-xs text-muted-foreground @min-[32rem]/workspace:inline-flex">
-              <span>
-                <Trans>Pool</Trans>
-              </span>
-              <span className="text-foreground">{pool}</span>
-              {modelName === undefined ? null : (
-                <span className="hidden min-w-0 truncate font-mono @min-[48rem]/workspace:inline">
-                  {modelName}
-                </span>
-              )}
-            </span>
-          )}
-        </div>
-        <div
-          ref={setViewSlot}
-          className={cn("shrink-0", subagent !== undefined && "hidden")}
-        />
-      </div>
       <div className="flex min-h-0 min-w-0 flex-1">
         <div className="relative flex min-w-0 flex-1 flex-col">
           <div
@@ -671,7 +586,7 @@ export function AgentPage({
               archived={archived}
               reviveAction={reviveButton}
               defaultLevel={agent.viewLevel}
-              viewSwitchContainer={viewSlot}
+              ref={chatHandle}
               makingDefaultView={updateView.isPending}
               onMakeDefaultView={(level) =>
                 updateView.mutateAsync({ agentId: agent.id, viewLevel: level })

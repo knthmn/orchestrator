@@ -35,6 +35,9 @@ export function SidePanel({
         aria-label={t`Agent panel`}
         className="flex shrink-0 gap-4 border-b px-5"
       >
+        <Tabs.Tab value="details" className={tabClass}>
+          <Trans>Details</Trans>
+        </Tabs.Tab>
         <Tabs.Tab value="subagents" className={tabClass}>
           <Trans>Subagents</Trans>
           {subagentCount === undefined ? null : (
@@ -49,21 +52,18 @@ export function SidePanel({
             />
           ) : null}
         </Tabs.Tab>
-        <Tabs.Tab value="details" className={tabClass}>
-          <Trans>Details</Trans>
-        </Tabs.Tab>
       </Tabs.List>
-      <Tabs.Panel
-        value="subagents"
-        className="relative min-h-0 flex-1 overflow-y-auto px-2 pt-3 pb-4 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
-      >
-        {subagents}
-      </Tabs.Panel>
       <Tabs.Panel
         value="details"
         className="relative min-h-0 flex-1 overflow-y-auto px-5 pt-4 pb-4 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
       >
         {details}
+      </Tabs.Panel>
+      <Tabs.Panel
+        value="subagents"
+        className="relative min-h-0 flex-1 overflow-y-auto px-2 pt-3 pb-4 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+      >
+        {subagents}
       </Tabs.Panel>
     </Tabs.Root>
   );

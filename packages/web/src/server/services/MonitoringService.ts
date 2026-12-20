@@ -168,6 +168,9 @@ export class MonitoringService {
     const system = systemMetrics.has(input.metric);
     const byTag = !system && input.group === "tag";
     const byKind = !system && input.group === "kind";
+    const byAgent = !system && input.group === "agent";
+    if (byAgent && agentIds.length === 0)
+      return err({ type: "INVALID_METRIC_QUERY" });
     const tagFilter = system ? [] : (query.tags ?? []);
     const kindFilter = system ? [] : (query.kinds ?? []);
     const [agents, scopes] = await Promise.all([
@@ -242,7 +245,7 @@ export class MonitoringService {
             stepSeconds,
             ...(system ? {} : { agentIds: selected.map((agent) => agent.id) }),
             groupBy:
-              byScope || byTag || byKind
+              byScope || byTag || byKind || byAgent
                 ? "agent"
                 : byModel
                   ? { label: "model" }
@@ -283,6 +286,13 @@ export class MonitoringService {
         points: g.points.map((p) => displayPoint(p, input.metric)),
       }));
       ({ overall, series } = groupTags(agents, counter));
+    } else if (byAgent) {
+      series = read.groups.map((group) => ({
+        key: group.key,
+        name: "",
+        kind: "agent",
+        points: group.points.map((point) => displayPoint(point, input.metric)),
+      }));
     } else if (byScope || byKind) {
       const agentById = new Map(selected.map((agent) => [agent.id, agent]));
       const groups = new Map<string, MonitoringSeriesDto>();

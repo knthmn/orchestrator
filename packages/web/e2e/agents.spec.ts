@@ -5,7 +5,7 @@ import {
   lastUserText,
   startFakeEndpoint,
 } from "../src/server/testFakeEndpoint";
-import { send, signIn, useEndpointAsPool } from "./helpers/chat";
+import { agentLink, send, signIn, useEndpointAsPool } from "./helpers/chat";
 
 const expect = test.expect;
 
@@ -70,7 +70,7 @@ test.describe("Agents", () => {
       .filter({ hasText: name });
     await expect(row).toContainText("Idle");
     await expect(row.locator("time")).toBeVisible();
-    await row.getByRole("link", { name, exact: true }).click();
+    await row.getByRole("link", { name: agentLink(name) }).click();
     await expect(page.getByRole("heading", { name })).toBeVisible();
   });
 });

@@ -2,7 +2,6 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { AgentStatus } from "@/components/agent/AgentStatus";
 import { ComponentTestingProvider } from "@/components/testUtils";
 import { Button } from "@/components/ui/button";
 import {
@@ -26,23 +25,6 @@ function wrap(children: React.ReactNode) {
 }
 
 describe("shared presentations", () => {
-  it("keeps work and machine facts separate across state changes", () => {
-    const { rerender } = wrap(<AgentStatus work="idle" machine="off" />);
-    expect(screen.getByText("Idle")).toHaveAttribute("data-state", "quiet");
-    expect(screen.getByText("Machine off")).not.toHaveAttribute(
-      "data-slot",
-      "badge",
-    );
-    rerender(
-      <ComponentTestingProvider>
-        <AgentStatus work="working" machine="starting" needsAttention />
-      </ComponentTestingProvider>,
-    );
-    expect(screen.getByText("Working")).toHaveAttribute("data-slot", "badge");
-    expect(screen.getByText("Machine starting")).toBeVisible();
-    expect(screen.getByText("Needs attention")).toBeVisible();
-  });
-
   it("keeps identity, status and identifier in one centered header group", () => {
     wrap(
       <PageHeader

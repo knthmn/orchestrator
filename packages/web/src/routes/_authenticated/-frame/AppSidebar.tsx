@@ -110,7 +110,7 @@ function useAttentionCount(page: FramePage) {
   const { t } = useLingui();
   const attention = useAttention();
   const total = attention.data?.entries.length ?? 0;
-  const count = page.to === "/agents" || page.to === "/inbox" ? total : 0;
+  const count = page.to === "/agents" ? total : 0;
   return {
     count,
     label:

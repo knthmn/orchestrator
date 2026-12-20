@@ -17,6 +17,7 @@ const fake = vi.hoisted(() => ({
     desks: { attention: vi.fn() },
     scopes: { list: vi.fn() },
     modelPools: { list: vi.fn() },
+    monitoring: { read: vi.fn() },
   },
   navigate: vi.fn(),
 }));
@@ -132,6 +133,45 @@ const list: AgentListDto = {
   ],
 };
 
+function sparks(metric: string, agentIds: string[]) {
+  return {
+    metric,
+    system: false,
+    overlapping: false,
+    resolutionSeconds: 60,
+    stepSeconds: 60,
+    effectiveFrom: NOW - 3_600_000,
+    effectiveTo: NOW,
+    availableFrom: 0,
+    truncated: false,
+    series: agentIds.map((key) => ({
+      key,
+      name: "",
+      kind: "agent",
+      points: [0, 1].map((i) => ({
+        at: NOW - (2 - i) * 60_000,
+        end: NOW - (1 - i) * 60_000,
+        elapsedSeconds: 60,
+        partial: false,
+        value: 0.3,
+        amount: null,
+        reportedCount: 1,
+        missingCount: 0,
+        unknownCoverageCount: 0,
+      })),
+    })),
+    bands: [],
+    peak: null,
+    freshness: {
+      pendingSources: 0,
+      oldestPendingAt: null,
+      importPending: false,
+      provisional: false,
+      droppedGaugeSamples: 0,
+    },
+  };
+}
+
 type Search = Parameters<typeof AgentsPage>[0]["search"];
 
 function renderPage(search: Partial<Search> = {}) {
@@ -205,6 +245,10 @@ describe("AgentsPage", () => {
     vi.useFakeTimers({ now: NOW, toFake: ["Date"] });
     fake.client.agents.list.mockResolvedValue(list);
     fake.client.modelPools.list.mockResolvedValue({ pools: TEST_POOLS });
+    fake.client.monitoring.read.mockImplementation(
+      (input: { metric: string; agentIds: string[] }) =>
+        Promise.resolve(sparks(input.metric, input.agentIds)),
+    );
     fake.client.desks.attention.mockResolvedValue({
       entries: [attention(notes.id)],
     });
@@ -232,30 +276,48 @@ describe("AgentsPage", () => {
     });
   });
 
-  it("sorts by last run and preserves scope, pool, state and machine readings", async () => {
+  it("sorts by last run and shows scope, pool, state, attention and machine readings", async () => {
     renderPage();
     await vi.waitFor(async () => {
       expect((await rows())[0]).toHaveTextContent("Lead");
     }, WAIT_MS);
     const [first, second, third] = await rows();
     expect(await rows()).toHaveLength(3);
-    expect(first).toHaveTextContent("GeneralManager");
-    expect(within(first as HTMLElement).getByText("General")).toHaveClass(
-      "truncate",
-    );
+    expect(first).toHaveTextContent("General· Lead role");
     expect(first).toHaveTextContent("Large");
     expect(
       within(first as HTMLElement).getByRole("link", {
-        name: "Lead",
+        name: "Lead in General",
       }),
     ).toHaveAttribute("href", `#${lead.id}`);
     expect(first).toHaveTextContent("Working");
-    expect(first).toHaveTextContent("1.5 / 2.0 GiB");
+    expect(first).toHaveTextContent("1.5 GiB");
     expect(first).toHaveTextContent("40%");
+    await vi.waitFor(() => {
+      expect(fake.client.monitoring.read).toHaveBeenCalledWith(
+        expect.objectContaining({
+          metric: "machine_cpu_percent",
+          group: "agent",
+          agentIds: [lead.id],
+        }),
+        expect.anything(),
+      );
+    }, WAIT_MS);
+    expect(fake.client.monitoring.read).toHaveBeenCalledTimes(2);
     expect(second).toHaveTextContent("Web");
     expect(second).toHaveTextContent("Failed");
-    expect(third).toHaveTextContent("Needs attention");
-    expect(third).toHaveTextContent("Enter the openai key.");
+    expect(second).toHaveTextContent("Starting");
+    expect(third).toHaveTextContent("Attention");
+    expect(third).toHaveTextContent("Team·Enter the openai key.");
+    expect(
+      within(third as HTMLElement).getByRole("link", { name: "Notes in Team" }),
+    ).toHaveAccessibleDescription("Enter the openai key.");
+    expect(
+      within(first as HTMLElement).getByRole("link", {
+        name: "Lead in General",
+      }),
+    ).toHaveAccessibleDescription("Lead role");
+    expect(third).toHaveTextContent("Off");
     expect(third).toHaveTextContent("Never");
     expect(
       screen.queryByRole("list", { name: "Summary" }),
@@ -280,12 +342,7 @@ describe("AgentsPage", () => {
     const visible = await rows();
     expect(visible).toHaveLength(1);
     const row = within(visible[0] as HTMLElement);
-    expect(row.getByRole("link", { name: "Web" })).toBeInTheDocument();
-    expect(row.getByRole("link", { name: "Lead" })).toHaveAttribute(
-      "href",
-      `#${lead.id}`,
-    );
-    expect(row.getByText("project:atlas, team:web")).toBeInTheDocument();
+    expect(row.getByRole("link", { name: "Web in Team" })).toBeInTheDocument();
   });
 
   it("filters to the chosen scope only", async () => {
@@ -451,7 +508,7 @@ describe("AgentsPage", () => {
     }, WAIT_MS);
     expect((await rows())[0]).toHaveTextContent("Lead");
     expect(
-      await screen.findByRole("button", { name: "Needs attention 1" }),
+      await screen.findByRole("button", { name: "1 needs attention" }),
     ).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Re-sort" }));
     expect((await rows())[0]).toHaveTextContent("Web");

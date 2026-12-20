@@ -90,12 +90,18 @@ export const MetricGraph = memo(function MetricGraph({
   compact = false,
   agent = false,
   title: titleOverride,
+  max,
+  compactClassName,
+  chartOnly = false,
 }: {
   data: MonitoringDto;
   valueId?: string;
   compact?: boolean;
   agent?: boolean;
   title?: string;
+  max?: number | undefined;
+  compactClassName?: string;
+  chartOnly?: boolean;
 }) {
   const { t, i18n } = useLingui();
   const kindLabels = useAgentKindLabels();
@@ -205,7 +211,7 @@ export const MetricGraph = memo(function MetricGraph({
   );
   const bytes = metric.endsWith("_bytes");
   const ticks = niceTicks(top * 1.15, countMetric(metric), bytes);
-  const tickTop = ticks.at(-1) ?? 1;
+  const tickTop = max ?? ticks.at(-1) ?? 1;
   const axisFormat = (value: number) =>
     value === 0
       ? "0"
@@ -220,7 +226,7 @@ export const MetricGraph = memo(function MetricGraph({
     kind === "off" ? t`Off` : t`Not recorded`;
   const chart = (
     <ChartContainer
-      className={compact ? "h-8 w-14" : "h-40 w-full"}
+      className={compact ? cn("h-8 w-14", compactClassName) : "h-40 w-full"}
       config={{}}
     >
       <ComposedChart
@@ -434,6 +440,7 @@ export const MetricGraph = memo(function MetricGraph({
       </ComposedChart>
     </ChartContainer>
   );
+  if (compact && chartOnly) return <span aria-hidden>{chart}</span>;
   if (compact)
     return (
       <span className="flex flex-wrap items-center gap-1 text-xs tabular-nums">
