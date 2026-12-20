@@ -47,6 +47,11 @@ const ADMIN_TOOLS = [
   "set_organization_instructions",
   "move_agent",
   "stop_agent",
+  "list_all_triggers",
+  "set_trigger_paused",
+  "delete_any_trigger",
+  "list_any_trigger_runs",
+  "get_any_trigger_run",
 ];
 
 const script = new Map<string, FakeToolCall[]>();
@@ -572,6 +577,252 @@ describe("administrator tools", () => {
     expect(toolResults[0]).toContain(
       "You can manage agents only in your own scope.",
     );
+  });
+
+  it("lists, pauses, resumes, reads and deletes a person's trigger and refuses non-administrators", async () => {
+    const cradle = newProcess();
+    const admin = (
+      await cradle.agents.create({ name: "Admin", role: "", instructions: "" })
+    )._unsafeUnwrap();
+    (await cradle.agents.setAdministrator(admin.id, true, ann))._unsafeUnwrap();
+    const worker = (
+      await cradle.agents.create({ name: "Worker", role: "", instructions: "" })
+    )._unsafeUnwrap();
+    const trigger = (
+      await cradle.triggers.create(
+        {
+          name: "admin-nightly",
+          kind: "schedule",
+          webhook: null,
+          schedule: { type: "cron", cron: "0 9 * * *", timeZone: "UTC" },
+          targetIds: [worker.id],
+          message: "Run the nightly job.",
+          handler: null,
+          allowedHosts: [],
+          secretKeys: [],
+        },
+        { type: "user", userId: "user-1", name: "Ann" },
+      )
+    )._unsafeUnwrap();
+    const workerActor = {
+      kind: "agent",
+      id: worker.id,
+      name: worker.name,
+      address: worker.address,
+    } as const;
+    expect(
+      (await cradle.triggers.pause(trigger.id, workerActor))._unsafeUnwrapErr(),
+    ).toEqual({ type: "NOT_ADMINISTRATOR" });
+    expect(
+      (
+        await cradle.triggers.delete(trigger.id, workerActor)
+      )._unsafeUnwrapErr(),
+    ).toEqual({ type: "NOT_ADMINISTRATOR" });
+    script.set("list", [{ name: "list_all_triggers", arguments: {} }]);
+    script.set("pause", [
+      {
+        name: "set_trigger_paused",
+        arguments: { name: "admin-nightly", paused: true },
+      },
+    ]);
+    script.set("resume", [
+      {
+        name: "set_trigger_paused",
+        arguments: { name: "admin-nightly", paused: false },
+      },
+    ]);
+    const run = await cradle.triggers.fire(
+      trigger,
+      {
+        type: "schedule",
+        time: "2026-01-01T09:00:00.000Z",
+        scheduledFor: "2026-01-01T09:00:00.000Z",
+      },
+      "schedule:admin-test",
+    );
+    script.set("runs", [
+      { name: "list_any_trigger_runs", arguments: { name: "admin-nightly" } },
+    ]);
+    script.set("run", [
+      { name: "get_any_trigger_run", arguments: { id: run.id } },
+    ]);
+    script.set("delete", [
+      { name: "delete_any_trigger", arguments: { name: "admin-nightly" } },
+    ]);
+
+    for (const step of ["list", "pause", "resume", "runs", "run", "delete"])
+      await ask(cradle, admin.id, step);
+
+    expect(JSON.parse(toolResults[0] ?? "")).toContainEqual(
+      expect.objectContaining({
+        name: "admin-nightly",
+        belongsTo: "people",
+      }),
+    );
+    expect(JSON.parse(toolResults[1] ?? "")).toMatchObject({ paused: true });
+    expect(JSON.parse(toolResults[2] ?? "")).toMatchObject({ paused: false });
+    expect(JSON.parse(toolResults[3] ?? "")).toEqual([
+      expect.objectContaining({ id: run.id, messages: 1 }),
+    ]);
+    expect(JSON.parse(toolResults[4] ?? "")).toMatchObject({ id: run.id });
+    expect(JSON.parse(toolResults[4] ?? "")).not.toHaveProperty("newState");
+    expect(toolResults[5]).toBe("Deleted admin-nightly.");
+    expect((await cradle.triggers.getByName("admin-nightly")).isErr()).toBe(
+      true,
+    );
+  });
+
+  it("lets administrators control live webhooks but not activate, edit or test them", async () => {
+    const cradle = newProcess();
+    const admin = (
+      await cradle.agents.create({ name: "Admin", role: "", instructions: "" })
+    )._unsafeUnwrap();
+    (await cradle.agents.setAdministrator(admin.id, true, ann))._unsafeUnwrap();
+    const call = async (step: string, tool: FakeToolCall) => {
+      script.set(step, [tool]);
+      await ask(cradle, admin.id, step);
+      return toolResults.at(-1) ?? "";
+    };
+    const name = "admin-proposal";
+    const handler = "function handle() { return { messages: [] }; }";
+    expect(
+      await call("propose", {
+        name: "propose_webhook",
+        arguments: { name, handler },
+      }),
+    ).toContain("waiting for a person");
+    expect(
+      await call("try to activate", {
+        name: "set_trigger_paused",
+        arguments: { name, paused: false },
+      }),
+    ).toContain("No trigger is named");
+    expect((await cradle.triggers.getByName(name)).isErr()).toBe(true);
+    const [proposal] = await cradle.webhookProposals.pending(admin.id);
+    if (proposal === undefined) throw new Error("No proposal");
+    const trigger = (
+      await cradle.webhookProposals.activate(
+        {
+          proposalId: proposal.id,
+          revision: proposal.revision,
+          name,
+          handler,
+          targetIds: [admin.id],
+          allowedHosts: [],
+          secretKeys: [],
+          webhook: {
+            purpose: "Original",
+            maxBodyBytes: 1024,
+            maxRequestsPerHour: 30,
+            signingSecret: { type: "private", value: "sample-signing-value" },
+          },
+        },
+        from,
+      )
+    )._unsafeUnwrap();
+    expect(
+      await call("edit", {
+        name: "update_trigger",
+        arguments: { name, handler },
+      }),
+    ).toContain("Only people");
+    expect(
+      await call("test", { name: "test_trigger", arguments: { name } }),
+    ).toContain("Only people");
+    expect(
+      await call("change", {
+        name: "propose_webhook",
+        arguments: { name, purpose: "Proposed" },
+      }),
+    ).toContain("waiting for a person");
+    for (const paused of [true, false]) {
+      const result = await call(paused ? "pause" : "resume", {
+        name: "set_trigger_paused",
+        arguments: { name, paused },
+      });
+      expect(JSON.parse(result)).toMatchObject({ name, paused });
+      expect(result).not.toContain("sample-signing-value");
+    }
+    expect(
+      (await cradle.triggers.get(trigger.id))._unsafeUnwrap().webhook?.purpose,
+    ).toBe("Original");
+    expect(
+      (await cradle.webhookProposals.pendingChange(trigger.id))?.config.purpose,
+    ).toBe("Proposed");
+    expect(
+      await call("delete", { name: "delete_any_trigger", arguments: { name } }),
+    ).toBe(`Deleted ${name}.`);
+    expect((await cradle.triggers.get(trigger.id)).isErr()).toBe(true);
+    expect(
+      await cradle.webhookProposals.pendingChange(trigger.id),
+    ).toBeUndefined();
+  }, 60_000);
+
+  it("omits handler state from administrator run reads after secret removal and restart", async () => {
+    const cradle = newProcess();
+    const admin = (
+      await cradle.agents.create({ name: "Admin", role: "", instructions: "" })
+    )._unsafeUnwrap();
+    (await cradle.agents.setAdministrator(admin.id, true, ann))._unsafeUnwrap();
+    const target = (
+      await cradle.agents.create({ name: "Target", role: "", instructions: "" })
+    )._unsafeUnwrap();
+    const trigger = (
+      await cradle.triggers.create(
+        {
+          name: "admin-run-state",
+          kind: "schedule",
+          webhook: null,
+          schedule: { type: "cron", cron: "0 9 * * *", timeZone: "UTC" },
+          targetIds: [target.id],
+          message: null,
+          handler:
+            "function handle(e, t) { return { messages: [], state: { cursor: 7, value: t.secrets.token } }; }",
+          allowedHosts: [],
+          secretKeys: [],
+          privateSecrets: {
+            set: [{ name: "token", value: "sample-private-value" }],
+            remove: [],
+          },
+        },
+        from,
+      )
+    )._unsafeUnwrap();
+    const run = await cradle.triggers.fire(
+      trigger,
+      {
+        type: "schedule",
+        time: "2026-01-01T09:00:00.000Z",
+        scheduledFor: "2026-01-01T09:00:00.000Z",
+      },
+      "schedule:admin-state",
+    );
+    script.set("target run", [
+      { name: "get_trigger_run", arguments: { id: run.id } },
+    ]);
+    await ask(cradle, target.id, "target run");
+    expect(JSON.parse(toolResults.at(-1) ?? "")).toMatchObject({
+      newState: { cursor: 7, value: "[secret token]" },
+    });
+
+    (
+      await cradle.triggers.update(
+        trigger.id,
+        { privateSecrets: { set: [], remove: ["token"] } },
+        { actor: from },
+      )
+    )._unsafeUnwrap();
+    await processes.pop()?.close();
+    const restarted = newProcess();
+    await restarted.secrets.loadRedactions();
+    script.set("admin run", [
+      { name: "get_any_trigger_run", arguments: { id: run.id } },
+    ]);
+    await ask(restarted, admin.id, "admin run");
+    const result = toolResults.at(-1) ?? "";
+    expect(JSON.parse(result)).toMatchObject({ id: run.id, messages: [] });
+    expect(JSON.parse(result)).not.toHaveProperty("newState");
+    expect(result).not.toContain("sample-private-value");
   });
 
   it("publishes and unpublishes a skill of another scope and names the scopes that lose it", async () => {

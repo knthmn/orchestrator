@@ -484,6 +484,7 @@ export class DeskService {
       secrets,
       secretsAdminister,
       triggers,
+      triggersAdminister,
       integrations,
       objects,
     } = this.deps.agentExtensions;
@@ -525,6 +526,7 @@ export class DeskService {
               ...(agent.managesScope ? [] : [skillsManage, manageScope]),
               skillsAdminister,
               secretsAdminister,
+              triggersAdminister,
               connectionsAdminister,
               integrationSettings,
             ]

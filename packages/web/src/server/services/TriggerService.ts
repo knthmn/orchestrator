@@ -69,6 +69,7 @@ import type { InboundHandlerSpec } from "@/server/integrations/kinds";
 import type { AgentRow } from "@/server/services/AgentService";
 import { logGrant, removeTriggerGrants } from "@/server/services/grants";
 import type { IntegrationRow } from "@/server/services/IntegrationService";
+import { hasAdministration } from "@/server/services/scopeAuthority";
 import { isNotionVerification } from "@/server/services/WebhookService";
 import {
   RunRefused,
@@ -177,6 +178,7 @@ export type TriggerError =
   | { type: "SECRET_KEY_TAKEN"; data: { key: string } }
   | { type: "RUN_NOT_FOUND" }
   | { type: "TRIGGER_DONE" }
+  | { type: "NOT_ADMINISTRATOR" }
   | { type: "INVALID_HOST"; data: { host: string } }
   | { type: "HANDLER_REQUIRED" }
   | { type: "INVALID_WEBHOOK"; data: { message: string } }
@@ -741,26 +743,36 @@ export class TriggerService {
     return ok(checked.value.hosts);
   }
 
-  async pause(id: string): Promise<Result<Trigger, TriggerError>> {
+  async pause(
+    id: string,
+    actor?: ScopeActor,
+  ): Promise<Result<Trigger, TriggerError>> {
     const existing = await this.get(id);
     if (existing.isErr()) return existing;
     if (isDone(existing.value)) return err({ type: "TRIGGER_DONE" });
-    await this.deps.database
-      .update(triggerTable)
-      .set({ pausedAt: new Date(), updatedAt: new Date() })
-      .where(
-        and(
-          eq(triggerTable.id, id),
-          isNull(triggerTable.pausedAt),
-          isNull(triggerTable.deletedAt),
-        ),
-      );
+    const allowed = await this.deps.database.transaction(async (tx) => {
+      if (actor !== undefined && !(await hasAdministration(tx, actor)))
+        return false;
+      await tx
+        .update(triggerTable)
+        .set({ pausedAt: new Date(), updatedAt: new Date() })
+        .where(
+          and(
+            eq(triggerTable.id, id),
+            isNull(triggerTable.pausedAt),
+            isNull(triggerTable.deletedAt),
+          ),
+        );
+      return true;
+    });
+    if (!allowed) return err({ type: "NOT_ADMINISTRATOR" });
     return this.get(id);
   }
 
   async resume(
     id: string,
     now = new Date(),
+    actor?: ScopeActor,
   ): Promise<Result<Trigger, TriggerError>> {
     const existing = await this.get(id);
     if (existing.isErr()) return existing;
@@ -779,10 +791,16 @@ export class TriggerService {
                 Math.max(Date.parse(trigger.schedule.runAt), now.getTime()),
               )
             : nextRunAfter(trigger.schedule, now);
-    await this.deps.database
-      .update(triggerTable)
-      .set({ pausedAt: null, nextRunAt, updatedAt: now })
-      .where(eq(triggerTable.id, id));
+    const allowed = await this.deps.database.transaction(async (tx) => {
+      if (actor !== undefined && !(await hasAdministration(tx, actor)))
+        return false;
+      await tx
+        .update(triggerTable)
+        .set({ pausedAt: null, nextRunAt, updatedAt: now })
+        .where(and(eq(triggerTable.id, id), isNull(triggerTable.deletedAt)));
+      return true;
+    });
+    if (!allowed) return err({ type: "NOT_ADMINISTRATOR" });
     return this.get(id);
   }
 
@@ -893,6 +911,8 @@ export class TriggerService {
     actor: ScopeActor | null = null,
   ): Promise<Result<void, TriggerError>> {
     return this.deps.database.transaction(async (tx) => {
+      if (actor !== null && !(await hasAdministration(tx, actor)))
+        return err({ type: "NOT_ADMINISTRATOR" } as const);
       const [deleted] = await tx
         .update(triggerTable)
         .set({ deletedAt: new Date(), nextRunAt: null, updatedAt: new Date() })
@@ -2338,11 +2358,19 @@ export function toTriggerRunDto(
 ): TriggerRunDto {
   const newState = run.newState as { value: unknown } | null;
   return {
+    ...triggerRunWithoutState(run),
+    newState: redactJson(newState?.value ?? null, redact),
+  };
+}
+
+export function triggerRunWithoutState(
+  run: TriggerRunRow,
+): Omit<TriggerRunDto, "newState"> {
+  return {
     id: run.id,
     status: run.status,
     event: run.event,
     messages: run.messages,
-    newState: redactJson(newState?.value ?? null, redact),
     error: run.error,
     log: run.log,
     response: run.response,
