@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { ok as executed } from "@earendil-works/pi-durable/env";
 import { asValue } from "awilix";
+import pino from "pino";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import type { Cradle } from "@/server/cradle";
@@ -266,9 +267,26 @@ describe("multiple connections per service", () => {
     const main = await add("GitHub");
     const releases = await add("GitHub (releases)");
     const env = cradle.runner.env(agent.id, "/work");
+    const sent: (string | null | undefined)[] = [];
     const exec = vi
       .spyOn(env, "exec")
-      .mockResolvedValue(executed({ exitCode: 0 }));
+      .mockImplementation(async (_argv, options) => {
+        const result = await cradle.runner.placeholders
+          .hooks(env.id, pino({ level: "silent" }))
+          .onRequest?.(
+            new Request("https://api.github.com/user", {
+              headers: {
+                authorization: `token ${options?.env?.["GH_TOKEN"] ?? ""}`,
+              },
+            }),
+          );
+        sent.push(
+          result instanceof Request
+            ? result.headers.get("authorization")
+            : undefined,
+        );
+        return executed({ exitCode: 0 });
+      });
     vi.spyOn(env, "createTempDir").mockResolvedValue(
       executed("/tmp/connection-test"),
     );
@@ -304,9 +322,7 @@ describe("multiple connections per service", () => {
     ]);
     (await run(request))._unsafeUnwrap();
     expect(exec).toHaveBeenCalledTimes(1);
-    expect(exec.mock.calls[0]?.[1]?.env?.["GH_TOKEN"]).toBe(
-      "token-GitHub (releases)",
-    );
+    expect(sent).toEqual(["token token-GitHub (releases)"]);
     expect(
       (await run({ ...request, connection: "GitHub" }))._unsafeUnwrapErr(),
     ).toMatch(/^GitHub is not granted to you with command access\./);

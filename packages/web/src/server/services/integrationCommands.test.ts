@@ -10,6 +10,7 @@ import {
 import { asValue } from "awilix";
 import { and, eq } from "drizzle-orm";
 import { err } from "neverthrow";
+import pino from "pino";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { agentTable } from "@/server/database/agent.schema";
@@ -18,6 +19,7 @@ import {
   integrationGrantTable,
   integrationTable,
 } from "@/server/database/integration.schema";
+import type { PlaceholderRegistry } from "@/server/machines/placeholders";
 import { Redactor } from "@/server/secrets/Redactor";
 import {
   integrationCredentialContext,
@@ -35,6 +37,22 @@ import { seededAgent, useTestDependencies } from "@/server/testUtils";
 
 const context = BACKGROUND_CONTEXT;
 const token = "synthetic-command-only";
+const PLACEHOLDER = /^ORCHESTRATOR_PLACEHOLDER_[0-9a-f]{48}$/;
+
+async function substituted(
+  runner: { placeholders: PlaceholderRegistry },
+  envId: string,
+  url: string,
+  value: string | undefined,
+  header = "authorization",
+) {
+  const request = new Request(url, { headers: { [header]: value ?? "" } });
+  const result = await runner.placeholders
+    .hooks(envId, pino({ level: "silent" }))
+    .onRequest?.(request);
+  if (result instanceof Response) return result.status;
+  return result instanceof Request ? result.headers.get(header) : undefined;
+}
 
 async function grantNative(
   database: Drizzle,
@@ -119,9 +137,20 @@ describe("integration commands", () => {
       grantCommand(cradle.database, connectionId, scopeId);
     const revoke = async () => revokeCommand(cradle.database, connectionId);
     const env = cradle.runner.env(agent.id, "/work");
+    const seen: (string | number | null | undefined)[] = [];
     const launch = vi
       .spyOn(env, "exec")
-      .mockResolvedValue(executed({ exitCode: 0 }));
+      .mockImplementation(async (_argv, options) => {
+        seen.push(
+          await substituted(
+            cradle.runner,
+            env.id,
+            "https://api.github.com/user",
+            `token ${options?.env?.["GH_TOKEN"] ?? options?.env?.["ORCHESTRATOR_GIT_TOKEN"] ?? ""}`,
+          ),
+        );
+        return executed({ exitCode: 0 });
+      });
     const original = cradle.integrations.credential.bind(cradle.integrations);
     const credential = vi.spyOn(cradle.integrations, "credential");
     const run = (
@@ -225,7 +254,7 @@ describe("integration commands", () => {
     expect(launch.mock.calls[0]?.[1]).toMatchObject({
       inheritEnv: false,
       env: {
-        GH_TOKEN: token,
+        GH_TOKEN: expect.stringMatching(PLACEHOLDER) as unknown,
         GH_HOST: "github.com",
         GH_TELEMETRY: "false",
         GH_NO_UPDATE_NOTIFIER: "1",
@@ -235,9 +264,19 @@ describe("integration commands", () => {
         GIT_CONFIG_VALUE_0: "",
       },
     });
+    expect(launch.mock.calls[0]?.[1]?.env?.["ORCHESTRATOR_GIT_TOKEN"]).toBe(
+      launch.mock.calls[0]?.[1]?.env?.["GH_TOKEN"],
+    );
+    expect(JSON.stringify(launch.mock.calls[0]?.[1]?.env)).not.toContain(token);
+    expect(seen[0]).toBe(`token ${token}`);
     expect(
-      launch.mock.calls[0]?.[1]?.env?.["ORCHESTRATOR_GIT_TOKEN"] === token,
-    ).toBe(true);
+      await substituted(
+        cradle.runner,
+        env.id,
+        "https://api.github.com/user",
+        `token ${launch.mock.calls[0]?.[1]?.env?.["GH_TOKEN"] ?? ""}`,
+      ),
+    ).toBe(403);
     expect(launch.mock.calls[0]?.[0]).toEqual([
       "/opt/integrations/bin/gh",
       "pr",
@@ -257,7 +296,8 @@ describe("integration commands", () => {
     ]);
     const gitOptions = launch.mock.calls[1]?.[1];
     expect(gitOptions?.cwd).toBe("/work/project");
-    expect(gitOptions?.env?.["ORCHESTRATOR_GIT_TOKEN"] === token).toBe(true);
+    expect(gitOptions?.env?.["ORCHESTRATOR_GIT_TOKEN"]).toMatch(PLACEHOLDER);
+    expect(seen[1]).toBe(`token ${token}`);
     expect(gitOptions?.env?.["GH_TOKEN"]).toBeUndefined();
     const home = gitOptions?.env?.["HOME"];
     expect(home).toBeDefined();
@@ -503,9 +543,8 @@ describe("integration commands", () => {
         ([, init]) => init?.body === JSON.stringify({ repositories: ["repo"] }),
       ),
     ).toBe(true);
-    const issued = launch.mock.calls[0]?.[1]?.env?.["GH_TOKEN"];
-    expect(issued === token).toBe(true);
-    const headers = { authorization: `Bearer ${issued ?? ""}` };
+    expect(launch.mock.calls[0]?.[1]?.env?.["GH_TOKEN"]).toMatch(PLACEHOLDER);
+    const headers = { authorization: `Bearer ${token}` };
     await revokeCommand(cradle.database, connectionId);
     const before = provider.mock.calls.length;
     expect((await run("gh")).isErr()).toBe(true);
@@ -586,7 +625,9 @@ describe("integration commands", () => {
         page,
         "--json",
       ]);
-      expect(launch.mock.calls[0]?.[1]?.env?.["NOTION_API_TOKEN"]).toBe(token);
+      expect(launch.mock.calls[0]?.[1]?.env?.["NOTION_API_TOKEN"]).toMatch(
+        PLACEHOLDER,
+      );
       expect(launch.mock.calls[0]?.[1]?.env).toMatchObject({
         NOTION_API_VERSION: "2025-09-03",
         PATH: "/opt/integrations/bin:/usr/local/bin:/usr/bin:/bin",
@@ -623,11 +664,25 @@ describe("integration commands", () => {
       scopeId: agent.scopeId,
     });
     const env = cradle.runner.env(agent.id, "/work");
+    let revokeDuringRun = false;
+    const afterRevoke: (string | number | null | undefined)[] = [];
     const launch = vi
       .spyOn(env, "exec")
-      .mockImplementation((_argv, options) => {
+      .mockImplementation(async (_argv, options) => {
         options?.onOutput?.(`leaked ${token}`, context, { stream: "stdout" });
-        return Promise.resolve(executed({ exitCode: 0 }));
+        if (revokeDuringRun) {
+          await revokeCommand(cradle.database, connectionId);
+          afterRevoke.push(
+            await substituted(
+              cradle.runner,
+              env.id,
+              "https://gitlab.com/api/v4/user",
+              options?.env?.["GITLAB_TOKEN"],
+              "private-token",
+            ),
+          );
+        }
+        return executed({ exitCode: 0 });
       });
     const credential = vi.spyOn(cradle.integrations, "credential");
     const glab = () =>
@@ -684,7 +739,8 @@ describe("integration commands", () => {
       "list",
     ]);
     const glabEnv = launch.mock.calls[0]?.[1]?.env ?? {};
-    expect(glabEnv["GITLAB_TOKEN"] === token).toBe(true);
+    expect(glabEnv["GITLAB_TOKEN"]).toMatch(PLACEHOLDER);
+    expect(JSON.stringify(glabEnv)).not.toContain(token);
     expect(glabEnv).toMatchObject({
       GITLAB_HOST: "gitlab.com",
       GITLAB_REPO: "acme/widgets",
@@ -694,11 +750,13 @@ describe("integration commands", () => {
     expect((await git()).isOk()).toBe(true);
     const gitOptions = launch.mock.calls[1]?.[1];
     expect(gitOptions?.cwd).toBe("/work/widgets");
-    expect(gitOptions?.env?.["ORCHESTRATOR_GIT_TOKEN"] === token).toBe(true);
+    expect(gitOptions?.env?.["ORCHESTRATOR_GIT_TOKEN"]).toMatch(PLACEHOLDER);
     expect(gitOptions?.env?.["GITLAB_TOKEN"]).toBeUndefined();
-    await revokeCommand(cradle.database, connectionId);
+    revokeDuringRun = true;
+    expect((await glab()).isOk()).toBe(true);
+    expect(afterRevoke).toEqual([403]);
     expect((await glab()).isErr()).toBe(true);
-    expect(launch).toHaveBeenCalledTimes(2);
+    expect(launch).toHaveBeenCalledTimes(3);
   });
   it("keeps ordinary client failures and later plain commands free of connection credentials", async () => {
     const cradle = processCradle();
@@ -785,11 +843,12 @@ describe("integration commands", () => {
     const exec = env.exec.bind(env);
     let expectedToken = pat;
     const isolated: boolean[] = [];
+    const pending: boolean[] = [];
     vi.stubEnv("GH_TOKEN", undefined);
     vi.stubEnv("NOTION_API_TOKEN", undefined);
     const client = vi
       .spyOn(env, "exec")
-      .mockImplementation((argv, options, ctx) => {
+      .mockImplementation(async (argv, options, ctx) => {
         if (
           !Array.isArray(argv) ||
           !["/opt/integrations/bin/gh", "/opt/integrations/bin/ntn"].includes(
@@ -798,17 +857,25 @@ describe("integration commands", () => {
         )
           return exec(argv, options, ctx);
         const variables = Object.values(options?.env ?? {});
-        isolated.push(
-          markers.every((marker) =>
-            marker === expectedToken
-              ? variables.includes(marker)
-              : !variables.some((value) => value.includes(marker)),
-          ),
-        );
         const variable =
           argv[0] === "/opt/integrations/bin/gh"
             ? "GH_TOKEN"
             : "NOTION_API_TOKEN";
+        isolated.push(
+          markers.every(
+            (marker) => !variables.some((value) => value.includes(marker)),
+          ),
+        );
+        pending.push(
+          (await substituted(
+            cradle.runner,
+            env.id,
+            variable === "GH_TOKEN"
+              ? "https://api.github.com/user"
+              : "https://api.notion.com/v1/users/me",
+            `Bearer ${options?.env?.[variable] ?? ""}`,
+          )) === `Bearer ${expectedToken}`,
+        );
         return exec(
           [
             process.execPath,
@@ -864,6 +931,7 @@ describe("integration commands", () => {
       ).toBe(true);
       expect(results[1]?.includes("Client exited with status 1")).toBe(true);
       expect(isolated).toEqual([true, true, true]);
+      expect(pending).toEqual([true, true, true]);
       const plain = await env.exec(
         [
           process.execPath,

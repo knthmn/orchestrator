@@ -13,6 +13,7 @@ import {
   INTEGRATIONS_BIN_PATH,
 } from "@/server/integrations/clis";
 import { mintGithubCommandToken } from "@/server/integrations/githubApp";
+import type { PlaceholderGrant } from "@/server/machines/placeholders";
 import type { IntegrationRow } from "@/server/services/IntegrationService";
 import { callTool } from "@/server/triggers/handlerSandbox";
 import { publicFetch } from "@/server/triggers/hosts";
@@ -47,6 +48,7 @@ export type CommandDeps = Pick<
   | "integrations"
   | "integrationKinds"
   | "integrationClis"
+  | "runner"
   | "agents"
   | "secretCipher"
   | "secrets"
@@ -59,6 +61,28 @@ function cliName(executable: string | undefined): string | undefined {
   return posix.dirname(executable) === INTEGRATIONS_BIN_PATH
     ? posix.basename(executable)
     : undefined;
+}
+
+const GITHUB_HOSTS = ["api.github.com", "uploads.github.com", "github.com"];
+
+function placeholderTarget(
+  command: Extract<
+    NonNullable<ReturnType<typeof commandInvocation>>,
+    { argv: string[] }
+  >,
+): Pick<PlaceholderGrant, "hosts" | "headers" | "repositoryPath"> {
+  if ("repository" in command)
+    return {
+      hosts: GITHUB_HOSTS,
+      headers: ["authorization"],
+      repositoryPath: command.repository,
+    };
+  if ("project" in command)
+    return {
+      hosts: ["gitlab.com"],
+      headers: ["authorization", "private-token"],
+    };
+  return { hosts: ["api.notion.com"], headers: ["authorization"] };
 }
 
 export function integrationCredentialContext(id: string) {
@@ -175,7 +199,7 @@ export async function runIntegrationCommand(
         ? chooseConnection(granted, input.connection, service, native)
         : ok(granted.find((row) => row.id === chosen));
     if (choice.isOk()) connectionId = choice.value?.id;
-    return { native, granted, choice, scopeId };
+    return { native, granted, choice, scopeId, agentId: agent.value.id };
   }
   try {
     const command = commandInvocation(client, input);
@@ -265,84 +289,98 @@ export async function runIntegrationCommand(
         return denied("No usable command credential is available.");
       if (!(await unchanged()))
         return denied("Command access changed. Request access again.");
-      audit("allowed");
-      const notion = commandOutput();
-      const output = () =>
-        kind === "gitlab"
-          ? gitTokenCommandOutput(credential.value, GITLAB_GIT_USERNAME)
-          : githubCommandOutput(credential.value);
-      const streams =
-        client === "notion"
-          ? undefined
-          : {
-              stdout: output(),
-              stderr: output(),
-            };
-      const variables: Record<string, string> =
-        "project" in command
-          ? command.operation === "glab"
-            ? glabEnvironment(credential.value, home.value, command.project)
-            : gitlabGitEnvironment(credential.value)
-          : "repository" in command
-            ? {
-                ...githubGitEnvironment(credential.value, command.repository),
-                ...(command.operation === "gh"
-                  ? {
-                      GH_TOKEN: credential.value,
-                      GH_REPO: command.repository,
-                      GH_HOST: "github.com",
-                      GH_PROMPT_DISABLED: "1",
-                      GH_NO_UPDATE_NOTIFIER: "1",
-                      GH_NO_EXTENSION_UPDATE_NOTIFIER: "1",
-                      GH_TELEMETRY: "false",
-                    }
-                  : {}),
-              }
+      const issued = deps.runner.placeholders.issue(env.id, {
+        agentId: access.agentId,
+        connectionId: connection.id,
+        token: credential.value,
+        ...placeholderTarget(command),
+        allowed: unchanged,
+      });
+      try {
+        audit("allowed");
+        const placeholder = issued.value;
+        const notion = commandOutput();
+        const output = () =>
+          kind === "gitlab"
+            ? gitTokenCommandOutput(credential.value, GITLAB_GIT_USERNAME)
+            : githubCommandOutput(credential.value);
+        const streams =
+          client === "notion"
+            ? undefined
             : {
-                NOTION_API_TOKEN: credential.value,
-                NOTION_KEYRING: "0",
-                NOTION_API_VERSION: NTN_API_VERSION,
+                stdout: output(),
+                stderr: output(),
               };
-      const result = await env.exec(
-        command.argv,
-        {
-          cwd: "cwd" in command ? (command.cwd ?? env.cwd) : home.value,
-          inheritEnv: false,
-          timeout: 60,
-          env: {
-            PATH: COMMAND_PATH,
-            HOME: home.value,
-            ...variables,
+        const variables: Record<string, string> =
+          "project" in command
+            ? command.operation === "glab"
+              ? glabEnvironment(placeholder, home.value, command.project)
+              : gitlabGitEnvironment(placeholder)
+            : "repository" in command
+              ? {
+                  ...githubGitEnvironment(placeholder, command.repository),
+                  ...(command.operation === "gh"
+                    ? {
+                        GH_TOKEN: placeholder,
+                        GH_REPO: command.repository,
+                        GH_HOST: "github.com",
+                        GH_PROMPT_DISABLED: "1",
+                        GH_NO_UPDATE_NOTIFIER: "1",
+                        GH_NO_EXTENSION_UPDATE_NOTIFIER: "1",
+                        GH_TELEMETRY: "false",
+                      }
+                    : {}),
+                }
+              : {
+                  NOTION_API_TOKEN: placeholder,
+                  NOTION_KEYRING: "0",
+                  NOTION_API_VERSION: NTN_API_VERSION,
+                };
+        const result = await env.exec(
+          command.argv,
+          {
+            cwd: "cwd" in command ? (command.cwd ?? env.cwd) : home.value,
+            inheritEnv: false,
+            timeout: 60,
+            env: {
+              PATH: COMMAND_PATH,
+              HOME: home.value,
+              ...variables,
+            },
+            onOutput: (chunk, _ctx, info) => {
+              if (streams) streams[info.stream].push(chunk);
+              else notion.push(chunk);
+            },
           },
-          onOutput: (chunk, _ctx, info) => {
-            if (streams) streams[info.stream].push(chunk);
-            else notion.push(chunk);
-          },
-        },
-        context,
-      );
-      audit(result.ok && result.value.exitCode === 0 ? "succeeded" : "failed");
-      if (!result.ok && kind !== "notion" && result.error.code === "timeout")
-        return err(
-          `The ${service} command timed out. A write may have reached ${service}. Check the remote state before retrying.`,
+          context,
         );
-      if (!result.ok)
-        return err(
-          "The integration client could not run. Check it is installed in your machine.",
+        audit(
+          result.ok && result.value.exitCode === 0 ? "succeeded" : "failed",
         );
-      const { exitCode } = result.value;
-      if (streams)
-        return ok({
-          exitCode,
-          stdout: streams.stdout.finish(),
-          stderr: streams.stderr.finish(),
-        });
-      const visibleOutput = notion.finish();
-      return exitCode === 0
-        ? ok(visibleOutput)
-        : err(
-            `Client exited with status ${String(exitCode)}.\n${visibleOutput}`,
+        if (!result.ok && kind !== "notion" && result.error.code === "timeout")
+          return err(
+            `The ${service} command timed out. A write may have reached ${service}. Check the remote state before retrying.`,
           );
+        if (!result.ok)
+          return err(
+            "The integration client could not run. Check it is installed in your machine.",
+          );
+        const { exitCode } = result.value;
+        if (streams)
+          return ok({
+            exitCode,
+            stdout: streams.stdout.finish(),
+            stderr: streams.stderr.finish(),
+          });
+        const visibleOutput = notion.finish();
+        return exitCode === 0
+          ? ok(visibleOutput)
+          : err(
+              `Client exited with status ${String(exitCode)}.\n${visibleOutput}`,
+            );
+      } finally {
+        issued.release();
+      }
     } finally {
       await env.remove(
         home.value,
