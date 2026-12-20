@@ -293,15 +293,21 @@ export class SecretService {
   async update(
     id: string,
     description: string,
+    actor: ScopeActor,
   ): Promise<Result<SecretDto, SecretError>> {
-    const updated = await this.deps.database
-      .update(secretTable)
-      .set({ description, updatedAt: new Date() })
-      .where(eq(secretTable.id, id))
-      .returning({ id: secretTable.id });
-    return updated.length === 0
-      ? err({ type: "SECRET_NOT_FOUND" })
-      : this.get(id);
+    const updated = await this.deps.database.transaction(async (tx) => {
+      if (!(await mayGrant(tx, actor)))
+        return err({ type: "GRANT_FORBIDDEN" } as const);
+      const rows = await tx
+        .update(secretTable)
+        .set({ description, updatedAt: new Date() })
+        .where(eq(secretTable.id, id))
+        .returning({ id: secretTable.id });
+      return rows.length === 0
+        ? err({ type: "SECRET_NOT_FOUND" } as const)
+        : ok(undefined);
+    });
+    return updated.isErr() ? err(updated.error) : this.get(id);
   }
 
   async grant(
@@ -560,28 +566,39 @@ export class SecretService {
   async setValue(
     id: string,
     value: string,
+    actor: ScopeActor,
+    administer = actor.kind === "person",
   ): Promise<Result<SecretDto, SecretError>> {
     if (!isValidValue(value)) return err({ type: "INVALID_VALUE" });
-    const existing = await this.get(id);
-    if (existing.isErr()) return existing;
-    await this.#writeValue(this.deps.database, existing.value, value);
-    return this.get(id);
-  }
-
-  async #writeValue(
-    database: Pick<Transaction, "update">,
-    secret: { id: string; key: string },
-    value: string,
-  ): Promise<void> {
-    this.redactor.add(secret.key, value);
-    await database
-      .update(secretTable)
-      .set({
-        value: this.deps.secretCipher.encrypt(value, secret.id),
-        valueSetAt: new Date(),
-        updatedAt: new Date(),
-      })
-      .where(eq(secretTable.id, secret.id));
+    const set = await this.deps.database.transaction(async (tx) => {
+      const [secret] = await tx
+        .select()
+        .from(secretTable)
+        .where(eq(secretTable.id, id))
+        .for("update");
+      if (secret === undefined)
+        return err({ type: "SECRET_NOT_FOUND" } as const);
+      if (
+        !(administer && (await mayGrant(tx, actor))) &&
+        !(
+          actor.kind === "agent" &&
+          (await declarerControls(tx, secret, actor.id))
+        )
+      ) {
+        return err({ type: "NOT_DECLARER" } as const);
+      }
+      this.redactor.add(secret.key, value);
+      await tx
+        .update(secretTable)
+        .set({
+          value: this.deps.secretCipher.encrypt(value, id),
+          valueSetAt: new Date(),
+          updatedAt: new Date(),
+        })
+        .where(eq(secretTable.id, id));
+      return ok(undefined);
+    });
+    return set.isErr() ? err(set.error) : this.get(id);
   }
 
   async writeSigningSecret(
@@ -632,34 +649,24 @@ export class SecretService {
       .where(eq(secretTable.id, plan.id));
   }
 
-  async setDeclaredValue(input: {
-    agent: ScopeActor & { kind: "agent" };
-    key: string;
-    value: string;
-    description: string | undefined;
-  }): Promise<Result<SecretDto, SecretError>> {
+  async setDeclaredValue(
+    input: {
+      agent: ScopeActor & { kind: "agent" };
+      key: string;
+      value: string;
+      description: string | undefined;
+    },
+    administer = false,
+  ): Promise<Result<SecretDto, SecretError>> {
     const declared = await this.declare(input);
-    if (declared.isErr())
-      return declared.error.type === "KEY_TAKEN"
-        ? err({ type: "NOT_DECLARER" })
-        : declared;
-    if (!isValidValue(input.value)) return err({ type: "INVALID_VALUE" });
-    const { id } = declared.value;
-    const isWritten = await this.deps.database.transaction(async (tx) => {
-      const [secret] = await tx
-        .select()
-        .from(secretTable)
-        .where(eq(secretTable.id, id))
-        .for("update");
-      if (
-        secret === undefined ||
-        !(await declarerControls(tx, secret, input.agent.id))
-      )
-        return false;
-      await this.#writeValue(tx, secret, input.value);
-      return true;
-    });
-    return isWritten ? this.get(id) : err({ type: "NOT_DECLARER" });
+    if (declared.isOk()) {
+      return this.setValue(declared.value.id, input.value, input.agent);
+    }
+    if (declared.error.type !== "KEY_TAKEN") return declared;
+    if (!administer) return err({ type: "NOT_DECLARER" });
+    const existing = await this.find(input.key);
+    if (existing.isErr()) return existing;
+    return this.setValue(existing.value.id, input.value, input.agent, true);
   }
 
   async releaseDeclared(
@@ -702,14 +709,23 @@ export class SecretService {
     });
   }
 
-  async deleteValue(id: string): Promise<Result<SecretDto, SecretError>> {
-    const existing = await this.get(id);
-    if (existing.isErr()) return existing;
-    await this.deps.database
-      .update(secretTable)
-      .set({ value: null, valueSetAt: null, updatedAt: new Date() })
-      .where(eq(secretTable.id, id));
-    return this.get(id);
+  async deleteValue(
+    id: string,
+    actor: ScopeActor,
+  ): Promise<Result<SecretDto, SecretError>> {
+    const deleted = await this.deps.database.transaction(async (tx) => {
+      if (!(await mayGrant(tx, actor)))
+        return err({ type: "GRANT_FORBIDDEN" } as const);
+      const rows = await tx
+        .update(secretTable)
+        .set({ value: null, valueSetAt: null, updatedAt: new Date() })
+        .where(eq(secretTable.id, id))
+        .returning({ id: secretTable.id });
+      return rows.length === 0
+        ? err({ type: "SECRET_NOT_FOUND" } as const)
+        : ok(undefined);
+    });
+    return deleted.isErr() ? err(deleted.error) : this.get(id);
   }
 
   async delete(
@@ -717,6 +733,8 @@ export class SecretService {
     actor: ScopeActor,
   ): Promise<Result<void, SecretError>> {
     return this.deps.database.transaction(async (tx) => {
+      if (!(await mayGrant(tx, actor)))
+        return err({ type: "GRANT_FORBIDDEN" } as const);
       const [secret] = await tx
         .select({ id: secretTable.id, key: secretTable.key })
         .from(secretTable)

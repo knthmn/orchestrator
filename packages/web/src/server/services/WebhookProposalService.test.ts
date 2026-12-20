@@ -102,7 +102,11 @@ describe("WebhookProposalService", () => {
     const secret = (
       await secrets.create({ key, description: "" })
     )._unsafeUnwrap();
-    await secrets.setValue(secret.id, `${key}-value`);
+    await secrets.setValue(secret.id, `${key}-value`, {
+      kind: "person",
+      id: person.userId,
+      name: person.name,
+    });
     return secret;
   }
 

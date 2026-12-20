@@ -412,7 +412,11 @@ describe("trigger tools", () => {
     const unrelated = (
       await cradle.secrets.create({ key: "UNRELATED", description: "" })
     )._unsafeUnwrap();
-    await cradle.secrets.setValue(unrelated.id, "shared-value-1");
+    await cradle.secrets.setValue(unrelated.id, "shared-value-1", {
+      kind: "person",
+      id: from.userId,
+      name: from.name,
+    });
     script.set("code again", [
       { name: "get_webhook", arguments: { name: "github" } },
     ]);
