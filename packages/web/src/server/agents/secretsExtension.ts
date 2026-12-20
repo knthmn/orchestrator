@@ -251,7 +251,7 @@ export function createSecretsExtensions(
   const manageUsage = section(
     "secrets-administer",
     () =>
-      "As an administrator, you can see every connection and secret and its grants with list_all_grants, and grant or revoke them for agents or whole scopes with grant_secret and revoke_secret. You can also set or replace the value of any secret with set_secret_value, delete it with delete_secret_value, change descriptions with set_secret_description, delete secrets with delete_secret and read their grant history with secret_history. Grant and delete only when a person asks, and grant only to the agents or scopes that need the secret.",
+      "As an administrator, you can see every connection and secret and its grants with list_all_grants, and grant or revoke them for agents or whole scopes with grant_secret and revoke_secret. You can also set or replace the value of any secret with set_secret_value, delete it with delete_secret_value, change descriptions with set_secret_description, delete secrets with delete_secret and read their grant history with secret_history. Grant, replace and delete only when a person asks, and grant only to the agents or scopes that need the secret.",
   );
 
   const bashWrap = (tool: ToolRegistration): ToolRegistration => {
@@ -337,7 +337,7 @@ export function createSecretsExtensions(
         ? "Set or replace the value of any secret, and declare it, granted to you only, if no secret has that key. Replace a value only on a person's request. The value is never shown again."
         : "Set the value of a secret you declared, and declare it, granted to you only, if no secret has that key. Use it to store a token or signing secret that a service gave you. The value is never shown again.",
       parameters: ValueParameters,
-      replay: "safe",
+      replay: administer ? "unsafe" : "safe",
       execute: async (args, api, context) => {
         const agent = administer
           ? await administrator(api, context)
