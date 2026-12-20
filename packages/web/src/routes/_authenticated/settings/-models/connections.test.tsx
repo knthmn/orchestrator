@@ -9,7 +9,7 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { ComponentType } from "react";
+import { useState, type ComponentProps } from "react";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { ComponentTestingProvider } from "@/components/testUtils";
@@ -33,7 +33,12 @@ const fake = vi.hoisted(() => ({
       signIn: vi.fn(),
       answerSignIn: vi.fn(),
     },
-    modelPools: { list: vi.fn(), create: vi.fn(), update: vi.fn() },
+    modelPools: {
+      makeDefault: vi.fn(),
+      list: vi.fn(),
+      create: vi.fn(),
+      update: vi.fn(),
+    },
   },
 }));
 
@@ -55,8 +60,18 @@ vi.mock("@/lib/orpc", () => ({
   orpc: createTanstackQueryUtils(fake.client as never),
 }));
 
-const { Route } = await import("../models");
-const ModelSettingsPage = Route.options.component as ComponentType;
+const { ModelSettingsPage } = await import("../models");
+function TestPage() {
+  const [search, setSearch] = useState<
+    ComponentProps<typeof ModelSettingsPage>["search"]
+  >({});
+  return <ModelSettingsPage search={search} onSearch={setSearch} />;
+}
+async function expand(name: string) {
+  await userEvent.click(
+    await screen.findByRole("button", { name: `Details for ${name}` }),
+  );
+}
 
 const api = fake.client.modelConnections;
 
@@ -81,7 +96,7 @@ function renderPage() {
   const rendered = render(
     <QueryClientProvider client={queryClient}>
       <ComponentTestingProvider>
-        <ModelSettingsPage />
+        <TestPage />
       </ComponentTestingProvider>
     </QueryClientProvider>,
   );
@@ -133,6 +148,7 @@ describe("Model providers page", () => {
       ],
     });
     renderPage();
+    await expand("Work");
     expect(await screen.findByText("Claude Code CLI")).toBeVisible();
     expect(screen.getByText("Metadata incomplete")).toBeVisible();
     expect(screen.getByText("preview")).toBeVisible();
@@ -149,16 +165,18 @@ describe("Model providers page", () => {
     );
     gate.reject(new Error("private response body"));
     const failure = await screen.findByRole("alert");
-    expect(failure).toHaveTextContent(
-      "The model catalog could not be refreshed.",
-    );
+    expect(failure).toHaveTextContent("Model refresh failed");
     expect(screen.queryByText(/private response body/)).not.toBeInTheDocument();
     expect(screen.getByText("Last successful catalog")).toBeVisible();
     expect(document.querySelector("time")).toHaveAttribute(
       "datetime",
       new Date(checkedAt).toISOString(),
     );
-    await user.click(within(failure).getByRole("button", { name: "Retry" }));
+    await user.click(
+      within(failure).getByRole("button", {
+        name: "Retry model refresh for Work",
+      }),
+    );
     expect(
       await screen.findByText("The source returned no models."),
     ).toBeVisible();
@@ -195,7 +213,12 @@ describe("Model providers page", () => {
       });
       renderPage();
       expect(await screen.findByText(text)).toBeVisible();
-      expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled();
+      const retry = screen.queryByRole("button", {
+        name: "Retry model refresh for Subscription",
+      });
+      if (error === "unsupported") expect(retry).toBeNull();
+      else expect(retry).toBeEnabled();
+      await expand("Subscription");
       expect(screen.getByText("Never")).toBeVisible();
     },
   );
@@ -255,9 +278,8 @@ describe("Model providers page", () => {
           source === "pi" ? "Refreshed and bundled" : "Refreshed",
         ),
       ).toBeVisible();
-      await user.click(
-        screen.getByRole("button", { name: "Create default pool" }),
-      );
+      await user.click(screen.getByRole("tab", { name: /Model pools/ }));
+      await user.click(screen.getByRole("button", { name: "New pool" }));
       const dialog = await screen.findByRole("dialog");
       await user.click(
         within(dialog).getByRole("button", { name: "Add model" }),
@@ -297,6 +319,7 @@ describe("Model providers page", () => {
       claudeCode: { found: false, version: null },
     });
     renderPage();
+    await expand("Public");
     expect(await screen.findByText("pi catalog")).toBeVisible();
     await user.click(
       screen.getByRole("button", { name: "Actions for Public" }),
@@ -326,6 +349,7 @@ describe("Model providers page", () => {
       claudeCode: { found: false, version: null },
     });
     renderPage();
+    await expand("Weighted");
     expect(await screen.findByText("1,234.5")).toHaveClass("tabular-nums");
     expect(screen.getByText("Capacity weight", { exact: true })).toHaveClass(
       "text-muted-foreground",
@@ -351,6 +375,8 @@ describe("Model providers page", () => {
       claudeCode: { found: false, version: null },
     });
     renderPage();
+    await expand("Tiny");
+    await expand("Large");
     expect(await screen.findByText("1E-100")).toBeInTheDocument();
     expect(await screen.findByText("1E100")).toBeInTheDocument();
   });
@@ -609,7 +635,8 @@ describe("Model providers page", () => {
     });
     renderPage();
 
-    await screen.findByText("Qwen");
+    await expand("Qwen");
+    await expand("Copilot");
     for (const [name, kind, status] of [
       ["Qwen", "Qwen Token Plan (individual)", "API key stored"],
       ["Kimi", "Kimi Code", "Sign in or enter an API key"],
@@ -695,6 +722,7 @@ describe("Model providers page", () => {
     expect(
       await screen.findByText(/Claude Code is not installed/),
     ).toBeInTheDocument();
+    await expand("API");
     expect(screen.getByText("API key stored")).toBeInTheDocument();
   });
 
@@ -830,9 +858,10 @@ describe("Model providers page", () => {
     expect(quota).not.toHaveTextContent("On pace");
     expect(quota).not.toHaveTextContent("Runs out");
     expect(within(quota).queryByRole("button", { name: /history/ })).toBeNull();
-    expect(
-      screen.getByRole("link", { name: "History in Monitoring" }),
-    ).toHaveAttribute("href", "/monitoring/plans");
+    expect(screen.getByRole("link", { name: "Plan history" })).toHaveAttribute(
+      "href",
+      "/monitoring/plans",
+    );
     expect(api.refreshCatalog).not.toHaveBeenCalled();
     await userEvent.click(
       screen.getByRole("button", { name: "Actions for Claude Max" }),
@@ -843,9 +872,113 @@ describe("Model providers page", () => {
     expect(await screen.findByText("Refreshed")).toBeVisible();
     expect(rows[1]).toHaveTextContent("Weekly, Opus");
     expect(rows[1]).toHaveTextContent("95%");
-    expect(rows[2]).toHaveTextContent("Extra usage");
-    expect(rows[2]).toHaveTextContent("Off");
+    expect(rows).toHaveLength(2);
+    expect(screen.getByText("Extra usage")).toBeVisible();
+    expect(screen.getByText("Off")).toBeVisible();
     expect(screen.getByText("2m ago")).toBeVisible();
     expect(screen.getAllByRole("list", { name: "Quota" })).toHaveLength(1);
+  });
+
+  it("keeps paging and provider searches on Connections and warns only about the actual default", async () => {
+    const user = userEvent.setup();
+    const connections = Array.from({ length: 40 }, (_, index) =>
+      connection({
+        id: `conn-${String(index).padStart(12, "0")}`,
+        name: `Account ${String(index)}`,
+        kind: index === 39 ? "google" : "anthropic-api",
+      }),
+    );
+    api.list.mockResolvedValue({
+      connections,
+      claudeCode: { found: true, version: "2" },
+    });
+    const pools = [
+      {
+        id: "first",
+        name: "General",
+        isDefault: true,
+        available: true,
+        agentCount: 2,
+        entries: [],
+      },
+      {
+        id: "second",
+        name: "Default",
+        isDefault: false,
+        available: false,
+        agentCount: 0,
+        entries: [],
+      },
+    ];
+    fake.client.modelPools.list.mockResolvedValue({ pools });
+    const { queryClient } = renderPage();
+    const search = await screen.findByRole("searchbox");
+    const tab = screen.getByRole("tab", { name: /Model pools/ });
+    expect(tab).not.toHaveAccessibleDescription("Default pool unavailable");
+    expect(screen.queryByText("New pool")).toBeNull();
+    expect(screen.getAllByRole("listitem")).toHaveLength(5);
+    await user.click(screen.getByRole("button", { name: "Next page" }));
+    expect(screen.getByText("Account 5")).toBeVisible();
+    await user.type(search, "GEMINI");
+    expect(screen.getByText("Account 39")).toBeVisible();
+    expect(screen.getAllByRole("listitem")).toHaveLength(1);
+    await user.click(tab);
+    expect(screen.queryByText("Add connection")).toBeNull();
+    expect(screen.getByText("New pool")).toBeEnabled();
+    await user.click(screen.getByRole("tab", { name: /Connections/ }));
+    expect(screen.getByRole("searchbox")).toHaveValue("GEMINI");
+    act(() => {
+      queryClient.setQueryData(orpc.modelPools.list.queryKey(), {
+        pools: pools.map((pool) => ({ ...pool, available: false })),
+      });
+    });
+    await waitFor(() => {
+      expect(tab).toHaveAccessibleDescription("Default pool unavailable");
+    });
+  });
+
+  it("keeps a cached reading when refreshing fails and never treats missing quota as zero", async () => {
+    const account = connection({
+      id: "conn-123456789012",
+      kind: "anthropic",
+      name: "Team",
+    });
+    api.list.mockResolvedValue({
+      connections: [account],
+      claudeCode: { found: true, version: "2" },
+    });
+    api.quotas.mockResolvedValue({
+      quotas: [
+        {
+          connectionId: account.id,
+          windows: [
+            {
+              id: "5h",
+              used: null,
+              durationMs: 18000000,
+              status: null,
+              resetsAt: null,
+            },
+          ],
+          observedAt: new Date(Date.now() - 120000).toISOString(),
+          extraUsage: { enabled: true, used: 1, limit: 5 },
+        },
+      ],
+    });
+    const { queryClient } = renderPage();
+    expect(await screen.findByText("Quota unavailable")).toBeInTheDocument();
+    expect(screen.queryByRole("meter")).toBeNull();
+    expect(screen.getByText("Extra usage")).toBeVisible();
+    api.quotas.mockRejectedValueOnce(new Error("offline"));
+    await act(async () => {
+      await queryClient.refetchQueries({
+        queryKey: orpc.modelConnections.quotas.queryKey(),
+      });
+    });
+    expect(
+      await screen.findByText("The quotas could not be loaded."),
+    ).toBeVisible();
+    expect(screen.getByText("2m ago")).toBeVisible();
+    expect(screen.getByText("$1.00 of $5.00")).toBeVisible();
   });
 });

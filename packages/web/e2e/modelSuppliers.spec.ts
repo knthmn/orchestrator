@@ -1,7 +1,7 @@
 import test, { type Page } from "@playwright/test";
 
 import { scanForA11yViolations, summarizeViolations } from "./helpers/a11y";
-import { modelPoolRow, openNewPool } from "./helpers/modelPools";
+import { modelDetails, modelRow, openNewPool } from "./helpers/modelPools";
 import { chooseOption } from "./helpers/select";
 import { signIn, uniqueEmail } from "./helpers/signIn";
 
@@ -145,9 +145,10 @@ test.describe("Named model suppliers", () => {
     await dialog.getByRole("button", { name: "Save connection" }).click();
     await expect(dialog).toBeHidden();
 
-    const row = page.getByRole("listitem").filter({ hasText: name }).first();
+    const row = await modelDetails(page, "Connections", name);
     await expect(row).toContainText("API key stored");
     await page.reload();
+    await modelDetails(page, "Connections", name);
     await expect(row).toContainText("API key stored");
     await row.getByRole("button", { name: `Actions for ${name}` }).click();
     await page.getByRole("menuitem", { name: "Edit", exact: true }).click();
@@ -158,6 +159,7 @@ test.describe("Named model suppliers", () => {
     await expect(dialog.getByLabel("Base URL")).toHaveCount(0);
     await dialog.getByRole("button", { name: "Save connection" }).click();
     await expect(dialog).toBeHidden();
+    await modelDetails(page, "Connections", name);
     await expect(row).toContainText("API key stored");
 
     const poolName = `Pool ${name}`;
@@ -171,15 +173,19 @@ test.describe("Named model suppliers", () => {
     await option.click();
     await dialog.getByRole("button", { name: "Save pool" }).click();
     await expect(dialog).toBeHidden();
-    const poolRow = modelPoolRow(page, poolName);
-    await expect(poolRow).toContainText(name);
+    const poolRow = await modelDetails(page, "Model pools", poolName);
+    await expect(poolRow.getByText(name, { exact: true })).toBeVisible();
+
+    await modelRow(page, "Connections", name);
 
     await row.getByRole("button", { name: `Actions for ${name}` }).click();
     await page.getByRole("menuitem", { name: "Remove", exact: true }).click();
     await page
       .getByRole("button", { name: "Remove connection", exact: true })
       .click();
+    await expect(page.getByRole("alertdialog")).toBeHidden();
     await expect(row).toHaveCount(0);
+    await modelDetails(page, "Model pools", poolName);
     await expect(poolRow).toContainText("No models");
   });
 

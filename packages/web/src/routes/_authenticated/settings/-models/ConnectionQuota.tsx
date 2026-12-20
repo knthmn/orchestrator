@@ -1,6 +1,5 @@
 import type { I18n } from "@lingui/core";
 import { Trans, useLingui } from "@lingui/react/macro";
-import { Link } from "@tanstack/react-router";
 import { cn } from "cn";
 
 import { useQuotaWindowLabel } from "@/components/monitoring/quotaWindowLabel";
@@ -16,27 +15,26 @@ export function ConnectionQuota({ quota }: { quota: ConnectionQuotaDto }) {
     quota.extraUsage?.used == null ? "" : money(i18n, quota.extraUsage.used);
   const extraLimit =
     quota.extraUsage?.limit == null ? "" : money(i18n, quota.extraUsage.limit);
-  const hasReading = quota.windows.length > 0 || quota.extraUsage !== null;
+  const hasReading =
+    quota.windows.length > 0 || quota.extraUsage?.enabled === true;
   return (
-    <div className="@container max-w-2xl space-y-3 border-t pt-3 text-sm">
+    <div className="@container/quota space-y-1 text-xs">
       {hasReading ? (
-        <ul aria-label={t`Quota`} className="space-y-2 @xl:space-y-1.5">
+        <ul aria-label={t`Quota`} className="space-y-1">
           {quota.windows.map((window) => (
             <WindowRow
               key={`${window.id}:${quota.generation ?? null}`}
               window={window}
             />
           ))}
-          {quota.extraUsage === null ? null : (
-            <li className="grid grid-cols-[1fr_auto] gap-x-3 @xl:grid-cols-[7.5rem_1fr]">
+          {quota.extraUsage?.enabled ? (
+            <li className="flex flex-wrap justify-between gap-x-3">
               <span className="text-muted-foreground">
                 <Trans>Extra usage</Trans>
               </span>
               <span>
-                {!quota.extraUsage.enabled ? (
-                  <Trans>Off</Trans>
-                ) : quota.extraUsage.used !== null &&
-                  quota.extraUsage.limit !== null ? (
+                {quota.extraUsage.used !== null &&
+                quota.extraUsage.limit !== null ? (
                   <Trans>
                     {extraUsed} of {extraLimit}
                   </Trans>
@@ -45,26 +43,17 @@ export function ConnectionQuota({ quota }: { quota: ConnectionQuotaDto }) {
                 )}
               </span>
             </li>
-          )}
+          ) : null}
         </ul>
       ) : null}
       <p className="text-xs text-muted-foreground">
-        {!hasReading || quota.observedAt === null ? (
+        {quota.observedAt === null ||
+        (!hasReading && quota.extraUsage === null) ? (
           <Trans>No quota reading yet</Trans>
         ) : (
-          <>
-            <span>
-              <Trans>
-                Updated <RelativeTime date={new Date(quota.observedAt)} />
-              </Trans>
-            </span>{" "}
-            <Link
-              to="/monitoring/plans"
-              className="ms-2 text-foreground underline-offset-2 hover:underline"
-            >
-              <Trans>History in Monitoring</Trans>
-            </Link>
-          </>
+          <Trans>
+            Updated <RelativeTime date={new Date(quota.observedAt)} />
+          </Trans>
         )}
       </p>
     </div>
@@ -93,8 +82,8 @@ function WindowRow({ window }: { window: QuotaWindowDto }) {
       </span>
     );
   return (
-    <li className="grid grid-cols-[1fr_auto] items-center gap-x-3 gap-y-1 @xl:grid-cols-[7.5rem_minmax(3rem,1fr)_3rem_9rem]">
-      <span className="text-muted-foreground">{label}</span>
+    <li className="grid grid-cols-[1fr_auto] items-center gap-x-2 gap-y-1 @xs/quota:grid-cols-[3.5rem_minmax(2rem,1fr)_4.5rem_6rem]">
+      <span className="[overflow-wrap:anywhere]">{label}</span>
       <span
         role={used === null ? undefined : "meter"}
         aria-hidden={used === null || undefined}
@@ -113,7 +102,7 @@ function WindowRow({ window }: { window: QuotaWindowDto }) {
                 ? t`${percent} used, near the limit`
                 : t`${percent} used`
         }
-        className="relative order-3 col-span-2 block h-3 @xl:order-none @xl:col-span-1"
+        className="relative order-3 col-span-2 block h-3 @xs/quota:order-none @xs/quota:col-span-1"
       >
         <span className="absolute inset-x-0 top-1/2 block h-1.5 -translate-y-1/2 overflow-hidden rounded-full bg-muted">
           <span
@@ -141,7 +130,7 @@ function WindowRow({ window }: { window: QuotaWindowDto }) {
             </span>
           </>
         ) : (
-          percent
+          <Trans>{percent} used</Trans>
         )}
         {full ? (
           <span className="sr-only">
@@ -155,12 +144,12 @@ function WindowRow({ window }: { window: QuotaWindowDto }) {
           </span>
         ) : null}
         {resets === null ? null : (
-          <span className="block text-xs text-muted-foreground @xl:hidden">
+          <span className="block text-xs text-muted-foreground @xs/quota:hidden">
             {resets}
           </span>
         )}
       </span>
-      <span className="hidden text-xs text-muted-foreground @xl:block">
+      <span className="hidden text-right text-xs text-muted-foreground @xs/quota:block">
         {resets}
       </span>
     </li>

@@ -1,12 +1,10 @@
 import { Trans } from "@lingui/react/macro";
 
 import { Fact, Facts } from "@/components/page/Facts";
-import { InlineError } from "@/components/page/ListStates";
-import { StateIndicator } from "@/components/page/StateIndicator";
 import { RelativeTime } from "@/components/ui/relative-time";
 import type { ModelCatalogStatus } from "@/definitions/modelConnection.defn";
 
-function ErrorMessage({
+export function CatalogError({
   error,
 }: {
   error: NonNullable<ModelCatalogStatus["error"]>;
@@ -21,24 +19,20 @@ function ErrorMessage({
         <Trans>Install Claude Code on the server to refresh models.</Trans>
       );
     case "failed":
-      return <Trans>The model catalog could not be refreshed.</Trans>;
+      return <Trans>Model refresh failed</Trans>;
   }
 }
 
 export function ConnectionCatalog({
   catalog,
-  pending,
   failed,
-  onRetry,
 }: {
   catalog: ModelCatalogStatus;
-  pending: boolean;
   failed: boolean;
-  onRetry: () => void;
 }) {
   const error = failed ? "failed" : catalog.error;
   return (
-    <div className="max-w-2xl space-y-3 border-t pt-3">
+    <div className="space-y-3">
       <Facts className="grid-cols-2 sm:grid-cols-3">
         <Fact label={<Trans>Catalog source</Trans>}>
           {catalog.source === "pi" ? (
@@ -56,11 +50,7 @@ export function ConnectionCatalog({
         </Fact>
         <Fact label={<Trans>Catalog data</Trans>}>
           <span role="status">
-            {pending ? (
-              <StateIndicator state="working">
-                <Trans>Refreshing</Trans>
-              </StateIndicator>
-            ) : catalog.checkedAt === null ? (
+            {catalog.checkedAt === null ? (
               <Trans>Bundled</Trans>
             ) : error !== null ? (
               <Trans>Last successful catalog</Trans>
@@ -91,13 +81,6 @@ export function ConnectionCatalog({
           ) : null}
         </Facts>
       ) : null}
-      {error === null ? null : (
-        <InlineError
-          message={<ErrorMessage error={error} />}
-          onRetry={onRetry}
-          isRetrying={pending}
-        />
-      )}
     </div>
   );
 }

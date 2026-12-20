@@ -13,6 +13,8 @@ import {
 import type { ModelConnectionDto } from "@/definitions/modelConnection.defn";
 import type { ModelPoolDto, PoolEntry } from "@/definitions/modelPool.defn";
 
+import { ModelSettingsPage } from "../models";
+
 const fake = vi.hoisted(() => ({
   client: {
     modelPools: {
@@ -22,7 +24,7 @@ const fake = vi.hoisted(() => ({
       makeDefault: vi.fn(),
       remove: vi.fn(),
     },
-    modelConnections: { list: vi.fn() },
+    modelConnections: { list: vi.fn(), quotas: vi.fn() },
   },
 }));
 
@@ -32,8 +34,6 @@ vi.mock("@/lib/orpc", () => ({
 }));
 
 const { orpc } = await import("@/lib/orpc");
-
-const { ModelPoolsSection } = await import("./ModelPoolsSection");
 
 const api = fake.client.modelPools;
 
@@ -98,14 +98,17 @@ const strong = pool({
   agentCount: 3,
 });
 
-function renderSection() {
+function renderSection(poolQuery?: string) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
   const rendered = render(
     <QueryClientProvider client={queryClient}>
       <ComponentTestingProvider>
-        <ModelPoolsSection />
+        <ModelSettingsPage
+          search={{ tab: "pools", poolQuery }}
+          onSearch={() => {}}
+        />
       </ComponentTestingProvider>
     </QueryClientProvider>,
   );
@@ -122,6 +125,7 @@ async function row(name: string) {
 
 beforeEach(() => {
   for (const mock of Object.values(api)) mock.mockReset();
+  fake.client.modelConnections.quotas.mockResolvedValue({ quotas: [] });
   fake.client.modelConnections.list.mockReset();
   fake.client.modelConnections.list.mockResolvedValue({
     connections,
@@ -156,14 +160,11 @@ describe("ModelPoolsSection", () => {
         "The pools could not be refreshed.",
       );
       expect(await row("Strong")).toBeVisible();
-      expect(screen.getByText("Claude Sonnet")).toBeVisible();
+      expect(screen.getByText("Claude Sonnet, Llama")).toBeVisible();
       expect(
         screen.queryByText("The pools could not be loaded."),
       ).not.toBeInTheDocument();
-      await user.click(
-        screen.getByRole("button", { name: "Model pool actions" }),
-      );
-      const create = await screen.findByRole("menuitem", { name: "New pool" });
+      const create = screen.getByRole("button", { name: "New pool" });
       expect(create).toBeEnabled();
       await user.click(create);
       const dialog = await screen.findByRole("dialog", { name: "New pool" });
@@ -259,8 +260,9 @@ describe("ModelPoolsSection", () => {
     });
     renderSection();
     await user.click(
-      await screen.findByRole("button", { name: "Edit default pool" }),
+      await screen.findByRole("button", { name: "Actions for Default" }),
     );
+    await user.click(await screen.findByRole("menuitem", { name: "Edit" }));
     const dialog = within(await screen.findByRole("dialog"));
     await user.click(dialog.getByRole("button", { name: "Add model" }));
     await chooseOption(
@@ -299,10 +301,28 @@ describe("ModelPoolsSection", () => {
 
   it("makes an unusable default actionable", async () => {
     const user = userEvent.setup();
+    api.list.mockResolvedValue({
+      pools: [
+        ...Array.from({ length: 5 }, (_, i) => ({
+          ...strong,
+          id: `00000000-0000-4000-8000-${String(i + 2).padStart(12, "0")}`,
+          name: `Alternative ${String(i)}`,
+        })),
+        fallback,
+      ],
+    });
     renderSection();
+    const defaultRow = await row("Default");
+    expect(defaultRow).toHaveTextContent("No available model");
+    expect(
+      screen.queryByRole("button", { name: "Edit default pool" }),
+    ).not.toBeInTheDocument();
     await user.click(
-      await screen.findByRole("button", { name: "Edit default pool" }),
+      within(defaultRow).getByRole("button", { name: "Actions for Default" }),
     );
+    const edit = await screen.findByRole("menuitem", { name: "Edit" });
+    expect(screen.getAllByRole("menuitem")[0]).toBe(edit);
+    await user.click(edit);
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByLabelText("Name")).toHaveValue("Default");
   });
@@ -311,9 +331,8 @@ describe("ModelPoolsSection", () => {
     const user = userEvent.setup();
     api.list.mockResolvedValue({ pools: [] });
     renderSection();
-    await user.click(
-      await screen.findByRole("button", { name: "Create default pool" }),
-    );
+    expect(await screen.findByText("No model pools")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "New pool" }));
     expect(
       await screen.findByRole("dialog", { name: "New pool" }),
     ).toBeInTheDocument();
@@ -328,26 +347,82 @@ describe("ModelPoolsSection", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("lists each pool with its models, its agents and its state", async () => {
+  it("summarizes pools and expands the models with thinking and connection details", async () => {
+    const user = userEvent.setup();
     renderSection();
-
     const defaultRow = await row("Default");
-    expect(defaultRow).toHaveTextContent("Default");
+    expect(defaultRow).toHaveTextContent("Default pool, 2 agents");
+    expect(
+      within(defaultRow).getByRole("button", { name: "Details for Default" }),
+    ).toHaveAccessibleDescription("Default pool, 2 agents");
     expect(defaultRow).toHaveTextContent("No available model");
+    await user.click(
+      within(defaultRow).getByRole("button", { name: "Details for Default" }),
+    );
     expect(defaultRow).toHaveTextContent("No models");
-    expect(within(defaultRow).getByText("Agents: 2")).toBeVisible();
-    expect(screen.getByRole("region", { name: /^Model pools/ })).toBeVisible();
     const strongRow = await row("Strong");
     expect(strongRow).not.toHaveTextContent("No available model");
-    expect(
-      within(strongRow)
-        .getAllByRole("listitem")
-        .map((item) => item.textContent),
-    ).toEqual([
-      "ModelClaude SonnetConnectionWorkThinking levelHigh thinking",
-      "ModelLlamaConnectionAny OpenAI-compatible connectionThinking levelNo thinking",
-    ]);
+    expect(strongRow).toHaveTextContent("3 agents");
+    expect(strongRow).toHaveTextContent("Claude Sonnet, Llama");
+    const toggle = within(strongRow).getByRole("button", {
+      name: "Details for Strong",
+      expanded: false,
+    });
+    expect(within(strongRow).queryByRole("list")).not.toBeInTheDocument();
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    const [first, second] = within(strongRow).getAllByRole("listitem");
+    expect(first).toHaveTextContent("Claude Sonnet");
+    expect(first).toHaveTextContent("High thinking");
+    expect(first).toHaveTextContent("Work");
+    expect(second).toHaveTextContent("Llama");
+    expect(second).toHaveTextContent("No thinking");
+    expect(second).toHaveTextContent("Any OpenAI-compatible connection");
+    await user.click(toggle);
+    expect(within(strongRow).queryByRole("list")).not.toBeInTheDocument();
   });
+
+  it("counts additional models and hides zero agent counts", async () => {
+    api.list.mockResolvedValue({
+      pools: [
+        {
+          ...strong,
+          agentCount: 0,
+          entries: [
+            { ...sonnetHigh, thinkingLevel: "low" },
+            ...strong.entries,
+            { ...sonnetHigh, modelId: "haiku", thinkingLevel: "off" },
+          ],
+        },
+      ],
+    });
+    renderSection();
+    const strongRow = await row("Strong");
+    expect(strongRow).toHaveTextContent("Claude Sonnet, Llama");
+    expect(strongRow).toHaveTextContent("and 1 more");
+    expect(strongRow).not.toHaveTextContent("Claude Haiku");
+    expect(strongRow).not.toHaveTextContent("0 agents");
+  });
+
+  it.each([" strong ", "CLAUDE", "raw-id"])(
+    "filters by pool name, model label or model ID: %s",
+    async (query) => {
+      api.list.mockResolvedValue({
+        pools: [
+          fallback,
+          {
+            ...strong,
+            entries: [...strong.entries, { ...sonnetHigh, modelId: "raw-id" }],
+          },
+        ],
+      });
+      renderSection(query);
+      expect(await row("Strong")).toBeVisible();
+      expect(
+        screen.queryByRole("button", { name: "Actions for Default" }),
+      ).not.toBeInTheDocument();
+    },
+  );
 
   it("creates a pool with several models", async () => {
     const user = userEvent.setup();
@@ -355,10 +430,7 @@ describe("ModelPoolsSection", () => {
     renderSection();
     await row("Strong");
 
-    await user.click(
-      screen.getByRole("button", { name: "Model pool actions" }),
-    );
-    await user.click(await screen.findByRole("menuitem", { name: "New pool" }));
+    await user.click(screen.getByRole("button", { name: "New pool" }));
     const dialog = await screen.findByRole("dialog");
     await user.type(within(dialog).getByLabelText("Name"), " Fast ");
     await user.click(within(dialog).getByRole("button", { name: "Add model" }));
@@ -397,10 +469,7 @@ describe("ModelPoolsSection", () => {
     renderSection();
     await row("Strong");
 
-    await user.click(
-      screen.getByRole("button", { name: "Model pool actions" }),
-    );
-    await user.click(await screen.findByRole("menuitem", { name: "New pool" }));
+    await user.click(screen.getByRole("button", { name: "New pool" }));
     const dialog = await screen.findByRole("dialog");
     await user.click(within(dialog).getByRole("button", { name: "Save pool" }));
 
@@ -573,6 +642,10 @@ describe("ModelPoolsSection", () => {
         expect.anything(),
       );
     });
+    await waitFor(async () => {
+      expect(await row("Strong")).toHaveTextContent("Default pool, 3 agents");
+      expect(await row("Default")).not.toHaveTextContent("Default pool");
+    });
   });
 
   it("refuses to delete a pool that agents use, and deletes an unused one", async () => {
@@ -625,10 +698,7 @@ describe("ModelPoolsSection", () => {
     api.create.mockResolvedValue({ pools: [fallback, strong] });
     renderSection();
     await row("Strong");
-    await user.click(
-      screen.getByRole("button", { name: "Model pool actions" }),
-    );
-    await user.click(await screen.findByRole("menuitem", { name: "New pool" }));
+    await user.click(screen.getByRole("button", { name: "New pool" }));
     const dialog = await screen.findByRole("dialog");
     await user.type(within(dialog).getByLabelText("Name"), "Fast");
     for (let index = 0; index < 10; index++) {
