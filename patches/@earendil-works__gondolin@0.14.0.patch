@@ -1,3 +1,25 @@
+diff --git a/dist/src/qemu/http.js b/dist/src/qemu/http.js
+index 1ad74a445c941203d773f2213577e8e52468ceb4..38dc80695ac3fed311848138bf2604737fc83e21 100644
+--- a/dist/src/qemu/http.js
++++ b/dist/src/qemu/http.js
+@@ -978,7 +978,7 @@ export async function fetchHookRequestAndRespond(backend, options) {
+                 const redirected = applyRedirectRequest({
+                     method: currentRequest.method,
+                     url: currentRequest.url,
+-                    headers: currentRequest.headers,
++                    headers: pendingRequest.headers,
+                     // Sentinel to indicate a non-empty body so redirect rewriting matches buffered semantics.
+                     body: Buffer.alloc(1),
+                 }, response.status, currentUrl, redirectUrl);
+@@ -993,7 +993,7 @@ export async function fetchHookRequestAndRespond(backend, options) {
+                 };
+                 continue;
+             }
+-            pendingRequest = applyRedirectRequest(currentRequest, response.status, currentUrl, redirectUrl);
++            pendingRequest = applyRedirectRequest({ ...currentRequest, headers: pendingRequest.headers }, response.status, currentUrl, redirectUrl);
+             continue;
+         }
+         if (backend.options.debug) {
 diff --git a/dist/src/qemu/net.js b/dist/src/qemu/net.js
 index 7bf9e9549778bcb74da9e00a47b063d7fd5915cd..de38a40c97c8cd0a440eea6629c22cc0014e9727 100644
 --- a/dist/src/qemu/net.js
