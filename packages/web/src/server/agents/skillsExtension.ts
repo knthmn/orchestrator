@@ -379,7 +379,7 @@ export function createSkillsExtensions(deps: Deps): SkillsExtensions {
 
   const save = defineTool({
     name: "save_skill",
-    description: `Create or change a skill of any scope. files maps paths to their full text; other files stay. A new skill needs ${SKILL_FILE} with front matter (name equal to the skill name, and description). Changes reach the scope's agents, and every scope that enabled the skill, at once.`,
+    description: `Create or change a skill of any scope. files maps paths to their full text; other files stay. A new skill needs ${SKILL_FILE} with front matter (name equal to the skill name, and description). Changes reach the scope's agents, and every scope that enabled the skill, at once. Change another scope's skill only on a person's request.`,
     parameters: Type.Object({
       ...SkillRefParameters.properties,
       files: Type.Record(Type.String({ minLength: 1 }), Type.String(), {
@@ -405,7 +405,7 @@ export function createSkillsExtensions(deps: Deps): SkillsExtensions {
             (problem) => PROBLEM_TEXT[problem],
           );
           return {
-            text: `Saved ${skill.name} of @${skill.scope.slug}.${problems.length === 0 ? "" : ` Problem: ${problems.join(", ")}.`}`,
+            text: `Saved ${skill.name} of @${skill.scope.slug}.${skill.publishedAt === null ? "" : ` It is enabled in ${usedByText(skill.usedBy)}.`}${problems.length === 0 ? "" : ` Problem: ${problems.join(", ")}.`}`,
           };
         },
         context,
