@@ -758,6 +758,112 @@ describe("integration commands", () => {
     expect((await glab()).isErr()).toBe(true);
     expect(launch).toHaveBeenCalledTimes(3);
   });
+  it("binds each GitLab connection's credential to its own host", async () => {
+    const cradle = processCradle();
+    const agent = await seededAgent(cradle);
+    const hosted = { id: randomUUID(), token: "glpat-hosted-fixture" };
+    const own = { id: randomUUID(), token: "glpat-own-fixture" };
+    for (const [connection, config] of [
+      [hosted, {}],
+      [
+        own,
+        {
+          instance: [
+            {
+              values: { url: "https://gitlab.example.com" },
+              labels: { url: "https://gitlab.example.com" },
+            },
+          ],
+        },
+      ],
+    ] as const) {
+      await cradle.database.insert(integrationTable).values({
+        id: connection.id,
+        name: `GitLab ${connection.id.slice(0, 8)}`,
+        kind: "gitlab",
+        authMode: "token",
+        config,
+        credentialCiphertext: cradle.secretCipher.encrypt(
+          connection.token,
+          integrationCredentialContext(connection.id),
+        ),
+      });
+      await grantNative(cradle.database, connection.id, {
+        scopeId: agent.scopeId,
+      });
+      await grantCommand(cradle.database, connection.id, agent.scopeId);
+    }
+    const env = cradle.runner.env(agent.id, "/work");
+    const seen: Record<string, unknown>[] = [];
+    vi.spyOn(env, "exec").mockImplementation(async (_argv, options) => {
+      const vars = options?.env ?? {};
+      const placeholder = vars["ORCHESTRATOR_GIT_TOKEN"];
+      const basic = (value: string | undefined) =>
+        `Basic ${Buffer.from(`oauth2:${value ?? ""}`).toString("base64")}`;
+      const decoded = async (url: string) => {
+        const result = await substituted(
+          cradle.runner,
+          env.id,
+          url,
+          basic(placeholder),
+        );
+        return typeof result === "string" && result.startsWith("Basic ")
+          ? Buffer.from(result.slice(6), "base64").toString("utf8")
+          : result;
+      };
+      seen.push({
+        host: vars["ORCHESTRATOR_GIT_HOST"],
+        glabHost: vars["GITLAB_HOST"],
+        own: await decoded(
+          "https://gitlab.example.com/acme/widgets.git/info/refs",
+        ),
+        hosted: await decoded("https://gitlab.com/acme/widgets.git/info/refs"),
+        other: await decoded("https://other.example.com/acme/widgets.git"),
+        port: await decoded("https://gitlab.example.com:8443/acme/widgets.git"),
+      });
+      return executed({ exitCode: 0 });
+    });
+    const git = (connection: string) =>
+      runIntegrationCommand(
+        cradle,
+        agent.id,
+        "gitlab_git",
+        { connection, cwd: "/work/widgets", args: ["fetch"] },
+        env,
+        context,
+      );
+    expect((await git(own.id)).isOk()).toBe(true);
+    expect((await git(hosted.id)).isOk()).toBe(true);
+    expect(
+      (
+        await runIntegrationCommand(
+          cradle,
+          agent.id,
+          "glab",
+          { connection: own.id, args: ["mr", "list"] },
+          env,
+          context,
+        )
+      ).isOk(),
+    ).toBe(true);
+    expect(seen[0]).toEqual({
+      host: "gitlab.example.com",
+      glabHost: undefined,
+      own: `oauth2:${own.token}`,
+      hosted: null,
+      other: null,
+      port: null,
+    });
+    expect(seen[1]).toEqual({
+      host: "gitlab.com",
+      glabHost: undefined,
+      own: null,
+      hosted: `oauth2:${hosted.token}`,
+      other: null,
+      port: null,
+    });
+    expect(seen[2]).toMatchObject({ glabHost: "gitlab.example.com" });
+  });
   it("keeps ordinary client failures and later plain commands free of connection credentials", async () => {
     const cradle = processCradle();
     const root = await cradle.scopes.first();

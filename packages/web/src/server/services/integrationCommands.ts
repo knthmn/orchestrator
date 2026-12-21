@@ -70,6 +70,7 @@ function placeholderTarget(
     NonNullable<ReturnType<typeof commandInvocation>>,
     { argv: string[] }
   >,
+  gitlabHost: string,
 ): Pick<PlaceholderGrant, "hosts" | "headers" | "repositoryPath"> {
   if ("repository" in command)
     return {
@@ -79,7 +80,7 @@ function placeholderTarget(
     };
   if ("project" in command)
     return {
-      hosts: ["gitlab.com"],
+      hosts: [gitlabHost],
       headers: ["authorization", "private-token"],
     };
   return { hosts: ["api.notion.com"], headers: ["authorization"] };
@@ -233,6 +234,10 @@ export async function runIntegrationCommand(
       return denied("Unsupported command or unavailable machine.");
     if (!connection.credentialCiphertext)
       return denied("The connection has no credential.");
+    const [gitlabHost = ""] =
+      kind === "gitlab" ? deps.integrations.allowedHosts(connection) : [];
+    if (kind === "gitlab" && gitlabHost === "")
+      return denied("The connection has no valid GitLab instance URL.");
     if (command.operation === "request")
       return await runRequest(deps, command, connection, {
         unchanged: async () => {
@@ -293,7 +298,7 @@ export async function runIntegrationCommand(
         agentId: access.agentId,
         connectionId: connection.id,
         token: credential.value,
-        ...placeholderTarget(command),
+        ...placeholderTarget(command, gitlabHost),
         allowed: unchanged,
       });
       try {
@@ -314,8 +319,13 @@ export async function runIntegrationCommand(
         const variables: Record<string, string> =
           "project" in command
             ? command.operation === "glab"
-              ? glabEnvironment(placeholder, home.value, command.project)
-              : gitlabGitEnvironment(placeholder)
+              ? glabEnvironment(
+                  placeholder,
+                  gitlabHost,
+                  home.value,
+                  command.project,
+                )
+              : gitlabGitEnvironment(placeholder, gitlabHost)
             : "repository" in command
               ? {
                   ...githubGitEnvironment(placeholder, command.repository),

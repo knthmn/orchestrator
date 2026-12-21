@@ -208,6 +208,50 @@ describe("PlaceholderRegistry", () => {
     expect(result.headers.get("private-token")).toBe(token);
   });
 
+  it("keeps two GitLab connections on different hosts apart", async () => {
+    const registry = new PlaceholderRegistry();
+    const gitlab = { headers: ["authorization", "private-token"] };
+    const hosted = registry.issue(
+      owner,
+      grant({ ...gitlab, connectionId: "hosted", hosts: ["gitlab.com"] }),
+    );
+    const ownToken = "synthetic-self-hosted-token";
+    const own = registry.issue(
+      owner,
+      grant({
+        ...gitlab,
+        connectionId: "own",
+        token: ownToken,
+        hosts: ["gitlab.example.com"],
+      }),
+    );
+    const header = async (url: string, value: string) => {
+      const result = await send(registry, url, { "private-token": value });
+      return result instanceof Response
+        ? result.status
+        : result.headers.get("private-token");
+    };
+    expect(
+      await header("https://gitlab.example.com/api/v4/user", own.value),
+    ).toBe(ownToken);
+    expect(await header("https://gitlab.com/api/v4/user", hosted.value)).toBe(
+      token,
+    );
+    expect(
+      await header("https://gitlab.com/api/v4/user", own.value),
+    ).toBeNull();
+    expect(
+      await header("https://gitlab.example.com/api/v4/user", hosted.value),
+    ).toBeNull();
+    expect(
+      await header("https://gitlab.example.com:8443/api/v4/user", own.value),
+    ).toBeNull();
+    expect(await header("https://gitlab.com/redirected", ownToken)).toBeNull();
+    expect(
+      await header("https://gitlab.example.com/redirected", token),
+    ).toBeNull();
+  });
+
   it("logs placeholder requests without credentials or queries", async () => {
     const lines: string[] = [];
     const recording = pino(

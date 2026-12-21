@@ -18,10 +18,11 @@ describe("command-scoped GitLab Git credentials", () => {
     url: string,
     scoped = true,
     fields = "",
+    host = "gitlab.com",
   ) {
     return spawnSync("/usr/bin/git", ["credential", operation], {
       cwd,
-      env: { ...env, ...(scoped && gitlabGitEnvironment(token)) },
+      env: { ...env, ...(scoped && gitlabGitEnvironment(token, host)) },
       input: `url=${url}\n${fields}\n`,
       encoding: "utf8",
       timeout: 5000,
@@ -88,8 +89,49 @@ describe("command-scoped GitLab Git credentials", () => {
     expect(credential("fill", url, false).stdout).toContain("password=ambient");
   });
 
-  it("pins glab to GitLab.com with an isolated configuration", () => {
-    expect(glabEnvironment("t", "/tmp/home", "acme/widgets")).toMatchObject({
+  it.each([
+    "https://gitlab.example.com/acme/widgets.git",
+    "https://GitLab.Example.com:443/acme/widgets",
+  ])("fills %s for a self-hosted connection", (url) => {
+    const result = credential("fill", url, true, "", "gitlab.example.com");
+    expect(result.status).toBe(0);
+    expect(result.stdout.split("\n")).toEqual(
+      expect.arrayContaining(["username=oauth2", `password=${token}`]),
+    );
+  });
+
+  it.each([
+    "https://gitlab.com/acme/widgets",
+    "http://gitlab.example.com/acme/widgets",
+    "https://gitlab.example.com:8443/acme/widgets",
+    "https://gitlab.example.com.evil.example/acme/widgets",
+    "https://other.example.com/acme/widgets",
+  ])("gives a self-hosted credential nothing for %s", (url) => {
+    const result = credential("fill", url, true, "", "gitlab.example.com");
+    expect(result.status).toBe(128);
+    expect(result.stdout).toBe("");
+  });
+
+  it("refuses a malformed host", () => {
+    for (const host of [
+      "",
+      "gitlab",
+      "a b.example",
+      'x".example',
+      "gitlab.example.com:443",
+    ])
+      expect(() => gitlabGitEnvironment("t", host)).toThrow();
+  });
+
+  it("pins glab to the connection's host with an isolated configuration", () => {
+    expect(
+      glabEnvironment("t", "gitlab.example.com", "/tmp/home", "acme/widgets"),
+    ).toMatchObject({
+      GITLAB_HOST: "gitlab.example.com",
+    });
+    expect(
+      glabEnvironment("t", "gitlab.com", "/tmp/home", "acme/widgets"),
+    ).toMatchObject({
       GITLAB_TOKEN: "t",
       GITLAB_HOST: "gitlab.com",
       GITLAB_REPO: "acme/widgets",
@@ -97,9 +139,9 @@ describe("command-scoped GitLab Git credentials", () => {
       GLAB_NO_PROMPT: "1",
       GLAB_SEND_TELEMETRY: "false",
     });
-    expect(glabEnvironment("t", "/tmp/home", undefined)).not.toHaveProperty(
-      "GITLAB_REPO",
-    );
-    expect(() => gitlabGitEnvironment("a\nb")).toThrow();
+    expect(
+      glabEnvironment("t", "gitlab.com", "/tmp/home", undefined),
+    ).not.toHaveProperty("GITLAB_REPO");
+    expect(() => gitlabGitEnvironment("a\nb", "gitlab.com")).toThrow();
   });
 });
