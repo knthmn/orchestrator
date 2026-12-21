@@ -8,7 +8,7 @@ import {
   startFakeEndpoint,
   systemText,
 } from "../src/server/testFakeEndpoint";
-import { send, signIn, useEndpointAsPool } from "./helpers/chat";
+import { chooseView, send, signIn, useEndpointAsPool } from "./helpers/chat";
 import { chooseOption } from "./helpers/select";
 
 const expect = test.expect;
@@ -162,18 +162,19 @@ test.describe("Agent page", () => {
     }));
     expect(dimensions.content).toBeLessThanOrEqual(dimensions.width);
     expect(dimensions.messages).toBeGreaterThan(150);
+    await page.setViewportSize({ width: 390, height: 600 });
     await page.getByRole("button", { name: "Show full reason" }).click();
-    const details = page.getByRole("region", { name: "Agent header" });
+    const notice = page.locator("[data-slot=attention-notice]");
     await page.getByRole("button", { name: "Collapse reason" }).focus();
     await page.keyboard.press("PageDown");
     await expect
-      .poll(() => details.evaluate((element) => element.scrollTop))
+      .poll(() => notice.evaluate((element) => element.scrollTop))
       .toBeGreaterThan(0);
+    await expect(page.getByLabel("Your message")).toBeInViewport();
     await page.getByRole("button", { name: /^Subagents/ }).click();
     const fullDetails = page.getByRole("dialog", {
       name: "Subagents and details",
     });
-    await fullDetails.getByRole("tab", { name: "Details" }).click();
     await expect(
       fullDetails.getByText("Machine", { exact: true }),
     ).toBeVisible();
@@ -187,7 +188,7 @@ test.describe("Agent page", () => {
     page,
   }) => {
     const name = await createAgent(page, "scroll");
-    await page.getByRole("radio", { name: "All" }).click();
+    await chooseView(page, "All");
     const viewport = page.getByRole("region", { name: "Messages" });
     const scrollButton = page.getByRole("button", {
       name: "Scroll to the latest message",
@@ -239,7 +240,7 @@ test.describe("Agent page", () => {
     page,
   }) => {
     await createAgent(page, "follow");
-    await page.getByRole("radio", { name: "All" }).click();
+    await chooseView(page, "All");
     const viewport = page.getByRole("region", { name: "Messages" });
     const conversation = page.getByRole("list", { name: "Conversation" });
 
@@ -247,10 +248,11 @@ test.describe("Agent page", () => {
     await expect(
       conversation.getByText("Line 60 of the first part."),
     ).toBeVisible();
-    await page
-      .getByRole("complementary", { name: "Subagents and details" })
-      .getByRole("link", { name: /^slow/ })
-      .click();
+    const rail = page.getByRole("complementary", {
+      name: "Subagents and details",
+    });
+    await rail.getByRole("tab", { name: /^Subagents/ }).click();
+    await rail.getByRole("link", { name: /^slow/ }).click();
     await expect(page.getByRole("heading", { name: "slow" })).toBeVisible();
     holds.shift()?.();
     await expect(
@@ -278,6 +280,7 @@ test.describe("Agent page", () => {
     const panel = page.getByRole("complementary", {
       name: "Subagents and details",
     });
+    await panel.getByRole("tab", { name: /^Subagents/ }).click();
     const quick = panel.getByRole("link", { name: /^quick/ });
     const slow = panel.getByRole("link", { name: /^slow/ });
     await expect(quick).toContainText(QUICK_TASK);
@@ -339,6 +342,7 @@ test.describe("Agent page", () => {
     ).toBeHidden();
     await page.getByRole("button", { name: /^Subagents: 2/ }).click();
     const sheet = page.getByRole("dialog", { name: "Subagents and details" });
+    await sheet.getByRole("tab", { name: /^Subagents/ }).click();
     await expect(sheet.getByRole("link", { name: /^quick/ })).toBeVisible();
     expect(
       await page.evaluate(

@@ -12,6 +12,7 @@ import {
 import { memo, type ReactNode, useEffect, useState } from "react";
 
 import { AgentAvatarById } from "@/components/agent/AgentAvatar";
+import { AgentName } from "@/components/agent/AgentName";
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
 import { Button } from "@/components/ui/button";
 import {
@@ -40,7 +41,7 @@ import type { AttachmentDto } from "@/definitions/attachment.defn";
 import type { QuotedMessage } from "@/definitions/desk.defn";
 import { orpc } from "@/lib/orpc";
 
-import { useAgentName } from "./agentNamesContext";
+import { useAgentName, useAgentNames } from "./agentNamesContext";
 import { MessageAttachments } from "./Attachments";
 import { ChatMarkdown } from "./ChatMarkdown";
 import type { AssistantPart, ChatMessage } from "./chatState";
@@ -105,6 +106,7 @@ export function AgentMessage({
 }) {
   const { t } = useLingui();
   const name = useAgentName(from.agentId, from.name);
+  const identity = useAgentNames()?.identity(from.agentId);
   const human = from.actingFor?.name;
   return (
     <Message role="article" aria-label={t`Message from ${name}`}>
@@ -117,7 +119,11 @@ export function AgentMessage({
               params={{ agentId: from.agentId }}
               className="hover:underline"
             >
-              {name}
+              {identity === undefined ? (
+                name
+              ) : (
+                <AgentName {...identity} className="align-bottom font-medium" />
+              )}
             </Link>
             {human === undefined ? null : (
               <>

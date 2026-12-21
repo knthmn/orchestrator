@@ -81,7 +81,7 @@ describe("AppSidebar", () => {
     });
   });
 
-  it("counts agents that need attention on the Agents and Inbox links, and nowhere else", async () => {
+  it("counts agents that need attention on the Agents link only, with no Inbox link", async () => {
     fake.mobile = false;
     renderSidebar();
 
@@ -92,10 +92,8 @@ describe("AppSidebar", () => {
         { timeout: 5000 },
       ),
     ).toBeVisible();
-    expect(
-      screen.getByRole("link", { name: "Inbox, 3 need attention" }),
-    ).toBeVisible();
     expect(screen.getByRole("link", { name: "Skills" })).toBeVisible();
+    expect(screen.queryByRole("link", { name: /Inbox/ })).toBeNull();
   });
 
   it("keeps attention labels and the account menu in icon mode", async () => {
@@ -130,9 +128,6 @@ describe("AppSidebar", () => {
         { name: "Agents, 3 need attention" },
         { timeout: 5000 },
       ),
-    ).toBeVisible();
-    expect(
-      within(menu).getByRole("link", { name: "Inbox, 3 need attention" }),
     ).toBeVisible();
   });
 

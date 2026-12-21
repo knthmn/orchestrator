@@ -13,7 +13,6 @@ const row = (
   agent: { id: name, name, poolId: POOL_IDS.medium } as AgentDto,
   poolName: "Medium",
   scopeName: "",
-  scopeSlug: "",
   scopeColor: undefined,
   attention: undefined,
   work,

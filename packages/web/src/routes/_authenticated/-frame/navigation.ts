@@ -7,7 +7,6 @@ import {
   ChartNoAxesCombinedIcon,
   InboxIcon,
   type LucideIcon,
-  MessageCircleQuestionIcon,
   NetworkIcon,
   SettingsIcon,
   UsersIcon,
@@ -34,12 +33,6 @@ export const mainPages: FramePage[] = [
     activeFor: "/scopes",
     label: msg`Scopes`,
     icon: NetworkIcon,
-  },
-  {
-    to: "/inbox",
-    activeFor: "/inbox",
-    label: msg`Inbox`,
-    icon: MessageCircleQuestionIcon,
   },
   {
     to: "/messages",

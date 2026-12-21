@@ -335,7 +335,7 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
 
   const requireAttention = defineTool({
     name: REQUIRE_ATTENTION_TOOL,
-    description: `Tell people that you are blocked and need one of them, when the work has no other place to say it. Sets your one attention status: the dashboard shows it on your desk, in the badge and in the inbox until you clear it with ${CLEAR_ATTENTION_TOOL}. A new call replaces the reason. A person's reply arrives on your desk as a message and does not clear it.`,
+    description: `Tell people that you are blocked and need one of them, when the work has no other place to say it. Sets your one attention status: the dashboard shows it on your desk, in the agent list and in the badge until you clear it with ${CLEAR_ATTENTION_TOOL}. A new call replaces the reason. A person's reply arrives on your desk as a message and does not clear it.`,
     parameters: Type.Object({
       reason: Type.String({
         minLength: 1,

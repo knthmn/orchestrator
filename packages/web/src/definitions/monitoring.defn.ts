@@ -30,7 +30,14 @@ export const MonitoringRange = z.union([
     ),
 ]);
 export type MonitoringRange = z.infer<typeof MonitoringRange>;
-export const MonitoringGroup = z.enum(["all", "scope", "tag", "kind", "model"]);
+export const MonitoringGroup = z.enum([
+  "all",
+  "scope",
+  "tag",
+  "kind",
+  "model",
+  "agent",
+]);
 export type MonitoringGroup = z.infer<typeof MonitoringGroup>;
 export const MonitoringQuery = z.object({
   metric: MonitoringMetric,
@@ -63,7 +70,7 @@ export type MonitoringPointDto = z.infer<typeof MonitoringPointDto>;
 export const MonitoringSeriesDto = z.object({
   key: z.string(),
   name: z.string(),
-  kind: z.enum(["total", "scope", "model", "tag", "kind", "other"]),
+  kind: z.enum(["total", "scope", "model", "tag", "kind", "agent", "other"]),
   scopeId: z.uuid().optional(),
   scopeSlug: z.string().optional(),
   count: z.number().int().nonnegative().optional(),

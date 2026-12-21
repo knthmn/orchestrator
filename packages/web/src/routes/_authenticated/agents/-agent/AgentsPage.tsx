@@ -1,5 +1,6 @@
-import { Trans, useLingui } from "@lingui/react/macro";
+import { Plural, Trans, useLingui } from "@lingui/react/macro";
 import { useQuery } from "@tanstack/react-query";
+import { cn } from "cn";
 import { AlertTriangleIcon, PlusIcon } from "lucide-react";
 import { useRef, useState } from "react";
 
@@ -173,6 +174,8 @@ export function AgentsPage({
     if (agent.createdByAgentId !== null) creatorIds.add(agent.createdByAgentId);
   }
   const needs = states[0]?.count ?? 0;
+  const attentionOnly =
+    search.states.length === 1 && search.states[0] === "attention";
   const dependencyError = scopes.isError || pools.isError || attention.isError;
 
   return (
@@ -180,6 +183,26 @@ export function AgentsPage({
       <PageHeader
         title={<Trans>Agents</Trans>}
         count={list.data?.agents.length}
+        status={
+          needs === 0 ? null : (
+            <Button
+              variant="outline"
+              size="sm"
+              className={cn("text-attention", attentionOnly && "bg-subtle")}
+              aria-pressed={attentionOnly}
+              onClick={() => {
+                change({ states: attentionOnly ? [] : ["attention"] });
+              }}
+            >
+              <AlertTriangleIcon aria-hidden />
+              <Plural
+                value={needs}
+                one="# needs attention"
+                other="# need attention"
+              />
+            </Button>
+          )
+        }
         actions={
           <Button onClick={onCreate}>
             <PlusIcon aria-hidden />
@@ -281,27 +304,6 @@ export function AgentsPage({
             change({ show });
           }}
         />
-        {needs === 0 ? null : (
-          <Button
-            variant="ghost"
-            size="sm"
-            className="text-attention"
-            aria-pressed={
-              search.states.length === 1 && search.states[0] === "attention"
-            }
-            onClick={() => {
-              change({
-                states:
-                  search.states.length === 1 && search.states[0] === "attention"
-                    ? []
-                    : ["attention"],
-              });
-            }}
-          >
-            <AlertTriangleIcon aria-hidden />
-            <Trans>Needs attention {needs}</Trans>
-          </Button>
-        )}
       </ListToolbar>
       {dependencyError ? (
         <ErrorState

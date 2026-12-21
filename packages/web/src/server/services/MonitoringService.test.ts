@@ -168,6 +168,64 @@ describe("Monitoring reads", () => {
       picked.series[0]?.points.find((p) => p.at === at)?.value,
     ).toBeCloseTo(0.57);
   });
+  it("returns one series per selected agent, keyed by agent ID, beyond the group limit", async () => {
+    const { scopes, database, monitoring, metrics } = getContainer().cradle;
+    const root = await scopes.first();
+    const now = Date.now();
+    const at = Math.floor((now - 30000) / 10000) * 10000;
+    const ids = Array.from({ length: 10 }, () => randomUUID());
+    for (const [index, id] of ids.entries()) {
+      await database.insert(agentTable).values({
+        id,
+        scopeId: root.id,
+        address: id.slice(0, 6),
+        name: id,
+        role: "",
+        instructions: "",
+        poolId: await getContainer().cradle.modelPools.defaultPoolId(),
+        deskSessionId: id,
+      });
+      metrics.recordGauge({
+        metric: "machine_cpu_percent",
+        agentId: id,
+        at,
+        value: index * 10,
+        sourceKey: `${id}:0`,
+        labels: {},
+      });
+    }
+    const read = (
+      await monitoring.read(
+        {
+          range: { from: at - 10000, to: now },
+          stepSeconds: 10,
+          agentIds: ids,
+          metric: "machine_cpu_percent",
+          group: "agent",
+        },
+        now,
+      )
+    )._unsafeUnwrap();
+    expect(read.series.map((series) => series.key).sort()).toEqual(
+      [...ids].sort(),
+    );
+    expect(read.series.every((series) => series.kind === "agent")).toBe(true);
+    const last = read.series.find((series) => series.key === ids[9]);
+    expect(last?.points.find((p) => p.at === at)?.value).toBeCloseTo(0.9);
+    const unbounded = await monitoring.read(
+      {
+        range: { from: at - 10000, to: now },
+        stepSeconds: 10,
+        metric: "machine_cpu_percent",
+        group: "agent",
+      },
+      now,
+    );
+    expect(unbounded._unsafeUnwrapErr()).toEqual({
+      type: "INVALID_METRIC_QUERY",
+    });
+  });
+
   it("regroups an archived agent's past readings under its current tags", async () => {
     const { database, scopes, modelPools, metrics, monitoring } =
       getContainer().cradle;

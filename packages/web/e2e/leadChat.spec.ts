@@ -7,7 +7,13 @@ import {
   startFakeEndpoint,
 } from "../src/server/testFakeEndpoint";
 import { scanForA11yViolations, summarizeViolations } from "./helpers/a11y";
-import { openAgent, send, signIn, useEndpointAsPool } from "./helpers/chat";
+import {
+  chooseView,
+  openAgent,
+  send,
+  signIn,
+  useEndpointAsPool,
+} from "./helpers/chat";
 
 const expect = test.expect;
 
@@ -71,7 +77,7 @@ test.describe("Chat with the lead", () => {
     const second = `second ${Date.now().toString()}`;
     await signIn(page, "queue", "agents");
     await openAgent(page, "Lead");
-    await page.getByRole("radio", { name: "All" }).click();
+    await chooseView(page, "All");
     const conversation = page.getByRole("list", { name: "Conversation" });
 
     await send(page, first);
@@ -100,7 +106,7 @@ test.describe("Chat with the lead", () => {
     const waiting = `waiting ${Date.now().toString()}`;
     await signIn(page, "stop", "agents");
     await openAgent(page, "Lead");
-    await page.getByRole("radio", { name: "All" }).click();
+    await chooseView(page, "All");
     const conversation = page.getByRole("list", { name: "Conversation" });
 
     await send(page, text);

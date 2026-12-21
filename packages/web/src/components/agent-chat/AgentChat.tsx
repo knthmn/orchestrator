@@ -15,14 +15,15 @@ import {
   type ComponentProps,
   type KeyboardEvent,
   type ReactNode,
+  type Ref,
   type RefObject,
   type SubmitEvent,
   useEffect,
+  useImperativeHandle,
   useLayoutEffect,
   useRef,
   useState,
 } from "react";
-import { createPortal } from "react-dom";
 
 import {
   AgentMessage,
@@ -59,13 +60,13 @@ import { orpc } from "@/lib/orpc";
 
 import { AgentNamesContext, useCurrentAgentNames } from "./agentNamesContext";
 import { ComposerAttachments } from "./Attachments";
+import { AttentionBanner } from "./AttentionBanner";
 import { ChatScroller, type ChatScrollerRow } from "./ChatScroller";
 import { chatMessages, windowOffset } from "./chatState";
 import { ChatStatus } from "./ChatStatus";
 import { useSenderName } from "./QuotedMessages";
 import { useLeveledRows } from "./useLeveledRows";
 import { useViewLevel } from "./useViewLevel";
-import { DefaultViewPin, ViewLevelSwitch } from "./ViewLevelControls";
 import { workingActivity } from "./workingActivity";
 import { WorkingBar, type WorkingSubagent } from "./WorkingBar";
 
@@ -75,10 +76,15 @@ type AgentChatProps = {
   defaultLevel?: ViewLevel;
   archived?: boolean;
   reviveAction?: ReactNode;
-  viewSwitchContainer: HTMLElement | null;
   onMakeDefaultView: (level: ViewLevel) => Promise<unknown>;
   makingDefaultView: boolean;
   workingSubagents?: readonly WorkingSubagent[];
+  ref?: Ref<AgentChatHandle>;
+};
+
+export type AgentChatHandle = {
+  chooseView: (level: ViewLevel) => void;
+  makeDefaultView: (level: ViewLevel) => void;
 };
 
 export function AgentChat({
@@ -88,10 +94,10 @@ export function AgentChat({
   archived = false,
   reviveAction,
   defaultLevel = "team",
-  viewSwitchContainer,
   onMakeDefaultView,
   makingDefaultView,
   workingSubagents = [],
+  ref,
 }: AgentChatProps & { chat: DeskChat }) {
   const { t } = useLingui();
   const composer = useRef<HTMLTextAreaElement>(null);
@@ -235,30 +241,19 @@ export function AgentChat({
     view.reset();
     return true;
   };
-  const viewSwitch = (
-    <ViewLevelSwitch
-      level={view.level}
-      label={false}
-      onChoose={(level) => {
-        beforeLevelChange();
-        view.choose(level);
-      }}
-    >
-      <DefaultViewPin
-        level={view.level}
-        defaultLevel={defaultLevel}
-        isPending={makingDefaultView}
-        onMakeDefault={() => saveDefaultView(view.level)}
-      />
-    </ViewLevelSwitch>
-  );
+  useImperativeHandle(ref, () => ({
+    chooseView: (level) => {
+      beforeLevelChange();
+      view.choose(level);
+    },
+    makeDefaultView: (level) => {
+      void saveDefaultView(level);
+    },
+  }));
 
   return (
     <AgentNamesContext.Provider value={agentNames}>
       <div ref={setContainer} className="flex min-h-0 min-w-0 flex-1 flex-col">
-        {viewSwitchContainer === null
-          ? null
-          : createPortal(viewSwitch, viewSwitchContainer)}
         {defaultViewFailure === undefined ? null : (
           <div className={cn(pageWidth, "shrink-0 pt-2")}>
             <InlineError
@@ -323,6 +318,12 @@ export function AgentChat({
           </div>
         ) : (
           <>
+            <div className={cn(pageWidth, "empty:hidden")}>
+              <AttentionBanner
+                agentId={agentId}
+                className="max-h-[40svh] overflow-y-auto border-t py-2.5"
+              />
+            </div>
             <ChatComposer
               formRef={form}
               composerRef={composer}

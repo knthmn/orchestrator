@@ -187,11 +187,8 @@ export type AgentAdministratorInput = z.infer<typeof AgentAdministratorInput>;
 
 export const AgentSortKey = z.enum([
   "agent",
-  "scope",
   "pool",
   "state",
-  "tags",
-  "createdBy",
   "lastRun",
   "memory",
   "cpu",

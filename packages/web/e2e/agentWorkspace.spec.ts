@@ -11,7 +11,7 @@ import {
   startFakeEndpoint,
   systemText,
 } from "../src/server/testFakeEndpoint";
-import { send, signIn, useEndpointAsPool } from "./helpers/chat";
+import { chooseView, send, signIn, useEndpointAsPool } from "./helpers/chat";
 
 const expect = test.expect;
 const NAME = "Workspace coordinator";
@@ -170,6 +170,7 @@ test.describe("Agent workspace @desktop", () => {
       exact: true,
     });
     const rail = page.getByRole("complementary");
+    await rail.getByRole("tab", { name: /^Subagents/ }).click();
     await expect(rail.getByRole("status")).toHaveText("Loading subagents");
     const pendingChat = await messages.boundingBox();
     const pendingRail = await rail.boundingBox();
@@ -188,7 +189,7 @@ test.describe("Agent workspace @desktop", () => {
     expect(await messages.boundingBox()).toEqual(pendingChat);
     expect(await rail.boundingBox()).toEqual(pendingRail);
     await page.screenshot({ path: testInfo.outputPath("empty-1280.png") });
-    await page.getByRole("radio", { name: "All", exact: true }).click();
+    await chooseView(page, "All");
     await send(page, "Review the release checklist");
     await expect
       .poll(() => endpoint.bodies.length, { timeout: 30000 })
@@ -251,6 +252,7 @@ test.describe("Agent workspace @desktop", () => {
     const subagents = page.getByRole("dialog", {
       name: "Subagents and details",
     });
+    await subagents.getByRole("tab", { name: /^Subagents/ }).click();
     await subagents.getByRole("link", { name: /^review-api/ }).click();
     await expect(
       page.getByRole("heading", { name: "review-api" }),
@@ -376,19 +378,17 @@ test.describe("Agent workspace @desktop", () => {
         content:
           '[aria-label="Open TanStack Devtools"] { display: none !important; }',
       });
-      const visibleDetails = await mobile
-        .getByRole("region", { name: "Agent header" })
-        .boundingBox();
       const visibleAttention = await mobile
         .getByRole("status", { name: "Attention status" })
         .boundingBox();
+      const composer = await mobile
+        .getByRole("textbox", { name: "Your message" })
+        .boundingBox();
       expect(visibleAttention).not.toBeNull();
-      expect(visibleDetails).not.toBeNull();
+      expect(composer).not.toBeNull();
       expect(
         (visibleAttention?.y ?? 0) + (visibleAttention?.height ?? 0),
-      ).toBeLessThanOrEqual(
-        (visibleDetails?.y ?? 0) + (visibleDetails?.height ?? 0),
-      );
+      ).toBeLessThanOrEqual(composer?.y ?? 0);
       const dimensions = await mobile.evaluate(() => ({
         width: document.documentElement.clientWidth,
         content: document.documentElement.scrollWidth,

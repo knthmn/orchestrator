@@ -27,7 +27,7 @@ export const rangeSearch = z.object({
 });
 
 export const agentsSearch = rangeSearch.extend({
-  group: MonitoringGroup.optional().catch(undefined),
+  group: MonitoringGroup.exclude(["agent"]).optional().catch(undefined),
   scope: scopeFilterSearch,
   agent: listParam(z.uuid()),
   tag: listParam(AgentTag),

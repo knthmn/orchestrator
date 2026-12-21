@@ -38,7 +38,9 @@ test.describe("App frame", () => {
     await expect(page).toHaveTitle("Agents | Agent Orchestrator");
     await openAgent(page, "Lead");
     await expect(page).toHaveURL(/\/agents\/[0-9a-f-]{36}$/);
-    await expect(page).toHaveTitle("Lead - Agents | Agent Orchestrator");
+    await expect(page).toHaveTitle(
+      "Lead @ General - Agents | Agent Orchestrator",
+    );
     await openSidebar(page, isMobile);
     await expect(agents).toHaveAttribute("aria-current", "page");
 
@@ -55,6 +57,12 @@ test.describe("App frame", () => {
     await expect(settings).toHaveAttribute("aria-current", "page");
     await expect(mainNav(page).locator("[aria-current=page]")).toHaveCount(1);
     await expect(agents).not.toHaveAttribute("aria-current", "page");
+
+    await page.goto("/inbox?scope=%5B%22general%22%5D");
+    await expect(page).toHaveURL(/\/agents\?/);
+    const search = new URL(page.url()).searchParams;
+    expect(JSON.parse(search.get("states") ?? "null")).toEqual(["attention"]);
+    expect(JSON.parse(search.get("scope") ?? "null")).toEqual(["general"]);
   });
 
   test(
@@ -122,7 +130,6 @@ test.describe("App frame", () => {
     await expect(sheet.getByRole("link", { name: "Agents" })).toBeFocused();
     for (const name of [
       "Scopes",
-      "Inbox",
       "Messages",
       "Skills",
       "Triggers",
@@ -153,7 +160,6 @@ test.describe("App frame", () => {
       await mainNav(page).getByRole("link", { name: "Agents" }).focus();
       for (const name of [
         "Scopes",
-        "Inbox",
         "Messages",
         "Skills",
         "Triggers",

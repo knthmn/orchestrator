@@ -5,11 +5,14 @@ import { createTanstackQueryUtils } from "@orpc/tanstack-query";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useRef } from "react";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { ComponentTestingProvider } from "@/components/testUtils";
 import type { DeskQueuedMessage, DeskUpdate } from "@/definitions/desk.defn";
+
+import type { AgentChatHandle } from "./AgentChat";
+import { useViewLevel } from "./useViewLevel";
 
 const fake = vi.hoisted(() => ({
   client: {
@@ -137,15 +140,36 @@ function ChatHarness({
   onMakeDefaultView: (level: "people" | "team" | "all") => Promise<unknown>;
 }) {
   const chat = useDeskChat(LEAD_ID, "user-1");
-  const [slot, setSlot] = useState<HTMLDivElement | null>(null);
+  const handle = useRef<AgentChatHandle>(null);
+  const view = useViewLevel(LEAD_ID, defaultLevel ?? "team");
   return (
     <>
-      <div ref={setSlot} />
+      <p>
+        {`Shown: ${view.level}`}
+        {view.level === (defaultLevel ?? "team") ? ", default" : ""}
+      </p>
+      {(["people", "team", "all"] as const).map((level) => (
+        <button
+          key={level}
+          type="button"
+          onClick={() => {
+            handle.current?.chooseView(level);
+          }}
+        >{`Show ${level}`}</button>
+      ))}
+      <button
+        type="button"
+        onClick={() => {
+          handle.current?.makeDefaultView(view.level);
+        }}
+      >
+        Make default
+      </button>
       <AgentChat
+        ref={handle}
         chat={chat}
         agentId={LEAD_ID}
         agentName="Lead"
-        viewSwitchContainer={slot}
         onMakeDefaultView={onMakeDefaultView}
         makingDefaultView={false}
         {...(defaultLevel === undefined ? {} : { defaultLevel })}
@@ -1001,9 +1025,7 @@ describe("AgentChat", () => {
 
     expect(await screen.findByText("All done.")).toBeVisible();
     expect(screen.queryByText("Looking at the logs.")).toBeNull();
-    expect(
-      screen.getByRole("radio", { name: "People", checked: true }),
-    ).toBeVisible();
+    expect(screen.getByText("Shown: people, default")).toBeVisible();
     const fold = screen.getByRole("button", { name: /1 tool call/ });
     expect(fold).toHaveAttribute("aria-expanded", "false");
 
@@ -1011,10 +1033,8 @@ describe("AgentChat", () => {
     expect(fold).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByText("Looking at the logs.")).toBeVisible();
 
-    await user.click(screen.getByRole("radio", { name: "All" }));
-    expect(
-      screen.getByRole("radio", { name: "All", checked: true }),
-    ).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Show all" }));
+    expect(screen.getByText("Shown: all")).toBeVisible();
     expect(screen.queryByRole("button", { name: /tool call/ })).toBeNull();
 
     view.unmount();
@@ -1022,12 +1042,10 @@ describe("AgentChat", () => {
     api.updates.mockResolvedValue(stream.iterator);
     renderChat("people");
     stream.push(snapshot([deskMessage(7, "check it"), step, reply]));
-    expect(
-      await screen.findByRole("radio", { name: "All", checked: true }),
-    ).toBeVisible();
+    expect(await screen.findByText("Shown: all")).toBeVisible();
   });
 
-  it("saves the shown view as the default, clears the browser's choice and keeps focus on the switch", async () => {
+  it("saves the shown view as the default and clears the browser's choice", async () => {
     window.localStorage.clear();
     const user = userEvent.setup();
     let saved: "people" | "team" | "all" = "team";
@@ -1037,14 +1055,10 @@ describe("AgentChat", () => {
     });
     const view = renderChat("team", save);
     stream.push(snapshot([deskMessage(7, "check it")]));
-    expect(
-      await screen.findByRole("img", { name: "Team is the default view" }),
-    ).toBeInTheDocument();
+    expect(await screen.findByText("check it")).toBeVisible();
 
-    await user.click(screen.getByRole("radio", { name: "All" }));
-    await user.click(
-      screen.getByRole("button", { name: "Make All the default view" }),
-    );
+    await user.click(screen.getByRole("button", { name: "Show all" }));
+    await user.click(screen.getByRole("button", { name: "Make default" }));
     expect(save).toHaveBeenCalledWith("all");
     view.rerender(
       <QueryClientProvider client={new QueryClient()}>
@@ -1053,10 +1067,10 @@ describe("AgentChat", () => {
         </ComponentTestingProvider>
       </QueryClientProvider>,
     );
-    expect(
-      await screen.findByRole("img", { name: "All is the default view" }),
-    ).toBeInTheDocument();
-    expect(Object.keys(window.localStorage)).toEqual([]);
+    await vi.waitFor(() => {
+      expect(Object.keys(window.localStorage)).toEqual([]);
+    });
+    expect(screen.getByText("Shown: all, default")).toBeVisible();
   });
 
   it("says when the default view could not be saved and retries the view that failed", async () => {
@@ -1068,14 +1082,12 @@ describe("AgentChat", () => {
       .mockResolvedValue(undefined);
     renderChat("team", save);
     stream.push(snapshot([deskMessage(7, "check it")]));
-    await user.click(await screen.findByRole("radio", { name: "All" }));
-    await user.click(
-      screen.getByRole("button", { name: "Make All the default view" }),
-    );
+    await user.click(await screen.findByRole("button", { name: "Show all" }));
+    await user.click(screen.getByRole("button", { name: "Make default" }));
     expect(
       await screen.findByText("The default view could not be saved."),
     ).toBeVisible();
-    await user.click(screen.getByRole("radio", { name: "People" }));
+    await user.click(screen.getByRole("button", { name: "Show people" }));
     await user.click(screen.getByRole("button", { name: "Retry" }));
     expect(save).toHaveBeenLastCalledWith("all");
     await vi.waitFor(() => {
