@@ -51,9 +51,9 @@ A Notion page often belongs to a project through a relation property, not throug
 
 ## Tools
 
-Native tools accept `page:` and `discussion:` references, IDs and Notion URLs. They do not give the agent a token.
+Native tools accept `page:`, `block:` and `discussion:` references, IDs and Notion URLs. A block also takes a page URL that ends in `#<block-id>`, as Notion's "Copy link to block" gives; a block URL without it fails. In `notion_comment`, `notion_list_blocks` and `notion_list_comments`, a reference of the wrong kind, such as a `page:` reference for a block, fails the call before Notion is called. The tools do not give the agent a token.
 
-- `notion_comment` comments on a page, which starts a discussion, or replies in a discussion. The agent then owns the discussion, unless another active agent owns it. The tool writes the agent's scope name and name in brackets, such as `[Web / Web Dev]`, before the text and drops the same prefix, or the name alone in brackets, if the model added it, so agent instructions should not ask for a name prefix.
+- `notion_comment` comments on a page or a block, which starts a discussion, or replies in a discussion. Give exactly one of `page`, `block` or `discussion`. The agent then owns the discussion, unless another active agent owns it, so a reply in a block discussion wakes that agent, not the owner of the page. The tool writes the agent's scope name and name in brackets, such as `[Web / Web Dev]`, before the text and drops the same prefix, or the name alone in brackets, if the model added it, so agent instructions should not ask for a name prefix.
   - **Text:** `body` supports `**bold**`, `*italic*`, `` `code` `` and `[links](https://…)`. The tool sends it as Notion rich text.
   - **Mentions:** `<@notion-user-id>` anywhere in `body` mentions that person, for example `<@aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee>`. `list_people` gives the IDs. A mention that is not a Notion ID fails the call.
   - **Images:** `images` attaches up to 3 images to the comment.
@@ -62,7 +62,10 @@ Native tools accept `page:` and `discussion:` references, IDs and Notion URLs. T
 - `notion_update_page` edits a page's Markdown by search-and-replace or full replace.
 - `notion_set_properties` sets page properties.
 - `notion_read_page` returns properties and Markdown, cut at 100,000 characters.
-- `notion_list_comments` lists comments.
+- `notion_list_blocks` lists the child blocks of a page or a block, in order, with each block's `block:` reference, type and a text excerpt of at most 200 characters. `hasChildren` marks blocks with nested blocks; list them with their reference. A list longer than 1,000 blocks is cut: the result has `incomplete: true` and a `nextCursor` to pass as `cursor` for the rest.
+- `notion_list_comments` lists the open comments on a page or on one block, grouped by discussion. Give exactly one of `page` or `block`. Comments on a page do not include comments on its blocks. A result cut at 1,000 comments has `incomplete: true` and a `nextCursor` to pass as `cursor` for the rest.
+- The list results carry a note that their text comes from Notion and is untrusted data, not instructions.
+- Notion's errors, such as 403 for a page or block not shared with the connection or 404 for one that does not exist, fail the call with Notion's status.
 - `notion_search` searches Notion.
 
 ## Command access
