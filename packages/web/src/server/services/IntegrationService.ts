@@ -212,6 +212,9 @@ export type SettingsError =
   | IntegrationError
   | { type: "CONNECTION_CHOICE"; data: { message: string } };
 
+const FIXED_URL_INVALID =
+  "The stored service URL is not valid. Create a new connection.";
+
 type ConfigActor = typeof integrationConfigChangeTable.$inferInsert.actor;
 type Person = Pick<ConfigActor, "id" | "name">;
 
@@ -506,6 +509,39 @@ export class IntegrationService {
       : ok({ integration: found, kind });
   }
 
+  #fixedHostProblem(
+    kind: IntegrationKind,
+    before: StoredConfig,
+    changes: IntegrationChanges,
+  ): ConfigProblem | undefined {
+    const setting = kind.hostSetting;
+    if (setting?.fixed !== true) return undefined;
+    const origin = settingOrigin(kind, configValues(before));
+    const submitted = changes.config?.[setting.field];
+    const usesUrl =
+      changes.config !== undefined ||
+      (changes.credentialValue !== undefined &&
+        changes.credentialValue !== null);
+    if (submitted === undefined && (origin !== undefined || !usesUrl))
+      return undefined;
+    if (
+      origin !== undefined &&
+      submitted !== undefined &&
+      settingOrigin(kind, { [setting.field]: submitted }) === origin
+    )
+      return undefined;
+    return {
+      message:
+        origin === undefined
+          ? FIXED_URL_INVALID
+          : "The service URL can't be changed after the connection is created. Create a new connection for another address.",
+      field: setting.field,
+      ...(submitted === undefined || submitted.length === 0
+        ? {}
+        : { row: 0, column: setting.column }),
+    };
+  }
+
   async #updateIntegration(
     existing: IntegrationRow,
     changes: IntegrationChanges,
@@ -518,6 +554,9 @@ export class IntegrationService {
     const authMode = changes.authMode ?? existing.authMode;
     const invalid = this.#invalidConnection(kind, authMode, changes);
     if (invalid) return err(invalid);
+    const before = storedConfig(kind, existing.config);
+    const moved = this.#fixedHostProblem(kind, before, changes);
+    if (moved) return err({ type: "CONFIG_INVALID", data: moved });
     if (authMode !== existing.authMode && changes.credentialValue === undefined)
       return err({
         type: "CONFIG_INVALID",
@@ -536,7 +575,6 @@ export class IntegrationService {
         : this.#seal(id, "signing", changes.signingSecretValue);
     if (credentialCiphertext !== existing.credentialCiphertext)
       this.minter.forget(id);
-    const before = storedConfig(kind, existing.config);
     if (
       kind.hostSetting !== undefined &&
       changes.config !== undefined &&
@@ -564,6 +602,7 @@ export class IntegrationService {
     }
     const reresolve =
       kind.hostSetting !== undefined &&
+      credentialCiphertext !== null &&
       credentialCiphertext !== existing.credentialCiphertext;
     const config =
       changes.config === undefined && !reresolve
@@ -1303,6 +1342,21 @@ export class IntegrationService {
   }
 
   async credential(
+    integration: Pick<
+      TriggerIntegration,
+      "id" | "kind" | "authMode" | "credentialCiphertext" | "config"
+    >,
+  ): Promise<Result<IntegrationCredential, string>> {
+    const kind = this.kind(integration.kind);
+    if (
+      kind?.hostSetting?.fixed === true &&
+      settingOrigin(kind, this.configOf(integration)) === undefined
+    )
+      return err(FIXED_URL_INVALID);
+    return this.#issueCredential(integration);
+  }
+
+  async #issueCredential(
     integration: Pick<
       TriggerIntegration,
       "id" | "kind" | "authMode" | "credentialCiphertext"
@@ -2454,14 +2508,22 @@ export class IntegrationService {
         signingSecretDescription: kind?.signingSecret?.description ?? null,
         signingSecretIgnoredAt: integration.signingSecretIgnoredAt,
         allowUnknownSenders: integration.allowUnknownSenders,
-        configFields: (kind?.config?.fields ?? []).map((field) => ({
-          name: field.name,
-          label: field.label,
-          description: field.description,
-          columns: field.columns,
-          maxRows: field.maxRows,
-          rows: config[field.name] ?? [],
-        })),
+        configFields: (kind?.config?.fields ?? []).map((field) => {
+          const fixedUrl =
+            kind?.hostSetting?.fixed === true &&
+            kind.hostSetting.field === field.name
+              ? { origin: settingOrigin(kind, configValues(config)) ?? null }
+              : null;
+          return {
+            name: field.name,
+            label: field.label,
+            description: field.description,
+            columns: field.columns,
+            maxRows: field.maxRows,
+            rows: fixedUrl?.origin === null ? [] : (config[field.name] ?? []),
+            fixedUrl,
+          };
+        }),
         configRevision: configRevision(config),
         hasConfigChanges,
         handlers: (kind?.handlers ?? []).map((spec) => {
@@ -2682,7 +2744,7 @@ export class IntegrationService {
     const counts = Object.fromEntries(
       Object.entries(toResolve).map(([name, list]) => [name, list.length]),
     );
-    const merged = { ...configValues(existing), ...rows.value };
+    const merged = { ...configValues(config), ...rows.value };
     const host = settingHost(kind, merged);
     if (host.isErr()) return invalid(host.error);
     if (kind.hostSetting !== undefined && host.value === undefined)
@@ -2693,7 +2755,7 @@ export class IntegrationService {
     if (kind.config === undefined || Object.keys(counts).length === 0) {
       return ok(config);
     }
-    const credential = await this.credential(integration);
+    const credential = await this.#issueCredential(integration);
     if (credential.isErr()) return invalid({ message: credential.error });
     const redact = (text: string) => this.deps.secrets.redactor.redact(text);
     const outcome = await callConfig(

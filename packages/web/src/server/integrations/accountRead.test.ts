@@ -1,5 +1,6 @@
 import { expect, it } from "vite-plus/test";
 
+import { connectionHosts } from "@/server/integrations/config";
 import { githubKind } from "@/server/integrations/github";
 import { gitlabKind } from "@/server/integrations/gitlab";
 import { notionKind } from "@/server/integrations/notionKind";
@@ -34,13 +35,15 @@ it.each([
     "planner",
   ],
 ])("reads the account of $name", async (kind, url, answer, account) => {
+  const config: Record<string, Record<string, string>[]> =
+    kind === planeKind ? { workspace } : { instance: [] };
   const urls: string[] = [];
   const read = (response: () => Response) =>
     callAccount(
       kind.accountSource ?? "",
-      { credential: "token", config: kind === planeKind ? { workspace } : {} },
+      { credential: "token", config },
       {
-        allowedHosts: [...kind.allowedHosts, "plane.example.com"],
+        allowedHosts: connectionHosts(kind, config),
         fetch: (input) => {
           urls.push(input instanceof Request ? input.url : input.toString());
           return Promise.resolve(response());

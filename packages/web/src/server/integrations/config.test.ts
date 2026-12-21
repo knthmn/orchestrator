@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { HandlerError } from "@/server/triggers/handlerSandbox";
 
 import {
+  configValues,
   connectionHosts,
   parseConfigInput,
   parseResolvedConfig,
@@ -182,5 +183,54 @@ describe("integration config", () => {
     expect(connectionHosts(hosted, { service: [{ url }] })).toEqual([
       "fixed.example",
     ]);
+  });
+
+  const defaulted = {
+    ...hosted,
+    allowedHosts: [],
+    hostSetting: {
+      field: "service",
+      column: "url",
+      defaultUrl: "https://default.example.com",
+      originOnly: true,
+    },
+  } satisfies IntegrationKind;
+
+  it("falls back to the default URL and takes a set origin", () => {
+    expect(connectionHosts(defaulted, { service: [] })).toEqual([
+      "default.example.com",
+    ]);
+    expect(
+      connectionHosts(defaulted, {
+        service: [{ url: "https://Git.Example.com/" }],
+      }),
+    ).toEqual(["git.example.com"]);
+  });
+
+  it.each([{ service: "x" }, { service: [{}] }, { service: [{ values: {} }] }])(
+    "gives no host for the malformed stored setting %j",
+    (stored) => {
+      expect(
+        connectionHosts(
+          defaulted,
+          configValues(storedConfig(defaulted, stored)),
+        ),
+      ).toEqual([]);
+    },
+  );
+
+  it.each([
+    "https://git.example.com/gitlab",
+    "https://git.example.com:8443",
+    "https://git.example.com:443/x",
+    "https://git.example.com/?a=1",
+    "https://git.example.com/#top",
+    "https://git.example.com?",
+    "http://git.example.com",
+  ])("refuses %s as an origin-only URL", (url) => {
+    expect(
+      settingHost(defaulted, { service: [{ url }] })._unsafeUnwrapErr(),
+    ).toMatchObject({ field: "service", column: "url" });
+    expect(connectionHosts(defaulted, { service: [{ url }] })).toEqual([]);
   });
 });
