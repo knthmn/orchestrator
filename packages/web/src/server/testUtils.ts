@@ -21,6 +21,7 @@ import { PostgresCredentialStore } from "@/server/models/PostgresCredentialStore
 import type { AgentRow } from "@/server/services/AgentService";
 import { EmailAdapter } from "@/server/services/EmailAdapter";
 import { serviceRegistrations } from "@/server/services/registrations";
+import { readyIntegrationClis } from "@/server/services/testIntegrationClis";
 import {
   dropDatabase,
   recreateDatabase,
@@ -60,6 +61,7 @@ export function useTestDependencies() {
       dataDir: asValue(testDataDir()),
       claudeCommand: asValue("claude"),
       runner: asValue(new TestLocalRunner(runnerDir)),
+      integrationClis: asValue(readyIntegrationClis),
       email: asFunction(
         () =>
           new EmailAdapter({

@@ -4,6 +4,7 @@ import {
   TRIGGER_MESSAGE_MAX_LENGTH,
   WEBHOOK_RATE_MAX_PER_HOUR,
 } from "@/definitions/trigger.defn";
+import { ghCli } from "@/server/integrations/clis";
 import type { IntegrationKind } from "@/server/integrations/kinds";
 
 const API = `
@@ -190,6 +191,7 @@ export const githubKind: IntegrationKind = {
       "Secret of the GitHub webhook. Enter the same value in the webhook settings on GitHub, with content type application/json.",
   },
   allowedHosts: ["api.github.com"],
+  cli: ghCli,
   objectRef: {
     pattern: /^[a-z0-9_.-]+\/[a-z0-9_.-]+(?:#[1-9][0-9]*)?$/,
     example: "owner/repo#12 or owner/repo",

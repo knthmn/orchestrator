@@ -1,5 +1,7 @@
 import { posix } from "node:path";
 
+import { cliPath } from "@/server/integrations/clis";
+
 export type CommandKind =
   | "gh"
   | "git"
@@ -35,8 +37,9 @@ type Invocation =
       cwd: string | undefined;
     };
 
-const ntn = "/usr/local/bin/ntn";
-const glab = "/usr/bin/glab";
+const ntn = cliPath("ntn");
+const glab = cliPath("glab");
+const gh = cliPath("gh");
 const projectPattern = /^[a-zA-Z0-9_.-]+(?:\/[a-zA-Z0-9_.-]+){1,20}$/;
 const repoPattern = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,38}\/[a-zA-Z0-9_.-]{1,100}$/;
 const idPattern = /^(?:[a-f\d]{32}|[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12})$/i;
@@ -203,6 +206,6 @@ export function commandInvocation(
     operation: kind,
     repository,
     cwd,
-    argv: [kind === "gh" ? "/usr/bin/gh" : "/usr/bin/git", ...args],
+    argv: [kind === "gh" ? gh : "/usr/bin/git", ...args],
   };
 }

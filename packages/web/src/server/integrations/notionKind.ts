@@ -5,6 +5,7 @@ import {
   TRIGGER_MESSAGE_MAX_LENGTH,
   WEBHOOK_RATE_MAX_PER_HOUR,
 } from "@/definitions/trigger.defn";
+import { ntnCli } from "@/server/integrations/clis";
 import type { IntegrationKind } from "@/server/integrations/kinds";
 
 import { NOTION_COMMENT_LOCATION } from "./notionCommentLocation";
@@ -393,6 +394,7 @@ export const notionKind: IntegrationKind = {
       "Verification token of the Notion webhook subscription. The server records it from Notion's first request.",
   },
   allowedHosts: ["api.notion.com"],
+  cli: ntnCli,
   objectRef: {
     pattern:
       /^(?:page|discussion|database):[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/,

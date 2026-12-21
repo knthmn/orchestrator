@@ -104,6 +104,7 @@ type Deps = Pick<
   | "webhooks"
   | "integrations"
   | "integrationKinds"
+  | "integrationClis"
   | "oauth"
   | "attention"
   | "modelPools"

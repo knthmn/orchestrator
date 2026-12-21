@@ -7,6 +7,7 @@ import * as z from "zod";
 import { ATTACHMENTS_GUEST_PATH } from "../../definitions/attachment.defn.ts";
 import { DOCS_GUEST_PATH } from "../../definitions/docs.defn.ts";
 import { SKILLS_GUEST_PATH } from "../../definitions/skill.defn.ts";
+import { INTEGRATIONS_GUEST_PATH } from "../integrations/clis.ts";
 import { AGENT_WORK_PATH } from "./Runner.ts";
 
 const RESERVED_GUEST_PATHS = [
@@ -25,6 +26,7 @@ const RESERVED_GUEST_PATHS = [
   "/tmp",
   "/usr",
   "/var",
+  INTEGRATIONS_GUEST_PATH,
   SKILLS_GUEST_PATH,
   ATTACHMENTS_GUEST_PATH,
   DOCS_GUEST_PATH,

@@ -23,6 +23,7 @@ export function newAgentProcess(
     dataDir: asValue(base.dataDir),
     claudeCommand: asValue(base.claudeCommand),
     runner: asValue(base.runner),
+    integrationClis: asValue(base.integrationClis),
     modelProviders: asValue(base.modelProviders),
     modelPools: asValue(base.modelPools),
     secretCipher: asValue(base.secretCipher),

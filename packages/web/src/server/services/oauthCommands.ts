@@ -8,6 +8,10 @@ import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { err, ok, type Result } from "neverthrow";
 
 import type { Cradle } from "@/server/cradle";
+import {
+  COMMAND_PATH,
+  INTEGRATIONS_BIN_PATH,
+} from "@/server/integrations/clis";
 import { OAUTH_KIND } from "@/server/integrations/oauthKind";
 
 import { chooseConnection, DISCOVERY_NOTE } from "./connectionChoice";
@@ -31,7 +35,12 @@ type Deps = Pick<
   "database" | "integrations" | "agents" | "oauth" | "logger"
 >;
 
-const COMMAND_DIRS = ["/usr/local/bin", "/usr/bin", "/bin"];
+const COMMAND_DIRS = [
+  INTEGRATIONS_BIN_PATH,
+  "/usr/local/bin",
+  "/usr/bin",
+  "/bin",
+];
 const MIN_TOKEN_LIFETIME_MS = 5 * 60_000;
 
 export function oauthCommandPath(command: string): string | undefined {
@@ -143,7 +152,7 @@ export async function runOAuthCommand(
     ) {
       audit("denied", connection.id);
       return err(
-        "Give command as an absolute path in /usr/local/bin, /usr/bin or /bin, with literal args.",
+        `Give command as an absolute path in ${INTEGRATIONS_BIN_PATH}, /usr/local/bin, /usr/bin or /bin, with literal args.`,
       );
     }
     if (!env) return err("Your machine is not available.");
@@ -181,7 +190,7 @@ export async function runOAuthCommand(
           inheritEnv: false,
           timeout: 60,
           env: {
-            PATH: "/usr/local/bin:/usr/bin:/bin",
+            PATH: COMMAND_PATH,
             HOME: home.value,
             OAUTH_ACCESS_TOKEN: token.value.token,
           },
