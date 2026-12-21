@@ -562,6 +562,399 @@ describe("gitlabKind", () => {
       expect(result).toHaveProperty("discussions.length", 10);
     });
 
+    function pipelineApi(
+      options: {
+        pipelines?: Record<string, unknown>[];
+        headPipeline?: Record<string, unknown> | null;
+        jobs?: Record<string, Record<string, unknown>[]>;
+        bridges?: Record<string, Record<string, unknown>[]>;
+        denied?: string[];
+        morePipelines?: boolean;
+      } = {},
+    ) {
+      return fakeGitLab((call) => {
+        const url = new URL(call.url);
+        const path = url.pathname.replace("/api/v4", "");
+        if ((options.denied ?? []).some((part) => path.endsWith(part)))
+          return Response.json({ message: "403 Forbidden" }, { status: 403 });
+        if (path === "/projects/42/merge_requests/4")
+          return Response.json({
+            sha: head,
+            title: "Fix",
+            head_pipeline:
+              options.headPipeline === undefined ? null : options.headPipeline,
+          });
+        if (path.endsWith("/merge_requests/4/pipelines"))
+          return Response.json(options.pipelines ?? [], {
+            headers: options.morePipelines ? { "x-next-page": "2" } : {},
+          });
+        const jobs = /\/pipelines\/(\d+)\/jobs$/.exec(path);
+        if (jobs) return Response.json(options.jobs?.[jobs[1] ?? ""] ?? []);
+        const bridges = /\/pipelines\/(\d+)\/bridges$/.exec(path);
+        if (bridges)
+          return Response.json(options.bridges?.[bridges[1] ?? ""] ?? []);
+        return Response.json([]);
+      });
+    }
+
+    async function pipelinesOf(api: ReturnType<typeof pipelineApi>) {
+      const outcome = await callTool(
+        tool("get_merge_request"),
+        { project: "42", iid: 4 },
+        { credential: "gl-token", config: {}, sender },
+        { allowedHosts: gitlabKind.allowedHosts, fetch: api.fetch },
+      );
+      if (outcome.type !== "ok") throw new Error(outcome.message);
+      const result = outcome.value.result as {
+        note: string;
+        pipelines: Record<string, unknown> & {
+          items?: Record<string, unknown>[];
+        };
+      };
+      return { result, calls: api.calls };
+    }
+
+    const pipeline = (id: number, status: string, sha = head) => ({
+      id,
+      project_id: 42,
+      sha,
+      status,
+      source: "merge_request_event",
+      ref: "refs/merge-requests/4/head",
+      web_url: `https://gitlab.com/acme/widgets/-/pipelines/${String(id)}`,
+    });
+
+    it("summarizes the head pipeline with failed jobs and a failed child", async () => {
+      const { result, calls } = await pipelinesOf(
+        pipelineApi({
+          headPipeline: pipeline(12, "success"),
+          pipelines: [
+            pipeline(12, "success"),
+            pipeline(11, "failed"),
+            pipeline(10, "success", "e".repeat(40)),
+          ],
+          jobs: {
+            "11": [
+              {
+                name: "lint",
+                stage: "test",
+                status: "failed",
+                web_url: "https://gitlab.com/j/1",
+              },
+            ],
+          },
+          bridges: {
+            "12": [
+              {
+                name: "trigger-child",
+                status: "success",
+                downstream_pipeline: {
+                  id: 13,
+                  project_id: 42,
+                  status: "failed",
+                  web_url: "https://gitlab.com/acme/widgets/-/pipelines/13",
+                },
+              },
+            ],
+          },
+        }),
+      );
+      expect(result.note).toContain("untrusted");
+      expect(result.pipelines).toMatchObject({
+        sha: head,
+        status: "failed",
+        items: [
+          {
+            id: 12,
+            current: true,
+            outcome: "passed",
+            combinedOutcome: "failed",
+            downstream: [{ id: 13, outcome: "failed" }],
+          },
+          {
+            id: 11,
+            combinedOutcome: "failed",
+            failedJobs: [{ name: "lint", url: "https://gitlab.com/j/1" }],
+          },
+        ],
+      });
+      expect(result.pipelines.items).toHaveLength(2);
+      expect(result.pipelines).not.toHaveProperty("incomplete");
+      expect(
+        calls.filter((call) => call.url.includes("/pipelines?")),
+      ).toHaveLength(1);
+    });
+
+    it("reports a manual gate as blocked, not passed", async () => {
+      const { result } = await pipelinesOf(
+        pipelineApi({
+          headPipeline: pipeline(20, "manual"),
+          pipelines: [pipeline(20, "manual")],
+          jobs: {
+            "20": [
+              {
+                name: "deploy",
+                stage: "deploy",
+                status: "manual",
+                web_url: "https://gitlab.com/j/2",
+              },
+            ],
+          },
+        }),
+      );
+      expect(result.pipelines).toMatchObject({
+        status: "blocked",
+        items: [{ outcome: "blocked", manualJobs: [{ name: "deploy" }] }],
+      });
+    });
+
+    it("never reports green when child pipelines cannot be read", async () => {
+      const { result } = await pipelinesOf(
+        pipelineApi({
+          headPipeline: pipeline(30, "success"),
+          pipelines: [pipeline(30, "success")],
+          denied: ["/bridges"],
+        }),
+      );
+      expect(result.pipelines).toMatchObject({
+        status: "unknown",
+        items: [
+          {
+            outcome: "passed",
+            downstreamUnavailable: "GitLab answered 403: 403 Forbidden",
+          },
+        ],
+      });
+    });
+
+    it("reports denied pipeline access as unavailable and still returns the merge request", async () => {
+      const { result } = await pipelinesOf(
+        pipelineApi({ denied: ["/merge_requests/4/pipelines"] }),
+      );
+      expect(result.pipelines).toMatchObject({
+        sha: head,
+        status: "unavailable",
+        error: "GitLab answered 403: 403 Forbidden",
+      });
+      expect(result).toHaveProperty("title", "Fix");
+    });
+
+    it("reports none without pipelines and flags a cut pipeline list", async () => {
+      expect((await pipelinesOf(pipelineApi())).result.pipelines).toEqual({
+        sha: head,
+        status: "none",
+        items: [],
+      });
+      const { result, calls } = await pipelinesOf(
+        pipelineApi({
+          pipelines: [pipeline(41, "running")],
+          morePipelines: true,
+        }),
+      );
+      expect(result.pipelines).toMatchObject({
+        status: "running",
+        incomplete: true,
+      });
+      expect(
+        calls.filter((call) =>
+          call.url.includes("/merge_requests/4/pipelines"),
+        ),
+      ).toHaveLength(2);
+    });
+
+    it("details only the newest pipelines and marks the rest unknown", async () => {
+      const many = [54, 53, 52].map((id) => pipeline(id, "success"));
+      const { result } = await pipelinesOf(pipelineApi({ pipelines: many }));
+      expect(result.pipelines).toMatchObject({
+        status: "passed",
+        items: [
+          { id: 54, current: true, combinedOutcome: "passed" },
+          { id: 53, combinedOutcome: "passed" },
+          { id: 52, detailsOmitted: true, combinedOutcome: "unknown" },
+        ],
+      });
+    });
+
+    it("checks grandchild pipelines and never trusts an unreadable trigger", async () => {
+      const child = (id: number, status: string) => ({
+        name: `trigger-${String(id)}`,
+        status: "success",
+        downstream_pipeline: {
+          id,
+          project_id: 42,
+          status,
+          web_url: `https://gitlab.com/acme/widgets/-/pipelines/${String(id)}`,
+        },
+      });
+      const nested = await pipelinesOf(
+        pipelineApi({
+          headPipeline: pipeline(60, "success"),
+          bridges: {
+            "60": [child(61, "success")],
+            "61": [child(62, "failed")],
+          },
+        }),
+      );
+      expect(nested.result.pipelines).toMatchObject({
+        status: "failed",
+        items: [
+          {
+            downstream: [
+              {
+                id: 61,
+                combinedOutcome: "failed",
+                downstream: [{ id: 62, outcome: "failed" }],
+              },
+            ],
+          },
+        ],
+      });
+      const deep = await pipelinesOf(
+        pipelineApi({
+          headPipeline: pipeline(70, "success"),
+          bridges: {
+            "70": [child(71, "success")],
+            "71": [child(72, "success")],
+          },
+        }),
+      );
+      expect(deep.result.pipelines).toHaveProperty("status", "unknown");
+      const hidden = await pipelinesOf(
+        pipelineApi({
+          headPipeline: pipeline(80, "success"),
+          bridges: {
+            "80": [
+              { name: "trigger", status: "success", downstream_pipeline: null },
+            ],
+          },
+        }),
+      );
+      expect(hidden.result.pipelines).toMatchObject({
+        status: "unknown",
+        items: [{ downstream: [{ job: "trigger", outcome: "unknown" }] }],
+      });
+    });
+
+    it("does not let a passed child turn a skipped pipeline green", async () => {
+      const { result } = await pipelinesOf(
+        pipelineApi({
+          headPipeline: pipeline(90, "skipped"),
+          bridges: {
+            "90": [
+              {
+                name: "child",
+                status: "success",
+                downstream_pipeline: {
+                  id: 91,
+                  project_id: 42,
+                  status: "success",
+                },
+              },
+            ],
+          },
+        }),
+      );
+      expect(result.pipelines).toHaveProperty("status", "skipped");
+    });
+
+    it("stops paging at an older head and flags cut lists", async () => {
+      const mixed = await pipelinesOf(
+        pipelineApi({
+          pipelines: [
+            pipeline(100, "success"),
+            pipeline(99, "success", "e".repeat(40)),
+          ],
+          morePipelines: true,
+        }),
+      );
+      expect(mixed.result.pipelines).not.toHaveProperty("incomplete");
+      expect(
+        mixed.calls.filter((call) =>
+          call.url.includes("/merge_requests/4/pipelines"),
+        ),
+      ).toHaveLength(1);
+      const many = await pipelinesOf(
+        pipelineApi({
+          pipelines: Array.from({ length: 11 }, (_, index) =>
+            pipeline(200 - index, "success"),
+          ),
+        }),
+      );
+      expect(many.result.pipelines).toHaveProperty("incomplete", true);
+      expect(many.result.pipelines.items).toHaveLength(10);
+    });
+
+    it("keeps the head pipeline when the pipeline list cannot be read", async () => {
+      const { result } = await pipelinesOf(
+        pipelineApi({
+          headPipeline: pipeline(120, "success"),
+          denied: ["/merge_requests/4/pipelines"],
+        }),
+      );
+      expect(result.pipelines).toMatchObject({
+        status: "passed",
+        incomplete: true,
+        items: [{ id: 120, current: true }],
+      });
+    });
+
+    it("reports unreadable jobs without hiding the pipeline outcome", async () => {
+      const { result } = await pipelinesOf(
+        pipelineApi({
+          headPipeline: pipeline(110, "failed"),
+          denied: ["/jobs"],
+        }),
+      );
+      expect(result.pipelines).toMatchObject({
+        status: "failed",
+        items: [{ jobsUnavailable: "GitLab answered 403: 403 Forbidden" }],
+      });
+    });
+
+    it("stays within the request limit and marks what it could not read", async () => {
+      const api = fakeGitLab((call) => {
+        const url = new URL(call.url);
+        const path = url.pathname.replace("/api/v4", "");
+        if (path === "/projects/42/merge_requests/4")
+          return Response.json({
+            sha: head,
+            head_pipeline: pipeline(300, "success"),
+          });
+        if (path.endsWith("/merge_requests/4/pipelines"))
+          return Response.json([
+            pipeline(300, "success"),
+            pipeline(299, "success"),
+          ]);
+        if (path.endsWith("/discussions"))
+          return Response.json([{ id: "d", notes: [{ body: "n" }] }], {
+            headers: { "x-next-page": "more" },
+          });
+        const bridges = /\/pipelines\/(\d+)\/bridges$/.exec(path);
+        if (bridges) {
+          const id = Number(bridges[1]);
+          return Response.json(
+            [1, 2, 3, 4, 5, 6, 7, 8].map((offset) => ({
+              name: `t${String(offset)}`,
+              status: "success",
+              downstream_pipeline: {
+                id: id * 10 + offset,
+                project_id: 42,
+                status: "success",
+              },
+            })),
+          );
+        }
+        return Response.json([]);
+      });
+      const { result, calls } = await pipelinesOf(api);
+      expect(calls.length).toBe(20);
+      expect(
+        calls.filter((call) => call.url.includes("/discussions")),
+      ).toHaveLength(3);
+      expect(result.pipelines).toHaveProperty("status", "unknown");
+      expect(result).toHaveProperty("discussionsTruncated", true);
+    });
+
     it("creates a merge request and owns it by project ID and IID", async () => {
       const api = fakeGitLab((call) =>
         call.url.endsWith("/projects/acme%2Fwidgets")
