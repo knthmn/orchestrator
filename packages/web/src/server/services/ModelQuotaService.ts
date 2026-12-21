@@ -28,6 +28,8 @@ import { accountKey, recordQuota } from "@/server/models/quotaHistory";
 import { API_ID } from "@/server/vendor/pi-claude-code/model-catalog";
 
 const QUOTA_MAX_AGE_MS = 60_000;
+const POLL_INTERVAL_MS = 5 * 60_000;
+const IDLE_AGE_MS = 15 * 60_000;
 const PULL_TIMEOUT_MS = 10_000;
 const quotaGeneration = sql<
   string | null
@@ -36,6 +38,8 @@ const quotaGeneration = sql<
 export class ModelQuotaService {
   readonly tracker: QuotaTracker;
   readonly #cache: QuotaCache;
+  #timer: NodeJS.Timeout | undefined;
+  #poll: Promise<void> | undefined;
   #generations = new Map<string, string | null>();
   #reloadingAccounts = Promise.resolve();
   #wrapped: { source: Models; models: Models } | undefined;
@@ -173,12 +177,44 @@ export class ModelQuotaService {
     };
   }
 
-  async list(): Promise<ModelQuotaListDto> {
+  start(): void {
+    if (this.#timer) return;
+    const tick = () => {
+      this.#poll ??= this.#refresh("background")
+        .then(() => undefined)
+        .catch(() => {
+          this.deps.logger.warn("Background plan quota refresh failed");
+        })
+        .finally(() => {
+          this.#poll = undefined;
+        });
+    };
+    this.#timer = setInterval(tick, POLL_INTERVAL_MS);
+    this.#timer.unref();
+    tick();
+  }
+
+  async stop(): Promise<void> {
+    clearInterval(this.#timer);
+    this.#timer = undefined;
+    await this.#poll;
+  }
+
+  list(): Promise<ModelQuotaListDto> {
+    return this.#refresh("settings");
+  }
+
+  async #refresh(
+    source: "background" | "settings",
+  ): Promise<ModelQuotaListDto> {
     const models = await this.deps.modelProviders.models();
     const rows = await this.deps.database
       .select({
         id: modelConnectionTable.id,
         kind: modelConnectionTable.kind,
+        observedAt: sql<
+          string | null
+        >`${modelQuotaTable.entry}->'snapshot'->>'observedAt'`,
         generation: quotaGeneration,
       })
       .from(modelConnectionTable)
@@ -188,19 +224,41 @@ export class ModelQuotaService {
       )
       .orderBy(modelConnectionTable.createdAt);
     const quotas = await Promise.all(
-      rows.map(async ({ id, kind, generation }) => {
+      rows.map(async ({ id, kind, generation, observedAt }) => {
+        const account = accountKey(id, generation);
+        if (source === "background") {
+          if (kind !== "anthropic" && kind !== "openai-codex") return undefined;
+          const latest = Math.max(
+            Number(observedAt),
+            this.tracker.peek(account)?.observedAt ?? 0,
+          );
+          if (Date.now() - latest < IDLE_AGE_MS) return undefined;
+        }
         const model = models.getModels(id)[0];
         if (model === undefined && kind !== "anthropic") return undefined;
         const authType = (await models.checkAuth(id).catch(() => undefined))
           ?.type;
-        const account = accountKey(id, generation);
+        const isCurrent = async () => {
+          const [latest] = await this.deps.database
+            .select({ generation: quotaGeneration })
+            .from(modelConnectionTable)
+            .leftJoin(
+              modelQuotaTable,
+              eq(modelQuotaTable.connectionId, modelConnectionTable.id),
+            )
+            .where(eq(modelConnectionTable.id, id));
+          return latest?.generation === generation;
+        };
         const target = {
           account,
           provider: id,
           connectionKind: kind,
           ...(model === undefined ? {} : { model }),
           ...(authType === undefined ? {} : { authType }),
-          auth: () => models.getAuth(id),
+          auth: async () => {
+            const auth = await models.getAuth(id);
+            return auth && (await isCurrent()) ? auth : undefined;
+          },
         };
         const adapter = this.tracker.adapterFor(target);
         if (
@@ -216,21 +274,15 @@ export class ModelQuotaService {
             maxAgeMs: QUOTA_MAX_AGE_MS,
             signal: AbortSignal.timeout(PULL_TIMEOUT_MS),
           })
-          .catch((error: unknown) => {
+          .catch(() => {
             this.deps.logger.warn(
-              { err: error, connection: id },
+              { connection: id },
               "The quota of a model connection could not be read",
             );
             return this.tracker.peek(account);
           });
-        {
-          const [latest] = await this.deps.database
-            .select({ generation: quotaGeneration })
-            .from(modelQuotaTable)
-            .where(eq(modelQuotaTable.connectionId, id));
-          if (generation !== (latest?.generation ?? null))
-            return quotaDto(id, undefined, Date.now());
-        }
+        if (source === "background") return undefined;
+        if (!(await isCurrent())) return quotaDto(id, undefined, Date.now());
         return {
           ...quotaDto(
             id,

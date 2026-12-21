@@ -673,6 +673,141 @@ describe("ModelQuotaService", () => {
     expect(usage).not.toHaveBeenCalled();
   });
 
+  it("checks on startup and every five minutes until stopped", async () => {
+    const service = newService();
+    const models = vi.spyOn(getContainer().cradle.modelProviders, "models");
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      service.start();
+      service.start();
+      expect(models).toHaveBeenCalledOnce();
+      await vi.waitFor(
+        () => {
+          expect(service.tracker.peek(WORK)?.windows).toHaveLength(3);
+        },
+        { interval: 0 },
+      );
+      vi.advanceTimersByTime(299_999);
+      expect(models).toHaveBeenCalledOnce();
+      vi.advanceTimersByTime(1);
+      expect(models).toHaveBeenCalledTimes(2);
+      await service.stop();
+      vi.advanceTimersByTime(300_000);
+      expect(models).toHaveBeenCalledTimes(2);
+      expect(usage).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+      await service.stop();
+    }
+  });
+
+  it("skips a recently read account even with an older window but checks other accounts", async () => {
+    await addCodex();
+    const now = Date.now();
+    vi.spyOn(Date, "now").mockReturnValue(now);
+    const snapshot = cachedSnapshot(WORK);
+    await database()
+      .insert(modelQuotaTable)
+      .values({
+        connectionId: WORK,
+        entry: {
+          snapshot: {
+            ...snapshot,
+            observedAt: now - 14 * 60_000,
+            windows: snapshot.windows.map((w) => ({
+              ...w,
+              observedAt: now - 30 * 60_000,
+            })),
+          },
+        },
+      });
+    const fetch = vi.fn<typeof globalThis.fetch>(async (input) => {
+      if (input === "https://api.anthropic.com/api/oauth/usage") return usage();
+      return new Response(null, {
+        status: 429,
+        headers: { "retry-after": "1800" },
+      });
+    });
+    vi.stubGlobal("fetch", fetch);
+    const record = vi.spyOn(getContainer().cradle.metrics, "recordGauge");
+    const service = newService();
+    service.start();
+    await service.stop();
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(usage).not.toHaveBeenCalled();
+    expect(record).not.toHaveBeenCalled();
+    vi.spyOn(Date, "now").mockReturnValue(now + 5 * 60_000);
+    service.start();
+    await service.stop();
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(usage).toHaveBeenCalledOnce();
+    expect(record).toHaveBeenCalledTimes(3);
+    expect((await service.planQuota(WORK))?.snapshot?.windows).toHaveLength(3);
+  });
+
+  it("abandons a poll if the account changes during authentication", async () => {
+    const service = newService();
+    const models = await getContainer().cradle.modelProviders.models();
+    const auth = await models.getAuth(WORK);
+    expect(auth).toBeDefined();
+    const get = vi.spyOn(models, "getAuth").mockImplementationOnce(async () => {
+      await database().transaction((tx) => service.resetAccount(tx, WORK));
+      return auth;
+    });
+    service.start();
+    await service.stop();
+    expect(get).toHaveBeenCalledOnce();
+    expect(usage).not.toHaveBeenCalled();
+    await service.reloadAccounts();
+    await service.list();
+    expect(usage).toHaveBeenCalledOnce();
+  });
+
+  it("does not log provider details when background authentication fails", async () => {
+    const service = newService();
+    const models = await getContainer().cradle.modelProviders.models();
+    vi.spyOn(models, "getAuth").mockRejectedValueOnce(
+      new Error("private response body"),
+    );
+    const warn = vi.spyOn(getContainer().cradle.logger, "warn");
+    service.start();
+    await service.stop();
+    expect(warn).toHaveBeenCalledExactlyOnceWith(
+      { connection: WORK },
+      "The quota of a model connection could not be read",
+    );
+    expect(usage).not.toHaveBeenCalled();
+  });
+
+  it("shares an idle pull with Settings and keeps the last observation on failure", async () => {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now());
+    const service = newService();
+    const record = vi.spyOn(getContainer().cradle.metrics, "recordGauge");
+    const pending = Promise.withResolvers<Response>();
+    usage.mockReturnValueOnce(pending.promise);
+    service.start();
+    await vi.waitFor(() => {
+      expect(usage).toHaveBeenCalledOnce();
+    });
+    const get = vi.spyOn(service.tracker, "get");
+    const list = service.list();
+    await vi.waitFor(() => {
+      expect(get).toHaveBeenCalledOnce();
+    });
+    pending.resolve(Response.json(USAGE));
+    await list;
+    await service.stop();
+    expect(usage).toHaveBeenCalledOnce();
+    const before = await service.planQuota(WORK);
+    clock.mockReturnValue(Date.now() + 15 * 60_000);
+    usage.mockResolvedValueOnce(new Response(null, { status: 503 }));
+    service.start();
+    await service.stop();
+    expect(usage).toHaveBeenCalledTimes(2);
+    expect(await service.planQuota(WORK)).toEqual(before);
+    expect(record).toHaveBeenCalledTimes(3);
+  });
+
   it("pulls at most once every 3 minutes, also across a restart", async () => {
     const record = vi.spyOn(getContainer().cradle.metrics, "recordGauge");
     const first = newService();
