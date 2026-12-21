@@ -116,6 +116,14 @@ globalThis.__toolCall = (fn, args, context) => {
 };
 globalThis.__configCall = (fn, input, context) =>
   Promise.resolve().then(() => fn(input, Object.freeze({ credential: context.credential })));
+globalThis.__ciCall = (fn, target, context) =>
+  Promise.resolve().then(() => fn(Object.freeze({ ...target }), Object.freeze({
+    credential: context.credential,
+    config: Object.freeze(Object.fromEntries(Object.entries(context.config).map(([name, rows]) => [
+      name,
+      Object.freeze(rows.map((row) => Object.freeze({ ...row }))),
+    ]))),
+  })));
 globalThis.__triggerResult = (() => {
   const stringify = JSON.stringify;
   return (value) => (value === undefined ? "null" : stringify(value) ?? "null");
@@ -391,6 +399,24 @@ export function callLookup(
   );
 }
 
+export function callCiRefresh<T>(
+  source: string,
+  target: { objectRef: string; sha: string | null },
+  context: Pick<ToolContext, "credential" | "config">,
+  options: HandlerOptions,
+  parse: (value: unknown) => T,
+): Promise<CallOutcome<T>> {
+  return callGuest(
+    source,
+    "refresh",
+    "refresh(target, ctx)",
+    "__ciCall",
+    (vm) => [vm.hostToHandle(target), vm.hostToHandle(context)],
+    options,
+    parse,
+  );
+}
+
 function parseToolResult(value: unknown): {
   result: unknown;
   owned: string[];
@@ -414,7 +440,7 @@ function callGuest<T>(
   source: string,
   name: string,
   signature: string,
-  caller: "__triggerCall" | "__toolCall" | "__configCall",
+  caller: "__triggerCall" | "__toolCall" | "__configCall" | "__ciCall",
   makeArgs: (vm: QuickJS) => JSValueHandle[],
   options: HandlerOptions,
   parse: (value: unknown) => T,

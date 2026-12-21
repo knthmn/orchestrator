@@ -62,6 +62,7 @@ export type IntegrationKind = {
   tools: OutboundToolSpec[];
   commandSource?: string | undefined;
   cli?: IntegrationCli | undefined;
+  ci?: { source: string; objectRef?: RegExp } | undefined;
   objectRef?: { pattern: RegExp; example: string };
   emailSource?: string | undefined;
 };

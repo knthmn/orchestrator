@@ -61,6 +61,7 @@ describe("WebhookService", () => {
       desks: fake.desks,
       integrations: getContainer().cradle.integrations,
       integrationKinds: [],
+      ciDelivery: getContainer().cradle.ciDelivery,
     });
     const webhooks = new WebhookService({ database, triggers, logger });
     return { triggers, webhooks };

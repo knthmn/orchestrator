@@ -2,7 +2,7 @@ import type { Cradle } from "@/server/cradle";
 import { scheduleRunKey, type Trigger } from "@/server/services/TriggerService";
 import { RunRefused } from "@/server/services/webhookSigning";
 
-type Deps = Pick<Cradle, "triggers" | "webhooks" | "logger">;
+type Deps = Pick<Cradle, "triggers" | "webhooks" | "ciDelivery" | "logger">;
 
 const TICK_MS = 15_000;
 const CONCURRENCY = 4;
@@ -41,6 +41,7 @@ export class TriggerScheduler {
       Array.from({ length: Math.min(CONCURRENCY, queue.length) }, worker),
     );
     await this.deps.webhooks.recover(now);
+    await this.deps.ciDelivery.tick(now);
   }
 
   async #fire(trigger: Trigger, now: Date, started: number): Promise<void> {
@@ -91,7 +92,13 @@ export class TriggerScheduler {
     }
     let wait = TICK_MS;
     try {
-      const nearest = await this.deps.triggers.nearestRun();
+      const runs = await Promise.all([
+        this.deps.triggers.nearestRun(),
+        this.deps.ciDelivery.nextDue(),
+      ]);
+      const nearest = runs
+        .filter((date) => date !== undefined)
+        .sort((a, b) => a.getTime() - b.getTime())[0];
       if (nearest !== undefined) {
         const until = nearest.getTime() - Date.now();
         wait = until <= 0 ? TICK_MS : Math.min(TICK_MS, until + 50);

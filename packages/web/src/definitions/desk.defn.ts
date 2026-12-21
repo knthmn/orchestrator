@@ -45,6 +45,13 @@ export const DeskMessageSender = z.discriminatedUnion("type", [
     objectRef: z.string(),
     eventKind: z.string(),
   }),
+  z.object({
+    type: z.literal("status"),
+    integrationId: z.string(),
+    kind: z.string(),
+    objectRef: z.string(),
+    sha: z.string(),
+  }),
 ]);
 export type DeskMessageSender = z.infer<typeof DeskMessageSender>;
 

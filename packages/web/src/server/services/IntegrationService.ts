@@ -155,6 +155,7 @@ type Deps = Pick<
   | "logger"
   | "runner"
   | "oauth"
+  | "ciDelivery"
 >;
 
 export type IntegrationRow = typeof integrationTable.$inferSelect;
@@ -1532,6 +1533,7 @@ export class IntegrationService {
       ),
       agent.id,
     );
+    await this.deps.ciDelivery.watch(integration, owned);
     const result = JSON.parse(
       redact(JSON.stringify(outcome.value.result ?? null)),
     ) as unknown;
@@ -1676,6 +1678,7 @@ export class IntegrationService {
       });
     }
     const ownedAt = await this.#own(integration.id, [objectRef], agent.id);
+    await this.deps.ciDelivery.watch(integration, [objectRef]);
     return ok({ kind, connection: integration.name, objectRef, ownedAt });
   }
 
@@ -1707,6 +1710,7 @@ export class IntegrationService {
       return err({ type: "OTHER_INTEGRATION" });
     }
     const ownedAt = await this.#own(integration.id, [objectRef], target.id);
+    await this.deps.ciDelivery.watch(integration, [objectRef]);
     return ok({ kind, connection: integration.name, objectRef, ownedAt });
   }
 

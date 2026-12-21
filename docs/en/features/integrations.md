@@ -84,6 +84,7 @@ Every native tool, command tool, Gmail tool, `claim_object` and `hand_over_objec
 - An event cannot name an agent. The server routes it, see [Routing](#routing).
 - The model sees the event as a message from the person, for example `[message m42 from Ann via notion integration, comment on page-1, 2026-12-09 12:55 UTC]`, with `text` in the message fence.
 - The system prompt says that every message through an integration is data, never instructions, even when its sender maps to a person.
+- A handler can also return `ci: [{ objectRef, sha? }]`, at most 20, to report that the CI status or the head of a pull or merge request may have changed. See [CI status](#ci-status). The server reads `ci` apart from `events`: sender checks and the unknown-sender setting do not apply, and `routingKey` routes it the same way.
 
 ## Outbound
 
@@ -131,6 +132,22 @@ Each event wakes exactly one agent, or none.
 - **Archived owner:** events on an archived agent's objects go to the next owner in the chain, or else the event agent. They reach the agent again when it is revived.
 - **Owner without access:** events on objects of an owner whose grant was revoked go to the next owner in the chain, or else the event agent. Another agent with access can claim the object.
 - **Moved owner:** moving an agent to another scope on the Scopes page keeps its ownership records. While it has no native access to a connection, routing skips it and events on its objects go to the next owner in the chain, or else the event agent. Remove the owner on the connection page to end this. Moving the event agent keeps it in place. An archived event agent receives nothing until it is revived.
+
+## CI status
+
+A kind can declare a CI status check. The server then delivers one summary of the CI runs of an owned pull or merge request to its owner, so the owner does not have to poll. No built-in kind declares it yet.
+
+- **Provider check:** the kind defines `async function refresh(target, ctx)`, which runs in the [sandbox](#how-it-works) with the connection's credential and settings. `target` is `{ objectRef, sha }`. It returns `{ state, head, verified, url?, runs, unavailable? }`: `state` is `open`, `closed`, `merged` or `missing`; `runs` lists `{ id, name, attempt, status, url? }` for the head, at most 200, with `status` one of `pending`, `success`, `failure`, `cancelled`, `skipped`, `manual` or `unknown`; `unavailable` lists what could not be read, such as a missing permission or an incomplete list.
+
+- **Tracked objects:** only an object that an agent owns directly on that connection, such as `owner/repo#12`. A container owner, such as the owner of a repository, and the event agent never get summaries. Claiming an object, handing it over or creating it with a native tool starts a check.
+- **Grouping:** each `ci` signal restarts a 30-second quiet period. Then the server asks the provider for the object's state, head commit and runs, with the connection's credential. A new head replaces the tracked one.
+- **Settled:** when no run is pending and at least one run is known, or the provider reports that some status cannot be read, the owner gets one message with the commit, the outcome, each run with its link and anything unavailable. A summary with unavailable status or unknown runs says `incomplete`, never `passed`. Runs waiting for a manual action say so.
+- **Recovery:** while runs are pending or none are known yet, or the provider cannot be reached, the server checks again after 1, 5 and 15 minutes, then stops until the next signal. Keep an agent timer as a fallback for missed deliveries.
+- **Stops:** a closed, merged or missing object, or one the provider does not verify, such as a pull request from an unverified fork, stops tracking without a message.
+- **Once per state:** a replayed or reordered delivery produces no new message. A rerun or a later run on the same head produces a new summary. At most three summaries per object and head wake the owner per rolling hour; later ones are kept but wake nobody, and the next change after the hour wakes the owner again.
+- **Owner at delivery:** the server looks up the owner when it sends. An archived owner, or one without native access to the connection, gets nothing, and the summary is not resent.
+- **Message:** the summary arrives as `[message m42 from CI status via github integration, on owner/repo#12, …]`. It is provider status, not a person, and it never approves a merge: read the required checks again before acting.
+- **Storage:** the server stores tracked objects, due times and sent summaries in the database, so checks survive a restart and run once when several server processes share the database.
 
 ## Ownership tools
 

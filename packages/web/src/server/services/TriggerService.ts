@@ -105,6 +105,7 @@ type Deps = Pick<
   | "logger"
   | "integrations"
   | "integrationKinds"
+  | "ciDelivery"
 >;
 
 export type TriggerRow = typeof triggerTable.$inferSelect;
@@ -1429,7 +1430,10 @@ export class TriggerService {
     const log = outcome.log;
     const { routingKey } = outcome.value;
     let target: TriggerIntegration | undefined = integration;
-    if (routingKey !== undefined && outcome.value.events.length > 0) {
+    if (
+      routingKey !== undefined &&
+      (outcome.value.events.length > 0 || outcome.value.ci.length > 0)
+    ) {
       const found = await this.deps.integrations.routeTarget(
         integration,
         routingKey,
@@ -1440,6 +1444,25 @@ export class TriggerService {
           type: "no integration",
           routingKey: this.redact(routingKey),
           reason: found.type,
+        });
+      }
+    }
+    if (target !== undefined && outcome.value.ci.length > 0) {
+      if (dryRun) {
+        log.push({
+          type: "ci",
+          outcome: "not tracked in a test",
+          objectRefs: [],
+        });
+      } else {
+        const tracked = await this.deps.ciDelivery.signal(
+          target,
+          outcome.value.ci,
+        );
+        log.push({
+          type: "ci",
+          outcome: "tracked",
+          objectRefs: tracked.map((ref) => this.redact(ref)),
         });
       }
     }

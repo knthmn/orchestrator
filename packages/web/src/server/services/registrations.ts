@@ -12,6 +12,7 @@ import { AgentService } from "@/server/services/AgentService";
 import { AgentSessionService } from "@/server/services/AgentSessionService";
 import { AttachmentService } from "@/server/services/AttachmentService";
 import { AttentionService } from "@/server/services/AttentionService";
+import { CiDeliveryService } from "@/server/services/CiDeliveryService";
 import { DeskService } from "@/server/services/DeskService";
 import { DocsService } from "@/server/services/DocsService";
 import { DurableStorageService } from "@/server/services/DurableStorageService";
@@ -75,6 +76,7 @@ export const serviceRegistrations: NameAndRegistrationPair<Cradle> = {
   webhookProposals: asClass(WebhookProposalService).singleton(),
   integrationKinds: asValue(checkKinds(builtInKinds)),
   integrations: asClass(IntegrationService).singleton(),
+  ciDelivery: asClass(CiDeliveryService).singleton(),
   oauth: asClass(OAuthService).singleton(),
   gmailInbound: asClass(GmailInboundService).singleton(),
 };

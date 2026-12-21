@@ -9,6 +9,7 @@ import type { AgentService } from "@/server/services/AgentService";
 import type { AgentSessionService } from "@/server/services/AgentSessionService";
 import type { AttachmentService } from "@/server/services/AttachmentService";
 import type { AttentionService } from "@/server/services/AttentionService";
+import type { CiDeliveryService } from "@/server/services/CiDeliveryService";
 import type { DeskService } from "@/server/services/DeskService";
 import type { DocsService } from "@/server/services/DocsService";
 import type { DurableStorageService } from "@/server/services/DurableStorageService";
@@ -80,6 +81,7 @@ export type Cradle = {
   secrets: SecretService;
   integrationKinds: IntegrationKind[];
   integrations: IntegrationService;
+  ciDelivery: CiDeliveryService;
   oauth: OAuthService;
   gmailInbound: GmailInboundService;
 };

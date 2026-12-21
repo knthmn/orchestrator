@@ -73,6 +73,7 @@ describe("TriggerService", () => {
       desks: fake.desks,
       integrations: getContainer().cradle.integrations,
       integrationKinds: [],
+      ciDelivery: getContainer().cradle.ciDelivery,
     });
   }
 
@@ -92,6 +93,7 @@ describe("TriggerService", () => {
     return new TriggerScheduler({
       triggers,
       webhooks: { recover: () => Promise.resolve() } as never,
+      ciDelivery: getContainer().cradle.ciDelivery,
       logger: getContainer().cradle.logger,
     });
   }
