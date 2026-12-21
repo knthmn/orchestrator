@@ -2,10 +2,15 @@ import { createHmac } from "node:crypto";
 
 import { describe, expect, it, vi } from "vite-plus/test";
 
+import { parseCiRefresh } from "@/server/integrations/ci";
 import { gitlabKind } from "@/server/integrations/gitlab";
 import { parseInboundResult } from "@/server/integrations/inbound";
 import { checkKinds } from "@/server/integrations/kinds";
-import { callHandle, callTool } from "@/server/triggers/handlerSandbox";
+import {
+  callCiRefresh,
+  callHandle,
+  callTool,
+} from "@/server/triggers/handlerSandbox";
 
 const rawKey = Buffer.from("synthetic-signing-key-0123456789");
 const secret = `whsec_${rawKey.toString("base64")}`;
@@ -79,9 +84,13 @@ function request(
 
 async function handle(
   event: ReturnType<typeof request>,
-  options: { state?: unknown; signingSecret?: string | null } = {},
+  options: {
+    state?: unknown;
+    signingSecret?: string | null;
+    answer?: (call: Call) => Response;
+  } = {},
 ) {
-  const gitlab = fakeGitLab(() => Response.json(self));
+  const gitlab = fakeGitLab(options.answer ?? (() => Response.json(self)));
   const signingSecret =
     options.signingSecret === undefined ? secret : options.signingSecret;
   const outcome = await callHandle(
@@ -332,6 +341,472 @@ describe("gitlabKind", () => {
     );
     expect(outcome.events).toEqual([]);
     expect(outcome.state?.value).toMatchObject({ self, seen: ["msg_1"] });
+  });
+
+  describe("CI signals", () => {
+    const pipelineEvent = (extra: Record<string, unknown> = {}) => ({
+      object_kind: "pipeline",
+      user: ann,
+      project,
+      object_attributes: {
+        id: 500,
+        sha: head,
+        ref: "main",
+        status: "success",
+        source: "push",
+      },
+      ...extra,
+    });
+
+    it("signals the merge request of a merge request pipeline", async () => {
+      const outcome = await handle(
+        request(
+          pipelineEvent({
+            merge_request: { iid: 4, target_project_id: 42 },
+          }),
+        ),
+      );
+      expect(outcome.events).toEqual([]);
+      expect(outcome.ci).toEqual([{ objectRef: "42!4" }]);
+    });
+
+    it("signals the merge request of a child pipeline by its ref", async () => {
+      const outcome = await handle(
+        request(
+          pipelineEvent({
+            object_attributes: {
+              id: 501,
+              sha: head,
+              ref: "refs/merge-requests/4/head",
+              status: "failed",
+              source: "parent_pipeline",
+            },
+          }),
+        ),
+      );
+      expect(outcome.ci).toEqual([{ objectRef: "42!4" }]);
+    });
+
+    it("finds open merge requests of a branch pipeline by its commit", async () => {
+      const outcome = await handle(request(pipelineEvent()), {
+        answer: (call) =>
+          call.url.includes("/repository/commits/")
+            ? Response.json([
+                { project_id: 42, iid: 4, state: "opened", sha: head },
+                {
+                  project_id: 42,
+                  iid: 5,
+                  state: "opened",
+                  sha: "f".repeat(40),
+                },
+              ])
+            : Response.json(self),
+      });
+      expect(outcome.ci).toEqual([{ objectRef: "42!4", sha: head }]);
+      expect(outcome.calls[0]?.url).toBe(
+        `https://gitlab.com/api/v4/projects/42/repository/commits/${head}/merge_requests?state=opened&per_page=100`,
+      );
+    });
+
+    it("signals nothing when the commit lookup fails", async () => {
+      const outcome = await handle(request(pipelineEvent()), {
+        answer: () => Response.json({ message: "403" }, { status: 403 }),
+      });
+      expect(outcome.ci).toEqual([]);
+    });
+
+    it("signals a new head on a merge request update", async () => {
+      const pushed = await handle(
+        request(
+          mrEvent("update", {
+            object_attributes: {
+              iid: 4,
+              action: "update",
+              oldrev: "e".repeat(40),
+              last_commit: { id: head },
+            },
+          }),
+        ),
+      );
+      expect(pushed.events).toEqual([]);
+      expect(pushed.ci).toEqual([{ objectRef: "42!4", sha: head }]);
+      const retitled = await handle(
+        request(
+          mrEvent("update", {
+            object_attributes: { iid: 4, action: "update", title: "New" },
+          }),
+          { id: "msg_2" },
+        ),
+      );
+      expect(retitled.ci).toEqual([]);
+    });
+
+    it("signals CI for the bot's own pushes but not for forged requests", async () => {
+      const own = await handle(
+        request(
+          pipelineEvent({
+            user: self,
+            merge_request: { iid: 4, target_project_id: 42 },
+          }),
+        ),
+      );
+      expect(own.ci).toEqual([{ objectRef: "42!4" }]);
+      const forged = await handle(
+        request(pipelineEvent({ merge_request: { iid: 4 } }), {
+          signature: "v1,AAAA",
+        }),
+      );
+      expect(forged.ci).toEqual([]);
+    });
+  });
+
+  describe("CI refresh", () => {
+    const source = gitlabKind.ci?.source ?? "";
+    const base = "https://gitlab.com/acme/widgets/-";
+    const pipe = (id: number, status = "success", projectId = 42) => ({
+      id,
+      project_id: projectId,
+      sha: head,
+      ref: "refs/merge-requests/4/head",
+      status,
+      web_url: `${base}/pipelines/${String(id)}`,
+    });
+    const jobOf = (
+      id: number,
+      name: string,
+      status: string,
+      extra: Record<string, unknown> = {},
+    ) => ({
+      id,
+      name,
+      status,
+      web_url: `${base}/jobs/${String(id)}`,
+      ...extra,
+    });
+
+    function ciApi(
+      options: {
+        mr?: Record<string, unknown>;
+        mrStatus?: number;
+        jobs?: Record<string, unknown[]>;
+        bridges?: Record<string, unknown[]>;
+        pipelines?: unknown[];
+        commits?: Record<string, unknown>;
+        denied?: string[];
+      } = {},
+    ) {
+      return fakeGitLab((call) => {
+        const path = new URL(call.url).pathname.replace("/api/v4", "");
+        if ((options.denied ?? []).some((part) => path.includes(part)))
+          return Response.json({ message: "403 Forbidden" }, { status: 403 });
+        if (path === "/projects/42/merge_requests/4")
+          return options.mrStatus === undefined
+            ? Response.json({
+                iid: 4,
+                project_id: 42,
+                source_project_id: 42,
+                target_project_id: 42,
+                state: "opened",
+                sha: head,
+                web_url: `${base}/merge_requests/4`,
+                head_pipeline: pipe(500),
+                ...options.mr,
+              })
+            : Response.json({ message: "404" }, { status: options.mrStatus });
+        if (path.endsWith("/merge_requests/4/pipelines"))
+          return Response.json(options.pipelines ?? []);
+        const commit = /\/repository\/commits\/([0-9a-f]+)$/.exec(path);
+        if (commit)
+          return Response.json(
+            options.commits?.[commit[1] ?? ""] ?? { parent_ids: [] },
+          );
+        const jobs = /\/pipelines\/(\d+)\/jobs$/.exec(path);
+        if (jobs) return Response.json(options.jobs?.[jobs[1] ?? ""] ?? []);
+        const bridges = /\/pipelines\/(\d+)\/bridges$/.exec(path);
+        if (bridges)
+          return Response.json(options.bridges?.[bridges[1] ?? ""] ?? []);
+        return Response.json({ message: "unexpected" }, { status: 500 });
+      });
+    }
+
+    async function refresh(
+      api: ReturnType<typeof ciApi>,
+      sha: string | null = head,
+    ) {
+      const outcome = await callCiRefresh(
+        source,
+        { objectRef: "42!4", sha },
+        { credential: "gl-token", config: {} },
+        { allowedHosts: gitlabKind.allowedHosts, fetch: api.fetch },
+        parseCiRefresh,
+      );
+      if (outcome.type === "error") throw new Error(outcome.message);
+      return outcome.value;
+    }
+
+    it("tracks only merge request references", () => {
+      expect(gitlabKind.ci?.objectRef?.test("42!4")).toBe(true);
+      expect(gitlabKind.ci?.objectRef?.test("42")).toBe(false);
+    });
+
+    it("flattens parent and child pipeline jobs with retry attempts", async () => {
+      const value = await refresh(
+        ciApi({
+          jobs: {
+            "500": [
+              jobOf(1, "lint", "failed"),
+              jobOf(2, "lint", "success"),
+              jobOf(3, "deploy", "manual"),
+              jobOf(4, "flaky", "failed", { allow_failure: true }),
+            ],
+            "510": [jobOf(11, "unit", "failed")],
+          },
+          bridges: {
+            "500": [
+              {
+                name: "child",
+                status: "success",
+                downstream_pipeline: pipe(510, "failed"),
+              },
+            ],
+          },
+        }),
+      );
+      expect(value).toMatchObject({
+        state: "open",
+        head,
+        verified: true,
+        url: `${base}/merge_requests/4`,
+      });
+      expect(value.unavailable).toBeUndefined();
+      expect(value.runs).toEqual([
+        {
+          id: "500:lint",
+          name: "lint",
+          attempt: 2,
+          status: "success",
+          url: `${base}/jobs/2`,
+        },
+        {
+          id: "500:deploy",
+          name: "deploy",
+          attempt: 1,
+          status: "manual",
+          url: `${base}/jobs/3`,
+        },
+        {
+          id: "500:flaky",
+          name: "flaky (allowed to fail)",
+          attempt: 1,
+          status: "success",
+          url: `${base}/jobs/4`,
+        },
+        {
+          id: "510:unit",
+          name: "child / unit",
+          attempt: 1,
+          status: "failure",
+          url: `${base}/jobs/11`,
+        },
+      ]);
+    });
+
+    it("reports running jobs as pending and an unreadable trigger as unknown", async () => {
+      const value = await refresh(
+        ciApi({
+          jobs: { "500": [jobOf(1, "test", "running")] },
+          bridges: {
+            "500": [
+              { name: "hidden", status: "success", downstream_pipeline: null },
+            ],
+          },
+        }),
+      );
+      expect(value.runs.map((run) => [run.id, run.status])).toEqual([
+        ["500:test", "pending"],
+        ["500:hidden", "unknown"],
+      ]);
+    });
+
+    it("never reports denied jobs or child pipelines as passed", async () => {
+      const value = await refresh(ciApi({ denied: ["/jobs", "/bridges"] }));
+      expect(value.runs).toEqual([]);
+      expect(value.unavailable).toEqual([
+        "Jobs of pipeline 500: GitLab answered 403: 403 Forbidden",
+        "Downstream pipelines of pipeline 500: GitLab answered 403: 403 Forbidden",
+      ]);
+    });
+
+    it("marks deeper nesting as unavailable", async () => {
+      const value = await refresh(
+        ciApi({
+          jobs: {
+            "500": [jobOf(1, "a", "success")],
+            "510": [jobOf(2, "b", "success")],
+          },
+          bridges: {
+            "500": [
+              { name: "c1", status: "success", downstream_pipeline: pipe(510) },
+            ],
+            "510": [
+              { name: "c2", status: "success", downstream_pipeline: pipe(520) },
+            ],
+          },
+        }),
+      );
+      expect(value.unavailable).toEqual([
+        "Pipeline 520 is nested more than 2 levels deep and was not read.",
+      ]);
+    });
+
+    it("finds the pipeline when GitLab has no head pipeline yet", async () => {
+      const none = await refresh(
+        ciApi({ mr: { head_pipeline: null }, pipelines: [] }),
+      );
+      expect(none).toMatchObject({ state: "open", head, runs: [] });
+      const listed = await refresh(
+        ciApi({
+          mr: { head_pipeline: null },
+          pipelines: [
+            pipe(499),
+            { ...pipe(498), sha: "e".repeat(40), ref: "main" },
+          ],
+          jobs: { "499": [jobOf(1, "build", "success")] },
+        }),
+      );
+      expect(listed.runs.map((run) => run.id)).toEqual(["499:build"]);
+    });
+
+    it("ignores a head pipeline of an older commit", async () => {
+      const value = await refresh(
+        ciApi({
+          mr: {
+            head_pipeline: { ...pipe(400), sha: "e".repeat(40), ref: "feat" },
+          },
+          pipelines: [],
+        }),
+      );
+      expect(value.runs).toEqual([]);
+    });
+
+    it("uses a merged-result pipeline only when it was built from the head", async () => {
+      const merge = "9".repeat(40);
+      const mergePipeline = {
+        ...pipe(600),
+        sha: merge,
+        ref: "refs/merge-requests/4/merge",
+      };
+      const current = await refresh(
+        ciApi({
+          mr: { head_pipeline: mergePipeline },
+          commits: { [merge]: { parent_ids: ["b".repeat(40), head] } },
+          jobs: { "600": [jobOf(1, "build", "success")] },
+        }),
+      );
+      expect(current.runs.map((run) => run.id)).toEqual(["600:build"]);
+      const stale = await refresh(
+        ciApi({
+          mr: { head_pipeline: null },
+          pipelines: [mergePipeline],
+          jobs: { "600": [jobOf(1, "build", "success")] },
+        }),
+      );
+      expect(stale.runs).toEqual([]);
+      const old = await refresh(
+        ciApi({
+          mr: { head_pipeline: mergePipeline },
+          commits: {
+            [merge]: { parent_ids: ["b".repeat(40), "e".repeat(40)] },
+          },
+          pipelines: [],
+          jobs: { "600": [jobOf(1, "build", "success")] },
+        }),
+      );
+      expect(old.runs).toEqual([]);
+    });
+
+    it("settles a pipeline stopped at a manual gate", async () => {
+      const value = await refresh(
+        ciApi({
+          mr: { head_pipeline: pipe(500, "manual") },
+          jobs: {
+            "500": [
+              jobOf(1, "build", "success"),
+              jobOf(2, "approve", "manual"),
+              jobOf(3, "deploy", "created"),
+            ],
+          },
+        }),
+      );
+      expect(value.runs.map((run) => [run.name, run.status])).toEqual([
+        ["build", "success"],
+        ["approve", "manual"],
+        ["deploy", "manual"],
+      ]);
+      expect(value.runs.some((run) => run.status === "pending")).toBe(false);
+    });
+
+    it("counts a failed child as passed when its trigger may fail", async () => {
+      const value = await refresh(
+        ciApi({
+          jobs: {
+            "510": [jobOf(11, "unit", "failed"), jobOf(12, "gate", "manual")],
+          },
+          bridges: {
+            "500": [
+              {
+                name: "optional",
+                status: "success",
+                allow_failure: true,
+                downstream_pipeline: pipe(510, "failed"),
+              },
+            ],
+          },
+        }),
+      );
+      expect(value.runs).toMatchObject([
+        { name: "optional / unit (allowed to fail)", status: "success" },
+        { name: "optional / gate (allowed to fail)", status: "skipped" },
+      ]);
+    });
+
+    it("stops on merged, closed, missing and fork merge requests without reading CI", async () => {
+      const merged = ciApi({ mr: { state: "merged" } });
+      expect(await refresh(merged)).toMatchObject({
+        state: "merged",
+        runs: [],
+      });
+      expect(merged.calls).toHaveLength(1);
+      expect(await refresh(ciApi({ mr: { state: "closed" } }))).toMatchObject({
+        state: "closed",
+      });
+      expect(await refresh(ciApi({ mrStatus: 404 }))).toEqual({
+        state: "missing",
+        head: null,
+        verified: false,
+        runs: [],
+      });
+      const fork = ciApi({ mr: { source_project_id: 77 } });
+      expect(await refresh(fork)).toMatchObject({ verified: false, runs: [] });
+      expect(fork.calls).toHaveLength(1);
+    });
+
+    it("stays within the request limit", async () => {
+      const bridges: Record<string, unknown[]> = {};
+      for (let id = 500; id < 530; id++)
+        bridges[String(id)] =
+          id === 500
+            ? Array.from({ length: 20 }, (_, index) => ({
+                name: `c${String(index)}`,
+                status: "success",
+                downstream_pipeline: pipe(600 + index),
+              }))
+            : [];
+      const api = ciApi({ bridges });
+      const value = await refresh(api);
+      expect(api.calls.length).toBeLessThanOrEqual(20);
+      expect(value.unavailable?.length).toBeGreaterThan(0);
+    });
   });
 
   describe("tools", () => {
