@@ -23,6 +23,7 @@ export const ciWatchTable = snakeCase.table(
       .references(() => integrationTable.id, { onDelete: "cascade" }),
     objectRef: text().notNull(),
     sha: text(),
+    head: text(),
     dueAt: timestamp(),
     checks: integer().notNull().default(0),
     leaseUntil: timestamp(),

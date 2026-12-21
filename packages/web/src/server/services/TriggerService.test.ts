@@ -93,7 +93,10 @@ describe("TriggerService", () => {
     return new TriggerScheduler({
       triggers,
       webhooks: { recover: () => Promise.resolve() } as never,
-      ciDelivery: getContainer().cradle.ciDelivery,
+      ciDelivery: {
+        tick: () => Promise.resolve(),
+        nextDue: () => Promise.resolve(undefined),
+      } as never,
       logger: getContainer().cradle.logger,
     });
   }

@@ -508,6 +508,49 @@ describe("CiDeliveryService", () => {
     expect(sent[1]?.message.from).toMatchObject({ sha: HEAD });
   });
 
+  it("does not wait for a head after a signal without a sha or a late signal for an old head", async () => {
+    const cradle = newProcess();
+    const { lead, integration } = await setup(cradle);
+    await own(cradle, lead);
+    provider.set("pr-1", state([run("success")]));
+    await signal(cradle, integration.id, t0);
+    await cradle.ciDelivery.tick(at(30 * SECOND));
+    expect(sent).toHaveLength(1);
+
+    provider.set("pr-1", state([run("success")], { head: NEXT }));
+    await cradle.ciDelivery.signal(
+      { id: integration.id, kind: "fake" },
+      [{ objectRef: "pr-1" }],
+      at(MINUTE),
+    );
+    await cradle.ciDelivery.tick(at(MINUTE + 30 * SECOND));
+    expect(sent).toHaveLength(2);
+    expect(sent[1]?.message.from).toMatchObject({ sha: NEXT });
+
+    provider.set("pr-1", state([run("failure")], { head: NEXT }));
+    await signal(cradle, integration.id, at(2 * MINUTE), HEAD);
+    await cradle.ciDelivery.tick(at(2 * MINUTE + 30 * SECOND));
+    expect(sent).toHaveLength(3);
+    expect(sent[2]?.message.from).toMatchObject({ sha: NEXT });
+  });
+
+  it("marks a summary undelivered when the desk keeps refusing it, so it does not count as a wake", async () => {
+    const cradle = newProcess();
+    const { lead, integration } = await setup(cradle);
+    await own(cradle, lead);
+    provider.set("pr-1", state([run("success")]));
+    await signal(cradle, integration.id, t0);
+    failSend = true;
+    let now = at(30 * SECOND);
+    for (let pass = 0; pass < 5; pass++) {
+      await cradle.ciDelivery.tick(now);
+      now = at(now.getTime() - t0.getTime() + 16 * MINUTE);
+    }
+    expect((await summaries(cradle)).map((row) => row.status)).toEqual([
+      "undelivered",
+    ]);
+  });
+
   it("stops retrying a desk that keeps refusing the summary", async () => {
     const cradle = newProcess();
     const { lead, integration } = await setup(cradle);

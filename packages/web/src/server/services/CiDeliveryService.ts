@@ -7,6 +7,7 @@ import {
   isNull,
   lt,
   lte,
+  ne,
   or,
   sql,
 } from "drizzle-orm";
@@ -228,8 +229,14 @@ export class CiDeliveryService {
     const behind =
       watch.sha !== null &&
       watch.sha !== sha &&
-      watch.checks < CI_RETRY_MS.length;
-    if (behind) return this.#retry(watch, now);
+      watch.sha !== watch.head &&
+      watch.checks < CI_RETRY_MS.length &&
+      !(await this.#summarized(
+        watch.integrationId,
+        watch.objectRef,
+        watch.sha,
+      ));
+    if (behind) return this.#retry(watch, now, sha);
     if (!settled(refresh)) return this.#retry(watch, now, sha);
     const result = await this.#dispatch(
       integration,
@@ -239,8 +246,27 @@ export class CiDeliveryService {
       now,
     );
     if (result === "retry") return this.#retry(watch, now, sha);
-    await this.#finish(watch, now, { dueAt: null, sha, checks: 0 });
+    await this.#finish(watch, now, { dueAt: null, head: sha, checks: 0 });
     return { type: "summary", status: result };
+  }
+
+  async #summarized(
+    integrationId: string,
+    objectRef: string,
+    sha: string,
+  ): Promise<boolean> {
+    const [row] = await this.deps.database
+      .select({ id: ciSummaryTable.id })
+      .from(ciSummaryTable)
+      .where(
+        and(
+          eq(ciSummaryTable.integrationId, integrationId),
+          eq(ciSummaryTable.objectRef, objectRef),
+          eq(ciSummaryTable.sha, sha),
+        ),
+      )
+      .limit(1);
+    return row !== undefined;
   }
 
   async #refresh(
@@ -281,20 +307,30 @@ export class CiDeliveryService {
     now: Date,
     reported?: string | null,
   ): Promise<CiCheck> {
-    const sha = reported ?? undefined;
+    const head = reported ?? undefined;
     const delay = CI_RETRY_MS[watch.checks];
     if (delay === undefined) {
       await this.#finish(watch, now, {
         dueAt: null,
-        ...(sha === undefined ? {} : { sha }),
+        ...(head === undefined ? {} : { head }),
       });
+      await this.deps.database
+        .update(ciSummaryTable)
+        .set({ status: "undelivered" })
+        .where(
+          and(
+            eq(ciSummaryTable.integrationId, watch.integrationId),
+            eq(ciSummaryTable.objectRef, watch.objectRef),
+            eq(ciSummaryTable.status, "sending"),
+          ),
+        );
       return { type: "stopped", reason: "retries used" };
     }
     const at = new Date(now.getTime() + delay);
     await this.#finish(watch, now, {
       dueAt: at,
       checks: watch.checks + 1,
-      ...(sha === undefined ? {} : { sha }),
+      ...(head === undefined ? {} : { head }),
     });
     return { type: "retry", at };
   }
@@ -302,7 +338,7 @@ export class CiDeliveryService {
   async #finish(
     watch: Watch,
     now: Date,
-    change: { dueAt: Date | null; sha?: string; checks?: number },
+    change: { dueAt: Date | null; head?: string; checks?: number },
   ): Promise<void> {
     const key = and(
       eq(ciWatchTable.integrationId, watch.integrationId),
@@ -314,7 +350,12 @@ export class CiDeliveryService {
         dueAt: change.dueAt,
         leaseUntil: null,
         updatedAt: now,
-        ...(change.sha === undefined ? {} : { sha: change.sha }),
+        ...(change.head === undefined
+          ? {}
+          : {
+              head: change.head,
+              sha: sql`case when ${ciWatchTable.sha} = ${change.head} then null else ${ciWatchTable.sha} end`,
+            }),
         ...(change.checks === undefined ? {} : { checks: change.checks }),
       })
       .where(and(key, eq(ciWatchTable.version, watch.version)))
@@ -368,6 +409,9 @@ export class CiDeliveryService {
           and(
             same,
             inArray(ciSummaryTable.status, ["sending", "sent"]),
+            ...(existing === undefined
+              ? []
+              : [ne(ciSummaryTable.id, existing.id)]),
             gt(
               ciSummaryTable.createdAt,
               new Date(now.getTime() - CI_WAKE_WINDOW_MS),
