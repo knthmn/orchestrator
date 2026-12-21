@@ -100,7 +100,7 @@ describe("AgentPicker", () => {
     await user.click(screen.getByRole("combobox"));
     expect(
       await screen.findByRole("option", {
-        name: "Manager in Agent Orchestrator, Project manager",
+        name: "Manager @ Agent Orchestrator, Project manager",
       }),
     ).toBeInTheDocument();
     expect(screen.queryByRole("switch")).not.toBeInTheDocument();
@@ -129,17 +129,15 @@ describe("AgentPicker", () => {
       </ComponentTestingProvider>,
     );
     const trigger = screen.getByRole("combobox");
-    expect(trigger).toHaveTextContent("Manager in Agent Orchestrator");
-    expect(trigger).toHaveAccessibleDescription(
-      "Manager in Agent Orchestrator",
-    );
+    expect(trigger).toHaveTextContent("Manager @ Agent Orchestrator");
+    expect(trigger).toHaveAccessibleDescription("Manager @ Agent Orchestrator");
     await user.click(trigger);
     const search = await screen.findByRole("combobox", {
       name: "Search agents",
     });
     await user.type(search, "manag general");
     expect(screen.getAllByRole("option")).toHaveLength(1);
-    const option = screen.getByRole("option", { name: "Manager in General" });
+    const option = screen.getByRole("option", { name: "Manager @ General" });
     expect(option.textContent).toBe("Manager");
     expect(screen.getByTitle("General")).toHaveClass("sticky");
     await user.click(option);
@@ -161,7 +159,7 @@ describe("AgentPicker", () => {
         </ComponentTestingProvider>,
       );
       const trigger = screen.getByRole("combobox");
-      const full = "Team Lead in General, Old in Agent Orchestrator";
+      const full = "Team Lead @ General, Old @ Agent Orchestrator";
       expect(trigger).toHaveTextContent(full);
       expect(trigger).toHaveAttribute("title", full);
       if (variant === "filter")

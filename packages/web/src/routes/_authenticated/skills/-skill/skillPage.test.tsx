@@ -128,7 +128,7 @@ describe("SkillPage", () => {
     expect(screen.queryByText(/can also edit it/)).toBeNull();
     expect(screen.getByText("Last edited")).toBeVisible();
     expect(
-      await screen.findByRole("link", { name: /Dev\s*in\s*Web/ }),
+      await screen.findByRole("link", { name: /Dev\s*@\s*Web/ }),
     ).toBeVisible();
     expect(document.querySelector("time")).toHaveAttribute(
       "dateTime",
@@ -156,9 +156,9 @@ describe("SkillPage", () => {
       />,
     );
     expect(
-      await screen.findByRole("link", { name: /Dev\s*in\s*General/ }),
+      await screen.findByRole("link", { name: /Dev\s*@\s*General/ }),
     ).toBeVisible();
-    expect(screen.getByRole("link", { name: /Dev\s*in\s*Web/ })).toBeVisible();
+    expect(screen.getByRole("link", { name: /Dev\s*@\s*Web/ })).toBeVisible();
   });
 
   it("uses Person for an unnamed user", () => {

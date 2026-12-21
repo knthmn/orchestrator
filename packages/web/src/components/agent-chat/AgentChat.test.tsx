@@ -833,12 +833,12 @@ describe("AgentChat", () => {
       }),
     ).toBeVisible();
     const messages = screen.getAllByRole("article", {
-      name: "Message from Bob in Web team",
+      name: "Message from Bob @ Web team",
     });
     expect(messages).toHaveLength(2);
     const [received, waiting] = messages as [HTMLElement, HTMLElement];
     expect(
-      within(received).getByRole("link", { name: "Bob in Web team" }),
+      within(received).getByRole("link", { name: "Bob @ Web team" }),
     ).toBeVisible();
     expect(within(received).getByText(/second line/)).not.toBeVisible();
     await user.click(within(received).getByText("looks good"));
@@ -877,10 +877,10 @@ describe("AgentChat", () => {
     );
 
     const message = await screen.findByRole("article", {
-      name: "Message from Robert in Web team",
+      name: "Message from Robert @ Web team",
     });
     expect(
-      within(message).getByRole("link", { name: "Robert in Web team" }),
+      within(message).getByRole("link", { name: "Robert @ Web team" }),
     ).toBeVisible();
   });
   it("shows the messages an agent quoted, with their senders", async () => {
@@ -934,9 +934,9 @@ describe("AgentChat", () => {
     );
 
     const message = await screen.findByRole("article", {
-      name: "Message from Bob in Web team",
+      name: "Message from Bob @ Web team",
     });
-    expect(message.textContent).toMatch(/Bob in Web team for Alex/);
+    expect(message.textContent).toMatch(/Bob @ Web team for Alex/);
     expect(within(message).getAllByText("see below").length).toBeGreaterThan(0);
     await user.click(within(message).getByText("Quotes 2 messages"));
     expect(within(message).getByText("the spec")).toBeVisible();

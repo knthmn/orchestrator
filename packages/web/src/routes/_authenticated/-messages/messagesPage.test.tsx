@@ -153,7 +153,7 @@ describe("Messages page", () => {
     expect(await screen.findByText("From")).toBeVisible();
     expect(screen.getByText("To")).toBeVisible();
     expect(
-      await screen.findByRole("link", { name: `${name} in Build` }),
+      await screen.findByRole("link", { name: `${name} @ Build` }),
     ).toHaveAttribute("href", `/agents/${second}`);
     const expand = screen.getByRole("button", {
       name: "Show the whole message",
@@ -194,7 +194,7 @@ describe("Messages page", () => {
     });
     renderMessages();
     expect(
-      await screen.findByRole("link", { name: "Lead in Design" }),
+      await screen.findByRole("link", { name: "Lead @ Design" }),
     ).toHaveAttribute("href", `/agents/${agentId}`);
     expect(
       screen.getByText("external user Sam (external-42) via github"),
@@ -333,7 +333,7 @@ describe("Messages page", () => {
     });
     renderMessages();
     expect(
-      await screen.findByRole("link", { name: "Lead in Design for Ann" }),
+      await screen.findByRole("link", { name: "Lead @ Design for Ann" }),
     ).toHaveAttribute("href", `/agents/${agentId}`);
     fireEvent.click(screen.getByText("Quotes 1 message"));
     expect(screen.getByText("Quoted request")).toBeVisible();
@@ -360,15 +360,16 @@ describe("Messages page", () => {
     });
     renderMessages();
     expect(
-      await screen.findByRole("link", { name: "Lead in Build" }),
+      await screen.findByRole("link", { name: "Lead @ Build" }),
     ).toHaveAttribute("href", `/agents/${second}`);
-    expect(
-      screen.getByRole("link", { name: "Lead in Design" }),
-    ).toHaveAttribute("href", `/agents/${agentId}`);
+    expect(screen.getByRole("link", { name: "Lead @ Design" })).toHaveAttribute(
+      "href",
+      `/agents/${agentId}`,
+    );
     fireEvent.click(screen.getByText("Quotes 1 message"));
     expect(
       screen.getByText("Original message").closest("li"),
-    ).toHaveTextContent("m7 from Lead in Build");
+    ).toHaveTextContent("m7 from Lead @ Build");
     expect(screen.queryByText(/Old local name/)).toBeNull();
   });
   it("preserves over-limit search text and suppresses the request", () => {

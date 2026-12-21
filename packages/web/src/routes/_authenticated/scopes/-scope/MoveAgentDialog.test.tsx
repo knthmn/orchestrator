@@ -160,7 +160,7 @@ describe("MoveAgentDialog", () => {
         onMoved={vi.fn()}
       />,
     );
-    expect(screen.getByRole("dialog")).toHaveTextContent("Move Wes in Web");
+    expect(screen.getByRole("dialog")).toHaveTextContent("Move Wes @ Web");
     const picker = screen.getByLabelText("Scope");
     await user.click(picker);
     await user.click(await screen.findByRole("option", { name: "Api" }));

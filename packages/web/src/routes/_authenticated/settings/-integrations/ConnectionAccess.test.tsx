@@ -177,8 +177,8 @@ describe("ConnectionAccess", () => {
     expect(fake.client.integrations.grant).not.toHaveBeenCalled();
     await user.click(picker);
     await user.click(await screen.findByRole("option", { name: /^Team/ }));
-    await user.click(screen.getByRole("option", { name: "Lead in Team" }));
-    expect(picker).toHaveTextContent("Lead in Team");
+    await user.click(screen.getByRole("option", { name: "Lead @ Team" }));
+    expect(picker).toHaveTextContent("Lead @ Team");
     await user.keyboard("{Escape}");
     await chooseCommands(user, dialog);
     await user.click(
@@ -223,24 +223,24 @@ describe("ConnectionAccess", () => {
     });
     await waitFor(() => {
       expect(screen.getByText(/Granted to/)).toHaveTextContent(
-        "Granted to Lead in Team with native tools",
+        "Granted to Lead @ Team with native tools",
       );
     });
     expect(screen.getByText(/Granted to/).closest("li")?.textContent).toMatch(
-      /Lead in Team.*Lead in Team/,
+      /Lead @ Team.*Lead @ Team/,
     );
     expect(screen.queryByText(/Old name/)).toBeNull();
     await user.click(
       screen.getByRole("button", {
-        name: "Access actions for Lead in Team on Release",
+        name: "Access actions for Lead @ Team on Release",
       }),
     );
     await user.click(
       await screen.findByRole("menuitem", { name: "Revoke access" }),
     );
     const dialog = await screen.findByRole("alertdialog");
-    expect(dialog).toHaveTextContent("Revoke access for Lead in Team?");
-    expect(dialog).toHaveTextContent("Lead in Team can no longer use Release");
+    expect(dialog).toHaveTextContent("Revoke access for Lead @ Team?");
+    expect(dialog).toHaveTextContent("Lead @ Team can no longer use Release");
   });
 
   it("changes the level of an existing grant", async () => {
@@ -333,12 +333,10 @@ describe("EventAgentFact", () => {
     });
     await user.click(within(dialog).getByLabelText("Agent"));
     expect(
-      await screen.findByRole("option", { name: "Lead in Team" }),
+      await screen.findByRole("option", { name: "Lead @ Team" }),
     ).toBeVisible();
     expect(screen.queryByRole("option", { name: /Retired/ })).toBeNull();
-    await user.click(
-      screen.getByRole("option", { name: "Elsewhere in Other" }),
-    );
+    await user.click(screen.getByRole("option", { name: "Elsewhere @ Other" }));
     await user.click(within(dialog).getByRole("button", { name: "Save" }));
     await waitFor(() => {
       expect(fake.client.integrations.setEventAgent.mock.calls[0]?.[0]).toEqual(
@@ -366,7 +364,7 @@ describe("EventAgentFact", () => {
       />,
     );
     expect(
-      (await screen.findByTitle("Lead in Team")).closest("a"),
+      (await screen.findByTitle("Lead @ Team")).closest("a"),
     ).toHaveAttribute("href", `/agents/${lead.id}`);
     await user.click(screen.getByRole("button", { name: "Change" }));
     await user.click(

@@ -158,7 +158,7 @@ A message to an idle agent starts an answer at once. A message that arrives whil
 
 Messages (`/messages`) lists each desk message and reply, newest first, with date separators and relative times. Hover a time for the exact timestamp. It has no view level. From and To use separate identity fields. Long messages have a preview of up to four lines with an action to show the whole message.
 
-- **Agent names:** the dashboard shows “Manager in Web” or puts Web below Manager. In a picker the scope heading applies to the names below it. Search by either name and check the scope in the selected value. Messages and quotes show the current name and scope, even after a rename, move or archive. Stored message text does not change.
+- **Agent names:** the dashboard shows “Manager @ Web” or puts Web below Manager. In a picker the scope heading applies to the names below it. Search by either name and check the scope in the selected value. Messages and quotes show the current name and scope, even after a rename, move or archive. Stored message text does not change.
 - **Filters:** multiple agents grouped by scope, multiple scopes, sender kinds (people, agents, triggers or integrations), date range and text search. The agent filter matches messages to and from the selected agents. Filters live in the URL and survive refresh and shared links.
 - **Older messages:** load as you scroll. The Load older messages button also works with a keyboard.
 - **Reading:** agent names link to their desks. Long messages expand in place; quotes and attachments keep their controls. Empty-answer placeholders stay hidden.

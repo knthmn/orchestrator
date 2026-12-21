@@ -1,4 +1,6 @@
-import { Trans, useLingui } from "@lingui/react/macro";
+import { msg } from "@lingui/core/macro";
+import { useLingui } from "@lingui/react";
+import { Trans } from "@lingui/react/macro";
 import { useQuery } from "@tanstack/react-query";
 import { cn } from "cn";
 import { useMemo } from "react";
@@ -14,6 +16,10 @@ type Presentation = {
   className?: string | undefined;
 };
 
+export function agentNameMessage(name: string, scopeName: string) {
+  return msg`${name} @ ${scopeName}`;
+}
+
 export function AgentName({
   name,
   scopeName,
@@ -21,8 +27,8 @@ export function AgentName({
   wrap = false,
   className,
 }: Identity & Presentation) {
-  const { t } = useLingui();
-  const full = t`${name} in ${scopeName}`;
+  const { _ } = useLingui();
+  const full = _(agentNameMessage(name, scopeName));
   return (
     <span
       title={full}
@@ -41,7 +47,7 @@ export function AgentName({
           <span className={cn("font-semibold", !wrap && "truncate")}>
             {name}
           </span>{" "}
-          <span className="sr-only">{t`in`}</span>{" "}
+          <span className="sr-only">@</span>{" "}
           <span
             className={cn("text-xs text-muted-foreground", !wrap && "truncate")}
           >
@@ -53,7 +59,7 @@ export function AgentName({
           <span className={cn("font-semibold", !wrap && "truncate")}>
             {name}
           </span>{" "}
-          <span className="shrink-0 text-muted-foreground">in</span>{" "}
+          <span className="shrink-0 text-muted-foreground">@</span>{" "}
           <span
             className={cn(
               "text-muted-foreground",
@@ -91,7 +97,7 @@ function indexAgents(
 }
 
 export function useAgentLabels() {
-  const { t } = useLingui();
+  const { _ } = useLingui();
   const { data: agents } = useQuery(orpc.agents.list.queryOptions());
   const { data: scopes } = useQuery(orpc.scopes.list.queryOptions());
   return useMemo(() => {
@@ -100,12 +106,12 @@ export function useAgentLabels() {
       identity: (id: string) => identities.get(id),
       label: (id: string) => {
         const item = identities.get(id);
-        if (!item) return t`Agent unavailable`;
+        if (!item) return _(msg`Agent unavailable`);
         const { name, scopeName } = item;
-        return t`${name} in ${scopeName}`;
+        return _(agentNameMessage(name, scopeName));
       },
     };
-  }, [agents, scopes, t]);
+  }, [agents, scopes, _]);
 }
 
 export function AgentNameById({

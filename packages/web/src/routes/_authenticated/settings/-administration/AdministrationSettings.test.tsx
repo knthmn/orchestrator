@@ -119,7 +119,7 @@ describe("Administration settings", () => {
     renderPage();
     const table = await screen.findByRole("table", { name: "Administrators" });
     expect(
-      within(table).getByRole("link", { name: "Admin in General" }),
+      within(table).getByRole("link", { name: "Admin @ General" }),
     ).toBeVisible();
     expect(within(table).getByText("General")).toBeVisible();
     expect(within(table).queryByText("Worker")).toBeNull();
@@ -159,7 +159,7 @@ describe("Administration settings", () => {
       expect.anything(),
     );
     expect(
-      await screen.findByText("Worker in General is now an administrator."),
+      await screen.findByText("Worker @ General is now an administrator."),
     ).toBeInTheDocument();
   });
 
@@ -172,7 +172,7 @@ describe("Administration settings", () => {
     renderPage();
     await user.click(
       await screen.findByRole("button", {
-        name: "Actions for Admin in General",
+        name: "Actions for Admin @ General",
       }),
     );
     await user.click(
@@ -180,7 +180,7 @@ describe("Administration settings", () => {
     );
     const dialog = await screen.findByRole("alertdialog");
     expect(dialog).toHaveTextContent(
-      "Revoke administrator from Admin in General?",
+      "Revoke administrator from Admin @ General?",
     );
     await user.click(
       within(dialog).getByRole("button", { name: "Revoke administrator" }),
@@ -190,9 +190,7 @@ describe("Administration settings", () => {
       expect.anything(),
     );
     expect(
-      await screen.findByText(
-        "Admin in General is no longer an administrator.",
-      ),
+      await screen.findByText("Admin @ General is no longer an administrator."),
     ).toBeInTheDocument();
   });
 });

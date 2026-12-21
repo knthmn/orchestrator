@@ -56,7 +56,7 @@ describe("RunDetails", () => {
     );
 
     expect(
-      await screen.findAllByRole("link", { name: /Manager\s*in\s*Web/ }),
+      await screen.findAllByRole("link", { name: /Manager\s*@\s*Web/ }),
     ).toHaveLength(2);
     expect(screen.getByText(/the agent is archived/).textContent).toMatch(
       /Dropped the message to Manager.*Web: the agent is archived/,
@@ -67,6 +67,6 @@ describe("RunDetails", () => {
     expect(
       screen.getByText("deploy-token left out: no longer granted"),
     ).toBeVisible();
-    expect(screen.queryByText(/9a058e|@/)).toBeNull();
+    expect(screen.queryByText(/9a058e|@\w/)).toBeNull();
   });
 });

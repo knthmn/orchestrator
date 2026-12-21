@@ -140,7 +140,7 @@ describe("Triggers page", () => {
     ).closest("tr") as HTMLElement;
     expect(within(row).getByText("Done", { selector: "span" })).toBeVisible();
     expect(
-      await within(row).findByRole("link", { name: "Dev in West" }),
+      await within(row).findByRole("link", { name: "Dev @ West" }),
     ).toBeVisible();
     expect(within(row).getByText("Not scheduled")).toBeVisible();
 
@@ -230,7 +230,7 @@ describe("Triggers page", () => {
     ).toBeNull();
   });
   it("filters by whom a trigger belongs to and combines state and search filters", async () => {
-    fake.search = { owner: ["agents"], state: ["failing"], q: "dev in east" };
+    fake.search = { owner: ["agents"], state: ["failing"], q: "dev @ east" };
     const ops = {
       agentId: "00000000-0000-4000-8000-000000000003",
       address: "0c0c0c",
@@ -259,12 +259,8 @@ describe("Triggers page", () => {
       await screen.findByRole("link", { name: /^release-agent/ })
     ).closest("tr") as HTMLElement;
     expect(screen.getByText("API unavailable")).toBeVisible();
-    expect(
-      within(row).getByRole("link", { name: "Dev in East" }),
-    ).toBeVisible();
-    expect(
-      within(row).getByRole("link", { name: "Dev in West" }),
-    ).toBeVisible();
+    expect(within(row).getByRole("link", { name: "Dev @ East" })).toBeVisible();
+    expect(within(row).getByRole("link", { name: "Dev @ West" })).toBeVisible();
     expect(screen.queryByRole("link", { name: /^release-active/ })).toBeNull();
     expect(screen.queryByRole("link", { name: /^release-people/ })).toBeNull();
   });

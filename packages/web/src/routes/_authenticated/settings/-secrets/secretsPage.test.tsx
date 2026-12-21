@@ -117,7 +117,7 @@ it("shows the current name and scope of the archived agent who declared a secret
   });
   show();
   expect(await screen.findByText(/Declared by/)).toHaveTextContent(
-    "Declared by Dev in General",
+    "Declared by Dev @ General",
   );
 });
 

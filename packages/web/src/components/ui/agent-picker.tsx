@@ -6,7 +6,7 @@ import { Trans } from "@lingui/react/macro";
 import { useId, useMemo } from "react";
 
 import { AgentAvatar } from "@/components/agent/AgentAvatar";
-import { AgentName } from "@/components/agent/AgentName";
+import { AgentName, agentNameMessage } from "@/components/agent/AgentName";
 import {
   MultiSelect,
   SearchableSelect,
@@ -60,7 +60,7 @@ export function agentOptions(
         {
           value: agent.id,
           label: name,
-          selectedLabel: translate(msg`${name} in ${scopeName}`),
+          selectedLabel: translate(agentNameMessage(name, scopeName)),
           renderSelected: (wrap: boolean) => (
             <AgentName name={name} scopeName={scopeName} wrap={wrap} />
           ),

@@ -55,7 +55,7 @@ describe("AccessSummary", () => {
     render(
       <ComponentTestingProvider>
         <AccessSummary
-          agentLabel={() => "Release Lead in Engineering"}
+          agentLabel={() => "Release Lead @ Engineering"}
           grants={[
             ...Array.from({ length: 6 }, (_, i) => scopeGrant(i)),
             agentGrant,
@@ -73,7 +73,7 @@ describe("AccessSummary", () => {
     render(
       <ComponentTestingProvider>
         <AccessSummary
-          agentLabel={() => "Release Lead in Engineering"}
+          agentLabel={() => "Release Lead @ Engineering"}
           grants={[scopeGrant(1), agentGrant]}
           scopes={[]}
         />
@@ -113,7 +113,7 @@ describe("AccessList", () => {
       "engineering",
     );
     expect(screen.getAllByRole("listitem")).toHaveLength(1);
-    expect(screen.getByTitle("Release Lead in Engineering")).toBeVisible();
+    expect(screen.getByTitle("Release Lead @ Engineering")).toBeVisible();
   });
 
   it("shows short lists without search or paging", () => {

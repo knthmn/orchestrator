@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import { it, expect } from "vite-plus/test";
 
 import { ComponentTestingProvider } from "@/components/testUtils";
@@ -17,10 +17,10 @@ it("distinguishes agents with the same name in inline and stacked labels", () =>
     </>,
     { wrapper: ComponentTestingProvider },
   );
-  expect(
-    screen.getByRole("link", { name: "Manager in Design" }),
-  ).toHaveTextContent("Manager in Design");
-  expect(
-    screen.getByRole("link", { name: "Manager in Operations" }),
-  ).toHaveTextContent("Manager in Operations");
+  const inline = screen.getByRole("link", { name: "Manager @ Design" });
+  const stacked = screen.getByRole("link", { name: "Manager @ Operations" });
+  expect(inline).toHaveTextContent("Manager @ Design");
+  expect(stacked).toHaveTextContent("Manager @ Operations");
+  expect(within(inline).getByText("@")).not.toHaveClass("sr-only");
+  expect(within(stacked).getByText("@")).toHaveClass("sr-only");
 });

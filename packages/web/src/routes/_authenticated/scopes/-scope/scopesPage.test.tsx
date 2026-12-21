@@ -376,10 +376,10 @@ describe("ScopesPage", () => {
     ).toBeVisible();
     expect(within(history).getByText("By Ann")).toBeVisible();
     expect(
-      within(history).getByTitle("Lead in General").closest("a"),
+      within(history).getByTitle("Lead @ General").closest("a"),
     ).toHaveAttribute("href", `/agents/${lead.id}`);
     expect(
-      within(history).getByTitle("Old in Team").closest("a"),
+      within(history).getByTitle("Old @ Team").closest("a"),
     ).toHaveAttribute("href", `/agents/${old.id}`);
     expect(history.querySelector("time")).toHaveAttribute(
       "datetime",
@@ -481,7 +481,7 @@ describe("ScopesPage", () => {
       }),
     ).toHaveAttribute("href", "https://github.com/acme/widgets/issues/42");
     expect(
-      within(objects).getByTitle("Dev in Team").closest("a"),
+      within(objects).getByTitle("Dev @ Team").closest("a"),
     ).toHaveAttribute("href", `/agents/${dev.id}`);
   });
 
@@ -582,13 +582,13 @@ describe("ScopesPage", () => {
     });
     renderPage("team");
     await user.click(
-      await screen.findByRole("button", { name: "Actions for Dev in Team" }),
+      await screen.findByRole("button", { name: "Actions for Dev @ Team" }),
     );
     await user.click(
       await screen.findByRole("menuitem", { name: "Allow managing scope" }),
     );
     expect(
-      await screen.findByText("Dev in Team now manages its scope."),
+      await screen.findByText("Dev @ Team now manages its scope."),
     ).toBeInTheDocument();
     expect(fake.client.agents.setManagesScope).toHaveBeenCalledWith(
       { agentId: dev.id, managesScope: true },
@@ -599,9 +599,7 @@ describe("ScopesPage", () => {
   it("shows archived agents on request", async () => {
     renderPage("team", true);
     const members = await screen.findByRole("list", { name: "Agents in Team" });
-    expect(
-      within(members).getByTitle("Old in Team").closest("a"),
-    ).toBeVisible();
+    expect(within(members).getByTitle("Old @ Team").closest("a")).toBeVisible();
   });
 
   it("says when no scope has the slug and links to the organization", async () => {

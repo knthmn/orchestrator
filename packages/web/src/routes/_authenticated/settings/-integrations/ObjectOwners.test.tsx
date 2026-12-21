@@ -130,9 +130,9 @@ describe("ObjectOwners", () => {
     expect(within(table).getByText("acme/web#412")).toBeVisible();
     expect(within(table).getByText("No grant, skipped")).toBeVisible();
     expect(
-      (await within(table).findByTitle("Web Dev in Api")).closest("a"),
+      (await within(table).findByTitle("Web Dev @ Api")).closest("a"),
     ).toHaveTextContent("No grant, skipped");
-    expect(within(table).getByTitle("Web Dev in Web")).toBeVisible();
+    expect(within(table).getByTitle("Web Dev @ Web")).toBeVisible();
 
     await user.type(screen.getByLabelText("Search objects"), "docs");
     await waitFor(() => {
@@ -158,7 +158,7 @@ describe("ObjectOwners", () => {
     const dialog = await screen.findByRole("alertdialog", {
       name: "Remove the owner of acme/web-docs?",
     });
-    expect(dialog).toHaveTextContent("Web Dev in Api stops receiving");
+    expect(dialog).toHaveTextContent("Web Dev @ Api stops receiving");
     expect(fake.client.integrations.removeObject).not.toHaveBeenCalled();
     await user.click(
       within(dialog).getByRole("button", { name: "Remove owner" }),

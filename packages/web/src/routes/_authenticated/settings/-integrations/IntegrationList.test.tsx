@@ -275,10 +275,10 @@ describe("IntegrationList", () => {
     ).toBeVisible();
     expect(row(/Fake connection/)).toHaveTextContent("Team");
     expect(
-      await within(row(/Routed/)).findByTitle("Lead in Team"),
+      await within(row(/Routed/)).findByTitle("Lead @ Team"),
     ).toBeVisible();
     expect(row(/Routed/)).toHaveTextContent("Nobody");
-    const mixed = within(row(/Personal/)).getByTitle("Team, Ann in General");
+    const mixed = within(row(/Personal/)).getByTitle("Team, Ann @ General");
     expect(mixed).toHaveTextContent("Team");
     expect(mixed).toHaveTextContent("1 agent");
   });
@@ -454,7 +454,7 @@ describe("IntegrationList", () => {
     expect(first).toHaveTextContent("Parent relations");
     expect(first).toHaveTextContent("Added Tasks / Projects");
     expect(
-      within(first).getByTitle("Manager in Team").closest("a"),
+      within(first).getByTitle("Manager @ Team").closest("a"),
     ).toHaveAttribute("href", "/agents/agent-1");
     expect(second).toHaveTextContent("Alex");
     expect(second).toHaveTextContent("Added Bugs / Area");

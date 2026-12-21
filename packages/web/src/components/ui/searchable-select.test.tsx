@@ -59,15 +59,16 @@ describe("matchOptions", () => {
       value: "a",
       label: "Manager",
       group: "General",
-      selectedLabel: "Manager in General",
+      selectedLabel: "Manager @ General",
     };
     const infra = {
       value: "b",
       label: "Manager",
       group: "Infra",
-      selectedLabel: "Manager in Infra",
+      selectedLabel: "Manager @ Infra",
     };
     expect(matchOptions([general, infra], "in")).toEqual([infra]);
+    expect(matchOptions([general, infra], "@")).toEqual([]);
   });
 
   it("matches every term against label, description and group", () => {
@@ -143,7 +144,7 @@ describe("SearchableSelect", () => {
     const option = {
       value: "a",
       label: "Manager",
-      selectedLabel: "Manager in Design",
+      selectedLabel: "Manager @ Design",
     };
     renderWithI18n(
       <SearchableSelect
@@ -155,7 +156,7 @@ describe("SearchableSelect", () => {
       />,
     );
     const trigger = screen.getByRole("combobox", {
-      name: "Agent: Manager in Design",
+      name: "Agent: Manager @ Design",
     });
     expect(trigger).toHaveTextContent(option.selectedLabel);
     await user.click(trigger);
