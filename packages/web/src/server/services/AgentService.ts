@@ -431,6 +431,13 @@ export class AgentService {
     const scopeId = scope.id;
     return this.deps.database.transaction(async (tx) => {
       await lockScopeAgents(tx, actor, id);
+      const [target] = await tx
+        .select({ id: scopeTable.id })
+        .from(scopeTable)
+        .where(eq(scopeTable.id, scopeId))
+        .for("no key update");
+      if (target === undefined)
+        return err({ type: "SCOPE_NOT_FOUND" } as const);
       const [current] = await tx
         .select()
         .from(agentTable)
