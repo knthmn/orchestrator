@@ -2,6 +2,7 @@ import { msg } from "@lingui/core/macro";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 
+import { agentNameMessage } from "@/components/agent/AgentName";
 import { routeCrumbs } from "@/components/page/Breadcrumbs";
 import { client, orpc } from "@/lib/orpc";
 
@@ -38,7 +39,7 @@ export const Route = createFileRoute("/_authenticated/agents/$agentId")({
                 ? undefined
                 : scopeName === undefined
                   ? name
-                  : i18n._(msg`${name} in ${scopeName}`),
+                  : i18n._(agentNameMessage(name, scopeName)),
             fallback: i18n._(msg`Agent`),
           },
         ];

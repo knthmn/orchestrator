@@ -287,7 +287,7 @@ describe("AgentsPage", () => {
     expect(first).toHaveTextContent("Large");
     expect(
       within(first as HTMLElement).getByRole("link", {
-        name: "Lead in General",
+        name: "Lead @ General",
       }),
     ).toHaveAttribute("href", `#${lead.id}`);
     expect(first).toHaveTextContent("Working");
@@ -310,11 +310,11 @@ describe("AgentsPage", () => {
     expect(third).toHaveTextContent("Attention");
     expect(third).toHaveTextContent("Team·Enter the openai key.");
     expect(
-      within(third as HTMLElement).getByRole("link", { name: "Notes in Team" }),
+      within(third as HTMLElement).getByRole("link", { name: "Notes @ Team" }),
     ).toHaveAccessibleDescription("Enter the openai key.");
     expect(
       within(first as HTMLElement).getByRole("link", {
-        name: "Lead in General",
+        name: "Lead @ General",
       }),
     ).toHaveAccessibleDescription("Lead role");
     expect(third).toHaveTextContent("Off");
@@ -342,7 +342,7 @@ describe("AgentsPage", () => {
     const visible = await rows();
     expect(visible).toHaveLength(1);
     const row = within(visible[0] as HTMLElement);
-    expect(row.getByRole("link", { name: "Web in Team" })).toBeInTheDocument();
+    expect(row.getByRole("link", { name: "Web @ Team" })).toBeInTheDocument();
   });
 
   it("filters to the chosen scope only", async () => {

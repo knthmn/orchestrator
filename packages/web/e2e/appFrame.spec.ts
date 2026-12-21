@@ -39,7 +39,7 @@ test.describe("App frame", () => {
     await openAgent(page, "Lead");
     await expect(page).toHaveURL(/\/agents\/[0-9a-f-]{36}$/);
     await expect(page).toHaveTitle(
-      "Lead in General - Agents | Agent Orchestrator",
+      "Lead @ General - Agents | Agent Orchestrator",
     );
     await openSidebar(page, isMobile);
     await expect(agents).toHaveAttribute("aria-current", "page");

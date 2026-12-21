@@ -4,6 +4,7 @@ import { AlertTriangleIcon } from "lucide-react";
 import type { ReactNode, RefObject } from "react";
 
 import { AgentAvatar } from "@/components/agent/AgentAvatar";
+import { agentNameMessage } from "@/components/agent/AgentName";
 import {
   DataTable,
   PrimaryCell,
@@ -117,7 +118,7 @@ export function AgentTable({
 }
 
 function AgentCell({ row }: { row: AgentRow }) {
-  const { t } = useLingui();
+  const { i18n } = useLingui();
   const { agent, attention, scopeName } = row;
   const name = agent.name;
   const reason =
@@ -126,7 +127,7 @@ function AgentCell({ row }: { row: AgentRow }) {
     <Link
       to="/agents/$agentId"
       params={{ agentId: agent.id }}
-      aria-label={t`${name} in ${scopeName}`}
+      aria-label={i18n._(agentNameMessage(name, scopeName))}
       aria-description={reason ?? (agent.role === "" ? undefined : agent.role)}
       className="block rounded-sm outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
     >
