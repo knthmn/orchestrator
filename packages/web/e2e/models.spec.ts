@@ -6,7 +6,7 @@ import {
 } from "../src/server/testFakeEndpoint";
 import { scanForA11yViolations, summarizeViolations } from "./helpers/a11y";
 import { getOtpFromEmail } from "./helpers/mailpit";
-import { modelDetails, modelRow, openNewPool } from "./helpers/modelPools";
+import { modelRow, openNewPool } from "./helpers/modelPools";
 import { chooseOption } from "./helpers/select";
 import { uniqueSuffix } from "./helpers/uniqueSuffix";
 import { waitForHydration } from "./helpers/waitForHydration";
@@ -222,16 +222,25 @@ test.describe("Model providers", () => {
     await dialog.getByRole("button", { name: "Save endpoint" }).click();
     await expect(dialog).toBeHidden();
 
-    const row = await modelDetails(page, "Connections", name);
-    await expect(row).toContainText("No API key");
+    const row = await modelRow(page, "Connections", name);
+    await expect(row).toContainText(/Capacity weight\s*1$/);
 
     await row.getByRole("button", { name: `Actions for ${name}` }).click();
     await page.getByRole("menuitem", { name: "Edit" }).click();
+    await expect(dialog.getByText(/Without a key,/)).toBeVisible();
+    await dialog.getByLabel("Capacity weight").fill("2.5");
     await dialog.getByLabel("API key (optional)").fill("e2e-key");
     await dialog.getByRole("button", { name: "Save endpoint" }).click();
     await expect(dialog).toBeHidden();
-    await modelDetails(page, "Connections", name);
-    await expect(row).toContainText("API key stored");
+    await modelRow(page, "Connections", name);
+    await expect(row).toContainText("2.5");
+    await expect(row).not.toContainText("API key stored");
+    await row.getByRole("button", { name: `Actions for ${name}` }).click();
+    await page.getByRole("menuitem", { name: "Edit" }).click();
+    await expect(dialog.getByText(/A key is stored/)).toBeVisible();
+    await expect(dialog.getByLabel("API key (optional)")).toHaveValue("");
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(dialog).toBeHidden();
     expect(JSON.stringify(endpoint.requests)).not.toContain("e2e-key");
 
     await row.getByRole("button", { name: `Actions for ${name}` }).click();
@@ -270,7 +279,7 @@ test.describe("Model providers", () => {
     );
     await dialog.getByRole("button", { name: "Save pool" }).click();
     await expect(dialog).toBeHidden();
-    const poolRow = await modelDetails(page, "Model pools", poolName);
+    const poolRow = await modelRow(page, "Model pools", poolName);
     await expect(poolRow.getByText("qwen", { exact: true })).toBeVisible();
     await expect(poolRow.getByText(name, { exact: true })).toBeVisible();
     await expect(
@@ -283,9 +292,9 @@ test.describe("Model providers", () => {
     await page.getByRole("button", { name: "Remove connection" }).click();
     await expect(page.getByRole("alertdialog")).toBeHidden();
     await expect(row).toHaveCount(0);
-    await modelDetails(page, "Model pools", poolName);
+    await modelRow(page, "Model pools", poolName);
     await expect(poolRow).toContainText("No available model");
-    await expect(poolRow).toContainText("No models");
+    await expect(poolRow.getByText("qwen", { exact: true })).toHaveCount(0);
   });
 
   test("settings page has no WCAG AA violations", async ({

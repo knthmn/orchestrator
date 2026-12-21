@@ -160,7 +160,7 @@ describe("ModelPoolsSection", () => {
         "The pools could not be refreshed.",
       );
       expect(await row("Strong")).toBeVisible();
-      expect(screen.getByText("Claude Sonnet, Llama")).toBeVisible();
+      expect(screen.getByText("Claude Sonnet")).toBeVisible();
       expect(
         screen.queryByText("The pools could not be loaded."),
       ).not.toBeInTheDocument();
@@ -347,30 +347,18 @@ describe("ModelPoolsSection", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("summarizes pools and expands the models with thinking and connection details", async () => {
-    const user = userEvent.setup();
+  it("shows pool status and all model details without opening a disclosure", async () => {
     renderSection();
     const defaultRow = await row("Default");
     expect(defaultRow).toHaveTextContent("Default pool, 2 agents");
-    expect(
-      within(defaultRow).getByRole("button", { name: "Details for Default" }),
-    ).toHaveAccessibleDescription("Default pool, 2 agents");
     expect(defaultRow).toHaveTextContent("No available model");
-    await user.click(
-      within(defaultRow).getByRole("button", { name: "Details for Default" }),
-    );
-    expect(defaultRow).toHaveTextContent("No models");
+    expect(defaultRow).not.toHaveTextContent("No models");
     const strongRow = await row("Strong");
     expect(strongRow).not.toHaveTextContent("No available model");
     expect(strongRow).toHaveTextContent("3 agents");
-    expect(strongRow).toHaveTextContent("Claude Sonnet, Llama");
-    const toggle = within(strongRow).getByRole("button", {
-      name: "Details for Strong",
-      expanded: false,
-    });
-    expect(within(strongRow).queryByRole("list")).not.toBeInTheDocument();
-    await user.click(toggle);
-    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(
+      screen.queryByRole("button", { name: /^Details for / }),
+    ).not.toBeInTheDocument();
     const [first, second] = within(strongRow).getAllByRole("listitem");
     expect(first).toHaveTextContent("Claude Sonnet");
     expect(first).toHaveTextContent("High thinking");
@@ -378,11 +366,9 @@ describe("ModelPoolsSection", () => {
     expect(second).toHaveTextContent("Llama");
     expect(second).toHaveTextContent("No thinking");
     expect(second).toHaveTextContent("Any OpenAI-compatible connection");
-    await user.click(toggle);
-    expect(within(strongRow).queryByRole("list")).not.toBeInTheDocument();
   });
 
-  it("counts additional models and hides zero agent counts", async () => {
+  it("shows repeated entries at different thinking levels and hides zero agent counts", async () => {
     api.list.mockResolvedValue({
       pools: [
         {
@@ -398,9 +384,11 @@ describe("ModelPoolsSection", () => {
     });
     renderSection();
     const strongRow = await row("Strong");
-    expect(strongRow).toHaveTextContent("Claude Sonnet, Llama");
-    expect(strongRow).toHaveTextContent("and 1 more");
-    expect(strongRow).not.toHaveTextContent("Claude Haiku");
+    expect(within(strongRow).getAllByRole("listitem")).toHaveLength(4);
+    expect(within(strongRow).getAllByText("Claude Sonnet")).toHaveLength(2);
+    expect(within(strongRow).getByText("Low thinking")).toBeVisible();
+    expect(within(strongRow).getByText("High thinking")).toBeVisible();
+    expect(within(strongRow).getByText("Claude Haiku")).toBeVisible();
     expect(strongRow).not.toHaveTextContent("0 agents");
   });
 

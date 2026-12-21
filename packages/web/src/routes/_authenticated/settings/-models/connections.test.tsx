@@ -67,11 +67,33 @@ function TestPage() {
   >({});
   return <ModelSettingsPage search={search} onSearch={setSearch} />;
 }
-async function expand(name: string) {
-  await userEvent.click(
-    await screen.findByRole("button", { name: `Details for ${name}` }),
+async function findRow(name: string) {
+  const row = (await screen.findByText(name, { exact: true })).closest("li");
+  if (!(row instanceof HTMLElement)) throw new Error(`Missing row ${name}`);
+  return row;
+}
+
+function fact(row: HTMLElement, label: string) {
+  const definition = within(row).getByText(label, {
+    selector: "dt",
+  }).nextElementSibling;
+  if (!(definition instanceof HTMLElement) || definition.tagName !== "DD")
+    throw new Error(`Missing ${label} value`);
+  return definition;
+}
+
+function catalogStatus(row: HTMLElement) {
+  return within(fact(row, "Catalog")).getByText(
+    /^(Claude Code CLI|pi catalog),/,
   );
 }
+
+function text(element: Element | null) {
+  return element?.textContent.replace(/\s+/g, " ").trim();
+}
+
+const hoursAgo = (hours: number) =>
+  new Date(Date.now() - hours * 3_600_000).toISOString();
 
 const api = fake.client.modelConnections;
 
@@ -117,7 +139,7 @@ beforeEach(() => {
 describe("Model providers page", () => {
   it("refreshes only on request, retains the successful check on failure and retries without showing raw errors", async () => {
     const user = userEvent.setup();
-    const checkedAt = "2026-03-05T12:00:00Z";
+    const checkedAt = hoursAgo(4);
     const cached = connection({
       id: "conn-work00000000",
       kind: "anthropic",
@@ -148,11 +170,12 @@ describe("Model providers page", () => {
       ],
     });
     renderPage();
-    await expand("Work");
-    expect(await screen.findByText("Claude Code CLI")).toBeVisible();
-    expect(screen.getByText("Metadata incomplete")).toBeVisible();
-    expect(screen.getByText("preview")).toBeVisible();
-    expect(screen.getByText("Retained for existing selections")).toBeVisible();
+    const row = await findRow("Work");
+    expect(text(catalogStatus(row))).toBe("Claude Code CLI, refreshed 4h ago");
+    expect(row).toHaveTextContent("Metadata incomplete");
+    expect(row).toHaveTextContent("preview");
+    expect(row).toHaveTextContent("Retained for existing selections");
+    expect(row).toHaveTextContent("former");
     expect(api.refreshCatalog).not.toHaveBeenCalled();
     await user.click(screen.getByRole("button", { name: "Actions for Work" }));
     await user.click(
@@ -167,10 +190,12 @@ describe("Model providers page", () => {
     const failure = await screen.findByRole("alert");
     expect(failure).toHaveTextContent("Model refresh failed");
     expect(screen.queryByText(/private response body/)).not.toBeInTheDocument();
-    expect(screen.getByText("Last successful catalog")).toBeVisible();
-    expect(document.querySelector("time")).toHaveAttribute(
+    expect(text(catalogStatus(row))).toBe(
+      "Claude Code CLI, last successful refresh 4h ago",
+    );
+    expect(catalogStatus(row).querySelector("time")).toHaveAttribute(
       "datetime",
-      new Date(checkedAt).toISOString(),
+      checkedAt,
     );
     await user.click(
       within(failure).getByRole("button", {
@@ -180,7 +205,14 @@ describe("Model providers page", () => {
     expect(
       await screen.findByText("The source returned no models."),
     ).toBeVisible();
-    expect(screen.queryByText("preview")).not.toBeInTheDocument();
+    expect(within(row).getByRole("status")).toHaveTextContent(
+      "Refreshed models for Work",
+    );
+    expect(
+      catalogStatus(row).querySelector("time")?.closest('[role="status"]'),
+    ).toBeNull();
+    expect(row).not.toHaveTextContent("preview");
+    expect(text(catalogStatus(row))).toBe("Claude Code CLI, refreshed 4h ago");
     expect(screen.queryByText("Refreshing")).not.toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
@@ -218,8 +250,6 @@ describe("Model providers page", () => {
       });
       if (error === "unsupported") expect(retry).toBeNull();
       else expect(retry).toBeEnabled();
-      await expand("Subscription");
-      expect(screen.getByText("Never")).toBeVisible();
     },
   );
 
@@ -255,7 +285,7 @@ describe("Model providers page", () => {
         connections: [
           {
             ...initial,
-            catalog: { ...catalog, checkedAt: "2026-03-05T12:00:00Z" },
+            catalog: { ...catalog, checkedAt: hoursAgo(4) },
             models: [
               {
                 id: "model-example",
@@ -273,11 +303,14 @@ describe("Model providers page", () => {
       await user.click(
         await screen.findByRole("menuitem", { name: "Refresh models" }),
       );
-      expect(
-        await screen.findByText(
-          source === "pi" ? "Refreshed and bundled" : "Refreshed",
-        ),
-      ).toBeVisible();
+      const row = await findRow("Example");
+      await waitFor(() => {
+        expect(text(catalogStatus(row))).toBe(
+          source === "pi"
+            ? "pi catalog, refreshed 4h ago (includes bundled models)"
+            : "Claude Code CLI, refreshed 4h ago",
+        );
+      });
       await user.click(screen.getByRole("tab", { name: /Model pools/ }));
       await user.click(screen.getByRole("button", { name: "New pool" }));
       const dialog = await screen.findByRole("dialog");
@@ -319,8 +352,14 @@ describe("Model providers page", () => {
       claudeCode: { found: false, version: null },
     });
     renderPage();
-    await expand("Public");
-    expect(await screen.findByText("pi catalog")).toBeVisible();
+    expect(text(catalogStatus(await findRow("Public")))).toBe(
+      "pi catalog, bundled models only",
+    );
+    expect(
+      within(await findRow("Manual")).queryByText("Catalog", {
+        selector: "dt",
+      }),
+    ).toBeNull();
     await user.click(
       screen.getByRole("button", { name: "Actions for Public" }),
     );
@@ -336,7 +375,7 @@ describe("Model providers page", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("shows connection capacity as a quiet label and locale-formatted value", async () => {
+  it("shows capacity weights locale-formatted and keeps extreme values readable", async () => {
     api.list.mockResolvedValue({
       connections: [
         connection({
@@ -345,20 +384,6 @@ describe("Model providers page", () => {
           name: "Weighted",
           capacityWeight: 1234.5,
         }),
-      ],
-      claudeCode: { found: false, version: null },
-    });
-    renderPage();
-    await expand("Weighted");
-    expect(await screen.findByText("1,234.5")).toHaveClass("tabular-nums");
-    expect(screen.getByText("Capacity weight", { exact: true })).toHaveClass(
-      "text-muted-foreground",
-    );
-  });
-
-  it("keeps extreme positive capacity weights readable", async () => {
-    api.list.mockResolvedValue({
-      connections: [
         connection({
           id: "conn-tiny00000000",
           kind: "anthropic-api",
@@ -375,10 +400,13 @@ describe("Model providers page", () => {
       claudeCode: { found: false, version: null },
     });
     renderPage();
-    await expand("Tiny");
-    await expand("Large");
-    expect(await screen.findByText("1E-100")).toBeInTheDocument();
-    expect(await screen.findByText("1E100")).toBeInTheDocument();
+    for (const [name, weight] of [
+      ["Weighted", "1,234.5"],
+      ["Tiny", "1E-100"],
+      ["Large", "1E100"],
+    ] as const) {
+      expect(text(fact(await findRow(name), "Capacity weight"))).toBe(weight);
+    }
   });
 
   it("shows skeletons while connections load", () => {
@@ -630,25 +658,34 @@ describe("Model providers page", () => {
           status: "signedIn",
           credential: "oauth",
         }),
+        connection({
+          id: "conn-nokey0000000",
+          kind: "anthropic-api",
+          name: "Spare",
+          status: "noKey",
+          credential: null,
+        }),
       ],
       claudeCode: { found: false, version: null },
     });
     renderPage();
 
-    await expand("Qwen");
-    await expand("Copilot");
     for (const [name, kind, status] of [
-      ["Qwen", "Qwen Token Plan (individual)", "API key stored"],
+      ["Qwen", "Qwen Token Plan (individual)", null],
       ["Kimi", "Kimi Code", "Sign in or enter an API key"],
       ["Gemini", "Google Gemini API key", "Enter the API key again"],
-      ["Copilot", "GitHub Copilot", "Signed in"],
-    ]) {
-      const row = screen.getByText(name ?? "").closest("li");
-      expect(row).toHaveTextContent(kind ?? "");
-      expect(row).toHaveTextContent(status ?? "");
+      ["Copilot", "GitHub Copilot", null],
+      ["Spare", "Anthropic API key", null],
+    ] as const) {
+      const row = await findRow(name);
+      expect(row).toHaveTextContent(kind);
+      if (status !== null) expect(row).toHaveTextContent(status);
     }
-    const weight = screen.getByText("Qwen").closest("li");
-    expect(weight).toHaveTextContent("Capacity weight5");
+    for (const routine of ["API key stored", "Signed in", "No API key"]) {
+      expect(screen.queryByText(routine)).not.toBeInTheDocument();
+    }
+    expect(screen.queryByRole("button", { name: /^Details for/ })).toBeNull();
+    expect(text(fact(await findRow("Qwen"), "Capacity weight"))).toBe("5");
     expect(
       screen.queryByText(/Claude Code is not installed/),
     ).not.toBeInTheDocument();
@@ -722,8 +759,6 @@ describe("Model providers page", () => {
     expect(
       await screen.findByText(/Claude Code is not installed/),
     ).toBeInTheDocument();
-    await expand("API");
-    expect(screen.getByText("API key stored")).toBeInTheDocument();
   });
 
   it("opens credential recovery directly from a connection row", async () => {
@@ -802,6 +837,13 @@ describe("Model providers page", () => {
           kind: "anthropic-api",
           name: "Anthropic API",
         }),
+        connection({
+          id: "conn-code00000000",
+          kind: "openai-codex",
+          name: "Engineering",
+          status: "signedIn",
+          credential: "oauth",
+        }),
       ],
       claudeCode: { found: true, version: "2.1.341" },
     };
@@ -830,7 +872,6 @@ describe("Model providers page", () => {
               used: 0.23,
               durationMs: 5 * 3_600_000,
               resetsAt: new Date(now + 2 * 3_600_000).toISOString(),
-              capacityWeight: 1,
               status: "ok",
             },
             {
@@ -838,11 +879,24 @@ describe("Model providers page", () => {
               used: 0.95,
               durationMs: 7 * 86_400_000,
               resetsAt: new Date(now + 3 * 86_400_000).toISOString(),
-              capacityWeight: 1,
               status: "warning",
             },
           ],
           extraUsage: { enabled: false, used: null, limit: null },
+          observedAt: new Date(now - 120_000).toISOString(),
+        },
+        {
+          connectionId: "conn-code00000000",
+          windows: [
+            {
+              id: "5h",
+              used: 0.1,
+              durationMs: 5 * 3_600_000,
+              resetsAt: null,
+              status: "ok",
+            },
+          ],
+          extraUsage: null,
           observedAt: new Date(now - 120_000).toISOString(),
         },
       ],
@@ -850,7 +904,8 @@ describe("Model providers page", () => {
 
     renderPage();
 
-    const quota = await screen.findByRole("list", { name: "Quota" });
+    const row = await findRow("Claude Max");
+    const quota = await within(row).findByRole("list", { name: "Quota" });
     const rows = within(quota).getAllByRole("listitem");
     expect(rows[0]).toHaveTextContent("5-hour");
     expect(rows[0]).toHaveTextContent("23%");
@@ -869,14 +924,26 @@ describe("Model providers page", () => {
     await userEvent.click(
       await screen.findByRole("menuitem", { name: "Refresh models" }),
     );
-    expect(await screen.findByText("Refreshed")).toBeVisible();
+    await waitFor(() => {
+      expect(text(catalogStatus(row))).toBe(
+        "Claude Code CLI, refreshed just now",
+      );
+    });
     expect(rows[1]).toHaveTextContent("Weekly, Opus");
     expect(rows[1]).toHaveTextContent("95%");
-    expect(rows).toHaveLength(2);
-    expect(screen.getByText("Extra usage")).toBeVisible();
-    expect(screen.getByText("Off")).toBeVisible();
-    expect(screen.getByText("2m ago")).toBeVisible();
-    expect(screen.getAllByRole("list", { name: "Quota" })).toHaveLength(1);
+    expect(within(quota).getAllByRole("meter")).toHaveLength(2);
+    const extra = within(row).getByText("Extra usage");
+    expect(quota.parentElement).toContainElement(extra);
+    expect(text(extra.parentElement)).toBe("Extra usage Off");
+    const updated = within(row).getByText("Updated");
+    expect(updated).toHaveClass("sr-only");
+    expect(text(updated.parentElement)).toBe("Updated 2m ago");
+    const keyRow = await findRow("Anthropic API");
+    expect(within(keyRow).queryByRole("list", { name: "Quota" })).toBeNull();
+    const codex = await findRow("Engineering");
+    expect(within(codex).getByRole("list", { name: "Quota" })).toBeVisible();
+    expect(codex).not.toHaveTextContent("Extra usage");
+    expect(codex).not.toHaveTextContent("Off");
   });
 
   it("keeps paging and provider searches on Connections and warns only about the actual default", async () => {
@@ -968,7 +1035,12 @@ describe("Model providers page", () => {
     const { queryClient } = renderPage();
     expect(await screen.findByText("Quota unavailable")).toBeInTheDocument();
     expect(screen.queryByRole("meter")).toBeNull();
-    expect(screen.getByText("Extra usage")).toBeVisible();
+    const extra = screen.getByText("Extra usage");
+    expect(
+      within(await findRow("Team")).getByRole("list", { name: "Quota" })
+        .parentElement,
+    ).toContainElement(extra);
+    expect(text(extra.parentElement)).toBe("Extra usage $1.00 of $5.00");
     api.quotas.mockRejectedValueOnce(new Error("offline"));
     await act(async () => {
       await queryClient.refetchQueries({

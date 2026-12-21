@@ -1,6 +1,7 @@
 import type { I18n } from "@lingui/core";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { cn } from "cn";
+import { ClockIcon } from "lucide-react";
 
 import { useQuotaWindowLabel } from "@/components/monitoring/quotaWindowLabel";
 import { RelativeTime } from "@/components/ui/relative-time";
@@ -15,11 +16,10 @@ export function ConnectionQuota({ quota }: { quota: ConnectionQuotaDto }) {
     quota.extraUsage?.used == null ? "" : money(i18n, quota.extraUsage.used);
   const extraLimit =
     quota.extraUsage?.limit == null ? "" : money(i18n, quota.extraUsage.limit);
-  const hasReading =
-    quota.windows.length > 0 || quota.extraUsage?.enabled === true;
+  const hasWindows = quota.windows.length > 0;
   return (
-    <div className="@container/quota space-y-1 text-xs">
-      {hasReading ? (
+    <div className="@container/quota space-y-1 pt-1.5 text-xs">
+      {hasWindows ? (
         <ul aria-label={t`Quota`} className="space-y-1">
           {quota.windows.map((window) => (
             <WindowRow
@@ -27,35 +27,43 @@ export function ConnectionQuota({ quota }: { quota: ConnectionQuotaDto }) {
               window={window}
             />
           ))}
-          {quota.extraUsage?.enabled ? (
-            <li className="flex flex-wrap justify-between gap-x-3">
-              <span className="text-muted-foreground">
-                <Trans>Extra usage</Trans>
-              </span>
-              <span>
-                {quota.extraUsage.used !== null &&
-                quota.extraUsage.limit !== null ? (
-                  <Trans>
-                    {extraUsed} of {extraLimit}
-                  </Trans>
-                ) : (
-                  <Trans>On</Trans>
-                )}
-              </span>
-            </li>
-          ) : null}
         </ul>
       ) : null}
-      <p className="text-xs text-muted-foreground">
-        {quota.observedAt === null ||
-        (!hasReading && quota.extraUsage === null) ? (
-          <Trans>No quota reading yet</Trans>
-        ) : (
-          <Trans>
-            Updated <RelativeTime date={new Date(quota.observedAt)} />
-          </Trans>
+      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+        {quota.extraUsage === null ? null : (
+          <p className="flex flex-wrap items-baseline gap-x-2">
+            <span className="font-medium">
+              <Trans>Extra usage</Trans>
+            </span>{" "}
+            <span className="text-muted-foreground">
+              {!quota.extraUsage.enabled ? (
+                <Trans>Off</Trans>
+              ) : quota.extraUsage.used !== null &&
+                quota.extraUsage.limit !== null ? (
+                <Trans>
+                  {extraUsed} of {extraLimit}
+                </Trans>
+              ) : (
+                <Trans>On</Trans>
+              )}
+            </span>
+          </p>
         )}
-      </p>
+        {quota.observedAt === null ||
+        (!hasWindows && quota.extraUsage === null) ? (
+          <p className="text-muted-foreground">
+            <Trans>No quota reading yet</Trans>
+          </p>
+        ) : (
+          <p className="ms-auto inline-flex items-center gap-1 text-muted-foreground">
+            <ClockIcon aria-hidden className="size-3 text-faint" />
+            <Trans>
+              <span className="sr-only">Updated</span>{" "}
+              <RelativeTime date={new Date(quota.observedAt)} />
+            </Trans>
+          </p>
+        )}
+      </div>
     </div>
   );
 }

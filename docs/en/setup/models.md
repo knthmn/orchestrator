@@ -28,7 +28,7 @@ Gemini subscriptions are not supported. Connections cannot set custom request he
 
 ## Connections
 
-**Connections** opens first. Expand a name to see its capacity weight, authentication, catalog details and whether extra usage is off. Use the row menu to edit or remove a connection. Before confirming removal, check which pools lose entries and which models remain.
+**Connections** opens first. Each row shows the capacity weight and any catalog or quota data the provider reports. Use the row menu to edit or remove a connection. Before confirming removal, check which pools lose entries and which models remain.
 
 Both tabs show five rows per page. For longer lists, search connections by name or provider and pools by name or model. The URL keeps each search and page.
 
@@ -86,14 +86,14 @@ Anthropic subscription connections send requests through the Claude Code CLI (`c
 
 - **Where:** Settings > Model providers lists the quota windows reported for Claude subscriptions and OpenAI Codex connections, each with a bar and the percent used, and when it resets. If the provider has not returned a reading, the connection does not show a usage percentage.
 - **History and forecasts:** **Plan history** opens Monitoring > Plans, which charts the current window with a forecast and the past windows.
-- **Claude extra usage:** when enabled, the row shows the amount spent and limit if available. Expand the row to see when it is off.
+- **Claude extra usage:** when enabled, the row shows the amount spent and limit if available. When disabled, it shows **Off** below the quota bars. The clock shows the age of the quota reading.
 - **Updates:** Claude Code and Codex responses can supply quota readings. Settings requests fresh values every minute while open. The regular ChatGPT connection and other providers do not show plan quota.
 - **Background updates:** At startup and every 5 minutes, the server checks Claude subscriptions and OpenAI Codex accounts. It skips accounts with a quota reading in the last 15 minutes. Checks use usage endpoints, not model calls, and do not start machines.
 - **Limits:** Settings and background checks share requests. The server waits at least 3 minutes between Claude usage requests and 1 minute between Codex requests per connection. Rate limits can extend the wait. A failed check leaves the last reading and its update time unchanged.
 
 ## Model pools
 
-Open **Model pools** and choose **New pool**. Expand a pool to check each model’s thinking level and connection. Use the row menu to edit it or make it the default. A warning dot on the tab means the default is missing or has no available model.
+Open **Model pools** and choose **New pool**. Each pool lists its models with their thinking levels and connections. Use the row menu to edit it or make it the default. A warning dot on the tab means the default is missing or has no available model.
 
 A pool has a name of 1 to 40 characters, unique ignoring case, and up to 10 unordered entries. Each entry selects a model, a supported thinking level, and either one connection or all connections of a supplier.
 

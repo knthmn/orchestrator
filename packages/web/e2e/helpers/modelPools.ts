@@ -23,22 +23,6 @@ export async function modelRow(
   return row;
 }
 
-export async function modelDetails(
-  page: Page,
-  tab: "Connections" | "Model pools",
-  name: string,
-) {
-  const row = await modelRow(page, tab, name);
-  const details = row.getByRole("button", {
-    name: `Details for ${name}`,
-    exact: true,
-  });
-  if ((await details.getAttribute("aria-expanded")) === "false")
-    await details.click();
-  await expect(details).toHaveAttribute("aria-expanded", "true");
-  return row;
-}
-
 export async function openNewPool(page: Page) {
   await page.getByRole("tab", { name: "Model pools" }).click();
   await page.getByRole("button", { name: "New pool", exact: true }).click();
