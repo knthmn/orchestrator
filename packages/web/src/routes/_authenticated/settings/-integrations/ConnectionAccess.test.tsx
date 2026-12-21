@@ -17,6 +17,7 @@ import { POOL_IDS } from "@/testModelPools";
 const fake = vi.hoisted(() => ({
   client: {
     agents: { list: vi.fn() },
+    scopes: { list: vi.fn() },
     integrations: {
       history: vi.fn(),
       grant: vi.fn(),
@@ -100,6 +101,10 @@ function renderWithProviders(node: ReactNode) {
 }
 
 beforeEach(() => {
+  fake.client.scopes.list.mockResolvedValue({ scopes: [scope] });
+  fake.client.agents.list.mockResolvedValue({
+    agents: [agent(1, "Lead", scope.id)],
+  });
   for (const mock of Object.values(fake.client.integrations))
     mock.mockReset().mockResolvedValue(undefined);
   fake.client.integrations.history.mockResolvedValue({
@@ -152,7 +157,7 @@ async function chooseCommands(
 }
 
 describe("ConnectionAccess", () => {
-  it("adds scope access at the chosen level", async () => {
+  it("adds scope and agent access at the chosen level", async () => {
     const user = showAccess(integration);
     expect(
       screen.getByText("Nobody can use this connection yet."),
@@ -172,6 +177,8 @@ describe("ConnectionAccess", () => {
     expect(fake.client.integrations.grant).not.toHaveBeenCalled();
     await user.click(picker);
     await user.click(await screen.findByRole("option", { name: /^Team/ }));
+    await user.click(screen.getByRole("option", { name: "Lead @ Team" }));
+    expect(picker).toHaveTextContent("Lead @ Team");
     await user.keyboard("{Escape}");
     await chooseCommands(user, dialog);
     await user.click(
@@ -180,10 +187,60 @@ describe("ConnectionAccess", () => {
     await waitFor(() => {
       expect(fake.client.integrations.grant.mock.calls[0]?.[0]).toEqual({
         integrationId: "i1",
-        recipients: [{ kind: "scope", id: scope.id }],
+        recipients: [
+          { kind: "scope", id: scope.id },
+          { kind: "agent", id: agent(1, "Lead", scope.id).id },
+        ],
         level: "command",
       });
     });
+  });
+
+  it("resolves recipients and grant actors by ID in history and confirmations", async () => {
+    const lead = agent(1, "Lead", scope.id);
+    const recipient = { kind: "agent" as const, id: lead.id, name: "Old name" };
+    const actor = { ...recipient, address: lead.address };
+    fake.client.integrations.history.mockResolvedValue({
+      events: [
+        {
+          id: "entry",
+          recipient,
+          actor,
+          level: "native",
+          change: "granted",
+          createdAt: new Date(0),
+        },
+      ],
+      hasMore: false,
+    });
+    const user = showAccess({
+      ...granted,
+      grants: granted.grants.map((grant) => ({
+        ...grant,
+        recipient,
+        grantedBy: actor,
+      })),
+    });
+    await waitFor(() => {
+      expect(screen.getByText(/Granted to/)).toHaveTextContent(
+        "Granted to Lead @ Team with native tools",
+      );
+    });
+    expect(screen.getByText(/Granted to/).closest("li")?.textContent).toMatch(
+      /Lead @ Team.*Lead @ Team/,
+    );
+    expect(screen.queryByText(/Old name/)).toBeNull();
+    await user.click(
+      screen.getByRole("button", {
+        name: "Access actions for Lead @ Team on Release",
+      }),
+    );
+    await user.click(
+      await screen.findByRole("menuitem", { name: "Revoke access" }),
+    );
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog).toHaveTextContent("Revoke access for Lead @ Team?");
+    expect(dialog).toHaveTextContent("Lead @ Team can no longer use Release");
   });
 
   it("changes the level of an existing grant", async () => {
@@ -276,10 +333,10 @@ describe("EventAgentFact", () => {
     });
     await user.click(within(dialog).getByLabelText("Agent"));
     expect(
-      await screen.findByRole("option", { name: "Lead, Team" }),
+      await screen.findByRole("option", { name: "Lead @ Team" }),
     ).toBeVisible();
     expect(screen.queryByRole("option", { name: /Retired/ })).toBeNull();
-    await user.click(screen.getByRole("option", { name: "Elsewhere, Other" }));
+    await user.click(screen.getByRole("option", { name: "Elsewhere @ Other" }));
     await user.click(within(dialog).getByRole("button", { name: "Save" }));
     await waitFor(() => {
       expect(fake.client.integrations.setEventAgent.mock.calls[0]?.[0]).toEqual(
@@ -306,10 +363,9 @@ describe("EventAgentFact", () => {
         scopes={[scope]}
       />,
     );
-    expect(screen.getByRole("link", { name: "Lead" })).toHaveAttribute(
-      "href",
-      `/agents/${lead.id}`,
-    );
+    expect(
+      (await screen.findByTitle("Lead @ Team")).closest("a"),
+    ).toHaveAttribute("href", `/agents/${lead.id}`);
     await user.click(screen.getByRole("button", { name: "Change" }));
     await user.click(
       await screen.findByRole("button", { name: "Remove event agent" }),

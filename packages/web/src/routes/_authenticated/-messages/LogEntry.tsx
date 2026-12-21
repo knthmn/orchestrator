@@ -6,6 +6,7 @@ import { useState } from "react";
 import { MessageAttachments } from "@/components/agent-chat/Attachments";
 import { QuotedMessages } from "@/components/agent-chat/QuotedMessages";
 import { AgentAvatarById } from "@/components/agent/AgentAvatar";
+import { AgentName, type useAgentLabels } from "@/components/agent/AgentName";
 import { Button } from "@/components/ui/button";
 import { RelativeTime } from "@/components/ui/relative-time";
 import type {
@@ -47,10 +48,16 @@ function LongText({ text }: { text: string }) {
   );
 }
 
-export function LogEntry({ entry }: { entry: MessageLogEntryDto }) {
+export function LogEntry({
+  entry,
+  labels,
+}: {
+  entry: MessageLogEntryDto;
+  labels: ReturnType<typeof useAgentLabels>;
+}) {
   const { t } = useLingui();
   const partyName = (party: MessageParty): string => {
-    const name = party.name;
+    const name = party.type === "agent" ? labels.label(party.id) : party.name;
     const human = party.actingFor;
     const kind = party.integration ?? "";
     if (party.type === "external") {
@@ -62,8 +69,35 @@ export function LogEntry({ entry }: { entry: MessageLogEntryDto }) {
     }
     return human === undefined ? name : t`${name} for ${human}`;
   };
-  const fromName = partyName(entry.from);
-  const toName = partyName(entry.to);
+  const partyLabel = (party: MessageParty, link = false) => {
+    const name = partyName(party);
+    const item = party.type === "agent" ? labels.identity(party.id) : undefined;
+    if (!item)
+      return <span className="min-w-0 [overflow-wrap:anywhere]">{name}</span>;
+    const agent = <AgentName {...item} wrap />;
+    const human = party.actingFor;
+    const content =
+      human === undefined ? (
+        agent
+      ) : (
+        <Trans>
+          {agent} for {human}
+        </Trans>
+      );
+    return link ? (
+      <Link
+        to="/agents/$agentId"
+        params={{ agentId: party.id }}
+        className="min-w-0 [overflow-wrap:anywhere] hover:underline"
+        title={name}
+        aria-label={name}
+      >
+        {content}
+      </Link>
+    ) : (
+      content
+    );
+  };
   const long =
     entry.text.length > LONG_TEXT || entry.text.split("\n").length > 4;
   return (
@@ -82,14 +116,12 @@ export function LogEntry({ entry }: { entry: MessageLogEntryDto }) {
               <Trans>From</Trans>
             </dt>
             <dd className="min-w-0 font-medium">
-              <PartyLink party={entry.from} name={fromName} />
+              {partyLabel(entry.from, true)}
             </dd>
             <dt className="text-xs text-muted-foreground">
               <Trans>To</Trans>
             </dt>
-            <dd className="min-w-0">
-              <PartyLink party={entry.to} name={toName} />
-            </dd>
+            <dd className="min-w-0">{partyLabel(entry.to, true)}</dd>
           </dl>
         </div>
         <span className="flex shrink-0 items-center gap-2 text-xs text-muted-foreground">
@@ -114,7 +146,7 @@ export function LogEntry({ entry }: { entry: MessageLogEntryDto }) {
       <QuotedMessages
         quotes={entry.quotes.map((quote) => ({
           id: quote.id,
-          sender: partyName(quote.from),
+          sender: partyLabel(quote.from),
           sentAt: quote.sentAt,
           text: quote.text,
           attachments: quote.attachments,
@@ -122,20 +154,5 @@ export function LogEntry({ entry }: { entry: MessageLogEntryDto }) {
         }))}
       />
     </article>
-  );
-}
-
-function PartyLink({ party, name }: { party: MessageParty; name: string }) {
-  return party.type === "agent" ? (
-    <Link
-      to="/agents/$agentId"
-      params={{ agentId: party.id }}
-      className="line-clamp-2 min-w-0 [overflow-wrap:anywhere] hover:underline"
-      title={name}
-    >
-      {name}
-    </Link>
-  ) : (
-    <span className="min-w-0 [overflow-wrap:anywhere]">{name}</span>
   );
 }

@@ -4,6 +4,7 @@ import { ClockIcon, PlusIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
 import { AgentAvatar } from "@/components/agent/AgentAvatar";
+import { AgentNameById, useAgentLabels } from "@/components/agent/AgentName";
 import { ActionsMenu } from "@/components/page/ActionsMenu";
 import { TableFooter } from "@/components/page/DataTable";
 import { clampPage } from "@/components/page/listSearch";
@@ -57,16 +58,19 @@ export function AccessList({
   readOnly?: boolean;
 }) {
   const { t } = useLingui();
+  const { label } = useAgentLabels();
+  const recipientLabel = ({ recipient }: AccessGrant) =>
+    recipient.kind === "agent" ? label(recipient.id) : recipient.name;
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(1);
   const needle = query.trim().toLocaleLowerCase();
   const sorted = grants.toSorted(
     (a, b) =>
       ORDER[a.recipient.kind] - ORDER[b.recipient.kind] ||
-      a.recipient.name.localeCompare(b.recipient.name),
+      recipientLabel(a).localeCompare(recipientLabel(b)),
   );
   const matches = sorted.filter((grant) =>
-    grant.recipient.name.toLocaleLowerCase().includes(needle),
+    recipientLabel(grant).toLocaleLowerCase().includes(needle),
   );
   const current = clampPage(page, matches.length, ACCESS_PAGE_SIZE);
   const large = grants.length > ACCESS_PAGE_SIZE;
@@ -123,7 +127,7 @@ export function AccessList({
           ) : (
             <ul className="divide-y border-y">
               {visible.map((grant) => {
-                const recipientName = grant.recipient.name;
+                const recipientName = recipientLabel(grant);
                 return (
                   <li
                     key={grant.id}
@@ -141,7 +145,14 @@ export function AccessList({
                         <p className="truncate">{grant.level}</p>
                       )}
                       <p className="truncate text-xs text-muted-foreground">
-                        {grant.grantedBy?.name ?? <Trans>Unknown</Trans>}
+                        {grant.grantedBy?.kind === "agent" ? (
+                          <AgentNameById
+                            agentId={grant.grantedBy.id}
+                            className="max-w-[65%]"
+                          />
+                        ) : (
+                          (grant.grantedBy?.name ?? <Trans>Unknown</Trans>)
+                        )}
                         {", "}
                         <RelativeTime date={grant.grantedAt} />
                       </p>
@@ -250,26 +261,21 @@ function Recipient({
   }
   const agent = agents.find((item) => item.id === recipient.id);
   const scope = scopes.find((item) => item.id === agent?.scopeId);
-  const scopeName = scope?.name ?? "";
+  const name = <AgentNameById agentId={recipient.id} stacked />;
   return (
     <div className="flex min-w-0 items-center gap-3">
       <AgentAvatar kind={agent?.kind} color={scope?.color} size={24} />
       <span className="min-w-0">
         {agent === undefined ? (
-          <span className="block truncate font-medium">{recipient.name}</span>
+          name
         ) : (
           <Link
             to="/agents/$agentId"
             params={{ agentId: recipient.id }}
             className={linkClass}
           >
-            {recipient.name}
+            {name}
           </Link>
-        )}
-        {scope === undefined ? null : (
-          <span className="block truncate text-xs text-muted-foreground">
-            <Trans>Agent in {scopeName}</Trans>
-          </span>
         )}
       </span>
     </div>

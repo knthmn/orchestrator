@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useId, useState } from "react";
 
+import { AgentNameById } from "@/components/agent/AgentName";
 import { FormDialog } from "@/components/page/FormDialog";
 import { ErrorState, SkeletonRows } from "@/components/page/ListStates";
 import { StateIndicator } from "@/components/page/StateIndicator";
@@ -25,7 +26,7 @@ export function EventAgentFact({
   const [editing, setEditing] = useState(false);
   const eventAgent = integration.eventAgent;
   return (
-    <span className="inline-flex flex-wrap items-center gap-2">
+    <span className="inline-flex max-w-full flex-wrap items-center gap-2">
       {eventAgent === null ? (
         <StateIndicator state="attention">
           <Trans>None</Trans>
@@ -34,9 +35,9 @@ export function EventAgentFact({
         <Link
           to="/agents/$agentId"
           params={{ agentId: eventAgent.id }}
-          className="font-medium underline-offset-4 hover:underline"
+          className="min-w-0 underline-offset-4 hover:underline"
         >
-          {eventAgent.name}
+          <AgentNameById agentId={eventAgent.id} />
         </Link>
       )}
       {editable ? (
@@ -79,9 +80,6 @@ function EventAgentDialog({
   const agents = useQuery(orpc.agents.list.queryOptions());
   const [agentId, setAgentId] = useState<string | null>(
     integration.eventAgent?.id ?? null,
-  );
-  const candidates = (agents.data?.agents ?? []).filter(
-    (agent) => agent.archivedAt === null,
   );
   const save = useMutation(
     orpc.integrations.setEventAgent.mutationOptions({
@@ -128,7 +126,7 @@ function EventAgentDialog({
             id={id}
             label={t`Agent`}
             aria-describedby={hint}
-            agents={candidates}
+            agents={agents.data.agents}
             scopes={scopes}
             value={agentId}
             onValueChange={setAgentId}

@@ -1,25 +1,16 @@
-import { useQuery } from "@tanstack/react-query";
-import { createContext, useContext, useMemo } from "react";
+import { createContext, useContext } from "react";
 
-import { orpc } from "@/lib/orpc";
+import { useAgentLabels } from "@/components/agent/AgentName";
 
-export const AgentNamesContext = createContext<ReadonlyMap<string, string>>(
-  new Map(),
-);
-
-export function useCurrentAgentNames(): ReadonlyMap<string, string> {
-  const agents = useQuery(orpc.agents.list.queryOptions());
-  const data = agents.data;
-  return useMemo(
-    () => new Map((data?.agents ?? []).map((agent) => [agent.id, agent.name])),
-    [data],
-  );
+export const AgentNamesContext = createContext<ReturnType<
+  typeof useAgentLabels
+> | null>(null);
+export function useCurrentAgentNames() {
+  return useAgentLabels();
 }
-
 export function useAgentName(agentId: string, stamped: string): string {
-  return useContext(AgentNamesContext).get(agentId) ?? stamped;
+  return useContext(AgentNamesContext)?.label(agentId) ?? stamped;
 }
-
-export function useAgentNames(): ReadonlyMap<string, string> {
+export function useAgentNames() {
   return useContext(AgentNamesContext);
 }

@@ -1,7 +1,12 @@
 import { useLingui } from "@lingui/react/macro";
 import { cn } from "cn";
 import { ChevronDownIcon, XIcon } from "lucide-react";
-import { useRef, type ComponentProps, type ReactElement } from "react";
+import {
+  useRef,
+  type ComponentProps,
+  type ReactNode,
+  type ReactElement,
+} from "react";
 
 export function filterSummary(values: string[]): string {
   const [first, second] = values;
@@ -14,6 +19,7 @@ export function filterSummary(values: string[]): string {
 export function FilterTrigger({
   name,
   values,
+  summary,
   onClear,
   render,
   className,
@@ -23,6 +29,7 @@ export function FilterTrigger({
   clearable?: boolean | undefined;
   name: string;
   values: string[];
+  summary?: ReactNode;
   onClear: () => void;
   render: (props: ComponentProps<"button">) => ReactElement;
   className?: string | undefined;
@@ -32,9 +39,10 @@ export function FilterTrigger({
   const wrapperRef = useRef<HTMLSpanElement>(null);
   const set = values.length > 0;
   const showClear = set && clearable;
-  const summary = filterSummary(values);
+
   const button = render({
     disabled,
+    title: set ? values.join(", ") : undefined,
     "aria-label": set ? `${name}: ${values.join(", ")}` : name,
     className: cn(
       "inline-flex h-8 max-w-full min-w-0 items-center gap-1.5 rounded-md border px-2.5 text-sm whitespace-nowrap transition-[background-color,border-color] duration-100 outline-none hover:bg-subtle focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 data-popup-open:bg-accent",
@@ -52,7 +60,7 @@ export function FilterTrigger({
         </span>
         {set ? (
           <span className="truncate font-medium text-foreground">
-            {summary}
+            {summary ?? filterSummary(values)}
           </span>
         ) : null}
         {showClear ? null : (

@@ -353,10 +353,15 @@ describe("ScopesPage", () => {
         },
         {
           id: "event-2",
-          actor: { kind: "agent", id: "lead", name: "Lead", address: "abc123" },
+          actor: {
+            kind: "agent",
+            id: lead.id,
+            name: "Former lead",
+            address: "abc123",
+          },
           change: {
             kind: "manages",
-            agent: { id: "dev", name: "Dev", address: "def456" },
+            agent: { id: old.id, name: "Former name", address: "def456" },
             manages: true,
           },
           createdAt: new Date("2026-12-11T10:01:00Z"),
@@ -370,14 +375,12 @@ describe("ScopesPage", () => {
       await within(history).findByText("Created this scope."),
     ).toBeVisible();
     expect(within(history).getByText("By Ann")).toBeVisible();
-    expect(within(history).getByRole("link", { name: "Lead" })).toHaveAttribute(
-      "href",
-      "/agents/lead",
-    );
-    expect(within(history).getByRole("link", { name: "Dev" })).toHaveAttribute(
-      "href",
-      "/agents/dev",
-    );
+    expect(
+      within(history).getByTitle("Lead @ General").closest("a"),
+    ).toHaveAttribute("href", `/agents/${lead.id}`);
+    expect(
+      within(history).getByTitle("Old @ Team").closest("a"),
+    ).toHaveAttribute("href", `/agents/${old.id}`);
     expect(history.querySelector("time")).toHaveAttribute(
       "datetime",
       "2026-12-11T10:00:00.000Z",
@@ -477,10 +480,9 @@ describe("ScopesPage", () => {
         name: "acme/widgets#42",
       }),
     ).toHaveAttribute("href", "https://github.com/acme/widgets/issues/42");
-    expect(within(objects).getByRole("link", { name: "Dev" })).toHaveAttribute(
-      "href",
-      `/agents/${dev.id}`,
-    );
+    expect(
+      within(objects).getByTitle("Dev @ Team").closest("a"),
+    ).toHaveAttribute("href", `/agents/${dev.id}`);
   });
 
   it("shows the first five agents and expands without losing their pools", async () => {
@@ -572,10 +574,32 @@ describe("ScopesPage", () => {
     ).toBeVisible();
   });
 
+  it("announces the scoped identity when an agent becomes a manager", async () => {
+    const user = userEvent.setup();
+    fake.client.agents.setManagesScope.mockResolvedValue({
+      ...dev,
+      managesScope: true,
+    });
+    renderPage("team");
+    await user.click(
+      await screen.findByRole("button", { name: "Actions for Dev @ Team" }),
+    );
+    await user.click(
+      await screen.findByRole("menuitem", { name: "Allow managing scope" }),
+    );
+    expect(
+      await screen.findByText("Dev @ Team now manages its scope."),
+    ).toBeInTheDocument();
+    expect(fake.client.agents.setManagesScope).toHaveBeenCalledWith(
+      { agentId: dev.id, managesScope: true },
+      expect.anything(),
+    );
+  });
+
   it("shows archived agents on request", async () => {
     renderPage("team", true);
     const members = await screen.findByRole("list", { name: "Agents in Team" });
-    expect(within(members).getByText("Old")).toBeVisible();
+    expect(within(members).getByTitle("Old @ Team").closest("a")).toBeVisible();
   });
 
   it("says when no scope has the slug and links to the organization", async () => {

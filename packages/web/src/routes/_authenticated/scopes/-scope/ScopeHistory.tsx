@@ -2,6 +2,7 @@ import { Trans, useLingui } from "@lingui/react/macro";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 
+import { AgentNameById } from "@/components/agent/AgentName";
 import {
   ErrorState,
   EmptyState,
@@ -111,14 +112,14 @@ export function ScopeHistory({
   );
 }
 
-function AgentName({ agent }: { agent: ScopeEventAgent }) {
+function AgentLink({ agent }: { agent: ScopeEventAgent }) {
   return (
     <Link
       to="/agents/$agentId"
       params={{ agentId: agent.id }}
       className="underline underline-offset-4"
     >
-      {agent.name}
+      <AgentNameById agentId={agent.id} />
     </Link>
   );
 }
@@ -130,11 +131,11 @@ function Change({ change }: { change: ScopeEventChange }) {
     case "manages":
       return change.manages ? (
         <Trans>
-          Gave Manages scope to <AgentName agent={change.agent} />.
+          Gave Manages scope to <AgentLink agent={change.agent} />.
         </Trans>
       ) : (
         <Trans>
-          Took Manages scope from <AgentName agent={change.agent} />.
+          Took Manages scope from <AgentLink agent={change.agent} />.
         </Trans>
       );
     case "instructions":
@@ -148,7 +149,7 @@ function Actor({ actor }: { actor: ScopeActor }) {
   const name = actor.name;
   return actor.kind === "agent" ? (
     <Trans>
-      By <AgentName agent={actor} />
+      By <AgentLink agent={actor} />
     </Trans>
   ) : (
     <Trans>By {name}</Trans>

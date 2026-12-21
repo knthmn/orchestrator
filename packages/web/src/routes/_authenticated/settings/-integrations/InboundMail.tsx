@@ -1,9 +1,10 @@
 import { Trans, useLingui } from "@lingui/react/macro";
 import { isDefinedError } from "@orpc/client";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 
+import { AgentNameById } from "@/components/agent/AgentName";
 import { Section } from "@/components/page/Section";
 import { StateIndicator } from "@/components/page/StateIndicator";
 import { Button } from "@/components/ui/button";
@@ -41,7 +42,6 @@ export function InboundMail({
   const { t } = useLingui();
   const queryClient = useQueryClient();
   const session = authClient.useSession();
-  const agents = useQuery(orpc.agents.list.queryOptions());
   const reconnect = useStartLink(integration.id);
   const isOwner = session.data?.user.id === account.owner.id;
   const change = useMutation(
@@ -73,12 +73,9 @@ export function InboundMail({
         {label}
       </Button>
     ) : undefined;
-  const agent = agents.data?.agents.find(
-    (row) => row.id === integration.eventAgent?.id,
-  );
-  const agentName = agent?.name ?? "";
+  const agent = integration.eventAgent;
   const wakes =
-    agent === undefined ? (
+    agent === null ? (
       <Trans>New mail wakes thread owners only.</Trans>
     ) : (
       <Trans>
@@ -88,7 +85,7 @@ export function InboundMail({
           params={{ agentId: agent.id }}
           className="underline underline-offset-2"
         >
-          {agentName}
+          <AgentNameById agentId={agent.id} />
         </Link>
         .
       </Trans>

@@ -48,7 +48,7 @@ function IntegrationsPage() {
   const agents = useQuery(orpc.agents.list.queryOptions());
   const identities = useQuery(orpc.integrations.identities.queryOptions());
   const kinds = useQuery(orpc.integrations.kinds.queryOptions());
-  const { t } = useLingui();
+  const { t, i18n } = useLingui();
   const [creating, setCreating] = useState(false);
   const [notice, setNotice] = useState("");
 
@@ -69,7 +69,9 @@ function IntegrationsPage() {
     ...[...agentIds].map((id) => `agent:${id}` as const),
   ];
   const options = recipientOptions({
+    i18n,
     agents: agentList,
+    keepAgentIds: [...agentIds],
     scopes: scopeList,
     labels: {
       scopes: t`Scopes`,
@@ -142,6 +144,7 @@ function IntegrationsPage() {
           <MultiSelect
             label={t`Granted to`}
             options={options}
+            unknownLabel={t`Agent unavailable`}
             value={filterValue}
             searchPlaceholder={t`Search scopes and agents`}
             onValueChange={(values) => {

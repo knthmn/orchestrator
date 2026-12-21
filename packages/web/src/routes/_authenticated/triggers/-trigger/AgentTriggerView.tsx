@@ -2,6 +2,7 @@ import { Trans, useLingui } from "@lingui/react/macro";
 import { Link } from "@tanstack/react-router";
 import { AlertTriangleIcon } from "lucide-react";
 
+import { AgentNameById } from "@/components/agent/AgentName";
 import { Fact, Facts } from "@/components/page/Facts";
 import { Section } from "@/components/page/Section";
 import type { TriggerDto } from "@/definitions/trigger.defn";
@@ -13,7 +14,7 @@ export function AgentTriggerView({
   trigger: TriggerDto & { owner: NonNullable<TriggerDto["owner"]> };
 }) {
   const { t, i18n } = useLingui();
-  const ownerName = trigger.owner.name;
+  const ownerName = <AgentNameById agentId={trigger.owner.agentId} />;
   const signingKey = trigger.webhook?.signingSecretKey ?? null;
   const keys = trigger.secretKeys.filter((key) => key !== signingKey);
   return (
@@ -74,11 +75,16 @@ export function AgentTriggerView({
                 >
                   <span className="font-mono text-xs">{key}</span>
                   {trigger.unusableKeys.includes(key) ? (
-                    <span className="inline-flex items-center gap-1 text-xs text-attention">
-                      <AlertTriangleIcon aria-hidden className="size-3.5" />
-                      <Trans>
-                        {ownerName} can no longer use it, so runs leave it out
-                      </Trans>
+                    <span className="inline-flex min-w-0 items-center gap-1 text-xs text-attention">
+                      <AlertTriangleIcon
+                        aria-hidden
+                        className="size-3.5 shrink-0"
+                      />
+                      <span className="min-w-0">
+                        <Trans>
+                          {ownerName} can no longer use it, so runs leave it out
+                        </Trans>
+                      </span>
                     </span>
                   ) : null}
                 </li>

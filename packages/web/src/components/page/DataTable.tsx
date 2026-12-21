@@ -169,7 +169,7 @@ export function PrimaryCell({
 }: {
   name: ReactNode;
   secondary?: ReactNode;
-  link?: LinkProps;
+  link?: LinkProps & { "aria-label"?: string };
   leading?: ReactNode;
 }) {
   const content = (

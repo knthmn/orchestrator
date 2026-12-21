@@ -97,6 +97,14 @@ function renderMessages() {
 }
 
 const agentId = "00000000-0000-4000-8000-000000000001";
+const second = "00000000-0000-4000-8000-000000000002";
+const current = {
+  id: agentId,
+  name: "Lead",
+  scopeId: agentId,
+  role: "",
+  archivedAt: null,
+};
 const entry: MessageLogEntryDto = {
   id: "entry-1",
   time: new Date("2026-12-10T12:00:00Z"),
@@ -121,22 +129,32 @@ describe("Messages page", () => {
   beforeEach(() => {
     vi.resetAllMocks();
     fake.search = {};
-    fake.client.agents.list.mockResolvedValue({ agents: [] });
-    fake.client.scopes.list.mockResolvedValue({ scopes: [] });
+    fake.client.agents.list.mockResolvedValue({ agents: [current] });
+    fake.client.scopes.list.mockResolvedValue({
+      scopes: [
+        { id: agentId, name: "Design" },
+        { id: second, name: "Build" },
+      ],
+    });
     fake.client.messages.list.mockResolvedValue({ entries: [], next: null });
   });
 
   it("keeps From and To distinct and expands a bounded long preview", async () => {
     const name = "Research assistant with an exceptionally long display name";
+    fake.client.agents.list.mockResolvedValue({
+      agents: [current, { ...current, id: second, name, scopeId: second }],
+    });
     const text = "Review the complete synthetic regression notes. ".repeat(30);
     fake.client.messages.list.mockResolvedValue({
-      entries: [{ ...entry, from: { type: "agent", id: agentId, name }, text }],
+      entries: [{ ...entry, from: { type: "agent", id: second, name }, text }],
       next: null,
     });
     renderMessages();
     expect(await screen.findByText("From")).toBeVisible();
     expect(screen.getByText("To")).toBeVisible();
-    expect(screen.getByRole("link", { name })).toHaveClass("line-clamp-2");
+    expect(
+      await screen.findByRole("link", { name: `${name} @ Build` }),
+    ).toHaveAttribute("href", `/agents/${second}`);
     const expand = screen.getByRole("button", {
       name: "Show the whole message",
     });
@@ -175,10 +193,9 @@ describe("Messages page", () => {
       next: null,
     });
     renderMessages();
-    expect(await screen.findByRole("link", { name: "Lead" })).toHaveAttribute(
-      "href",
-      `/agents/${agentId}`,
-    );
+    expect(
+      await screen.findByRole("link", { name: "Lead @ Design" }),
+    ).toHaveAttribute("href", `/agents/${agentId}`);
     expect(
       screen.getByText("external user Sam (external-42) via github"),
     ).toBeVisible();
@@ -316,10 +333,44 @@ describe("Messages page", () => {
     });
     renderMessages();
     expect(
-      await screen.findByRole("link", { name: "Helper for Ann" }),
+      await screen.findByRole("link", { name: "Lead @ Design for Ann" }),
     ).toHaveAttribute("href", `/agents/${agentId}`);
     fireEvent.click(screen.getByText("Quotes 1 message"));
     expect(screen.getByText("Quoted request")).toBeVisible();
+  });
+  it("identifies archived senders and quotes by current scope and name", async () => {
+    fake.client.agents.list.mockResolvedValue({
+      agents: [
+        current,
+        { ...current, id: second, scopeId: second, archivedAt: new Date() },
+      ],
+    });
+    const from = { ...entry.to, id: second, name: "Old local name" };
+    fake.client.messages.list.mockResolvedValue({
+      entries: [
+        {
+          ...entry,
+          from,
+          quotes: [
+            { id: "m7", from, text: "Original message", sentAt: entry.time },
+          ],
+        },
+      ],
+      next: null,
+    });
+    renderMessages();
+    expect(
+      await screen.findByRole("link", { name: "Lead @ Build" }),
+    ).toHaveAttribute("href", `/agents/${second}`);
+    expect(screen.getByRole("link", { name: "Lead @ Design" })).toHaveAttribute(
+      "href",
+      `/agents/${agentId}`,
+    );
+    fireEvent.click(screen.getByText("Quotes 1 message"));
+    expect(
+      screen.getByText("Original message").closest("li"),
+    ).toHaveTextContent("m7 from Lead @ Build");
+    expect(screen.queryByText(/Old local name/)).toBeNull();
   });
   it("preserves over-limit search text and suppresses the request", () => {
     const pasted = "x".repeat(1001);

@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
+import { AgentName, useAgentLabels } from "@/components/agent/AgentName";
 import {
   EmptyState,
   ErrorState,
@@ -18,17 +19,11 @@ import { ResourceList, ResourceRow } from "@/components/page/ResourceRow";
 import { Section } from "@/components/page/Section";
 import { Button } from "@/components/ui/button";
 import { RelativeTime } from "@/components/ui/relative-time";
-import type { AgentDto } from "@/definitions/agent.defn";
 import type { ScopeDto } from "@/definitions/scope.defn";
 import { orpc } from "@/lib/orpc";
 
-export function ScopeResources({
-  scope,
-  agents,
-}: {
-  scope: ScopeDto;
-  agents: AgentDto[];
-}) {
+export function ScopeResources({ scope }: { scope: ScopeDto }) {
+  const { identity } = useAgentLabels();
   const { t } = useLingui();
   const [showObjects, setShowObjects] = useState(false);
   const secrets = useQuery(orpc.secrets.list.queryOptions());
@@ -92,7 +87,7 @@ export function ScopeResources({
 
   const objectRows = agentObjects
     .map((object) => {
-      const agent = agents.find((item) => item.id === object.agentId);
+      const agent = identity(object.agentId);
       return {
         key: `${object.integrationId}-${object.objectRef}`,
         kind: object.kind,
@@ -100,14 +95,14 @@ export function ScopeResources({
         date: object.ownedAt,
         owner:
           agent === undefined ? (
-            <Trans>Unknown agent</Trans>
+            <Trans>Agent unavailable</Trans>
           ) : (
             <Link
               to="/agents/$agentId"
-              params={{ agentId: agent.id }}
+              params={{ agentId: object.agentId }}
               className="hover:underline"
             >
-              {agent.name}
+              <AgentName {...agent} />
             </Link>
           ),
       };

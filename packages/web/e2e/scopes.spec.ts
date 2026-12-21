@@ -67,12 +67,14 @@ test("creates a scope, moves an agent and deletes an empty scope @desktop", asyn
   ).toBeVisible();
   const members = page.getByRole("list", { name: `Agents in ${renamed}` });
   await expect(members.getByText(agent)).toBeVisible();
-  await members.getByRole("button", { name: `Actions for ${agent}` }).click();
+  await members
+    .getByRole("button", { name: `Actions for ${agent} @ ${renamed}` })
+    .click();
   await page.getByRole("menuitem", { name: "Allow managing scope" }).click();
   await expect(
     page
       .getByRole("region", { name: "History", exact: true })
-      .getByText(`Gave Manages scope to ${agent}.`),
+      .getByText(`Gave Manages scope to ${agent} @ ${renamed}.`),
   ).toBeVisible();
 
   await page.getByRole("button", { name: "More actions" }).click();
@@ -86,7 +88,9 @@ test("creates a scope, moves an agent and deletes an empty scope @desktop", asyn
   ).toBeDisabled();
   await dialog.getByRole("button", { name: "Keep it" }).click();
 
-  await members.getByRole("button", { name: `Actions for ${agent}` }).click();
+  await members
+    .getByRole("button", { name: `Actions for ${agent} @ ${renamed}` })
+    .click();
   await page.getByRole("menuitem", { name: "Move to scope…" }).click();
   await page
     .getByRole("dialog")
@@ -123,7 +127,10 @@ test("opens scope details and keeps actions usable on narrow screens @mobile", a
   await page.getByRole("option", { name: "General", exact: true }).tap();
   await agentDialog.getByRole("button", { name: "Create agent" }).tap();
   await expect(
-    page.getByRole("heading", { name: longAgentName, exact: true }),
+    page.getByRole("heading", {
+      name: longAgentName,
+      exact: true,
+    }),
   ).toBeVisible();
   await page.goto("/scopes");
   await page
@@ -136,7 +143,7 @@ test("opens scope details and keeps actions usable on narrow screens @mobile", a
   await expect(
     page
       .getByRole("list", { name: "Agents in General", exact: true })
-      .getByRole("link", { name: longAgentName, exact: true }),
+      .getByRole("link", { name: `${longAgentName} @ General`, exact: true }),
   ).toBeVisible();
   await expect
     .poll(() => page.evaluate(() => document.documentElement.scrollWidth))

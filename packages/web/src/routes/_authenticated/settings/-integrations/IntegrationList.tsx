@@ -1,6 +1,7 @@
 import { Trans, useLingui } from "@lingui/react/macro";
 import { useRef } from "react";
 
+import { AgentName, useAgentLabels } from "@/components/agent/AgentName";
 import { AccessSummary } from "@/components/grants/AccessSummary";
 import {
   DataTable,
@@ -49,6 +50,7 @@ export function IntegrationList({
   onSort: (key: SortKey) => void;
 }) {
   const { t } = useLingui();
+  const { label, identity } = useAgentLabels();
   const ref = useRef<HTMLTableElement>(null);
   const oauthMode = (appName: string) => t`OAuth account, ${appName}`;
   const mode = (item: IntegrationDto) =>
@@ -78,8 +80,10 @@ export function IntegrationList({
       [
         item.name,
         mode(item),
-        item.eventAgent?.name,
-        ...item.grants.map((grant) => grant.recipient.name),
+        item.eventAgent ? label(item.eventAgent.id) : undefined,
+        ...item.grants.map(({ recipient }) =>
+          recipient.kind === "agent" ? label(recipient.id) : recipient.name,
+        ),
       ].some((value) => value?.toLocaleLowerCase().includes(needle)),
   );
   const states = (item: IntegrationDto) => {
@@ -170,7 +174,11 @@ export function IntegrationList({
               header: t`Access`,
               className: "w-1/3",
               cell: (item) => (
-                <AccessSummary grants={item.grants} scopes={scopes} />
+                <AccessSummary
+                  agentLabel={label}
+                  grants={item.grants}
+                  scopes={scopes}
+                />
               ),
             },
             {
@@ -178,16 +186,20 @@ export function IntegrationList({
               header: t`Event agent`,
               visibleFrom: "xl",
               className: "w-40",
-              cell: (item) =>
-                item.eventAgent === null ? (
-                  <span className="text-muted-foreground">
-                    <Trans>None</Trans>
-                  </span>
+              cell: ({ eventAgent }) => {
+                if (eventAgent === null)
+                  return (
+                    <span className="text-muted-foreground">
+                      <Trans>None</Trans>
+                    </span>
+                  );
+                const agent = identity(eventAgent.id);
+                return agent ? (
+                  <AgentName {...agent} stacked />
                 ) : (
-                  <span className="block truncate" title={item.eventAgent.name}>
-                    {item.eventAgent.name}
-                  </span>
-                ),
+                  label(eventAgent.id)
+                );
+              },
             },
             {
               id: "state",

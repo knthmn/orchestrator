@@ -20,6 +20,8 @@ import type { ScopeDto } from "@/definitions/scope.defn";
 
 const fake = vi.hoisted(() => ({
   client: {
+    agents: { list: vi.fn() },
+    scopes: { list: vi.fn() },
     integrations: {
       list: vi.fn(),
       configHistory: vi.fn<
@@ -89,6 +91,14 @@ function renderWithProviders(node: ReactNode) {
 }
 
 beforeEach(() => {
+  fake.client.scopes.list.mockResolvedValue({ scopes });
+  fake.client.agents.list.mockResolvedValue({
+    agents: [
+      { id: "agent-1", name: "Manager", scopeId: TEAM_ID },
+      { id: "a1", name: "Lead", scopeId: TEAM_ID },
+      { id: "a2", name: "Ann", scopeId: ROOT_ID },
+    ],
+  });
   for (const mock of Object.values(fake.client.integrations)) mock.mockReset();
   fake.client.integrations.recentAccounts.mockResolvedValue({
     accounts: [],
@@ -230,7 +240,7 @@ describe("IntegrationList", () => {
       screen.getByText("Needs credential").closest(".text-attention"),
     ).toBeVisible();
   });
-  it("shows access separately from the event agent", () => {
+  it("shows access separately from the event agent", async () => {
     renderWithProviders(
       <IntegrationList
         integrations={[
@@ -264,9 +274,11 @@ describe("IntegrationList", () => {
       table.getByRole("columnheader", { name: "Event agent" }),
     ).toBeVisible();
     expect(row(/Fake connection/)).toHaveTextContent("Team");
-    expect(row(/Routed/)).toHaveTextContent("Lead");
+    expect(
+      await within(row(/Routed/)).findByTitle("Lead @ Team"),
+    ).toBeVisible();
     expect(row(/Routed/)).toHaveTextContent("Nobody");
-    const mixed = within(row(/Personal/)).getByTitle("Team, Ann");
+    const mixed = within(row(/Personal/)).getByTitle("Team, Ann @ General");
     expect(mixed).toHaveTextContent("Team");
     expect(mixed).toHaveTextContent("1 agent");
   });
@@ -433,7 +445,7 @@ describe("IntegrationList", () => {
     );
     const first = await history.findByRole("row", { name: /Manager/ });
     const second = history.getByRole("row", { name: /Alex/ });
-    const third = history.getByRole("row", { name: /Former agent/ });
+    const third = history.getByRole("row", { name: /Agent unavailable/ });
     expect(history.getAllByRole("row").slice(1)).toEqual([
       first,
       second,
@@ -442,12 +454,12 @@ describe("IntegrationList", () => {
     expect(first).toHaveTextContent("Parent relations");
     expect(first).toHaveTextContent("Added Tasks / Projects");
     expect(
-      within(first).getByRole("link", { name: "Manager" }),
+      within(first).getByTitle("Manager @ Team").closest("a"),
     ).toHaveAttribute("href", "/agents/agent-1");
     expect(second).toHaveTextContent("Alex");
     expect(second).toHaveTextContent("Added Bugs / Area");
     expect(second).toHaveTextContent("Removed Tasks / Projects");
-    expect(third).toHaveTextContent("Former agent");
+    expect(third).toHaveTextContent("Agent unavailable");
     expect(history.getAllByRole("link")).toHaveLength(1);
     expect(history.queryByText(/database-\d|property-\d/)).toBeNull();
 

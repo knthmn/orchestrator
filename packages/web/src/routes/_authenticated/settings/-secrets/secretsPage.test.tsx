@@ -101,6 +101,26 @@ it("keeps cached rows and search focus when refresh fails", async () => {
   expect(screen.getByRole("button", { name: "New secret" })).not.toBeDisabled();
 });
 
+it("shows the current name and scope of the archived agent who declared a secret", async () => {
+  const id = "00000000-0000-4000-8000-0000000000a1";
+  fake.client.agents.list.mockResolvedValue({
+    agents: [{ id, name: "Dev", scopeId: scope.id, archivedAt: new Date(0) }],
+  });
+  fake.client.secrets.list.mockResolvedValue({
+    secrets: [
+      {
+        ...secret,
+        description: "",
+        declaredBy: { kind: "agent", id, name: "Previous" },
+      },
+    ],
+  });
+  show();
+  expect(await screen.findByText(/Declared by/)).toHaveTextContent(
+    "Declared by Dev @ General",
+  );
+});
+
 it("offers Retry for an initial load failure", async () => {
   fake.client.secrets.list.mockRejectedValue(new Error("offline"));
   show();

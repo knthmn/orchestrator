@@ -13,6 +13,7 @@ import type { IntegrationObjectDto } from "@/definitions/integration.defn";
 
 const fake = vi.hoisted(() => ({
   client: {
+    agents: { list: vi.fn() },
     scopes: { list: vi.fn() },
     integrations: { objects: vi.fn(), removeObject: vi.fn() },
   },
@@ -75,6 +76,17 @@ function renderOwners() {
 describe("ObjectOwners", () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    fake.client.agents.list.mockResolvedValue({
+      agents: [
+        row("one").owner,
+        {
+          ...row("two").owner,
+          id: "00000000-0000-4000-8000-0000000000a2",
+          name: "Web Dev",
+          scopeId: API,
+        },
+      ],
+    });
     fake.client.scopes.list.mockResolvedValue({
       scopes: [
         { id: WEB, slug: "web", name: "Web", color: "gray" },
@@ -117,7 +129,10 @@ describe("ObjectOwners", () => {
     const table = await screen.findByRole("table", { name: "Object owners" });
     expect(within(table).getByText("acme/web#412")).toBeVisible();
     expect(within(table).getByText("No grant, skipped")).toBeVisible();
-    expect(within(table).getByRole("link", { name: /Api Dev/ })).toBeVisible();
+    expect(
+      (await within(table).findByTitle("Web Dev @ Api")).closest("a"),
+    ).toHaveTextContent("No grant, skipped");
+    expect(within(table).getByTitle("Web Dev @ Web")).toBeVisible();
 
     await user.type(screen.getByLabelText("Search objects"), "docs");
     await waitFor(() => {
@@ -143,6 +158,7 @@ describe("ObjectOwners", () => {
     const dialog = await screen.findByRole("alertdialog", {
       name: "Remove the owner of acme/web-docs?",
     });
+    expect(dialog).toHaveTextContent("Web Dev @ Api stops receiving");
     expect(fake.client.integrations.removeObject).not.toHaveBeenCalled();
     await user.click(
       within(dialog).getByRole("button", { name: "Remove owner" }),

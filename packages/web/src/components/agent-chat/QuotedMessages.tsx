@@ -1,6 +1,8 @@
 import { plural } from "@lingui/core/macro";
 import { Trans, useLingui } from "@lingui/react/macro";
+import type { ReactNode } from "react";
 
+import { AgentName } from "@/components/agent/AgentName";
 import type { AttachmentDto } from "@/definitions/attachment.defn";
 import type { DeskMessageSender, QuotedMessage } from "@/definitions/desk.defn";
 
@@ -9,7 +11,7 @@ import { MessageAttachments } from "./Attachments";
 
 export type QuoteView = {
   id: string;
-  sender: string;
+  sender: ReactNode;
   sentAt: Date;
   text: string;
   attachments?: readonly AttachmentDto[] | undefined;
@@ -37,7 +39,7 @@ export function QuotedMessages({ quotes }: { quotes: QuoteView[] }) {
           const { id, sender, quotedIn } = quote;
           return (
             <li key={id} className="border-l-2 pl-3">
-              <p className="text-xs text-muted-foreground">
+              <p className="text-xs [overflow-wrap:anywhere] text-muted-foreground">
                 {quotedIn === undefined ? (
                   <Trans>
                     {id} from {sender}
@@ -79,7 +81,7 @@ export function useSenderName(): (from: DeskMessageSender) => string {
         return t`trigger ${name}`;
       }
       case "agent": {
-        const agent = names.get(from.agentId) ?? from.name;
+        const agent = names?.label(from.agentId) ?? from.name;
         const human = from.actingFor?.name;
         return human === undefined ? agent : t`${agent} for ${human}`;
       }
@@ -102,11 +104,26 @@ export function useSenderName(): (from: DeskMessageSender) => string {
 
 export function QuotedDeskMessages({ quotes }: { quotes: QuotedMessage[] }) {
   const senderName = useSenderName();
+  const names = useAgentNames();
+  const sender = (from: DeskMessageSender) => {
+    if (from.type !== "agent") return senderName(from);
+    const identity = names?.identity(from.agentId);
+    if (!identity) return senderName(from);
+    const human = from.actingFor?.name;
+    const agent = <AgentName {...identity} wrap />;
+    return human === undefined ? (
+      agent
+    ) : (
+      <Trans>
+        {agent} for {human}
+      </Trans>
+    );
+  };
   return (
     <QuotedMessages
       quotes={quotes.map((quote) => ({
         id: quote.id,
-        sender: senderName(quote.from),
+        sender: sender(quote.from),
         sentAt: new Date(quote.sentAt),
         text: quote.text,
         attachments: quote.attachments,

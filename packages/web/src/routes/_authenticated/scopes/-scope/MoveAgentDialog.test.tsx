@@ -1,3 +1,4 @@
+import { ORPCError } from "@orpc/client";
 import { createTanstackQueryUtils } from "@orpc/tanstack-query";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, within } from "@testing-library/react";
@@ -133,6 +134,47 @@ describe("MoveAgentDialog", () => {
     expect(screen.getByText("Choose a destination scope.")).toBeVisible();
     expect(screen.getByLabelText("Scope")).toHaveFocus();
     expect(fake.client.agents.move).not.toHaveBeenCalled();
+  });
+
+  it("identifies the source and explains a name collision in the destination", async () => {
+    const user = userEvent.setup();
+    fake.client.secrets.list.mockResolvedValue({ secrets: [] });
+    fake.client.triggers.list.mockResolvedValue({ triggers: [] });
+    fake.client.integrations.list.mockResolvedValue({ integrations: [] });
+    fake.client.scopes.ownedObjects.mockResolvedValue({
+      objects: [],
+      totals: [],
+    });
+    fake.client.agents.move.mockRejectedValueOnce(
+      new ORPCError("NAME_TAKEN", {
+        defined: true,
+        status: 409,
+        data: { scope: "api", name: "Wes" },
+      }),
+    );
+    renderWithProviders(
+      <MoveAgentDialog
+        agent={wes}
+        scopes={scopes}
+        onClose={vi.fn()}
+        onMoved={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole("dialog")).toHaveTextContent("Move Wes @ Web");
+    const picker = screen.getByLabelText("Scope");
+    await user.click(picker);
+    await user.click(await screen.findByRole("option", { name: "Api" }));
+    await user.click(screen.getByRole("button", { name: "Move agent" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "An agent named Wes already exists in @api. Rename this agent before moving it.",
+    );
+    expect(picker).toHaveFocus();
+    expect(picker).toHaveAttribute("aria-invalid", "true");
+    expect(screen.queryByText(/The agent could not be moved/)).toBeNull();
+    expect(fake.client.agents.move).toHaveBeenCalledWith(
+      { agentId: wes.id, scopeId: API_ID },
+      expect.anything(),
+    );
   });
 
   it("lists changes to secret and connection access, roles and ownership", async () => {

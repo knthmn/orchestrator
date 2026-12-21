@@ -44,12 +44,13 @@ export function AddAccessDialog({
   onSubmit: (recipients: GrantRecipient[]) => void;
   onClose: () => void;
 }) {
-  const { t } = useLingui();
+  const { t, i18n } = useLingui();
   const id = useId();
   const [value, setValue] = useState<RecipientValue[]>([]);
   const [missing, setMissing] = useState(false);
   const picker = useRef<HTMLButtonElement>(null);
   const options = recipientOptions({
+    i18n,
     agents,
     scopes,
     ...(triggers === undefined ? {} : { triggers }),
@@ -89,6 +90,7 @@ export function AddAccessDialog({
           variant="field"
           label={label}
           options={options}
+          unknownLabel={t`Agent unavailable`}
           value={value}
           onValueChange={(next) => {
             setValue(next);

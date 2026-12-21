@@ -1,8 +1,10 @@
 import { Trans, useLingui } from "@lingui/react/macro";
+import { isDefinedError } from "@orpc/client";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useId, useState } from "react";
 
+import { AgentName } from "@/components/agent/AgentName";
 import { ErrorState, SkeletonRows } from "@/components/page/ListStates";
 import { Button } from "@/components/ui/button";
 import {
@@ -30,7 +32,7 @@ export function MoveAgentDialog({
   agent: AgentDto;
   scopes: ScopeDto[];
   onClose: () => void;
-  onMoved: (agentName: string, scopeName: string) => void;
+  onMoved: () => void;
 }) {
   const { t } = useLingui();
   const queryClient = useQueryClient();
@@ -84,7 +86,11 @@ export function MoveAgentDialog({
     owned.isSuccess;
   const move = useMutation(
     orpc.agents.move.mutationOptions({
-      onSuccess: async (moved) => {
+      onError: (error) => {
+        if (isDefinedError(error) && error.code === "NAME_TAKEN")
+          document.getElementById(ids.select)?.focus();
+      },
+      onSuccess: async () => {
         await Promise.all([
           queryClient.invalidateQueries({ queryKey: orpc.agents.key() }),
           queryClient.invalidateQueries({ queryKey: orpc.scopes.key() }),
@@ -93,13 +99,20 @@ export function MoveAgentDialog({
           queryClient.invalidateQueries({ queryKey: orpc.skills.key() }),
           queryClient.invalidateQueries({ queryKey: orpc.integrations.key() }),
         ]);
-        const target = scopes.find((scope) => scope.id === moved.scopeId);
-        onMoved(moved.name, target?.name ?? "");
+        onMoved();
         onClose();
       },
     }),
   );
-  const agentName = agent.name;
+  const current = scopes.find((scope) => scope.id === agent.scopeId);
+  const taken =
+    move.isError &&
+    isDefinedError(move.error) &&
+    move.error.code === "NAME_TAKEN"
+      ? move.error.data
+      : undefined;
+  const { name, scope } = taken ?? {};
+  const invalid = unchanged || taken !== undefined;
 
   return (
     <Dialog
@@ -110,7 +123,16 @@ export function MoveAgentDialog({
     >
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>{t`Move ${agentName}`}</DialogTitle>
+          <DialogTitle>
+            {current ? (
+              <Trans>
+                Move{" "}
+                <AgentName name={agent.name} scopeName={current.name} wrap />
+              </Trans>
+            ) : (
+              <Trans>Agent unavailable</Trans>
+            )}
+          </DialogTitle>
           <DialogDescription>
             <Trans>
               The agent keeps its desk, history and machine. Its next model
@@ -132,7 +154,7 @@ export function MoveAgentDialog({
             move.mutate({ agentId: agent.id, scopeId });
           }}
         >
-          <Field data-invalid={unchanged}>
+          <Field data-invalid={invalid}>
             <FieldLabel htmlFor={ids.select}>
               <Trans>Scope</Trans>
             </FieldLabel>
@@ -142,15 +164,22 @@ export function MoveAgentDialog({
               scopes={scopes}
               excludeIds={[agent.scopeId]}
               value={scopeId}
-              aria-invalid={unchanged}
-              aria-describedby={unchanged ? ids.error : undefined}
+              aria-invalid={invalid}
+              aria-describedby={invalid ? ids.error : undefined}
               onValueChange={(value) => {
                 setScopeId(value);
                 setUnchanged(false);
                 move.reset();
               }}
             />
-            {unchanged ? (
+            {taken !== undefined ? (
+              <FieldError id={ids.error} className="[overflow-wrap:anywhere]">
+                <Trans>
+                  An agent named {name} already exists in @{scope}. Rename this
+                  agent before moving it.
+                </Trans>
+              </FieldError>
+            ) : unchanged ? (
               <FieldError id={ids.error}>
                 <Trans>Choose a destination scope.</Trans>
               </FieldError>
@@ -242,7 +271,7 @@ export function MoveAgentDialog({
               </>
             )}
           </div>
-          {move.isError ? (
+          {move.isError && taken === undefined ? (
             <ErrorState
               onRetry={() => {
                 if (scopeId !== null)

@@ -100,8 +100,26 @@ describe("Triggers page", () => {
   beforeEach(() => {
     vi.resetAllMocks();
     fake.search = {};
-    fake.client.scopes.list.mockResolvedValue({ scopes: [] });
-    fake.client.agents.list.mockResolvedValue({ agents: [] });
+    fake.client.scopes.list.mockResolvedValue({
+      scopes: [
+        { id: "west", name: "West" },
+        { id: "east", name: "East" },
+      ],
+    });
+    fake.client.agents.list.mockResolvedValue({
+      agents: [
+        {
+          id: "00000000-0000-4000-8000-000000000002",
+          name: "Dev",
+          scopeId: "west",
+        },
+        {
+          id: "00000000-0000-4000-8000-000000000003",
+          name: "Dev",
+          scopeId: "east",
+        },
+      ],
+    });
   });
 
   it("marks a done one-off trigger and offers no pause or resume for it", async () => {
@@ -121,7 +139,9 @@ describe("Triggers page", () => {
       await screen.findByRole("link", { name: /^check-ci/ })
     ).closest("tr") as HTMLElement;
     expect(within(row).getByText("Done", { selector: "span" })).toBeVisible();
-    expect(within(row).getByRole("link", { name: "Dev" })).toBeVisible();
+    expect(
+      await within(row).findByRole("link", { name: "Dev @ West" }),
+    ).toBeVisible();
     expect(within(row).getByText("Not scheduled")).toBeVisible();
 
     await user.click(
@@ -210,7 +230,7 @@ describe("Triggers page", () => {
     ).toBeNull();
   });
   it("filters by whom a trigger belongs to and combines state and search filters", async () => {
-    fake.search = { owner: ["agents"], state: ["failing"], q: "release" };
+    fake.search = { owner: ["agents"], state: ["failing"], q: "dev @ east" };
     const ops = {
       agentId: "00000000-0000-4000-8000-000000000003",
       address: "0c0c0c",
@@ -222,7 +242,6 @@ describe("Triggers page", () => {
         trigger({
           id: "agent-failure",
           owner: ops,
-          targets: [ops],
           name: "release-agent",
           failing: true,
           lastRunError: "API unavailable",
@@ -230,7 +249,6 @@ describe("Triggers page", () => {
         trigger({
           id: "agent-active",
           owner: ops,
-          targets: [ops],
           name: "release-active",
         }),
         trigger({ id: "people", name: "release-people", failing: true }),
@@ -241,7 +259,8 @@ describe("Triggers page", () => {
       await screen.findByRole("link", { name: /^release-agent/ })
     ).closest("tr") as HTMLElement;
     expect(screen.getByText("API unavailable")).toBeVisible();
-    expect(within(row).getAllByRole("link", { name: "Ops" })).not.toEqual([]);
+    expect(within(row).getByRole("link", { name: "Dev @ East" })).toBeVisible();
+    expect(within(row).getByRole("link", { name: "Dev @ West" })).toBeVisible();
     expect(screen.queryByRole("link", { name: /^release-active/ })).toBeNull();
     expect(screen.queryByRole("link", { name: /^release-people/ })).toBeNull();
   });

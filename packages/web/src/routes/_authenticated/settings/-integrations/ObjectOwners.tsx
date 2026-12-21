@@ -8,7 +8,8 @@ import {
 import { AlertTriangleIcon } from "lucide-react";
 import { useState } from "react";
 
-import { AgentAvatar } from "@/components/agent/AgentAvatar";
+import { AgentAvatarById } from "@/components/agent/AgentAvatar";
+import { AgentNameById } from "@/components/agent/AgentName";
 import { ActionsMenu } from "@/components/page/ActionsMenu";
 import {
   DataTable,
@@ -32,7 +33,6 @@ import {
   type IntegrationObjectDto,
   OBJECT_OWNERS_PAGE_SIZE,
 } from "@/definitions/integration.defn";
-import type { ScopeDto } from "@/definitions/scope.defn";
 import { orpc } from "@/lib/orpc";
 
 export function ObjectOwners({ integrationId }: { integrationId: string }) {
@@ -143,14 +143,7 @@ export function ObjectOwners({ integrationId }: { integrationId: string }) {
                     id: "owner",
                     header: t`Owner`,
                     keepOnMobile: true,
-                    cell: (row) => (
-                      <OwnerCell
-                        row={row}
-                        scope={scopeList.find(
-                          (scope) => scope.id === row.owner.scopeId,
-                        )}
-                      />
-                    ),
+                    cell: (row) => <OwnerCell row={row} />,
                   },
                   {
                     id: "since",
@@ -234,7 +227,7 @@ function RemoveOwnerDialog({
 }) {
   const { t } = useLingui();
   const ref = row.objectRef;
-  const owner = row.owner.name;
+  const owner = <AgentNameById agentId={row.owner.id} wrap />;
   return (
     <ConfirmDialog
       title={
@@ -242,7 +235,12 @@ function RemoveOwnerDialog({
           <Trans>Remove the owner of {ref}?</Trans>
         </span>
       }
-      description={t`${owner} stops receiving its events. They go to the connection's event agent until an agent claims the object again.`}
+      description={
+        <Trans>
+          {owner} stops receiving its events. They go to the connection’s event
+          agent until an agent claims the object again.
+        </Trans>
+      }
       confirmLabel={t`Remove owner`}
       isPending={isPending}
       error={failed ? t`The owner could not be removed. Try again.` : undefined}
@@ -254,19 +252,13 @@ function RemoveOwnerDialog({
   );
 }
 
-function OwnerCell({
-  row,
-  scope,
-}: {
-  row: IntegrationObjectDto;
-  scope: Pick<ScopeDto, "name" | "color"> | undefined;
-}) {
+function OwnerCell({ row }: { row: IntegrationObjectDto }) {
   return (
     <PrimaryCell
-      name={row.owner.name}
+      name={<AgentNameById agentId={row.owner.id} stacked />}
       secondary={
         row.skipped ? (
-          <span className="inline-flex items-center gap-1 text-attention">
+          <span className="inline-flex items-center gap-1 whitespace-normal text-attention">
             <AlertTriangleIcon aria-hidden className="size-3.5" />
             {row.owner.archived ? (
               <Trans>Archived, skipped</Trans>
@@ -274,13 +266,9 @@ function OwnerCell({
               <Trans>No grant, skipped</Trans>
             )}
           </span>
-        ) : (
-          scope?.name
-        )
+        ) : undefined
       }
-      leading={
-        <AgentAvatar kind={row.owner.kind} color={scope?.color} size={24} />
-      }
+      leading={<AgentAvatarById agentId={row.owner.id} size={24} />}
       link={{ to: "/agents/$agentId", params: { agentId: row.owner.id } }}
     />
   );

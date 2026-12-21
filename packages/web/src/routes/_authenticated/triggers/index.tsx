@@ -5,7 +5,8 @@ import { EllipsisIcon, PlusIcon } from "lucide-react";
 import { useRef, useState } from "react";
 import * as z from "zod";
 
-import { AgentAvatar } from "@/components/agent/AgentAvatar";
+import { AgentAvatarById } from "@/components/agent/AgentAvatar";
+import { AgentNameById, useAgentLabels } from "@/components/agent/AgentName";
 import {
   DataTable,
   PrimaryCell,
@@ -38,8 +39,6 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { RelativeTime } from "@/components/ui/relative-time";
 import { MultiSelect } from "@/components/ui/searchable-select";
-import type { AgentDto } from "@/definitions/agent.defn";
-import type { ScopeDto } from "@/definitions/scope.defn";
 import type { TriggerDto } from "@/definitions/trigger.defn";
 import { useRunStatusLabel } from "@/hooks/useRunStatusLabel";
 import { orpc } from "@/lib/orpc";
@@ -75,15 +74,13 @@ function TriggersPage() {
     refetchInterval: REFRESH_MS,
   });
   const scopes = useQuery(orpc.scopes.list.queryOptions());
-  const agents = useQuery(orpc.agents.list.queryOptions());
+  const { label } = useAgentLabels();
   const [deleting, setDeleting] = useState<TriggerDto>();
   const [notice, setNotice] = useState("");
   const newLinkRef = useRef<HTMLAnchorElement>(null);
   const tableRef = useRef<HTMLTableElement>(null);
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
-  const scopeList = scopes.data?.scopes ?? [];
-  const agentList = agents.data?.agents ?? [];
   const all = list.data?.triggers ?? [];
   const statusLabel = useRunStatusLabel();
   const labels = {
@@ -114,8 +111,8 @@ function TriggersPage() {
     const haystack = [
       trigger.name,
       trigger.webhook?.purpose ?? "",
-      ...trigger.targets.map((target) => target.name),
-      trigger.owner?.name ?? "",
+      ...trigger.targets.map((target) => label(target.agentId)),
+      trigger.owner === null ? "" : label(trigger.owner.agentId),
     ]
       .join(" ")
       .toLocaleLowerCase();
@@ -195,11 +192,15 @@ function TriggersPage() {
             <Trans>People</Trans>
           </span>
         ) : (
-          <OwnerLink
-            owner={trigger.owner}
-            agents={agentList}
-            scopes={scopeList}
-          />
+          <Link
+            to="/agents/$agentId"
+            params={{ agentId: trigger.owner.agentId }}
+            aria-label={label(trigger.owner.agentId)}
+            className="flex min-w-0 items-center gap-2 underline-offset-4 hover:underline"
+          >
+            <AgentAvatarById agentId={trigger.owner.agentId} />
+            <AgentNameById agentId={trigger.owner.agentId} stacked />
+          </Link>
         ),
     },
     {
@@ -213,7 +214,8 @@ function TriggersPage() {
           maxVisible={1}
           items={trigger.targets.map((target) => ({
             id: target.agentId,
-            label: target.name,
+            label: label(target.agentId),
+            content: <AgentNameById agentId={target.agentId} stacked />,
             link: {
               to: "/agents/$agentId",
               params: { agentId: target.agentId },
@@ -472,28 +474,5 @@ function TriggersPage() {
         />
       )}
     </Page>
-  );
-}
-
-function OwnerLink({
-  owner,
-  agents,
-  scopes,
-}: {
-  owner: NonNullable<TriggerDto["owner"]>;
-  agents: Pick<AgentDto, "id" | "kind" | "scopeId">[];
-  scopes: Pick<ScopeDto, "id" | "color">[];
-}) {
-  const agent = agents.find((item) => item.id === owner.agentId);
-  const color = scopes.find((scope) => scope.id === agent?.scopeId)?.color;
-  return (
-    <Link
-      to="/agents/$agentId"
-      params={{ agentId: owner.agentId }}
-      className="flex min-w-0 items-center gap-2 underline-offset-4 hover:underline"
-    >
-      <AgentAvatar kind={agent?.kind} color={color} size={20} />
-      <span className="truncate">{owner.name}</span>
-    </Link>
   );
 }

@@ -22,6 +22,7 @@ import { ListSearch } from "./ListToolbar";
 export interface RelatedRecord {
   id: string;
   label: string;
+  content?: ReactNode;
   description?: string;
   link?: LinkProps;
   group?: { id: string; label: ReactNode; searchText?: string } | undefined;
@@ -180,15 +181,16 @@ function RecordName({
       : "block min-w-0 break-words";
   return item.link === undefined ? (
     <span className={className} title={item.label}>
-      {item.label}
+      {item.content ?? item.label}
     </span>
   ) : (
     <Link
       {...item.link}
       className={`${className} rounded-sm underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring`}
+      aria-label={item.content === undefined ? undefined : item.label}
       title={item.label}
     >
-      {item.label}
+      {item.content ?? item.label}
     </Link>
   );
 }
