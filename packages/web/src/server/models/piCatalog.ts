@@ -92,31 +92,89 @@ class InvalidCatalog extends Error {
   }
 }
 
-function entries(body: unknown): unknown[] {
+function entries(body: unknown, partial: boolean): unknown[] {
   if (Array.isArray(body)) return body;
   if (typeof body !== "object" || body === null) throw new InvalidCatalog();
   if ("models" in body && Array.isArray(body.models)) return body.models;
   const rows: [string, unknown][] = Object.entries(body);
-  if (
-    !rows.length ||
-    !rows.every(
-      ([id, row]) =>
-        typeof row === "object" && row !== null && "id" in row && row.id === id,
-    )
-  )
+  if (!rows.length) throw new InvalidCatalog();
+  return rows.map(([id, row]) => {
+    if (typeof row === "object" && row !== null && "id" in row && row.id === id)
+      return row;
+    if (partial) return null;
     throw new InvalidCatalog();
-  return rows.map(([, row]) => row);
+  });
+}
+
+function validatedModel(
+  value: unknown,
+  provider: string,
+  bundled: readonly Model<Api>[],
+): Model<Api> {
+  const parsed = ChatModel.safeParse(value);
+  if (!parsed.success) throw new InvalidCatalog();
+  const row = parsed.data;
+  if (row.provider !== provider) throw new InvalidCatalog();
+  const routes = bundled.filter(
+    (m) =>
+      m.api === row.api &&
+      m.baseUrl === row.baseUrl &&
+      isDeepStrictEqual(row.headers, m.headers),
+  );
+  const route = routes[0];
+  if (!route) throw new InvalidCatalog();
+  if (row.thinkingLevelMap) {
+    const supportedValues = new Set(
+      routes.flatMap((m) => Object.values(m.thinkingLevelMap ?? {})),
+    );
+    if (
+      Object.values(row.thinkingLevelMap).some(
+        (value) => value !== null && !supportedValues.has(value),
+      )
+    )
+      throw new InvalidCatalog();
+  }
+  const model: Model<Api> = {
+    type: "chat",
+    id: row.id,
+    name: row.name,
+    input: row.input,
+    reasoning: row.reasoning,
+    cost: row.cost,
+    contextWindow: row.contextWindow,
+    maxTokens: row.maxTokens,
+    provider,
+    api: route.api,
+    baseUrl: route.baseUrl,
+    ...(route.headers && { headers: route.headers }),
+    ...(row.thinkingLevelMap && { thinkingLevelMap: row.thinkingLevelMap }),
+  };
+  for (const key of [
+    "compat",
+    "inputLimits",
+    "promptCache",
+    "samplingParams",
+    "samplingParamsByThinkingLevel",
+  ] as const) {
+    if (row[key] === undefined) continue;
+    const local = routes.find((m) => isDeepStrictEqual(m[key], row[key]));
+    if (!local) throw new InvalidCatalog();
+    Object.assign(model, { [key]: local[key] });
+  }
+  return model;
 }
 
 function validatedModels(
   kind: BuiltinConnectionKind,
   body: unknown,
   newer: boolean,
+  partial: boolean,
 ): Model<Api>[] {
   const supplier = BUILTIN_SUPPLIERS[kind];
   const bundled = supplier.factory().getModels();
   const models = new Map<string, Model<Api>>();
-  const rows = entries(body);
+  const seen = new Set<string>();
+  const rows = entries(body, partial);
   if (rows.length > MAX_ROWS) throw new InvalidCatalog();
   for (const value of rows) {
     if (
@@ -126,61 +184,28 @@ function validatedModels(
       (value.type === "image" || value.type === "classifier")
     )
       continue;
-    const parsed = ChatModel.safeParse(value);
-    if (!parsed.success) throw new InvalidCatalog();
-    const row = parsed.data;
-    if (row.provider !== supplier.nativeId || models.has(row.id))
-      throw new InvalidCatalog();
-    const routes = bundled.filter(
-      (m) =>
-        m.api === row.api &&
-        m.baseUrl === row.baseUrl &&
-        isDeepStrictEqual(row.headers, m.headers),
-    );
-    const route = routes[0];
-    if (!route) throw new InvalidCatalog();
-    if (row.thinkingLevelMap) {
-      const supportedValues = new Set(
-        routes.flatMap((m) => Object.values(m.thinkingLevelMap ?? {})),
+    if (
+      typeof value === "object" &&
+      value !== null &&
+      "id" in value &&
+      typeof value.id === "string"
+    ) {
+      if (seen.has(value.id)) {
+        if (!partial) throw new InvalidCatalog();
+        models.delete(value.id);
+        continue;
+      }
+      seen.add(value.id);
+    }
+    try {
+      const model = validatedModel(value, supplier.nativeId, bundled);
+      models.set(
+        model.id,
+        (!newer && bundled.find((m) => m.id === model.id)) || model,
       );
-      if (
-        Object.values(row.thinkingLevelMap).some(
-          (value) => value !== null && !supportedValues.has(value),
-        )
-      )
-        throw new InvalidCatalog();
+    } catch (error) {
+      if (!partial || !(error instanceof InvalidCatalog)) throw error;
     }
-    const model: Model<Api> = {
-      type: "chat",
-      id: row.id,
-      name: row.name,
-      input: row.input,
-      reasoning: row.reasoning,
-      cost: row.cost,
-      contextWindow: row.contextWindow,
-      maxTokens: row.maxTokens,
-      provider: supplier.nativeId,
-      api: route.api,
-      baseUrl: route.baseUrl,
-      ...(route.headers && { headers: route.headers }),
-      ...(row.thinkingLevelMap && { thinkingLevelMap: row.thinkingLevelMap }),
-    };
-    for (const key of [
-      "compat",
-      "inputLimits",
-      "promptCache",
-      "samplingParams",
-      "samplingParamsByThinkingLevel",
-    ] as const) {
-      if (row[key] === undefined) continue;
-      const local = routes.find((m) => isDeepStrictEqual(m[key], row[key]));
-      if (!local) throw new InvalidCatalog();
-      Object.assign(model, { [key]: local[key] });
-    }
-    models.set(
-      row.id,
-      (!newer && bundled.find((m) => m.id === row.id)) || model,
-    );
   }
   return [...models.values()];
 }
@@ -227,6 +252,27 @@ export async function fetchPiCatalog(
   kind: BuiltinConnectionKind,
   etag?: string,
 ): Promise<CatalogResult> {
+  return requestCatalog(kind, etag, "supplier");
+}
+
+export async function fetchClaudeMetadata(): Promise<Map<string, Model<Api>>> {
+  const catalog = await requestCatalog(
+    "anthropic-api",
+    undefined,
+    "claude",
+  ).catch(() => undefined);
+  return new Map(
+    catalog && !catalog.unchanged
+      ? catalog.models.map((model) => [model.id, model])
+      : [],
+  );
+}
+
+async function requestCatalog(
+  kind: BuiltinConnectionKind,
+  etag: string | undefined,
+  mode: "supplier" | "claude",
+): Promise<CatalogResult> {
   try {
     if (etag !== undefined && !ETAG.test(etag)) throw new InvalidCatalog();
     const supplier = BUILTIN_SUPPLIERS[kind];
@@ -269,7 +315,8 @@ export async function fetchPiCatalog(
     const models = validatedModels(
       kind,
       body,
-      generated === undefined || lastModified > generated,
+      mode === "claude" || generated === undefined || lastModified > generated,
+      mode === "claude",
     );
     const validator = response.headers.get("etag");
     const revision = response.headers.get("x-pi-model-catalog-revision");

@@ -9,7 +9,10 @@ import { MODEL_CONNECTION_KINDS } from "@/definitions/modelConnection.defn";
 import type { PoolEntry } from "@/definitions/modelPool.defn";
 import { BUILTIN_SUPPLIERS } from "@/server/models/builtinSuppliers";
 import { reconcileCatalog } from "@/server/models/catalogRetention";
-import { type ClaudeCatalogRoute } from "@/server/models/claudeCatalog";
+import type {
+  ClaudeCatalog,
+  ClaudeCatalogRoute,
+} from "@/server/models/claudeCatalog";
 import type { ConnectionSpec } from "@/server/models/connectionProviders";
 
 export type RefreshableConnection = Exclude<
@@ -26,6 +29,7 @@ export type CatalogSnapshot = RuntimeCatalog & {
   etag: string | null;
   incomplete: string[];
   incompleteValues?: string[];
+  incompleteRoutes?: ClaudeCatalog["incompleteRoutes"];
   retained: Partial<Record<ModelConnectionId, RuntimeCatalog>>;
 };
 
@@ -97,20 +101,29 @@ export function retainReferences(
       )
         keep.add(id);
       if (!keep.has(id)) continue;
+      const matchesPrior = (
+        route: Omit<ClaudeCatalogRoute, "disabled" | "nativeToolChanges">,
+      ) =>
+        route.value === prior.value &&
+        route.resolvedModel === prior.resolvedModel &&
+        route.adaptive === prior.adaptive &&
+        prior.efforts.every((e) => route.efforts.includes(e));
       const equivalent = latest.find(
-        (route) =>
-          route.value === prior.value &&
-          route.resolvedModel === prior.resolvedModel &&
-          route.adaptive === prior.adaptive &&
-          route.disabled === prior.disabled &&
-          prior.efforts.every((e) => route.efforts.includes(e)),
+        (route) => matchesPrior(route) && route.disabled === prior.disabled,
       );
+      const confirmed = next.incompleteRoutes?.some(matchesPrior);
       const exact =
         prior.value === prior.resolvedModel &&
         !next.incompleteValues?.includes(prior.value) &&
         !latest.some((route) => route.value === prior.value);
-      routes[id] =
-        equivalent ?? (exact ? prior : { ...prior, unavailable: true });
+      if (confirmed) {
+        const restored = { ...prior };
+        delete restored.unavailable;
+        routes[id] = restored;
+      } else {
+        routes[id] =
+          equivalent ?? (exact ? prior : { ...prior, unavailable: true });
+      }
     }
   }
   if (!keep.size) return;

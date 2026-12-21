@@ -10,6 +10,7 @@ import {
   claudeConfigDir,
   type ClaudeCodeRuntime,
 } from "@/server/models/claudeCodeProvider";
+import { fetchClaudeMetadata } from "@/server/models/piCatalog";
 import {
   ClaudeDiscoveryError,
   discoverClaudeModels,
@@ -33,6 +34,10 @@ export type ClaudeCatalog = {
   models: Model<Api>[];
   incomplete: string[];
   incompleteValues?: string[];
+  incompleteRoutes?: Pick<
+    ClaudeCatalogRoute,
+    "value" | "resolvedModel" | "adaptive" | "efforts"
+  >[];
   routes: Record<string, ClaudeCatalogRoute>;
   version?: string;
 };
@@ -116,6 +121,9 @@ export async function fetchClaudeCatalog(
   });
   const values = new Set(rows.map((row) => row.value));
   if (values.size !== rows.length) throw invalidCatalog();
+  const live = rows.some((row) => row.resolvedModel)
+    ? await fetchClaudeMetadata()
+    : undefined;
   const canonicalRoutes = new Map<string, string>();
   for (const row of [...rows].sort(
     (a, b) => a.value.length - b.value.length || a.value.localeCompare(b.value),
@@ -146,7 +154,6 @@ export async function fetchClaudeCatalog(
       resolvedModel?.includes(token)
     )
       throw invalidCatalog();
-    const builtin = resolvedModel ? known.get(resolvedModel) : undefined;
     const efforts = supportedEffortLevels ?? [];
     if (
       new Set(efforts).size !== efforts.length ||
@@ -154,23 +161,38 @@ export async function fetchClaudeCatalog(
     )
       throw invalidCatalog();
     const adaptive = supportsAdaptiveThinking === true;
-    const disabled = builtin?.thinkingLevelMap?.off !== null;
-    if (
-      !builtin ||
-      !resolvedModel ||
-      (!disabled && !adaptive) ||
-      (efforts.length === 0 && (supportsEffort || adaptive || !disabled))
-    ) {
+    const metadata = resolvedModel
+      ? [live?.get(resolvedModel), known.get(resolvedModel)].find((model) => {
+          if (!model) return false;
+          const disabled = model.thinkingLevelMap?.off !== null;
+          return (
+            (disabled || adaptive) &&
+            (efforts.length > 0 || (!supportsEffort && !adaptive && disabled))
+          );
+        })
+      : undefined;
+    if (!metadata || !resolvedModel) {
       catalog.incomplete.push(id);
       (catalog.incompleteValues ??= []).push(value);
+      if (resolvedModel && (efforts.length || (!supportsEffort && !adaptive)))
+        (catalog.incompleteRoutes ??= []).push({
+          value,
+          resolvedModel,
+          adaptive,
+          efforts,
+        });
       continue;
     }
+    const disabled = metadata.thinkingLevelMap?.off !== null;
     catalog.routes[id] = {
       value,
       resolvedModel,
       adaptive,
       disabled,
-      nativeToolChanges: builtin.compat?.supportsMidConvoToolChanges === true,
+      nativeToolChanges:
+        metadata.compat !== undefined &&
+        "supportsMidConvoToolChanges" in metadata.compat &&
+        metadata.compat.supportsMidConvoToolChanges === true,
       efforts,
     };
     catalog.models.push({
@@ -179,12 +201,12 @@ export async function fetchClaudeCatalog(
       provider: spec.id,
       id,
       name:
-        value === resolvedModel ? builtin.name : `${builtin.name} (${value})`,
-      input: builtin.input,
-      cost: builtin.cost,
-      contextWindow: builtin.contextWindow,
-      maxTokens: builtin.maxTokens,
-      ...(builtin.inputLimits ? { inputLimits: builtin.inputLimits } : {}),
+        value === resolvedModel ? metadata.name : `${metadata.name} (${value})`,
+      input: metadata.input,
+      cost: metadata.cost,
+      contextWindow: metadata.contextWindow,
+      maxTokens: metadata.maxTokens,
+      ...(metadata.inputLimits ? { inputLimits: metadata.inputLimits } : {}),
       reasoning: efforts.length > 0,
       thinkingLevelMap: {
         ...Object.fromEntries(
