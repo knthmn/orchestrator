@@ -85,6 +85,16 @@ export function ScopeResources({ scope }: { scope: ScopeDto }) {
   const totalObjects =
     owned.data?.totals.reduce((sum, item) => sum + item.total, 0) ?? 0;
 
+  const gitlabOrigins = new Map(
+    (integrations.data?.integrations ?? []).flatMap((item) => {
+      const origin = item.configFields.find(
+        (field) => field.name === "instance",
+      )?.fixedUrl?.origin;
+      return item.kind === "gitlab" && origin != null
+        ? [[item.id, origin] as const]
+        : [];
+    }),
+  );
   const objectRows = agentObjects
     .map((object) => {
       const agent = identity(object.agentId);
@@ -92,6 +102,7 @@ export function ScopeResources({ scope }: { scope: ScopeDto }) {
         key: `${object.integrationId}-${object.objectRef}`,
         kind: object.kind,
         objectRef: object.objectRef,
+        gitlabOrigin: gitlabOrigins.get(object.integrationId),
         date: object.ownedAt,
         owner:
           agent === undefined ? (
@@ -226,6 +237,7 @@ export function ScopeResources({ scope }: { scope: ScopeDto }) {
                   key={object.key}
                   kind={object.kind}
                   objectRef={object.objectRef}
+                  gitlabOrigin={object.gitlabOrigin}
                   date={object.date}
                   owner={object.owner}
                 />
@@ -270,15 +282,17 @@ function Attention({ children }: { children: ReactNode }) {
 function ObjectRow({
   kind,
   objectRef,
+  gitlabOrigin,
   date,
   owner,
 }: {
   kind: string;
   objectRef: string;
+  gitlabOrigin: string | undefined;
   date: Date;
   owner: ReactNode;
 }) {
-  const href = objectUrl(kind, objectRef);
+  const href = objectUrl(kind, objectRef, gitlabOrigin);
   return (
     <li className="flex flex-wrap items-start justify-between gap-2 py-3 text-sm">
       <div className="min-w-0">
@@ -303,11 +317,15 @@ function ObjectRow({
   );
 }
 
-function objectUrl(kind: string, ref: string): string | undefined {
+function objectUrl(
+  kind: string,
+  ref: string,
+  gitlabOrigin: string | undefined,
+): string | undefined {
   if (kind === "github" && /^[\w.-]+\/[\w.-]+(?:#\d+)?$/.test(ref))
     return `https://github.com/${ref.replace(/#(\d+)$/, "/issues/$1")}`;
-  if (kind === "gitlab" && /^\d+$/.test(ref))
-    return `https://gitlab.com/projects/${ref}`;
+  if (kind === "gitlab" && gitlabOrigin !== undefined && /^\d+$/.test(ref))
+    return `${gitlabOrigin}/projects/${ref}`;
   if (kind === "notion" && /^(?:page:|database:)?[a-f\d-]{32,36}$/i.test(ref))
     return `https://www.notion.so/${ref.replace(/^(page:|database:)/, "").replaceAll("-", "")}`;
   return undefined;

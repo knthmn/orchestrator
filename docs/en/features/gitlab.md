@@ -1,30 +1,38 @@
 ---
 title: GitLab
-description: "The GitLab.com integration: setup, glab and git in the machine, inbound merge request events and the gitlab_ tools. Read to connect GitLab projects or to work on merge requests."
+description: "The GitLab integration for GitLab.com and self-managed instances: setup, glab and git in the machine, inbound merge request events and the gitlab_ tools. Read to connect GitLab projects or to work on merge requests."
 order: 14
 ---
 
 # GitLab
 
-The `gitlab` kind connects GitLab.com projects through an access token and a project webhook. See [Integrations](integrations.md) for routing and ownership. Self-managed GitLab, OAuth, group webhooks and GitLab issues are not supported.
+The `gitlab` kind connects projects on GitLab.com or on a self-managed instance through an access token and a project webhook. See [Integrations](integrations.md) for routing and ownership. OAuth, group webhooks and GitLab issues are not supported.
+
+Each connection belongs to one instance, set by its **Instance URL**. Its token is sent only to that instance's host: by the tools, the webhook handler and the commands, also after a redirect. GitLab.com and several self-managed instances can be connected side by side, each with its own connections.
 
 Posts appear as the token's account. Project and group access tokens act as a bot user; on GitLab.com they need a Premium or Ultimate plan. A personal access token acts as its owner.
 
 ## Setup
 
 1. Create a project, group or personal access token with the `api` scope, which also allows `git` push. Give it an expiry and the lowest role that does the work, at least Developer to approve: the token reaches every project it can, and GitLab enforces its role.
-2. In Settings > Integrations, create a GitLab connection with the access token.
+2. In Settings > Integrations, create a GitLab connection with the access token. For a self-managed instance, add an entry under **Instance** with its address, such as `https://gitlab.example.com`; leave it empty for GitLab.com. Saving checks the token against the instance.
 3. In each project's **Settings > Webhooks**, add a webhook with the integration's webhook address as URL, and **Merge request events**, **Comments** and **Pipeline events** as triggers. Pipeline events are needed only for [CI status](#ci-status). Generate a signing token, and save it as the connection's webhook signing secret before the first delivery.
 4. Send a test event from GitLab. Until the signing secret is saved, the handler answers 401, and GitLab disables a webhook after repeated failures; re-enable it there with a test event.
+
+### Instance URL
+
+- The URL must use https on port 443, with a public host name and no path, query or fragment. GitLab under a sub-path or on another port, and instances reachable only on a private network, are not supported.
+- The URL can't be changed after the connection is created, because project, merge request and user numbers belong to one instance. For another instance, or when an instance moves to a new address, create a new connection: grant access again, add its webhook address and a signing token in GitLab, have agents claim their merge requests again, and link accounts again that are not matched by email. Then delete the old connection.
+- Webhooks need a signing token, which GitLab has since version 19.0. Older instances that offer only a secret token are not supported.
 
 ## Running glab and git
 
 `gitlab_glab` and `gitlab_git` run the corresponding client in the [agent machine](machines.md): `glab` from [`/opt/integrations/bin`](machines.md#integration-clients) and Git at `/usr/bin/git`, which the image provides. One [grant at the commands level](integrations.md#access) authorizes both tools and their full command lines, including writes, on every project the token reaches.
 
-[Choose the connection](integrations.md#choosing-a-connection) as for any command tool. To execute, pass `args` as literal strings without the executable name.
+[Choose the connection](integrations.md#choosing-a-connection) as for any command tool. `list_connections` and the `{}` discovery call show each GitLab connection's host. To execute, pass `args` as literal strings without the executable name.
 
-- **`gitlab_glab`:** `repository` as `group/project` is optional and sets `GITLAB_REPO`. `cwd` is optional and defaults to the machine's working directory. The tool supplies a [placeholder](integrations.md#placeholders) in `GITLAB_TOKEN`, which works only for `gitlab.com` in the `Authorization` or `Private-Token` header, pins `GITLAB_HOST` to `gitlab.com` and uses an empty, temporary `glab` configuration, with telemetry and update checks off. The pinned `glab` sends a token from the environment only to that host.
-- **`gitlab_git`:** `cwd` must be an absolute directory in the agent machine. The credential helper answers only HTTPS requests to `gitlab.com`, for this invocation. It does not configure later `bash` commands. To push, pass `cwd: "/work/project"` and `args: ["push", "origin", "my-branch"]`, with `origin` set to the project's `https://gitlab.com/…` URL. To clone, set `cwd` to the existing parent directory.
+- **`gitlab_glab`:** `repository` as `group/project` is optional and sets `GITLAB_REPO`. `cwd` is optional and defaults to the machine's working directory. The tool supplies a [placeholder](integrations.md#placeholders) in `GITLAB_TOKEN`, which works only for the connection's host in the `Authorization` or `Private-Token` header, pins `GITLAB_HOST` to that host and uses an empty, temporary `glab` configuration, with telemetry and update checks off. The pinned `glab` sends a token from the environment only to that host.
+- **`gitlab_git`:** `cwd` must be an absolute directory in the agent machine. The credential helper answers only HTTPS requests to the connection's host on port 443, for this invocation; Git fails instead of prompting on any other remote. It does not configure later `bash` commands. To push, pass `cwd: "/work/project"` and `args: ["push", "origin", "my-branch"]`, with `origin` set to the project's HTTPS URL on the connection's host, such as `https://gitlab.example.com/acme/widgets.git`. To clone, set `cwd` to the existing parent directory.
 
 Both tools have a 60-second process timeout; a write may have reached GitLab when it times out. They return `exitCode`, `stdout` and `stderr`, each capped at 50,000 characters, with known token values redacted on a best-effort basis. Revoking a grant stops new launches and ends the placeholders of running commands. A command can still create or rotate tokens through the API; rotate the token at GitLab if it was exposed.
 
@@ -34,7 +42,7 @@ Both tools have a 60-second process timeout; a write may have reached GitLab whe
 - A repeated `webhook-id` is answered 200 and wakes nobody. The handler remembers the last 500 IDs. Deliveries to one connection run one at a time, so in a burst later deliveries wait for earlier ones; GitLab.com waits 10 seconds for an answer.
 - **Mapped events:** merge requests opened, reopened, closed and merged; approvals and unapprovals; submitted reviews (reviewed or changes requested, GitLab 19.3 and later); merge request comments, replies and diff comments. Other updates, system notes and issue comments are dropped.
 - **Object reference:** `<project ID>!<IID>`, such as `123!4`. Equal IIDs in different projects are different objects. The `parentRef` is the project ID. An event wakes the owner of the merge request, else the owner of the project, else the event agent, as described in [Integrations](integrations.md).
-- **Sender:** the external user ID is the numeric GitLab user ID, with the username as handle. An unlisted sender whose public email equals a person's sign-in email is linked by email. Otherwise link it under People, by ID or with **Link with GitLab**.
+- **Sender:** the external user ID is the numeric GitLab user ID on GitLab.com, and the host, a slash and the numeric ID on a self-managed instance, such as `gitlab.example.com/7`. The username is the handle. An unlisted sender whose public email on that instance equals a person's sign-in email is linked by email. Otherwise link it under People by ID, or for a GitLab.com account with **Link with GitLab**.
 - **Own account:** the handler reads the token's account once per token and keeps it in the integration state. Events from that account are dropped. `@username` in a text makes the event a mention.
 
 ## CI status
