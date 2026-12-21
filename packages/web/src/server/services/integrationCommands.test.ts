@@ -832,6 +832,16 @@ describe("integration commands", () => {
         env,
         context,
       );
+    const discovery = (
+      await runIntegrationCommand(cradle, agent.id, "glab", {}, env, context)
+    )._unsafeUnwrap();
+    if (typeof discovery !== "string") throw new Error("Expected discovery");
+    expect(JSON.parse(discovery.split("\n")[0] ?? "")).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: own.id, host: "gitlab.example.com" }),
+        expect.objectContaining({ id: hosted.id, host: "gitlab.com" }),
+      ]),
+    );
     expect((await git(own.id)).isOk()).toBe(true);
     expect((await git(hosted.id)).isOk()).toBe(true);
     expect(

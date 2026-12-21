@@ -221,6 +221,9 @@ export async function runIntegrationCommand(
           access.native.map((row) => ({
             connection: row.name,
             id: row.id,
+            ...(kind === "gitlab"
+              ? { host: deps.integrations.allowedHosts(row).join(", ") }
+              : {}),
             commandAccess: granted.has(row.id),
           })),
         )}\n${DISCOVERY_NOTE}`,
