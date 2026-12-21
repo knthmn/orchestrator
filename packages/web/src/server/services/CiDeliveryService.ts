@@ -140,7 +140,7 @@ export class CiDeliveryService {
       .onConflictDoUpdate({
         target: [ciWatchTable.integrationId, ciWatchTable.objectRef],
         set: {
-          ...(sha === undefined ? {} : { sha }),
+          sha: sha ?? null,
           dueAt,
           checks: 0,
           version: sql`${ciWatchTable.version} + 1`,
@@ -350,12 +350,14 @@ export class CiDeliveryService {
         dueAt: change.dueAt,
         leaseUntil: null,
         updatedAt: now,
-        ...(change.head === undefined
-          ? {}
-          : {
-              head: change.head,
-              sha: sql`case when ${ciWatchTable.sha} = ${change.head} then null else ${ciWatchTable.sha} end`,
-            }),
+        ...(change.head === undefined ? {} : { head: change.head }),
+        ...(change.dueAt === null
+          ? { sha: null }
+          : change.head === undefined
+            ? {}
+            : {
+                sha: sql`case when ${ciWatchTable.sha} = ${change.head} then null else ${ciWatchTable.sha} end`,
+              }),
         ...(change.checks === undefined ? {} : { checks: change.checks }),
       })
       .where(and(key, eq(ciWatchTable.version, watch.version)))

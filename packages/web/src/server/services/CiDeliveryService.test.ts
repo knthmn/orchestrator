@@ -317,6 +317,28 @@ describe("CiDeliveryService", () => {
     expect(sent[2]?.message.from).toMatchObject({ sha: NEXT });
   });
 
+  it("forgets a hint for a replaced head once a check ends", async () => {
+    const cradle = newProcess();
+    const { lead, integration } = await setup(cradle);
+    await own(cradle, lead);
+    provider.set("pr-1", state([run("success")], { head: NEXT }));
+    await signal(cradle, integration.id, t0, HEAD);
+    for (const minute of [1, 2, 7, 22]) {
+      await cradle.ciDelivery.tick(at(minute * MINUTE));
+    }
+    expect(sent).toHaveLength(1);
+    expect((await watch(cradle, integration.id))?.sha).toBeNull();
+
+    provider.set("pr-1", state([run("failure")], { head: NEXT }));
+    await cradle.ciDelivery.signal(
+      { id: integration.id, kind: "fake" },
+      [{ objectRef: "pr-1" }],
+      at(30 * MINUTE),
+    );
+    await cradle.ciDelivery.tick(at(30 * MINUTE + 30 * SECOND));
+    expect(sent).toHaveLength(2);
+  });
+
   it("limits wakes to three per object and head per rolling hour and keeps later results", async () => {
     const cradle = newProcess();
     const { lead, integration } = await setup(cradle);
