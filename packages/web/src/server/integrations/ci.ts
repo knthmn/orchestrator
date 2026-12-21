@@ -5,8 +5,8 @@ import * as z from "zod";
 import { INTEGRATION_FIELD_MAX_LENGTH } from "@/definitions/integration.defn";
 import { HandlerError } from "@/server/triggers/handlerSandbox";
 
-const CI_SIGNALS_MAX = 20;
-const CI_RUNS_MAX = 200;
+export const CI_SIGNALS_MAX = 20;
+export const CI_RUNS_MAX = 200;
 export const CI_QUIET_MS = 30_000;
 export const CI_RETRY_MS = [60_000, 5 * 60_000, 15 * 60_000] as const;
 export const CI_WAKES_PER_HOUR = 3;
