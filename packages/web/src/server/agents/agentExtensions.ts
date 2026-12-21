@@ -105,6 +105,7 @@ type Deps = Pick<
   | "integrations"
   | "integrationKinds"
   | "integrationClis"
+  | "runner"
   | "oauth"
   | "attention"
   | "modelPools"

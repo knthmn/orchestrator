@@ -1,6 +1,7 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { ok as executed } from "@earendil-works/pi-durable/env";
 import { eq, isNotNull } from "drizzle-orm";
+import pino from "pino";
 import {
   afterEach,
   beforeEach,
@@ -14,6 +15,7 @@ import type { Cradle } from "@/server/cradle";
 import { agentTable } from "@/server/database/agent.schema";
 import { sessionTable, userTable } from "@/server/database/auth.schema";
 import {
+  integrationGrantTable,
   integrationTable,
   oauthAccountTable,
   oauthAppTable,
@@ -685,14 +687,37 @@ describe("OAuthService", () => {
     );
     const env = cradle.runner.env(agent.id, "/work");
     const seen: Record<string, string>[] = [];
-    vi.spyOn(env, "exec").mockImplementation((_argv, options, ctx) => {
-      seen.push(options?.env ?? {});
-      options?.onOutput?.(
-        `token ${options.env?.["OAUTH_ACCESS_TOKEN"] ?? ""}`,
-        ctx,
-        { stream: "stdout" },
+    const sent: (string | number | null | undefined)[] = [];
+    let revokeDuringRun = false;
+    const hook = cradle.runner.placeholders.hooks(
+      env.id,
+      pino({ level: "silent" }),
+    ).onRequest;
+    const send = async (url: string, value: string) => {
+      const result = await hook?.(
+        new Request(url, { headers: { authorization: `Bearer ${value}` } }),
       );
-      return Promise.resolve(executed({ exitCode: 0 }));
+      if (result instanceof Response) return result.status;
+      return result instanceof Request
+        ? result.headers.get("authorization")
+        : undefined;
+    };
+    vi.spyOn(env, "exec").mockImplementation(async (_argv, options, ctx) => {
+      seen.push(options?.env ?? {});
+      const placeholder = options?.env?.["OAUTH_ACCESS_TOKEN"] ?? "";
+      sent.push(
+        await send("https://files.example.test/v1/me", placeholder),
+        await send("https://other.example.test/v1/me", placeholder),
+      );
+      if (revokeDuringRun) {
+        await cradle.database
+          .update(integrationGrantTable)
+          .set({ level: "native" })
+          .where(eq(integrationGrantTable.integrationId, two));
+        sent.push(await send("https://files.example.test/v1/me", placeholder));
+      }
+      options?.onOutput?.(`token ${placeholder}`, ctx, { stream: "stdout" });
+      return executed({ exitCode: 0 });
     });
     const run = (connection?: string) =>
       runOAuthCommand(
@@ -729,6 +754,44 @@ describe("OAuthService", () => {
         { kind: "person", id: first.id, name: first.name },
       )
     )._unsafeUnwrap();
+    expect((await run())._unsafeUnwrapErr()).toMatch(
+      /lists no resource origins.*administrator must add them/,
+    );
+    expect(seen).toHaveLength(0);
+    (
+      await cradle.oauth.updateApp({
+        appId,
+        name: "Fake Provider",
+        issuerUrl: FAKE_ISSUER,
+        clientId: "synthetic-client",
+        scopes: "files.read",
+        resourceOrigins: "https://files.example.test/path",
+        clientAuth: "header",
+        pkce: true,
+        extraParameters: [{ name: "access_type", value: "offline" }],
+        identity: "userinfo",
+        identityIdField: "id",
+        identityLabelField: "profile.email",
+        tokensExpire: true,
+      })
+    )._unsafeUnwrapErr();
+    (
+      await cradle.oauth.updateApp({
+        appId,
+        name: "Fake Provider",
+        issuerUrl: FAKE_ISSUER,
+        clientId: "synthetic-client",
+        scopes: "files.read",
+        resourceOrigins: "https://files.example.test",
+        clientAuth: "header",
+        pkce: true,
+        extraParameters: [{ name: "access_type", value: "offline" }],
+        identity: "userinfo",
+        identityIdField: "id",
+        identityLabelField: "profile.email",
+        tokensExpire: true,
+      })
+    )._unsafeUnwrap();
     const result = (await run())._unsafeUnwrap();
     (
       await cradle.integrations.grant(
@@ -741,11 +804,28 @@ describe("OAuthService", () => {
     expect((await run())._unsafeUnwrapErr()).toMatch(
       /^Several OAuth account connections are available\./,
     );
-    expect(typeof result === "object" && result.stdout).toBe(
-      "token [secret connection credential]",
+    expect(typeof result === "object" && result.stdout).toMatch(
+      /^token ORCHESTRATOR_PLACEHOLDER_[0-9a-f]{48}$/,
     );
+    revokeDuringRun = true;
     expect((await run(two)).isOk()).toBe(true);
-    expect(seen[0]?.["OAUTH_ACCESS_TOKEN"]).toMatch(/^access-/);
+    revokeDuringRun = false;
+    expect(sent.slice(-3)).toEqual([
+      expect.stringMatching(/^Bearer access-/),
+      null,
+      403,
+    ]);
+    expect(seen[0]?.["OAUTH_ACCESS_TOKEN"]).toMatch(
+      /^ORCHESTRATOR_PLACEHOLDER_/,
+    );
+    expect(sent[0]).toMatch(/^Bearer access-/);
+    expect(sent[1]).toBeNull();
+    expect(
+      await send(
+        "https://files.example.test/v1/me",
+        seen[0]?.["OAUTH_ACCESS_TOKEN"] ?? "",
+      ),
+    ).toBe(403);
     expect(seen[0]?.["OAUTH_ACCESS_TOKEN"]).not.toBe(
       seen[1]?.["OAUTH_ACCESS_TOKEN"],
     );

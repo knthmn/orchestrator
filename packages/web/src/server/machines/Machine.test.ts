@@ -75,6 +75,7 @@ describe("Machine", () => {
       beforeBoot?: () => void;
       owner?: string;
       sharedMounts?: MachineDeps["sharedMounts"];
+      httpHooks?: MachineDeps["httpHooks"];
     } = {},
   ) {
     const machine = new Machine({
@@ -96,6 +97,9 @@ describe("Machine", () => {
       ...(options.beforeBoot === undefined
         ? {}
         : { beforeBoot: options.beforeBoot }),
+      ...(options.httpHooks === undefined
+        ? {}
+        : { httpHooks: options.httpHooks }),
       ...(options.closeTimeoutMs === undefined
         ? {}
         : { closeTimeoutMs: options.closeTimeoutMs }),
@@ -594,6 +598,22 @@ describe("Machine", () => {
     expect(setup).not.toContain("chmod 4755");
     expect(setup).toContain("hostname machine");
     expect(setup).toContain("echo 1 > /proc/sys/vm/overcommit_memory");
+  });
+
+  it("installs the HTTP hooks at every boot, including a resume", async () => {
+    vi.useFakeTimers();
+    await addImage("image-a");
+    const hooks = { onRequest: () => undefined };
+    const machine = createMachine({ httpHooks: () => hooks });
+    await machine.ensureRunning();
+    await vi.advanceTimersByTimeAsync(60_000);
+    await machine.ensureRunning();
+
+    expect(driver.boots[1]?.source.kind).toBe("checkpoint");
+    expect(driver.boots.map((boot) => boot.settings.httpHooks)).toEqual([
+      hooks,
+      hooks,
+    ]);
   });
 
   it("starts a machine without a saved disk from the newest build", async () => {

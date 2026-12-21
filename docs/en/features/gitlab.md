@@ -23,10 +23,10 @@ Posts appear as the token's account. Project and group access tokens act as a bo
 
 [Choose the connection](integrations.md#choosing-a-connection) as for any command tool. To execute, pass `args` as literal strings without the executable name.
 
-- **`gitlab_glab`:** `repository` as `group/project` is optional and sets `GITLAB_REPO`. `cwd` is optional and defaults to the machine's working directory. The tool supplies `GITLAB_TOKEN`, pins `GITLAB_HOST` to `gitlab.com` and uses an empty, temporary `glab` configuration, with telemetry and update checks off. The pinned `glab` sends a token from the environment only to that host.
+- **`gitlab_glab`:** `repository` as `group/project` is optional and sets `GITLAB_REPO`. `cwd` is optional and defaults to the machine's working directory. The tool supplies a [placeholder](integrations.md#placeholders) in `GITLAB_TOKEN`, which works only for `gitlab.com` in the `Authorization` or `Private-Token` header, pins `GITLAB_HOST` to `gitlab.com` and uses an empty, temporary `glab` configuration, with telemetry and update checks off. The pinned `glab` sends a token from the environment only to that host.
 - **`gitlab_git`:** `cwd` must be an absolute directory in the agent machine. The credential helper answers only HTTPS requests to `gitlab.com`, for this invocation. It does not configure later `bash` commands. To push, pass `cwd: "/work/project"` and `args: ["push", "origin", "my-branch"]`, with `origin` set to the project's `https://gitlab.com/…` URL. To clone, set `cwd` to the existing parent directory.
 
-Both tools have a 60-second process timeout; a write may have reached GitLab when it times out. They return `exitCode`, `stdout` and `stderr`, each capped at 50,000 characters, with known token values redacted on a best-effort basis. The client can copy the token. Revoking a grant stops new launches only; rotate the token at GitLab if it was exposed.
+Both tools have a 60-second process timeout; a write may have reached GitLab when it times out. They return `exitCode`, `stdout` and `stderr`, each capped at 50,000 characters, with known token values redacted on a best-effort basis. Revoking a grant stops new launches and ends the placeholders of running commands. A command can still create or rotate tokens through the API; rotate the token at GitLab if it was exposed.
 
 ## Inbound
 

@@ -35,8 +35,10 @@ A GitHub integration accepts up to 3,600 webhook requests per hour. One created 
 
 Native tools and commands use the same connection but require [different access](integrations.md#access).
 
-- **App:** for each command, the server requests a short-lived installation token limited to the named repository, with the installation’s permissions there, including write access if granted. The App private key never enters the agent machine.
-- **PAT:** the command uses the PAT itself, with its existing repository access and permissions. Naming a repository does not narrow a PAT. Revoke it at GitHub if exposed.
+Commands get a [placeholder](integrations.md#placeholders) that works for `api.github.com`, `uploads.github.com` and, for the named repository only, `github.com`.
+
+- **App:** for each command, the server requests a short-lived installation token limited to the named repository, with the installation’s permissions there, including write access if granted. The App private key and the token never enter the agent machine.
+- **PAT:** the command acts with the PAT on the API hosts, with its existing repository access and permissions. Naming a repository narrows it only for Git requests to `github.com`.
 
 ## Running gh and git
 
@@ -44,7 +46,7 @@ Native tools and commands use the same connection but require [different access]
 
 [Choose the connection](integrations.md#choosing-a-connection) as for any command tool. To execute, pass `repository` as `owner/repo` and `args` as literal strings without the executable name. Give each argument its own array element; the tool does not parse a shell command.
 
-- **`github_gh`:** `cwd` is optional. It defaults to the machine’s working directory (normally `/work`); pass an absolute path to select another directory. The tool sets `GH_REPO` to the named repository as the client's default and supplies `GH_TOKEN` for this invocation. For example, use `repository: "owner/repo"` and `args: ["pr", "list", "--state", "open"]`. Pass the checkout directory as `cwd` for commands that need local files or branches.
+- **`github_gh`:** `cwd` is optional. It defaults to the machine’s working directory (normally `/work`); pass an absolute path to select another directory. The tool sets `GH_REPO` to the named repository as the client's default and supplies a placeholder in `GH_TOKEN` for this invocation. For example, use `repository: "owner/repo"` and `args: ["pr", "list", "--state", "open"]`. Pass the checkout directory as `cwd` for commands that need local files or branches.
 - **`github_git`:** `cwd` must be an absolute directory in the agent machine. Git uses the checkout and remotes in that directory; the `repository` field does not select a checkout or rewrite `origin`. To fetch a private repository, pass the following fields to `github_git` (replace the paths, and add `connection` when several connections have command access):
 
 ```json
@@ -55,11 +57,11 @@ Native tools and commands use the same connection but require [different access]
 }
 ```
 
-For that fetch, `origin` must point to the matching GitHub HTTPS repository. The Git credential helper supplies the credential only for the requested GitHub host and repository path, for this invocation. It does not configure subsequent `bash` commands. For a clone, set `cwd` to the destination’s existing parent directory and pass `clone` and the HTTPS URL as separate arguments.
+For that fetch, `origin` must point to the matching GitHub HTTPS repository. The Git credential helper supplies the placeholder only for the requested GitHub host and repository path, for this invocation. It does not configure subsequent `bash` commands. For a clone, set `cwd` to the destination’s existing parent directory and pass `clone` and the HTTPS URL as separate arguments.
 
 Both `github_gh` and `github_git` have a 60-second process timeout. If a write times out, check the remote state before retrying: GitHub may already have applied it.
 
-Both clients return `exitCode`, `stdout` and `stderr`. Check `exitCode` before treating output as success. Each stream is capped at 50,000 characters and marked if truncated. Known token values in the returned output are redacted on a best-effort basis. Trust the client, checkout and programs they can run: they may retain or transmit a credential, and output filtering cannot recall a copy.
+Both clients return `exitCode`, `stdout` and `stderr`. Check `exitCode` before treating output as success. Each stream is capped at 50,000 characters and marked if truncated. Known token values in the returned output are redacted on a best-effort basis. Trust the client, checkout and programs they can run: while the command runs, they can make any request the credential allows.
 
 ## Inbound
 

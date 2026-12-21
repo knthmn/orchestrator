@@ -32,7 +32,7 @@ export type OAuthCommandResult = {
 
 type Deps = Pick<
   Cradle,
-  "database" | "integrations" | "agents" | "oauth" | "logger"
+  "database" | "integrations" | "agents" | "oauth" | "logger" | "runner"
 >;
 
 const COMMAND_DIRS = [
@@ -156,6 +156,13 @@ export async function runOAuthCommand(
       );
     }
     if (!env) return err("Your machine is not available.");
+    const origins = await deps.oauth.resourceOrigins(connection.id);
+    if (origins.length === 0) {
+      audit("denied", connection.id);
+      return err(
+        "The OAuth app of this connection lists no resource origins, so commands cannot use its token. An administrator must add them in Settings > Integrations > OAuth apps.",
+      );
+    }
     const token = await deps.oauth.accessToken(connection.id);
     if (token.isErr()) {
       audit("failed", connection.id);
@@ -177,6 +184,17 @@ export async function runOAuthCommand(
     }
     const home = await env.createTempDir("connection-", context);
     if (!home.ok) return err("Could not isolate client configuration.");
+    const issued = deps.runner.placeholders.issue(env.id, {
+      agentId: agentId ?? "",
+      connectionId: connection.id,
+      token: token.value.token,
+      hosts: origins.map((origin) => new URL(origin).hostname),
+      headers: ["authorization"],
+      allowed: async () =>
+        (await reachable())?.some(
+          (row) => row.id === connection.id && row.commandAccess,
+        ) === true,
+    });
     try {
       audit("allowed", connection.id);
       const streams = {
@@ -192,7 +210,7 @@ export async function runOAuthCommand(
           env: {
             PATH: COMMAND_PATH,
             HOME: home.value,
-            OAUTH_ACCESS_TOKEN: token.value.token,
+            OAUTH_ACCESS_TOKEN: issued.value,
           },
           onOutput: (chunk, _ctx, info) => {
             streams[info.stream].push(chunk);
@@ -216,6 +234,7 @@ export async function runOAuthCommand(
         stderr: streams.stderr.finish(),
       });
     } finally {
+      issued.release();
       await env.remove(
         home.value,
         { recursive: true, force: true },

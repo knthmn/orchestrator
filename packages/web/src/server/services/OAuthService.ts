@@ -6,6 +6,7 @@ import { err, ok, type Result } from "neverthrow";
 import {
   GOOGLE_IDENTITY_SCOPES,
   GOOGLE_ISSUER,
+  GOOGLE_RESOURCE_ORIGINS,
   grantedGoogleScopes,
 } from "@/definitions/google/google";
 import type {
@@ -191,6 +192,7 @@ export class OAuthService {
       revocationEndpoint: app.revocationEndpoint,
       userinfoEndpoint: app.userinfoEndpoint,
       scopes: app.scopes,
+      resourceOrigins: appResourceOrigins(app),
       clientAuth: app.clientAuth,
       pkce: app.pkce,
       extraParameters: app.extraParameters,
@@ -360,6 +362,12 @@ export class OAuthService {
       );
     if (input.clientAuth === "none" && !input.pkce)
       return invalid("A client without a secret must use PKCE.", "pkce");
+    const resourceOrigins =
+      input.resourceOrigins === undefined
+        ? ok(existing?.resourceOrigins ?? [])
+        : parseResourceOrigins(input.resourceOrigins);
+    if (resourceOrigins.isErr())
+      return invalid(resourceOrigins.error, "resourceOrigins");
     return ok({
       name: input.name,
       issuerUrl,
@@ -369,6 +377,7 @@ export class OAuthService {
       revocationEndpoint: endpoints.revocationEndpoint,
       userinfoEndpoint: endpoints.userinfoEndpoint,
       scopes: splitScopes(input.scopes).join(" "),
+      resourceOrigins: resourceOrigins.value,
       clientAuth: input.clientAuth,
       pkce: input.pkce,
       extraParameters: input.extraParameters,
@@ -627,6 +636,18 @@ export class OAuthService {
       .innerJoin(userTable, eq(userTable.id, oauthAccountTable.ownerId))
       .where(eq(oauthAccountTable.integrationId, integrationId));
     return row;
+  }
+
+  async resourceOrigins(integrationId: string): Promise<string[]> {
+    const [row] = await this.deps.database
+      .select({
+        provider: oauthAppTable.provider,
+        resourceOrigins: oauthAppTable.resourceOrigins,
+      })
+      .from(oauthAccountTable)
+      .innerJoin(oauthAppTable, eq(oauthAppTable.id, oauthAccountTable.appId))
+      .where(eq(oauthAccountTable.integrationId, integrationId));
+    return row === undefined ? [] : appResourceOrigins(row);
   }
 
   async accounts(ids?: string[]): Promise<Map<string, OAuthAccountDto>> {
@@ -1389,4 +1410,39 @@ export class OAuthService {
       if (account.refresh !== null)
         this.#open(account.refresh, `${account.id}:refresh-token`);
   }
+}
+
+function appResourceOrigins(app: {
+  provider: OAuthProvider;
+  resourceOrigins: string[];
+}): string[] {
+  return app.provider === "google"
+    ? GOOGLE_RESOURCE_ORIGINS
+    : app.resourceOrigins;
+}
+
+function parseResourceOrigins(text: string): Result<string[], string> {
+  const origins: string[] = [];
+  for (const item of text.split(/[\s,]+/).filter((part) => part !== "")) {
+    const url = URL.canParse(item) ? new URL(item) : undefined;
+    // Validates the shape of an administrator-entered origin, not a secret.
+    // bearer:disable javascript_lang_observable_timing
+    if (
+      url?.protocol !== "https:" ||
+      url.port !== "" ||
+      url.username !== "" ||
+      url.password !== "" ||
+      url.search !== "" ||
+      url.hash !== "" ||
+      url.pathname !== "/" ||
+      /\/./.test(item.replace(/^https:\/\//i, ""))
+    )
+      return err(
+        `${item} is not an HTTPS origin. Enter origins such as https://api.example.com, without a path or port.`,
+      );
+    if (!origins.includes(url.origin)) origins.push(url.origin);
+  }
+  return origins.length > 20
+    ? err("Enter at most 20 resource origins.")
+    : ok(origins);
 }

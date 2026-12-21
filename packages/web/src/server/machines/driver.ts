@@ -1,3 +1,5 @@
+import type { HttpHooks } from "@earendil-works/gondolin";
+
 import type { OverlayLayer } from "./Runner.ts";
 
 export type MachineBootSource =
@@ -24,6 +26,7 @@ export type MachineVmSettings = {
   accel: string | undefined;
   mounts: MachineMounts;
   services: Readonly<Record<string, string>>;
+  httpHooks?: HttpHooks;
 };
 
 export type ExecResult = { exitCode: number; stdout: string; stderr: string };

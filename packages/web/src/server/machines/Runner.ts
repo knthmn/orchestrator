@@ -1,6 +1,7 @@
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 
 import type { MachineStatus } from "./machineStats.ts";
+import type { PlaceholderRegistry } from "./placeholders.ts";
 
 export const AGENT_WORK_PATH = "/work";
 
@@ -38,6 +39,7 @@ export function isOverlayMount(mount: SharedMount): mount is OverlayMount {
 export type ResetResult = "reset" | "busy";
 
 export interface Runner {
+  readonly placeholders: PlaceholderRegistry;
   env(owner: string, cwd: string): ExecutionEnv;
   setSharedMount(guestPath: string, mount: SharedMount): void;
   stop(owner: string): Promise<void>;

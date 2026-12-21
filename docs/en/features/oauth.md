@@ -27,6 +27,7 @@ Advanced settings:
   - **ID token claims** reads the account ID and label from the ID token, by default `sub` and `email`. It needs the `openid` scope. The server checks the token's issuer, audience, nonce and expiry over the direct TLS response from the token endpoint; it does not verify the signature.
   - **Userinfo endpoint fields** reads them from the userinfo response. Dotted paths such as `profile.email` reach nested fields.
   - **Do not verify the account** skips the lookup. The connection shows **Account not verified**, and a reconnect can switch to a different account.
+- **Resource origins:** the HTTPS origins of the provider's API, such as `https://api.example.com`, separated by spaces, at most 20. Commands can use the token only with these origins. Without them, `oauth_command` refuses to run with this app's connections.
 - **Extra authorization parameters:** up to 10 name and value pairs added to the sign-in URL, such as `access_type=offline` or `prompt=consent`. They cannot replace the parameters the server sets.
 - **Access tokens do not expire:** for providers that issue long-lived access tokens without a refresh token.
 
@@ -42,7 +43,7 @@ The client secret is write-only and encrypted. Editing an app keeps the saved se
 
 ## Google
 
-A Google app is an OAuth app with fixed settings: issuer `https://accounts.google.com`, the secret in the `Authorization` header, PKCE, the account read from the ID token (`sub` and `email`), expiring tokens, and the parameters `access_type=offline`, `prompt=consent` and `include_granted_scopes=true`. `openid email` are always requested.
+A Google app is an OAuth app with fixed settings: issuer `https://accounts.google.com`, the secret in the `Authorization` header, PKCE, the account read from the ID token (`sub` and `email`), expiring tokens, and the parameters `access_type=offline`, `prompt=consent` and `include_granted_scopes=true`. `openid email` are always requested. Its resource origins are `https://gmail.googleapis.com` and `https://www.googleapis.com`.
 
 1. In Google Cloud Console, create an OAuth client of type **Web application** and add the **Redirect URI** from the dialog under Authorized redirect URIs. Enable the Gmail API for the project.
 2. On the OAuth consent screen, add the people who will link accounts as test users while the app is in testing, or publish it.
@@ -95,7 +96,7 @@ Only the owner can change the access and event agent of an account connection in
 
 ## Unlink
 
-Unlink revokes the tokens at the provider when the app has a revocation endpoint and the connection is not **Reconnect required**, then deletes the tokens, grants and ownership records here. Its History keeps the removed grants. Access tokens already given to commands stay valid until they expire at the provider.
+Unlink revokes the tokens at the provider when the app has a revocation endpoint and the connection is not **Reconnect required**, then deletes the tokens, grants and ownership records here. Its History keeps the removed grants. Placeholders of running commands stop working at once.
 
 ## Running commands
 
@@ -104,7 +105,7 @@ Agents granted an account connection get the `oauth_command` tool.
 1. Call `oauth_command` with `{}`. The response lists each account connection available to the agent with its `connection` name, `id`, `provider` (`google` or `generic`), `commandAccess`, `reconnectRequired` and granted scopes.
 2. Call it with `command` and `args`, and `connection` when several connections grant you command access (see [Choosing a connection](integrations.md#choosing-a-connection)). `command` is the absolute path of a program in `/opt/integrations/bin`, `/usr/local/bin`, `/usr/bin` or `/bin`, such as `/usr/bin/curl` or `/opt/integrations/bin/gh`. The command's `PATH` starts with `/opt/integrations/bin`. `args` are literal strings, not a shell command. `cwd` is an optional absolute directory in the machine.
 
-The command runs with only `PATH`, a temporary `HOME` and `OAUTH_ACCESS_TOKEN`, an access token valid for at least 5 more minutes. Providers whose access tokens last less than 5 minutes cannot run commands. It needs a grant of that connection at the commands level. The token appears as `[secret connection credential]` in the returned output. The [command access warning](integrations.md#access) applies: the process can copy or send the token, so grant command access only to trusted scopes and agents.
+The command runs with only `PATH`, a temporary `HOME` and `OAUTH_ACCESS_TOKEN`, a [placeholder](integrations.md#placeholders) for an access token valid for at least 5 more minutes. The placeholder works only in the `Authorization` header of requests to the app's resource origins; an app without them cannot run commands. Providers whose access tokens last less than 5 minutes cannot run commands. It needs a grant of that connection at the commands level. The [command access warning](integrations.md#access) applies.
 
 `args` are not expanded by a shell. To pass the token in a header, run a shell that reads the variable:
 

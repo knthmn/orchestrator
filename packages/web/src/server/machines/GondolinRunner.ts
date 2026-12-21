@@ -30,6 +30,7 @@ import {
   type MachineStatus,
 } from "./machineStats.ts";
 import { type MachinePaths, ownerPaths } from "./paths.ts";
+import { PlaceholderRegistry } from "./placeholders.ts";
 import type { ResetResult, Runner, SharedMount } from "./Runner.ts";
 
 export type Leftovers = {
@@ -63,6 +64,7 @@ type Stats = {
 };
 
 export class GondolinRunner implements Runner {
+  readonly placeholders = new PlaceholderRegistry();
   readonly #machines = new Map<string, OwnedMachine>();
   readonly #sharedMounts = new Map<string, SharedMount>();
   #driver: MachineDriver | undefined;
@@ -77,7 +79,7 @@ export class GondolinRunner implements Runner {
 
   public env(owner: string, cwd: string): ExecutionEnv {
     const { machine, connection } = this.#machine(owner);
-    return machineEnv(machine, connection, `machine:${owner}`, cwd);
+    return machineEnv(machine, connection, machineEnvId(owner), cwd);
   }
 
   public setSharedMount(guestPath: string, mount: SharedMount): void {
@@ -209,6 +211,7 @@ export class GondolinRunner implements Runner {
           arch: machineArch(),
         }),
       sharedMounts: () => this.#sharedMounts,
+      httpHooks: () => this.placeholders.hooks(machineEnvId(owner), logger),
       beforeBoot: () => {
         if (this.#resetting.has(owner)) {
           throw new MachineUnavailableError(
@@ -221,7 +224,10 @@ export class GondolinRunner implements Runner {
         ? {}
         : { settings: this.deps.settings }),
     });
-    machine.onStop(() => this.#stats.delete(owner));
+    machine.onStop(() => {
+      this.#stats.delete(owner);
+      this.placeholders.releaseOwner(machineEnvId(owner));
+    });
     if (this.#closing !== undefined) void machine.close();
     const owned = {
       machine,
@@ -281,6 +287,10 @@ export class GondolinRunner implements Runner {
       );
     }
   }
+}
+
+function machineEnvId(owner: string): string {
+  return `machine:${owner}`;
 }
 
 function systemLeftovers(paths: MachinePaths): Leftovers {

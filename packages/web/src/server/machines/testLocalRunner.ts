@@ -5,6 +5,7 @@ import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 
 import type { MachineStatus } from "./machineStats.ts";
+import { PlaceholderRegistry } from "./placeholders.ts";
 import {
   AGENT_WORK_PATH,
   type ResetResult,
@@ -13,6 +14,7 @@ import {
 } from "./Runner.ts";
 
 export class TestLocalRunner implements Runner {
+  readonly placeholders = new PlaceholderRegistry();
   readonly calls: { owner: string; cwd: string }[] = [];
 
   constructor(private readonly root: string) {}

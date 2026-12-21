@@ -38,6 +38,7 @@ const BASIC_FIELDS = new Set<OAuthAppField>([
   "issuerUrl",
   "clientSecret",
   "scopes",
+  "resourceOrigins",
 ]);
 
 function urlOrigin(value: string) {
@@ -71,6 +72,9 @@ export function OAuthAppDialog({
   const [clientId, setClientId] = useState(app?.clientId ?? "");
   const [clientSecret, setClientSecret] = useState("");
   const [scopes, setScopes] = useState(app?.scopes ?? "openid email");
+  const [resourceOrigins, setResourceOrigins] = useState(
+    app?.resourceOrigins.join(" ") ?? "",
+  );
   const [advanced, setAdvanced] = useState(
     app !== undefined && app.issuerUrl === null,
   );
@@ -165,6 +169,7 @@ export function OAuthAppDialog({
     issuerUrl: issuer,
     clientId: clientId.trim(),
     scopes,
+    resourceOrigins,
     ...(discovering && !advanced
       ? {}
       : Object.fromEntries(
@@ -311,6 +316,17 @@ export function OAuthAppDialog({
           error={fieldError("scopes")}
           onChange={(event) => {
             setScopes(event.target.value);
+          }}
+        />
+        <TextField
+          label={t`Resource origins`}
+          value={resourceOrigins}
+          placeholder="https://api.example.com"
+          inputClassName="font-mono"
+          hint={t`Agent commands can send the access token only to these origins, separated by spaces. Without them, agents cannot run commands with this app's connections.`}
+          error={fieldError("resourceOrigins")}
+          onChange={(event) => {
+            setResourceOrigins(event.target.value);
           }}
         />
         <Button
