@@ -1,12 +1,9 @@
-import { Trans } from "@lingui/react/macro";
+import { Trans, useLingui } from "@lingui/react/macro";
 
-import { Fact, Facts } from "@/components/page/Facts";
-import { InlineError } from "@/components/page/ListStates";
-import { StateIndicator } from "@/components/page/StateIndicator";
 import { RelativeTime } from "@/components/ui/relative-time";
 import type { ModelCatalogStatus } from "@/definitions/modelConnection.defn";
 
-function ErrorMessage({
+export function CatalogError({
   error,
 }: {
   error: NonNullable<ModelCatalogStatus["error"]>;
@@ -21,83 +18,68 @@ function ErrorMessage({
         <Trans>Install Claude Code on the server to refresh models.</Trans>
       );
     case "failed":
-      return <Trans>The model catalog could not be refreshed.</Trans>;
+      return <Trans>Model refresh failed</Trans>;
   }
 }
 
 export function ConnectionCatalog({
   catalog,
-  pending,
   failed,
-  onRetry,
 }: {
   catalog: ModelCatalogStatus;
-  pending: boolean;
   failed: boolean;
-  onRetry: () => void;
 }) {
-  const error = failed ? "failed" : catalog.error;
+  const { t } = useLingui();
+  const source = catalog.source === "pi" ? t`pi catalog` : t`Claude Code CLI`;
+  const lastCheck =
+    catalog.checkedAt === null ? null : new Date(catalog.checkedAt);
   return (
-    <div className="max-w-2xl space-y-3 border-t pt-3">
-      <Facts className="grid-cols-2 sm:grid-cols-3">
-        <Fact label={<Trans>Catalog source</Trans>}>
-          {catalog.source === "pi" ? (
-            <Trans>pi catalog</Trans>
+    <div className="grid gap-x-2 gap-y-0.5 @sm:grid-cols-[6.5rem_1fr]">
+      <dt className="font-medium text-foreground">
+        <Trans>Catalog</Trans>
+      </dt>
+      <dd className="min-w-0 space-y-1">
+        <p>
+          {lastCheck === null ? (
+            <Trans>{source}, bundled models only</Trans>
+          ) : failed || catalog.error !== null ? (
+            <Trans>
+              {source}, last successful refresh{" "}
+              <RelativeTime date={lastCheck} />
+            </Trans>
+          ) : catalog.source === "pi" ? (
+            <Trans>
+              {source}, refreshed <RelativeTime date={lastCheck} /> (includes
+              bundled models)
+            </Trans>
           ) : (
-            <Trans>Claude Code CLI</Trans>
+            <Trans>
+              {source}, refreshed <RelativeTime date={lastCheck} />
+            </Trans>
           )}
-        </Fact>
-        <Fact label={<Trans>Last successful check</Trans>}>
-          {catalog.checkedAt === null ? (
-            <Trans>Never</Trans>
-          ) : (
-            <RelativeTime date={new Date(catalog.checkedAt)} />
-          )}
-        </Fact>
-        <Fact label={<Trans>Catalog data</Trans>}>
-          <span role="status">
-            {pending ? (
-              <StateIndicator state="working">
-                <Trans>Refreshing</Trans>
-              </StateIndicator>
-            ) : catalog.checkedAt === null ? (
-              <Trans>Bundled</Trans>
-            ) : error !== null ? (
-              <Trans>Last successful catalog</Trans>
-            ) : catalog.source === "pi" ? (
-              <Trans>Refreshed and bundled</Trans>
-            ) : (
-              <Trans>Refreshed</Trans>
-            )}
-          </span>
-        </Fact>
-      </Facts>
-      {catalog.empty ? (
-        <p className="text-sm">
-          <Trans>The source returned no models.</Trans>
         </p>
-      ) : null}
-      {catalog.incomplete.length > 0 || catalog.retained.length > 0 ? (
-        <Facts className="grid-cols-1 gap-y-2">
-          {catalog.incomplete.length > 0 ? (
-            <Fact label={<Trans>Metadata incomplete</Trans>}>
-              <ModelIds ids={catalog.incomplete} />
-            </Fact>
-          ) : null}
-          {catalog.retained.length > 0 ? (
-            <Fact label={<Trans>Retained for existing selections</Trans>}>
-              <ModelIds ids={catalog.retained} />
-            </Fact>
-          ) : null}
-        </Facts>
-      ) : null}
-      {error === null ? null : (
-        <InlineError
-          message={<ErrorMessage error={error} />}
-          onRetry={onRetry}
-          isRetrying={pending}
-        />
-      )}
+        {catalog.empty ? (
+          <p>
+            <Trans>The source returned no models.</Trans>
+          </p>
+        ) : null}
+        {catalog.incomplete.length > 0 ? (
+          <div>
+            <p>
+              <Trans>Metadata incomplete</Trans>
+            </p>
+            <ModelIds ids={catalog.incomplete} />
+          </div>
+        ) : null}
+        {catalog.retained.length > 0 ? (
+          <div>
+            <p>
+              <Trans>Retained for existing selections</Trans>
+            </p>
+            <ModelIds ids={catalog.retained} />
+          </div>
+        ) : null}
+      </dd>
     </div>
   );
 }

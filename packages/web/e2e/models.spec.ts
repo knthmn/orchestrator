@@ -6,7 +6,7 @@ import {
 } from "../src/server/testFakeEndpoint";
 import { scanForA11yViolations, summarizeViolations } from "./helpers/a11y";
 import { getOtpFromEmail } from "./helpers/mailpit";
-import { modelPoolRow, openNewPool } from "./helpers/modelPools";
+import { modelRow, openNewPool } from "./helpers/modelPools";
 import { chooseOption } from "./helpers/select";
 import { uniqueSuffix } from "./helpers/uniqueSuffix";
 import { waitForHydration } from "./helpers/waitForHydration";
@@ -41,7 +41,43 @@ test.describe("Model providers", () => {
     await endpoint.close();
   });
 
-  test("keeps section headings whole when space is available", async ({
+  test("restores the pool page and search on Back @desktop", async ({
+    page,
+  }) => {
+    const pools = Array.from({ length: 40 }, (_, i) => ({
+      id: `00000000-0000-4000-8000-${String(i + 1).padStart(12, "0")}`,
+      name: `Group ${String(i + 1)}`,
+      isDefault: i === 0,
+      agentCount: 0,
+      entries: [],
+      available: false,
+    }));
+    await page.route("**/api/rpc/modelPools/list", (route) =>
+      route.fulfill({ json: { json: { pools } } }),
+    );
+    await signIn(page, "history");
+    const tab = page.getByRole("tab", { name: /Model pools/ });
+    await tab.click();
+    const search = page.getByRole("searchbox", {
+      name: "Search pools or models",
+    });
+    await search.fill("Group");
+    await page.getByRole("button", { name: "Next page" }).click();
+    await expect(page.getByText("Group 6", { exact: true })).toBeVisible();
+    await page.getByRole("tab", { name: /Connections/ }).click();
+    await expect(
+      page.getByRole("button", { name: "Add connection" }),
+    ).toBeVisible();
+    await page.goBack();
+    await expect(tab).toHaveAttribute("aria-selected", "true");
+    await expect(search).toHaveValue("Group");
+    await expect(page.getByText("Group 6", { exact: true })).toBeVisible();
+    await page.goBack();
+    await expect(search).toHaveValue("Group");
+    await expect(page.getByText("Group 1", { exact: true })).toBeVisible();
+  });
+
+  test("keeps tab labels and counts together at narrow widths and zoom", async ({
     page,
   }) => {
     await signIn(page, "headings");
@@ -61,49 +97,68 @@ test.describe("Model providers", () => {
       await expect(dialog).toBeHidden();
     }
     await page.evaluate(() => document.fonts.ready);
-    const heading = page.getByRole("heading", { name: /^Connections\s*\d+$/ });
-    const measure = () =>
-      heading.evaluate((element) => {
-        const title = element.firstElementChild;
-        const count = element.lastElementChild;
-        if (title === null || count === null || element.parentElement === null)
-          throw new Error("Missing section heading content");
-        const range = document.createRange();
-        range.selectNodeContents(title);
-        const titleRect = title.getBoundingClientRect();
-        const countRect = count.getBoundingClientRect();
-        const parentRect = element.parentElement.getBoundingClientRect();
-        return {
-          lines: range.getClientRects().length,
-          titleRight: titleRect.right,
-          titleBottom: titleRect.bottom,
-          countLeft: countRect.left,
-          countTop: countRect.top,
-          countRight: countRect.right,
-          parentRight: parentRect.right,
-          documentWidth: document.documentElement.scrollWidth,
-          viewportWidth: window.innerWidth,
-        };
-      });
+    const tabs = [
+      page.getByRole("tab", { name: /^Connections\s*\d+$/ }),
+      page.getByRole("tab", { name: /^Model pools\s*\d+$/ }),
+    ];
+    async function checkTabs() {
+      for (const tab of tabs) {
+        await expect(tab).toBeVisible();
+        const geometry = await tab.evaluate((element) => {
+          const text = document.createTreeWalker(
+            element,
+            NodeFilter.SHOW_TEXT,
+            {
+              acceptNode: (node) =>
+                node.textContent?.trim()
+                  ? NodeFilter.FILTER_ACCEPT
+                  : NodeFilter.FILTER_REJECT,
+            },
+          );
+          const title = text.nextNode();
+          const count = text.nextNode();
+          if (
+            title === null ||
+            count === null ||
+            element.parentElement === null
+          )
+            throw new Error("Missing tab content");
+          const range = document.createRange();
+          range.selectNodeContents(title);
+          const lines = range.getClientRects().length;
+          const titleRect = range.getBoundingClientRect();
+          range.selectNodeContents(count);
+          const countRect = range.getBoundingClientRect();
+          return {
+            lines,
+            titleRight: titleRect.right,
+            titleBottom: titleRect.bottom,
+            countLeft: countRect.left,
+            countTop: countRect.top,
+            countRight: countRect.right,
+            parentRight: element.parentElement.getBoundingClientRect().right,
+            documentWidth: document.documentElement.scrollWidth,
+            viewportWidth: window.innerWidth,
+          };
+        });
+        expect(geometry.lines, JSON.stringify(geometry)).toBe(1);
+        expect(geometry.titleRight).toBeLessThanOrEqual(geometry.countLeft);
+        expect(geometry.titleBottom).toBeGreaterThan(geometry.countTop);
+        expect(geometry.countRight).toBeLessThanOrEqual(geometry.parentRight);
+        expect(geometry.documentWidth).toBeLessThanOrEqual(
+          geometry.viewportWidth,
+        );
+      }
+    }
     for (const width of [390, 768, 900, 1024, 1280, 1440]) {
       await page.setViewportSize({ width, height: 800 });
-      await expect(heading).toBeVisible();
-      const geometry = await measure();
-      expect(geometry.lines, JSON.stringify({ width, ...geometry })).toBe(1);
-      expect(geometry.titleRight).toBeLessThanOrEqual(geometry.countLeft);
-      expect(geometry.countRight).toBeLessThanOrEqual(geometry.parentRight);
-      expect(geometry.documentWidth).toBeLessThanOrEqual(
-        geometry.viewportWidth,
-      );
+      await checkTabs();
     }
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.evaluate(() => {
       document.body.style.zoom = "2";
     });
-    const enlarged = await measure();
-    expect(enlarged.lines, JSON.stringify(enlarged)).toBe(1);
-    expect(enlarged.titleBottom).toBeLessThanOrEqual(enlarged.countTop);
-    expect(enlarged.countRight).toBeLessThanOrEqual(enlarged.parentRight);
+    await checkTabs();
   });
 
   test("moves header actions below the title at enlarged text sizes", async ({
@@ -167,20 +222,31 @@ test.describe("Model providers", () => {
     await dialog.getByRole("button", { name: "Save endpoint" }).click();
     await expect(dialog).toBeHidden();
 
-    const row = page.getByRole("listitem").filter({ hasText: name });
-    await expect(row).toContainText("No API key");
+    const row = await modelRow(page, "Connections", name);
+    await expect(row).toContainText(/Capacity weight\s*1$/);
 
     await row.getByRole("button", { name: `Actions for ${name}` }).click();
     await page.getByRole("menuitem", { name: "Edit" }).click();
+    await expect(dialog.getByText(/Without a key,/)).toBeVisible();
+    await dialog.getByLabel("Capacity weight").fill("2.5");
     await dialog.getByLabel("API key (optional)").fill("e2e-key");
     await dialog.getByRole("button", { name: "Save endpoint" }).click();
     await expect(dialog).toBeHidden();
-    await expect(row).toContainText("API key stored");
+    await modelRow(page, "Connections", name);
+    await expect(row).toContainText("2.5");
+    await expect(row).not.toContainText("API key stored");
+    await row.getByRole("button", { name: `Actions for ${name}` }).click();
+    await page.getByRole("menuitem", { name: "Edit" }).click();
+    await expect(dialog.getByText(/A key is stored/)).toBeVisible();
+    await expect(dialog.getByLabel("API key (optional)")).toHaveValue("");
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(dialog).toBeHidden();
     expect(JSON.stringify(endpoint.requests)).not.toContain("e2e-key");
 
     await row.getByRole("button", { name: `Actions for ${name}` }).click();
     await page.getByRole("menuitem", { name: "Remove" }).click();
     await page.getByRole("button", { name: "Remove connection" }).click();
+    await expect(page.getByRole("alertdialog")).toBeHidden();
     await expect(row).toHaveCount(0);
   });
 
@@ -213,27 +279,22 @@ test.describe("Model providers", () => {
     );
     await dialog.getByRole("button", { name: "Save pool" }).click();
     await expect(dialog).toBeHidden();
-    const poolRow = modelPoolRow(page, poolName);
+    const poolRow = await modelRow(page, "Model pools", poolName);
     await expect(poolRow.getByText("qwen", { exact: true })).toBeVisible();
+    await expect(poolRow.getByText(name, { exact: true })).toBeVisible();
     await expect(
-      poolRow
-        .getByText("Connection", { exact: true })
-        .locator("..")
-        .locator("dd"),
-    ).toHaveText(name);
-    await expect(
-      poolRow
-        .getByText("Thinking level", { exact: true })
-        .locator("..")
-        .locator("dd"),
-    ).toHaveText("No thinking");
+      poolRow.getByText("No thinking", { exact: true }),
+    ).toBeVisible();
 
-    const row = page.getByRole("listitem").filter({ hasText: name }).first();
+    const row = await modelRow(page, "Connections", name);
     await row.getByRole("button", { name: `Actions for ${name}` }).click();
     await page.getByRole("menuitem", { name: "Remove" }).click();
     await page.getByRole("button", { name: "Remove connection" }).click();
+    await expect(page.getByRole("alertdialog")).toBeHidden();
+    await expect(row).toHaveCount(0);
+    await modelRow(page, "Model pools", poolName);
     await expect(poolRow).toContainText("No available model");
-    await expect(poolRow).toContainText("No models");
+    await expect(poolRow.getByText("qwen", { exact: true })).toHaveCount(0);
   });
 
   test("settings page has no WCAG AA violations", async ({
@@ -242,8 +303,19 @@ test.describe("Model providers", () => {
     const slug = testInfo.project.name.toLowerCase().replace(/\s+/g, "-");
     await signIn(page, `a11y-${slug}`);
 
+    const connections = page.getByRole("tab", { name: "Connections" });
+    await expect(connections).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByRole("button", { name: "New pool" })).toBeHidden();
     expect(summarizeViolations(await scanForA11yViolations(page))).toEqual([]);
 
+    await page.getByRole("tab", { name: "Model pools" }).click();
+    await expect(page.getByRole("button", { name: "New pool" })).toBeEnabled();
+    await expect(
+      page.getByRole("button", { name: "Add connection" }),
+    ).toBeHidden();
+    expect(summarizeViolations(await scanForA11yViolations(page))).toEqual([]);
+
+    await connections.click();
     await page.getByRole("button", { name: "Add connection" }).click();
     await page
       .getByRole("menuitem", { name: "OpenAI-compatible endpoint" })

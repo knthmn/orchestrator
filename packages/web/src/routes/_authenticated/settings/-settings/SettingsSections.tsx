@@ -216,7 +216,7 @@ export function SettingsSections() {
   return (
     <>
       <div className="hidden xl:block">{navigation}</div>
-      <div className="xl:hidden">
+      <div className="min-w-0 xl:hidden [&_[data-slot=badge]]:h-auto [&_[data-slot=badge]]:min-h-6 [&_[data-slot=badge]]:max-w-full [&_[data-slot=badge]]:whitespace-normal">
         <Sheet open={open} onOpenChange={setOpen}>
           <div className="flex flex-wrap items-center gap-3">
             <SheetTrigger

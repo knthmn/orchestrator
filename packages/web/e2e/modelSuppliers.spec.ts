@@ -1,7 +1,7 @@
 import test, { type Page } from "@playwright/test";
 
 import { scanForA11yViolations, summarizeViolations } from "./helpers/a11y";
-import { modelPoolRow, openNewPool } from "./helpers/modelPools";
+import { modelRow, openNewPool } from "./helpers/modelPools";
 import { chooseOption } from "./helpers/select";
 import { signIn, uniqueEmail } from "./helpers/signIn";
 
@@ -145,12 +145,15 @@ test.describe("Named model suppliers", () => {
     await dialog.getByRole("button", { name: "Save connection" }).click();
     await expect(dialog).toBeHidden();
 
-    const row = page.getByRole("listitem").filter({ hasText: name }).first();
-    await expect(row).toContainText("API key stored");
+    const row = await modelRow(page, "Connections", name);
+    await expect(row).toContainText(/pi catalog/i);
+    await expect(row).not.toContainText("API key stored");
     await page.reload();
-    await expect(row).toContainText("API key stored");
+    await modelRow(page, "Connections", name);
+    await expect(row).toContainText(/pi catalog/i);
     await row.getByRole("button", { name: `Actions for ${name}` }).click();
     await page.getByRole("menuitem", { name: "Edit", exact: true }).click();
+    await expect(dialog.getByText(/A key is stored/)).toBeVisible();
     await expect(dialog.getByLabel("API key", { exact: true })).toHaveValue("");
     await expect(dialog.getByText(/Claude Code is not installed/)).toHaveCount(
       0,
@@ -158,7 +161,12 @@ test.describe("Named model suppliers", () => {
     await expect(dialog.getByLabel("Base URL")).toHaveCount(0);
     await dialog.getByRole("button", { name: "Save connection" }).click();
     await expect(dialog).toBeHidden();
-    await expect(row).toContainText("API key stored");
+    await modelRow(page, "Connections", name);
+    await row.getByRole("button", { name: `Actions for ${name}` }).click();
+    await page.getByRole("menuitem", { name: "Edit", exact: true }).click();
+    await expect(dialog.getByText(/A key is stored/)).toBeVisible();
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(dialog).toBeHidden();
 
     const poolName = `Pool ${name}`;
     await openNewPool(page);
@@ -171,16 +179,21 @@ test.describe("Named model suppliers", () => {
     await option.click();
     await dialog.getByRole("button", { name: "Save pool" }).click();
     await expect(dialog).toBeHidden();
-    const poolRow = modelPoolRow(page, poolName);
-    await expect(poolRow).toContainText(name);
+    const poolRow = await modelRow(page, "Model pools", poolName);
+    await expect(poolRow.getByText(name, { exact: true })).toBeVisible();
+
+    await modelRow(page, "Connections", name);
 
     await row.getByRole("button", { name: `Actions for ${name}` }).click();
     await page.getByRole("menuitem", { name: "Remove", exact: true }).click();
     await page
       .getByRole("button", { name: "Remove connection", exact: true })
       .click();
+    await expect(page.getByRole("alertdialog")).toBeHidden();
     await expect(row).toHaveCount(0);
-    await expect(poolRow).toContainText("No models");
+    await modelRow(page, "Model pools", poolName);
+    await expect(poolRow).toContainText("No available model");
+    await expect(poolRow.getByText(name, { exact: true })).toHaveCount(0);
   });
 
   test("shows native Anthropic API billing without a CLI requirement", async ({

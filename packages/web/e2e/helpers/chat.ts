@@ -1,7 +1,7 @@
 import test, { type Browser, type Page } from "@playwright/test";
 
 import { getOtpFromEmail } from "./mailpit";
-import { modelPoolRow } from "./modelPools";
+import { modelRow } from "./modelPools";
 import { chooseOption } from "./select";
 import { uniqueSuffix } from "./uniqueSuffix";
 import { waitForHydration } from "./waitForHydration";
@@ -55,7 +55,7 @@ export async function useEndpointAsPool(browser: Browser, baseUrl: string) {
   await dialog.getByRole("button", { name: "echo" }).click();
   await dialog.getByRole("button", { name: "Save endpoint" }).click();
   await expect(dialog).toBeHidden();
-  const defaultRow = modelPoolRow(page, "Default");
+  const defaultRow = await modelRow(page, "Model pools", "Default");
   await defaultRow
     .getByRole("button", { name: "Actions for Default", exact: true })
     .click();

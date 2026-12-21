@@ -236,6 +236,9 @@ importers:
       '@lingui/react':
         specifier: 6.6.0
         version: 6.6.0(@babel/core@7.29.7(supports-color@7.2.0))(@babel/types@7.29.8)(babel-plugin-macros@3.1.0)(react@19.2.8)
+      '@lobehub/icons-static-svg':
+        specifier: 1.107.0
+        version: 1.107.0
       '@orpc/client':
         specifier: 1.15.0
         version: 1.15.0
@@ -1943,6 +1946,9 @@ packages:
         optional: true
       rolldown:
         optional: true
+
+  '@lobehub/icons-static-svg@1.107.0':
+    resolution: {integrity: sha512-eCcev8PGmtOMm67S/bzLHM/XH9XOMbdv5PW8h2gfpT7O81DbD+dz+91+I5P9YPS1HdLXViXFsHZH/jUBBvJNcA==}
 
   '@messageformat/date-skeleton@1.1.0':
     resolution: {integrity: sha512-rmGAfB1tIPER+gh3p/RgA+PVeRE/gxuQ2w4snFWPF5xtb5mbWR7Cbw7wCOftcUypbD6HVoxrVdyyghPm3WzP5A==}
@@ -9260,6 +9266,8 @@ snapshots:
       - babel-plugin-macros
       - esbuild
       - supports-color
+
+  '@lobehub/icons-static-svg@1.107.0': {}
 
   '@messageformat/date-skeleton@1.1.0': {}
 

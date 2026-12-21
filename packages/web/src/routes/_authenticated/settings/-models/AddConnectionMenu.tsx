@@ -18,11 +18,13 @@ import {
 import {
   MODEL_CONNECTION_KINDS,
   MODEL_SUPPLIERS,
+  type ModelSupplier,
   ModelConnectionKind,
 } from "@/definitions/modelConnection.defn";
 import { useIsMobile } from "@/hooks/useIsMobile";
 
 import { kindLabel, variantLabel } from "./connectionLabels";
+import { ProviderIcon } from "./ProviderIcon";
 
 type MenuGroup = "subscriptions" | "codingPlans" | "apiKeys" | "custom";
 
@@ -50,7 +52,12 @@ const KIND_GROUPS = {
 
 type MenuEntry =
   | { type: "kind"; kind: ModelConnectionKind }
-  | { type: "supplier"; brand: string; kinds: ModelConnectionKind[] };
+  | {
+      type: "supplier";
+      supplier: ModelSupplier;
+      brand: string;
+      kinds: ModelConnectionKind[];
+    };
 
 function entriesOf(group: MenuGroup): MenuEntry[] {
   const kinds = ModelConnectionKind.options.filter(
@@ -67,6 +74,7 @@ function entriesOf(group: MenuGroup): MenuEntry[] {
     } else if (siblings[0] === kind) {
       entries.push({
         type: "supplier",
+        supplier,
         brand: MODEL_SUPPLIERS[supplier].brand,
         kinds: siblings,
       });
@@ -97,11 +105,21 @@ export function AddConnectionMenu({
         if (!open) setActiveSupplier(null);
       }}
     >
-      <DropdownMenuTrigger render={<Button ref={triggerRef} />}>
+      <DropdownMenuTrigger
+        render={
+          <Button
+            className="h-auto min-h-8 max-w-full whitespace-normal"
+            ref={triggerRef}
+          />
+        }
+      >
         <Trans>Add connection</Trans>
         <ChevronDownIcon aria-hidden />
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-auto">
+      <DropdownMenuContent
+        align="end"
+        className="w-auto max-md:max-w-[56vw] max-md:[overflow-wrap:anywhere]"
+      >
         <MenuSection label={<Trans>Subscriptions</Trans>}>
           <MenuEntries group="subscriptions" {...menuProps} />
         </MenuSection>
@@ -160,6 +178,9 @@ function MenuEntries({
             onAdd(entry.kind);
           }}
         >
+          <ProviderIcon
+            supplier={MODEL_CONNECTION_KINDS[entry.kind].supplier}
+          />
           {kindLabel(i18n, entry.kind)}
         </DropdownMenuItem>
       );
@@ -179,9 +200,10 @@ function MenuEntries({
         }}
       >
         <DropdownMenuSubTrigger openOnHover={!isMobile}>
+          <ProviderIcon supplier={entry.supplier} />
           {entry.brand}
         </DropdownMenuSubTrigger>
-        <DropdownMenuSubContent>
+        <DropdownMenuSubContent className="max-md:max-w-[35vw] max-md:[overflow-wrap:anywhere]">
           {entry.kinds.map((kind) => (
             <DropdownMenuItem
               key={kind}

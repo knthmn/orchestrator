@@ -23,6 +23,7 @@
     "@hookform/resolvers": "5.9.1",
     "@lingui/core": "6.6.0",
     "@lingui/react": "6.6.0",
+    "@lobehub/icons-static-svg": "1.107.0",
     "@orpc/client": "1.15.0",
     "@orpc/server": "1.15.0",
     "@orpc/tanstack-query": "1.15.0",

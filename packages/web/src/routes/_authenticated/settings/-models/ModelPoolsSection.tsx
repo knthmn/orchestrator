@@ -1,61 +1,50 @@
-import { Trans, useLingui } from "@lingui/react/macro";
+import { Plural, Trans, useLingui } from "@lingui/react/macro";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { TriangleAlertIcon } from "lucide-react";
 import { useState } from "react";
 
 import { ActionsMenu } from "@/components/page/ActionsMenu";
-import { Fact, Facts } from "@/components/page/Facts";
 import {
   EmptyState,
   ErrorState,
   InlineError,
   SkeletonRows,
 } from "@/components/page/ListStates";
-import { Section } from "@/components/page/Section";
-import { StateIndicator } from "@/components/page/StateIndicator";
-import { Button } from "@/components/ui/button";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
-import type { ModelConnectionDto } from "@/definitions/modelConnection.defn";
+import {
+  MODEL_CONNECTION_KINDS,
+  type ModelConnectionDto,
+} from "@/definitions/modelConnection.defn";
 import type { ModelPoolDto } from "@/definitions/modelPool.defn";
 import { orpc } from "@/lib/orpc";
 
 import { DeletePoolDialog } from "./DeletePoolDialog";
+import { ModelList, type ModelListProps } from "./ModelList";
 import { PoolDialog } from "./PoolDialog";
 import { usePoolEntryLabels } from "./poolLabels";
+import { ProviderIcon } from "./ProviderIcon";
 
-type OpenDialog =
-  | { kind: "new" }
-  | { kind: "edit" | "delete"; pool: ModelPoolDto }
-  | undefined;
+type OpenDialog = { kind: "edit" | "delete"; pool: ModelPoolDto } | undefined;
 
-export function ModelPoolsSection() {
+export function ModelPoolsSection({ search, onSearch }: ModelListProps) {
   const { t } = useLingui();
-  const pools = useQuery(orpc.modelPools.list.queryOptions());
-  const list = useQuery(orpc.modelConnections.list.queryOptions());
+  const pools = useQuery({
+    ...orpc.modelPools.list.queryOptions(),
+    refetchOnMount: false,
+  });
+  const list = useQuery({
+    ...orpc.modelConnections.list.queryOptions(),
+    refetchOnMount: false,
+  });
   const [dialog, setDialog] = useState<OpenDialog>();
   const connections = list.data?.connections ?? [];
-  const defaultPool = pools.data?.pools.find((pool) => pool.isDefault);
+  const { modelName } = usePoolEntryLabels(connections);
   const close = () => {
     setDialog(undefined);
   };
 
   return (
-    <Section
-      className="pt-0"
-      title={<Trans>Model pools</Trans>}
-      count={pools.data?.pools.length}
-      action={
-        <ActionsMenu label={t`Model pool actions`}>
-          <DropdownMenuItem
-            disabled={pools.data === undefined || list.data === undefined}
-            onClick={() => {
-              setDialog({ kind: "new" });
-            }}
-          >
-            <Trans>New pool</Trans>
-          </DropdownMenuItem>
-        </ActionsMenu>
-      }
-    >
+    <>
       {pools.isPending || list.isPending ? (
         <SkeletonRows variant="prose" label={t`Loading pools…`} />
       ) : pools.data === undefined || list.data === undefined ? (
@@ -79,39 +68,6 @@ export function ModelPoolsSection() {
               isRetrying={pools.isFetching || list.isFetching}
             />
           ) : null}
-          {!pools.data.pools.some(
-            (pool) => pool.isDefault && pool.available,
-          ) ? (
-            <div
-              role="status"
-              className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t py-3"
-            >
-              <StateIndicator state="attention">
-                {defaultPool === undefined ? (
-                  <Trans>No default pool</Trans>
-                ) : (
-                  <Trans>Default pool unavailable</Trans>
-                )}
-              </StateIndicator>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => {
-                  setDialog(
-                    defaultPool === undefined
-                      ? { kind: "new" }
-                      : { kind: "edit", pool: defaultPool },
-                  );
-                }}
-              >
-                {defaultPool === undefined ? (
-                  <Trans>Create default pool</Trans>
-                ) : (
-                  <Trans>Edit default pool</Trans>
-                )}
-              </Button>
-            </div>
-          ) : null}
           {pools.data.pools.length === 0 ? (
             <EmptyState
               title={<Trans>No model pools</Trans>}
@@ -122,8 +78,25 @@ export function ModelPoolsSection() {
               }
             />
           ) : (
-            <ul className="divide-y border-y">
-              {pools.data.pools.map((pool) => (
+            <ModelList
+              items={pools.data.pools.toSorted(
+                (a, b) => Number(b.isDefault) - Number(a.isDefault),
+              )}
+              search={search}
+              onSearch={onSearch}
+              placeholder={t`Search pools or models`}
+              matches={(pool, query) =>
+                pool.name.toLowerCase().includes(query) ||
+                (pool.isDefault &&
+                  t`Default pool`.toLowerCase().includes(query)) ||
+                pool.entries.some(
+                  (entry) =>
+                    entry.modelId.toLowerCase().includes(query) ||
+                    modelName(entry).toLowerCase().includes(query),
+                )
+              }
+            >
+              {(pool) => (
                 <PoolRow
                   key={pool.id}
                   pool={pool}
@@ -135,14 +108,11 @@ export function ModelPoolsSection() {
                     setDialog({ kind: "delete", pool });
                   }}
                 />
-              ))}
-            </ul>
+              )}
+            </ModelList>
           )}
         </>
       )}
-      {dialog?.kind === "new" ? (
-        <PoolDialog connections={connections} onClose={close} />
-      ) : null}
       {dialog?.kind === "edit" ? (
         <PoolDialog
           key={dialog.pool.id}
@@ -158,7 +128,7 @@ export function ModelPoolsSection() {
           onClose={close}
         />
       ) : null}
-    </Section>
+    </>
   );
 }
 
@@ -184,64 +154,37 @@ function PoolRow({
       },
     }),
   );
-  const name = pool.name;
-  const agentCount = pool.agentCount;
+  const { name, agentCount, entries } = pool;
 
   return (
-    <li className="@container relative py-5">
-      <div className="min-w-0 space-y-4">
-        <div className="space-y-1 pe-12">
-          <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-            <span className="font-medium break-words">{name}</span>
-            {pool.isDefault &&
-            name.trim().toLocaleLowerCase() !==
-              t`Default`.toLocaleLowerCase() ? (
-              <span className="text-xs text-muted-foreground">
+    <li className="@container py-4 text-sm tabular-nums">
+      <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3">
+        <div className="flex flex-wrap items-baseline gap-x-2">
+          <h2 className="text-base font-semibold [overflow-wrap:anywhere]">
+            {name}
+          </h2>
+          <span className="text-xs text-muted-foreground">
+            {pool.isDefault ? (
+              agentCount > 0 ? (
+                <Plural
+                  value={agentCount}
+                  one="Default pool, # agent"
+                  other="Default pool, # agents"
+                />
+              ) : (
                 <Trans>Default pool</Trans>
-              </span>
+              )
+            ) : agentCount > 0 ? (
+              <Plural value={agentCount} one="# agent" other="# agents" />
             ) : null}
-          </div>
-          <p className="text-xs text-muted-foreground tabular-nums">
-            <Trans>Agents: {agentCount}</Trans>
-          </p>
-          {pool.available ? null : (
-            <StateIndicator state="attention">
+          </span>
+          {!pool.available ? (
+            <span className="inline-flex items-center gap-1 text-attention">
+              <TriangleAlertIcon aria-hidden className="size-4 shrink-0" />
               <Trans>No available model</Trans>
-            </StateIndicator>
-          )}
+            </span>
+          ) : null}
         </div>
-        {pool.entries.length === 0 ? (
-          <p className="text-sm text-muted-foreground">
-            <Trans>No models</Trans>
-          </p>
-        ) : (
-          <ul className="divide-y">
-            {pool.entries.map((entry, index) => (
-              <li key={index} className="py-3 first:pt-0 last:pb-0">
-                <Facts className="grid-cols-2 gap-x-6 gap-y-2 sm:grid @xl:grid-cols-3 [&>div:first-child]:col-span-2 @xl:[&>div:first-child]:col-span-1">
-                  <Fact label={<Trans>Model</Trans>}>{modelName(entry)}</Fact>
-                  <Fact label={<Trans>Connection</Trans>}>
-                    {targetName(entry.target)}
-                  </Fact>
-                  <Fact label={<Trans>Thinking level</Trans>}>
-                    {thinkingLevelName(entry.thinkingLevel)}
-                  </Fact>
-                </Facts>
-              </li>
-            ))}
-          </ul>
-        )}
-        {makeDefault.isError ? (
-          <InlineError
-            message={<Trans>The pool could not be made the default.</Trans>}
-            onRetry={() => {
-              makeDefault.mutate({ id: pool.id });
-            }}
-            isRetrying={makeDefault.isPending}
-          />
-        ) : null}
-      </div>
-      <div className="absolute end-0 top-4">
         <ActionsMenu label={t`Actions for ${name}`}>
           <DropdownMenuItem onClick={onEdit}>
             <Trans>Edit</Trans>
@@ -263,6 +206,57 @@ function PoolRow({
           )}
         </ActionsMenu>
       </div>
+      {entries.length > 0 ? (
+        <ul className="mt-1 space-y-3 border-s ps-4">
+          {entries.map((entry, index) => {
+            const { target } = entry;
+            const connection =
+              target.kind === "connection"
+                ? connections.find((item) => item.id === target.connectionId)
+                : undefined;
+            const supplier =
+              target.kind === "supplier"
+                ? target.supplier
+                : connection
+                  ? MODEL_CONNECTION_KINDS[connection.kind].supplier
+                  : undefined;
+            const model = modelName(entry);
+            const label = targetName(target);
+            return (
+              <li
+                key={index}
+                className="grid gap-x-4 gap-y-1 @xl:grid-cols-[1fr_40%]"
+              >
+                <div className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+                  <span className="font-medium [overflow-wrap:anywhere]">
+                    {model}
+                  </span>
+                  <span className="shrink-0 text-xs text-muted-foreground">
+                    {thinkingLevelName(entry.thinkingLevel)}
+                  </span>
+                </div>
+                <span className="flex min-w-0 items-start gap-2 pt-0.5 text-xs">
+                  {supplier !== undefined ? (
+                    <ProviderIcon supplier={supplier} />
+                  ) : null}
+                  <span className="[overflow-wrap:anywhere] text-muted-foreground">
+                    {label}
+                  </span>
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      ) : null}
+      {makeDefault.isError ? (
+        <InlineError
+          message={<Trans>The pool could not be made the default.</Trans>}
+          onRetry={() => {
+            makeDefault.mutate({ id: pool.id });
+          }}
+          isRetrying={makeDefault.isPending}
+        />
+      ) : null}
     </li>
   );
 }
