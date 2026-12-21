@@ -135,7 +135,7 @@ Each event wakes exactly one agent, or none.
 
 ## CI status
 
-A kind can declare a CI status check. The server then delivers one summary of the CI runs of an owned pull or merge request to its owner, so the owner does not have to poll. [GitLab](gitlab.md#ci-status) declares it.
+A kind can declare a CI status check. The server then delivers one summary of the CI runs of an owned pull or merge request to its owner, so the owner does not have to poll. [GitHub](github.md#ci-status) and [GitLab](gitlab.md#ci-status) declare it.
 
 - **Provider check:** the kind defines `async function refresh(target, ctx)`, which runs in the [sandbox](#how-it-works) with the connection's credential and settings. `target` is `{ objectRef, sha }`. It returns `{ state, head, verified, url?, runs, unavailable? }`: `state` is `open`, `closed`, `merged` or `missing`; `runs` lists `{ id, name, attempt, status, url? }` for the head, at most 200, with `status` one of `pending`, `success`, `failure`, `cancelled`, `skipped`, `manual` or `unknown`; `unavailable` lists what could not be read, such as a missing permission or an incomplete list.
 

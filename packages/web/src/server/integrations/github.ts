@@ -1,9 +1,11 @@
 import { Type } from "typebox";
 
+import { INTEGRATION_FIELD_MAX_LENGTH } from "@/definitions/integration.defn";
 import {
   TRIGGER_MESSAGE_MAX_LENGTH,
   WEBHOOK_RATE_MAX_PER_HOUR,
 } from "@/definitions/trigger.defn";
+import { CI_RUNS_MAX, CI_SIGNALS_MAX } from "@/server/integrations/ci";
 import { ghCli } from "@/server/integrations/clis";
 import type { IntegrationKind } from "@/server/integrations/kinds";
 
@@ -38,6 +40,9 @@ async function request(ctx, method, path, body) {
     const detail = data && data.errors ? " " + JSON.stringify(data.errors) : "";
     const error = new Error("GitHub answered " + response.status + ": " + ((data && data.message) || response.statusText) + detail);
     error.status = response.status;
+    error.rateLimited = response.status === 429
+      || (response.status === 403 && (response.headers.get("x-ratelimit-remaining") === "0" || response.headers.has("retry-after")
+        || /rate limit/i.test(String(data && data.message))));
     throw error;
   }
   return { data, headers: response.headers };
@@ -127,6 +132,8 @@ function run(item) {
 
 const HANDLER = `
 const MAX_TEXT = ${String(TRIGGER_MESSAGE_MAX_LENGTH)};
+const CI_SIGNALS_MAX = ${String(CI_SIGNALS_MAX)};
+const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
 async function verify(request, secret) {
   const header = request.headers.get("x-hub-signature-256") || "";
@@ -217,6 +224,26 @@ function describe(name, body) {
   return undefined;
 }
 
+function ciSignals(name, body) {
+  const repository = body.repository;
+  if (!repository || typeof repository.full_name !== "string") return [];
+  const repo = repository.full_name.toLowerCase();
+  if (name === "workflow_run" && body.action === "completed" && body.workflow_run) {
+    const run = body.workflow_run;
+    return (run.pull_requests || [])
+      .filter((pr) => pr && pr.base && pr.base.repo && pr.base.repo.id === repository.id
+        && pr.head && pr.head.repo && pr.head.repo.id === repository.id)
+      .slice(0, CI_SIGNALS_MAX)
+      .map((pr) => ({ objectRef: repo + "#" + pr.number, ...(SHA.test(run.head_sha || "") ? { sha: run.head_sha } : {}) }));
+  }
+  if (name === "pull_request" && (body.action === "synchronize" || body.action === "reopened") && body.pull_request) {
+    const pr = body.pull_request;
+    const sha = pr.head && pr.head.sha;
+    return [{ objectRef: repo + "#" + pr.number, ...(SHA.test(sha || "") ? { sha } : {}) }];
+  }
+  return [];
+}
+
 async function handle(event, integration) {
   const request = event.request;
   if (!(await verify(request, integration.signingSecret))) {
@@ -227,16 +254,19 @@ async function handle(event, integration) {
   if (name === "ping") return { events: [], response: ok };
   const body = request.json();
   const routing = body.installation && body.installation.id ? { routingKey: String(body.installation.id) } : {};
+  const signals = ciSignals(name, body);
+  const ci = signals.length === 0 ? {} : { ...routing, ci: signals };
   const described = describe(name, body);
-  if (described === undefined || !body.sender) return { events: [], response: ok };
+  if (described === undefined || !body.sender) return { events: [], ...ci, response: ok };
   const account = await ownAccount(integration);
   const state = integration.account ? undefined : { ...(integration.state || {}), self: account };
   const kept = state === undefined ? {} : { state };
-  if (body.sender.id === account.id) return { events: [], ...kept, response: ok };
+  if (body.sender.id === account.id) return { events: [], ...ci, ...kept, response: ok };
   const handle = account.login.endsWith("[bot]") ? account.login.slice(0, -5) : account.login;
   const mention = new RegExp("(^|[^A-Za-z0-9-])@" + handle + "(?![A-Za-z0-9-])", "i").test(described.text);
   return {
     ...routing,
+    ...ci,
     events: [{
       externalUser: { id: String(body.sender.id), handle: body.sender.login },
       objectRef: described.objectRef,
@@ -248,6 +278,84 @@ async function handle(event, integration) {
     ...kept,
     response: ok,
   };
+}
+`;
+
+const CI_REFRESH = `${API}${READ}
+const CI_RUNS_MAX = ${String(CI_RUNS_MAX)};
+const FIELD_MAX = ${String(INTEGRATION_FIELD_MAX_LENGTH)};
+const REF = /^([a-z0-9_.-]+\\/[a-z0-9_.-]+)#([1-9][0-9]*)$/;
+
+function field(text) {
+  return String(text).slice(0, FIELD_MAX);
+}
+
+function link(url) {
+  return typeof url === "string" && url.startsWith("https://") && url.length <= 2000 ? { url } : {};
+}
+
+function ciStatus(item) {
+  if (item.status !== "completed") return item.status === "waiting" ? "manual" : "pending";
+  switch (item.conclusion) {
+    case "success":
+    case "neutral":
+      return "success";
+    case "failure":
+    case "timed_out":
+    case "startup_failure":
+      return "failure";
+    case "cancelled":
+      return "cancelled";
+    case "skipped":
+      return "skipped";
+    case "action_required":
+      return "manual";
+    default:
+      return "unknown";
+  }
+}
+
+async function refresh(target, ctx) {
+  const match = REF.exec(target.objectRef);
+  if (!match) return { state: "missing", head: null, verified: false, runs: [] };
+  const path = repoPath(match[1]);
+  let pr;
+  try {
+    pr = await api(ctx, "GET", path + "/pulls/" + match[2]);
+  } catch (error) {
+    if (error.status === 404 || error.status === 410) return { state: "missing", head: null, verified: false, runs: [] };
+    throw error;
+  }
+  const state = pr.merged === true ? "merged" : pr.state === "closed" ? "closed" : "open";
+  const head = pr.head && SHA.test(pr.head.sha || "") ? pr.head.sha : null;
+  const base = pr.base && pr.base.repo && pr.base.repo.full_name;
+  const source = pr.head && pr.head.repo && pr.head.repo.full_name;
+  const verified = typeof base === "string" && base.toLowerCase() === match[1]
+    && typeof source === "string" && source.toLowerCase() === match[1];
+  const result = { state, head, verified, ...link(pr.html_url), runs: [] };
+  if (state !== "open" || !verified || head === null) return result;
+  let read;
+  try {
+    read = await pages(ctx, path + "/actions/runs?head_sha=" + head + "&per_page=100", (data) => (data && data.workflow_runs) || [], CI_RUNS_MAX);
+  } catch (error) {
+    if (![401, 403, 404].includes(error.status) || error.rateLimited) throw error;
+    return { ...result, unavailable: [field("Actions runs: " + error.message)] };
+  }
+  const seen = new Set();
+  for (const item of read.items) {
+    if (item.head_sha !== head || seen.has(item.id)) continue;
+    seen.add(item.id);
+    result.runs.push({
+      id: String(item.id),
+      name: field(typeof item.name === "string" && item.name.trim() !== "" ? item.name : "Workflow run " + item.id),
+      attempt: Number.isInteger(item.run_attempt) && item.run_attempt >= 1 ? item.run_attempt : 1,
+      status: ciStatus(item),
+      ...link(item.html_url),
+    });
+  }
+  return read.incomplete
+    ? { ...result, unavailable: ["More than " + CI_RUNS_MAX + " Actions runs; the list is incomplete."] }
+    : result;
 }
 `;
 
@@ -303,10 +411,14 @@ async function lookup(user, ctx) {
       type: "webhook",
       maxRequestsPerHour: WEBHOOK_RATE_MAX_PER_HOUR,
       purpose:
-        "GitHub webhook for issues, issue comments, pull requests, pull request reviews and review comments",
+        "GitHub webhook for issues, issue comments, pull requests, pull request reviews, review comments and workflow runs",
       source: HANDLER,
     },
   ],
+  ci: {
+    objectRef: /^[a-z0-9_.-]+\/[a-z0-9_.-]+#[1-9][0-9]*$/,
+    source: CI_REFRESH,
+  },
   tools: [
     {
       name: "get_pull_request",

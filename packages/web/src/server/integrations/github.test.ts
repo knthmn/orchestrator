@@ -2,10 +2,15 @@ import { createHmac } from "node:crypto";
 
 import { describe, expect, it, vi } from "vite-plus/test";
 
+import { parseCiRefresh } from "@/server/integrations/ci";
 import { githubKind } from "@/server/integrations/github";
 import { parseInboundResult } from "@/server/integrations/inbound";
 import { checkKinds } from "@/server/integrations/kinds";
-import { callHandle, callTool } from "@/server/triggers/handlerSandbox";
+import {
+  callCiRefresh,
+  callHandle,
+  callTool,
+} from "@/server/triggers/handlerSandbox";
 
 const secret = "webhook-secret";
 const self = { id: 99, login: "orchestrator-bot" };
@@ -1130,6 +1135,303 @@ describe("githubKind", () => {
         message: expect.stringContaining(message) as unknown,
       });
       expect(calls).toEqual([]);
+    });
+  });
+
+  describe("CI status", () => {
+    const sha = "c".repeat(40);
+    const api = "https://api.github.com/repos/acme/widgets";
+    const repo = { id: 5, full_name: "Acme/Widgets" };
+    const fork = { id: 6, full_name: "Mallory/Widgets" };
+    const sameRepoPr = (number: number) => ({
+      number,
+      head: { sha, repo: { id: 5 } },
+      base: { repo: { id: 5 } },
+    });
+
+    it("signals completed workflow runs of same-repository pull requests, even from its own account", async () => {
+      const result = await handle(
+        request("workflow_run", {
+          action: "completed",
+          repository: repo,
+          installation: { id: 42 },
+          sender: self,
+          workflow_run: {
+            head_sha: sha,
+            pull_requests: [
+              sameRepoPr(6),
+              {
+                number: 7,
+                head: { repo: { id: 6 } },
+                base: { repo: { id: 5 } },
+              },
+            ],
+          },
+        }),
+      );
+      expect(result.events).toEqual([]);
+      expect(result.ci).toEqual([{ objectRef: "acme/widgets#6", sha }]);
+      expect(result.routingKey).toBe("42");
+      expect(result.calls).toEqual([]);
+    });
+
+    it("caps the signals of one workflow run", async () => {
+      const result = await handle(
+        request("workflow_run", {
+          action: "completed",
+          repository: repo,
+          sender: ann,
+          workflow_run: {
+            head_sha: sha,
+            pull_requests: Array.from({ length: 25 }, (_, index) =>
+              sameRepoPr(index + 1),
+            ),
+          },
+        }),
+      );
+      expect(result.ci).toHaveLength(20);
+      expect(result.ci[19]).toEqual({ objectRef: "acme/widgets#20", sha });
+    });
+
+    it("signals a new head on synchronize and reopen, and nothing for other actions", async () => {
+      const pr = (action: string) =>
+        request("pull_request", {
+          action,
+          repository: repo,
+          sender: self,
+          pull_request: { number: 6, title: "Fix", head: { sha } },
+        });
+      expect((await handle(pr("synchronize"))).ci).toEqual([
+        { objectRef: "acme/widgets#6", sha },
+      ]);
+      expect((await handle(pr("reopened"))).ci).toEqual([
+        { objectRef: "acme/widgets#6", sha },
+      ]);
+      expect((await handle(pr("edited"))).ci).toEqual([]);
+      const inProgress = await handle(
+        request("workflow_run", {
+          action: "in_progress",
+          repository: repo,
+          sender: ann,
+          workflow_run: { head_sha: sha, pull_requests: [sameRepoPr(6)] },
+        }),
+      );
+      expect(inProgress.ci).toEqual([]);
+    });
+
+    it("omits a malformed head and signals nothing without a valid signature", async () => {
+      const payload = {
+        action: "synchronize",
+        repository: repo,
+        sender: ann,
+        pull_request: { number: 6, title: "Fix", head: { sha: "../x" } },
+      };
+      expect((await handle(request("pull_request", payload))).ci).toEqual([
+        { objectRef: "acme/widgets#6" },
+      ]);
+      const refused = await handle(
+        request("pull_request", payload, "sha256=00"),
+      );
+      expect(refused.ci).toEqual([]);
+      expect(refused.response).toMatchObject({ status: 401 });
+    });
+
+    it("signals a reopened pull request without waking anyone", async () => {
+      const result = await handle(
+        request("pull_request", {
+          action: "reopened",
+          repository: repo,
+          sender: ann,
+          pull_request: { number: 6, title: "Fix", head: { sha } },
+        }),
+        { state: { self } },
+      );
+      expect(result.ci).toHaveLength(1);
+      expect(result.events).toEqual([]);
+    });
+
+    async function refresh(
+      objectRef: string,
+      answer: (call: Call) => Response | undefined,
+    ) {
+      const github = fakeGitHub(
+        (call) =>
+          answer(call) ??
+          Response.json({ message: "Not Found" }, { status: 404 }),
+      );
+      const outcome = await callCiRefresh(
+        githubKind.ci?.source ?? "",
+        { objectRef, sha: null },
+        { credential: "gh-token", config: {} },
+        { allowedHosts: githubKind.allowedHosts, fetch: github.fetch },
+        parseCiRefresh,
+      );
+      if (outcome.type === "error") throw new Error(outcome.message);
+      return { value: outcome.value, calls: github.calls };
+    }
+
+    const pull = (extra: Record<string, unknown> = {}) => ({
+      number: 6,
+      state: "open",
+      merged: false,
+      html_url: "https://github.com/acme/widgets/pull/6",
+      head: { sha, repo },
+      base: { repo },
+      ...extra,
+    });
+    const workflowRun = (
+      id: number,
+      status: string,
+      conclusion: string | null,
+      attempt = 1,
+    ) => ({
+      id,
+      name: `wf${String(id)}`,
+      head_sha: sha,
+      status,
+      conclusion,
+      run_attempt: attempt,
+      html_url: `https://github.com/acme/widgets/actions/runs/${String(id)}`,
+    });
+
+    it("tracks only pull request references", () => {
+      const pattern = githubKind.ci?.objectRef;
+      expect(pattern?.test("acme/widgets#6")).toBe(true);
+      expect(pattern?.test("acme/widgets")).toBe(false);
+    });
+
+    it("maps the Actions runs of the current head", async () => {
+      const { value, calls } = await refresh("acme/widgets#6", (call) => {
+        if (call.url === `${api}/pulls/6`) return Response.json(pull());
+        if (call.url.startsWith(`${api}/actions/runs?head_sha=${sha}`))
+          return Response.json({
+            workflow_runs: [
+              workflowRun(1, "completed", "success"),
+              workflowRun(2, "completed", "neutral"),
+              workflowRun(3, "completed", "timed_out", 2),
+              workflowRun(4, "completed", "action_required"),
+              workflowRun(5, "waiting", null),
+              workflowRun(6, "in_progress", null),
+              workflowRun(7, "completed", "stale"),
+              workflowRun(8, "completed", "cancelled"),
+              workflowRun(9, "completed", "skipped"),
+              {
+                ...workflowRun(10, "completed", "success"),
+                head_sha: "d".repeat(40),
+              },
+            ],
+          });
+        return undefined;
+      });
+      expect(calls.every((call) => call.method === "GET")).toBe(true);
+      expect(value).toMatchObject({
+        state: "open",
+        head: sha,
+        verified: true,
+        url: "https://github.com/acme/widgets/pull/6",
+      });
+      expect(value.unavailable).toBeUndefined();
+      expect(
+        value.runs.map((item) => [item.id, item.attempt, item.status]),
+      ).toEqual([
+        ["1", 1, "success"],
+        ["2", 1, "success"],
+        ["3", 2, "failure"],
+        ["4", 1, "manual"],
+        ["5", 1, "manual"],
+        ["6", 1, "pending"],
+        ["7", 1, "unknown"],
+        ["8", 1, "cancelled"],
+        ["9", 1, "skipped"],
+      ]);
+    });
+
+    it("reports denied Actions read as unavailable, never as passed", async () => {
+      const { value } = await refresh("acme/widgets#6", (call) =>
+        call.url === `${api}/pulls/6`
+          ? Response.json(pull())
+          : Response.json(
+              { message: "Resource not accessible by integration" },
+              { status: 403 },
+            ),
+      );
+      expect(value.runs).toEqual([]);
+      expect(value.unavailable).toEqual([
+        expect.stringContaining("Actions runs: GitHub answered 403") as unknown,
+      ]);
+    });
+
+    it("flags incomplete run lists", async () => {
+      let page = 0;
+      const { value } = await refresh("acme/widgets#6", (call) => {
+        if (call.url === `${api}/pulls/6`) return Response.json(pull());
+        page++;
+        return Response.json(
+          { workflow_runs: [workflowRun(page, "completed", "success")] },
+          {
+            headers: {
+              link: `<${api}/actions/runs?head_sha=${sha}&page=${String(page)}>; rel="next"`,
+            },
+          },
+        );
+      });
+      expect(value.runs).toHaveLength(3);
+      expect(value.unavailable).toEqual([
+        expect.stringContaining("incomplete") as unknown,
+      ]);
+    });
+
+    it("stops for forks, closed, merged and missing pull requests without reading runs", async () => {
+      const cases: [
+        Record<string, unknown> | undefined,
+        Partial<{ state: string; verified: boolean }>,
+      ][] = [
+        [{ head: { sha, repo: fork } }, { state: "open", verified: false }],
+        [{ head: { sha, repo: null } }, { state: "open", verified: false }],
+        [{ state: "closed" }, { state: "closed" }],
+        [{ state: "closed", merged: true }, { state: "merged" }],
+        [undefined, { state: "missing", verified: false }],
+      ];
+      for (const [extra, expected] of cases) {
+        const { value, calls } = await refresh("acme/widgets#6", (call) =>
+          extra !== undefined && call.url === `${api}/pulls/6`
+            ? Response.json(pull(extra))
+            : undefined,
+        );
+        expect(value).toMatchObject({ ...expected, runs: [] });
+        expect(calls).toHaveLength(1);
+      }
+      const { value, calls } = await refresh("acme/widgets", () => undefined);
+      expect(value.state).toBe("missing");
+      expect(calls).toEqual([]);
+    });
+
+    it("fails on transient errors so the server retries", async () => {
+      await expect(
+        refresh("acme/widgets#6", () =>
+          Response.json({ message: "Server Error" }, { status: 502 }),
+        ),
+      ).rejects.toThrow("GitHub answered 502");
+      const transient: [number, Record<string, string>, string][] = [
+        [502, {}, "Busy"],
+        [429, {}, "Busy"],
+        [403, { "x-ratelimit-remaining": "0" }, "Busy"],
+        [403, { "retry-after": "60" }, "Busy"],
+        [
+          403,
+          { "x-ratelimit-remaining": "4000" },
+          "You have exceeded a secondary rate limit.",
+        ],
+      ];
+      for (const [status, headers, message] of transient) {
+        await expect(
+          refresh("acme/widgets#6", (call) =>
+            call.url === `${api}/pulls/6`
+              ? Response.json(pull())
+              : Response.json({ message }, { status, headers }),
+          ),
+        ).rejects.toThrow(`GitHub answered ${String(status)}`);
+      }
     });
   });
 });

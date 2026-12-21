@@ -16,7 +16,7 @@ The `github` kind connects repositories through a GitHub App or a token, and a w
 1. Create a GitHub App in the organization’s or account’s GitHub developer settings. Grant **Contents**, **Issues** and **Pull requests** read and write, and **Metadata** read. Install it on only the repositories it needs. For the read tools' run and check results, also grant **Actions**, **Checks** and **Commit statuses** read. Commands need the same permissions at GitHub; a tool call cannot add permissions to an installation.
 2. Generate a private key. Note the App ID and the installation ID (the number at the end of the installation’s settings URL).
 3. In Settings > Integrations, create a GitHub connection and choose **GitHub App**. Enter the App ID, installation ID, private key and a random webhook signing secret.
-4. In the GitHub App’s webhook settings, enable the webhook, enter the connection’s webhook address and the same signing secret. Subscribe to Issues, Issue comment, Pull request, Pull request review and Pull request review comment.
+4. In the GitHub App’s webhook settings, enable the webhook, enter the connection’s webhook address and the same signing secret. Subscribe to Issues, Issue comment, Pull request, Pull request review, Pull request review comment and Workflow runs. Workflow runs and **Actions** read enable [CI status](#ci-status).
 5. For another installation of the same app, create a connection with that installation’s ID and grant it. It needs no separate webhook; see [Inbound](#inbound).
 
 A GitHub integration accepts up to 3,600 webhook requests per hour. One created before this limit keeps 60. Re-creating it raises the limit, but deleting drops its ownership records, and the new integration has a new webhook address that must be entered in the app's settings.
@@ -29,7 +29,7 @@ A GitHub integration accepts up to 3,600 webhook requests per hour. One created 
    - **Address:** the integration's webhook address.
    - **Content type:** `application/json`.
    - **Secret:** the signing secret's value.
-   - **Events:** Issues, Issue comments, Pull requests, Pull request reviews and Pull request review comments.
+   - **Events:** Issues, Issue comments, Pull requests, Pull request reviews, Pull request review comments and Workflow runs.
 
 ## Credentials
 
@@ -66,12 +66,23 @@ Both clients return `exitCode`, `stdout` and `stderr`. Check `exitCode` before t
 ## Inbound
 
 - The handler checks `X-Hub-Signature-256`. It answers 401 when the signature does not match or the signing secret has no value.
-- **Mapped events:** issues opened and closed, issue and PR comments, PRs opened, closed and merged, submitted reviews and review comments. Empty comment-only reviews are dropped.
+- **Mapped events:** issues opened and closed, issue and PR comments, PRs opened, closed and merged, submitted reviews and review comments. Empty comment-only reviews are dropped. Completed workflow runs and synchronized or reopened PRs only feed [CI status](#ci-status); they wake nobody directly.
 - **Object reference:** `owner/repo#N` in lower case, for issues and PRs alike. Every event carries the repository `owner/repo` as `parentRef`, so whoever claims the repository gets its events that no agent owns, including new issues, PRs opened with `gh` and mentions of the bot.
 - **Sender:** the external user ID is the numeric GitHub user ID, with the login as handle. An unlisted sender whose public profile email equals a person's sign-in email is linked by email. Otherwise the run log shows the ID, so it can be added under People, by ID or with **Link with GitHub**.
 - **Own account:** with an app, the handler uses the app's bot account. With a token, it reads the token's account once (`GET /user`) and keeps it in the integration state. Events sent by that account are dropped, so an agent's own comment does not wake it. `@login` in a text makes the event a mention (`@my-app` for an app). A mention wakes the owner of the issue or PR, else the owner of the repository, else the event agent.
 - **Routing by installation:** with an app, the handler returns the payload's installation ID as `routingKey`. The events are routed through the GitHub integration of the same app whose credential has that installation, in the receiving integration's scope or below: its scope, owners, People and unknown-sender setting. The receiving integration wins when it matches, otherwise the oldest match.
 - **Dropped app events:** an event from an installation that no such integration has is dropped, and the run log names the installation. A receiving integration with a token drops app events too, since it cannot recognize the bot; the run log says to give it the app credential. Repository webhooks carry no installation and route as before.
+
+## CI status
+
+The GitHub kind supports [CI status](integrations.md#ci-status): the agent that owns a pull request, such as `owner/repo#12`, gets one summary when the Actions runs of its head settle, without polling.
+
+- **Signals:** a completed `workflow_run` of a pull request from the same repository, and a `pull_request` that was synchronized (new head) or reopened. These signals ignore the sender, so pushes and reruns by the connection's own account count too. The event agent and the owner of the repository get no summary.
+- **Check:** the server reads the pull request and the Actions runs of its current head with the connection's credential. Each run is listed with its attempt, so a rerun on the same head sends a new summary. A pending `waiting` run or an `action_required` conclusion is reported as waiting for manual action. A `neutral` conclusion counts as success, `timed_out` and `startup_failure` as failure.
+- **Permissions:** the connection needs **Pull requests** and **Actions** read. When an App asks for new permissions, an owner of each existing installation must approve them on GitHub before they apply. Without Actions read the summary says the runs are unavailable and is incomplete, never passed. Rate limits and server errors are retried instead. More than 200 runs on one head also make it incomplete.
+- **Not covered:** check runs and commit statuses from other services, such as external CI, are not part of the summary. Read them with `github_get_pull_request` and `checks: true` before acting.
+- **Forks:** GitHub does not link workflow runs of fork pull requests to the pull request, and the server does not track a pull request whose head is in another repository.
+- **Fallback:** missed webhooks are not replayed. Keep an agent timer when a summary must not be missed.
 
 ## Claiming a repository
 
