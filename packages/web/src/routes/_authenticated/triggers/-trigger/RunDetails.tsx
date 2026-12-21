@@ -188,7 +188,10 @@ function LogLine({ entry }: { entry: TriggerLogEntry }) {
       const count = entry.objectRefs.length;
       const refs = entry.objectRefs.join(", ");
       return count === 0 ? (
-        <Trans>Ignored CI status changes on objects that no agent owns.</Trans>
+        <Trans>
+          Tracked no CI status changes: no agent owns these objects, or the
+          integration does not track them.
+        </Trans>
       ) : (
         <Trans>Checking CI status of {refs} after 30 quiet seconds.</Trans>
       );

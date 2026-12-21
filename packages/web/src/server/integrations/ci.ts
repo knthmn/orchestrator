@@ -5,8 +5,8 @@ import * as z from "zod";
 import { INTEGRATION_FIELD_MAX_LENGTH } from "@/definitions/integration.defn";
 import { HandlerError } from "@/server/triggers/handlerSandbox";
 
-export const CI_SIGNALS_MAX = 20;
-export const CI_RUNS_MAX = 200;
+const CI_SIGNALS_MAX = 20;
+const CI_RUNS_MAX = 200;
 export const CI_QUIET_MS = 30_000;
 export const CI_RETRY_MS = [60_000, 5 * 60_000, 15 * 60_000] as const;
 export const CI_WAKES_PER_HOUR = 3;
@@ -33,7 +33,6 @@ const CiRunStatusSchema = z.enum([
   "manual",
   "unknown",
 ]);
-export type CiRunStatus = z.infer<typeof CiRunStatusSchema>;
 
 const CiRunSchema = z.strictObject({
   id: Field,
@@ -128,17 +127,20 @@ export function summaryText(
   sha: string,
   refresh: CiRefresh,
 ): string {
+  const line = (value: string) => value.replace(/\s+/g, " ").trim();
   const runs = [...refresh.runs].sort((a, b) =>
     a.name === b.name ? a.id.localeCompare(b.id) : a.name.localeCompare(b.name),
   );
   const lines = [
-    `CI ${outcome(refresh)} for ${objectRef} at ${sha}.`,
+    `CI ${outcome(refresh)} for ${objectRef} at ${line(sha)}.`,
     ...runs.map(
       (run) =>
-        `- ${run.name}: ${run.status}${run.attempt > 1 ? ` (attempt ${String(run.attempt)})` : ""}${run.url === undefined ? "" : ` ${run.url}`}`,
+        `- ${line(run.name)}: ${run.status}${run.attempt > 1 ? ` (attempt ${String(run.attempt)})` : ""}${run.url === undefined ? "" : ` ${line(run.url)}`}`,
     ),
-    ...(refresh.unavailable ?? []).map((reason) => `- Unavailable: ${reason}`),
-    ...(refresh.url === undefined ? [] : [refresh.url]),
+    ...(refresh.unavailable ?? []).map(
+      (reason) => `- Unavailable: ${line(reason)}`,
+    ),
+    ...(refresh.url === undefined ? [] : [line(refresh.url)]),
     "Provider status only: it does not approve a merge. Read the required checks again before acting.",
   ];
   return lines.join("\n");

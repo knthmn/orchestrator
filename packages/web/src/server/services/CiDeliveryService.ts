@@ -45,10 +45,9 @@ type Deps = Pick<
 type Watch = typeof ciWatchTable.$inferSelect;
 type Integration = typeof integrationTable.$inferSelect;
 
-const BATCH = 20;
+const BATCH = 8;
 const CONCURRENCY = 4;
-const LEASE_MS = 2 * 60_000;
-const SEND_RETRY_MS = 60_000;
+const LEASE_MS = 5 * 60_000;
 const IDLE_WATCH_MS = 7 * 24 * 60 * 60_000;
 
 export type CiCheck =
@@ -57,8 +56,7 @@ export type CiCheck =
       status: "sent" | "limited" | "undelivered" | "duplicate";
     }
   | { type: "retry"; at: Date }
-  | { type: "stopped"; reason: string }
-  | { type: "skipped" };
+  | { type: "stopped"; reason: string };
 
 export class CiDeliveryService {
   constructor(private readonly deps: Deps) {}
@@ -189,9 +187,7 @@ export class CiDeliveryService {
             { err: error, integrationId: watch.integrationId },
             "A CI status check failed",
           );
-          await this.#finish(watch, now, {
-            dueAt: new Date(now.getTime() + SEND_RETRY_MS),
-          });
+          await this.#retry(watch, now);
         }
       }
     };
@@ -228,7 +224,13 @@ export class CiDeliveryService {
       return { type: "stopped", reason };
     }
     const sha = refresh.head;
-    if (sha === null || !settled(refresh)) return this.#retry(watch, now, sha);
+    if (sha === null) return this.#retry(watch, now);
+    const behind =
+      watch.sha !== null &&
+      watch.sha !== sha &&
+      watch.checks < CI_RETRY_MS.length;
+    if (behind) return this.#retry(watch, now);
+    if (!settled(refresh)) return this.#retry(watch, now, sha);
     const result = await this.#dispatch(
       integration,
       watch.objectRef,
@@ -236,11 +238,7 @@ export class CiDeliveryService {
       refresh,
       now,
     );
-    if (result === "retry") {
-      const at = new Date(now.getTime() + SEND_RETRY_MS);
-      await this.#finish(watch, now, { dueAt: at, sha });
-      return { type: "retry", at };
-    }
+    if (result === "retry") return this.#retry(watch, now, sha);
     await this.#finish(watch, now, { dueAt: null, sha, checks: 0 });
     return { type: "summary", status: result };
   }
@@ -337,7 +335,10 @@ export class CiDeliveryService {
     now: Date,
   ): Promise<"sent" | "limited" | "undelivered" | "duplicate" | "retry"> {
     const print = fingerprint(refresh);
-    const text = summaryText(objectRef, sha, refresh);
+    const text = this.deps.secrets.redactor.redact(
+      summaryText(objectRef, sha, refresh),
+    );
+    const owner = await this.#activeOwner(integration.id, objectRef);
     const summary = await this.deps.database.transaction(async (tx) => {
       await tx.execute(
         sql`select pg_advisory_xact_lock(hashtext(${`ci:${integration.id}:${objectRef}`}))`,
@@ -351,8 +352,14 @@ export class CiDeliveryService {
         .select()
         .from(ciSummaryTable)
         .where(and(same, eq(ciSummaryTable.fingerprint, print)));
-      if (existing !== undefined && existing.status !== "undelivered") {
-        return existing;
+      if (existing?.status === "sending") return existing;
+      if (
+        existing !== undefined &&
+        (existing.status === "limited" ||
+          owner === undefined ||
+          (existing.status === "sent" && existing.agentId === owner))
+      ) {
+        return { ...existing, status: "duplicate" as const };
       }
       const [{ count } = { count: 0 }] = await tx
         .select({ count: sql<number>`count(*)::int` })
@@ -368,9 +375,11 @@ export class CiDeliveryService {
           ),
         );
       const status =
-        count >= CI_WAKES_PER_HOUR
-          ? ("limited" as const)
-          : ("sending" as const);
+        owner === undefined
+          ? ("undelivered" as const)
+          : count >= CI_WAKES_PER_HOUR
+            ? ("limited" as const)
+            : ("sending" as const);
       const [row] =
         existing === undefined
           ? await tx
@@ -392,17 +401,10 @@ export class CiDeliveryService {
               .where(eq(ciSummaryTable.id, existing.id))
               .returning();
       if (row === undefined) throw new Error("A CI summary was not stored");
-      return { ...row, fresh: true as const };
+      return row;
     });
-    if (!("fresh" in summary) && summary.status !== "sending") {
-      return "duplicate";
-    }
-    if (summary.status === "limited") return "limited";
-    const owner = await this.#activeOwner(integration.id, objectRef);
-    if (owner === undefined) {
-      await this.#mark(summary.id, "undelivered", null);
-      return "undelivered";
-    }
+    if (summary.status !== "sending") return summary.status;
+    if (owner === undefined) return "undelivered";
     const sent = await this.deps.desks.send(owner, {
       content: summary.text,
       requestId: `ci:${summary.id}`,
@@ -451,21 +453,5 @@ export class CiDeliveryService {
       .update(ciSummaryTable)
       .set({ status, agentId })
       .where(eq(ciSummaryTable.id, id));
-  }
-
-  async watchFor(
-    integrationId: string,
-    objectRef: string,
-  ): Promise<Watch | undefined> {
-    const [row] = await this.deps.database
-      .select()
-      .from(ciWatchTable)
-      .where(
-        and(
-          eq(ciWatchTable.integrationId, integrationId),
-          eq(ciWatchTable.objectRef, objectRef),
-        ),
-      );
-    return row;
   }
 }

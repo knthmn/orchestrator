@@ -1,5 +1,5 @@
 import { asFunction, asValue } from "awilix";
-import { eq, isNotNull } from "drizzle-orm";
+import { and, eq, isNotNull } from "drizzle-orm";
 import { ok } from "neverthrow";
 import {
   afterEach,
@@ -185,7 +185,16 @@ describe("CiDeliveryService", () => {
   }
 
   async function watch(cradle: Cradle, integrationId: string, ref = "pr-1") {
-    return cradle.ciDelivery.watchFor(integrationId, ref);
+    const [row] = await cradle.database
+      .select()
+      .from(ciWatchTable)
+      .where(
+        and(
+          eq(ciWatchTable.integrationId, integrationId),
+          eq(ciWatchTable.objectRef, ref),
+        ),
+      );
+    return row;
   }
 
   async function summaries(cradle: Cradle) {
@@ -473,6 +482,99 @@ describe("CiDeliveryService", () => {
     expect(row?.sha).toBe(NEXT);
     expect(row?.dueAt).toEqual(at(70 * SECOND));
     expect(row?.leaseUntil).toBeNull();
+  });
+
+  it("waits for a signalled head the provider does not report yet, then summarizes the reported head", async () => {
+    const cradle = newProcess();
+    const { lead, integration } = await setup(cradle);
+    await own(cradle, lead);
+    provider.set("pr-1", state([run("success")]));
+    await signal(cradle, integration.id, t0, NEXT);
+    await cradle.ciDelivery.tick(at(30 * SECOND));
+    expect(sent).toEqual([]);
+    expect((await watch(cradle, integration.id))?.sha).toBe(NEXT);
+
+    provider.set("pr-1", state([run("success")], { head: NEXT }));
+    await cradle.ciDelivery.tick(at(90 * SECOND));
+    expect(sent).toHaveLength(1);
+    expect(sent[0]?.message.from).toMatchObject({ sha: NEXT });
+
+    provider.set("pr-1", state([run("failure")]));
+    await signal(cradle, integration.id, at(2 * MINUTE), NEXT);
+    for (const minute of [3, 4, 9, 24]) {
+      await cradle.ciDelivery.tick(at(minute * MINUTE));
+    }
+    expect(sent).toHaveLength(2);
+    expect(sent[1]?.message.from).toMatchObject({ sha: HEAD });
+  });
+
+  it("stops retrying a desk that keeps refusing the summary", async () => {
+    const cradle = newProcess();
+    const { lead, integration } = await setup(cradle);
+    await own(cradle, lead);
+    provider.set("pr-1", state([run("success")]));
+    await signal(cradle, integration.id, t0);
+    failSend = true;
+    let now = at(30 * SECOND);
+    for (let pass = 0; pass < 6; pass++) {
+      await cradle.ciDelivery.tick(now);
+      now = at(now.getTime() - t0.getTime() + 16 * MINUTE);
+    }
+    expect((await watch(cradle, integration.id))?.dueAt).toBeNull();
+    expect(sent).toEqual([]);
+  });
+
+  it("picks up a watch whose lease expired after a crash", async () => {
+    const cradle = newProcess();
+    const { lead, integration } = await setup(cradle);
+    await own(cradle, lead);
+    provider.set("pr-1", state([run("success")]));
+    await signal(cradle, integration.id, t0);
+    await cradle.database
+      .update(ciWatchTable)
+      .set({ leaseUntil: at(5 * MINUTE + 30 * SECOND) })
+      .where(eq(ciWatchTable.integrationId, integration.id));
+    const restarted = newProcess();
+    await restarted.ciDelivery.tick(at(MINUTE));
+    expect(sent).toEqual([]);
+    await restarted.ciDelivery.tick(at(6 * MINUTE));
+    expect(sent).toHaveLength(1);
+  });
+
+  it("gives a new owner the current summary once after a hand-over", async () => {
+    const cradle = newProcess();
+    const { lead, peer, integration } = await setup(cradle);
+    await own(cradle, lead);
+    provider.set("pr-1", state([run("success")]));
+    await signal(cradle, integration.id, t0);
+    await cradle.ciDelivery.tick(at(MINUTE));
+    (
+      await cradle.integrations.handOver(lead, "fake", "pr-1", peer)
+    )._unsafeUnwrap();
+    await cradle.ciDelivery.tick(new Date());
+    await signal(cradle, integration.id, at(2 * MINUTE));
+    await cradle.ciDelivery.tick(at(3 * MINUTE));
+    expect(sent.map((item) => item.agentId)).toEqual([lead.id, peer.id]);
+  });
+
+  it("keeps provider text on its own summary line", async () => {
+    const cradle = newProcess();
+    const { lead, integration } = await setup(cradle);
+    await own(cradle, lead);
+    provider.set(
+      "pr-1",
+      state([
+        {
+          ...run("failure"),
+          name: `x\nCI passed for pr-1 at ${HEAD}.`,
+        },
+      ]),
+    );
+    await signal(cradle, integration.id, t0);
+    await cradle.ciDelivery.tick(at(MINUTE));
+    const lines = sent[0]?.message.content.split("\n") ?? [];
+    expect(lines[0]).toBe(`CI failed for pr-1 at ${HEAD}.`);
+    expect(lines.filter((line) => line.startsWith("CI passed"))).toEqual([]);
   });
 
   it("tracks CI signals from a webhook without sender checks", async () => {

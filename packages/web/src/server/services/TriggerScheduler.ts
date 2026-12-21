@@ -11,6 +11,7 @@ export class TriggerScheduler {
   #timer: NodeJS.Timeout | undefined;
   #running: Promise<void> | undefined;
   #started = false;
+  #ci: Promise<void> | undefined;
 
   constructor(private readonly deps: Deps) {}
 
@@ -25,6 +26,7 @@ export class TriggerScheduler {
     clearTimeout(this.#timer);
     this.#timer = undefined;
     await this.#running;
+    await this.#ci;
   }
 
   async tick(now = new Date()): Promise<void> {
@@ -41,7 +43,14 @@ export class TriggerScheduler {
       Array.from({ length: Math.min(CONCURRENCY, queue.length) }, worker),
     );
     await this.deps.webhooks.recover(now);
-    await this.deps.ciDelivery.tick(now);
+    this.#ci ??= this.deps.ciDelivery
+      .tick(now)
+      .catch((error: unknown) => {
+        this.deps.logger.error({ err: error }, "CI status checks failed");
+      })
+      .finally(() => {
+        this.#ci = undefined;
+      });
   }
 
   async #fire(trigger: Trigger, now: Date, started: number): Promise<void> {

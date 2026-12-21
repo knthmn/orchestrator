@@ -145,7 +145,8 @@ A kind can declare a CI status check. The server then delivers one summary of th
 - **Recovery:** while runs are pending or none are known yet, or the provider cannot be reached, the server checks again after 1, 5 and 15 minutes, then stops until the next signal. Keep an agent timer as a fallback for missed deliveries.
 - **Stops:** a closed, merged or missing object, or one the provider does not verify, such as a pull request from an unverified fork, stops tracking without a message.
 - **Once per state:** a replayed or reordered delivery produces no new message. A rerun or a later run on the same head produces a new summary. At most three summaries per object and head wake the owner per rolling hour; later ones are kept but wake nobody, and the next change after the hour wakes the owner again.
-- **Owner at delivery:** the server looks up the owner when it sends. An archived owner, or one without native access to the connection, gets nothing, and the summary is not resent.
+- **Owner at delivery:** the server looks up the owner when it sends. An archived owner, or one without native access to the connection, gets nothing. After a claim or hand-over, the new owner gets the current summary once, even if the previous owner already had it.
+- **Signals and heads:** when a signal names a head that the provider does not report yet, the server waits with the retries above before it summarizes the head the provider reports. If the desk cannot take the message, the server retries on the same schedule.
 - **Message:** the summary arrives as `[message m42 from CI status via github integration, on owner/repo#12, …]`. It is provider status, not a person, and it never approves a merge: read the required checks again before acting.
 - **Storage:** the server stores tracked objects, due times and sent summaries in the database, so checks survive a restart and run once when several server processes share the database.
 
