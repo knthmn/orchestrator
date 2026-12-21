@@ -333,7 +333,7 @@ export function callHandle<T>(
 type ToolContext = {
   credential: string;
   config: Record<string, Record<string, string>[]>;
-  sender: { name: string; actingFor?: { name: string } };
+  sender: { name: string; localName?: string; actingFor?: { name: string } };
 };
 
 export function callTool(

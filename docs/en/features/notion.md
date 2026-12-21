@@ -53,7 +53,7 @@ A Notion page often belongs to a project through a relation property, not throug
 
 Native tools accept `page:` and `discussion:` references, IDs and Notion URLs. They do not give the agent a token.
 
-- `notion_comment` comments on a page, which starts a discussion, or replies in a discussion. The agent then owns the discussion, unless another active agent owns it. The tool writes the agent's name in brackets, such as `[Web Dev]`, before the text and drops the same prefix if the model added it, so agent instructions should not ask for a name prefix.
+- `notion_comment` comments on a page, which starts a discussion, or replies in a discussion. The agent then owns the discussion, unless another active agent owns it. The tool writes the agent's scope name and name in brackets, such as `[Web / Web Dev]`, before the text and drops the same prefix, or the name alone in brackets, if the model added it, so agent instructions should not ask for a name prefix.
   - **Text:** `body` supports `**bold**`, `*italic*`, `` `code` `` and `[links](https://…)`. The tool sends it as Notion rich text.
   - **Mentions:** `<@notion-user-id>` anywhere in `body` mentions that person, for example `<@aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee>`. `list_people` gives the IDs. A mention that is not a Notion ID fails the call.
   - **Images:** `images` attaches up to 3 images to the comment.

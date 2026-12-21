@@ -223,8 +223,12 @@ describe("connections extension", () => {
     ])
       await ask(cradle, admin.id, step);
 
-    expect(toolResults[0]).toContain("- scope Web, native, by Admin");
-    expect(toolResults[1]).toContain("- scope Web, command, by Admin");
+    expect(toolResults[0]).toContain(
+      `- scope Web, native, by Admin (#${admin.address}, @general) on`,
+    );
+    expect(toolResults[1]).toContain(
+      `- scope Web, command, by Admin (#${admin.address}, @general) on`,
+    );
     expect(toolResults[2]).toContain("Give exactly one of agent or scope");
     expect(toolResults[3]).toContain("No connection has that name or ID");
     expect(toolResults[4]).toContain("Granted to: nobody");

@@ -21,6 +21,7 @@ import type {
 import { administers } from "@/server/services/scopeAuthority";
 import { sharedEnv } from "@/shared-env";
 
+import { actorText, agentTokens } from "./agentIdentity";
 import { sessionAgent } from "./sessionAgent";
 import { failure, text } from "./toolResults";
 
@@ -187,24 +188,35 @@ export function createConnectionsExtensions(deps: Deps): {
 }
 
 export async function describeAllConnections(
-  deps: Pick<Cradle, "integrations">,
+  deps: Pick<Cradle, "agents" | "integrations" | "scopes">,
 ): Promise<string> {
-  const all = await deps.integrations.list(sharedEnv.ORIGIN);
+  const [all, tokens] = await Promise.all([
+    deps.integrations.list(sharedEnv.ORIGIN),
+    agentTokens(deps),
+  ]);
   return all.length === 0
     ? "No integration connections exist yet."
-    : all.map((connection) => describeConnection(connection)).join("\n\n");
+    : all
+        .map((connection) => describeConnection(connection, tokens))
+        .join("\n\n");
 }
 
 async function describeGrants(
-  deps: Pick<Cradle, "integrations">,
+  deps: Pick<Cradle, "agents" | "integrations" | "scopes">,
   id: string,
 ): Promise<string> {
-  const all = await deps.integrations.list(sharedEnv.ORIGIN);
+  const [all, tokens] = await Promise.all([
+    deps.integrations.list(sharedEnv.ORIGIN),
+    agentTokens(deps),
+  ]);
   const found = all.find((connection) => connection.id === id);
-  return found === undefined ? "Updated." : describeConnection(found);
+  return found === undefined ? "Updated." : describeConnection(found, tokens);
 }
 
-function describeConnection(connection: IntegrationDto): string {
+function describeConnection(
+  connection: IntegrationDto,
+  tokens: ReadonlyMap<string, string>,
+): string {
   return [
     `Connection: ${connection.name} (${connection.id})`,
     `Service: ${connection.kindName}`,
@@ -213,7 +225,7 @@ function describeConnection(connection: IntegrationDto): string {
       : `Granted to:\n${connection.grants
           .map(
             (grant) =>
-              `- ${grant.recipient.kind} ${grant.recipient.name}, ${grant.level}, by ${grant.grantedBy?.name ?? "unknown"} on ${grant.grantedAt.toISOString()}`,
+              `- ${grant.recipient.kind} ${actorText(grant.recipient, tokens)}, ${grant.level}, by ${actorText(grant.grantedBy, tokens)} on ${grant.grantedAt.toISOString()}`,
           )
           .join("\n")}`,
   ].join("\n");

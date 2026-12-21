@@ -35,9 +35,3 @@ export function scopeFilterIds(
   if (slugs === undefined || slugs.length === 0) return undefined;
   return new Set(scopeIdsForSlugs(scopes, slugs));
 }
-
-export function scopeSlugs(
-  scopes: { id: string; slug: string }[],
-): Map<string, string> {
-  return new Map(scopes.map((scope) => [scope.id, scope.slug]));
-}

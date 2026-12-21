@@ -53,4 +53,4 @@ The tools take `project` as a numeric ID or a `group/project` path and resolve i
   - It publishes only its own draft notes with the summary, then approves last, pinned to the same SHA.
   - It returns `reviewerState` as GitLab recorded it. When GitLab cannot record a change request for the account, it records `reviewed`; the call still succeeds with the notes posted, and its `note` says changes were not requested.
   - When a later step fails, the error lists what was already posted. Nothing is rolled back.
-- `gitlab_comment` and `gitlab_review` put the agent's name in brackets before each comment.
+- `gitlab_comment` and `gitlab_review` put the agent's scope name and name in brackets, such as `[Web / Web Dev]`, before each comment.

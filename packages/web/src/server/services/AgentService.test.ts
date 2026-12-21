@@ -235,9 +235,56 @@ describe("AgentService", () => {
       const duplicate = await agents.create({ ...agentInput, name: "WEB DEV" });
       const rename = await agents.update(other.id, { name: "web dev" });
 
-      expect(duplicate._unsafeUnwrapErr()).toEqual({ type: "NAME_TAKEN" });
-      expect(rename._unsafeUnwrapErr()).toEqual({ type: "NAME_TAKEN" });
+      const taken = (name: string) => ({
+        type: "NAME_TAKEN",
+        data: { scope: "general", name },
+      });
+      expect(duplicate._unsafeUnwrapErr()).toEqual(taken("WEB DEV"));
+      expect(rename._unsafeUnwrapErr()).toEqual(taken("web dev"));
       expect((await agents.get(first.id))._unsafeUnwrap().name).toBe("Web Dev");
+    });
+
+    it("allows a name once per scope, archived agents included", async () => {
+      const cradle = newProcess();
+      const { agents } = cradle;
+      const other = (
+        await cradle.scopes.create({ name: "Other" }, person)
+      )._unsafeUnwrap();
+      const first = (await agents.create(agentInput))._unsafeUnwrap();
+      const twin = (
+        await agents.create({ ...agentInput, scopeId: other.id })
+      )._unsafeUnwrap();
+      expect(twin.name).toBe(first.name);
+      expect(twin.address).not.toBe(first.address);
+
+      (await agents.archive(first.id))._unsafeUnwrap();
+      expect(
+        (
+          await agents.create({ ...agentInput, name: "web dev" })
+        )._unsafeUnwrapErr(),
+      ).toEqual({
+        type: "NAME_TAKEN",
+        data: { scope: "general", name: "web dev" },
+      });
+
+      const moved = await agents.move(twin.id, first.scopeId);
+      expect(moved._unsafeUnwrapErr()).toEqual({
+        type: "NAME_TAKEN",
+        data: { scope: "general", name: "Web Dev" },
+      });
+      const unmoved = (await agents.get(twin.id))._unsafeUnwrap();
+      expect(unmoved.scopeId).toBe(other.id);
+      expect(unmoved.address).toBe(twin.address);
+
+      const renamed = (
+        await agents.update(twin.id, { name: "Web Dev 2" })
+      )._unsafeUnwrap();
+      expect(renamed.address).toBe(twin.address);
+      const moveRenamed = (
+        await agents.move(twin.id, first.scopeId)
+      )._unsafeUnwrap();
+      expect(moveRenamed.scopeId).toBe(first.scopeId);
+      expect(moveRenamed.address).toBe(twin.address);
     });
 
     it("rejects a missing pool without creating or changing an agent", async () => {
@@ -594,7 +641,7 @@ describe("AgentService", () => {
       const prompt = systemText(medium.bodies.at(-1));
       expect(medium.bodies.length).toBeGreaterThan(before);
       expect(prompt).toContain(
-        `You are Web Dev (#${agent.address}), Implementer for the web app.`,
+        `You are Web Dev (#${agent.address}, @general), Implementer for the web app.`,
       );
       expect(prompt).toContain("Always run the tests.");
       expect(prompt).toContain("You belong to the scope General (@general).");
@@ -740,10 +787,14 @@ describe("AgentService", () => {
       expect(one.deskSessionId).not.toBe(two.deskSessionId);
       const prompts = medium.bodies.slice(-2).map(systemText);
       expect(
-        prompts.some((prompt) => prompt.includes(`(#${one.address})`)),
+        prompts.some((prompt) =>
+          prompt.includes(`(#${one.address}, @general)`),
+        ),
       ).toBe(true);
       expect(
-        prompts.some((prompt) => prompt.includes(`(#${two.address})`)),
+        prompts.some((prompt) =>
+          prompt.includes(`(#${two.address}, @general)`),
+        ),
       ).toBe(true);
     });
 
@@ -858,9 +909,16 @@ describe("AgentService", () => {
       expect(runner.stopped).toContain(agent.id);
       expect(
         (
-          await cradle.agents.create({ ...agentInput, name: "renamed dev" })
+          await cradle.agents.create({
+            ...agentInput,
+            name: "renamed dev",
+            scopeId: team.id,
+          })
         )._unsafeUnwrapErr(),
-      ).toEqual({ type: "NAME_TAKEN" });
+      ).toEqual({
+        type: "NAME_TAKEN",
+        data: { scope: team.slug, name: "renamed dev" },
+      });
       const history = await firstDeskUpdate(cradle, agent.id);
       expect(JSON.stringify(history.entries)).toContain("before");
       expect((await held).status).toBe("unanswered");

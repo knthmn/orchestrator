@@ -22,7 +22,10 @@ import { toAgentDto } from "@/server/services/AgentService";
 
 const agentErrors = {
   AGENT_NOT_FOUND: { status: 404 },
-  NAME_TAKEN: { status: 409 },
+  NAME_TAKEN: {
+    status: 409,
+    data: z.object({ scope: z.string(), name: z.string() }),
+  },
   POOL_NOT_FOUND: { status: 404 },
   SCOPE_NOT_FOUND: { status: 404 },
   SCOPE_NOT_MANAGED: { status: 403 },

@@ -47,7 +47,7 @@ Work item tools take a key such as `WEB-123`, or a work item UUID with `project`
 - `plane_get_work_item` returns a work item with its latest 50 comments.
 - `plane_create_work_item` creates a work item with name, description, state, priority, assignees, labels and due date. The agent owns it.
 - `plane_update_work_item` changes the same fields.
-- `plane_comment` comments on a work item, with the agent's name in brackets before the text. The agent then owns the work item, unless another active agent owns it.
+- `plane_comment` comments on a work item, with the agent's scope name and name in brackets, such as `[Web / Web Dev]`, before the text. The agent then owns the work item, unless another active agent owns it.
 
 Plane allows 60 requests per minute per token by default. A tool that reaches the limit fails with the time to retry.
 

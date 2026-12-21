@@ -52,6 +52,9 @@ export const agentTable = snakeCase.table(
   (table) => [
     index("agent_scope_id_index").on(table.scopeId),
     index("agent_pool_id_index").on(table.poolId),
-    uniqueIndex("agent_name_lower_index").on(sql`lower(${table.name})`),
+    uniqueIndex("agent_scope_name_lower_index").on(
+      table.scopeId,
+      sql`lower(${table.name})`,
+    ),
   ],
 );
