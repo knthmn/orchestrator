@@ -3,11 +3,24 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import {
+  formatUserAgent,
   getSupportedThinkingLevels,
   normalizeContext,
 } from "@earendil-works/pi-ai";
-import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { getBuiltinModels } from "@earendil-works/pi-ai/providers/all";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vite-plus/test";
 
+import {
+  retainReferences,
+  type CatalogSnapshot,
+} from "@/server/models/catalogSnapshot";
 import {
   ClaudeCatalogMissingCliError,
   ClaudeCatalogUnsupportedError,
@@ -30,7 +43,13 @@ const listed = {
 };
 const roots: string[] = [];
 
+const request = vi.fn<typeof globalThis.fetch>();
+beforeEach(() => {
+  request.mockReset().mockRejectedValue(new Error("Offline"));
+  vi.stubGlobal("fetch", request);
+});
 afterEach(async () => {
+  vi.unstubAllGlobals();
   vi.unstubAllEnvs();
   await Promise.all(
     roots.splice(0).map((path) => rm(path, { recursive: true, force: true })),
@@ -85,6 +104,132 @@ function token(id: string) {
 }
 
 describe("Claude Code CLI catalog", () => {
+  it("uses only CLI-listed live models and keeps verified routes through metadata outages", async () => {
+    const bundled = getBuiltinModels("anthropic").find(
+      (m) => m.id === resolvedModel,
+    );
+    if (!bundled) throw new Error("Missing fixture");
+    const id = "claude-test-new";
+    const live = {
+      ...bundled,
+      id,
+      input: ["text"],
+      cost: { ...bundled.cost, input: 22 },
+      contextWindow: 320000,
+      maxTokens: 16000,
+    };
+    const { runtime } = await setup([
+      { ...listed, resolvedModel: id },
+      { ...listed, value: "second" },
+    ]);
+    request.mockResolvedValueOnce(
+      Response.json([
+        live,
+        { ...live, id: "not-listed" },
+        { ...live, id: resolvedModel, baseUrl: "https://example.invalid" },
+      ]),
+    );
+    const refresh = () => fetchClaudeCatalog(SPEC, runtime, token(SPEC.id));
+    const first = await refresh();
+    expect(request).toHaveBeenCalledExactlyOnceWith(
+      new URL(
+        "https://pi.dev/api/models/providers/anthropic?types=chat%2Cimage%2Cclassifier",
+      ),
+      {
+        credentials: "omit",
+        redirect: "error",
+        headers: {
+          accept: "application/json",
+          "user-agent": formatUserAgent(),
+        },
+        signal: expect.any(AbortSignal) as unknown,
+      },
+    );
+    expect(first.models).toMatchObject([
+      {
+        id,
+        input: live.input,
+        cost: live.cost,
+        contextWindow: live.contextWindow,
+        maxTokens: live.maxTokens,
+        baseUrl: "process://claude-code",
+        provider: SPEC.id,
+      },
+      { id: resolvedModel, cost: bundled.cost },
+    ]);
+    expect(first.routes[id]).toMatchObject({
+      value: "preview",
+      resolvedModel: id,
+      efforts: ["high"],
+    });
+    expect(first.models.map(getSupportedThinkingLevels)).toEqual([
+      ["high"],
+      ["high"],
+    ]);
+    const spec = { ...SPEC, kind: "anthropic" } as const;
+    const reassigned = await setup([
+      { ...listed, resolvedModel: "replacement" },
+    ]);
+    const blocked: CatalogSnapshot = {
+      ...(await fetchClaudeCatalog(SPEC, reassigned.runtime, token(SPEC.id))),
+      checkedAt: "",
+      etag: null,
+      version: null,
+      retained: {},
+    };
+    retainReferences(spec, first, blocked, [], [id]);
+    const previous = blocked.retained[SPEC.id];
+    if (!previous) throw new Error("Missing retained model");
+    expect(previous.routes[id]?.unavailable).toBe(true);
+    const next: CatalogSnapshot = {
+      ...(await refresh()),
+      checkedAt: "",
+      etag: null,
+      version: null,
+      retained: {},
+    };
+    expect(next.incomplete).toEqual([id]);
+    expect(next.models.map((m) => m.id)).toEqual([resolvedModel]);
+    retainReferences(spec, previous, next, [], [id]);
+    expect(next.retained[SPEC.id]).toEqual({
+      models: [first.models[0]],
+      routes: { [id]: first.routes[id] },
+    });
+  });
+  it("prefers valid undated live values but rejects duplicate ids and incompatible capabilities", async () => {
+    const bundled = getBuiltinModels("anthropic").find(
+      (m) => m.id === resolvedModel,
+    );
+    if (!bundled) throw new Error("Missing fixture");
+    const live = { ...bundled, maxTokens: 12345 };
+    const { runtime } = await setup([
+      listed,
+      {
+        ...listed,
+        value: "other",
+        resolvedModel: "unknown",
+        supportsAdaptiveThinking: false,
+      },
+    ]);
+    request
+      .mockResolvedValueOnce(
+        Response.json({
+          [resolvedModel]: live,
+          unknown: { ...live, id: "unknown" },
+          broken: null,
+        }),
+      )
+      .mockResolvedValueOnce(Response.json([live, live]));
+    const first = await fetchClaudeCatalog(SPEC, runtime, token(SPEC.id));
+    expect(first.models).toMatchObject([
+      { id: resolvedModel, maxTokens: 12345 },
+    ]);
+    expect(first.incomplete).toEqual(["unknown"]);
+    const second = await fetchClaudeCatalog(SPEC, runtime, token(SPEC.id));
+    expect(second.models).toMatchObject([
+      { id: resolvedModel, maxTokens: bundled.maxTokens },
+    ]);
+  });
   it("runs only initialization with the selected config and credentials and restores isolated transport routes", async () => {
     vi.stubEnv("CATALOG_PRIVATE_FIXTURE", "not inherited");
     const { root, runtime } = await setup(
