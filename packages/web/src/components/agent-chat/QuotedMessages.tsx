@@ -8,6 +8,7 @@ import type { DeskMessageSender, QuotedMessage } from "@/definitions/desk.defn";
 
 import { useAgentNames } from "./agentNamesContext";
 import { MessageAttachments } from "./Attachments";
+import { integrationName } from "./integrationName";
 
 export type QuoteView = {
   id: string;
@@ -86,7 +87,7 @@ export function useSenderName(): (from: DeskMessageSender) => string {
         return human === undefined ? agent : t`${agent} for ${human}`;
       }
       case "external": {
-        const kind = from.kind;
+        const kind = integrationName(from.kind);
         if (from.human !== undefined) {
           const person = from.human.name;
           return t`${person} via ${kind}`;

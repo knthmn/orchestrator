@@ -153,7 +153,7 @@ export function createObjectsExtension(deps: Deps): Extension {
       >();
       for (const identity of await deps.integrations.identities()) {
         const person = people.get(identity.user.id) ?? {
-          name: identity.user.name,
+          name: identity.user.name.trim() || identity.user.email,
           accounts: [],
         };
         person.accounts.push({

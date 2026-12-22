@@ -73,8 +73,40 @@ const identity = (
   handle: null,
   source: "manual",
   email: null,
-  user: { id: "u1", name: "Ann Lee" },
+  user: { id: "u1", name: "Ann Lee", email: "ann@example.test" },
   ...fields,
+});
+
+it("shows an unnamed person's email once alongside the link method", () => {
+  show({
+    identities: [
+      identity({
+        source: "email",
+        email: "ann@example.test",
+        user: { id: "u1", name: "  ", email: "ann@example.test" },
+      }),
+      identity({
+        externalUserId: "2",
+        user: { id: "u2", name: "", email: "bob@example.test" },
+      }),
+    ],
+  });
+  expect(screen.getByText("ann@example.test")).toBeVisible();
+  expect(screen.getByText("Matched by email")).toBeVisible();
+  expect(screen.getByText("bob@example.test, linked by ID")).toBeVisible();
+});
+
+it("does not repeat an email used as a manual account ID", () => {
+  show({
+    identities: [
+      identity({
+        externalUserId: "ann@example.test",
+        user: { id: "u1", name: "", email: "ann@example.test" },
+      }),
+    ],
+  });
+  expect(screen.getByText("Linked by ID")).toBeVisible();
+  expect(screen.getAllByText(/ann@example.test/)).toHaveLength(1);
 });
 
 it("shows how each account was linked", () => {
@@ -85,9 +117,12 @@ it("shows how each account was linked", () => {
         externalUserId: "2",
         source: "email",
         email: "bob@example.test",
-        user: { id: "u2", name: "Bob Ortiz" },
+        user: { id: "u2", name: "Bob Ortiz", email: "bob@example.test" },
       }),
-      identity({ externalUserId: "3", user: { id: "u3", name: "Cara Ng" } }),
+      identity({
+        externalUserId: "3",
+        user: { id: "u3", name: "Cara Ng", email: "cara@example.test" },
+      }),
     ],
   });
   expect(screen.getByText("Ann Lee, signed in")).toBeVisible();

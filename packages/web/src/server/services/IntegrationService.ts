@@ -46,6 +46,7 @@ import {
 } from "@/definitions/integration.defn";
 import type { OAuthAccountDto } from "@/definitions/oauth.defn";
 import type { ScopeActor } from "@/definitions/scope.defn";
+import { senderLabel } from "@/lib/senderLabel";
 import {
   agentLabel,
   agentToken,
@@ -733,7 +734,11 @@ export class IntegrationService {
         handle: externalIdentityTable.handle,
         source: externalIdentityTable.source,
         email: externalIdentityTable.email,
-        user: { id: userTable.id, name: userTable.name },
+        user: {
+          id: userTable.id,
+          name: userTable.name,
+          email: userTable.email,
+        },
       })
       .from(externalIdentityTable)
       .innerJoin(userTable, eq(userTable.id, externalIdentityTable.userId))
@@ -1827,11 +1832,12 @@ export class IntegrationService {
   }
 
   async #listed(kind: string, userIds: string[]) {
-    return this.deps.database
+    const rows = await this.deps.database
       .select({
         externalUserId: externalIdentityTable.externalUserId,
         userId: userTable.id,
         name: userTable.name,
+        email: userTable.email,
       })
       .from(externalIdentityTable)
       .innerJoin(userTable, eq(userTable.id, externalIdentityTable.userId))
@@ -1841,6 +1847,11 @@ export class IntegrationService {
           inArray(externalIdentityTable.externalUserId, userIds),
         ),
       );
+    return rows.map((row) => ({
+      externalUserId: row.externalUserId,
+      userId: row.userId,
+      name: senderLabel(row),
+    }));
   }
 
   async #forgetMisses(kind: string, externalUserId: string) {
@@ -1971,7 +1982,8 @@ export class IntegrationService {
       if (match === undefined) {
         return miss(user, "no match");
       }
-      if (dryRun) return { type: "linked", name: match.name, userId: match.id };
+      if (dryRun)
+        return { type: "linked", name: senderLabel(match), userId: match.id };
       const inserted = await this.deps.database
         .insert(externalIdentityTable)
         .values({
@@ -1987,7 +1999,7 @@ export class IntegrationService {
       await this.#forgetMisses(integration.kind, user.id);
       return {
         type: "linked",
-        name: match.name,
+        name: senderLabel(match),
         userId: match.id,
         ...(inserted.length === 0 ? { existing: true as const } : {}),
       };
@@ -2079,7 +2091,7 @@ export class IntegrationService {
             identities.push({
               externalUserId: user.id,
               userId: match.id,
-              name: match.name,
+              name: senderLabel(match),
             });
         }
       } else {

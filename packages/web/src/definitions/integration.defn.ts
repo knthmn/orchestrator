@@ -212,7 +212,7 @@ export const ExternalIdentityDto = z.object({
   handle: z.string().nullable(),
   source: ExternalIdentitySource,
   email: z.string().nullable(),
-  user: z.object({ id: z.string(), name: z.string() }),
+  user: z.object({ id: z.string(), name: z.string(), email: z.string() }),
 });
 export type ExternalIdentityDto = z.infer<typeof ExternalIdentityDto>;
 

@@ -135,7 +135,9 @@ describe("desks router", () => {
     expect(
       entries.find((entry) => entry.kind === "desk.message"),
     ).toMatchObject({
-      data: { from: { type: "user", userId: "user-1", name: "Ann" } },
+      data: {
+        from: { type: "user", userId: "user-1", name: "Ann (ann@example.com)" },
+      },
     });
     const answers = entries
       .flatMap((entry) => entry.model ?? [])
