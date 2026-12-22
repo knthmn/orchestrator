@@ -74,7 +74,7 @@ export function ChatStatus({
                 No answer: the subagent’s model pool has no available model.
                 Choose one in{" "}
                 <Link to="/settings/models" className="underline">
-                  Model providers
+                  Models
                 </Link>
                 .
               </Trans>
@@ -83,7 +83,7 @@ export function ChatStatus({
                 No answer: the agent’s model pool has no available model. Choose
                 one in{" "}
                 <Link to="/settings/models" className="underline">
-                  Model providers
+                  Models
                 </Link>
                 , then send the message again.
               </Trans>

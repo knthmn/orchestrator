@@ -136,7 +136,7 @@ beforeEach(() => {
   api.quotas.mockResolvedValue({ quotas: [] });
 });
 
-describe("Model providers page", () => {
+describe("Models page", () => {
   it("refreshes only on request, retains the successful check on failure and retries without showing raw errors", async () => {
     const user = userEvent.setup();
     const checkedAt = hoursAgo(4);

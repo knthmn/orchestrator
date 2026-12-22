@@ -56,7 +56,7 @@ The application can be accessed on <http://localhost:3000/>. Emails are sent to 
 
 ### Configuration and features
 
-Configuration, sign-up, model providers and every feature are documented in [`docs/en`](docs/en/index.md). Agents read the same pages read-only at `/docs`.
+Configuration, sign-up, models and every feature are documented in [`docs/en`](docs/en/index.md). Agents read the same pages read-only at `/docs`.
 
 ## Development
 

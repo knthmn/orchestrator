@@ -46,12 +46,8 @@ test.describe("App frame", () => {
 
     await settings.click();
     await expect(page).toHaveURL(/\/settings\/models$/);
-    await expect(
-      page.getByRole("heading", { name: "Model providers" }),
-    ).toBeVisible();
-    await expect(page).toHaveTitle(
-      "Model providers - Settings | Agent Orchestrator",
-    );
+    await expect(page.getByRole("heading", { name: "Models" })).toBeVisible();
+    await expect(page).toHaveTitle("Models - Settings | Agent Orchestrator");
 
     await openSidebar(page, isMobile);
     await expect(settings).toHaveAttribute("aria-current", "page");
@@ -216,27 +212,27 @@ test.describe("App frame", () => {
       await page.goto("/settings");
       await expect(page).toHaveURL(/\/settings\/models$/);
       await expect(
-        page.getByRole("heading", { level: 1, name: "Model providers" }),
+        page.getByRole("heading", { level: 1, name: "Models" }),
       ).toBeVisible();
       const settingsNav = page.getByRole("navigation", {
         name: "Settings sections",
       });
       const models = settingsNav.getByRole("link", {
-        name: /^Model providers/,
+        name: /^Models/,
       });
-      const secrets = settingsNav.getByRole("link", { name: /^Raw secrets/ });
+      const secrets = settingsNav.getByRole("link", { name: /^Secrets/ });
       await expect(models).toHaveAttribute("aria-current", "page");
       await expect(
         mainNav(page).getByRole("link", { name: "Settings", exact: true }),
       ).toHaveAttribute("aria-current", "page");
       await expect(
-        mainNav(page).getByRole("link", { name: "Model providers" }),
+        mainNav(page).getByRole("link", { name: "Models" }),
       ).toHaveCount(0);
 
       await secrets.click();
       await expect(page).toHaveURL(/\/settings\/secrets$/);
       await expect(
-        page.getByRole("heading", { level: 1, name: "Raw secrets" }),
+        page.getByRole("heading", { level: 1, name: "Secrets" }),
       ).toBeVisible();
       await expect(secrets).toHaveAttribute("aria-current", "page");
       await expect(models).not.toHaveAttribute("aria-current", "page");
@@ -244,7 +240,7 @@ test.describe("App frame", () => {
         mainNav(page).getByRole("link", { name: "Settings", exact: true }),
       ).toHaveAttribute("aria-current", "page");
       await expect(
-        mainNav(page).getByRole("link", { name: "Raw secrets", exact: true }),
+        mainNav(page).getByRole("link", { name: "Secrets", exact: true }),
       ).toHaveCount(0);
 
       await mainNav(page).getByRole("link", { name: "Skills" }).click();
@@ -267,15 +263,15 @@ test.describe("App frame", () => {
         sheet.getByRole("link", { name: "Settings", exact: true }),
       ).toHaveAttribute("aria-current", "page");
       await expect(
-        sheet.getByRole("link", { name: "Model providers", exact: true }),
+        sheet.getByRole("link", { name: "Models", exact: true }),
       ).toHaveCount(0);
       await expect(
-        sheet.getByRole("link", { name: "Raw secrets", exact: true }),
+        sheet.getByRole("link", { name: "Secrets", exact: true }),
       ).toHaveCount(0);
       await sheet.getByRole("link", { name: "Settings", exact: true }).tap();
       await expect(sheet).toBeHidden();
       await expect(
-        page.getByRole("heading", { name: "Model providers", exact: true }),
+        page.getByRole("heading", { name: "Models", exact: true }),
       ).toBeVisible();
     },
   );
@@ -299,20 +295,20 @@ test.describe("App frame", () => {
       const sheet = page.getByRole("dialog", { name: "Settings", exact: true });
       await expect(sheet).toBeVisible();
       await expect(
-        sheet.getByRole("link", { name: /^Model providers/ }),
+        sheet.getByRole("link", { name: /^Models/ }),
       ).toHaveAttribute("aria-current", "page");
-      await sheet.getByRole("link", { name: /^Raw secrets/ }).tap();
+      await sheet.getByRole("link", { name: /^Secrets/ }).tap();
       await expect(sheet).toBeHidden();
       await expect(page).toHaveURL(/\/settings\/secrets$/);
       await expect(
-        page.getByRole("heading", { level: 1, name: "Raw secrets" }),
+        page.getByRole("heading", { level: 1, name: "Secrets" }),
       ).toBeVisible();
       await trigger.tap();
       await expect(
-        sheet.getByRole("link", { name: /^Raw secrets/ }),
+        sheet.getByRole("link", { name: /^Secrets/ }),
       ).toHaveAttribute("aria-current", "page");
       await expect(
-        sheet.getByRole("link", { name: /^Model providers/ }),
+        sheet.getByRole("link", { name: /^Models/ }),
       ).not.toHaveAttribute("aria-current", "page");
       await sheet.getByRole("link", { name: /^Integrations/ }).tap();
       await expect(sheet).toBeHidden();
@@ -364,10 +360,10 @@ test("keeps Settings usable at intermediate widths @desktop", async ({
     .click();
   const sections = page.getByRole("dialog", { name: "Settings", exact: true });
   await expect(sections).toBeVisible();
-  await sections.getByRole("link", { name: /Raw secrets/ }).click();
+  await sections.getByRole("link", { name: /Secrets/ }).click();
   await expect(sections).toBeHidden();
   await expect(
-    page.getByRole("heading", { name: "Raw secrets", exact: true }),
+    page.getByRole("heading", { name: "Secrets", exact: true }),
   ).toBeVisible();
   expect(
     await page.evaluate(

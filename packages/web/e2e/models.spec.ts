@@ -25,12 +25,10 @@ async function signIn(page: Page, slug: string) {
   const otp = await getOtpFromEmail(email);
   await page.locator("input[data-slot='input-otp']").fill(otp);
   await page.getByRole("button", { name: /verify and sign in/i }).click();
-  await expect(
-    page.getByRole("heading", { name: "Model providers" }),
-  ).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Models" })).toBeVisible();
 }
 
-test.describe("Model providers", () => {
+test.describe("Models", () => {
   let endpoint: FakeEndpoint;
 
   test.beforeEach(async () => {
@@ -172,7 +170,7 @@ test.describe("Model providers", () => {
     for (const width of [390, 900]) {
       await page.setViewportSize({ width, height: 900 });
       const heading = page.getByRole("heading", {
-        name: "Model providers",
+        name: "Models",
         exact: true,
       });
       const geometry = await heading.evaluate((element) => {

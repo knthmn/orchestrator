@@ -145,7 +145,7 @@ function SecretsPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title={t`Raw secrets`}
+        title={t`Secrets`}
         count={all.length}
         actions={
           <Button
@@ -164,8 +164,8 @@ function SecretsPage() {
           <ListSearch
             id={searchId}
             value={search.q ?? ""}
-            label={t`Search raw secrets`}
-            placeholder={t`Search raw secrets`}
+            label={t`Search secrets`}
+            placeholder={t`Search secrets`}
             onChange={(q) => {
               void navigate({
                 search: { ...search, q: q || undefined, page: undefined },
@@ -253,7 +253,7 @@ function SecretsPage() {
         ) : (
           <div>
             <DataTable
-              caption={t`Raw secrets`}
+              caption={t`Secrets`}
               rows={ordered.rows.slice((page - 1) * pageSize, page * pageSize)}
               getRowId={(row) => row.id}
               sort={sort}

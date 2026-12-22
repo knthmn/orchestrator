@@ -1,12 +1,12 @@
 ---
-title: Raw secrets
+title: Secrets
 description: "Secrets that agents use in commands: grants to agents, scopes and triggers, values, redaction and its limits. Read before using or declaring a credential."
 order: 7
 ---
 
-# Raw secrets
+# Secrets
 
-Settings > Raw secrets (`/settings/secrets`) stores values granted to agents or triggers, such as a package registry token. Configure GitHub and Notion connections under [Integrations](integrations.md) instead. Raw-secret tools cannot read connection credentials; connections have their own [grants](integrations.md#access).
+Settings > Secrets (`/settings/secrets`) stores values granted to agents or triggers, such as a package registry token. Configure GitHub and Notion connections under [Integrations](integrations.md) instead. Secret tools cannot read connection credentials; connections have their own [grants](integrations.md#access).
 
 ## Secrets and access
 
@@ -38,7 +38,7 @@ Settings > Raw secrets (`/settings/secrets`) stores values granted to agents or 
 
 ## Redaction
 
-- Redaction covers raw secrets and the private secrets of triggers.
+- Redaction covers the secrets in Settings > Secrets and the private secrets of triggers.
 - Tool output replaces each stored value with `[secret KEY]` before it is stored or sent to the model.
 - Replaced or deleted values stay redacted until the server restarts.
 - Redaction matches exact text only. Encoded or changed values pass through, and copies a command writes in the machine stay there.

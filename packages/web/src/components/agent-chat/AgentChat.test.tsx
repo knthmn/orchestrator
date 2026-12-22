@@ -744,9 +744,10 @@ describe("AgentChat", () => {
     expect(alert).toHaveTextContent(
       "the agent’s model pool has no available model",
     );
-    expect(
-      within(alert).getByRole("link", { name: "Model providers" }),
-    ).toHaveAttribute("href", "/settings/models");
+    expect(within(alert).getByRole("link", { name: "Models" })).toHaveAttribute(
+      "href",
+      "/settings/models",
+    );
   });
 
   it("says when a message is not sent because the agent is archived", async () => {

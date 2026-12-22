@@ -43,7 +43,7 @@ A webhook is a [trigger](triggers.md) that outside services call over HTTP.
 - **Missing value:** when a person webhook has a signing choice but no value, for example after its shared secret was deleted, requests get 503. They are not stored, run no handler and wake nobody, so the sender must send them again. Requests stored before that wait until a value is set. Agent webhooks still run.
 - The server only supplies the value. The handler must check the signature; a handler that ignores it accepts every request.
 - A shared signing secret is a normal [secret](secrets.md) bound to the webhook, `webhook-NAME` by default. The binding is exempt from the [secret checks](triggers.md#definition) of each run, so revoking a grant never breaks signature checks. A person webhook's signing secret is granted to no one; an agent webhook's is granted to that agent.
-- The server can generate it, an agent can record it, or you enter it in Settings > Raw secrets.
+- The server can generate it, an agent can record it, or you enter it in Settings > Secrets.
 - Generating, recording or entering a value creates a new secret. It fails if another secret already has the key, unless that secret is already this webhook's signing secret.
 - To use an existing secret instead, choose it by key. For an agent webhook, the secret must be granted to that agent.
 - The handler reads it as `trigger.signingSecret`.

@@ -1,12 +1,12 @@
 ---
-title: Model providers and pools
-description: "Model connections in Settings > Model providers, Anthropic subscriptions through Claude Code, and the named model pools that agents use."
+title: Models and pools
+description: "Model connections in Settings > Models, Anthropic subscriptions through Claude Code, and the named model pools that agents use."
 order: 3
 ---
 
-# Model providers and pools
+# Models and pools
 
-Agents use the connections in Settings > Model providers (`/settings/models`). Each connection has its own name and credentials. One supplier can have several connections, for example for several accounts.
+Agents use the connections in Settings > Models (`/settings/models`). Each connection has its own name and credentials. One supplier can have several connections, for example for several accounts.
 
 | Supplier                   | Authentication                                                          |
 | -------------------------- | ----------------------------------------------------------------------- |
@@ -40,7 +40,7 @@ Both tabs show five rows per page. For longer lists, search connections by name 
 
 ## Refresh models
 
-In Settings > Model providers, open a connection’s actions menu and choose **Refresh models**. Opening Settings or a model picker does not refresh a catalog.
+In Settings > Models, open a connection’s actions menu and choose **Refresh models**. Opening Settings or a model picker does not refresh a catalog.
 
 - **pi catalog:** connections of the same supplier share a public catalog from pi.dev that matches the installed client version. The request does not use connection credentials. Bundled models remain available even when the latest catalog omits them.
 - **Claude Code CLI:** The signed-in CLI determines available models, aliases and reasoning efforts. Refresh downloads the public Anthropic catalog from pi.dev without sending credentials, account details or model IDs. For each resolved ID, valid live metadata takes precedence over bundled prices, inputs and limits. If the request fails or an entry is missing or invalid, refresh tries the bundled entry. If neither works, the model is **Metadata incomplete** and cannot be added to pools. Existing entries keep their last valid definition and route when the CLI still confirms the same model and capabilities.
@@ -84,7 +84,7 @@ Anthropic subscription connections send requests through the Claude Code CLI (`c
 
 ## Plan quota
 
-- **Where:** Settings > Model providers lists the quota windows reported for Claude subscriptions and OpenAI Codex connections, each with a bar and the percent used, and when it resets. If the provider has not returned a reading, the connection does not show a usage percentage.
+- **Where:** Settings > Models lists the quota windows reported for Claude subscriptions and OpenAI Codex connections, each with a bar and the percent used, and when it resets. If the provider has not returned a reading, the connection does not show a usage percentage.
 - **History and forecasts:** **Plan history** opens Monitoring > Plans, which charts the current window with a forecast and the past windows.
 - **Claude extra usage:** when enabled, the row shows the amount spent and limit if available. When disabled, it shows **Off** below the quota bars. The clock shows the age of the quota reading.
 - **Updates:** Claude Code and Codex responses can supply quota readings. Settings requests fresh values every minute while open. The regular ChatGPT connection and other providers do not show plan quota.
