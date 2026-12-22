@@ -23,6 +23,7 @@ const fake = vi.hoisted(() => ({
     },
     scopes: { list: vi.fn() },
     agents: { list: vi.fn() },
+    oauth: { identityApps: vi.fn(), startIdentityLink: vi.fn() },
   },
 }));
 vi.mock("@/lib/orpc", () => ({
@@ -100,6 +101,7 @@ it("keeps the integration list, People draft, focus and new action usable after 
     ],
   });
   fake.client.agents.list.mockResolvedValue({ agents: [] });
+  fake.client.oauth.identityApps.mockResolvedValue({});
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
@@ -114,7 +116,7 @@ it("keeps the integration list, People draft, focus and new action usable after 
   );
   const user = userEvent.setup();
   await user.click(
-    await screen.findByRole("button", { name: "Link a Fake account" }),
+    await screen.findByRole("button", { name: "Link by account ID" }),
   );
   await user.click(screen.getByRole("button", { name: "Enter account ID" }));
   const draft = screen.getByLabelText("Account ID");

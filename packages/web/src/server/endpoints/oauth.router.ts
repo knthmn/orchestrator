@@ -11,6 +11,7 @@ import {
   OAuthDiscoverInput,
   OAuthEndpoints,
   OAuthInboundInput,
+  OAuthIdentityLinkInput,
   OAuthLinkInput,
   OAuthLinkProblem,
 } from "@/definitions/oauth.defn";
@@ -101,6 +102,23 @@ export const oauthRouter = {
         errors,
       ),
     ),
+  identityApps: authenticatedProcedure
+    .output(z.record(z.string(), z.uuid()))
+    .handler(({ context }) => context.cradle.oauth.identityApps()),
+  startIdentityLink: credentialProcedure
+    .errors({ NO_SIGN_IN_APP: { status: 400 } })
+    .input(OAuthIdentityLinkInput)
+    .output(z.object({ url: z.string() }))
+    .handler(async ({ context, input, errors }) =>
+      unwrapOrThrowORPC(
+        await context.cradle.oauth.startIdentityLink(
+          input.kind,
+          { id: context.session.id, userId: context.user.id },
+          sharedEnv.ORIGIN,
+        ),
+        errors,
+      ),
+    ),
   completeLink: credentialProcedure
     .errors({
       LINK_FAILED: {
@@ -109,14 +127,15 @@ export const oauthRouter = {
           reason: z.string(),
           message: z.string(),
           integrationId: z.uuid().nullable(),
+          identityKind: z.string().optional(),
         }),
       },
     })
     .input(OAuthCompleteInput)
-    .output(IntegrationRef)
+    .output(z.union([IntegrationRef, z.object({ identityKind: z.string() })]))
     .handler(async ({ context, input, errors }) =>
       unwrapOrThrowORPC(
-        await context.cradle.oauth.completeLink(
+        await context.cradle.oauth.complete(
           input,
           {
             id: context.session.id,

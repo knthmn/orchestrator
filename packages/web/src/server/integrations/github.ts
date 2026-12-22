@@ -192,6 +192,14 @@ export const githubKind: IntegrationKind = {
   },
   allowedHosts: ["api.github.com"],
   cli: ghCli,
+  emailSource: `${API}
+async function lookup(user, ctx) {
+  if (!/^[1-9][0-9]*$/.test(user.id)) return null;
+  const data = await api(ctx, "GET", "/user/" + user.id);
+  if (data === null || typeof data !== "object") throw new Error("GitHub returned no user.");
+  return typeof data.email === "string" ? data.email : null;
+}
+`,
   objectRef: {
     pattern: /^[a-z0-9_.-]+\/[a-z0-9_.-]+(?:#[1-9][0-9]*)?$/,
     example: "owner/repo#12 or owner/repo",

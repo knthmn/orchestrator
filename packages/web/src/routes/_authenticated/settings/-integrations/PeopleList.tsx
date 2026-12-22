@@ -22,15 +22,19 @@ import {
 } from "@/definitions/integration.defn";
 import { orpc } from "@/lib/orpc";
 
+import type { IdentityLinkResult } from "./identityLinkResult";
 import { IntegrationDisclosure } from "./IntegrationDisclosure";
 
 export function PeopleList({
   integrations,
   identities,
+  identityLink,
 }: {
   integrations: IntegrationDto[];
   identities: ExternalIdentityDto[];
+  identityLink?: IdentityLinkResult | undefined;
 }) {
+  const signInApps = useQuery(orpc.oauth.identityApps.queryOptions());
   const scopeIntegrations = integrations.filter(
     (item) => item.kind !== "oauth",
   );
@@ -57,6 +61,21 @@ export function PeopleList({
               (item) => item.kind === kind,
             )}
             identities={identities.filter((item) => item.kind === kind)}
+            signIn={
+              signInApps.data?.[kind] !== undefined &&
+              (kind === "github" || kind === "gitlab")
+                ? kind
+                : undefined
+            }
+            signInError={
+              signInApps.isError && (kind === "github" || kind === "gitlab")
+                ? {
+                    retry: () => void signInApps.refetch(),
+                    isRetrying: signInApps.isFetching,
+                  }
+                : undefined
+            }
+            linkResult={identityLink?.kind === kind ? identityLink : undefined}
           />
         ))}
       </div>
@@ -64,16 +83,42 @@ export function PeopleList({
   );
 }
 
+function identityLabel(identity: ExternalIdentityDto): string {
+  return (
+    identity.handle ??
+    (identity.source === "email" ? identity.email : null) ??
+    identity.externalUserId
+  );
+}
+
+function IdentitySource({ identity }: { identity: ExternalIdentityDto }) {
+  const name = identity.user.name;
+  switch (identity.source) {
+    case "email":
+      return <Trans>{name}, matched by email</Trans>;
+    case "signin":
+      return <Trans>{name}, signed in</Trans>;
+    default:
+      return <Trans>{name}, linked by ID</Trans>;
+  }
+}
+
 function KindPeople({
   kind,
   kindName,
   integrations,
   identities,
+  signIn,
+  signInError,
+  linkResult: initialLinkResult,
 }: {
   kind: string;
   kindName: string;
   integrations: IntegrationDto[];
   identities: ExternalIdentityDto[];
+  signIn: "github" | "gitlab" | undefined;
+  signInError: { retry: () => void; isRetrying: boolean } | undefined;
+  linkResult: IdentityLinkResult | undefined;
 }) {
   const { t } = useLingui();
   const queryClient = useQueryClient();
@@ -83,6 +128,7 @@ function KindPeople({
   const [handle, setHandle] = useState("");
   const [invalid, setInvalid] = useState<string>();
   const [notice, setNotice] = useState("");
+  const [linkResult, setLinkResult] = useState(initialLinkResult);
   const [removing, setRemoving] = useState<ExternalIdentityDto>();
   const inputId = useId();
   const accountInput = useRef<HTMLInputElement>(null);
@@ -120,16 +166,25 @@ function KindPeople({
       },
     }),
   );
+  const startSignIn = useMutation({
+    ...orpc.oauth.startIdentityLink.mutationOptions({
+      onSuccess: ({ url }) => {
+        window.location.assign(url);
+      },
+    }),
+    retry: false,
+  });
   const remove = useMutation(
     orpc.integrations.removeIdentity.mutationOptions({
       onSuccess: async (_data, { externalUserId: account }) => {
         await refresh();
         setRemoving(undefined);
+        setLinkResult(undefined);
         setNotice(t`Removed the account ${account}.`);
       },
     }),
   );
-  const removingName = removing?.handle ?? removing?.externalUserId ?? "";
+  const removingName = removing === undefined ? "" : identityLabel(removing);
   const removeLabel = (account: string) => t`Remove ${account}`;
   const exists =
     add.isError &&
@@ -162,7 +217,7 @@ function KindPeople({
     });
   };
   return (
-    <div className="space-y-3 text-sm">
+    <div className="min-w-0 space-y-3 text-sm">
       <div className="flex flex-wrap items-baseline justify-between gap-2 border-b pb-2">
         <h3 className="font-medium">{kindName}</h3>
         <span className="text-xs text-muted-foreground">
@@ -188,11 +243,11 @@ function KindPeople({
               className="flex items-center justify-between gap-3 py-3"
             >
               <div className="min-w-0">
-                <p className="break-all">
-                  {identity.handle ?? identity.externalUserId}
+                <p className="truncate" title={identityLabel(identity)}>
+                  {identityLabel(identity)}
                 </p>
                 <p className="text-xs text-muted-foreground">
-                  {identity.user.name}
+                  <IdentitySource identity={identity} />
                 </p>
               </div>
               <Button
@@ -214,7 +269,51 @@ function KindPeople({
           ))}
         </ul>
       )}
-      <IntegrationDisclosure title={t`Link a ${kindName} account`}>
+      {signInError === undefined ? null : (
+        <InlineError
+          message={<Trans>Sign-in options could not load.</Trans>}
+          onRetry={signInError.retry}
+          isRetrying={signInError.isRetrying}
+        />
+      )}
+      {signIn === undefined && linkResult?.error !== undefined ? (
+        <p role="alert" className="text-destructive">
+          {linkResult.error}
+        </p>
+      ) : null}
+      {signIn === undefined ? null : (
+        <div className="space-y-2">
+          <Button
+            variant="outline"
+            size="sm"
+            isPending={startSignIn.isPending}
+            onClick={() => {
+              setLinkResult(undefined);
+              startSignIn.mutate({ kind: signIn });
+            }}
+          >
+            {signIn === "github" ? (
+              <Trans>Link with GitHub</Trans>
+            ) : (
+              <Trans>Link with GitLab</Trans>
+            )}
+          </Button>
+          {linkResult?.error !== undefined ? (
+            <p role="alert" className="text-destructive">
+              {linkResult.error}
+            </p>
+          ) : linkResult !== undefined ? (
+            <p role="status" className="text-muted-foreground">
+              <Trans>Your {kindName} account is linked.</Trans>
+            </p>
+          ) : startSignIn.isError ? (
+            <p role="alert" className="text-destructive">
+              <Trans>The sign-in could not start. Try again.</Trans>
+            </p>
+          ) : null}
+        </div>
+      )}
+      <IntegrationDisclosure title={t`Link by account ID`}>
         <form
           className="space-y-3"
           noValidate

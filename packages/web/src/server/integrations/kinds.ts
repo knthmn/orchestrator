@@ -63,6 +63,7 @@ export type IntegrationKind = {
   commandSource?: string | undefined;
   cli?: IntegrationCli | undefined;
   objectRef?: { pattern: RegExp; example: string };
+  emailSource?: string | undefined;
 };
 
 const NAME = /^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$/;

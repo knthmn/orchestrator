@@ -1080,11 +1080,27 @@ export class TriggerService {
     const routed =
       target === undefined
         ? []
-        : await this.deps.integrations.route(target, outcome.value.events);
+        : await this.deps.integrations.route(target, outcome.value.events, {
+            dryRun,
+          });
     const redactJsonValue = <T>(value: T): T =>
       JSON.parse(this.redact(JSON.stringify(value))) as T;
     const messages: TriggerMessage[] = [];
-    for (const { event, route, agent, human } of routed) {
+    for (const { event, route, agent, human, lookup } of routed) {
+      if (lookup?.type === "linked") {
+        log.push({
+          type: "linked by email",
+          externalUserId: this.redact(event.externalUser.id),
+          name: lookup.name,
+        });
+      }
+      if (route.type !== "unknown sender" && lookup?.type === "failed") {
+        log.push({
+          type: "email lookup failed",
+          externalUserId: this.redact(event.externalUser.id),
+          error: this.redact(lookup.error).slice(0, 500),
+        });
+      }
       if (route.type === "unknown sender") {
         log.push({
           type: "unknown sender",
@@ -1093,6 +1109,12 @@ export class TriggerService {
             ? {}
             : { handle: this.redact(event.externalUser.handle) }),
           objectRef: this.redact(event.objectRef),
+          ...(lookup === undefined || lookup.type === "linked"
+            ? {}
+            : { lookup: lookup.type }),
+          ...(lookup?.type === "failed"
+            ? { error: this.redact(lookup.error).slice(0, 500) }
+            : {}),
         });
         continue;
       }

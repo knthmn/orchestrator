@@ -163,3 +163,15 @@ function testDataDir(): string {
 }
 
 const SETUP_TIMEOUT_MS = 60_000;
+
+export async function completeConnection(
+  cradle: Cradle,
+  ...args: Parameters<Cradle["oauth"]["complete"]>
+) {
+  const result = await cradle.oauth.complete(...args);
+  return result.map((value) => {
+    if (!("integrationId" in value))
+      throw new Error("The sign-in linked a person, not a connection.");
+    return value;
+  });
+}

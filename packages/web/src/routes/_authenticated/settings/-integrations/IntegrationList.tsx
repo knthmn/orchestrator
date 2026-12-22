@@ -18,6 +18,7 @@ import type {
 } from "@/definitions/integration.defn";
 import type { ScopeDto } from "@/definitions/scope.defn";
 
+import type { IdentityLinkResult } from "./identityLinkResult";
 import { inboundStopped } from "./InboundMail";
 import { PeopleList } from "./PeopleList";
 
@@ -32,6 +33,7 @@ export function IntegrationList({
   agentIds,
   scopes,
   identities,
+  identityLink,
   query = "",
   sort = { key: "name", direction: "asc" },
   page,
@@ -43,6 +45,7 @@ export function IntegrationList({
   agentIds?: ReadonlySet<string> | undefined;
   scopes: ScopeDto[];
   identities: ExternalIdentityDto[];
+  identityLink?: IdentityLinkResult | undefined;
   query?: string | undefined;
   sort?: ListSort<SortKey> | undefined;
   page?: number | undefined;
@@ -222,7 +225,11 @@ export function IntegrationList({
         />
       </div>
       <div id="integration-people" className="scroll-mt-6">
-        <PeopleList integrations={matches} identities={identities} />
+        <PeopleList
+          integrations={matches}
+          identities={identities}
+          identityLink={identityLink}
+        />
       </div>
     </div>
   );

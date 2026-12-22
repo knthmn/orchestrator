@@ -716,7 +716,9 @@ export class GmailInboundService {
       const [routed] = await this.deps.integrations.route(
         row.integration,
         [event],
-        { ownersForAnySender: true, ignorePeople: !authenticated },
+        authenticated
+          ? { ownersForAnySender: true, senderIsEmail: true }
+          : { ownersForAnySender: true, ignorePeople: true },
       );
       if (routed?.agent !== undefined && routed.route.type === "agent") {
         const sent = await this.deps.desks.send(routed.agent.id, {

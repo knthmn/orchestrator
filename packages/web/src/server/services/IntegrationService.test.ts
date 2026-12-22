@@ -1,7 +1,7 @@
 import { createHmac, generateKeyPairSync } from "node:crypto";
 
 import { asValue } from "awilix";
-import { asc, eq, isNotNull } from "drizzle-orm";
+import { asc, eq, inArray, isNotNull } from "drizzle-orm";
 import {
   afterAll,
   afterEach,
@@ -16,6 +16,7 @@ import type { Cradle } from "@/server/cradle";
 import { agentTable } from "@/server/database/agent.schema";
 import { userTable } from "@/server/database/auth.schema";
 import {
+  externalIdentityMissTable,
   externalIdentityTable,
   integrationConfigChangeTable,
   integrationObjectTable,
@@ -119,7 +120,9 @@ describe("IntegrationService", () => {
     await database
       .delete(externalIdentityTable)
       .where(isNotNull(externalIdentityTable.kind));
-    await database.delete(userTable).where(eq(userTable.id, user.userId));
+    await database
+      .delete(userTable)
+      .where(inArray(userTable.id, [user.userId, "user-bea"]));
   });
 
   afterAll(async () => {
@@ -1436,6 +1439,8 @@ describe("IntegrationService", () => {
       kind: "fake",
       externalUserId: "u1",
       handle: null,
+      source: "manual",
+      email: null,
       user: { id: user.userId, name: user.name },
     });
     expect((await identify(cradle, "u1"))._unsafeUnwrapErr()).toEqual({
@@ -1558,6 +1563,268 @@ describe("IntegrationService", () => {
       "thread-2",
       "post-1",
     ]);
+  });
+
+  it("links unlisted senders by the email the service returns", async () => {
+    const lookups: string[] = [];
+    const emails: Record<string, string | null | Error> = {
+      u5: "ANN@example.com",
+      u6: "nobody@example.com",
+      u7: null,
+      u8: new Error("down"),
+    };
+    let gate = Promise.resolve();
+    const cradle = newProcess([
+      {
+        ...fakeKind,
+        emailSource: `
+          async function lookup(user, ctx) {
+            const response = await fetch("https://fake.example/users/" + user.id, {
+              headers: { authorization: "Bearer " + ctx.credential },
+            });
+            if (!response.ok) throw new Error("Fake answered " + response.status);
+            return (await response.json()).email;
+          }`,
+      },
+    ]);
+    cradle.integrations.fetch = vi.fn((input: string | URL | Request) => {
+      const url =
+        typeof input === "string"
+          ? input
+          : input instanceof URL
+            ? input.href
+            : input.url;
+      const id = url.split("/").at(-1) ?? "";
+      lookups.push(id);
+      const email = emails[id];
+      return gate.then(() =>
+        email instanceof Error
+          ? new Response("down", { status: 503 })
+          : Response.json({ email: email ?? null }),
+      );
+    });
+    const { lead, root } = await setup(cradle, true);
+    const integration = (
+      await connected(cradle, root.id, {
+        kind: "fake",
+        credentialValue: "org-token",
+      })
+    )._unsafeUnwrap();
+    (
+      await cradle.integrations.setEventAgent(integration.id, lead.id)
+    )._unsafeUnwrap();
+    await identify(cradle, "u1");
+    const { receive, triggerId } = await webhook(cradle);
+    const event = (id: string) => ({
+      externalUser: { id, handle: `h-${id}` },
+      objectRef: "post-1",
+      kind: "comment",
+      text: `from ${id}`,
+    });
+    await receive({
+      secret: "org-token",
+      events: ["u1", "u5", "u5", "u6", "u7", "u8"].map(event),
+    });
+    expect(lookups).toEqual(["u5", "u6", "u7", "u8"]);
+    const humans = (
+      await cradle.database
+        .select()
+        .from(deskMessageTable)
+        .where(eq(deskMessageTable.recipientAgentId, lead.id))
+        .orderBy(asc(deskMessageTable.id))
+    ).flatMap((row) =>
+      row.sender.type === "external"
+        ? [[row.sender.externalUser.id, row.sender.human?.name]]
+        : [],
+    );
+    expect(humans).toEqual([
+      ["u1", user.name],
+      ["u5", user.name],
+      ["u5", user.name],
+    ]);
+    const [run] = await cradle.triggers.runs(triggerId ?? "", 1);
+    expect(run?.log).toContainEqual({
+      type: "linked by email",
+      externalUserId: "u5",
+      name: user.name,
+    });
+    expect(run?.log).toContainEqual({
+      type: "unknown sender",
+      externalUserId: "u6",
+      handle: "h-u6",
+      objectRef: "post-1",
+      lookup: "no match",
+    });
+    expect(run?.log).toContainEqual({
+      type: "unknown sender",
+      externalUserId: "u7",
+      handle: "h-u7",
+      objectRef: "post-1",
+      lookup: "no email",
+    });
+    expect(run?.log).toContainEqual(
+      expect.objectContaining({
+        type: "unknown sender",
+        externalUserId: "u8",
+        lookup: "failed",
+        error: expect.stringContaining("503") as unknown,
+      }),
+    );
+    expect(
+      (await cradle.integrations.identities()).find(
+        (row) => row.externalUserId === "u5",
+      ),
+    ).toMatchObject({
+      handle: "h-u5",
+      source: "email",
+      email: "ann@example.com",
+      user: { id: user.userId },
+    });
+
+    lookups.length = 0;
+    await receive({
+      secret: "org-token",
+      events: ["u5", "u6", "u7", "u8"].map(event),
+    });
+    expect(lookups).toEqual(["u8"]);
+
+    await cradle.database
+      .update(externalIdentityMissTable)
+      .set({ checkedAt: new Date(Date.now() - 25 * 60 * 60_000) })
+      .where(eq(externalIdentityMissTable.integrationId, integration.id));
+    lookups.length = 0;
+    await receive({ secret: "org-token", events: [event("u6")] });
+    expect(lookups).toEqual(["u6"]);
+
+    lookups.length = 0;
+    emails["u9"] = null;
+    const [row] = await cradle.database
+      .select()
+      .from(integrationTable)
+      .where(eq(integrationTable.id, integration.id));
+    let open = () => {};
+    gate = new Promise((resolve) => {
+      open = resolve;
+    });
+    const pending = [1, 2].map(() =>
+      cradle.integrations.route(row ?? integration, [event("u9")]),
+    );
+    await vi.waitFor(() => {
+      expect(lookups).toContain("u9");
+    });
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    open();
+    const burst = await Promise.all(pending);
+    expect(lookups).toEqual(["u9"]);
+    expect(burst.map(([routed]) => routed?.lookup)).toEqual([
+      { type: "no email" },
+      { type: "no email" },
+    ]);
+
+    const held = async (id: string, during: () => Promise<void>) => {
+      lookups.length = 0;
+      emails[id] = "ann@example.com";
+      let release = () => {};
+      gate = new Promise((resolve) => {
+        release = resolve;
+      });
+      const routes = [1, 2].map(() =>
+        cradle.integrations.route(row ?? integration, [event(id)]),
+      );
+      await vi.waitFor(() => {
+        expect(lookups).toContain(id);
+      });
+      await during();
+      release();
+      gate = Promise.resolve();
+      return (await Promise.all(routes)).map(([routed]) => routed);
+    };
+    const shared = await held("u10", () => Promise.resolve());
+    expect(lookups).toEqual(["u10"]);
+    expect(
+      shared.filter((routed) => routed?.lookup?.type === "linked"),
+    ).toHaveLength(1);
+
+    const now = new Date();
+    await cradle.database
+      .insert(userTable)
+      .values({
+        id: "user-bea",
+        name: "Bea",
+        email: "bea@example.com",
+        emailVerified: true,
+        createdAt: now,
+        updatedAt: now,
+      })
+      .onConflictDoNothing();
+    const raced = await held("u11", async () => {
+      (
+        await cradle.integrations.addIdentity("user-bea", {
+          kind: "fake",
+          externalUserId: "u11",
+        })
+      )._unsafeUnwrap();
+    });
+    expect(raced.map((routed) => routed?.lookup)).toEqual([
+      undefined,
+      undefined,
+    ]);
+    expect(raced.map((routed) => routed?.human?.name)).toEqual(["Bea", "Bea"]);
+
+    (
+      await cradle.integrations.setAllowUnknownSenders(integration.id, true)
+    )._unsafeUnwrap();
+    await receive({ secret: "org-token", events: [event("u8")] });
+    const [allowed] = await cradle.triggers.runs(triggerId ?? "", 1);
+    expect(allowed?.log).toContainEqual(
+      expect.objectContaining({
+        type: "email lookup failed",
+        externalUserId: "u8",
+        error: expect.stringContaining("503") as unknown,
+      }),
+    );
+    (
+      await cradle.integrations.setAllowUnknownSenders(integration.id, false)
+    )._unsafeUnwrap();
+
+    await cradle.database.insert(externalIdentityMissTable).values({
+      integrationId: integration.id,
+      externalUserId: "u5",
+      reason: "no match",
+      checkedAt: new Date(),
+    });
+    const second = (
+      await cradle.integrations.create({
+        kind: "fake",
+        credentialValue: "second-token",
+      })
+    )._unsafeUnwrap();
+    await cradle.database.insert(externalIdentityMissTable).values({
+      integrationId: second.id,
+      externalUserId: "u5",
+      reason: "no match",
+      checkedAt: new Date(),
+    });
+    (
+      await cradle.integrations.removeIdentity({
+        kind: "fake",
+        externalUserId: "u5",
+      })
+    )._unsafeUnwrap();
+    expect(
+      await cradle.database
+        .select()
+        .from(externalIdentityMissTable)
+        .where(eq(externalIdentityMissTable.externalUserId, "u5")),
+    ).toEqual([]);
+    lookups.length = 0;
+    await receive({ secret: "org-token", events: [event("u5")] });
+    expect(lookups).toEqual(["u5"]);
+    expect(
+      (await cradle.integrations.identities()).find(
+        (row) => row.externalUserId === "u5",
+      ),
+    ).toMatchObject({ source: "email" });
   });
 
   it("routes events past owners that hold no native grant to the event agent", async () => {

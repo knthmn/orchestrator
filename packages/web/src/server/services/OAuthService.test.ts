@@ -16,6 +16,7 @@ import { agentTable } from "@/server/database/agent.schema";
 import { sessionTable, userTable } from "@/server/database/auth.schema";
 import {
   integrationGrantTable,
+  externalIdentityTable,
   integrationTable,
   oauthAccountTable,
   oauthAppTable,
@@ -30,7 +31,11 @@ import {
   startFakeOAuthProvider,
 } from "@/server/integrations/testFakeOAuthProvider";
 import { runOAuthCommand } from "@/server/services/oauthCommands";
-import { seededAgent, useTestDependencies } from "@/server/testUtils";
+import {
+  seededAgent,
+  useTestDependencies,
+  completeConnection,
+} from "@/server/testUtils";
 
 const origin = "https://app.example.test";
 const ann: FakeAccount = { sub: "ann-1", email: "ann@example.test" };
@@ -130,7 +135,8 @@ describe("OAuthService", () => {
       await cradle.oauth.startLink({ appId }, session(person), origin)
     )._unsafeUnwrap();
     const { code, state } = provider.authorize(started.url, account);
-    const linked = await cradle.oauth.completeLink(
+    const linked = await completeConnection(
+      cradle,
       { code, state },
       session(person),
       origin,
@@ -156,7 +162,7 @@ describe("OAuthService", () => {
       await cradle.oauth.startLink({ integrationId }, session(person), origin)
     )._unsafeUnwrap();
     const { code, state } = provider.authorize(started.url, account);
-    return cradle.oauth.completeLink({ code, state }, session(person), origin);
+    return completeConnection(cradle, { code, state }, session(person), origin);
   }
 
   async function account(integrationId: string) {
@@ -192,7 +198,7 @@ describe("OAuthService", () => {
     );
     const { code, state } = provider.authorize(started.url, ann);
     const { integrationId } = (
-      await cradle.oauth.completeLink({ code, state }, session(first), origin)
+      await completeConnection(cradle, { code, state }, session(first), origin)
     )._unsafeUnwrap();
     const row = await account(integrationId);
     expect(row).toMatchObject({
@@ -214,6 +220,178 @@ describe("OAuthService", () => {
     expect(provider.seenSecrets).toContain("synthetic-client-secret");
   });
 
+  it("links a GitHub account to the signed-in person and refuses one linked to someone else", async () => {
+    const github = (input: string | URL | Request, init?: RequestInit) => {
+      const url = new URL(input instanceof Request ? input.url : input);
+      if (url.href === "https://github.com/login/oauth/access_token")
+        return provider.fetch(`${FAKE_ISSUER}/token`, init);
+      if (url.href === "https://api.github.com/user")
+        return provider
+          .fetch(`${FAKE_ISSUER}/userinfo`, init)
+          .then(async (response) => {
+            const body = (await response.json()) as { id: string };
+            return Response.json({
+              id: Number(body.id),
+              login: `octo-${body.id}`,
+            });
+          });
+      return Promise.resolve(new Response("", { status: 404 }));
+    };
+    cradle.oauth.fetch = github;
+    expect(
+      (
+        await cradle.oauth.startIdentityLink("github", session(first), origin)
+      )._unsafeUnwrapErr(),
+    ).toEqual({ type: "NO_SIGN_IN_APP" });
+    const appId = (
+      await cradle.oauth.createApp({
+        provider: "github",
+        name: "GitHub",
+        clientId: "synthetic-client",
+        clientSecret: "synthetic-client-secret",
+        scopes: "repo",
+        clientAuth: "header",
+        pkce: false,
+        extraParameters: [],
+        identity: "none",
+        identityIdField: "",
+        identityLabelField: "",
+        tokensExpire: true,
+      })
+    )._unsafeUnwrap().appId;
+    expect(await cradle.oauth.identityApps()).toEqual({ github: appId });
+    expect(
+      (
+        await cradle.oauth.startLink({ appId }, session(first), origin)
+      )._unsafeUnwrapErr().type,
+    ).toBe("OAUTH_APP_INVALID");
+    const signIn = async (person: (typeof people)[number], sub: string) => {
+      const { url } = (
+        await cradle.oauth.startIdentityLink("github", session(person), origin)
+      )._unsafeUnwrap();
+      expect(new URL(url).origin).toBe("https://github.com");
+      const { code, state } = provider.authorize(url, {
+        sub,
+        email: `${sub}@example.test`,
+      });
+      return cradle.oauth.complete({ code, state }, session(person), origin);
+    };
+    expect((await signIn(first, "501"))._unsafeUnwrap()).toEqual({
+      identityKind: "github",
+    });
+    expect((await signIn(first, "501"))._unsafeUnwrap()).toEqual({
+      identityKind: "github",
+    });
+    expect((await signIn(second, "501"))._unsafeUnwrapErr()).toEqual({
+      type: "LINK_FAILED",
+      data: {
+        reason: "already_linked",
+        message: `octo-501 is already linked to ${first.name}. Remove it under People to link it to you.`,
+        integrationId: null,
+        identityKind: "github",
+      },
+    });
+    expect(
+      await cradle.database
+        .select()
+        .from(externalIdentityTable)
+        .where(eq(externalIdentityTable.kind, "github")),
+    ).toMatchObject([
+      {
+        externalUserId: "501",
+        userId: first.id,
+        handle: "octo-501",
+        source: "signin",
+      },
+    ]);
+    expect(
+      await cradle.database
+        .select()
+        .from(integrationTable)
+        .where(eq(integrationTable.kind, "oauth")),
+    ).toEqual([]);
+    await cradle.database
+      .delete(externalIdentityTable)
+      .where(eq(externalIdentityTable.kind, "github"));
+  });
+
+  it("links a GitLab account by the ID token's subject", async () => {
+    cradle.oauth.fetch = async (input, init) => {
+      const url = new URL(input instanceof Request ? input.url : input);
+      if (url.href !== "https://gitlab.com/oauth/token")
+        return new Response("", { status: 404 });
+      const response = await provider.fetch(`${FAKE_ISSUER}/token`, init);
+      const body = (await response.json()) as { id_token?: string };
+      const [header, payload] = (body.id_token ?? "").split(".");
+      const claims = JSON.parse(
+        Buffer.from(payload ?? "", "base64url").toString(),
+      ) as Record<string, unknown>;
+      const rewritten = Buffer.from(
+        JSON.stringify({
+          ...claims,
+          iss: "https://gitlab.com",
+          nickname: `user-${String(claims["sub"])}`,
+        }),
+      ).toString("base64url");
+      return Response.json({
+        ...body,
+        id_token: `${header ?? ""}.${rewritten}.`,
+      });
+    };
+    (
+      await cradle.oauth.createApp({
+        provider: "gitlab",
+        name: "GitLab",
+        clientId: "synthetic-client",
+        clientSecret: "synthetic-client-secret",
+        scopes: "",
+        clientAuth: "header",
+        pkce: false,
+        extraParameters: [],
+        identity: "none",
+        identityIdField: "",
+        identityLabelField: "",
+        tokensExpire: true,
+      })
+    )._unsafeUnwrap();
+    const { url } = (
+      await cradle.oauth.startIdentityLink("gitlab", session(first), origin)
+    )._unsafeUnwrap();
+    expect(new URL(url).origin).toBe("https://gitlab.com");
+    expect(new URL(url).searchParams.get("scope")).toBe("openid");
+    const { code, state } = provider.authorize(url, {
+      sub: "7710042",
+      email: "cara@example.test",
+    });
+    expect(
+      (
+        await cradle.oauth.complete({ code, state }, session(first), origin)
+      )._unsafeUnwrap(),
+    ).toEqual({ identityKind: "gitlab" });
+    expect(
+      await cradle.database
+        .select()
+        .from(externalIdentityTable)
+        .where(eq(externalIdentityTable.kind, "gitlab")),
+    ).toMatchObject([
+      {
+        externalUserId: "7710042",
+        userId: first.id,
+        handle: "user-7710042",
+        source: "signin",
+      },
+    ]);
+    expect(
+      await cradle.database
+        .select()
+        .from(integrationTable)
+        .where(eq(integrationTable.kind, "oauth")),
+    ).toEqual([]);
+    await cradle.database
+      .delete(externalIdentityTable)
+      .where(eq(externalIdentityTable.kind, "gitlab"));
+  });
+
   it("rejects replayed, expired and other-session states", async () => {
     const appId = await createApp();
     const start = async () =>
@@ -223,9 +401,10 @@ describe("OAuthService", () => {
     const firstUrl = await start();
     const granted = provider.authorize(firstUrl, ann);
     (
-      await cradle.oauth.completeLink(granted, session(first), origin)
+      await completeConnection(cradle, granted, session(first), origin)
     )._unsafeUnwrap();
-    const replay = await cradle.oauth.completeLink(
+    const replay = await completeConnection(
+      cradle,
       granted,
       session(first),
       origin,
@@ -235,12 +414,12 @@ describe("OAuthService", () => {
     const other = provider.authorize(await start(), bob);
     expect(
       (
-        await cradle.oauth.completeLink(other, session(second), origin)
+        await completeConnection(cradle, other, session(second), origin)
       )._unsafeUnwrapErr().data.reason,
     ).toBe("state");
     expect(
       (
-        await cradle.oauth.completeLink(other, session(first), origin)
+        await completeConnection(cradle, other, session(first), origin)
       )._unsafeUnwrapErr().data.reason,
     ).toBe("state");
 
@@ -251,7 +430,7 @@ describe("OAuthService", () => {
       .where(isNotNull(oauthLinkStateTable.stateHash));
     expect(
       (
-        await cradle.oauth.completeLink(expired, session(first), origin)
+        await completeConnection(cradle, expired, session(first), origin)
       )._unsafeUnwrapErr().data.reason,
     ).toBe("state");
     expect(provider.calls.token).toBe(1);

@@ -371,6 +371,26 @@ export function callConfig<T>(
   );
 }
 
+export function callLookup(
+  source: string,
+  user: unknown,
+  context: Omit<ToolContext, "sender">,
+  options: HandlerOptions,
+): Promise<CallOutcome<{ result: unknown; owned: string[] }>> {
+  return callGuest(
+    source,
+    "lookup",
+    "lookup(user, ctx)",
+    "__toolCall",
+    (vm) => [
+      vm.hostToHandle(user),
+      vm.hostToHandle({ ...context, sender: { name: "" } }),
+    ],
+    options,
+    parseToolResult,
+  );
+}
+
 function parseToolResult(value: unknown): {
   result: unknown;
   owned: string[];

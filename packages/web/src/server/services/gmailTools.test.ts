@@ -29,7 +29,11 @@ import {
   type FakeOAuthProvider,
   startFakeOAuthProvider,
 } from "@/server/integrations/testFakeOAuthProvider";
-import { seededAgent, useTestDependencies } from "@/server/testUtils";
+import {
+  seededAgent,
+  useTestDependencies,
+  completeConnection,
+} from "@/server/testUtils";
 
 import { runGmailTool } from "./gmailTools";
 
@@ -143,7 +147,8 @@ describe("Gmail tools", () => {
     const { code, state } = provider.authorize(started.url, account);
 
     const integrationId = (
-      await cradle.oauth.completeLink(
+      await completeConnection(
+        cradle,
         { code, state },
         { id: person.session, userId: person.id, name: person.name },
         origin,

@@ -393,6 +393,15 @@ export const gitlabKind: IntegrationKind = {
   },
   allowedHosts: ["gitlab.com"],
   cli: glabCli,
+  emailSource: `${API}
+async function lookup(user, ctx) {
+  if (!PROJECT_ID.test(user.id)) return null;
+  const data = await api(ctx, "GET", "/users/" + user.id);
+  if (data === null || typeof data !== "object") throw new Error("GitLab returned no user.");
+  const email = data.public_email;
+  return typeof email === "string" && email !== "" ? email : null;
+}
+`,
   objectRef: {
     pattern: /^[1-9][0-9]*(?:![1-9][0-9]*)?$/,
     example: "123!4 or 123",

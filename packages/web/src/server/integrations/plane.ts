@@ -362,6 +362,16 @@ export const planeKind: IntegrationKind = {
       "Secret key of the Plane workspace webhook, shown when the webhook is created in Workspace settings > Webhooks. Enable work item and work item comment events.",
   },
   allowedHosts: [],
+  emailSource: String.raw`${API}
+async function lookup(user, ctx) {
+  const members = await api(ctx, "GET", "members/");
+  const list = Array.isArray(members) ? members : Array.isArray(members?.results) ? members.results : undefined;
+  if (list === undefined) throw new Error("Plane returned no member list.");
+  const found = list.find((item) => item && (String(item.id) === user.id || String(item.member?.id) === user.id));
+  const email = found && (String(found.member?.id) === user.id ? found.member.email : found.email);
+  return typeof email === "string" && email !== "" ? email : null;
+}
+`,
   hostSetting: { field: "workspace", column: "url" },
   config: {
     fields: [

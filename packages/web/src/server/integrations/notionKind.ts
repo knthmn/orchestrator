@@ -395,6 +395,14 @@ export const notionKind: IntegrationKind = {
   },
   allowedHosts: ["api.notion.com"],
   cli: ntnCli,
+  emailSource: String.raw`${HELPERS}
+async function lookup(user, ctx) {
+  const data = await api(ctx.credential, "GET", "/users/" + notionId(user.id, "user"));
+  if (data === null || typeof data !== "object") throw new Error("Notion returned no user.");
+  const email = data?.type === "person" ? data.person?.email : undefined;
+  return typeof email === "string" && email !== "" ? email : null;
+}
+`,
   objectRef: {
     pattern:
       /^(?:page|discussion|database):[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/,
