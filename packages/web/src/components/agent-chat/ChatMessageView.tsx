@@ -314,7 +314,7 @@ export function ExternalMessage({
       <MessageContent>
         <MessageHeader className="flex-wrap gap-x-1.5 gap-y-0.5 px-0 [overflow-wrap:anywhere]">
           <GlobeIcon aria-hidden className="size-3.5" />
-          <Trans>External · {sender}</Trans>
+          {sender}
           {note === "" ? null : <span className="font-normal">{note}</span>}
         </MessageHeader>
         <Bubble variant="outline">

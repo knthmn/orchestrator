@@ -622,12 +622,12 @@ describe("Gmail inbound", () => {
     expect(rows[2]?.sender).not.toHaveProperty("human");
     expect(rows[3]?.sender).toMatchObject({
       integrationId: id,
-      human: { userId: person.id, name: person.name },
+      human: { userId: person.id, name: "Kent Example (kent@example.test)" },
     });
     const now = new Date();
     await cradle.database.insert(userTable).values({
       id: "inbound-user-bea",
-      name: "Bea Example",
+      name: "  ",
       email: "bea@example.test",
       emailVerified: true,
       createdAt: now,
@@ -652,7 +652,7 @@ describe("Gmail inbound", () => {
     const matched = await desk(lead.id);
     expect(matched[4]?.sender).not.toHaveProperty("human");
     expect(matched[5]?.sender).toMatchObject({
-      human: { userId: "inbound-user-bea", name: "Bea Example" },
+      human: { userId: "inbound-user-bea", name: "bea@example.test" },
     });
     expect(
       await cradle.database

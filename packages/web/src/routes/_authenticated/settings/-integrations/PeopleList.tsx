@@ -92,7 +92,21 @@ function identityLabel(identity: ExternalIdentityDto): string {
 }
 
 function IdentitySource({ identity }: { identity: ExternalIdentityDto }) {
-  const name = identity.user.name;
+  const { email } = identity.user;
+  const name = identity.user.name.trim() || email;
+  if (
+    name.toLowerCase() === email.toLowerCase() &&
+    identityLabel(identity).toLowerCase() === email.toLowerCase()
+  ) {
+    switch (identity.source) {
+      case "email":
+        return <Trans>Matched by email</Trans>;
+      case "signin":
+        return <Trans>Signed in</Trans>;
+      default:
+        return <Trans>Linked by ID</Trans>;
+    }
+  }
   switch (identity.source) {
     case "email":
       return <Trans>{name}, matched by email</Trans>;
@@ -246,7 +260,7 @@ function KindPeople({
                 <p className="truncate" title={identityLabel(identity)}>
                   {identityLabel(identity)}
                 </p>
-                <p className="text-xs text-muted-foreground">
+                <p className="text-xs [overflow-wrap:anywhere] text-muted-foreground">
                   <IdentitySource identity={identity} />
                 </p>
               </div>

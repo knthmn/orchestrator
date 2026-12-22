@@ -767,7 +767,7 @@ describe("IntegrationList", () => {
       handle: "alex",
       source: "manual",
       email: null,
-      user: { id: "user-1", name: "Ann" },
+      user: { id: "user-1", name: "Ann", email: "ann@example.test" },
     };
     fake.client.integrations.setAllowUnknownSenders.mockResolvedValue(
       undefined,

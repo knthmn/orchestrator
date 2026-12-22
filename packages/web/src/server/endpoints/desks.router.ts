@@ -16,6 +16,7 @@ import {
   SubagentRef,
   SubagentUsageDto,
 } from "@/definitions/subagent.defn";
+import { senderLabel } from "@/lib/senderLabel";
 import {
   authenticatedProcedure,
   sessionErrors,
@@ -46,7 +47,7 @@ export const desksRouter = {
     .handler(async ({ context, input, errors }) => {
       const person = {
         userId: context.user.id,
-        name: context.user.name || context.user.email,
+        name: senderLabel(context.user),
       };
       return unwrapOrThrowORPC(
         await context.cradle.desks.send(input.agentId, {

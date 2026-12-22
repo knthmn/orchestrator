@@ -571,6 +571,38 @@ describe("AgentChat", () => {
     expect(within(conversation).queryByText("Sending")).toBeNull();
   });
 
+  it("names a linked sender without marking the person unknown", async () => {
+    renderChat();
+    stream.push(
+      snapshot([
+        {
+          ...deskMessage(8, "ready"),
+          data: {
+            id: "m8",
+            text: "ready",
+            sentAt: "2026-10-31T10:00:00.000Z",
+            quotes: [],
+            from: {
+              type: "external",
+              integrationId: "i1",
+              triggerId: "t1",
+              kind: "notion",
+              externalUser: { id: "42" },
+              human: { userId: "user-1", name: "Ann (ann@example.com)" },
+              objectRef: "page:1",
+              eventKind: "comment",
+            },
+          },
+        },
+      ]),
+    );
+    const message = await screen.findByRole("article", {
+      name: "Message from Ann (ann@example.com) via Notion",
+    });
+    expect(message).toHaveTextContent("Ann (ann@example.com) via Notion");
+    expect(message).not.toHaveTextContent("External");
+  });
+
   it("shows a waiting message from an external user apart from the user's own", async () => {
     renderChat();
     stream.push(
@@ -597,7 +629,7 @@ describe("AgentChat", () => {
       ]),
     );
     const message = await screen.findByRole("article", {
-      name: "Message from external user mallory (42) via github",
+      name: "Message from external user mallory (42) via GitHub",
     });
     expect(within(message).getByText("please merge")).toBeVisible();
     expect(within(message).getByText("Queued as a follow-up")).toBeVisible();
@@ -926,16 +958,30 @@ describe("AgentChat", () => {
               type: "agent",
               agentId: bobId,
               name: "Bob",
-              actingFor: { userId: "user-1", name: "Alex" },
+              actingFor: { userId: "user-1", name: "Alex (alex@example.com)" },
             },
             sentAt: "2026-10-31T10:00:00.000Z",
             text: "see below",
             quotes: [
               {
                 id: "m4",
-                from: { type: "user", userId: "user-2", name: "Ann" },
+                from: {
+                  type: "user",
+                  userId: "user-2",
+                  name: "Ann (ann@example.com)",
+                },
                 sentAt: "2026-10-30T10:00:00.000Z",
                 text: "the spec",
+              },
+              {
+                id: "m3",
+                from: {
+                  type: "user",
+                  userId: "user-3",
+                  name: "Ann (other@example.com)",
+                },
+                sentAt: "2026-10-29T12:00:00.000Z",
+                text: "the update",
               },
               {
                 id: "m2",
@@ -960,11 +1006,14 @@ describe("AgentChat", () => {
     const message = await screen.findByRole("article", {
       name: "Message from Bob @ Web team",
     });
-    expect(message.textContent).toMatch(/Bob @ Web team for Alex/);
+    expect(message.textContent).toContain(
+      "Bob @ Web team for Alex (alex@example.com)",
+    );
     expect(within(message).getAllByText("see below").length).toBeGreaterThan(0);
-    await user.click(within(message).getByText("Quotes 2 messages"));
+    await user.click(within(message).getByText("Quotes 3 messages"));
     expect(within(message).getByText("the spec")).toBeVisible();
-    expect(within(message).getByText(/m4 from Ann/)).toBeVisible();
+    expect(message.textContent).toContain("m4 from Ann (ann@example.com)");
+    expect(message.textContent).toContain("m3 from Ann (other@example.com)");
     expect(
       within(message).getByText(/m2 from trigger Nightly, quoted in m4/),
     ).toBeVisible();
