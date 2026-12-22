@@ -300,6 +300,30 @@ describe("runHandler", () => {
     });
   });
 
+  it.each([
+    ["https://api.example.com/new", "Bearer token"],
+    ["https://api.example.com:8443/new", null],
+  ])("redirected to %s, sends authorization %s", async (location, sent) => {
+    const seen: (string | null)[] = [];
+    const fetch = vi.fn((input: string | URL | Request, init?: RequestInit) => {
+      const url = input instanceof Request ? input.url : input.toString();
+      seen.push(new Headers(init?.headers).get("authorization"));
+      return Promise.resolve(
+        url.endsWith("/old")
+          ? new Response(null, { status: 307, headers: { location } })
+          : new Response("moved"),
+      );
+    });
+    const outcome = await runHandler(
+      `async function handle() { await fetch("https://api.example.com/old", { headers: { authorization: "Bearer token" } }); return {}; }`,
+      event,
+      trigger,
+      { allowedHosts: ["api.example.com"], fetch },
+    );
+    expect(outcome).toMatchObject({ type: "ok" });
+    expect(seen).toEqual(["Bearer token", sent]);
+  });
+
   it("reserves the smaller response budget only for best-effort requests", async () => {
     const fetch = fakeFetch(() => new Response(new Uint8Array(256 * 1024 + 1)));
     const run = (bestEffort: boolean) =>
