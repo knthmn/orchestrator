@@ -17,7 +17,7 @@ Settings > Raw secrets (`/settings/secrets`) stores values granted to agents or 
 - **Access** lists the grants of a secret. A grant names one agent, one scope or one person [trigger](triggers.md) with a handler:
   - An agent grant follows the agent when it moves to another scope.
   - A scope grant covers the scope's current agents and the agents that join it later. An agent that leaves the scope loses that grant.
-  - A trigger grant gives that trigger's handler the value and no agent access. Only people grant to triggers; administrators cannot. Deleting the trigger removes its grants.
+  - A trigger grant gives that trigger's handler the value and no agent access. Only people grant to triggers; administrators cannot. Deleting the trigger removes its grants. A trigger can also hold [private secrets](triggers.md#private-secrets), which are not listed here.
   - Archived agents use no secrets.
 - Only people and [administrators](administration.md) grant and revoke access. Using a secret never allows an agent to grant it to others, and a message or trust policy cannot create a grant.
 - Each grant records its issuing agent or person and time. A secret's **History** lists every grant, revocation and removal.
@@ -38,6 +38,7 @@ Settings > Raw secrets (`/settings/secrets`) stores values granted to agents or 
 
 ## Redaction
 
+- Redaction covers raw secrets and the private secrets of triggers.
 - Tool output replaces each stored value with `[secret KEY]` before it is stored or sent to the model.
 - Replaced or deleted values stay redacted until the server restarts.
 - Redaction matches exact text only. Encoded or changed values pass through, and copies a command writes in the machine stay there.
