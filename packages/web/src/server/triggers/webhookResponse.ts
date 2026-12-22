@@ -43,6 +43,8 @@ export async function webhookResponse({
       return plain(404, "Not found");
     case "WEBHOOK_PAUSED":
       return plain(503, "Paused");
+    case "SIGNING_KEY_MISSING":
+      return plain(503, "Unavailable");
     case "BODY_TOO_LARGE":
       return plain(413, "Payload too large");
     case "RATE_LIMITED":

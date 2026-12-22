@@ -1,3 +1,5 @@
+import * as z from "zod";
+
 import { GrantHistoryDto } from "@/definitions/grant.defn";
 import {
   SecretCreateInput,
@@ -13,6 +15,17 @@ import {
 import { credentialProcedure, personActor } from "@/server/endpoints/procedure";
 import { unwrapOrThrowORPC } from "@/server/resultUtils";
 
+export const handlerSecretsErrors = {
+  SECRET_NAME_CONFLICT: {
+    status: 409,
+    data: z.object({ key: z.string(), trigger: z.string() }),
+  },
+  TOO_MANY_SECRETS: {
+    status: 409,
+    data: z.object({ trigger: z.string() }),
+  },
+};
+
 const secretErrors = {
   GRANT_FORBIDDEN: { status: 403 },
   SECRET_NOT_FOUND: { status: 404 },
@@ -21,6 +34,7 @@ const secretErrors = {
   NOT_DECLARER: { status: 403 },
   RECIPIENT_NOT_FOUND: { status: 404 },
   INVALID_VALUE: { status: 400 },
+  ...handlerSecretsErrors,
 };
 
 export const secretsRouter = {

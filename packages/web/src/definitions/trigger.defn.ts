@@ -3,7 +3,7 @@ import * as z from "zod";
 import { AgentId } from "@/definitions/agent.defn";
 import { AGENT_MESSAGE_MAX_LENGTH } from "@/definitions/agentSession.defn";
 import { ExternalEvent } from "@/definitions/integration.defn";
-import { SecretKey } from "@/definitions/secret.defn";
+import { SecretKey, SecretValue } from "@/definitions/secret.defn";
 
 export const TRIGGER_NAME_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 export const TRIGGER_NAME_MAX_LENGTH = 40;
@@ -50,8 +50,39 @@ export const SigningSecretChoice = z.discriminatedUnion("type", [
     value: z.string().min(1).max(8192),
   }),
   z.object({ type: z.literal("existing"), key: z.string().min(1) }),
+  z.object({ type: z.literal("private"), value: SecretValue.optional() }),
 ]);
 export type SigningSecretChoice = z.infer<typeof SigningSecretChoice>;
+
+export const WebhookSigning = z.enum(["private", "shared", "none"]);
+export type WebhookSigning = z.infer<typeof WebhookSigning>;
+
+export const WebhookSigningState = z.enum(["set", "missing", "unsigned"]);
+export type WebhookSigningState = z.infer<typeof WebhookSigningState>;
+
+export const PrivateSecretPurpose = z.enum(["handler", "signing"]);
+export type PrivateSecretPurpose = z.infer<typeof PrivateSecretPurpose>;
+
+export const PrivateSecretDto = z.object({
+  purpose: PrivateSecretPurpose,
+  name: z.string(),
+  setAt: z.date(),
+});
+export type PrivateSecretDto = z.infer<typeof PrivateSecretDto>;
+
+export const PrivateSecretChanges = z.object({
+  set: z
+    .array(z.object({ name: SecretKey, value: SecretValue }))
+    .max(TRIGGER_SECRETS_MAX)
+    .refine(
+      (secrets) =>
+        new Set(secrets.map((secret) => secret.name)).size === secrets.length,
+      "Names must be unique",
+    )
+    .default([]),
+  remove: z.array(SecretKey).max(TRIGGER_SECRETS_MAX).default([]),
+});
+export type PrivateSecretChanges = z.infer<typeof PrivateSecretChanges>;
 
 export const WebhookSettings = z.object({
   purpose: z.string().trim().max(WEBHOOK_PURPOSE_MAX_LENGTH),
@@ -69,7 +100,9 @@ export const WebhookDto = z.object({
   url: z.string(),
   purpose: z.string(),
   signingSecretKey: z.string().nullable(),
-  signingSecretSet: z.boolean(),
+  signing: WebhookSigning,
+  signingState: WebhookSigningState,
+  signingSecretDeleted: z.boolean(),
   maxBodyBytes: z.number(),
   maxRequestsPerHour: z.number(),
   requestCount: z.number(),
@@ -201,6 +234,7 @@ export const TriggerDto = z.object({
   allowedHosts: z.array(z.string()),
   secretKeys: z.array(z.string()),
   unusableKeys: z.array(z.string()),
+  privateSecrets: z.array(PrivateSecretDto),
   state: z.unknown(),
   paused: z.boolean(),
   failing: z.boolean(),
@@ -230,6 +264,7 @@ const TriggerFields = z.object({
   handler: z.string().max(TRIGGER_HANDLER_MAX_LENGTH).nullable(),
   allowedHosts: z.array(TriggerHost).max(TRIGGER_HOSTS_MAX),
   secretKeys: z.array(SecretKey).max(TRIGGER_SECRETS_MAX),
+  privateSecrets: PrivateSecretChanges.optional(),
 });
 
 export const TriggerCreateInput = TriggerFields;

@@ -184,6 +184,7 @@ function TriggerDetails({ trigger }: { trigger: TriggerDto }) {
         <WebhookPanel
           triggerId={trigger.id}
           webhook={trigger.webhook}
+          ownedByPerson={trigger.owner === null}
           onTest={(requestId) => {
             if (!test.isPending)
               test.mutate({ triggerId: trigger.id, handler, requestId });

@@ -25,6 +25,11 @@ import {
   SECRET_VALUE_MIN_LENGTH,
   type SecretDto,
 } from "@/definitions/secret.defn";
+import {
+  type PrivateSecretDto,
+  type PrivateSecretPurpose,
+  TRIGGER_SECRETS_MAX,
+} from "@/definitions/trigger.defn";
 import type { Cradle } from "@/server/cradle";
 import { agentTable } from "@/server/database/agent.schema";
 import type { Transaction } from "@/server/database/database";
@@ -33,6 +38,7 @@ import {
   secretGrantTable,
   secretTable,
   secretTriggerTable,
+  triggerSecretTable,
 } from "@/server/database/secret.schema";
 import { triggerTable } from "@/server/database/trigger.schema";
 import { webhookTable } from "@/server/database/webhook.schema";
@@ -56,6 +62,10 @@ export type SecretPrincipal =
   | { kind: "scope"; id: string }
   | { kind: "trigger"; id: string };
 
+export type HandlerSecretsProblem =
+  | { type: "SECRET_NAME_CONFLICT"; data: { key: string; trigger: string } }
+  | { type: "TOO_MANY_SECRETS"; data: { trigger: string } };
+
 export type SecretError =
   | { type: "GRANT_FORBIDDEN" }
   | { type: "SECRET_NOT_FOUND" }
@@ -63,7 +73,8 @@ export type SecretError =
   | { type: "KEY_TAKEN" }
   | { type: "NOT_DECLARER" }
   | { type: "RECIPIENT_NOT_FOUND" }
-  | { type: "INVALID_VALUE" };
+  | { type: "INVALID_VALUE" }
+  | HandlerSecretsProblem;
 
 export type SecretResolveError =
   | { type: "SECRET_NOT_FOUND"; data: { key: string } }
@@ -82,6 +93,13 @@ export class SecretKeyError extends Error {
       options,
     );
     this.name = "SecretKeyError";
+  }
+}
+
+export class HandlerSecretsError extends Error {
+  constructor(readonly problem: HandlerSecretsProblem) {
+    super("The secrets of the trigger conflict");
+    this.name = "HandlerSecretsError";
   }
 }
 
@@ -290,9 +308,13 @@ export class SecretService {
     recipients: GrantRecipient[],
     actor: ScopeActor,
   ): Promise<Result<SecretDto, SecretError>> {
-    const result = await this.deps.database.transaction(async (tx) => {
+    const granting = this.deps.database.transaction(async (tx) => {
       if (!(await mayGrant(tx, actor)))
         return err({ type: "GRANT_FORBIDDEN" } as const);
+      const triggerIds = recipients
+        .filter((recipient) => recipient.kind === "trigger")
+        .map((recipient) => recipient.id);
+      await lockTriggers(tx, triggerIds);
       const [secret] = await tx
         .select()
         .from(secretTable)
@@ -324,6 +346,7 @@ export class SecretService {
           .onConflictDoNothing()
           .returning({ id: secretGrantTable.id });
         if (inserted.length === 0) continue;
+        if (ref.kind === "trigger") await this.checkHandlerSecrets(tx, ref);
         await logGrant(tx, {
           resourceKind: "secret",
           resourceId: secretId,
@@ -335,7 +358,101 @@ export class SecretService {
       }
       return ok(undefined);
     });
-    return result.isErr() ? err(result.error) : this.get(secretId);
+    try {
+      const result = await granting;
+      return result.isErr() ? err(result.error) : await this.get(secretId);
+    } catch (error) {
+      if (error instanceof HandlerSecretsError) return err(error.problem);
+      throw error;
+    }
+  }
+
+  async checkHandlerSecrets(
+    tx: Transaction,
+    trigger: { id: string; name: string },
+  ): Promise<void> {
+    const granted = await tx
+      .select({ key: secretTable.key })
+      .from(secretGrantTable)
+      .innerJoin(secretTable, eq(secretTable.id, secretGrantTable.secretId))
+      .where(eq(secretGrantTable.triggerId, trigger.id));
+    const own = await tx
+      .select({ name: triggerSecretTable.name })
+      .from(triggerSecretTable)
+      .where(
+        and(
+          eq(triggerSecretTable.triggerId, trigger.id),
+          eq(triggerSecretTable.purpose, "handler"),
+        ),
+      );
+    const keys = new Set(granted.map((row) => row.key));
+    const conflict = own.find((row) => keys.has(row.name));
+    if (conflict !== undefined) {
+      throw new HandlerSecretsError({
+        type: "SECRET_NAME_CONFLICT",
+        data: { key: conflict.name, trigger: trigger.name },
+      });
+    }
+    if (granted.length + own.length > TRIGGER_SECRETS_MAX) {
+      throw new HandlerSecretsError({
+        type: "TOO_MANY_SECRETS",
+        data: { trigger: trigger.name },
+      });
+    }
+  }
+
+  async writePrivateSecrets(
+    tx: Transaction,
+    input: {
+      triggerId: string;
+      purpose: PrivateSecretPurpose;
+      set: { name: string; value: string }[];
+      remove: string[];
+      setBy: ScopeActor;
+    },
+  ): Promise<void> {
+    const matching = (names: string[]) =>
+      and(
+        eq(triggerSecretTable.triggerId, input.triggerId),
+        eq(triggerSecretTable.purpose, input.purpose),
+        inArray(triggerSecretTable.name, names),
+      );
+    const replaced = [...input.remove, ...input.set.map(({ name }) => name)];
+    await tx.delete(triggerSecretTable).where(matching(replaced));
+    for (const { name, value } of input.set) {
+      const id = randomUUID();
+      this.redactor.add(name, value);
+      await tx.insert(triggerSecretTable).values({
+        id,
+        triggerId: input.triggerId,
+        purpose: input.purpose,
+        name,
+        value: this.deps.secretCipher.encrypt(value, id),
+        setBy: input.setBy,
+        setAt: new Date(),
+      });
+    }
+  }
+
+  async privateSecrets(
+    triggerIds: string[],
+  ): Promise<Map<string, PrivateSecretDto[]>> {
+    const secrets = new Map<string, PrivateSecretDto[]>();
+    if (triggerIds.length === 0) return secrets;
+    const rows = await this.deps.database
+      .select({
+        triggerId: triggerSecretTable.triggerId,
+        purpose: triggerSecretTable.purpose,
+        name: triggerSecretTable.name,
+        setAt: triggerSecretTable.setAt,
+      })
+      .from(triggerSecretTable)
+      .where(inArray(triggerSecretTable.triggerId, triggerIds))
+      .orderBy(asc(triggerSecretTable.purpose), asc(triggerSecretTable.name));
+    for (const { triggerId, ...secret } of rows) {
+      secrets.set(triggerId, [...(secrets.get(triggerId) ?? []), secret]);
+    }
+    return secrets;
   }
 
   async revoke(
@@ -346,13 +463,6 @@ export class SecretService {
     const result = await this.deps.database.transaction(async (tx) => {
       if (!(await mayGrant(tx, actor)))
         return err({ type: "GRANT_FORBIDDEN" } as const);
-      const [secret] = await tx
-        .select()
-        .from(secretTable)
-        .where(eq(secretTable.id, secretId))
-        .for("update");
-      if (secret === undefined)
-        return err({ type: "SECRET_NOT_FOUND" } as const);
       const match =
         "grantId" in target
           ? eq(secretGrantTable.id, target.grantId)
@@ -362,6 +472,23 @@ export class SecretService {
               ? eq(secretGrantTable.triggerId, target.id)
               : eq(secretGrantTable.scopeId, target.id);
       const where = and(eq(secretGrantTable.secretId, secretId), match);
+      const granted = await tx
+        .select({ triggerId: secretGrantTable.triggerId })
+        .from(secretGrantTable)
+        .where(where);
+      await lockTriggers(
+        tx,
+        "kind" in target && target.kind === "trigger"
+          ? [target.id]
+          : granted.flatMap((grant) => grant.triggerId ?? []),
+      );
+      const [secret] = await tx
+        .select()
+        .from(secretTable)
+        .where(eq(secretTable.id, secretId))
+        .for("update");
+      if (secret === undefined)
+        return err({ type: "SECRET_NOT_FOUND" } as const);
       const [peek] = await tx
         .select({
           agentId: secretGrantTable.agentId,
@@ -597,25 +724,29 @@ export class SecretService {
     return grants;
   }
 
-  async resolveForTrigger(triggerId: string): Promise<{
-    secrets: Record<string, string>;
-    signingSecret: string | undefined;
-    leftOut: string[];
-  }> {
+  async resolveForTrigger(triggerId: string): Promise<
+    | {
+        secrets: Record<string, string>;
+        signingSecret: string | undefined;
+        signingMissing: boolean;
+        leftOut: string[];
+      }
+    | undefined
+  > {
     return this.deps.database.transaction(
       async (tx) => {
         const [trigger] = await tx
           .select({
             ownerAgentId: triggerTable.ownerAgentId,
             signingKey: webhookTable.signingSecretKey,
+            signingPrivate: webhookTable.signingPrivate,
           })
           .from(triggerTable)
           .leftJoin(webhookTable, eq(webhookTable.triggerId, triggerTable.id))
           .where(
             and(eq(triggerTable.id, triggerId), isNull(triggerTable.deletedAt)),
           );
-        if (!trigger)
-          return { secrets: {}, signingSecret: undefined, leftOut: [] };
+        if (!trigger) return undefined;
         const columns = {
           id: secretTable.id,
           key: secretTable.key,
@@ -649,7 +780,7 @@ export class SecretService {
         let signingSecret: string | undefined;
         for (const row of [...bound, ...granted]) {
           if (values.has(row.key) || leftOut.includes(row.key)) continue;
-          const signing = row.key === trigger.signingKey;
+          const signing = row.key === trigger.signingKey && bound.includes(row);
           const allowed =
             granted.some((grant) => grant.id === row.id) ||
             (principal.kind === "agent" &&
@@ -664,9 +795,26 @@ export class SecretService {
           if (signing) signingSecret = value;
           if (allowed) values.set(row.key, value);
         }
+        const own =
+          principal.kind === "trigger"
+            ? await tx
+                .select()
+                .from(triggerSecretTable)
+                .where(eq(triggerSecretTable.triggerId, triggerId))
+            : [];
+        for (const row of own) {
+          const value = this.deps.secretCipher.decrypt(row.value, row.id);
+          this.redactor.add(row.name, value);
+          if (row.purpose === "signing") signingSecret = value;
+          else values.set(row.name, value);
+        }
         return {
           secrets: Object.fromEntries(values),
           signingSecret,
+          signingMissing:
+            principal.kind === "trigger" &&
+            signingSecret === undefined &&
+            (trigger.signingPrivate === true || trigger.signingKey !== null),
           leftOut: [...new Set(leftOut)].sort(),
         };
       },
@@ -675,7 +823,7 @@ export class SecretService {
   }
 
   async loadRedactions(): Promise<void> {
-    const rows = await this.deps.database
+    const shared = await this.deps.database
       .select({
         id: secretTable.id,
         key: secretTable.key,
@@ -684,7 +832,15 @@ export class SecretService {
       })
       .from(secretTable)
       .where(isNotNull(secretTable.value));
-    for (const row of rows) {
+    const own = await this.deps.database
+      .select({
+        id: triggerSecretTable.id,
+        key: triggerSecretTable.name,
+        value: triggerSecretTable.value,
+        valueSetAt: triggerSecretTable.setAt,
+      })
+      .from(triggerSecretTable);
+    for (const row of [...shared, ...own]) {
       const setAt = row.valueSetAt?.getTime() ?? 0;
       if (row.value === null || this.#loaded.get(row.id) === setAt) continue;
       let value: string;
@@ -868,6 +1024,16 @@ function recipientColumn(ref: GrantRecipientRef) {
     case "trigger":
       return { triggerId: ref.id };
   }
+}
+
+async function lockTriggers(tx: Transaction, ids: string[]): Promise<void> {
+  if (ids.length === 0) return;
+  await tx
+    .select({ id: triggerTable.id })
+    .from(triggerTable)
+    .where(inArray(triggerTable.id, ids))
+    .orderBy(asc(triggerTable.id))
+    .for("update");
 }
 
 async function isPersonTrigger(

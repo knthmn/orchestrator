@@ -1,5 +1,8 @@
+import { sql } from "drizzle-orm";
 import {
   bigint,
+  boolean,
+  check,
   customType,
   index,
   integer,
@@ -16,18 +19,28 @@ const bytea = customType<{ data: Buffer; driverData: Buffer }>({
   dataType: () => "bytea",
 });
 
-export const webhookTable = snakeCase.table("webhook", {
-  triggerId: uuid()
-    .primaryKey()
-    .references(() => triggerTable.id, { onDelete: "cascade" }),
-  token: text().notNull().unique(),
-  purpose: text().notNull(),
-  signingSecretKey: text(),
-  maxBodyBytes: integer().notNull(),
-  maxRequestsPerHour: integer().notNull(),
-  requestCount: bigint({ mode: "number" }).notNull(),
-  lastRequestAt: timestamp(),
-});
+export const webhookTable = snakeCase.table(
+  "webhook",
+  {
+    triggerId: uuid()
+      .primaryKey()
+      .references(() => triggerTable.id, { onDelete: "cascade" }),
+    token: text().notNull().unique(),
+    purpose: text().notNull(),
+    signingSecretKey: text(),
+    signingPrivate: boolean().notNull().default(false),
+    maxBodyBytes: integer().notNull(),
+    maxRequestsPerHour: integer().notNull(),
+    requestCount: bigint({ mode: "number" }).notNull(),
+    lastRequestAt: timestamp(),
+  },
+  (table) => [
+    check(
+      "webhook_signing_check",
+      sql`not (${table.signingPrivate} and ${table.signingSecretKey} is not null)`,
+    ),
+  ],
+);
 
 export const webhookRequestTable = snakeCase.table(
   "webhook_request",

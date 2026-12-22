@@ -22,6 +22,7 @@ import {
   credentialProcedure,
   personActor,
 } from "@/server/endpoints/procedure";
+import { handlerSecretsErrors } from "@/server/endpoints/secrets.router";
 import { unwrapOrThrowORPC } from "@/server/resultUtils";
 import {
   type Trigger,
@@ -60,6 +61,10 @@ const triggerErrors = {
   TOO_MANY_WEBHOOKS: { status: 409 },
   INVALID_SECRET_VALUE: { status: 400 },
   REQUEST_NOT_FOUND: { status: 404 },
+  TYPE_FIXED: { status: 409 },
+  PRIVATE_SECRETS_NOT_ALLOWED: { status: 400 },
+  SIGNING_CHOICE_REQUIRED: { status: 400 },
+  ...handlerSecretsErrors,
 };
 
 const dto = (cradle: Cradle, trigger: Trigger) =>

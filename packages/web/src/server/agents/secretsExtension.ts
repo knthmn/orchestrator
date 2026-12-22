@@ -471,5 +471,13 @@ function secretFailure(error: SecretError): ToolExecutionResult {
       return failure("No agent or scope matches.");
     case "INVALID_VALUE":
       return failure("The value is not valid.");
+    case "SECRET_NAME_CONFLICT":
+      return failure(
+        `The trigger ${error.data.trigger} already has a private secret named ${error.data.key}.`,
+      );
+    case "TOO_MANY_SECRETS":
+      return failure(
+        `The trigger ${error.data.trigger} already has the most secrets it can hold.`,
+      );
   }
 }

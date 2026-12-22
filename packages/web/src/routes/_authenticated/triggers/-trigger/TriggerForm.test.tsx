@@ -366,6 +366,7 @@ describe("TriggerForm", () => {
       id: "webhook-id",
       owner: null,
       unusableKeys: [],
+      privateSecrets: [],
       name: "publish",
       kind: "webhook" as const,
       schedule: null,
@@ -373,7 +374,9 @@ describe("TriggerForm", () => {
         url: "https://example.test/hook",
         purpose: "Publish",
         signingSecretKey: "signing",
-        signingSecretSet: true,
+        signing: "shared" as const,
+        signingState: "set" as const,
+        signingSecretDeleted: false,
         maxBodyBytes: 1024,
         maxRequestsPerHour: 60,
         requestCount: 0,
@@ -423,12 +426,13 @@ describe("TriggerForm", () => {
     );
   });
 
-  it("warns that a fixed message revokes the trigger's secrets", async () => {
+  it("keeps the type of an existing trigger and its secrets when saving", async () => {
     const user = userEvent.setup();
     const trigger = {
       id: "schedule-id",
       owner: null,
       unusableKeys: [],
+      privateSecrets: [],
       name: "nightly",
       kind: "schedule" as const,
       schedule: { type: "cron" as const, cron: "0 9 * * *", timeZone: "UTC" },
@@ -465,14 +469,17 @@ describe("TriggerForm", () => {
         onSaved={() => {}}
       />,
     );
-    const field = await screen.findByLabelText("What it sends");
-    expect(screen.queryByText(/saving revokes/)).toBeNull();
-    await chooseOption(user, field, "A fixed message");
-    expect(
-      screen.getByText(
-        "A fixed message reads no secrets, so saving revokes this trigger's access to token.",
-      ),
-    ).toBeVisible();
+    fake.client.triggers.update.mockResolvedValue(trigger);
+    await user.type(await screen.findByLabelText("Allowed hosts"), "a.test");
+    expect(screen.queryByLabelText("What it sends")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Save trigger" }));
+    await waitFor(() => {
+      expect(fake.client.triggers.update).toHaveBeenCalled();
+    });
+    const saved: unknown = fake.client.triggers.update.mock.calls[0]?.[0];
+    expect(saved).toMatchObject({ message: null, handler: "return {}" });
+    expect(saved).not.toHaveProperty("secretKeys");
+    expect(saved).not.toHaveProperty("privateSecrets");
   });
 
   it("does not offer an unsaved purpose when editing a schedule", async () => {
@@ -483,6 +490,7 @@ describe("TriggerForm", () => {
           id: "schedule-id",
           owner: null,
           unusableKeys: [],
+          privateSecrets: [],
           name: "daily-ci",
           kind: "schedule",
           schedule: { type: "cron", cron: "0 9 * * 1-5", timeZone: "UTC" },
