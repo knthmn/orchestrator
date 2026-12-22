@@ -32,7 +32,6 @@ type MountEntry = [
 
 export function createGondolinDriver(paths: MachinePaths): MachineDriver {
   configureGondolinState(paths);
-  const qemuPath = writeQemuWrapper(paths.bin);
   let sdk: Promise<Gondolin> | undefined;
   const loadSdk = () => (sdk ??= import("@earendil-works/gondolin"));
 
@@ -47,13 +46,10 @@ export function createGondolinDriver(paths: MachinePaths): MachineDriver {
       const options = {
         sandbox: {
           imagePath: source.imageDir,
-          qemuPath:
-            settings.workDisk === undefined
-              ? qemuPath
-              : writeQemuWrapper(
-                  settings.workDisk.binDir,
-                  settings.workDisk.path,
-                ),
+          qemuPath: writeQemuWrapper(
+            settings.workDisk.binDir,
+            settings.workDisk.path,
+          ),
           mitmCertDir: paths.gondolin.certs,
           ...(settings.accel === undefined ? {} : { accel: settings.accel }),
         },
@@ -148,20 +144,14 @@ function wrapVm(vm: Vm): MachineVm {
   };
 }
 
-export function qemuWrapperScript(qemu: string, workDisk?: string): string {
-  const disk =
-    workDisk === undefined
-      ? []
-      : [
-          `my $drive = 'file=${perlQuoted(workDisk.replaceAll(",", ",,"))},format=raw,if=none,id=work,cache=writeback,discard=unmap';`,
-          'my $device = (grep { /^microvm(?:,|$)/ } @ARGV) ? "virtio-blk-device" : "virtio-blk-pci";',
-          `push @ARGV, "-drive", $drive, "-device", "$device,drive=work,serial=${WORK_DISK_SERIAL}";`,
-        ];
+export function qemuWrapperScript(qemu: string, workDisk: string): string {
   return [
     "#!/usr/bin/perl",
     "use POSIX ();",
     "POSIX::setsid();",
-    ...disk,
+    `my $drive = 'file=${perlQuoted(workDisk.replaceAll(",", ",,"))},format=raw,if=none,id=work,cache=writeback,discard=unmap';`,
+    'my $device = (grep { /^microvm(?:,|$)/ } @ARGV) ? "virtio-blk-device" : "virtio-blk-pci";',
+    `push @ARGV, "-drive", $drive, "-device", "$device,drive=work,serial=${WORK_DISK_SERIAL}";`,
     `exec { "${qemu}" } "${qemu}", @ARGV or die "${qemu}: $!\n";`,
     "",
   ].join("\n");
@@ -171,7 +161,7 @@ function perlQuoted(text: string): string {
   return text.replaceAll("\\", "\\\\").replaceAll("'", "\\'");
 }
 
-function writeQemuWrapper(binDir: string, workDisk?: string): string {
+function writeQemuWrapper(binDir: string, workDisk: string): string {
   const qemu =
     machineArch() === "arm64" ? "qemu-system-aarch64" : "qemu-system-x86_64";
   const path = join(binDir, qemu);

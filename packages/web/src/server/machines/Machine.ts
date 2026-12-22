@@ -36,12 +36,7 @@ import {
   SAMPLE_COMMAND,
 } from "./machineStats.ts";
 import type { MachinePaths, OwnerPaths } from "./paths.ts";
-import {
-  AGENT_WORK_PATH,
-  isOverlayMount,
-  type SharedMount,
-  type Workspace,
-} from "./Runner.ts";
+import { AGENT_WORK_PATH, isOverlayMount, type SharedMount } from "./Runner.ts";
 import {
   type MachineSettings,
   readMachineSettings,
@@ -91,7 +86,6 @@ export type MachineDeps = {
   daemonFile: string;
   settings?: () => ReturnType<typeof readMachineSettings>;
   sharedMounts?: () => ReadonlyMap<string, SharedMount>;
-  workspace?: () => Promise<Workspace>;
   beforeBoot?: () => void;
   httpHooks?: () => HttpHooks;
   closeTimeoutMs?: number;
@@ -476,13 +470,10 @@ export class Machine {
       );
     }
     this.#checkSocketPaths();
-    const workspace = (await this.deps.workspace?.()) ?? "host";
     this.deps.beforeBoot?.();
-    const workDisk =
-      workspace === "disk"
-        ? this.#prepareWorkDisk(sizeInBytes(settings.value.workDiskSize))
-        : undefined;
-    if (workDisk === undefined) mkdirSync(ownerPaths.work, { recursive: true });
+    const workDisk = this.#prepareWorkDisk(
+      sizeInBytes(settings.value.workDiskSize),
+    );
     const source = await this.#bootSource();
     const shared: ReadonlyMap<string, SharedMount> =
       this.deps.sharedMounts?.() ?? new Map();
@@ -495,17 +486,8 @@ export class Machine {
       cpus: settings.value.cpus,
       diskSize: settings.value.diskSize,
       accel: accelerator.available ? accelerator.accel : undefined,
-      ...(workDisk === undefined
-        ? {}
-        : {
-            workDisk: { path: workDisk.path, binDir: ownerPaths.workDiskBin },
-          }),
-      mounts: guestMounts(
-        settings.value,
-        workDisk === undefined ? ownerPaths : undefined,
-        owner,
-        shared,
-      ),
+      workDisk: { path: workDisk.path, binDir: ownerPaths.bin },
+      mounts: guestMounts(settings.value, owner, shared),
       services: settings.value.services,
       ...(this.deps.httpHooks === undefined
         ? {}
@@ -513,7 +495,7 @@ export class Machine {
     });
     try {
       await this.#prepare(vm, source);
-      if (workDisk !== undefined) await this.#mountWorkDisk(vm, workDisk);
+      await this.#mountWorkDisk(vm, workDisk);
       const ssh = await vm.enableSsh();
       this.deps.logger.info(
         { owner, source: source.kind, durationMs: Date.now() - started },
@@ -665,14 +647,10 @@ export function workDiskScript(format: boolean): string {
 
 function guestMounts(
   settings: MachineSettings,
-  ownerPaths: Pick<OwnerPaths, "work"> | undefined,
   owner: string,
   shared: ReadonlyMap<string, SharedMount>,
 ): MachineMounts {
   return {
-    ...(ownerPaths === undefined
-      ? {}
-      : { [AGENT_WORK_PATH]: { hostPath: ownerPaths.work, readOnly: false } }),
     ...Object.fromEntries(
       [...shared].map(([guestPath, mount]): [string, MachineMount] => {
         if (isOverlayMount(mount)) {

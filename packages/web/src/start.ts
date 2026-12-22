@@ -22,7 +22,6 @@ import {
   CredentialUnreadableError,
 } from "@/server/models/CredentialCipher";
 import { PostgresCredentialStore } from "@/server/models/PostgresCredentialStore";
-import { agentWorkspace } from "@/server/services/agentWorkspace";
 import { EmailAdapter } from "@/server/services/EmailAdapter";
 import { serviceRegistrations } from "@/server/services/registrations";
 import { SecretKeyError } from "@/server/services/SecretService";
@@ -40,20 +39,13 @@ function getContainerFromEnv() {
     process.env["NODE_ENV"] === "development" ? pinoPretty() : undefined,
   );
 
-  const database = getDatabase({ logger }, env.DATABASE_URL);
-
   container.register({
     ...serviceRegistrations,
     logger: asValue(logger),
-    database: asValue(database),
+    database: asValue(getDatabase({ logger }, env.DATABASE_URL)),
     dataDir: asValue(resolve(env.DATA_DIR)),
-    newAgentWorkspace: asValue(env.WORK_DISK_FOR_NEW_AGENTS ? "disk" : "host"),
     claudeCommand: asValue(env.CLAUDE_PATH ?? "claude"),
-    runner: asValue(
-      getSharedRunner(logger, env.DATA_DIR, (owner) =>
-        agentWorkspace(database, owner),
-      ),
-    ),
+    runner: asValue(getSharedRunner(logger, env.DATA_DIR)),
     email: asFunction(
       () =>
         new EmailAdapter({

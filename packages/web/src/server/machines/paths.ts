@@ -8,7 +8,6 @@ export type MachinePaths = {
   images: string;
   currentImageFile: string;
   owners: string;
-  bin: string;
   lockFile: string;
   gondolin: {
     images: string;
@@ -23,10 +22,9 @@ export type MachinePaths = {
 export type OwnerPaths = {
   rootDisk: string;
   orphanedRootDisk: string;
-  work: string;
   workDisk: string;
   newWorkDisk: string;
-  workDiskBin: string;
+  bin: string;
 };
 
 const OWNER_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
@@ -43,7 +41,6 @@ export function machinePaths(dataDir: string): MachinePaths {
     images: join(root, "images"),
     currentImageFile: join(root, "images", "current"),
     owners: join(root, "owners"),
-    bin: join(root, "bin"),
     lockFile: join(root, "server.pid"),
     gondolin: {
       images: join(gondolin, "images"),
@@ -68,9 +65,8 @@ export function ownerPaths(paths: MachinePaths, owner: string): OwnerPaths {
   return {
     rootDisk: join(dir, "root.qcow2"),
     orphanedRootDisk: join(dir, "root.qcow2.orphaned"),
-    work: join(dir, "work"),
     workDisk: join(dir, "work.img"),
     newWorkDisk: join(dir, "work.img.new"),
-    workDiskBin: join(dir, "bin"),
+    bin: join(dir, "bin"),
   };
 }

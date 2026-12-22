@@ -2,7 +2,7 @@ import type { Logger } from "pino";
 
 import type { AgentExtensions } from "@/server/agents/agentExtensions";
 import type { IntegrationKind } from "@/server/integrations/kinds";
-import type { Runner, Workspace } from "@/server/machines/Runner";
+import type { Runner } from "@/server/machines/Runner";
 import type { CredentialCipher } from "@/server/models/CredentialCipher";
 import type { PostgresCredentialStore } from "@/server/models/PostgresCredentialStore";
 import type { AgentService } from "@/server/services/AgentService";
@@ -51,7 +51,6 @@ export type Cradle = {
   auth: Auth;
   modelCredentials: PostgresCredentialStore;
   dataDir: string;
-  newAgentWorkspace: Workspace;
   claudeCommand: string;
   modelCatalog: ModelCatalogService;
   modelProviders: ModelProvidersService;

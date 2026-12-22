@@ -22,15 +22,6 @@ describe("getServerEnv", () => {
     vi.unstubAllEnvs();
   });
 
-  it.each([
-    [undefined, false],
-    ["false", false],
-    ["true", true],
-  ])("reads WORK_DISK_FOR_NEW_AGENTS=%s as %s", (value, expected) => {
-    stub({ WORK_DISK_FOR_NEW_AGENTS: value });
-    expect(getServerEnv().WORK_DISK_FOR_NEW_AGENTS).toBe(expected);
-  });
-
   it("reads DATA_DIR", () => {
     for (const [name, value] of Object.entries(required)) {
       vi.stubEnv(name, value);

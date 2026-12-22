@@ -1,6 +1,13 @@
 // @vitest-environment node
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -73,8 +80,6 @@ describe("GondolinRunner", () => {
       daemonFile: join(dataDir, "daemon"),
       daemonCommand: () => [localDaemon()],
       leftovers,
-      workspace: (owner) =>
-        Promise.resolve(owner === "disk-agent" ? "disk" : "host"),
       settings: () =>
         ok({
           memory: "2G",
@@ -94,7 +99,7 @@ describe("GondolinRunner", () => {
     await rm(dataDir, { recursive: true, force: true });
   });
 
-  it("gives each owner its own machine and work folder", async () => {
+  it("gives each owner its own machine and work disk", async () => {
     const first = runner.env("agent-1", dataDir);
     const again = runner.env("agent-1", dataDir);
     const second = runner.env("agent-2", dataDir);
@@ -106,9 +111,9 @@ describe("GondolinRunner", () => {
 
     expect(first.id).toBe("machine:agent-1");
     expect(second.id).toBe("machine:agent-2");
-    expect(driver.boots.map((boot) => boot.settings.mounts["/work"])).toEqual([
-      { hostPath: join(paths.owners, "agent-1", "work"), readOnly: false },
-      { hostPath: join(paths.owners, "agent-2", "work"), readOnly: false },
+    expect(driver.boots.map((boot) => boot.settings.workDisk.path)).toEqual([
+      ownerPaths(paths, "agent-1").newWorkDisk,
+      ownerPaths(paths, "agent-2").newWorkDisk,
     ]);
   });
 
@@ -136,44 +141,22 @@ describe("GondolinRunner", () => {
     const files = ownerPaths(paths, "agent-1");
     await run(runner.env("agent-1", dataDir), "true");
     await runner.stop("agent-1");
-    await writeFile(join(files.work, "kept"), "x");
+    await writeFile(files.workDisk, "kept");
     await writeFile(files.orphanedRootDisk, "old");
     expect(existsSync(files.rootDisk)).toBe(true);
 
     expect(await runner.reset("agent-1", { deleteWork: false })).toBe("reset");
     expect(existsSync(files.rootDisk)).toBe(false);
     expect(existsSync(files.orphanedRootDisk)).toBe(false);
-    expect(existsSync(join(files.work, "kept"))).toBe(true);
+    expect((await readFile(files.workDisk, "utf8")).startsWith("kept")).toBe(
+      true,
+    );
 
     await run(runner.env("agent-1", dataDir), "true");
     expect(driver.boots.at(-1)?.source.kind).toBe("image");
+    expect(driver.boots.at(-1)?.settings.workDisk.path).toBe(files.workDisk);
 
     expect(await runner.reset("agent-1", { deleteWork: true })).toBe("reset");
-    expect(existsSync(files.work)).toBe(false);
-    expect(existsSync(files.rootDisk)).toBe(false);
-  });
-
-  it("keeps a work disk on a root reset and deletes it with /work", async () => {
-    const files = ownerPaths(paths, "disk-agent");
-    await run(runner.env("disk-agent", dataDir), "true");
-    expect(driver.boots[0]?.settings.workDisk?.path).toBe(files.newWorkDisk);
-    expect(driver.boots[0]?.settings.mounts).not.toHaveProperty("/work");
-    await runner.stop("disk-agent");
-    expect(existsSync(files.workDisk)).toBe(true);
-    expect(existsSync(files.work)).toBe(false);
-
-    expect(await runner.reset("disk-agent", { deleteWork: false })).toBe(
-      "reset",
-    );
-    expect(existsSync(files.rootDisk)).toBe(false);
-    expect(existsSync(files.workDisk)).toBe(true);
-
-    await run(runner.env("disk-agent", dataDir), "true");
-    expect(driver.boots[1]?.settings.workDisk?.path).toBe(files.workDisk);
-
-    expect(await runner.reset("disk-agent", { deleteWork: true })).toBe(
-      "reset",
-    );
     expect(existsSync(files.workDisk)).toBe(false);
     expect(existsSync(files.rootDisk)).toBe(false);
   });
@@ -185,7 +168,7 @@ describe("GondolinRunner", () => {
 
     expect(await runner.reset("agent-1", { deleteWork: true })).toBe("busy");
     await running;
-    expect(existsSync(ownerPaths(paths, "agent-1").work)).toBe(true);
+    expect(existsSync(ownerPaths(paths, "agent-1").workDisk)).toBe(true);
   });
 
   it("refuses calls and a second reset while a reset saves the machine", async () => {
