@@ -26,6 +26,7 @@ import { Button } from "@/components/ui/button";
 import { MultiSelect } from "@/components/ui/searchable-select";
 import { orpc } from "@/lib/orpc";
 
+import { CustomWebhooks } from "../-integrations/CustomWebhooks";
 import { IntegrationDialog } from "../-integrations/IntegrationDialog";
 import {
   integrationSortKeys,
@@ -207,6 +208,7 @@ function IntegrationsPage() {
         ) : initialReadFailed ? null : (
           <SkeletonRows variant="prose" label={t`Loading connections…`} />
         )}
+        <CustomWebhooks />
       </div>
 
       {creating ? <IntegrationDialog {...dialogProps} /> : null}

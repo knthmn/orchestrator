@@ -2176,7 +2176,7 @@ export class TriggerService {
       .from(triggerTargetTable)
       .innerJoin(agentTable, eq(agentTable.id, triggerTargetTable.agentId))
       .where(inArray(triggerTargetTable.triggerId, ids))
-      .orderBy(asc(agentTable.name));
+      .orderBy(asc(agentTable.name), asc(agentTable.id));
     const grants = await this.deps.secrets.triggerGrants(ids);
     const privateSecrets = await this.deps.secrets.privateSecrets(ids);
     const ownerIds = unique(
