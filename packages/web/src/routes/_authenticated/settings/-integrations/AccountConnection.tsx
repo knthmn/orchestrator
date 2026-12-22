@@ -187,7 +187,7 @@ export function AccountConnectionFacts({
           }
         >
           <Link
-            to="/settings/oauth-apps"
+            to="/settings/integrations/oauth-apps"
             className="underline underline-offset-2"
           >
             {account.appName}

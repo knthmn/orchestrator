@@ -20,14 +20,6 @@ import { orpc } from "@/lib/orpc";
 
 import { useStartLink } from "./AccountConnection";
 
-export function inboundStopped(account: OAuthAccountDto): boolean {
-  return (
-    account.inbound !== null &&
-    account.reconnectRequiredAt === null &&
-    account.inbound.error !== null
-  );
-}
-
 function linkClass() {
   return "text-foreground underline underline-offset-2";
 }
@@ -91,7 +83,7 @@ export function InboundMail({
       </Trans>
     );
   const appLink = (
-    <Link to="/settings/oauth-apps" className={linkClass()}>
+    <Link to="/settings/integrations/oauth-apps" className={linkClass()}>
       {appName}
     </Link>
   );

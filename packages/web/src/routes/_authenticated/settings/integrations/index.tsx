@@ -26,12 +26,12 @@ import { Button } from "@/components/ui/button";
 import { MultiSelect } from "@/components/ui/searchable-select";
 import { orpc } from "@/lib/orpc";
 
-import { takeIdentityLinkResult } from "../-integrations/identityLinkResult";
 import { IntegrationDialog } from "../-integrations/IntegrationDialog";
 import {
   integrationSortKeys,
   IntegrationList,
 } from "../-integrations/IntegrationList";
+import { IntegrationTabs } from "../-integrations/IntegrationTabs";
 
 export const Route = createFileRoute("/_authenticated/settings/integrations/")({
   component: IntegrationsPage,
@@ -43,12 +43,10 @@ export const Route = createFileRoute("/_authenticated/settings/integrations/")({
 
 function IntegrationsPage() {
   const search = Route.useSearch();
-  const [identityLink] = useState(takeIdentityLinkResult);
   const navigate = Route.useNavigate();
   const integrations = useQuery(orpc.integrations.list.queryOptions());
   const scopes = useQuery(orpc.scopes.list.queryOptions());
   const agents = useQuery(orpc.agents.list.queryOptions());
-  const identities = useQuery(orpc.integrations.identities.queryOptions());
   const kinds = useQuery(orpc.integrations.kinds.queryOptions());
   const { t, i18n } = useLingui();
   const [creating, setCreating] = useState(false);
@@ -86,7 +84,7 @@ function IntegrationsPage() {
       granted: "",
     },
   })(new Set());
-  const queries = [integrations, scopes, agents, identities, kinds];
+  const queries = [integrations, scopes, agents, kinds];
   const initialReadFailed = queries.some(
     (query) => query.isError && query.data === undefined,
   );
@@ -97,7 +95,7 @@ function IntegrationsPage() {
   const dialogProps = {
     kinds: kinds.data?.kinds ?? [],
     onSaved: (name: string) => {
-      setNotice(t`Saved the ${name} integration.`);
+      setNotice(t`Saved the ${name} connection.`);
     },
     onClose: close,
   };
@@ -106,7 +104,6 @@ function IntegrationsPage() {
     <>
       <PageHeader
         title={<Trans>Integrations</Trans>}
-        count={integrations.data?.integrations.length}
         actions={
           <Button
             disabled={kinds.data === undefined || kinds.data.kinds.length === 0}
@@ -116,33 +113,28 @@ function IntegrationsPage() {
             }}
           >
             <PlusIcon aria-hidden />
-            <Trans>New integration</Trans>
+            <Trans>New connection</Trans>
           </Button>
         }
       />
-      <div className="mt-6 space-y-4">
+      <div className="mt-6">
+        <IntegrationTabs />
+      </div>
+      <div className="mt-4 space-y-4">
         <p role="status" className="sr-only">
           {notice}
         </p>
         <ListToolbar>
           <ListSearch
             value={search.q ?? ""}
-            label={t`Search integrations`}
-            placeholder={t`Search integrations`}
+            label={t`Search connections`}
+            placeholder={t`Search connections`}
             onChange={(q) =>
               void navigate({
                 search: { ...search, q: q || undefined, page: undefined },
               })
             }
           />
-          {(integrations.data?.integrations.length ?? 0) > 0 ? (
-            <a
-              href="#integration-people"
-              className="inline-flex min-h-8 items-center rounded-sm px-2 text-sm underline underline-offset-4 focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-11"
-            >
-              <Trans>People</Trans>
-            </a>
-          ) : null}
           <MultiSelect
             label={t`Granted to`}
             options={options}
@@ -171,9 +163,9 @@ function IntegrationsPage() {
           <ReadError
             message={
               initialReadFailed ? (
-                <Trans>Integrations could not be loaded.</Trans>
+                <Trans>Connections could not be loaded.</Trans>
               ) : (
-                <Trans>Integrations could not be refreshed.</Trans>
+                <Trans>Connections could not be refreshed.</Trans>
               )
             }
             isRetrying={queries.some((query) => query.isFetching)}
@@ -185,15 +177,12 @@ function IntegrationsPage() {
         {integrations.data !== undefined &&
         scopes.data !== undefined &&
         agents.data !== undefined &&
-        identities.data !== undefined &&
         kinds.data !== undefined ? (
           <IntegrationList
             integrations={integrations.data.integrations}
             scopeIds={scopeIds}
             agentIds={agentIds}
             scopes={scopes.data.scopes}
-            identities={identities.data.identities}
-            identityLink={identityLink}
             query={search.q}
             sort={readListSort(search)}
             page={search.page}
@@ -214,7 +203,7 @@ function IntegrationsPage() {
             }
           />
         ) : initialReadFailed ? null : (
-          <SkeletonRows variant="prose" label={t`Loading integrations…`} />
+          <SkeletonRows variant="prose" label={t`Loading connections…`} />
         )}
       </div>
 

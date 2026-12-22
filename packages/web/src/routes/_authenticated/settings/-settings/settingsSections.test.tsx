@@ -31,9 +31,9 @@ beforeEach(() => {
   fake.client.secrets.list
     .mockReset()
     .mockResolvedValue({ secrets: [{ valueSetAt: null }] });
-  fake.client.integrations.list
-    .mockReset()
-    .mockResolvedValue({ integrations: [{ credential: null }] });
+  fake.client.integrations.list.mockReset().mockResolvedValue({
+    integrations: [{ account: null, credential: { valueSet: false } }],
+  });
 });
 
 function show() {
@@ -58,7 +58,7 @@ it("exposes missing values from the settings section navigation", async () => {
     "/settings/tags",
   );
   expect(
-    within(screen.getByRole("link", { name: /Raw secrets/ })).getByText(
+    within(screen.getByRole("link", { name: /Secrets/ })).getByText(
       "1 needs value",
     ),
   ).toBeVisible();
@@ -69,6 +69,36 @@ it("exposes missing values from the settings section navigation", async () => {
   ).toBeVisible();
 });
 
+it("lists the sections in order", async () => {
+  show();
+  const navigation = await screen.findByRole("navigation", {
+    name: "Settings sections",
+  });
+  expect(
+    within(navigation)
+      .getAllByRole("link")
+      .map((link) => link.getAttribute("href")),
+  ).toEqual([
+    "/settings/models",
+    "/settings/integrations",
+    "/settings/secrets",
+    "/settings/people",
+    "/settings/administration",
+    "/settings/tags",
+  ]);
+});
+
+it("warns when an account needs to be reconnected", async () => {
+  fake.client.integrations.list.mockResolvedValue({
+    integrations: [
+      { kind: "oauth", account: { reconnectRequiredAt: new Date() } },
+    ],
+  });
+  show();
+  expect(await screen.findByText("1 needs reconnect")).toBeVisible();
+  expect(screen.queryByText(/needs credential/)).not.toBeInTheDocument();
+});
+
 it("warns for an unavailable default pool and keeps normal sections quiet", async () => {
   fake.client.modelPools.list.mockResolvedValue({
     pools: [{ isDefault: true, available: false }],
@@ -77,7 +107,7 @@ it("warns for an unavailable default pool and keeps normal sections quiet", asyn
     secrets: [{ valueSetAt: new Date() }],
   });
   fake.client.integrations.list.mockResolvedValue({
-    integrations: [{ credential: { valueSet: true } }],
+    integrations: [{ account: null, credential: { valueSet: true } }],
   });
   show();
   expect(await screen.findByText("Default pool unavailable")).toBeVisible();
@@ -107,9 +137,7 @@ it("opens the mobile section list from a menu button", async () => {
   expect(
     within(sheet).getByRole("navigation", { name: "Settings sections" }),
   ).toBeVisible();
-  expect(
-    within(sheet).getByRole("link", { name: /Raw secrets/ }),
-  ).toBeVisible();
+  expect(within(sheet).getByRole("link", { name: /Secrets/ })).toBeVisible();
   expect(within(sheet).getByRole("link", { name: "Tags" })).toHaveAttribute(
     "href",
     "/settings/tags",

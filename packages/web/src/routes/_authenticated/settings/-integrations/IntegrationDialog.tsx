@@ -194,7 +194,7 @@ export function IntegrationDialog({
   const error = noKind
     ? t`Choose a service.`
     : staleConfig
-      ? t`The integration changed while you were editing. Close and reopen it to load the latest settings.`
+      ? t`The connection changed while you were editing. Close and reopen it to load the latest settings.`
       : configProblem !== undefined
         ? problemField === undefined
           ? configProblem.message
@@ -203,15 +203,15 @@ export function IntegrationDialog({
             : t`Check entry ${entryNumber} of ${fieldLabel}.`
         : linking && apps.isSuccess && selectedApp === undefined
           ? provider === "google"
-            ? t`Add a Google app in Settings > OAuth apps first.`
-            : t`Add an OAuth app in Settings > OAuth apps first.`
+            ? t`Add a Google app in Settings > Integrations > OAuth apps first.`
+            : t`Add an OAuth app in Settings > Integrations > OAuth apps first.`
           : link.isError && !nameTaken
             ? isDefinedError(link.error) &&
               link.error.code === "OAUTH_APP_NOT_FOUND"
               ? t`The OAuth app was deleted. Choose another.`
               : t`Sign-in could not start. Try again.`
             : save.isError && !nameTaken
-              ? t`The integration could not be saved. Try again.`
+              ? t`The connection could not be saved. Try again.`
               : undefined;
   const signing =
     kind?.signingSecretDescription ?? integration?.signingSecretDescription;
@@ -454,9 +454,7 @@ export function IntegrationDialog({
       <DialogContent showCloseButton={false}>
         <DialogHeader>
           <DialogTitle>
-            {integration === undefined
-              ? t`New integration`
-              : t`Edit connection`}
+            {integration === undefined ? t`New connection` : t`Edit connection`}
           </DialogTitle>
         </DialogHeader>
         <DialogBody>
@@ -515,7 +513,7 @@ export function IntegrationDialog({
             {linking ? (
               <Trans>Continue to sign in</Trans>
             ) : integration === undefined ? (
-              <Trans>Create integration</Trans>
+              <Trans>Create connection</Trans>
             ) : (
               <Trans>Save</Trans>
             )}

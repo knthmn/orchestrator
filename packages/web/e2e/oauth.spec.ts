@@ -9,9 +9,9 @@ test("registers an OAuth app and returns from a cancelled sign-in without linkin
   page,
 }) => {
   const app = `Fake Provider ${uniqueSuffix()}`;
-  await signIn(page, "oauth", "settings/oauth-apps");
+  await signIn(page, "oauth", "settings/integrations/oauth-apps");
   await expect(
-    page.getByRole("heading", { name: "OAuth apps", level: 1 }),
+    page.getByRole("heading", { name: "Integrations", level: 1 }),
   ).toBeVisible();
   await page.getByRole("button", { name: "New OAuth app" }).click();
   await page.getByRole("menuitem", { name: "Custom OAuth provider" }).click();
@@ -53,7 +53,7 @@ test("registers an OAuth app and returns from a cancelled sign-in without linkin
     await route.fulfill({ status: 302, headers: { location: back.href } });
   });
   await page.goto("/settings/integrations");
-  await page.getByRole("button", { name: "New integration" }).click();
+  await page.getByRole("button", { name: "New connection" }).click();
   await dialog.getByLabel("Service", { exact: true }).click();
   await page
     .getByRole("option", { name: "Custom OAuth account", exact: true })
@@ -80,10 +80,10 @@ test("registers an OAuth app and returns from a cancelled sign-in without linkin
   );
   await page.getByRole("link", { name: "Back to integrations" }).click();
   await expect(
-    page.getByRole("table", { name: "Integrations" }).getByText(app),
+    page.getByRole("table", { name: "Connections" }).getByText(app),
   ).toHaveCount(0);
 
-  await page.goto("/settings/oauth-apps");
+  await page.goto("/settings/integrations/oauth-apps");
   await page.getByRole("button", { name: `Actions for ${app}` }).click();
   await page.getByRole("menuitem", { name: "Delete" }).click();
   await expect(page.getByRole("alertdialog")).toContainText(
@@ -97,7 +97,7 @@ test("registers an OAuth app and returns from a cancelled sign-in without linkin
 test("sets up a Google app with permissions from the Google scope catalog", async ({
   page,
 }) => {
-  await signIn(page, "google", "settings/oauth-apps");
+  await signIn(page, "google", "settings/integrations/oauth-apps");
   await page.getByRole("button", { name: "New OAuth app" }).click();
   await page.getByRole("menuitem", { name: "Google" }).click();
   const dialog = page.getByRole("dialog", { name: "New Google app" });

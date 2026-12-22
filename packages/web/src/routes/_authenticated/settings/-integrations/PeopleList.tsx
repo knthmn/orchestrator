@@ -10,7 +10,6 @@ import {
   InlineError,
   SkeletonRows,
 } from "@/components/page/ListStates";
-import { Section } from "@/components/page/Section";
 import { Button } from "@/components/ui/button";
 import { Field, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
@@ -44,7 +43,7 @@ export function PeopleList({
     ),
   ];
   return (
-    <Section title={<Trans>People</Trans>}>
+    <>
       {kinds.length === 0 ? (
         <EmptyState title={<Trans>No integrations to link accounts.</Trans>} />
       ) : null}
@@ -79,7 +78,7 @@ export function PeopleList({
           />
         ))}
       </div>
-    </Section>
+    </>
   );
 }
 
@@ -233,7 +232,7 @@ function KindPeople({
   return (
     <div className="min-w-0 space-y-3 text-sm">
       <div className="flex flex-wrap items-baseline justify-between gap-2 border-b pb-2">
-        <h3 className="font-medium">{kindName}</h3>
+        <h2 className="font-medium">{kindName}</h2>
         <span className="text-xs text-muted-foreground">
           <Plural
             value={identities.length}

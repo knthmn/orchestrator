@@ -193,6 +193,7 @@ function BreadcrumbItem({
       ) : (
         <Link
           {...crumb.linkOptions}
+          activeOptions={{ exact: true }}
           className="truncate rounded-sm outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
         >
           {label}

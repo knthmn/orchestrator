@@ -4,10 +4,11 @@ import { Link } from "@tanstack/react-router";
 import {
   MenuIcon,
   KeyRoundIcon,
-  KeySquareIcon,
   BoxesIcon,
   PlugIcon,
   ShieldIcon,
+  TagIcon,
+  UserRoundIcon,
 } from "lucide-react";
 import { useState } from "react";
 
@@ -23,6 +24,8 @@ import {
 } from "@/components/ui/sheet";
 import { orpc } from "@/lib/orpc";
 
+import { connectionAttention } from "../-integrations/connectionAttention";
+
 export function SettingsSections() {
   const { t } = useLingui();
   const [open, setOpen] = useState(false);
@@ -33,16 +36,12 @@ export function SettingsSections() {
   const missingValues =
     secrets.data?.secrets.filter((secret) => secret.valueSetAt === null)
       .length ?? 0;
-  const missingCredentials =
-    integrations.data?.integrations.filter(
-      (integration) =>
-        integration.kind !== "oauth" &&
-        integration.credential?.valueSet !== true,
-    ).length ?? 0;
-  const reconnects =
-    integrations.data?.integrations.filter(
-      (integration) => integration.account?.reconnectRequiredAt != null,
-    ).length ?? 0;
+  const attention =
+    integrations.data?.integrations.flatMap(connectionAttention) ?? [];
+  const missingCredentials = attention.filter(
+    (item) => item === "credential",
+  ).length;
+  const reconnects = attention.filter((item) => item === "reconnect").length;
   const navigation = (
     <nav aria-label={t`Settings sections`} className="min-w-0">
       <p className="mb-2 px-3 text-xs font-medium text-muted-foreground">
@@ -60,7 +59,7 @@ export function SettingsSections() {
           >
             <span className="inline-flex items-center gap-2">
               <BoxesIcon aria-hidden className="size-4" />
-              <Trans>Model providers</Trans>
+              <Trans>Models</Trans>
             </span>
             {pools.isSuccess &&
             (defaultPool === undefined || !defaultPool.available) ? (
@@ -80,39 +79,6 @@ export function SettingsSections() {
               }}
               isPending={pools.isFetching}
               label={t`Pool status unavailable`}
-            />
-          ) : null}
-        </li>
-        <li>
-          <Link
-            onClick={() => {
-              setOpen(false);
-            }}
-            to="/settings/secrets"
-            activeProps={{ className: "bg-accent" }}
-            className="flex min-h-11 flex-col justify-center gap-1 rounded-md px-3 py-2 text-sm font-medium hover:bg-subtle"
-          >
-            <span className="inline-flex items-center gap-2">
-              <KeyRoundIcon aria-hidden className="size-4" />
-              <Trans>Raw secrets</Trans>
-            </span>
-            {missingValues > 0 ? (
-              <StateIndicator state="attention">
-                <Plural
-                  value={missingValues}
-                  one="# needs value"
-                  other="# need values"
-                />
-              </StateIndicator>
-            ) : null}
-          </Link>
-          {secrets.isError ? (
-            <NavError
-              onRetry={() => {
-                void secrets.refetch();
-              }}
-              isPending={secrets.isFetching}
-              label={t`Secret status unavailable`}
             />
           ) : null}
         </li>
@@ -163,26 +129,47 @@ export function SettingsSections() {
             onClick={() => {
               setOpen(false);
             }}
-            to="/settings/oauth-apps"
+            to="/settings/secrets"
             activeProps={{ className: "bg-accent" }}
             className="flex min-h-11 flex-col justify-center gap-1 rounded-md px-3 py-2 text-sm font-medium hover:bg-subtle"
           >
             <span className="inline-flex items-center gap-2">
-              <KeySquareIcon aria-hidden className="size-4" />
-              <Trans>OAuth apps</Trans>
+              <KeyRoundIcon aria-hidden className="size-4" />
+              <Trans>Secrets</Trans>
             </span>
+            {missingValues > 0 ? (
+              <StateIndicator state="attention">
+                <Plural
+                  value={missingValues}
+                  one="# needs value"
+                  other="# need values"
+                />
+              </StateIndicator>
+            ) : null}
           </Link>
+          {secrets.isError ? (
+            <NavError
+              onRetry={() => {
+                void secrets.refetch();
+              }}
+              isPending={secrets.isFetching}
+              label={t`Secret status unavailable`}
+            />
+          ) : null}
         </li>
         <li>
           <Link
             onClick={() => {
               setOpen(false);
             }}
-            to="/settings/tags"
+            to="/settings/people"
             activeProps={{ className: "bg-accent" }}
-            className="flex min-h-11 flex-col gap-1 rounded-md px-3 py-2 text-sm font-medium hover:bg-subtle"
+            className="flex min-h-11 flex-col justify-center gap-1 rounded-md px-3 py-2 text-sm font-medium hover:bg-subtle"
           >
-            <Trans>Tags</Trans>
+            <span className="inline-flex items-center gap-2">
+              <UserRoundIcon aria-hidden className="size-4" />
+              <Trans>People</Trans>
+            </span>
           </Link>
         </li>
         <li>
@@ -197,6 +184,21 @@ export function SettingsSections() {
             <span className="inline-flex items-center gap-2">
               <ShieldIcon aria-hidden className="size-4" />
               <Trans>Administration</Trans>
+            </span>
+          </Link>
+        </li>
+        <li>
+          <Link
+            onClick={() => {
+              setOpen(false);
+            }}
+            to="/settings/tags"
+            activeProps={{ className: "bg-accent" }}
+            className="flex min-h-11 flex-col justify-center gap-1 rounded-md px-3 py-2 text-sm font-medium hover:bg-subtle"
+          >
+            <span className="inline-flex items-center gap-2">
+              <TagIcon aria-hidden className="size-4" />
+              <Trans>Tags</Trans>
             </span>
           </Link>
         </li>

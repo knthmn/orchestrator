@@ -23,7 +23,7 @@ test("opens a named connection on its own page, grants it with a level and keeps
     page.getByRole("heading", { name: scope, level: 1 }),
   ).toBeVisible();
   await page.goto("/settings/integrations");
-  await page.getByRole("button", { name: "New integration" }).click();
+  await page.getByRole("button", { name: "New connection" }).click();
   await chooseOption(
     page,
     dialog.getByLabel("Service", { exact: true }),
@@ -39,14 +39,40 @@ test("opens a named connection on its own page, grants it with a level and keeps
   const field = dialog.getByLabel("Personal access token", { exact: true });
   await expect(field).toHaveAttribute("type", "password");
   await field.fill("synthetic-test-value");
-  await dialog.getByRole("button", { name: "Create integration" }).click();
+  await dialog.getByRole("button", { name: "Create connection" }).click();
   await expect(dialog).toBeHidden();
-  await page.getByRole("searchbox", { name: "Search integrations" }).fill(name);
-  const table = page.getByRole("table", { name: "Integrations" });
+  await page.getByRole("searchbox", { name: "Search connections" }).fill(name);
+  const table = page.getByRole("table", { name: "Connections" });
   const row = table.getByRole("row").filter({ hasText: name });
   await expect(row).toContainText("Nobody");
   await row.getByRole("link", { name: new RegExp(name) }).click();
   await expect(page).toHaveURL(/\/settings\/integrations\/[\da-f-]{36}$/);
+  await expect(page.getByRole("heading", { name, level: 1 })).toBeVisible();
+
+  await page.goto("/settings/oauth-apps");
+  await expect(
+    page.getByRole("heading", { name: "Page not found" }),
+  ).toBeVisible();
+  await page.goto("/settings/integrations");
+  const tabs = page.getByRole("navigation", { name: "Integration sections" });
+  const currentTab = tabs.locator("[aria-current=page]");
+  await page.getByRole("searchbox", { name: "Search connections" }).fill(name);
+  await expect(page).toHaveURL(/[?&]q=/);
+  await expect(currentTab).toHaveText(/^Connections/);
+  await tabs.getByRole("link", { name: /^OAuth apps/ }).click();
+  await expect(page).toHaveURL(/\/settings\/integrations\/oauth-apps$/);
+  await expect(page).toHaveTitle(/^OAuth apps/);
+  await expect(currentTab).toHaveText(/^OAuth apps/);
+  await expect(
+    page
+      .getByRole("navigation", { name: "Breadcrumb" })
+      .locator("[aria-current=page]"),
+  ).toHaveText("OAuth apps");
+  await expect(
+    page.getByRole("button", { name: "New OAuth app" }),
+  ).toBeVisible();
+  await page.goBack();
+  await table.getByRole("link", { name: new RegExp(name) }).click();
   await expect(page.getByRole("heading", { name, level: 1 })).toBeVisible();
 
   const access = page.getByRole("region", { name: /^Access/ });

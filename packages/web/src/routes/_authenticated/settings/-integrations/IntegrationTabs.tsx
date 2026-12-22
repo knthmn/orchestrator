@@ -1,0 +1,55 @@
+import { useLingui } from "@lingui/react/macro";
+import { useQuery } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
+
+import { orpc } from "@/lib/orpc";
+
+import { connectionAttention } from "./connectionAttention";
+
+export function IntegrationTabs() {
+  const { t } = useLingui();
+  const connections = useQuery(orpc.integrations.list.queryOptions());
+  const apps = useQuery(orpc.oauth.apps.queryOptions());
+  const tabs = [
+    {
+      to: "/settings/integrations",
+      label: t`Connections`,
+      count: connections.data?.integrations.length,
+      attention:
+        connections.data?.integrations.some(
+          (item) => connectionAttention(item).length > 0,
+        ) ?? false,
+    },
+    {
+      to: "/settings/integrations/oauth-apps",
+      label: t`OAuth apps`,
+      count: apps.data?.apps.length,
+      attention: false,
+    },
+  ] as const;
+  return (
+    <nav aria-label={t`Integration sections`}>
+      <ul className="flex gap-6 border-b text-sm">
+        {tabs.map(({ to, label, count, attention }) => (
+          <li key={to} className="-mb-px flex">
+            <Link
+              to={to}
+              activeOptions={{ exact: true, includeSearch: false }}
+              className="relative inline-flex items-center gap-1.5 border-b-2 border-transparent px-0.5 pb-2 font-medium text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none aria-[current=page]:border-foreground aria-[current=page]:text-foreground"
+            >
+              {label}{" "}
+              <span className="min-w-[1ch] font-normal text-muted-foreground tabular-nums">
+                {count}
+              </span>{" "}
+              {attention ? (
+                <span className="absolute start-full ms-1 size-2 rounded-full bg-attention">
+                  <span className="sr-only">{t`Needs attention`}</span>
+                </span>
+              ) : null}
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </nav>
+  );
+}
