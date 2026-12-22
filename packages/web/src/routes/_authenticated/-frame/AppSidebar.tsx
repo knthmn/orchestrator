@@ -26,7 +26,7 @@ import { useSignOut } from "@/lib/useSignOut";
 
 import {
   type FramePage,
-  mainPages,
+  pageGroups,
   settingsPage,
   useIsPageActive,
 } from "./navigation";
@@ -83,11 +83,15 @@ export function AppSidebar({ user }: { user: FrameUser }) {
           aria-label={t`Main`}
           className="flex flex-auto flex-col justify-between gap-4 pb-3"
         >
-          <ul className="flex flex-col gap-0.5 md:gap-1">
-            {mainPages.map((page) => (
-              <NavItem key={page.to} page={page} onNavigate={close} />
+          <div className="flex flex-col gap-5">
+            {pageGroups.map((group) => (
+              <ul key={group[0]?.to} className="flex flex-col gap-0.5 md:gap-1">
+                {group.map((page) => (
+                  <NavItem key={page.to} page={page} onNavigate={close} />
+                ))}
+              </ul>
             ))}
-          </ul>
+          </div>
           <ul className="flex flex-col gap-0.5 md:gap-1">
             <NavItem page={settingsPage} onNavigate={close} />
           </ul>

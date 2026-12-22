@@ -20,37 +20,43 @@ export interface FramePage {
   icon: LucideIcon;
 }
 
-export const mainPages: FramePage[] = [
-  {
-    to: "/agents",
-    activeFor: "/agents",
-    label: msg`Agents`,
-    icon: UsersIcon,
-  },
-  {
-    to: "/scopes",
-    activeFor: "/scopes",
-    label: msg`Scopes`,
-    icon: NetworkIcon,
-  },
-  {
-    to: "/skills",
-    activeFor: "/skills",
-    label: msg`Skills`,
-    icon: BookOpenIcon,
-  },
-  {
-    to: "/triggers",
-    activeFor: "/triggers",
-    label: msg`Triggers`,
-    icon: CalendarClockIcon,
-  },
-  {
-    to: "/monitoring/system",
-    activeFor: "/monitoring",
-    label: msg`Monitoring`,
-    icon: ChartNoAxesCombinedIcon,
-  },
+export const pageGroups: FramePage[][] = [
+  [
+    {
+      to: "/agents",
+      activeFor: "/agents",
+      label: msg`Agents`,
+      icon: UsersIcon,
+    },
+  ],
+  [
+    {
+      to: "/scopes",
+      activeFor: "/scopes",
+      label: msg`Scopes`,
+      icon: NetworkIcon,
+    },
+    {
+      to: "/skills",
+      activeFor: "/skills",
+      label: msg`Skills`,
+      icon: BookOpenIcon,
+    },
+    {
+      to: "/triggers",
+      activeFor: "/triggers",
+      label: msg`Triggers`,
+      icon: CalendarClockIcon,
+    },
+  ],
+  [
+    {
+      to: "/monitoring/system",
+      activeFor: "/monitoring",
+      label: msg`Monitoring`,
+      icon: ChartNoAxesCombinedIcon,
+    },
+  ],
 ];
 
 export const settingsPage: FramePage = {
