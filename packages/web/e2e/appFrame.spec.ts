@@ -63,6 +63,11 @@ test.describe("App frame", () => {
     const search = new URL(page.url()).searchParams;
     expect(JSON.parse(search.get("states") ?? "null")).toEqual(["attention"]);
     expect(JSON.parse(search.get("scope") ?? "null")).toEqual(["general"]);
+
+    await page.goto("/messages");
+    await expect(
+      page.getByRole("heading", { name: "Page not found" }),
+    ).toBeVisible();
   });
 
   test(
@@ -130,7 +135,6 @@ test.describe("App frame", () => {
     await expect(sheet.getByRole("link", { name: "Agents" })).toBeFocused();
     for (const name of [
       "Scopes",
-      "Messages",
       "Skills",
       "Triggers",
       "Monitoring",
@@ -158,13 +162,7 @@ test.describe("App frame", () => {
       const userMenu = page.getByRole("button", { name: /frame-keyboard/ });
 
       await mainNav(page).getByRole("link", { name: "Agents" }).focus();
-      for (const name of [
-        "Scopes",
-        "Messages",
-        "Skills",
-        "Triggers",
-        "Monitoring",
-      ]) {
+      for (const name of ["Scopes", "Skills", "Triggers", "Monitoring"]) {
         await page.keyboard.press("Tab");
         await expect(mainNav(page).getByRole("link", { name })).toBeFocused();
       }

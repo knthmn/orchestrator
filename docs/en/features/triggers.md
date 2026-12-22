@@ -39,7 +39,7 @@ A person trigger with a handler can hold private secrets: values that belong to 
 
 ## Delivery
 
-- A trigger message lands on the desk like any other message. The model sees it after a `[message mN from trigger NAME, TIME]` line. The chat and message log show the trigger as the sender.
+- A trigger message lands on the desk like any other message. The model sees it after a `[message mN from trigger NAME, TIME]` line. The chat shows the trigger as the sender.
 - Each message of a run is sent once, even after a crash.
 - A missed run fires once when the server is back.
 - A recurring trigger skips a run while its last message still waits on a target desk.

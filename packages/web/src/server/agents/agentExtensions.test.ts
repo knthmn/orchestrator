@@ -535,19 +535,6 @@ describe("agent tools", () => {
     for (const [, message] of fromAgents) {
       expect(message.delivery).toBeUndefined();
     }
-    const log = await cradle.messageLog.list({ agentId: alice.id, limit: 50 });
-    expect(
-      log.entries
-        .filter(
-          (entry) => entry.from.type === "agent" && entry.to.type === "agent",
-        )
-        .map((entry) => [entry.from.name, entry.to.name, entry.text]),
-    ).toEqual(
-      expect.arrayContaining([
-        ["Bob", "Alice", "looks good"],
-        ["Alice", "Bob", "please review"],
-      ]),
-    );
   });
 
   it("forwards quoted messages and refuses quotes the sender cannot read", async () => {
@@ -592,14 +579,6 @@ describe("agent tools", () => {
           `^\\[message mN from Alice \\(#${alice.address}, @general\\)\\]\n<<<mN TAG\nsee the spec\nmN TAG>>>\n\\[quoted message mN from Ann, \\S+\\]\n<<<mN TAG\nthe spec\nmN TAG>>>$`,
         ),
       );
-    const log = await cradle.messageLog.list({ agentId: bob.id, limit: 50 });
-    expect(
-      log.entries.find((entry) => entry.text === "see the spec"),
-    ).toMatchObject({
-      quotes: [
-        { id: spec, from: { type: "user", name: "Ann" }, text: "the spec" },
-      ],
-    });
     expect(toolResults.at(-1)).toBe(
       `${plan}: no such message, or you cannot read it. You can quote messages you sent or received and the messages quoted in them.`,
     );
@@ -638,8 +617,12 @@ describe("agent tools", () => {
       "You cannot send a message to yourself.",
       "The message is empty.",
     ]);
-    const log = await cradle.messageLog.list({ agentId: bob.id, limit: 50 });
-    expect(log.entries).toEqual([]);
+    expect(
+      await cradle.database
+        .select({ id: deskMessageTable.id })
+        .from(deskMessageTable)
+        .where(eq(deskMessageTable.recipientAgentId, bob.id)),
+    ).toEqual([]);
   });
 
   it("lets every agent list the agents it can message", async () => {

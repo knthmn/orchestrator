@@ -10,7 +10,7 @@ import { useAgentNames } from "./agentNamesContext";
 import { MessageAttachments } from "./Attachments";
 import { integrationName } from "./integrationName";
 
-export type QuoteView = {
+type QuoteView = {
   id: string;
   sender: ReactNode;
   sentAt: Date;
@@ -19,7 +19,7 @@ export type QuoteView = {
   quotedIn: string | undefined;
 };
 
-export function QuotedMessages({ quotes }: { quotes: QuoteView[] }) {
+function QuotedMessages({ quotes }: { quotes: QuoteView[] }) {
   const { t, i18n } = useLingui();
   if (quotes.length === 0) return null;
   const format = new Intl.DateTimeFormat(i18n.locale, {

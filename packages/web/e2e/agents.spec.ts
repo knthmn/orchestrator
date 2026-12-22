@@ -41,13 +41,8 @@ test.describe("Agents", () => {
     await send(page, text);
     const conversation = page.getByRole("list", { name: "Conversation" });
     await expect(conversation.getByText(`Echo: ${text}`)).toBeVisible();
+    await expect(conversation.getByText(text, { exact: true })).toBeVisible();
 
-    await page.getByRole("link", { name: "Messages" }).click();
-    const log = page.getByRole("list", { name: "Message log" });
-    await expect(log.getByText(`Echo: ${text}`)).toBeVisible();
-    await expect(log.getByText(text, { exact: true })).toBeVisible();
-
-    await page.goBack();
     await page.getByRole("button", { name: "Agent actions" }).click();
     await page.getByRole("menuitem", { name: "Archive agent" }).click();
     await page
