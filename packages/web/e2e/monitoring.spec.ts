@@ -94,8 +94,8 @@ test("inspects a stopped machine and follows its one-hour filter", async ({
 
 async function openDetails(page: Page, touch: boolean) {
   const container = touch
-    ? page.getByRole("dialog", { name: "Subagents and details" })
-    : page.getByRole("complementary", { name: "Subagents and details" });
+    ? page.getByRole("dialog")
+    : page.getByRole("complementary", { name: "Agent details" });
   if (touch) await page.getByRole("button", { name: /^Subagents/ }).click();
   await container.getByRole("tab", { name: "Details" }).click();
   return container.getByRole("tabpanel", { name: "Details" });

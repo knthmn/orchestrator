@@ -172,9 +172,7 @@ test.describe("Agent page", () => {
       .toBeGreaterThan(0);
     await expect(page.getByLabel("Your message")).toBeInViewport();
     await page.getByRole("button", { name: /^Subagents/ }).click();
-    const fullDetails = page.getByRole("dialog", {
-      name: "Subagents and details",
-    });
+    const fullDetails = page.getByRole("dialog");
     await expect(
       fullDetails.getByText("Machine", { exact: true }),
     ).toBeVisible();
@@ -249,7 +247,7 @@ test.describe("Agent page", () => {
       conversation.getByText("Line 60 of the first part."),
     ).toBeVisible();
     const rail = page.getByRole("complementary", {
-      name: "Subagents and details",
+      name: "Agent details",
     });
     await rail.getByRole("tab", { name: /^Subagents/ }).click();
     await rail.getByRole("link", { name: /^slow/ }).click();
@@ -278,7 +276,7 @@ test.describe("Agent page", () => {
 
     await send(page, `${SPAWN} ${Date.now().toString()}`);
     const panel = page.getByRole("complementary", {
-      name: "Subagents and details",
+      name: "Agent details",
     });
     await panel.getByRole("tab", { name: /^Subagents/ }).click();
     const quick = panel.getByRole("link", { name: /^quick/ });
@@ -338,10 +336,10 @@ test.describe("Agent page", () => {
 
     await send(page, `${SPAWN} ${Date.now().toString()}`);
     await expect(
-      page.getByRole("complementary", { name: "Subagents and details" }),
+      page.getByRole("complementary", { name: "Agent details" }),
     ).toBeHidden();
     await page.getByRole("button", { name: /^Subagents: 2/ }).click();
-    const sheet = page.getByRole("dialog", { name: "Subagents and details" });
+    const sheet = page.getByRole("dialog");
     await sheet.getByRole("tab", { name: /^Subagents/ }).click();
     await expect(sheet.getByRole("link", { name: /^quick/ })).toBeVisible();
     expect(

@@ -74,8 +74,10 @@ import { orpc } from "@/lib/orpc";
 
 import { AgentDetails } from "./AgentDetails";
 import { AgentDialog } from "./AgentDialog";
+import { AgentSchedule } from "./AgentSchedule";
 import { ResetMachineDialog } from "./ResetMachineDialog";
 import { type PanelTab, SidePanel } from "./SidePanel";
+import { useAgentSchedule } from "./useAgentSchedule";
 
 export function AgentPage({
   agent,
@@ -135,6 +137,8 @@ export function AgentPage({
   const [panelTab, setPanelTab] = useState<PanelTab>(
     subagent === undefined ? "details" : "subagents",
   );
+
+  const schedule = useAgentSchedule(agent.id);
 
   const heading = useRef<HTMLHeadingElement>(null);
   const [changed, setChanged] = useState<{
@@ -348,9 +352,11 @@ export function AgentPage({
     <SidePanel
       tab={panelTab}
       onTabChange={setPanelTab}
+      scheduleCount={schedule.count}
       subagentCount={hasSubagentCount ? subagentCount : undefined}
       working={workingCount > 0}
       subagents={subagentList(onNavigate)}
+      schedule={<AgentSchedule key={agent.id} schedule={schedule} />}
       details={details}
     />
   );
@@ -411,7 +417,7 @@ export function AgentPage({
                     className="@min-[56rem]/workspace:hidden pointer-coarse:h-11"
                     aria-label={
                       !hasSubagentCount
-                        ? t`Subagents and details`
+                        ? t`Agent details`
                         : workingCount > 0
                           ? t`Subagents: ${subagentCount}, ${workingCount} working`
                           : t`Subagents: ${subagentCount}`
@@ -436,10 +442,12 @@ export function AgentPage({
               <SheetContent className="w-full gap-0 sm:max-w-sm">
                 <SheetHeader>
                   <SheetTitle>
-                    <Trans>Subagents and details</Trans>
+                    <span className="[overflow-wrap:anywhere]">
+                      {agent.name}
+                    </span>
                   </SheetTitle>
-                  <SheetDescription className="[overflow-wrap:anywhere]">
-                    {agent.name}
+                  <SheetDescription className="sr-only">
+                    <Trans>Details, schedule and subagents</Trans>
                   </SheetDescription>
                 </SheetHeader>
                 {panel(() => {
@@ -619,7 +627,7 @@ export function AgentPage({
           )}
         </div>
         <aside
-          aria-label={t`Subagents and details`}
+          aria-label={t`Agent details`}
           className="hidden w-72 shrink-0 flex-col border-s @min-[56rem]/workspace:flex"
         >
           {panel()}

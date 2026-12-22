@@ -32,6 +32,8 @@ const api = vi.hoisted(() => ({
     get: vi.fn(),
     list: vi.fn(),
   },
+  reminders: { list: vi.fn(() => Promise.resolve({ reminders: [] })) },
+  triggers: { list: vi.fn(() => Promise.resolve({ triggers: [] })) },
   desks: { subagentUsage: vi.fn(), subagents: vi.fn() },
   modelPools: { list: vi.fn() },
   monitoring: { read: vi.fn(() => new Promise(() => {})) },
