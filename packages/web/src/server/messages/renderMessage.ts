@@ -52,6 +52,8 @@ function senderText(
     }
     case "trigger":
       return `trigger ${oneLine(from.name)}`;
+    case "reminder":
+      return "reminder";
     case "external":
       return `${externalPerson(from)} via ${oneLine(from.kind)} integration, ${oneLine(from.eventKind)} on ${oneLine(from.objectRef)}`;
     case "status":

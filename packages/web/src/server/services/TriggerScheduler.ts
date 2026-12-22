@@ -1,8 +1,12 @@
 import type { Cradle } from "@/server/cradle";
+import type { ReminderRow } from "@/server/services/ReminderService";
 import { scheduleRunKey, type Trigger } from "@/server/services/TriggerService";
 import { RunRefused } from "@/server/services/webhookSigning";
 
-type Deps = Pick<Cradle, "triggers" | "webhooks" | "ciDelivery" | "logger">;
+type Deps = Pick<
+  Cradle,
+  "reminders" | "triggers" | "webhooks" | "ciDelivery" | "logger"
+>;
 
 const TICK_MS = 15_000;
 const CONCURRENCY = 4;
@@ -30,27 +34,43 @@ export class TriggerScheduler {
   }
 
   async tick(now = new Date()): Promise<void> {
-    const started = Date.now();
-    const queue = await this.deps.triggers.due(now);
-    const worker = async () => {
-      for (;;) {
-        const trigger = queue.shift();
-        if (trigger === undefined) return;
-        await this.#fire(trigger, now, started);
+    const reminders = this.#remind(now);
+    try {
+      const started = Date.now();
+      await drain(await this.deps.triggers.due(now), (trigger) =>
+        this.#fire(trigger, now, started),
+      );
+      await this.deps.webhooks.recover(now);
+      this.#ci ??= this.deps.ciDelivery
+        .tick(now)
+        .catch((error: unknown) => {
+          this.deps.logger.error({ err: error }, "CI status checks failed");
+        })
+        .finally(() => {
+          this.#ci = undefined;
+        });
+    } finally {
+      await reminders;
+    }
+  }
+
+  async #remind(now: Date): Promise<void> {
+    const { reminders, logger } = this.deps;
+    const deliver = async (reminder: ReminderRow) => {
+      try {
+        await reminders.deliver(reminder);
+      } catch (error) {
+        logger.error(
+          { err: error, reminderId: reminder.id },
+          "A reminder could not be delivered",
+        );
       }
     };
-    await Promise.all(
-      Array.from({ length: Math.min(CONCURRENCY, queue.length) }, worker),
-    );
-    await this.deps.webhooks.recover(now);
-    this.#ci ??= this.deps.ciDelivery
-      .tick(now)
-      .catch((error: unknown) => {
-        this.deps.logger.error({ err: error }, "CI status checks failed");
-      })
-      .finally(() => {
-        this.#ci = undefined;
-      });
+    try {
+      await drain(await reminders.due(now), deliver);
+    } catch (error) {
+      logger.error({ err: error }, "The due reminders could not be read");
+    }
   }
 
   async #fire(trigger: Trigger, now: Date, started: number): Promise<void> {
@@ -101,20 +121,34 @@ export class TriggerScheduler {
     }
     let wait = TICK_MS;
     try {
-      const runs = await Promise.all([
+      const nearest = await Promise.all([
         this.deps.triggers.nearestRun(),
+        this.deps.reminders.nearest(),
         this.deps.ciDelivery.nextDue(),
       ]);
-      const nearest = runs
-        .filter((date) => date !== undefined)
-        .sort((a, b) => a.getTime() - b.getTime())[0];
-      if (nearest !== undefined) {
-        const until = nearest.getTime() - Date.now();
-        wait = until <= 0 ? TICK_MS : Math.min(TICK_MS, until + 50);
+      for (const next of nearest) {
+        const until = (next?.getTime() ?? 0) - Date.now();
+        if (until > 0) wait = Math.min(wait, until + 50);
       }
     } catch {
       wait = TICK_MS;
     }
     this.#schedule(wait);
   }
+}
+
+async function drain<T>(
+  queue: T[],
+  work: (item: T) => Promise<void>,
+): Promise<void> {
+  const worker = async () => {
+    for (;;) {
+      const item = queue.shift();
+      if (item === undefined) return;
+      await work(item);
+    }
+  };
+  await Promise.all(
+    Array.from({ length: Math.min(CONCURRENCY, queue.length) }, worker),
+  );
 }

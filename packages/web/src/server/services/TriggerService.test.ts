@@ -92,6 +92,7 @@ describe("TriggerService", () => {
   function scheduler(triggers: TriggerService) {
     return new TriggerScheduler({
       triggers,
+      reminders: getContainer().cradle.reminders,
       webhooks: { recover: () => Promise.resolve() } as never,
       ciDelivery: {
         tick: () => Promise.resolve(),

@@ -67,6 +67,7 @@ import {
   ObjectRefSchema,
   objectErrorMessage,
 } from "./objectsExtension";
+import { createRemindersExtension } from "./remindersExtension";
 import { repositoryGuidelines } from "./repositoryGuidelines";
 import { createSecretsExtensions } from "./secretsExtension";
 import { sessionAgent } from "./sessionAgent";
@@ -88,6 +89,7 @@ export type AgentExtensions = {
   subagents: Extension;
   secrets: Extension;
   secretsAdminister: Extension;
+  reminders: Extension;
   triggers: Extension;
   triggersAdminister: Extension;
   modelsAdminister: Extension;
@@ -104,6 +106,7 @@ type Deps = Pick<
   | "scopes"
   | "organization"
   | "secrets"
+  | "reminders"
   | "triggers"
   | "desks"
   | "skills"
@@ -1061,6 +1064,7 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
 
   const integrationSettings = createIntegrationSettingsExtension(deps);
   const connections = createConnectionsExtensions(deps);
+  const reminders = createRemindersExtension(deps);
   const { triggers, triggersAdminister } = createTriggersExtension(deps);
   const modelsAdminister = createModelsExtension(deps);
   const objects = createObjectsExtension(deps);
@@ -1074,6 +1078,7 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
       secrets.secretsAdminister,
       skills.skillsManage,
       skills.skillsAdminister,
+      reminders,
       triggers,
       triggersAdminister,
       modelsAdminister,
@@ -1098,6 +1103,7 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
     manageScopeExtension,
     integrationSettings,
     subagentExtension,
+    reminders,
     triggers,
   ].flatMap((extension) => (extension.tools ?? []).map((tool) => tool.name));
   const secrets = createSecretsExtensions(deps, toolNames);
@@ -1111,6 +1117,7 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
     integrationSettings,
     ...connections,
     subagents: subagentExtension,
+    reminders,
     triggers,
     triggersAdminister,
     modelsAdminister,
