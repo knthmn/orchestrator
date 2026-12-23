@@ -1,11 +1,10 @@
-import { Trans, useLingui } from "@lingui/react/macro";
+import { useLingui } from "@lingui/react/macro";
 import { CheckIcon, CopyIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 
-import { Fact } from "@/components/page/Facts";
 import { Button } from "@/components/ui/button";
 
-export function ConnectionIdFact({ id }: { id: string }) {
+export function CopyValue({ label, value }: { label: string; value: string }) {
   const { t } = useLingui();
   const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
   useEffect(() => {
@@ -18,18 +17,17 @@ export function ConnectionIdFact({ id }: { id: string }) {
     };
   }, [state]);
   return (
-    <Fact label={<Trans>Connection ID</Trans>}>
+    <div className="min-w-0">
       <span className="flex min-w-0 items-center gap-1">
-        <span className="truncate font-mono text-xs" title={id}>
-          {id}
-        </span>
+        <code className="min-w-0 text-xs break-all">{value}</code>
         <Button
           variant="ghost"
           size="icon-xs"
-          aria-label={t`Copy connection ID`}
+          className="pointer-coarse:size-11"
+          aria-label={t`Copy ${label}`}
           onClick={() => {
             Promise.resolve()
-              .then(() => navigator.clipboard.writeText(id))
+              .then(() => navigator.clipboard.writeText(value))
               .then(
                 () => {
                   setState("copied");
@@ -59,6 +57,6 @@ export function ConnectionIdFact({ id }: { id: string }) {
             ? t`Could not copy. Select the text and copy it.`
             : ""}
       </span>
-    </Fact>
+    </div>
   );
 }

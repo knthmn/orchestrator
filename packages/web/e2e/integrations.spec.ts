@@ -75,6 +75,8 @@ test("opens a named connection on its own page, grants it with a level and keeps
   await table.getByRole("link", { name: new RegExp(name) }).click();
   await expect(page.getByRole("heading", { name, level: 1 })).toBeVisible();
 
+  await page.getByRole("tab", { name: "Access" }).click();
+  await expect(page).toHaveURL(/[?&]tab=access$/);
   const access = page.getByRole("region", { name: /^Access/ });
   await expect(access).toContainText("Nobody can use this connection yet.");
   await access.getByRole("button", { name: "Add access" }).click();
