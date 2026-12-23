@@ -1,13 +1,11 @@
 import * as z from "zod";
 
 import {
-  SkillCreateInput,
   SkillDto,
   SkillEnableInput,
   SkillListDto,
   SkillMoveInput,
   SkillRef,
-  SkillSaveInput,
 } from "@/definitions/skill.defn";
 import { authenticatedProcedure } from "@/server/endpoints/procedure";
 import { unwrapOrThrowORPC } from "@/server/resultUtils";
@@ -41,28 +39,6 @@ export const skillsRouter = {
     .output(SkillDto)
     .handler(async ({ context, input, errors }) =>
       unwrapOrThrowORPC(await context.cradle.skills.get(input), errors),
-    ),
-  create: authenticatedProcedure
-    .errors(skillErrors)
-    .input(SkillCreateInput)
-    .output(SkillDto)
-    .handler(async ({ context, input, errors }) =>
-      unwrapOrThrowORPC(
-        await context.cradle.skills.create(input, context.user.id),
-        errors,
-      ),
-    ),
-  save: authenticatedProcedure
-    .errors(skillErrors)
-    .input(SkillSaveInput)
-    .output(SkillDto)
-    .handler(async ({ context, input, errors }) =>
-      unwrapOrThrowORPC(
-        await context.cradle.skills.save(input, {
-          userId: context.user.id,
-        }),
-        errors,
-      ),
     ),
   move: authenticatedProcedure
     .errors(skillErrors)

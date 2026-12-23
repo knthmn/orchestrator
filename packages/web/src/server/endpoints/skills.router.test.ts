@@ -1,3 +1,6 @@
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
 import { call } from "@orpc/server";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 
@@ -57,38 +60,19 @@ describe("skills router", () => {
     await getContainer().cradle.skills.flush();
   });
 
-  it("creates, lists, saves and deletes skills", async () => {
-    const created = await call(
-      router.create,
-      { scopeId: rootId, name: "deploy", description: "Deploy the web app." },
-      context(),
+  const create = async (scopeId: string, name: string) => {
+    const { skills } = getContainer().cradle;
+    const dir = join(skills.scopeDir(scopeId), name);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      join(dir, "SKILL.md"),
+      `---\nname: ${name}\ndescription: Deploy the web app.\n---\n`,
     );
-    expect(created).toMatchObject({
-      name: "deploy",
-      scope: {
-        id: rootId,
-        slug: "general",
-        name: "General",
-        color: "gray",
-      },
-      description: "Deploy the web app.",
-      problems: [],
-      updatedBy: { type: "user", id: "user-1", name: "Ann" },
-    });
+    await skills.saveFromDisk(scopeId, name, null);
+  };
 
-    const saved = await call(
-      router.save,
-      {
-        scope: "general",
-        name: "deploy",
-        textFiles: {
-          "SKILL.md": "---\nname: deploy\ndescription: Changed.\n---\n",
-        },
-      },
-      context(),
-    );
-    expect(saved.description).toBe("Changed.");
-
+  it("lists, moves and deletes skills", async () => {
+    await create(rootId, "deploy");
     const list = await call(router.list, undefined, context());
     expect(list.skills.map((skill) => skill.name)).toEqual(["deploy"]);
     expect(list.unsaved).toEqual([]);
@@ -109,14 +93,9 @@ describe("skills router", () => {
     ).rejects.toMatchObject({ code: "SKILL_NOT_FOUND" });
   });
 
-  it("refuses a second skill with the same name in a scope", async () => {
-    const dup = (scopeId: string, description: string) =>
-      call(router.create, { scopeId, name: "dup", description }, context());
-    await dup(rootId, "One.");
-    await dup(projectId, "In the project.");
-    await expect(dup(rootId, "Two.")).rejects.toMatchObject({
-      code: "SKILL_EXISTS",
-    });
+  it("refuses a move to a scope that has a skill with the same name", async () => {
+    await create(rootId, "dup");
+    await create(projectId, "dup");
     await expect(
       call(
         router.move,

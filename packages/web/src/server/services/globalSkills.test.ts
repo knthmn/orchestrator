@@ -62,15 +62,17 @@ describe("global skills", () => {
       },
       writtenPaths,
     );
-  const create = async (scopeId: string, name: string) =>
-    (
-      await skills().create(
-        { scopeId, name, description: "Cut a release." },
-        userId,
-      )
-    )._unsafeUnwrap();
   const slug = async (scopeId: string) =>
     (await getContainer().cradle.scopes.get(scopeId))._unsafeUnwrap().slug;
+  const create = async (scopeId: string, name: string) => {
+    const dir = join(skills().scopeDir(scopeId), name);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "SKILL.md"), skillMd(name));
+    await skills().saveFromDisk(scopeId, name, null);
+    return (
+      await skills().get({ scope: await slug(scopeId), name })
+    )._unsafeUnwrap();
+  };
 
   const holdEnablementQuery = () => {
     const pool = getContainer().cradle.database.$client;
@@ -224,17 +226,6 @@ describe("global skills", () => {
     (await skills().enable(deploy.id, thirdId, { userId }))._unsafeUnwrap();
     expect(
       (await skills().enable(other.id, thirdId, { userId }))._unsafeUnwrapErr(),
-    ).toEqual({
-      type: "SKILL_NAME_TAKEN",
-      data: { scope: release, name: "deploy" },
-    });
-    expect(
-      (
-        await skills().create(
-          { scopeId: thirdId, name: "deploy", description: "Mine." },
-          userId,
-        )
-      )._unsafeUnwrapErr(),
     ).toEqual({
       type: "SKILL_NAME_TAKEN",
       data: { scope: release, name: "deploy" },

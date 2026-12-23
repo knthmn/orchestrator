@@ -115,13 +115,6 @@ export type SkillDto = z.infer<typeof SkillDto>;
 export const SkillRef = z.object({ scope: z.string().min(1), name: SkillName });
 export type SkillRef = z.infer<typeof SkillRef>;
 
-export const SkillCreateInput = z.object({
-  scopeId: ScopeId,
-  name: SkillName,
-  description: z.string().trim().min(1).max(SKILL_DESCRIPTION_MAX_LENGTH),
-});
-export type SkillCreateInput = z.infer<typeof SkillCreateInput>;
-
 export const SkillSaveInput = SkillRef.extend({
   textFiles: z.record(z.string().min(1).max(SKILL_PATH_MAX_LENGTH), z.string()),
 });

@@ -55,6 +55,14 @@ describe("SkillService", () => {
   };
   const saveDisk = (name: string, scopeId = rootId) =>
     skills().saveFromDisk(scopeId, name, null);
+  const create = async (
+    name: string,
+    scopeId = rootId,
+    description = "Deploy.",
+  ) => {
+    write(`${name}/SKILL.md`, skillMd(name, description), scopeId);
+    await saveDisk(name, scopeId);
+  };
   const ref = (name: string, scope = "general") => ({ scope, name });
   const mount = () => {
     const runner = getContainer().cradle.runner as TestLocalRunner;
@@ -384,50 +392,16 @@ describe("SkillService", () => {
     expect(existsSync(folder("stale"))).toBe(false);
   });
 
-  it("creates, saves and deletes a skill from the dashboard", async () => {
-    const created = await skills().create(
-      { scopeId: rootId, name: "deploy", description: "Deploy the web app." },
-      userId,
-    );
-    expect(created._unsafeUnwrap()).toMatchObject({
-      description: "Deploy the web app.",
-      problems: [],
-      updatedBy: { type: "user", id: userId, name: "Ann" },
-    });
-    expect(
-      (
-        await skills().create(
-          { scopeId: rootId, name: "deploy", description: "Again." },
-          userId,
-        )
-      )._unsafeUnwrapErr(),
-    ).toEqual({ type: "SKILL_EXISTS" });
-
-    write("deploy/image.bin", Buffer.from([0xff]));
+  it("lists SKILL.md first, and deletes a skill with its folder", async () => {
     write("deploy/run.sh", "echo hi\n");
-    await saveDisk("deploy");
-    const saved = await skills().save(
-      {
-        ...ref("deploy"),
-        textFiles: {
-          "SKILL.md": skillMd("deploy", "Changed."),
-          "notes/a.md": "A",
-        },
-      },
-      { userId },
-    );
-    expect(saved._unsafeUnwrap().files.map((file) => file.path)).toEqual([
-      "SKILL.md",
-      "image.bin",
-      "notes/a.md",
-      "run.sh",
-    ]);
-    expect(readFileSync(join(folder("deploy"), "SKILL.md"), "utf8")).toContain(
-      "Changed.",
-    );
-    expect(readFileSync(join(folder("deploy"), "run.sh"), "utf8")).toBe(
-      "echo hi\n",
-    );
+    write("deploy/A.md", "A");
+    await create("deploy");
+
+    expect(
+      (await skills().get(ref("deploy")))
+        ._unsafeUnwrap()
+        .files.map((file) => file.path),
+    ).toEqual(["SKILL.md", "A.md", "run.sh"]);
 
     expect((await skills().delete(ref("deploy"), { userId })).isOk()).toBe(
       true,
@@ -440,11 +414,58 @@ describe("SkillService", () => {
     });
   });
 
-  it("refuses dashboard saves with bad paths or over the size limit", async () => {
-    await skills().create(
-      { scopeId: rootId, name: "deploy", description: "Deploy." },
-      userId,
+  it("saves text files into a skill and keeps its other files", async () => {
+    write("deploy/image.bin", Buffer.from([0xff]));
+    write("deploy/run.sh", "echo hi\n");
+    await create("deploy");
+
+    const saved = await skills().save(
+      {
+        ...ref("deploy"),
+        textFiles: {
+          "SKILL.md": skillMd("deploy", "Changed."),
+          "notes/a.md": "A",
+        },
+      },
+      { userId },
     );
+
+    expect(saved._unsafeUnwrap()).toMatchObject({
+      description: "Changed.",
+      updatedBy: { type: "user", id: userId, name: "Ann" },
+    });
+    expect(saved._unsafeUnwrap().files.map((file) => file.path)).toEqual([
+      "SKILL.md",
+      "image.bin",
+      "notes/a.md",
+      "run.sh",
+    ]);
+    expect(readFileSync(join(folder("deploy"), "SKILL.md"), "utf8")).toContain(
+      "Changed.",
+    );
+    expect(readFileSync(join(folder("deploy"), "run.sh"), "utf8")).toBe(
+      "echo hi\n",
+    );
+  });
+
+  it("clears an unsaved folder when a save creates that skill", async () => {
+    write("deploy/SKILL.md", skillMd("deploy"));
+    write("deploy/blob.bin", Buffer.alloc(SKILL_MAX_BYTES + 1));
+    await saveDisk("deploy");
+    expect(await skills().unsaved()).toHaveLength(1);
+
+    const saved = await skills().save(
+      { ...ref("deploy"), textFiles: { "SKILL.md": skillMd("deploy") } },
+      { userId },
+      { create: true },
+    );
+
+    expect(saved.isOk()).toBe(true);
+    expect(await skills().unsaved()).toEqual([]);
+  });
+
+  it("refuses saves with bad paths or over the size limit", async () => {
+    await create("deploy");
     const before = readFileSync(join(folder("deploy"), "SKILL.md"), "utf8");
 
     for (const textFiles of [
@@ -481,16 +502,13 @@ describe("SkillService", () => {
     ).toEqual(["SKILL.md"]);
   });
 
-  it("keeps a dashboard save when a disk save runs at the same time", async () => {
-    await skills().create(
-      { scopeId: rootId, name: "deploy", description: "Deploy." },
-      userId,
-    );
+  it("keeps a save when a disk save runs at the same time", async () => {
+    await create("deploy");
 
     const saving = skills().save(
       {
         ...ref("deploy"),
-        textFiles: { "SKILL.md": skillMd("deploy", "From the dashboard.") },
+        textFiles: { "SKILL.md": skillMd("deploy", "From save.") },
       },
       { userId },
     );
@@ -499,20 +517,16 @@ describe("SkillService", () => {
 
     expect(
       (await skills().get(ref("deploy")))._unsafeUnwrap().description,
-    ).toBe("From the dashboard.");
+    ).toBe("From save.");
   });
 
-  it("clears an unsaved folder when the dashboard deletes or creates that skill", async () => {
-    write("deploy/SKILL.md", skillMd("deploy"));
+  it("clears the unsaved entry of a skill that is deleted", async () => {
+    await create("deploy");
     write("deploy/blob.bin", Buffer.alloc(SKILL_MAX_BYTES + 1));
     await saveDisk("deploy");
     expect(await skills().unsaved()).toHaveLength(1);
 
-    rmSync(folder("deploy"), { recursive: true });
-    await skills().create(
-      { scopeId: rootId, name: "deploy", description: "Deploy." },
-      userId,
-    );
+    (await skills().delete(ref("deploy"), { userId }))._unsafeUnwrap();
 
     expect(await skills().unsaved()).toEqual([]);
   });
@@ -557,20 +571,11 @@ describe("SkillService", () => {
   });
 
   it("moves a skill and its folder to another scope", async () => {
-    await skills().create(
-      { scopeId: rootId, name: "deploy", description: "Deploy." },
-      userId,
-    );
+    await create("deploy");
     write("deploy/run.sh", "echo hi\n");
     await saveDisk("deploy");
-    await skills().create(
-      { scopeId: projectId, name: "taken", description: "Taken." },
-      userId,
-    );
-    await skills().create(
-      { scopeId: rootId, name: "taken", description: "Taken too." },
-      userId,
-    );
+    await create("taken", projectId, "Taken.");
+    await create("taken", rootId, "Taken too.");
 
     const moved = await skills().move(ref("deploy"), projectId, { userId });
 
@@ -597,17 +602,6 @@ describe("SkillService", () => {
     ).toEqual({ type: "SKILL_NOT_FOUND" });
   });
 
-  it("refuses to create a skill in a scope that does not exist", async () => {
-    expect(
-      (
-        await skills().create(
-          { scopeId: randomUUID(), name: "deploy", description: "Deploy." },
-          userId,
-        )
-      )._unsafeUnwrapErr(),
-    ).toEqual({ type: "SCOPE_NOT_FOUND" });
-  });
-
   it("lists the unsaved folders of one scope", async () => {
     write("loose.md", "x", projectId);
     write("Bad/SKILL.md", "x");
@@ -630,10 +624,7 @@ describe("SkillService", () => {
   });
 
   it("moves to the new layout at start, and keeps old folders that were never saved", async () => {
-    await skills().create(
-      { scopeId: rootId, name: "deploy", description: "Deploy." },
-      userId,
-    );
+    await create("deploy");
     const old = (name: string) => join(skills().hostDir, name);
     mkdirSync(old("deploy"), { recursive: true });
     writeFileSync(join(old("deploy"), "SKILL.md"), "old copy");
@@ -663,10 +654,7 @@ describe("SkillService", () => {
   it("saves an agent's pending write before it moves the skill, and clears the old unsaved entry", async () => {
     const agentId = await insertAgent(rootId);
     await mount().prepare(agentId);
-    await skills().create(
-      { scopeId: rootId, name: "deploy", description: "Deploy." },
-      userId,
-    );
+    await create("deploy");
     write("deploy/blob.bin", Buffer.alloc(SKILL_MAX_BYTES + 1));
     await saveDisk("deploy");
     expect(await skills().unsaved(rootId)).toHaveLength(1);
@@ -689,10 +677,7 @@ describe("SkillService", () => {
   });
 
   it("clears the unsaved entry of a folder it moves away", async () => {
-    await skills().create(
-      { scopeId: rootId, name: "deploy", description: "Deploy." },
-      userId,
-    );
+    await create("deploy");
     write("deploy/blob.bin", Buffer.alloc(SKILL_MAX_BYTES + 1));
     await saveDisk("deploy");
     expect(await skills().unsaved(rootId)).toHaveLength(1);
