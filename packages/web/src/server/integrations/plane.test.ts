@@ -197,6 +197,7 @@ describe("planeKind", () => {
     expect(planeKind.hostSetting).toEqual({
       field: "workspace",
       column: "url",
+      cloudHost: "api.plane.so",
     });
     const pattern = planeKind.objectRef?.pattern;
     expect(pattern?.test(`${PROJECT}/${ITEM}`)).toBe(true);

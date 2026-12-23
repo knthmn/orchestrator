@@ -207,6 +207,16 @@ export function settingHost(
   return ok(host);
 }
 
+export function selfHostedHost(
+  kind: IntegrationKind,
+  rows: ConfigRows,
+): string | null {
+  const host = settingHost(kind, rows).unwrapOr(undefined);
+  return host === undefined || host === kind.hostSetting?.cloudHost
+    ? null
+    : host;
+}
+
 export function settingOrigin(
   kind: IntegrationKind,
   rows: ConfigRows,

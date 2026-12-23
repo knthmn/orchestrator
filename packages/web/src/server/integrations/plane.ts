@@ -379,7 +379,11 @@ async function lookup(user, ctx) {
   return typeof email === "string" && email !== "" ? email : null;
 }
 `,
-  hostSetting: { field: "workspace", column: "url" },
+  hostSetting: {
+    field: "workspace",
+    column: "url",
+    cloudHost: "api.plane.so",
+  },
   config: {
     fields: [
       {

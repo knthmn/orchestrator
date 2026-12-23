@@ -57,7 +57,9 @@ export type IntegrationKind = {
   credential: { description: string; minted?: string | undefined };
   signingSecret?: { description: string } | undefined;
   allowedHosts: string[];
-  hostSetting?: { field: string; column: string } | undefined;
+  hostSetting?:
+    | { field: string; column: string; cloudHost?: string }
+    | undefined;
   handlers: InboundHandlerSpec[];
   tools: OutboundToolSpec[];
   commandSource?: string | undefined;

@@ -69,6 +69,7 @@ beforeEach(() => {
         signingSecretDescription: null,
         signingSecretIgnoredAt: null,
         connectedAccount: null,
+        serviceHost: null,
         allowUnknownSenders: false,
         configFields: [],
         hasConfigChanges: false,

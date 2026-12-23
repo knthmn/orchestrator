@@ -61,7 +61,6 @@ export const IntegrationHandlerDto = z.object({
   lastRunAt: z.date().nullable(),
   lastRunStatus: z.string().nullable(),
 });
-export type IntegrationHandlerDto = z.infer<typeof IntegrationHandlerDto>;
 
 const ConfigColumnDto = z.object({
   name: z.string(),
@@ -147,6 +146,7 @@ export const IntegrationDto = z.object({
     .nullable(),
   credential: z.object({ valueSet: z.boolean() }).nullable(),
   connectedAccount: z.string().nullable(),
+  serviceHost: z.string().nullable(),
   credentialDescription: z.string(),
   signingSecret: z
     .object({

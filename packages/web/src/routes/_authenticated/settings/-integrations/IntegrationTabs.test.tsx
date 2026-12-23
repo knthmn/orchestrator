@@ -47,6 +47,7 @@ const working = {
   signingSecret: null,
   signingSecretDescription: null,
   signingSecretIgnoredAt: null,
+  handlers: [{ paused: false, lastRunStatus: "delivered" }],
 };
 const account = { reconnectRequiredAt: null, inbound: null };
 
@@ -63,6 +64,14 @@ it.each([
   [
     "an ignored signing secret",
     { ...working, signingSecretIgnoredAt: new Date() },
+  ],
+  [
+    "paused events",
+    { ...working, handlers: [{ paused: true, lastRunStatus: null }] },
+  ],
+  [
+    "a failed last event",
+    { ...working, handlers: [{ paused: false, lastRunStatus: "failed" }] },
   ],
   [
     "an account to reconnect",

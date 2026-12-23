@@ -1,7 +1,8 @@
 import { Trans, useLingui } from "@lingui/react/macro";
+import { cn } from "cn";
 import { useRef } from "react";
 
-import { AgentName, useAgentLabels } from "@/components/agent/AgentName";
+import { useAgentLabels } from "@/components/agent/AgentName";
 import { AccessSummary } from "@/components/grants/AccessSummary";
 import {
   DataTable,
@@ -16,11 +17,13 @@ import type { IntegrationDto } from "@/definitions/integration.defn";
 import type { ScopeDto } from "@/definitions/scope.defn";
 
 import {
+  CONNECTION_ATTENTION,
   type ConnectionAttention,
   connectionAttention,
 } from "./connectionAttention";
+import { connectionService, useConnectionLabels } from "./useConnectionLabels";
 
-export const integrationSortKeys = ["name", "state"] as const;
+export const integrationSortKeys = ["name", "problem"] as const;
 type SortKey = (typeof integrationSortKeys)[number];
 const pageSize = 20;
 const getId = (row: IntegrationDto) => row.id;
@@ -29,6 +32,8 @@ export function IntegrationList({
   integrations,
   scopeIds,
   agentIds,
+  services = [],
+  problems = [],
   scopes,
   query = "",
   sort = { key: "name", direction: "asc" },
@@ -39,6 +44,8 @@ export function IntegrationList({
   integrations: IntegrationDto[];
   scopeIds?: ReadonlySet<string> | undefined;
   agentIds?: ReadonlySet<string> | undefined;
+  services?: readonly string[] | undefined;
+  problems?: readonly ConnectionAttention[] | undefined;
   scopes: ScopeDto[];
   query?: string | undefined;
   sort?: ListSort<SortKey> | undefined;
@@ -47,23 +54,9 @@ export function IntegrationList({
   onSort: (key: SortKey) => void;
 }) {
   const { t } = useLingui();
-  const { label, identity } = useAgentLabels();
+  const { label } = useAgentLabels();
+  const labels = useConnectionLabels();
   const ref = useRef<HTMLTableElement>(null);
-  const oauthMode = (appName: string) => t`OAuth account, ${appName}`;
-  const mode = (item: IntegrationDto) =>
-    item.kind === "github"
-      ? item.authMode === "github_app"
-        ? t`GitHub App`
-        : t`GitHub personal access token`
-      : item.kind === "notion"
-        ? t`Notion internal connection`
-        : item.account !== null
-          ? oauthMode(item.account.appName)
-          : item.kind === "gitlab"
-            ? t`GitLab access token`
-            : item.kind === "plane"
-              ? t`Plane personal access token`
-              : item.kindName;
   const needle = query.trim().toLocaleLowerCase();
   const filtered = (scopeIds?.size ?? 0) > 0 || (agentIds?.size ?? 0) > 0;
   const matches = integrations.filter(
@@ -74,43 +67,24 @@ export function IntegrationList({
             ? scopeIds?.has(grant.recipient.id) === true
             : agentIds?.has(grant.recipient.id) === true,
         )) &&
+      (services.length === 0 || services.includes(connectionService(item))) &&
+      (problems.length === 0 ||
+        connectionAttention(item).some((key) => problems.includes(key))) &&
       [
         item.name,
-        mode(item),
-        item.eventAgent ? label(item.eventAgent.id) : undefined,
+        labels.serviceDetail(item),
+        labels.account(item).label,
         ...item.grants.map(({ recipient }) =>
           recipient.kind === "agent" ? label(recipient.id) : recipient.name,
         ),
       ].some((value) => value?.toLocaleLowerCase().includes(needle)),
   );
-  const attentionLabels: Record<ConnectionAttention, string> = {
-    "inbound-stopped": t`Inbound mail stopped`,
-    reconnect: t`Reconnect required`,
-    credential: t`Needs credential`,
-    "signing-secret": t`Missing signing secret`,
-    "signing-secret-ignored": t`New signing secret ignored`,
+  const problemOrder = (item: IntegrationDto) => {
+    const [first] = connectionAttention(item);
+    return first === undefined
+      ? CONNECTION_ATTENTION.length
+      : CONNECTION_ATTENTION.indexOf(first);
   };
-  const states = (item: IntegrationDto) => {
-    const attention = connectionAttention(item);
-    if (attention.length > 0)
-      return attention.map((key) => ({
-        label: attentionLabels[key],
-        tone: "attention" as const,
-      }));
-    if (item.kind === "oauth" && item.account === null) return [];
-    return [
-      {
-        label: item.account === null ? t`Credential set` : t`Connected`,
-        tone: "quiet" as const,
-      },
-    ];
-  };
-  const sortValue = (item: IntegrationDto) =>
-    sort.key === "state"
-      ? states(item)
-          .map((state) => state.label)
-          .join(" ")
-      : item.name;
   const ordered = useStableOrder({
     rows: matches,
     getId,
@@ -119,15 +93,22 @@ export function IntegrationList({
       sort.direction,
       scopeIds === undefined ? null : [...scopeIds],
       agentIds === undefined ? null : [...agentIds],
+      services,
+      problems,
       needle,
     ]),
     sort: (rows) =>
       rows.toSorted(
         (a, b) =>
-          (sortValue(a).localeCompare(sortValue(b)) ||
+          ((sort.key === "problem" ? problemOrder(a) - problemOrder(b) : 0) ||
+            a.name.localeCompare(b.name) ||
             a.id.localeCompare(b.id)) * (sort.direction === "asc" ? 1 : -1),
       ),
   });
+  const accountLine = (item: IntegrationDto) => {
+    const { label: account, known } = labels.account(item);
+    return known ? account : t`Account: ${account}`;
+  };
   const current = clampPage(page, matches.length, pageSize);
   if (!matches.length)
     return (
@@ -157,20 +138,43 @@ export function IntegrationList({
             sortKey: "name",
             keepOnMobile: true,
             cell: (item) => (
-              <PrimaryCell
-                name={item.name}
-                secondary={mode(item)}
-                link={{
-                  to: "/settings/integrations/$integrationId",
-                  params: { integrationId: item.id },
-                }}
-              />
+              <div className="min-w-0 py-1.5">
+                <PrimaryCell
+                  name={item.name}
+                  secondary={labels.serviceDetail(item)}
+                  link={{
+                    to: "/settings/integrations/$integrationId",
+                    params: { integrationId: item.id },
+                  }}
+                />
+                <p className="truncate text-xs text-muted-foreground @min-[44rem]:hidden">
+                  {accountLine(item)}
+                </p>
+              </div>
             ),
+          },
+          {
+            id: "account",
+            header: t`Account`,
+            visibleFrom: "lg",
+            cell: (item) => {
+              const account = labels.account(item);
+              return (
+                <span
+                  className={cn(
+                    "block truncate",
+                    !account.known && "text-muted-foreground",
+                  )}
+                  title={account.label}
+                >
+                  {account.label}
+                </span>
+              );
+            },
           },
           {
             id: "access",
             header: t`Access`,
-            className: "w-1/3",
             cell: (item) => (
               <AccessSummary
                 agentLabel={label}
@@ -180,32 +184,12 @@ export function IntegrationList({
             ),
           },
           {
-            id: "event",
-            header: t`Event agent`,
-            visibleFrom: "xl",
-            className: "w-40",
-            cell: ({ eventAgent }) => {
-              if (eventAgent === null)
-                return (
-                  <span className="text-muted-foreground">
-                    <Trans>None</Trans>
-                  </span>
-                );
-              const agent = identity(eventAgent.id);
-              return agent ? (
-                <AgentName {...agent} stacked />
-              ) : (
-                label(eventAgent.id)
-              );
-            },
-          },
-          {
-            id: "state",
-            header: t`State`,
-            sortKey: "state",
+            id: "problem",
+            header: t`Problem`,
+            sortKey: "problem",
             keepOnMobile: true,
-            className: "w-52",
-            cell: (item) => <States states={states(item)} />,
+            className: "w-52 @max-[32rem]:w-48",
+            cell: (item) => <Problems problems={connectionAttention(item)} />,
           },
         ]}
       />
@@ -222,20 +206,21 @@ export function IntegrationList({
   );
 }
 
-function States({
-  states,
-}: {
-  states: { label: string; tone: "attention" | "quiet" }[];
-}) {
-  const [first, ...rest] = states;
+function Problems({ problems }: { problems: ConnectionAttention[] }) {
+  const { attention } = useConnectionLabels();
+  const [first, ...rest] = problems;
   if (first === undefined) return null;
   return (
     <span
       className="flex min-w-0 items-center gap-1.5"
-      title={states.map((state) => state.label).join(", ")}
+      title={problems.map((key) => attention[key]).join(", ")}
     >
       <span className="min-w-0 truncate">
-        <StateIndicator state={first.tone}>{first.label}</StateIndicator>
+        <StateIndicator
+          state={first === "event-failed" ? "failed" : "attention"}
+        >
+          {attention[first]}
+        </StateIndicator>
       </span>
       {rest.length === 0 ? null : (
         <span className="shrink-0 text-xs text-muted-foreground">

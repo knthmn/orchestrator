@@ -18,6 +18,8 @@ import type {
 } from "@/definitions/integration.defn";
 import type { ScopeDto } from "@/definitions/scope.defn";
 
+import type { ConnectionAttention } from "./connectionAttention";
+
 const fake = vi.hoisted(() => ({
   client: {
     agents: { list: vi.fn() },
@@ -152,6 +154,7 @@ const integration: IntegrationDto = {
   signingSecretDescription: null,
   signingSecretIgnoredAt: null,
   connectedAccount: null,
+  serviceHost: null,
   allowUnknownSenders: false,
   configFields: [],
   hasConfigChanges: false,
@@ -242,15 +245,16 @@ describe("IntegrationList", () => {
       screen.getByText("Needs credential").closest(".text-attention"),
     ).toBeVisible();
   });
-  it("shows access separately from the event agent", async () => {
+  it("shows the connected account and access instead of the event agent", async () => {
     renderWithProviders(
       <IntegrationList
         integrations={[
-          integration,
+          { ...integration, connectedAccount: "example-bot" },
           {
             ...integration,
             id: "i2",
             name: "Routed",
+            serviceHost: "fake.example.com",
             eventAgent: { id: "a1", name: "Lead", archived: false },
             grants: [],
           },
@@ -269,17 +273,20 @@ describe("IntegrationList", () => {
     const table = within(screen.getByRole("table", { name: "Connections" }));
     const row = (name: RegExp) =>
       table.getByRole("link", { name }).closest("tr") as HTMLElement;
-    expect(within(row(/Fake connection/)).getByText("None")).toBeVisible();
+    expect(
+      within(row(/Fake connection/)).getByTitle("example-bot"),
+    ).toBeVisible();
+    expect(within(row(/Routed/)).getByTitle("Unknown")).toBeVisible();
+    expect(row(/Routed/)).toHaveTextContent("Fake, fake.example.com");
     expect(table.getByRole("columnheader", { name: "Access" })).toBeVisible();
     expect(
-      table.getByRole("columnheader", { name: "Event agent" }),
-    ).toBeVisible();
+      table.queryByRole("columnheader", { name: "Event agent" }),
+    ).toBeNull();
     expect(row(/Fake connection/)).toHaveTextContent("Team");
-    expect(
-      await within(row(/Routed/)).findByTitle("Lead @ Team"),
-    ).toBeVisible();
     expect(row(/Routed/)).toHaveTextContent("Nobody");
-    const mixed = within(row(/Personal/)).getByTitle("Team, Ann @ General");
+    const mixed = await within(row(/Personal/)).findByTitle(
+      "Team, Ann @ General",
+    );
     expect(mixed).toHaveTextContent("Team");
     expect(mixed).toHaveTextContent("1 agent");
   });
@@ -302,7 +309,7 @@ describe("IntegrationList", () => {
     expect(screen.getByRole("link", { name: /Direct/ })).toBeVisible();
     expect(screen.queryByRole("link", { name: /Fake connection/ })).toBeNull();
   });
-  it("sorts by the visible state and counts additional alerts in the mobile state column", () => {
+  it("sorts problems first and leaves healthy connections without a state", () => {
     const needs = {
       ...integration,
       id: "1",
@@ -322,7 +329,7 @@ describe("IntegrationList", () => {
       <IntegrationList
         integrations={[ignored, needs, integration]}
         scopes={scopes}
-        sort={{ key: "state", direction: "asc" }}
+        sort={{ key: "problem", direction: "asc" }}
         onPage={vi.fn()}
         onSort={vi.fn()}
       />,
@@ -334,21 +341,55 @@ describe("IntegrationList", () => {
       rows
         .slice(1)
         .map((row) => within(row).getAllByRole("cell").at(-1)?.textContent),
-    ).toEqual([
-      "Credential set",
-      "Needs credential+1",
-      "New signing secret ignored",
-    ]);
+    ).toEqual(["Needs credential+1", "New secret ignored", ""]);
     expect(
       screen.getByTitle("Needs credential, Missing signing secret"),
     ).toHaveTextContent("+1");
-    for (const label of ["Needs credential", "New signing secret ignored"]) {
+    for (const label of ["Needs credential", "New secret ignored"]) {
       const indicator = screen.getByText(label).closest(".text-attention");
       expect(indicator).toBeVisible();
       expect(indicator?.closest("td")?.className).not.toContain(":hidden");
     }
   });
-  it("searches connections by authentication mode and pages names independently of details", () => {
+  it("filters by service and by any problem of a connection", () => {
+    const failing = {
+      ...integration,
+      id: "i2",
+      name: "Failing",
+      kind: "github",
+      kindName: "GitHub",
+      credential: null,
+      handlers: integration.handlers.map((handler) => ({
+        ...handler,
+        paused: true,
+        lastRunStatus: "failed" as const,
+      })),
+    };
+    const list = (filter: {
+      services?: string[];
+      problems?: ConnectionAttention[];
+    }) => (
+      <IntegrationList
+        integrations={[integration, failing]}
+        {...filter}
+        scopes={scopes}
+        onPage={vi.fn()}
+        onSort={vi.fn()}
+      />
+    );
+    const view = renderWithProviders(list({ problems: ["event-failed"] }));
+    expect(screen.getByRole("link", { name: /Failing/ })).toBeVisible();
+    expect(screen.queryByRole("link", { name: /Fake connection/ })).toBeNull();
+    expect(
+      screen.getByTitle("Needs credential, Events paused, Last event failed"),
+    ).toHaveTextContent("+2");
+    view.rerenderNode(list({ services: ["fake"] }));
+    expect(screen.getByRole("link", { name: /Fake connection/ })).toBeVisible();
+    expect(screen.queryByRole("link", { name: /Failing/ })).toBeNull();
+    view.rerenderNode(list({ problems: ["reconnect"] }));
+    expect(screen.queryByRole("table", { name: "Connections" })).toBeNull();
+  });
+  it("searches connections by service and pages names independently of details", () => {
     const items = Array.from({ length: 22 }, (_, i) => ({
       ...integration,
       id: `connection-${String(i)}`,
@@ -367,14 +408,14 @@ describe("IntegrationList", () => {
         onSort={vi.fn()}
       />
     );
-    const view = renderWithProviders(list("personal access", 2));
+    const view = renderWithProviders(list("github", 2));
     const table = within(screen.getByRole("table", { name: "Connections" }));
     expect(table.getByRole("link", { name: /Connection 22/ })).toHaveAttribute(
       "href",
       "/settings/integrations/connection-21",
     );
     expect(table.queryByRole("link", { name: /Connection 01/ })).toBeNull();
-    view.rerenderNode(list("internal connection", 1));
+    view.rerenderNode(list("notion", 1));
     expect(table.getByRole("link", { name: /Connection 01/ })).toBeVisible();
     expect(
       screen.queryByRole("button", { name: "Technical details" }),

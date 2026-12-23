@@ -80,6 +80,7 @@ import {
   connectionHosts,
   parseConfigInput,
   parseResolvedConfig,
+  selfHostedHost,
   settingHost,
   settingOrigin,
   type StoredConfig,
@@ -2436,6 +2437,10 @@ export class IntegrationService {
         kind: integration.kind,
         kindName: kind?.name ?? integration.kind,
         name: integration.name,
+        serviceHost:
+          kind === undefined
+            ? null
+            : selfHostedHost(kind, configValues(config)),
         authMode: integration.authMode,
         grants: grants.get(integration.id) ?? [],
         eventAgent:
