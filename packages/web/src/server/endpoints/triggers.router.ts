@@ -1,8 +1,11 @@
 import * as z from "zod";
 
 import {
+  TRIGGER_HISTORY_PAGE_SIZE,
   TriggerCreateInput,
   TriggerDto,
+  TriggerHistoryDto,
+  TriggerHistoryQuery,
   TriggerListDto,
   TriggerRef,
   TriggerRunDto,
@@ -214,18 +217,69 @@ export const triggersRouter = {
         await context.cradle.triggers.get(input.triggerId),
         errors,
       );
+      if (
+        trigger.ownerAgentId !== null &&
+        (input.handler !== undefined ||
+          input.targetIds !== undefined ||
+          input.allowedHosts !== undefined)
+      )
+        throw errors.OWNED_BY_AGENT();
+      const draft = unwrapOrThrowORPC(
+        await context.cradle.triggers.draft(trigger, input),
+        errors,
+      );
       let request: HandlerRequest | undefined;
       if (input.requestId !== undefined) {
         const stored = unwrapOrThrowORPC(
           await context.cradle.webhooks.request(input.requestId),
           errors,
         );
+        if (stored.triggerId !== trigger.id) throw errors.REQUEST_NOT_FOUND();
         request = toHandlerRequest(stored);
       }
-      return context.cradle.triggers.dryRun(trigger, {
+      return context.cradle.triggers.dryRun(draft, {
         handler: input.handler,
         request,
       });
+    }),
+  history: authenticatedProcedure
+    .errors(triggerErrors)
+    .input(TriggerHistoryQuery)
+    .output(TriggerHistoryDto)
+    .handler(async ({ context, input, errors }) => {
+      const { triggers, webhooks } = context.cradle;
+      const trigger = unwrapOrThrowORPC(
+        await triggers.get(input.triggerId),
+        errors,
+      );
+      const redact = (text: string) => triggers.redact(text);
+      const options = {
+        results: input.results,
+        page: input.page,
+        limit: TRIGGER_HISTORY_PAGE_SIZE,
+      };
+      if (trigger.kind === "webhook") {
+        const { entries, total } = await webhooks.history(trigger.id, options);
+        return {
+          entries: entries.map(({ request, run }) => ({
+            id: request.id,
+            at: request.receivedAt,
+            run: run === null ? null : toTriggerRunDto(run, redact),
+            request: requestDto(context.cradle, request),
+          })),
+          total,
+        };
+      }
+      const { runs, total } = await triggers.history(trigger.id, options);
+      return {
+        entries: runs.map((run) => ({
+          id: run.id,
+          at: run.startedAt,
+          run: toTriggerRunDto(run, redact),
+          request: null,
+        })),
+        total,
+      };
     }),
   runs: authenticatedProcedure
     .input(TriggerRunsQuery)

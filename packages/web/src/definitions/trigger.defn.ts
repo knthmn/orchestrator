@@ -267,7 +267,9 @@ const TriggerFields = z.object({
   privateSecrets: PrivateSecretChanges.optional(),
 });
 
-export const TriggerCreateInput = TriggerFields;
+export const TriggerCreateInput = TriggerFields.extend({
+  paused: z.boolean().optional(),
+});
 export type TriggerCreateInput = z.infer<typeof TriggerCreateInput>;
 
 export const TriggerUpdateInput = TriggerRef.extend(
@@ -277,6 +279,8 @@ export type TriggerUpdateInput = z.infer<typeof TriggerUpdateInput>;
 
 export const TriggerTestInput = TriggerRef.extend({
   handler: z.string().max(TRIGGER_HANDLER_MAX_LENGTH).optional(),
+  targetIds: z.array(AgentId).min(1).max(TRIGGER_TARGETS_MAX).optional(),
+  allowedHosts: z.array(TriggerHost).max(TRIGGER_HOSTS_MAX).optional(),
   requestId: z.uuid().optional(),
 });
 export type TriggerTestInput = z.infer<typeof TriggerTestInput>;
@@ -356,3 +360,25 @@ export const WebhookRequestsQuery = TriggerRef.extend({
   limit: z.number().int().min(1).max(100).default(20),
 });
 export type WebhookRequestsQuery = z.input<typeof WebhookRequestsQuery>;
+
+export const TRIGGER_HISTORY_PAGE_SIZE = 20;
+
+export const TriggerHistoryEntryDto = z.object({
+  id: z.string(),
+  at: z.date(),
+  run: TriggerRunDto.nullable(),
+  request: WebhookRequestDto.nullable(),
+});
+export type TriggerHistoryEntryDto = z.infer<typeof TriggerHistoryEntryDto>;
+
+export const TriggerHistoryDto = z.object({
+  entries: z.array(TriggerHistoryEntryDto),
+  total: z.number(),
+});
+export type TriggerHistoryDto = z.infer<typeof TriggerHistoryDto>;
+
+export const TriggerHistoryQuery = TriggerRef.extend({
+  results: z.array(TriggerRunStatus).optional(),
+  page: z.number().int().min(1).max(1_000_000).default(1),
+});
+export type TriggerHistoryQuery = z.input<typeof TriggerHistoryQuery>;

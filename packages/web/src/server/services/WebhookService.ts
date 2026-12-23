@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import {
   and,
+  count,
   desc,
   eq,
   gt,
@@ -29,7 +30,7 @@ import {
   webhookRequestTable,
   webhookTable,
 } from "@/server/database/webhook.schema";
-import type { Trigger } from "@/server/services/TriggerService";
+import type { Trigger, TriggerRunRow } from "@/server/services/TriggerService";
 import {
   RunRefused,
   signingKeyMissing,
@@ -205,6 +206,60 @@ export class WebhookService {
       )
       .limit(limit);
     return this.#withRuns(rows);
+  }
+
+  async history(
+    triggerId: string,
+    options: {
+      results?: TriggerRunStatus[] | undefined;
+      page: number;
+      limit: number;
+    },
+  ): Promise<{
+    entries: { request: WebhookRequestWithRun; run: TriggerRunRow | null }[];
+    total: number;
+  }> {
+    const { database } = this.deps;
+    const joined = and(
+      eq(triggerRunTable.triggerId, webhookRequestTable.triggerId),
+      eq(
+        triggerRunTable.runKey,
+        sql`'webhook:' || ${webhookRequestTable.id}::text`,
+      ),
+    );
+    const matches = and(
+      eq(webhookRequestTable.triggerId, triggerId),
+      options.results === undefined || options.results.length === 0
+        ? undefined
+        : inArray(triggerRunTable.status, options.results),
+    );
+    const rows = await database
+      .select({ request: webhookRequestTable, run: triggerRunTable })
+      .from(webhookRequestTable)
+      .leftJoin(triggerRunTable, joined)
+      .where(matches)
+      .orderBy(
+        desc(webhookRequestTable.receivedAt),
+        desc(webhookRequestTable.id),
+      )
+      .limit(options.limit)
+      .offset((options.page - 1) * options.limit);
+    const [counted] = await database
+      .select({ total: count() })
+      .from(webhookRequestTable)
+      .leftJoin(triggerRunTable, joined)
+      .where(matches);
+    return {
+      entries: rows.map(({ request, run }) => ({
+        request: {
+          ...request,
+          runId: run?.id ?? null,
+          runStatus: run?.status ?? null,
+        },
+        run,
+      })),
+      total: counted?.total ?? 0,
+    };
   }
 
   async request(
