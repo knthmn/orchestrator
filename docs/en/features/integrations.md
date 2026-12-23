@@ -16,13 +16,34 @@ Settings > Integrations (`/settings/integrations`) has two tabs. **Connections**
 - The list shows each connection's service, with its host when self-hosted, its account, who can use it and any **Problem**. A connection without a problem shows no state. Search by name, service, account or the scopes and agents it is granted to, and filter by **Granted to**, **Service** and **Problem**.
 - The **Account** of a token or GitHub App connection is read from the service when you save the credential. For a GitHub App it is the organization or user the app is installed on. It shows **Unknown** when the read failed; the save still succeeds.
 - Problems are a missing credential or signing secret, a new signing secret that was ignored, an account to reconnect, stopped inbound mail, paused events and a last event that failed. A dot marks the tab that has one.
-- Select a connection to open its page (`/settings/integrations/<connection-id>`). Its tabs have their own URL (`?tab=access`, `?tab=routing`, `?tab=configuration`):
-  - **Overview:** the service, the account, the event agent, the last event, and each problem with its fix.
+- Select a connection to open its page (`/settings/integrations/<connection-id>`). Its tabs have their own URL (`?tab=access`, `?tab=routing`, `?tab=events`, `?tab=configuration`):
+  - **Overview:** the service, the account, the event agent, the latest event, and each problem with its fix.
   - **Access:** the [grants](#access) and their history.
   - **Routing:** the event agent, whether unknown senders wake it, and the object owners. Custom OAuth accounts have no Routing.
+  - **Events:** what happened to each event, see [Events](#events). Custom OAuth accounts have no Events.
   - **Configuration:** the credential, signing secret, webhook address, settings and their changes, tools and the connection ID. For an OAuth account, also the app, inbound mail and permissions.
 - **Edit connection** changes the name, credentials and settings. **Delete** is in the menu beside it. Deleting a connection removes its local credentials, grants, webhooks and ownership records; its History keeps the removed grants. It does not revoke a credential at the provider.
 - When upgrading from references to secrets, the local operator must reconfigure credentials and signing secrets manually. There is no automatic credential migration or fallback to a secret. If you no longer have a value, issue a replacement at the provider. Verify a native read and webhook delivery, then remove obsolete secret grants and revoke superseded credentials at the provider.
+
+## Events
+
+The **Events** tab of a connection lists the events it received, newest first, with the sender, the object, the outcome and the details. Search by sender or object, and filter by **Outcome**. Open an event for the response to the service and the log.
+
+| Outcome      | Meaning                                                                                                                                                                                          |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Delivered    | At least one agent got the message. The details link to the agent.                                                                                                                               |
+| Skipped      | A valid event woke nobody: an unknown sender, no event agent, no owner of the object, an archived or missing agent, no connection for the installation, or an object that can no longer be read. |
+| Rejected     | The request failed verification: an invalid or old signature, no signing secret, or an unreadable body. The sender and object are not recorded, since the content is not trusted.                |
+| Failed       | The server or a call to the service broke. The details show the error.                                                                                                                           |
+| Pending      | The event is stored but not finished, or the agent has not accepted it yet. The server tries again.                                                                                              |
+| Ignored      | There was nothing to route: an action by the connected account, a repeated delivery, an event type that wakes no agents, another workspace, or a setup request.                                  |
+| Not recorded | The event woke nobody and no reason was captured.                                                                                                                                                |
+
+- Ignored events are hidden until you select **Ignored** under **Outcome**. Events with no recorded reason are always listed.
+- An unknown sender shows the result of the [email lookup](#routing): the service shows no email, the email matches nobody who can sign in, or the lookup failed.
+- An event routed through another connection of the same app stays on the connection that received it and names the other one.
+- A request refused because events are paused, the hourly limit was reached or the body was too large is not listed. The tab shows when the last one was refused and why.
+- Reasons are recorded only for events received since this version. For Gmail, see [Inbound mail](oauth.md#events).
 
 ## Access
 
@@ -84,6 +105,7 @@ Every native tool, command tool, Gmail tool, `claim_object` and `hand_over_objec
 
 - The server creates a webhook or schedule trigger for each inbound handler. These triggers are not on the Triggers page, and agents cannot change them.
 - `async function handle(event, integration)` gets the same `event` as a trigger handler, and `integration` as `{ kind, credential, config, account?, signingSecret?, state }`. `account` is the minted account, such as a GitHub App's bot.
+- `integration.record({ externalUser?, objectRef?, objectLabel?, reason? })` adds details for the Events tab. Later calls overwrite earlier fields. A handler calls it with a sender or object only after it verified the request. The reasons are listed in `definitions/integrationEvent.defn.ts`. It never changes routing.
 - It returns `{ events: [{ externalUser: { id, handle?, displayName? }, objectRef, parentRef?, ancestorRefs?, kind, text, mention?, ownedOnly? }], routingKey?, signingSecret?, state?, response? }`.
   - `parentRef` names the object that contains `objectRef`, such as the page of a comment thread.
   - `ancestorRefs` names the objects above `parentRef`, nearest first, at most 20.
