@@ -220,13 +220,14 @@ export const integrationsRouter = {
       );
     }),
   setAllowUnknownSenders: authenticatedProcedure
-    .errors(integrationErrors)
+    .errors(editErrors)
     .input(IntegrationUnknownSendersInput)
     .handler(async ({ context, input, errors }) => {
       unwrapOrThrowORPC(
         await context.cradle.integrations.setAllowUnknownSenders(
           input.integrationId,
           input.allow,
+          context.user.id,
         ),
         errors,
       );

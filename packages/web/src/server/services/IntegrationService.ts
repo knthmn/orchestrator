@@ -747,10 +747,12 @@ export class IntegrationService {
   ): Promise<Result<IntegrationRow, IntegrationError>> {
     const existing = await this.get(id);
     if (existing.isErr()) return existing;
-    if (existing.value.kind === OAUTH_KIND && actor?.kind !== "agent") {
-      const owner = await this.deps.oauth.ownerOf(id);
-      if (owner && owner.id !== actor?.id)
-        return err({ type: "NOT_ACCOUNT_OWNER", data: { owner: owner.name } });
+    if (actor?.kind !== "agent") {
+      const allowed = await this.#requireAccountOwner(
+        existing.value,
+        actor?.id,
+      );
+      if (allowed.isErr()) return err(allowed.error);
     }
     return this.deps.database.transaction(async (tx) => {
       if (actor !== undefined && !(await hasAdministration(tx, actor)))
@@ -777,10 +779,28 @@ export class IntegrationService {
     });
   }
 
+  async #requireAccountOwner(
+    integration: IntegrationRow,
+    personId: string | undefined,
+  ): Promise<
+    Result<void, { type: "NOT_ACCOUNT_OWNER"; data: { owner: string } }>
+  > {
+    if (integration.kind !== OAUTH_KIND) return ok(undefined);
+    const owner = await this.deps.oauth.ownerOf(integration.id);
+    return owner && owner.id !== personId
+      ? err({ type: "NOT_ACCOUNT_OWNER", data: { owner: owner.name } })
+      : ok(undefined);
+  }
+
   async setAllowUnknownSenders(
     id: string,
     allow: boolean,
-  ): Promise<Result<IntegrationRow, { type: "INTEGRATION_NOT_FOUND" }>> {
+    personId?: string,
+  ): Promise<Result<IntegrationRow, IntegrationError>> {
+    const existing = await this.get(id);
+    if (existing.isErr()) return existing;
+    const allowed = await this.#requireAccountOwner(existing.value, personId);
+    if (allowed.isErr()) return err(allowed.error);
     const [row] = await this.deps.database
       .update(integrationTable)
       .set({ allowUnknownSenders: allow, updatedAt: new Date() })
