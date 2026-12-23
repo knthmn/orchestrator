@@ -2027,6 +2027,26 @@ describe("IntegrationService", () => {
       "issue opened acme/widgets#8 Ann (ann@example.com)",
     ]);
 
+    await send("ping", { repository, sender: { id: 7, login: "ann" } });
+    await send("issues", null);
+    const listed = (
+      await cradle.integrationEvents.list({
+        integrationId: integration.id,
+        page: 1,
+        search: "",
+        outcomes: ["ignored", "rejected"],
+        sort: "time",
+        direction: "asc",
+      })
+    )._unsafeUnwrap().events;
+    expect(
+      listed.map((row) => [row.reason, row.sender?.handle, row.objectLabel]),
+    ).toEqual([
+      ["own action", "bot", "Fix"],
+      ["setup", "ann", null],
+      ["invalid body", undefined, null],
+    ]);
+
     await cradle.integrations.setAllowUnknownSenders(integration.id, true);
     await send("issue_comment", {
       action: "created",
@@ -2523,6 +2543,22 @@ describe("IntegrationService", () => {
     expect(await received(dev.id)).toEqual([
       `acme/widgets#222 ${teamIntegration.id}`,
     ]);
+    await cradle.integrations.setEventAgent(rootIntegration.id, null);
+    await send(111, ann, "", teamToken);
+    const [latest] = (
+      await cradle.integrationEvents.list({
+        integrationId: teamIntegration.id,
+        page: 1,
+        search: "",
+        outcomes: ["skipped"],
+        sort: "time",
+        direction: "desc",
+      })
+    )._unsafeUnwrap().events;
+    expect(latest).toMatchObject({
+      reason: "no event agent",
+      routedThrough: { id: rootIntegration.id },
+    });
   });
 
   it("drops app events at a token integration and routes its repository webhooks as before", async () => {

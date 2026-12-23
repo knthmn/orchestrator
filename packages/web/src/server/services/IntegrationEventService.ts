@@ -1,0 +1,400 @@
+import { and, eq, isNotNull, min, sql, type SQL } from "drizzle-orm";
+import { err, ok, type Result } from "neverthrow";
+
+import {
+  GMAIL_EVENT_RETENTION_MS,
+  IGNORED_REASONS,
+  INTEGRATION_EVENTS_PAGE_SIZE,
+  type IntegrationEventDetailsDto,
+  type IntegrationEventDto,
+  type IntegrationEventLookup,
+  type IntegrationEventOutcome,
+  type IntegrationEventReason,
+  type IntegrationEventsInput,
+  type IntegrationEventsPage,
+  type InboundReason,
+  REJECTED_REASONS,
+} from "@/definitions/integrationEvent.defn";
+import type {
+  TriggerLogEntry,
+  TriggerResponse,
+} from "@/definitions/trigger.defn";
+import type { Cradle } from "@/server/cradle";
+import {
+  gmailEventTable,
+  gmailWatchTable,
+} from "@/server/database/integration.schema";
+import { triggerTable } from "@/server/database/trigger.schema";
+import { webhookTable } from "@/server/database/webhook.schema";
+
+type Deps = Pick<Cradle, "database" | "integrations" | "secrets">;
+
+type EventRow = {
+  id: string;
+  received_iso: string;
+  sender_id: string | null;
+  sender_handle: string | null;
+  sender_name: string | null;
+  person_email: string | null;
+  object_ref: string | null;
+  object_label: string | null;
+  outcome: IntegrationEventOutcome;
+  reason: IntegrationEventReason | null;
+  lookup: IntegrationEventLookup | null;
+  error: string | null;
+  agent_ids: string[];
+  routed_id: string | null;
+  routed_name: string | null;
+  response: TriggerResponse | null;
+  log: TriggerLogEntry[];
+};
+
+type EventScope = { id: string; gmail: boolean; triggerIds: string[] };
+
+const RECEIVED_AT = sql`to_char(e.received_at, 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`;
+
+const SORTS: Record<Exclude<IntegrationEventsInput["sort"], "time">, SQL> = {
+  sender: sql`lower(coalesce(e.sender_name, e.sender_handle, e.sender_id))`,
+  object: sql`lower(coalesce(e.object_label, e.object_ref))`,
+  outcome: sql`e.outcome`,
+};
+
+export class IntegrationEventService {
+  constructor(private readonly deps: Deps) {}
+
+  async list(
+    input: IntegrationEventsInput,
+  ): Promise<Result<IntegrationEventsPage, { type: "INTEGRATION_NOT_FOUND" }>> {
+    const scope = await this.#scope(input.integrationId);
+    if (scope === undefined) return err({ type: "INTEGRATION_NOT_FOUND" });
+    const pattern = `%${input.search.replaceAll(/[\\%_]/g, (char) => `\\${char}`)}%`;
+    const outcome =
+      input.outcomes.length === 0
+        ? sql`e.outcome <> 'ignored'`
+        : sql`e.outcome in ${input.outcomes}`;
+    const search =
+      input.search === ""
+        ? sql`true`
+        : sql`concat_ws(' ', e.sender_name, e.sender_handle, e.sender_id, e.person_email, e.object_label, e.object_ref) ilike ${pattern}`;
+    const where = sql`${outcome} and ${search}`;
+    const direction = input.direction === "asc" ? sql`asc` : sql`desc`;
+    const order =
+      input.sort === "time"
+        ? sql`e.received_at ${direction}, e.id ${direction}`
+        : sql`${SORTS[input.sort]} ${direction} nulls last, e.received_at desc, e.id desc`;
+    const source = eventSource(scope);
+    const [rows, count, lastRefusal, recordedSince] = await Promise.all([
+      this.deps.database.execute<EventRow>(
+        sql`select e.*, ${RECEIVED_AT} as received_iso from (${source}) e where ${where}
+          order by ${order}
+          limit ${INTEGRATION_EVENTS_PAGE_SIZE}
+          offset ${(input.page - 1) * INTEGRATION_EVENTS_PAGE_SIZE}`,
+      ),
+      this.deps.database.execute<{ total: number }>(
+        sql`select count(*)::int as total from (${source}) e where ${where}`,
+      ),
+      this.#lastRefusal(input.integrationId),
+      scope.gmail ? this.#recordedSince(scope.id) : null,
+    ]);
+    return ok({
+      events: rows.rows.map((row) => this.#toDto(row)),
+      total: count.rows[0]?.total ?? 0,
+      lastRefusal,
+      recordedSince,
+    });
+  }
+
+  async latest(
+    integrationId: string,
+  ): Promise<
+    Result<IntegrationEventDto | null, { type: "INTEGRATION_NOT_FOUND" }>
+  > {
+    const scope = await this.#scope(integrationId);
+    if (scope === undefined) return err({ type: "INTEGRATION_NOT_FOUND" });
+    const { rows } = await this.deps.database.execute<EventRow>(
+      sql`select e.*, ${RECEIVED_AT} as received_iso from (${eventSource(scope)}) e
+        where e.outcome <> 'ignored'
+        order by e.received_at desc, e.id desc limit 1`,
+    );
+    return ok(rows[0] === undefined ? null : this.#toDto(rows[0]));
+  }
+
+  async get(
+    integrationId: string,
+    eventId: string,
+  ): Promise<
+    Result<
+      IntegrationEventDetailsDto,
+      { type: "INTEGRATION_NOT_FOUND" } | { type: "EVENT_NOT_FOUND" }
+    >
+  > {
+    const scope = await this.#scope(integrationId);
+    if (scope === undefined) return err({ type: "INTEGRATION_NOT_FOUND" });
+    const { rows } = await this.deps.database.execute<EventRow>(
+      sql`select e.*, ${RECEIVED_AT} as received_iso from (${eventSource(scope)}) e where e.id = ${eventId} limit 1`,
+    );
+    const [row] = rows;
+    if (row === undefined) return err({ type: "EVENT_NOT_FOUND" });
+    return ok({ ...this.#toDto(row), response: row.response, log: row.log });
+  }
+
+  async #scope(integrationId: string): Promise<EventScope | undefined> {
+    const found = await this.deps.integrations.get(integrationId);
+    if (found.isErr()) return undefined;
+    const triggers = await this.deps.database
+      .select({ id: triggerTable.id })
+      .from(triggerTable)
+      .where(eq(triggerTable.integrationId, integrationId));
+    return {
+      id: integrationId,
+      gmail: found.value.authMode === "oauth_account",
+      triggerIds: triggers.map((trigger) => trigger.id),
+    };
+  }
+
+  async #lastRefusal(
+    integrationId: string,
+  ): Promise<IntegrationEventsPage["lastRefusal"]> {
+    const [row] = await this.deps.database
+      .select({
+        at: webhookTable.lastRefusedAt,
+        reason: webhookTable.lastRefusedReason,
+      })
+      .from(webhookTable)
+      .innerJoin(triggerTable, eq(triggerTable.id, webhookTable.triggerId))
+      .where(
+        and(
+          eq(triggerTable.integrationId, integrationId),
+          isNotNull(webhookTable.lastRefusedAt),
+        ),
+      )
+      .orderBy(sql`${webhookTable.lastRefusedAt} desc`)
+      .limit(1);
+    return row === undefined || row.at === null || row.reason === null
+      ? null
+      : { at: row.at, reason: row.reason };
+  }
+
+  #toDto(row: EventRow): IntegrationEventDto {
+    const redact = (text: string) => this.deps.secrets.redactor.redact(text);
+    return {
+      id: row.id,
+      receivedAt: new Date(row.received_iso),
+      sender:
+        row.sender_id === null
+          ? null
+          : {
+              id: redact(row.sender_id),
+              ...(row.sender_handle === null
+                ? {}
+                : { handle: redact(row.sender_handle) }),
+              ...(row.sender_name === null
+                ? {}
+                : { displayName: redact(row.sender_name) }),
+            },
+      personEmail: row.person_email,
+      objectRef: row.object_ref,
+      objectLabel: row.object_label,
+      outcome: row.outcome,
+      reason: row.reason,
+      lookup: row.lookup,
+      error: row.error,
+      agentIds: row.agent_ids,
+      routedThrough:
+        row.routed_id === null || row.routed_name === null
+          ? null
+          : { id: row.routed_id, name: row.routed_name },
+    };
+  }
+
+  async #recordedSince(integrationId: string): Promise<Date | null> {
+    const [watch] = await this.deps.database
+      .select({ at: gmailWatchTable.eventsRecordedSince })
+      .from(gmailWatchTable)
+      .where(eq(gmailWatchTable.integrationId, integrationId));
+    const [oldest] = await this.deps.database
+      .select({ at: min(gmailEventTable.receivedAt) })
+      .from(gmailEventTable)
+      .where(eq(gmailEventTable.integrationId, integrationId));
+    const dates = [watch?.at, oldest?.at]
+      .filter((at) => at != null)
+      .map((at) => at.getTime());
+    const since = Math.min(...dates);
+    return dates.length === 0 || since < Date.now() - GMAIL_EVENT_RETENTION_MS
+      ? null
+      : new Date(since);
+  }
+}
+
+function eventSource(scope: EventScope): SQL {
+  return scope.gmail
+    ? gmailEvents(scope.id)
+    : webhookEvents(scope.id, scope.triggerIds);
+}
+
+function gmailEvents(integrationId: string): SQL {
+  const prefix = `gmail:${integrationId}:`;
+  return sql`
+    select g.message_id as id, g.received_at, g.sender_address as sender_id,
+      null::text as sender_handle, g.sender_name, null::text as person_email,
+      null::text as object_ref, null::text as object_label,
+      g.outcome, g.reason,
+      case when g.reason = 'unknown sender' and g.sender_address is not null
+        then 'no match' end as lookup,
+      g.error,
+      case when g.agent_id is null or g.outcome <> 'delivered' then '[]'::jsonb
+        else jsonb_build_array(g.agent_id) end as agent_ids,
+      null::text as routed_id, null::text as routed_name,
+      null::jsonb as response, '[]'::jsonb as log
+    from gmail_event g
+    where g.integration_id = ${integrationId}
+    union all
+    select m.message_id, m.sent_at, m.sender->'externalUser'->>'id',
+      null, m.sender->'externalUser'->>'displayName', null, null, null,
+      'delivered', null, null, null, jsonb_build_array(m.recipient_agent_id),
+      null, null, null, '[]'::jsonb
+    from (
+      select d.sent_at, d.sender, d.recipient_agent_id,
+        convert_from(substring(d.request_id from ${prefix.length + 1}::int), 'UTF8') as message_id
+      from desk_message d
+      join agent a on a.id = d.recipient_agent_id
+      join durable_session s on s.id = a.desk_session_id
+      where d.sender->>'type' = 'external'
+        and d.sender->>'integrationId' = ${integrationId}
+        and position(convert_to(${prefix}, 'UTF8') in d.request_id) = 1
+        and exists (
+          select 1 from durable_submission accepted
+          where accepted.session_key = s.key
+            and accepted.request_id = to_json(convert_from(d.request_id, 'UTF8'))::text
+        )
+    ) m
+    where not exists (
+      select 1 from gmail_event g
+      where g.integration_id = ${integrationId} and g.message_id = m.message_id
+    )`;
+}
+
+const REASONS_IN_LOG = {
+  "unknown sender": "unknown sender",
+  "not owned": "no owner",
+  "no receiver": "no event agent",
+  "no integration": "no connection",
+} as const satisfies Partial<
+  Record<TriggerLogEntry["type"], IntegrationEventReason>
+>;
+
+const REASONS_IN_RESPONSE: Record<string, InboundReason> = {
+  "Invalid signature": "invalid signature",
+  "bad signature": "invalid signature",
+  "Stale timestamp": "stale signature",
+  "no signing secret yet": "no signing secret",
+  "invalid JSON": "invalid body",
+};
+
+function mapped(value: SQL, mapping: Record<string, string>): SQL {
+  const cases = Object.entries(mapping).map(
+    ([from, to]) => sql`when ${from}::text then ${to}::text`,
+  );
+  return sql`case ${value} ${sql.join(cases, sql` `)} end`;
+}
+
+const LOGGED_REASON = `$[*] ? (${Object.keys(REASONS_IN_LOG)
+  .map((type) => `@.type == "${type}"`)
+  .join(" || ")})`;
+
+function webhookEvents(integrationId: string, triggerIds: string[]): SQL {
+  const [onlyTrigger] = triggerIds;
+  const received =
+    onlyTrigger === undefined
+      ? sql`false`
+      : triggerIds.length === 1
+        ? sql`q.trigger_id = ${onlyTrigger}`
+        : sql`q.trigger_id in ${triggerIds}`;
+  return sql`
+    select q.id::text as id, q.received_at,
+      s.sender->>'id' as sender_id, s.sender->>'handle' as sender_handle,
+      s.sender->>'displayName' as sender_name, person.email as person_email,
+      s.object_ref, r.inbound->>'objectLabel' as object_label,
+      o.outcome,
+      case when o.outcome in ('delivered', 'pending', 'failed', 'not recorded')
+        then null else c.reason end as reason,
+      case when o.outcome = 'skipped' then l.entry->>'lookup' end as lookup,
+      case o.outcome when 'failed' then r.error
+        when 'skipped' then l.entry->>'error' end as error,
+      case when o.outcome = 'delivered' then d.agent_ids else '[]'::jsonb end as agent_ids,
+      through.id::text as routed_id, through.name as routed_name,
+      r.response, coalesce(r.log, '[]'::jsonb) as log
+    from webhook_request q
+    join integration i on i.id = ${integrationId}
+    left join trigger_run r
+      on r.trigger_id = q.trigger_id and r.run_key = 'webhook:' || q.id::text
+    cross join lateral (
+      select jsonb_path_query_first(r.log, ${LOGGED_REASON}::jsonpath) as entry
+    ) l
+    cross join lateral (
+      select (
+        select coalesce(jsonb_agg(distinct sent.agent_id), '[]'::jsonb)
+        from (
+          select m.message->'agentId' as agent_id, m.message->>'to' as address, count(*) as total
+          from jsonb_array_elements(r.messages) as m(message)
+          where m.message->>'agentId' is not null
+          group by 1, 2
+        ) sent
+        where sent.total > (
+          select count(*) from jsonb_array_elements(r.log) as skipped(item)
+          where skipped.item->>'type' = 'dropped'
+            and skipped.item->>'to' = sent.address
+        )
+      ) as agent_ids
+    ) d
+    cross join lateral (
+      select coalesce(
+        r.inbound->>'reason',
+        ${mapped(sql`r.response->>'body'`, REASONS_IN_RESPONSE)},
+        case when l.entry->>'type' = 'no receiver' and l.entry->>'reason' = 'archived'
+          then 'agent archived' end,
+        case when l.entry->>'type' = 'no integration' and l.entry->>'reason' = 'not minted'
+          then 'no app credential' end,
+        ${mapped(sql`l.entry->>'type'`, REASONS_IN_LOG)},
+        case jsonb_path_query_first(r.log, '$[*] ? (@.type == "dropped")')->>'reason'
+          when 'archived' then 'agent archived'
+          when 'not found' then 'agent missing'
+          when 'not a target' then 'agent missing' end,
+        case when jsonb_path_exists(r.log, '$[*] ? (@.type == "signing secret")')
+          then 'setup' end
+      ) as reason
+    ) c
+    cross join lateral (
+      select case
+        when r.id is null then
+          case when octet_length(q.body) = q.body_size then 'pending' else 'not recorded' end
+        when r.status = 'pending' then 'pending'
+        when c.reason in ${[...REJECTED_REASONS]} then 'rejected'
+        when r.status = 'failed' then 'failed'
+        when r.status = 'delivered' and jsonb_array_length(d.agent_ids) > 0 then 'delivered'
+        when c.reason in ${[...IGNORED_REASONS]} then 'ignored'
+        when c.reason is not null then 'skipped'
+        else 'not recorded'
+      end as outcome
+    ) o
+    cross join lateral (
+      select
+        coalesce(
+          r.inbound->'externalUser',
+          r.messages->0->'external'->'externalUser',
+          case when l.entry->>'type' = 'unknown sender' then jsonb_build_object(
+            'id', l.entry->>'externalUserId', 'handle', l.entry->>'handle') end
+        ) as sender,
+        coalesce(
+          r.inbound->>'objectRef',
+          r.messages->0->'external'->>'objectRef',
+          l.entry->>'objectRef'
+        ) as object_ref
+    ) s
+    left join external_identity known
+      on known.kind = i.kind and known.external_user_id = s.sender->>'id'
+    left join "user" person on person.id = known.user_id
+    left join integration through on through.id = coalesce(
+      r.inbound->>'routedIntegrationId', r.messages->0->>'integrationId')::uuid
+    where ${received}`;
+}

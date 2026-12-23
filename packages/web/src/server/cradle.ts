@@ -16,6 +16,7 @@ import type { DurableStorageService } from "@/server/services/DurableStorageServ
 import { EmailAdapter } from "@/server/services/EmailAdapter";
 import type { GmailInboundService } from "@/server/services/GmailInboundService";
 import type { IntegrationClis } from "@/server/services/IntegrationCliService";
+import type { IntegrationEventService } from "@/server/services/IntegrationEventService";
 import type { IntegrationService } from "@/server/services/IntegrationService";
 import type { MetricsImportService } from "@/server/services/MetricsImportService";
 import type { MetricsRepository } from "@/server/services/MetricsRepository";
@@ -84,4 +85,5 @@ export type Cradle = {
   ciDelivery: CiDeliveryService;
   oauth: OAuthService;
   gmailInbound: GmailInboundService;
+  integrationEvents: IntegrationEventService;
 };

@@ -48,6 +48,7 @@ export const IntegrationEventReason = z.enum([
   "agent archived",
   "agent missing",
   "no connection",
+  "no app credential",
 ]);
 export type IntegrationEventReason = z.infer<typeof IntegrationEventReason>;
 
