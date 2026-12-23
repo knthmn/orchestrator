@@ -215,22 +215,39 @@ async function handle(event, integration) {
   const ok = { status: 200, body: "ok" };
   const state = { botId: integration.state?.botId ?? null, users: { ...(integration.state?.users ?? {}) } };
   let body;
-  try { body = event.request.json(); } catch { return { events: [], response: { status: 400, body: "invalid JSON" } }; }
+  try { body = event.request.json(); } catch { body = null; }
+  if (body === null || typeof body !== "object" || Array.isArray(body)) {
+    integration.record({ reason: "invalid body" });
+    return { events: [], response: { status: 400, body: "invalid JSON" } };
+  }
   if (typeof body?.verification_token === "string") {
+    integration.record({ reason: "setup" });
     return { events: [], signingSecret: body.verification_token, response: ok };
   }
   if (!integration.signingSecret) {
+    integration.record({ reason: "no signing secret" });
     return { events: [], response: { status: 401, body: "no signing secret yet" } };
   }
   const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(integration.signingSecret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
   const expected = "sha256=" + hex(await crypto.subtle.sign("HMAC", key, event.request.body));
   if (!same(event.request.headers.get("x-notion-signature") ?? "", expected)) {
+    integration.record({ reason: "invalid signature" });
     return { events: [], response: { status: 401, body: "bad signature" } };
   }
+  const named = body.entity?.type === "page" ? body.entity.id : body.data?.page_id;
+  const author = (body.authors ?? []).find((item) => item.type === "person") ?? body.authors?.[0];
+  integration.record({
+    ...(named ? { objectRef: "page:" + named } : {}),
+    ...(author ? { externalUser: { id: author.id } } : {}),
+  });
   const token = integration.credential;
   if (state.botId === null) state.botId = (await api(token, "GET", "/users/me")).id;
   const person = (body.authors ?? []).find((author) => author.type === "person" && author.id !== state.botId);
-  if (person === undefined) return { events: [], state, response: ok };
+  if (person === undefined) {
+    const own = (body.authors ?? []).some((author) => author.id === state.botId);
+    integration.record({ reason: own ? "own action" : "unsupported" });
+    return { events: [], state, response: ok };
+  }
   const userName = async (id) => {
     if (state.users[id] !== undefined) return state.users[id];
     let name = "";
@@ -312,16 +329,25 @@ async function handle(event, integration) {
   };
   const displayName = await userName(person.id);
   const externalUser = { id: person.id, ...(displayName === "" ? {} : { displayName }) };
+  integration.record({ externalUser });
   const who = displayName === "" ? "Someone" : displayName;
   if (body.type === "comment.created") {
     let comment;
     try { comment = await api(token, "GET", "/comments/" + body.entity.id); } catch (error) {
-      if (error.status === 404) return { events: [], state, response: ok };
+      if (error.status === 404) {
+        integration.record({ reason: "unreadable" });
+        return { events: [], state, response: ok };
+      }
       throw error;
     }
-    if (comment.created_by?.id === state.botId) return { events: [], state, response: ok };
+    integration.record({ objectRef: "discussion:" + comment.discussion_id });
+    if (comment.created_by?.id === state.botId) {
+      integration.record({ reason: "own action" });
+      return { events: [], state, response: ok };
+    }
     const pageId = body.data?.page_id ?? comment.parent?.page_id;
     const parent = pageId ? await page(pageId) : null;
+    if (parent !== null) integration.record({ objectLabel: titleOf(parent) });
     const mention = (comment.rich_text ?? []).some((item) => item.type === "mention" && item.mention?.type === "user" && item.mention.user?.id === state.botId);
     const where = parent === null ? "" : "\n\nOn page " + (titleOf(parent) || "(untitled)") + " " + parent.url;
     const ancestorRefs = await ancestors(parent);
@@ -347,6 +373,7 @@ async function handle(event, integration) {
   const verb = PAGE_VERBS[body.type];
   if (verb !== undefined && body.entity?.type === "page") {
     const found = body.type === "page.deleted" ? null : await page(body.entity.id);
+    if (found !== null) integration.record({ objectLabel: titleOf(found) });
     const title = found === null ? body.entity.id : (titleOf(found) || "(untitled)") + " " + found.url;
     return {
       events: [{
@@ -360,6 +387,7 @@ async function handle(event, integration) {
       response: ok,
     };
   }
+  integration.record({ reason: "unsupported" });
   return { events: [], state, response: ok };
 }
 `;

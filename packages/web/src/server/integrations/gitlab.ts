@@ -256,33 +256,62 @@ async function ciSignals(body, integration) {
   return [];
 }
 
+function subject(body) {
+  const project = body.project;
+  if (!project || !Number.isInteger(project.id)) return {};
+  const mr = body.object_kind === "merge_request" ? body.object_attributes : body.merge_request;
+  return mr && Number.isInteger(mr.iid)
+    ? { objectRef: project.id + "!" + mr.iid, objectLabel: mr.title }
+    : { objectRef: String(project.id), objectLabel: project.path_with_namespace };
+}
+
 async function handle(event, integration) {
   const request = event.request;
   const verified = await verify(event, integration.signingSecret);
   if (verified !== "ok") {
+    integration.record({
+      reason: integration.signingSecret === undefined ? "no signing secret" : verified === "stale" ? "stale signature" : "invalid signature",
+    });
     return { events: [], response: { status: 401, body: verified === "stale" ? "Stale timestamp" : "Invalid signature" } };
   }
   const ok = { status: 200, body: "ok" };
+  let body;
+  try { body = request.json(); } catch { body = null; }
+  if (body === null || typeof body !== "object" || Array.isArray(body)) {
+    integration.record({ reason: "invalid body" });
+    return { events: [], response: { status: 400, body: "invalid JSON" } };
+  }
+  const user = body.user || (body.user_id ? { id: body.user_id, username: body.user_username, name: body.user_name } : undefined);
+  const externalUser = user ? {
+    id: String(user.id),
+    ...(user.username ? { handle: user.username } : {}),
+    ...(user.name ? { displayName: user.name } : {}),
+  } : undefined;
+  integration.record({ ...subject(body), ...(externalUser ? { externalUser } : {}) });
   const id = request.headers.get("webhook-id");
   const previous = integration.state || {};
   const seen = Array.isArray(previous.seen) ? previous.seen : [];
-  if (seen.includes(id)) return { events: [], response: ok };
+  if (seen.includes(id)) {
+    integration.record({ reason: "repeated" });
+    return { events: [], response: ok };
+  }
   const remember = (extra) => ({ ...previous, ...extra, seen: [...seen, id].slice(-SEEN_MAX) });
-  const body = request.json();
   const ci = await ciSignals(body, integration);
   const described = describe(body);
-  if (described === undefined || !body.user) return { events: [], ci, state: remember({}), response: ok };
+  if (described === undefined || !body.user) {
+    integration.record({ reason: "unsupported" });
+    return { events: [], ci, state: remember({}), response: ok };
+  }
   const account = await ownAccount(integration, await fingerprint(integration.credential));
   const state = remember({ self: account });
-  if (body.user.id === account.id) return { events: [], ci, state, response: ok };
+  if (body.user.id === account.id) {
+    integration.record({ reason: "own action" });
+    return { events: [], ci, state, response: ok };
+  }
   const mention = new RegExp("(^|[^A-Za-z0-9_.-])@" + account.username.replace(/[.]/g, "\\\\.") + "(?![A-Za-z0-9_-])", "i").test(described.text);
   return {
     events: [{
-      externalUser: {
-        id: String(body.user.id),
-        ...(body.user.username ? { handle: body.user.username } : {}),
-        ...(body.user.name ? { displayName: body.user.name } : {}),
-      },
+      externalUser,
       objectRef: described.objectRef,
       parentRef: String(body.project.id),
       kind: described.kind,

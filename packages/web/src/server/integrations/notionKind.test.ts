@@ -9,6 +9,7 @@ import { and, asc, eq, isNotNull } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { ATTACHMENTS_GUEST_PATH } from "@/definitions/attachment.defn";
+import type { InboundDetails } from "@/definitions/integrationEvent.defn";
 import { TRIGGER_MESSAGE_MAX_LENGTH } from "@/definitions/trigger.defn";
 import type { Cradle } from "@/server/cradle";
 import { agentTable } from "@/server/database/agent.schema";
@@ -33,7 +34,7 @@ import { newAgentProcess } from "@/server/testAgents";
 import { seededAgent, useTestDependencies } from "@/server/testUtils";
 import { callHandle } from "@/server/triggers/handlerSandbox";
 
-import { parseInboundResult } from "./inbound";
+import { parseInboundResult, readInboundRecord } from "./inbound";
 import {
   NOTION_BLOCK_EXCERPT_MAX,
   NOTION_LIST_PAGES_MAX,
@@ -1080,6 +1081,7 @@ describe("notion integration", () => {
         {
           allowedHosts: notionKind.allowedHosts,
           fetch: vi.fn(notion),
+          onRecord: () => undefined,
         },
         parseInboundResult,
       );
@@ -1804,5 +1806,48 @@ describe("notion integration", () => {
         })
       )._unsafeUnwrapErr(),
     ).toContain("Give exactly one of edits or replace.");
+  });
+
+  it("records the author before a service call fails", async () => {
+    const body = new TextEncoder().encode(JSON.stringify(commentEvent("c1")));
+    const recorded: InboundDetails = {};
+    const outcome = await callHandle(
+      notionKind.handlers[0]?.source ?? "",
+      {
+        type: "webhook",
+        time: "2026-01-01T09:00:00.000Z",
+        request: {
+          id: "r1",
+          method: "POST",
+          query: "",
+          headers: [
+            [
+              "x-notion-signature",
+              `sha256=${createHmac("sha256", SIGNING).update(body).digest("hex")}`,
+            ],
+          ],
+          body,
+        },
+      },
+      {
+        kind: "notion",
+        credential: "ntn_token",
+        signingSecret: SIGNING,
+        state: null,
+      },
+      "handle(event, integration)",
+      {
+        allowedHosts: notionKind.allowedHosts,
+        fetch: () => Promise.resolve(new Response("{}", { status: 503 })),
+        onRecord: (details) =>
+          Object.assign(
+            recorded,
+            readInboundRecord(details, (text) => text),
+          ),
+      },
+      parseInboundResult,
+    );
+    expect(outcome.type).toBe("error");
+    expect(recorded.externalUser).toEqual({ id: ANN });
   });
 });

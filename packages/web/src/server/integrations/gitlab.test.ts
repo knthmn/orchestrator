@@ -2,9 +2,13 @@ import { createHmac } from "node:crypto";
 
 import { describe, expect, it, vi } from "vite-plus/test";
 
+import type { InboundDetails } from "@/definitions/integrationEvent.defn";
 import { parseCiRefresh } from "@/server/integrations/ci";
 import { gitlabKind } from "@/server/integrations/gitlab";
-import { parseInboundResult } from "@/server/integrations/inbound";
+import {
+  parseInboundResult,
+  readInboundRecord,
+} from "@/server/integrations/inbound";
 import { checkKinds } from "@/server/integrations/kinds";
 import {
   callCiRefresh,
@@ -93,6 +97,7 @@ async function handle(
   const gitlab = fakeGitLab(options.answer ?? (() => Response.json(self)));
   const signingSecret =
     options.signingSecret === undefined ? secret : options.signingSecret;
+  const recorded: InboundDetails = {};
   const outcome = await callHandle(
     gitlabKind.handlers[0]?.source ?? "",
     event,
@@ -103,11 +108,19 @@ async function handle(
       state: options.state ?? null,
     },
     "handle(event, integration)",
-    { allowedHosts: gitlabKind.allowedHosts, fetch: gitlab.fetch },
+    {
+      allowedHosts: gitlabKind.allowedHosts,
+      fetch: gitlab.fetch,
+      onRecord: (details) =>
+        Object.assign(
+          recorded,
+          readInboundRecord(details, (text) => text),
+        ),
+    },
     parseInboundResult,
   );
   if (outcome.type === "error") throw new Error(outcome.message);
-  return { ...outcome.value, calls: gitlab.calls };
+  return { ...outcome.value, recorded, calls: gitlab.calls };
 }
 
 const mrEvent = (action: string, extra: Record<string, unknown> = {}) => ({
@@ -139,6 +152,7 @@ describe("gitlabKind", () => {
     const payload = mrEvent("open");
     const body = new TextEncoder().encode(JSON.stringify(payload));
     const stale = String(Number(now) - 301);
+    const reasons: unknown[] = [];
     for (const [event, signingSecret, status] of [
       [request(payload, { signature: "v1,AAAA" }), undefined, 401],
       [
@@ -165,7 +179,14 @@ describe("gitlabKind", () => {
       expect(outcome.events).toEqual([]);
       expect(outcome.response?.status).toBe(status);
       expect(outcome.calls).toEqual([]);
+      reasons.push(outcome.recorded);
     }
+    expect(reasons).toEqual([
+      { reason: "invalid signature" },
+      { reason: "invalid signature" },
+      { reason: "no signing secret" },
+      { reason: "stale signature" },
+    ]);
   });
 
   it("refuses a timestamp from the future", async () => {
@@ -219,6 +240,8 @@ describe("gitlabKind", () => {
     expect(again.events).toEqual([]);
     expect(again.response?.status).toBe(200);
     expect(again.state).toBeUndefined();
+    expect(again.recorded.reason).toBe("repeated");
+    expect(again.recorded.objectRef).toBe(first.events[0]?.objectRef);
   });
 
   it("maps merge request lifecycle, approvals, reviews and notes", async () => {
@@ -341,6 +364,7 @@ describe("gitlabKind", () => {
     );
     expect(outcome.events).toEqual([]);
     expect(outcome.state?.value).toMatchObject({ self, seen: ["msg_1"] });
+    expect(outcome.recorded.reason).toBe("own action");
   });
 
   describe("CI signals", () => {

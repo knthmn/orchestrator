@@ -173,9 +173,17 @@ function describe(name, body) {
   const repo = body.repository && body.repository.full_name;
   const action = body.action;
   if (!repo) return undefined;
-  const ref = (number) => repo.toLowerCase() + "#" + number;
+  const ref = (number) => {
+    if (!Number.isSafeInteger(number) || number < 1) throw new Error("The event has no number.");
+    return repo.toLowerCase() + "#" + number;
+  };
+  const required = (value) => {
+    if (typeof value !== "string") throw new Error("The event lacks a required field.");
+    return value;
+  };
   if (name === "issues" && (action === "opened" || action === "closed")) {
     const issue = body.issue;
+    required(issue.title);
     return {
       objectRef: ref(issue.number),
       kind: "issue " + action,
@@ -183,6 +191,7 @@ function describe(name, body) {
     };
   }
   if (name === "issue_comment" && action === "created") {
+    required(body.comment.body);
     return {
       objectRef: ref(body.issue.number),
       kind: "comment",
@@ -191,6 +200,7 @@ function describe(name, body) {
   }
   if (name === "pull_request" && (action === "opened" || action === "closed")) {
     const pr = body.pull_request;
+    required(pr.title);
     if (action === "opened") {
       return { objectRef: ref(pr.number), kind: "pull request opened", text: join(pr.title, pr.body, pr.html_url) };
     }
@@ -203,7 +213,7 @@ function describe(name, body) {
   }
   if (name === "pull_request_review" && action === "submitted") {
     const review = body.review;
-    const state = String(review.state || "").toLowerCase();
+    const state = required(review.state).toLowerCase();
     if (state === "commented" && !(review.body || "").trim()) return undefined;
     const label = state.replace("_", " ");
     return {
@@ -214,6 +224,8 @@ function describe(name, body) {
   }
   if (name === "pull_request_review_comment" && action === "created") {
     const comment = body.comment;
+    required(comment.path);
+    required(comment.body);
     const line = comment.line ?? comment.original_line;
     return {
       objectRef: ref(body.pull_request.number),
@@ -244,31 +256,61 @@ function ciSignals(name, body) {
   return [];
 }
 
+function subject(body) {
+  const repo = body.repository && body.repository.full_name;
+  if (!repo) return {};
+  const item = body.issue || body.pull_request;
+  return item && item.number
+    ? { objectRef: repo.toLowerCase() + "#" + item.number, objectLabel: item.title }
+    : { objectRef: repo.toLowerCase() };
+}
+
 async function handle(event, integration) {
   const request = event.request;
   if (!(await verify(request, integration.signingSecret))) {
+    integration.record({ reason: integration.signingSecret === undefined ? "no signing secret" : "invalid signature" });
     return { events: [], response: { status: 401, body: "Invalid signature" } };
   }
   const ok = { status: 200, body: "ok" };
   const name = request.headers.get("x-github-event");
-  if (name === "ping") return { events: [], response: ok };
-  const body = request.json();
+  let body;
+  try { body = request.json(); } catch { body = null; }
+  if (body === null || typeof body !== "object" || Array.isArray(body)) {
+    integration.record({ reason: "invalid body" });
+    return { events: [], response: { status: 400, body: "invalid JSON" } };
+  }
+  let described;
+  try { described = describe(name, body); } catch {
+    integration.record({ reason: "invalid body" });
+    return { events: [], response: { status: 400, body: "invalid body" } };
+  }
+  const externalUser = body.sender && body.sender.id ? { id: String(body.sender.id), handle: body.sender.login } : undefined;
+  integration.record({ ...subject(body), ...(externalUser ? { externalUser } : {}) });
+  if (name === "ping") {
+    integration.record({ reason: "setup" });
+    return { events: [], response: ok };
+  }
   const routing = body.installation && body.installation.id ? { routingKey: String(body.installation.id) } : {};
   const signals = ciSignals(name, body);
   const ci = signals.length === 0 ? {} : { ...routing, ci: signals };
-  const described = describe(name, body);
-  if (described === undefined || !body.sender) return { events: [], ...ci, response: ok };
+  if (described === undefined || externalUser === undefined) {
+    integration.record({ reason: "unsupported" });
+    return { events: [], ...ci, response: ok };
+  }
   const account = await ownAccount(integration);
   const state = integration.account ? undefined : { ...(integration.state || {}), self: account };
   const kept = state === undefined ? {} : { state };
-  if (body.sender.id === account.id) return { events: [], ...ci, ...kept, response: ok };
+  if (body.sender.id === account.id) {
+    integration.record({ reason: "own action" });
+    return { events: [], ...ci, ...kept, response: ok };
+  }
   const handle = account.login.endsWith("[bot]") ? account.login.slice(0, -5) : account.login;
   const mention = new RegExp("(^|[^A-Za-z0-9-])@" + handle + "(?![A-Za-z0-9-])", "i").test(described.text);
   return {
     ...routing,
     ...ci,
     events: [{
-      externalUser: { id: String(body.sender.id), handle: body.sender.login },
+      externalUser,
       objectRef: described.objectRef,
       parentRef: String(body.repository.full_name).toLowerCase(),
       kind: described.kind,

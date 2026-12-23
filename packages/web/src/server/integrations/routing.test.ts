@@ -125,7 +125,14 @@ describe("routeEvent", () => {
     ).toEqual({ type: "unknown sender" });
   });
 
-  it.each([null, "gone", "deleted"])(
+  it("tells an archived event agent from an unset one", () => {
+    expect(route({ integration: connection("gone") })).toEqual({
+      type: "no receiver",
+      reason: "archived",
+    });
+  });
+
+  it.each([null, "deleted"])(
     "reports no receiver for unavailable event agent %s",
     (eventAgentId) => {
       expect(route({ integration: connection(eventAgentId) })).toEqual({

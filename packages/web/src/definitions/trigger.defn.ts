@@ -200,7 +200,11 @@ export const TriggerLogEntry = z.discriminatedUnion("type", [
     error: z.string(),
   }),
   z.object({ type: z.literal("not owned"), objectRef: z.string() }),
-  z.object({ type: z.literal("no receiver"), objectRef: z.string() }),
+  z.object({
+    type: z.literal("no receiver"),
+    objectRef: z.string(),
+    reason: z.literal("archived").optional(),
+  }),
   z.object({
     type: z.literal("no integration"),
     routingKey: z.string(),

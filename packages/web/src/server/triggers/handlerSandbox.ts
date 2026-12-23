@@ -34,8 +34,13 @@ const PRELUDE = `
 (() => {
   const hostFetch = globalThis.__hostFetch;
   const hostLog = globalThis.__hostLog;
+  const hostRecord = globalThis.__hostRecord;
   delete globalThis.__hostFetch;
   delete globalThis.__hostLog;
+  delete globalThis.__hostRecord;
+  globalThis.__withRecord = (context) => hostRecord === undefined
+    ? context
+    : { ...context, record: (details) => hostRecord(JSON.stringify(details)) };
   const show = (value) => {
     if (typeof value === "string") return value;
     if (value instanceof Error) return value.name + ": " + value.message;
@@ -88,7 +93,7 @@ globalThis.__triggerCall = (handle, event, body, trigger) => {
       }),
     });
   }
-  return Promise.resolve().then(() => handle(event, trigger));
+  return Promise.resolve().then(() => handle(event, __withRecord(trigger)));
 };
 globalThis.__toolCall = (fn, args, context) => {
   const owned = [];
@@ -184,6 +189,7 @@ export type HandlerOptions = {
   allowedHosts: readonly string[];
   fetch?: typeof globalThis.fetch | undefined;
   redact?: ((text: string) => string) | undefined;
+  onRecord?: ((details: unknown) => void) | undefined;
 };
 
 type Modules = {
@@ -570,6 +576,16 @@ function installHost(
     });
     vm.setProp(vm.global, "__hostLog", hostLog);
     hostLog.dispose();
+  }
+
+  const { onRecord } = options;
+  if (onRecord !== undefined) {
+    const hostRecord = vm.newFunction("__hostRecord", (...args) => {
+      onRecord(JSON.parse(args[0]?.toString() ?? "null"));
+      return vm.undefined;
+    });
+    vm.setProp(vm.global, "__hostRecord", hostRecord);
+    hostRecord.dispose();
   }
 
   const hostFetch = vm.newFunction("__hostFetch", (...args) => {

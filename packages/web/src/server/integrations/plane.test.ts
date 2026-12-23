@@ -2,8 +2,12 @@ import { createHmac } from "node:crypto";
 
 import { describe, expect, it, vi } from "vite-plus/test";
 
+import type { InboundDetails } from "@/definitions/integrationEvent.defn";
 import { parseResolvedConfig } from "@/server/integrations/config";
-import { parseInboundResult } from "@/server/integrations/inbound";
+import {
+  parseInboundResult,
+  readInboundRecord,
+} from "@/server/integrations/inbound";
 import { checkKinds } from "@/server/integrations/kinds";
 import { planeKind } from "@/server/integrations/plane";
 import {
@@ -145,6 +149,7 @@ async function handle(
       ? Response.json({ id: SELF, display_name: "orchestrator" })
       : new Response("", { status: 404 }),
   );
+  const recorded: InboundDetails = {};
   const outcome = await callHandle(
     planeKind.handlers[0]?.source ?? "",
     event(payload, options.signature),
@@ -156,11 +161,19 @@ async function handle(
       state: options.state ?? null,
     },
     "handle(event, integration)",
-    { allowedHosts: HOSTS, fetch: plane.fetch },
+    {
+      allowedHosts: HOSTS,
+      fetch: plane.fetch,
+      onRecord: (details) =>
+        Object.assign(
+          recorded,
+          readInboundRecord(details, (text) => text),
+        ),
+    },
     parseInboundResult,
   );
   if (outcome.type === "error") throw new Error(outcome.message);
-  return { ...outcome.value, calls: plane.calls };
+  return { ...outcome.value, recorded, calls: plane.calls };
 }
 
 const ann = { id: ANN, display_name: "ann", first_name: "Ann", last_name: "" };
@@ -474,6 +487,7 @@ describe("planeKind", () => {
       for (const signature of ["", "0".repeat(64)]) {
         const outcome = await handle(comment("<p>hi</p>"), { signature });
         expect(outcome.response?.status).toBe(401);
+        expect(outcome.recorded).toEqual({ reason: "invalid signature" });
         expect(outcome.events).toEqual([]);
         expect(outcome.calls).toEqual([]);
       }
@@ -506,6 +520,11 @@ describe("planeKind", () => {
       expect(first.calls).toHaveLength(1);
       const again = await handle(payload, { state: first.state?.value });
       expect(again.events).toEqual([]);
+      expect(again.recorded).toMatchObject({
+        reason: "repeated",
+        externalUser: { id: ANN, handle: "ann", displayName: "Ann" },
+        objectRef: `${PROJECT}/${ITEM}`,
+      });
       expect(again.calls).toEqual([]);
       const next = await handle(comment("<p>twice</p>"), {
         state: first.state?.value,
@@ -523,6 +542,7 @@ describe("planeKind", () => {
         workspace_slug: "other",
       });
       expect(other.events).toEqual([]);
+      expect(other.recorded.reason).toBe("other workspace");
       expect(other.calls).toEqual([]);
     });
 
