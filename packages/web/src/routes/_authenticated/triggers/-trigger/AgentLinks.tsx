@@ -9,7 +9,7 @@ export function AgentLink({ agentId }: { agentId: string }) {
       params={{ agentId }}
       className="underline-offset-4 hover:underline"
     >
-      <AgentNameById agentId={agentId} />
+      <AgentNameById agentId={agentId} className="align-baseline" />
     </Link>
   );
 }
