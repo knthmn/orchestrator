@@ -749,6 +749,40 @@ describe("AgentChat", () => {
     ).toHaveAttribute("href", "/settings/models");
   });
 
+  it.each([
+    [
+      "Summarization hit the token limit; the summary is incomplete",
+      "summary hit the token limit",
+    ],
+    [
+      "Summarization failed: provider details",
+      "could not summarize the conversation",
+    ],
+  ])(
+    "explains a summary failure without showing provider details: %s",
+    async (error, message) => {
+      renderChat();
+      stream.push(snapshot([], true));
+      stream.push(
+        change([], {
+          runFailure: {
+            taskId: 3,
+            inputs: [8],
+            reason: "model_error",
+            detail: `Compaction failed: ${error}`,
+          },
+        } as unknown as LiveState),
+      );
+
+      const alert = await screen.findByRole("alert");
+      expect(alert).toHaveTextContent(message);
+      expect(alert).not.toHaveTextContent(error);
+      expect(alert).toHaveTextContent(
+        "history is intact. Send a message to try again.",
+      );
+    },
+  );
+
   it("says when a message is not sent because the agent is archived", async () => {
     const user = userEvent.setup();
     api.send.mockRejectedValue(

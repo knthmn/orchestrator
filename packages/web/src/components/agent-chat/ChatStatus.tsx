@@ -88,6 +88,23 @@ export function ChatStatus({
                 , then send the message again.
               </Trans>
             )
+          ) : failure.reason === "model_error" &&
+            failure.detail?.startsWith("Compaction failed: ") ? (
+            <>
+              {failure.detail ===
+              "Compaction failed: Summarization hit the token limit; the summary is incomplete" ? (
+                <Trans>The conversation summary hit the token limit.</Trans>
+              ) : (
+                <Trans>The model could not summarize the conversation.</Trans>
+              )}{" "}
+              {transcript ? (
+                <Trans>The history is intact.</Trans>
+              ) : (
+                <Trans>
+                  The history is intact. Send a message to try again.
+                </Trans>
+              )}
+            </>
           ) : transcript ? (
             <Trans>The subagent got no answer from its model.</Trans>
           ) : (

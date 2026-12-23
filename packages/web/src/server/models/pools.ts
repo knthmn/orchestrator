@@ -123,13 +123,16 @@ export function poolPairs(
 }
 
 function entryOptions(
-  options: ModelsSimpleStreamOptions | undefined,
+  options: (ModelsSimpleStreamOptions & { compactionRetry?: true }) | undefined,
   selected: PoolCandidate,
 ): ModelsSimpleStreamOptions {
-  const { reasoning: _reasoning, ...rest } = options ?? {};
-  return selected.thinkingLevel === "off"
+  const { reasoning: _reasoning, compactionRetry, ...rest } = options ?? {};
+  const level = compactionRetry
+    ? getSupportedThinkingLevels(selected.model)[0]
+    : selected.thinkingLevel;
+  return level === undefined || level === "off"
     ? rest
-    : { ...rest, reasoning: selected.thinkingLevel };
+    : { ...rest, reasoning: level };
 }
 
 function failedMessage(model: Model<Api>, message: string): AssistantMessage {

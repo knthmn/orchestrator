@@ -1,0 +1,94 @@
+diff --git a/dist/harness/compaction.d.ts b/dist/harness/compaction.d.ts
+index 02d9e3d97d9cdb1199f42605306c1a8066051184..535bda7a5a74f1c1481856624ac1fc17c0297d3c 100644
+--- a/dist/harness/compaction.d.ts
++++ b/dist/harness/compaction.d.ts
+@@ -12,6 +12,7 @@ export type SummaryRequest = {
+     thinkingLevel: ModelThinkingLevel;
+     streamOptions: ConversationStreamOptions;
+     maxTokens: number;
++    summaryTarget?: number;
+     /** Newest entry of the context the range was selected from. */
+     tail: EntryId;
+     /** First entry kept verbatim; the summary's `head`. */
+diff --git a/dist/harness/compaction.js b/dist/harness/compaction.js
+index c403297c5dc7f4e7738f3928225ffb7baf0a7e79..68bbac70051ef5db72ae3d4847da462653cda0d0 100644
+--- a/dist/harness/compaction.js
++++ b/dist/harness/compaction.js
+@@ -116,7 +116,7 @@ export const CompactionTask = defineTask({
+                 { role: "system", content: SUMMARIZATION_SYSTEM_PROMPT, timestamp: now },
+                 {
+                     role: "user",
+-                    content: [{ type: "text", text: summaryPrompt(summarizedMessages(view, cut), task.input.instructions) }],
++                    content: [{ type: "text", text: summaryPrompt(summarizedMessages(view, cut), task.input.instructions, request.summaryTarget) }],
+                     timestamp: now,
+                 },
+             ];
+@@ -124,6 +124,7 @@ export const CompactionTask = defineTask({
+             const options = {
+                 ...forwarded,
+                 cacheRetention: "none",
++                ...(request.summaryTarget === undefined ? {} : { compactionRetry: true }),
+                 maxTokens,
+                 signal: runtime.signal,
+                 telemetry: context.telemetry,
+@@ -135,10 +136,9 @@ export const CompactionTask = defineTask({
+             runtime.signal.throwIfAborted();
+             const summary = summaryText(message);
+             const policy = runtime.settings.retry;
+-            const retry = message.stopReason === "error" &&
+-                isRetryableAssistantError(message) &&
+-                policy.enabled &&
+-                attempt <= policy.maxRetries;
++            const shorten = message.stopReason === "length" && request.summaryTarget === undefined;
++            const retry = policy.enabled && attempt <= policy.maxRetries &&
++                (shorten || (message.stopReason === "error" && isRetryableAssistantError(message)));
+             const until = retry ? runtime.now() + retryDelayMs(policy, attempt) : 0;
+             await runtime.commit(async (tx, current) => {
+                 await recordUsage(tx, runtime.conversationId, "models", `${message.provider}/${message.model}`, message.usage);
+@@ -148,15 +148,17 @@ export const CompactionTask = defineTask({
+                 if (retry) {
+                     const status = compactionStatus(live, runtime.taskId);
+                     if (status !== undefined)
+-                        status.retry = { at: until, error: message.errorMessage ?? "" };
++                        status.retry = { at: until, error: shorten ? summaryFailure(message) : message.errorMessage ?? "" };
+                     const checkpoint = { phase: "retry", ...request, until };
++                    if (shorten)
++                        checkpoint.summaryTarget = Math.max(1, Math.min(2048, Math.floor(maxTokens / 2)));
+                     return { status: "sleeping", checkpoint, until };
+                 }
+                 const text = summaryFailure(message);
+                 failCompactionStatus(live, runtime.taskId, text);
+                 return {
+                     status: "terminal",
+-                    outcome: { status: "failed", error: { message: text, detail: { reason: "model_error" } } },
++                    outcome: { status: "failed", error: { message: text, detail: { reason: "model_error", hitSummaryLimit: shorten || request.summaryTarget !== undefined } } },
+                 };
+             }, context);
+         },
+@@ -324,9 +326,11 @@ function summaryFailure(message) {
+     return "Summarization produced no text";
+ }
+ /** The summarizer's user message: the serialized conversation, the prompt, and any instructions. */
+-function summaryPrompt(messages, instructions) {
++function summaryPrompt(messages, instructions, summaryTarget) {
+     const focus = instructions === undefined ? "" : `\n\nAdditional focus: ${instructions}`;
+-    return `<conversation>\n${serializeConversation(messages)}\n</conversation>\n\n${SUMMARIZATION_PROMPT}${focus}`;
++    const prompt = summaryTarget === undefined ? SUMMARIZATION_PROMPT :
++        `Write a shorter checkpoint for the next assistant, aiming for at most ${summaryTarget} tokens. Use terse bullets under Goal, Constraints, Progress, Decisions, Next Steps and Critical Context. Merge prior summaries. Keep pending requests, blockers, important identifiers and completed actions that must not be repeated. Omit repetition, logs and obsolete details.`;
++    return `<conversation>\n${serializeConversation(messages)}\n</conversation>\n\n${prompt}${focus}`;
+ }
+ /**
+  * Messages as plain text, so the summarizer reads a transcript instead of continuing it. System messages are omitted.
+diff --git a/dist/harness/generation.js b/dist/harness/generation.js
+index cb9461c181f2aba124f5a0e57f8f45251026544f..91d1efb4107ff2e1976b9c4eb3d7c4863dcd3be3 100644
+--- a/dist/harness/generation.js
++++ b/dist/harness/generation.js
+@@ -51,6 +51,8 @@ export const GenerationTask = defineTask({
+             const { attempt, compacted, overflow, threshold: blocked } = task.state.checkpoint;
+             if (compacted !== undefined && overflow !== undefined) {
+                 const [outcome] = await runtime.outcomes([compacted], context);
++                if (outcome?.status === "failed" && outcome.error.detail?.hitSummaryLimit)
++                    return failModelError(runtime, compactionFailure(outcome), context);
+                 if (outcome?.status !== "completed" || outcome.result.entryId === undefined) {
+                     return failModelError(runtime, overflow, context);
+                 }

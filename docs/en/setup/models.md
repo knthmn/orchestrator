@@ -111,6 +111,7 @@ A pool has a name of 1 to 40 characters, unique ignoring case, and up to 10 unor
 - Selection reads cached quota without fetching. Missing readings and windows that reset since their reading count as unused; exhausted windows count as fully used. If every ticket is zero, use weights and recent load without the remaining-quota factor. Recent load is a heuristic, not a concurrency limit.
 - Each agent or subagent keeps its pair across turns and restarts. It picks again only when it changes pool or its pair leaves the pool.
 - Thinking-level edits apply from the next request without changing a retained pair. A pool advertises the smallest context and output limits of its available pairs.
+- After a token limit interrupts a [conversation summary](../features/agents.md#chat), its retry uses the selected model’s lowest supported thinking level. This can leave more tokens for the summary, but it may omit details. Replies still use the pool’s configured level.
 - With no available pair, the request fails with "The <pool> pool has no available model." Catalog compatibility does not guarantee successful authentication or remaining quota. Failed requests do not switch to another pair automatically.
 - Assistant messages retain the answering connection and catalog model ID. A provider alias such as Claude CLI's `default` can remain an alias; quota-scope matching resolves it separately.
 

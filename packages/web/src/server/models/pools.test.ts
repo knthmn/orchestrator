@@ -1,10 +1,16 @@
+import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import {
   createModels,
   fauxAssistantMessage,
   fauxProvider,
   type FauxResponseFactory,
 } from "@earendil-works/pi-ai";
-import { describe, expect, it, vi } from "vite-plus/test";
+import {
+  createRegistry,
+  Harness,
+  MemoryStorage,
+} from "@earendil-works/pi-durable";
+import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 
 import type { PoolEntry } from "@/definitions/modelPool.defn";
 import {
@@ -40,12 +46,15 @@ function setup(
   const work = fauxProvider({
     provider: WORK,
     models: [
-      { id: "big", reasoning: true, contextWindow: 200_000, maxTokens: 8192 },
+      { id: "big", reasoning: true, contextWindow: 200_000, maxTokens: 16_384 },
     ],
   });
   const home = fauxProvider({
     provider: HOME,
-    models: [{ id: "small", contextWindow: 32_000, maxTokens: 4096 }],
+    models: [
+      { id: "small", contextWindow: 32_000, maxTokens: 4096 },
+      { id: "narrow", contextWindow: 32_000, maxTokens: 16_384 },
+    ],
   });
   const spare = fauxProvider({
     provider: SPARE,
@@ -126,6 +135,30 @@ function setup(
       pools = next;
     },
   };
+}
+
+async function conversation(models: ReturnType<typeof withPools>) {
+  const harness = await Harness.open(
+    new MemoryStorage(),
+    {
+      registry: createRegistry(),
+      models,
+      settings: {
+        compaction: { backgroundTokens: 0, keepRecentTokens: 3 },
+        retry: { baseDelayMs: 1 },
+      },
+    },
+    context,
+  );
+  onTestFinished(() => harness.close(context));
+  const root = await harness.root(context, {
+    agent: { model: poolModel(STRONG) },
+  });
+  const ask = async (content: string) => {
+    const input = await root.submit({ type: "input", content }, context);
+    return input.wait(context);
+  };
+  return { root, ask };
 }
 
 function replies(
@@ -316,6 +349,75 @@ describe("withPools", () => {
     await ask(STRONG);
     expect(seen).toEqual(["high"]);
   });
+
+  it.each([
+    { modelId: "narrow", cap: 13_107 },
+    { modelId: "small", cap: 4096 },
+  ])(
+    "distinguishes the mixed pool threshold from the $modelId output cap",
+    async ({ modelId, cap }) => {
+      const { models, work, home, chooseCalls, picks } = setup({
+        [STRONG]: [big, { ...small, modelId }],
+        [FAST]: [big],
+      });
+      const { root, ask } = await conversation(models);
+      const limits: number[] = [];
+      const truncate: FauxResponseFactory = (_, options) => {
+        limits.push(options?.maxTokens ?? 0);
+        return fauxAssistantMessage("incomplete", { stopReason: "length" });
+      };
+      work.setResponses([
+        fauxAssistantMessage("ok"),
+        truncate,
+        truncate,
+        fauxAssistantMessage("resumed"),
+      ]);
+      expect((await ask("x".repeat(72_000))).status).toBe("done");
+      expect((await ask("continue working")).status).toBe("unanswered");
+      expect(limits).toEqual([cap, cap]);
+      await root.configure({ model: poolModel(FAST) }, context);
+      expect((await ask("continue working")).status).toBe("done");
+      expect((await root.context(context)).head).toBeUndefined();
+      expect(work.state.callCount).toBe(4);
+      expect(home.state.callCount).toBe(0);
+      expect(chooseCalls).toEqual([2, 1]);
+      expect([...picks.values()]).toEqual([
+        { poolId: FAST, connectionId: WORK, modelId: "big" },
+      ]);
+    },
+  );
+
+  it.each([undefined, "low"])(
+    "uses the lowest supported effort (%s) only for summary recovery",
+    async (lowest) => {
+      const { models, work, chooseCalls, home, setChoice } = setup({
+        [STRONG]: [big, small],
+      });
+      if (lowest === "low")
+        work.getModel().thinkingLevelMap = { off: null, minimal: null };
+      const { root, ask } = await conversation(models);
+      const seen: (string | undefined)[] = [];
+      const summarize: FauxResponseFactory = (_, options) => {
+        seen.push(options?.reasoning);
+        if (options?.reasoning !== lowest)
+          return fauxAssistantMessage("", { stopReason: "length" });
+        return fauxAssistantMessage("complete");
+      };
+      work.setResponses([
+        replies("ok", seen),
+        summarize,
+        summarize,
+        replies("resumed", seen),
+      ]);
+      expect((await ask("x".repeat(72_000))).status).toBe("done");
+      setChoice(1);
+      expect((await ask("continue working")).status).toBe("done");
+      expect((await root.context(context)).head).toBeDefined();
+      expect(seen).toEqual(["high", "high", lowest, "high"]);
+      expect(chooseCalls).toEqual([2]);
+      expect(home.state.callCount).toBe(0);
+    },
+  );
 
   it("gives two requests of a new session the same pick", async () => {
     const { work, ask, chooseCalls, setChoice } = setup({
