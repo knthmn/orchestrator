@@ -210,6 +210,11 @@ function Problem({
                 later event does not fail.
               </Trans>
             ),
+          action: (
+            <ConnectionTabLink id={integration.id} tab="events">
+              <Trans>See events</Trans>
+            </ConnectionTabLink>
+          ),
         };
     }
   })();

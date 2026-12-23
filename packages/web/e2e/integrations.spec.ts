@@ -127,6 +127,26 @@ test("opens a named connection on its own page, grants it with a level and keeps
     page.getByText(`Revoked native tools from the scope ${scope}`),
   ).toBeVisible();
 
+  await page.getByRole("tab", { name: "Configuration" }).click();
+  const address = await page
+    .getByText(/\/api\/webhooks\//)
+    .first()
+    .innerText();
+  const refused = await page.request.post(new URL(address.trim()).pathname, {
+    data: {},
+  });
+  expect(refused.status()).toBe(401);
+  await page.getByRole("tab", { name: "Events" }).click();
+  await expect(page).toHaveURL(/[?&]tab=events$/);
+  const events = page.getByRole("table", { name: "Events" });
+  await expect(events).toContainText("Rejected");
+  await events.getByRole("button", { name: "Open event: Rejected" }).click();
+  await expect(page.getByRole("dialog")).toContainText("Response to GitHub");
+  await page.keyboard.press("Escape");
+  await chooseOption(page, page.getByLabel("Outcome"), "Delivered");
+  await page.keyboard.press("Escape");
+  await expect(page.getByText("No matching events.")).toBeVisible();
+
   await page
     .getByRole("button", { name: "Edit connection", exact: true })
     .click();

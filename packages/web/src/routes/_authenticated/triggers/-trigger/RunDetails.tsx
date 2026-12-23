@@ -119,7 +119,7 @@ export function RunDetails({
   );
 }
 
-function LogLine({ entry }: { entry: TriggerLogEntry }) {
+export function LogLine({ entry }: { entry: TriggerLogEntry }) {
   switch (entry.type) {
     case "console":
       return <>{entry.text}</>;
@@ -241,7 +241,12 @@ function LogLine({ entry }: { entry: TriggerLogEntry }) {
     }
     case "no receiver": {
       const objectRef = entry.objectRef;
-      return (
+      return entry.reason === "archived" ? (
+        <Trans>
+          Dropped the event on {objectRef}: no agent owns it and the event agent
+          is archived.
+        </Trans>
+      ) : (
         <Trans>
           Dropped the event on {objectRef}: no agent owns it and the integration
           has no event agent.
