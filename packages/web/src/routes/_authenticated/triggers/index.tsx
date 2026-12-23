@@ -1,6 +1,7 @@
 import { Trans, useLingui } from "@lingui/react/macro";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
+import { cn } from "cn";
 import { EllipsisIcon, PlusIcon } from "lucide-react";
 import { useRef, useState } from "react";
 import * as z from "zod";
@@ -161,7 +162,10 @@ function TriggersPage() {
           <PrimaryCell
             name={trigger.name}
             link={{
-              to: "/triggers/$triggerId",
+              to:
+                trigger.kind === "webhook"
+                  ? "/settings/integrations/webhooks/$triggerId"
+                  : "/triggers/$triggerId",
               params: { triggerId: trigger.id },
             }}
             secondary={
@@ -318,10 +322,18 @@ function TriggersPage() {
     },
   ];
   const create = (
-    <Link ref={newLinkRef} to="/triggers/new" className={buttonVariants()}>
-      <PlusIcon aria-hidden />
-      <Trans>New trigger</Trans>
-    </Link>
+    <>
+      <Link
+        to="/settings/integrations/webhooks/new"
+        className={cn(buttonVariants({ variant: "outline" }))}
+      >
+        <Trans>New webhook</Trans>
+      </Link>
+      <Link ref={newLinkRef} to="/triggers/new" className={buttonVariants()}>
+        <PlusIcon aria-hidden />
+        <Trans>New trigger</Trans>
+      </Link>
+    </>
   );
   return (
     <Page className="max-w-7xl">

@@ -9,8 +9,6 @@ import {
   isNotNull,
   isNull,
   lte,
-  lt,
-  or,
   notInArray,
   sql,
 } from "drizzle-orm";
@@ -40,7 +38,6 @@ import {
   type TriggerLogEntry,
   type TriggerMessage,
   type TriggerRunDto,
-  type TriggerRunCursor,
   type TriggerRunStatus,
   type TriggerSchedule,
   type TriggerTestDto,
@@ -760,32 +757,11 @@ export class TriggerService {
     return this.get(id);
   }
 
-  async runs(
-    triggerId: string,
-    limit: number,
-    before?: TriggerRunCursor,
-  ): Promise<TriggerRunRow[]> {
-    const beforeTime =
-      before === undefined
-        ? undefined
-        : sql`coalesce((select ${triggerRunTable.startedAt} from ${triggerRunTable} where ${triggerRunTable.id} = ${before.id} and ${triggerRunTable.triggerId} = ${triggerId}), ${before.startedAt.toISOString()}::timestamp)`;
+  async runs(triggerId: string, limit: number): Promise<TriggerRunRow[]> {
     return this.deps.database
       .select()
       .from(triggerRunTable)
-      .where(
-        and(
-          eq(triggerRunTable.triggerId, triggerId),
-          before === undefined || beforeTime === undefined
-            ? undefined
-            : or(
-                lt(triggerRunTable.startedAt, beforeTime),
-                and(
-                  eq(triggerRunTable.startedAt, beforeTime),
-                  lt(triggerRunTable.id, before.id),
-                ),
-              ),
-        ),
-      )
+      .where(eq(triggerRunTable.triggerId, triggerId))
       .orderBy(desc(triggerRunTable.startedAt), desc(triggerRunTable.id))
       .limit(limit);
   }

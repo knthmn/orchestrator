@@ -1,6 +1,8 @@
 import { Trans } from "@lingui/react/macro";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
+import { cn } from "cn";
+import type { ReactNode } from "react";
 
 import { AgentNameById } from "@/components/agent/AgentName";
 import { matchesAgentRef } from "@/definitions/agent.defn";
@@ -11,88 +13,107 @@ import type {
 } from "@/definitions/trigger.defn";
 import { orpc } from "@/lib/orpc";
 
+const OUTPUT =
+  "overflow-x-auto rounded-md bg-muted p-3 font-mono text-xs break-words whitespace-pre-wrap";
+
+export function OutputBlock({
+  label,
+  tone,
+  children,
+}: {
+  label?: ReactNode;
+  tone?: "failed";
+  children: ReactNode;
+}) {
+  return (
+    <div className="space-y-1">
+      {label === undefined ? null : (
+        <h3 className="text-xs text-muted-foreground">{label}</h3>
+      )}
+      <pre className={cn(OUTPUT, tone === "failed" && "text-failed")}>
+        {children}
+      </pre>
+    </div>
+  );
+}
+
 export function RunDetails({
   messages,
   newState,
   error,
   log,
   response,
+  isTest = false,
 }: {
   messages: TriggerMessage[];
   newState: unknown;
   error: string | null;
   log: TriggerLogEntry[];
   response?: TriggerResponse | null | undefined;
+  isTest?: boolean;
 }) {
-  const status = response?.status ?? 0;
   return (
-    <div className="space-y-3 text-sm">
-      {response === null || response === undefined ? null : (
-        <section className="space-y-1">
-          <h4 className="font-medium">
-            <Trans>Response {status}</Trans>
-          </h4>
-          <pre className="overflow-x-auto rounded-md bg-muted p-2 text-xs whitespace-pre-wrap">
-            {[
-              ...response.headers.map(([name, value]) => `${name}: ${value}`),
-              "",
-              response.body,
-            ].join("\n")}
-          </pre>
-        </section>
-      )}
-      {error === null ? null : (
-        <p className="break-words whitespace-pre-wrap text-destructive">
-          {error}
-        </p>
-      )}
-      <section className="space-y-1">
-        <h4 className="font-medium">
-          <Trans>Messages</Trans>
-        </h4>
-        {messages.length === 0 ? (
-          <p className="text-muted-foreground">
-            <Trans>None. Nobody is woken.</Trans>
-          </p>
-        ) : (
-          <ul className="space-y-1">
+    <div className="space-y-4 text-sm">
+      {error === null ? null : <OutputBlock tone="failed">{error}</OutputBlock>}
+      {messages.length > 0 ? (
+        <div className="space-y-2">
+          <h3 className="text-xs text-muted-foreground">
+            {isTest ? (
+              <Trans>Messages it would send</Trans>
+            ) : (
+              <Trans>Messages</Trans>
+            )}
+          </h3>
+          <ul className="space-y-3">
             {messages.map((message, index) => (
-              <li
-                key={`${message.to}-${String(index)}`}
-                className="border-b py-2 break-words whitespace-pre-wrap"
-              >
-                <span className="font-medium">
-                  <Recipient to={message.to} />
-                </span>{" "}
-                {message.text}
+              <li key={`${message.to}-${String(index)}`} className="space-y-1">
+                <p>
+                  <Trans>
+                    <span className="text-muted-foreground">To</span>{" "}
+                    <Recipient to={message.to} />
+                  </Trans>
+                </p>
+                <pre className={OUTPUT}>{message.text}</pre>
               </li>
             ))}
           </ul>
-        )}
-      </section>
+        </div>
+      ) : error === null ? (
+        <p>
+          {isTest ? (
+            <Trans>No messages, so no agent would be woken.</Trans>
+          ) : (
+            <Trans>No messages, so no agent was woken.</Trans>
+          )}
+        </p>
+      ) : null}
+      {response === null || response === undefined ? null : (
+        <OutputBlock label={<Trans>Response</Trans>}>
+          {[
+            String(response.status),
+            ...response.headers.map(([name, value]) => `${name}: ${value}`),
+            ...(response.body === "" ? [] : ["", response.body]),
+          ].join("\n")}
+        </OutputBlock>
+      )}
       {newState === null || newState === undefined ? null : (
-        <section className="space-y-1">
-          <h4 className="font-medium">
-            <Trans>New state</Trans>
-          </h4>
-          <pre className="overflow-x-auto rounded-md bg-muted p-2 text-xs">
-            {JSON.stringify(newState, null, 2)}
-          </pre>
-        </section>
+        <OutputBlock label={<Trans>New state</Trans>}>
+          {JSON.stringify(newState, null, 2)}
+        </OutputBlock>
       )}
       {log.length === 0 ? null : (
-        <section className="space-y-1">
-          <h4 className="font-medium">
+        <div className="space-y-1">
+          <h3 className="text-xs text-muted-foreground">
             <Trans>Log</Trans>
-          </h4>
-          <ul className="space-y-0.5 font-mono text-xs">
+          </h3>
+          <ul className={cn(OUTPUT, "space-y-0.5")}>
             {log.map((entry, index) => (
-              <li key={String(index)} className="break-all">
+              <li key={String(index)} className="[overflow-wrap:anywhere]">
                 <LogLine entry={entry} />
               </li>
             ))}
           </ul>
-        </section>
+        </div>
       )}
     </div>
   );

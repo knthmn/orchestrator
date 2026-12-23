@@ -18,7 +18,6 @@ import { err, ok, type Result } from "neverthrow";
 
 import type {
   TriggerResponse,
-  WebhookRequestCursor,
   TriggerRunStatus,
 } from "@/definitions/trigger.defn";
 import type { Cradle } from "@/server/cradle";
@@ -181,25 +180,11 @@ export class WebhookService {
   async requests(
     triggerId: string,
     limit: number,
-    before?: WebhookRequestCursor,
   ): Promise<WebhookRequestWithRun[]> {
     const rows = await this.deps.database
       .select()
       .from(webhookRequestTable)
-      .where(
-        and(
-          eq(webhookRequestTable.triggerId, triggerId),
-          before === undefined
-            ? undefined
-            : or(
-                lt(webhookRequestTable.receivedAt, before.receivedAt),
-                and(
-                  eq(webhookRequestTable.receivedAt, before.receivedAt),
-                  lt(webhookRequestTable.id, before.id),
-                ),
-              ),
-        ),
-      )
+      .where(eq(webhookRequestTable.triggerId, triggerId))
       .orderBy(
         desc(webhookRequestTable.receivedAt),
         desc(webhookRequestTable.id),

@@ -1,268 +1,214 @@
 import { Trans, useLingui } from "@lingui/react/macro";
-import { isDefinedError } from "@orpc/client";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useId, useState } from "react";
+import { cn } from "cn";
+import { type ReactNode, useId, useState } from "react";
 
 import { ErrorState, SkeletonRows } from "@/components/page/ListStates";
 import { Section } from "@/components/page/Section";
-import { slugFromName } from "@/components/page/TextField";
 import { MultiAgentPicker } from "@/components/ui/agent-picker";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
-import {
-  Field,
-  FieldDescription,
-  FieldError,
-  FieldLabel,
-  FieldLegend,
-  FieldSet,
-} from "@/components/ui/field";
+import { InfoHint } from "@/components/ui/info-hint";
 import { Input } from "@/components/ui/input";
-import { RelativeTime } from "@/components/ui/relative-time";
-import { SearchableSelect } from "@/components/ui/searchable-select";
+import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Textarea } from "@/components/ui/textarea";
-import { TimeZonePicker } from "@/components/ui/time-zone-picker";
 import {
-  HANDLER_CPU_LIMIT_MS,
-  HANDLER_MEMORY_LIMIT_BYTES,
-  HANDLER_WALL_LIMIT_MS,
-  type SigningSecretChoice,
+  TRIGGER_HOSTS_MAX,
   TRIGGER_NAME_MAX_LENGTH,
   TRIGGER_NAME_PATTERN,
-  TRIGGER_SECRETS_MAX,
+  TRIGGER_TARGETS_MAX,
   type TriggerDto,
   TriggerHost,
   type TriggerKind,
-  type TriggerSchedule,
+  type TriggerUpdateInput,
   WEBHOOK_BODY_DEFAULT_BYTES,
   WEBHOOK_BODY_MAX_BYTES,
   WEBHOOK_BODY_MIN_BYTES,
+  WEBHOOK_PURPOSE_MAX_LENGTH,
   WEBHOOK_RATE_DEFAULT_PER_HOUR,
   WEBHOOK_RATE_MAX_PER_HOUR,
 } from "@/definitions/trigger.defn";
 import { orpc } from "@/lib/orpc";
+import { slugify } from "@/lib/slugify";
+
+import { formatBytes } from "./formatLimits";
+import { keepIssuedKey } from "./issuedKeys";
+import { Warning } from "./Notice";
+import { FormRow, RowError, RowHint } from "./Rows";
 import {
-  browserTimeZone,
-  checkSchedule,
-  describeSchedule,
-  isTimeZone,
-  nextRuns,
-} from "@/lib/triggerSchedule";
-
+  readSchedule,
+  ScheduleFields,
+  useScheduleProblem,
+  writeSchedule,
+} from "./ScheduleFields";
+import {
+  findSecretProblem,
+  readSecrets,
+  type SecretProblem,
+  unsavedSecrets,
+  writeSecrets,
+} from "./secretDraft";
+import { SecretFields, secretFieldId } from "./SecretFields";
+import { readSigning, signingProblem, writeSigning } from "./signingDraft";
+import { SigningFields } from "./SigningFields";
+import {
+  SIGNED_WEBHOOK_STARTER_HANDLER,
+  STARTER_HANDLER,
+  UNSIGNED_WEBHOOK_STARTER_HANDLER,
+} from "./starterHandlers";
+import { TestPanel, type TestRequest } from "./TestPanel";
 import { UnsavedChangesGuard } from "./UnsavedChangesGuard";
+import {
+  type FieldKey,
+  type FormErrors,
+  type SaveError,
+  useSaveErrors,
+} from "./useSaveErrors";
 
-export const STARTER_HANDLER = `async function handle(event, trigger) {
-  // event: { type: "schedule", time, scheduledFor }
-  // trigger: { name, targets, state, secrets }
-  return {
-    messages: [{ text: "It is " + event.scheduledFor }],
-    state: trigger.state,
-  };
-}
-`;
-
-export const WEBHOOK_STARTER_HANDLER = `async function handle(event, trigger) {
-  // event: { type: "webhook", time, request }
-  // request: { id, method, query, headers, body, text(), json() }
-  // trigger: { name, targets, state, secrets, signingSecret }
-  const request = event.request;
-  const lines = [request.method + " " + request.query];
-  for (const [name, value] of request.headers) lines.push(name + ": " + value);
-  lines.push("", request.text().slice(0, 20000));
-  return { messages: [{ text: lines.join("\\n") }] };
-}
-`;
-
-const FIELD_ORDER = [
+const FIELD_ORDER: FieldKey[] = [
   "name",
   "targets",
-  "runAt",
-  "cron",
-  "timeZone",
+  "schedule",
+  "signing",
   "maxBody",
   "maxRate",
   "content",
   "hosts",
-] as const;
+  "secrets",
+];
+const KILOBYTE = 1024;
 
-type SigningChoice =
-  | "keep"
-  | "none"
-  | "generate"
-  | "user"
-  | `existing:${string}`;
+function readHosts(text: string): string[] {
+  return [
+    ...new Set(
+      text
+        .split(/[\s,]+/)
+        .map((host) => host.trim().toLowerCase())
+        .filter((host) => host !== ""),
+    ),
+  ];
+}
 
-type FieldKey = (typeof FIELD_ORDER)[number];
-
-type Errors = Partial<Record<FieldKey, string>>;
-
-function toLocalInput(iso: string): string {
-  const date = new Date(iso);
-  const offset = date.getTimezoneOffset() * 60_000;
-  return new Date(date.getTime() - offset).toISOString().slice(0, 16);
+function nameToSlug(name: string): string {
+  const trimmed = name.trim();
+  return TRIGGER_NAME_PATTERN.test(trimmed) &&
+    trimmed.length <= TRIGGER_NAME_MAX_LENGTH
+    ? trimmed
+    : slugify(trimmed, "");
 }
 
 export function TriggerForm({
   trigger,
-  triggerKind,
+  kind,
+  addKey = false,
   onSaved,
-  handler,
-  onHandlerChange,
+  onCancel,
 }: {
   trigger?: TriggerDto | undefined;
-  triggerKind: TriggerKind;
+  kind: TriggerKind;
+  addKey?: boolean;
   onSaved: (trigger: TriggerDto) => void;
-  handler: string;
-  onHandlerChange: (handler: string) => void;
+  onCancel: () => void;
 }) {
   const { t, i18n } = useLingui();
   const queryClient = useQueryClient();
   const agents = useQuery(orpc.agents.list.queryOptions());
-  const secrets = useQuery(orpc.secrets.list.queryOptions());
   const scopes = useQuery(orpc.scopes.list.queryOptions());
-  const scopeList = scopes.data?.scopes ?? [];
-  const allSecrets = (secrets.data?.secrets ?? []).toSorted((a, b) =>
-    a.key.localeCompare(b.key),
-  );
-  const signingKey = trigger?.webhook?.signingSecretKey ?? null;
-  const handlerKeys = [
-    ...new Set([
-      ...allSecrets.map((secret) => secret.key),
-      ...(trigger?.secretKeys ?? []),
-    ]),
-  ]
-    .filter((key) => key !== signingKey)
-    .toSorted();
-  const schedule = trigger?.schedule;
+  const saveErrors = useSaveErrors();
+  const scheduleProblem = useScheduleProblem();
+  const formId = useId();
+  const isWebhook = kind === "webhook";
+  const isNew = trigger === undefined;
+  const webhook = trigger?.webhook ?? null;
+
   const [name, setName] = useState(trigger?.name ?? "");
   const [targetIds, setTargetIds] = useState<string[]>(
     trigger?.targets.map((target) => target.agentId) ?? [],
   );
-  const [kind, setKind] = useState<"once" | "cron">(schedule?.type ?? "cron");
-  const [runAt, setRunAt] = useState(() => runAtInitial(trigger));
-  const [cron, setCron] = useState(
-    schedule?.type === "cron" ? schedule.cron : "0 9 * * 1-5",
-  );
-  const [customSchedule, setCustomSchedule] = useState(false);
-  const [timeZone, setTimeZone] = useState(
-    schedule?.type === "cron" ? schedule.timeZone : browserTimeZone(),
+  const [schedule, setSchedule] = useState(() =>
+    readSchedule(trigger?.schedule),
   );
   const [chosenContent, setContent] = useState<"message" | "handler">(
-    trigger?.handler == null ? "message" : "handler",
+    trigger !== undefined && trigger.handler !== null ? "handler" : "message",
   );
-  const content = triggerKind === "webhook" ? "handler" : chosenContent;
-  const webhook = trigger?.webhook ?? null;
+  const [message, setMessage] = useState(trigger?.message ?? "");
+  const [writtenHandler, setHandler] = useState(trigger?.handler ?? null);
+  const [hosts, setHosts] = useState(trigger?.allowedHosts.join("\n") ?? "");
+  const [secrets, setSecrets] = useState(() => readSecrets(trigger));
   const [purpose, setPurpose] = useState(webhook?.purpose ?? "");
-  const [nameEdited, setNameEdited] = useState(trigger !== undefined);
+  const [signing, setSigning] = useState(() => readSigning(webhook, addKey));
+  const [showLimits, setShowLimits] = useState(false);
   const [maxBodyKb, setMaxBodyKb] = useState(
-    String((webhook?.maxBodyBytes ?? WEBHOOK_BODY_DEFAULT_BYTES) / 1024),
+    String((webhook?.maxBodyBytes ?? WEBHOOK_BODY_DEFAULT_BYTES) / KILOBYTE),
   );
   const [maxRate, setMaxRate] = useState(
     String(webhook?.maxRequestsPerHour ?? WEBHOOK_RATE_DEFAULT_PER_HOUR),
   );
-  const [signing, setSigning] = useState<SigningChoice>(
-    trigger === undefined ? "generate" : "keep",
-  );
-  const [message, setMessage] = useState(trigger?.message ?? "");
-  const [hosts, setHosts] = useState(trigger?.allowedHosts.join("\n") ?? "");
-  const [secretKeys, setSecretKeys] = useState<string[]>(
-    (trigger?.secretKeys ?? []).filter((key) => key !== signingKey),
-  );
-  const [errors, setErrors] = useState<Errors>({});
-  const errorIds: Record<FieldKey, string> = {
-    name: useId(),
-    targets: useId(),
-    runAt: useId(),
-    cron: useId(),
-    timeZone: useId(),
-    maxBody: useId(),
-    maxRate: useId(),
-    content: useId(),
-    hosts: useId(),
-  };
-  const ids = {
-    targets: useId(),
-    name: useId(),
-    nameHint: useId(),
-    kind: useId(),
-    runAt: useId(),
-    runAtHint: useId(),
-    cron: useId(),
-    cronHint: useId(),
-    timeZone: useId(),
-    content: useId(),
-    message: useId(),
-    handler: useId(),
-    handlerHint: useId(),
-    hosts: useId(),
-    hostsHint: useId(),
-    purpose: useId(),
-    maxBody: useId(),
-    maxRate: useId(),
-    signing: useId(),
-  };
+  const [errors, setErrors] = useState<FormErrors>({});
+  const [secretError, setSecretError] = useState<string>();
+  const [testing, setTesting] = useState(false);
+  const [request, setRequest] = useState<TestRequest>("latest");
 
-  const initialRunAt = runAtInitial(trigger);
+  const starter = isWebhook
+    ? signing.mode === "none"
+      ? UNSIGNED_WEBHOOK_STARTER_HANDLER
+      : SIGNED_WEBHOOK_STARTER_HANDLER
+    : STARTER_HANDLER;
+  const handler = writtenHandler ?? starter;
+  const content = isWebhook ? "handler" : chosenContent;
+  const isHandler = content === "handler";
+
   const snapshot = JSON.stringify([
     name,
     targetIds,
-    kind,
-    runAt,
-    cron,
-    timeZone,
+    schedule,
     content,
     message,
+    writtenHandler,
     hosts,
-    secretKeys,
-    handler,
+    secrets,
     purpose,
+    signing,
     maxBodyKb,
     maxRate,
-    signing,
   ]);
   const [savedSnapshot, setSavedSnapshot] = useState(snapshot);
   const dirty = snapshot !== savedSnapshot;
 
-  const focusFirst = (found: Errors) => {
+  const fieldId = (key: FieldKey) => `${formId}-${key}`;
+  const errorId = (key: FieldKey) => `${formId}-${key}-error`;
+  const focusFirst = (found: FormErrors, secretId?: string) => {
     const key = FIELD_ORDER.find((item) => found[item] !== undefined);
     if (key === undefined) return;
+    if (key === "maxBody" || key === "maxRate") setShowLimits(true);
     requestAnimationFrame(() => {
-      const element = document.getElementById(fieldId(key));
-      if (element instanceof HTMLElement) element.focus();
+      document
+        .getElementById(
+          secretId === undefined || key !== "secrets"
+            ? fieldId(key)
+            : secretFieldId(formId, secretId),
+        )
+        ?.focus();
     });
   };
 
-  const fieldId = (key: FieldKey): string => {
-    switch (key) {
-      case "content":
-        return content === "message" ? ids.message : ids.handler;
-      case "targets":
-        return ids.targets;
-      default:
-        return ids[key];
-    }
-  };
-
-  const activeAgents = (agents.data?.agents ?? []).filter(
-    (agent) => agent.archivedAt === null || targetIds.includes(agent.id),
-  );
-
-  const describedBy = (key: FieldKey, hint?: string) => {
-    const parts = [
-      ...(hint === undefined ? [] : [hint]),
-      ...(shown[key] === undefined ? [] : [errorIds[key]]),
-    ];
-    return parts.length === 0 ? undefined : parts.join(" ");
-  };
-
-  const onSuccess = async (saved: TriggerDto) => {
+  const onSuccess = async (
+    saved: TriggerDto,
+    sent: Pick<TriggerUpdateInput, "webhook">,
+  ) => {
+    const choice = sent.webhook?.signingSecret;
+    if (
+      signing.mode === "generate" &&
+      choice?.type === "private" &&
+      choice.value !== undefined
+    )
+      keepIssuedKey(saved.id, choice.value);
     setSavedSnapshot(snapshot);
     await queryClient.invalidateQueries({ queryKey: orpc.triggers.key() });
     await queryClient.invalidateQueries({ queryKey: orpc.secrets.key() });
     onSaved(saved);
   };
   const onError = (error: SaveError) => {
-    focusFirst(serverErrorsOf(error));
+    focusFirst(saveErrors(error));
   };
   const create = useMutation(
     orpc.triggers.create.mutationOptions({ onSuccess, onError }),
@@ -270,784 +216,568 @@ export function TriggerForm({
   const update = useMutation(
     orpc.triggers.update.mutationOptions({ onSuccess, onError }),
   );
-  const save = trigger === undefined ? create : update;
+  const save = isNew ? create : update;
+  const shown: FormErrors = { ...saveErrors(save.error), ...errors };
+  const describe = (key: FieldKey, hint?: string) => ({
+    "aria-invalid": shown[key] === undefined ? undefined : true,
+    "aria-describedby":
+      [hint, shown[key] === undefined ? undefined : errorId(key)]
+        .filter((part) => part !== undefined)
+        .join(" ") || undefined,
+  });
 
-  function serverErrorsOf(error: SaveError): Errors & { other?: string } {
-    const serverErrors: Errors & { other?: string } = {};
-    if (isDefinedError(error)) {
-      switch (error.code) {
-        case "NAME_TAKEN":
-          serverErrors.name = t`Another trigger already has this name. Choose another name.`;
-          break;
-        case "INVALID_HANDLER": {
-          const detail = error.data.message;
-          serverErrors.content = t`The handler does not load: ${detail}`;
-          break;
-        }
-        case "INVALID_SCHEDULE": {
-          const detail = error.data.message;
-          serverErrors.cron = t`The cron expression is not valid: ${detail}`;
-          break;
-        }
-        case "INVALID_HOST": {
-          const host = error.data.host;
-          serverErrors.hosts = t`${host} is not an allowed host. Enter public host names such as api.github.com, without a scheme, path, IP address or internal name.`;
-          break;
-        }
-        case "INVALID_TIME_ZONE":
-          serverErrors.timeZone = t`Enter a time zone such as Australia/Sydney or UTC.`;
-          break;
-        case "RUN_AT_IN_PAST":
-          serverErrors.runAt = t`Choose a time in the future.`;
-          break;
-        case "AGENT_ARCHIVED":
-          serverErrors.targets = t`An archived agent cannot be a target. Revive it or remove it.`;
-          break;
-        case "OWNED_BY_AGENT":
-          serverErrors.other = t`This trigger belongs to an agent, so only that agent can change it.`;
-          break;
-        case "SECRET_NOT_FOUND": {
-          const key = error.data.key;
-          serverErrors.other = t`The secret ${key} no longer exists.`;
-          break;
-        }
-        case "SECRET_NOT_GRANTED": {
-          const key = error.data.key;
-          serverErrors.other = t`The secret ${key} is not granted to the agent that owns this trigger.`;
-          break;
-        }
-        case "SECRET_KEY_TAKEN": {
-          const key = error.data.key;
-          serverErrors.other = t`A secret named ${key} already exists. Rename the webhook or choose that secret.`;
-          break;
-        }
-        case "SECRET_NAME_CONFLICT": {
-          const key = error.data.key;
-          serverErrors.other = t`This trigger already has a private secret named ${key}. Uncheck the shared secret with that name.`;
-          break;
-        }
-        case "TOO_MANY_SECRETS": {
-          const max = TRIGGER_SECRETS_MAX;
-          serverErrors.other = t`A trigger can read at most ${max} secrets, private ones included.`;
-          break;
-        }
-        default:
-          serverErrors.other = t`The trigger could not be saved. Try again.`;
-      }
-    } else {
-      serverErrors.other = t`The trigger could not be saved. Try again.`;
+  const secretProblem = (problem: SecretProblem): string => {
+    switch (problem) {
+      case "name":
+        return t`Enter a name of letters, digits, dots, dashes and underscores, such as API_TOKEN.`;
+      case "value":
+        return t`Enter a value of at least 4 characters.`;
+      case "choose":
+        return t`Choose a shared secret.`;
+      case "duplicate":
+        return t`Two secrets have this name. Rename or remove one.`;
     }
-    return serverErrors;
-  }
-  const serverErrors: Errors & { other?: string } = save.isError
-    ? serverErrorsOf(save.error)
-    : {};
-  const shown: Errors = { ...serverErrors, ...errors };
-
-  const currentSchedule = (): TriggerSchedule | undefined => {
-    if (
-      kind === "once" &&
-      trigger?.schedule?.type === "once" &&
-      runAt === initialRunAt
-    ) {
-      return trigger.schedule;
-    }
-    if (kind === "once") {
-      const date = new Date(runAt);
-      return Number.isNaN(date.getTime())
-        ? undefined
-        : {
-            type: "once",
-            runAt: date.toISOString(),
-            timeZone: browserTimeZone(),
-          };
-    }
-    return { type: "cron", cron: cron.trim(), timeZone: timeZone.trim() };
   };
 
-  const preview = (() => {
-    const value = currentSchedule();
-    if (value === undefined || checkSchedule(value).type !== "ok") {
-      return undefined;
-    }
-    return {
-      text: describeSchedule(value, {
-        locale: i18n.locale,
-        timeZone: browserTimeZone(),
-      }),
-      next: nextRuns(value, 3),
-    };
-  })();
-
-  const localZone = browserTimeZone();
-  const resultShape = "{ messages: [{ to?, text }], state? }";
-  const cpuSeconds = HANDLER_CPU_LIMIT_MS / 1000;
-  const wallSeconds = HANDLER_WALL_LIMIT_MS / 1000;
-  const memoryMb = HANDLER_MEMORY_LIMIT_BYTES / 1024 / 1024;
-
-  const allowedTargetIds = targetIds.filter((id) =>
-    activeAgents.some((agent) => agent.id === id),
+  const slug = nameToSlug(name);
+  const hostList = isHandler ? readHosts(hosts) : [];
+  const activeAgents = (agents.data?.agents ?? []).filter(
+    (agent) => agent.archivedAt === null || targetIds.includes(agent.id),
   );
 
-  const submit = () => {
-    if (save.isPending) return;
-    const next: Errors = {};
-    const trimmedName = name.trim();
-    if (
-      !TRIGGER_NAME_PATTERN.test(trimmedName) ||
-      trimmedName.length > TRIGGER_NAME_MAX_LENGTH
-    ) {
-      const max = TRIGGER_NAME_MAX_LENGTH;
-      next.name = t`Enter a name of at most ${max} lowercase letters, digits and dashes, such as notion-comments.`;
-    }
-    if (allowedTargetIds.length === 0) {
-      next.targets = t`Choose at least one agent.`;
-    }
-    const isSchedule = triggerKind === "schedule";
-    const value = isSchedule ? currentSchedule() : undefined;
-    if (isSchedule && kind === "once" && value === undefined) {
-      next.runAt = t`Enter the date and time of the run.`;
-    }
-    const bodyBytes = Math.round(Number(maxBodyKb) * 1024);
-    const rate = Number(maxRate);
-    if (!isSchedule) {
-      if (
-        !Number.isFinite(bodyBytes) ||
-        bodyBytes < WEBHOOK_BODY_MIN_BYTES ||
-        bodyBytes > WEBHOOK_BODY_MAX_BYTES
-      ) {
-        next.maxBody = t`Enter a size from 1 to 10240 KB.`;
-      }
-      if (
-        !Number.isInteger(rate) ||
-        rate < 1 ||
-        rate > WEBHOOK_RATE_MAX_PER_HOUR
-      ) {
-        next.maxRate = t`Enter a whole number from 1 to 3600.`;
-      }
-    }
-    if (isSchedule && kind === "cron") {
-      if (!isTimeZone(timeZone.trim())) {
-        next.timeZone = t`Enter a time zone such as Australia/Sydney or UTC.`;
-      } else if (value !== undefined) {
-        const checked = checkSchedule(value);
-        if (checked.type === "INVALID_SCHEDULE") {
-          next.cron =
-            checked.problem === "fields"
-              ? t`Enter 5 fields: minute, hour, day of month, month and day of week.`
-              : checked.problem === "never"
-                ? t`This cron expression never runs. Check the day and month.`
-                : t`Enter a valid cron expression, such as 0 9 * * 1-5.`;
-        }
-      }
-    }
-    if (content === "message" && message.trim() === "") {
-      next.content = t`Enter the message to send.`;
-    }
-    if (content === "handler" && handler.trim() === "") {
-      next.content = t`Enter the handler code.`;
-    }
-    const hostList =
-      content === "handler"
-        ? hosts
-            .split(/[\s,]+/)
-            .map((host) => host.trim())
-            .filter((host) => host !== "")
-        : [];
-    const badHost = hostList.find(
-      (host) => !TriggerHost.safeParse(host).success,
-    );
-    if (badHost !== undefined) {
-      next.hosts = t`${badHost} is not a host name. Enter names such as api.github.com, one per line.`;
-    }
-    setErrors(next);
-    if (Object.keys(next).length > 0 || (isSchedule && value === undefined)) {
-      focusFirst(next);
-      return;
-    }
-    const signingSecret: SigningSecretChoice | undefined =
-      signing === "keep"
-        ? undefined
-        : signing.startsWith("existing:")
-          ? { type: "existing", key: signing.slice("existing:".length) }
-          : { type: signing as "none" | "generate" | "user" };
-    const fields = {
-      name: trimmedName,
-      schedule: value ?? null,
-      webhook: isSchedule
-        ? null
-        : {
-            purpose: purpose.trim(),
-            maxBodyBytes: bodyBytes,
-            maxRequestsPerHour: rate,
-            ...(signingSecret === undefined ? {} : { signingSecret }),
-          },
-      targetIds: allowedTargetIds,
-      message: content === "message" ? message.trim() : null,
-      handler: content === "handler" ? handler : null,
-      allowedHosts: hostList,
-    };
-    const selectedKeys =
-      content === "handler"
-        ? secretKeys.filter((key) => handlerKeys.includes(key))
-        : [];
-    if (trigger === undefined) {
-      create.mutate({
-        kind: triggerKind,
-        ...fields,
-        secretKeys: selectedKeys,
-      });
-    } else {
-      const currentKeys = trigger.secretKeys.filter(
-        (key) => key !== signingKey,
-      );
-      const grantsChanged =
-        selectedKeys.length !== currentKeys.length ||
-        selectedKeys.some((key) => !currentKeys.includes(key));
-      update.mutate({
-        triggerId: trigger.id,
-        ...fields,
-        ...(grantsChanged ? { secretKeys: selectedKeys } : {}),
-      });
-    }
+  const hostError = (): string | undefined => {
+    const bad = hostList.find((host) => !TriggerHost.safeParse(host).success);
+    if (bad !== undefined)
+      return t`${bad} is not a host name. Enter names such as api.github.com, one per line.`;
+    const max = TRIGGER_HOSTS_MAX;
+    return hostList.length > max ? t`Enter at most ${max} hosts.` : undefined;
   };
 
-  const failedQuery = [scopes, agents, secrets].find((query) => query.isError);
-  if (failedQuery !== undefined) {
-    return (
-      <>
-        <ErrorState
-          message={t`The trigger form could not be loaded.`}
-          onRetry={() => {
-            void failedQuery.refetch();
-          }}
-          isRetrying={failedQuery.isFetching}
-        />
-        <UnsavedChangesGuard dirty={dirty && !save.isPending} />
-      </>
+  const targetError = (): string | undefined => {
+    const max = TRIGGER_TARGETS_MAX;
+    return targetIds.length === 0
+      ? t`Choose at least one agent.`
+      : targetIds.length > max
+        ? t`Choose at most ${max} agents.`
+        : undefined;
+  };
+
+  const submit = (paused: boolean) => {
+    if (save.isPending) return;
+    const next: FormErrors = {};
+    const targets = targetError();
+    const badHosts = hostError();
+    if (slug === "")
+      next.name = t`Enter a name with at least one letter or digit.`;
+    if (targets !== undefined) next.targets = targets;
+    const written = isWebhook
+      ? undefined
+      : writeSchedule(schedule, trigger?.schedule);
+    if (written !== undefined && "problem" in written)
+      next.schedule = scheduleProblem(written.problem);
+    const maxBodyBytes = Math.round(Number(maxBodyKb) * KILOBYTE);
+    const maxRequestsPerHour = Number(maxRate);
+    if (isWebhook) {
+      const problem = signingProblem(signing);
+      if (problem === "value")
+        next.signing = t`Enter a key of at least 4 characters.`;
+      if (problem === "shared") next.signing = t`Choose a shared secret.`;
+      if (
+        !Number.isFinite(maxBodyBytes) ||
+        maxBodyBytes < WEBHOOK_BODY_MIN_BYTES ||
+        maxBodyBytes > WEBHOOK_BODY_MAX_BYTES
+      )
+        next.maxBody = t`Enter a size from 1 to 10240 KB.`;
+      if (
+        !Number.isInteger(maxRequestsPerHour) ||
+        maxRequestsPerHour < 1 ||
+        maxRequestsPerHour > WEBHOOK_RATE_MAX_PER_HOUR
+      )
+        next.maxRate = t`Enter a whole number from 1 to 3600.`;
+    }
+    if (!isHandler && message.trim() === "")
+      next.content = t`Enter the message to send.`;
+    if (isHandler && handler.trim() === "")
+      next.content = t`Enter the handler code.`;
+    if (badHosts !== undefined) next.hosts = badHosts;
+    const badSecret = isHandler ? findSecretProblem(secrets) : undefined;
+    if (badSecret !== undefined)
+      next.secrets = secretProblem(badSecret.problem);
+    setErrors(next);
+    setSecretError(badSecret?.id);
+    if (Object.keys(next).length > 0) {
+      focusFirst(next, badSecret?.id);
+      return;
+    }
+    const signingSecret = isWebhook ? writeSigning(signing, isNew) : undefined;
+    const { secretKeys, privateSecrets } = writeSecrets(
+      isHandler ? secrets : [],
     );
-  }
-  if (scopes.isPending || agents.isPending || secrets.isPending) {
-    return <SkeletonRows label={t`Loading trigger form`} />;
-  }
+    const fields = {
+      name: slug,
+      schedule:
+        written !== undefined && "schedule" in written
+          ? written.schedule
+          : null,
+      webhook: isWebhook
+        ? {
+            purpose: purpose.trim(),
+            maxBodyBytes,
+            maxRequestsPerHour,
+            ...(signingSecret === undefined ? {} : { signingSecret }),
+          }
+        : null,
+      targetIds,
+      message: isHandler ? null : message.trim(),
+      handler: isHandler ? handler : null,
+      allowedHosts: hostList,
+    };
+    const hasPrivateChanges =
+      privateSecrets.set.length > 0 || privateSecrets.remove.length > 0;
+    if (trigger === undefined) {
+      create.mutate({
+        kind,
+        ...fields,
+        secretKeys,
+        ...(hasPrivateChanges ? { privateSecrets } : {}),
+        ...(paused ? { paused } : {}),
+      });
+      return;
+    }
+    const currentKeys = trigger.secretKeys.filter(
+      (item) => item !== webhook?.signingSecretKey,
+    );
+    const grantsChanged =
+      secretKeys.length !== currentKeys.length ||
+      secretKeys.some((item) => !currentKeys.includes(item));
+    update.mutate({
+      triggerId: trigger.id,
+      ...fields,
+      ...(grantsChanged ? { secretKeys } : {}),
+      ...(hasPrivateChanges ? { privateSecrets } : {}),
+    });
+  };
+
+  const failedQuery = [scopes, agents].find(
+    (query) => query.isError && query.data === undefined,
+  );
+  if (failedQuery !== undefined)
+    return (
+      <ErrorState
+        message={t`The form could not be loaded.`}
+        onRetry={() => {
+          void failedQuery.refetch();
+        }}
+        isRetrying={failedQuery.isFetching}
+      />
+    );
+  if (scopes.data === undefined || agents.data === undefined)
+    return <SkeletonRows label={t`Loading form`} />;
+
+  const typeHint = (
+    <Trans>
+      Whether a trigger sends a message or runs a handler is chosen when it is
+      created. To switch, delete the trigger and create a new one.
+    </Trans>
+  );
+  const withTypeHint = (label: string): ReactNode =>
+    isNew || isWebhook ? (
+      label
+    ) : (
+      <span className="inline-flex items-center gap-1">
+        {label}
+        <InfoHint label={label}>{typeHint}</InfoHint>
+      </span>
+    );
+
+  const testDraft = () => {
+    const next: FormErrors = {};
+    const targets = targetError();
+    const badHosts = hostError();
+    if (targets !== undefined) next.targets = targets;
+    if (badHosts !== undefined) next.hosts = badHosts;
+    setErrors(next);
+    if (Object.keys(next).length > 0) {
+      focusFirst(next);
+      return undefined;
+    }
+    return { handler, targetIds, allowedHosts: hostList };
+  };
+
+  const canCreatePaused = isNew && isHandler;
+  const size = formatBytes(i18n.locale, Number(maxBodyKb) * KILOBYTE);
+  const rate = new Intl.NumberFormat(i18n.locale).format(Number(maxRate));
 
   return (
     <form
-      className="space-y-5"
+      className="space-y-6"
       noValidate
       onSubmit={(event) => {
         event.preventDefault();
-        submit();
+        submit(false);
       }}
     >
-      <Section title={t`Trigger`}>
-        <div className="space-y-5">
-          {triggerKind === "webhook" || trigger === undefined ? (
-            <Field>
-              <FieldLabel htmlFor={ids.purpose}>
-                {triggerKind === "webhook" ? (
-                  <Trans>Purpose</Trans>
-                ) : (
-                  <Trans>Name from purpose</Trans>
-                )}
-              </FieldLabel>
-              <Input
-                id={ids.purpose}
+      <div className="space-y-5">
+        <FormRow label={<Trans>Name</Trans>} htmlFor={fieldId("name")}>
+          <Input
+            {...describe("name", `${formId}-name-hint`)}
+            id={fieldId("name")}
+            className="h-9"
+            autoComplete="off"
+            placeholder={isWebhook ? t`Deploy finished` : t`Daily cleanup`}
+            value={name}
+            onChange={(event) => {
+              setName(event.target.value);
+            }}
+          />
+          {slug === "" || slug === name ? null : (
+            <RowHint id={`${formId}-name-hint`}>
+              <Trans>
+                Agents see <span className="font-mono">{slug}</span>
+              </Trans>
+            </RowHint>
+          )}
+          <RowError id={errorId("name")}>{shown.name}</RowError>
+        </FormRow>
+        <FormRow label={<Trans>Wakes</Trans>} htmlFor={fieldId("targets")}>
+          <MultiAgentPicker
+            {...describe("targets")}
+            variant="field"
+            id={fieldId("targets")}
+            label={t`Agents to wake`}
+            agents={activeAgents}
+            scopes={scopes.data.scopes}
+            value={targetIds}
+            onValueChange={setTargetIds}
+          />
+          <RowError id={errorId("targets")}>{shown.targets}</RowError>
+        </FormRow>
+        {isWebhook ? (
+          <>
+            <FormRow
+              label={<Trans>Purpose</Trans>}
+              htmlFor={`${formId}-purpose`}
+            >
+              <Textarea
+                id={`${formId}-purpose`}
+                rows={1}
+                className="min-h-9"
+                maxLength={WEBHOOK_PURPOSE_MAX_LENGTH}
+                aria-describedby={`${formId}-purpose-hint`}
                 value={purpose}
-                autoComplete="off"
-                aria-describedby={`${ids.purpose}-hint`}
                 onChange={(event) => {
-                  const next = event.target.value;
-                  if (!nameEdited) setName(slugFromName(next, purpose, name));
-                  setPurpose(next);
+                  setPurpose(event.target.value);
                 }}
               />
-              <FieldDescription id={`${ids.purpose}-hint`}>
-                {triggerKind === "webhook" ? (
-                  <Trans>Agents see this purpose with each request.</Trans>
-                ) : (
-                  <Trans>Used to fill the identifier; not saved.</Trans>
-                )}
-              </FieldDescription>
-            </Field>
-          ) : null}
-
-          <Field data-invalid={shown.name !== undefined}>
-            <FieldLabel htmlFor={ids.name}>
-              <Trans>Identifier</Trans>
-            </FieldLabel>
-            <Input
-              id={ids.name}
-              value={name}
-              autoComplete="off"
-              spellCheck={false}
-              aria-invalid={shown.name !== undefined}
-              aria-describedby={describedBy("name", ids.nameHint)}
-              onChange={(event) => {
-                setNameEdited(true);
-                setName(event.target.value);
-              }}
+              <RowHint id={`${formId}-purpose-hint`}>
+                <Trans>Optional. Agents see it with each request.</Trans>
+              </RowHint>
+            </FormRow>
+            <SigningFields
+              id={fieldId("signing")}
+              trigger={trigger}
+              value={signing}
+              onChange={setSigning}
+              error={shown.signing}
             />
-            <FieldDescription id={ids.nameHint}>
-              <Trans>
-                Lowercase letters, digits and dashes, such as notion-comments.
-                Agents see it in the message.
-              </Trans>
-            </FieldDescription>
-            {shown.name === undefined ? null : (
-              <FieldError id={errorIds.name}>{shown.name}</FieldError>
-            )}
-          </Field>
-
-          <Field
-            role="group"
-            aria-describedby={describedBy("targets")}
-            data-invalid={shown.targets !== undefined}
-          >
-            <FieldLabel htmlFor={ids.targets}>
-              <Trans>Agents to wake</Trans>
-            </FieldLabel>
-            <MultiAgentPicker
-              variant="field"
-              id={ids.targets}
-              label={t`Agents to wake`}
-              agents={activeAgents}
-              scopes={scopeList}
-              value={targetIds}
-              onValueChange={setTargetIds}
-              aria-invalid={shown.targets !== undefined}
-              aria-describedby={describedBy("targets")}
-            />
-            <FieldDescription>
-              <Trans>
-                Agents of any scope. Waking an agent gives it no access.
-              </Trans>
-            </FieldDescription>
-            {shown.targets === undefined ? null : (
-              <FieldError id={errorIds.targets}>{shown.targets}</FieldError>
-            )}
-          </Field>
-        </div>
-      </Section>
-
-      <Section title={triggerKind === "webhook" ? t`Webhook` : t`Schedule`}>
-        <div className="space-y-5">
-          {triggerKind === "webhook" ? (
-            <>
-              <Field data-invalid={shown.maxBody !== undefined}>
-                <FieldLabel htmlFor={ids.maxBody}>
-                  <Trans>Largest body in KB</Trans>
-                </FieldLabel>
-                <Input
-                  id={ids.maxBody}
-                  value={maxBodyKb}
-                  inputMode="numeric"
-                  aria-invalid={shown.maxBody !== undefined}
-                  aria-describedby={describedBy("maxBody")}
-                  onChange={(event) => {
-                    setMaxBodyKb(event.target.value);
-                  }}
-                />
-                {shown.maxBody === undefined ? null : (
-                  <FieldError id={errorIds.maxBody}>{shown.maxBody}</FieldError>
-                )}
-              </Field>
-              <Field data-invalid={shown.maxRate !== undefined}>
-                <FieldLabel htmlFor={ids.maxRate}>
-                  <Trans>Requests per hour</Trans>
-                </FieldLabel>
-                <Input
-                  id={ids.maxRate}
-                  value={maxRate}
-                  inputMode="numeric"
-                  aria-invalid={shown.maxRate !== undefined}
-                  aria-describedby={describedBy("maxRate")}
-                  onChange={(event) => {
-                    setMaxRate(event.target.value);
-                  }}
-                />
-                {shown.maxRate === undefined ? null : (
-                  <FieldError id={errorIds.maxRate}>{shown.maxRate}</FieldError>
-                )}
-              </Field>
-              <Field>
-                <FieldLabel htmlFor={ids.signing}>
-                  <Trans>Signing secret</Trans>
-                </FieldLabel>
-                <SearchableSelect<SigningChoice>
-                  required
-                  label={t`Signing secret`}
-                  searchPlaceholder={t`Search secrets`}
-                  id={ids.signing}
-                  value={signing}
-                  options={[
-                    ...(trigger === undefined
-                      ? []
-                      : [
-                          {
-                            value: "keep" as const,
-                            label: t`Keep the current setting`,
-                          },
-                        ]),
-                    { value: "generate", label: t`Generate a new secret` },
-                    {
-                      value: "user",
-                      label: t`I will enter it in Settings, Secrets`,
-                    },
-                    { value: "none", label: t`No signing secret` },
-                    ...allSecrets.map((secret) => {
-                      const secretKey = secret.key;
-                      return {
-                        value: `existing:${secretKey}` as const,
-                        label: t`Use the secret ${secretKey}`,
-                      };
-                    }),
-                  ]}
-                  onValueChange={setSigning}
-                />
-                <FieldDescription>
-                  <Trans>
-                    The handler reads it as trigger.signingSecret to check
-                    signatures. Its value is managed in Settings, Secrets.
-                  </Trans>
-                </FieldDescription>
-              </Field>
-            </>
-          ) : (
-            <>
-              <Field>
-                <FieldLabel htmlFor={ids.kind}>
-                  <Trans>Schedule</Trans>
-                </FieldLabel>
-                <SearchableSelect
-                  search={false}
-                  required
-                  label={t`Schedule`}
-                  id={ids.kind}
-                  value={kind}
-                  options={[
-                    { value: "cron", label: t`Repeat on a cron schedule` },
-                    { value: "once", label: t`Run once` },
-                  ]}
-                  onValueChange={setKind}
-                />
-              </Field>
-
-              {kind === "once" ? (
-                <Field data-invalid={shown.runAt !== undefined}>
-                  <FieldLabel htmlFor={ids.runAt}>
-                    <Trans>Date and time</Trans>
-                  </FieldLabel>
-                  <Input
-                    id={ids.runAt}
-                    type="datetime-local"
-                    value={runAt}
-                    aria-invalid={shown.runAt !== undefined}
-                    aria-describedby={describedBy("runAt", ids.runAtHint)}
-                    onChange={(event) => {
-                      setRunAt(event.target.value);
-                    }}
-                  />
-                  <FieldDescription id={ids.runAtHint}>
-                    <Trans>In your time zone, {localZone}.</Trans>
-                  </FieldDescription>
-                  {shown.runAt === undefined ? null : (
-                    <FieldError id={errorIds.runAt}>{shown.runAt}</FieldError>
-                  )}
-                </Field>
-              ) : (
-                <>
-                  <Field>
-                    <FieldLabel htmlFor={`${ids.cron}-preset`}>
-                      <Trans>Repeat</Trans>
-                    </FieldLabel>
-                    <SearchableSelect
-                      search={false}
-                      required
-                      label={t`Repeat`}
-                      id={`${ids.cron}-preset`}
-                      value={
-                        !customSchedule &&
-                        [
-                          "0 * * * *",
-                          "0 9 * * *",
-                          "0 9 * * 1-5",
-                          "0 9 * * 1",
-                        ].includes(cron)
-                          ? cron
-                          : "custom"
-                      }
-                      options={[
-                        { value: "0 * * * *", label: t`Every hour` },
-                        { value: "0 9 * * *", label: t`Every day at 09:00` },
-                        { value: "0 9 * * 1-5", label: t`Weekdays at 09:00` },
-                        { value: "0 9 * * 1", label: t`Mondays at 09:00` },
-                        { value: "custom", label: t`Custom` },
-                      ]}
-                      onValueChange={(value) => {
-                        setCustomSchedule(value === "custom");
-                        if (value !== "custom") setCron(value);
-                      }}
-                    />
-                  </Field>
-                  <Field data-invalid={shown.cron !== undefined}>
-                    <FieldLabel htmlFor={ids.cron}>
-                      <Trans>Cron expression</Trans>
-                    </FieldLabel>
+            <FormRow label={<Trans>Limits</Trans>} isText={!showLimits}>
+              {showLimits ? (
+                <div className="space-y-2">
+                  <label
+                    htmlFor={fieldId("maxBody")}
+                    className="flex items-center gap-2"
+                  >
                     <Input
-                      id={ids.cron}
-                      value={cron}
-                      className="font-mono"
-                      autoComplete="off"
-                      spellCheck={false}
-                      aria-invalid={shown.cron !== undefined}
-                      aria-describedby={describedBy("cron", ids.cronHint)}
+                      {...describe("maxBody")}
+                      id={fieldId("maxBody")}
+                      inputMode="numeric"
+                      className="h-9 w-24"
+                      value={maxBodyKb}
                       onChange={(event) => {
-                        setCustomSchedule(true);
-                        setCron(event.target.value);
+                        setMaxBodyKb(event.target.value);
                       }}
                     />
-                    <FieldDescription id={ids.cronHint}>
-                      <Trans>
-                        Minute, hour, day of month, month and day of week. For
-                        example 0 9 * * 1-5 runs at 09:00 on weekdays.
-                      </Trans>
-                    </FieldDescription>
-                    {shown.cron === undefined ? null : (
-                      <FieldError id={errorIds.cron}>{shown.cron}</FieldError>
-                    )}
-                  </Field>
-                  <Field data-invalid={shown.timeZone !== undefined}>
-                    <FieldLabel htmlFor={ids.timeZone}>
-                      <Trans>Time zone</Trans>
-                    </FieldLabel>
-                    <TimeZonePicker
-                      id={ids.timeZone}
-                      value={timeZone}
-                      onValueChange={setTimeZone}
-                      aria-invalid={shown.timeZone !== undefined}
-                      aria-describedby={describedBy("timeZone")}
+                    <Trans>KB per request</Trans>
+                  </label>
+                  <RowError id={errorId("maxBody")}>{shown.maxBody}</RowError>
+                  <label
+                    htmlFor={fieldId("maxRate")}
+                    className="flex items-center gap-2"
+                  >
+                    <Input
+                      {...describe("maxRate")}
+                      id={fieldId("maxRate")}
+                      inputMode="numeric"
+                      className="h-9 w-24"
+                      value={maxRate}
+                      onChange={(event) => {
+                        setMaxRate(event.target.value);
+                      }}
                     />
-                    {shown.timeZone === undefined ? null : (
-                      <FieldError id={errorIds.timeZone}>
-                        {shown.timeZone}
-                      </FieldError>
-                    )}
-                  </Field>
-                </>
-              )}
-              {preview === undefined ? null : (
-                <div className="space-y-2 text-sm" aria-live="polite">
-                  <p>{preview.text}</p>
-                  {preview.next.length === 0 ? null : (
-                    <div>
-                      <p className="text-muted-foreground">
-                        <Trans>Next runs</Trans>
-                      </p>
-                      <ul className="space-y-1 tabular-nums">
-                        {preview.next.map((date, index) => (
-                          <li key={index}>
-                            <RelativeTime date={date} />
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  )}
+                    <Trans>requests per hour</Trans>
+                  </label>
+                  <RowError id={errorId("maxRate")}>{shown.maxRate}</RowError>
+                </div>
+              ) : (
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span>
+                    <Trans>
+                      {size} per request, {rate} requests per hour
+                    </Trans>
+                  </span>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="-my-1.5 -me-2.5"
+                    aria-label={t`Change limits`}
+                    onClick={() => {
+                      setShowLimits(true);
+                      requestAnimationFrame(() => {
+                        document.getElementById(fieldId("maxBody"))?.focus();
+                      });
+                    }}
+                  >
+                    <Trans>Change</Trans>
+                  </Button>
                 </div>
               )}
-            </>
-          )}
-        </div>
-      </Section>
-      <Section title={t`Delivery`}>
-        <div className="space-y-5">
-          {triggerKind === "schedule" && trigger === undefined ? (
-            <Field>
-              <FieldLabel htmlFor={ids.content}>
-                <Trans>What it sends</Trans>
-              </FieldLabel>
-              <SearchableSelect
-                search={false}
-                required
-                label={t`What it sends`}
-                id={ids.content}
-                value={content}
-                options={[
-                  { value: "message", label: t`A fixed message` },
-                  { value: "handler", label: t`The messages of a handler` },
-                ]}
-                onValueChange={setContent}
-                aria-describedby={`${ids.content}-hint`}
-              />
-              <FieldDescription id={`${ids.content}-hint`}>
-                <Trans>You cannot change this after you create it.</Trans>
-              </FieldDescription>
-            </Field>
-          ) : null}
-
-          {content === "message" ? (
-            <Field data-invalid={shown.content !== undefined}>
-              <FieldLabel htmlFor={ids.message}>
-                <Trans>Message</Trans>
-              </FieldLabel>
+            </FormRow>
+          </>
+        ) : (
+          <ScheduleFields
+            id={fieldId("schedule")}
+            value={schedule}
+            onChange={setSchedule}
+            startsPaused={trigger?.paused === true}
+            error={shown.schedule}
+          />
+        )}
+        {isNew && !isWebhook ? (
+          <FormRow label={<Trans>Sends</Trans>}>
+            <SegmentedControl<"message" | "handler">
+              label={t`What it sends`}
+              value={content}
+              className="h-9 max-sm:flex pointer-coarse:h-auto"
+              itemClassName="h-8 max-sm:flex-1"
+              options={[
+                { value: "message", label: t`Fixed message` },
+                { value: "handler", label: t`Handler` },
+              ]}
+              onChange={setContent}
+            />
+            <RowHint>
+              {isHandler ? (
+                <Trans>
+                  Code that decides what to send. You cannot switch after
+                  creating the trigger.
+                </Trans>
+              ) : (
+                <Trans>
+                  The same text every time. You cannot switch after creating the
+                  trigger.
+                </Trans>
+              )}
+            </RowHint>
+          </FormRow>
+        ) : null}
+        {isHandler ? null : (
+          <FormRow label={withTypeHint(t`Message`)}>
+            <Textarea
+              {...describe("content")}
+              id={fieldId("content")}
+              aria-label={t`Message`}
+              className="min-h-28"
+              value={message}
+              onChange={(event) => {
+                setMessage(event.target.value);
+              }}
+            />
+            <RowError id={errorId("content")}>{shown.content}</RowError>
+          </FormRow>
+        )}
+      </div>
+      {isHandler ? (
+        <Section
+          title={withTypeHint(t`Handler`)}
+          className="border-t pt-5"
+          action={
+            isNew ? undefined : (
+              <Button
+                variant="outline"
+                size="sm"
+                className="pointer-coarse:h-11"
+                aria-expanded={testing}
+                onClick={() => {
+                  setTesting(!testing);
+                }}
+              >
+                {testing ? <Trans>Close test</Trans> : <Trans>Test</Trans>}
+              </Button>
+            )
+          }
+        >
+          <div className="space-y-5">
+            <div>
               <Textarea
-                id={ids.message}
-                value={message}
-                rows={4}
-                aria-invalid={shown.content !== undefined}
-                aria-describedby={describedBy("content")}
+                {...describe("content")}
+                id={fieldId("content")}
+                aria-label={t`Handler code`}
+                className="max-h-128 font-mono text-xs md:text-xs"
+                spellCheck={false}
+                value={handler}
                 onChange={(event) => {
-                  setMessage(event.target.value);
+                  setHandler(event.target.value);
                 }}
               />
-              {shown.content === undefined ? null : (
-                <FieldError id={errorIds.content}>{shown.content}</FieldError>
-              )}
-            </Field>
-          ) : (
-            <>
-              <Field data-invalid={shown.content !== undefined}>
-                <FieldLabel htmlFor={ids.handler}>
-                  <Trans>Handler</Trans>
-                </FieldLabel>
-                <Textarea
-                  id={ids.handler}
-                  value={handler}
-                  rows={14}
-                  className="font-mono text-sm"
-                  spellCheck={false}
-                  aria-invalid={shown.content !== undefined}
-                  aria-describedby={describedBy("content", ids.handlerHint)}
-                  onChange={(event) => {
-                    onHandlerChange(event.target.value);
-                  }}
-                />
-                <FieldDescription id={ids.handlerHint}>
-                  <Trans>
-                    JavaScript that defines async function handle(event,
-                    trigger) and returns {resultShape}. It runs in a sandbox
-                    with {cpuSeconds} second of CPU, {wallSeconds} seconds in
-                    total and {memoryMb} MB of memory. fetch() reaches only the
-                    allowed hosts.
-                  </Trans>
-                </FieldDescription>
-                {shown.content === undefined ? null : (
-                  <FieldError id={errorIds.content}>{shown.content}</FieldError>
-                )}
-              </Field>
-              <Field data-invalid={shown.hosts !== undefined}>
-                <FieldLabel htmlFor={ids.hosts}>
-                  <Trans>Allowed hosts</Trans>
-                </FieldLabel>
-                <Textarea
-                  id={ids.hosts}
-                  value={hosts}
-                  rows={3}
-                  className="font-mono text-sm"
-                  spellCheck={false}
-                  aria-invalid={shown.hosts !== undefined}
-                  aria-describedby={describedBy("hosts", ids.hostsHint)}
-                  onChange={(event) => {
-                    setHosts(event.target.value);
-                  }}
-                />
-                <FieldDescription id={ids.hostsHint}>
-                  <Trans>
-                    One host name per line, such as api.github.com. Only https.
-                  </Trans>
-                </FieldDescription>
-                {shown.hosts === undefined ? null : (
-                  <FieldError id={errorIds.hosts}>{shown.hosts}</FieldError>
-                )}
-              </Field>
-              <FieldSet>
-                <FieldLegend variant="label">
-                  <Trans>Secrets granted to this trigger</Trans>
-                </FieldLegend>
-                {handlerKeys.length === 0 ? (
-                  <p className="text-sm text-muted-foreground">
-                    <Trans>
-                      No secrets yet. Add them in Settings, Secrets.
-                    </Trans>
-                  </p>
-                ) : (
-                  <ul className="space-y-2">
-                    {handlerKeys.map((key) => (
-                      <CheckboxItem
-                        key={key}
-                        label={key}
-                        checked={secretKeys.includes(key)}
-                        onChange={(checked) => {
-                          setSecretKeys((current) =>
-                            checked
-                              ? [...current, key]
-                              : current.filter((existing) => existing !== key),
-                          );
-                        }}
-                      />
-                    ))}
-                  </ul>
-                )}
-                <FieldDescription>
-                  <Trans>
-                    Checking a secret grants it to this trigger only; no agent
-                    gets it. Each run checks the grants again.
-                  </Trans>
-                </FieldDescription>
-              </FieldSet>
-            </>
-          )}
-        </div>
-      </Section>
-      {serverErrors.other === undefined ? null : (
+              <RowError id={errorId("content")}>{shown.content}</RowError>
+            </div>
+            <FormRow
+              label={<Trans>Allowed hosts</Trans>}
+              htmlFor={fieldId("hosts")}
+            >
+              <Textarea
+                {...describe("hosts", `${formId}-hosts-hint`)}
+                id={fieldId("hosts")}
+                rows={1}
+                placeholder="api.example.com"
+                className="min-h-9 font-mono text-xs md:text-xs"
+                spellCheck={false}
+                value={hosts}
+                onChange={(event) => {
+                  setHosts(event.target.value);
+                }}
+              />
+              <RowHint id={`${formId}-hosts-hint`}>
+                <Trans>
+                  One per line. The handler can call only these, over https.
+                </Trans>
+              </RowHint>
+              <RowError id={errorId("hosts")}>{shown.hosts}</RowError>
+            </FormRow>
+            <SecretFields
+              formId={formId}
+              secrets={secrets}
+              onChange={setSecrets}
+              signingKey={
+                signing.mode === "keep"
+                  ? (webhook?.signingSecretKey ?? null)
+                  : signing.mode === "shared"
+                    ? signing.sharedKey
+                    : null
+              }
+              error={
+                shown.secrets === undefined
+                  ? undefined
+                  : { id: secretError, text: shown.secrets }
+              }
+            />
+          </div>
+        </Section>
+      ) : null}
+      {testing && trigger !== undefined && isHandler ? (
+        <TestPanel
+          trigger={trigger}
+          draft={testDraft}
+          request={request}
+          onRequestChange={setRequest}
+          warnings={
+            <TestWarnings
+              trigger={trigger}
+              hosts={hostList}
+              changes={unsavedSecrets(secrets)}
+            />
+          }
+        />
+      ) : null}
+      {shown.other === undefined ? null : (
         <ErrorState
-          message={serverErrors.other}
-          onRetry={submit}
+          message={shown.other}
+          onRetry={() => {
+            submit(false);
+          }}
           isRetrying={save.isPending}
         />
       )}
-      <UnsavedChangesGuard dirty={dirty && !save.isPending} />
-      <Button type="submit" isPending={save.isPending}>
-        {trigger === undefined ? (
-          <Trans>Create trigger</Trans>
-        ) : (
-          <Trans>Save trigger</Trans>
+      <UnsavedChangesGuard
+        dirty={dirty && !save.isPending}
+        isWebhook={isWebhook}
+      />
+      <div
+        className={cn(
+          "flex flex-wrap justify-end gap-2 border-t pt-4",
+          canCreatePaused &&
+            "max-sm:grid max-sm:grid-cols-2 max-sm:*:last:order-first max-sm:*:last:col-span-2",
         )}
-      </Button>
+      >
+        {canCreatePaused ? (
+          <p className="me-auto self-center text-sm text-muted-foreground max-sm:order-last max-sm:col-span-2">
+            <Trans>Create it paused to test it first.</Trans>
+          </p>
+        ) : null}
+        <Button variant="outline" onClick={onCancel}>
+          <Trans>Cancel</Trans>
+        </Button>
+        {canCreatePaused ? (
+          <Button
+            variant="outline"
+            disabled={save.isPending}
+            onClick={() => {
+              submit(true);
+            }}
+          >
+            <Trans>Create paused</Trans>
+          </Button>
+        ) : null}
+        <Button type="submit" isPending={save.isPending}>
+          {isNew ? (
+            isWebhook ? (
+              <Trans>Create webhook</Trans>
+            ) : (
+              <Trans>Create trigger</Trans>
+            )
+          ) : (
+            <Trans>Save</Trans>
+          )}
+        </Button>
+      </div>
     </form>
   );
 }
 
-function CheckboxItem({
-  label,
-  checked,
-  onChange,
+function TestWarnings({
+  trigger,
+  hosts,
+  changes,
 }: {
-  label: string;
-  checked: boolean;
-  onChange: (checked: boolean) => void;
+  trigger: TriggerDto;
+  hosts: string[];
+  changes: { added: string[]; removed: string[] };
 }) {
-  const id = useId();
+  const hasSecrets =
+    trigger.secretKeys.length > 0 || trigger.privateSecrets.length > 0;
+  const newHosts = hosts
+    .filter((host) => !trigger.allowedHosts.includes(host))
+    .join(", ");
+  const names = [...new Set([...changes.removed, ...changes.added])].join(", ");
   return (
-    <li>
-      <Field orientation="horizontal">
-        <Checkbox id={id} checked={checked} onCheckedChange={onChange} />
-        <FieldLabel htmlFor={id}>{label}</FieldLabel>
-      </Field>
-    </li>
+    <>
+      {hasSecrets && newHosts !== "" ? (
+        <Warning>
+          <Trans>
+            The handler can send saved secrets to{" "}
+            <span className="font-mono text-xs">{newHosts}</span>, not saved
+            yet.
+          </Trans>
+        </Warning>
+      ) : null}
+      {names === "" ? null : (
+        <Warning>
+          <Trans>
+            The test uses the saved secrets, without your changes to{" "}
+            <span className="font-mono text-xs">{names}</span>.
+          </Trans>
+        </Warning>
+      )}
+    </>
   );
-}
-
-type SaveError = Parameters<
-  NonNullable<
-    NonNullable<
-      Parameters<typeof orpc.triggers.create.mutationOptions>[0]
-    >["onError"]
-  >
->[0];
-
-function runAtInitial(trigger: TriggerDto | undefined): string {
-  return trigger?.schedule?.type === "once"
-    ? toLocalInput(trigger.schedule.runAt)
-    : "";
 }

@@ -14,7 +14,7 @@ import {
 import type { AgentDto } from "@/definitions/agent.defn";
 import type { ScopeDto } from "@/definitions/scope.defn";
 import type { SecretDto } from "@/definitions/secret.defn";
-import type { TriggerCreateInput } from "@/definitions/trigger.defn";
+import type { TriggerDto, TriggerKind } from "@/definitions/trigger.defn";
 import { POOL_IDS } from "@/testModelPools";
 
 mockElementSize();
@@ -42,6 +42,7 @@ vi.mock("@tanstack/react-router", () => ({
 }));
 
 const { TriggerForm } = await import("./TriggerForm");
+const { readIssuedKey } = await import("./issuedKeys");
 
 const ROOT_ID = "00000000-0000-4000-8000-000000000001";
 const WEB_ID = "00000000-0000-4000-8000-000000000002";
@@ -121,407 +122,341 @@ async function selectAgent(
   });
 }
 
+const HANDLER = "function handle() { return { messages: [] }; }";
+
+function triggerDto(overrides: Partial<TriggerDto>): TriggerDto {
+  return {
+    id: "00000000-0000-4000-8000-000000000010",
+    owner: null,
+    unusableKeys: [],
+    privateSecrets: [],
+    name: "nightly",
+    kind: "schedule",
+    schedule: { type: "cron", cron: "0 9 * * *", timeZone: "UTC" },
+    webhook: null,
+    targets: [
+      {
+        agentId: lead.id,
+        address: lead.address,
+        name: lead.name,
+        archived: false,
+      },
+    ],
+    message: null,
+    handler: HANDLER,
+    allowedHosts: [],
+    secretKeys: [],
+    state: null,
+    paused: false,
+    failing: false,
+    done: false,
+    nextRunAt: null,
+    lastRunAt: null,
+    lastRunStatus: null,
+    lastRunError: null,
+    createdBy: { type: "user", userId: "user", name: "User" },
+    createdAt: new Date(0),
+    ...overrides,
+  };
+}
+
+function webhookDto(
+  overrides: Partial<NonNullable<TriggerDto["webhook"]>>,
+  trigger: Partial<TriggerDto> = {},
+): TriggerDto {
+  return triggerDto({
+    kind: "webhook",
+    name: "publish",
+    schedule: null,
+    webhook: {
+      url: "https://example.test/hook",
+      purpose: "Publish",
+      signingSecretKey: null,
+      signing: "private",
+      signingState: "set",
+      signingSecretDeleted: false,
+      maxBodyBytes: 1024,
+      maxRequestsPerHour: 60,
+      requestCount: 0,
+      lastRequestAt: null,
+      ...overrides,
+    },
+    ...trigger,
+  });
+}
+
+function renderForm(
+  props: {
+    kind?: TriggerKind;
+    trigger?: TriggerDto;
+    addKey?: boolean;
+    onSaved?: () => void;
+  } = {},
+) {
+  return renderWithClient(
+    <TriggerForm
+      kind="schedule"
+      onSaved={() => {}}
+      onCancel={() => {}}
+      {...props}
+    />,
+  );
+}
+
+const input = (mock: { mock: { calls: unknown[][] } }): unknown =>
+  mock.mock.calls.at(-1)?.[0];
+
 describe("TriggerForm", () => {
   beforeEach(() => {
     vi.resetAllMocks();
     fake.blocker.mockReturnValue({ status: "idle" });
     fake.client.agents.list.mockResolvedValue({ agents: [lead] });
-    fake.client.secrets.list.mockResolvedValue({ secrets: [] });
+    fake.client.secrets.list.mockResolvedValue({
+      secrets: [secret("c1", "github", ROOT_ID), secret("c2", "npm", WEB_ID)],
+    });
     fake.client.scopes.list.mockResolvedValue({ scopes });
+    fake.client.triggers.create.mockResolvedValue({ id: "created" });
+    fake.client.triggers.update.mockResolvedValue({ id: "updated" });
   });
 
-  it("shows what is missing before it creates a trigger", async () => {
+  it("shows what is missing and focuses the first problem", async () => {
     const user = userEvent.setup();
-    renderWithClient(
-      <TriggerForm
-        triggerKind="schedule"
-        handler=""
-        onHandlerChange={() => {}}
-        onSaved={() => {}}
-      />,
-    );
-    await screen.findByLabelText("Identifier");
-    await user.clear(screen.getByLabelText("Cron expression"));
-    await user.type(screen.getByLabelText("Cron expression"), "every day");
+    renderForm();
+    const name = await screen.findByLabelText("Name");
     await user.click(screen.getByRole("button", { name: "Create trigger" }));
 
-    expect(screen.getByLabelText("Identifier")).toHaveAttribute(
-      "aria-invalid",
-      "true",
-    );
+    expect(name).toHaveAttribute("aria-invalid", "true");
     expect(screen.getByText("Choose at least one agent.")).toBeVisible();
-    expect(
-      screen.getByText(
-        "Enter 5 fields: minute, hour, day of month, month and day of week.",
-      ),
-    ).toBeVisible();
-    expect(screen.getByLabelText("Cron expression")).toHaveAttribute(
-      "aria-describedby",
-      expect.stringContaining(" ") as string,
-    );
     expect(screen.getByText("Enter the message to send.")).toBeVisible();
-    expect(fake.client.triggers.create).not.toHaveBeenCalled();
     await waitFor(() => {
-      expect(screen.getByLabelText("Identifier")).toHaveFocus();
+      expect(name).toHaveFocus();
     });
-    await user.type(await screen.findByLabelText("Identifier"), "daily");
+    await user.type(name, "daily");
     await user.click(screen.getByRole("button", { name: "Create trigger" }));
     await waitFor(() => {
       expect(screen.getByLabelText("Agents to wake")).toHaveFocus();
     });
+    expect(fake.client.triggers.create).not.toHaveBeenCalled();
   });
 
-  it("creates a cron trigger with a fixed message", async () => {
+  it("saves a name typed in plain words as a slug", async () => {
     const user = userEvent.setup();
     const onSaved = vi.fn();
-    fake.client.triggers.create.mockResolvedValue({ id: "t1" });
-    renderWithClient(
-      <TriggerForm
-        triggerKind="schedule"
-        handler=""
-        onHandlerChange={() => {}}
-        onSaved={onSaved}
-      />,
+    renderForm({ onSaved });
+    await user.type(await screen.findByLabelText("Name"), "Daily CI check");
+    expect(screen.getByLabelText("Name")).toHaveAccessibleDescription(
+      "Agents see daily-ci-check",
     );
-    await user.type(await screen.findByLabelText("Identifier"), "daily-ci");
-    await user.click(screen.getByLabelText("Time zone"));
-    await user.type(
-      await screen.findByPlaceholderText("Search city or region"),
-      "UTC",
-    );
-    await user.click(await screen.findByRole("option", { name: /^UTC, UTC/ }));
-    expect(
-      screen.getByText("At 09:00, Monday through Friday (UTC)"),
-    ).toBeVisible();
     await selectAgent(user, "Lead @ General");
+    await chooseOption(user, screen.getByLabelText("How often"), "Every hour");
     await user.type(screen.getByLabelText("Message"), "Check CI");
     await user.click(screen.getByRole("button", { name: "Create trigger" }));
 
-    expect(fake.client.triggers.create).toHaveBeenCalledWith(
-      {
-        kind: "schedule",
-        webhook: null,
-        name: "daily-ci",
-        schedule: { type: "cron", cron: "0 9 * * 1-5", timeZone: "UTC" },
-        targetIds: [lead.id],
-        message: "Check CI",
-        handler: null,
-        allowedHosts: [],
-        secretKeys: [],
-      },
-      expect.anything(),
-    );
-    expect(onSaved).toHaveBeenCalled();
+    await waitFor(() => {
+      expect(onSaved).toHaveBeenCalled();
+    });
+    expect(input(fake.client.triggers.create)).toMatchObject({
+      kind: "schedule",
+      webhook: null,
+      name: "daily-ci-check",
+      schedule: { type: "cron", cron: "0 * * * *" },
+      targetIds: [lead.id],
+      message: "Check CI",
+      handler: null,
+      allowedHosts: [],
+      secretKeys: [],
+    });
+    expect(input(fake.client.triggers.create)).not.toHaveProperty("paused");
   });
 
-  it("creates a webhook with a generated signing secret", async () => {
+  it("creates a paused handler trigger with a private and a shared secret", async () => {
     const user = userEvent.setup();
-    fake.client.triggers.create.mockResolvedValue({ id: "t2" });
-    renderWithClient(
-      <TriggerForm
-        triggerKind="webhook"
-        handler="function handle() { return { messages: [] }; }"
-        onHandlerChange={() => {}}
-        onSaved={() => {}}
-      />,
-    );
-    await screen.findByLabelText("Identifier");
-    expect(screen.queryByLabelText("Cron expression")).toBeNull();
-    await user.type(await screen.findByLabelText("Identifier"), "github");
+    renderForm();
+    await user.type(await screen.findByLabelText("Name"), "poll");
     await selectAgent(user, "Lead @ General");
-    await user.type(screen.getByLabelText("Purpose"), "Pushes");
-    await user.clear(screen.getByLabelText("Requests per hour"));
-    await user.type(screen.getByLabelText("Requests per hour"), "5000");
-    await user.click(screen.getByRole("button", { name: "Create trigger" }));
+    expect(screen.queryByRole("button", { name: "Create paused" })).toBeNull();
+    await user.click(screen.getByRole("radio", { name: "Handler" }));
+    await user.click(screen.getByRole("button", { name: "Add secret" }));
+    await user.click(
+      await screen.findByRole("menuitem", { name: "New private secret" }),
+    );
+    await user.click(screen.getByRole("button", { name: "Create paused" }));
+    expect(
+      screen.getByText(/^Enter a name of letters, digits, dots/),
+    ).toBeVisible();
+    await user.type(screen.getByLabelText("Secret name"), "API_TOKEN");
+    await user.click(screen.getByRole("button", { name: "Create paused" }));
+    expect(
+      screen.getByText("Enter a value of at least 4 characters."),
+    ).toBeVisible();
+    await user.type(screen.getByLabelText("Value"), "private-value");
+    await user.click(screen.getByRole("button", { name: "Add secret" }));
+    await user.click(
+      await screen.findByRole("menuitem", { name: "Use a shared secret" }),
+    );
+    await chooseOption(user, screen.getByLabelText("Shared secret"), "npm");
+    await user.click(screen.getByRole("button", { name: "Create paused" }));
+
+    await waitFor(() => {
+      expect(fake.client.triggers.create).toHaveBeenCalled();
+    });
+    expect(input(fake.client.triggers.create)).toMatchObject({
+      paused: true,
+      message: null,
+      secretKeys: ["npm"],
+      privateSecrets: {
+        set: [{ name: "API_TOKEN", value: "private-value" }],
+        remove: [],
+      },
+    });
+  });
+
+  it("generates a signing key for a new webhook and keeps it for the next page", async () => {
+    const user = userEvent.setup();
+    renderForm({ kind: "webhook" });
+    await user.type(await screen.findByLabelText("Name"), "github");
+    expect(screen.queryByLabelText("How often")).toBeNull();
+    expect(screen.getByLabelText(/^Generate a key/)).toBeChecked();
+    expect(
+      screen.getByText(
+        "The handler code must check the signature. The server does not enforce it.",
+      ),
+    ).toBeVisible();
+    await selectAgent(user, "Lead @ General");
+    await user.click(screen.getByRole("button", { name: "Change limits" }));
+    const rate = screen.getByLabelText("requests per hour");
+    await user.clear(rate);
+    await user.type(rate, "5000");
+    await user.click(screen.getByRole("button", { name: "Create webhook" }));
     expect(
       screen.getByText("Enter a whole number from 1 to 3600."),
     ).toBeVisible();
-    await user.clear(screen.getByLabelText("Requests per hour"));
-    await user.type(screen.getByLabelText("Requests per hour"), "30");
-    await user.click(screen.getByRole("button", { name: "Create trigger" }));
+    await user.clear(rate);
+    await user.type(rate, "30");
+    await user.click(screen.getByRole("button", { name: "Create webhook" }));
 
-    expect(fake.client.triggers.create).toHaveBeenCalledWith(
-      {
-        kind: "webhook",
-        name: "github",
-        schedule: null,
-        webhook: {
-          purpose: "Pushes",
-          maxBodyBytes: 1024 * 1024,
-          maxRequestsPerHour: 30,
-          signingSecret: { type: "generate" },
-        },
-        targetIds: [lead.id],
-        message: null,
-        handler: "function handle() { return { messages: [] }; }",
-        allowedHosts: [],
-        secretKeys: [],
-      },
-      expect.anything(),
-    );
-  });
-
-  it("offers every secret once and grants the checked ones to the trigger", async () => {
-    const user = userEvent.setup();
-    const wes: AgentDto = {
-      ...lead,
-      id: "6f9619ff-8b86-4011-b42d-00c04fc96400",
-      address: "wes000",
-      name: "Wes",
-      scopeId: WEB_ID,
-      managesScope: false,
-      administrator: false,
-      administratorGrantedAt: null,
-      administratorGrantedBy: null,
-    };
-    fake.client.agents.list.mockResolvedValue({ agents: [lead, wes] });
-    fake.client.secrets.list.mockResolvedValue({
-      secrets: [
-        secret("00000000-0000-4000-8000-0000000000c1", "github", ROOT_ID),
-        secret("00000000-0000-4000-8000-0000000000c3", "npm", WEB_ID),
-      ],
+    await waitFor(() => {
+      expect(readIssuedKey("created")).toMatch(/^[A-Za-z0-9_-]{43}$/);
     });
-    fake.client.triggers.create.mockResolvedValue({ id: "t3" });
-    renderWithClient(
-      <TriggerForm
-        triggerKind="webhook"
-        handler="function handle() { return { messages: [] }; }"
-        onHandlerChange={() => {}}
-        onSaved={() => {}}
-      />,
-    );
-    await screen.findByLabelText("Identifier");
-    expect(
-      await screen.findByRole("checkbox", { name: "github" }),
-    ).toBeVisible();
-    expect(
-      screen.getByText(
-        "Checking a secret grants it to this trigger only; no agent gets it. Each run checks the grants again.",
-      ),
-    ).toBeVisible();
-    await user.click(screen.getByLabelText("Agents to wake"));
-    await user.click(await screen.findByRole("option", { name: "Wes @ Web" }));
-    await user.keyboard("{Escape}");
-    await user.click(screen.getByRole("checkbox", { name: "npm" }));
-    await user.type(screen.getByLabelText("Identifier"), "web-hook");
-    await user.click(screen.getByRole("button", { name: "Create trigger" }));
-
-    expect(fake.client.triggers.create).toHaveBeenCalledWith(
-      expect.objectContaining({
-        targetIds: [wes.id],
-        secretKeys: ["npm"],
-      }),
-      expect.anything(),
-    );
-    const created = fake.client.triggers.create.mock.calls.at(-1)?.[0] as
-      | TriggerCreateInput
-      | undefined;
-    expect(created).not.toHaveProperty("scopeId");
-    expect(created?.webhook?.signingSecret).toEqual({ type: "generate" });
-  });
-  it("derives the identifier from purpose until it is manually edited", async () => {
-    const user = userEvent.setup();
-    renderWithClient(
-      <TriggerForm
-        triggerKind="schedule"
-        handler=""
-        onHandlerChange={() => {}}
-        onSaved={() => {}}
-      />,
-    );
-    await user.type(
-      await screen.findByLabelText("Name from purpose"),
-      "Check CI",
-    );
-    expect(
-      screen.getByLabelText("Name from purpose"),
-    ).toHaveAccessibleDescription("Used to fill the identifier; not saved.");
-    expect(screen.getByLabelText("Identifier")).toHaveValue("check-ci");
-    await user.type(screen.getByLabelText("Name from purpose"), " daily");
-    expect(screen.getByLabelText("Identifier")).toHaveValue("check-ci-daily");
-    await user.clear(screen.getByLabelText("Identifier"));
-    await user.type(screen.getByLabelText("Identifier"), "custom");
-    await user.type(screen.getByLabelText("Name from purpose"), " now");
-    expect(screen.getByLabelText("Identifier")).toHaveValue("custom");
-  });
-
-  it("keeps the signing secret bound and out of the grants when saving another edit", async () => {
-    const user = userEvent.setup();
-    const leaf = {
-      ...scopes[0],
-      id: "00000000-0000-4000-8000-000000000003",
-      slug: "docs",
-      name: "Docs",
-    } as ScopeDto;
-    fake.client.scopes.list.mockResolvedValue({ scopes: [...scopes, leaf] });
-    fake.client.agents.list.mockResolvedValue({
-      agents: [{ ...lead, scopeId: leaf.id }],
-    });
-    fake.client.secrets.list.mockResolvedValue({
-      secrets: [
-        secret("leaf", "signing", "00000000-0000-4000-8000-000000000003"),
-      ],
-    });
-    const trigger = {
-      id: "webhook-id",
-      owner: null,
-      unusableKeys: [],
-      privateSecrets: [],
-      name: "publish",
-      kind: "webhook" as const,
+    expect(input(fake.client.triggers.create)).toMatchObject({
+      kind: "webhook",
       schedule: null,
       webhook: {
-        url: "https://example.test/hook",
-        purpose: "Publish",
-        signingSecretKey: "signing",
-        signing: "shared" as const,
-        signingState: "set" as const,
-        signingSecretDeleted: false,
-        maxBodyBytes: 1024,
-        maxRequestsPerHour: 60,
-        requestCount: 0,
-        lastRequestAt: null,
+        maxBodyBytes: 1024 * 1024,
+        maxRequestsPerHour: 30,
+        signingSecret: { type: "private", value: readIssuedKey("created") },
       },
-      targets: [
-        {
-          agentId: lead.id,
-          address: lead.address,
-          name: lead.name,
-          archived: false,
-        },
-      ],
-      message: null,
-      handler: "return {}",
-      allowedHosts: [],
-      secretKeys: ["signing"],
-      state: null,
-      paused: false,
-      failing: false,
-      done: false,
-      nextRunAt: null,
-      lastRunAt: null,
-      lastRunStatus: null,
-      lastRunError: null,
-      createdBy: { type: "user" as const, userId: "user", name: "User" },
-      createdAt: new Date(0),
-    };
-    fake.client.triggers.update.mockResolvedValue(trigger);
-    renderWithClient(
-      <TriggerForm
-        triggerKind="webhook"
-        trigger={trigger}
-        handler="return {}"
-        onHandlerChange={() => {}}
-        onSaved={() => {}}
-      />,
-    );
-    await user.type(await screen.findByLabelText("Purpose"), " docs");
-    expect(screen.queryByRole("checkbox", { name: "signing" })).toBeNull();
-    await user.click(screen.getByRole("button", { name: "Save trigger" }));
-    await waitFor(() => {
-      expect(fake.client.triggers.update).toHaveBeenCalled();
     });
-    expect(fake.client.triggers.update.mock.calls[0]?.[0]).not.toHaveProperty(
-      "secretKeys",
-    );
   });
 
-  it("keeps the type of an existing trigger and its secrets when saving", async () => {
+  it("warns about a webhook without a signing key and changes the starter code", async () => {
     const user = userEvent.setup();
-    const trigger = {
-      id: "schedule-id",
-      owner: null,
-      unusableKeys: [],
-      privateSecrets: [],
-      name: "nightly",
-      kind: "schedule" as const,
-      schedule: { type: "cron" as const, cron: "0 9 * * *", timeZone: "UTC" },
-      webhook: null,
-      targets: [
-        {
-          agentId: lead.id,
-          address: lead.address,
-          name: lead.name,
-          archived: false,
-        },
-      ],
-      message: null,
-      handler: "return {}",
-      allowedHosts: [],
-      secretKeys: ["token"],
-      state: null,
-      paused: false,
-      failing: false,
-      done: false,
-      nextRunAt: null,
-      lastRunAt: null,
-      lastRunStatus: null,
-      lastRunError: null,
-      createdBy: { type: "user" as const, userId: "user", name: "User" },
-      createdAt: new Date(0),
-    };
-    renderWithClient(
-      <TriggerForm
-        triggerKind="schedule"
-        trigger={trigger}
-        handler="return {}"
-        onHandlerChange={() => {}}
-        onSaved={() => {}}
-      />,
-    );
-    fake.client.triggers.update.mockResolvedValue(trigger);
-    await user.type(await screen.findByLabelText("Allowed hosts"), "a.test");
-    expect(screen.queryByLabelText("What it sends")).toBeNull();
-    await user.click(screen.getByRole("button", { name: "Save trigger" }));
+    renderForm({ kind: "webhook" });
+    await user.click(await screen.findByLabelText("No signing key"));
+    expect(
+      screen.getByText(
+        "Anyone with the address can run this handler with its secrets.",
+      ),
+    ).toBeVisible();
+    const code = screen.getByLabelText<HTMLTextAreaElement>("Handler code");
+    expect(code.value).not.toContain("signingSecret");
+  });
+
+  it("requires a value for the service's own key", async () => {
+    const user = userEvent.setup();
+    renderForm({ kind: "webhook" });
+    await user.type(await screen.findByLabelText("Name"), "github");
+    await selectAgent(user, "Lead @ General");
+    await user.click(screen.getByLabelText(/^Enter the service's own key/));
+    await user.click(screen.getByRole("button", { name: "Create webhook" }));
+    expect(
+      screen.getByText("Enter a key of at least 4 characters."),
+    ).toBeVisible();
+    await user.type(screen.getByLabelText("Key"), "service-key");
+    await user.click(screen.getByRole("button", { name: "Create webhook" }));
+    await waitFor(() => {
+      expect(fake.client.triggers.create).toHaveBeenCalled();
+    });
+    expect(input(fake.client.triggers.create)).toMatchObject({
+      webhook: { signingSecret: { type: "private", value: "service-key" } },
+    });
+  });
+
+  it("keeps the signing key and secrets when saving another change", async () => {
+    const user = userEvent.setup();
+    renderForm({
+      kind: "webhook",
+      trigger: webhookDto(
+        { signing: "shared", signingSecretKey: "github" },
+        { secretKeys: ["github", "npm"] },
+      ),
+    });
+    await user.type(await screen.findByLabelText("Purpose"), " docs");
+    expect(screen.queryByRole("button", { name: "Remove github" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => {
       expect(fake.client.triggers.update).toHaveBeenCalled();
     });
-    const saved: unknown = fake.client.triggers.update.mock.calls[0]?.[0];
-    expect(saved).toMatchObject({ message: null, handler: "return {}" });
+    const saved = input(fake.client.triggers.update) as Record<string, unknown>;
     expect(saved).not.toHaveProperty("secretKeys");
     expect(saved).not.toHaveProperty("privateSecrets");
+    expect(saved["webhook"]).not.toHaveProperty("signingSecret");
+    expect(saved["webhook"]).toMatchObject({ purpose: "Publish docs" });
   });
 
-  it("does not offer an unsaved purpose when editing a schedule", async () => {
-    renderWithClient(
-      <TriggerForm
-        triggerKind="schedule"
-        trigger={{
-          id: "schedule-id",
-          owner: null,
-          unusableKeys: [],
-          privateSecrets: [],
-          name: "daily-ci",
-          kind: "schedule",
-          schedule: { type: "cron", cron: "0 9 * * 1-5", timeZone: "UTC" },
-          webhook: null,
-          targets: [],
-          message: "Check CI",
-          handler: null,
-          allowedHosts: [],
-          secretKeys: [],
-          state: null,
-          paused: false,
-          failing: false,
-          done: false,
-          nextRunAt: null,
-          lastRunAt: null,
-          lastRunStatus: null,
-          lastRunError: null,
-          createdBy: { type: "user", userId: "user", name: "User" },
-          createdAt: new Date(0),
-        }}
-        handler=""
-        onHandlerChange={() => {}}
-        onSaved={() => {}}
-      />,
+  it("opens the key field when a missing key is added", async () => {
+    const user = userEvent.setup();
+    renderForm({
+      kind: "webhook",
+      addKey: true,
+      trigger: webhookDto({ signingState: "missing" }),
+    });
+    await user.type(await screen.findByLabelText("Key"), "late-key");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => {
+      expect(fake.client.triggers.update).toHaveBeenCalled();
+    });
+    expect(input(fake.client.triggers.update)).toMatchObject({
+      webhook: { signingSecret: { type: "private", value: "late-key" } },
+    });
+  });
+
+  it("replaces and removes private secrets of an existing trigger", async () => {
+    const user = userEvent.setup();
+    const setAt = new Date(0);
+    renderForm({
+      trigger: triggerDto({
+        privateSecrets: [
+          { purpose: "handler", name: "A_KEY", setAt },
+          { purpose: "handler", name: "B_KEY", setAt },
+        ],
+      }),
+    });
+    await user.click(
+      await screen.findByRole("button", { name: "Replace A_KEY" }),
     );
-    expect(await screen.findByLabelText("Identifier")).toHaveValue("daily-ci");
-    expect(screen.queryByLabelText("Purpose")).toBeNull();
-    expect(screen.queryByLabelText("Name from purpose")).toBeNull();
+    await user.type(screen.getByLabelText("New value of A_KEY"), "next-value");
+    await user.click(screen.getByRole("button", { name: "Remove B_KEY" }));
+    expect(screen.getByText("Deleted when you save")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => {
+      expect(fake.client.triggers.update).toHaveBeenCalled();
+    });
+    expect(input(fake.client.triggers.update)).toMatchObject({
+      privateSecrets: {
+        set: [{ name: "A_KEY", value: "next-value" }],
+        remove: ["B_KEY"],
+      },
+    });
   });
 
-  it("offers agents of every scope as targets", async () => {
+  it("does not offer another type for an existing trigger", async () => {
+    renderForm({ trigger: triggerDto({}) });
+    expect(await screen.findByLabelText("Handler code")).toHaveValue(HANDLER);
+    expect(screen.queryByLabelText("What it sends")).toBeNull();
+  });
+
+  it("offers agents of every scope", async () => {
     const user = userEvent.setup();
     fake.client.agents.list.mockResolvedValue({
       agents: [
@@ -529,17 +464,8 @@ describe("TriggerForm", () => {
         { ...lead, id: "web-agent", name: "Web agent", scopeId: WEB_ID },
       ],
     });
-    renderWithClient(
-      <TriggerForm
-        triggerKind="schedule"
-        handler=""
-        onHandlerChange={() => {}}
-        onSaved={() => {}}
-      />,
-    );
-    await screen.findByLabelText("Name from purpose");
-    expect(screen.queryByLabelText("Scope")).toBeNull();
-    await user.click(screen.getByLabelText("Agents to wake"));
+    renderForm();
+    await user.click(await screen.findByLabelText("Agents to wake"));
     expect(
       await screen.findByRole("option", { name: "Lead @ General" }),
     ).toBeVisible();
@@ -550,97 +476,41 @@ describe("TriggerForm", () => {
 
   it("explains that only the owner agent changes its trigger", async () => {
     const user = userEvent.setup();
-    fake.client.triggers.create.mockRejectedValue(
+    fake.client.triggers.update.mockRejectedValue(
       new ORPCError("OWNED_BY_AGENT", { defined: true, status: 403 }),
     );
-    renderWithClient(
-      <TriggerForm
-        triggerKind="schedule"
-        handler=""
-        onHandlerChange={() => {}}
-        onSaved={() => {}}
-      />,
-    );
-    await user.type(await screen.findByLabelText("Identifier"), "daily");
-    await selectAgent(user, "Lead @ General");
-    await user.type(screen.getByLabelText("Message"), "Check CI");
-    await user.click(screen.getByRole("button", { name: "Create trigger" }));
-    expect(
-      await screen.findByText(
-        "This trigger belongs to an agent, so only that agent can change it.",
-      ),
-    ).toBeVisible();
+    renderForm({ trigger: triggerDto({}) });
+    await user.click(await screen.findByRole("button", { name: "Save" }));
+    expect(await screen.findByText(/belongs to an agent/)).toBeVisible();
   });
 
-  it("applies schedule presets while keeping cron editable", async () => {
-    const user = userEvent.setup();
-    renderWithClient(
-      <TriggerForm
-        triggerKind="schedule"
-        handler=""
-        onHandlerChange={() => {}}
-        onSaved={() => {}}
-      />,
-    );
-    await chooseOption(
-      user,
-      await screen.findByLabelText("Repeat"),
-      "Every hour",
-    );
-    expect(screen.getByLabelText("Cron expression")).toHaveValue("0 * * * *");
-    expect(screen.getByText("Next runs")).toBeVisible();
-    await user.clear(screen.getByLabelText("Cron expression"));
-    await user.type(screen.getByLabelText("Cron expression"), "15 10 * * *");
-    expect(screen.getByLabelText("Repeat")).toHaveTextContent("Custom");
-  });
+  it.each(["Name", "Purpose", "No signing key"])(
+    "guards unsaved changes to %s",
+    async (label) => {
+      const user = userEvent.setup();
+      renderForm({ kind: "webhook" });
+      const field = await screen.findByLabelText(label);
+      expect(fake.blocker).toHaveBeenLastCalledWith(
+        expect.objectContaining({ enableBeforeUnload: false }),
+      );
+      await (label === "No signing key"
+        ? user.click(field)
+        : user.type(field, "2"));
+      expect(fake.blocker).toHaveBeenLastCalledWith(
+        expect.objectContaining({ enableBeforeUnload: true }),
+      );
+    },
+  );
 
-  it.each([
-    "Purpose",
-    "Largest body in KB",
-    "Requests per hour",
-    "Signing secret",
-  ])("guards unsaved changes to %s", async (label) => {
-    const user = userEvent.setup();
-    renderWithClient(
-      <TriggerForm
-        triggerKind="webhook"
-        handler="function handle() {}"
-        onHandlerChange={() => {}}
-        onSaved={() => {}}
-      />,
-    );
-    const field = await screen.findByLabelText(label);
-    expect(fake.blocker).toHaveBeenLastCalledWith(
-      expect.objectContaining({ enableBeforeUnload: false }),
-    );
-    if (label === "Signing secret") {
-      await chooseOption(user, field, "No signing secret");
-    } else {
-      await user.type(field, "2");
-    }
-    expect(fake.blocker).toHaveBeenLastCalledWith(
-      expect.objectContaining({ enableBeforeUnload: true }),
-    );
-  });
-
-  it("shows loading and retries failed form queries", async () => {
+  it("shows loading and retries a failed query", async () => {
     const user = userEvent.setup();
     fake.client.agents.list.mockRejectedValueOnce(new Error("offline"));
-    renderWithClient(
-      <TriggerForm
-        triggerKind="schedule"
-        handler=""
-        onHandlerChange={() => {}}
-        onSaved={() => {}}
-      />,
-    );
-    expect(screen.getByRole("status")).toHaveTextContent(
-      "Loading trigger form",
-    );
+    renderForm();
+    expect(screen.getByRole("status")).toHaveTextContent("Loading form");
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "The trigger form could not be loaded.",
+      "The form could not be loaded.",
     );
     await user.click(screen.getByRole("button", { name: "Retry" }));
-    expect(await screen.findByLabelText("Name from purpose")).toBeVisible();
+    expect(await screen.findByLabelText("Name")).toBeVisible();
   });
 });

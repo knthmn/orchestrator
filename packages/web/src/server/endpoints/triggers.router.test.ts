@@ -122,8 +122,6 @@ describe("triggers router", () => {
 
     const list = await call(router.list, undefined, context());
     expect(list.triggers.map((trigger) => trigger.name)).toEqual(["poll"]);
-    const runs = await call(router.runs, { triggerId: created.id }, context());
-    expect(runs).toEqual({ runs: [], nextCursor: null });
     const timestamp = new Date("2026-01-01T00:00:00Z");
     const ids = [
       "00000000-0000-4000-8000-000000000001",
@@ -145,21 +143,6 @@ describe("triggers router", () => {
           startedAt: timestamp,
         })),
       );
-    const firstRuns = await call(
-      router.runs,
-      { triggerId: created.id, limit: 2 },
-      context(),
-    );
-    expect(firstRuns.runs.map((run) => run.id)).toEqual([ids[2], ids[1]]);
-    expect(firstRuns.nextCursor).toEqual({ startedAt: timestamp, id: ids[1] });
-    if (firstRuns.nextCursor === null) throw new Error("No run cursor");
-    const lastRuns = await call(
-      router.runs,
-      { triggerId: created.id, limit: 2, before: firstRuns.nextCursor },
-      context(),
-    );
-    expect(lastRuns.runs.map((run) => run.id)).toEqual([ids[0]]);
-    expect(lastRuns.nextCursor).toBeNull();
     expect(
       (await call(router.get, { triggerId: created.id }, context()))
         .lastRunError,
@@ -167,44 +150,6 @@ describe("triggers router", () => {
     expect(
       (await call(router.list, undefined, context())).triggers[0]?.lastRunError,
     ).toBe("boom");
-    await getContainer()
-      .cradle.database.insert(webhookRequestTable)
-      .values(
-        ids.map((id) => ({
-          id,
-          triggerId: created.id,
-          method: "POST",
-          query: "",
-          headers: [],
-          body: Buffer.from("hello"),
-          bodySize: 5,
-          receivedAt: timestamp,
-        })),
-      );
-    const firstRequests = await call(
-      router.webhookRequests,
-      { triggerId: created.id, limit: 2 },
-      context(),
-    );
-    expect(firstRequests.requests.map((request) => request.id)).toEqual([
-      ids[2],
-      ids[1],
-    ]);
-    expect(firstRequests.nextCursor).toEqual({
-      receivedAt: timestamp,
-      id: ids[1],
-    });
-    if (firstRequests.nextCursor === null) throw new Error("No request cursor");
-    const lastRequests = await call(
-      router.webhookRequests,
-      { triggerId: created.id, limit: 2, before: firstRequests.nextCursor },
-      context(),
-    );
-    expect(lastRequests.requests.map((request) => request.id)).toEqual([
-      ids[0],
-    ]);
-    expect(lastRequests.nextCursor).toBeNull();
-
     await call(router.delete, { triggerId: created.id }, context());
     await expect(
       call(router.get, { triggerId: created.id }, context()),

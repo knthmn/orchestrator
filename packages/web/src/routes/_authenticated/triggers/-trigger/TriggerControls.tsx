@@ -30,7 +30,13 @@ export function TriggerState({ trigger }: { trigger: TriggerDto }) {
   );
 }
 
-export function TriggerToggle({ trigger }: { trigger: TriggerDto }) {
+export function TriggerToggle({
+  trigger,
+  size = "sm",
+}: {
+  trigger: TriggerDto;
+  size?: "sm" | "default";
+}) {
   const { t } = useLingui();
   const client = useQueryClient();
   const onSettled = async () => {
@@ -51,7 +57,7 @@ export function TriggerToggle({ trigger }: { trigger: TriggerDto }) {
     <div className="space-y-2">
       <Button
         variant="outline"
-        size="sm"
+        size={size}
         className="pointer-coarse:h-11"
         aria-label={shouldResume ? t`Resume ${name}` : t`Pause ${name}`}
         isPending={mutation.isPending}
