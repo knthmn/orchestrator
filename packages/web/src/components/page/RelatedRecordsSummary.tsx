@@ -50,14 +50,16 @@ export function RelatedRecordsSummary({
       <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs">
         {summary === undefined ? (
           <>
-            <span className="text-muted-foreground">
-              {countLabel ??
-                (count === 0 ? (
-                  <Trans>None</Trans>
-                ) : (
-                  <Trans>{count} total</Trans>
-                ))}
-            </span>
+            {countLabel === null ? null : (
+              <span className="text-muted-foreground">
+                {countLabel ??
+                  (count === 0 ? (
+                    <Trans>None</Trans>
+                  ) : (
+                    <Trans>{count} total</Trans>
+                  ))}
+              </span>
+            )}
             {items.slice(0, maxVisible).map((item) => (
               <RecordName key={item.id} item={item} compact />
             ))}

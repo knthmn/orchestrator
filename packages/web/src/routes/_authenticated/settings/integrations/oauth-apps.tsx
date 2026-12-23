@@ -1,22 +1,33 @@
 import { msg } from "@lingui/core/macro";
 import { Plural, Trans, useLingui } from "@lingui/react/macro";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { ChevronDownIcon, PlusIcon } from "lucide-react";
 import { useState } from "react";
+import * as z from "zod";
 
 import { ActionsMenu } from "@/components/page/ActionsMenu";
 import { staticCrumb } from "@/components/page/Breadcrumbs";
-import { DataTable, PrimaryCell } from "@/components/page/DataTable";
+import {
+  DataTable,
+  PrimaryCell,
+  TableFooter,
+} from "@/components/page/DataTable";
 import { ConfirmDialog } from "@/components/page/FormDialog";
+import { clampPage } from "@/components/page/listSearch";
 import {
   EmptyState,
   ErrorState,
   InlineError,
   SkeletonRows,
 } from "@/components/page/ListStates";
+import { ListSearch, ListToolbar } from "@/components/page/ListToolbar";
 import { PageHeader } from "@/components/page/Page";
-import { RelatedRecordsList } from "@/components/page/RelatedRecordsSummary";
+import {
+  type RelatedRecord,
+  RelatedRecordsList,
+  RelatedRecordsSummary,
+} from "@/components/page/RelatedRecordsSummary";
 import { StateIndicator } from "@/components/page/StateIndicator";
 import { Button } from "@/components/ui/button";
 import {
@@ -30,19 +41,27 @@ import { orpc } from "@/lib/orpc";
 
 import { IntegrationTabs } from "../-integrations/IntegrationTabs";
 import { GoogleAppDialog } from "../-oauth/GoogleAppDialog";
+import { oauthAppAttention } from "../-oauth/oauthAppAttention";
 import { OAuthAppDialog } from "../-oauth/OAuthAppDialog";
 import { SignInAppDialog } from "../-oauth/SignInAppDialog";
+
+const pageSize = 20;
 
 export const Route = createFileRoute(
   "/_authenticated/settings/integrations/oauth-apps",
 )({
+  validateSearch: z.object({
+    q: z.string().optional().catch(undefined),
+    page: z.coerce.number().int().positive().optional().catch(undefined),
+    app: z.uuid().optional().catch(undefined),
+  }),
   component: OAuthAppsPage,
   staticData: { crumbs: staticCrumb(msg`OAuth apps`) },
 });
 
 type Open =
   | { kind: "new"; provider: OAuthAppDto["provider"] }
-  | { kind: "edit" | "delete"; app: OAuthAppDto }
+  | { kind: "delete"; app: OAuthAppDto }
   | undefined;
 
 function host(app: OAuthAppDto) {
@@ -58,10 +77,24 @@ function OAuthAppsPage() {
   const apps = useQuery(orpc.oauth.apps.queryOptions());
   const [open, setOpen] = useState<Open>();
   const [notice, setNotice] = useState("");
+  const search = Route.useSearch();
+  const navigate = Route.useNavigate();
   const close = () => {
     setOpen(undefined);
   };
   const list = apps.data?.apps ?? [];
+  const editing = list.find((app) => app.id === search.app);
+  const edit = (id: string | undefined) => {
+    setNotice("");
+    void navigate({ search: { ...search, app: id }, resetScroll: false });
+  };
+  const needle = (search.q ?? "").trim().toLocaleLowerCase();
+  const matches = list.filter((app) =>
+    [app.name, host(app), ...app.connections.map((item) => item.name)].some(
+      (value) => value.toLocaleLowerCase().includes(needle),
+    ),
+  );
+  const page = clampPage(search.page ?? 1, matches.length, pageSize);
   const actionsLabel = (name: string) => t`Actions for ${name}`;
   const saved = (name: string, reconnectRequired: number) => {
     setNotice(
@@ -139,104 +172,132 @@ function OAuthAppsPage() {
           }
         />
       ) : apps.data === undefined ? null : (
-        <DataTable
-          caption={t`OAuth apps`}
-          rows={list}
-          getRowId={(app) => app.id}
-          columns={[
-            {
-              id: "name",
-              header: <Trans>App</Trans>,
-              keepOnMobile: true,
-              cell: (app) => (
-                <button
-                  type="button"
-                  className="w-full min-w-0 rounded-sm text-start outline-none hover:underline hover:decoration-input hover:underline-offset-4 focus-visible:ring-2 focus-visible:ring-ring"
-                  onClick={() => {
-                    setNotice("");
-                    setOpen({ kind: "edit", app });
-                  }}
-                >
-                  <PrimaryCell name={app.name} secondary={host(app)} />
-                </button>
-              ),
-            },
-            {
-              id: "connections",
-              header: <Trans>Account connections</Trans>,
-              className: "w-44",
-              visibleFrom: "lg",
-              cell: (app) =>
-                app.provider === "github" || app.provider === "gitlab" ? (
-                  <span className="text-muted-foreground">
-                    <Trans>Links people</Trans>
-                  </span>
-                ) : app.connections.length === 0 ? (
-                  <span className="text-muted-foreground">
-                    <Trans>None</Trans>
-                  </span>
-                ) : (
-                  <Plural
-                    value={app.connections.length}
-                    one="# account"
-                    other="# accounts"
-                  />
-                ),
-            },
-            {
-              id: "state",
-              header: <Trans>State</Trans>,
-              keepOnMobile: true,
-              className: "w-52",
-              cell: (app) =>
-                app.credentialsRejectedAt === null ? (
-                  <StateIndicator state="quiet">
-                    <Trans>Ready</Trans>
-                  </StateIndicator>
-                ) : (
-                  <StateIndicator state="attention">
-                    <Trans>Credentials rejected</Trans>
-                  </StateIndicator>
-                ),
-            },
-            {
-              id: "actions",
-              header: <span className="sr-only">{t`Actions`}</span>,
-              keepOnMobile: true,
-              align: "end",
-              className: "w-12",
-              cell: (app) => (
-                <ActionsMenu label={actionsLabel(app.name)}>
-                  <DropdownMenuItem
-                    onClick={() => {
-                      setOpen({ kind: "edit", app });
-                    }}
-                  >
-                    <Trans>Edit</Trans>
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    variant="destructive"
-                    onClick={() => {
-                      setOpen({ kind: "delete", app });
-                    }}
-                  >
-                    <Trans>Delete</Trans>
-                  </DropdownMenuItem>
-                </ActionsMenu>
-              ),
-            },
-          ]}
-        />
+        <div className="space-y-3">
+          <ListToolbar>
+            <ListSearch
+              label={t`Search OAuth apps`}
+              placeholder={t`Search OAuth apps`}
+              value={search.q ?? ""}
+              onChange={(q) =>
+                void navigate({
+                  search: { ...search, q: q || undefined, page: undefined },
+                  replace: true,
+                })
+              }
+            />
+          </ListToolbar>
+          {matches.length === 0 ? (
+            <EmptyState title={<Trans>No matching OAuth apps</Trans>} />
+          ) : (
+            <DataTable
+              caption={t`OAuth apps`}
+              rows={matches.slice((page - 1) * pageSize, page * pageSize)}
+              getRowId={(app) => app.id}
+              columns={[
+                {
+                  id: "name",
+                  header: <Trans>App</Trans>,
+                  keepOnMobile: true,
+                  cell: (app) => (
+                    <div className="min-w-0 py-1.5">
+                      <button
+                        type="button"
+                        className="w-full min-w-0 rounded-sm text-start outline-none hover:underline hover:decoration-input hover:underline-offset-4 focus-visible:ring-2 focus-visible:ring-ring"
+                        onClick={() => {
+                          edit(app.id);
+                        }}
+                      >
+                        <PrimaryCell
+                          name={
+                            <span className="[overflow-wrap:anywhere] whitespace-normal">
+                              {app.name}
+                            </span>
+                          }
+                          secondary={host(app)}
+                        />
+                      </button>
+                      <div className="@min-[32rem]:hidden">
+                        <AppUsage app={app} compact />
+                      </div>
+                    </div>
+                  ),
+                },
+                {
+                  id: "usage",
+                  header: <Trans>Used by</Trans>,
+                  cell: (app) => <AppUsage app={app} />,
+                },
+                {
+                  id: "problem",
+                  header: <Trans>Problem</Trans>,
+                  keepOnMobile: true,
+                  className: "w-52 @max-[32rem]:w-48",
+                  cell: (app) => <AppProblems app={app} />,
+                },
+                {
+                  id: "actions",
+                  header: <span className="sr-only">{t`Actions`}</span>,
+                  keepOnMobile: true,
+                  align: "end",
+                  className: "w-12",
+                  cell: (app) => (
+                    <ActionsMenu label={actionsLabel(app.name)}>
+                      <DropdownMenuItem
+                        onClick={() => {
+                          edit(app.id);
+                        }}
+                      >
+                        <Trans>Edit</Trans>
+                      </DropdownMenuItem>
+                      <DropdownMenuItem
+                        variant="destructive"
+                        onClick={() => {
+                          setOpen({ kind: "delete", app });
+                        }}
+                      >
+                        <Trans>Delete</Trans>
+                      </DropdownMenuItem>
+                    </ActionsMenu>
+                  ),
+                },
+              ]}
+            />
+          )}
+          <TableFooter
+            page={page}
+            pageSize={pageSize}
+            total={matches.length}
+            onPage={(next) =>
+              void navigate({ search: { ...search, page: next } })
+            }
+          />
+        </div>
       )}
-      {open?.kind === "new" || open?.kind === "edit" ? (
+      {open?.kind === "new" ? (
         <AppDialog
-          provider={open.kind === "new" ? open.provider : open.app.provider}
-          app={open.kind === "edit" ? open.app : undefined}
+          provider={open.provider}
+          app={undefined}
           redirectUri={apps.data?.redirectUri ?? ""}
           onClose={close}
           onSaved={saved}
         />
       ) : null}
+      {editing === undefined ? null : (
+        <AppDialog
+          key={editing.id}
+          provider={editing.provider}
+          app={editing}
+          redirectUri={apps.data?.redirectUri ?? ""}
+          onClose={() => {
+            void navigate({
+              search: { ...search, app: undefined },
+              replace: true,
+              resetScroll: false,
+            });
+          }}
+          onSaved={saved}
+        />
+      )}
       {open?.kind === "delete" ? (
         <DeleteOAuthAppDialog
           app={open.app}
@@ -248,6 +309,75 @@ function OAuthAppsPage() {
       ) : null}
     </div>
   );
+}
+
+function AppUsage({
+  app,
+  compact = false,
+}: {
+  app: OAuthAppDto;
+  compact?: boolean;
+}) {
+  const { t } = useLingui();
+  if (app.provider === "github" || app.provider === "gitlab")
+    return (
+      <Link
+        to="/settings/people"
+        className="text-xs underline decoration-input underline-offset-4"
+      >
+        <Trans>People</Trans>
+      </Link>
+    );
+  if (app.connections.length === 0)
+    return (
+      <span className="text-xs text-muted-foreground">
+        <Trans>Not used</Trans>
+      </span>
+    );
+  const count = app.connections.length;
+  return (
+    <RelatedRecordsSummary
+      title={t`Account connections`}
+      countLabel={null}
+      maxVisible={1}
+      summary={
+        compact && count > 1 ? (
+          <Plural value={count} one="# connection" other="# connections" />
+        ) : undefined
+      }
+      items={app.connections.map(connectionRecord)}
+    />
+  );
+}
+
+function AppProblems({ app }: { app: OAuthAppDto }) {
+  const problems = oauthAppAttention(app);
+  return (
+    <span className="flex flex-col items-start gap-1">
+      {problems.map((problem) => (
+        <StateIndicator key={problem} state="attention">
+          {problem === "credentials-rejected" ? (
+            <Trans>Credentials rejected</Trans>
+          ) : (
+            <Trans>Gmail pushes rejected</Trans>
+          )}
+        </StateIndicator>
+      ))}
+    </span>
+  );
+}
+
+function connectionRecord(
+  item: OAuthAppDto["connections"][number],
+): RelatedRecord {
+  return {
+    id: item.id,
+    label: item.name,
+    link: {
+      to: "/settings/integrations/$integrationId",
+      params: { integrationId: item.id },
+    },
+  };
 }
 
 function AppDialog({
@@ -336,14 +466,7 @@ function DeleteOAuthAppDialog({
       {count === 0 ? null : (
         <RelatedRecordsList
           title={t`Account connections`}
-          items={app.connections.map((item) => ({
-            id: item.id,
-            label: item.name,
-            link: {
-              to: "/settings/integrations/$integrationId",
-              params: { integrationId: item.id },
-            },
-          }))}
+          items={app.connections.map(connectionRecord)}
         />
       )}
     </ConfirmDialog>
