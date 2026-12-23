@@ -812,6 +812,11 @@ export const gitlabKind: IntegrationKind = {
   },
   allowedHosts: ["gitlab.com"],
   cli: glabCli,
+  accountSource: `${API}
+async function account(_input, ctx) {
+  return (await api(ctx, "GET", "/user"))?.username;
+}
+`,
   emailSource: `${API}
 async function lookup(user, ctx) {
   if (!PROJECT_ID.test(user.id)) return null;

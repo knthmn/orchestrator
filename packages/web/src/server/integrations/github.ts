@@ -393,6 +393,11 @@ export const githubKind: IntegrationKind = {
   },
   allowedHosts: ["api.github.com"],
   cli: ghCli,
+  accountSource: `${API}
+async function account(_input, ctx) {
+  return (await api(ctx, "GET", "/user"))?.login;
+}
+`,
   emailSource: `${API}
 async function lookup(user, ctx) {
   if (!/^[1-9][0-9]*$/.test(user.id)) return null;

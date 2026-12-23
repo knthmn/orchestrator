@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
@@ -11,6 +12,7 @@ import {
   eq,
   ilike,
   inArray,
+  isNotNull,
   isNull,
   ne,
   notExists,
@@ -83,7 +85,10 @@ import {
   type StoredConfig,
   storedConfig,
 } from "@/server/integrations/config";
-import { validateGithubAppCredential } from "@/server/integrations/githubApp";
+import {
+  readGithubAppAccount,
+  validateGithubAppCredential,
+} from "@/server/integrations/githubApp";
 import type { InboundEvent } from "@/server/integrations/inbound";
 import { type IntegrationKind, toolName } from "@/server/integrations/kinds";
 import { builtInMintedTypes } from "@/server/integrations/mintedTypes";
@@ -118,6 +123,7 @@ import {
   webhookUrl,
 } from "@/server/services/TriggerService";
 import {
+  callAccount,
   callConfig,
   callLookup,
   callTool,
@@ -267,6 +273,12 @@ type RouteIntegration = Pick<
 
 const EMAIL_MISS_TTL_MS = 24 * 60 * 60_000;
 const EMAIL_LOOKUPS_MAX = 10;
+const ACCOUNT_READ_WAIT_MS = 5_000;
+
+function accountName(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  return value.trim().slice(0, INTEGRATION_FIELD_MAX_LENGTH) || null;
+}
 
 export class IntegrationService {
   fetch: HandlerOptions["fetch"] = undefined;
@@ -363,6 +375,7 @@ export class IntegrationService {
         return err({ type: "HANDLER_FAILED" });
       }
     }
+    await this.#readAccountOnSave(id);
     return this.get(id);
   }
 
@@ -584,6 +597,9 @@ export class IntegrationService {
                 : { name: changes.name.trim() }),
               authMode,
               credentialCiphertext,
+              ...(credentialCiphertext === existing.credentialCiphertext
+                ? {}
+                : { connectedAccount: null }),
               signingCiphertext,
               ...(changes.config === undefined ? {} : { config: config.value }),
               ...(changes.signingSecretValue === undefined
@@ -617,7 +633,110 @@ export class IntegrationService {
       });
     if (result.isOk() && changes.name !== undefined)
       await this.#reconfigure(id);
+    if (
+      result.isOk() &&
+      credentialCiphertext !== existing.credentialCiphertext
+    ) {
+      await this.#readAccountOnSave(id);
+      return this.get(id);
+    }
     return result;
+  }
+
+  async readMissingAccounts(): Promise<void> {
+    const rows = await this.deps.database
+      .select()
+      .from(integrationTable)
+      .where(
+        and(
+          isNotNull(integrationTable.credentialCiphertext),
+          isNull(integrationTable.connectedAccount),
+        ),
+      );
+    for (const row of rows) await this.#readAccount(row);
+  }
+
+  async #readAccountOnSave(id: string): Promise<void> {
+    const row = await this.get(id);
+    if (row.isErr()) return;
+    const waiting = new AbortController();
+    await Promise.race([
+      this.#readAccount(row.value),
+      delay(ACCOUNT_READ_WAIT_MS, undefined, { signal: waiting.signal }).catch(
+        () => undefined,
+      ),
+    ]);
+    waiting.abort();
+  }
+
+  async #readAccount(integration: IntegrationRow): Promise<void> {
+    if (integration.credentialCiphertext === null) return;
+    try {
+      const account = await this.#fetchAccount(integration);
+      if (account.isErr()) {
+        this.deps.logger.warn(
+          { integrationId: integration.id, reason: account.error },
+          "The account of a connection could not be read",
+        );
+        return;
+      }
+      if (account.value === null) return;
+      await this.deps.database
+        .update(integrationTable)
+        .set({ connectedAccount: account.value })
+        .where(
+          and(
+            eq(integrationTable.id, integration.id),
+            eq(
+              integrationTable.credentialCiphertext,
+              integration.credentialCiphertext,
+            ),
+          ),
+        );
+    } catch (error) {
+      this.deps.logger.warn(
+        { integrationId: integration.id, err: error },
+        "The account of a connection could not be read",
+      );
+    }
+  }
+
+  async #fetchAccount(
+    integration: IntegrationRow,
+  ): Promise<Result<string | null, string>> {
+    const source = this.kind(integration.kind)?.accountSource;
+    if (source === undefined || integration.credentialCiphertext === null)
+      return ok(null);
+    const redact = (text: string) => this.deps.secrets.redactor.redact(text);
+    if (integration.authMode === "github_app") {
+      const account = await readGithubAppAccount(
+        this.deps.secretCipher.decrypt(
+          integration.credentialCiphertext,
+          `${integration.id}:credential`,
+        ),
+        this.fetch ?? publicFetch,
+      );
+      return account.map(accountName).mapErr(redact);
+    }
+    const credential = await this.credential(integration);
+    if (credential.isErr()) return err(credential.error);
+    const outcome = await callAccount(
+      source,
+      {
+        credential: credential.value.token,
+        config: this.configOf(integration),
+      },
+      {
+        allowedHosts: this.allowedHosts(integration),
+        redact,
+        ...(this.fetch === undefined ? {} : { fetch: this.fetch }),
+      },
+    );
+    if (outcome.type === "error") return err(redact(outcome.message));
+    const account = accountName(outcome.value.result);
+    return account === null
+      ? err("The service returned no account name.")
+      : ok(account);
   }
 
   async setEventAgent(
@@ -2257,6 +2376,7 @@ export class IntegrationService {
           authMode: integrationTable.authMode,
           config: integrationTable.config,
           createdAt: integrationTable.createdAt,
+          connectedAccount: integrationTable.connectedAccount,
           allowUnknownSenders: integrationTable.allowUnknownSenders,
           signingSecretIgnoredAt: integrationTable.signingSecretIgnoredAt,
           signingSecretRecordedAt: integrationTable.signingSecretRecordedAt,
@@ -2323,6 +2443,7 @@ export class IntegrationService {
             ? null
             : (eventAgents.get(integration.eventAgentId) ?? null),
         credential: { valueSet: integration.credentialSet },
+        connectedAccount: integration.connectedAccount,
         credentialDescription: kind?.credential.description ?? "",
         signingSecret: kind?.signingSecret
           ? {

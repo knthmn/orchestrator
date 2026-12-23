@@ -65,6 +65,7 @@ export type IntegrationKind = {
   ci?: { source: string; objectRef?: RegExp } | undefined;
   objectRef?: { pattern: RegExp; example: string };
   emailSource?: string | undefined;
+  accountSource?: string | undefined;
 };
 
 const NAME = /^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$/;

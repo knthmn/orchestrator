@@ -315,6 +315,7 @@ describe("notion integration", () => {
         })
       )._unsafeUnwrap();
     };
+    calls.length = 0;
     return { lead, dev, root, integration, receive };
   }
 

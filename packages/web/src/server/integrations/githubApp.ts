@@ -6,6 +6,7 @@ import * as z from "zod";
 import type { MintedType } from "@/server/integrations/minting";
 
 const API_URL = "https://api.github.com";
+const ACCOUNT_TIMEOUT_MS = 10_000;
 const JWT_BACKDATE_SECONDS = 60;
 const JWT_LIFETIME_SECONDS = 540;
 const PEM = /^-----BEGIN ([A-Z ]+)-----(.+?)-----END \1-----$/s;
@@ -30,6 +31,14 @@ const AccessToken = z.object({
 });
 const App = z.object({ slug: z.string().min(1) });
 const BotUser = z.object({ id: z.number().int().positive() });
+const Installation = z.object({
+  account: z.union([
+    z
+      .object({ login: z.string().min(1) })
+      .transform((account) => account.login),
+    z.object({ name: z.string().min(1) }).transform((account) => account.name),
+  ]),
+});
 const GitHubError = z.object({ message: z.string() });
 
 type AppCredential = {
@@ -206,6 +215,27 @@ export async function mintGithubCommandToken(
   )
     return err("The issued token did not match the requested repository.");
   return ok(token);
+}
+
+export async function readGithubAppAccount(
+  value: string,
+  fetch: typeof globalThis.fetch,
+): Promise<Result<string, string>> {
+  const parsed = parse(value);
+  if (parsed.isErr()) return err(parsed.error);
+  const { appId, installationId, key } = parsed.value;
+  const installation = await call(
+    (input, init) =>
+      fetch(input, {
+        ...init,
+        signal: AbortSignal.timeout(ACCOUNT_TIMEOUT_MS),
+      }),
+    "GET",
+    `/app/installations/${installationId}`,
+    appJwt(appId, key),
+    Installation,
+  );
+  return installation.map(({ account }) => account);
 }
 
 export const githubAppMinted: MintedType = {

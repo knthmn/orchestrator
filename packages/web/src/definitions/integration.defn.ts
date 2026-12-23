@@ -146,6 +146,7 @@ export const IntegrationDto = z.object({
     .object({ id: z.string(), name: z.string(), archived: z.boolean() })
     .nullable(),
   credential: z.object({ valueSet: z.boolean() }).nullable(),
+  connectedAccount: z.string().nullable(),
   credentialDescription: z.string(),
   signingSecret: z
     .object({

@@ -151,6 +151,7 @@ const integration: IntegrationDto = {
   signingSecret: null,
   signingSecretDescription: null,
   signingSecretIgnoredAt: null,
+  connectedAccount: null,
   allowUnknownSenders: false,
   configFields: [],
   hasConfigChanges: false,

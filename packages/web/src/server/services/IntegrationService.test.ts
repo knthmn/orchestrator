@@ -1099,6 +1099,41 @@ describe("IntegrationService", () => {
     );
   });
 
+  it("reads the connected account on save, keeps saving when that fails, and fills in missing accounts", async () => {
+    const cradle = newProcess([githubKind]);
+    let answer = () => Response.json({ id: 1, login: "first-bot" });
+    cradle.integrations.fetch = vi.fn(() => Promise.resolve(answer()));
+    const account = async () =>
+      (await cradle.integrations.list("https://app.test"))[0]?.connectedAccount;
+    const { id } = (
+      await cradle.integrations.create({
+        kind: "github",
+        credentialValue: "first-token",
+      })
+    )._unsafeUnwrap();
+    expect(await account()).toBe("first-bot");
+
+    (await cradle.integrations.update(id, { name: "Renamed" }))._unsafeUnwrap();
+    expect(cradle.integrations.fetch).toHaveBeenCalledTimes(1);
+
+    answer = () => Response.json({ message: "Down" }, { status: 503 });
+    (
+      await cradle.integrations.update(id, { credentialValue: "second-token" })
+    )._unsafeUnwrap();
+    expect(await account()).toBeNull();
+
+    answer = () => Response.json({ id: 2, login: "second-bot" });
+    await cradle.integrations.readMissingAccounts();
+    expect(await account()).toBe("second-bot");
+    await cradle.integrations.readMissingAccounts();
+    expect(cradle.integrations.fetch).toHaveBeenCalledTimes(3);
+
+    (
+      await cradle.integrations.update(id, { credentialValue: null })
+    )._unsafeUnwrap();
+    expect(await account()).toBeNull();
+  });
+
   it("does not upload to Notion if the credential is removed while preparing an image", async () => {
     const cradle = newProcess([notionKind]);
     const { team, dev } = await setup(cradle);
