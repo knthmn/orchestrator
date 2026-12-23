@@ -456,6 +456,24 @@ describe("TriggerForm", () => {
     });
   });
 
+  it("shows the overlap while the shared signing key has no value", async () => {
+    renderForm({
+      kind: "webhook",
+      trigger: webhookDto(
+        {
+          signing: "shared",
+          signingState: "missing",
+          signingSecretKey: "github",
+          signingKeyGranted: true,
+        },
+        { secretKeys: ["github"] },
+      ),
+    });
+    expect(
+      await screen.findByText(/github is also the signing key/),
+    ).toBeVisible();
+  });
+
   it("keeps a secret that only has the name of a deleted signing key", async () => {
     const user = userEvent.setup();
     const trigger = webhookDto(

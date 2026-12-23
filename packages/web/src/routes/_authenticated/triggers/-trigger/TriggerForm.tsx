@@ -174,12 +174,14 @@ export function TriggerForm({
         ? { mode: "none" as const, value: "", sharedKey: null }
         : readSigning(webhook, addKey),
   );
-  const signingKey =
-    signing.mode === "keep"
-      ? boundSigningKey(webhook)
-      : signing.mode === "shared"
-        ? signing.sharedKey
-        : null;
+  const keepsSigning =
+    signing.mode === "keep" ||
+    (signing.mode === "later" && !isNew && !isTakeOver);
+  const signingKey = keepsSigning
+    ? boundSigningKey(webhook)
+    : signing.mode === "shared"
+      ? signing.sharedKey
+      : null;
   const [showLimits, setShowLimits] = useState(false);
   const [maxBodyKb, setMaxBodyKb] = useState(
     String((settings?.maxBodyBytes ?? WEBHOOK_BODY_DEFAULT_BYTES) / KILOBYTE),
@@ -376,7 +378,7 @@ export function TriggerForm({
     if (badHosts !== undefined) next.hosts = badHosts;
     const isSigningKeyShown =
       webhook?.signingKeyGranted === true &&
-      signing.mode === "keep" &&
+      keepsSigning &&
       JSON.stringify(secrets) === JSON.stringify(openedSecrets);
     const badSecret = isHandler
       ? findSecretProblem(secrets, isSigningKeyShown ? null : signingKey)

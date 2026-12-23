@@ -455,6 +455,36 @@ describe("Proposed change", () => {
       await screen.findByText(/The agent replaced this proposal/),
     ).toBeVisible();
   });
+
+  it("says when approving takes the signing key out of the secrets", () => {
+    const trigger = webhook({
+      secretKeys: ["HOOK_KEY"],
+      webhook: {
+        ...(webhook().webhook as NonNullable<TriggerDto["webhook"]>),
+        signing: "shared",
+        signingSecretKey: "HOOK_KEY",
+        signingKeyGranted: true,
+      },
+    });
+    const { update } = show(
+      <TriggerDetails
+        trigger={trigger}
+        change={change({
+          secrets: [{ name: "NEW_TOKEN", description: "" }],
+        })}
+      />,
+    );
+    expect(review()).toHaveTextContent(
+      "Approving also removes HOOK_KEY from the secrets of the handler",
+    );
+    update(
+      <TriggerDetails
+        trigger={trigger}
+        change={change({ purpose: "Other" })}
+      />,
+    );
+    expect(review()).not.toHaveTextContent("Approving also removes");
+  });
 });
 
 describe("Webhook an agent owns", () => {
