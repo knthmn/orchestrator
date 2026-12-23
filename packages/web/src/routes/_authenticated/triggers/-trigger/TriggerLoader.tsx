@@ -1,9 +1,9 @@
 import { useLingui } from "@lingui/react/macro";
 import { useQuery } from "@tanstack/react-query";
-import { notFound } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 
 import { ErrorState, SkeletonRows } from "@/components/page/ListStates";
+import { NotFound } from "@/components/page/NotFound";
 import type { TriggerDto, TriggerKind } from "@/definitions/trigger.defn";
 import { orpc } from "@/lib/orpc";
 
@@ -26,7 +26,7 @@ export function TriggerLoader({
     refetchInterval: live ? REFRESH_MS : false,
   });
   if (query.data !== undefined) {
-    if (query.data.kind !== kind) notFound({ throw: true });
+    if (query.data.kind !== kind) return <NotFound />;
     return children(query.data);
   }
   return query.isError ? (

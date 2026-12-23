@@ -195,7 +195,7 @@ describe("Trigger page", () => {
     });
     renderPage(trigger({ done: false, failing: true, lastRunError: "boom" }));
     expect(
-      await screen.findByRole("button", { name: "Show details" }),
+      await screen.findByRole("button", { name: /^Show details/ }),
     ).toHaveAttribute("aria-expanded", "true");
     await userEvent.click(screen.getByRole("radio", { name: "Failed" }));
     await waitFor(() => {
@@ -203,6 +203,40 @@ describe("Trigger page", () => {
         { results: ["failed"], page: 1 },
       );
     });
+  });
+
+  it("goes to a failed run that is not on the first page", async () => {
+    const failed = run({ status: "failed", error: "boom" });
+    const entry = (id: string, value: TriggerRunDto) => ({
+      id,
+      at: value.startedAt,
+      run: value,
+      request: null,
+    });
+    fake.client.triggers.history.mockImplementation(
+      ({ results }: { results?: string[] }) =>
+        Promise.resolve(
+          results === undefined
+            ? {
+                entries: [entry("skip", run({ status: "skipped" }))],
+                total: 21,
+              }
+            : { entries: [entry("fail", failed)], total: 1 },
+        ),
+    );
+    renderPage(trigger({ done: false, failing: true, lastRunError: "boom" }));
+    expect(
+      await screen.findByRole("button", { name: /^Show details Skipped/ }),
+    ).toHaveAttribute("aria-expanded", "false");
+    await userEvent.click(
+      screen.getByRole("button", { name: "Go to failed run" }),
+    );
+    const details = await screen.findByRole("button", {
+      name: /^Show details Failed/,
+    });
+    expect(details).toHaveAttribute("aria-expanded", "true");
+    expect(details).toHaveFocus();
+    expect(screen.getByRole("radio", { name: "Failed" })).toBeChecked();
   });
 
   it("tests a stored request again after a failure", async () => {
@@ -241,7 +275,7 @@ describe("Trigger page", () => {
       });
     renderPage(trigger(webhook({})));
     expect(await screen.findByText("No messages, answered 401")).toBeVisible();
-    await user.click(screen.getByRole("button", { name: "Show details" }));
+    await user.click(screen.getByRole("button", { name: /^Show details/ }));
     await user.click(
       screen.getByRole("button", { name: "Test with this request" }),
     );

@@ -14,6 +14,7 @@ import { orpc } from "@/lib/orpc";
 
 import { REFRESH_MS } from "./refresh";
 import { RunDetails } from "./RunDetails";
+import { useSaveErrors } from "./useSaveErrors";
 
 export type TestRequest = "latest" | "empty" | { id: string; at: Date };
 
@@ -43,6 +44,8 @@ export function TestPanel({
   });
   const latest = history.data?.entries[0];
   const test = useMutation(orpc.triggers.test.mutationOptions());
+  const { other: _, ...problems } = useSaveErrors()(test.error);
+  const problem = Object.values(problems).join(" ");
   const requestId =
     typeof request === "object"
       ? request.id
@@ -102,7 +105,7 @@ export function TestPanel({
         </div>
         {test.isError ? (
           <ErrorState
-            message={t`The test could not run.`}
+            message={problem === "" ? t`The test could not run.` : problem}
             onRetry={run}
             isRetrying={test.isPending}
           />

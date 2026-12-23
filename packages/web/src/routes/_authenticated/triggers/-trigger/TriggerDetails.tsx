@@ -7,7 +7,7 @@ import { type ReactNode, useRef, useState } from "react";
 import { PageHeader } from "@/components/page/Page";
 import { Section } from "@/components/page/Section";
 import { StateIndicator } from "@/components/page/StateIndicator";
-import { buttonVariants } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { InfoHint } from "@/components/ui/info-hint";
 import { RelativeTime } from "@/components/ui/relative-time";
@@ -23,7 +23,7 @@ import { AgentLink, AgentLinks } from "./AgentLinks";
 import { ClearStateDialog } from "./ClearStateDialog";
 import { DeleteTriggerDialog } from "./DeleteTriggerDialog";
 import { HandlerDetails, useHandlerTest } from "./HandlerDetails";
-import { FAILED_RUN_ID, History } from "./History";
+import { History } from "./History";
 import { Row, Rows } from "./Rows";
 import { TriggerState, TriggerToggle } from "./TriggerControls";
 import { WebhookAddress, WebhookRows } from "./WebhookDetails";
@@ -40,6 +40,7 @@ export function TriggerDetails({
   const queryClient = useQueryClient();
   const [dialog, setDialog] = useState<"clear" | "delete">();
   const [notice, setNotice] = useState("");
+  const [failedJumps, setFailedJumps] = useState(0);
   const testButtonRef = useRef<HTMLButtonElement>(null);
   const test = useHandlerTest();
   const name = trigger.name;
@@ -89,7 +90,14 @@ export function TriggerDetails({
       <p role="status" className="sr-only">
         {notice}
       </p>
-      {trigger.failing ? <Failure trigger={trigger} /> : null}
+      {trigger.failing ? (
+        <Failure
+          trigger={trigger}
+          onOpen={() => {
+            setFailedJumps(failedJumps + 1);
+          }}
+        />
+      ) : null}
       {trigger.webhook === null ? null : (
         <WebhookAddress
           trigger={trigger}
@@ -141,7 +149,9 @@ export function TriggerDetails({
         />
       )}
       <History
+        key={failedJumps}
         trigger={trigger}
+        opensFailed={failedJumps > 0}
         onTestRequest={
           isWebhook
             ? (request) => {
@@ -214,7 +224,13 @@ function HeaderStatus({ trigger }: { trigger: TriggerDto }) {
   ) : null;
 }
 
-function Failure({ trigger }: { trigger: TriggerDto }) {
+function Failure({
+  trigger,
+  onOpen,
+}: {
+  trigger: TriggerDto;
+  onOpen: () => void;
+}) {
   return (
     <div
       role="alert"
@@ -233,12 +249,13 @@ function Failure({ trigger }: { trigger: TriggerDto }) {
           </span>
         )}
       </p>
-      <a
-        href={`#${FAILED_RUN_ID}`}
-        className="underline decoration-input underline-offset-4 hover:decoration-foreground"
+      <Button
+        variant="link"
+        className="h-auto p-0 font-normal"
+        onClick={onOpen}
       >
         <Trans>Go to failed run</Trans>
-      </a>
+      </Button>
     </div>
   );
 }

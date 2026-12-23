@@ -1,7 +1,7 @@
 import { Trans, useLingui } from "@lingui/react/macro";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { ChevronRightIcon } from "lucide-react";
-import { useState } from "react";
+import { type Ref, useEffect, useId, useRef, useState } from "react";
 
 import { TableFooter } from "@/components/page/DataTable";
 import { clampPage } from "@/components/page/listSearch";
@@ -30,8 +30,6 @@ import { AgentLink } from "./AgentLinks";
 import { REFRESH_MS } from "./refresh";
 import { OutputBlock, RunDetails } from "./RunDetails";
 
-export const FAILED_RUN_ID = "failed-run";
-
 type Filter = "all" | "failed" | "sent";
 
 const RESULTS: Record<Filter, TriggerRunStatus[] | undefined> = {
@@ -42,13 +40,17 @@ const RESULTS: Record<Filter, TriggerRunStatus[] | undefined> = {
 
 export function History({
   trigger,
+  opensFailed = false,
   onTestRequest,
 }: {
   trigger: TriggerDto;
+  opensFailed?: boolean;
   onTestRequest?: ((request: { id: string; at: Date }) => void) | undefined;
 }) {
   const { t } = useLingui();
-  const [filter, setFilter] = useState<Filter>("all");
+  const [filter, setFilter] = useState<Filter>(opensFailed ? "failed" : "all");
+  const failedButtonRef = useRef<HTMLButtonElement>(null);
+  const hasFocusedFailed = useRef(!opensFailed);
   const [chosenPage, setPage] = useState(1);
   const results = RESULTS[filter];
   const query = useQuery({
@@ -71,6 +73,11 @@ export function History({
   const firstFailed = trigger.failing
     ? entries.find((entry) => entry.run?.status === "failed")?.id
     : undefined;
+  useEffect(() => {
+    if (hasFocusedFailed.current || firstFailed === undefined) return;
+    hasFocusedFailed.current = true;
+    failedButtonRef.current?.focus();
+  }, [firstFailed]);
   const refetch = () => {
     void query.refetch();
   };
@@ -135,6 +142,9 @@ export function History({
                 key={entry.id}
                 entry={entry}
                 isFirstFailed={entry.id === firstFailed}
+                buttonRef={
+                  entry.id === firstFailed ? failedButtonRef : undefined
+                }
                 onTestRequest={onTestRequest}
               />
             ))}
@@ -156,16 +166,19 @@ export function History({
 function Entry({
   entry,
   isFirstFailed,
+  buttonRef,
   onTestRequest,
 }: {
   entry: TriggerHistoryEntryDto;
   isFirstFailed: boolean;
+  buttonRef: Ref<HTMLButtonElement> | undefined;
   onTestRequest?: ((request: { id: string; at: Date }) => void) | undefined;
 }) {
   const { t, i18n } = useLingui();
   const [chosenOpen, setOpen] = useState<boolean>();
   const open = chosenOpen ?? isFirstFailed;
   const { run, request } = entry;
+  const id = useId();
   const finishedAt = run?.finishedAt ?? null;
   const duration =
     run === null || finishedAt === null
@@ -176,12 +189,15 @@ function Entry({
           unitDisplay: "short",
         }).format(Math.max(0, finishedAt.getTime() - run.startedAt.getTime()));
   return (
-    <li id={isFirstFailed ? FAILED_RUN_ID : undefined}>
+    <li>
       <div className="relative grid grid-cols-[1rem_minmax(0,1fr)_4.5rem] items-center gap-x-3 py-2.5 text-sm hover:bg-subtle sm:grid-cols-[1rem_minmax(0,1fr)_5rem_4.5rem]">
         <button
+          ref={buttonRef}
+          id={`${id}-button`}
           type="button"
           aria-expanded={open}
           aria-label={t`Show details`}
+          aria-labelledby={`${id}-button ${id}-outcome ${id}-time`}
           className="rounded-sm outline-none after:absolute after:inset-0 focus-visible:ring-2 focus-visible:ring-ring"
           onClick={() => {
             setOpen(!open);
@@ -194,10 +210,13 @@ function Entry({
             }
           />
         </button>
-        <span className="flex min-w-0 items-center gap-2">
+        <span id={`${id}-outcome`} className="flex min-w-0 items-center gap-2">
           <Outcome run={run} />
         </span>
-        <span className="relative z-10 text-end text-muted-foreground">
+        <span
+          id={`${id}-time`}
+          className="relative z-10 text-end text-muted-foreground"
+        >
           <RelativeTime date={entry.at} />
         </span>
         <span className="text-end text-xs text-muted-foreground tabular-nums max-sm:hidden">

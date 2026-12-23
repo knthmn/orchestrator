@@ -33,6 +33,11 @@ export function SigningFields({
   const errorId = useId();
   const hasKey = trigger?.webhook?.signingState === "set";
   const isUnsigned = trigger?.webhook?.signingState === "unsigned";
+  const focusChoice = () => {
+    requestAnimationFrame(() => {
+      document.getElementById(id)?.focus();
+    });
+  };
   const setMode = (mode: SigningMode) => {
     onChange({ ...value, mode });
   };
@@ -81,6 +86,7 @@ export function SigningFields({
             aria-label={t`Change signing key`}
             onClick={() => {
               setMode("generate");
+              focusChoice();
             }}
           >
             <Trans>Change</Trans>
@@ -112,6 +118,7 @@ export function SigningFields({
       hint: <Trans>For services that give you a key</Trans>,
       body: (
         <Input
+          id={id}
           type="password"
           aria-label={t`Key`}
           placeholder={t`Key`}
@@ -145,6 +152,7 @@ export function SigningFields({
       label: <Trans>Use a shared secret</Trans>,
       body: (
         <SearchableSelect
+          id={id}
           required
           label={t`Shared secret`}
           placeholder={t`Choose a shared secret`}
@@ -177,7 +185,7 @@ export function SigningFields({
               <div key={option.mode}>
                 <label className="flex items-start gap-2.5">
                   <input
-                    id={isChosen ? id : undefined}
+                    id={isChosen && option.body === undefined ? id : undefined}
                     type="radio"
                     name={groupName}
                     checked={isChosen}
@@ -221,6 +229,7 @@ export function SigningFields({
             className="-ms-2.5"
             onClick={() => {
               onChange({ mode: "keep", value: "", sharedKey: null });
+              focusChoice();
             }}
           >
             {isUnsigned ? (

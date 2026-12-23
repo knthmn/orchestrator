@@ -25,7 +25,12 @@ const fake = vi.hoisted(() => ({
     agents: { list: vi.fn() },
     secrets: { list: vi.fn() },
     scopes: { list: vi.fn() },
-    triggers: { create: vi.fn(), update: vi.fn() },
+    triggers: {
+      create: vi.fn(),
+      update: vi.fn(),
+      history: vi.fn(),
+      test: vi.fn(),
+    },
   },
 }));
 
@@ -288,7 +293,7 @@ describe("TriggerForm", () => {
     await user.type(screen.getByLabelText("Secret name"), "API_TOKEN");
     await user.click(screen.getByRole("button", { name: "Create paused" }));
     expect(
-      screen.getByText("Enter a value of at least 4 characters."),
+      screen.getByText("Enter a value of 4 to 8,192 characters."),
     ).toBeVisible();
     await user.type(screen.getByLabelText("Value"), "private-value");
     await user.click(screen.getByRole("button", { name: "Add secret" }));
@@ -371,8 +376,11 @@ describe("TriggerForm", () => {
     await user.click(screen.getByLabelText(/^Enter the service's own key/));
     await user.click(screen.getByRole("button", { name: "Create webhook" }));
     expect(
-      screen.getByText("Enter a key of at least 4 characters."),
+      screen.getByText("Enter a key of 4 to 8,192 characters."),
     ).toBeVisible();
+    await waitFor(() => {
+      expect(screen.getByLabelText("Key")).toHaveFocus();
+    });
     await user.type(screen.getByLabelText("Key"), "service-key");
     await user.click(screen.getByRole("button", { name: "Create webhook" }));
     await waitFor(() => {
@@ -439,6 +447,11 @@ describe("TriggerForm", () => {
     await user.type(screen.getByLabelText("New value of A_KEY"), "next-value");
     await user.click(screen.getByRole("button", { name: "Remove B_KEY" }));
     expect(screen.getByText("Deleted when you save")).toBeVisible();
+    await waitFor(() => {
+      expect(
+        screen.getByRole("button", { name: "Undo removing B_KEY" }),
+      ).toHaveFocus();
+    });
     await user.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => {
       expect(fake.client.triggers.update).toHaveBeenCalled();
@@ -449,6 +462,109 @@ describe("TriggerForm", () => {
         remove: ["B_KEY"],
       },
     });
+  });
+
+  it("retries a failed paused creation as paused", async () => {
+    const user = userEvent.setup();
+    fake.client.triggers.create.mockRejectedValueOnce(new Error("offline"));
+    renderForm();
+    await user.type(await screen.findByLabelText("Name"), "poll");
+    await selectAgent(user, "Lead @ General");
+    await user.click(screen.getByRole("radio", { name: "Handler" }));
+    await user.click(screen.getByRole("button", { name: "Create paused" }));
+    await user.click(await screen.findByRole("button", { name: "Retry" }));
+    await waitFor(() => {
+      expect(fake.client.triggers.create).toHaveBeenCalledTimes(2);
+    });
+    expect(input(fake.client.triggers.create)).toMatchObject({ paused: true });
+  });
+
+  it("keeps names of up to 40 characters", async () => {
+    const user = userEvent.setup();
+    renderForm();
+    await user.type(
+      await screen.findByLabelText("Name"),
+      "Summarise every open pull request daily",
+    );
+    expect(
+      screen.getByText("summarise-every-open-pull-request-daily"),
+    ).toBeVisible();
+  });
+
+  it("keeps shared secrets granted or revoked elsewhere while the form is open", async () => {
+    const user = userEvent.setup();
+    const form = (secretKeys: string[]) => (
+      <TriggerForm
+        kind="schedule"
+        trigger={triggerDto({ secretKeys })}
+        onSaved={() => {}}
+        onCancel={() => {}}
+      />
+    );
+    const queryClient = new QueryClient();
+    const wrap = (children: ReactNode) => (
+      <QueryClientProvider client={queryClient}>
+        <ComponentTestingProvider>{children}</ComponentTestingProvider>
+      </QueryClientProvider>
+    );
+    const view = render(wrap(form(["github", "old"])));
+    await screen.findByLabelText("Name");
+    view.rerender(wrap(form(["github", "npm"])));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => {
+      expect(fake.client.triggers.update).toHaveBeenCalledTimes(1);
+    });
+    expect(input(fake.client.triggers.update)).not.toHaveProperty("secretKeys");
+    await user.click(screen.getByRole("button", { name: "Remove github" }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => {
+      expect(fake.client.triggers.update).toHaveBeenCalledTimes(2);
+    });
+    expect(input(fake.client.triggers.update)).toMatchObject({
+      secretKeys: ["npm"],
+    });
+  });
+
+  it("moves focus to the secrets when the server refuses them", async () => {
+    const user = userEvent.setup();
+    fake.client.triggers.update.mockRejectedValue(
+      new ORPCError("SECRET_NAME_CONFLICT", {
+        defined: true,
+        status: 409,
+        data: { key: "A_KEY", trigger: "nightly" },
+      }),
+    );
+    renderForm({ trigger: triggerDto({}) });
+    await user.click(await screen.findByRole("button", { name: "Save" }));
+    const add = screen.getByRole("button", { name: "Add secret" });
+    await waitFor(() => {
+      expect(add).toHaveFocus();
+    });
+    expect(add).toHaveAccessibleDescription(
+      "Two secrets are named A_KEY. Remove one.",
+    );
+  });
+
+  it("says what a test ignores and why it was refused", async () => {
+    const user = userEvent.setup();
+    fake.client.triggers.history.mockResolvedValue({ entries: [], total: 0 });
+    fake.client.triggers.test.mockRejectedValue(
+      new ORPCError("AGENT_ARCHIVED", { defined: true, status: 409 }),
+    );
+    renderForm({ kind: "webhook", trigger: webhookDto({}) });
+    await user.click(await screen.findByRole("button", { name: "Test" }));
+    expect(screen.queryByText(/saved signing key choice/)).toBeNull();
+    await user.click(
+      screen.getByRole("button", { name: "Change signing key" }),
+    );
+    await waitFor(() => {
+      expect(screen.getByLabelText(/^Generate a key/)).toHaveFocus();
+    });
+    expect(screen.getByText(/saved signing key choice/)).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Run test" }));
+    expect(
+      await screen.findByText(/^An archived agent cannot be woken/),
+    ).toBeVisible();
   });
 
   it("does not offer another type for an existing trigger", async () => {

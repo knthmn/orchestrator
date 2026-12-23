@@ -93,7 +93,7 @@ function nameToSlug(name: string): string {
   return TRIGGER_NAME_PATTERN.test(trimmed) &&
     trimmed.length <= TRIGGER_NAME_MAX_LENGTH
     ? trimmed
-    : slugify(trimmed, "");
+    : slugify(trimmed, "", TRIGGER_NAME_MAX_LENGTH);
 }
 
 export function TriggerForm({
@@ -133,7 +133,8 @@ export function TriggerForm({
   const [message, setMessage] = useState(trigger?.message ?? "");
   const [writtenHandler, setHandler] = useState(trigger?.handler ?? null);
   const [hosts, setHosts] = useState(trigger?.allowedHosts.join("\n") ?? "");
-  const [secrets, setSecrets] = useState(() => readSecrets(trigger));
+  const [openedSecrets] = useState(() => readSecrets(trigger));
+  const [secrets, setSecrets] = useState(openedSecrets);
   const [purpose, setPurpose] = useState(webhook?.purpose ?? "");
   const [signing, setSigning] = useState(() => readSigning(webhook, addKey));
   const [showLimits, setShowLimits] = useState(false);
@@ -231,7 +232,7 @@ export function TriggerForm({
       case "name":
         return t`Enter a name of letters, digits, dots, dashes and underscores, such as API_TOKEN.`;
       case "value":
-        return t`Enter a value of at least 4 characters.`;
+        return t`Enter a value of 4 to 8,192 characters.`;
       case "choose":
         return t`Choose a shared secret.`;
       case "duplicate":
@@ -280,7 +281,7 @@ export function TriggerForm({
     if (isWebhook) {
       const problem = signingProblem(signing);
       if (problem === "value")
-        next.signing = t`Enter a key of at least 4 characters.`;
+        next.signing = t`Enter a key of 4 to 8,192 characters.`;
       if (problem === "shared") next.signing = t`Choose a shared secret.`;
       if (
         !Number.isFinite(maxBodyBytes) ||
@@ -347,13 +348,20 @@ export function TriggerForm({
     const currentKeys = trigger.secretKeys.filter(
       (item) => item !== webhook?.signingSecretKey,
     );
-    const grantsChanged =
-      secretKeys.length !== currentKeys.length ||
-      secretKeys.some((item) => !currentKeys.includes(item));
+    const openedKeys = writeSecrets(openedSecrets).secretKeys;
+    const addedKeys = secretKeys.filter((item) => !openedKeys.includes(item));
+    const removedKeys = openedKeys.filter((item) => !secretKeys.includes(item));
+    const grantsChanged = addedKeys.length > 0 || removedKeys.length > 0;
+    const nextKeys = [
+      ...new Set([
+        ...currentKeys.filter((item) => !removedKeys.includes(item)),
+        ...addedKeys,
+      ]),
+    ];
     update.mutate({
       triggerId: trigger.id,
       ...fields,
-      ...(grantsChanged ? { secretKeys } : {}),
+      ...(grantsChanged ? { secretKeys: nextKeys } : {}),
       ...(hasPrivateChanges ? { privateSecrets } : {}),
     });
   };
@@ -655,6 +663,7 @@ export function TriggerForm({
               <RowError id={errorId("hosts")}>{shown.hosts}</RowError>
             </FormRow>
             <SecretFields
+              id={fieldId("secrets")}
               formId={formId}
               secrets={secrets}
               onChange={setSecrets}
@@ -685,6 +694,9 @@ export function TriggerForm({
               trigger={trigger}
               hosts={hostList}
               changes={unsavedSecrets(secrets)}
+              isSigningChanged={
+                isWebhook && signing.mode !== "keep" && signing.mode !== "later"
+              }
             />
           }
         />
@@ -693,7 +705,7 @@ export function TriggerForm({
         <ErrorState
           message={shown.other}
           onRetry={() => {
-            submit(false);
+            submit(create.variables?.paused === true);
           }}
           isRetrying={save.isPending}
         />
@@ -748,10 +760,12 @@ function TestWarnings({
   trigger,
   hosts,
   changes,
+  isSigningChanged,
 }: {
   trigger: TriggerDto;
   hosts: string[];
   changes: { added: string[]; removed: string[] };
+  isSigningChanged: boolean;
 }) {
   const hasSecrets =
     trigger.secretKeys.length > 0 || trigger.privateSecrets.length > 0;
@@ -778,6 +792,13 @@ function TestWarnings({
           </Trans>
         </Warning>
       )}
+      {isSigningChanged ? (
+        <Warning>
+          <Trans>
+            The test uses the saved signing key choice, without your change.
+          </Trans>
+        </Warning>
+      ) : null}
     </>
   );
 }

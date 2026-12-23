@@ -180,7 +180,7 @@ function TriggersPage() {
             }
           />
           {trigger.webhook === null ? null : (
-            <CopyAddress url={trigger.webhook.url} showAddress={false} />
+            <CopyAddress url={trigger.webhook.url} />
           )}
         </div>
       ),

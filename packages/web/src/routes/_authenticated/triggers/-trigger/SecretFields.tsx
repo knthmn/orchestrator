@@ -24,13 +24,21 @@ export function secretFieldId(formId: string, secretId: string): string {
   return `${formId}-secret-${secretId}`;
 }
 
+function focusSoon(id: string) {
+  requestAnimationFrame(() => {
+    document.getElementById(id)?.focus();
+  });
+}
+
 export function SecretFields({
+  id,
   formId,
   secrets,
   onChange,
   signingKey,
   error,
 }: {
+  id: string;
   formId: string;
   secrets: SecretDraft[];
   onChange: (secrets: SecretDraft[]) => void;
@@ -52,8 +60,9 @@ export function SecretFields({
   const replace = (next: SecretDraft) => {
     onChange(secrets.map((secret) => (secret.id === next.id ? next : secret)));
   };
-  const drop = (id: string) => {
-    onChange(secrets.filter((secret) => secret.id !== id));
+  const drop = (secretId: string) => {
+    onChange(secrets.filter((secret) => secret.id !== secretId));
+    focusSoon(id);
   };
   const add = (secret: SecretDraft) => {
     onChange([...secrets, secret]);
@@ -91,7 +100,19 @@ export function SecretFields({
       <RowError id={errorId}>{error?.text}</RowError>
       <div className="mt-1.5 flex flex-wrap items-center gap-x-2 first:mt-0">
         <DropdownMenu>
-          <DropdownMenuTrigger render={<Button variant="outline" />}>
+          <DropdownMenuTrigger
+            render={
+              <Button
+                id={id}
+                variant="outline"
+                aria-describedby={
+                  error !== undefined && error.id === undefined
+                    ? errorId
+                    : undefined
+                }
+              />
+            }
+          >
             <PlusIcon aria-hidden />
             <Trans>Add secret</Trans>
           </DropdownMenuTrigger>
@@ -215,6 +236,7 @@ function SecretRow({
   const name = secret.name;
   const isPrivate = secret.type === "private";
   const isReplacing = secret.type === "private" && secret.value !== null;
+  const toggleId = `${fieldId}-toggle`;
   return (
     <li className="space-y-3 py-2.5 text-sm">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -244,11 +266,13 @@ function SecretRow({
         <span className="-my-1.5 ms-auto -me-2.5 flex gap-1">
           {secret.removed ? (
             <Button
+              id={toggleId}
               variant="ghost"
               size="sm"
               aria-label={t`Undo removing ${name}`}
               onClick={() => {
                 onChange({ ...secret, removed: false });
+                focusSoon(toggleId);
               }}
             >
               <Trans>Undo</Trans>
@@ -266,6 +290,7 @@ function SecretRow({
                   }
                   onClick={() => {
                     onChange({ ...secret, value: isReplacing ? null : "" });
+                    if (!isReplacing) focusSoon(fieldId);
                   }}
                 >
                   {isReplacing ? (
@@ -276,6 +301,7 @@ function SecretRow({
                 </Button>
               ) : null}
               <Button
+                id={toggleId}
                 variant="ghost"
                 size="sm"
                 aria-label={t`Remove ${name}`}
@@ -285,6 +311,7 @@ function SecretRow({
                       ? { ...secret, removed: true, value: null }
                       : { ...secret, removed: true },
                   );
+                  focusSoon(toggleId);
                 }}
               >
                 <Trans>Remove</Trans>

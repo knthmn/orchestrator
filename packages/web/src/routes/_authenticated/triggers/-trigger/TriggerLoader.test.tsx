@@ -1,11 +1,5 @@
 import { createTanstackQueryUtils } from "@orpc/tanstack-query";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import {
-  createMemoryHistory,
-  createRootRoute,
-  createRouter,
-  RouterProvider,
-} from "@tanstack/react-router";
 import { render, screen } from "@testing-library/react";
 import { expect, it, vi } from "vite-plus/test";
 
@@ -23,21 +17,12 @@ vi.mock("@/lib/orpc", () => ({
 const { TriggerLoader } = await import("./TriggerLoader");
 
 function show(kind: TriggerKind) {
-  const router = createRouter({
-    history: createMemoryHistory(),
-    routeTree: createRootRoute({
-      component: () => (
-        <TriggerLoader triggerId="1" kind={kind}>
-          {(trigger) => <p>{trigger.name}</p>}
-        </TriggerLoader>
-      ),
-      notFoundComponent: () => <p>Page not found</p>,
-    }),
-  });
   render(
     <ComponentTestingProvider>
       <QueryClientProvider client={new QueryClient()}>
-        <RouterProvider router={router} />
+        <TriggerLoader triggerId="1" kind={kind}>
+          {(trigger) => <p>{trigger.name}</p>}
+        </TriggerLoader>
       </QueryClientProvider>
     </ComponentTestingProvider>,
   );
