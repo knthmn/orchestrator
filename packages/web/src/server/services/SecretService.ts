@@ -902,6 +902,7 @@ export class SecretService {
         agentName: agentTable.name,
         scopeName: scopeTable.name,
         triggerName: triggerTable.name,
+        triggerKind: triggerTable.kind,
       })
       .from(secretGrantTable)
       .leftJoin(agentTable, eq(agentTable.id, secretGrantTable.agentId))
@@ -973,12 +974,13 @@ export class SecretService {
         valueSetAt: row.valueSetAt,
         grants: grants
           .filter(({ grant }) => grant.secretId === row.id)
-          .map(({ grant, agentName, scopeName, triggerName }) => ({
+          .map(({ grant, agentName, scopeName, triggerName, triggerKind }) => ({
             id: grant.id,
             recipient: {
               ...grantRecipient(grant),
               name: agentName ?? scopeName ?? triggerName ?? "",
             },
+            isWebhook: triggerKind === "webhook",
             agentCount:
               grant.scopeId === null
                 ? null

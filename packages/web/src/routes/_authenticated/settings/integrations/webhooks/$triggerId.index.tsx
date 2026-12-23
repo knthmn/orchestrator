@@ -1,4 +1,4 @@
-import { createFileRoute, Navigate } from "@tanstack/react-router";
+import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 
 import {
@@ -23,14 +23,8 @@ function Webhook({ triggerId }: { triggerId: string }) {
     forgetIssuedKey(triggerId);
   }, [triggerId]);
   return (
-    <TriggerLoader live triggerId={triggerId}>
-      {(trigger) =>
-        trigger.kind === "webhook" ? (
-          <TriggerDetails trigger={trigger} issuedKey={issuedKey} />
-        ) : (
-          <Navigate replace to="/triggers/$triggerId" params={{ triggerId }} />
-        )
-      }
+    <TriggerLoader live kind="webhook" triggerId={triggerId}>
+      {(trigger) => <TriggerDetails trigger={trigger} issuedKey={issuedKey} />}
     </TriggerLoader>
   );
 }

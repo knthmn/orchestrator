@@ -33,6 +33,7 @@ export const SecretValue = z
 export const SecretGrantDto = z.object({
   id: z.uuid(),
   recipient: GrantRecipientRef,
+  isWebhook: z.boolean(),
   agentCount: z.number().int().nullable(),
   grantedBy: ScopeActor.nullable(),
   grantedAt: z.date(),

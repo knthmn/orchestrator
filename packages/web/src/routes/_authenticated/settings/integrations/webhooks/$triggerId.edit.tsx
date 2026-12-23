@@ -30,10 +30,10 @@ function EditWebhookPage() {
     });
   };
   return (
-    <TriggerLoader key={triggerId} triggerId={triggerId}>
+    <TriggerLoader key={triggerId} kind="webhook" triggerId={triggerId}>
       {(trigger) => {
         const name = trigger.name;
-        if (trigger.owner !== null || trigger.kind !== "webhook")
+        if (trigger.owner !== null)
           return (
             <Navigate
               replace

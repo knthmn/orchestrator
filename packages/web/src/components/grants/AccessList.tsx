@@ -30,6 +30,7 @@ const ORDER: Record<GrantRecipientRef["kind"], number> = {
 export interface AccessGrant {
   id: string;
   recipient: GrantRecipientRef;
+  isWebhook?: boolean;
   agentCount: number | null;
   grantedBy: ScopeActor | null;
   grantedAt: Date;
@@ -208,7 +209,7 @@ function Recipient({
   agents: Pick<AgentDto, "id" | "kind" | "scopeId">[];
   scopes: Pick<ScopeDto, "id" | "slug" | "name" | "color">[];
 }) {
-  const { recipient } = grant;
+  const { recipient, isWebhook } = grant;
   const linkClass =
     "block truncate font-medium text-foreground underline decoration-muted-foreground/50 underline-offset-4 hover:decoration-foreground";
   if (recipient.kind === "scope") {
@@ -246,14 +247,22 @@ function Recipient({
         </span>
         <span className="min-w-0">
           <Link
-            to="/triggers/$triggerId"
+            to={
+              isWebhook
+                ? "/settings/integrations/webhooks/$triggerId"
+                : "/triggers/$triggerId"
+            }
             params={{ triggerId: recipient.id }}
             className={linkClass}
           >
             {recipient.name}
           </Link>
           <span className="block truncate text-xs text-muted-foreground">
-            <Trans>Trigger made by people</Trans>
+            {isWebhook ? (
+              <Trans>Webhook made by people</Trans>
+            ) : (
+              <Trans>Trigger made by people</Trans>
+            )}
           </span>
         </span>
       </div>

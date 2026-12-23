@@ -336,6 +336,9 @@ describe("WebhookService", () => {
       )
     )._unsafeUnwrap();
     expect(
+      (await secrets.get(replacement.id))._unsafeUnwrap().grants,
+    ).toMatchObject([{ recipient: { id: trigger.id }, isWebhook: true }]);
+    expect(
       (await triggers.get(trigger.id))._unsafeUnwrap().webhook,
     ).toMatchObject({ signingState: "missing", signingSecretDeleted: true });
   });

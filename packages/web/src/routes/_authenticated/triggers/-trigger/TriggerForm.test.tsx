@@ -69,6 +69,7 @@ function secret(id: string, key: string, scopeId: string): SecretDto {
       {
         id: `${id}-grant`,
         recipient: { kind: "scope", id: scopeId, name: scopeId },
+        isWebhook: false,
         agentCount: null,
         grantedBy: null,
         grantedAt: new Date(0),
