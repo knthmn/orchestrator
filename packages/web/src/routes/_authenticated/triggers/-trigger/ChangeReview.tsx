@@ -21,6 +21,7 @@ import { ProposedSecretField } from "./ProposedSecretField";
 import { RejectDialog } from "./RejectDialog";
 import { Row, RowError, Rows } from "./Rows";
 import {
+  boundSigningKey,
   findSecretProblem,
   readProposedSecrets,
   writeSecrets,
@@ -50,7 +51,7 @@ export function ChangeReview({
   const secretProblem = useSecretProblem();
   const allSecrets = useQuery(orpc.secrets.list.queryOptions());
   const { config, outdated } = proposal;
-  const signingKey = trigger.webhook?.signingSecretKey ?? null;
+  const signingKey = boundSigningKey(trigger.webhook);
   const hasKey = trigger.webhook?.signingState !== "unsigned";
   const present = [
     ...trigger.privateSecrets
@@ -59,6 +60,11 @@ export function ChangeReview({
     ...trigger.secretKeys.filter((key) => key !== signingKey),
   ];
   const kept = config.secrets.filter(({ name }) => present.includes(name));
+  const dropsKeyGrant =
+    trigger.webhook?.signingKeyGranted === true &&
+    (kept.length !== present.length ||
+      kept.length !== config.secrets.length ||
+      !config.signingKey);
   const needsKey = config.signingKey && !hasKey;
   const [secrets, setSecrets] = useState(() =>
     readProposedSecrets(
@@ -241,6 +247,15 @@ export function ChangeReview({
                   <span className="font-mono text-xs">{hostNames}</span>.
                 </Trans>
               )}
+            </Warning>
+          ) : null}
+          {dropsKeyGrant ? (
+            <Warning>
+              <Trans>
+                Approving also removes{" "}
+                <span className="font-mono text-xs">{signingKey}</span> from the
+                secrets of the handler, because it is the signing key.
+              </Trans>
             </Warning>
           ) : null}
           {needsKey ? (

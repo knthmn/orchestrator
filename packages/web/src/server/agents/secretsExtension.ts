@@ -475,6 +475,10 @@ function secretFailure(error: SecretError): ToolExecutionResult {
       return failure(
         `The trigger ${error.data.trigger} already has a private secret named ${error.data.key}.`,
       );
+    case "SIGNING_KEY_AS_SECRET":
+      return failure(
+        `${error.data.key} is the signing key of the webhook ${error.data.trigger}, so its handler cannot have it as a secret too.`,
+      );
     case "TOO_MANY_SECRETS":
       return failure(
         `The trigger ${error.data.trigger} already has the most secrets it can hold.`,

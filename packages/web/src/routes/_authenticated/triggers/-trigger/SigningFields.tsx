@@ -35,6 +35,13 @@ export function SigningFields({
   const errorId = useId();
   const hasKey = trigger?.webhook?.signingState === "set";
   const isUnsigned = trigger?.webhook?.signingState === "unsigned";
+  const chosen = secrets.data?.secrets.find(
+    ({ key }) => key === value.sharedKey,
+  );
+  const declarer = chosen?.declaredBy?.name;
+  const hasOtherAccess = chosen?.grants.some(
+    ({ recipient }) => recipient.id !== chosen.declaredBy?.id,
+  );
   const focusChoice = () => {
     requestAnimationFrame(() => {
       document.getElementById(id)?.focus();
@@ -153,22 +160,40 @@ export function SigningFields({
       mode: "shared",
       label: <Trans>Use a shared secret</Trans>,
       body: (
-        <SearchableSelect
-          id={id}
-          required
-          label={t`Shared secret`}
-          placeholder={t`Choose a shared secret`}
-          searchPlaceholder={t`Search secrets`}
-          value={value.sharedKey}
-          options={(secrets.data?.secrets ?? [])
-            .map((secret) => ({ value: secret.key, label: secret.key }))
-            .toSorted((a, b) => a.label.localeCompare(b.label))}
-          aria-invalid={error === undefined ? undefined : true}
-          aria-describedby={error === undefined ? undefined : errorId}
-          onValueChange={(sharedKey) => {
-            onChange({ ...value, sharedKey });
-          }}
-        />
+        <div className="space-y-2">
+          <SearchableSelect
+            id={id}
+            required
+            label={t`Shared secret`}
+            placeholder={t`Choose a shared secret`}
+            searchPlaceholder={t`Search secrets`}
+            value={value.sharedKey}
+            options={(secrets.data?.secrets ?? [])
+              .map((secret) => ({ value: secret.key, label: secret.key }))
+              .toSorted((a, b) => a.label.localeCompare(b.label))}
+            aria-invalid={error === undefined ? undefined : true}
+            aria-describedby={error === undefined ? undefined : errorId}
+            onValueChange={(sharedKey) => {
+              onChange({ ...value, sharedKey });
+            }}
+          />
+          {declarer === undefined ? null : (
+            <p className="text-xs text-muted-foreground">
+              <Trans>
+                {declarer} declared this secret and loses access to it when you
+                save.
+              </Trans>
+            </p>
+          )}
+          {hasOtherAccess === true ? (
+            <Warning>
+              <Trans>
+                Agents, scopes or triggers that also have access to this secret
+                can sign requests as the service.
+              </Trans>
+            </Warning>
+          ) : null}
+        </div>
       ),
     },
     ...(isRequired

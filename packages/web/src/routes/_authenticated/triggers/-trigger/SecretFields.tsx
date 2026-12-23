@@ -58,6 +58,10 @@ export function SecretFields({
     .map((secret) => secret.key)
     .filter((key) => key !== signingKey)
     .toSorted((a, b) => a.localeCompare(b));
+  const isSigningKeyListed = secrets.some(
+    (secret) =>
+      secret.type === "shared" && !secret.removed && secret.name === signingKey,
+  );
   const isAtProposed = secrets.some(
     (secret) => secret.type === "proposed" && secret.id === error?.id,
   );
@@ -104,6 +108,15 @@ export function SecretFields({
           ))}
         </ul>
       )}
+      {isSigningKeyListed ? (
+        <p className="mb-2 text-xs text-muted-foreground">
+          <Trans>
+            {signingKey} is also the signing key, which the handler reads as
+            trigger.signingSecret. Remove it here before you change the secrets
+            or the signing key.
+          </Trans>
+        </p>
+      ) : null}
       <RowError id={errorId}>{isAtProposed ? undefined : error?.text}</RowError>
       <div className="mt-1.5 flex flex-wrap items-center gap-x-2 first:mt-0">
         <DropdownMenu>
@@ -260,8 +273,8 @@ function SecretRow({
   if (secret.type === "unconfirmed") {
     const { id, name, isUnusable } = secret;
     const choose = (removed: boolean) => {
-      onChange({ type: "shared", id, name, removed });
-      focusSoon(`${fieldId}-toggle`);
+      onChange({ type: "shared", id, name, removed, isConfirmed: true });
+      focusSoon(removed ? fieldId : `${fieldId}-state`);
     };
     return (
       <li className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2.5 text-sm">
@@ -303,32 +316,40 @@ function SecretRow({
   const name = secret.name;
   const isPrivate = secret.type === "private";
   const isReplacing = secret.type === "private" && secret.value !== null;
-  const toggleId = `${fieldId}-toggle`;
+  const toggleId = isPrivate ? `${fieldId}-toggle` : fieldId;
   return (
     <li className="space-y-3 py-2.5 text-sm">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <span
-          className={cn(
-            "font-mono text-xs break-all",
-            secret.removed && "text-muted-foreground line-through",
-          )}
+          id={`${fieldId}-state`}
+          tabIndex={-1}
+          className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1"
         >
-          {name}
-        </span>
-        <span className="text-xs text-muted-foreground">
-          {secret.type === "shared" ? (
-            secret.removed ? (
-              <Trans>Removed from this trigger when you save</Trans>
+          <span
+            className={cn(
+              "font-mono text-xs break-all",
+              secret.removed && "text-muted-foreground line-through",
+            )}
+          >
+            {name}
+          </span>
+          <span className="text-xs text-muted-foreground">
+            {secret.type === "shared" ? (
+              secret.removed ? (
+                <Trans>Removed from this trigger when you save</Trans>
+              ) : secret.isConfirmed === true ? (
+                <Trans>Shared, kept</Trans>
+              ) : (
+                <Trans>Shared</Trans>
+              )
+            ) : secret.removed ? (
+              <Trans>Deleted when you save</Trans>
             ) : (
-              <Trans>Shared</Trans>
-            )
-          ) : secret.removed ? (
-            <Trans>Deleted when you save</Trans>
-          ) : (
-            <Trans>
-              Private, set <RelativeTime date={secret.setAt} />
-            </Trans>
-          )}
+              <Trans>
+                Private, set <RelativeTime date={secret.setAt} />
+              </Trans>
+            )}
+          </span>
         </span>
         <span className="-my-1.5 ms-auto -me-2.5 flex gap-1">
           {secret.removed ? (
@@ -372,6 +393,7 @@ function SecretRow({
                 variant="ghost"
                 size="sm"
                 aria-label={t`Remove ${name}`}
+                aria-describedby={isPrivate ? undefined : describedBy}
                 onClick={() => {
                   onChange(
                     isPrivate

@@ -9,6 +9,7 @@ import type { TriggerDto } from "@/definitions/trigger.defn";
 
 import { HandlerCode } from "./HandlerCode";
 import { Row, Rows } from "./Rows";
+import { handlerSharedKeys } from "./secretDraft";
 import { TestPanel, type TestRequest } from "./TestPanel";
 
 export function HandlerDetails({
@@ -28,8 +29,7 @@ export function HandlerDetails({
   onTestingChange: (testing: boolean) => void;
   testButtonRef: Ref<HTMLButtonElement>;
 }) {
-  const signingKey = trigger.webhook?.signingSecretKey ?? null;
-  const shared = trigger.secretKeys.filter((key) => key !== signingKey);
+  const shared = handlerSharedKeys(trigger);
   const ownSecrets = trigger.privateSecrets.filter(
     (secret) => secret.purpose === "handler",
   );

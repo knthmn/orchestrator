@@ -53,7 +53,7 @@ Agents cannot create or change custom webhooks. They propose, and a person decid
 - A webhook has at most one waiting change, and an agent at most 20 waiting proposals.
 - An approved webhook belongs to people. Agents cannot pause, resume or delete it, except [administrators](administration.md), who still cannot activate or approve.
 
-**Not reviewed** marks a webhook that an agent created before proposals existed. It keeps running, but its agent can no longer edit it. **Review** opens its settings; choose **Keep** or **Remove** for each shared secret, because the agent may have lost access to it. **Take over** gives the webhook to people and keeps its address and history. If you keep a signing key that the agent declared, the agent can no longer read or change it.
+**Not reviewed** marks a webhook that an agent created before proposals existed. It keeps running, but its agent can no longer edit it. **Review** opens its settings; choose **Keep** or **Remove** for each shared secret, because the agent may have lost access to it. **Take over** gives the webhook to people and keeps its address and history.
 
 ## Signing secret
 
@@ -62,8 +62,8 @@ Agents cannot create or change custom webhooks. They propose, and a person decid
 - **Generated key:** the form generates it in the browser. Copy it from the page that opens after you save. It cannot be shown again after you leave that page.
 - **Missing value:** when a person webhook has a signing choice but no value, for example after its shared secret was deleted, requests get 503. They are not stored, run no handler and wake nobody, so the sender must send them again. Requests stored before that wait until a value is set. Agent webhooks still run.
 - The server only supplies the value. The handler must check the signature; a handler that ignores it accepts every request.
-- A shared signing secret is a normal [secret](secrets.md) bound to the webhook, `webhook-NAME` by default. The binding is exempt from the [secret checks](triggers.md#definition) of each run, so revoking a grant never breaks signature checks. A person webhook's signing secret is granted to no one; an agent webhook's is granted to that agent.
-- The handler reads it as `trigger.signingSecret`. In a person webhook, the same shared secret cannot also be one of the handler's secrets.
+- A shared signing secret is a normal [secret](secrets.md) bound to the webhook, `webhook-NAME` by default. The binding is exempt from the [secret checks](triggers.md#definition) of each run, so revoking a grant never breaks signature checks. A person webhook's signing secret gets no new grant. If an agent declared the secret, choosing it here ends that agent's own access and control. Other grants stay, so their holders can sign requests; the form warns about them. In contrast, an agent webhook's is granted to that agent.
+- The handler reads it as `trigger.signingSecret`. In a person webhook, the same shared secret cannot also be one of the handler's secrets. A webhook that already has both keeps working, and the form shows the overlap. Remove it from the secrets before you change the secrets or the signing key. Approving a change to either removes it.
 
 ## Agent tools
 

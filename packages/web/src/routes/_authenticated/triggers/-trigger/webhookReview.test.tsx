@@ -131,6 +131,7 @@ const webhook = (overrides: Partial<TriggerDto> = {}): TriggerDto => ({
     signing: "private",
     signingState: "set",
     signingSecretDeleted: false,
+    signingKeyGranted: false,
     maxBodyBytes: 1024,
     maxRequestsPerHour: 60,
     requestCount: 0,
@@ -507,6 +508,11 @@ describe("Webhook an agent owns", () => {
       screen.getByText("Keep or remove each shared secret."),
     ).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Keep STATUS_TOKEN" }));
+    await waitFor(() => {
+      expect(document.activeElement).toHaveTextContent(
+        "STATUS_TOKENShared, kept",
+      );
+    });
     await user.click(screen.getByRole("button", { name: "Take over" }));
     await waitFor(() => {
       expect(onSaved).toHaveBeenCalled();

@@ -64,6 +64,7 @@ export type SecretPrincipal =
 
 export type HandlerSecretsProblem =
   | { type: "SECRET_NAME_CONFLICT"; data: { key: string; trigger: string } }
+  | { type: "SIGNING_KEY_AS_SECRET"; data: { key: string; trigger: string } }
   | { type: "TOO_MANY_SECRETS"; data: { trigger: string } };
 
 export type SecretError =
@@ -346,7 +347,10 @@ export class SecretService {
           .onConflictDoNothing()
           .returning({ id: secretGrantTable.id });
         if (inserted.length === 0) continue;
-        if (ref.kind === "trigger") await this.checkHandlerSecrets(tx, ref);
+        if (ref.kind === "trigger") {
+          await this.checkHandlerSecrets(tx, ref);
+          await this.checkSigningKey(tx, ref);
+        }
         await logGrant(tx, {
           resourceKind: "secret",
           resourceId: secretId,
@@ -399,6 +403,36 @@ export class SecretService {
         data: { trigger: trigger.name },
       });
     }
+  }
+
+  async checkSigningKey(
+    tx: Transaction,
+    trigger: { id: string; name: string },
+  ): Promise<void> {
+    const [shared] = await tx
+      .select({ key: secretTable.key })
+      .from(secretGrantTable)
+      .innerJoin(secretTable, eq(secretTable.id, secretGrantTable.secretId))
+      .innerJoin(
+        secretTriggerTable,
+        and(
+          eq(secretTriggerTable.secretId, secretGrantTable.secretId),
+          eq(secretTriggerTable.triggerId, secretGrantTable.triggerId),
+        ),
+      )
+      .innerJoin(
+        webhookTable,
+        and(
+          eq(webhookTable.triggerId, secretGrantTable.triggerId),
+          eq(webhookTable.signingSecretKey, secretTable.key),
+        ),
+      )
+      .where(eq(secretGrantTable.triggerId, trigger.id));
+    if (shared !== undefined)
+      throw new HandlerSecretsError({
+        type: "SIGNING_KEY_AS_SECRET",
+        data: { key: shared.key, trigger: trigger.name },
+      });
   }
 
   async writePrivateSecrets(
@@ -527,24 +561,27 @@ export class SecretService {
     id: string,
     value: string,
   ): Promise<Result<SecretDto, SecretError>> {
-    if (
-      value.length < SECRET_VALUE_MIN_LENGTH ||
-      value.length > SECRET_VALUE_MAX_LENGTH
-    ) {
-      return err({ type: "INVALID_VALUE" });
-    }
+    if (!isValidValue(value)) return err({ type: "INVALID_VALUE" });
     const existing = await this.get(id);
     if (existing.isErr()) return existing;
-    this.redactor.add(existing.value.key, value);
-    await this.deps.database
+    await this.#writeValue(this.deps.database, existing.value, value);
+    return this.get(id);
+  }
+
+  async #writeValue(
+    database: Pick<Transaction, "update">,
+    secret: { id: string; key: string },
+    value: string,
+  ): Promise<void> {
+    this.redactor.add(secret.key, value);
+    await database
       .update(secretTable)
       .set({
-        value: this.deps.secretCipher.encrypt(value, id),
+        value: this.deps.secretCipher.encrypt(value, secret.id),
         valueSetAt: new Date(),
         updatedAt: new Date(),
       })
-      .where(eq(secretTable.id, id));
-    return this.get(id);
+      .where(eq(secretTable.id, secret.id));
   }
 
   async writeSigningSecret(
@@ -606,25 +643,41 @@ export class SecretService {
       return declared.error.type === "KEY_TAKEN"
         ? err({ type: "NOT_DECLARER" })
         : declared;
-    return this.setValue(declared.value.id, input.value);
+    if (!isValidValue(input.value)) return err({ type: "INVALID_VALUE" });
+    const { id } = declared.value;
+    const isWritten = await this.deps.database.transaction(async (tx) => {
+      const [secret] = await tx
+        .select()
+        .from(secretTable)
+        .where(eq(secretTable.id, id))
+        .for("update");
+      if (
+        secret === undefined ||
+        !(await declarerControls(tx, secret, input.agent.id))
+      )
+        return false;
+      await this.#writeValue(tx, secret, input.value);
+      return true;
+    });
+    return isWritten ? this.get(id) : err({ type: "NOT_DECLARER" });
   }
 
   async releaseDeclared(
     tx: Transaction,
     secretId: string,
-    agent: { id: string; name: string },
     actor: ScopeActor,
   ): Promise<void> {
-    const [secret] = await tx
+    const [declared] = await tx
       .select({
-        id: secretTable.id,
         key: secretTable.key,
-        declaredByAgentId: secretTable.declaredByAgentId,
+        id: agentTable.id,
+        name: agentTable.name,
       })
       .from(secretTable)
-      .where(eq(secretTable.id, secretId))
-      .for("update");
-    if (secret?.declaredByAgentId !== agent.id) return;
+      .innerJoin(agentTable, eq(agentTable.id, secretTable.declaredByAgentId))
+      .where(eq(secretTable.id, secretId));
+    if (declared === undefined) return;
+    const { key, ...agent } = declared;
     await tx
       .update(secretTable)
       .set({ declaredByAgentId: null, updatedAt: new Date() })
@@ -642,7 +695,7 @@ export class SecretService {
     await logGrant(tx, {
       resourceKind: "secret",
       resourceId: secretId,
-      resourceName: secret.key,
+      resourceName: key,
       recipient: { kind: "agent", ...agent },
       change: "revoked",
       actor,
@@ -1130,5 +1183,12 @@ export async function declarerControls(
     grants.length === 1 &&
     grants[0]?.agentId === agentId &&
     grants[0].scopeId === null
+  );
+}
+
+function isValidValue(value: string): boolean {
+  return (
+    value.length >= SECRET_VALUE_MIN_LENGTH &&
+    value.length <= SECRET_VALUE_MAX_LENGTH
   );
 }

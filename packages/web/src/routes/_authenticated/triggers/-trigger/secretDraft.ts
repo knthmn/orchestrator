@@ -18,7 +18,13 @@ export type SecretDraft =
       removed: boolean;
       value: string | null;
     }
-  | { type: "shared"; id: string; name: string; removed: boolean }
+  | {
+      type: "shared";
+      id: string;
+      name: string;
+      removed: boolean;
+      isConfirmed?: boolean;
+    }
   | { type: "unconfirmed"; id: string; name: string; isUnusable: boolean }
   | { type: "new-private"; id: string; name: string; value: string }
   | { type: "new-shared"; id: string; name: string | null }
@@ -41,9 +47,24 @@ export type SecretProblem =
   | "confirm"
   | "signing";
 
+export function boundSigningKey(
+  webhook: TriggerDto["webhook"] | undefined,
+): string | null {
+  return webhook == null || webhook.signingSecretDeleted
+    ? null
+    : webhook.signingSecretKey;
+}
+
+export function handlerSharedKeys(trigger: TriggerDto): string[] {
+  const { webhook } = trigger;
+  const signingKey = boundSigningKey(webhook);
+  return trigger.secretKeys.filter(
+    (key) => key !== signingKey || webhook?.signingKeyGranted === true,
+  );
+}
+
 export function readSecrets(trigger: TriggerDto | undefined): SecretDraft[] {
   if (trigger === undefined) return [];
-  const signingKey = trigger.webhook?.signingSecretKey ?? null;
   return [
     ...trigger.privateSecrets
       .filter((secret) => secret.purpose === "handler")
@@ -55,14 +76,12 @@ export function readSecrets(trigger: TriggerDto | undefined): SecretDraft[] {
         removed: false,
         value: null,
       })),
-    ...trigger.secretKeys
-      .filter((key) => key !== signingKey)
-      .map((key) => ({
-        type: "shared" as const,
-        id: `shared-${key}`,
-        name: key,
-        removed: false,
-      })),
+    ...handlerSharedKeys(trigger).map((key) => ({
+      type: "shared" as const,
+      id: `shared-${key}`,
+      name: key,
+      removed: false,
+    })),
   ];
 }
 

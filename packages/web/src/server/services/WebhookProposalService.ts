@@ -1,6 +1,15 @@
 import { randomUUID } from "node:crypto";
 
-import { and, asc, desc, eq, isNotNull, isNull, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  isNotNull,
+  isNull,
+  notInArray,
+  sql,
+} from "drizzle-orm";
 import { err, ok, type Result } from "neverthrow";
 
 import type { ScopeActor } from "@/definitions/scope.defn";
@@ -61,6 +70,8 @@ export type ProposeError =
   | { type: "TOO_MANY_PROPOSALS" }
   | { type: "HIDDEN_CHARACTERS" }
   | TriggerError;
+
+const WITHDRAWN_KEPT_PER_AGENT = 20;
 
 type Person = TriggerCreator & { type: "user" };
 
@@ -304,7 +315,32 @@ export class WebhookProposalService {
             .set({ status: "withdrawn", decidedAt: now, updatedAt: now })
             .where(waits)
             .returning({ id: webhookProposalTable.id });
+    if (row.kind === "new") await this.#dropOldWithdrawn(agentId);
     return withdrawn.length > 0;
+  }
+
+  async #dropOldWithdrawn(agentId: string): Promise<void> {
+    const { database } = this.deps;
+    const isWithdrawn = and(
+      eq(webhookProposalTable.agentId, agentId),
+      eq(webhookProposalTable.status, "withdrawn"),
+    );
+    await database
+      .delete(webhookProposalTable)
+      .where(
+        and(
+          isWithdrawn,
+          notInArray(
+            webhookProposalTable.id,
+            database
+              .select({ id: webhookProposalTable.id })
+              .from(webhookProposalTable)
+              .where(isWithdrawn)
+              .orderBy(desc(webhookProposalTable.decidedAt))
+              .limit(WITHDRAWN_KEPT_PER_AGENT),
+          ),
+        ),
+      );
   }
 
   async activate(
@@ -507,11 +543,6 @@ export class WebhookProposalService {
     values: typeof webhookProposalTable.$inferInsert,
   ): Promise<Result<WebhookProposalRow, ProposeError>> {
     return this.deps.database.transaction(async (tx) => {
-      await tx
-        .select({ id: agentTable.id })
-        .from(agentTable)
-        .where(eq(agentTable.id, agentId))
-        .for("no key update");
       const { webhookId } = values;
       if (webhookId != null) {
         const [live] = await tx
@@ -523,6 +554,11 @@ export class WebhookProposalService {
           .for("no key update");
         if (live === undefined) return err({ type: "TRIGGER_NOT_FOUND" });
       }
+      await tx
+        .select({ id: agentTable.id })
+        .from(agentTable)
+        .where(eq(agentTable.id, agentId))
+        .for("no key update");
       const isPending = eq(webhookProposalTable.status, "pending");
       const [previous] = await tx
         .select()
@@ -730,7 +766,7 @@ function approvedSecrets(
   config: WebhookProposalConfig,
   input: Pick<ProposalApproveInput, "secretKeys" | "privateSecrets">,
 ): Result<
-  { secretKeys: string[]; privateSecrets: PrivateSecretChanges },
+  { secretKeys?: string[]; privateSecrets: PrivateSecretChanges },
   ProposalError
 > {
   const wanted = new Set(config.secrets.map((secret) => secret.name));
@@ -748,8 +784,16 @@ function approvedSecrets(
   );
   if (missing !== undefined)
     return err({ type: "SECRET_VALUE_REQUIRED", data: { key: missing } });
+  const keepsSecrets =
+    added.length === 0 &&
+    wanted.size === present.size &&
+    config.signingKey === (trigger.webhook?.signingState !== "unsigned");
   return ok({
-    secretKeys: [...shared.filter((key) => wanted.has(key)), ...chosen],
+    ...(keepsSecrets
+      ? {}
+      : {
+          secretKeys: [...shared.filter((key) => wanted.has(key)), ...chosen],
+        }),
     privateSecrets: { set, remove: own.filter((name) => !wanted.has(name)) },
   });
 }

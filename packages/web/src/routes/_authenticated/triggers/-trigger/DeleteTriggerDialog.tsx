@@ -32,6 +32,10 @@ export function DeleteTriggerDialog({
     orpc.triggers.delete.mutationOptions({
       onSuccess: async () => {
         await queryClient.invalidateQueries({ queryKey: orpc.triggers.key() });
+        if (isWebhook)
+          await queryClient.invalidateQueries({
+            queryKey: orpc.webhookProposals.key(),
+          });
         onDeleted(name);
       },
     }),

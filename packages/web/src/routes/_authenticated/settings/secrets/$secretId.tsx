@@ -295,6 +295,10 @@ function AddSecretAccess({
         const { trigger } = grant.error.data;
         return t`The trigger ${trigger} already has a private secret named ${key}. No access was added.`;
       }
+      if (grant.error.code === "SIGNING_KEY_AS_SECRET") {
+        const { trigger } = grant.error.data;
+        return t`${key} is the signing key of the webhook ${trigger}, so its handler cannot have it as a secret too. No access was added.`;
+      }
       if (grant.error.code === "TOO_MANY_SECRETS") {
         const { trigger } = grant.error.data;
         const max = TRIGGER_SECRETS_MAX;

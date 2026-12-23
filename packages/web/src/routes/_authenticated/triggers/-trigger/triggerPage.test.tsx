@@ -105,6 +105,7 @@ const webhook = (
     signing: "none",
     signingState: "unsigned",
     signingSecretDeleted: false,
+    signingKeyGranted: false,
     maxBodyBytes: 1024,
     maxRequestsPerHour: 60,
     requestCount: 1,

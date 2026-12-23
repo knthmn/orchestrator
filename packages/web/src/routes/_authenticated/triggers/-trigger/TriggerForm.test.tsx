@@ -189,6 +189,7 @@ function webhookDto(
       signing: "private",
       signingState: "set",
       signingSecretDeleted: false,
+      signingKeyGranted: false,
       maxBodyBytes: 1024,
       maxRequestsPerHour: 60,
       requestCount: 0,
@@ -419,6 +420,64 @@ describe("TriggerForm", () => {
     expect(saved).not.toHaveProperty("privateSecrets");
     expect(saved["webhook"]).not.toHaveProperty("signingSecret");
     expect(saved["webhook"]).toMatchObject({ purpose: "Publish docs" });
+  });
+
+  it("shows a signing key that the handler also has as a secret", async () => {
+    const user = userEvent.setup();
+    const trigger = webhookDto(
+      {
+        signing: "shared",
+        signingSecretKey: "github",
+        signingKeyGranted: true,
+      },
+      { secretKeys: ["github", "npm"] },
+    );
+    fake.client.triggers.get.mockResolvedValue(trigger);
+    renderForm({ kind: "webhook", trigger });
+    await user.type(await screen.findByLabelText("Purpose"), " docs");
+    expect(screen.getByText(/github is also the signing key/)).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => {
+      expect(fake.client.triggers.update).toHaveBeenCalledTimes(1);
+    });
+    expect(input(fake.client.triggers.update)).not.toHaveProperty("secretKeys");
+
+    await user.click(screen.getByRole("button", { name: "Remove npm" }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(screen.getByText(/^This is the signing key/)).toBeVisible();
+    expect(fake.client.triggers.update).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByRole("button", { name: "Remove github" }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => {
+      expect(fake.client.triggers.update).toHaveBeenCalledTimes(2);
+    });
+    expect(fake.client.triggers.update.mock.calls[1]?.[0]).toMatchObject({
+      secretKeys: [],
+    });
+  });
+
+  it("keeps a secret that only has the name of a deleted signing key", async () => {
+    const user = userEvent.setup();
+    const trigger = webhookDto(
+      {
+        signing: "shared",
+        signingState: "missing",
+        signingSecretKey: "github",
+        signingSecretDeleted: true,
+      },
+      { secretKeys: ["github", "npm"] },
+    );
+    fake.client.triggers.get.mockResolvedValue(trigger);
+    renderForm({ kind: "webhook", trigger });
+    await user.click(await screen.findByRole("button", { name: "Remove npm" }));
+    expect(screen.queryByText(/is also the signing key/)).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => {
+      expect(fake.client.triggers.update).toHaveBeenCalled();
+    });
+    expect(input(fake.client.triggers.update)).toMatchObject({
+      secretKeys: ["github"],
+    });
   });
 
   it("opens the key field when a missing key is added", async () => {

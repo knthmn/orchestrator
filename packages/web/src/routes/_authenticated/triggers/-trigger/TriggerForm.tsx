@@ -47,6 +47,8 @@ import {
 import {
   findSecretProblem,
   readProposedSecrets,
+  boundSigningKey,
+  handlerSharedKeys,
   readSecrets,
   readTakeOverSecrets,
   unsavedSecrets,
@@ -174,7 +176,7 @@ export function TriggerForm({
   );
   const signingKey =
     signing.mode === "keep"
-      ? (webhook?.signingSecretKey ?? null)
+      ? boundSigningKey(webhook)
       : signing.mode === "shared"
         ? signing.sharedKey
         : null;
@@ -275,10 +277,8 @@ export function TriggerForm({
       const latest = await orpc.triggers.get.call({
         triggerId: input.triggerId,
       });
-      const kept = latest.secretKeys.filter(
-        (key) =>
-          key !== latest.webhook?.signingSecretKey &&
-          !removedKeys.includes(key),
+      const kept = handlerSharedKeys(latest).filter(
+        (key) => !removedKeys.includes(key),
       );
       return orpc.triggers.update.call({
         ...input,
@@ -374,8 +374,12 @@ export function TriggerForm({
     if (isHandler && handler.trim() === "")
       next.content = t`Enter the handler code.`;
     if (badHosts !== undefined) next.hosts = badHosts;
+    const isSigningKeyShown =
+      webhook?.signingKeyGranted === true &&
+      signing.mode === "keep" &&
+      JSON.stringify(secrets) === JSON.stringify(openedSecrets);
     const badSecret = isHandler
-      ? findSecretProblem(secrets, signingKey)
+      ? findSecretProblem(secrets, isSigningKeyShown ? null : signingKey)
       : undefined;
     if (badSecret !== undefined)
       next.secrets = secretProblem(badSecret.problem);

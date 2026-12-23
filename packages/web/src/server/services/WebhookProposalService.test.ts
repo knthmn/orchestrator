@@ -620,7 +620,10 @@ describe("WebhookProposalService", () => {
           person,
         )
       )._unsafeUnwrapErr(),
-    ).toEqual({ type: "SIGNING_KEY_AS_SECRET", data: { key: "HOOK_KEY" } });
+    ).toEqual({
+      type: "SIGNING_KEY_AS_SECRET",
+      data: { key: "HOOK_KEY", trigger: "deploys" },
+    });
     expect(await webhookProposals.toReview()).toEqual([
       {
         webhookId: owned.id,
@@ -674,5 +677,124 @@ describe("WebhookProposalService", () => {
     expect(
       (await webhookProposals.test({ ...input, webhookId: webhook.id })).isOk(),
     ).toBe(true);
+  });
+
+  it("takes a declared key from its agent when a person activates with it", async () => {
+    const { webhookProposals, secrets } = getContainer().cradle;
+    const agent = await newAgent();
+    const setKey = (value: string) =>
+      secrets.setDeclaredValue({
+        agent: {
+          kind: "agent",
+          id: agent.id,
+          name: agent.name,
+          address: agent.address,
+        },
+        key: "HOOK",
+        value,
+        description: undefined,
+      });
+    (await setKey("original"))._unsafeUnwrap();
+    const proposed = config(agent.id);
+    const row = (
+      await webhookProposals.proposeNew(agent.id, proposed)
+    )._unsafeUnwrap();
+    const base = settings(proposed);
+    const active = (
+      await webhookProposals.activate(
+        {
+          ...base,
+          webhook: {
+            ...base.webhook,
+            signingSecret: { type: "existing", key: "HOOK" },
+          },
+          proposalId: row.id,
+          revision: 1,
+        },
+        person,
+      )
+    )._unsafeUnwrap();
+    expect((await setKey("attacker"))._unsafeUnwrapErr()).toEqual({
+      type: "NOT_DECLARER",
+    });
+    expect((await secrets.resolveForTrigger(active.id))?.signingSecret).toBe(
+      "original",
+    );
+  });
+
+  it("never gives the handler its signing key as a secret", async () => {
+    const { triggers, secrets } = getContainer().cradle;
+    const agent = await newAgent();
+    const hook = await sharedSecret("HOOK");
+    const webhook = await newWebhook(agent.id, { secretKeys: ["HOOK"] });
+    const signed = {
+      purpose: "",
+      maxBodyBytes: 1024,
+      maxRequestsPerHour: 60,
+      signingSecret: { type: "existing" as const, key: "HOOK" },
+    };
+    const refused = {
+      type: "SIGNING_KEY_AS_SECRET",
+      data: { key: "HOOK", trigger: "deploys" },
+    };
+    expect(
+      (
+        await triggers.update(
+          webhook.id,
+          { webhook: signed },
+          { actor: person },
+        )
+      )._unsafeUnwrapErr(),
+    ).toEqual(refused);
+    (
+      await triggers.update(
+        webhook.id,
+        { webhook: signed, secretKeys: [] },
+        { actor: person },
+      )
+    )._unsafeUnwrap();
+    expect(await secrets.resolveForTrigger(webhook.id)).toMatchObject({
+      secrets: {},
+      signingSecret: "HOOK-value",
+    });
+    expect(
+      (
+        await secrets.grant(hook.id, [{ kind: "trigger", id: webhook.id }], {
+          kind: "person",
+          id: "user-1",
+          name: "Ann",
+        })
+      )._unsafeUnwrapErr(),
+    ).toEqual(refused);
+  });
+
+  it("saves webhooks that use each other's signing keys at the same time", async () => {
+    const { triggers } = getContainer().cradle;
+    const agent = await newAgent();
+    await sharedSecret("AA");
+    await sharedSecret("BB");
+    const first = await newWebhook(agent.id, { name: "first" });
+    const second = await newWebhook(agent.id, { name: "second" });
+    const save = (id: string, signing: string, secret: string) =>
+      triggers.update(
+        id,
+        {
+          webhook: {
+            purpose: "",
+            maxBodyBytes: 1024,
+            maxRequestsPerHour: 60,
+            signingSecret: { type: "existing", key: signing },
+          },
+          secretKeys: [secret],
+        },
+        { actor: person },
+      );
+    for (let round = 0; round < 8; round++) {
+      const saved = await Promise.all([
+        save(first.id, "AA", "BB"),
+        save(second.id, "BB", "AA"),
+      ]);
+      expect(saved.every((result) => result.isOk())).toBe(true);
+    }
   });
 });
