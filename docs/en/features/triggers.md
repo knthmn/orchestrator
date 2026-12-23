@@ -8,9 +8,15 @@ order: 8
 
 Triggers wake agents with a message on their desk. Manage them under Triggers (`/triggers`). Search by name, purpose, target or owner agent; filter by whom a trigger belongs to (people or agents) and by state. The table sorts by next run by default and shows the last error for failing triggers. A trigger is a `schedule` or a [`webhook`](webhooks.md).
 
-The form offers schedule presets, a searchable time zone picker and a preview of the next runs. When creating a trigger, its identifier fills from the purpose until edited. For schedules, the purpose is only a naming aid and is not saved. Targets are selected from agents of any scope.
+A trigger's page shows its settings, handler and history. **Edit** opens the form on its own page. Triggers that belong to an agent have no form.
 
-Run history shows the result, duration and error; the first failed run opens by default. Load older runs on demand. **Run test** uses the handler in the editor with saved state, hosts and secrets. It delivers no messages and saves no state.
+The form offers common schedules such as every weekday or every month, a custom cron expression, a searchable time zone picker and a preview of the next runs. Type the name in plain words; it is saved in lowercase with dashes. Choose the agents to wake from any scope.
+
+**Create paused** saves a handler trigger without starting it, so you can test it first.
+
+The history lists 20 runs per page with their result, duration and error, and can show only failed runs or runs that sent messages. When a trigger is failing, its latest failed run on the page is open.
+
+**Test** runs the handler without waking anyone or saving state. Its web requests are real and can carry the saved secrets. On the trigger page it runs the saved handler. In the form it runs the code, agents and hosts you entered, but uses the saved secrets.
 
 ## Definition
 
@@ -28,7 +34,7 @@ Run history shows the result, duration and error; the first failed run opens by 
 
 ## Private secrets
 
-A person trigger with a handler can hold private secrets: values that belong to that trigger only. The API supports them; the form does not edit them yet, and saving the form keeps them.
+A person trigger with a handler can hold private secrets: values that belong to that trigger only. Add, replace and remove them in the form. Changes apply when you save.
 
 - They do not appear in Settings > Secrets, cannot be granted, and no agent tool reaches them. Agent, integration and fixed-message triggers cannot hold them.
 - The handler reads them from `trigger.secrets` by name, like shared secrets. Values follow the [secret rules](secrets.md#secrets-and-access) and are never returned after saving.

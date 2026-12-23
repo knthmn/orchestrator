@@ -8,6 +8,8 @@ order: 9
 
 A webhook is a [trigger](triggers.md) that outside services call over HTTP.
 
+Create one with **New webhook** under Triggers. Its page is at `/settings/integrations/webhooks/<id>` and shows the address, signing key, handler and history. Each history entry is a request with the run it caused. **Test** can use the latest request, an empty JSON request, or any request from the history.
+
 ## Address
 
 - The address is `ORIGIN/api/webhooks/<token>`, with a random 32-byte token.
@@ -38,8 +40,9 @@ A webhook is a [trigger](triggers.md) that outside services call over HTTP.
 
 ## Signing secret
 
-- A person chooses the signing of a new webhook: a shared secret, a private key or none. The form offers shared secrets and none; private keys are set through the API.
+- A person chooses the signing of a new webhook: a shared secret, a private key or none. The form can generate a private key, take the service's own key, or leave the key for later.
 - A private key belongs to the webhook only, like other [private secrets](triggers.md#private-secrets). Changing to a shared secret or none deletes it.
+- **Generated key:** the form generates it in the browser. Copy it from the page that opens after you save. It cannot be shown again after you leave that page.
 - **Missing value:** when a person webhook has a signing choice but no value, for example after its shared secret was deleted, requests get 503. They are not stored, run no handler and wake nobody, so the sender must send them again. Requests stored before that wait until a value is set. Agent webhooks still run.
 - The server only supplies the value. The handler must check the signature; a handler that ignores it accepts every request.
 - A shared signing secret is a normal [secret](secrets.md) bound to the webhook, `webhook-NAME` by default. The binding is exempt from the [secret checks](triggers.md#definition) of each run, so revoking a grant never breaks signature checks. A person webhook's signing secret is granted to no one; an agent webhook's is granted to that agent.
