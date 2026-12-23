@@ -214,9 +214,30 @@ export function TriggerForm({
   const create = useMutation(
     orpc.triggers.create.mutationOptions({ onSuccess, onError }),
   );
-  const update = useMutation(
-    orpc.triggers.update.mutationOptions({ onSuccess, onError }),
-  );
+  const update = useMutation<
+    TriggerDto,
+    SaveError,
+    { input: TriggerUpdateInput; addedKeys: string[]; removedKeys: string[] }
+  >({
+    mutationFn: async ({ input, addedKeys, removedKeys }) => {
+      if (addedKeys.length === 0 && removedKeys.length === 0)
+        return orpc.triggers.update.call(input);
+      const latest = await orpc.triggers.get.call({
+        triggerId: input.triggerId,
+      });
+      const kept = latest.secretKeys.filter(
+        (key) =>
+          key !== latest.webhook?.signingSecretKey &&
+          !removedKeys.includes(key),
+      );
+      return orpc.triggers.update.call({
+        ...input,
+        secretKeys: [...new Set([...kept, ...addedKeys])],
+      });
+    },
+    onSuccess: (saved, { input }) => onSuccess(saved, input),
+    onError,
+  });
   const save = isNew ? create : update;
   const shown: FormErrors = { ...saveErrors(save.error), ...errors };
   const describe = (key: FieldKey, hint?: string) => ({
@@ -345,24 +366,15 @@ export function TriggerForm({
       });
       return;
     }
-    const currentKeys = trigger.secretKeys.filter(
-      (item) => item !== webhook?.signingSecretKey,
-    );
     const openedKeys = writeSecrets(openedSecrets).secretKeys;
-    const addedKeys = secretKeys.filter((item) => !openedKeys.includes(item));
-    const removedKeys = openedKeys.filter((item) => !secretKeys.includes(item));
-    const grantsChanged = addedKeys.length > 0 || removedKeys.length > 0;
-    const nextKeys = [
-      ...new Set([
-        ...currentKeys.filter((item) => !removedKeys.includes(item)),
-        ...addedKeys,
-      ]),
-    ];
     update.mutate({
-      triggerId: trigger.id,
-      ...fields,
-      ...(grantsChanged ? { secretKeys: nextKeys } : {}),
-      ...(hasPrivateChanges ? { privateSecrets } : {}),
+      input: {
+        triggerId: trigger.id,
+        ...fields,
+        ...(hasPrivateChanges ? { privateSecrets } : {}),
+      },
+      addedKeys: secretKeys.filter((item) => !openedKeys.includes(item)),
+      removedKeys: openedKeys.filter((item) => !secretKeys.includes(item)),
     });
   };
 
@@ -705,7 +717,7 @@ export function TriggerForm({
         <ErrorState
           message={shown.other}
           onRetry={() => {
-            submit(create.variables?.paused === true);
+            submit(canCreatePaused && create.variables?.paused === true);
           }}
           isRetrying={save.isPending}
         />

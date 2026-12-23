@@ -26,6 +26,7 @@ const fake = vi.hoisted(() => ({
     secrets: { list: vi.fn() },
     scopes: { list: vi.fn() },
     triggers: {
+      get: vi.fn(),
       create: vi.fn(),
       update: vi.fn(),
       history: vi.fn(),
@@ -479,6 +480,24 @@ describe("TriggerForm", () => {
     expect(input(fake.client.triggers.create)).toMatchObject({ paused: true });
   });
 
+  it("does not pause a fixed message when a paused creation is retried", async () => {
+    const user = userEvent.setup();
+    fake.client.triggers.create.mockRejectedValueOnce(new Error("offline"));
+    renderForm();
+    await user.type(await screen.findByLabelText("Name"), "poll");
+    await selectAgent(user, "Lead @ General");
+    await user.click(screen.getByRole("radio", { name: "Handler" }));
+    await user.click(screen.getByRole("button", { name: "Create paused" }));
+    const retry = await screen.findByRole("button", { name: "Retry" });
+    await user.click(screen.getByRole("radio", { name: "Fixed message" }));
+    await user.type(screen.getByLabelText("Message"), "hi");
+    await user.click(retry);
+    await waitFor(() => {
+      expect(fake.client.triggers.create).toHaveBeenCalledTimes(2);
+    });
+    expect(input(fake.client.triggers.create)).not.toHaveProperty("paused");
+  });
+
   it("keeps names of up to 40 characters", async () => {
     const user = userEvent.setup();
     renderForm();
@@ -493,23 +512,11 @@ describe("TriggerForm", () => {
 
   it("keeps shared secrets granted or revoked elsewhere while the form is open", async () => {
     const user = userEvent.setup();
-    const form = (secretKeys: string[]) => (
-      <TriggerForm
-        kind="schedule"
-        trigger={triggerDto({ secretKeys })}
-        onSaved={() => {}}
-        onCancel={() => {}}
-      />
+    fake.client.triggers.get.mockResolvedValue(
+      triggerDto({ secretKeys: ["github", "npm"] }),
     );
-    const queryClient = new QueryClient();
-    const wrap = (children: ReactNode) => (
-      <QueryClientProvider client={queryClient}>
-        <ComponentTestingProvider>{children}</ComponentTestingProvider>
-      </QueryClientProvider>
-    );
-    const view = render(wrap(form(["github", "old"])));
+    renderForm({ trigger: triggerDto({ secretKeys: ["github", "old"] }) });
     await screen.findByLabelText("Name");
-    view.rerender(wrap(form(["github", "npm"])));
     await user.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => {
       expect(fake.client.triggers.update).toHaveBeenCalledTimes(1);

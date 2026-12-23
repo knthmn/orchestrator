@@ -12,16 +12,21 @@ export const Route = createFileRoute("/_authenticated/triggers/$triggerId")({
         orpc.triggers.get.queryOptions({
           input: { triggerId: params["triggerId"] ?? "" },
         }),
-      crumbs: ({ i18n, data, params }): Crumb[] => [
-        {
-          label: data?.name,
-          fallback: i18n._(msg`Trigger`),
-          linkOptions: {
-            to: "/triggers/$triggerId",
-            params: { triggerId: params["triggerId"] ?? "" },
+      crumbs: ({ i18n, data, params }): Crumb[] => {
+        const fallback = i18n._(msg`Trigger`);
+        if (data !== undefined && data.kind !== "schedule")
+          return [{ label: fallback, fallback }];
+        return [
+          {
+            label: data?.name,
+            fallback,
+            linkOptions: {
+              to: "/triggers/$triggerId",
+              params: { triggerId: params["triggerId"] ?? "" },
+            },
           },
-        },
-      ],
+        ];
+      },
     }),
   },
   component: () => (

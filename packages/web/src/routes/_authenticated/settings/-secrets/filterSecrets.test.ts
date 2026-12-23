@@ -6,6 +6,7 @@ const grant = (kind: "scope" | "agent", id: string) => ({
   id: `${kind}-${id}`,
   recipient: { kind, id, name: id },
   agentCount: null,
+  isWebhook: false,
   grantedBy: null,
   grantedAt: new Date(),
 });

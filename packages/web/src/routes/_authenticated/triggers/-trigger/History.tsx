@@ -62,6 +62,7 @@ export function History({
       },
     }),
     refetchInterval: REFRESH_MS,
+    refetchOnMount: opensFailed ? "always" : true,
     placeholderData: keepPreviousData,
   });
   const isWebhook = trigger.kind === "webhook";
@@ -73,11 +74,12 @@ export function History({
   const firstFailed = trigger.failing
     ? entries.find((entry) => entry.run?.status === "failed")?.id
     : undefined;
+  const isSettled = !query.isFetching;
   useEffect(() => {
-    if (hasFocusedFailed.current || firstFailed === undefined) return;
+    if (hasFocusedFailed.current || !isSettled) return;
     hasFocusedFailed.current = true;
     failedButtonRef.current?.focus();
-  }, [firstFailed]);
+  }, [isSettled]);
   const refetch = () => {
     void query.refetch();
   };
@@ -95,6 +97,7 @@ export function History({
               { value: "sent", label: t`Sent messages` },
             ]}
             onChange={(next) => {
+              hasFocusedFailed.current = true;
               setFilter(next);
               setPage(1);
             }}

@@ -13,16 +13,21 @@ export const Route = createFileRoute(
         orpc.triggers.get.queryOptions({
           input: { triggerId: params["triggerId"] ?? "" },
         }),
-      crumbs: ({ i18n, data, params }): Crumb[] => [
-        {
-          label: data?.name,
-          fallback: i18n._(msg`Webhook`),
-          linkOptions: {
-            to: "/settings/integrations/webhooks/$triggerId",
-            params: { triggerId: params["triggerId"] ?? "" },
+      crumbs: ({ i18n, data, params }): Crumb[] => {
+        const fallback = i18n._(msg`Webhook`);
+        if (data !== undefined && data.kind !== "webhook")
+          return [{ label: fallback, fallback }];
+        return [
+          {
+            label: data?.name,
+            fallback,
+            linkOptions: {
+              to: "/settings/integrations/webhooks/$triggerId",
+              params: { triggerId: params["triggerId"] ?? "" },
+            },
           },
-        },
-      ],
+        ];
+      },
     }),
   },
   component: Outlet,

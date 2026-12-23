@@ -120,9 +120,12 @@ const run = (overrides: Partial<TriggerRunDto>): TriggerRunDto => ({
   ...overrides,
 });
 
-function renderPage(value: TriggerDto, issuedKey?: string) {
+function renderPage(value: TriggerDto, issuedKey?: string, staleTime = 0) {
   const queryClient = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    defaultOptions: {
+      queries: { retry: false, staleTime },
+      mutations: { retry: false },
+    },
   });
   return render(
     <QueryClientProvider client={queryClient}>
@@ -237,6 +240,74 @@ describe("Trigger page", () => {
     expect(details).toHaveAttribute("aria-expanded", "true");
     expect(details).toHaveFocus();
     expect(screen.getByRole("radio", { name: "Failed" })).toBeChecked();
+  });
+
+  it("opens the newest failed run on a second jump", async () => {
+    const user = userEvent.setup();
+    const entry = (id: string, error: string) => ({
+      id,
+      at: new Date("2026-12-09T12:30:00Z"),
+      run: run({ id, status: "failed", error }),
+      request: null,
+    });
+    const entries = [entry("old", "old failure")];
+    fake.client.triggers.history.mockImplementation(() =>
+      Promise.resolve({ entries: [...entries], total: entries.length }),
+    );
+    renderPage(
+      trigger({ done: false, failing: true, lastRunError: "boom" }),
+      undefined,
+      60_000,
+    );
+    const jump = await screen.findByRole("button", {
+      name: "Go to failed run",
+    });
+    await user.click(jump);
+    await waitFor(() => {
+      expect(
+        screen.getByRole("button", { name: /^Show details Failed/ }),
+      ).toHaveFocus();
+    });
+    entries.unshift(entry("new", "new failure"));
+    await user.click(jump);
+    await waitFor(() => {
+      expect(
+        screen.getAllByRole("button", { name: /^Show details Failed/ })[0],
+      ).toHaveFocus();
+    });
+    const [newest, older] = screen.getAllByRole("button", {
+      name: /^Show details Failed/,
+    });
+    expect(newest).toHaveAttribute("aria-expanded", "true");
+    expect(older).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("leaves focus alone when the filter changes before the failed run loads", async () => {
+    const user = userEvent.setup();
+    const failed = {
+      id: "fail",
+      at: new Date("2026-12-09T12:30:00Z"),
+      run: run({ status: "failed", error: "boom" }),
+      request: null,
+    };
+    const pending = Promise.withResolvers<unknown>();
+    fake.client.triggers.history.mockImplementation(
+      ({ results }: { results?: string[] }) =>
+        results === undefined
+          ? Promise.resolve({ entries: [failed], total: 1 })
+          : pending.promise,
+    );
+    renderPage(trigger({ done: false, failing: true, lastRunError: "boom" }));
+    await user.click(
+      await screen.findByRole("button", { name: "Go to failed run" }),
+    );
+    const all = screen.getByRole("radio", { name: "All" });
+    await user.click(all);
+    pending.resolve({ entries: [failed], total: 1 });
+    expect(
+      await screen.findByRole("button", { name: /^Show details Failed/ }),
+    ).toBeVisible();
+    expect(all).toHaveFocus();
   });
 
   it("tests a stored request again after a failure", async () => {
