@@ -157,7 +157,10 @@ export function History({
               page={page}
               pageSize={TRIGGER_HISTORY_PAGE_SIZE}
               total={total}
-              onPage={setPage}
+              onPage={(next) => {
+                hasFocusedFailed.current = true;
+                setPage(next);
+              }}
             />
           )}
         </>
