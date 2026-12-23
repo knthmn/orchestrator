@@ -25,6 +25,13 @@ const fake = vi.hoisted(() => ({
     agents: { list: vi.fn() },
     secrets: { list: vi.fn() },
     scopes: { list: vi.fn() },
+    webhookProposals: {
+      activate: vi.fn(),
+      approve: vi.fn(),
+      reject: vi.fn(),
+      takeOver: vi.fn(),
+      test: vi.fn(),
+    },
     triggers: {
       get: vi.fn(),
       create: vi.fn(),

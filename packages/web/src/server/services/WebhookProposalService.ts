@@ -620,7 +620,7 @@ function sameConfig(
       config.name,
       config.purpose,
       config.targetIds.toSorted(),
-      config.handler,
+      config.handler.trim(),
       config.allowedHosts.toSorted(),
       config.maxBodyBytes,
       config.maxRequestsPerHour,

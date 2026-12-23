@@ -19,12 +19,14 @@ export function SigningFields({
   value,
   onChange,
   error,
+  isRequired = false,
 }: {
   id: string;
   trigger: TriggerDto | undefined;
   value: SigningDraft;
   onChange: (value: SigningDraft) => void;
   error?: string | undefined;
+  isRequired?: boolean;
 }) {
   const { t } = useLingui();
   const secrets = useQuery(orpc.secrets.list.queryOptions());
@@ -169,7 +171,9 @@ export function SigningFields({
         />
       ),
     },
-    { mode: "none", label: <Trans>No signing key</Trans> },
+    ...(isRequired
+      ? []
+      : [{ mode: "none" as const, label: <Trans>No signing key</Trans> }]),
   ];
   return (
     <FormRow label={<Trans>Signing key</Trans>} labelId={labelId}>

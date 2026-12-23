@@ -18,8 +18,10 @@ export function HandlerDetails({
   testing,
   onTestingChange,
   testButtonRef,
+  canTest = true,
 }: {
   trigger: TriggerDto;
+  canTest?: boolean;
   request: TestRequest;
   onRequestChange: (request: TestRequest) => void;
   testing: boolean;
@@ -38,18 +40,20 @@ export function HandlerDetails({
       <Section
         title={<Trans>Handler</Trans>}
         action={
-          <Button
-            ref={testButtonRef}
-            variant="outline"
-            size="sm"
-            className="pointer-coarse:h-11"
-            aria-expanded={testing}
-            onClick={() => {
-              onTestingChange(!testing);
-            }}
-          >
-            {testing ? <Trans>Close test</Trans> : <Trans>Test</Trans>}
-          </Button>
+          canTest ? (
+            <Button
+              ref={testButtonRef}
+              variant="outline"
+              size="sm"
+              className="pointer-coarse:h-11"
+              aria-expanded={testing}
+              onClick={() => {
+                onTestingChange(!testing);
+              }}
+            >
+              {testing ? <Trans>Close test</Trans> : <Trans>Test</Trans>}
+            </Button>
+          ) : undefined
         }
       >
         <div className="space-y-4">
@@ -122,7 +126,7 @@ export function HandlerDetails({
           ) : null}
         </div>
       </Section>
-      {testing ? (
+      {testing && canTest ? (
         <TestPanel
           trigger={trigger}
           request={request}

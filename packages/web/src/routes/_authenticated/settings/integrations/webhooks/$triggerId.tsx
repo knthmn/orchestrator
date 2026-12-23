@@ -10,16 +10,17 @@ export const Route = createFileRoute(
   staticData: {
     crumbs: routeCrumbs({
       query: ({ params }) =>
-        orpc.triggers.get.queryOptions({
-          input: { triggerId: params["triggerId"] ?? "" },
+        orpc.webhookProposals.review.queryOptions({
+          input: { webhookId: params["triggerId"] ?? "" },
         }),
       crumbs: ({ i18n, data, params }): Crumb[] => {
         const fallback = i18n._(msg`Webhook`);
-        if (data !== undefined && data.kind !== "webhook")
+        const name = data?.webhookName ?? data?.proposal?.config.name;
+        if (data !== undefined && name === undefined)
           return [{ label: fallback, fallback }];
         return [
           {
-            label: data?.name,
+            label: name,
             fallback,
             linkOptions: {
               to: "/settings/integrations/webhooks/$triggerId",

@@ -72,6 +72,27 @@ export function useSaveErrors() {
         const max = TRIGGER_SECRETS_MAX;
         return { secrets: t`A trigger can read at most ${max} secrets.` };
       }
+      case "SECRET_VALUE_REQUIRED": {
+        const key = error.data.key;
+        return {
+          secrets: t`Enter a value for ${key} or use a shared secret.`,
+        };
+      }
+      case "SIGNING_CHOICE_REQUIRED":
+        return { signing: t`Choose a signing key.` };
+      case "PROPOSAL_NOT_FOUND":
+      case "PROPOSAL_DECIDED":
+        return {
+          other: t`This proposal was already decided or withdrawn. Reload the page.`,
+        };
+      case "PROPOSAL_CHANGED":
+        return {
+          other: t`The agent replaced this proposal. Review the new version first.`,
+        };
+      case "PROPOSAL_OUTDATED":
+        return {
+          other: t`The webhook changed after this was proposed. The agent must propose it again.`,
+        };
       default:
         return { other };
     }

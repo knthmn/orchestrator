@@ -17,6 +17,7 @@ import { RelativeTime } from "@/components/ui/relative-time";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { orpc } from "@/lib/orpc";
 
+import { ProposedSecretField } from "./ProposedSecretField";
 import { FormRow, RowError } from "./Rows";
 import type { SecretDraft } from "./secretDraft";
 
@@ -57,6 +58,9 @@ export function SecretFields({
     .map((secret) => secret.key)
     .filter((key) => key !== signingKey)
     .toSorted((a, b) => a.localeCompare(b));
+  const isAtProposed = secrets.some(
+    (secret) => secret.type === "proposed" && secret.id === error?.id,
+  );
   const replace = (next: SecretDraft) => {
     onChange(secrets.map((secret) => (secret.id === next.id ? next : secret)));
   };
@@ -75,7 +79,7 @@ export function SecretFields({
       label={<Trans>Secrets</Trans>}
       isText={
         secrets[0] !== undefined &&
-        (secrets[0].type === "private" || secrets[0].type === "shared")
+        ["private", "shared", "proposed"].includes(secrets[0].type)
       }
     >
       {secrets.length === 0 ? null : (
@@ -89,6 +93,7 @@ export function SecretFields({
                 (key) => key === secret.name || !used.has(key),
               )}
               describedBy={error?.id === secret.id ? errorId : undefined}
+              error={error?.text}
               onChange={replace}
               onDrop={() => {
                 drop(secret.id);
@@ -97,7 +102,7 @@ export function SecretFields({
           ))}
         </ul>
       )}
-      <RowError id={errorId}>{error?.text}</RowError>
+      <RowError id={errorId}>{isAtProposed ? undefined : error?.text}</RowError>
       <div className="mt-1.5 flex flex-wrap items-center gap-x-2 first:mt-0">
         <DropdownMenu>
           <DropdownMenuTrigger
@@ -160,6 +165,7 @@ function SecretRow({
   secret,
   options,
   describedBy,
+  error,
   onChange,
   onDrop,
 }: {
@@ -167,6 +173,7 @@ function SecretRow({
   secret: SecretDraft;
   options: string[];
   describedBy: string | undefined;
+  error: string | undefined;
   onChange: (secret: SecretDraft) => void;
   onDrop: () => void;
 }) {
@@ -175,6 +182,21 @@ function SecretRow({
     "aria-invalid": describedBy === undefined ? undefined : true,
     "aria-describedby": describedBy,
   };
+  if (secret.type === "proposed")
+    return (
+      <li className="py-2">
+        <ProposedSecretField
+          fieldId={fieldId}
+          secret={secret}
+          hasShared={options.includes(secret.name)}
+          describedBy={describedBy}
+          onChange={onChange}
+        />
+        {describedBy === undefined ? null : (
+          <RowError id={describedBy}>{error}</RowError>
+        )}
+      </li>
+    );
   if (secret.type === "new-private")
     return (
       <li className="grid gap-3 py-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-center">

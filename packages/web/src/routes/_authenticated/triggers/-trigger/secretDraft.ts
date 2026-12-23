@@ -7,6 +7,7 @@ import type {
   PrivateSecretChanges,
   TriggerDto,
 } from "@/definitions/trigger.defn";
+import type { ProposedSecret } from "@/definitions/webhookProposal.defn";
 
 export type SecretDraft =
   | {
@@ -19,7 +20,17 @@ export type SecretDraft =
     }
   | { type: "shared"; id: string; name: string; removed: boolean }
   | { type: "new-private"; id: string; name: string; value: string }
-  | { type: "new-shared"; id: string; name: string | null };
+  | { type: "new-shared"; id: string; name: string | null }
+  | ProposedSecretDraft;
+
+export interface ProposedSecretDraft {
+  type: "proposed";
+  id: string;
+  name: string;
+  description: string;
+  value: string;
+  isShared: boolean;
+}
 
 export type SecretProblem = "name" | "value" | "choose" | "duplicate";
 
@@ -48,6 +59,19 @@ export function readSecrets(trigger: TriggerDto | undefined): SecretDraft[] {
   ];
 }
 
+export function readProposedSecrets(
+  secrets: ProposedSecret[],
+): ProposedSecretDraft[] {
+  return secrets.map(({ name, description }) => ({
+    type: "proposed",
+    id: `proposed-${name}`,
+    name,
+    description,
+    value: "",
+    isShared: false,
+  }));
+}
+
 function isRemoved(secret: SecretDraft): boolean {
   return "removed" in secret && secret.removed;
 }
@@ -72,6 +96,7 @@ export function findSecretProblem(
     names.add(name);
     if (
       (secret.type === "new-private" ||
+        (secret.type === "proposed" && !secret.isShared) ||
         (secret.type === "private" && secret.value !== null)) &&
       !isSecretValue(secret.value ?? "")
     )
@@ -86,6 +111,7 @@ export function writeSecrets(secrets: SecretDraft[]): {
 } {
   const set = secrets.flatMap((secret) =>
     secret.type === "new-private" ||
+    (secret.type === "proposed" && !secret.isShared) ||
     (secret.type === "private" && !secret.removed && secret.value !== null)
       ? [{ name: secret.name.trim(), value: (secret.value ?? "").trim() }]
       : [],
@@ -94,7 +120,8 @@ export function writeSecrets(secrets: SecretDraft[]): {
   return {
     secretKeys: secrets.flatMap((secret) =>
       (secret.type === "shared" && !secret.removed) ||
-      secret.type === "new-shared"
+      secret.type === "new-shared" ||
+      (secret.type === "proposed" && secret.isShared)
         ? (secret.name ?? [])
         : [],
     ),
