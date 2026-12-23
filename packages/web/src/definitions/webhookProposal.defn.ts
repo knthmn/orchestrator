@@ -86,6 +86,7 @@ export const WebhookReviewRef = z.object({ webhookId: TriggerId });
 export type WebhookReviewRef = z.infer<typeof WebhookReviewRef>;
 
 export const WebhookReviewDto = z.object({
+  webhookName: z.string().nullable(),
   proposal: WebhookProposalDto.nullable(),
   approved: WebhookProposalDto.nullable(),
 });

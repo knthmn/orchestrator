@@ -41,11 +41,16 @@ export const webhookProposalsRouter = {
     .input(WebhookReviewRef)
     .output(WebhookReviewDto)
     .handler(async ({ context, input }) => {
-      const { webhookProposals } = context.cradle;
-      const { proposal, approved } = await webhookProposals.review(
-        input.webhookId,
-      );
+      const { webhookProposals, triggers } = context.cradle;
+      const [{ proposal, approved }, found] = await Promise.all([
+        webhookProposals.review(input.webhookId),
+        triggers.get(input.webhookId),
+      ]);
       return {
+        webhookName:
+          found.isOk() && found.value.webhook !== null
+            ? found.value.name
+            : null,
         proposal:
           proposal === null ? null : await webhookProposals.toDto(proposal),
         approved:
