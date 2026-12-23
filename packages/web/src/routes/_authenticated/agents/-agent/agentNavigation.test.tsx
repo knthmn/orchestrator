@@ -22,6 +22,9 @@ import { POOL_IDS, TEST_POOLS } from "@/testModelPools";
 import { Route } from "../$agentId";
 
 const api = vi.hoisted(() => ({
+  integrations: {
+    list: vi.fn(() => Promise.resolve({ integrations: [] })),
+  },
   agents: {
     create: vi.fn(),
     resetMachine: vi.fn(),
