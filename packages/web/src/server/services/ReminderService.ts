@@ -170,8 +170,10 @@ export class ReminderService {
       return;
     }
     await this.#set(claimed.id, { claimedAt: null });
+    // Logs a reminder ID and an error type, not the message.
+    // bearer:disable javascript_lang_logger_leak
     logger.warn(
-      { reminderId: claimed.id, error: sent.error },
+      { reminderId: claimed.id, reason: sent.error.type },
       "Could not deliver a reminder; the next tick tries again",
     );
   }

@@ -60,8 +60,10 @@ export class TriggerScheduler {
       try {
         await reminders.deliver(reminder);
       } catch (error) {
+        // Logs a reminder ID and the error name and code, not the message or query parameters.
+        // bearer:disable javascript_lang_logger_leak
         logger.error(
-          { err: error, reminderId: reminder.id },
+          { reminderId: reminder.id, ...errorKind(error) },
           "A reminder could not be delivered",
         );
       }
@@ -69,7 +71,9 @@ export class TriggerScheduler {
     try {
       await drain(await reminders.due(now), deliver);
     } catch (error) {
-      logger.error({ err: error }, "The due reminders could not be read");
+      // Logs the error name and code, not the query parameters.
+      // bearer:disable javascript_lang_logger_leak
+      logger.error(errorKind(error), "The due reminders could not be read");
     }
   }
 
@@ -151,4 +155,16 @@ async function drain<T>(
   await Promise.all(
     Array.from({ length: Math.min(CONCURRENCY, queue.length) }, worker),
   );
+}
+
+function errorKind(error: unknown): { name: string; code: string | undefined } {
+  if (!(error instanceof Error)) return { name: typeof error, code: undefined };
+  const source = error.cause instanceof Error ? error.cause : error;
+  return {
+    name: error.name,
+    code:
+      "code" in source && typeof source.code === "string"
+        ? source.code
+        : undefined,
+  };
 }

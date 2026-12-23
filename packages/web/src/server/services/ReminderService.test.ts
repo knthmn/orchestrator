@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
+import { inspect } from "node:util";
 
+import { DrizzleQueryError } from "drizzle-orm";
 import { err, ok, type Result } from "neverthrow";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -213,6 +215,33 @@ describe("ReminderService", () => {
     expect((await service().cancel(id)).isOk()).toBe(true);
     await scheduler(service()).tick(later);
     expect(sent).toEqual([]);
+  });
+
+  it("does not log the message when it cannot be saved", async () => {
+    const agentId = await newAgent();
+    await service().create({ agentId, message: "Check CI", dueAt: later });
+    const failure = new DrizzleQueryError(
+      "insert into desk_message",
+      ["Check CI"],
+      Object.assign(new Error("Connection lost"), { code: "08006" }),
+    );
+    send.mockRejectedValueOnce(failure);
+    const error = vi.fn();
+    const running = new TriggerScheduler({
+      reminders: service(),
+      triggers: { due: () => Promise.resolve([]) } as never,
+      webhooks: { recover: () => Promise.resolve() } as never,
+      logger: { error } as never,
+    });
+
+    await running.tick(later);
+
+    expect(error).toHaveBeenCalledTimes(1);
+    expect(error.mock.calls[0]?.[0]).toMatchObject({
+      name: "DrizzleQueryError",
+      code: "08006",
+    });
+    expect(inspect(error.mock.calls)).not.toContain("Check CI");
   });
 
   it("wakes for the nearest reminder", async () => {
