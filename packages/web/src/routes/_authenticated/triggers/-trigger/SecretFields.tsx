@@ -112,8 +112,8 @@ export function SecretFields({
         <p className="mb-2 text-xs text-muted-foreground">
           <Trans>
             {signingKey} is also the signing key, which the handler reads as
-            trigger.signingSecret. Remove it here before you change the secrets
-            or the signing key.
+            trigger.signingSecret. Remove it here before you change other
+            secrets.
           </Trans>
         </p>
       ) : null}

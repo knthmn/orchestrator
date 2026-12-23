@@ -263,6 +263,7 @@ export function ChangeReview({
               isRequired
               id={fieldId("signing")}
               trigger={undefined}
+              edited={trigger}
               value={signing}
               onChange={setSigning}
               error={signingError}

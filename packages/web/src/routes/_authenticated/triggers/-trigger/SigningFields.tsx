@@ -16,6 +16,7 @@ import type { SigningDraft, SigningMode } from "./signingDraft";
 export function SigningFields({
   id,
   trigger,
+  edited = trigger,
   value,
   onChange,
   error,
@@ -23,6 +24,7 @@ export function SigningFields({
 }: {
   id: string;
   trigger: TriggerDto | undefined;
+  edited?: TriggerDto | undefined;
   value: SigningDraft;
   onChange: (value: SigningDraft) => void;
   error?: string | undefined;
@@ -40,8 +42,12 @@ export function SigningFields({
   );
   const declarer = chosen?.declaredBy?.name;
   const hasOtherAccess = chosen?.grants.some(
-    ({ recipient }) => recipient.id !== chosen.declaredBy?.id,
+    ({ recipient }) =>
+      recipient.id !== chosen.declaredBy?.id && recipient.id !== edited?.id,
   );
+  const users = chosen?.triggerNames ?? [];
+  const ownUse = users.indexOf(edited?.name ?? "");
+  const otherUsers = users.filter((_, index) => index !== ownUse).join(", ");
   const focusChoice = () => {
     requestAnimationFrame(() => {
       document.getElementById(id)?.focus();
@@ -180,9 +186,19 @@ export function SigningFields({
           {declarer === undefined ? null : (
             <p className="text-xs text-muted-foreground">
               <Trans>
-                {declarer} declared this secret and loses access to it when you
-                save.
+                {declarer} declared this secret. When you save, it loses its own
+                access and can no longer change the value. Access through a
+                scope stays.
               </Trans>
+              {otherUsers === "" ? null : (
+                <>
+                  {" "}
+                  <Trans>
+                    Also used by {otherUsers}. Those that belong to {declarer}{" "}
+                    may stop receiving it.
+                  </Trans>
+                </>
+              )}
             </p>
           )}
           {hasOtherAccess === true ? (

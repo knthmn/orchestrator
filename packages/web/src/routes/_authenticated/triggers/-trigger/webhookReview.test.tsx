@@ -555,6 +555,50 @@ describe("Webhook an agent owns", () => {
   });
 });
 
+it("says who else a shared signing key affects", async () => {
+  const user = userEvent.setup();
+  const grant = (kind: "agent" | "trigger", id: string) => ({
+    id: `grant-${id}`,
+    recipient: { kind, id, name: id },
+    isWebhook: kind === "trigger",
+    agentCount: null,
+    grantedBy: null,
+    grantedAt: new Date(0),
+  });
+  const secret = {
+    id: "00000000-0000-4000-8000-000000000030",
+    key: "HOOK_KEY",
+    description: "",
+    declaredBy: { kind: "agent", id: AGENT, name: "Dev" },
+    valueSetAt: new Date(0),
+    grants: [grant("agent", AGENT), grant("trigger", WEBHOOK)],
+    triggerNames: ["deploys", "releases"],
+    createdAt: new Date(0),
+  };
+  fake.client.secrets.list.mockResolvedValue({ secrets: [secret] });
+  const form = (
+    <TriggerForm
+      kind="webhook"
+      trigger={webhook({
+        webhook: {
+          ...(webhook().webhook as NonNullable<TriggerDto["webhook"]>),
+          signingState: "missing",
+        },
+      })}
+      onSaved={() => {}}
+      onCancel={() => {}}
+    />
+  );
+  show(form);
+  await user.click(await screen.findByLabelText("Use a shared secret"));
+  await user.click(screen.getByRole("combobox", { name: "Shared secret" }));
+  await user.click(await screen.findByRole("option", { name: "HOOK_KEY" }));
+  expect(screen.getByText(/Dev declared this secret/)).toHaveTextContent(
+    "Access through a scope stays. Also used by releases. Those that belong to Dev may stop receiving it.",
+  );
+  expect(screen.queryByText(/can sign requests as the service/)).toBeNull();
+});
+
 it("focuses and announces a webhook that was just activated", async () => {
   show(
     <TriggerDetails

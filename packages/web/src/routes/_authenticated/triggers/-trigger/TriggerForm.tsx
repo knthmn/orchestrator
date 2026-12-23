@@ -584,6 +584,7 @@ export function TriggerForm({
             <SigningFields
               id={fieldId("signing")}
               trigger={isTakeOver ? undefined : trigger}
+              edited={trigger}
               value={signing}
               onChange={setSigning}
               error={shown.signing}
