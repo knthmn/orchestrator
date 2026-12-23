@@ -12,6 +12,7 @@ import { sessionTable, userTable } from "@/server/database/auth.schema";
 import {
   externalIdentityTable,
   gmailDeliveredTable,
+  gmailEventTable,
   gmailWatchTable,
   integrationTable,
   oauthAccountTable,
@@ -362,6 +363,45 @@ describe("Gmail inbound", () => {
       expect.stringContaining("/message/m1"),
       expect.stringContaining("/message/m4"),
     ]);
+  });
+
+  it("records what happened to each message without its subject", async () => {
+    const { lead, id, token } = await connected();
+    const passed =
+      "mx.google.com; dmarc=pass (p=NONE) header.from=example.test";
+    gmail.receive(mail("m1", "Ann <ann@example.test>"));
+    await deliver(
+      token,
+      gmail.receive(mail("m2", "kent@example.test", { auth: passed })),
+    );
+    await cradle.integrations.setAllowUnknownSenders(id, false, person.id);
+    gmail.receive(mail("m3", "bob@example.test"));
+    await deliver(
+      token,
+      gmail.receive(mail("m4", "cid@example.test", { auth: passed })),
+    );
+    const rows = await cradle.database
+      .select()
+      .from(gmailEventTable)
+      .where(eq(gmailEventTable.integrationId, id))
+      .orderBy(asc(gmailEventTable.messageId));
+    expect(
+      rows.map((row) => [row.senderAddress, row.outcome, row.reason]),
+    ).toEqual([
+      ["ann@example.test", "delivered", null],
+      ["kent@example.test", "ignored", "own action"],
+      ["bob@example.test", "skipped", "failed sender check"],
+      ["cid@example.test", "skipped", "unknown sender"],
+    ]);
+    expect(rows[0]).toMatchObject({ senderName: "Ann", agentId: lead.id });
+    expect(JSON.stringify(rows)).not.toContain("Subject");
+    await cradle.gmailInbound.renew(new Date(Date.now() + 31 * 86_400_000));
+    expect(
+      await cradle.database
+        .select()
+        .from(gmailEventTable)
+        .where(eq(gmailEventTable.integrationId, id)),
+    ).toEqual([]);
   });
 
   it("wakes the thread owner for an unlisted reply to mail it sent", async () => {

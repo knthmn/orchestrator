@@ -14,6 +14,10 @@ import {
 } from "drizzle-orm/pg-core";
 
 import type { GrantLevel } from "@/definitions/grant.defn";
+import type {
+  IntegrationEventOutcome,
+  IntegrationEventReason,
+} from "@/definitions/integrationEvent.defn";
 import type { OAuthParameter } from "@/definitions/oauth.defn";
 import type { ScopeActor } from "@/definitions/scope.defn";
 import type { StoredConfig } from "@/server/integrations/config";
@@ -275,6 +279,7 @@ export const gmailWatchTable = snakeCase.table("gmail_watch", {
   watchFailed: boolean().notNull().default(false),
   gapFrom: timestamp(),
   gapTo: timestamp(),
+  eventsRecordedSince: timestamp().notNull().defaultNow(),
 });
 
 export const gmailDeliveredTable = snakeCase.table(
@@ -289,5 +294,26 @@ export const gmailDeliveredTable = snakeCase.table(
   (table) => [
     primaryKey({ columns: [table.integrationId, table.messageId] }),
     index("gmail_delivered_time_index").on(table.deliveredAt),
+  ],
+);
+
+export const gmailEventTable = snakeCase.table(
+  "gmail_event",
+  {
+    integrationId: uuid()
+      .notNull()
+      .references(() => integrationTable.id, { onDelete: "cascade" }),
+    messageId: text().notNull(),
+    receivedAt: timestamp().notNull(),
+    senderAddress: text(),
+    senderName: text(),
+    outcome: text().$type<IntegrationEventOutcome>().notNull(),
+    reason: text().$type<IntegrationEventReason>(),
+    error: text(),
+    agentId: uuid(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.integrationId, table.messageId] }),
+    index("gmail_event_time_index").on(table.receivedAt),
   ],
 );
