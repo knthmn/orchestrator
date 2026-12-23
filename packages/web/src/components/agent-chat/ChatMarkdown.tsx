@@ -1,4 +1,11 @@
-import { Children, type ComponentProps } from "react";
+import { cn } from "cn";
+import {
+  Children,
+  type ComponentProps,
+  type ComponentType,
+  type ReactNode,
+  useMemo,
+} from "react";
 import { type Components, defaultRehypePlugins, Streamdown } from "streamdown";
 
 import {
@@ -13,19 +20,35 @@ import { useHighlightedCode } from "@/hooks/use-highlighted-code";
 export function ChatMarkdown({
   text,
   streaming = false,
+  className,
+  fileLink,
 }: {
   text: string;
   streaming?: boolean;
+  className?: string;
+  fileLink?: ComponentType<{ href: string; children: ReactNode }>;
 }) {
+  const components = useMemo<Components>(
+    () =>
+      fileLink === undefined
+        ? markdownComponents
+        : {
+            ...markdownComponents,
+            [FILE_LINK_TAG]: fileLink as ComponentType<Record<string, unknown>>,
+          },
+    [fileLink],
+  );
   return (
     <Streamdown
-      className="flex flex-col gap-3 text-sm leading-relaxed"
-      components={markdownComponents}
+      className={cn("flex flex-col gap-3 text-sm leading-relaxed", className)}
+      components={components}
       isAnimating={streaming}
       mode={streaming ? "streaming" : "static"}
       controls={false}
       linkSafety={linkSafety}
-      rehypePlugins={rehypePlugins}
+      rehypePlugins={
+        fileLink === undefined ? rehypePlugins : fileLinkRehypePlugins
+      }
     >
       {text}
     </Streamdown>
@@ -87,6 +110,68 @@ function MarkdownCode({
 
 const rehypePlugins = Object.entries(defaultRehypePlugins).flatMap(
   ([name, plugin]) => (name === "raw" ? [] : [plugin]),
+);
+
+const FILE_LINK_TAG = "file-link";
+
+type MarkdownNode = {
+  type: string;
+  tagName?: string;
+  value?: string;
+  properties?: Record<string, unknown>;
+  children?: MarkdownNode[];
+};
+
+function markFileLinks(node: MarkdownNode, insideLink = false) {
+  const properties = node.properties ?? {};
+  if (node.tagName === "img" && insideLink) {
+    const alt = properties["alt"];
+    node.type = "text";
+    node.value =
+      typeof alt === "string" && alt !== "" ? alt : String(properties["src"]);
+    delete node.tagName;
+    return;
+  }
+  const isLink = node.tagName === "a";
+  const target =
+    node.tagName === "a"
+      ? properties["href"]
+      : node.tagName === "img"
+        ? properties["src"]
+        : undefined;
+  if (
+    typeof target === "string" &&
+    /^(?:\/skills\/|(?![a-z][a-z\d+.-]*:|[/#?]).)/i.test(target)
+  ) {
+    if (node.tagName === "img") {
+      const alt = properties["alt"];
+      node.children = [
+        {
+          type: "text",
+          value: typeof alt === "string" && alt !== "" ? alt : target,
+        },
+      ];
+    }
+    node.tagName = FILE_LINK_TAG;
+    node.properties = { href: target };
+  }
+  node.children?.forEach((child) => {
+    markFileLinks(child, insideLink || isLink);
+  });
+}
+
+const fileLinkRehypePlugins = Object.entries(defaultRehypePlugins).flatMap(
+  ([name, plugin]) =>
+    name === "raw"
+      ? []
+      : name === "harden"
+        ? [
+            () => (tree: MarkdownNode) => {
+              markFileLinks(tree);
+            },
+            plugin,
+          ]
+        : [plugin],
 );
 
 const linkSafety = { enabled: false };
