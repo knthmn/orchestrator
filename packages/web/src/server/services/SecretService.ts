@@ -609,6 +609,46 @@ export class SecretService {
     return this.setValue(declared.value.id, input.value);
   }
 
+  async releaseDeclared(
+    tx: Transaction,
+    secretId: string,
+    agent: { id: string; name: string },
+    actor: ScopeActor,
+  ): Promise<void> {
+    const [secret] = await tx
+      .select({
+        id: secretTable.id,
+        key: secretTable.key,
+        declaredByAgentId: secretTable.declaredByAgentId,
+      })
+      .from(secretTable)
+      .where(eq(secretTable.id, secretId))
+      .for("update");
+    if (secret?.declaredByAgentId !== agent.id) return;
+    await tx
+      .update(secretTable)
+      .set({ declaredByAgentId: null, updatedAt: new Date() })
+      .where(eq(secretTable.id, secretId));
+    const revoked = await tx
+      .delete(secretGrantTable)
+      .where(
+        and(
+          eq(secretGrantTable.secretId, secretId),
+          eq(secretGrantTable.agentId, agent.id),
+        ),
+      )
+      .returning({ secretId: secretGrantTable.secretId });
+    if (revoked.length === 0) return;
+    await logGrant(tx, {
+      resourceKind: "secret",
+      resourceId: secretId,
+      resourceName: secret.key,
+      recipient: { kind: "agent", ...agent },
+      change: "revoked",
+      actor,
+    });
+  }
+
   async deleteValue(id: string): Promise<Result<SecretDto, SecretError>> {
     const existing = await this.get(id);
     if (existing.isErr()) return existing;

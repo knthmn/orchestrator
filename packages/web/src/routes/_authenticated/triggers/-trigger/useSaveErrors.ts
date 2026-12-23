@@ -64,6 +64,12 @@ export function useSaveErrors() {
         const key = error.data.key;
         return { secrets: t`The shared secret ${key} no longer exists.` };
       }
+      case "SIGNING_KEY_AS_SECRET": {
+        const key = error.data.key;
+        return {
+          secrets: t`${key} is the signing key, which the handler reads as trigger.signingSecret. Remove it from the secrets or choose another signing key.`,
+        };
+      }
       case "SECRET_NAME_CONFLICT": {
         const key = error.data.key;
         return { secrets: t`Two secrets are named ${key}. Remove one.` };

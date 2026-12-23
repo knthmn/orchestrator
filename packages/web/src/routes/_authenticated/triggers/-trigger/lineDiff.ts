@@ -1,5 +1,7 @@
 const COMPARED_CELLS_MAX = 4_000_000;
 
+const LINE_BREAK = /\r\n|[\n\r\u2028\u2029]/;
+
 export interface DiffLine {
   type: "same" | "added" | "removed";
   text: string;
@@ -44,8 +46,8 @@ function compare(before: string[], after: string[]): DiffLine[] {
 }
 
 export function diffLines(before: string, after: string): DiffLine[] {
-  const old = before.trimEnd().split("\n");
-  const next = after.trimEnd().split("\n");
+  const old = before.trimEnd().split(LINE_BREAK);
+  const next = after.trimEnd().split(LINE_BREAK);
   const shortest = Math.min(old.length, next.length);
   let start = 0;
   while (start < shortest && old[start] === next[start]) start++;

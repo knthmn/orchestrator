@@ -20,6 +20,9 @@ export const WEBHOOK_PROPOSALS_PER_AGENT_MAX = 20;
 export const PROPOSAL_NOTE_MAX_LENGTH = 2000;
 export const PROPOSED_SECRET_DESCRIPTION_MAX_LENGTH = 200;
 
+export const HIDDEN_CHARACTER =
+  /(?![\n\t])[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\u2028\u2029]/u;
+
 export const ProposedSecret = z.object({
   name: SecretKey,
   description: z
@@ -77,10 +80,18 @@ export const WebhookProposalDto = z.object({
 });
 export type WebhookProposalDto = z.infer<typeof WebhookProposalDto>;
 
-export const WebhookProposalListDto = z.object({
-  proposals: z.array(WebhookProposalDto),
+export const WebhookToReviewDto = z.object({
+  webhookId: TriggerId,
+  name: z.string(),
+  agentId: AgentId.nullable(),
+  state: z.enum(["proposed", "change", "outdated", "unreviewed"]),
 });
-export type WebhookProposalListDto = z.infer<typeof WebhookProposalListDto>;
+export type WebhookToReviewDto = z.infer<typeof WebhookToReviewDto>;
+
+export const WebhookToReviewListDto = z.object({
+  webhooks: z.array(WebhookToReviewDto),
+});
+export type WebhookToReviewListDto = z.infer<typeof WebhookToReviewListDto>;
 
 export const WebhookReviewRef = z.object({ webhookId: TriggerId });
 export type WebhookReviewRef = z.infer<typeof WebhookReviewRef>;
@@ -128,7 +139,10 @@ export const ProposalTestInput = WebhookProposalConfig.pick({
   name: true,
   targetIds: true,
   allowedHosts: true,
-}).extend({ handler: z.string().max(TRIGGER_HANDLER_MAX_LENGTH) });
+}).extend({
+  handler: z.string().max(TRIGGER_HANDLER_MAX_LENGTH),
+  webhookId: TriggerId.optional(),
+});
 export type ProposalTestInput = z.infer<typeof ProposalTestInput>;
 
 export const WebhookTakeOverInput = WebhookFormFields.omit({

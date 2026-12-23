@@ -14,6 +14,10 @@ export function useSecretProblem() {
         return t`Choose a shared secret.`;
       case "duplicate":
         return t`Two secrets have this name. Rename or remove one.`;
+      case "confirm":
+        return t`Keep or remove each shared secret.`;
+      case "signing":
+        return t`This is the signing key, which the handler reads as trigger.signingSecret. Remove it here or choose another signing key.`;
     }
   };
 }

@@ -8,6 +8,7 @@ import {
   CodeBlockLine,
 } from "@/components/ui/code-block";
 
+import { showHidden } from "./hiddenCharacters";
 import { collapseSame, type DiffLine, diffLines } from "./lineDiff";
 
 const CONTEXT_LINES = 3;
@@ -65,13 +66,14 @@ export function HandlerDiff({
 }
 
 function Line({ line }: { line: DiffLine }) {
+  const text = showHidden(line.text);
   return (
     <CodeBlockLine
       variant={line.type === "same" ? "default" : line.type}
       className="ps-6!"
     >
       {line.type === "same" ? (
-        line.text
+        text
       ) : (
         <>
           <span className="sr-only select-none">
@@ -81,7 +83,7 @@ function Line({ line }: { line: DiffLine }) {
               <Trans>Removed:</Trans>
             )}{" "}
           </span>
-          {line.text === "" ? "\n" : line.text}
+          {text === "" ? "\n" : text}
         </>
       )}
     </CodeBlockLine>

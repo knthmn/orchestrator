@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 
-import { and, asc, desc, eq, or } from "drizzle-orm";
+import { and, asc, desc, eq, isNotNull, isNull, sql } from "drizzle-orm";
 import { err, ok, type Result } from "neverthrow";
 
 import type { ScopeActor } from "@/definitions/scope.defn";
@@ -14,17 +14,24 @@ import {
   type ProposalActivateInput,
   type ProposalApproveInput,
   type ProposalTestInput,
+  HIDDEN_CHARACTER,
   WEBHOOK_PROPOSALS_PER_AGENT_MAX,
   type WebhookProposalConfig,
   type WebhookProposalDto,
   type WebhookTakeOverInput,
+  type WebhookToReviewDto,
 } from "@/definitions/webhookProposal.defn";
 import type { Cradle } from "@/server/cradle";
+import { agentTable } from "@/server/database/agent.schema";
 import type { Transaction } from "@/server/database/database";
+import { triggerTable } from "@/server/database/trigger.schema";
 import { webhookProposalTable } from "@/server/database/webhookProposal.schema";
 import {
   type Decide,
+  handlerSecretNames,
+  privateHandlerNames,
   sameAgents,
+  sharedHandlerKeys,
   type Trigger,
   type TriggerError,
   webhookUrl,
@@ -52,7 +59,7 @@ export type ProposeError =
   | { type: "NOT_TAKEN_OVER" }
   | { type: "NOTHING_CHANGES" }
   | { type: "TOO_MANY_PROPOSALS" }
-  | { type: "PROPOSAL_DECIDED" }
+  | { type: "HIDDEN_CHARACTERS" }
   | TriggerError;
 
 type Person = TriggerCreator & { type: "user" };
@@ -97,30 +104,79 @@ export class WebhookProposalService {
     return row;
   }
 
+  async toReview(): Promise<WebhookToReviewDto[]> {
+    const { database } = this.deps;
+    const [proposals, unreviewed] = await Promise.all([
+      database
+        .select({
+          id: webhookProposalTable.id,
+          kind: webhookProposalTable.kind,
+          webhookId: webhookProposalTable.webhookId,
+          baseVersion: webhookProposalTable.baseVersion,
+          agentId: webhookProposalTable.agentId,
+          name: sql<string>`${webhookProposalTable.config}->>'name'`,
+        })
+        .from(webhookProposalTable)
+        .where(eq(webhookProposalTable.status, "pending"))
+        .orderBy(asc(webhookProposalTable.updatedAt)),
+      database
+        .select({
+          webhookId: triggerTable.id,
+          name: triggerTable.name,
+          agentId: triggerTable.ownerAgentId,
+        })
+        .from(triggerTable)
+        .where(
+          and(
+            eq(triggerTable.kind, "webhook"),
+            isNotNull(triggerTable.ownerAgentId),
+            isNull(triggerTable.integrationId),
+            isNull(triggerTable.deletedAt),
+          ),
+        )
+        .orderBy(asc(triggerTable.name)),
+    ]);
+    return [
+      ...(await Promise.all(
+        proposals.map(async (row) => ({
+          webhookId: row.webhookId ?? row.id,
+          name: row.name,
+          agentId: row.agentId,
+          state:
+            row.kind === "new"
+              ? ("proposed" as const)
+              : (await this.#outdated(database, row))
+                ? ("outdated" as const)
+                : ("change" as const),
+        })),
+      )),
+      ...unreviewed.map((row) => ({ ...row, state: "unreviewed" as const })),
+    ];
+  }
+
   async review(webhookId: string): Promise<{
     proposal: WebhookProposalRow | null;
     approved: WebhookProposalRow | null;
   }> {
-    const rows = await this.deps.database
-      .select()
-      .from(webhookProposalTable)
-      .where(
-        or(
-          eq(webhookProposalTable.id, webhookId),
-          eq(webhookProposalTable.webhookId, webhookId),
-        ),
-      )
-      .orderBy(
-        desc(webhookProposalTable.decidedAt),
-        desc(webhookProposalTable.id),
-      );
-    return {
-      proposal:
-        rows.find((row) => row.status === "pending") ??
-        rows.find((row) => row.id === webhookId) ??
-        null,
-      approved: rows.find((row) => row.status === "approved") ?? null,
-    };
+    const [pending, [own], [approved]] = await Promise.all([
+      this.pendingChange(webhookId),
+      this.deps.database
+        .select()
+        .from(webhookProposalTable)
+        .where(eq(webhookProposalTable.id, webhookId)),
+      this.deps.database
+        .select()
+        .from(webhookProposalTable)
+        .where(
+          and(
+            eq(webhookProposalTable.webhookId, webhookId),
+            eq(webhookProposalTable.status, "approved"),
+          ),
+        )
+        .orderBy(desc(webhookProposalTable.decidedAt))
+        .limit(1),
+    ]);
+    return { proposal: pending ?? own ?? null, approved: approved ?? null };
   }
 
   async toDto(row: WebhookProposalRow): Promise<WebhookProposalDto> {
@@ -152,25 +208,20 @@ export class WebhookProposalService {
       .from(webhookProposalTable)
       .where(eq(webhookProposalTable.id, id));
     if (replayed !== undefined) return ok(replayed);
-    const config = await this.#checked(requested, undefined);
+    const handler = proposedHandler(requested.handler);
+    if (handler.isErr()) return err(handler.error);
+    const config = await this.#checked(
+      { ...requested, handler: handler.value },
+      undefined,
+    );
     if (config.isErr()) return err(config.error);
-    const waiting = await this.pending(agentId);
-    const previous = waiting.find(
-      (row) => row.kind === "new" && row.config.name === config.value.name,
-    );
-    if (previous !== undefined)
-      return this.#replace(previous, config.value, null);
-    if (waiting.length >= WEBHOOK_PROPOSALS_PER_AGENT_MAX)
-      return err({ type: "TOO_MANY_PROPOSALS" });
-    return ok(
-      await this.#insert({
-        id,
-        kind: "new",
-        agentId,
-        config: config.value,
-        status: "pending",
-      }),
-    );
+    return this.#propose(agentId, {
+      id,
+      kind: "new",
+      agentId,
+      config: config.value,
+      status: "pending",
+    });
   }
 
   async proposeChange(
@@ -192,12 +243,17 @@ export class WebhookProposalService {
       return err({ type: "TRIGGER_NOT_FOUND" });
     if (trigger.ownerAgentId !== null) return err({ type: "NOT_TAKEN_OVER" });
     const current = webhookConfig(trigger);
+    const handler =
+      changes.handler === undefined || changes.handler === current.handler
+        ? ok(current.handler)
+        : proposedHandler(changes.handler);
+    if (handler.isErr()) return err(handler.error);
     const config = await this.#checked(
       {
         name: changes.name ?? current.name,
         purpose: changes.purpose ?? current.purpose,
         targetIds: changes.targetIds ?? current.targetIds,
-        handler: changes.handler ?? current.handler,
+        handler: handler.value,
         allowedHosts: changes.allowedHosts ?? current.allowedHosts,
         maxBodyBytes: changes.maxBodyBytes ?? current.maxBodyBytes,
         maxRequestsPerHour:
@@ -210,30 +266,15 @@ export class WebhookProposalService {
     if (config.isErr()) return err(config.error);
     if (sameConfig(current, config.value))
       return err({ type: "NOTHING_CHANGES" });
-    const previous = await this.pendingChange(webhookId);
-    if (previous !== undefined)
-      return previous.agentId === agentId
-        ? this.#replace(previous, config.value, baseVersion)
-        : err({ type: "CHANGE_WAITING" });
-    const waiting = await this.pending(agentId);
-    if (waiting.length >= WEBHOOK_PROPOSALS_PER_AGENT_MAX)
-      return err({ type: "TOO_MANY_PROPOSALS" });
-    const [inserted] = await this.deps.database
-      .insert(webhookProposalTable)
-      .values({
-        id: randomUUID(),
-        kind: "change",
-        webhookId,
-        agentId,
-        config: config.value,
-        baseVersion,
-        status: "pending",
-      })
-      .onConflictDoNothing()
-      .returning();
-    return inserted === undefined
-      ? err({ type: "CHANGE_WAITING" })
-      : ok(inserted);
+    return this.#propose(agentId, {
+      id: randomUUID(),
+      kind: "change",
+      webhookId,
+      agentId,
+      config: config.value,
+      baseVersion,
+      status: "pending",
+    });
   }
 
   async withdraw(agentId: string, name: string): Promise<boolean> {
@@ -247,16 +288,22 @@ export class WebhookProposalService {
     );
     const row = waiting[names.indexOf(name)];
     if (row === undefined) return false;
-    const withdrawn = await this.deps.database
-      .update(webhookProposalTable)
-      .set({ status: "withdrawn", updatedAt: new Date() })
-      .where(
-        and(
-          eq(webhookProposalTable.id, row.id),
-          eq(webhookProposalTable.status, "pending"),
-        ),
-      )
-      .returning({ id: webhookProposalTable.id });
+    const waits = and(
+      eq(webhookProposalTable.id, row.id),
+      eq(webhookProposalTable.status, "pending"),
+    );
+    const now = new Date();
+    const withdrawn =
+      row.kind === "change"
+        ? await this.deps.database
+            .delete(webhookProposalTable)
+            .where(waits)
+            .returning({ id: webhookProposalTable.id })
+        : await this.deps.database
+            .update(webhookProposalTable)
+            .set({ status: "withdrawn", decidedAt: now, updatedAt: now })
+            .where(waits)
+            .returning({ id: webhookProposalTable.id });
     return withdrawn.length > 0;
   }
 
@@ -267,6 +314,20 @@ export class WebhookProposalService {
     const { proposalId, revision, ...fields } = input;
     const found = await this.#find(proposalId, "new");
     if (found.isErr()) return err(found.error);
+    if (found.value.revision !== revision)
+      return err({ type: "PROPOSAL_CHANGED" });
+    const given = [
+      ...fields.secretKeys,
+      ...(fields.privateSecrets?.set.map(({ name }) => name) ?? []),
+    ];
+    const missing = found.value.config.secrets.find(
+      ({ name }) => !given.includes(name),
+    );
+    if (missing !== undefined)
+      return err({
+        type: "SECRET_VALUE_REQUIRED",
+        data: { key: missing.name },
+      });
     const saved = await this.#deciding(() =>
       this.deps.triggers.create(
         { ...fields, kind: "webhook", schedule: null, message: null },
@@ -441,39 +502,75 @@ export class WebhookProposalService {
     }));
   }
 
-  async #insert(
+  async #propose(
+    agentId: string,
     values: typeof webhookProposalTable.$inferInsert,
-  ): Promise<WebhookProposalRow> {
-    const [row] = await this.deps.database
-      .insert(webhookProposalTable)
-      .values(values)
-      .returning();
-    if (row === undefined) throw new Error("The proposal was not stored");
-    return row;
-  }
-
-  async #replace(
-    previous: WebhookProposalRow,
-    config: WebhookProposalConfig,
-    baseVersion: string | null,
   ): Promise<Result<WebhookProposalRow, ProposeError>> {
-    const [row] = await this.deps.database
-      .update(webhookProposalTable)
-      .set({
-        config,
-        baseVersion,
-        revision: previous.revision + 1,
-        updatedAt: new Date(),
-      })
-      .where(
-        and(
-          eq(webhookProposalTable.id, previous.id),
-          eq(webhookProposalTable.revision, previous.revision),
-          eq(webhookProposalTable.status, "pending"),
-        ),
-      )
-      .returning();
-    return row === undefined ? err({ type: "PROPOSAL_DECIDED" }) : ok(row);
+    return this.deps.database.transaction(async (tx) => {
+      await tx
+        .select({ id: agentTable.id })
+        .from(agentTable)
+        .where(eq(agentTable.id, agentId))
+        .for("no key update");
+      const { webhookId } = values;
+      if (webhookId != null) {
+        const [live] = await tx
+          .select({ id: triggerTable.id })
+          .from(triggerTable)
+          .where(
+            and(eq(triggerTable.id, webhookId), isNull(triggerTable.deletedAt)),
+          )
+          .for("no key update");
+        if (live === undefined) return err({ type: "TRIGGER_NOT_FOUND" });
+      }
+      const isPending = eq(webhookProposalTable.status, "pending");
+      const [previous] = await tx
+        .select()
+        .from(webhookProposalTable)
+        .where(
+          and(
+            isPending,
+            webhookId == null
+              ? and(
+                  eq(webhookProposalTable.agentId, agentId),
+                  eq(webhookProposalTable.kind, "new"),
+                  sql`${webhookProposalTable.config}->>'name' = ${values.config.name}`,
+                )
+              : eq(webhookProposalTable.webhookId, webhookId),
+          ),
+        )
+        .for("update");
+      if (previous !== undefined) {
+        if (previous.agentId !== agentId)
+          return err({ type: "CHANGE_WAITING" });
+        const [replaced] = await tx
+          .update(webhookProposalTable)
+          .set({
+            config: values.config,
+            baseVersion: values.baseVersion ?? null,
+            revision: previous.revision + 1,
+            updatedAt: new Date(),
+          })
+          .where(eq(webhookProposalTable.id, previous.id))
+          .returning();
+        if (replaced === undefined)
+          throw new Error("The proposal was not replaced");
+        return ok(replaced);
+      }
+      const waiting = await tx.$count(
+        webhookProposalTable,
+        and(isPending, eq(webhookProposalTable.agentId, agentId)),
+      );
+      if (waiting >= WEBHOOK_PROPOSALS_PER_AGENT_MAX)
+        return err({ type: "TOO_MANY_PROPOSALS" });
+      const [inserted] = await tx
+        .insert(webhookProposalTable)
+        .values(values)
+        .returning();
+      if (inserted === undefined)
+        throw new Error("The proposal was not stored");
+      return ok(inserted);
+    });
   }
 
   async #find(
@@ -548,7 +645,7 @@ export class WebhookProposalService {
 
   async #outdated(
     database: Pick<Transaction, "select">,
-    row: WebhookProposalRow,
+    row: Pick<WebhookProposalRow, "kind" | "webhookId" | "baseVersion">,
   ): Promise<boolean> {
     return (
       row.kind === "change" &&
@@ -592,23 +689,21 @@ export function webhookConfig(trigger: Trigger): WebhookProposalConfig {
     allowedHosts: trigger.allowedHosts,
     maxBodyBytes: trigger.webhook?.maxBodyBytes ?? 0,
     maxRequestsPerHour: trigger.webhook?.maxRequestsPerHour ?? 0,
-    secrets: [...sharedKeys(trigger), ...privateNames(trigger)]
-      .toSorted((a, b) => a.localeCompare(b))
-      .map((name) => ({ name, description: "" })),
+    secrets: handlerSecretNames(trigger).map((name) => ({
+      name,
+      description: "",
+    })),
     signingKey: trigger.webhook?.signingState !== "unsigned",
   };
 }
 
-function sharedKeys(trigger: Trigger): string[] {
-  return trigger.secretKeys.filter(
-    (key) => key !== trigger.webhook?.signingSecretKey,
-  );
-}
-
-function privateNames(trigger: Trigger): string[] {
-  return trigger.privateSecrets.flatMap((secret) =>
-    secret.purpose === "handler" ? [secret.name] : [],
-  );
+function proposedHandler(
+  handler: string,
+): Result<string, { type: "HIDDEN_CHARACTERS" }> {
+  const code = handler.replaceAll("\r\n", "\n");
+  return HIDDEN_CHARACTER.test(code)
+    ? err({ type: "HIDDEN_CHARACTERS" })
+    : ok(code);
 }
 
 function sameConfig(
@@ -639,8 +734,8 @@ function approvedSecrets(
   ProposalError
 > {
   const wanted = new Set(config.secrets.map((secret) => secret.name));
-  const shared = sharedKeys(trigger);
-  const own = privateNames(trigger);
+  const shared = sharedHandlerKeys(trigger);
+  const own = privateHandlerNames(trigger);
   const present = new Set([...shared, ...own]);
   const added = [...wanted].filter((name) => !present.has(name));
   const chosen = added.filter((name) => input.secretKeys.includes(name));

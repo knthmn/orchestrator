@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
+import { showHidden } from "./hiddenCharacters";
 import { collapseSame, diffLines } from "./lineDiff";
 
 const show = (before: string, after: string) =>
@@ -47,4 +48,14 @@ it("collapses unchanged lines away from a change", () => {
       ],
     },
   ]);
+});
+
+it("shows every line break of JavaScript as a line and names hidden characters", () => {
+  expect(diffLines("a", "// a\u2028leak()\rmore()")).toEqual([
+    { type: "removed", text: "a" },
+    { type: "added", text: "// a" },
+    { type: "added", text: "leak()" },
+    { type: "added", text: "more()" },
+  ]);
+  expect(showHidden("a\u202eb\tc")).toBe("a\\u{202e}b\tc");
 });

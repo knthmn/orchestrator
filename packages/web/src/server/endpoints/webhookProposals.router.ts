@@ -5,10 +5,10 @@ import {
   ProposalApproveInput,
   ProposalRejectInput,
   ProposalTestInput,
-  WebhookProposalListDto,
   WebhookReviewDto,
   WebhookReviewRef,
   WebhookTakeOverInput,
+  WebhookToReviewListDto,
 } from "@/definitions/webhookProposal.defn";
 import {
   authenticatedProcedure,
@@ -27,16 +27,10 @@ function person(user: {
 
 export const webhookProposalsRouter = {
   list: authenticatedProcedure
-    .output(WebhookProposalListDto)
-    .handler(async ({ context }) => {
-      const { webhookProposals } = context.cradle;
-      const rows = await webhookProposals.pending();
-      return {
-        proposals: await Promise.all(
-          rows.map((row) => webhookProposals.toDto(row)),
-        ),
-      };
-    }),
+    .output(WebhookToReviewListDto)
+    .handler(async ({ context }) => ({
+      webhooks: await context.cradle.webhookProposals.toReview(),
+    })),
   review: authenticatedProcedure
     .input(WebhookReviewRef)
     .output(WebhookReviewDto)

@@ -63,6 +63,7 @@ export const triggerErrors = {
   TYPE_FIXED: { status: 409 },
   PRIVATE_SECRETS_NOT_ALLOWED: { status: 400 },
   SIGNING_CHOICE_REQUIRED: { status: 400 },
+  SIGNING_KEY_AS_SECRET: { status: 400, data: z.object({ key: z.string() }) },
   PROPOSAL_NOT_FOUND: { status: 404 },
   PROPOSAL_DECIDED: { status: 409 },
   PROPOSAL_CHANGED: { status: 409 },

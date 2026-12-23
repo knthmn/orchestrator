@@ -5,6 +5,7 @@ import { type ReactNode, useState } from "react";
 import { PageHeader } from "@/components/page/Page";
 import { StateIndicator } from "@/components/page/StateIndicator";
 import { RelativeTime } from "@/components/ui/relative-time";
+import type { TriggerDto } from "@/definitions/trigger.defn";
 import type { WebhookProposalDto } from "@/definitions/webhookProposal.defn";
 
 import { AgentLink } from "./AgentLinks";
@@ -44,7 +45,13 @@ export function LatestRevision({
   );
 }
 
-export function ProposalForm({ proposal }: { proposal: WebhookProposalDto }) {
+export function ProposalForm({
+  proposal,
+  onActivated,
+}: {
+  proposal: WebhookProposalDto;
+  onActivated: (webhook: TriggerDto) => void;
+}) {
   const navigate = useNavigate();
   return (
     <>
@@ -67,7 +74,7 @@ export function ProposalForm({ proposal }: { proposal: WebhookProposalDto }) {
           key={proposal.revision}
           kind="webhook"
           proposal={proposal}
-          onSaved={() => undefined}
+          onSaved={onActivated}
           onCancel={() => {
             void navigate({ to: "/settings/integrations" });
           }}

@@ -76,6 +76,7 @@ const { forgetIssuedKey, readIssuedKey } = await import("./issuedKeys");
 const { WebhookProposals } =
   await import("../../settings/-integrations/WebhookProposals");
 
+const onActivated = vi.fn();
 const AGENT = "00000000-0000-4000-8000-000000000002";
 const WEBHOOK = "00000000-0000-4000-8000-000000000010";
 
@@ -199,7 +200,7 @@ describe("New webhook proposal", () => {
 
   it("requires a value for each secret, then activates the reviewed revision", async () => {
     const user = userEvent.setup();
-    show(<ProposalForm proposal={withSecret} />);
+    show(<ProposalForm onActivated={onActivated} proposal={withSecret} />);
     const value = await screen.findByLabelText("Value of STATUS_TOKEN");
     expect(screen.getByText("Posts to the status page")).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Create paused" }));
@@ -235,7 +236,7 @@ describe("New webhook proposal", () => {
 
   it("uses the shared secret of the same name instead", async () => {
     const user = userEvent.setup();
-    show(<ProposalForm proposal={withSecret} />);
+    show(<ProposalForm onActivated={onActivated} proposal={withSecret} />);
     await user.click(
       await screen.findByRole("button", {
         name: "Use the shared secret instead",
@@ -260,7 +261,7 @@ describe("New webhook proposal", () => {
       log: [],
       response: null,
     });
-    show(<ProposalForm proposal={withSecret} />);
+    show(<ProposalForm onActivated={onActivated} proposal={withSecret} />);
     await user.type(
       await screen.findByLabelText("Value of STATUS_TOKEN"),
       "secret-value",
@@ -279,11 +280,14 @@ describe("New webhook proposal", () => {
   });
 
   it("shows a replaced proposal as a new version", async () => {
-    const view = show(<ProposalForm proposal={proposal({})} />);
+    const view = show(
+      <ProposalForm onActivated={onActivated} proposal={proposal({})} />,
+    );
     expect(await screen.findByLabelText("Name")).toHaveValue("deploys");
     expect(screen.queryByText(/replaced this proposal/)).toBeNull();
     view.update(
       <ProposalForm
+        onActivated={onActivated}
         proposal={proposal({ name: "releases" }, { revision: 4 })}
       />,
     );
@@ -293,7 +297,7 @@ describe("New webhook proposal", () => {
 
   it("rejects with a note", async () => {
     const user = userEvent.setup();
-    show(<ProposalForm proposal={proposal({})} />);
+    show(<ProposalForm onActivated={onActivated} proposal={proposal({})} />);
     await user.click(await screen.findByRole("button", { name: "Reject" }));
     await user.type(
       await screen.findByLabelText("Note (optional)"),
@@ -481,6 +485,7 @@ describe("Webhook an agent owns", () => {
         trigger={webhook({
           owner,
           secretKeys: ["STATUS_TOKEN", "HOOK_KEY"],
+          unusableKeys: ["STATUS_TOKEN"],
           webhook: {
             ...(base.webhook as NonNullable<TriggerDto["webhook"]>),
             signing: "shared",
@@ -493,6 +498,15 @@ describe("Webhook an agent owns", () => {
     );
     expect(await screen.findByLabelText("Use a shared secret")).toBeChecked();
     expect(screen.queryByRole("button", { name: "Test" })).toBeNull();
+    expect(
+      screen.getByText("Shared, no longer granted to the agent"),
+    ).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Take over" }));
+    expect(fake.client.webhookProposals.takeOver).not.toHaveBeenCalled();
+    expect(
+      screen.getByText("Keep or remove each shared secret."),
+    ).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Keep STATUS_TOKEN" }));
     await user.click(screen.getByRole("button", { name: "Take over" }));
     await waitFor(() => {
       expect(onSaved).toHaveBeenCalled();
@@ -503,6 +517,20 @@ describe("Webhook an agent owns", () => {
       webhook: { signingSecret: { type: "existing", key: "HOOK_KEY" } },
     });
   });
+});
+
+it("focuses and announces a webhook that was just activated", async () => {
+  show(
+    <TriggerDetails
+      trigger={webhook()}
+      announcement="Activated the webhook."
+    />,
+  );
+  expect(await screen.findByText("Activated the webhook.")).toHaveAttribute(
+    "role",
+    "status",
+  );
+  expect(screen.getByRole("heading", { level: 1 })).toHaveFocus();
 });
 
 it("says who approved the current version", () => {
@@ -521,10 +549,16 @@ it("says who approved the current version", () => {
 
 it("lists pending proposals with links to their webhook pages", async () => {
   fake.client.webhookProposals.list.mockResolvedValue({
-    proposals: [
-      proposal({}),
-      change({ name: "orders" }, { id: "b" }),
-      change({ name: "alerts" }, { id: "c", outdated: true }),
+    webhooks: [
+      {
+        webhookId: proposal({}).id,
+        name: "deploys",
+        agentId: AGENT,
+        state: "proposed",
+      },
+      { webhookId: WEBHOOK, name: "orders", agentId: AGENT, state: "change" },
+      { webhookId: "c", name: "alerts", agentId: AGENT, state: "outdated" },
+      { webhookId: "d", name: "old", agentId: AGENT, state: "unreviewed" },
     ],
   });
   show(<WebhookProposals />);
@@ -541,4 +575,27 @@ it("lists pending proposals with links to their webhook pages", async () => {
   );
   expect(within(changed).getByText("Change to review")).toBeVisible();
   expect(screen.getByText("Outdated change")).toBeVisible();
+  expect(screen.getByText("Not reviewed")).toBeVisible();
+  expect(screen.queryByRole("searchbox")).toBeNull();
+});
+
+it("pages and searches a long list of webhooks to review", async () => {
+  const user = userEvent.setup();
+  fake.client.webhookProposals.list.mockResolvedValue({
+    webhooks: Array.from({ length: 12 }, (_, index) => ({
+      webhookId: `w${String(index)}`,
+      name: `hook-${String(index)}`,
+      agentId: AGENT,
+      state: "proposed",
+    })),
+  });
+  show(<WebhookProposals />);
+  expect(await screen.findAllByRole("link", { name: /hook-/ })).toHaveLength(
+    10,
+  );
+  await user.type(
+    screen.getByRole("searchbox", { name: "Search webhooks to review" }),
+    "hook-11",
+  );
+  expect(screen.getAllByRole("link", { name: /hook-/ })).toHaveLength(1);
 });

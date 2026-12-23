@@ -79,7 +79,9 @@ export function SecretFields({
       label={<Trans>Secrets</Trans>}
       isText={
         secrets[0] !== undefined &&
-        ["private", "shared", "proposed"].includes(secrets[0].type)
+        ["private", "shared", "unconfirmed", "proposed"].includes(
+          secrets[0].type,
+        )
       }
     >
       {secrets.length === 0 ? null : (
@@ -255,6 +257,49 @@ function SecretRow({
         </Button>
       </li>
     );
+  if (secret.type === "unconfirmed") {
+    const { id, name, isUnusable } = secret;
+    const choose = (removed: boolean) => {
+      onChange({ type: "shared", id, name, removed });
+      focusSoon(`${fieldId}-toggle`);
+    };
+    return (
+      <li className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2.5 text-sm">
+        <span className="font-mono text-xs break-all">{name}</span>
+        <span className="text-xs text-muted-foreground">
+          {isUnusable ? (
+            <Trans>Shared, no longer granted to the agent</Trans>
+          ) : (
+            <Trans>Shared</Trans>
+          )}
+        </span>
+        <span className="-my-1.5 ms-auto -me-2.5 flex gap-1">
+          <Button
+            id={fieldId}
+            variant="ghost"
+            size="sm"
+            aria-label={t`Keep ${name}`}
+            aria-describedby={describedBy}
+            onClick={() => {
+              choose(false);
+            }}
+          >
+            <Trans>Keep</Trans>
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            aria-label={t`Remove ${name}`}
+            onClick={() => {
+              choose(true);
+            }}
+          >
+            <Trans>Remove</Trans>
+          </Button>
+        </span>
+      </li>
+    );
+  }
   const name = secret.name;
   const isPrivate = secret.type === "private";
   const isReplacing = secret.type === "private" && secret.value !== null;

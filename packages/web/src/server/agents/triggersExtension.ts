@@ -805,9 +805,9 @@ function proposeFailure(error: ProposeError): ToolExecutionResult {
       return failure(
         `You have ${String(WEBHOOK_PROPOSALS_PER_AGENT_MAX)} proposals waiting. Withdraw one first.`,
       );
-    case "PROPOSAL_DECIDED":
+    case "HIDDEN_CHARACTERS":
       return failure(
-        "Your earlier proposal was just changed or decided. Read the webhook again before you propose.",
+        "The handler contains control characters, invisible characters or unusual line breaks, which a reviewer cannot see. Remove them or write them as escapes such as \\u200d.",
       );
     default:
       return triggerFailure(error);
@@ -868,6 +868,10 @@ function triggerFailure(error: TriggerError): ToolExecutionResult {
       return failure("Only triggers of people hold private secrets.");
     case "SIGNING_CHOICE_REQUIRED":
       return failure("Choose how the webhook is signed.");
+    case "SIGNING_KEY_AS_SECRET":
+      return failure(
+        `${error.data.key} is the signing key of the webhook, so it cannot be a secret of its handler too.`,
+      );
     case "SECRET_NAME_CONFLICT":
       return failure(
         `The trigger has a private and a shared secret named ${error.data.key}.`,

@@ -3,7 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { cn } from "cn";
 import { XIcon } from "lucide-react";
-import { type ReactNode, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import { PageHeader } from "@/components/page/Page";
 import { Section } from "@/components/page/Section";
@@ -39,12 +39,14 @@ export function TriggerDetails({
   change = null,
   approved = null,
   onApproved,
+  announcement,
 }: {
   trigger: TriggerDto;
   issuedKey?: string | undefined;
   change?: WebhookProposalDto | null;
   approved?: WebhookProposalDto | null;
   onApproved?: () => void;
+  announcement?: string | undefined;
 }) {
   const { t } = useLingui();
   const navigate = useNavigate();
@@ -54,6 +56,16 @@ export function TriggerDetails({
   const [failedJumps, setFailedJumps] = useState(0);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const testButtonRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (announcement === undefined) return undefined;
+    const frame = requestAnimationFrame(() => {
+      setNotice(announcement);
+      headingRef.current?.focus();
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+    };
+  }, [announcement]);
   const test = useHandlerTest();
   const name = trigger.name;
   const isWebhook = trigger.webhook !== null;

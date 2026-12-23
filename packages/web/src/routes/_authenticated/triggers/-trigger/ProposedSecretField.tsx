@@ -65,6 +65,8 @@ export function ProposedSecretField({
         )}
         {isShared || hasShared ? (
           <Button
+            id={isShared ? fieldId : undefined}
+            aria-describedby={isShared ? describedBy : undefined}
             variant="ghost"
             size="sm"
             className={isShared ? "-ms-2.5" : "max-sm:-ms-2.5 sm:-me-2.5"}

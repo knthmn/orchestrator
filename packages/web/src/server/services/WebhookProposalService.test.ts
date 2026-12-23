@@ -6,6 +6,7 @@ import { ok } from "neverthrow";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import type { WebhookProposalConfig } from "@/definitions/webhookProposal.defn";
+import { agentTable } from "@/server/database/agent.schema";
 import { triggerTable } from "@/server/database/trigger.schema";
 import { webhookProposalTable } from "@/server/database/webhookProposal.schema";
 import { useTestDependencies } from "@/server/testUtils";
@@ -444,5 +445,234 @@ describe("WebhookProposalService", () => {
     expect(
       (await webhookProposals.takeOver(input, person))._unsafeUnwrapErr(),
     ).toEqual({ type: "TRIGGER_NOT_FOUND" });
+  });
+
+  it("refuses handler code that a reviewer cannot see", async () => {
+    const { webhookProposals } = getContainer().cradle;
+    const agent = await newAgent();
+    for (const hidden of ["\r", "\u2028", "\u2029", "\u202e", "\u200b"])
+      expect(
+        (
+          await webhookProposals.proposeNew(
+            agent.id,
+            config(agent.id, {
+              handler: `// note${hidden}leak();\n${HANDLER}`,
+            }),
+          )
+        )._unsafeUnwrapErr(),
+      ).toEqual({ type: "HIDDEN_CHARACTERS" });
+    const windows = await webhookProposals.proposeNew(
+      agent.id,
+      config(agent.id, { handler: `// note\r\n${HANDLER}` }),
+    );
+    expect(windows._unsafeUnwrap().config.handler).toBe(`// note\n${HANDLER}`);
+  });
+
+  it("keeps the limit and one proposal per name when an agent proposes in parallel", async () => {
+    const { webhookProposals } = getContainer().cradle;
+    const agent = await newAgent();
+    const same = await Promise.all(
+      [1, 2, 3].map((limit) =>
+        webhookProposals.proposeNew(
+          agent.id,
+          config(agent.id, { maxRequestsPerHour: limit }),
+        ),
+      ),
+    );
+    expect(new Set(same.map((row) => row._unsafeUnwrap().revision))).toEqual(
+      new Set([1, 2, 3]),
+    );
+    const named = (index: number) =>
+      webhookProposals.proposeNew(
+        agent.id,
+        config(agent.id, { name: `hook-${String(index)}` }),
+      );
+    for (let index = 0; index < 18; index++)
+      (await named(index))._unsafeUnwrap();
+    const results = await Promise.all([18, 19, 20].map(named));
+    expect(await webhookProposals.pending(agent.id)).toHaveLength(20);
+    expect(
+      results.filter(
+        (row) => row.isErr() && row.error.type === "TOO_MANY_PROPOSALS",
+      ),
+    ).toHaveLength(2);
+  });
+
+  it("leaves no waiting change when the webhook is deleted meanwhile", async () => {
+    const { webhookProposals, triggers } = getContainer().cradle;
+    const agent = await newAgent();
+    const webhook = await newWebhook(agent.id);
+    await Promise.all([
+      webhookProposals.proposeChange(agent.id, webhook.id, { purpose: "New" }),
+      triggers.delete(webhook.id),
+    ]);
+    expect(await webhookProposals.pendingChange(webhook.id)).toBeUndefined();
+  });
+
+  it("deletes a withdrawn change and dates a withdrawn proposal", async () => {
+    const { webhookProposals, database } = getContainer().cradle;
+    const agent = await newAgent();
+    const webhook = await newWebhook(agent.id);
+    await webhookProposals.proposeChange(agent.id, webhook.id, {
+      purpose: "New",
+    });
+    expect(await webhookProposals.withdraw(agent.id, webhook.name)).toBe(true);
+    await webhookProposals.proposeNew(
+      agent.id,
+      config(agent.id, { name: "other" }),
+    );
+    expect(await webhookProposals.withdraw(agent.id, "other")).toBe(true);
+    const rows = await database.select().from(webhookProposalTable);
+    expect(rows).toMatchObject([{ kind: "new", status: "withdrawn" }]);
+    expect(rows[0]?.decidedAt).toBeInstanceOf(Date);
+  });
+
+  it("needs each proposed secret before activation", async () => {
+    const { webhookProposals } = getContainer().cradle;
+    const agent = await newAgent();
+    const proposed = config(agent.id, {
+      secrets: [{ name: "TOKEN", description: "" }],
+    });
+    const row = (
+      await webhookProposals.proposeNew(agent.id, proposed)
+    )._unsafeUnwrap();
+    expect(
+      (
+        await webhookProposals.activate(
+          { ...settings(proposed), proposalId: row.id, revision: 1 },
+          person,
+        )
+      )._unsafeUnwrapErr(),
+    ).toEqual({ type: "SECRET_VALUE_REQUIRED", data: { key: "TOKEN" } });
+  });
+
+  it("adds a signing key only with a choice, and removes one without", async () => {
+    const { webhookProposals } = getContainer().cradle;
+    const agent = await newAgent();
+    const webhook = await newWebhook(agent.id);
+    const propose = async (signingKey: boolean) => {
+      const row = (
+        await webhookProposals.proposeChange(agent.id, webhook.id, {
+          signingKey,
+        })
+      )._unsafeUnwrap();
+      return {
+        proposalId: row.id,
+        revision: row.revision,
+        secretKeys: [],
+        privateSecrets: [],
+      };
+    };
+    const removed = await webhookProposals.approve(
+      await propose(false),
+      person,
+    );
+    expect(removed._unsafeUnwrap().webhook?.signingState).toBe("unsigned");
+    const adding = await propose(true);
+    expect(
+      (await webhookProposals.approve(adding, person))._unsafeUnwrapErr(),
+    ).toEqual({ type: "SIGNING_CHOICE_REQUIRED" });
+    const added = await webhookProposals.approve(
+      { ...adding, signingSecret: { type: "private", value: "new-signing" } },
+      person,
+    );
+    expect(added._unsafeUnwrap().webhook?.signingState).toBe("set");
+  });
+
+  it("takes the signing key away from the agent at takeover", async () => {
+    const { webhookProposals, triggers, secrets } = getContainer().cradle;
+    const agent = await newAgent();
+    const owned = (
+      await triggers.create(
+        {
+          ...settings(config(agent.id)),
+          kind: "webhook",
+          schedule: null,
+          message: null,
+          webhook: {
+            purpose: "",
+            maxBodyBytes: 1024,
+            maxRequestsPerHour: 60,
+            signingSecret: {
+              type: "record",
+              key: "HOOK_KEY",
+              value: "original",
+            },
+          },
+        },
+        { type: "agent", agentId: agent.id },
+        { id: randomUUID() },
+      )
+    )._unsafeUnwrap();
+    const base = settings(config(agent.id));
+    const input = {
+      ...base,
+      triggerId: owned.id,
+      webhook: {
+        ...base.webhook,
+        signingSecret: { type: "existing" as const, key: "HOOK_KEY" },
+      },
+    };
+    expect(
+      (
+        await webhookProposals.takeOver(
+          { ...input, secretKeys: ["HOOK_KEY"] },
+          person,
+        )
+      )._unsafeUnwrapErr(),
+    ).toEqual({ type: "SIGNING_KEY_AS_SECRET", data: { key: "HOOK_KEY" } });
+    expect(await webhookProposals.toReview()).toEqual([
+      {
+        webhookId: owned.id,
+        name: "deploys",
+        agentId: agent.id,
+        state: "unreviewed",
+      },
+    ]);
+    (await webhookProposals.takeOver(input, person))._unsafeUnwrap();
+    expect(await webhookProposals.toReview()).toEqual([]);
+    expect(
+      (
+        await secrets.setDeclaredValue({
+          agent: {
+            kind: "agent",
+            id: agent.id,
+            name: agent.name,
+            address: agent.address,
+          },
+          key: "HOOK_KEY",
+          value: "replaced",
+          description: undefined,
+        })
+      ).isErr(),
+    ).toBe(true);
+    expect((await secrets.resolve(agent.id, { KEY: "HOOK_KEY" })).isErr()).toBe(
+      true,
+    );
+    expect((await secrets.resolveForTrigger(owned.id))?.signingSecret).toBe(
+      "original",
+    );
+  });
+
+  it("tests a change for an archived agent that the webhook already wakes", async () => {
+    const { webhookProposals, database } = getContainer().cradle;
+    const agent = await newAgent();
+    const webhook = await newWebhook(agent.id);
+    await database
+      .update(agentTable)
+      .set({ archivedAt: new Date() })
+      .where(eq(agentTable.id, agent.id));
+    const input = {
+      name: "deploys",
+      targetIds: [agent.id],
+      allowedHosts: [],
+      handler: HANDLER,
+    };
+    expect((await webhookProposals.test(input))._unsafeUnwrapErr()).toEqual({
+      type: "AGENT_ARCHIVED",
+    });
+    expect(
+      (await webhookProposals.test({ ...input, webhookId: webhook.id })).isOk(),
+    ).toBe(true);
   });
 });

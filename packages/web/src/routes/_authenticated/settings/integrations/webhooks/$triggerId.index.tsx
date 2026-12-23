@@ -31,6 +31,7 @@ function WebhookPage() {
 
 function Webhook({ triggerId }: { triggerId: string }) {
   const { t } = useLingui();
+  const [announcement, setAnnouncement] = useState<string>();
   const review = useQuery({
     ...orpc.webhookProposals.review.queryOptions({
       input: { webhookId: triggerId },
@@ -55,11 +56,24 @@ function Webhook({ triggerId }: { triggerId: string }) {
     );
   const { webhookName, proposal } = review.data;
   if (webhookName !== null)
-    return <ActiveWebhook triggerId={triggerId} review={review.data} />;
+    return (
+      <ActiveWebhook
+        triggerId={triggerId}
+        review={review.data}
+        announcement={announcement}
+      />
+    );
   if (proposal?.kind !== "new" || proposal.status === "approved")
     return <NotFound />;
   return proposal.status === "pending" ? (
-    <ProposalForm proposal={proposal} />
+    <ProposalForm
+      proposal={proposal}
+      onActivated={({ paused }) => {
+        setAnnouncement(
+          paused ? t`Created the webhook paused.` : t`Activated the webhook.`,
+        );
+      }}
+    />
   ) : (
     <DecidedProposal proposal={proposal} />
   );
@@ -68,9 +82,11 @@ function Webhook({ triggerId }: { triggerId: string }) {
 function ActiveWebhook({
   triggerId,
   review,
+  announcement,
 }: {
   triggerId: string;
   review: WebhookReviewDto;
+  announcement: string | undefined;
 }) {
   const [issuedKey, setIssuedKey] = useState(() => readIssuedKey(triggerId));
   useEffect(() => {
@@ -82,6 +98,7 @@ function ActiveWebhook({
       {(trigger) => (
         <TriggerDetails
           trigger={trigger}
+          announcement={announcement}
           issuedKey={issuedKey}
           change={
             proposal?.kind === "change" && proposal.status === "pending"

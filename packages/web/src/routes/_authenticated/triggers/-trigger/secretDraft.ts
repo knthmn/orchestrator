@@ -19,6 +19,7 @@ export type SecretDraft =
       value: string | null;
     }
   | { type: "shared"; id: string; name: string; removed: boolean }
+  | { type: "unconfirmed"; id: string; name: string; isUnusable: boolean }
   | { type: "new-private"; id: string; name: string; value: string }
   | { type: "new-shared"; id: string; name: string | null }
   | ProposedSecretDraft;
@@ -32,7 +33,13 @@ export interface ProposedSecretDraft {
   isShared: boolean;
 }
 
-export type SecretProblem = "name" | "value" | "choose" | "duplicate";
+export type SecretProblem =
+  | "name"
+  | "value"
+  | "choose"
+  | "duplicate"
+  | "confirm"
+  | "signing";
 
 export function readSecrets(trigger: TriggerDto | undefined): SecretDraft[] {
   if (trigger === undefined) return [];
@@ -59,6 +66,19 @@ export function readSecrets(trigger: TriggerDto | undefined): SecretDraft[] {
   ];
 }
 
+export function readTakeOverSecrets(trigger: TriggerDto): SecretDraft[] {
+  return readSecrets(trigger).map((secret) =>
+    secret.type === "shared"
+      ? {
+          type: "unconfirmed",
+          id: secret.id,
+          name: secret.name,
+          isUnusable: trigger.unusableKeys.includes(secret.name),
+        }
+      : secret,
+  );
+}
+
 export function readProposedSecrets(
   secrets: ProposedSecret[],
 ): ProposedSecretDraft[] {
@@ -81,19 +101,31 @@ export function isSecretValue(value: string): boolean {
   return length >= SECRET_VALUE_MIN_LENGTH && length <= SECRET_VALUE_MAX_LENGTH;
 }
 
+function isSharedSecret(secret: SecretDraft): boolean {
+  return (
+    secret.type === "shared" ||
+    secret.type === "new-shared" ||
+    (secret.type === "proposed" && secret.isShared)
+  );
+}
+
 export function findSecretProblem(
   secrets: SecretDraft[],
+  signingKey: string | null,
 ): { id: string; problem: SecretProblem } | undefined {
   const names = new Set<string>();
   for (const secret of secrets) {
     if (isRemoved(secret)) continue;
     const { id } = secret;
+    if (secret.type === "unconfirmed") return { id, problem: "confirm" };
     const name = secret.name?.trim() ?? "";
     if (secret.type === "new-shared" && name === "")
       return { id, problem: "choose" };
     if (!SECRET_KEY_PATTERN.test(name)) return { id, problem: "name" };
     if (names.has(name)) return { id, problem: "duplicate" };
     names.add(name);
+    if (isSharedSecret(secret) && name === signingKey)
+      return { id, problem: "signing" };
     if (
       (secret.type === "new-private" ||
         (secret.type === "proposed" && !secret.isShared) ||
@@ -119,11 +151,7 @@ export function writeSecrets(secrets: SecretDraft[]): {
   const setNames = new Set(set.map((secret) => secret.name));
   return {
     secretKeys: secrets.flatMap((secret) =>
-      (secret.type === "shared" && !secret.removed) ||
-      secret.type === "new-shared" ||
-      (secret.type === "proposed" && secret.isShared)
-        ? (secret.name ?? [])
-        : [],
+      isSharedSecret(secret) && !isRemoved(secret) ? (secret.name ?? []) : [],
     ),
     privateSecrets: {
       set,

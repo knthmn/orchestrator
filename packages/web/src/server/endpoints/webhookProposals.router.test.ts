@@ -83,7 +83,7 @@ describe("webhook proposals router", () => {
     const row = await propose();
     const ref = { webhookId: row.id };
     expect(await call(router.list, undefined, context())).toMatchObject({
-      proposals: [{ id: row.id, kind: "new", outdated: false }],
+      webhooks: [{ webhookId: row.id, name: "deploys", state: "proposed" }],
     });
     expect(await call(router.review, ref, context())).toMatchObject({
       webhookName: null,
@@ -105,7 +105,7 @@ describe("webhook proposals router", () => {
       "signing-value",
     );
     expect(await call(router.list, undefined, context())).toEqual({
-      proposals: [],
+      webhooks: [],
     });
   });
 

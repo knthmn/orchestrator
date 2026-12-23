@@ -32,6 +32,7 @@ import { orpc } from "@/lib/orpc";
 import { slugify } from "@/lib/slugify";
 
 import { formatBytes } from "./formatLimits";
+import { hasHidden } from "./hiddenCharacters";
 import { keepIssuedKey } from "./issuedKeys";
 import { Warning } from "./Notice";
 import { ProposalTestPanel } from "./ProposalTestPanel";
@@ -47,6 +48,7 @@ import {
   findSecretProblem,
   readProposedSecrets,
   readSecrets,
+  readTakeOverSecrets,
   unsavedSecrets,
   writeSecrets,
 } from "./secretDraft";
@@ -155,9 +157,11 @@ export function TriggerForm({
     (trigger ?? proposed)?.allowedHosts.join("\n") ?? "",
   );
   const [openedSecrets] = useState(() =>
-    proposed === undefined
-      ? readSecrets(trigger)
-      : readProposedSecrets(proposed.secrets),
+    proposed !== undefined
+      ? readProposedSecrets(proposed.secrets)
+      : isTakeOver && trigger !== undefined
+        ? readTakeOverSecrets(trigger)
+        : readSecrets(trigger),
   );
   const [secrets, setSecrets] = useState(openedSecrets);
   const [purpose, setPurpose] = useState(settings?.purpose ?? "");
@@ -168,6 +172,12 @@ export function TriggerForm({
         ? { mode: "none" as const, value: "", sharedKey: null }
         : readSigning(webhook, addKey),
   );
+  const signingKey =
+    signing.mode === "keep"
+      ? (webhook?.signingSecretKey ?? null)
+      : signing.mode === "shared"
+        ? signing.sharedKey
+        : null;
   const [showLimits, setShowLimits] = useState(false);
   const [maxBodyKb, setMaxBodyKb] = useState(
     String((settings?.maxBodyBytes ?? WEBHOOK_BODY_DEFAULT_BYTES) / KILOBYTE),
@@ -364,7 +374,9 @@ export function TriggerForm({
     if (isHandler && handler.trim() === "")
       next.content = t`Enter the handler code.`;
     if (badHosts !== undefined) next.hosts = badHosts;
-    const badSecret = isHandler ? findSecretProblem(secrets) : undefined;
+    const badSecret = isHandler
+      ? findSecretProblem(secrets, signingKey)
+      : undefined;
     if (badSecret !== undefined)
       next.secrets = secretProblem(badSecret.problem);
     setErrors(next);
@@ -719,6 +731,14 @@ export function TriggerForm({
                   setHandler(event.target.value);
                 }}
               />
+              {hasHidden(handler) ? (
+                <Warning>
+                  <Trans>
+                    This code contains invisible characters or unusual line
+                    breaks, so it can do something other than what it shows.
+                  </Trans>
+                </Warning>
+              ) : null}
               {isWebhook ? (
                 <RowHint>
                   <Trans>
@@ -757,13 +777,7 @@ export function TriggerForm({
               formId={formId}
               secrets={secrets}
               onChange={setSecrets}
-              signingKey={
-                signing.mode === "keep"
-                  ? (webhook?.signingSecretKey ?? null)
-                  : signing.mode === "shared"
-                    ? signing.sharedKey
-                    : null
-              }
+              signingKey={signingKey}
               error={
                 shown.secrets === undefined
                   ? undefined

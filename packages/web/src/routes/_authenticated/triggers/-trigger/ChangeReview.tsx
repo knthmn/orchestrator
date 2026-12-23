@@ -70,6 +70,8 @@ export function ChangeReview({
     value: "",
     sharedKey: null,
   });
+  const usedSigningKey =
+    needsKey && signing.mode === "shared" ? signing.sharedKey : signingKey;
   const [secretError, setSecretError] = useState<{
     id: string;
     text: string;
@@ -115,7 +117,7 @@ export function ChangeReview({
   const fieldId = (secretId: string) => `${id}-${secretId}`;
   const submit = () => {
     if (approve.isPending) return;
-    const badSecret = findSecretProblem(secrets);
+    const badSecret = findSecretProblem(secrets, usedSigningKey);
     const badKey = needsKey ? signingProblem(signing) : undefined;
     setSecretError(
       badSecret === undefined
@@ -269,7 +271,7 @@ export function ChangeReview({
                       fieldId={fieldId(secret.id)}
                       secret={secret}
                       hasShared={
-                        secret.name !== signingKey &&
+                        secret.name !== usedSigningKey &&
                         allSecrets.data?.secrets.some(
                           ({ key }) => key === secret.name,
                         ) === true
@@ -291,7 +293,11 @@ export function ChangeReview({
               })}
             </div>
           )}
-          {testing ? <ProposalTestPanel draft={() => config} /> : null}
+          {testing ? (
+            <ProposalTestPanel
+              draft={() => ({ ...config, webhookId: trigger.id })}
+            />
+          ) : null}
         </>
       )}
       {approve.isError ? (

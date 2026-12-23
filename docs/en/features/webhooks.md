@@ -40,11 +40,12 @@ Create one with **New webhook** under Triggers. Its page is at `/settings/integr
 
 ## Proposals
 
-Agents cannot create or change custom webhooks. They propose, and a person decides on the webhook's page. Settings > Integrations lists what waits under **Webhooks to review**.
+Agents cannot create or change custom webhooks. They propose, and a person decides on the webhook's page. Settings > Integrations lists what waits under **Webhooks to review**, including webhooks that are not reviewed yet.
 
 - **New webhook:** the page is the create form, filled in by the agent. Edit anything, then choose **Activate**, **Create paused** or **Reject**. The webhook has no address until then.
 - **Change:** the page shows old and new values, a line-by-line comparison of the handler, and which existing secrets the new code receives. The current version keeps running until you choose **Approve**.
 - **Secrets:** an agent proposes only names and descriptions. You enter each value, or use the shared secret of the same name. Proposals never contain values.
+- **Hidden characters:** a proposed handler cannot contain control characters, invisible characters or line breaks other than normal ones, because a reviewer could not see them. Some emoji contain such characters; write them as escapes.
 - **Outdated change:** if the settings, secrets or signing choice of the webhook changed after the proposal, it cannot be approved and the agent must propose again. Replacing only a value does not count.
 - **Replaced proposal:** when the agent proposes again, the new version replaces the waiting one. A decision applies only to the version you opened.
 - **Test:** a proposal's test gets an empty JSON request and no secrets, signing key or saved state. Its web requests are real. Create the webhook paused to test it fully.
@@ -52,7 +53,7 @@ Agents cannot create or change custom webhooks. They propose, and a person decid
 - A webhook has at most one waiting change, and an agent at most 20 waiting proposals.
 - An approved webhook belongs to people. Agents cannot pause, resume or delete it, except [administrators](administration.md), who still cannot activate or approve.
 
-**Not reviewed** marks a webhook that an agent created before proposals existed. It keeps running, but its agent can no longer edit it. **Review** opens its settings; **Take over** gives it to people and keeps its address and history.
+**Not reviewed** marks a webhook that an agent created before proposals existed. It keeps running, but its agent can no longer edit it. **Review** opens its settings; choose **Keep** or **Remove** for each shared secret, because the agent may have lost access to it. **Take over** gives the webhook to people and keeps its address and history. If you keep a signing key that the agent declared, the agent can no longer read or change it.
 
 ## Signing secret
 
@@ -62,7 +63,7 @@ Agents cannot create or change custom webhooks. They propose, and a person decid
 - **Missing value:** when a person webhook has a signing choice but no value, for example after its shared secret was deleted, requests get 503. They are not stored, run no handler and wake nobody, so the sender must send them again. Requests stored before that wait until a value is set. Agent webhooks still run.
 - The server only supplies the value. The handler must check the signature; a handler that ignores it accepts every request.
 - A shared signing secret is a normal [secret](secrets.md) bound to the webhook, `webhook-NAME` by default. The binding is exempt from the [secret checks](triggers.md#definition) of each run, so revoking a grant never breaks signature checks. A person webhook's signing secret is granted to no one; an agent webhook's is granted to that agent.
-- The handler reads it as `trigger.signingSecret`.
+- The handler reads it as `trigger.signingSecret`. In a person webhook, the same shared secret cannot also be one of the handler's secrets.
 
 ## Agent tools
 
