@@ -58,6 +58,7 @@ import {
   secretGrantTable,
   secretTable,
   secretTriggerTable,
+  triggerSecretTable,
 } from "./secret.schema";
 import { skillEnablementTable, skillTable } from "./skill.schema";
 import {
@@ -104,6 +105,7 @@ export const schema = {
   secretGrant: secretGrantTable,
   grantEvent: grantEventTable,
   secretTrigger: secretTriggerTable,
+  triggerSecret: triggerSecretTable,
   trigger: triggerTable,
   triggerTarget: triggerTargetTable,
   triggerRun: triggerRunTable,

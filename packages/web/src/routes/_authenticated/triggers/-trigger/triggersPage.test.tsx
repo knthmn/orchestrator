@@ -53,6 +53,7 @@ const trigger = (overrides: Partial<TriggerDto>): TriggerDto => ({
   id: "00000000-0000-4000-8000-000000000010",
   owner: null,
   unusableKeys: [],
+  privateSecrets: [],
   name: "check-ci",
   kind: "schedule",
   schedule: { type: "once", runAt: "2026-12-09T12:30:00.000Z" },

@@ -1,6 +1,18 @@
 import { randomUUID } from "node:crypto";
 
-import { and, desc, eq, gt, inArray, isNull, lt, or, sql } from "drizzle-orm";
+import {
+  and,
+  desc,
+  eq,
+  gt,
+  inArray,
+  isNotNull,
+  isNull,
+  lt,
+  not,
+  or,
+  sql,
+} from "drizzle-orm";
 import { err, ok, type Result } from "neverthrow";
 
 import type {
@@ -9,12 +21,19 @@ import type {
   TriggerRunStatus,
 } from "@/definitions/trigger.defn";
 import type { Cradle } from "@/server/cradle";
-import { triggerRunTable } from "@/server/database/trigger.schema";
+import {
+  triggerRunTable,
+  triggerTable,
+} from "@/server/database/trigger.schema";
 import {
   webhookRequestTable,
   webhookTable,
 } from "@/server/database/webhook.schema";
 import type { Trigger } from "@/server/services/TriggerService";
+import {
+  RunRefused,
+  signingKeyMissing,
+} from "@/server/services/webhookSigning";
 import type { HandlerRequest } from "@/server/triggers/handlerSandbox";
 
 type Deps = Pick<Cradle, "database" | "triggers" | "logger">;
@@ -36,6 +55,7 @@ export type WebhookReceiveInput = {
 export type WebhookReceiveError =
   | { type: "WEBHOOK_NOT_FOUND" }
   | { type: "WEBHOOK_PAUSED" }
+  | { type: "SIGNING_KEY_MISSING" }
   | { type: "BODY_TOO_LARGE" }
   | { type: "RATE_LIMITED"; data: { retryAfterSeconds: number } };
 
@@ -64,6 +84,11 @@ export class WebhookService {
     if (found.isErr()) return err({ type: "WEBHOOK_NOT_FOUND" });
     const trigger = found.value;
     if (trigger.pausedAt !== null) return err({ type: "WEBHOOK_PAUSED" });
+    if (
+      trigger.ownerAgentId === null &&
+      trigger.webhook?.signingState === "missing"
+    )
+      return err({ type: "SIGNING_KEY_MISSING" });
 
     const since = new Date(now.getTime() - WEBHOOK_RATE_WINDOW_MS);
     const recent = await database
@@ -124,11 +149,31 @@ export class WebhookService {
       })
       .where(eq(webhookTable.triggerId, trigger.id));
 
-    const run = await this.#run(
-      trigger,
-      { id, method: input.method, query: input.query, headers, body },
-      now,
-    );
+    let run;
+    try {
+      run = await this.#run(
+        trigger,
+        { id, method: input.method, query: input.query, headers, body },
+        now,
+      );
+    } catch (error) {
+      if (!(error instanceof RunRefused)) throw error;
+      await database.transaction(async (tx) => {
+        await tx
+          .delete(webhookRequestTable)
+          .where(eq(webhookRequestTable.id, id));
+        await tx
+          .update(webhookTable)
+          .set({ requestCount: sql`${webhookTable.requestCount} - 1` })
+          .where(eq(webhookTable.triggerId, trigger.id));
+      });
+      return err({
+        type:
+          error.reason === "SIGNING_KEY_MISSING"
+            ? "SIGNING_KEY_MISSING"
+            : "WEBHOOK_NOT_FOUND",
+      });
+    }
     return ok(run?.status === "failed" ? null : (run?.response ?? null));
   }
 
@@ -181,6 +226,14 @@ export class WebhookService {
     const rows = await this.deps.database
       .select({ request: webhookRequestTable })
       .from(webhookRequestTable)
+      .innerJoin(
+        triggerTable,
+        eq(triggerTable.id, webhookRequestTable.triggerId),
+      )
+      .innerJoin(
+        webhookTable,
+        eq(webhookTable.triggerId, webhookRequestTable.triggerId),
+      )
       .leftJoin(
         triggerRunTable,
         and(
@@ -197,6 +250,10 @@ export class WebhookService {
           or(
             and(
               isNull(triggerRunTable.id),
+              or(
+                isNotNull(triggerTable.ownerAgentId),
+                not(signingKeyMissing(this.deps.database)),
+              ),
               sql`octet_length(${webhookRequestTable.body}) = ${webhookRequestTable.bodySize}`,
             ),
             eq(triggerRunTable.status, "pending"),
@@ -216,6 +273,7 @@ export class WebhookService {
           request.receivedAt,
         );
       } catch (error) {
+        if (error instanceof RunRefused) continue;
         this.deps.logger.error(
           { err: error, requestId: request.id },
           "Could not deliver a stored webhook request",
@@ -240,6 +298,7 @@ export class WebhookService {
           })
         : fire(trigger));
     } catch (error) {
+      if (error instanceof RunRefused) throw error;
       this.deps.logger.error(
         { err: error, requestId: request.id },
         "A webhook run failed",

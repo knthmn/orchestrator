@@ -15,15 +15,27 @@ Run history shows the result, duration and error; the first failed run opens by 
 ## Definition
 
 - A trigger has a unique **name** (lowercase with dashes), one or more **target** agents, a **schedule**, and either a **fixed message** or a **handler**.
+- A person trigger keeps the type it was created with. To switch between a fixed message and a handler, delete the trigger and create a new one; the name can be reused, but history, state and secrets start empty. An agent can switch its own triggers.
 - A schedule is a one-off time or a 5-field cron expression with an IANA time zone.
 - Triggers belong to no scope. There are two kinds:
   - An **agent trigger** is one an agent creates with `create_trigger`. It belongs to that agent, wakes only that agent and moves with it. Only that agent changes it; people can view, pause, resume and delete it.
   - A **person trigger** is one a person creates in the dashboard. It belongs to no one, may wake agents of any scope, and only people change it. Moving a target agent keeps it as a target.
 - Waking an agent gives it no access: its tools still need their own grants.
-- An agent trigger's handler gets the secrets it lists that its agent may use. A person trigger's handler gets the secrets granted to the trigger itself. Only people grant secrets to a trigger, from the trigger form or the secret's Access list; administrators cannot. A trigger grant gives no agent access. A fixed-message trigger reads no secrets: it cannot receive grants, and switching a trigger to a fixed message revokes its grants, which the form warns about before saving.
+- An agent trigger's handler gets the secrets it lists that its agent may use. A person trigger's handler gets the secrets granted to the trigger itself. Only people grant secrets to a trigger, from the trigger form or the secret's Access list; administrators cannot. A trigger grant gives no agent access. A fixed-message trigger reads no secrets and cannot receive grants. When an agent switches its own trigger to a fixed message, the trigger stops listing secrets.
 - Each run checks the secrets again. For an agent trigger, a listed secret the agent can no longer use is left out and named in the run log, for example `deploy-token left out: no longer granted`, and the trigger page marks it. A person trigger reads the secrets granted to it, so a revoked grant simply stops giving the secret.
 - A generated or recorded signing secret is bound to its webhook and exempt from this check. When an agent creates it, it is declared by and granted to that agent only; when a person creates it, it has no grants.
-- Deleting a trigger removes its secret grants and logs them in each secret's history. Integration inbound triggers stay attached to their connection.
+- Deleting a trigger deletes its [private secrets](#private-secrets), removes its secret grants and logs the removed grants in each secret's history. Integration inbound triggers stay attached to their connection.
+
+## Private secrets
+
+A person trigger with a handler can hold private secrets: values that belong to that trigger only. The API supports them; the form does not edit them yet, and saving the form keeps them.
+
+- They do not appear in Settings > Raw secrets, cannot be granted, and no agent tool reaches them. Agent, integration and fixed-message triggers cannot hold them.
+- The handler reads them from `trigger.secrets` by name, like shared secrets. Values follow the [raw secret rules](secrets.md#secrets-and-access) and are never returned after saving.
+- A name is unique within the trigger and cannot match a shared secret granted to it. Saving the trigger or granting the secret fails and names the conflict.
+- Private and shared handler secrets together are limited to 20.
+- Pausing, renaming, rescheduling and finishing keep them. Removing one, or deleting the trigger, deletes the value. A run that already started finishes with the values it loaded.
+- A handler that puts a secret in its returned `state` stores it there. The state is redacted only when shown, and keeps the value after the secret is deleted.
 
 ## Delivery
 
@@ -47,7 +59,7 @@ Run history shows the result, duration and error; the first failed run opens by 
 - An empty `messages` list wakes nobody.
 - A handler returns at most 100 messages.
 - The returned `state` is saved only when the run succeeds.
-- `trigger.secrets` holds the values of the trigger's usable secrets. These values are redacted from its messages, errors and logs.
+- `trigger.secrets` holds the values of the trigger's usable secrets. These values are redacted from its messages, errors, logs and stored webhook responses.
 
 ## Sandbox
 
@@ -68,5 +80,5 @@ Run history shows the result, duration and error; the first failed run opens by 
 
 - Agents manage their own triggers with `create_trigger`, `update_trigger`, `delete_trigger` and `test_trigger`.
 - `list_triggers`, `list_trigger_runs`, `get_trigger_run` and `list_webhook_requests` also show person triggers that target the agent, read-only.
-- `test_trigger` is a dry run that delivers nothing.
+- `test_trigger` is a dry run of a schedule trigger that delivers nothing. Agents cannot test webhooks.
 - Any agent can set the allowed hosts of its own triggers and list secrets it may use, without your approval.

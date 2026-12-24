@@ -1,5 +1,6 @@
 import { msg } from "@lingui/core/macro";
 import { Trans, useLingui } from "@lingui/react/macro";
+import { isDefinedError } from "@orpc/client";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useState } from "react";
@@ -25,6 +26,7 @@ import { RelativeTime } from "@/components/ui/relative-time";
 import type { AgentDto } from "@/definitions/agent.defn";
 import type { ScopeDto } from "@/definitions/scope.defn";
 import type { SecretDto } from "@/definitions/secret.defn";
+import { TRIGGER_SECRETS_MAX } from "@/definitions/trigger.defn";
 import { orpc } from "@/lib/orpc";
 
 import { DeleteSecretDialog } from "../-secrets/DeleteSecretDialog";
@@ -287,6 +289,20 @@ function AddSecretAccess({
       },
     }),
   );
+  const errorText = () => {
+    if (isDefinedError(grant.error)) {
+      if (grant.error.code === "SECRET_NAME_CONFLICT") {
+        const { trigger } = grant.error.data;
+        return t`The trigger ${trigger} already has a private secret named ${key}. No access was added.`;
+      }
+      if (grant.error.code === "TOO_MANY_SECRETS") {
+        const { trigger } = grant.error.data;
+        const max = TRIGGER_SECRETS_MAX;
+        return t`The trigger ${trigger} already has ${max} secrets. No access was added.`;
+      }
+    }
+    return t`Access could not be added. Try again.`;
+  };
   return (
     <AddAccessDialog
       title={t`Add access to ${key}`}
@@ -303,9 +319,7 @@ function AddSecretAccess({
         </Trans>
       }
       isPending={grant.isPending}
-      error={
-        grant.isError ? t`Access could not be added. Try again.` : undefined
-      }
+      error={grant.isError ? errorText() : undefined}
       onClose={onClose}
       onSubmit={(recipients) => {
         grant.mutate({ secretId: target.id, recipients });

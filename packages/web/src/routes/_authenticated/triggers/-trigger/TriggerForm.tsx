@@ -29,6 +29,7 @@ import {
   type SigningSecretChoice,
   TRIGGER_NAME_MAX_LENGTH,
   TRIGGER_NAME_PATTERN,
+  TRIGGER_SECRETS_MAX,
   type TriggerDto,
   TriggerHost,
   type TriggerKind,
@@ -320,6 +321,16 @@ export function TriggerForm({
           serverErrors.other = t`A secret named ${key} already exists. Rename the webhook or choose that secret.`;
           break;
         }
+        case "SECRET_NAME_CONFLICT": {
+          const key = error.data.key;
+          serverErrors.other = t`This trigger already has a private secret named ${key}. Uncheck the shared secret with that name.`;
+          break;
+        }
+        case "TOO_MANY_SECRETS": {
+          const max = TRIGGER_SECRETS_MAX;
+          serverErrors.other = t`A trigger can read at most ${max} secrets, private ones included.`;
+          break;
+        }
         default:
           serverErrors.other = t`The trigger could not be saved. Try again.`;
       }
@@ -501,12 +512,6 @@ export function TriggerForm({
     }
   };
 
-  const droppedKeys =
-    content === "message"
-      ? (trigger?.secretKeys ?? [])
-          .filter((key) => key !== signingKey)
-          .join(", ")
-      : "";
   const failedQuery = [scopes, agents, secrets].find((query) => query.isError);
   if (failedQuery !== undefined) {
     return (
@@ -856,7 +861,7 @@ export function TriggerForm({
       </Section>
       <Section title={t`Delivery`}>
         <div className="space-y-5">
-          {triggerKind === "schedule" ? (
+          {triggerKind === "schedule" && trigger === undefined ? (
             <Field>
               <FieldLabel htmlFor={ids.content}>
                 <Trans>What it sends</Trans>
@@ -872,15 +877,11 @@ export function TriggerForm({
                   { value: "handler", label: t`The messages of a handler` },
                 ]}
                 onValueChange={setContent}
-                aria-describedby={
-                  droppedKeys === "" ? undefined : `${ids.content}-hint`
-                }
+                aria-describedby={`${ids.content}-hint`}
               />
-              {droppedKeys === "" ? null : (
-                <FieldDescription id={`${ids.content}-hint`}>
-                  {t`A fixed message reads no secrets, so saving revokes this trigger's access to ${droppedKeys}.`}
-                </FieldDescription>
-              )}
+              <FieldDescription id={`${ids.content}-hint`}>
+                <Trans>You cannot change this after you create it.</Trans>
+              </FieldDescription>
             </Field>
           ) : null}
 

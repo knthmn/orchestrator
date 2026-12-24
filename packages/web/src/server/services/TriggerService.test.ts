@@ -7,8 +7,10 @@ import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import type { DeskQueuedMessage } from "@/definitions/desk.defn";
 import type { SigningSecretChoice } from "@/definitions/trigger.defn";
 import { agentTable } from "@/server/database/agent.schema";
+import { triggerSecretTable } from "@/server/database/secret.schema";
 import { triggerRunTable } from "@/server/database/trigger.schema";
 import type { DeskMessage, DeskService } from "@/server/services/DeskService";
+import { SecretService } from "@/server/services/SecretService";
 import { TriggerScheduler } from "@/server/services/TriggerScheduler";
 import {
   isDone,
@@ -782,7 +784,7 @@ describe("TriggerService", () => {
       expect(fake.sent.at(-1)?.content).toContain("fixed");
     });
 
-    it("keeps a past one-off schedule on unrelated edits, and switches between message and handler", async () => {
+    it("keeps a past one-off schedule on unrelated edits, and keeps the type of a person trigger", async () => {
       const triggers = service();
       const dev = await newAgent("dev");
       const created = (
@@ -795,22 +797,35 @@ describe("TriggerService", () => {
           { now: at("2026-01-01T00:00:00Z") },
         )
       )._unsafeUnwrap();
-      const handlerTrigger = (
+      expect(
+        (
+          await triggers.update(created.id, {
+            handler: "function handle() { return { messages: [] }; }",
+          })
+        )._unsafeUnwrapErr().type,
+      ).toBe("TYPE_FIXED");
+      const updated = (
         await triggers.update(
           created.id,
-          {
-            schedule: created.schedule,
-            handler: "function handle() { return { messages: [] }; }",
-          },
+          { schedule: created.schedule, message: "again" },
           { now: at("2026-01-02T00:00:00Z") },
         )
       )._unsafeUnwrap();
-      expect(handlerTrigger.message).toBeNull();
-      const messageTrigger = (
-        await triggers.update(created.id, { message: "again" })
+      expect(updated.handler).toBeNull();
+      expect(updated.message).toBe("again");
+
+      const own = (
+        await triggers.create(input({ name: "own" }), {
+          type: "agent",
+          agentId: dev.id,
+        })
       )._unsafeUnwrap();
-      expect(messageTrigger.handler).toBeNull();
-      expect(messageTrigger.message).toBe("again");
+      const switched = (
+        await triggers.update(own.id, {
+          handler: "function handle() { return { messages: [] }; }",
+        })
+      )._unsafeUnwrap();
+      expect(switched.message).toBeNull();
     });
 
     it("keeps the next run when a cron trigger is saved with the same schedule", async () => {
@@ -1246,9 +1261,9 @@ describe("TriggerService", () => {
         ),
       ).toEqual([]);
       const resolved = await secrets.resolveForTrigger(created.id);
-      expect(resolved.secrets).toEqual({ token: "token-secret-value" });
-      expect(resolved.signingSecret).toBeTypeOf("string");
-      expect(resolved.leftOut).toEqual([]);
+      expect(resolved?.secrets).toEqual({ token: "token-secret-value" });
+      expect(resolved?.signingSecret).toBeTypeOf("string");
+      expect(resolved?.leftOut).toEqual([]);
 
       const unsigned = (
         await triggers.update(
@@ -1298,14 +1313,16 @@ describe("TriggerService", () => {
           { now },
         )
       )._unsafeUnwrap();
-      const fixed = (
-        await triggers.update(
-          scheduled.id,
-          { message: "Check CI" },
-          { actor: user },
-        )
-      )._unsafeUnwrap();
-      expect(fixed.secretKeys).toEqual([]);
+      expect(
+        (
+          await triggers.update(
+            scheduled.id,
+            { message: "Check CI" },
+            { actor: user },
+          )
+        )._unsafeUnwrapErr().type,
+      ).toBe("TYPE_FIXED");
+      (await triggers.delete(scheduled.id, kent))._unsafeUnwrap();
       expect(
         (await secrets.get(token.id))
           ._unsafeUnwrap()
@@ -1593,7 +1610,7 @@ describe("TriggerService", () => {
         )._unsafeUnwrapErr().type,
       ).toBe("SECRET_KEY_TAKEN");
       expect(
-        (await secrets.resolveForTrigger(created.id)).signingSecret,
+        (await secrets.resolveForTrigger(created.id))?.signingSecret,
       ).toBeUndefined();
 
       const kept = (
@@ -1606,7 +1623,7 @@ describe("TriggerService", () => {
           },
         })
       )._unsafeUnwrap();
-      expect(kept.webhook?.signingSecretSet).toBe(true);
+      expect(kept.webhook?.signingState).toBe("set");
       const rotated = (
         await triggers.update(created.id, {
           webhook: {
@@ -1619,7 +1636,7 @@ describe("TriggerService", () => {
       )._unsafeUnwrap();
       expect(rotated.webhook?.signingSecretKey).toBe("hook-signing-2");
       const before = (await secrets.resolveForTrigger(created.id))
-        .signingSecret;
+        ?.signingSecret;
       expect(
         (
           await triggers.update(
@@ -1640,7 +1657,7 @@ describe("TriggerService", () => {
         await triggers.update(created.id, { secretKeys: [] })
       )._unsafeUnwrap();
       expect(unchanged.webhook?.signingSecretKey).toBe("hook-signing-2");
-      expect((await secrets.resolveForTrigger(created.id)).signingSecret).toBe(
+      expect((await secrets.resolveForTrigger(created.id))?.signingSecret).toBe(
         before,
       );
       const other = (
@@ -1676,9 +1693,428 @@ describe("TriggerService", () => {
           })
         )._unsafeUnwrapErr().type,
       ).toBe("NAME_TAKEN");
-      expect((await secrets.resolveForTrigger(created.id)).signingSecret).toBe(
+      expect((await secrets.resolveForTrigger(created.id))?.signingSecret).toBe(
         before,
       );
+    });
+  });
+
+  describe("private secrets", () => {
+    const ECHO =
+      "function handle(e, t) { return { messages: [{ text: JSON.stringify(t.secrets) }] }; }";
+    const settings = { purpose: "", maxBodyBytes: 1024, maxRequestsPerHour: 9 };
+    const set = (...names: string[]) => ({
+      set: names.map((name) => ({ name, value: `value-of-${name}` })),
+      remove: [],
+    });
+    const rows = (triggerId: string) =>
+      getContainer()
+        .cradle.database.select()
+        .from(triggerSecretTable)
+        .where(eq(triggerSecretTable.triggerId, triggerId));
+
+    async function sharedSecret(key: string) {
+      const { secrets } = getContainer().cradle;
+      const secret = (
+        await secrets.create({ key, description: "" })
+      )._unsafeUnwrap();
+      await secrets.setValue(secret.id, `shared-${key}-value`);
+      return secret;
+    }
+
+    async function handlerTrigger(overrides: Partial<TriggerInput> = {}) {
+      const triggers = service();
+      const dev = await newAgent("dev");
+      const trigger = (
+        await triggers.create(
+          input({
+            targetIds: [dev.id],
+            message: null,
+            handler: ECHO,
+            ...overrides,
+          }),
+          user,
+        )
+      )._unsafeUnwrap();
+      return { triggers, dev, trigger };
+    }
+
+    it("stores values encrypted, returns names only and gives them to the handler", async () => {
+      const { triggers, trigger } = await handlerTrigger({
+        privateSecrets: set("token"),
+      });
+      const [row] = await rows(trigger.id);
+      expect(row?.value).not.toContain("value-of-token");
+      expect(row?.setBy).toEqual({ kind: "person", id: "u1", name: "Ann" });
+      const dto = toTriggerDto(trigger, (text) => text, "https://app.test");
+      expect(dto.privateSecrets).toEqual([
+        { purpose: "handler", name: "token", setAt: row?.setAt },
+      ]);
+      expect(JSON.stringify(dto)).not.toContain("value-of-token");
+      expect((await getContainer().cradle.secrets.find("token")).isErr()).toBe(
+        true,
+      );
+      const tested = await triggers.dryRun(trigger);
+      expect(tested.messages[0]?.text).toBe('{"token":"[secret token]"}');
+    });
+
+    it("sets and removes named secrets and keeps the rest on every other edit", async () => {
+      const { secrets } = getContainer().cradle;
+      await sharedSecret("shared");
+      const { triggers, trigger } = await handlerTrigger({
+        secretKeys: ["shared"],
+        privateSecrets: set("one", "two"),
+      });
+      await triggers.update(
+        trigger.id,
+        { name: "renamed", handler: ECHO, allowedHosts: ["a.example.com"] },
+        { actor: user },
+      );
+      await triggers.pause(trigger.id);
+      await triggers.resume(trigger.id);
+      expect((await secrets.resolveForTrigger(trigger.id))?.secrets).toEqual({
+        shared: "shared-shared-value",
+        one: "value-of-one",
+        two: "value-of-two",
+      });
+      await triggers.update(
+        trigger.id,
+        {
+          privateSecrets: {
+            set: [{ name: "one", value: "replaced" }],
+            remove: ["two"],
+          },
+        },
+        { actor: user },
+      );
+      expect((await secrets.resolveForTrigger(trigger.id))?.secrets).toEqual({
+        shared: "shared-shared-value",
+        one: "replaced",
+      });
+    });
+
+    it("keeps a grant and the signing binding of the same secret when the grants change", async () => {
+      const { secrets } = getContainer().cradle;
+      const hook = await sharedSecret("hook");
+      await sharedSecret("other");
+      const { triggers, trigger } = await handlerTrigger({
+        kind: "webhook",
+        schedule: null,
+        webhook: {
+          ...settings,
+          signingSecret: { type: "existing", key: "hook" },
+        },
+      });
+      (
+        await secrets.grant(
+          hook.id,
+          [{ kind: "trigger", id: trigger.id }],
+          kent,
+        )
+      )._unsafeUnwrap();
+      (
+        await triggers.update(
+          trigger.id,
+          { webhook: settings, secretKeys: ["other"] },
+          { actor: user },
+        )
+      )._unsafeUnwrap();
+      const resolved = await secrets.resolveForTrigger(trigger.id);
+      expect(resolved?.signingSecret).toBe("shared-hook-value");
+      expect(resolved?.secrets).toEqual({
+        hook: "shared-hook-value",
+        other: "shared-other-value",
+      });
+    });
+
+    it("saves nothing when a name conflicts or there are too many secrets", async () => {
+      const { secrets } = getContainer().cradle;
+      const shared = await sharedSecret("token");
+      const { triggers, trigger } = await handlerTrigger({
+        secretKeys: ["token"],
+      });
+      const conflict = {
+        type: "SECRET_NAME_CONFLICT",
+        data: { key: "token", trigger: "renamed" },
+      };
+      expect(
+        (
+          await triggers.update(
+            trigger.id,
+            { name: "renamed", privateSecrets: set("token", "extra") },
+            { actor: user },
+          )
+        )._unsafeUnwrapErr(),
+      ).toEqual(conflict);
+      expect((await triggers.get(trigger.id))._unsafeUnwrap().name).toBe(
+        "daily",
+      );
+      expect(await rows(trigger.id)).toEqual([]);
+
+      (
+        await triggers.update(
+          trigger.id,
+          { secretKeys: [], privateSecrets: set("token") },
+          { actor: user },
+        )
+      )._unsafeUnwrap();
+      const recipients = [{ kind: "trigger" as const, id: trigger.id }];
+      expect(
+        (await secrets.grant(shared.id, recipients, kent))._unsafeUnwrapErr(),
+      ).toEqual({ ...conflict, data: { key: "token", trigger: "daily" } });
+      expect((await secrets.get(shared.id))._unsafeUnwrap().grants).toEqual([]);
+
+      const names = Array.from({ length: 19 }, (_, n) => `key-${String(n)}`);
+      (
+        await triggers.update(
+          trigger.id,
+          { privateSecrets: set(...names) },
+          { actor: user },
+        )
+      )._unsafeUnwrap();
+      const last = await sharedSecret("last");
+      expect(
+        (await secrets.grant(last.id, recipients, kent))._unsafeUnwrapErr()
+          .type,
+      ).toBe("TOO_MANY_SECRETS");
+    });
+
+    it("refuses them on agent and fixed-message triggers", async () => {
+      const triggers = service();
+      const dev = await newAgent("dev");
+      const agent = { type: "agent", agentId: dev.id } as const;
+      const refused = [
+        await triggers.create(
+          input({ targetIds: [dev.id], privateSecrets: set("token") }),
+          user,
+        ),
+        await triggers.create(
+          input({
+            message: null,
+            handler: ECHO,
+            privateSecrets: set("token"),
+          }),
+          agent,
+        ),
+        await triggers.create(
+          input({
+            kind: "webhook",
+            schedule: null,
+            message: null,
+            handler: ECHO,
+            webhook: { ...settings, signingSecret: { type: "private" } },
+          }),
+          agent,
+        ),
+      ];
+      for (const result of refused) {
+        expect(result._unsafeUnwrapErr().type).toBe(
+          "PRIVATE_SECRETS_NOT_ALLOWED",
+        );
+      }
+      const own = (
+        await triggers.create(input({ message: null, handler: ECHO }), agent)
+      )._unsafeUnwrap();
+      expect(
+        (
+          await triggers.update(own.id, { privateSecrets: set("token") })
+        )._unsafeUnwrapErr().type,
+      ).toBe("PRIVATE_SECRETS_NOT_ALLOWED");
+    });
+
+    it("requires a signing choice and deletes the private key when the choice changes", async () => {
+      const { secrets } = getContainer().cradle;
+      const dev = await newAgent("other");
+      expect(
+        (
+          await service().create(
+            input({
+              kind: "webhook",
+              schedule: null,
+              targetIds: [dev.id],
+              message: null,
+              handler: ECHO,
+              webhook: settings,
+            }),
+            user,
+          )
+        )._unsafeUnwrapErr().type,
+      ).toBe("SIGNING_CHOICE_REQUIRED");
+      const { triggers, trigger } = await handlerTrigger({
+        kind: "webhook",
+        schedule: null,
+        webhook: {
+          ...settings,
+          signingSecret: { type: "private", value: "private-signing" },
+        },
+      });
+      await triggers.update(
+        trigger.id,
+        { webhook: { ...settings, purpose: "Edited" } },
+        { actor: user },
+      );
+      expect((await secrets.resolveForTrigger(trigger.id))?.signingSecret).toBe(
+        "private-signing",
+      );
+      const unsigned = (
+        await triggers.update(
+          trigger.id,
+          { webhook: { ...settings, signingSecret: { type: "none" } } },
+          { actor: user },
+        )
+      )._unsafeUnwrap();
+      expect(unsigned.webhook?.signingState).toBe("unsigned");
+      expect(await rows(trigger.id)).toEqual([]);
+    });
+
+    it("deletes values with the trigger and keeps the shared secret", async () => {
+      const { secrets } = getContainer().cradle;
+      const shared = await sharedSecret("shared");
+      const { triggers, trigger } = await handlerTrigger({
+        secretKeys: ["shared"],
+        privateSecrets: set("token"),
+      });
+      (await triggers.delete(trigger.id, kent))._unsafeUnwrap();
+      expect(await rows(trigger.id)).toEqual([]);
+      const kept = (await secrets.get(shared.id))._unsafeUnwrap();
+      expect(kept.grants).toEqual([]);
+      expect(kept.valueSetAt).not.toBeNull();
+    });
+
+    it("loads private values for redaction after a restart", async () => {
+      await handlerTrigger({ privateSecrets: set("token") });
+      const { database, secretCipher } = getContainer().cradle;
+      const fresh = new SecretService({ database, secretCipher });
+      await fresh.loadRedactions();
+      expect(fresh.redactor.redact("value-of-token")).toBe("[secret token]");
+    });
+
+    it("holds the limit when two secrets are granted at once", async () => {
+      const { secrets } = getContainer().cradle;
+      const names = Array.from({ length: 19 }, (_, n) => `key-${String(n)}`);
+      const { trigger } = await handlerTrigger({
+        privateSecrets: set(...names),
+      });
+      const shared = [await sharedSecret("one"), await sharedSecret("two")];
+      const results = await Promise.all(
+        shared.map((secret) =>
+          secrets.grant(secret.id, [{ kind: "trigger", id: trigger.id }], kent),
+        ),
+      );
+      expect(results.filter((result) => result.isOk())).toHaveLength(1);
+    });
+
+    it("treats a blank handler as a fixed message", async () => {
+      const { triggers, dev, trigger } = await handlerTrigger();
+      expect(
+        (
+          await triggers.create(
+            input({
+              name: "blank",
+              targetIds: [dev.id],
+              handler: " ",
+              privateSecrets: set("token"),
+            }),
+            user,
+          )
+        )._unsafeUnwrapErr().type,
+      ).toBe("PRIVATE_SECRETS_NOT_ALLOWED");
+      expect(
+        (
+          await triggers.update(
+            trigger.id,
+            { message: "hi", handler: "" },
+            { actor: user },
+          )
+        )._unsafeUnwrapErr().type,
+      ).toBe("TYPE_FIXED");
+    });
+
+    it("redacts a multi-line value in shown state", async () => {
+      const { triggers, trigger } = await handlerTrigger({
+        handler:
+          "function handle(e, t) { return { messages: [], state: { [t.secrets.pem]: [t.secrets.pem], n: 1 } }; }",
+        privateSecrets: {
+          set: [{ name: "pem", value: 'line "one"\nline two' }],
+          remove: [],
+        },
+      });
+      expect((await triggers.dryRun(trigger)).newState).toEqual({
+        "[secret pem]": ["[secret pem]"],
+        n: 1,
+      });
+    });
+
+    it("redacts a JSON value that the handler parses into state", async () => {
+      const { triggers, trigger } = await handlerTrigger({
+        handler:
+          "function handle(e, t) { return { messages: [], state: { sa: JSON.parse(t.secrets.sa) } }; }",
+        privateSecrets: {
+          set: [{ name: "sa", value: '{"id":"abcd","key":"wxyz1234"}' }],
+          remove: [],
+        },
+      });
+      const { newState } = await triggers.dryRun(trigger);
+      expect(newState).toBe('{"sa":[secret sa]}');
+    });
+
+    it("shows deeply nested state", async () => {
+      const { trigger } = await handlerTrigger();
+      const state = JSON.parse("[".repeat(3000) + "]".repeat(3000)) as unknown;
+      const dto = toTriggerDto(
+        { ...trigger, state },
+        (text) => text,
+        "https://app.test",
+      );
+      expect(JSON.stringify(dto.state)).toHaveLength(6000);
+    });
+
+    it("grants and revokes the same access at once without a deadlock", async () => {
+      const { secrets } = getContainer().cradle;
+      const { trigger } = await handlerTrigger();
+      const secret = await sharedSecret("one");
+      const recipient = { kind: "trigger" as const, id: trigger.id };
+      for (let round = 0; round < 5; round++) {
+        (await secrets.grant(secret.id, [recipient], kent))._unsafeUnwrap();
+        const [granted] = await Promise.all([
+          secrets.grant(secret.id, [recipient], kent),
+          secrets.revoke(secret.id, recipient, kent),
+        ]);
+        expect(granted.isOk()).toBe(true);
+      }
+    });
+
+    it("keeps the grant of the old signing secret when signing and grants change together", async () => {
+      const { secrets } = getContainer().cradle;
+      const hook = await sharedSecret("hook");
+      await sharedSecret("other");
+      const { triggers, trigger } = await handlerTrigger({
+        kind: "webhook",
+        schedule: null,
+        webhook: {
+          ...settings,
+          signingSecret: { type: "existing", key: "hook" },
+        },
+      });
+      (
+        await secrets.grant(
+          hook.id,
+          [{ kind: "trigger", id: trigger.id }],
+          kent,
+        )
+      )._unsafeUnwrap();
+      const saved = (
+        await triggers.update(
+          trigger.id,
+          {
+            webhook: { ...settings, signingSecret: { type: "none" } },
+            secretKeys: ["other"],
+          },
+          { actor: user },
+        )
+      )._unsafeUnwrap();
+      expect(saved.secretKeys).toEqual(["hook", "other"]);
+      expect(saved.webhook?.signingState).toBe("unsigned");
     });
   });
 });

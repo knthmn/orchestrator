@@ -12,7 +12,7 @@ A webhook is a [trigger](triggers.md) that outside services call over HTTP.
 
 - The address is `ORIGIN/api/webhooks/<token>`, with a random 32-byte token.
 - It works without a session, for `GET`, `HEAD`, `POST`, `PUT`, `PATCH` and `DELETE`.
-- Unknown and deleted addresses return 404. A paused webhook returns 503.
+- Unknown and deleted addresses return 404. A paused webhook, or a person webhook whose [signing secret is missing](#signing-secret), returns 503.
 - If an authenticating proxy protects the app, bypass it on `/api/webhooks/`.
 - Exposing the app on a public address, for example through a tunnel, is part of the deployment.
 
@@ -38,7 +38,11 @@ A webhook is a [trigger](triggers.md) that outside services call over HTTP.
 
 ## Signing secret
 
-- The signing secret is a normal [secret](secrets.md) bound to the webhook, `webhook-NAME` by default. The binding is exempt from the [secret checks](triggers.md#definition) of each run, so revoking a grant never breaks signature checks. A person webhook's signing secret is granted to no one; an agent webhook's is granted to that agent.
+- A person chooses the signing of a new webhook: a shared secret, a private key or none. The form offers shared secrets and none; private keys are set through the API.
+- A private key belongs to the webhook only, like other [private secrets](triggers.md#private-secrets). Changing to a shared secret or none deletes it.
+- **Missing value:** when a person webhook has a signing choice but no value, for example after its shared secret was deleted, requests get 503. They are not stored, run no handler and wake nobody, so the sender must send them again. Requests stored before that wait until a value is set. Agent webhooks still run.
+- The server only supplies the value. The handler must check the signature; a handler that ignores it accepts every request.
+- A shared signing secret is a normal [secret](secrets.md) bound to the webhook, `webhook-NAME` by default. The binding is exempt from the [secret checks](triggers.md#definition) of each run, so revoking a grant never breaks signature checks. A person webhook's signing secret is granted to no one; an agent webhook's is granted to that agent.
 - The server can generate it, an agent can record it, or you enter it in Settings > Raw secrets.
 - Generating, recording or entering a value creates a new secret. It fails if another secret already has the key, unless that secret is already this webhook's signing secret.
 - To use an existing secret instead, choose it by key. For an agent webhook, the secret must be granted to that agent.
@@ -49,4 +53,4 @@ A webhook is a [trigger](triggers.md) that outside services call over HTTP.
 
 - `create_trigger` with `kind: "webhook"` creates a webhook.
 - `list_webhook_requests` and `get_webhook_request` read stored requests of the agent's own webhooks and of person webhooks that target it.
-- `test_trigger` with `request_id` reruns the handler of the agent's own webhook on a stored request.
+- Agents cannot test a webhook, because a test uses its stored secrets. People can, on the trigger page.

@@ -26,10 +26,12 @@ import { CopyAddress } from "./TriggerControls";
 export function WebhookPanel({
   triggerId,
   webhook,
+  ownedByPerson,
   onTest,
 }: {
   triggerId: string;
   webhook: WebhookDto;
+  ownedByPerson: boolean;
   onTest: (requestId: string) => void;
 }) {
   const { t, i18n } = useLingui();
@@ -55,7 +57,9 @@ export function WebhookPanel({
           <CopyAddress url={webhook.url} />
           <Facts>
             <Fact label={<Trans>Signing secret</Trans>}>
-              {key === null ? (
+              {webhook.signing === "private" ? (
+                t`Private to this webhook`
+              ) : key === null ? (
                 t`None`
               ) : (
                 <Link
@@ -84,16 +88,34 @@ export function WebhookPanel({
               )}
             </Fact>
           </Facts>
-          {key !== null && !webhook.signingSecretSet ? (
+          {webhook.signingState === "missing" ? (
             <div className="space-y-1">
               <StateIndicator state="attention">
-                <Trans>Signing secret has no value</Trans>
+                {webhook.signingSecretDeleted ? (
+                  <Trans>Signing secret was deleted</Trans>
+                ) : (
+                  <Trans>Signing secret has no value</Trans>
+                )}
               </StateIndicator>
-              <p className="text-sm">
-                <Link to="/settings/secrets" className="underline">
-                  <Trans>Enter the secret in Settings</Trans>
-                </Link>
-              </p>
+              {ownedByPerson ? (
+                <p className="text-sm">
+                  {webhook.signingSecretDeleted ? (
+                    <Trans>
+                      Requests are refused. Choose a signing secret below and
+                      save.
+                    </Trans>
+                  ) : (
+                    <Trans>Requests are refused until it has one.</Trans>
+                  )}
+                </p>
+              ) : null}
+              {key === null || webhook.signingSecretDeleted ? null : (
+                <p className="text-sm">
+                  <Link to="/settings/secrets" className="underline">
+                    <Trans>Enter the secret in Settings</Trans>
+                  </Link>
+                </p>
+              )}
             </div>
           ) : null}
         </div>

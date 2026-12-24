@@ -386,14 +386,12 @@ describe("trigger tools", () => {
         name: "test_trigger",
         arguments: {
           name: "github",
-          request_id: requestId,
-          handler:
-            "function handle(e) { return { messages: [{ text: e.request.json().ref }] }; }",
+          handler: "function handle() { return { messages: [] }; }",
         },
       },
     ]);
     await ask(cradle, agent.id, "retry");
-    expect(toolResults.at(-1)).toContain('"text": "main"');
+    expect(toolResults.at(-1)).toContain("Agents cannot test webhooks");
   });
 
   it("refuses a signing secret key that belongs to a secret the agent did not declare", async () => {

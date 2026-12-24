@@ -1,5 +1,6 @@
 import type { Cradle } from "@/server/cradle";
 import { scheduleRunKey, type Trigger } from "@/server/services/TriggerService";
+import { RunRefused } from "@/server/services/webhookSigning";
 
 type Deps = Pick<Cradle, "triggers" | "webhooks" | "logger">;
 
@@ -61,6 +62,7 @@ export class TriggerScheduler {
       const finished = new Date(now.getTime() + (Date.now() - started));
       await triggers.advance(trigger, scheduledFor, finished);
     } catch (error) {
+      if (error instanceof RunRefused) return;
       // Logs a trigger ID and the run error; handler errors are redacted before they are stored.
       // bearer:disable javascript_lang_logger_leak
       logger.error(

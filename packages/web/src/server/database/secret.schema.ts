@@ -12,6 +12,7 @@ import {
 } from "drizzle-orm/pg-core";
 
 import type { ScopeActor } from "@/definitions/scope.defn";
+import type { PrivateSecretPurpose } from "@/definitions/trigger.defn";
 
 import { agentTable } from "./agent.schema";
 import { scopeTable } from "./scope.schema";
@@ -80,4 +81,29 @@ export const secretTriggerTable = snakeCase.table(
       .references(() => triggerTable.id, { onDelete: "cascade" }),
   },
   (table) => [primaryKey({ columns: [table.secretId, table.triggerId] })],
+);
+
+export const triggerSecretTable = snakeCase.table(
+  "trigger_secret",
+  {
+    id: uuid().primaryKey(),
+    triggerId: uuid()
+      .notNull()
+      .references(() => triggerTable.id, { onDelete: "cascade" }),
+    purpose: text().$type<PrivateSecretPurpose>().notNull(),
+    name: text().notNull(),
+    value: text().notNull(),
+    setBy: jsonb().$type<ScopeActor>().notNull(),
+    setAt: timestamp().notNull(),
+  },
+  (table) => [
+    uniqueIndex("trigger_secret_name_index").on(
+      table.triggerId,
+      table.purpose,
+      table.name,
+    ),
+    uniqueIndex("trigger_secret_signing_index")
+      .on(table.triggerId)
+      .where(sql`${table.purpose} = 'signing'`),
+  ],
 );
