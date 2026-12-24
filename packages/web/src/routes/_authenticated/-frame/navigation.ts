@@ -5,7 +5,6 @@ import {
   BookOpenIcon,
   CalendarClockIcon,
   ChartNoAxesCombinedIcon,
-  InboxIcon,
   type LucideIcon,
   NetworkIcon,
   SettingsIcon,
@@ -33,12 +32,6 @@ export const mainPages: FramePage[] = [
     activeFor: "/scopes",
     label: msg`Scopes`,
     icon: NetworkIcon,
-  },
-  {
-    to: "/messages",
-    activeFor: "/messages",
-    label: msg`Messages`,
-    icon: InboxIcon,
   },
   {
     to: "/skills",

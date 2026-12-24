@@ -1,6 +1,6 @@
 ---
 title: Agents
-description: "Agents, their desks, repository guidelines, how they reply to people, view levels, the attention status, messages to a busy agent, messages between agents, sender stamps, quotes, archiving and the message log. Read to understand how agents talk to each other and to people."
+description: "Agents, their desks, repository guidelines, how they reply to people, view levels, the attention status, messages to a busy agent, messages between agents, sender stamps, quotes and archiving. Read to understand how agents talk to each other and to people."
 order: 1
 ---
 
@@ -126,6 +126,7 @@ A message to an idle agent starts an answer at once. A message that arrives whil
 - **Answers:** the recipient reads the message after its current step, or at once if it is idle, and answers with `send_message`. Its final answer stays on its own desk.
 - **Failures:** sending to an unknown or archived agent, or to yourself, fails.
 - **Display:** in the recipient's chat, an agent's message is a collapsed bubble on the left. In the sender's chat, each sent message is a short "To …" line.
+- **Agent names:** the dashboard shows “Manager @ Web” or puts Web below Manager. In a picker the scope heading applies to the names below it. Search by either name and check the scope in the selected value. Messages and quotes show the current name and scope, even after a rename, move or archive. Stored message text does not change.
 
 ## Sender stamps
 
@@ -134,14 +135,14 @@ A message to an idle agent starts an answer at once. A message that arrives whil
 - The message text follows between `<<<m42 TAG` and `m42 TAG>>>`. `TAG` is random for each delivery.
 - A line in the text that looks like a stamp or a quote header gets a backslash before its bracket.
 - New messages identify a person by name and sign-in email, or email alone when the name is blank. Linked messages still identify the integration and remain external data. Quotes retain the original sender label.
-- The chat and the message log hide these lines and fences and read the sender from the stamp.
+- The chat hides these lines and fences and reads the sender from the stamp.
 
 ## Quotes
 
 - `send_message` takes `quote` message ids.
 - The recipient sees each quoted message unchanged, in its own fence, after a `[quoted message m17 from …, time]` line. Messages that the quoted message quoted come with it (`quoted in m…`).
 - An agent can quote the messages it sent or received and the messages quoted in those. Other ids fail.
-- The chat and the message log show quotes collapsed under the message.
+- The chat shows quotes collapsed under the message.
 
 ## Archiving
 
@@ -151,12 +152,3 @@ A message to an idle agent starts an answer at once. A message that arrives whil
 - An archived agent can be edited (name, role, instructions, pool) from its page or with `update_agent`. It stays archived, and the changes apply when it is revived.
 - Agents cannot be deleted. Archiving keeps the machine folder; resetting the machine with `/work` frees it.
 - `list_agents` gives each agent's creation time and when its last turn ended, so a managing agent can find agents that are done.
-
-## Message log
-
-Messages (`/messages`) lists each desk message and reply, newest first, with date separators and relative times. Hover a time for the exact timestamp. It has no view level. From and To use separate identity fields. Long messages have a preview of up to four lines with an action to show the whole message.
-
-- **Agent names:** the dashboard shows “Manager @ Web” or puts Web below Manager. In a picker the scope heading applies to the names below it. Search by either name and check the scope in the selected value. Messages and quotes show the current name and scope, even after a rename, move or archive. Stored message text does not change.
-- **Filters:** multiple agents grouped by scope, multiple scopes, sender kinds (people, agents, triggers or integrations), date range and text search. The agent filter matches messages to and from the selected agents. Filters live in the URL and survive refresh and shared links.
-- **Older messages:** load as you scroll. The Load older messages button also works with a keyboard.
-- **Reading:** agent names link to their desks. Long messages expand in place; quotes and attachments keep their controls. Empty-answer placeholders stay hidden.

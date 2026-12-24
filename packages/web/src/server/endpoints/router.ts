@@ -5,7 +5,6 @@ import { agentSessionsRouter } from "@/server/endpoints/agentSessions.router";
 import { attachmentsRouter } from "@/server/endpoints/attachments.router";
 import { desksRouter } from "@/server/endpoints/desks.router";
 import { integrationsRouter } from "@/server/endpoints/integrations.router";
-import { messagesRouter } from "@/server/endpoints/messages.router";
 import { modelConnectionsRouter } from "@/server/endpoints/modelConnections.router";
 import { modelPoolsRouter } from "@/server/endpoints/modelPools.router";
 import { monitoringRouter } from "@/server/endpoints/monitoring.router";
@@ -37,7 +36,6 @@ export const appRouter = {
   attachments: attachmentsRouter,
   scopes: scopesRouter,
   agents: agentsRouter,
-  messages: messagesRouter,
   monitoring: monitoringRouter,
   skills: skillsRouter,
   secrets: secretsRouter,
