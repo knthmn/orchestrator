@@ -8,10 +8,11 @@ import * as z from "zod";
 
 import { StateIndicator } from "@/components/page/StateIndicator";
 import { buttonVariants } from "@/components/ui/button";
+import { authClient } from "@/lib/authClient";
 import { getI18n } from "@/lib/lingui";
 import { orpc } from "@/lib/orpc";
 
-import { setIdentityLinkResult } from "../settings/-integrations/identityLinkResult";
+import { setIdentityLinkResult } from "../settings/-people/identityLinkResult";
 
 export const Route = createFileRoute("/_authenticated/oauth/callback")({
   component: OAuthCallbackPage,
@@ -28,11 +29,16 @@ function OAuthCallbackPage() {
   const [search] = useState(initial);
   const navigate = Route.useNavigate();
   const started = useRef(false);
+  const session = authClient.useSession();
+  const personId = session.data?.user.id;
   const toPeople = () =>
-    navigate({
-      to: "/settings/people",
-      replace: true,
-    });
+    personId === undefined
+      ? navigate({ to: "/settings/people", replace: true })
+      : navigate({
+          to: "/settings/people/$personId",
+          params: { personId },
+          replace: true,
+        });
   const complete = useMutation({
     ...orpc.oauth.completeLink.mutationOptions({
       onSuccess: async (result) => {

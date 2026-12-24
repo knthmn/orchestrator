@@ -174,25 +174,14 @@ export const IntegrationUnknownSendersInput = z.object({
   allow: z.boolean(),
 });
 
-export const RecentIntegrationAccountsInput = z.object({
-  integrationId: z.uuid(),
-});
-export const RecentIntegrationAccountDto = z.object({
+export const SuggestedAccountsInput = z.object({ kind: z.string() });
+export const SuggestedAccountDto = z.object({
   id: Field,
   label: Field,
   handle: Field.nullable(),
+  lastEventAt: z.date(),
 });
-export type RecentIntegrationAccountDto = z.infer<
-  typeof RecentIntegrationAccountDto
->;
-export const RecentIntegrationAccountsDto = z.object({
-  accounts: z.array(RecentIntegrationAccountDto),
-  windowDays: z.number(),
-  messageLimit: z.number(),
-});
-export type RecentIntegrationAccountsDto = z.infer<
-  typeof RecentIntegrationAccountsDto
->;
+export type SuggestedAccountDto = z.infer<typeof SuggestedAccountDto>;
 
 export const ExternalIdentityRef = z.object({
   kind: z.string(),
@@ -202,7 +191,11 @@ export type ExternalIdentityRef = z.infer<typeof ExternalIdentityRef>;
 
 export const ExternalIdentityInput = ExternalIdentityRef.extend({
   handle: Field.exactOptional(),
-});
+}).refine(
+  ({ externalUserId }) =>
+    externalUserId.toLowerCase().length <= INTEGRATION_FIELD_MAX_LENGTH,
+  { path: ["externalUserId"] },
+);
 export type ExternalIdentityInput = z.infer<typeof ExternalIdentityInput>;
 
 export const ExternalIdentitySource = z.enum(["manual", "email", "signin"]);
@@ -217,6 +210,19 @@ export const ExternalIdentityDto = z.object({
   user: z.object({ id: z.string(), name: z.string(), email: z.string() }),
 });
 export type ExternalIdentityDto = z.infer<typeof ExternalIdentityDto>;
+
+export const LinkedAccountDto = ExternalIdentityDto.omit({ user: true }).extend(
+  { linkedAt: z.date() },
+);
+export type LinkedAccountDto = z.infer<typeof LinkedAccountDto>;
+
+export const PersonDto = z.object({
+  id: z.string(),
+  name: z.string(),
+  email: z.string(),
+  accounts: z.array(LinkedAccountDto),
+});
+export type PersonDto = z.infer<typeof PersonDto>;
 
 export const IntegrationKindDto = z.object({
   kind: z.string(),

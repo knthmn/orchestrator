@@ -29,6 +29,7 @@ import type { ModelQuotaService } from "@/server/services/ModelQuotaService";
 import type { MonitoringService } from "@/server/services/MonitoringService";
 import type { OAuthService } from "@/server/services/OAuthService";
 import type { OrganizationService } from "@/server/services/OrganizationService";
+import type { PeopleService } from "@/server/services/PeopleService";
 import type { ReminderService } from "@/server/services/ReminderService";
 import type { ScopeService } from "@/server/services/ScopeService";
 import type { SecretService } from "@/server/services/SecretService";
@@ -86,4 +87,5 @@ export type Cradle = {
   oauth: OAuthService;
   gmailInbound: GmailInboundService;
   integrationEvents: IntegrationEventService;
+  people: PeopleService;
 };

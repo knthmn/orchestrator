@@ -31,6 +31,7 @@ import { ModelQuotaService } from "@/server/services/ModelQuotaService";
 import { MonitoringService } from "@/server/services/MonitoringService";
 import { OAuthService } from "@/server/services/OAuthService";
 import { OrganizationService } from "@/server/services/OrganizationService";
+import { PeopleService } from "@/server/services/PeopleService";
 import { ReminderService } from "@/server/services/ReminderService";
 import { ScopeService } from "@/server/services/ScopeService";
 import { SecretService } from "@/server/services/SecretService";
@@ -81,4 +82,5 @@ export const serviceRegistrations: NameAndRegistrationPair<Cradle> = {
   oauth: asClass(OAuthService).singleton(),
   gmailInbound: asClass(GmailInboundService).singleton(),
   integrationEvents: asClass(IntegrationEventService).singleton(),
+  people: asClass(PeopleService).singleton(),
 };
