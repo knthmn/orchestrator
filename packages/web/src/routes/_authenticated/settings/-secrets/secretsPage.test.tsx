@@ -85,7 +85,7 @@ it("keeps cached rows and search focus when refresh fails", async () => {
   const queryClient = show();
   const user = userEvent.setup();
   expect(await screen.findByText("repo-read")).toBeVisible();
-  const search = screen.getByRole("searchbox", { name: "Search raw secrets" });
+  const search = screen.getByRole("searchbox", { name: "Search secrets" });
   await user.click(search);
   fake.client.secrets.list.mockRejectedValue(new Error("offline"));
   await act(async () => {
@@ -139,7 +139,7 @@ it("clears a filtered no-results view without changing stored secrets", async ()
   await user.click(screen.getByRole("button", { name: "Clear filters" }));
   expect(fake.navigate).toHaveBeenCalledWith({ search: {} });
   expect(
-    screen.getByRole("searchbox", { name: "Search raw secrets" }),
+    screen.getByRole("searchbox", { name: "Search secrets" }),
   ).toHaveFocus();
 });
 

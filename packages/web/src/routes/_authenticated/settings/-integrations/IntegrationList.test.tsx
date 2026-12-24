@@ -226,7 +226,6 @@ describe("IntegrationList", () => {
           },
         ]}
         scopes={scopes}
-        identities={[]}
         onPage={vi.fn()}
         onSort={vi.fn()}
       />,
@@ -262,12 +261,11 @@ describe("IntegrationList", () => {
           },
         ]}
         scopes={scopes}
-        identities={[]}
         onPage={vi.fn()}
         onSort={vi.fn()}
       />,
     );
-    const table = within(screen.getByRole("table", { name: "Integrations" }));
+    const table = within(screen.getByRole("table", { name: "Connections" }));
     const row = (name: RegExp) =>
       table.getByRole("link", { name }).closest("tr") as HTMLElement;
     expect(within(row(/Fake connection/)).getByText("None")).toBeVisible();
@@ -296,7 +294,6 @@ describe("IntegrationList", () => {
         ]}
         agentIds={new Set(["a2"])}
         scopes={scopes}
-        identities={[]}
         onPage={vi.fn()}
         onSort={vi.fn()}
       />,
@@ -324,14 +321,13 @@ describe("IntegrationList", () => {
       <IntegrationList
         integrations={[ignored, needs, integration]}
         scopes={scopes}
-        identities={[]}
         sort={{ key: "state", direction: "asc" }}
         onPage={vi.fn()}
         onSort={vi.fn()}
       />,
     );
     const rows = within(
-      screen.getByRole("table", { name: "Integrations" }),
+      screen.getByRole("table", { name: "Connections" }),
     ).getAllByRole("row");
     expect(
       rows
@@ -364,7 +360,6 @@ describe("IntegrationList", () => {
       <IntegrationList
         integrations={items}
         scopes={scopes}
-        identities={[]}
         query={query}
         page={page}
         onPage={vi.fn()}
@@ -372,7 +367,7 @@ describe("IntegrationList", () => {
       />
     );
     const view = renderWithProviders(list("personal access", 2));
-    const table = within(screen.getByRole("table", { name: "Integrations" }));
+    const table = within(screen.getByRole("table", { name: "Connections" }));
     expect(table.getByRole("link", { name: /Connection 22/ })).toHaveAttribute(
       "href",
       "/settings/integrations/connection-21",
@@ -751,12 +746,11 @@ describe("IntegrationList", () => {
       <IntegrationList
         integrations={[]}
         scopes={scopes}
-        identities={[]}
         onPage={vi.fn()}
         onSort={vi.fn()}
       />,
     );
-    expect(screen.getByText(/No integrations yet\./)).toBeInTheDocument();
+    expect(screen.getByText(/No connections yet\./)).toBeInTheDocument();
   });
 
   it("toggles unknown senders and manages people per kind", async () => {
@@ -781,7 +775,9 @@ describe("IntegrationList", () => {
     renderWithProviders(
       <>
         <IntegrationDetail integration={integration} onAction={vi.fn()} />
-        <PeopleList integrations={[integration]} identities={[alex]} />
+        <section aria-label="People">
+          <PeopleList integrations={[integration]} identities={[alex]} />
+        </section>
       </>,
     );
 

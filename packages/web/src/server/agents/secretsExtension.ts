@@ -87,7 +87,7 @@ export function createSecretsExtensions(
   const listOwn = defineTool({
     name: "list_secrets",
     description:
-      "List the raw secrets you can use: key, description, whether the user has entered a value, and whether the grant names you or your scope. Never returns values.",
+      "List the secrets you can use: key, description, whether the user has entered a value, and whether the grant names you or your scope. Never returns values.",
     parameters: Type.Object({}),
     replay: "safe",
     execute: async (_args, api, context) => {
@@ -105,7 +105,7 @@ export function createSecretsExtensions(
   const listAll = defineTool({
     name: "list_all_grants",
     description:
-      "List every integration connection and raw secret with its grants: each scope or agent it is granted to, the connection level, by whom and when. Never returns secret values or credentials.",
+      "List every integration connection and secret with its grants: each scope or agent it is granted to, the connection level, by whom and when. Never returns secret values or credentials.",
     parameters: Type.Object({}),
     replay: "safe",
     execute: async (_args, api, context) => {
@@ -119,9 +119,9 @@ export function createSecretsExtensions(
         [
           "Connections:",
           await describeAllConnections(deps),
-          "Raw secrets:",
+          "Secrets:",
           all.length === 0
-            ? "No raw secrets exist yet."
+            ? "No secrets exist yet."
             : all.map((secret) => describe(secret, tokens)).join("\n\n"),
         ].join("\n\n"),
       );
@@ -136,7 +136,7 @@ export function createSecretsExtensions(
     if (agent === undefined) return notDesk;
     if (!administers(agent))
       return failure(
-        "Only administrators and people grant secrets. Ask the user to grant it in Settings > Raw secrets.",
+        "Only administrators and people grant secrets. Ask the user to grant it in Settings > Secrets.",
       );
     return agent;
   };
@@ -166,7 +166,7 @@ export function createSecretsExtensions(
   const declare = defineTool({
     name: "declare_secret",
     description:
-      "Declare a new raw secret, or change the description of one you declared. It is granted to you only; the user enters the value in Settings > Raw secrets, or you set it with set_secret_value. Never returns values.",
+      "Declare a new secret, or change the description of one you declared. It is granted to you only; the user enters the value in Settings > Secrets, or you set it with set_secret_value. Never returns values.",
     parameters: Type.Object({
       key: keyParameter,
       description: Type.Optional(
@@ -189,7 +189,7 @@ export function createSecretsExtensions(
       if (declared.isErr()) return secretFailure(declared.error);
       const secret = declared.value;
       return text(
-        `${secret.valueSetAt === null ? `Declared ${secret.key}. Ask the user to enter its value in Settings > Raw secrets, or set it with set_secret_value.` : `Updated ${secret.key}.`}\n\n${describe(secret, await agentTokens(deps))}`,
+        `${secret.valueSetAt === null ? `Declared ${secret.key}. Ask the user to enter its value in Settings > Secrets, or set it with set_secret_value.` : `Updated ${secret.key}.`}\n\n${describe(secret, await agentTokens(deps))}`,
       );
     },
   });
@@ -199,8 +199,8 @@ export function createSecretsExtensions(
       name,
       description:
         name === "grant_secret"
-          ? "Grant a raw secret to an agent or a whole scope, so their commands can use it. A scope grant covers agents that join later. Grant only on a person's request."
-          : "Revoke a raw secret from an agent or a scope. Their next command can no longer use it; it cannot recall copies.",
+          ? "Grant a secret to an agent or a whole scope, so their commands can use it. A scope grant covers agents that join later. Grant only on a person's request."
+          : "Revoke a secret from an agent or a scope. Their next command can no longer use it; it cannot recall copies.",
       parameters: Type.Object({
         key: keyParameter,
         agent: Type.Optional(
@@ -234,12 +234,12 @@ export function createSecretsExtensions(
 
   const usage = section("secrets", () =>
     [
-      "Raw secrets are values that the user enters in Settings > Raw secrets. The secret tools do not reveal their values.",
+      "Secrets are values that the user enters in Settings > Secrets. The secret tools do not reveal their values.",
       'To give a bash command secrets, map environment variable names to secret keys in its secrets parameter, for example {"REGISTRY_TOKEN": "registry-publish"}. Only that command gets the values.',
-      "Use list_secrets to see the raw secrets you can use: those granted to you or to your scope. Connection credentials are separate: use native integration tools or the authorized command tool for that connection.",
+      "Use list_secrets to see the secrets you can use: those granted to you or to your scope. Connection credentials are separate: use native integration tools or the authorized command tool for that connection.",
       "A person or an administrator grants secrets. A secret you declare with declare_secret is granted to you only.",
       "Never print, echo or write values to files that you later read. Output that contains a value shows [secret KEY] instead.",
-      "When a secret has no value, ask the user to enter it in Settings > Raw secrets and to tell you when it is done. Never ask for a value in chat.",
+      "When a secret has no value, ask the user to enter it in Settings > Secrets and to tell you when it is done. Never ask for a value in chat.",
       "When a service gives you a token or signing secret, store it with set_secret_value instead of keeping it in the conversation.",
     ].join("\n"),
   );
@@ -247,7 +247,7 @@ export function createSecretsExtensions(
   const manageUsage = section(
     "secrets-administer",
     () =>
-      "As an administrator, you can see every connection and raw secret and its grants with list_all_grants, and grant or revoke them for agents or whole scopes with grant_secret and revoke_secret. Grant only when a person asks, and only to the agents or scopes that need the secret.",
+      "As an administrator, you can see every connection and secret and its grants with list_all_grants, and grant or revoke them for agents or whole scopes with grant_secret and revoke_secret. Grant only when a person asks, and only to the agents or scopes that need the secret.",
   );
 
   const bashWrap = (tool: ToolRegistration): ToolRegistration => {
@@ -301,7 +301,7 @@ export function createSecretsExtensions(
   const setValue = defineTool({
     name: "set_secret_value",
     description:
-      "Set the value of a raw secret you declared, and declare it, granted to you only, if no secret has that key. Use it to store a token or signing secret that a service gave you. The value is never shown again.",
+      "Set the value of a secret you declared, and declare it, granted to you only, if no secret has that key. Use it to store a token or signing secret that a service gave you. The value is never shown again.",
     parameters: Type.Object({
       key: keyParameter,
       value: Type.String({
@@ -450,7 +450,7 @@ function resolveText(error: SecretResolveError): string {
     case "NOT_GRANTED":
       return `The secret ${error.data.key} is not granted to you or your scope. Ask the user to grant it.`;
     case "NO_VALUE":
-      return `The secret ${error.data.key} has no value yet. Ask the user to enter it in Settings > Raw secrets and to tell you when it is done.`;
+      return `The secret ${error.data.key} has no value yet. Ask the user to enter it in Settings > Secrets and to tell you when it is done.`;
   }
 }
 

@@ -52,7 +52,7 @@ type ModelSearch = z.infer<typeof modelSearch>;
 export const Route = createFileRoute("/_authenticated/settings/models")({
   validateSearch: modelSearch,
   component: ModelSettingsRoute,
-  staticData: { crumbs: staticCrumb(msg`Model providers`) },
+  staticData: { crumbs: staticCrumb(msg`Models`) },
 });
 
 const QUOTA_REFRESH_MS = 60_000;
@@ -117,7 +117,7 @@ export function ModelSettingsPage({
     <div className="@container space-y-6">
       <PageHeader
         className="[&_h1]:max-sm:text-heading [&>div]:max-w-full @min-[21rem]:@max-[26rem]:[&>div:first-child]:basis-auto"
-        title={<Trans>Model providers</Trans>}
+        title={<Trans>Models</Trans>}
         actions={
           showPools ? (
             <Button
@@ -146,7 +146,7 @@ export function ModelSettingsPage({
       >
         <div className="flex flex-wrap items-center justify-between gap-x-2 border-b">
           <TabsList
-            aria-label={t`Model providers`}
+            aria-label={t`Models`}
             className="min-w-0 flex-wrap gap-2 border-0 sm:gap-3"
           >
             <TabsTab value="connections">

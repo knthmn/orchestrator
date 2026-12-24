@@ -10,7 +10,7 @@ An account connection lets agents act as one account at an OAuth 2.0 provider. I
 
 ## OAuth apps
 
-Settings > OAuth apps (`/settings/oauth-apps`) holds the apps registered at providers. Any signed-in person can add, edit or delete one. **New OAuth app** offers **Google** (see [Google](#google)), **GitHub** and **GitLab** (see [Sign-in apps](#sign-in-apps)) and **Custom OAuth provider**. The kind is fixed when the app is created.
+Settings > Integrations > OAuth apps (`/settings/integrations/oauth-apps`) holds the apps registered at providers. Any signed-in person can add, edit or delete one. **New OAuth app** offers **Google** (see [Google](#google)), **GitHub** and **GitLab** (see [Sign-in apps](#sign-in-apps)) and **Custom OAuth provider**. The kind is fixed when the app is created.
 
 For a custom provider:
 
@@ -57,7 +57,7 @@ Editing permissions, the name or the secret keeps connections. A new client ID s
 
 ## Sign-in apps
 
-A GitHub or GitLab app lets people link their GitHub or GitLab account under Settings > Integrations > People by signing in. It holds no account connections and gives agents no access.
+A GitHub or GitLab app lets people link their GitHub or GitLab account under Settings > People by signing in. It holds no account connections and gives agents no access.
 
 1. Register an OAuth client with the **Redirect URI** shown in the dialog: on GitHub an OAuth app, or the client ID and secret of a GitHub App; on GitLab.com an application with the `openid` scope.
 2. Choose **New OAuth app** > **GitHub** or **GitLab**, and enter the client ID and secret. The endpoints are fixed.
@@ -66,7 +66,7 @@ The account ID is GitHub's numeric user ID from `/user`, or GitLab's `sub` claim
 
 ## Linking an account
 
-1. In Settings > Integrations, choose **New integration** and the **Google account** or **Custom OAuth account** service.
+1. In Settings > Integrations, choose **New connection** and the **Google account** or **Custom OAuth account** service.
 2. Choose the OAuth app. The connection name is optional and defaults to the account's label, such as its email address, with a number added when another connection has that name. A name you enter must be unique across connections, ignoring case.
 3. Choose **Continue to sign in**. The provider's sign-in opens in the same tab. After you approve, the provider returns to `/oauth/callback`, which finishes the link and opens the new connection.
 
@@ -142,7 +142,7 @@ Agents granted a Google account connection get the Gmail tools. The native tools
 
 - Each tool needs its own scope. Google lets `gmail.modify` also read and send, but the tools do not: unticking **Send email on your behalf** keeps agents from sending.
 - Every tool takes an optional `connection`, the connection name or ID, as described in [Choosing a connection](integrations.md#choosing-a-connection). An account connection is named after the account email unless it is renamed, so the email works. With one Google account connection available it can be left out. With several, leaving it out fails and lists them, such as "Several Google account connections are available. Pass connection as one of: kent@example.test (connection ID), support@example.test (connection ID)."
-- A scope that is not granted fails with the account, the permission and who can reconnect it. A scope the app does not request fails and points to Settings > OAuth apps.
+- A scope that is not granted fails with the account, the permission and who can reconnect it. A scope the app does not request fails and points to Settings > Integrations > OAuth apps.
 - When Gmail rejects the token, the tool refreshes it and tries once more. Gmail rate limits and server errors fail only that call.
 - Mail content comes from outside senders and is untrusted data, not instructions.
 - `gmail_send` makes the calling agent the owner of the sent thread, `gmail:<connection ID>/thread/<thread ID>`, unless another active agent owns it. With inbound mail on, replies in that thread wake that agent.
@@ -159,7 +159,7 @@ Set it up once per Google app, in the app's Google Cloud project:
 2. Create a topic, such as `projects/my-project/topics/gmail`.
 3. Give `gmail-api-push@system.gserviceaccount.com` the **Pub/Sub Publisher** role on the topic.
 4. Create a service account for the subscription, such as `gmail-push@my-project.iam.gserviceaccount.com`.
-5. Open Settings > OAuth apps, edit the Google app, enter the topic and the push service account under **Gmail push**, and save. The dialog then shows the app's **Push endpoint**.
+5. Open Settings > Integrations > OAuth apps, edit the Google app, enter the topic and the push service account under **Gmail push**, and save. The dialog then shows the app's **Push endpoint**.
 6. Create a push subscription on the topic with that endpoint, authentication on, the push service account, and the endpoint as the audience.
 
 ```sh
@@ -180,7 +180,7 @@ The server accepts a push only with a Google-signed token for that audience and 
 
 On the connection page, **Inbound mail** shows the state. Only the account's owner can change it.
 
-- **Turn on** needs Gmail push on the app and the **View your email messages and settings** permission (`gmail.readonly`, or `gmail.modify`). It also turns on **Allow unknown senders** for the connection, since most mail comes from people not in Settings > Integrations > People.
+- **Turn on** needs Gmail push on the app and the **View your email messages and settings** permission (`gmail.readonly`, or `gmail.modify`). It also turns on **Allow unknown senders** for the connection, since most mail comes from people not in Settings > People.
 - The server watches the inbox and renews the watch well before Google's 7-day expiry. Every hour it also checks for mail a missed notification left behind. **Turn off** and **Unlink** stop it.
 - **Last notification** shows when Gmail last notified about this account. Without one for 3 days, the section warns.
 - When Gmail refuses the watch, for example because the topic is missing or Gmail cannot publish to it, the section shows **Inbound stopped** with the reason, and Settings > Integrations shows **Inbound mail stopped**. **Retry** watches again. While the previous watch has not expired, new mail still wakes agents.

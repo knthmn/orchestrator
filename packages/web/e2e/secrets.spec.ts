@@ -10,9 +10,7 @@ test("creates a secret, grants it, sets a value that is never shown, and deletes
   const key = `token-${testInfo.project.name.replaceAll(" ", "-")}-${Date.now().toString()}`;
   const value = `value-${Date.now().toString()}`;
   await signIn(page, "secrets", "settings/secrets");
-  await expect(
-    page.getByRole("heading", { name: "Raw secrets" }),
-  ).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Secrets" })).toBeVisible();
 
   await page.getByRole("button", { name: "New secret" }).click();
   const create = page.getByRole("dialog", { name: "New secret" });
@@ -63,8 +61,6 @@ test("creates a secret, grants it, sets a value that is never shown, and deletes
     .getByRole("alertdialog")
     .getByRole("button", { name: "Delete secret" })
     .click();
-  await expect(
-    page.getByRole("heading", { name: "Raw secrets" }),
-  ).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Secrets" })).toBeVisible();
   await expect(page.getByRole("row").filter({ hasText: key })).toHaveCount(0);
 });

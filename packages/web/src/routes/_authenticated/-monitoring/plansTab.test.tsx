@@ -149,12 +149,13 @@ describe("Plans tab", () => {
     expect(weekly?.textContent).not.toMatch(/Forecast/);
   });
 
-  it("points to model providers when no plan reported quota", async () => {
+  it("points to models when no plan reported quota", async () => {
     fake.client.monitoring.plans.mockResolvedValue({ now, plans: [] });
     renderTab();
     expect(await screen.findByText("No plan quota yet")).toBeVisible();
-    expect(
-      screen.getByRole("link", { name: "Open model providers" }),
-    ).toHaveAttribute("href", "/settings/models");
+    expect(screen.getByRole("link", { name: "Open models" })).toHaveAttribute(
+      "href",
+      "/settings/models",
+    );
   });
 });

@@ -140,7 +140,7 @@ export function createObjectsExtension(deps: Deps): Extension {
   const listPeople = defineTool({
     name: "list_people",
     description:
-      "List the people of Settings > Integrations > People: each person's name and their accounts in outside services, such as their Notion user ID. Use an ID to mention the person, for example <@id> in notion_comment.",
+      "List the people of Settings > People: each person's name and their accounts in outside services, such as their Notion user ID. Use an ID to mention the person, for example <@id> in notion_comment.",
     parameters: Type.Object({}),
     replay: "safe",
     execute: async () => {

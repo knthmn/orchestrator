@@ -12,15 +12,13 @@ import { clampPage, type ListSort } from "@/components/page/listSearch";
 import { EmptyState } from "@/components/page/ListStates";
 import { StateIndicator } from "@/components/page/StateIndicator";
 import { useStableOrder } from "@/components/page/useStableOrder";
-import type {
-  ExternalIdentityDto,
-  IntegrationDto,
-} from "@/definitions/integration.defn";
+import type { IntegrationDto } from "@/definitions/integration.defn";
 import type { ScopeDto } from "@/definitions/scope.defn";
 
-import type { IdentityLinkResult } from "./identityLinkResult";
-import { inboundStopped } from "./InboundMail";
-import { PeopleList } from "./PeopleList";
+import {
+  type ConnectionAttention,
+  connectionAttention,
+} from "./connectionAttention";
 
 export const integrationSortKeys = ["name", "state"] as const;
 type SortKey = (typeof integrationSortKeys)[number];
@@ -32,8 +30,6 @@ export function IntegrationList({
   scopeIds,
   agentIds,
   scopes,
-  identities,
-  identityLink,
   query = "",
   sort = { key: "name", direction: "asc" },
   page,
@@ -44,8 +40,6 @@ export function IntegrationList({
   scopeIds?: ReadonlySet<string> | undefined;
   agentIds?: ReadonlySet<string> | undefined;
   scopes: ScopeDto[];
-  identities: ExternalIdentityDto[];
-  identityLink?: IdentityLinkResult | undefined;
   query?: string | undefined;
   sort?: ListSort<SortKey> | undefined;
   page?: number | undefined;
@@ -89,22 +83,27 @@ export function IntegrationList({
         ),
       ].some((value) => value?.toLocaleLowerCase().includes(needle)),
   );
+  const attentionLabels: Record<ConnectionAttention, string> = {
+    "inbound-stopped": t`Inbound mail stopped`,
+    reconnect: t`Reconnect required`,
+    credential: t`Needs credential`,
+    "signing-secret": t`Missing signing secret`,
+    "signing-secret-ignored": t`New signing secret ignored`,
+  };
   const states = (item: IntegrationDto) => {
-    if (item.account !== null && inboundStopped(item.account))
-      return [{ label: t`Inbound mail stopped`, tone: "attention" as const }];
-    if (item.account !== null)
-      return item.account.reconnectRequiredAt === null
-        ? [{ label: t`Connected`, tone: "quiet" as const }]
-        : [{ label: t`Reconnect required`, tone: "attention" as const }];
-    const attention = [];
-    if (!item.credential?.valueSet) attention.push(t`Needs credential`);
-    if (item.signingSecretDescription !== null && !item.signingSecret?.valueSet)
-      attention.push(t`Missing signing secret`);
-    if (item.signingSecretIgnoredAt !== null)
-      attention.push(t`New signing secret ignored`);
-    return attention.length
-      ? attention.map((label) => ({ label, tone: "attention" as const }))
-      : [{ label: t`Credential set`, tone: "quiet" as const }];
+    const attention = connectionAttention(item);
+    if (attention.length > 0)
+      return attention.map((key) => ({
+        label: attentionLabels[key],
+        tone: "attention" as const,
+      }));
+    if (item.kind === "oauth" && item.account === null) return [];
+    return [
+      {
+        label: item.account === null ? t`Credential set` : t`Connected`,
+        tone: "quiet" as const,
+      },
+    ];
   };
   const sortValue = (item: IntegrationDto) =>
     sort.key === "state"
@@ -135,102 +134,90 @@ export function IntegrationList({
       <EmptyState
         title={
           integrations.length ? (
-            <Trans>No matching integrations.</Trans>
+            <Trans>No matching connections.</Trans>
           ) : (
-            <Trans>No integrations yet.</Trans>
+            <Trans>No connections yet.</Trans>
           )
         }
       />
     );
   return (
-    <div className="space-y-6">
-      <div>
-        <DataTable
-          caption={t`Integrations`}
-          focusRef={ref}
-          rows={ordered.rows.slice(
-            (current - 1) * pageSize,
-            current * pageSize,
-          )}
-          getRowId={getId}
-          sort={sort}
-          onSort={onSort}
-          columns={[
-            {
-              id: "name",
-              header: t`Connection`,
-              sortKey: "name",
-              keepOnMobile: true,
-              cell: (item) => (
-                <PrimaryCell
-                  name={item.name}
-                  secondary={mode(item)}
-                  link={{
-                    to: "/settings/integrations/$integrationId",
-                    params: { integrationId: item.id },
-                  }}
-                />
-              ),
-            },
-            {
-              id: "access",
-              header: t`Access`,
-              className: "w-1/3",
-              cell: (item) => (
-                <AccessSummary
-                  agentLabel={label}
-                  grants={item.grants}
-                  scopes={scopes}
-                />
-              ),
-            },
-            {
-              id: "event",
-              header: t`Event agent`,
-              visibleFrom: "xl",
-              className: "w-40",
-              cell: ({ eventAgent }) => {
-                if (eventAgent === null)
-                  return (
-                    <span className="text-muted-foreground">
-                      <Trans>None</Trans>
-                    </span>
-                  );
-                const agent = identity(eventAgent.id);
-                return agent ? (
-                  <AgentName {...agent} stacked />
-                ) : (
-                  label(eventAgent.id)
+    <div>
+      <DataTable
+        caption={t`Connections`}
+        focusRef={ref}
+        rows={ordered.rows.slice((current - 1) * pageSize, current * pageSize)}
+        getRowId={getId}
+        sort={sort}
+        onSort={onSort}
+        columns={[
+          {
+            id: "name",
+            header: t`Connection`,
+            sortKey: "name",
+            keepOnMobile: true,
+            cell: (item) => (
+              <PrimaryCell
+                name={item.name}
+                secondary={mode(item)}
+                link={{
+                  to: "/settings/integrations/$integrationId",
+                  params: { integrationId: item.id },
+                }}
+              />
+            ),
+          },
+          {
+            id: "access",
+            header: t`Access`,
+            className: "w-1/3",
+            cell: (item) => (
+              <AccessSummary
+                agentLabel={label}
+                grants={item.grants}
+                scopes={scopes}
+              />
+            ),
+          },
+          {
+            id: "event",
+            header: t`Event agent`,
+            visibleFrom: "xl",
+            className: "w-40",
+            cell: ({ eventAgent }) => {
+              if (eventAgent === null)
+                return (
+                  <span className="text-muted-foreground">
+                    <Trans>None</Trans>
+                  </span>
                 );
-              },
+              const agent = identity(eventAgent.id);
+              return agent ? (
+                <AgentName {...agent} stacked />
+              ) : (
+                label(eventAgent.id)
+              );
             },
-            {
-              id: "state",
-              header: t`State`,
-              sortKey: "state",
-              keepOnMobile: true,
-              className: "w-52",
-              cell: (item) => <States states={states(item)} />,
-            },
-          ]}
-        />
-        <TableFooter
-          page={current}
-          pageSize={pageSize}
-          total={matches.length}
-          onPage={onPage}
-          tableRef={ref}
-          stale={ordered.stale}
-          onResort={ordered.resort}
-        />
-      </div>
-      <div id="integration-people" className="scroll-mt-6">
-        <PeopleList
-          integrations={matches}
-          identities={identities}
-          identityLink={identityLink}
-        />
-      </div>
+          },
+          {
+            id: "state",
+            header: t`State`,
+            sortKey: "state",
+            keepOnMobile: true,
+            className: "w-52",
+            cell: (item) => <States states={states(item)} />,
+          },
+        ]}
+      />
+      <TableFooter
+        page={current}
+        pageSize={pageSize}
+        total={matches.length}
+        onPage={onPage}
+        tableRef={ref}
+        stale={ordered.stale}
+        onResort={ordered.resort}
+      />
     </div>
   );
 }

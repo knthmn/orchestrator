@@ -30,8 +30,7 @@ function OAuthCallbackPage() {
   const started = useRef(false);
   const toPeople = () =>
     navigate({
-      to: "/settings/integrations",
-      hash: "integration-people",
+      to: "/settings/people",
       replace: true,
     });
   const complete = useMutation({
@@ -103,9 +102,19 @@ function OAuthCallbackPage() {
                 <Trans>Back to the connection</Trans>
               </Link>
             ) : (
-              <Link to="/settings/integrations" className={buttonVariants()}>
-                <Trans>Back to integrations</Trans>
-              </Link>
+              <>
+                <Link to="/settings/integrations" className={buttonVariants()}>
+                  <Trans>Back to integrations</Trans>
+                </Link>
+                {failure === undefined || failure.reason === "state" ? (
+                  <Link
+                    to="/settings/people"
+                    className={buttonVariants({ variant: "outline" })}
+                  >
+                    <Trans>Back to People</Trans>
+                  </Link>
+                ) : null}
+              </>
             )}
           </div>
         </>

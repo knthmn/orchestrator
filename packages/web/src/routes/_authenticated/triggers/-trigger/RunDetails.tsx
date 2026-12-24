@@ -126,7 +126,7 @@ function LogLine({ entry }: { entry: TriggerLogEntry }) {
         <>
           <Trans>
             Dropped the event on {objectRef}: external user {user} maps to no
-            person. Add them under People in Settings &gt; Integrations.
+            person. Add them in Settings &gt; People.
           </Trans>{" "}
           {entry.lookup === "no email" ? (
             <Trans>The service shows no email for them.</Trans>

@@ -78,7 +78,7 @@ function permissionName(scope: string): string {
 
 function scopeProblem(connection: Connection, scope: string) {
   if (!connection.requested.includes(scope))
-    return `The Google app does not request ${permissionName(scope)}. Add it in Settings > OAuth apps, then reconnect ${connection.email}.`;
+    return `The Google app does not request ${permissionName(scope)}. Add it in Settings > Integrations > OAuth apps, then reconnect ${connection.email}.`;
   return `${connection.email} has not granted ${permissionName(scope)} (${shortGoogleScope(scope)}). Ask ${connection.owner} to reconnect it in Settings > Integrations and allow it.`;
 }
 

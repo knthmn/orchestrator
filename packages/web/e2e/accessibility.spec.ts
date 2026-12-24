@@ -39,9 +39,7 @@ test.describe("Accessibility", () => {
     await expectNoViolations(page);
 
     await page.goto("/settings/models");
-    await expect(
-      page.getByRole("heading", { name: "Model providers" }),
-    ).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Models" })).toBeVisible();
     await expectNoViolations(page);
 
     await page.goto("/agents");

@@ -381,7 +381,7 @@ describe("Gmail tools", () => {
       body: "Hello",
     });
     expect(send._unsafeUnwrapErr()).toBe(
-      "The Google app does not request Gmail: send mail. Add it in Settings > OAuth apps, then reconnect support@example.test.",
+      "The Google app does not request Gmail: send mail. Add it in Settings > Integrations > OAuth apps, then reconnect support@example.test.",
     );
     const read = await runGmailTool(cradle, agent, "gmail_read", {
       messageId: "m1",

@@ -112,8 +112,8 @@ export function SignInAppDialog({
       <div id={formId} className="contents">
         <p className="text-sm text-muted-foreground">
           <Trans>
-            People sign in with it under Settings &gt; Integrations &gt; People
-            to link their {service} account.
+            People sign in with it under Settings &gt; People to link their{" "}
+            {service} account.
           </Trans>
         </p>
         <TextField

@@ -10,9 +10,7 @@ const expect = test.expect;
 async function openModels(page: Page, email: string) {
   await signIn(page, email);
   await page.goto("/settings/models");
-  await expect(
-    page.getByRole("heading", { name: "Model providers" }),
-  ).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Models" })).toBeVisible();
 }
 
 async function addSupplier(page: Page, name: string) {

@@ -96,6 +96,26 @@ describe("AppSidebar", () => {
     expect(screen.queryByRole("link", { name: /Inbox/ })).toBeNull();
   });
 
+  it("groups the pages by kind of work", async () => {
+    fake.mobile = false;
+    renderSidebar();
+    const main = await screen.findByRole("navigation", { name: "Main" });
+    expect(
+      within(main)
+        .getAllByRole("list")
+        .map((list) =>
+          within(list)
+            .getAllByRole("link")
+            .map((link) => link.getAttribute("href")),
+        ),
+    ).toEqual([
+      ["/agents"],
+      ["/scopes", "/skills", "/triggers"],
+      ["/monitoring/system"],
+      ["/settings/models"],
+    ]);
+  });
+
   it("keeps attention labels and the account menu in icon mode", async () => {
     fake.mobile = false;
     const user = userEvent.setup();

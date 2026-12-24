@@ -10,12 +10,12 @@ An integration connects the app to an outside service, such as [Notion](notion.m
 
 ## Settings
 
-Settings > Integrations (`/settings/integrations`) manages connections, their credentials, access, event agents, webhooks and routing. Use [Raw secrets](secrets.md) for values agents or triggers need independently of a connection.
+Settings > Integrations (`/settings/integrations`) has two tabs. **Connections** manages connections, their credentials, access, event agents, webhooks and routing. **OAuth apps** (`/settings/integrations/oauth-apps`) holds the [apps for account sign-in](oauth.md#oauth-apps). Use [Secrets](secrets.md) for values agents or triggers need independently of a connection.
 
-- Use **New integration** to choose the provider and name the connection. Enter the provider credentials on the connection, not under Raw secrets. Stored credentials are encrypted. Editing a connection does not reveal its saved credential. A new connection is granted to nobody.
+- Use **New connection** to choose the provider and name the connection. Enter the provider credentials on the connection, not under Secrets. Stored credentials are encrypted. Editing a connection does not reveal its saved credential. A new connection is granted to nobody.
 - Search the list by name, mode, event agent or the scopes and agents it is granted to, and filter it by **Granted to**. The Access column shows who can use each connection.
 - Select a connection to open its detail page (`/settings/integrations/<connection-id>`), manage its access, set its event agent, change credentials and configure routing. Deleting it removes its local credentials, grants, webhooks and ownership records; its History keeps the removed grants. It does not revoke a credential at the provider.
-- When upgrading from raw-secret references, the local operator must reconfigure credentials and signing secrets manually. There is no automatic credential migration or fallback to a raw secret. If you no longer have a value, issue a replacement at the provider. Verify a native read and webhook delivery, then remove obsolete raw-secret grants and revoke superseded credentials at the provider.
+- When upgrading from references to secrets, the local operator must reconfigure credentials and signing secrets manually. There is no automatic credential migration or fallback to a secret. If you no longer have a value, issue a replacement at the provider. Verify a native read and webhook delivery, then remove obsolete secret grants and revoke superseded credentials at the provider.
 
 ## Access
 
@@ -29,10 +29,10 @@ An agent can use a connection when a grant names the agent or its current scope.
 - **Add access** grants the connection to scopes and agents at one level. Granting a recipient that already has access changes its level.
 - **Change level** and **Revoke access** act on one grant. History lists every grant, level change, revocation and removal, with who made it and when.
 - People grant in Settings. For an OAuth account connection, only the person who linked the account changes its access in Settings. [Administrators](administration.md) can grant and revoke with `grant_connection` and `revoke_connection`; other agents cannot grant, and using a connection never allows sharing it.
-- Every agent can call `list_connections` to see the connections it can use, their level and whether the grant names it or its scope. `list_all_grants` shows administrators every connection and raw secret with its grants.
+- Every agent can call `list_connections` to see the connections it can use, their level and whether the grant names it or its scope. `list_all_grants` shows administrators every connection and secret with its grants.
 - Access is checked on every call, and commands check it again before they run. A running command's placeholder stops working at its next request once access ends, but revocation does not stop the process, undo requests already sent or recall credentials a command created at the provider.
 
-When several connections of the requested kind are available, the call [chooses one](#choosing-a-connection). Neither level grants a raw-secret key or supplies an ambient token to `bash`.
+When several connections of the requested kind are available, the call [chooses one](#choosing-a-connection). Neither level grants a secret key or supplies an ambient token to `bash`.
 
 To run a command from an agent desk:
 
@@ -56,7 +56,7 @@ The GitHub, GitLab, Notion and OAuth command tools give the command a placeholde
 
 ## Choosing a connection
 
-An agent can have several connections of one service, for example two GitHub accounts. Each connection has a name, unique across the app ignoring case, and an ID, shown on its detail page with a copy button. New integration fills in the service name, or the service name and a number when that is taken.
+An agent can have several connections of one service, for example two GitHub accounts. Each connection has a name, unique across the app ignoring case, and an ID, shown on its detail page with a copy button. New connection fills in the service name, or the service name and a number when that is taken.
 
 Every native tool, command tool, Gmail tool, `claim_object` and `hand_over_object` takes an optional `connection`: a connection ID, or a name matched ignoring case.
 
@@ -104,7 +104,7 @@ Every native tool, command tool, Gmail tool, `claim_object` and `hand_over_objec
 
 ## Signing secret
 
-- A kind can declare a signing secret for its webhooks. It belongs to that connection and cannot be granted to an agent or selected from Raw secrets.
+- A kind can declare a signing secret for its webhooks. It belongs to that connection and cannot be granted to an agent or selected from Secrets.
 - `handle` gets the value as `integration.signingSecret`, or no field when the secret has no value. It verifies the request itself, for example with `crypto.subtle`.
 - Native tools and command tools do not receive the signing secret.
 - **Secret in the first request:** some services, such as Notion, send their secret in the first request. `handle` returns it as `signingSecret`. The server stores it only when the integration's signing secret has no value yet. The run log records the save.
@@ -118,7 +118,7 @@ Every native tool, command tool, Gmail tool, `claim_object` and `hand_over_objec
 
 Each event wakes exactly one agent, or none.
 
-- **People:** Settings > Integrations lists, per kind, the external accounts that belong to a person, each with how it was linked: by ID, by email or by sign-in. Under **Link by account ID**, choose a recent account or enter its ID, then use **Add as me** to link it to yourself. Recent accounts include linked identities and senders delivered through the selected integration among the latest 500 desk messages in the last 30 days. Rejected and missing messages are not included. A message from a linked account names the person in its stamp.
+- **People:** Settings > People (`/settings/people`) lists, per kind, the external accounts that belong to a person, each with how it was linked: by ID, by email or by sign-in. Under **Link by account ID**, choose a recent account or enter its ID, then use **Add as me** to link it to yourself. Recent accounts include linked identities and senders delivered through the selected integration among the latest 500 desk messages in the last 30 days. Rejected and missing messages are not included. A message from a linked account names the person in its stamp.
 - **Linking by email:** when an event comes from an unlisted account, GitHub, GitLab, Notion and Plane connections look up the account's email. If it equals a person's sign-in email, ignoring case, the account is added under People, matched by email, and the event is routed as from that person. The server trusts the email the service returns, so linking by email is as safe as the service's own email verification; GitHub, GitLab and Notion verify the emails they show, and a self-hosted Plane workspace relies on its administrator. A person's sign-in email is proven by the sign-in code. An account with no email or no matching person is not looked up again on that connection for 24 hours. A failed lookup is not remembered; the run log gives its error. Events from listed accounts make no lookup. Removing an account matched by email unlinks it until its next event, while the emails still match.
 - **Linking by sign-in:** with a GitHub or GitLab app in [OAuth apps](oauth.md#sign-in-apps), People shows **Link with GitHub** or **Link with GitLab**. Signing in adds the account for you, then discards the token. An account already listed for another person, for example one matched by email, is refused with their name, and nothing changes; remove it under People first.
 - **Unknown senders:** an event from an unlisted account that is not linked by email wakes no agent. The run log records the account ID and why the email lookup did not link it, so it can be added under People. With "Wake the event agent for people not listed under People" turned on, the event wakes only the event agent, even on an owned object. Gmail is the exception: mail from any sender wakes the owner of its thread or mailbox, see [Inbound mail](oauth.md#inbound-mail).
@@ -140,5 +140,5 @@ Agents granted a connection get these tools. Subagents do not. They work only on
 - `claim_object` records ownership of an object the agent created outside the integration tools, for example a PR opened with `gh`, or of a container, such as a repository `owner/repo` or a Notion database `database:<id>`. With kind `gmail` it takes a Gmail thread or mailbox of a reachable Google account connection, see [Inbound mail](oauth.md#inbound-mail). It refuses an object that another agent owns, unless routing skips that owner, for example because it is archived or has lost native access to the connection. It refuses a reference that does not match the form the kind declares, since events would never match it.
 - `hand_over_object` passes an object to another active agent that has native access to the connection. The owner can call it, and so can an agent that manages the owner's scope.
 - `list_objects` lists the objects the agent owns, with the connection of each.
-- `list_people` lists the people of Settings > Integrations > People, with their accounts per kind, such as their Notion user ID. Agents use it to mention a person.
+- `list_people` lists the people of Settings > People, with their accounts per kind, such as their Notion user ID. Agents use it to mention a person.
 - `create_agent` takes `objects`, so the new agent starts with those objects, under the same rules.

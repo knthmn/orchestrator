@@ -171,9 +171,7 @@ describe("secrets extension", () => {
     expect(toolResults[2]).not.toContain("npm");
     expect(JSON.stringify(endpoint.bodies)).not.toContain(VALUE);
     expect(await storedText(cradle)).not.toContain(VALUE);
-    expect(systemText(endpoint.bodies.at(-1))).toContain(
-      "Settings > Raw secrets",
-    );
+    expect(systemText(endpoint.bodies.at(-1))).toContain("Settings > Secrets");
     const tools = offeredTools(endpoint.bodies.at(-1));
     expect(tools).toEqual(
       expect.arrayContaining(["list_secrets", "declare_secret"]),
@@ -304,7 +302,7 @@ describe("secrets extension", () => {
     const npm = (await cradle.secrets.find("npm"))._unsafeUnwrap();
     expect(npm.description).toBe("npm publish token");
     expect(npm.grants.map((grant) => grant.recipient.id)).toEqual([dev.id]);
-    expect(toolResults[0]).toContain("Settings > Raw secrets");
+    expect(toolResults[0]).toContain("Settings > Secrets");
     expect(toolResults[1]).toContain("Set the value of npm");
     expect(toolResults[2]).toContain("you did not declare it");
     expect(toolResults[3]).toMatch(/not available|unknown tool|grant_secret/i);

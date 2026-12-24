@@ -28,11 +28,14 @@ import {
 import type { OAuthAppDto } from "@/definitions/oauth.defn";
 import { orpc } from "@/lib/orpc";
 
-import { GoogleAppDialog } from "./-oauth/GoogleAppDialog";
-import { OAuthAppDialog } from "./-oauth/OAuthAppDialog";
-import { SignInAppDialog } from "./-oauth/SignInAppDialog";
+import { IntegrationTabs } from "../-integrations/IntegrationTabs";
+import { GoogleAppDialog } from "../-oauth/GoogleAppDialog";
+import { OAuthAppDialog } from "../-oauth/OAuthAppDialog";
+import { SignInAppDialog } from "../-oauth/SignInAppDialog";
 
-export const Route = createFileRoute("/_authenticated/settings/oauth-apps")({
+export const Route = createFileRoute(
+  "/_authenticated/settings/integrations/oauth-apps",
+)({
   component: OAuthAppsPage,
   staticData: { crumbs: staticCrumb(msg`OAuth apps`) },
 });
@@ -70,8 +73,7 @@ function OAuthAppsPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title={<Trans>OAuth apps</Trans>}
-        count={apps.data?.apps.length}
+        title={<Trans>Integrations</Trans>}
         actions={
           <DropdownMenu>
             <DropdownMenuTrigger
@@ -108,6 +110,7 @@ function OAuthAppsPage() {
           </DropdownMenu>
         }
       />
+      <IntegrationTabs />
       <p role="status" className="sr-only">
         {notice}
       </p>

@@ -22,8 +22,8 @@ Each browser tab names its page and the list or section it belongs to, for examp
 
 ## Pages
 
-- Setup: [Configuration](setup/configuration.md), [Sign-up](setup/sign-up.md), [Model providers and pools](setup/models.md).
+- Setup: [Configuration](setup/configuration.md), [Sign-up](setup/sign-up.md), [Models and pools](setup/models.md).
 - Agents: [Agents](features/agents.md), [Scopes](features/scopes.md), [Administration](features/administration.md), [Subagents](features/subagents.md), [Agent machines](features/machines.md), [Metrics history](features/metrics.md), [Monitoring](features/monitoring.md), [Attachments](features/attachments.md).
 - Shared knowledge: [Skills](features/skills.md).
-- Automation: [Raw secrets](features/secrets.md), [Triggers](features/triggers.md), [Webhooks](features/webhooks.md).
+- Automation: [Secrets](features/secrets.md), [Triggers](features/triggers.md), [Webhooks](features/webhooks.md).
 - Integrations: [Integrations](features/integrations.md), [GitHub](features/github.md), [GitLab](features/gitlab.md), [Notion](features/notion.md), [Plane](features/plane.md), [OAuth accounts](features/oauth.md).

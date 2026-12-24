@@ -1421,7 +1421,7 @@ export class OAuthService {
               .where(eq(oauthAppTable.id, app.id));
             this.#logRefresh(id, "client rejected");
             return err(
-              "The provider rejected the OAuth app credentials. Check the app in Settings > OAuth apps.",
+              "The provider rejected the OAuth app credentials. Check the app in Settings > Integrations > OAuth apps.",
             );
           }
           this.#logRefresh(id, tokens.error.code);

@@ -256,7 +256,7 @@ describe("IntegrationDialog", () => {
       "Release engineering",
     );
     await user.type(screen.getByLabelText("App ID"), "123");
-    const create = screen.getByRole("button", { name: "Create integration" });
+    const create = screen.getByRole("button", { name: "Create connection" });
     await user.click(create);
     expect(fake.client.integrations.create).not.toHaveBeenCalled();
     await user.type(screen.getByLabelText("Installation ID"), "456");
@@ -329,7 +329,7 @@ describe("IntegrationDialog", () => {
       screen.getByLabelText("Webhook signing secret"),
       "sample-signing",
     );
-    const create = screen.getByRole("button", { name: "Create integration" });
+    const create = screen.getByRole("button", { name: "Create connection" });
     await user.click(create);
     expect(
       await screen.findByText("Another connection already has this name."),

@@ -70,7 +70,7 @@ export function RequestedPermissions({ scopes }: { scopes: string[] }) {
       <p className="text-sm text-muted-foreground">
         <Trans>
           This app requests only the account email. Add permissions in Settings
-          &gt; OAuth apps.
+          &gt; Integrations &gt; OAuth apps.
         </Trans>
       </p>
     );

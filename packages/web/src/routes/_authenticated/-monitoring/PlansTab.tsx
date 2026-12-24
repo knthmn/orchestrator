@@ -57,7 +57,7 @@ export function PlansTab() {
         description={t`Plans appear after a subscription connection reports its quota.`}
         action={
           <Button variant="outline" render={<Link to="/settings/models" />}>
-            <Trans>Open model providers</Trans>
+            <Trans>Open models</Trans>
           </Button>
         }
       />

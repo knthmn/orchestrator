@@ -31,8 +31,8 @@ describe("crumbsTitle", () => {
   });
 
   it("pairs a section page with its section", () => {
-    expect(crumbsTitle([fixed("Settings"), fixed("Model providers")])).toBe(
-      "Model providers - Settings",
+    expect(crumbsTitle([fixed("Settings"), fixed("Models")])).toBe(
+      "Models - Settings",
     );
   });
 

@@ -30,8 +30,8 @@ Run history shows the result, duration and error; the first failed run opens by 
 
 A person trigger with a handler can hold private secrets: values that belong to that trigger only. The API supports them; the form does not edit them yet, and saving the form keeps them.
 
-- They do not appear in Settings > Raw secrets, cannot be granted, and no agent tool reaches them. Agent, integration and fixed-message triggers cannot hold them.
-- The handler reads them from `trigger.secrets` by name, like shared secrets. Values follow the [raw secret rules](secrets.md#secrets-and-access) and are never returned after saving.
+- They do not appear in Settings > Secrets, cannot be granted, and no agent tool reaches them. Agent, integration and fixed-message triggers cannot hold them.
+- The handler reads them from `trigger.secrets` by name, like shared secrets. Values follow the [secret rules](secrets.md#secrets-and-access) and are never returned after saving.
 - A name is unique within the trigger and cannot match a shared secret granted to it. Saving the trigger or granting the secret fails and names the conflict.
 - Private and shared handler secrets together are limited to 20.
 - Pausing, renaming, rescheduling and finishing keep them. Removing one, or deleting the trigger, deletes the value. A run that already started finishes with the values it loaded.
