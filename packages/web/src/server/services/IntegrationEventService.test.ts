@@ -32,6 +32,8 @@ import {
   webhookRequestTable,
   webhookTable,
 } from "@/server/database/webhook.schema";
+import { IntegrationEventService } from "@/server/services/IntegrationEventService";
+import { SecretService } from "@/server/services/SecretService";
 import { seededAgent, useTestDependencies } from "@/server/testUtils";
 
 const START = Date.parse("2026-01-02T00:00:00.000Z");
@@ -486,5 +488,136 @@ describe("IntegrationEventService", () => {
       .set({ receivedAt: recent })
       .where(eq(gmailEventTable.integrationId, id));
     expect((await list({ integrationId: id })).recordedSince).toEqual(recent);
+  });
+
+  describe("a secret value in a stored event", () => {
+    const value = 'late"sentinel';
+    const actor = { kind: "person" as const, id: "u1", name: "Ann" };
+
+    async function storedEvent() {
+      return event({
+        status: "failed",
+        error: `Refused ${value}`,
+        response: `Echo ${value}`,
+        inbound: {
+          externalUser: { id: "7", handle: `ann-${value}` },
+          objectRef: `acme/${value}#1`,
+          objectLabel: `Uses ${value}`,
+        },
+        log: [
+          { type: "console", text: `Got ${value}` },
+          {
+            type: "fetch",
+            method: "GET",
+            url: `https://example.test/${value}`,
+            durationMs: 1,
+            error: `Failed ${value}`,
+          },
+          { type: "ci", outcome: "tracked", objectRefs: [`acme/${value}#1`] },
+        ],
+      });
+    }
+
+    async function shown(id: string) {
+      const { integrationEvents } = getContainer().cradle;
+      return {
+        list: (await list()).events,
+        latest: (await integrationEvents.latest(integrationId))._unsafeUnwrap(),
+        details: (
+          await integrationEvents.get(integrationId, id)
+        )._unsafeUnwrap(),
+      };
+    }
+
+    async function writePrivate(change: {
+      set?: { name: string; value: string }[];
+      remove?: string[];
+    }) {
+      const { database, secrets } = getContainer().cradle;
+      await database.transaction((tx) =>
+        secrets.writePrivateSecrets(tx, {
+          triggerId,
+          purpose: "handler",
+          set: change.set ?? [],
+          remove: change.remove ?? [],
+          setBy: actor,
+        }),
+      );
+    }
+
+    const hidden = (view: unknown) =>
+      !JSON.stringify(view).includes(JSON.stringify(value).slice(1, -1));
+
+    it("is hidden everywhere when it is saved after the event", async () => {
+      const id = await storedEvent();
+      expect(hidden(await shown(id))).toBe(false);
+      await writePrivate({ set: [{ name: "token", value }] });
+      const view = await shown(id);
+      expect(hidden(view)).toBe(true);
+      expect(view.details).toMatchObject({
+        outcome: "failed",
+        error: "Refused [secret token]",
+        objectRef: "acme/[secret token]#1",
+        objectLabel: "Uses [secret token]",
+        response: { status: 200, body: "Echo [secret token]" },
+        log: [
+          { type: "console", text: "Got [secret token]" },
+          { type: "fetch", method: "GET", error: "Failed [secret token]" },
+          {
+            type: "ci",
+            outcome: "tracked",
+            objectRefs: ["acme/[secret token]#1"],
+          },
+        ],
+      });
+    });
+
+    it("stays hidden after it is replaced or deleted", async () => {
+      const id = await storedEvent();
+      await writePrivate({ set: [{ name: "token", value }] });
+      await writePrivate({ set: [{ name: "token", value: "another-value" }] });
+      expect(hidden(await shown(id))).toBe(true);
+      await writePrivate({ remove: ["token"] });
+      expect(hidden(await shown(id))).toBe(true);
+    });
+
+    async function shownAfterRestart(id: string) {
+      const { database, secretCipher, integrations } = getContainer().cradle;
+      const secrets = new SecretService({ database, secretCipher });
+      await secrets.loadRedactions();
+      const events = new IntegrationEventService({
+        database,
+        integrations,
+        secrets,
+      });
+      return (await events.get(integrationId, id))._unsafeUnwrap();
+    }
+
+    it("is hidden after a restart only while it is still saved", async () => {
+      const id = await storedEvent();
+      await writePrivate({ set: [{ name: "token", value }] });
+      expect(hidden(await shownAfterRestart(id))).toBe(true);
+      await writePrivate({ remove: ["token"] });
+      expect(hidden(await shownAfterRestart(id))).toBe(false);
+    });
+
+    it("keeps fixed values when a secret has the same text", async () => {
+      const id = await event({
+        status: "empty",
+        inbound: { reason: "setup" },
+        log: [{ type: "dropped", to: agent.address, reason: "archived" }],
+      });
+      await writePrivate({
+        set: ["setup", "dropped", "archived", "ignored"].map((text) => ({
+          name: `s-${text}`,
+          value: text,
+        })),
+      });
+      expect((await shown(id)).details).toMatchObject({
+        outcome: "ignored",
+        reason: "setup",
+        log: [{ type: "dropped", reason: "archived" }],
+      });
+    });
   });
 });

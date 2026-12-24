@@ -135,7 +135,22 @@ export class IntegrationEventService {
     );
     const [row] = rows;
     if (row === undefined) return err({ type: "EVENT_NOT_FOUND" });
-    return ok({ ...this.#toDto(row), response: row.response, log: row.log });
+    const redact = (text: string) => this.deps.secrets.redactor.redact(text);
+    return ok({
+      ...this.#toDto(row),
+      response:
+        row.response === null
+          ? null
+          : {
+              status: row.response.status,
+              headers: row.response.headers.map(([name, value]) => [
+                name,
+                redact(value),
+              ]),
+              body: redact(row.response.body),
+            },
+      log: row.log.map((entry) => redactLogEntry(entry, redact)),
+    });
   }
 
   async #scope(integrationId: string): Promise<EventScope | undefined> {
@@ -177,6 +192,8 @@ export class IntegrationEventService {
 
   #toDto(row: EventRow): IntegrationEventDto {
     const redact = (text: string) => this.deps.secrets.redactor.redact(text);
+    const redactNullable = (text: string | null) =>
+      text === null ? null : redact(text);
     return {
       id: row.id,
       receivedAt: new Date(row.received_iso),
@@ -193,12 +210,12 @@ export class IntegrationEventService {
                 : { displayName: redact(row.sender_name) }),
             },
       personEmail: row.person_email,
-      objectRef: row.object_ref,
-      objectLabel: row.object_label,
+      objectRef: redactNullable(row.object_ref),
+      objectLabel: redactNullable(row.object_label),
       outcome: row.outcome,
       reason: row.reason,
       lookup: row.lookup,
-      error: row.error,
+      error: redactNullable(row.error),
       agentIds: row.agent_ids,
       routedThrough:
         row.routed_id === null || row.routed_name === null
@@ -224,6 +241,28 @@ export class IntegrationEventService {
       ? null
       : new Date(since);
   }
+}
+
+const FIXED_LOG_FIELDS = new Set(["type", "reason", "lookup", "outcome"]);
+
+function redactLogEntry(
+  entry: TriggerLogEntry,
+  redact: (text: string) => string,
+): TriggerLogEntry {
+  return Object.fromEntries(
+    Object.entries(entry).map(([field, value]: [string, unknown]) => [
+      field,
+      FIXED_LOG_FIELDS.has(field)
+        ? value
+        : typeof value === "string"
+          ? redact(value)
+          : Array.isArray(value)
+            ? value.map((item: unknown) =>
+                typeof item === "string" ? redact(item) : item,
+              )
+            : value,
+    ]),
+  ) as TriggerLogEntry;
 }
 
 function eventSource(scope: EventScope): SQL {
