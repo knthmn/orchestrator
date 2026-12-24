@@ -15,7 +15,7 @@ The `notion` kind reads and writes pages and comments with the token of an inter
 3. In Settings > Integrations, create a Notion connection, enter its internal connection token and leave the signing secret empty. Then grant it under Access to the scopes or agents that need it.
 4. In the connection's Webhooks tab, create a subscription to the integration's webhook address, with `comment.created` and the page events.
 5. Notion sends a verification token, which the server stores on the connection. Click **Show** next to the signing secret, paste the value into Notion's **Verify** form, and verify.
-6. People whose Notion email equals their sign-in email are linked on their first comment. Under People, add the Notion user ID of anyone else, so their comments wake agents.
+6. People whose Notion email equals their sign-in email are linked on their first comment. Anyone else links their Notion account on their own page under People, so their comments wake agents.
 
 ## Webhook
 
