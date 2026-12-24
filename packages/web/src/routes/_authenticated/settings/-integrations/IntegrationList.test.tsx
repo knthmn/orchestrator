@@ -157,6 +157,7 @@ const integration: IntegrationDto = {
       paused: false,
       lastRunAt: null,
       lastRunStatus: null,
+      lastEventRejected: false,
     },
   ],
   tools: [{ name: "fake_post", description: "Post a comment." }],

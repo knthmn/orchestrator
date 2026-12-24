@@ -217,7 +217,11 @@ function Problems({ problems }: { problems: ConnectionAttention[] }) {
     >
       <span className="min-w-0 truncate">
         <StateIndicator
-          state={first === "event-failed" ? "failed" : "attention"}
+          state={
+            first === "event-failed" || first === "event-rejected"
+              ? "failed"
+              : "attention"
+          }
         >
           {attention[first]}
         </StateIndicator>

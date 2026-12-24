@@ -9,6 +9,7 @@ export const CONNECTION_ATTENTION = [
   "inbound-stopped",
   "events-paused",
   "event-failed",
+  "event-rejected",
 ] as const;
 export type ConnectionAttention = (typeof CONNECTION_ATTENTION)[number];
 
@@ -42,5 +43,7 @@ export function connectionAttention(
     attention.push("events-paused");
   if (connection.handlers.some((handler) => handler.lastRunStatus === "failed"))
     attention.push("event-failed");
+  if (connection.handlers.some((handler) => handler.lastEventRejected))
+    attention.push("event-rejected");
   return attention;
 }

@@ -76,6 +76,15 @@ it.each([
     { ...working, handlers: [{ paused: false, lastRunStatus: "failed" }] },
   ],
   [
+    "a rejected last event",
+    {
+      ...working,
+      handlers: [
+        { paused: false, lastRunStatus: "empty", lastEventRejected: true },
+      ],
+    },
+  ],
+  [
     "an account to reconnect",
     { account: { ...account, reconnectRequiredAt: new Date() } },
   ],

@@ -15,7 +15,7 @@ Settings > Integrations (`/settings/integrations`) has two tabs. **Connections**
 - Use **New connection** to choose the provider and name the connection. Enter the provider credentials on the connection, not under Secrets. Stored credentials are encrypted. Editing a connection does not reveal its saved credential. A new connection is granted to nobody.
 - The list shows each connection's service, with its host when self-hosted, its account, who can use it and any **Problem**. A connection without a problem shows no state. Search by name, service, account or the scopes and agents it is granted to, and filter by **Granted to**, **Service** and **Problem**.
 - The **Account** of a token or GitHub App connection is read from the service when you save the credential. For a GitHub App it is the organization or user the app is installed on. It shows **Unknown** when the read failed; the save still succeeds.
-- Problems are a missing credential or signing secret, a new signing secret that was ignored, an account to reconnect, stopped inbound mail, paused events and a last event that failed. A dot marks the tab that has one.
+- Problems are a missing credential or signing secret, a new signing secret that was ignored, an account to reconnect, stopped inbound mail, paused events and a last event that failed or was rejected. A dot marks the tab that has one.
 - Select a connection to open its page (`/settings/integrations/<connection-id>`). Its tabs have their own URL (`?tab=access`, `?tab=routing`, `?tab=events`, `?tab=configuration`):
   - **Overview:** the service, the account, the event agent, the latest event, and each problem with its fix.
   - **Access:** the [grants](#access) and their history.

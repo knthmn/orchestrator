@@ -22,6 +22,7 @@ export function useConnectionLabels() {
     "inbound-stopped": t`Inbound mail stopped`,
     "events-paused": t`Events paused`,
     "event-failed": t`Last event failed`,
+    "event-rejected": t`Last event rejected`,
   };
   const service = (item: IntegrationDto) =>
     connectionService(item) === "google" ? t`Google` : item.kindName;

@@ -2046,6 +2046,13 @@ describe("IntegrationService", () => {
       ["setup", "ann", null],
       ["invalid body", undefined, null],
     ]);
+    const lastRejected = async () =>
+      (await cradle.integrations.list("https://app.test")).find(
+        (item) => item.id === integration.id,
+      )?.handlers[0]?.lastEventRejected;
+    expect(await lastRejected()).toBe(true);
+    await send("ping", { repository, sender: { id: 7, login: "ann" } });
+    expect(await lastRejected()).toBe(false);
 
     await cradle.integrations.setAllowUnknownSenders(integration.id, true);
     await send("issue_comment", {

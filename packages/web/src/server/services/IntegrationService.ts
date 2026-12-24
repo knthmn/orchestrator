@@ -46,6 +46,7 @@ import {
   INTEGRATION_FIELD_MAX_LENGTH,
   OBJECT_OWNERS_PAGE_SIZE,
 } from "@/definitions/integration.defn";
+import { REJECTED_REASONS } from "@/definitions/integrationEvent.defn";
 import type { OAuthAccountDto } from "@/definitions/oauth.defn";
 import type { ScopeActor } from "@/definitions/scope.defn";
 import { senderLabel } from "@/lib/senderLabel";
@@ -74,6 +75,10 @@ import {
 } from "@/server/database/integration.schema";
 import { deskMessageTable } from "@/server/database/message.schema";
 import { scopeTable } from "@/server/database/scope.schema";
+import {
+  triggerRunTable,
+  triggerTable,
+} from "@/server/database/trigger.schema";
 import {
   type ConfigRows,
   configValues,
@@ -2319,6 +2324,32 @@ export class IntegrationService {
     });
   }
 
+  async #lastEventRejected(triggerIds: string[]): Promise<Set<string>> {
+    if (triggerIds.length === 0) return new Set();
+    const reason = this.deps.database
+      .select({
+        reason: sql<string | null>`${triggerRunTable.inbound}->>'reason'`.as(
+          "reason",
+        ),
+      })
+      .from(triggerRunTable)
+      .where(eq(triggerRunTable.triggerId, triggerTable.id))
+      .orderBy(desc(triggerRunTable.startedAt), desc(triggerRunTable.id))
+      .limit(1)
+      .as("last_run");
+    const rows = await this.deps.database
+      .select({ id: triggerTable.id })
+      .from(triggerTable)
+      .innerJoinLateral(reason, sql`true`)
+      .where(
+        and(
+          inArray(triggerTable.id, triggerIds),
+          inArray(reason.reason, [...REJECTED_REASONS]),
+        ),
+      );
+    return new Set(rows.map((row) => row.id));
+  }
+
   async configHistory(
     integrationId: string,
     beforeId?: string,
@@ -2422,6 +2453,9 @@ export class IntegrationService {
     const triggers = await this.deps.triggers.forIntegrations(
       rows.map((row) => row.integration.id),
     );
+    const rejected = await this.#lastEventRejected(
+      triggers.map((trigger) => trigger.id),
+    );
     const accounts = rows.some((row) => row.integration.kind === OAUTH_KIND)
       ? await this.deps.oauth.accounts()
       : new Map<string, OAuthAccountDto>();
@@ -2507,6 +2541,8 @@ export class IntegrationService {
             paused: trigger?.pausedAt != null,
             lastRunAt: trigger?.lastRunAt ?? null,
             lastRunStatus: trigger?.lastRunStatus ?? null,
+            lastEventRejected:
+              trigger !== undefined && rejected.has(trigger.id),
           };
         }),
         tools: (kind?.tools ?? []).map((tool) => ({

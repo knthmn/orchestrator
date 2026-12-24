@@ -175,6 +175,7 @@ const integration: IntegrationDto = {
       paused: false,
       lastRunAt: null,
       lastRunStatus: null,
+      lastEventRejected: false,
     },
   ],
   tools: [{ name: "fake_post", description: "Post a comment." }],
@@ -385,6 +386,19 @@ describe("connection page", () => {
       expect(screen.getByRole("tab", { name: "Overview" })).toHaveFocus();
     });
     expect(screen.queryByRole("button", { name: "Resume events" })).toBeNull();
+  });
+
+  it("links a rejected last event to Events", async () => {
+    await showPage({
+      handlers: integration.handlers.map((handler) => ({
+        ...handler,
+        lastRunAt: new Date(),
+        lastRunStatus: "empty",
+        lastEventRejected: true,
+      })),
+    });
+    expect(screen.getByText("Last event rejected")).toBeVisible();
+    expect(screen.getByRole("link", { name: "See events" })).toBeVisible();
   });
 
   it("says when no event arrived yet", async () => {
