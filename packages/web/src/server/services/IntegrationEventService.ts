@@ -287,6 +287,7 @@ const REASONS_IN_RESPONSE: Record<string, InboundReason> = {
   "Invalid signature": "invalid signature",
   "bad signature": "invalid signature",
   "Stale timestamp": "stale signature",
+  // bearer:disable javascript_lang_hardcoded_secret
   "no signing secret yet": "no signing secret",
   "invalid JSON": "invalid body",
 };
