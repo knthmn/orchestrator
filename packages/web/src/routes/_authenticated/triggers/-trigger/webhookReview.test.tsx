@@ -599,6 +599,62 @@ it("says who else a shared signing key affects", async () => {
   expect(screen.queryByText(/can sign requests as the service/)).toBeNull();
 });
 
+it.each([
+  ["a scope", "scope", "00000000-0000-4000-8000-000000000041"],
+  ["another agent", "agent", "00000000-0000-4000-8000-000000000042"],
+  ["another webhook", "trigger", "00000000-0000-4000-8000-000000000043"],
+] as const)(
+  "warns that %s with the shared signing key can sign requests",
+  async (_, kind, id) => {
+    const user = userEvent.setup();
+    const grant = (recipient: { kind: string; id: string }) => ({
+      id: `grant-${recipient.id}`,
+      recipient: { ...recipient, name: "Other" },
+      isWebhook: recipient.kind === "trigger",
+      agentCount: null,
+      grantedBy: null,
+      grantedAt: new Date(0),
+    });
+    fake.client.secrets.list.mockResolvedValue({
+      secrets: [
+        {
+          id: "00000000-0000-4000-8000-000000000030",
+          key: "HOOK_KEY",
+          description: "",
+          declaredBy: { kind: "agent", id: AGENT, name: "Dev" },
+          valueSetAt: new Date(0),
+          grants: [
+            grant({ kind: "agent", id: AGENT }),
+            grant({ kind: "trigger", id: WEBHOOK }),
+            grant({ kind, id }),
+          ],
+          triggerNames: ["deploys"],
+          createdAt: new Date(0),
+        },
+      ],
+    });
+    show(
+      <TriggerForm
+        kind="webhook"
+        trigger={webhook({
+          webhook: {
+            ...(webhook().webhook as NonNullable<TriggerDto["webhook"]>),
+            signingState: "missing",
+          },
+        })}
+        onSaved={() => {}}
+        onCancel={() => {}}
+      />,
+    );
+    await user.click(await screen.findByLabelText("Use a shared secret"));
+    await user.click(screen.getByRole("combobox", { name: "Shared secret" }));
+    await user.click(await screen.findByRole("option", { name: "HOOK_KEY" }));
+    expect(
+      screen.getByText(/can sign requests as the service/),
+    ).toBeInTheDocument();
+  },
+);
+
 it("focuses and announces a webhook that was just activated", async () => {
   show(
     <TriggerDetails
