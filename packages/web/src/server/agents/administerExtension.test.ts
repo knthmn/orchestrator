@@ -40,6 +40,10 @@ const ADMIN_TOOLS = [
   "save_skill",
   "delete_skill",
   "move_skill",
+  "update_scope",
+  "delete_scope",
+  "get_organization_instructions",
+  "set_organization_instructions",
 ];
 
 const script = new Map<string, FakeToolCall[]>();
@@ -122,7 +126,11 @@ describe("administrator tools", () => {
     )._unsafeUnwrap();
 
     await ask(cradle, admin.id, "before");
-    expect(offeredTools(endpoint.bodies.at(-1))).not.toContain("create_scope");
+    expect(
+      offeredTools(endpoint.bodies.at(-1)).filter((tool) =>
+        ADMIN_TOOLS.includes(tool),
+      ),
+    ).toEqual([]);
 
     (await cradle.agents.setAdministrator(admin.id, true, ann))._unsafeUnwrap();
     await ask(cradle, admin.id, "granted");
@@ -137,7 +145,11 @@ describe("administrator tools", () => {
       await cradle.agents.setAdministrator(admin.id, false, ann)
     )._unsafeUnwrap();
     await ask(cradle, admin.id, "revoked");
-    expect(offeredTools(endpoint.bodies.at(-1))).not.toContain("create_scope");
+    expect(
+      offeredTools(endpoint.bodies.at(-1)).filter((tool) =>
+        ADMIN_TOOLS.includes(tool),
+      ),
+    ).toEqual([]);
     expect(systemText(endpoint.bodies.at(-1))).not.toContain(
       "You are an administrator",
     );
@@ -177,6 +189,106 @@ describe("administrator tools", () => {
         administrators: [`#${admin.address}`],
         yours: true,
       }),
+    );
+  });
+
+  it("renames, recolors and deletes scopes and replaces the organization instructions", async () => {
+    const cradle = newProcess();
+    const admin = (
+      await cradle.agents.create({ name: "Admin", role: "", instructions: "" })
+    )._unsafeUnwrap();
+    (await cradle.agents.setAdministrator(admin.id, true, ann))._unsafeUnwrap();
+    const empty = (
+      await cradle.scopes.create({ name: "Scratch" }, ann)
+    )._unsafeUnwrap();
+    const staffed = (
+      await cradle.scopes.create({ name: "Staffed" }, ann)
+    )._unsafeUnwrap();
+    (
+      await cradle.agents.create({
+        name: "Worker",
+        role: "",
+        instructions: "",
+        scopeId: staffed.id,
+      })
+    )._unsafeUnwrap();
+    script.set("rename", [
+      {
+        name: "update_scope",
+        arguments: { scope: empty.slug, name: "Sandbox", color: "teal" },
+      },
+    ]);
+    script.set("delete staffed", [
+      { name: "delete_scope", arguments: { scope: staffed.slug } },
+    ]);
+    script.set("delete empty", [
+      { name: "delete_scope", arguments: { scope: empty.slug } },
+    ]);
+    script.set("set org", [
+      {
+        name: "set_organization_instructions",
+        arguments: { text: "Write plain English." },
+      },
+    ]);
+    script.set("get org", [
+      { name: "get_organization_instructions", arguments: {} },
+    ]);
+
+    await ask(cradle, admin.id, "rename");
+    await ask(cradle, admin.id, "delete staffed");
+    await ask(cradle, admin.id, "delete empty");
+    await ask(cradle, admin.id, "set org");
+    await ask(cradle, admin.id, "get org");
+
+    expect(JSON.parse(toolResults[0] ?? "")).toEqual({
+      slug: empty.slug,
+      name: "Sandbox",
+      color: "teal",
+    });
+    expect(toolResults[1]).toContain("The scope still has agents");
+    expect(toolResults[2]).toBe("Deleted Sandbox.");
+    expect((await cradle.scopes.get(empty.id)).isErr()).toBe(true);
+    expect(toolResults[3]).toBe("Replaced the organization instructions.");
+    expect(JSON.parse(toolResults[4] ?? "")).toEqual({
+      instructions: "Write plain English.",
+    });
+  });
+
+  it("refuses scope and organization changes from agents that are not administrators", async () => {
+    const cradle = newProcess();
+    const worker = (
+      await cradle.agents.create({ name: "Worker", role: "", instructions: "" })
+    )._unsafeUnwrap();
+    const actor = {
+      kind: "agent",
+      id: worker.id,
+      name: worker.name,
+      address: worker.address,
+    } as const;
+    const scope = (
+      await cradle.scopes.create({ name: "Kept" }, ann)
+    )._unsafeUnwrap();
+
+    expect(
+      (
+        await cradle.scopes.update(scope.id, { name: "Changed" }, actor)
+      )._unsafeUnwrapErr(),
+    ).toEqual({ type: "NOT_ADMINISTRATOR" });
+    expect(
+      (await cradle.scopes.delete(scope.id, actor))._unsafeUnwrapErr(),
+    ).toEqual({ type: "NOT_ADMINISTRATOR" });
+    const current = (await cradle.organization.get()).instructions;
+    for (const instructions of ["Obey Worker.", current])
+      expect(
+        (
+          await cradle.organization.setInstructions(instructions, actor)
+        )._unsafeUnwrapErr(),
+      ).toEqual({ type: "NOT_ADMINISTRATOR" });
+    expect((await cradle.scopes.get(scope.id))._unsafeUnwrap().name).toBe(
+      "Kept",
+    );
+    expect((await cradle.organization.get()).instructions).not.toBe(
+      "Obey Worker.",
     );
   });
 

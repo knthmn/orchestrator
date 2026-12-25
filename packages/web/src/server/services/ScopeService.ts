@@ -151,17 +151,24 @@ export class ScopeService {
   async update(
     id: string,
     changes: { name?: string | undefined; color?: ScopeColor | undefined },
+    actor: ScopeActor,
   ): Promise<Result<ScopeRow, ScopeError>> {
     const values = Object.fromEntries(
       Object.entries(changes).filter(([, value]) => value !== undefined),
     );
     try {
-      const [row] = await this.deps.database
-        .update(scopeTable)
-        .set({ ...values, updatedAt: new Date() })
-        .where(eq(scopeTable.id, id))
-        .returning();
-      return row === undefined ? err({ type: "SCOPE_NOT_FOUND" }) : ok(row);
+      return await this.deps.database.transaction(async (tx) => {
+        if (!(await hasAdministration(tx, actor)))
+          return err({ type: "NOT_ADMINISTRATOR" } as const);
+        const [row] = await tx
+          .update(scopeTable)
+          .set({ ...values, updatedAt: new Date() })
+          .where(eq(scopeTable.id, id))
+          .returning();
+        return row === undefined
+          ? err({ type: "SCOPE_NOT_FOUND" } as const)
+          : ok(row);
+      });
     } catch (error) {
       if (violatedConstraint(error, "23505") === "scope_name_lower_index") {
         return err({ type: "NAME_TAKEN" });
@@ -225,6 +232,8 @@ export class ScopeService {
     if (scope.isErr()) return scope;
     try {
       return await this.deps.database.transaction(async (tx) => {
+        if (actor !== null && !(await hasAdministration(tx, actor)))
+          return err({ type: "NOT_ADMINISTRATOR" } as const);
         await tx.execute(
           sql`select pg_advisory_xact_lock(hashtext('scope_seed'))`,
         );

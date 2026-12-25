@@ -75,10 +75,11 @@ export const scopesRouter = {
     .handler(async ({ context, input, errors }) =>
       toScopeDto(
         unwrapOrThrowORPC(
-          await context.cradle.scopes.update(input.scopeId, {
-            name: input.name,
-            color: input.color,
-          }),
+          await context.cradle.scopes.update(
+            input.scopeId,
+            { name: input.name, color: input.color },
+            personActor(context.user),
+          ),
           errors,
         ),
       ),
@@ -134,9 +135,16 @@ export const scopesRouter = {
     .output(OrganizationDto)
     .handler(({ context }) => context.cradle.organization.get()),
   setOrganizationInstructions: authenticatedProcedure
+    .errors(scopeErrors)
     .input(OrganizationInstructionsInput)
     .output(OrganizationDto)
-    .handler(({ context, input }) =>
-      context.cradle.organization.setInstructions(input.instructions),
+    .handler(async ({ context, input, errors }) =>
+      unwrapOrThrowORPC(
+        await context.cradle.organization.setInstructions(
+          input.instructions,
+          personActor(context.user),
+        ),
+        errors,
+      ),
     ),
 };

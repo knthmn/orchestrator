@@ -33,9 +33,11 @@ import { parseMessageId, SEND_MESSAGE_TOOL } from "@/definitions/desk.defn";
 import { POOL_NAME_MAX_LENGTH } from "@/definitions/modelPool.defn";
 import {
   SCOPE_INSTRUCTIONS_MAX_LENGTH,
+  SCOPE_COLORS,
   SCOPE_NAME_MAX_LENGTH,
   ScopeCreateInput,
   ScopeInstructions,
+  ScopeUpdateInput,
 } from "@/definitions/scope.defn";
 import { createSubagentExtension } from "@/server/agents/subagentExtension";
 import type { Cradle } from "@/server/cradle";
@@ -177,10 +179,10 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
         ? `You belong to the scope ${scope.value.name} (@${scope.value.slug}).`
         : "",
       administers(agent)
-        ? "You are an administrator of the organization: in every scope, your own included, you create scopes, give or take Manages scope for its agents, yourself included, and read and replace its instructions and trust policy. You also grant and revoke secrets and connections for any agent or scope, set, delete and describe any secret, change the agent-editable settings of any connection, and list, read, save, delete, move, publish and unpublish the skills of any scope and enable or disable global skills for any scope. Grant, publish, delete, replace secret values and change other scopes' skills only on a person's request. Scope History and each secret's and connection's history record your grant and scope changes with your name. You cannot change organization instructions, create, update, move or archive agents outside your own scope, rename or delete scopes, or grant the administrator capability; a person grants and revokes it."
+        ? "You are an administrator of the organization: in every scope, your own included, you create scopes, give or take Manages scope for its agents, yourself included, and read and replace its instructions and trust policy. You also grant and revoke secrets and connections for any agent or scope, set, delete and describe any secret, change the agent-editable settings of any connection, and list, read, save, delete, move, publish and unpublish the skills of any scope and enable or disable global skills for any scope. Grant, publish, delete, replace secret values and change other scopes' skills only on a person's request. Scope History and each secret's and connection's history record your grants, Manages scope changes, scope creation and scope instructions and trust policy changes with your name; renames, recolors, deletions and organization instruction changes have no History. You also rename, recolor and delete empty scopes, and read and replace the organization instructions. Change organization instructions and delete scopes only on a person's request. You cannot create, update, move or archive agents outside your own scope, or grant the administrator capability; a person grants and revokes it."
         : "",
       agent.managesScope && scope.isOk()
-        ? `You manage the scope ${scope.value.name}: you create, update, archive and revive its agents, reset their machines, and enable global skills for it. ${administers(agent) ? "You cannot update or archive peer managers of your scope, or move or delete scopes; a person can make those changes." : "You cannot grant secrets or connections, update or archive peer managers of your scope, give or take Manages scope, create, move or delete scopes, or change instructions and trust policies; a person can make those changes."}`
+        ? `You manage the scope ${scope.value.name}: you create, update, archive and revive its agents, reset their machines, and enable global skills for it. ${administers(agent) ? "You cannot update or archive peer managers of your scope, or move agents; a person can make those changes." : "You cannot grant secrets or connections, update or archive peer managers of your scope, give or take Manages scope, create, move or delete scopes, or change instructions and trust policies; a person can make those changes."}`
         : "",
       managers.length === 0
         ? ""
@@ -773,6 +775,111 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
       },
     });
 
+  const updateScope = defineTool({
+    name: "update_scope",
+    description:
+      "Rename or recolor any scope. Its slug stays the same. Give name, color or both.",
+    parameters: Type.Object({
+      scope: scopeRef,
+      name: Type.Optional(
+        Type.String({ minLength: 1, maxLength: SCOPE_NAME_MAX_LENGTH }),
+      ),
+      color: Type.Optional(
+        Type.Union(SCOPE_COLORS.map((color) => Type.Literal(color))),
+      ),
+    }),
+    replay: "unsafe",
+    execute: async (args, api, context) => {
+      const caller = await administrator(api, context);
+      if (caller === undefined) return notAdministrator;
+      if (args.name === undefined && args.color === undefined)
+        return failure("Give name, color or both.");
+      const input = ScopeUpdateInput.safeParse({
+        scopeId: randomUUID(),
+        name: args.name,
+        color: args.color,
+      });
+      if (!input.success) return invalidInput(input.error);
+      const scope = await scopes().getBySlug(args.scope);
+      if (scope.isErr()) return scopeFailure(scope.error);
+      const updated = await scopes().update(
+        scope.value.id,
+        { name: input.data.name, color: input.data.color },
+        actorOf(caller),
+      );
+      return updated.isOk()
+        ? json({
+            slug: updated.value.slug,
+            name: updated.value.name,
+            color: updated.value.color,
+          })
+        : scopeFailure(updated.error);
+    },
+  });
+
+  const deleteScope = defineTool({
+    name: "delete_scope",
+    description:
+      "Delete an empty scope: one without agents, archived ones included, or skills. Its grants are removed. The last scope cannot be deleted. Delete only on a person's request.",
+    parameters: Type.Object({ scope: scopeRef }),
+    replay: "unsafe",
+    execute: async (args, api, context) => {
+      const caller = await administrator(api, context);
+      if (caller === undefined) return notAdministrator;
+      const scope = await scopes().getBySlug(args.scope);
+      if (scope.isErr()) return text(`No scope has the slug ${args.scope}.`);
+      const deleted = await scopes().delete(scope.value.id, actorOf(caller));
+      if (deleted.isOk()) return text(`Deleted ${deleted.value.name}.`);
+      switch (deleted.error.type) {
+        case "LAST_SCOPE":
+          return failure("This is the last scope, so it cannot be deleted.");
+        case "SCOPE_NOT_EMPTY":
+          return failure(
+            "The scope still has agents, archived ones included, or skills. A person moves its agents; move or delete its skills.",
+          );
+        default:
+          return scopeFailure(deleted.error);
+      }
+    },
+  });
+
+  const getOrganizationInstructions = defineTool({
+    name: "get_organization_instructions",
+    description:
+      "Read the organization instructions, which every agent of every scope follows.",
+    parameters: Type.Object({}),
+    replay: "safe",
+    execute: async (_args, api, context) => {
+      const caller = await administrator(api, context);
+      if (caller === undefined) return notAdministrator;
+      const organization = await deps.organization.get();
+      return json({ instructions: organization.instructions });
+    },
+  });
+
+  const setOrganizationInstructions = defineTool({
+    name: "set_organization_instructions",
+    description:
+      "Replace the organization instructions, which every agent of every scope follows, other administrators included. Read them first with get_organization_instructions. Change them only on a person's request.",
+    parameters: Type.Object({
+      text: Type.String({ maxLength: SCOPE_INSTRUCTIONS_MAX_LENGTH }),
+    }),
+    replay: "unsafe",
+    execute: async (args, api, context) => {
+      const caller = await administrator(api, context);
+      if (caller === undefined) return notAdministrator;
+      const parsed = ScopeInstructions.safeParse(args.text);
+      if (!parsed.success) return invalidInput(parsed.error);
+      const changed = await deps.organization.setInstructions(
+        parsed.data,
+        actorOf(caller),
+      );
+      return changed.isOk()
+        ? text("Replaced the organization instructions.")
+        : notAdministrator;
+    },
+  });
+
   const administerExtension = defineExtension({
     name: "agent-administer",
     tools: [
@@ -781,6 +888,10 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
       getScopePolicy,
       setScopeText("instructions"),
       setScopeText("trust_policy"),
+      updateScope,
+      deleteScope,
+      getOrganizationInstructions,
+      setOrganizationInstructions,
     ],
   });
 
