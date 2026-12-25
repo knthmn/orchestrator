@@ -139,7 +139,7 @@ import {
   recipientRef,
   removeIntegrationGrants,
 } from "./grants";
-import { administers, managesLocal } from "./scopeAuthority";
+import { administers, hasAdministration, managesLocal } from "./scopeAuthority";
 
 type AuthMode = "token" | "github_app" | "oauth_account";
 
@@ -178,7 +178,8 @@ export type IntegrationError =
   | { type: "SETTINGS_FORBIDDEN" }
   | { type: "AGENT_ARCHIVED" }
   | { type: "NOT_ACCOUNT_OWNER"; data: { owner: string } }
-  | { type: "HANDLER_FAILED" };
+  | { type: "HANDLER_FAILED" }
+  | { type: "NOT_ADMINISTRATOR" };
 
 export type IntegrationGrantError =
   | { type: "INTEGRATION_NOT_FOUND" }
@@ -621,16 +622,18 @@ export class IntegrationService {
   async setEventAgent(
     id: string,
     agentId: string | null,
-    person?: Person,
+    actor?: ScopeActor,
   ): Promise<Result<IntegrationRow, IntegrationError>> {
     const existing = await this.get(id);
     if (existing.isErr()) return existing;
-    if (existing.value.kind === OAUTH_KIND) {
+    if (existing.value.kind === OAUTH_KIND && actor?.kind !== "agent") {
       const owner = await this.deps.oauth.ownerOf(id);
-      if (owner && owner.id !== person?.id)
+      if (owner && owner.id !== actor?.id)
         return err({ type: "NOT_ACCOUNT_OWNER", data: { owner: owner.name } });
     }
     return this.deps.database.transaction(async (tx) => {
+      if (actor !== undefined && !(await hasAdministration(tx, actor)))
+        return err({ type: "NOT_ADMINISTRATOR" } as const);
       if (agentId !== null) {
         const [agent] = await tx
           .select()
@@ -1801,15 +1804,25 @@ export class IntegrationService {
     };
   }
 
-  async removeObject(integrationId: string, objectRef: string): Promise<void> {
-    await this.deps.database
-      .delete(integrationObjectTable)
-      .where(
-        and(
-          eq(integrationObjectTable.integrationId, integrationId),
-          eq(integrationObjectTable.objectRef, objectRef),
-        ),
-      );
+  async removeObject(
+    integrationId: string,
+    objectRef: string,
+    actor?: ScopeActor,
+  ): Promise<Result<boolean, { type: "NOT_ADMINISTRATOR" }>> {
+    return this.deps.database.transaction(async (tx) => {
+      if (actor !== undefined && !(await hasAdministration(tx, actor)))
+        return err({ type: "NOT_ADMINISTRATOR" } as const);
+      const removed = await tx
+        .delete(integrationObjectTable)
+        .where(
+          and(
+            eq(integrationObjectTable.integrationId, integrationId),
+            eq(integrationObjectTable.objectRef, objectRef),
+          ),
+        )
+        .returning({ objectRef: integrationObjectTable.objectRef });
+      return ok(removed.length > 0);
+    });
   }
 
   async owner(

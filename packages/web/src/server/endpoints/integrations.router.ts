@@ -44,6 +44,7 @@ const editErrors = {
   CONFIG_INVALID: { status: 400, data: ConfigProblem },
   NOT_ACCOUNT_OWNER: { status: 403, data: z.object({ owner: z.string() }) },
   HANDLER_FAILED: { status: 500 },
+  NOT_ADMINISTRATOR: { status: 403 },
 };
 
 const grantErrors = {
@@ -184,7 +185,7 @@ export const integrationsRouter = {
         await context.cradle.integrations.setEventAgent(
           input.integrationId,
           input.agentId,
-          context.user,
+          personActor(context.user),
         ),
         errors,
       );
@@ -209,9 +210,13 @@ export const integrationsRouter = {
         await context.cradle.integrations.get(input.integrationId),
         errors,
       );
-      await context.cradle.integrations.removeObject(
-        input.integrationId,
-        input.objectRef,
+      unwrapOrThrowORPC(
+        await context.cradle.integrations.removeObject(
+          input.integrationId,
+          input.objectRef,
+          personActor(context.user),
+        ),
+        errors,
       );
     }),
   setAllowUnknownSenders: authenticatedProcedure

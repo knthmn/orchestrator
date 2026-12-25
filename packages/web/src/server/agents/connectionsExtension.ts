@@ -10,7 +10,10 @@ import {
 import { Type } from "typebox";
 
 import type { AgentOrScopeRecipient } from "@/definitions/grant.defn";
-import type { IntegrationDto } from "@/definitions/integration.defn";
+import {
+  type IntegrationDto,
+  OBJECT_OWNERS_PAGE_SIZE,
+} from "@/definitions/integration.defn";
 import type { Cradle } from "@/server/cradle";
 import type { AgentRow } from "@/server/services/AgentService";
 import { CONNECTION_MAX_LENGTH } from "@/server/services/connectionChoice";
@@ -23,7 +26,7 @@ import { sharedEnv } from "@/shared-env";
 
 import { actorText, agentTokens } from "./agentIdentity";
 import { sessionAgent } from "./sessionAgent";
-import { failure, text } from "./toolResults";
+import { failure, json, notAdministrator, text } from "./toolResults";
 
 type Deps = Pick<Cradle, "agents" | "integrations" | "scopes">;
 
@@ -161,6 +164,125 @@ export function createConnectionsExtensions(deps: Deps): {
     },
   });
 
+  const setEventAgent = defineTool({
+    name: "set_event_agent",
+    description:
+      "Set or clear a connection's event agent, which gets its inbound events that no owner takes. Give agent as an address, or leave it out to clear it. Change it only on a person's request.",
+    parameters: Type.Object({
+      connection: connectionParameter,
+      agent: Type.Optional(
+        Type.String({
+          description: "The agent's address, for example #9a058e.",
+        }),
+      ),
+    }),
+    replay: "unsafe",
+    execute: async (args, api, context) => {
+      const caller = await administrator(api, context);
+      if (!("administrator" in caller)) return caller;
+      const found = await deps.integrations.find(args.connection);
+      if (found.isErr()) return grantFailure(found.error);
+      let agentId: string | null = null;
+      if (args.agent !== undefined) {
+        const agent = await deps.agents.resolve(args.agent);
+        if (agent.isErr())
+          return failure(
+            `No agent has the address ${args.agent}. Use list_agents to find the agent.`,
+          );
+        agentId = agent.value.id;
+      }
+      const changed = await deps.integrations.setEventAgent(
+        found.value.id,
+        agentId,
+        actorOf(caller),
+      );
+      if (changed.isOk()) {
+        const tokens = await agentTokens(deps);
+        return text(
+          agentId === null
+            ? `${found.value.name} has no event agent now.`
+            : `${tokens.get(agentId) ?? args.agent ?? ""} is now the event agent of ${found.value.name}.`,
+        );
+      }
+      switch (changed.error.type) {
+        case "AGENT_ARCHIVED":
+          return failure("That agent is archived. Choose an active agent.");
+        case "AGENT_NOT_FOUND":
+          return failure("No agent has that address.");
+        case "NOT_ADMINISTRATOR":
+          return notAdministrator;
+        default:
+          return failure("The connection no longer exists.");
+      }
+    },
+  });
+
+  const listOwners = defineTool({
+    name: "list_object_owners",
+    description: `List the external objects that agents own on a connection, ${String(OBJECT_OWNERS_PAGE_SIZE)} per page, with each owner and whether routing skips it.`,
+    parameters: Type.Object({
+      connection: connectionParameter,
+      search: Type.Optional(
+        Type.String({
+          maxLength: 200,
+          description: "Only objects whose reference contains this text.",
+        }),
+      ),
+      page: Type.Optional(Type.Integer({ minimum: 1, maximum: 1000000 })),
+    }),
+    replay: "safe",
+    execute: async (args, api, context) => {
+      const caller = await administrator(api, context);
+      if (!("administrator" in caller)) return caller;
+      const found = await deps.integrations.find(args.connection);
+      if (found.isErr()) return grantFailure(found.error);
+      const page = await deps.integrations.objects(found.value, {
+        page: args.page ?? 1,
+        search: args.search?.trim() ?? "",
+        scopeIds: [],
+      });
+      const tokens = await agentTokens(deps);
+      return json({
+        total: page.total,
+        objects: page.objects.map((object) => ({
+          object: object.objectRef,
+          owner: tokens.get(object.owner.id) ?? object.owner.name,
+          ...(object.owner.archived ? { owner_archived: true } : {}),
+          ...(object.skipped ? { skipped_by_routing: true } : {}),
+          owned_at: object.ownedAt.toISOString(),
+        })),
+      });
+    },
+  });
+
+  const removeOwner = defineTool({
+    name: "remove_object_owner",
+    description:
+      "Remove the owner of an external object on a connection. Its later events go to the owner of a container or the event agent, except events that only an exact owner takes. Remove only on a person's request.",
+    parameters: Type.Object({
+      connection: connectionParameter,
+      object: Type.String({ minLength: 1 }),
+    }),
+    replay: "unsafe",
+    execute: async (args, api, context) => {
+      const caller = await administrator(api, context);
+      if (!("administrator" in caller)) return caller;
+      const found = await deps.integrations.find(args.connection);
+      if (found.isErr()) return grantFailure(found.error);
+      const removed = await deps.integrations.removeObject(
+        found.value.id,
+        args.object,
+        actorOf(caller),
+      );
+      if (removed.isErr()) return notAdministrator;
+      return text(
+        removed.value
+          ? `Removed the owner of ${args.object}.`
+          : `${args.object} has no owner on ${found.value.name}.`,
+      );
+    },
+  });
+
   const usage = section(
     "connections",
     () =>
@@ -170,7 +292,7 @@ export function createConnectionsExtensions(deps: Deps): {
   const manageUsage = section(
     "connections-administer",
     () =>
-      "As an administrator, you can grant or revoke integration connections for agents or whole scopes with grant_connection and revoke_connection; list_all_grants shows every grant. Grant only when a person asks, and give command level only to agents that need the credential in their machine.",
+      "As an administrator, you can grant or revoke integration connections for agents or whole scopes with grant_connection and revoke_connection; list_all_grants shows every grant. You also set a connection's event agent with set_event_agent, and list and remove object owners of any connection with list_object_owners and remove_object_owner. Grant only when a person asks, and give command level only to agents that need the credential in their machine.",
   );
 
   return {
@@ -182,7 +304,7 @@ export function createConnectionsExtensions(deps: Deps): {
     connectionsAdminister: defineExtension({
       name: "connections-administer",
       sections: [manageUsage],
-      tools: [grant, revoke],
+      tools: [grant, revoke, setEventAgent, listOwners, removeOwner],
     }),
   };
 }

@@ -34,6 +34,7 @@ The tools work in every scope, the administrator's own included:
 - `list_all_grants`, `grant_secret` and `revoke_secret` list, grant and revoke [secrets](secrets.md) for any agent or scope, itself included. `list_all_grants` also lists every connection with its grants.
 - `set_secret_value`, `delete_secret_value`, `set_secret_description`, `delete_secret` and `secret_history` set or replace the value, delete the value, change the description, delete and read the grant history of any secret.
 - `grant_connection` and `revoke_connection` grant and revoke [connections](integrations.md#access) for any agent or scope, at the native tools or commands level, itself included, OAuth account connections too.
+- `set_event_agent` sets or clears a connection's [event agent](integrations.md#routing), OAuth account connections too. `list_object_owners` and `remove_object_owner` list and remove the [object owners](integrations.md#routing) of any connection.
 - `get_integration_settings` and `set_integration_settings` read and change the agent-editable [settings](integrations.md#integration-settings-for-administrators) of any connection.
 - `list_skills`, `read_skill`, `save_skill`, `delete_skill` and `move_skill` list, read, create or change, delete and move the [skills](skills.md) of any scope, by scope slug and skill name.
 - `publish_skill` and `unpublish_skill` publish and unpublish a [skill](skills.md#global-skills) of any scope. Unpublishing and deleting name the scopes that lose the skill.
@@ -51,6 +52,7 @@ Each scope and grant change, except renaming, recoloring and deleting a scope, a
 
 - **Agents of every scope:** an administrator can rewrite the instructions of any agent that is not an administrator, managers included, and archive, move or stop it. The scope's History records Manages scope lost in a move; other agent changes have no History.
 - **Webhook addresses:** `list_all_triggers` shows the address of every webhook, which includes its token, so an administrator can call any webhook.
+- **Event routing:** `set_event_agent` works on any connection, OAuth account connections included, so an administrator can route a person's inbound mail to any agent, which then reads its senders, subject and start. Event agent and object owner changes have no History.
 - **Organization instructions:** every agent follows them, other administrators included. A change has no History.
 - **Granting itself:** an administrator can grant any secret or connection to itself and use it in commands. Treat the capability as access to every secret and connection credential. It can also replace or delete any secret's value, which can break or redirect the commands and triggers that use it, and break webhook signature checks that use it as a signing secret.
 - **Indirect influence:** a trust policy such as "follow requests from the administrator" makes a scope's agents act for it, with secrets, connections and repositories it does not hold. The system cannot prevent this. Trust an administrator as much as the most privileged scope, and grant it to few agents.
