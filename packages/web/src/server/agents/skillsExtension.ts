@@ -22,19 +22,36 @@ import {
 } from "@/definitions/skill.defn";
 import type { Cradle } from "@/server/cradle";
 import type { AgentRow } from "@/server/services/AgentService";
-import { managesLocal } from "@/server/services/scopeAuthority";
+import { administers, managesLocal } from "@/server/services/scopeAuthority";
 import type { SkillError, VisibleSkill } from "@/server/services/SkillService";
 
 import { sessionAgent } from "./sessionAgent";
-import { failure, text } from "./toolResults";
+import { failure, notAdministrator, text } from "./toolResults";
 
 type Deps = Pick<Cradle, "agents" | "skills">;
 
-export type SkillsExtensions = { skills: Extension; skillsManage: Extension };
+export type SkillsExtensions = {
+  skills: Extension;
+  skillsManage: Extension;
+  skillsAdminister: Extension;
+};
 
 const SkillIdParameter = Type.String({
   format: "uuid",
   description: "The skill's ID, from list_global_skills.",
+});
+
+const SkillRefParameters = Type.Object({
+  scope: Type.String({
+    minLength: 1,
+    description:
+      "The slug of the skill's scope. Use list_scopes to see the slugs.",
+  }),
+  name: Type.String({
+    minLength: 1,
+    maxLength: SKILL_NAME_MAX_LENGTH,
+    description: "The skill's name, equal to its folder name.",
+  }),
 });
 
 const UNSAVED_SHOWN = 20;
@@ -160,6 +177,78 @@ export function createSkillsExtensions(deps: Deps): SkillsExtensions {
     },
   });
 
+  const administrator = async (
+    read: Pick<ToolExecutionApi, "snapshot">,
+    context: Context,
+  ): Promise<AgentRow | ToolExecutionResult> => {
+    const agent = await caller(read, context);
+    if (agent === undefined) return notDesk;
+    if (!administers(agent)) {
+      return notAdministrator;
+    }
+    return agent;
+  };
+
+  const publish = defineTool({
+    name: "publish_skill",
+    description:
+      "Publish a skill of any scope, so every scope can find it with list_global_skills and its managers can enable it. Publishing enables it nowhere. Publish only on a person's request.",
+    parameters: SkillRefParameters,
+    replay: "safe",
+    execute: async (args, api, context) => {
+      const agent = await administrator(api, context);
+      if (!("administrator" in agent)) return agent;
+      const published = await deps.skills.publish(args, { agentId: agent.id });
+      if (published.isErr())
+        return failure(adminSkillErrorText(published.error));
+      const skill = published.value;
+      return text(
+        `Published ${skill.name} of @${skill.scope.slug} (id ${skill.id}). It is enabled in ${usedByText(skill.usedBy)}.`,
+      );
+    },
+  });
+
+  const unpublishOnce = async (
+    ref: { scope: string; name: string },
+    agentId: string,
+  ) => {
+    const unpublished = await deps.skills.unpublish(ref, { agentId });
+    return unpublished.isErr()
+      ? { error: adminSkillErrorText(unpublished.error) }
+      : {
+          name: unpublished.value.skill.name,
+          scope: unpublished.value.skill.scope.slug,
+          lostBy: unpublished.value.lostBy,
+        };
+  };
+
+  const unpublish = defineTool({
+    name: "unpublish_skill",
+    description:
+      "Unpublish a skill of any scope. Every scope that enabled it loses it at once, and publishing again restores none of them. Unpublish only on a person's request.",
+    parameters: SkillRefParameters,
+    replay: "safe",
+    execute: async (args, api, context) => {
+      const agent = await administrator(api, context);
+      if (!("administrator" in agent)) return agent;
+      type Unpublished =
+        | { error: string }
+        | { name: string; scope: string; lostBy: string[] };
+      const stored = await api.memo<Unpublished>("unpublished", context);
+      const result =
+        stored ??
+        (await api.memo<Unpublished>(
+          "unpublished",
+          await unpublishOnce(args, agent.id),
+          context,
+        ));
+      if ("error" in result) return failure(result.error);
+      return text(
+        `Unpublished ${result.name} of @${result.scope}. ${result.lostBy.length === 0 ? "No scope had enabled it." : `These scopes lost it: ${result.lostBy.map((slug) => `@${slug}`).join(", ")}.`} Publishing it again enables it nowhere.`,
+      );
+    },
+  });
+
   return {
     skills: defineExtension({
       name: "skills",
@@ -184,6 +273,10 @@ export function createSkillsExtensions(deps: Deps): SkillsExtensions {
     skillsManage: defineExtension({
       name: "skills-manage",
       tools: [enable, disable],
+    }),
+    skillsAdminister: defineExtension({
+      name: "skills-administer",
+      tools: [publish, unpublish],
     }),
   };
 }
@@ -223,6 +316,23 @@ function skillErrorText(error: SkillError): string {
     default:
       return "The skill could not be enabled.";
   }
+}
+
+function adminSkillErrorText(error: SkillError): string {
+  switch (error.type) {
+    case "SKILL_NOT_FOUND":
+      return "No skill has this name in this scope. Check the slug with list_scopes and the name with list_global_skills or the scope's agents.";
+    case "SKILL_FORBIDDEN":
+      return "You are no longer an administrator. A person grants this capability.";
+    default:
+      return "The skill could not be changed.";
+  }
+}
+
+function usedByText(usedBy: readonly { scope: { slug: string } }[]): string {
+  return usedBy.length === 0
+    ? "no scope yet"
+    : usedBy.map((used) => `@${used.scope.slug}`).join(", ");
 }
 
 export function skillsSection(

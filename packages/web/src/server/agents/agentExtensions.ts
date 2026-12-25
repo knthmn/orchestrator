@@ -67,13 +67,14 @@ import { repositoryGuidelines } from "./repositoryGuidelines";
 import { createSecretsExtensions } from "./secretsExtension";
 import { sessionAgent } from "./sessionAgent";
 import { createSkillsExtensions } from "./skillsExtension";
-import { failure, json, text } from "./toolResults";
+import { failure, json, notAdministrator, text } from "./toolResults";
 import { createTriggersExtension } from "./triggersExtension";
 
 export type AgentExtensions = {
   agent: Extension;
   skills: Extension;
   skillsManage: Extension;
+  skillsAdminister: Extension;
   docs: Extension;
   manageScope: Extension;
   administer: Extension;
@@ -175,7 +176,7 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
         ? `You belong to the scope ${scope.value.name} (@${scope.value.slug}).`
         : "",
       administers(agent)
-        ? "You are an administrator of the organization: in every scope, your own included, you create scopes, give or take Manages scope for its agents, yourself included, and read and replace its instructions and trust policy. You also grant and revoke secrets and connections for any agent or scope, and change the agent-editable settings of any connection. Grant only on a person's request. Scope History and each secret's and connection's history record your changes with your name. You cannot change organization instructions, create, update, move or archive agents outside your own scope, rename or delete scopes, or grant the administrator capability; a person grants and revokes it."
+        ? "You are an administrator of the organization: in every scope, your own included, you create scopes, give or take Manages scope for its agents, yourself included, and read and replace its instructions and trust policy. You also grant and revoke secrets and connections for any agent or scope, change the agent-editable settings of any connection, and publish and unpublish the skills of any scope. Grant and publish only on a person's request. Scope History and each secret's and connection's history record your changes with your name. You cannot change organization instructions, create, update, move or archive agents outside your own scope, rename or delete scopes, or grant the administrator capability; a person grants and revokes it."
         : "",
       agent.managesScope && scope.isOk()
         ? `You manage the scope ${scope.value.name}: you create, update, archive and revive its agents, reset their machines, and enable global skills for it. ${administers(agent) ? "You cannot update or archive peer managers of your scope, or move or delete scopes; a person can make those changes." : "You cannot grant secrets or connections, update or archive peer managers of your scope, give or take Manages scope, create, move or delete scopes, or change instructions and trust policies; a person can make those changes."}`
@@ -795,6 +796,7 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
       connections.connectionsAdminister,
       secrets.secretsAdminister,
       skills.skillsManage,
+      skills.skillsAdminister,
       triggers,
       objects,
     ],
@@ -880,10 +882,6 @@ function deskFailure(error: DeskSendError): ToolExecutionResult {
       return failure("Agents cannot attach files to messages.");
   }
 }
-
-const notAdministrator = failure(
-  "You are not an administrator. A person grants this capability.",
-);
 
 function agentFailure(error: AgentError): ToolExecutionResult {
   switch (error.type) {

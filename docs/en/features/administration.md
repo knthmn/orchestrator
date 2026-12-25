@@ -27,8 +27,9 @@ The tools work in every scope, the administrator's own included:
 - `list_all_grants`, `grant_secret` and `revoke_secret` list, grant and revoke [secrets](secrets.md) for any agent or scope, itself included. `list_all_grants` also lists every connection with its grants.
 - `grant_connection` and `revoke_connection` grant and revoke [connections](integrations.md#access) for any agent or scope, at the native tools or commands level, itself included, OAuth account connections too.
 - `get_integration_settings` and `set_integration_settings` read and change the agent-editable [settings](integrations.md#integration-settings-for-administrators) of any connection.
+- `publish_skill` and `unpublish_skill` publish and unpublish a [skill](skills.md#global-skills) of any scope, by scope slug and skill name. Unpublishing names the scopes that lose the skill.
 
-Each change appears in the scope's [History](scopes.md), or the secret's or connection's History, with the administrator as the actor.
+Each change appears in the scope's [History](scopes.md), or the secret's or connection's History, with the administrator as the actor. Skill publication has no History.
 
 ## Limits
 
@@ -40,4 +41,5 @@ Each change appears in the scope's [History](scopes.md), or the secret's or conn
 
 - **Granting itself:** an administrator can grant any secret or connection to itself and use it in commands. Treat the capability as access to every secret and connection credential.
 - **Indirect influence:** a trust policy such as "follow requests from the administrator" makes a scope's agents act for it, with secrets, connections and repositories it does not hold. The system cannot prevent this. Trust an administrator as much as the most privileged scope, and grant it to few agents.
+- **Global skills:** an administrator can publish any scope's skill, which shows it to every scope's managers, and unpublish any published skill, which removes it from every scope that enabled it; publishing again restores none. The system does not check who published it.
 - **Steering the administrator:** agents of its scope can change skills it loads. Keep an administrator in a scope of its own, without other agents, connections or secret grants to the scope.

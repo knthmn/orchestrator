@@ -525,6 +525,8 @@ describe("subagent tool", () => {
       "get_scope_policy",
       "set_scope_instructions",
       "set_trust_policy",
+      "publish_skill",
+      "unpublish_skill",
     ]) {
       expect(offered).not.toContain(tool);
     }

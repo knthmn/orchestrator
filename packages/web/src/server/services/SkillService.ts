@@ -41,14 +41,20 @@ import {
 import type { Cradle } from "@/server/cradle";
 import { agentTable } from "@/server/database/agent.schema";
 import { userTable } from "@/server/database/auth.schema";
-import { violatedConstraint } from "@/server/database/database";
+import {
+  type Transaction,
+  violatedConstraint,
+} from "@/server/database/database";
 import { scopeTable } from "@/server/database/scope.schema";
 import {
   skillEnablementTable,
   skillTable,
 } from "@/server/database/skill.schema";
 import type { OverlayLayer } from "@/server/machines/Runner";
-import { hasScopeAuthority } from "@/server/services/scopeAuthority";
+import {
+  hasAdministration,
+  hasScopeAuthority,
+} from "@/server/services/scopeAuthority";
 import {
   describeSkill,
   fileSize,
@@ -407,51 +413,85 @@ export class SkillService {
 
   async publish(
     ref: SkillRef,
-    userId: string,
+    actor: SkillActor,
   ): Promise<Result<SkillDto, SkillError>> {
     const scope = await this.deps.scopes.getBySlug(ref.scope);
     if (scope.isErr()) return err({ type: "SKILL_NOT_FOUND" });
-    const [row] = await this.deps.database
-      .update(skillTable)
-      .set({
-        publishedAt: sql`coalesce(${skillTable.publishedAt}, now())`,
-        publishedByUserId: sql`coalesce(${skillTable.publishedByUserId}, ${userId})`,
-      })
-      .where(
-        and(
-          eq(skillTable.scopeId, scope.value.id),
-          eq(skillTable.name, ref.name),
-        ),
-      )
-      .returning({ id: skillTable.id });
-    if (row === undefined) return err({ type: "SKILL_NOT_FOUND" });
+    const found = await this.deps.database.transaction(
+      async (tx): Promise<Result<void, SkillError>> => {
+        if (!(await administersSkills(tx, actor))) {
+          return err({ type: "SKILL_FORBIDDEN" });
+        }
+        const [row] = await tx
+          .update(skillTable)
+          .set({
+            publishedAt: sql`coalesce(${skillTable.publishedAt}, now())`,
+            publishedByUserId: sql`case when ${skillTable.publishedAt} is null then ${"userId" in actor ? actor.userId : null} else ${skillTable.publishedByUserId} end`,
+            publishedByAgentId: sql`case when ${skillTable.publishedAt} is null then ${"agentId" in actor ? actor.agentId : null}::uuid else ${skillTable.publishedByAgentId} end`,
+          })
+          .where(
+            and(
+              eq(skillTable.scopeId, scope.value.id),
+              eq(skillTable.name, ref.name),
+            ),
+          )
+          .returning({ id: skillTable.id });
+        return row === undefined ? err({ type: "SKILL_NOT_FOUND" }) : ok();
+      },
+    );
+    if (found.isErr()) return err(found.error);
     return this.#get(scope.value.id, ref.name);
   }
 
-  async unpublish(ref: SkillRef): Promise<Result<SkillDto, SkillError>> {
+  async unpublish(
+    ref: SkillRef,
+    actor: SkillActor,
+  ): Promise<Result<{ skill: SkillDto; lostBy: string[] }, SkillError>> {
     const scope = await this.deps.scopes.getBySlug(ref.scope);
     if (scope.isErr()) return err({ type: "SKILL_NOT_FOUND" });
-    const found = await this.deps.database.transaction(async (tx) => {
-      const [row] = await tx
-        .update(skillTable)
-        .set({ publishedAt: null, publishedByUserId: null })
-        .where(
-          and(
-            eq(skillTable.scopeId, scope.value.id),
-            eq(skillTable.name, ref.name),
-          ),
-        )
-        .returning({ id: skillTable.id });
-      if (row === undefined) return false;
-      await tx
-        .delete(skillEnablementTable)
-        .where(eq(skillEnablementTable.skillId, row.id));
-      return true;
-    });
-    if (!found) return err({ type: "SKILL_NOT_FOUND" });
+    const found = await this.deps.database.transaction(
+      async (tx): Promise<Result<string[], SkillError>> => {
+        if (!(await administersSkills(tx, actor))) {
+          return err({ type: "SKILL_FORBIDDEN" });
+        }
+        const [row] = await tx
+          .update(skillTable)
+          .set({
+            publishedAt: null,
+            publishedByUserId: null,
+            publishedByAgentId: null,
+          })
+          .where(
+            and(
+              eq(skillTable.scopeId, scope.value.id),
+              eq(skillTable.name, ref.name),
+            ),
+          )
+          .returning({ id: skillTable.id });
+        if (row === undefined) return err({ type: "SKILL_NOT_FOUND" });
+        const removed = await tx
+          .delete(skillEnablementTable)
+          .where(eq(skillEnablementTable.skillId, row.id))
+          .returning({ scopeId: skillEnablementTable.scopeId });
+        if (removed.length === 0) return ok([]);
+        const slugs = await tx
+          .select({ slug: scopeTable.slug })
+          .from(scopeTable)
+          .where(
+            inArray(
+              scopeTable.id,
+              removed.map((enablement) => enablement.scopeId),
+            ),
+          )
+          .orderBy(asc(scopeTable.slug));
+        return ok(slugs.map((scopeRow) => scopeRow.slug));
+      },
+    );
+    if (found.isErr()) return err(found.error);
     this.#revoke(scope.value.id, [ref.name]);
     await this.#refreshScopes([scope.value.id]);
-    return this.#get(scope.value.id, ref.name);
+    const skill = await this.#get(scope.value.id, ref.name);
+    return skill.map((value) => ({ skill: value, lostBy: found.value }));
   }
 
   async enable(
@@ -1175,6 +1215,20 @@ function entryCount(paths: readonly string[]): number {
     );
   }
   return entries.size;
+}
+
+function administersSkills(
+  tx: Transaction,
+  actor: SkillActor,
+): Promise<boolean> {
+  return "agentId" in actor
+    ? hasAdministration(tx, {
+        kind: "agent",
+        id: actor.agentId,
+        name: "",
+        address: "",
+      })
+    : Promise.resolve(true);
 }
 
 function scopeActorOf(actor: SkillActor): ScopeActor | undefined {

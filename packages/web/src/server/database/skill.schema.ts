@@ -33,6 +33,9 @@ export const skillTable = snakeCase.table(
     publishedByUserId: text().references(() => userTable.id, {
       onDelete: "set null",
     }),
+    publishedByAgentId: uuid().references(() => agentTable.id, {
+      onDelete: "set null",
+    }),
     createdAt: timestamp().notNull().defaultNow(),
     updatedAt: timestamp().notNull().defaultNow(),
   },
