@@ -1,7 +1,7 @@
 import { createHmac, generateKeyPairSync } from "node:crypto";
 
 import { asValue } from "awilix";
-import { asc, eq, inArray, isNotNull } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull } from "drizzle-orm";
 import {
   afterAll,
   afterEach,
@@ -15,6 +15,7 @@ import {
 import type { Cradle } from "@/server/cradle";
 import { agentTable } from "@/server/database/agent.schema";
 import { userTable } from "@/server/database/auth.schema";
+import { ciWatchTable } from "@/server/database/ci.schema";
 import {
   externalIdentityMissTable,
   externalIdentityTable,
@@ -2009,6 +2010,172 @@ describe("IntegrationService", () => {
         (url instanceof Request ? url.url : url.toString()).endsWith("/user"),
       ),
     ).toHaveLength(1);
+  });
+
+  it("delivers a GitHub CI summary to the PR owner from signed workflow_run and synchronize events", async () => {
+    const cradle = newProcess([githubKind]);
+    const { lead, root, dev } = await setup(cradle, true);
+    const integration = (
+      await connected(cradle, root.id, {
+        kind: "github",
+        credentialValue: "gh-token",
+        signingSecretValue: "hook-secret",
+      })
+    )._unsafeUnwrap();
+    (
+      await cradle.integrations.setEventAgent(integration.id, lead.id)
+    )._unsafeUnwrap();
+    const first = "c".repeat(40);
+    const second = "d".repeat(40);
+    const repository = { id: 5, full_name: "Acme/Widgets" };
+    let head = first;
+    let conclusion: string | null = null;
+    const api = "https://api.github.com/repos/acme/widgets";
+    const github = vi.fn((input: string | URL | Request) => {
+      const url = input instanceof Request ? input.url : input.toString();
+      if (url.endsWith("/user"))
+        return Promise.resolve(Response.json({ id: 99, login: "bot" }));
+      if (url === `${api}/pulls/6`)
+        return Promise.resolve(
+          Response.json({
+            number: 6,
+            state: "open",
+            merged: false,
+            html_url: "https://github.com/acme/widgets/pull/6",
+            head: { sha: head, repo: repository },
+            base: { repo: repository },
+          }),
+        );
+      if (url.startsWith(`${api}/actions/runs?head_sha=${head}`))
+        return Promise.resolve(
+          Response.json({
+            workflow_runs: [
+              {
+                id: 31,
+                name: "CI",
+                head_sha: head,
+                status: conclusion === null ? "in_progress" : "completed",
+                conclusion,
+                run_attempt: 1,
+                html_url: "https://github.com/acme/widgets/actions/runs/31",
+              },
+            ],
+          }),
+        );
+      return Promise.resolve(
+        Response.json({ message: "Not Found" }, { status: 404 }),
+      );
+    });
+    cradle.integrations.fetch = github;
+    cradle.triggers.fetch = github;
+    (
+      await cradle.integrations.claim(dev, "github", "acme/widgets#6")
+    )._unsafeUnwrap();
+    (
+      await cradle.integrations.claim(lead, "github", "acme/widgets")
+    )._unsafeUnwrap();
+
+    const [dto] = await cradle.integrations.list("https://app.test");
+    const token = dto?.handlers[0]?.webhookUrl?.split("/").at(-1) ?? "";
+    const send = (name: string, payload: unknown, secret = "hook-secret") => {
+      const body = new TextEncoder().encode(JSON.stringify(payload));
+      const mac = createHmac("sha256", secret).update(body).digest("hex");
+      return cradle.webhooks.receive({
+        token,
+        method: "POST",
+        query: "",
+        headers: [
+          ["content-type", "application/json"],
+          ["x-github-event", name],
+          ["x-hub-signature-256", `sha256=${mac}`],
+        ],
+        contentLength: body.byteLength,
+        body: new Response(body).body,
+      });
+    };
+    const completed = (sha: string) => ({
+      action: "completed",
+      repository,
+      sender: { id: 99, login: "bot" },
+      workflow_run: {
+        head_sha: sha,
+        pull_requests: [
+          {
+            number: 6,
+            head: { sha, repo: { id: 5 } },
+            base: { repo: { id: 5 } },
+          },
+        ],
+      },
+    });
+    const statuses = async (agentId: string) =>
+      (
+        await cradle.database
+          .select()
+          .from(deskMessageTable)
+          .where(eq(deskMessageTable.recipientAgentId, agentId))
+          .orderBy(asc(deskMessageTable.id))
+      ).flatMap((row) =>
+        row.sender.type === "status" ? [row.sender.sha] : [],
+      );
+    const tracked = async () => {
+      const [row] = await cradle.database
+        .select()
+        .from(ciWatchTable)
+        .where(
+          and(
+            eq(ciWatchTable.integrationId, integration.id),
+            eq(ciWatchTable.objectRef, "acme/widgets#6"),
+          ),
+        );
+      return row;
+    };
+    const settle = async (now: Date) => {
+      await cradle.ciDelivery.tick(now);
+    };
+    const later = (seconds: number) => new Date(Date.now() + seconds * 1000);
+
+    await settle(later(31));
+    await send("workflow_run", completed(first), "wrong-secret");
+    await settle(later(62));
+    expect(await statuses(dev.id)).toEqual([]);
+
+    conclusion = "failure";
+    await send("workflow_run", completed(first));
+    await send("workflow_run", completed(first));
+    await vi.waitFor(async () => {
+      expect((await tracked())?.dueAt).not.toBeNull();
+    });
+    await settle(later(95));
+    expect(await statuses(dev.id)).toEqual([first]);
+    expect(await statuses(lead.id)).toEqual([]);
+
+    head = second;
+    conclusion = null;
+    await send("pull_request", {
+      action: "synchronize",
+      repository,
+      sender: { id: 99, login: "bot" },
+      pull_request: { number: 6, title: "Fix", head: { sha: second } },
+    });
+    await vi.waitFor(async () => {
+      expect((await tracked())?.sha).toBe(second);
+    });
+    await settle(later(130));
+    expect(await statuses(dev.id)).toEqual([first]);
+    conclusion = "success";
+    await send("workflow_run", completed(second));
+    await settle(later(170));
+    const [, last] = (
+      await cradle.database
+        .select()
+        .from(deskMessageTable)
+        .where(eq(deskMessageTable.recipientAgentId, dev.id))
+        .orderBy(asc(deskMessageTable.id))
+    ).filter((row) => row.sender.type === "status");
+    expect(await statuses(dev.id)).toEqual([first, second]);
+    expect(last?.text).toContain(`CI passed for acme/widgets#6 at ${second}`);
+    expect(await statuses(lead.id)).toEqual([]);
   });
 
   async function githubApp(
