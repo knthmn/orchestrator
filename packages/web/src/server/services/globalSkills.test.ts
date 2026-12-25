@@ -273,7 +273,9 @@ describe("global skills", () => {
     (await skills().enable(skill.id, billingId, { userId }))._unsafeUnwrap();
 
     const moved = (
-      await skills().move({ scope: release, name: "handover" }, webId)
+      await skills().move({ scope: release, name: "handover" }, webId, {
+        userId,
+      })
     )._unsafeUnwrap();
 
     expect(moved.scope.id).toBe(webId);
@@ -290,7 +292,7 @@ describe("global skills", () => {
     const agentId = await insertAgent(webId);
     await mount().prepare(agentId);
 
-    (await skills().delete(ref))._unsafeUnwrap();
+    (await skills().delete(ref, { userId }))._unsafeUnwrap();
 
     expect(await provider(agentId).readdir("/")).not.toContain("gone");
     expect(existsSync(join(skills().scopeDir(releaseId), "gone"))).toBe(false);
@@ -497,7 +499,9 @@ describe("global skills", () => {
     const fs = provider(agentId);
 
     (
-      await skills().move({ scope: owner.slug, name: "roaming" }, next.id)
+      await skills().move({ scope: owner.slug, name: "roaming" }, next.id, {
+        userId,
+      })
     )._unsafeUnwrap();
     expect(
       mount()

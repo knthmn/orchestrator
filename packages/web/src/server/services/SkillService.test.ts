@@ -414,7 +414,7 @@ describe("SkillService", () => {
           "notes/a.md": "A",
         },
       },
-      userId,
+      { userId },
     );
     expect(saved._unsafeUnwrap().files.map((file) => file.path)).toEqual([
       "SKILL.md",
@@ -429,9 +429,13 @@ describe("SkillService", () => {
       "echo hi\n",
     );
 
-    expect((await skills().delete(ref("deploy"))).isOk()).toBe(true);
+    expect((await skills().delete(ref("deploy"), { userId })).isOk()).toBe(
+      true,
+    );
     expect(existsSync(folder("deploy"))).toBe(false);
-    expect((await skills().delete(ref("deploy")))._unsafeUnwrapErr()).toEqual({
+    expect(
+      (await skills().delete(ref("deploy"), { userId }))._unsafeUnwrapErr(),
+    ).toEqual({
       type: "SKILL_NOT_FOUND",
     });
   });
@@ -451,7 +455,7 @@ describe("SkillService", () => {
     ]) {
       expect(
         (
-          await skills().save({ ...ref("deploy"), textFiles }, userId)
+          await skills().save({ ...ref("deploy"), textFiles }, { userId })
         )._unsafeUnwrapErr(),
       ).toEqual({ type: "INVALID_FILE_PATH" });
     }
@@ -462,7 +466,7 @@ describe("SkillService", () => {
             ...ref("deploy"),
             textFiles: { "big.txt": "x".repeat(SKILL_MAX_BYTES) },
           },
-          userId,
+          { userId },
         )
       )._unsafeUnwrapErr(),
     ).toEqual({ type: "SKILL_TOO_LARGE" });
@@ -488,7 +492,7 @@ describe("SkillService", () => {
         ...ref("deploy"),
         textFiles: { "SKILL.md": skillMd("deploy", "From the dashboard.") },
       },
-      userId,
+      { userId },
     );
     const reading = saveDisk("deploy");
     await Promise.all([saving, reading]);
@@ -568,7 +572,7 @@ describe("SkillService", () => {
       userId,
     );
 
-    const moved = await skills().move(ref("deploy"), projectId);
+    const moved = await skills().move(ref("deploy"), projectId, { userId });
 
     expect(moved._unsafeUnwrap().scope.slug).toBe("project");
     expect(existsSync(folder("deploy"))).toBe(false);
@@ -576,16 +580,20 @@ describe("SkillService", () => {
       readFileSync(join(folder("deploy", projectId), "run.sh"), "utf8"),
     ).toBe("echo hi\n");
     expect(
-      (await skills().move(ref("taken"), projectId))._unsafeUnwrapErr(),
+      (
+        await skills().move(ref("taken"), projectId, { userId })
+      )._unsafeUnwrapErr(),
     ).toEqual({ type: "SKILL_EXISTS" });
     expect(existsSync(folder("taken"))).toBe(true);
     expect(
       (
-        await skills().move(ref("deploy", "project"), randomUUID())
+        await skills().move(ref("deploy", "project"), randomUUID(), { userId })
       )._unsafeUnwrapErr(),
     ).toEqual({ type: "SCOPE_NOT_FOUND" });
     expect(
-      (await skills().move(ref("missing"), projectId))._unsafeUnwrapErr(),
+      (
+        await skills().move(ref("missing"), projectId, { userId })
+      )._unsafeUnwrapErr(),
     ).toEqual({ type: "SKILL_NOT_FOUND" });
   });
 
@@ -667,7 +675,7 @@ describe("SkillService", () => {
     vi.useFakeTimers();
     write("deploy/run.sh", "echo hi\n");
     mount().onWrite(agentId, rootId, "/deploy/run.sh");
-    const moved = await skills().move(ref("deploy"), projectId);
+    const moved = await skills().move(ref("deploy"), projectId, { userId });
     vi.useRealTimers();
 
     expect(moved._unsafeUnwrap().files.map((file) => file.path)).toEqual([
@@ -689,7 +697,7 @@ describe("SkillService", () => {
     await saveDisk("deploy");
     expect(await skills().unsaved(rootId)).toHaveLength(1);
 
-    (await skills().move(ref("deploy"), projectId))._unsafeUnwrap();
+    (await skills().move(ref("deploy"), projectId, { userId }))._unsafeUnwrap();
 
     expect(await skills().unsaved()).toEqual([]);
     expect(existsSync(folder("deploy"))).toBe(false);
