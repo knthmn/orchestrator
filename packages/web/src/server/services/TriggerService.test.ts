@@ -7,7 +7,10 @@ import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import type { DeskQueuedMessage } from "@/definitions/desk.defn";
 import type { SigningSecretChoice } from "@/definitions/trigger.defn";
 import { agentTable } from "@/server/database/agent.schema";
-import { triggerSecretTable } from "@/server/database/secret.schema";
+import {
+  secretGrantTable,
+  triggerSecretTable,
+} from "@/server/database/secret.schema";
 import { triggerRunTable } from "@/server/database/trigger.schema";
 import type { DeskMessage, DeskService } from "@/server/services/DeskService";
 import { SecretService } from "@/server/services/SecretService";
@@ -1790,11 +1793,10 @@ describe("TriggerService", () => {
       });
     });
 
-    it("keeps a grant and the signing binding of the same secret when the grants change", async () => {
-      const { secrets } = getContainer().cradle;
+    async function webhookWithGrantedKey() {
       const hook = await sharedSecret("hook");
       await sharedSecret("other");
-      const { triggers, trigger } = await handlerTrigger({
+      const created = await handlerTrigger({
         kind: "webhook",
         schedule: null,
         webhook: {
@@ -1802,26 +1804,74 @@ describe("TriggerService", () => {
           signingSecret: { type: "existing", key: "hook" },
         },
       });
-      (
-        await secrets.grant(
-          hook.id,
-          [{ kind: "trigger", id: trigger.id }],
-          kent,
+      await getContainer()
+        .cradle.database.insert(secretGrantTable)
+        .values({ secretId: hook.id, triggerId: created.trigger.id });
+      return created;
+    }
+
+    it("removes an old handler grant of the signing key only when the secrets change", async () => {
+      const { secrets } = getContainer().cradle;
+      const { triggers, trigger, dev } = await webhookWithGrantedKey();
+      const renamed = (
+        await triggers.update(
+          trigger.id,
+          { name: "renamed", targetIds: [dev.id], webhook: settings },
+          { actor: user },
         )
       )._unsafeUnwrap();
-      (
+      expect(renamed.webhook?.signingKeyGranted).toBe(true);
+      expect((await secrets.resolveForTrigger(trigger.id))?.secrets).toEqual({
+        hook: "shared-hook-value",
+      });
+      const saved = (
         await triggers.update(
           trigger.id,
           { webhook: settings, secretKeys: ["other"] },
           { actor: user },
         )
       )._unsafeUnwrap();
+      expect(saved.webhook?.signingKeyGranted).toBe(false);
       const resolved = await secrets.resolveForTrigger(trigger.id);
       expect(resolved?.signingSecret).toBe("shared-hook-value");
-      expect(resolved?.secrets).toEqual({
-        hook: "shared-hook-value",
-        other: "shared-other-value",
+      expect(resolved?.secrets).toEqual({ other: "shared-other-value" });
+    });
+
+    it("never lets a grant and a signing change at the same time both pass", async () => {
+      const { secrets } = getContainer().cradle;
+      const hook = await sharedSecret("hook");
+      const { triggers, trigger } = await handlerTrigger({
+        kind: "webhook",
+        schedule: null,
+        webhook: { ...settings, signingSecret: { type: "none" } },
       });
+      const sign = (signingSecret: SigningSecretChoice) =>
+        triggers.update(
+          trigger.id,
+          { webhook: { ...settings, signingSecret } },
+          { actor: user },
+        );
+      const giving = [
+        () =>
+          secrets.grant(hook.id, [{ kind: "trigger", id: trigger.id }], kent),
+        () =>
+          triggers.update(
+            trigger.id,
+            { secretKeys: ["hook"] },
+            { actor: user },
+          ),
+      ];
+      for (const give of [...giving, ...giving, ...giving]) {
+        const results = await Promise.all([
+          sign({ type: "existing", key: "hook" }),
+          give(),
+        ]);
+        expect(results.filter((result) => result.isOk())).toHaveLength(1);
+        (await sign({ type: "none" }))._unsafeUnwrap();
+        (
+          await triggers.update(trigger.id, { secretKeys: [] }, { actor: user })
+        )._unsafeUnwrap();
+      }
     });
 
     it("saves nothing when a name conflicts or there are too many secrets", async () => {
@@ -2081,25 +2131,8 @@ describe("TriggerService", () => {
       }
     });
 
-    it("keeps the grant of the old signing secret when signing and grants change together", async () => {
-      const { secrets } = getContainer().cradle;
-      const hook = await sharedSecret("hook");
-      await sharedSecret("other");
-      const { triggers, trigger } = await handlerTrigger({
-        kind: "webhook",
-        schedule: null,
-        webhook: {
-          ...settings,
-          signingSecret: { type: "existing", key: "hook" },
-        },
-      });
-      (
-        await secrets.grant(
-          hook.id,
-          [{ kind: "trigger", id: trigger.id }],
-          kent,
-        )
-      )._unsafeUnwrap();
+    it("removes the grant of the old signing key when signing and secrets change together", async () => {
+      const { triggers, trigger } = await webhookWithGrantedKey();
       const saved = (
         await triggers.update(
           trigger.id,
@@ -2110,7 +2143,7 @@ describe("TriggerService", () => {
           { actor: user },
         )
       )._unsafeUnwrap();
-      expect(saved.secretKeys).toEqual(["hook", "other"]);
+      expect(saved.secretKeys).toEqual(["other"]);
       expect(saved.webhook?.signingState).toBe("unsigned");
     });
   });

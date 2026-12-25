@@ -27,12 +27,16 @@ import {
   WEBHOOK_RATE_DEFAULT_PER_HOUR,
   WEBHOOK_RATE_MAX_PER_HOUR,
 } from "@/definitions/trigger.defn";
+import type { WebhookProposalDto } from "@/definitions/webhookProposal.defn";
 import { orpc } from "@/lib/orpc";
 import { slugify } from "@/lib/slugify";
 
 import { formatBytes } from "./formatLimits";
+import { hasHidden } from "./hiddenCharacters";
 import { keepIssuedKey } from "./issuedKeys";
 import { Warning } from "./Notice";
+import { ProposalTestPanel } from "./ProposalTestPanel";
+import { RejectDialog } from "./RejectDialog";
 import { FormRow, RowError, RowHint } from "./Rows";
 import {
   readSchedule,
@@ -42,13 +46,21 @@ import {
 } from "./ScheduleFields";
 import {
   findSecretProblem,
+  readProposedSecrets,
+  boundSigningKey,
+  handlerSharedKeys,
   readSecrets,
-  type SecretProblem,
+  readTakeOverSecrets,
   unsavedSecrets,
   writeSecrets,
 } from "./secretDraft";
 import { SecretFields, secretFieldId } from "./SecretFields";
-import { readSigning, signingProblem, writeSigning } from "./signingDraft";
+import {
+  readSigning,
+  readTakeOverSigning,
+  signingProblem,
+  writeSigning,
+} from "./signingDraft";
 import { SigningFields } from "./SigningFields";
 import {
   SIGNED_WEBHOOK_STARTER_HANDLER,
@@ -63,6 +75,7 @@ import {
   type SaveError,
   useSaveErrors,
 } from "./useSaveErrors";
+import { useSecretProblem } from "./useSecretProblem";
 
 const FIELD_ORDER: FieldKey[] = [
   "name",
@@ -100,12 +113,16 @@ export function TriggerForm({
   trigger,
   kind,
   addKey = false,
+  proposal,
+  isTakeOver = false,
   onSaved,
   onCancel,
 }: {
   trigger?: TriggerDto | undefined;
   kind: TriggerKind;
   addKey?: boolean;
+  proposal?: WebhookProposalDto | undefined;
+  isTakeOver?: boolean;
   onSaved: (trigger: TriggerDto) => void;
   onCancel: () => void;
 }) {
@@ -119,10 +136,14 @@ export function TriggerForm({
   const isWebhook = kind === "webhook";
   const isNew = trigger === undefined;
   const webhook = trigger?.webhook ?? null;
+  const proposed = proposal?.config;
+  const settings = webhook ?? proposed;
 
-  const [name, setName] = useState(trigger?.name ?? "");
+  const [name, setName] = useState(trigger?.name ?? proposed?.name ?? "");
   const [targetIds, setTargetIds] = useState<string[]>(
-    trigger?.targets.map((target) => target.agentId) ?? [],
+    trigger?.targets.map((target) => target.agentId) ??
+      proposed?.targetIds ??
+      [],
   );
   const [schedule, setSchedule] = useState(() =>
     readSchedule(trigger?.schedule),
@@ -131,22 +152,47 @@ export function TriggerForm({
     trigger !== undefined && trigger.handler !== null ? "handler" : "message",
   );
   const [message, setMessage] = useState(trigger?.message ?? "");
-  const [writtenHandler, setHandler] = useState(trigger?.handler ?? null);
-  const [hosts, setHosts] = useState(trigger?.allowedHosts.join("\n") ?? "");
-  const [openedSecrets] = useState(() => readSecrets(trigger));
+  const [writtenHandler, setHandler] = useState(
+    trigger?.handler ?? proposed?.handler ?? null,
+  );
+  const [hosts, setHosts] = useState(
+    (trigger ?? proposed)?.allowedHosts.join("\n") ?? "",
+  );
+  const [openedSecrets] = useState(() =>
+    proposed !== undefined
+      ? readProposedSecrets(proposed.secrets)
+      : isTakeOver && trigger !== undefined
+        ? readTakeOverSecrets(trigger)
+        : readSecrets(trigger),
+  );
   const [secrets, setSecrets] = useState(openedSecrets);
-  const [purpose, setPurpose] = useState(webhook?.purpose ?? "");
-  const [signing, setSigning] = useState(() => readSigning(webhook, addKey));
+  const [purpose, setPurpose] = useState(settings?.purpose ?? "");
+  const [signing, setSigning] = useState(() =>
+    isTakeOver
+      ? readTakeOverSigning(webhook)
+      : proposed?.signingKey === false
+        ? { mode: "none" as const, value: "", sharedKey: null }
+        : readSigning(webhook, addKey),
+  );
+  const keepsSigning =
+    signing.mode === "keep" ||
+    (signing.mode === "later" && !isNew && !isTakeOver);
+  const signingKey = keepsSigning
+    ? boundSigningKey(webhook)
+    : signing.mode === "shared"
+      ? signing.sharedKey
+      : null;
   const [showLimits, setShowLimits] = useState(false);
   const [maxBodyKb, setMaxBodyKb] = useState(
-    String((webhook?.maxBodyBytes ?? WEBHOOK_BODY_DEFAULT_BYTES) / KILOBYTE),
+    String((settings?.maxBodyBytes ?? WEBHOOK_BODY_DEFAULT_BYTES) / KILOBYTE),
   );
   const [maxRate, setMaxRate] = useState(
-    String(webhook?.maxRequestsPerHour ?? WEBHOOK_RATE_DEFAULT_PER_HOUR),
+    String(settings?.maxRequestsPerHour ?? WEBHOOK_RATE_DEFAULT_PER_HOUR),
   );
   const [errors, setErrors] = useState<FormErrors>({});
   const [secretError, setSecretError] = useState<string>();
   const [testing, setTesting] = useState(false);
+  const [rejecting, setRejecting] = useState(false);
   const [request, setRequest] = useState<TestRequest>("latest");
 
   const starter = isWebhook
@@ -206,10 +252,18 @@ export function TriggerForm({
     setSavedSnapshot(snapshot);
     await queryClient.invalidateQueries({ queryKey: orpc.triggers.key() });
     await queryClient.invalidateQueries({ queryKey: orpc.secrets.key() });
+    if (isWebhook)
+      await queryClient.invalidateQueries({
+        queryKey: orpc.webhookProposals.key(),
+      });
     onSaved(saved);
   };
   const onError = (error: SaveError) => {
     focusFirst(saveErrors(error));
+    if (proposal !== undefined)
+      void queryClient.invalidateQueries({
+        queryKey: orpc.webhookProposals.key(),
+      });
   };
   const create = useMutation(
     orpc.triggers.create.mutationOptions({ onSuccess, onError }),
@@ -225,10 +279,8 @@ export function TriggerForm({
       const latest = await orpc.triggers.get.call({
         triggerId: input.triggerId,
       });
-      const kept = latest.secretKeys.filter(
-        (key) =>
-          key !== latest.webhook?.signingSecretKey &&
-          !removedKeys.includes(key),
+      const kept = handlerSharedKeys(latest).filter(
+        (key) => !removedKeys.includes(key),
       );
       return orpc.triggers.update.call({
         ...input,
@@ -238,7 +290,20 @@ export function TriggerForm({
     onSuccess: (saved, { input }) => onSuccess(saved, input),
     onError,
   });
-  const save = isNew ? create : update;
+  const activate = useMutation(
+    orpc.webhookProposals.activate.mutationOptions({ onSuccess, onError }),
+  );
+  const takeOver = useMutation(
+    orpc.webhookProposals.takeOver.mutationOptions({ onSuccess, onError }),
+  );
+  const save =
+    proposal !== undefined
+      ? activate
+      : isTakeOver
+        ? takeOver
+        : isNew
+          ? create
+          : update;
   const shown: FormErrors = { ...saveErrors(save.error), ...errors };
   const describe = (key: FieldKey, hint?: string) => ({
     "aria-invalid": shown[key] === undefined ? undefined : true,
@@ -248,18 +313,7 @@ export function TriggerForm({
         .join(" ") || undefined,
   });
 
-  const secretProblem = (problem: SecretProblem): string => {
-    switch (problem) {
-      case "name":
-        return t`Enter a name of letters, digits, dots, dashes and underscores, such as API_TOKEN.`;
-      case "value":
-        return t`Enter a value of 4 to 8,192 characters.`;
-      case "choose":
-        return t`Choose a shared secret.`;
-      case "duplicate":
-        return t`Two secrets have this name. Rename or remove one.`;
-    }
-  };
+  const secretProblem = useSecretProblem();
 
   const slug = nameToSlug(name);
   const hostList = isHandler ? readHosts(hosts) : [];
@@ -322,7 +376,13 @@ export function TriggerForm({
     if (isHandler && handler.trim() === "")
       next.content = t`Enter the handler code.`;
     if (badHosts !== undefined) next.hosts = badHosts;
-    const badSecret = isHandler ? findSecretProblem(secrets) : undefined;
+    const isSigningKeyShown =
+      webhook?.signingKeyGranted === true &&
+      keepsSigning &&
+      JSON.stringify(secrets) === JSON.stringify(openedSecrets);
+    const badSecret = isHandler
+      ? findSecretProblem(secrets, isSigningKeyShown ? null : signingKey)
+      : undefined;
     if (badSecret !== undefined)
       next.secrets = secretProblem(badSecret.problem);
     setErrors(next);
@@ -331,7 +391,9 @@ export function TriggerForm({
       focusFirst(next, badSecret?.id);
       return;
     }
-    const signingSecret = isWebhook ? writeSigning(signing, isNew) : undefined;
+    const signingSecret = isWebhook
+      ? writeSigning(signing, isNew || isTakeOver)
+      : undefined;
     const { secretKeys, privateSecrets } = writeSecrets(
       isHandler ? secrets : [],
     );
@@ -356,6 +418,32 @@ export function TriggerForm({
     };
     const hasPrivateChanges =
       privateSecrets.set.length > 0 || privateSecrets.remove.length > 0;
+    if (isWebhook && (proposal !== undefined || isTakeOver)) {
+      const reviewed = {
+        name: slug,
+        targetIds,
+        handler,
+        allowedHosts: hostList,
+        webhook: {
+          purpose: purpose.trim(),
+          maxBodyBytes,
+          maxRequestsPerHour,
+          ...(signingSecret === undefined ? {} : { signingSecret }),
+        },
+        secretKeys,
+        ...(hasPrivateChanges ? { privateSecrets } : {}),
+      };
+      if (proposal !== undefined)
+        activate.mutate({
+          ...reviewed,
+          proposalId: proposal.id,
+          revision: proposal.revision,
+          ...(paused ? { paused } : {}),
+        });
+      else if (trigger !== undefined)
+        takeOver.mutate({ ...reviewed, triggerId: trigger.id });
+      return;
+    }
     if (trigger === undefined) {
       create.mutate({
         kind,
@@ -495,7 +583,8 @@ export function TriggerForm({
             </FormRow>
             <SigningFields
               id={fieldId("signing")}
-              trigger={trigger}
+              trigger={isTakeOver ? undefined : trigger}
+              edited={trigger}
               value={signing}
               onChange={setSigning}
               error={shown.signing}
@@ -621,7 +710,7 @@ export function TriggerForm({
           title={withTypeHint(t`Handler`)}
           className="border-t pt-5"
           action={
-            isNew ? undefined : (
+            (isNew && proposal === undefined) || isTakeOver ? undefined : (
               <Button
                 variant="outline"
                 size="sm"
@@ -649,6 +738,22 @@ export function TriggerForm({
                   setHandler(event.target.value);
                 }}
               />
+              {hasHidden(handler) ? (
+                <Warning>
+                  <Trans>
+                    This code contains invisible characters or unusual line
+                    breaks, so it can do something other than what it shows.
+                  </Trans>
+                </Warning>
+              ) : null}
+              {isWebhook ? (
+                <RowHint>
+                  <Trans>
+                    Agents this webhook wakes can read the code. Put credentials
+                    in Secrets.
+                  </Trans>
+                </RowHint>
+              ) : null}
               <RowError id={errorId("content")}>{shown.content}</RowError>
             </div>
             <FormRow
@@ -679,13 +784,7 @@ export function TriggerForm({
               formId={formId}
               secrets={secrets}
               onChange={setSecrets}
-              signingKey={
-                signing.mode === "keep"
-                  ? (webhook?.signingSecretKey ?? null)
-                  : signing.mode === "shared"
-                    ? signing.sharedKey
-                    : null
-              }
+              signingKey={signingKey}
               error={
                 shown.secrets === undefined
                   ? undefined
@@ -713,11 +812,24 @@ export function TriggerForm({
           }
         />
       ) : null}
+      {testing && proposal !== undefined ? (
+        <ProposalTestPanel
+          isNew
+          draft={() => {
+            const draft = testDraft();
+            return draft === undefined ? undefined : { ...draft, name: slug };
+          }}
+        />
+      ) : null}
       {shown.other === undefined ? null : (
         <ErrorState
           message={shown.other}
           onRetry={() => {
-            submit(canCreatePaused && create.variables?.paused === true);
+            submit(
+              canCreatePaused &&
+                (create.variables?.paused === true ||
+                  activate.variables?.paused === true),
+            );
           }}
           isRetrying={save.isPending}
         />
@@ -733,14 +845,26 @@ export function TriggerForm({
             "max-sm:grid max-sm:grid-cols-2 max-sm:*:last:order-first max-sm:*:last:col-span-2",
         )}
       >
-        {canCreatePaused ? (
+        {canCreatePaused && proposal === undefined ? (
           <p className="me-auto self-center text-sm text-muted-foreground max-sm:order-last max-sm:col-span-2">
             <Trans>Create it paused to test it first.</Trans>
           </p>
         ) : null}
-        <Button variant="outline" onClick={onCancel}>
-          <Trans>Cancel</Trans>
-        </Button>
+        {proposal === undefined ? (
+          <Button variant="outline" onClick={onCancel}>
+            <Trans>Cancel</Trans>
+          </Button>
+        ) : (
+          <Button
+            variant="outline"
+            disabled={save.isPending}
+            onClick={() => {
+              setRejecting(true);
+            }}
+          >
+            <Trans>Reject</Trans>
+          </Button>
+        )}
         {canCreatePaused ? (
           <Button
             variant="outline"
@@ -753,7 +877,11 @@ export function TriggerForm({
           </Button>
         ) : null}
         <Button type="submit" isPending={save.isPending}>
-          {isNew ? (
+          {proposal !== undefined ? (
+            <Trans>Activate</Trans>
+          ) : isTakeOver ? (
+            <Trans>Take over</Trans>
+          ) : isNew ? (
             isWebhook ? (
               <Trans>Create webhook</Trans>
             ) : (
@@ -764,6 +892,15 @@ export function TriggerForm({
           )}
         </Button>
       </div>
+      {rejecting && proposal !== undefined ? (
+        <RejectDialog
+          proposal={proposal}
+          onClose={() => {
+            setRejecting(false);
+          }}
+          onRejected={onCancel}
+        />
+      ) : null}
     </form>
   );
 }

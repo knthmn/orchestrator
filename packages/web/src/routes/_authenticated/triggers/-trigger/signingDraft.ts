@@ -36,6 +36,19 @@ export function readSigning(
   return { mode, value: "", sharedKey: null };
 }
 
+export function readTakeOverSigning(webhook: WebhookDto | null): SigningDraft {
+  return webhook?.signing === "none"
+    ? { mode: "none", value: "", sharedKey: null }
+    : {
+        mode: "shared",
+        value: "",
+        sharedKey:
+          webhook?.signingSecretDeleted === true
+            ? null
+            : (webhook?.signingSecretKey ?? null),
+      };
+}
+
 export function signingProblem(
   draft: SigningDraft,
 ): "value" | "shared" | undefined {

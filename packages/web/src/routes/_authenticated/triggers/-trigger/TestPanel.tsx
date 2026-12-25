@@ -9,12 +9,16 @@ import { Section } from "@/components/page/Section";
 import { Button } from "@/components/ui/button";
 import { formatExactTime } from "@/components/ui/relative-time";
 import { SearchableSelect } from "@/components/ui/searchable-select";
-import type { TriggerDto, TriggerTestInput } from "@/definitions/trigger.defn";
+import type {
+  TriggerDto,
+  TriggerTestDto,
+  TriggerTestInput,
+} from "@/definitions/trigger.defn";
 import { orpc } from "@/lib/orpc";
 
 import { REFRESH_MS } from "./refresh";
 import { RunDetails } from "./RunDetails";
-import { useSaveErrors } from "./useSaveErrors";
+import { type SaveError, useSaveErrors } from "./useSaveErrors";
 
 export type TestRequest = "latest" | "empty" | { id: string; at: Date };
 
@@ -33,7 +37,6 @@ export function TestPanel({
   request: TestRequest;
   onRequestChange: (request: TestRequest) => void;
 }) {
-  const { t } = useLingui();
   const isWebhook = trigger.kind === "webhook";
   const history = useQuery({
     ...orpc.triggers.history.queryOptions({
@@ -44,8 +47,6 @@ export function TestPanel({
   });
   const latest = history.data?.entries[0];
   const test = useMutation(orpc.triggers.test.mutationOptions());
-  const { other: _, ...problems } = useSaveErrors()(test.error);
-  const problem = Object.values(problems).join(" ");
   const requestId =
     typeof request === "object"
       ? request.id
@@ -62,11 +63,6 @@ export function TestPanel({
       ...(isWebhook && requestId !== undefined ? { requestId } : {}),
     });
   };
-  const count = test.data?.messages.length ?? 0;
-  const summary =
-    test.data?.error == null
-      ? t`${plural(count, { one: "Test finished with # message.", other: "Test finished with # messages." })}`
-      : t`Test failed.`;
   const hasSecrets =
     trigger.secretKeys.length > 0 || trigger.privateSecrets.length > 0;
   return (
@@ -103,23 +99,49 @@ export function TestPanel({
             <Trans>Run test</Trans>
           </Button>
         </div>
-        {test.isError ? (
-          <ErrorState
-            message={problem === "" ? t`The test could not run.` : problem}
-            onRetry={run}
-            isRetrying={test.isPending}
-          />
-        ) : null}
-        <p role="status" className="sr-only">
-          {test.isSuccess ? summary : ""}
-        </p>
-        {test.data === undefined ? null : (
-          <div className="border-t pt-4">
-            <RunDetails isTest {...test.data} />
-          </div>
-        )}
+        <TestOutcome test={test} onRetry={run} />
       </div>
     </Section>
+  );
+}
+
+export function TestOutcome({
+  test,
+  onRetry,
+}: {
+  test: {
+    data: TriggerTestDto | undefined;
+    error: SaveError | null;
+    isPending: boolean;
+  };
+  onRetry: () => void;
+}) {
+  const { t } = useLingui();
+  const { other: _, ...problems } = useSaveErrors()(test.error);
+  const problem = Object.values(problems).join(" ");
+  const count = test.data?.messages.length ?? 0;
+  const summary =
+    test.data?.error == null
+      ? t`${plural(count, { one: "Test finished with # message.", other: "Test finished with # messages." })}`
+      : t`Test failed.`;
+  return (
+    <>
+      {test.error === null ? null : (
+        <ErrorState
+          message={problem === "" ? t`The test could not run.` : problem}
+          onRetry={onRetry}
+          isRetrying={test.isPending}
+        />
+      )}
+      <p role="status" className="sr-only">
+        {test.data === undefined ? "" : summary}
+      </p>
+      {test.data === undefined ? null : (
+        <div className="border-t pt-4">
+          <RunDetails isTest {...test.data} />
+        </div>
+      )}
+    </>
   );
 }
 

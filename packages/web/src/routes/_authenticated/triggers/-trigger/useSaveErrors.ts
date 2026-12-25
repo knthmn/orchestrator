@@ -64,6 +64,12 @@ export function useSaveErrors() {
         const key = error.data.key;
         return { secrets: t`The shared secret ${key} no longer exists.` };
       }
+      case "SIGNING_KEY_AS_SECRET": {
+        const key = error.data.key;
+        return {
+          secrets: t`${key} is the signing key, which the handler reads as trigger.signingSecret. Remove it from the secrets or choose another signing key.`,
+        };
+      }
       case "SECRET_NAME_CONFLICT": {
         const key = error.data.key;
         return { secrets: t`Two secrets are named ${key}. Remove one.` };
@@ -72,6 +78,27 @@ export function useSaveErrors() {
         const max = TRIGGER_SECRETS_MAX;
         return { secrets: t`A trigger can read at most ${max} secrets.` };
       }
+      case "SECRET_VALUE_REQUIRED": {
+        const key = error.data.key;
+        return {
+          secrets: t`Enter a value for ${key} or use a shared secret.`,
+        };
+      }
+      case "SIGNING_CHOICE_REQUIRED":
+        return { signing: t`Choose a signing key.` };
+      case "PROPOSAL_NOT_FOUND":
+      case "PROPOSAL_DECIDED":
+        return {
+          other: t`This proposal was already decided or withdrawn. Reload the page.`,
+        };
+      case "PROPOSAL_CHANGED":
+        return {
+          other: t`The agent replaced this proposal. Review the new version first.`,
+        };
+      case "PROPOSAL_OUTDATED":
+        return {
+          other: t`The webhook changed after this was proposed. The agent must propose it again.`,
+        };
       default:
         return { other };
     }

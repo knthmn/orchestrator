@@ -29,7 +29,7 @@ The history lists 20 runs per page with their result, duration and error, and ca
 - Waking an agent gives it no access: its tools still need their own grants.
 - An agent trigger's handler gets the secrets it lists that its agent may use. A person trigger's handler gets the secrets granted to the trigger itself. Only people grant secrets to a trigger, from the trigger form or the secret's Access list; administrators cannot. A trigger grant gives no agent access. A fixed-message trigger reads no secrets and cannot receive grants. When an agent switches its own trigger to a fixed message, the trigger stops listing secrets.
 - Each run checks the secrets again. For an agent trigger, a listed secret the agent can no longer use is left out and named in the run log, for example `deploy-token left out: no longer granted`, and the trigger page marks it. A person trigger reads the secrets granted to it, so a revoked grant simply stops giving the secret.
-- A generated or recorded signing secret is bound to its webhook and exempt from this check. When an agent creates it, it is declared by and granted to that agent only; when a person creates it, it has no grants.
+- A webhook's shared signing secret is bound to the webhook and exempt from this check.
 - Deleting a trigger deletes its [private secrets](#private-secrets), removes its secret grants and logs the removed grants in each secret's history. Integration inbound triggers stay attached to their connection.
 
 ## Private secrets
@@ -84,7 +84,7 @@ A person trigger with a handler can hold private secrets: values that belong to 
 
 ## Agent tools
 
-- Agents manage their own triggers with `create_trigger`, `update_trigger`, `delete_trigger` and `test_trigger`.
+- Agents manage their own schedule triggers with `create_trigger`, `update_trigger`, `delete_trigger` and `test_trigger`. For webhooks they use [`propose_webhook`](webhooks.md#proposals).
 - `list_triggers`, `list_trigger_runs`, `get_trigger_run` and `list_webhook_requests` also show person triggers that target the agent, read-only.
 - `test_trigger` is a dry run of a schedule trigger that delivers nothing. Agents cannot test webhooks.
 - Any agent can set the allowed hosts of its own triggers and list secrets it may use, without your approval.

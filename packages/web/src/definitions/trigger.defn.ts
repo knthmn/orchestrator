@@ -103,6 +103,7 @@ export const WebhookDto = z.object({
   signing: WebhookSigning,
   signingState: WebhookSigningState,
   signingSecretDeleted: z.boolean(),
+  signingKeyGranted: z.boolean(),
   maxBodyBytes: z.number(),
   maxRequestsPerHour: z.number(),
   requestCount: z.number(),

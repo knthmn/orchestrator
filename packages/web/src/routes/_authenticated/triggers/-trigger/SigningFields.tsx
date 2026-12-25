@@ -16,15 +16,19 @@ import type { SigningDraft, SigningMode } from "./signingDraft";
 export function SigningFields({
   id,
   trigger,
+  edited = trigger,
   value,
   onChange,
   error,
+  isRequired = false,
 }: {
   id: string;
   trigger: TriggerDto | undefined;
+  edited?: TriggerDto | undefined;
   value: SigningDraft;
   onChange: (value: SigningDraft) => void;
   error?: string | undefined;
+  isRequired?: boolean;
 }) {
   const { t } = useLingui();
   const secrets = useQuery(orpc.secrets.list.queryOptions());
@@ -33,6 +37,17 @@ export function SigningFields({
   const errorId = useId();
   const hasKey = trigger?.webhook?.signingState === "set";
   const isUnsigned = trigger?.webhook?.signingState === "unsigned";
+  const chosen = secrets.data?.secrets.find(
+    ({ key }) => key === value.sharedKey,
+  );
+  const declarer = chosen?.declaredBy?.name;
+  const hasOtherAccess = chosen?.grants.some(
+    ({ recipient }) =>
+      recipient.id !== chosen.declaredBy?.id && recipient.id !== edited?.id,
+  );
+  const users = chosen?.triggerNames ?? [];
+  const ownUse = users.indexOf(edited?.name ?? "");
+  const otherUsers = users.filter((_, index) => index !== ownUse).join(", ");
   const focusChoice = () => {
     requestAnimationFrame(() => {
       document.getElementById(id)?.focus();
@@ -151,25 +166,55 @@ export function SigningFields({
       mode: "shared",
       label: <Trans>Use a shared secret</Trans>,
       body: (
-        <SearchableSelect
-          id={id}
-          required
-          label={t`Shared secret`}
-          placeholder={t`Choose a shared secret`}
-          searchPlaceholder={t`Search secrets`}
-          value={value.sharedKey}
-          options={(secrets.data?.secrets ?? [])
-            .map((secret) => ({ value: secret.key, label: secret.key }))
-            .toSorted((a, b) => a.label.localeCompare(b.label))}
-          aria-invalid={error === undefined ? undefined : true}
-          aria-describedby={error === undefined ? undefined : errorId}
-          onValueChange={(sharedKey) => {
-            onChange({ ...value, sharedKey });
-          }}
-        />
+        <div className="space-y-2">
+          <SearchableSelect
+            id={id}
+            required
+            label={t`Shared secret`}
+            placeholder={t`Choose a shared secret`}
+            searchPlaceholder={t`Search secrets`}
+            value={value.sharedKey}
+            options={(secrets.data?.secrets ?? [])
+              .map((secret) => ({ value: secret.key, label: secret.key }))
+              .toSorted((a, b) => a.label.localeCompare(b.label))}
+            aria-invalid={error === undefined ? undefined : true}
+            aria-describedby={error === undefined ? undefined : errorId}
+            onValueChange={(sharedKey) => {
+              onChange({ ...value, sharedKey });
+            }}
+          />
+          {declarer === undefined ? null : (
+            <p className="text-xs text-muted-foreground">
+              <Trans>
+                {declarer} declared this secret. When you save, it loses its own
+                access and can no longer change the value. Access through a
+                scope stays.
+              </Trans>
+              {otherUsers === "" ? null : (
+                <>
+                  {" "}
+                  <Trans>
+                    Also used by {otherUsers}. Those that belong to {declarer}{" "}
+                    may stop receiving it.
+                  </Trans>
+                </>
+              )}
+            </p>
+          )}
+          {hasOtherAccess === true ? (
+            <Warning>
+              <Trans>
+                Agents, scopes or triggers that also have access to this secret
+                can sign requests as the service.
+              </Trans>
+            </Warning>
+          ) : null}
+        </div>
       ),
     },
-    { mode: "none", label: <Trans>No signing key</Trans> },
+    ...(isRequired
+      ? []
+      : [{ mode: "none" as const, label: <Trans>No signing key</Trans> }]),
   ];
   return (
     <FormRow label={<Trans>Signing key</Trans>} labelId={labelId}>

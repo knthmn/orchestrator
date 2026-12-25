@@ -1,8 +1,9 @@
 import { Trans, useLingui } from "@lingui/react/macro";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
+import { cn } from "cn";
 import { XIcon } from "lucide-react";
-import { type ReactNode, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import { PageHeader } from "@/components/page/Page";
 import { Section } from "@/components/page/Section";
@@ -12,6 +13,7 @@ import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { InfoHint } from "@/components/ui/info-hint";
 import { RelativeTime } from "@/components/ui/relative-time";
 import type { TriggerDto } from "@/definitions/trigger.defn";
+import type { WebhookProposalDto } from "@/definitions/webhookProposal.defn";
 import { orpc } from "@/lib/orpc";
 import {
   browserTimeZone,
@@ -20,10 +22,13 @@ import {
 } from "@/lib/triggerSchedule";
 
 import { AgentLink, AgentLinks } from "./AgentLinks";
+import { ChangeReview } from "./ChangeReview";
 import { ClearStateDialog } from "./ClearStateDialog";
 import { DeleteTriggerDialog } from "./DeleteTriggerDialog";
 import { HandlerDetails, useHandlerTest } from "./HandlerDetails";
 import { History } from "./History";
+import { Notice } from "./Notice";
+import { LatestRevision, ProposalAgent } from "./ProposalForm";
 import { Row, Rows } from "./Rows";
 import { TriggerState, TriggerToggle } from "./TriggerControls";
 import { WebhookAddress, WebhookRows } from "./WebhookDetails";
@@ -31,9 +36,17 @@ import { WebhookAddress, WebhookRows } from "./WebhookDetails";
 export function TriggerDetails({
   trigger,
   issuedKey,
+  change = null,
+  approved = null,
+  onApproved,
+  announcement,
 }: {
   trigger: TriggerDto;
   issuedKey?: string | undefined;
+  change?: WebhookProposalDto | null;
+  approved?: WebhookProposalDto | null;
+  onApproved?: () => void;
+  announcement?: string | undefined;
 }) {
   const { t } = useLingui();
   const navigate = useNavigate();
@@ -41,7 +54,18 @@ export function TriggerDetails({
   const [dialog, setDialog] = useState<"clear" | "delete">();
   const [notice, setNotice] = useState("");
   const [failedJumps, setFailedJumps] = useState(0);
+  const headingRef = useRef<HTMLHeadingElement>(null);
   const testButtonRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (announcement === undefined) return undefined;
+    const frame = requestAnimationFrame(() => {
+      setNotice(announcement);
+      headingRef.current?.focus();
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+    };
+  }, [announcement]);
   const test = useHandlerTest();
   const name = trigger.name;
   const isWebhook = trigger.webhook !== null;
@@ -53,11 +77,14 @@ export function TriggerDetails({
     <>
       <PageHeader
         title={trigger.name}
+        headingProps={{ ref: headingRef, tabIndex: -1 }}
         status={<HeaderStatus trigger={trigger} />}
         actions={
           <>
             <TriggerToggle trigger={trigger} size="default" />
-            {trigger.owner === null ? <EditLink trigger={trigger} /> : null}
+            {trigger.owner === null ? (
+              <EditLink trigger={trigger} isSecondary={change !== null} />
+            ) : null}
           </>
         }
         menu={
@@ -90,6 +117,45 @@ export function TriggerDetails({
       <p role="status" className="sr-only">
         {notice}
       </p>
+      {change === null ? null : (
+        <LatestRevision key={change.id} proposal={change}>
+          <ChangeReview
+            key={change.revision}
+            trigger={trigger}
+            proposal={change}
+            onDecided={(decision) => {
+              setNotice(
+                decision === "approved"
+                  ? t`Approved the change.`
+                  : t`Rejected the change.`,
+              );
+              if (decision === "approved") onApproved?.();
+              requestAnimationFrame(() => {
+                headingRef.current?.focus();
+              });
+            }}
+          />
+        </LatestRevision>
+      )}
+      {isWebhook && trigger.owner !== null ? (
+        <Notice
+          action={
+            <Link
+              to="/settings/integrations/webhooks/$triggerId/review"
+              params={{ triggerId: trigger.id }}
+              className={buttonVariants()}
+            >
+              <Trans>Review</Trans>
+            </Link>
+          }
+        >
+          <Trans>
+            <AgentLink agentId={trigger.owner.agentId} /> created this webhook
+            before webhooks needed approval. It keeps running, but nobody can
+            edit it until you review it.
+          </Trans>
+        </Notice>
+      ) : null}
       {trigger.failing ? (
         <Failure
           trigger={trigger}
@@ -118,7 +184,8 @@ export function TriggerDetails({
         {trigger.webhook === null ? null : (
           <WebhookRows part="rest" webhook={trigger.webhook} />
         )}
-        {trigger.owner === null ? null : (
+        {approved === null ? null : <ApprovedRow approved={approved} />}
+        {trigger.owner === null || isWebhook ? null : (
           <Row label={<Trans>Belongs to</Trans>}>
             <span className="inline-flex items-center gap-1.5">
               <AgentLink agentId={trigger.owner.agentId} />
@@ -146,6 +213,7 @@ export function TriggerDetails({
           testing={test.testing}
           onTestingChange={test.setTesting}
           testButtonRef={testButtonRef}
+          canTest={change === null}
         />
       )}
       <History
@@ -153,7 +221,7 @@ export function TriggerDetails({
         trigger={trigger}
         opensFailed={failedJumps > 0}
         onTestRequest={
-          isWebhook
+          isWebhook && change === null
             ? (request) => {
                 test.setRequest(request);
                 test.setTesting(true);
@@ -193,7 +261,34 @@ export function TriggerDetails({
   );
 }
 
-function EditLink({ trigger }: { trigger: TriggerDto }) {
+function ApprovedRow({ approved }: { approved: WebhookProposalDto }) {
+  const { decidedBy, decidedAt } = approved;
+  const agent = <ProposalAgent agentId={approved.agentId} />;
+  return (
+    <Row label={<Trans>Approved by</Trans>}>
+      {decidedBy}
+      {decidedAt === null ? null : (
+        <>
+          , <RelativeTime date={decidedAt} />
+        </>
+      )}
+      .{" "}
+      {approved.kind === "takeover" ? (
+        <Trans>Created by {agent}.</Trans>
+      ) : (
+        <Trans>Proposed by {agent}.</Trans>
+      )}
+    </Row>
+  );
+}
+
+function EditLink({
+  trigger,
+  isSecondary,
+}: {
+  trigger: TriggerDto;
+  isSecondary: boolean;
+}) {
   const params = { triggerId: trigger.id };
   return trigger.webhook === null ? (
     <Link
@@ -207,7 +302,9 @@ function EditLink({ trigger }: { trigger: TriggerDto }) {
     <Link
       to="/settings/integrations/webhooks/$triggerId/edit"
       params={params}
-      className={buttonVariants()}
+      className={cn(
+        buttonVariants({ variant: isSecondary ? "outline" : "default" }),
+      )}
     >
       <Trans>Edit</Trans>
     </Link>
@@ -215,6 +312,17 @@ function EditLink({ trigger }: { trigger: TriggerDto }) {
 }
 
 function HeaderStatus({ trigger }: { trigger: TriggerDto }) {
+  if (trigger.webhook !== null && trigger.owner !== null)
+    return (
+      <>
+        <StateIndicator state="attention">
+          <Trans>Not reviewed</Trans>
+        </StateIndicator>
+        {trigger.failing || trigger.paused ? (
+          <TriggerState trigger={trigger} />
+        ) : null}
+      </>
+    );
   if (trigger.failing || trigger.paused || trigger.done)
     return <TriggerState trigger={trigger} />;
   return trigger.webhook?.signingState === "missing" ? (

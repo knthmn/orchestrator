@@ -38,7 +38,7 @@ import { sharedEnv } from "@/shared-env";
 
 const message = z.object({ message: z.string() });
 
-const triggerErrors = {
+export const triggerErrors = {
   TRIGGER_NOT_FOUND: { status: 404 },
   RUN_NOT_FOUND: { status: 404 },
   TRIGGER_DONE: { status: 409 },
@@ -63,10 +63,15 @@ const triggerErrors = {
   TYPE_FIXED: { status: 409 },
   PRIVATE_SECRETS_NOT_ALLOWED: { status: 400 },
   SIGNING_CHOICE_REQUIRED: { status: 400 },
+  PROPOSAL_NOT_FOUND: { status: 404 },
+  PROPOSAL_DECIDED: { status: 409 },
+  PROPOSAL_CHANGED: { status: 409 },
+  PROPOSAL_OUTDATED: { status: 409 },
+  SECRET_VALUE_REQUIRED: { status: 400, data: z.object({ key: z.string() }) },
   ...handlerSecretsErrors,
 };
 
-const dto = (cradle: Cradle, trigger: Trigger) =>
+export const triggerDto = (cradle: Cradle, trigger: Trigger) =>
   toTriggerDto(
     trigger,
     (text) => cradle.triggers.redact(text),
@@ -100,7 +105,7 @@ export const triggersRouter = {
     .output(TriggerListDto)
     .handler(async ({ context }) => ({
       triggers: (await context.cradle.triggers.list()).map((trigger) =>
-        dto(context.cradle, trigger),
+        triggerDto(context.cradle, trigger),
       ),
     })),
   get: authenticatedProcedure
@@ -108,7 +113,7 @@ export const triggersRouter = {
     .input(TriggerRef)
     .output(TriggerDto)
     .handler(async ({ context, input, errors }) =>
-      dto(
+      triggerDto(
         context.cradle,
         unwrapOrThrowORPC(
           await context.cradle.triggers.get(input.triggerId),
@@ -121,7 +126,7 @@ export const triggersRouter = {
     .input(TriggerCreateInput)
     .output(TriggerDto)
     .handler(async ({ context, input, errors }) =>
-      dto(
+      triggerDto(
         context.cradle,
         unwrapOrThrowORPC(
           await context.cradle.triggers.create(input, {
@@ -139,7 +144,7 @@ export const triggersRouter = {
     .output(TriggerDto)
     .handler(async ({ context, input, errors }) => {
       const { triggerId, ...changes } = input;
-      return dto(
+      return triggerDto(
         context.cradle,
         unwrapOrThrowORPC(
           await context.cradle.triggers.update(triggerId, changes, {
@@ -158,7 +163,7 @@ export const triggersRouter = {
     .input(TriggerRef)
     .output(TriggerDto)
     .handler(async ({ context, input, errors }) =>
-      dto(
+      triggerDto(
         context.cradle,
         unwrapOrThrowORPC(
           await context.cradle.triggers.pause(input.triggerId),
@@ -171,7 +176,7 @@ export const triggersRouter = {
     .input(TriggerRef)
     .output(TriggerDto)
     .handler(async ({ context, input, errors }) =>
-      dto(
+      triggerDto(
         context.cradle,
         unwrapOrThrowORPC(
           await context.cradle.triggers.resume(input.triggerId),
@@ -184,7 +189,7 @@ export const triggersRouter = {
     .input(TriggerRef)
     .output(TriggerDto)
     .handler(async ({ context, input, errors }) =>
-      dto(
+      triggerDto(
         context.cradle,
         unwrapOrThrowORPC(
           await context.cradle.triggers.resetState(input.triggerId),

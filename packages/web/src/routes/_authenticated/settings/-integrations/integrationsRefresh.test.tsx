@@ -21,6 +21,9 @@ const fake = vi.hoisted(() => ({
       addIdentity: vi.fn(),
       removeIdentity: vi.fn(),
     },
+    webhookProposals: {
+      list: vi.fn(() => Promise.resolve({ proposals: [] })),
+    },
     scopes: { list: vi.fn() },
     agents: { list: vi.fn() },
     oauth: {

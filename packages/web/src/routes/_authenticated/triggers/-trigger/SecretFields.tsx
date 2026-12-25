@@ -17,6 +17,7 @@ import { RelativeTime } from "@/components/ui/relative-time";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { orpc } from "@/lib/orpc";
 
+import { ProposedSecretField } from "./ProposedSecretField";
 import { FormRow, RowError } from "./Rows";
 import type { SecretDraft } from "./secretDraft";
 
@@ -57,6 +58,13 @@ export function SecretFields({
     .map((secret) => secret.key)
     .filter((key) => key !== signingKey)
     .toSorted((a, b) => a.localeCompare(b));
+  const isSigningKeyListed = secrets.some(
+    (secret) =>
+      secret.type === "shared" && !secret.removed && secret.name === signingKey,
+  );
+  const isAtProposed = secrets.some(
+    (secret) => secret.type === "proposed" && secret.id === error?.id,
+  );
   const replace = (next: SecretDraft) => {
     onChange(secrets.map((secret) => (secret.id === next.id ? next : secret)));
   };
@@ -75,7 +83,9 @@ export function SecretFields({
       label={<Trans>Secrets</Trans>}
       isText={
         secrets[0] !== undefined &&
-        (secrets[0].type === "private" || secrets[0].type === "shared")
+        ["private", "shared", "unconfirmed", "proposed"].includes(
+          secrets[0].type,
+        )
       }
     >
       {secrets.length === 0 ? null : (
@@ -89,6 +99,7 @@ export function SecretFields({
                 (key) => key === secret.name || !used.has(key),
               )}
               describedBy={error?.id === secret.id ? errorId : undefined}
+              error={error?.text}
               onChange={replace}
               onDrop={() => {
                 drop(secret.id);
@@ -97,7 +108,16 @@ export function SecretFields({
           ))}
         </ul>
       )}
-      <RowError id={errorId}>{error?.text}</RowError>
+      {isSigningKeyListed ? (
+        <p className="mb-2 text-xs text-muted-foreground">
+          <Trans>
+            {signingKey} is also the signing key, which the handler reads as
+            trigger.signingSecret. Remove it here before you change other
+            secrets.
+          </Trans>
+        </p>
+      ) : null}
+      <RowError id={errorId}>{isAtProposed ? undefined : error?.text}</RowError>
       <div className="mt-1.5 flex flex-wrap items-center gap-x-2 first:mt-0">
         <DropdownMenu>
           <DropdownMenuTrigger
@@ -160,6 +180,7 @@ function SecretRow({
   secret,
   options,
   describedBy,
+  error,
   onChange,
   onDrop,
 }: {
@@ -167,6 +188,7 @@ function SecretRow({
   secret: SecretDraft;
   options: string[];
   describedBy: string | undefined;
+  error: string | undefined;
   onChange: (secret: SecretDraft) => void;
   onDrop: () => void;
 }) {
@@ -175,6 +197,21 @@ function SecretRow({
     "aria-invalid": describedBy === undefined ? undefined : true,
     "aria-describedby": describedBy,
   };
+  if (secret.type === "proposed")
+    return (
+      <li className="py-2">
+        <ProposedSecretField
+          fieldId={fieldId}
+          secret={secret}
+          hasShared={options.includes(secret.name)}
+          describedBy={describedBy}
+          onChange={onChange}
+        />
+        {describedBy === undefined ? null : (
+          <RowError id={describedBy}>{error}</RowError>
+        )}
+      </li>
+    );
   if (secret.type === "new-private")
     return (
       <li className="grid gap-3 py-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-center">
@@ -233,35 +270,86 @@ function SecretRow({
         </Button>
       </li>
     );
+  if (secret.type === "unconfirmed") {
+    const { id, name, isUnusable } = secret;
+    const choose = (removed: boolean) => {
+      onChange({ type: "shared", id, name, removed, isConfirmed: true });
+      focusSoon(removed ? fieldId : `${fieldId}-state`);
+    };
+    return (
+      <li className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2.5 text-sm">
+        <span className="font-mono text-xs break-all">{name}</span>
+        <span className="text-xs text-muted-foreground">
+          {isUnusable ? (
+            <Trans>Shared, no longer granted to the agent</Trans>
+          ) : (
+            <Trans>Shared</Trans>
+          )}
+        </span>
+        <span className="-my-1.5 ms-auto -me-2.5 flex gap-1">
+          <Button
+            id={fieldId}
+            variant="ghost"
+            size="sm"
+            aria-label={t`Keep ${name}`}
+            aria-describedby={describedBy}
+            onClick={() => {
+              choose(false);
+            }}
+          >
+            <Trans>Keep</Trans>
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            aria-label={t`Remove ${name}`}
+            onClick={() => {
+              choose(true);
+            }}
+          >
+            <Trans>Remove</Trans>
+          </Button>
+        </span>
+      </li>
+    );
+  }
   const name = secret.name;
   const isPrivate = secret.type === "private";
   const isReplacing = secret.type === "private" && secret.value !== null;
-  const toggleId = `${fieldId}-toggle`;
+  const toggleId = isPrivate ? `${fieldId}-toggle` : fieldId;
   return (
     <li className="space-y-3 py-2.5 text-sm">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <span
-          className={cn(
-            "font-mono text-xs break-all",
-            secret.removed && "text-muted-foreground line-through",
-          )}
+          id={`${fieldId}-state`}
+          tabIndex={-1}
+          className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1"
         >
-          {name}
-        </span>
-        <span className="text-xs text-muted-foreground">
-          {secret.type === "shared" ? (
-            secret.removed ? (
-              <Trans>Removed from this trigger when you save</Trans>
+          <span
+            className={cn(
+              "font-mono text-xs break-all",
+              secret.removed && "text-muted-foreground line-through",
+            )}
+          >
+            {name}
+          </span>
+          <span className="text-xs text-muted-foreground">
+            {secret.type === "shared" ? (
+              secret.removed ? (
+                <Trans>Removed from this trigger when you save</Trans>
+              ) : secret.isConfirmed === true ? (
+                <Trans>Shared, kept</Trans>
+              ) : (
+                <Trans>Shared</Trans>
+              )
+            ) : secret.removed ? (
+              <Trans>Deleted when you save</Trans>
             ) : (
-              <Trans>Shared</Trans>
-            )
-          ) : secret.removed ? (
-            <Trans>Deleted when you save</Trans>
-          ) : (
-            <Trans>
-              Private, set <RelativeTime date={secret.setAt} />
-            </Trans>
-          )}
+              <Trans>
+                Private, set <RelativeTime date={secret.setAt} />
+              </Trans>
+            )}
+          </span>
         </span>
         <span className="-my-1.5 ms-auto -me-2.5 flex gap-1">
           {secret.removed ? (
@@ -305,6 +393,7 @@ function SecretRow({
                 variant="ghost"
                 size="sm"
                 aria-label={t`Remove ${name}`}
+                aria-describedby={isPrivate ? undefined : describedBy}
                 onClick={() => {
                   onChange(
                     isPrivate

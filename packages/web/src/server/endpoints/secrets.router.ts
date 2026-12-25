@@ -20,6 +20,10 @@ export const handlerSecretsErrors = {
     status: 409,
     data: z.object({ key: z.string(), trigger: z.string() }),
   },
+  SIGNING_KEY_AS_SECRET: {
+    status: 409,
+    data: z.object({ key: z.string(), trigger: z.string() }),
+  },
   TOO_MANY_SECRETS: {
     status: 409,
     data: z.object({ trigger: z.string() }),

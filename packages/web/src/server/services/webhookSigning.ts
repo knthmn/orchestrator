@@ -2,6 +2,7 @@ import { and, eq, isNotNull, not, or, type SQL, sql } from "drizzle-orm";
 
 import type { Transaction } from "@/server/database/database";
 import {
+  secretGrantTable,
   secretTable,
   secretTriggerTable,
   triggerSecretTable,
@@ -37,6 +38,27 @@ export function signingSecretDeleted(database: Pick<Transaction, "select">) {
     isNotNull(webhookTable.signingSecretKey),
     not(sql`exists ${boundSecret(database)}`),
   )})`;
+}
+
+export function signingKeyGranted(database: Pick<Transaction, "select">) {
+  const granted = database
+    .select({ id: secretGrantTable.id })
+    .from(secretGrantTable)
+    .innerJoin(secretTable, eq(secretTable.id, secretGrantTable.secretId))
+    .innerJoin(
+      secretTriggerTable,
+      and(
+        eq(secretTriggerTable.secretId, secretGrantTable.secretId),
+        eq(secretTriggerTable.triggerId, secretGrantTable.triggerId),
+      ),
+    )
+    .where(
+      and(
+        eq(secretGrantTable.triggerId, webhookTable.triggerId),
+        eq(secretTable.key, webhookTable.signingSecretKey),
+      ),
+    );
+  return sql<boolean>`(exists ${granted})`;
 }
 
 function boundSecret(database: Pick<Transaction, "select">, condition?: SQL) {
