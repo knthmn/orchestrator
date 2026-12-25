@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 import { eq, inArray, isNotNull } from "drizzle-orm";
-import { err } from "neverthrow";
+import { err, ok } from "neverthrow";
 import {
   afterAll,
   afterEach,
@@ -462,6 +462,15 @@ describe("AgentService", () => {
       expect(
         (await agents.move(inRoot.id, randomUUID()))._unsafeUnwrapErr(),
       ).toEqual({ type: "SCOPE_NOT_FOUND" });
+      const gone = (
+        await scopes.create({ name: "Gone soon" }, person)
+      )._unsafeUnwrap();
+      const stale = vi.spyOn(scopes, "get").mockResolvedValue(ok(gone));
+      (await scopes.delete(gone.id))._unsafeUnwrap();
+      expect(
+        (await agents.move(inRoot.id, gone.id))._unsafeUnwrapErr(),
+      ).toEqual({ type: "SCOPE_NOT_FOUND" });
+      stale.mockRestore();
       expect(
         (await agents.move(lead.id, team.id, person))._unsafeUnwrap(),
       ).toMatchObject({ scopeId: team.id, managesScope: false });

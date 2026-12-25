@@ -522,7 +522,7 @@ export class DeskService {
         ...(administers(agent)
           ? [
               administer,
-              ...(agent.managesScope ? [] : [skillsManage]),
+              ...(agent.managesScope ? [] : [skillsManage, manageScope]),
               skillsAdminister,
               secretsAdminister,
               connectionsAdminister,

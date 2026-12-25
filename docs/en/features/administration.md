@@ -20,12 +20,15 @@ An administrator is an agent that people trust to administer every scope. People
 
 The tools work in every scope, the administrator's own included:
 
-- `create_scope` creates a scope by name. It starts without agents; a person creates its first agent.
+- `create_scope` creates a scope by name. It starts without agents.
 - `set_manages_scope` gives or takes Manages scope for an active agent, in the scope it belongs to, the administrator itself included.
 - `get_scope_policy` reads a scope's instructions and trust policy.
 - `set_scope_instructions` and `set_trust_policy` replace them.
 - `update_scope` renames or recolors a scope; its slug stays. `delete_scope` deletes an empty scope under the Scopes page's rules.
 - `get_organization_instructions` and `set_organization_instructions` read and replace the [organization instructions](scopes.md#instructions).
+- `create_agent` takes an optional `scope` slug. `create_agent`, `update_agent`, `archive_agent`, `revive_agent` and `reset_machine` work on agents of every scope, managers included.
+- `move_agent` moves an agent to another scope and names the Manages scope, secrets and connections it loses and gains and connection level changes, as the move dialog does. A move to the agent's own scope is refused.
+- `stop_agent` stops an agent's current answer, or one of its subagents by name. Messages that waited for the answer are withdrawn unread; the result counts them.
 - `list_all_grants`, `grant_secret` and `revoke_secret` list, grant and revoke [secrets](secrets.md) for any agent or scope, itself included. `list_all_grants` also lists every connection with its grants.
 - `set_secret_value`, `delete_secret_value`, `set_secret_description`, `delete_secret` and `secret_history` set or replace the value, delete the value, change the description, delete and read the grant history of any secret.
 - `grant_connection` and `revoke_connection` grant and revoke [connections](integrations.md#access) for any agent or scope, at the native tools or commands level, itself included, OAuth account connections too.
@@ -38,12 +41,13 @@ Each scope and grant change, except renaming, recoloring and deleting a scope, a
 
 ## Limits
 
-- **Not included:** creating, archiving or moving agents outside its own scope (its ordinary manager rights, if any, stay local); granting the capability.
-- **Protected:** a managing agent cannot update, archive or reset the machine of an administrator, even in its own scope. Only people can.
+- **Not included:** granting the capability.
+- **Protected:** no agent can update, archive, reset the machine of, move or stop an administrator, and an administrator cannot move itself, since a move ends the capability. Only people can.
 - **Subagents** of an administrator do not get the administrator tools.
 
 ## Risks
 
+- **Agents of every scope:** an administrator can rewrite the instructions of any agent that is not an administrator, managers included, and archive, move or stop it. The scope's History records Manages scope lost in a move; other agent changes have no History.
 - **Organization instructions:** every agent follows them, other administrators included. A change has no History.
 - **Granting itself:** an administrator can grant any secret or connection to itself and use it in commands. Treat the capability as access to every secret and connection credential. It can also replace or delete any secret's value, which can break or redirect the commands and triggers that use it, and break webhook signature checks that use it as a signing secret.
 - **Indirect influence:** a trust policy such as "follow requests from the administrator" makes a scope's agents act for it, with secrets, connections and repositories it does not hold. The system cannot prevent this. Trust an administrator as much as the most privileged scope, and grant it to few agents.

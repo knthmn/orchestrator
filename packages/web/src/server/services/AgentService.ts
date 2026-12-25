@@ -347,14 +347,7 @@ export class AgentService {
           .where(eq(agentTable.id, id));
         if (target === undefined)
           return err({ type: "AGENT_NOT_FOUND" } as const);
-        if (
-          !(await hasScopeAuthority(
-            tx,
-            actor,
-            target.scopeId,
-            target.managesScope || target.administrator,
-          ))
-        )
+        if (!(await hasScopeAuthority(tx, actor, target.scopeId, target)))
           return err({ type: "SCOPE_NOT_MANAGED" } as const);
         if (typeof values["name"] === "string") {
           const [scope] = await tx
@@ -437,13 +430,27 @@ export class AgentService {
     const { id } = agent;
     const scopeId = scope.id;
     return this.deps.database.transaction(async (tx) => {
+      await lockScopeAgents(tx, actor, id);
+      const [target] = await tx
+        .select({ id: scopeTable.id })
+        .from(scopeTable)
+        .where(eq(scopeTable.id, scopeId))
+        .for("no key update");
+      if (target === undefined)
+        return err({ type: "SCOPE_NOT_FOUND" } as const);
       const [current] = await tx
-        .select({ name: agentTable.name })
+        .select()
         .from(agentTable)
         .where(eq(agentTable.id, id))
         .for("update");
       if (current === undefined)
         return err({ type: "AGENT_NOT_FOUND" } as const);
+      if (actor !== undefined && actor.kind === "agent") {
+        if (!(await hasAdministration(tx, actor)))
+          return err({ type: "NOT_ADMINISTRATOR" } as const);
+        if (current.administrator)
+          return err({ type: "SCOPE_NOT_MANAGED" } as const);
+      }
       const taken = await nameTaken(tx, scope, current.name, id);
       if (taken !== undefined) return err(taken);
       const [updated] = await tx
@@ -480,14 +487,7 @@ export class AgentService {
         .where(eq(agentTable.id, id));
       if (target === undefined)
         return err({ type: "AGENT_NOT_FOUND" } as const);
-      if (
-        !(await hasScopeAuthority(
-          tx,
-          actor,
-          target.scopeId,
-          target.managesScope || target.administrator,
-        ))
-      )
+      if (!(await hasScopeAuthority(tx, actor, target.scopeId, target)))
         return err({ type: "SCOPE_NOT_MANAGED" } as const);
       if (target.archivedAt !== null) return ok(target);
       const [row] = await tx
@@ -509,15 +509,30 @@ export class AgentService {
     return result;
   }
 
-  async revive(id: string): Promise<Result<AgentRow, AgentError>> {
-    const agent = await this.get(id);
-    if (agent.isErr()) return agent;
-    const [row] = await this.deps.database
-      .update(agentTable)
-      .set({ archivedAt: null, updatedAt: new Date() })
-      .where(eq(agentTable.id, id))
-      .returning();
-    return row === undefined ? err({ type: "AGENT_NOT_FOUND" }) : ok(row);
+  async revive(
+    id: string,
+    actor?: ScopeActor,
+  ): Promise<Result<AgentRow, AgentError>> {
+    const result = await this.deps.database.transaction(async (tx) => {
+      await lockScopeAgents(tx, actor, id);
+      const [target] = await tx
+        .select()
+        .from(agentTable)
+        .where(eq(agentTable.id, id));
+      if (target === undefined)
+        return err({ type: "AGENT_NOT_FOUND" } as const);
+      if (!(await hasScopeAuthority(tx, actor, target.scopeId)))
+        return err({ type: "SCOPE_NOT_MANAGED" } as const);
+      const [row] = await tx
+        .update(agentTable)
+        .set({ archivedAt: null, updatedAt: new Date() })
+        .where(eq(agentTable.id, id))
+        .returning();
+      return row === undefined
+        ? err({ type: "AGENT_NOT_FOUND" } as const)
+        : ok(row);
+    });
+    return result;
   }
 
   async lastTurnEnds(
@@ -544,8 +559,23 @@ export class AgentService {
   async resetMachine(
     id: string,
     options: { deleteWork: boolean },
+    actor?: ScopeActor,
   ): Promise<Result<AgentRow, AgentError>> {
-    const agent = await this.get(id);
+    const agent = await this.deps.database.transaction(async (tx) => {
+      await lockScopeAgents(tx, actor, id);
+      const [target] = await tx
+        .select()
+        .from(agentTable)
+        .where(eq(agentTable.id, id));
+      if (target === undefined)
+        return err({ type: "AGENT_NOT_FOUND" } as const);
+      return (await hasScopeAuthority(tx, actor, target.scopeId, {
+        managesScope: false,
+        administrator: target.administrator,
+      }))
+        ? ok(target)
+        : err({ type: "SCOPE_NOT_MANAGED" } as const);
+    });
     if (agent.isErr()) return agent;
     const sessionId = agent.value.deskSessionId;
     const [activity] = await this.deps.agentSessions.activity([sessionId]);

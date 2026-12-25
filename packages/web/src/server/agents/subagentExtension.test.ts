@@ -535,6 +535,8 @@ describe("subagent tool", () => {
       "delete_scope",
       "get_organization_instructions",
       "set_organization_instructions",
+      "move_agent",
+      "stop_agent",
     ]) {
       expect(offered).not.toContain(tool);
     }
