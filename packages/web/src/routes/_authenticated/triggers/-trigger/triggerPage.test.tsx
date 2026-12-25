@@ -9,6 +9,7 @@ import { ComponentTestingProvider } from "@/components/testUtils";
 import type { TriggerDto, TriggerRunDto } from "@/definitions/trigger.defn";
 
 const fake = vi.hoisted(() => ({
+  navigate: vi.fn(),
   client: {
     agents: { list: vi.fn() },
     secrets: { list: vi.fn() },
@@ -28,6 +29,7 @@ const fake = vi.hoisted(() => ({
       test: vi.fn(),
       create: vi.fn(),
       update: vi.fn(),
+      delete: vi.fn(),
     },
   },
 }));
@@ -38,7 +40,7 @@ vi.mock("@/lib/orpc", () => ({
 }));
 
 vi.mock("@tanstack/react-router", () => ({
-  useNavigate: () => vi.fn(),
+  useNavigate: () => fake.navigate,
   useBlocker: () => ({ status: "idle" }),
   Link: ({
     children,
@@ -166,6 +168,25 @@ describe("Trigger page", () => {
       await screen.findByRole("menuitem", { name: "Delete trigger" }),
     ).toBeVisible();
   });
+
+  it.each([
+    ["schedule", {}, "Delete trigger", "/triggers"],
+    ["webhook", webhook({}), "Delete webhook", "/settings/integrations"],
+  ])(
+    "returns to the list that holds a %s after deleting it",
+    async (_kind, overrides, label, destination) => {
+      fake.navigate.mockClear();
+      fake.client.triggers.delete.mockResolvedValue({});
+      renderPage(trigger(overrides));
+      const user = userEvent.setup();
+      await user.click(screen.getByRole("button", { name: /actions/i }));
+      await user.click(await screen.findByRole("menuitem", { name: label }));
+      await user.click(await screen.findByRole("button", { name: label }));
+      await waitFor(() => {
+        expect(fake.navigate).toHaveBeenCalledWith({ to: destination });
+      });
+    },
+  );
 
   it("offers no edit for a trigger that an agent owns", () => {
     renderPage(trigger({ owner: { agentId: "a", name: "Dev" } as never }));

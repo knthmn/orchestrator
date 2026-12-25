@@ -13,11 +13,15 @@ vi.mock("@/lib/orpc", () => ({
 vi.mock("@tanstack/react-router", () => ({
   Link: ({
     children,
+    to,
     params,
   }: {
     children: ReactNode;
-    params: { triggerId: string };
-  }) => <a href={`/triggers/${params.triggerId}`}>{children}</a>,
+    to: string;
+    params?: { triggerId: string };
+  }) => (
+    <a href={to.replace("$triggerId", params?.triggerId ?? "")}>{children}</a>
+  ),
 }));
 const { CustomWebhooks } = await import("./CustomWebhooks");
 
@@ -42,7 +46,7 @@ it("links each custom webhook to its page and leaves schedules out", async () =>
   show();
   expect(await screen.findByRole("link", { name: /deploys/ })).toHaveAttribute(
     "href",
-    "/triggers/1",
+    "/settings/integrations/webhooks/1",
   );
   expect(screen.queryByText("daily")).toBeNull();
 });
@@ -76,4 +80,14 @@ it("shows failing and paused webhooks and keeps them when a refresh fails", asyn
     "could not be refreshed",
   );
   expect(screen.getByRole("link", { name: /deploys/ })).toBeVisible();
+});
+
+it("offers a new webhook when there are none", async () => {
+  fake.client.triggers.list.mockResolvedValue({ triggers: [] });
+  show();
+  expect(await screen.findByText("No custom webhooks yet.")).toBeVisible();
+  expect(screen.getByRole("link", { name: "New webhook" })).toHaveAttribute(
+    "href",
+    "/settings/integrations/webhooks/new",
+  );
 });

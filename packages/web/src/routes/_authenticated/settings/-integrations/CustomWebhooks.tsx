@@ -1,10 +1,13 @@
 import { Trans, useLingui } from "@lingui/react/macro";
 import { useQuery } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
+import { PlusIcon } from "lucide-react";
 
 import { InlineError } from "@/components/page/ListStates";
 import { ResourceList, ResourceRow } from "@/components/page/ResourceRow";
 import { Section } from "@/components/page/Section";
 import { StateIndicator } from "@/components/page/StateIndicator";
+import { buttonVariants } from "@/components/ui/button";
 import { orpc } from "@/lib/orpc";
 
 export function CustomWebhooks() {
@@ -13,7 +16,6 @@ export function CustomWebhooks() {
   const webhooks = (triggers.data?.triggers ?? []).filter(
     (trigger) => trigger.kind === "webhook",
   );
-  if (!triggers.isError && webhooks.length === 0) return null;
   return (
     <>
       {triggers.isError ? (
@@ -29,8 +31,25 @@ export function CustomWebhooks() {
           isRetrying={triggers.isFetching}
         />
       ) : null}
-      {webhooks.length === 0 ? null : (
-        <Section title={<Trans>Custom webhooks</Trans>} count={webhooks.length}>
+      <Section
+        title={<Trans>Custom webhooks</Trans>}
+        count={triggers.data === undefined ? undefined : webhooks.length}
+        action={
+          <Link
+            to="/settings/integrations/webhooks/new"
+            className={buttonVariants({ variant: "outline", size: "sm" })}
+          >
+            <PlusIcon aria-hidden />
+            <Trans>New webhook</Trans>
+          </Link>
+        }
+      >
+        {triggers.data !== undefined && webhooks.length === 0 ? (
+          <p className="text-sm text-muted-foreground">
+            <Trans>No custom webhooks yet.</Trans>
+          </p>
+        ) : null}
+        {webhooks.length === 0 ? null : (
           <ResourceList>
             {webhooks.map((webhook) => (
               <ResourceRow
@@ -52,14 +71,14 @@ export function CustomWebhooks() {
                   </span>
                 }
                 link={{
-                  to: "/triggers/$triggerId",
+                  to: "/settings/integrations/webhooks/$triggerId",
                   params: { triggerId: webhook.id },
                 }}
               />
             ))}
           </ResourceList>
-        </Section>
-      )}
+        )}
+      </Section>
     </>
   );
 }
