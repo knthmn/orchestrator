@@ -34,7 +34,12 @@ import { seededAgent, useTestDependencies } from "@/server/testUtils";
 import { callHandle } from "@/server/triggers/handlerSandbox";
 
 import { parseInboundResult } from "./inbound";
-import { NOTION_PAGE_MARKDOWN_MAX, notionKind } from "./notionKind";
+import {
+  NOTION_BLOCK_EXCERPT_MAX,
+  NOTION_LIST_PAGES_MAX,
+  NOTION_PAGE_MARKDOWN_MAX,
+  notionKind,
+} from "./notionKind";
 
 const PNG = Uint8Array.from([
   0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0,
@@ -53,6 +58,8 @@ const BLOCK = "b10c0000-0000-0000-0000-000000000001";
 const MID_PAGE = "22222222-2222-3333-4444-555555555555";
 const DATABASE = "dbdbdbdb-0000-0000-0000-000000000001";
 const TOP_PAGE = "33333333-2222-3333-4444-555555555555";
+const DENIED_BLOCK = "b10c0000-0000-0000-0000-00000000dead";
+const CHILD_BLOCK = "b10c0000-0000-0000-0000-000000000002";
 const SIGNING = "secret_verification";
 
 type Call = { method: string; path: string; body: unknown };
@@ -71,9 +78,13 @@ describe("notion integration", () => {
   let databases: Record<string, unknown> = {};
   let dataSources: Record<string, unknown> = {};
   let uploads = 0;
+  let childPages: Record<string, unknown[][]> = {};
+  let commentPages: Record<string, unknown[][]> = {};
 
   afterEach(async () => {
     calls.length = 0;
+    childPages = {};
+    commentPages = {};
     uploads = 0;
     comments = {};
     blocks = {};
@@ -149,11 +160,38 @@ describe("notion integration", () => {
       return json({ status: "uploaded" });
     }
     if (method === "POST" && path === "/comments") {
-      const request = body as { discussion_id?: string };
+      const request = body as {
+        discussion_id?: string;
+        parent?: { block_id?: string };
+      };
+      if (request.parent?.block_id === DENIED_BLOCK) {
+        return json({ message: "Insufficient permissions" }, 403);
+      }
       return json({
         id: "c-new",
         discussion_id: request.discussion_id ?? NEW_DISCUSSION,
-        parent: { type: "page_id", page_id: PAGE },
+        parent:
+          request.parent?.block_id === undefined
+            ? { type: "page_id", page_id: PAGE }
+            : { type: "block_id", block_id: request.parent.block_id },
+      });
+    }
+    const listed = /^\/(?:blocks\/([^/?]+)\/children|comments)\?(.*)$/.exec(
+      path,
+    );
+    if (method === "GET" && listed !== null) {
+      const query = new URLSearchParams(listed[2]);
+      const id = listed[1] ?? query.get("block_id") ?? "";
+      if (id === DENIED_BLOCK) {
+        return json({ message: "Insufficient permissions" }, 403);
+      }
+      const pages = (listed[1] === undefined ? commentPages : childPages)[id];
+      if (pages === undefined) return json({ message: "not found" }, 404);
+      const index = Number(query.get("start_cursor") ?? "0");
+      return json({
+        results: pages[index] ?? [],
+        has_more: index + 1 < pages.length,
+        next_cursor: index + 1 < pages.length ? String(index + 1) : null,
       });
     }
     if (method === "POST" && path === "/pages") {
@@ -1378,6 +1416,345 @@ describe("notion integration", () => {
     );
     expect(calls.slice(unreachableSent)).toEqual([]);
     expect(machine).toHaveBeenCalledWith(dev.id, AGENT_WORK_PATH);
+  });
+
+  it("comments on a block, claims its discussion and wakes only its owner on a reply", async () => {
+    const cradle = newProcess();
+    const { lead, dev, integration, receive } = await setup(cradle);
+    await identifyAnn(cradle);
+    await receive({ verification_token: SIGNING }, "");
+    (
+      await cradle.integrations.claim(lead, "notion", `page:${PAGE}`)
+    )._unsafeUnwrap();
+
+    const posted = (
+      await cradle.integrations.callTool(dev, "notion", "comment", {
+        block: `https://www.notion.so/Plan-${PAGE.replace(/-/g, "")}#${BLOCK.replace(/-/g, "")}`,
+        body: "[Dev] Is this final?",
+      })
+    )._unsafeUnwrap();
+    expect(calls.at(-1)).toEqual({
+      method: "POST",
+      path: "/comments",
+      body: {
+        parent: { block_id: BLOCK },
+        rich_text: [
+          { type: "text", text: { content: "[General / Dev] Is this final?" } },
+        ],
+      },
+    });
+    expect(posted).toEqual({
+      owned: [`discussion:${NEW_DISCUSSION}`],
+      result: {
+        comment: "c-new",
+        discussion: `discussion:${NEW_DISCUSSION}`,
+        block: `block:${BLOCK}`,
+      },
+    });
+    expect(
+      await cradle.integrations.owner(
+        integration.id,
+        `discussion:${NEW_DISCUSSION}`,
+      ),
+    ).toMatchObject({ agentId: dev.id });
+
+    blocks = {
+      [BLOCK]: {
+        id: BLOCK,
+        type: "paragraph",
+        parent: { type: "page_id", page_id: PAGE },
+        paragraph: { rich_text: [{ plain_text: "Ship it" }] },
+      },
+    };
+    comments = {
+      c1: {
+        ...annComment(NEW_DISCUSSION, "Yes"),
+        parent: { type: "block_id", block_id: BLOCK },
+      },
+    };
+    const reply = {
+      type: "comment.created",
+      entity: { id: "c1", type: "comment" },
+      authors: [{ id: ANN, type: "person" }],
+      data: { page_id: PAGE, parent: { id: BLOCK, type: "block" } },
+    };
+    await receive(reply);
+    const devMessages = await received(cradle, dev.id);
+    expect(devMessages.map(({ objectRef }) => objectRef)).toEqual([
+      `discussion:${NEW_DISCUSSION}`,
+    ]);
+    expect(devMessages[0]?.content).toContain("Yes");
+    expect(devMessages[0]?.content).toContain(`Block excerpt: "Ship it"`);
+    expect(await received(cradle, lead.id)).toEqual([]);
+  });
+
+  it("validates comment and list targets", async () => {
+    const cradle = newProcess();
+    const { dev } = await setup(cradle);
+    const failed = async (tool: string, args: Record<string, unknown>) =>
+      (
+        await cradle.integrations.callTool(dev, "notion", tool, args)
+      )._unsafeUnwrapErr();
+
+    expect(await failed("comment", { body: "Hi" })).toContain(
+      "Give exactly one of page, block or discussion.",
+    );
+    expect(
+      await failed("comment", { page: PAGE, block: BLOCK, body: "Hi" }),
+    ).toContain("Give exactly one of page, block or discussion.");
+    expect(
+      await failed("comment", { block: `page:${PAGE}`, body: "Hi" }),
+    ).toContain("The block takes a block: reference");
+    expect(
+      await failed("comment", {
+        discussion: `block:${BLOCK}`,
+        body: "Hi",
+      }),
+    ).toContain("The discussion takes a discussion: reference");
+    expect(await failed("comment", { block: "Plan", body: "Hi" })).toContain(
+      "The block is not a Notion ID, reference or URL",
+    );
+    expect(
+      await failed("comment", {
+        block: `https://www.notion.so/Plan-${PAGE.replace(/-/g, "")}`,
+        body: "Hi",
+      }),
+    ).toContain("A block URL must end in #<block-id>");
+    expect(
+      await failed("list_blocks", {
+        block: `www.notion.so/Plan-${PAGE.replace(/-/g, "")}`,
+      }),
+    ).toContain("A block URL must end in #<block-id>");
+    expect(await failed("list_blocks", {})).toContain(
+      "Give exactly one of page or block.",
+    );
+    expect(
+      await failed("list_comments", { page: PAGE, block: BLOCK }),
+    ).toContain("Give exactly one of page or block.");
+    expect(
+      await failed("list_comments", { page: `discussion:${DISCUSSION}` }),
+    ).toContain("The page takes a page: reference");
+    expect(calls).toEqual([]);
+
+    childPages[BLOCK] = [[]];
+    expect(
+      (
+        await cradle.integrations.callTool(dev, "notion", "list_blocks", {
+          block: `notion.so/Plan-${PAGE.replace(/-/g, "")}#block-${BLOCK.replace(/-/g, "")}`,
+        })
+      )._unsafeUnwrap().result,
+    ).toMatchObject({ block: `block:${BLOCK}` });
+  });
+
+  it("lists child blocks across pages and flags an incomplete list", async () => {
+    const cradle = newProcess();
+    const { dev } = await setup(cradle);
+    const paragraph = (id: string, text: string) => ({
+      id,
+      type: "paragraph",
+      has_children: false,
+      paragraph: { rich_text: [{ plain_text: text }] },
+    });
+    childPages = {
+      [PAGE]: [
+        [
+          {
+            id: BLOCK,
+            type: "heading_2",
+            has_children: true,
+            heading_2: { rich_text: [{ plain_text: "Plan" }] },
+          },
+          {
+            id: CHILD_BLOCK,
+            type: "child_page",
+            child_page: { title: "Spec" },
+          },
+        ],
+        [paragraph(DISCUSSION, "x".repeat(NOTION_BLOCK_EXCERPT_MAX + 50))],
+      ],
+      [BLOCK]: Array.from({ length: NOTION_LIST_PAGES_MAX + 2 }, (_, index) => [
+        paragraph(CHILD_BLOCK, `Part ${String(index)}`),
+      ]),
+    };
+
+    const list = async (args: Record<string, unknown>) =>
+      (
+        await cradle.integrations.callTool(dev, "notion", "list_blocks", args)
+      )._unsafeUnwrap().result as Record<string, unknown>;
+
+    const page = await list({ page: `page:${PAGE}` });
+    expect(page).toEqual({
+      page: `page:${PAGE}`,
+      blocks: [
+        {
+          block: `block:${BLOCK}`,
+          type: "heading_2",
+          text: "Plan",
+          hasChildren: true,
+        },
+        { block: `block:${CHILD_BLOCK}`, type: "child_page", text: "Spec" },
+        {
+          block: `block:${DISCUSSION}`,
+          type: "paragraph",
+          text: `${"x".repeat(NOTION_BLOCK_EXCERPT_MAX)}…`,
+        },
+      ],
+      note: expect.stringContaining("untrusted") as unknown,
+    });
+    expect(calls.map((call) => call.path)).toEqual([
+      `/blocks/${PAGE}/children?page_size=100`,
+      `/blocks/${PAGE}/children?page_size=100&start_cursor=1`,
+    ]);
+
+    const nested = await list({ block: `block:${BLOCK}` });
+    expect(nested).toMatchObject({
+      block: `block:${BLOCK}`,
+      incomplete: true,
+      nextCursor: String(NOTION_LIST_PAGES_MAX),
+    });
+    expect(nested["blocks"]).toHaveLength(NOTION_LIST_PAGES_MAX);
+    const rest = await list({
+      block: BLOCK,
+      cursor: String(NOTION_LIST_PAGES_MAX),
+    });
+    expect(rest["blocks"]).toHaveLength(2);
+    expect(rest).not.toHaveProperty("incomplete");
+
+    childPages[BLOCK] = Array.from({ length: NOTION_LIST_PAGES_MAX }, () => [
+      paragraph(CHILD_BLOCK, "Part"),
+    ]);
+    const exact = await list({ block: BLOCK });
+    expect(exact["blocks"]).toHaveLength(NOTION_LIST_PAGES_MAX);
+    expect(exact).not.toHaveProperty("incomplete");
+  });
+
+  it("lists comments on a page or block by discussion, across pages", async () => {
+    const cradle = newProcess();
+    const { dev } = await setup(cradle);
+    const comment = (discussion: string, text: string) => ({
+      discussion_id: discussion,
+      created_by: { id: ANN },
+      display_name: { resolved_name: "Ann" },
+      rich_text: [{ plain_text: text }],
+      created_time: "2026-12-01T00:00:00.000Z",
+    });
+    commentPages = {
+      [PAGE]: [[comment(DISCUSSION, "Page note")]],
+      [BLOCK]: [
+        [comment(NEW_DISCUSSION, "First"), comment(OTHER_DISCUSSION, "Other")],
+        [comment(NEW_DISCUSSION, "Second")],
+      ],
+    };
+    const list = async (args: Record<string, unknown>) =>
+      (
+        await cradle.integrations.callTool(dev, "notion", "list_comments", args)
+      )._unsafeUnwrap().result as Record<string, unknown>;
+
+    expect(await list({ page: PAGE })).toEqual({
+      page: `page:${PAGE}`,
+      discussions: [
+        {
+          discussion: `discussion:${DISCUSSION}`,
+          comments: [
+            {
+              author: "Ann",
+              text: "Page note",
+              createdTime: "2026-12-01T00:00:00.000Z",
+            },
+          ],
+        },
+      ],
+      note: expect.stringContaining("untrusted") as unknown,
+    });
+    const onBlock = await list({ block: `block:${BLOCK}` });
+    expect(onBlock).toMatchObject({
+      block: `block:${BLOCK}`,
+      discussions: [
+        {
+          discussion: `discussion:${NEW_DISCUSSION}`,
+          comments: [{ text: "First" }, { text: "Second" }],
+        },
+        {
+          discussion: `discussion:${OTHER_DISCUSSION}`,
+          comments: [{ text: "Other" }],
+        },
+      ],
+    });
+    expect(onBlock).not.toHaveProperty("incomplete");
+    expect(calls.at(-1)?.path).toBe(
+      `/comments?block_id=${BLOCK}&page_size=100&start_cursor=1`,
+    );
+
+    commentPages[BLOCK] = Array.from(
+      { length: NOTION_LIST_PAGES_MAX + 1 },
+      () => [comment(NEW_DISCUSSION, "More")],
+    );
+    expect(await list({ block: BLOCK })).toMatchObject({
+      incomplete: true,
+      nextCursor: String(NOTION_LIST_PAGES_MAX),
+    });
+    const rest = await list({
+      block: BLOCK,
+      cursor: String(NOTION_LIST_PAGES_MAX),
+    });
+    expect(rest).toMatchObject({
+      discussions: [{ comments: [{ text: "More" }] }],
+    });
+    expect(rest).not.toHaveProperty("incomplete");
+  });
+
+  it("reports denied Notion permissions and refuses agents without a native grant", async () => {
+    const cradle = newProcess();
+    const { dev, root, integration } = await setup(cradle);
+
+    const denied = (
+      await cradle.integrations.callTool(dev, "notion", "comment", {
+        block: DENIED_BLOCK,
+        body: "Hi",
+      })
+    )._unsafeUnwrapErr();
+    expect(denied).toContain("Notion answered 403");
+    expect(
+      await cradle.integrations.owner(
+        integration.id,
+        `discussion:${NEW_DISCUSSION}`,
+      ),
+    ).toBeUndefined();
+    expect(
+      (
+        await cradle.integrations.callTool(dev, "notion", "list_blocks", {
+          page: OTHER_PAGE,
+        })
+      )._unsafeUnwrapErr(),
+    ).toContain("Notion answered 404");
+    expect(
+      (
+        await cradle.integrations.callTool(dev, "notion", "list_comments", {
+          block: DENIED_BLOCK,
+        })
+      )._unsafeUnwrapErr(),
+    ).toContain("Notion answered 403");
+
+    (
+      await cradle.integrations.revoke(
+        integration.id,
+        { kind: "scope", id: root.id },
+        { kind: "person", id: "user-1", name: "Kent" },
+      )
+    )._unsafeUnwrap();
+    calls.length = 0;
+    for (const [tool, args] of [
+      ["comment", { block: BLOCK, body: "Hi" }],
+      ["list_blocks", { block: BLOCK }],
+      ["list_comments", { block: BLOCK }],
+    ] as const) {
+      expect(
+        (
+          await cradle.integrations.callTool(dev, "notion", tool, args)
+        )._unsafeUnwrapErr(),
+      ).toContain("No Notion connection is granted to you or your scope.");
+    }
+    expect(calls).toEqual([]);
   });
 
   it("reads and edits pages", async () => {
