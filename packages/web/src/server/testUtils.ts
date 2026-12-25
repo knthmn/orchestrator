@@ -59,7 +59,6 @@ export function useTestDependencies() {
       logger: asValue(logger),
       database: asValue(database),
       dataDir: asValue(testDataDir()),
-      newAgentWorkspace: asValue("host"),
       claudeCommand: asValue("claude"),
       runner: asValue(new TestLocalRunner(runnerDir)),
       integrationClis: asValue(readyIntegrationClis),

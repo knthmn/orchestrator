@@ -60,8 +60,6 @@ describe.skipIf(!enabled)("machines on real VMs", () => {
       logger: pino({ level: process.env["MACHINE_IT_LOG"] ?? "silent" }),
       paths,
       settings: () => ok(settings),
-      workspace: (owner) =>
-        Promise.resolve(owner.startsWith("disk-") ? "disk" : "host"),
     });
   }
 
@@ -132,18 +130,13 @@ describe.skipIf(!enabled)("machines on real VMs", () => {
       );
 
       expect(output).toMatch(/^\/work\nv\d+/);
-      expect(
-        await readFile(
-          join(paths.owners, "agent-a", "work", "note.txt"),
-          "utf8",
-        ),
-      ).toBe("hi\n");
+      expect((await run(env, "cat /work/note.txt")).output).toBe("hi\n");
     },
     timeout,
   );
 
   it(
-    "mounts only the work folder and the configured mounts",
+    "mounts only the configured host folders",
     async () => {
       const env = runner.env("agent-a", "/work");
 
@@ -170,7 +163,6 @@ describe.skipIf(!enabled)("machines on real VMs", () => {
         "/etc/gondolin/mitm",
         "/mnt/ro",
         "/mnt/rw",
-        "/work",
       ]);
       expect(host.output).not.toContain("host-ro");
       expect(host.output.match(/No such file or directory/g)).toHaveLength(3);
@@ -360,7 +352,7 @@ describe.skipIf(!enabled)("machines on real VMs", () => {
   );
 
   it(
-    "keeps /work on a work disk across a stop, a VM kill and a root reset",
+    "keeps /work across a stop, a VM kill and a root reset",
     async () => {
       const owner = "disk-a";
       const files = ownerPaths(paths, owner);
@@ -370,7 +362,6 @@ describe.skipIf(!enabled)("machines on real VMs", () => {
         "pwd; awk '$2 == \"/work\" { print $1, $3 }' /proc/mounts; echo one > one; sync",
       );
       expect(first.output).toMatch(/^\/work\n\/dev\/vd[b-z] ext4\n$/);
-      expect(existsSync(files.work)).toBe(false);
       expect(existsSync(files.workDisk)).toBe(true);
       const second = spawnSync(
         "qemu-io",
@@ -409,7 +400,6 @@ describe.skipIf(!enabled)("machines on real VMs", () => {
       await run(runner.env(owner, "/work"), "true");
       await runner.stop(owner);
       await rm(files.workDisk);
-      await mkdir(files.work);
 
       const result = await runner.env(owner, "/work").exec("true", {}, context);
 

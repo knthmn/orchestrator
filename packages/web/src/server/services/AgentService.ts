@@ -44,7 +44,6 @@ type Deps = Pick<
   Cradle,
   | "agentSessions"
   | "database"
-  | "newAgentWorkspace"
   | "desks"
   | "scopes"
   | "secrets"
@@ -243,7 +242,6 @@ export class AgentService {
         address: await this.#freeAddress(tx, id),
         ...SEED_AGENT,
         poolId,
-        workspace: "host",
         managesScope: true,
         scopeId: root.id,
         deskSessionId: randomUUID(),
@@ -297,7 +295,6 @@ export class AgentService {
                 options.actor?.kind === "agent" ? options.actor.id : null,
               instructions: input.instructions,
               poolId,
-              workspace: this.deps.newAgentWorkspace,
               ...(input.viewLevel === undefined
                 ? {}
                 : { viewLevel: input.viewLevel }),

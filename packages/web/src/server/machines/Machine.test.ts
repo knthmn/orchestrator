@@ -85,7 +85,6 @@ describe("Machine", () => {
       owner?: string;
       sharedMounts?: MachineDeps["sharedMounts"];
       httpHooks?: MachineDeps["httpHooks"];
-      workspace?: MachineDeps["workspace"];
     } = {},
   ) {
     const machine = new Machine({
@@ -110,9 +109,6 @@ describe("Machine", () => {
       ...(options.httpHooks === undefined
         ? {}
         : { httpHooks: options.httpHooks }),
-      ...(options.workspace === undefined
-        ? {}
-        : { workspace: options.workspace }),
       ...(options.closeTimeoutMs === undefined
         ? {}
         : { closeTimeoutMs: options.closeTimeoutMs }),
@@ -272,13 +268,13 @@ describe("Machine", () => {
       memory: "2G",
       cpus: 2,
       diskSize: "16G",
+      workDisk: { path: owner.newWorkDisk, binDir: owner.bin },
       mounts: {
-        "/work": { hostPath: owner.work, readOnly: false },
         "/repos/app": { hostPath: "/src/app", readOnly: true },
       },
       services: { "postgres:5432": "127.0.0.1:5432" },
     });
-    expect(existsSync(owner.work)).toBe(true);
+    expect(existsSync(owner.workDisk)).toBe(true);
     const vm = driver.vms[0];
     const setup = vm?.commands[0]?.join(" ") ?? "";
     expect(setup).toContain(
@@ -300,28 +296,26 @@ describe("Machine", () => {
     expect(machine.state).toBe("running");
   });
 
-  describe("with a work disk", () => {
-    const disk = () => Promise.resolve("disk" as const);
+  describe("work disk", () => {
     const mountCommand = (format: boolean) => [
       "/bin/sh",
       "-c",
       workDiskScript(format),
     ];
 
-    it("creates, formats and mounts a sparse disk instead of the host folder", async () => {
+    it("creates, formats and mounts a sparse disk", async () => {
       await addImage("image-a");
       settings = { ...settings, workDiskSize: "1G" };
-      const machine = createMachine({ workspace: disk });
+      const machine = createMachine();
 
       await machine.ensureRunning();
 
       expect(driver.boots[0]?.settings.workDisk).toEqual({
         path: owner.newWorkDisk,
-        binDir: owner.workDiskBin,
+        binDir: owner.bin,
       });
       expect(driver.boots[0]?.settings.mounts).not.toHaveProperty("/work");
       expect(driver.vms[0]?.commands).toContainEqual(mountCommand(true));
-      expect(existsSync(owner.work)).toBe(false);
       expect(existsSync(owner.newWorkDisk)).toBe(false);
       const info = await stat(owner.workDisk);
       expect(info.size).toBe(2 ** 30);
@@ -334,9 +328,9 @@ describe("Machine", () => {
       await writeFile(owner.workDisk, "data");
       settings = { ...settings, workDiskSize: "1M" };
 
-      await createMachine({ workspace: disk }).ensureRunning();
+      await createMachine().ensureRunning();
 
-      expect(driver.boots[0]?.settings.workDisk?.path).toBe(owner.workDisk);
+      expect(driver.boots[0]?.settings.workDisk.path).toBe(owner.workDisk);
       expect(driver.vms[0]?.commands).toContainEqual(mountCommand(false));
       expect((await stat(owner.workDisk)).size).toBe(2 ** 20);
     });
@@ -347,7 +341,7 @@ describe("Machine", () => {
       await writeFile(owner.workDisk, "data");
       settings = { ...settings, workDiskSize: "1" };
 
-      await createMachine({ workspace: disk }).ensureRunning();
+      await createMachine().ensureRunning();
 
       expect(driver.vms[0]?.commands).toContainEqual(mountCommand(false));
       expect(await readFile(owner.workDisk, "utf8")).toBe("data");
@@ -357,11 +351,10 @@ describe("Machine", () => {
       await addImage("image-a");
       await mkdir(dirname(owner.rootDisk), { recursive: true });
       await writeFile(owner.rootDisk, "image-a");
-      await mkdir(owner.work);
 
-      await expect(
-        createMachine({ workspace: disk }).ensureRunning(),
-      ).rejects.toThrow("its /work disk");
+      await expect(createMachine().ensureRunning()).rejects.toThrow(
+        "its /work disk",
+      );
       expect(driver.boots).toHaveLength(0);
       expect(existsSync(owner.workDisk)).toBe(false);
       expect(existsSync(owner.newWorkDisk)).toBe(false);
@@ -370,7 +363,7 @@ describe("Machine", () => {
     it("fails the start and keeps no disk when the disk cannot be mounted", async () => {
       await addImage("image-a");
       driver.failCommand = mountCommand(true).join(" ");
-      const machine = createMachine({ workspace: disk });
+      const machine = createMachine();
 
       await expect(machine.ensureRunning()).rejects.toThrow(
         "its /work disk could not be mounted: broken",
@@ -760,6 +753,7 @@ describe("Machine", () => {
     await addImage("image-b");
     await mkdir(dirname(owner.rootDisk), { recursive: true });
     await writeFile(owner.rootDisk, "image-a");
+    await writeFile(owner.workDisk, "data");
 
     await createMachine().ensureRunning();
 

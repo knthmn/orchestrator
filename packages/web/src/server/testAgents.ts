@@ -21,7 +21,6 @@ export function newAgentProcess(
     logger: asValue(base.logger),
     database: asValue(base.database),
     dataDir: asValue(base.dataDir),
-    newAgentWorkspace: asValue(base.newAgentWorkspace),
     claudeCommand: asValue(base.claudeCommand),
     runner: asValue(base.runner),
     integrationClis: asValue(base.integrationClis),

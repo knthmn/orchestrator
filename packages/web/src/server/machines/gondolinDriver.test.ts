@@ -6,17 +6,12 @@ import {
 } from "@/server/machines/gondolinDriver";
 
 describe("qemuWrapperScript", () => {
-  it("only starts QEMU in its own session without a work disk", () => {
-    const script = qemuWrapperScript("qemu-system-x86_64");
-    expect(script).toContain("POSIX::setsid();");
-    expect(script).not.toContain("-drive");
-  });
-
-  it("attaches the work disk with a serial on PCI and microvm", () => {
+  it("starts QEMU in its own session with the work disk on PCI and microvm", () => {
     const script = qemuWrapperScript(
       "qemu-system-x86_64",
       "/data/owners/a,b/it's/work.img",
     );
+    expect(script).toContain("POSIX::setsid();");
     expect(script).toContain(
       "my $drive = 'file=/data/owners/a,,b/it\\'s/work.img,format=raw,if=none,id=work,cache=writeback,discard=unmap';",
     );
