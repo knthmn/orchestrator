@@ -95,6 +95,10 @@ describe("ReminderService", () => {
       reminders,
       triggers: { due } as never,
       webhooks: { recover: () => Promise.resolve() } as never,
+      ciDelivery: {
+        tick: () => Promise.resolve(),
+        nextDue: () => Promise.resolve(undefined),
+      } as never,
       logger: getContainer().cradle.logger,
     });
   }
@@ -231,6 +235,10 @@ describe("ReminderService", () => {
       reminders: service(),
       triggers: { due: () => Promise.resolve([]) } as never,
       webhooks: { recover: () => Promise.resolve() } as never,
+      ciDelivery: {
+        tick: () => Promise.resolve(),
+        nextDue: () => Promise.resolve(undefined),
+      } as never,
       logger: { error } as never,
     });
 
@@ -253,6 +261,10 @@ describe("ReminderService", () => {
         nearestRun: () => Promise.resolve(undefined),
       } as never,
       webhooks: { recover: () => Promise.resolve() } as never,
+      ciDelivery: {
+        tick: () => Promise.resolve(),
+        nextDue: () => Promise.resolve(undefined),
+      } as never,
       logger: getContainer().cradle.logger,
     });
     await service().create({
