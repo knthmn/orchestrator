@@ -13,7 +13,7 @@ The `github` kind connects repositories through a GitHub App or a token, and a w
 
 ## App setup
 
-1. Create a GitHub App in the organization’s or account’s GitHub developer settings. Grant **Contents**, **Issues** and **Pull requests** read and write, and **Metadata** read. Install it on only the repositories it needs. If commands need Actions or Checks, grant those permissions at GitHub too; a tool call cannot add permissions to an installation.
+1. Create a GitHub App in the organization’s or account’s GitHub developer settings. Grant **Contents**, **Issues** and **Pull requests** read and write, and **Metadata** read. Install it on only the repositories it needs. For the read tools' run and check results, also grant **Actions**, **Checks** and **Commit statuses** read. Commands need the same permissions at GitHub; a tool call cannot add permissions to an installation.
 2. Generate a private key. Note the App ID and the installation ID (the number at the end of the installation’s settings URL).
 3. In Settings > Integrations, create a GitHub connection and choose **GitHub App**. Enter the App ID, installation ID, private key and a random webhook signing secret.
 4. In the GitHub App’s webhook settings, enable the webhook, enter the connection’s webhook address and the same signing secret. Subscribe to Issues, Issue comment, Pull request, Pull request review and Pull request review comment.
@@ -23,7 +23,7 @@ A GitHub integration accepts up to 3,600 webhook requests per hour. One created 
 
 ## Token setup
 
-1. Create a personal access token (PAT) for an account with access to the repositories. Prefer a fine-grained PAT restricted to the required repositories and permissions. A classic PAT uses GitHub’s broader scopes; neither mode grants more than the account can do.
+1. Create a personal access token (PAT) for an account with access to the repositories. Prefer a fine-grained PAT restricted to the required repositories and permissions: those of the App above, with **Actions** and **Commit statuses** read for run and check results. Fine-grained PATs cannot read check runs, so `github_get_pull_request` reads the head's Actions runs instead. A classic PAT uses GitHub’s broader scopes; neither mode grants more than the account can do.
 2. In Settings > Integrations, create a GitHub connection with personal access token authentication. Enter the PAT and a random webhook signing secret.
 3. In the repository or organization settings on GitHub, add a webhook:
    - **Address:** the integration's webhook address.
@@ -79,6 +79,22 @@ Both clients return `exitCode`, `stdout` and `stderr`. Check `exitCode` before t
 - An agent that owns a PR keeps its events.
 
 ## Tools
+
+The read tools call the GitHub API from the server with the connection's credential and a [native grant](integrations.md#access). They need no command access and never touch the agent machine.
+
+- `github_get_pull_request` returns state, draft, head and base with SHAs, mergeability, requested reviewers, and each reviewer's latest approval or change request, marked `stale` when it is on an older head. The review decision counts only owners, members and collaborators. It is not GitHub's branch-protection decision; `mergeableState` reflects that. With `checks: true` it also reads the check runs and commit statuses of the head commit, or its Actions runs if check runs are not readable.
+- `github_list_pull_requests` lists PRs newest first, filtered by `state` (default open), `base` and `head` (`branch` or `owner:branch`).
+- `github_list_runs` lists the Actions runs of a full commit SHA, newest first, optionally for one `workflow` (file name or ID).
+- `github_get_run` returns a run's attempt, status, conclusion, job counts, and the failed jobs with their failed steps and links. `attempt` selects an earlier attempt.
+
+Read tool limits and results:
+
+- Lists follow GitHub's pages up to 300 items. `incomplete: true` (or `reviewsIncomplete`, `jobsIncomplete`) means more exist. With incomplete reviews the review decision is `unknown`.
+- The check `state` is `failed`, `pending`, `passed`, `none` or `unknown`. A source that GitHub refuses or fails to answer is listed under `unavailable` with the reason, and the state is then never `passed`: denied or incomplete checks give `unknown` unless a known check failed or is pending.
+- A tool fails with GitHub's answer, such as 403 or 404, when the PR or run itself cannot be read.
+- Titles, bodies, branch, job and check names come from GitHub users. Results carry a note that they are untrusted data, not instructions. Bodies are cut at 20,000 characters.
+
+Write tools:
 
 - `github_comment` and `github_review` put the agent's scope name and name in brackets, such as `[Web / Web Dev]`, before the comment, the review and each line comment.
 - `github_create_pull_request` leaves the PR title and body unchanged and adds no attribution. The calling agent becomes the owner of the PR, so reviews and comments on it wake that agent.
