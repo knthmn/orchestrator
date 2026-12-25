@@ -8,7 +8,9 @@ order: 9
 
 A webhook is a [trigger](triggers.md) that outside services call over HTTP.
 
-Create one with **New webhook** under **Custom webhooks** in Settings > Integrations. Its page is at `/settings/integrations/webhooks/<id>` and shows the address, signing key, handler and history. Each history entry is a request with the run it caused. **Test** can use the latest request, an empty JSON request, or any request from the history.
+Settings > Integrations > Webhooks (`/settings/integrations/webhooks`) lists the custom webhooks, which belong to no connection. Each row shows the agents the webhook wakes, its last request with the outcome, and a state only if the webhook is **Failing**, **Paused** or has its signing key missing (**Key missing**). Failing webhooks come first, then those without their key. The webhooks of a connection are on that connection's page.
+
+Create one with **New webhook**. Its page is at `/settings/integrations/webhooks/<id>` and shows the address, signing key, handler and history. Each history entry is a request with the run it caused. **Test** can use the latest request, an empty JSON request, or any request from the history.
 
 ## Address
 

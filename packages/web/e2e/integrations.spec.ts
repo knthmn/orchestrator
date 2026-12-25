@@ -153,3 +153,73 @@ test("opens a named connection on its own page, grants it with a level and keeps
   await expect(field).toHaveValue("");
   await expect(page.getByText("synthetic-test-value")).toHaveCount(0);
 });
+
+test("creates, opens and deletes a custom webhook from the Webhooks tab", async ({
+  page,
+}) => {
+  const name = `deploys-${uniqueSuffix()}`;
+  const agent = `Webhook agent ${uniqueSuffix()}`;
+  await signIn(page, "webhooks", "agents");
+  await page.getByRole("button", { name: "Create agent" }).click();
+  const create = page.getByRole("dialog");
+  await create.getByLabel("Name", { exact: true }).fill(agent);
+  await chooseOption(
+    page,
+    create.getByRole("combobox", { name: "Scope", exact: true }),
+    "General",
+  );
+  await create.getByLabel("Role").fill("Checks webhooks");
+  await create.getByRole("button", { name: "Create agent" }).click();
+  await expect(page.getByRole("heading", { name: agent })).toBeVisible();
+
+  const list = /\/settings\/integrations\/webhooks$/;
+  await page.goto("/settings/integrations");
+  await page
+    .getByRole("navigation", { name: "Integration sections" })
+    .getByRole("link", { name: /^Webhooks/ })
+    .click();
+  await expect(page).toHaveURL(list);
+
+  await page.getByRole("link", { name: "New webhook" }).click();
+  await expect(page).toHaveURL(/\/settings\/integrations\/webhooks\/new$/);
+  await page.getByRole("button", { name: "Cancel" }).click();
+  await expect(page).toHaveURL(list);
+
+  await page.getByRole("link", { name: "New webhook" }).click();
+  await page.getByLabel("Name", { exact: true }).fill(name);
+  await page.getByRole("combobox", { name: "Agents to wake" }).click();
+  await page.getByRole("option", { name: new RegExp(agent) }).click();
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Create webhook" }).click();
+  await expect(page).toHaveURL(
+    /\/settings\/integrations\/webhooks\/[\da-f-]{36}$/,
+  );
+  const address = page.url();
+
+  await page
+    .getByRole("navigation", { name: "Breadcrumb" })
+    .getByRole("link", { name: "Webhooks" })
+    .click();
+  await expect(page).toHaveURL(list);
+  await page
+    .getByRole("table", { name: "Webhooks" })
+    .getByRole("link", { name })
+    .click();
+  await expect(page).toHaveURL(address);
+  await page.getByRole("link", { name: "Edit", exact: true }).click();
+  await expect(page).toHaveURL(/\/edit$/);
+  await page.getByRole("button", { name: "Cancel" }).click();
+  await expect(page).toHaveURL(address);
+
+  await page
+    .getByRole("button", { name: /actions/i })
+    .first()
+    .click();
+  await page.getByRole("menuitem", { name: "Delete webhook" }).click();
+  await page
+    .getByRole("alertdialog")
+    .getByRole("button", { name: "Delete webhook" })
+    .click();
+  await expect(page).toHaveURL(list);
+  await expect(page.getByRole("link", { name })).toHaveCount(0);
+});

@@ -63,7 +63,10 @@ import {
   triggerTable,
   triggerTargetTable,
 } from "@/server/database/trigger.schema";
-import { webhookTable } from "@/server/database/webhook.schema";
+import {
+  webhookRequestTable,
+  webhookTable,
+} from "@/server/database/webhook.schema";
 import {
   parseInboundResult,
   readInboundRecord,
@@ -142,6 +145,7 @@ export type Trigger = TriggerRow & {
         signingState: WebhookSigningState;
         signingSecretDeleted: boolean;
         signingKeyGranted: boolean;
+        lastRequestStatus: TriggerRunStatus | null;
       })
     | null;
 };
@@ -2002,6 +2006,19 @@ export class TriggerService {
         signingMissing: signingKeyMissing(this.deps.database),
         signingSecretDeleted: signingSecretDeleted(this.deps.database),
         signingKeyGranted: signingKeyGranted(this.deps.database),
+        lastRequestStatus: sql<TriggerRunStatus | null>`(
+          select r.status
+          from (
+            select ${webhookRequestTable.id} as id
+            from ${webhookRequestTable}
+            where ${webhookRequestTable.triggerId} = ${webhookTable.triggerId}
+            order by ${webhookRequestTable.receivedAt} desc, ${webhookRequestTable.id} desc
+            limit 1
+          ) q
+          join ${triggerRunTable} r
+            on r.trigger_id = ${webhookTable.triggerId}
+            and r.run_key = 'webhook:' || q.id::text
+        )`,
       })
       .from(webhookTable)
       .innerJoin(triggerTable, eq(triggerTable.id, webhookTable.triggerId))
@@ -2077,6 +2094,7 @@ export class TriggerService {
               ...found.webhook,
               signingSecretDeleted: found.signingSecretDeleted,
               signingKeyGranted: found.signingKeyGranted,
+              lastRequestStatus: found.lastRequestStatus,
               signingState: found.signingMissing
                 ? "missing"
                 : signingOf(found.webhook) === "none"
@@ -2120,6 +2138,7 @@ export function toWebhookDto(
     maxRequestsPerHour: webhook.maxRequestsPerHour,
     requestCount: webhook.requestCount,
     lastRequestAt: webhook.lastRequestAt,
+    lastRequestStatus: webhook.lastRequestStatus,
   };
 }
 
@@ -2250,6 +2269,7 @@ function agentWebhookDto(
     signingSecretKey,
     signingSecretDeleted,
     signingKeyGranted,
+    lastRequestStatus: _lastRequestStatus,
     ...settings
   } = toWebhookDto(webhook, origin);
   return trigger.owner === null

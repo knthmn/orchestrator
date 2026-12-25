@@ -190,7 +190,7 @@ export function TriggerDetails({
           onClose={closeDialog}
           onDeleted={async () => {
             await navigate({
-              to: isWebhook ? "/settings/integrations" : "/triggers",
+              to: isWebhook ? "/settings/integrations/webhooks" : "/triggers",
             });
             queryClient.removeQueries({
               queryKey: orpc.triggers.get.key({

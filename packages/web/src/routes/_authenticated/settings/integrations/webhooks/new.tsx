@@ -28,7 +28,7 @@ function NewWebhookPage() {
           });
         }}
         onCancel={() => {
-          void navigate({ to: "/settings/integrations" });
+          void navigate({ to: "/settings/integrations/webhooks" });
         }}
       />
     </>

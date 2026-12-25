@@ -17,7 +17,7 @@ vi.mock("../../triggers/-trigger/TriggerForm", () => ({
 }));
 const { Route } = await import("../integrations/webhooks/new");
 
-it("returns to the integrations page when a new webhook is cancelled", async () => {
+it("returns to the webhooks list when a new webhook is cancelled", async () => {
   const NewWebhook = Route.options.component as ComponentType;
   render(
     <ComponentTestingProvider>
@@ -25,5 +25,7 @@ it("returns to the integrations page when a new webhook is cancelled", async () 
     </ComponentTestingProvider>,
   );
   await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
-  expect(navigate).toHaveBeenCalledWith({ to: "/settings/integrations" });
+  expect(navigate).toHaveBeenCalledWith({
+    to: "/settings/integrations/webhooks",
+  });
 });

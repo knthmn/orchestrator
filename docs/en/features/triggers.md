@@ -12,7 +12,7 @@ The Triggers page (`/triggers`) lists the scheduled triggers: how often each run
 
 Result is Delivered, No messages, Skipped or Failed. Delivered means that the message reached the desk, not that the agent finished the work.
 
-A trigger is a `schedule` or a [`webhook`](webhooks.md). Webhooks that belong to no connection are listed under Settings > Integrations. An agent's page shows the triggers that wake it in the Schedule tab.
+A trigger is a `schedule` or a [`webhook`](webhooks.md). Webhooks that belong to no connection are listed under Settings > Integrations > Webhooks. An agent's page shows the triggers that wake it in the Schedule tab.
 
 A trigger's page shows its settings, handler and history. **Edit** opens the form on its own page. Triggers that belong to an agent have no form.
 

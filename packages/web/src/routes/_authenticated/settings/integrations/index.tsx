@@ -30,7 +30,6 @@ import {
   CONNECTION_ATTENTION,
   connectionAttention,
 } from "../-integrations/connectionAttention";
-import { CustomWebhooks } from "../-integrations/CustomWebhooks";
 import { IntegrationDialog } from "../-integrations/IntegrationDialog";
 import {
   integrationSortKeys,
@@ -260,7 +259,6 @@ function IntegrationsPage() {
         ) : initialReadFailed ? null : (
           <SkeletonRows variant="prose" label={t`Loading connections…`} />
         )}
-        <CustomWebhooks />
       </div>
 
       {creating ? <IntegrationDialog {...dialogProps} /> : null}
