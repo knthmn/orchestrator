@@ -5,7 +5,7 @@ import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 
-import { readMachineSettings } from "@/server/machines/settings";
+import { readMachineSettings, sizeInBytes } from "@/server/machines/settings";
 
 describe("readMachineSettings", () => {
   let dir: string;
@@ -34,6 +34,7 @@ describe("readMachineSettings", () => {
       memory: "2G",
       cpus: 2,
       diskSize: "16G",
+      workDiskSize: "32G",
       idleStopMinutes: 5,
       allowSoftwareEmulation: false,
       mounts: [],
@@ -142,6 +143,13 @@ describe("readMachineSettings", () => {
     const settings = await read({ idleStopMinutes: 100_000 });
 
     expect(settings._unsafeUnwrapErr()).toContain("is invalid");
+  });
+
+  it("converts sizes to bytes", () => {
+    expect(sizeInBytes("512")).toBe(512);
+    expect(sizeInBytes("4K")).toBe(4096);
+    expect(sizeInBytes("32G")).toBe(32 * 2 ** 30);
+    expect(() => sizeInBytes("1.5G")).toThrow("Invalid size");
   });
 
   it("rejects unknown fields and invalid JSON", async () => {

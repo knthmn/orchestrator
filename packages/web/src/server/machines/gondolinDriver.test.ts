@@ -1,6 +1,31 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { writtenPaths } from "@/server/machines/gondolinDriver";
+import {
+  qemuWrapperScript,
+  writtenPaths,
+} from "@/server/machines/gondolinDriver";
+
+describe("qemuWrapperScript", () => {
+  it("only starts QEMU in its own session without a work disk", () => {
+    const script = qemuWrapperScript("qemu-system-x86_64");
+    expect(script).toContain("POSIX::setsid();");
+    expect(script).not.toContain("-drive");
+  });
+
+  it("attaches the work disk with a serial on PCI and microvm", () => {
+    const script = qemuWrapperScript(
+      "qemu-system-x86_64",
+      "/data/owners/a,b/it's/work.img",
+    );
+    expect(script).toContain(
+      "my $drive = 'file=/data/owners/a,,b/it\\'s/work.img,format=raw,if=none,id=work,cache=writeback,discard=unmap';",
+    );
+    expect(script).toContain(
+      '(grep { /^microvm(?:,|$)/ } @ARGV) ? "virtio-blk-device" : "virtio-blk-pci"',
+    );
+    expect(script).toContain('"$device,drive=work,serial=agent-work"');
+  });
+});
 
 describe("writtenPaths", () => {
   it("returns the paths of write operations", () => {

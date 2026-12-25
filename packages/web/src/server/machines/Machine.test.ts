@@ -1,6 +1,13 @@
 // @vitest-environment node
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -25,6 +32,7 @@ import {
   MachineUnavailableError,
   SYNC_COMMAND,
   TRIM_COMMAND,
+  workDiskScript,
 } from "@/server/machines/Machine";
 import { SAMPLE_COMMAND } from "@/server/machines/machineStats";
 import {
@@ -40,6 +48,7 @@ const DEFAULT_SETTINGS: MachineSettings = {
   memory: "2G",
   cpus: 2,
   diskSize: "16G",
+  workDiskSize: "32G",
   idleStopMinutes: 1,
   allowSoftwareEmulation: false,
   mounts: [],
@@ -76,6 +85,7 @@ describe("Machine", () => {
       owner?: string;
       sharedMounts?: MachineDeps["sharedMounts"];
       httpHooks?: MachineDeps["httpHooks"];
+      workspace?: MachineDeps["workspace"];
     } = {},
   ) {
     const machine = new Machine({
@@ -100,6 +110,9 @@ describe("Machine", () => {
       ...(options.httpHooks === undefined
         ? {}
         : { httpHooks: options.httpHooks }),
+      ...(options.workspace === undefined
+        ? {}
+        : { workspace: options.workspace }),
       ...(options.closeTimeoutMs === undefined
         ? {}
         : { closeTimeoutMs: options.closeTimeoutMs }),
@@ -285,6 +298,101 @@ describe("Machine", () => {
       "daemon-binary",
     );
     expect(machine.state).toBe("running");
+  });
+
+  describe("with a work disk", () => {
+    const disk = () => Promise.resolve("disk" as const);
+    const mountCommand = (format: boolean) => [
+      "/bin/sh",
+      "-c",
+      workDiskScript(format),
+    ];
+
+    it("creates, formats and mounts a sparse disk instead of the host folder", async () => {
+      await addImage("image-a");
+      settings = { ...settings, workDiskSize: "1G" };
+      const machine = createMachine({ workspace: disk });
+
+      await machine.ensureRunning();
+
+      expect(driver.boots[0]?.settings.workDisk).toEqual({
+        path: owner.newWorkDisk,
+        binDir: owner.workDiskBin,
+      });
+      expect(driver.boots[0]?.settings.mounts).not.toHaveProperty("/work");
+      expect(driver.vms[0]?.commands).toContainEqual(mountCommand(true));
+      expect(existsSync(owner.work)).toBe(false);
+      expect(existsSync(owner.newWorkDisk)).toBe(false);
+      const info = await stat(owner.workDisk);
+      expect(info.size).toBe(2 ** 30);
+      expect(info.blocks).toBe(0);
+    });
+
+    it("mounts an existing disk without formatting it and grows it to a larger size", async () => {
+      await addImage("image-a");
+      await mkdir(dirname(owner.workDisk), { recursive: true });
+      await writeFile(owner.workDisk, "data");
+      settings = { ...settings, workDiskSize: "1M" };
+
+      await createMachine({ workspace: disk }).ensureRunning();
+
+      expect(driver.boots[0]?.settings.workDisk?.path).toBe(owner.workDisk);
+      expect(driver.vms[0]?.commands).toContainEqual(mountCommand(false));
+      expect((await stat(owner.workDisk)).size).toBe(2 ** 20);
+    });
+
+    it("never shrinks an existing disk", async () => {
+      await addImage("image-a");
+      await mkdir(dirname(owner.workDisk), { recursive: true });
+      await writeFile(owner.workDisk, "data");
+      settings = { ...settings, workDiskSize: "1" };
+
+      await createMachine({ workspace: disk }).ensureRunning();
+
+      expect(driver.vms[0]?.commands).toContainEqual(mountCommand(false));
+      expect(await readFile(owner.workDisk, "utf8")).toBe("data");
+    });
+
+    it("refuses to start a saved machine whose disk is missing", async () => {
+      await addImage("image-a");
+      await mkdir(dirname(owner.rootDisk), { recursive: true });
+      await writeFile(owner.rootDisk, "image-a");
+      await mkdir(owner.work);
+
+      await expect(
+        createMachine({ workspace: disk }).ensureRunning(),
+      ).rejects.toThrow("its /work disk");
+      expect(driver.boots).toHaveLength(0);
+      expect(existsSync(owner.workDisk)).toBe(false);
+      expect(existsSync(owner.newWorkDisk)).toBe(false);
+    });
+
+    it("fails the start and keeps no disk when the disk cannot be mounted", async () => {
+      await addImage("image-a");
+      driver.failCommand = mountCommand(true).join(" ");
+      const machine = createMachine({ workspace: disk });
+
+      await expect(machine.ensureRunning()).rejects.toThrow(
+        "its /work disk could not be mounted: broken",
+      );
+      expect(driver.vms[0]?.closed).toBe(1);
+      expect(existsSync(owner.workDisk)).toBe(false);
+      expect(machine.state).toBe("stopped");
+    });
+
+    it("finds the disk by serial and checks that /work is on it", () => {
+      const script = workDiskScript(true);
+      expect(script).toContain('cat "$block/serial"');
+      expect(script).toContain(
+        'mkfs.ext4 -q -F -E assume_storage_prezeroed=1 -L agent-work "$dev"',
+      );
+      expect(script).toContain('mount -t ext4 -o discard "$dev" /work');
+      expect(script).toContain("/proc/mounts");
+      expect(script).not.toContain("resize2fs");
+      const existing = workDiskScript(false);
+      expect(existing).not.toContain("mkfs");
+      expect(existing).toContain('resize2fs "$dev"');
+    });
   });
 
   it("runs beforeBoot before each boot", async () => {

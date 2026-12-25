@@ -14,6 +14,7 @@ import {
 import type { AgentKind, ViewLevel } from "@/definitions/agent.defn";
 import type { ModelPoolId } from "@/definitions/modelPool.defn";
 import type { PersonActor } from "@/definitions/scope.defn";
+import type { Workspace } from "@/server/machines/Runner";
 
 import { modelPoolTable } from "./models.schema";
 import { scopeTable } from "./scope.schema";
@@ -45,6 +46,7 @@ export const agentTable = snakeCase.table(
     administratorGrantedAt: timestamp(),
     administratorGrantedBy: jsonb().$type<PersonActor>(),
     deskSessionId: text().notNull().unique(),
+    workspace: text().$type<Workspace>().notNull().default("host"),
     archivedAt: timestamp(),
     createdAt: timestamp().notNull().defaultNow(),
     updatedAt: timestamp().notNull().defaultNow(),

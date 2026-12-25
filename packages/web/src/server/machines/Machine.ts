@@ -1,9 +1,13 @@
 import {
+  closeSync,
   existsSync,
   mkdirSync,
+  openSync,
   readFileSync,
   renameSync,
+  rmSync,
   statSync,
+  truncateSync,
 } from "node:fs";
 import { dirname } from "node:path";
 
@@ -32,8 +36,17 @@ import {
   SAMPLE_COMMAND,
 } from "./machineStats.ts";
 import type { MachinePaths, OwnerPaths } from "./paths.ts";
-import { AGENT_WORK_PATH, isOverlayMount, type SharedMount } from "./Runner.ts";
-import { type MachineSettings, readMachineSettings } from "./settings.ts";
+import {
+  AGENT_WORK_PATH,
+  isOverlayMount,
+  type SharedMount,
+  type Workspace,
+} from "./Runner.ts";
+import {
+  type MachineSettings,
+  readMachineSettings,
+  sizeInBytes,
+} from "./settings.ts";
 
 export const MACHINE_DAEMON_PATH = "/usr/local/lib/agent-orchestrator/pi-env";
 const MACHINE_HOSTNAME = "machine";
@@ -57,6 +70,9 @@ export const TRIM_COMMAND = [
 ];
 const LONGEST_SOCKET_NAME = "gondolin-virtio-ingress-00000000.sock";
 const MAX_SOCKET_PATH_BYTES = 107;
+export const WORK_DISK_SERIAL = "agent-work";
+
+type WorkDisk = { path: string; format: boolean };
 
 export class MachineUnavailableError extends Error {
   constructor(message: string, options?: ErrorOptions) {
@@ -75,6 +91,7 @@ export type MachineDeps = {
   daemonFile: string;
   settings?: () => ReturnType<typeof readMachineSettings>;
   sharedMounts?: () => ReadonlyMap<string, SharedMount>;
+  workspace?: () => Promise<Workspace>;
   beforeBoot?: () => void;
   httpHooks?: () => HttpHooks;
   closeTimeoutMs?: number;
@@ -459,8 +476,13 @@ export class Machine {
       );
     }
     this.#checkSocketPaths();
+    const workspace = (await this.deps.workspace?.()) ?? "host";
     this.deps.beforeBoot?.();
-    mkdirSync(ownerPaths.work, { recursive: true });
+    const workDisk =
+      workspace === "disk"
+        ? this.#prepareWorkDisk(sizeInBytes(settings.value.workDiskSize))
+        : undefined;
+    if (workDisk === undefined) mkdirSync(ownerPaths.work, { recursive: true });
     const source = await this.#bootSource();
     const shared: ReadonlyMap<string, SharedMount> =
       this.deps.sharedMounts?.() ?? new Map();
@@ -473,7 +495,17 @@ export class Machine {
       cpus: settings.value.cpus,
       diskSize: settings.value.diskSize,
       accel: accelerator.available ? accelerator.accel : undefined,
-      mounts: guestMounts(settings.value, ownerPaths, owner, shared),
+      ...(workDisk === undefined
+        ? {}
+        : {
+            workDisk: { path: workDisk.path, binDir: ownerPaths.workDiskBin },
+          }),
+      mounts: guestMounts(
+        settings.value,
+        workDisk === undefined ? ownerPaths : undefined,
+        owner,
+        shared,
+      ),
       services: settings.value.services,
       ...(this.deps.httpHooks === undefined
         ? {}
@@ -481,6 +513,7 @@ export class Machine {
     });
     try {
       await this.#prepare(vm, source);
+      if (workDisk !== undefined) await this.#mountWorkDisk(vm, workDisk);
       const ssh = await vm.enableSsh();
       this.deps.logger.info(
         { owner, source: source.kind, durationMs: Date.now() - started },
@@ -495,6 +528,40 @@ export class Machine {
       await vm.close().catch(() => undefined);
       throw error;
     }
+  }
+
+  #prepareWorkDisk(bytes: number): WorkDisk {
+    const { workDisk, newWorkDisk, rootDisk, orphanedRootDisk } =
+      this.deps.ownerPaths;
+    mkdirSync(dirname(workDisk), { recursive: true });
+    if (existsSync(workDisk)) {
+      if (statSync(workDisk).size < bytes) truncateSync(workDisk, bytes);
+      return { path: workDisk, format: false };
+    }
+    if (existsSync(rootDisk) || existsSync(orphanedRootDisk)) {
+      throw new MachineUnavailableError(
+        `its /work disk ${workDisk} is missing. Restore the file, or reset the machine with /work to start with an empty /work.`,
+      );
+    }
+    rmSync(newWorkDisk, { force: true });
+    closeSync(openSync(newWorkDisk, "wx", 0o600));
+    truncateSync(newWorkDisk, bytes);
+    return { path: newWorkDisk, format: true };
+  }
+
+  async #mountWorkDisk(vm: MachineVm, disk: WorkDisk) {
+    const result = await vm.exec([
+      "/bin/sh",
+      "-c",
+      workDiskScript(disk.format),
+    ]);
+    if (result.exitCode !== 0) {
+      throw new MachineUnavailableError(
+        `its /work disk could not be mounted: ${result.stderr.trim()}`,
+      );
+    }
+    const { workDisk } = this.deps.ownerPaths;
+    if (disk.path !== workDisk) renameSync(disk.path, workDisk);
   }
 
   #checkSocketPaths() {
@@ -576,14 +643,36 @@ export class Machine {
   }
 }
 
+export function workDiskScript(format: boolean): string {
+  return [
+    "set -eu",
+    'dev=""',
+    "for block in /sys/block/*; do",
+    `  if [ "$(cat "$block/serial" 2>/dev/null)" = ${WORK_DISK_SERIAL} ]; then dev="/dev/\${block##*/}"; fi`,
+    "done",
+    'if [ -z "$dev" ]; then echo "the disk is not attached" >&2; exit 1; fi',
+    ...(format
+      ? [
+          `mkfs.ext4 -q -F -E assume_storage_prezeroed=1 -L ${WORK_DISK_SERIAL} "$dev"`,
+        ]
+      : []),
+    `mkdir -p ${AGENT_WORK_PATH}`,
+    `mount -t ext4 -o discard "$dev" ${AGENT_WORK_PATH}`,
+    ...(format ? [] : ['resize2fs "$dev" >/dev/null 2>&1 || true']),
+    `if [ "$(awk '$2 == "${AGENT_WORK_PATH}" { d = $1 } END { print d }' /proc/mounts)" != "$dev" ]; then echo "${AGENT_WORK_PATH} is not on the disk" >&2; exit 1; fi`,
+  ].join("\n");
+}
+
 function guestMounts(
   settings: MachineSettings,
-  ownerPaths: Pick<OwnerPaths, "work">,
+  ownerPaths: Pick<OwnerPaths, "work"> | undefined,
   owner: string,
   shared: ReadonlyMap<string, SharedMount>,
 ): MachineMounts {
   return {
-    [AGENT_WORK_PATH]: { hostPath: ownerPaths.work, readOnly: false },
+    ...(ownerPaths === undefined
+      ? {}
+      : { [AGENT_WORK_PATH]: { hostPath: ownerPaths.work, readOnly: false } }),
     ...Object.fromEntries(
       [...shared].map(([guestPath, mount]): [string, MachineMount] => {
         if (isOverlayMount(mount)) {
