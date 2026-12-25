@@ -75,7 +75,7 @@ describe("SecretService", () => {
       await secrets.create({ key, description: "" })
     )._unsafeUnwrap();
     if (value !== undefined)
-      (await secrets.setValue(secret.id, value))._unsafeUnwrap();
+      (await secrets.setValue(secret.id, value, kent))._unsafeUnwrap();
     return secret;
   }
 

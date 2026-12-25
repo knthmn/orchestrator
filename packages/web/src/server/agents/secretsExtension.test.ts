@@ -139,7 +139,7 @@ describe("secrets extension", () => {
         kent,
       )
     )._unsafeUnwrap();
-    await cradle.secrets.setValue(secret.id, VALUE);
+    await cradle.secrets.setValue(secret.id, VALUE, kent);
     return { dev, secret };
   }
 
@@ -216,7 +216,7 @@ describe("secrets extension", () => {
         kent,
       )
     )._unsafeUnwrap();
-    await cradle.secrets.deleteValue(secret.id);
+    await cradle.secrets.deleteValue(secret.id, kent);
     await ask(cradle, dev.id, "deleted");
     await ask(cradle, dev.id, "unknown");
     script.set("check", [{ name: "read", arguments: { path: "ran.txt" } }]);
@@ -243,7 +243,7 @@ describe("secrets extension", () => {
     const secret = (
       await cradle.secrets.create({ key: "github", description: "" })
     )._unsafeUnwrap();
-    await cradle.secrets.setValue(secret.id, VALUE);
+    await cradle.secrets.setValue(secret.id, VALUE, kent);
     (
       await cradle.secrets.grant(
         secret.id,
@@ -374,5 +374,111 @@ describe("secrets extension", () => {
       ]),
     );
     expect(systemText(endpoint.bodies.at(-1))).toContain("list_all_grants");
+  });
+
+  it("lets an administrator change, empty and delete any secret and read its history", async () => {
+    const cradle = newProcess();
+    const admin = await newAgent(cradle, "Admin");
+    const dev = await newAgent(cradle, "Dev");
+    (
+      await cradle.agents.setAdministrator(admin.id, true, kent)
+    )._unsafeUnwrap();
+    const secret = (
+      await cradle.secrets.create({ key: "npm", description: "old" })
+    )._unsafeUnwrap();
+    (
+      await cradle.secrets.grant(
+        secret.id,
+        [{ kind: "agent", id: dev.id }],
+        kent,
+      )
+    )._unsafeUnwrap();
+    script.set("describe", [
+      {
+        name: "set_secret_description",
+        arguments: { key: "npm", description: "npm publish token" },
+      },
+    ]);
+    script.set("set", [
+      { name: "set_secret_value", arguments: { key: "npm", value: VALUE } },
+    ]);
+    script.set("history", [
+      { name: "secret_history", arguments: { key: "npm" } },
+    ]);
+    script.set("empty", [
+      { name: "delete_secret_value", arguments: { key: "npm" } },
+    ]);
+    script.set("delete", [
+      { name: "delete_secret", arguments: { key: "npm" } },
+    ]);
+
+    await ask(cradle, admin.id, "describe");
+    await ask(cradle, admin.id, "set");
+    expect(
+      (await cradle.secrets.resolve(dev.id, { T: "npm" }))._unsafeUnwrap(),
+    ).toEqual({ T: VALUE });
+    await ask(cradle, admin.id, "history");
+    await ask(cradle, admin.id, "empty");
+    expect(
+      (await cradle.secrets.find("npm"))._unsafeUnwrap().valueSetAt,
+    ).toBeNull();
+    await ask(cradle, admin.id, "delete");
+
+    expect(toolResults).toEqual([
+      "Updated the description of npm.",
+      "Set the value of npm.",
+      expect.stringMatching(/: granted agent Dev \(#.*\), by Kent$/),
+      "Deleted the value of npm.",
+      "Deleted npm. It was granted to 1 agents, scopes or triggers.",
+    ]);
+    expect((await cradle.secrets.find("npm")).isErr()).toBe(true);
+  });
+
+  it("keeps agents that are not administrators from changing secrets they do not control", async () => {
+    const cradle = newProcess();
+    const dev = await newAgent(cradle, "Dev");
+    const actor = {
+      kind: "agent",
+      id: dev.id,
+      name: dev.name,
+      address: dev.address,
+    } as const;
+    const secret = (
+      await cradle.secrets.create({ key: "npm", description: "old" })
+    )._unsafeUnwrap();
+    (await cradle.secrets.setValue(secret.id, VALUE, kent))._unsafeUnwrap();
+
+    expect(
+      (await cradle.secrets.update(secret.id, "new", actor))._unsafeUnwrapErr(),
+    ).toEqual({ type: "GRANT_FORBIDDEN" });
+    expect(
+      (
+        await cradle.secrets.setValue(secret.id, "other-value", actor)
+      )._unsafeUnwrapErr(),
+    ).toEqual({ type: "NOT_DECLARER" });
+    expect(
+      (await cradle.secrets.deleteValue(secret.id, actor))._unsafeUnwrapErr(),
+    ).toEqual({ type: "GRANT_FORBIDDEN" });
+    expect(
+      (await cradle.secrets.delete(secret.id, actor))._unsafeUnwrapErr(),
+    ).toEqual({ type: "GRANT_FORBIDDEN" });
+    (await cradle.agents.setAdministrator(dev.id, true, kent))._unsafeUnwrap();
+    expect(
+      (
+        await cradle.secrets.setDeclaredValue({
+          agent: actor,
+          key: "npm",
+          value: "other-value",
+          description: undefined,
+        })
+      )._unsafeUnwrapErr(),
+    ).toEqual({ type: "NOT_DECLARER" });
+    (await cradle.agents.setAdministrator(dev.id, false, kent))._unsafeUnwrap();
+    const kept = (await cradle.secrets.find("npm"))._unsafeUnwrap();
+    expect(kept.description).toBe("old");
+    expect(kept.valueSetAt).not.toBeNull();
+    script.set("try", [{ name: "delete_secret", arguments: { key: "npm" } }]);
+    await ask(cradle, dev.id, "try");
+    expect(offeredTools(endpoint.bodies.at(-1))).not.toContain("delete_secret");
   });
 });

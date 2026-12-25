@@ -66,7 +66,11 @@ export const secretsRouter = {
     .output(SecretDto)
     .handler(async ({ context, input, errors }) =>
       unwrapOrThrowORPC(
-        await context.cradle.secrets.update(input.secretId, input.description),
+        await context.cradle.secrets.update(
+          input.secretId,
+          input.description,
+          personActor(context.user),
+        ),
         errors,
       ),
     ),
@@ -104,7 +108,11 @@ export const secretsRouter = {
     .output(SecretDto)
     .handler(async ({ context, input, errors }) =>
       unwrapOrThrowORPC(
-        await context.cradle.secrets.setValue(input.secretId, input.value),
+        await context.cradle.secrets.setValue(
+          input.secretId,
+          input.value,
+          personActor(context.user),
+        ),
         errors,
       ),
     ),
@@ -114,7 +122,10 @@ export const secretsRouter = {
     .output(SecretDto)
     .handler(async ({ context, input, errors }) =>
       unwrapOrThrowORPC(
-        await context.cradle.secrets.deleteValue(input.secretId),
+        await context.cradle.secrets.deleteValue(
+          input.secretId,
+          personActor(context.user),
+        ),
         errors,
       ),
     ),

@@ -154,7 +154,7 @@ describe("IntegrationService", () => {
     const created = (
       await cradle.secrets.create({ key, description: key })
     )._unsafeUnwrap();
-    await cradle.secrets.setValue(created.id, value);
+    await cradle.secrets.setValue(created.id, value, actor);
     return created;
   }
 

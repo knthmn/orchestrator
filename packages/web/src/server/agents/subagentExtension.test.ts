@@ -527,6 +527,10 @@ describe("subagent tool", () => {
       "set_trust_policy",
       "publish_skill",
       "unpublish_skill",
+      "save_skill",
+      "delete_secret",
+      "delete_secret_value",
+      "set_secret_description",
     ]) {
       expect(offered).not.toContain(tool);
     }

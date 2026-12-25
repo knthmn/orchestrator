@@ -1,4 +1,5 @@
 import type { Context } from "@earendil-works/chord/context";
+import type { JsonValue } from "@earendil-works/chord/json";
 import {
   defineExtension,
   defineTool,
@@ -10,6 +11,7 @@ import {
   wrapTool,
 } from "@earendil-works/pi-durable";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
+import type { Result } from "neverthrow";
 import { Type } from "typebox";
 
 import type { GrantRecipient } from "@/definitions/grant.defn";
@@ -36,6 +38,8 @@ import { actorText, agentTokens } from "./agentIdentity";
 import { describeAllConnections } from "./connectionsExtension";
 import { sessionAgent } from "./sessionAgent";
 import { failure, text } from "./toolResults";
+
+type Outcome = { text: string } | { error: SecretError };
 
 type Deps = Pick<Cradle, "agents" | "integrations" | "secrets" | "scopes">;
 
@@ -247,7 +251,7 @@ export function createSecretsExtensions(
   const manageUsage = section(
     "secrets-administer",
     () =>
-      "As an administrator, you can see every connection and secret and its grants with list_all_grants, and grant or revoke them for agents or whole scopes with grant_secret and revoke_secret. Grant only when a person asks, and only to the agents or scopes that need the secret.",
+      "As an administrator, you can see every connection and secret and its grants with list_all_grants, and grant or revoke them for agents or whole scopes with grant_secret and revoke_secret. You can also set or replace the value of any secret with set_secret_value, delete it with delete_secret_value, change descriptions with set_secret_description, delete secrets with delete_secret and read their grant history with secret_history. Grant, replace and delete only when a person asks, and grant only to the agents or scopes that need the secret.",
   );
 
   const bashWrap = (tool: ToolRegistration): ToolRegistration => {
@@ -298,33 +302,201 @@ export function createSecretsExtensions(
     };
   };
 
-  const setValue = defineTool({
-    name: "set_secret_value",
+  const once = async <T extends JsonValue>(
+    api: Pick<ToolExecutionApi, "memo">,
+    key: string,
+    run: () => Promise<T>,
+    context: Context,
+  ): Promise<T> =>
+    (await api.memo<T>(key, context)) ??
+    (await api.memo<T>(key, await run(), context));
+
+  const resultOf = (
+    result: Result<unknown, SecretError>,
+    done: string,
+  ): Outcome => (result.isOk() ? { text: done } : { error: result.error });
+
+  const answer = (outcome: Outcome): ToolExecutionResult =>
+    "text" in outcome ? text(outcome.text) : secretFailure(outcome.error);
+
+  const ValueParameters = Type.Object({
+    key: keyParameter,
+    value: Type.String({
+      minLength: SECRET_VALUE_MIN_LENGTH,
+      maxLength: SECRET_VALUE_MAX_LENGTH,
+    }),
+    description: Type.Optional(
+      Type.String({ maxLength: SECRET_DESCRIPTION_MAX_LENGTH }),
+    ),
+  });
+
+  const setValueTool = (administer: boolean) =>
+    defineTool({
+      name: "set_secret_value",
+      description: administer
+        ? "Set or replace the value of any secret, and declare it, granted to you only, if no secret has that key. Replace a value only on a person's request. The value is never shown again."
+        : "Set the value of a secret you declared, and declare it, granted to you only, if no secret has that key. Use it to store a token or signing secret that a service gave you. The value is never shown again.",
+      parameters: ValueParameters,
+      replay: administer ? "unsafe" : "safe",
+      execute: async (args, api, context) => {
+        const agent = administer
+          ? await administrator(api, context)
+          : await caller(api, context);
+        if (agent === undefined) return notDesk;
+        if (!("administrator" in agent)) return agent;
+        return answer(
+          await once(
+            api,
+            "set",
+            async () =>
+              resultOf(
+                await secrets().setDeclaredValue(
+                  {
+                    agent: actorOf(agent),
+                    key: args.key,
+                    value: args.value,
+                    description: args.description?.trim(),
+                  },
+                  administer,
+                ),
+                `Set the value of ${args.key}.`,
+              ),
+            context,
+          ),
+        );
+      },
+    });
+
+  const secretByKey = async (
+    key: string,
+  ): Promise<SecretDto | ToolExecutionResult> => {
+    const found = await secrets().find(key);
+    return found.isOk()
+      ? found.value
+      : failure(
+          `No secret has the key ${key}. Use list_all_grants to see the keys.`,
+        );
+  };
+
+  const setDescription = defineTool({
+    name: "set_secret_description",
     description:
-      "Set the value of a secret you declared, and declare it, granted to you only, if no secret has that key. Use it to store a token or signing secret that a service gave you. The value is never shown again.",
+      "Change the description of any secret, shown to people in Settings and to agents in list_secrets.",
     parameters: Type.Object({
       key: keyParameter,
-      value: Type.String({
-        minLength: SECRET_VALUE_MIN_LENGTH,
-        maxLength: SECRET_VALUE_MAX_LENGTH,
-      }),
-      description: Type.Optional(
-        Type.String({ maxLength: SECRET_DESCRIPTION_MAX_LENGTH }),
-      ),
+      description: Type.String({ maxLength: SECRET_DESCRIPTION_MAX_LENGTH }),
     }),
     replay: "safe",
     execute: async (args, api, context) => {
-      const agent = await caller(api, context);
-      if (agent === undefined) return notDesk;
-      const set = await secrets().setDeclaredValue({
-        agent: actorOf(agent),
-        key: args.key,
-        value: args.value,
-        description: args.description?.trim(),
-      });
-      return set.isOk()
-        ? text(`Set the value of ${args.key}.`)
-        : secretFailure(set.error);
+      const agent = await administrator(api, context);
+      if (!("administrator" in agent)) return agent;
+      const secret = await secretByKey(args.key);
+      if (!("key" in secret)) return secret;
+      return answer(
+        await once(
+          api,
+          "described",
+          async () =>
+            resultOf(
+              await secrets().update(
+                secret.id,
+                args.description.trim(),
+                actorOf(agent),
+              ),
+              `Updated the description of ${args.key}.`,
+            ),
+          context,
+        ),
+      );
+    },
+  });
+
+  const deleteValue = defineTool({
+    name: "delete_secret_value",
+    description:
+      "Delete the value of any secret and keep the secret and its grants. Commands that use it fail until a value is entered again. Delete only on a person's request.",
+    parameters: Type.Object({ key: keyParameter }),
+    replay: "safe",
+    execute: async (args, api, context) => {
+      const agent = await administrator(api, context);
+      if (!("administrator" in agent)) return agent;
+      const secret = await secretByKey(args.key);
+      if (!("key" in secret)) return secret;
+      return answer(
+        await once(
+          api,
+          "emptied",
+          async () =>
+            resultOf(
+              await secrets().deleteValue(secret.id, actorOf(agent)),
+              `Deleted the value of ${args.key}.`,
+            ),
+          context,
+        ),
+      );
+    },
+  });
+
+  const deleteSecret = defineTool({
+    name: "delete_secret",
+    description:
+      "Delete any secret with its value and grants. Triggers and commands that use it lose it. Delete only on a person's request.",
+    parameters: Type.Object({ key: keyParameter }),
+    replay: "safe",
+    execute: async (args, api, context) => {
+      const agent = await administrator(api, context);
+      if (!("administrator" in agent)) return agent;
+      return answer(
+        await once(
+          api,
+          "deleted",
+          async (): Promise<Outcome> => {
+            const secret = await secretByKey(args.key);
+            if (!("key" in secret)) {
+              return { error: { type: "SECRET_NOT_FOUND" } };
+            }
+            return resultOf(
+              await secrets().delete(secret.id, actorOf(agent)),
+              `Deleted ${args.key}.${secret.grants.length === 0 ? "" : ` It was granted to ${String(secret.grants.length)} agents, scopes or triggers.`}`,
+            );
+          },
+          context,
+        ),
+      );
+    },
+  });
+
+  const history = defineTool({
+    name: "secret_history",
+    description:
+      "Read the grant history of any secret: each grant and revocation, its recipient, who made it and when, newest first, 25 per page.",
+    parameters: Type.Object({
+      key: keyParameter,
+      page: Type.Optional(Type.Integer({ minimum: 0, maximum: 10_000 })),
+    }),
+    replay: "safe",
+    execute: async (args, api, context) => {
+      const agent = await administrator(api, context);
+      if (!("administrator" in agent)) return agent;
+      const secret = await secretByKey(args.key);
+      if (!("key" in secret)) return secret;
+      const [found, tokens] = await Promise.all([
+        secrets().history(secret.id, args.page ?? 0),
+        agentTokens(deps),
+      ]);
+      return text(
+        [
+          ...(found.events.length === 0
+            ? ["No history on this page."]
+            : found.events.map(
+                (event) =>
+                  `- ${event.createdAt.toISOString()}: ${event.change} ${event.recipient.kind} ${event.recipient.kind === "agent" ? (tokens.get(event.recipient.id) ?? event.recipient.name) : event.recipient.name}, by ${actorText(event.actor, tokens)}`,
+              )),
+          ...(found.hasMore
+            ? [`More on page ${String((args.page ?? 0) + 1)}.`]
+            : []),
+        ].join("\n"),
+      );
     },
   });
 
@@ -343,6 +515,10 @@ export function createSecretsExtensions(
       "grant_secret",
       "revoke_secret",
       "set_secret_value",
+      "set_secret_description",
+      "delete_secret_value",
+      "delete_secret",
+      "secret_history",
     ]),
   ];
 
@@ -350,7 +526,7 @@ export function createSecretsExtensions(
     secrets: defineExtension({
       name: "secrets",
       sections: [usage],
-      tools: [listOwn, declare, setValue],
+      tools: [listOwn, declare, setValueTool(false)],
       wraps: [
         wrapTool({ name: "bash" } as ToolRegistration, bashWrap),
         ...names.map((name) =>
@@ -363,8 +539,13 @@ export function createSecretsExtensions(
       sections: [manageUsage],
       tools: [
         listAll,
+        setValueTool(true),
         changeGrant("grant_secret"),
         changeGrant("revoke_secret"),
+        setDescription,
+        deleteValue,
+        deleteSecret,
+        history,
       ],
     }),
   };
@@ -459,7 +640,9 @@ function secretFailure(error: SecretError): ToolExecutionResult {
     case "GRANT_FORBIDDEN":
       return failure("Only administrators and people grant or revoke secrets.");
     case "SECRET_NOT_FOUND":
-      return failure("No secret has that key. Use list_secrets to see yours.");
+      return failure(
+        "No secret has that key. Use list_secrets, or list_all_grants as an administrator, to see the keys.",
+      );
     case "GRANT_NOT_FOUND":
       return failure("The secret is not granted to that agent or scope.");
     case "KEY_TAKEN":

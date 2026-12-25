@@ -305,6 +305,7 @@ describe("WebhookService", () => {
 
   it("refuses requests when the shared signing secret loses its value or is deleted", async () => {
     const { secrets } = getContainer().cradle;
+    const actor = { kind: "person", id: user.userId, name: user.name } as const;
     const { triggers, trigger, call } = await newWebhook({
       webhook: {
         purpose: "",
@@ -315,24 +316,22 @@ describe("WebhookService", () => {
     });
     const secret = (await secrets.find("webhook-github"))._unsafeUnwrap();
     expect((await call()).status).toBe(200);
-    (await secrets.deleteValue(secret.id))._unsafeUnwrap();
+    (await secrets.deleteValue(secret.id, actor))._unsafeUnwrap();
     expect((await call()).status).toBe(503);
-    await secrets.setValue(secret.id, "entered-again");
+    await secrets.setValue(secret.id, "entered-again", actor);
     expect((await call()).status).toBe(200);
-    (
-      await secrets.delete(secret.id, { kind: "person", id: "u1", name: "Ann" })
-    )._unsafeUnwrap();
+    (await secrets.delete(secret.id, actor))._unsafeUnwrap();
     expect((await call()).status).toBe(503);
     const replacement = (
       await secrets.create({ key: "webhook-github", description: "" })
     )._unsafeUnwrap();
-    await secrets.setValue(replacement.id, "unrelated-value");
+    await secrets.setValue(replacement.id, "unrelated-value", actor);
     expect((await call()).status).toBe(503);
     (
       await secrets.grant(
         replacement.id,
         [{ kind: "trigger", id: trigger.id }],
-        { kind: "person", id: "u1", name: "Ann" },
+        actor,
       )
     )._unsafeUnwrap();
     expect(

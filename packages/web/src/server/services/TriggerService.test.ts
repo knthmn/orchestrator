@@ -24,6 +24,8 @@ import {
 } from "@/server/services/TriggerService";
 import { useTestDependencies } from "@/server/testUtils";
 
+const valueSetter = { kind: "person", id: "user-1", name: "Ann" } as const;
+
 const user = { type: "user", userId: "u1", name: "Ann" } as const;
 
 type Sent = { agentId: string } & DeskMessage;
@@ -983,7 +985,7 @@ describe("TriggerService", () => {
       const secret = (
         await secrets.create({ key: "notion", description: "" })
       )._unsafeUnwrap();
-      await secrets.setValue(secret.id, "ntn_secret_value");
+      await secrets.setValue(secret.id, "ntn_secret_value", valueSetter);
       await grantToScope(secret.id, scopeId);
       triggers.fetch = vi.fn(() =>
         Promise.resolve(new Response(JSON.stringify({ n: 2 }))),
@@ -1038,7 +1040,7 @@ describe("TriggerService", () => {
         const secret = (
           await secrets.create({ key, description: "" })
         )._unsafeUnwrap();
-        await secrets.setValue(secret.id, value);
+        await secrets.setValue(secret.id, value, valueSetter);
         if (key === "granted") await grantToScope(secret.id, scopeId);
       }
       const created = (
@@ -1219,7 +1221,7 @@ describe("TriggerService", () => {
       const token = (
         await secrets.create({ key: "token", description: "" })
       )._unsafeUnwrap();
-      await secrets.setValue(token.id, "token-secret-value");
+      await secrets.setValue(token.id, "token-secret-value", valueSetter);
       const now = at("2026-01-01T00:00:00Z");
 
       const created = (
@@ -1414,7 +1416,7 @@ describe("TriggerService", () => {
       const token = (
         await secrets.create({ key: "token", description: "" })
       )._unsafeUnwrap();
-      await secrets.setValue(token.id, "token-secret-value");
+      await secrets.setValue(token.id, "token-secret-value", valueSetter);
       await secrets.create({ key: "npm", description: "" });
       await grantToScope(token.id, web.id);
       const owner = { type: "agent", agentId: dev.id } as const;
@@ -1596,7 +1598,7 @@ describe("TriggerService", () => {
       const replacement = (
         await secrets.create({ key: "hook-signing", description: "" })
       )._unsafeUnwrap();
-      await secrets.setValue(replacement.id, "replacement-value");
+      await secrets.setValue(replacement.id, "replacement-value", valueSetter);
       expect(
         (
           await triggers.update(created.id, {
@@ -1718,7 +1720,7 @@ describe("TriggerService", () => {
       const secret = (
         await secrets.create({ key, description: "" })
       )._unsafeUnwrap();
-      await secrets.setValue(secret.id, `shared-${key}-value`);
+      await secrets.setValue(secret.id, `shared-${key}-value`, valueSetter);
       return secret;
     }
 
