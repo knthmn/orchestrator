@@ -227,6 +227,7 @@ const delivered: IntegrationEventDto = {
   personEmail: "ann@example.test",
   objectRef: "acme/web#1",
   objectLabel: "Checkout redesign",
+  ciCommit: null,
   outcome: "delivered",
   reason: null,
   lookup: null,
@@ -759,6 +760,7 @@ describe("connection page", () => {
       ...delivered,
       response: { status: 200, headers: [], body: "ok" },
       log: [{ type: "console", text: "routed" }],
+      ciSummary: null,
     });
     await showPage({}, "events");
     await userEvent.setup().click(
@@ -773,6 +775,63 @@ describe("connection page", () => {
       integrationId: "i1",
       eventId: "event-1",
     });
+  });
+
+  it("shows a CI summary with its commit, agent and message", async () => {
+    const summary: IntegrationEventDto = {
+      ...delivered,
+      id: "ci-1",
+      sender: null,
+      personEmail: null,
+      objectLabel: null,
+      ciCommit: "0123456789abcdef",
+    };
+    fake.client.integrations.events.mockResolvedValue(
+      eventsPage([
+        summary,
+        {
+          ...summary,
+          id: "ci-2",
+          outcome: "skipped",
+          reason: "ci limit",
+          agentIds: [],
+        },
+        {
+          ...summary,
+          id: "ci-3",
+          outcome: "delivered",
+          reason: "agent missing",
+          agentIds: [],
+        },
+      ]),
+    );
+    fake.client.integrations.event.mockResolvedValue({
+      ...summary,
+      response: null,
+      log: [],
+      ciSummary: "CI passed for acme/web#1.",
+    });
+    await showPage({}, "events");
+    expect((await screen.findAllByText("Commit 0123456"))[0]).toBeVisible();
+    expect(
+      screen.getAllByText(
+        "The hourly limit of CI summaries for this commit was reached.",
+      )[0],
+    ).toBeInTheDocument();
+    expect(
+      screen.getAllByText("The agent no longer exists.")[0],
+    ).toBeInTheDocument();
+    const [open] = screen.getAllByRole("button", {
+      name: "Open event from CI summary: Delivered",
+    });
+    if (open === undefined) throw new Error("Missing CI summary row");
+    await userEvent.setup().click(open);
+    const dialog = await screen.findByRole("dialog", { name: /^CI summary/ });
+    expect(
+      await within(dialog).findByText("CI passed for acme/web#1."),
+    ).toBeVisible();
+    expect(within(dialog).getByText("0123456789abcdef")).toBeVisible();
+    expect(within(dialog).queryByText("Sender")).toBeNull();
   });
 
   it("offers deletion in the header menu", async () => {

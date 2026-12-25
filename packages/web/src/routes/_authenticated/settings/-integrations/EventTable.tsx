@@ -58,7 +58,7 @@ export function EventDetail({
   const throughName = through?.name;
   return (
     <div className="space-y-0.5 [overflow-wrap:anywhere] whitespace-normal text-muted-foreground">
-      {event.outcome === "delivered" ? (
+      {event.outcome === "delivered" && event.reason === null ? (
         event.agentIds.map((agentId) => (
           <p key={agentId} className="text-foreground">
             <Link

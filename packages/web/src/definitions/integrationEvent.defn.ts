@@ -50,6 +50,7 @@ export const IntegrationEventReason = z.enum([
   "agent missing",
   "no connection",
   "no app credential",
+  "ci limit",
 ]);
 export type IntegrationEventReason = z.infer<typeof IntegrationEventReason>;
 
@@ -82,6 +83,7 @@ export const IntegrationEventDto = z.object({
   personEmail: z.string().nullable(),
   objectRef: z.string().nullable(),
   objectLabel: z.string().nullable(),
+  ciCommit: z.string().nullable(),
   outcome: IntegrationEventOutcome,
   reason: IntegrationEventReason.nullable(),
   lookup: IntegrationEventLookup.nullable(),
@@ -127,6 +129,7 @@ export type IntegrationEventRef = z.infer<typeof IntegrationEventRef>;
 export const IntegrationEventDetailsDto = IntegrationEventDto.extend({
   response: TriggerResponse.nullable(),
   log: z.array(TriggerLogEntry),
+  ciSummary: z.string().nullable(),
 });
 export type IntegrationEventDetailsDto = z.infer<
   typeof IntegrationEventDetailsDto

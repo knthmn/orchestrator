@@ -48,7 +48,8 @@ export function EventDialog({
   const senderDetail = labels.senderDetail(shown);
   const response = details.data?.response ?? null;
   const log = details.data?.log ?? [];
-  const time = formatExactTime(i18n.locale, event.receivedAt);
+  const ciSummary = details.data?.ciSummary ?? null;
+  const time = formatExactTime(i18n.locale, shown.receivedAt);
   return (
     <Dialog
       open
@@ -59,7 +60,11 @@ export function EventDialog({
       <DialogContent>
         <DialogHeader>
           <DialogTitle>
-            <Trans>Event, {time}</Trans>
+            {event.ciCommit === null ? (
+              <Trans>Event, {time}</Trans>
+            ) : (
+              <Trans>CI summary, {time}</Trans>
+            )}
           </DialogTitle>
         </DialogHeader>
         <div className="min-w-0 space-y-5">
@@ -80,18 +85,26 @@ export function EventDialog({
             )}
           </div>
           <Facts>
-            <Fact label={<Trans>Sender</Trans>}>
-              {sender ?? (
-                <span className="text-muted-foreground">
-                  <Trans>Not recorded</Trans>
+            {shown.ciCommit === null ? (
+              <Fact label={<Trans>Sender</Trans>}>
+                {sender ?? (
+                  <span className="text-muted-foreground">
+                    <Trans>Not recorded</Trans>
+                  </span>
+                )}
+                {senderDetail === null ? null : (
+                  <span className="block text-xs text-muted-foreground">
+                    {senderDetail}
+                  </span>
+                )}
+              </Fact>
+            ) : (
+              <Fact label={<Trans>Commit</Trans>}>
+                <span className="font-mono text-xs break-all">
+                  {shown.ciCommit}
                 </span>
-              )}
-              {senderDetail === null ? null : (
-                <span className="block text-xs text-muted-foreground">
-                  {senderDetail}
-                </span>
-              )}
-            </Fact>
+              </Fact>
+            )}
             {integration.account === null ? (
               <Fact label={<Trans>Object</Trans>}>
                 {shown.objectLabel ?? shown.objectRef ?? (
@@ -115,12 +128,21 @@ export function EventDialog({
           </Facts>
           {details.isError && details.data === undefined ? (
             <ErrorState
-              message={t`The event's log could not be loaded.`}
+              message={t`The event's details could not be loaded.`}
               onRetry={() => void details.refetch()}
               isRetrying={details.isFetching}
             />
           ) : details.isPending ? (
             <SkeletonRows label={t`Loading event`} rows={1} />
+          ) : ciSummary !== null ? (
+            <section className="space-y-1">
+              <h3 className="text-xs text-muted-foreground">
+                <Trans>Message</Trans>
+              </h3>
+              <p className="text-sm [overflow-wrap:anywhere] whitespace-pre-wrap">
+                {ciSummary}
+              </p>
+            </section>
           ) : log.length === 0 ? null : (
             <section className="space-y-1">
               <h3 className="text-xs text-muted-foreground">
