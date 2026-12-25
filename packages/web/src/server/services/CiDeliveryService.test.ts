@@ -184,6 +184,22 @@ describe("CiDeliveryService", () => {
     (await cradle.integrations.claim(agent, "fake", ref))._unsafeUnwrap();
   }
 
+  async function handOverAt(
+    cradle: Cradle,
+    owner: AgentRow,
+    target: AgentRow,
+    now: Date,
+  ) {
+    vi.useFakeTimers({ now, toFake: ["Date"] });
+    try {
+      (
+        await cradle.integrations.handOver(owner, "fake", "pr-1", target)
+      )._unsafeUnwrap();
+    } finally {
+      vi.useRealTimers();
+    }
+  }
+
   async function watch(cradle: Cradle, integrationId: string, ref = "pr-1") {
     const [row] = await cradle.database
       .select()
@@ -412,9 +428,7 @@ describe("CiDeliveryService", () => {
     await own(cradle, lead);
     provider.set("pr-1", state([run("success")]));
     await signal(cradle, integration.id, t0);
-    (
-      await cradle.integrations.handOver(lead, "fake", "pr-1", peer)
-    )._unsafeUnwrap();
+    await handOverAt(cradle, lead, peer, at(10 * SECOND));
     await cradle.ciDelivery.tick(at(MINUTE));
     expect(sent.map((item) => item.agentId)).toEqual([peer.id]);
 
@@ -613,10 +627,9 @@ describe("CiDeliveryService", () => {
     provider.set("pr-1", state([run("success")]));
     await signal(cradle, integration.id, t0);
     await cradle.ciDelivery.tick(at(MINUTE));
-    (
-      await cradle.integrations.handOver(lead, "fake", "pr-1", peer)
-    )._unsafeUnwrap();
-    await cradle.ciDelivery.tick(new Date());
+    await handOverAt(cradle, lead, peer, at(90 * SECOND));
+    await cradle.ciDelivery.tick(at(90 * SECOND));
+    expect(sent.map((item) => item.agentId)).toEqual([lead.id, peer.id]);
     await signal(cradle, integration.id, at(2 * MINUTE));
     await cradle.ciDelivery.tick(at(3 * MINUTE));
     expect(sent.map((item) => item.agentId)).toEqual([lead.id, peer.id]);
