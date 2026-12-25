@@ -587,6 +587,39 @@ describe("CiDeliveryService", () => {
     ]);
   });
 
+  it.each(["merged", "new head", "archived owner"])(
+    "marks a summary undelivered when no retry follows: %s",
+    async (change) => {
+      const cradle = newProcess();
+      const { lead, integration } = await setup(cradle);
+      await own(cradle, lead);
+      provider.set("pr-1", state([run("success")]));
+      await signal(cradle, integration.id, t0);
+      failSend = true;
+      await cradle.ciDelivery.tick(at(MINUTE));
+      expect((await summaries(cradle))[0]?.status).toBe("sending");
+
+      failSend = false;
+      if (change === "merged")
+        provider.set("pr-1", state([run("success")], { state: "merged" }));
+      if (change === "new head")
+        provider.set("pr-1", state([run("success")], { head: NEXT }));
+      if (change === "archived owner")
+        await cradle.database
+          .update(agentTable)
+          .set({ archivedAt: new Date() })
+          .where(eq(agentTable.id, lead.id));
+      await cradle.ciDelivery.tick(at(3 * MINUTE));
+      expect((await watch(cradle, integration.id))?.dueAt).toBeNull();
+      expect(
+        (await summaries(cradle)).map((row) => [row.sha, row.status]),
+      ).toEqual([
+        [HEAD, "undelivered"],
+        ...(change === "new head" ? [[NEXT, "sent"]] : []),
+      ]);
+    },
+  );
+
   it("stops retrying a desk that keeps refusing the summary", async () => {
     const cradle = newProcess();
     const { lead, integration } = await setup(cradle);
