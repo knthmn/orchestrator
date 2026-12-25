@@ -1,10 +1,12 @@
 import { Type } from "typebox";
 
+import { INTEGRATION_FIELD_MAX_LENGTH } from "@/definitions/integration.defn";
 import {
   HANDLER_FETCH_MAX,
   TRIGGER_MESSAGE_MAX_LENGTH,
   WEBHOOK_RATE_MAX_PER_HOUR,
 } from "@/definitions/trigger.defn";
+import { CI_RUNS_MAX, CI_SIGNALS_MAX } from "@/server/integrations/ci";
 import { glabCli } from "@/server/integrations/clis";
 import type { IntegrationKind } from "@/server/integrations/kinds";
 
@@ -78,6 +80,7 @@ const HANDLER = `
 const MAX_TEXT = ${String(TRIGGER_MESSAGE_MAX_LENGTH)};
 const TOLERANCE_SECONDS = 300;
 const SEEN_MAX = 500;
+const CI_SIGNALS_MAX = ${String(CI_SIGNALS_MAX)};
 const B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
 function fromBase64(text) {
@@ -212,6 +215,47 @@ function describe(body) {
   return undefined;
 }
 
+async function pipelineSignals(body, integration) {
+  const pipeline = body.object_attributes || {};
+  const sha = typeof pipeline.sha === "string" && /^[0-9a-f]{40}$/.test(pipeline.sha) ? pipeline.sha : undefined;
+  const mr = body.merge_request;
+  if (mr && Number.isInteger(mr.iid)) {
+    const projectId = Number.isInteger(mr.target_project_id) ? mr.target_project_id : body.project.id;
+    return [{ objectRef: projectId + "!" + mr.iid }];
+  }
+  const mrRef = /^refs\\/merge-requests\\/([1-9][0-9]*)\\/(?:head|merge|train)$/.exec(String(pipeline.ref || ""));
+  if (mrRef) return [{ objectRef: body.project.id + "!" + mrRef[1] }];
+  if (sha === undefined) return [];
+  const response = await fetch("https://gitlab.com/api/v4/projects/" + body.project.id + "/repository/commits/" + sha + "/merge_requests?state=opened&per_page=100", {
+    headers: { authorization: "Bearer " + integration.credential, accept: "application/json", "user-agent": "agent-orchestrator" },
+  });
+  if (!response.ok) return [];
+  const found = await response.json();
+  return (Array.isArray(found) ? found : [])
+    .filter((item) => item && item.state === "opened" && item.sha === sha && Number.isInteger(item.project_id) && Number.isInteger(item.iid))
+    .slice(0, CI_SIGNALS_MAX)
+    .map((item) => ({ objectRef: item.project_id + "!" + item.iid, sha }));
+}
+
+async function ciSignals(body, integration) {
+  if (!body.project || !Number.isInteger(body.project.id)) return [];
+  if (body.object_kind === "pipeline") {
+    try {
+      return await pipelineSignals(body, integration);
+    } catch {
+      return [];
+    }
+  }
+  if (body.object_kind === "merge_request") {
+    const mr = body.object_attributes || {};
+    if (!Number.isInteger(mr.iid)) return [];
+    if (mr.action !== "reopen" && !(mr.action === "update" && mr.oldrev)) return [];
+    const sha = mr.last_commit && typeof mr.last_commit.id === "string" && /^[0-9a-f]{40}$/.test(mr.last_commit.id) ? mr.last_commit.id : undefined;
+    return [{ objectRef: body.project.id + "!" + mr.iid, ...(sha === undefined ? {} : { sha }) }];
+  }
+  return [];
+}
+
 async function handle(event, integration) {
   const request = event.request;
   const verified = await verify(event, integration.signingSecret);
@@ -225,11 +269,12 @@ async function handle(event, integration) {
   if (seen.includes(id)) return { events: [], response: ok };
   const remember = (extra) => ({ ...previous, ...extra, seen: [...seen, id].slice(-SEEN_MAX) });
   const body = request.json();
+  const ci = await ciSignals(body, integration);
   const described = describe(body);
-  if (described === undefined || !body.user) return { events: [], state: remember({}), response: ok };
+  if (described === undefined || !body.user) return { events: [], ci, state: remember({}), response: ok };
   const account = await ownAccount(integration, await fingerprint(integration.credential));
   const state = remember({ self: account });
-  if (body.user.id === account.id) return { events: [], state, response: ok };
+  if (body.user.id === account.id) return { events: [], ci, state, response: ok };
   const mention = new RegExp("(^|[^A-Za-z0-9_.-])@" + account.username.replace(/[.]/g, "\\\\.") + "(?![A-Za-z0-9_-])", "i").test(described.text);
   return {
     events: [{
@@ -244,6 +289,7 @@ async function handle(event, integration) {
       text: described.text.slice(0, MAX_TEXT),
       ...(mention ? { mention: true } : {}),
     }],
+    ci,
     state,
     response: ok,
   };
@@ -575,6 +621,172 @@ async function call(args, ctx) {
   };
 }`;
 
+const CI_REFRESH = `${API}
+const RUNS_MAX = ${String(CI_RUNS_MAX)};
+const FETCH_MAX = ${String(HANDLER_FETCH_MAX)};
+const JOB_PAGES_MAX = 3;
+const CHILD_DEPTH_MAX = 2;
+const FIELD_MAX = ${String(INTEGRATION_FIELD_MAX_LENGTH)};
+const STATES = { opened: "open", closed: "closed", locked: "closed", merged: "merged" };
+const PENDING = ["created", "pending", "running", "preparing", "waiting_for_resource", "waiting_for_callback", "scheduled", "canceling"];
+
+function runStatus(item, allowed) {
+  if (item.status === "success") return "success";
+  if (item.status === "failed") return item.allow_failure || allowed ? "success" : "failure";
+  if (allowed && (item.status === "canceled" || item.status === "manual")) return "skipped";
+  if (item.status === "canceled") return "cancelled";
+  if (item.status === "skipped") return "skipped";
+  if (item.status === "manual") return item.allow_failure ? "skipped" : "manual";
+  if (PENDING.includes(item.status)) return "pending";
+  return "unknown";
+}
+
+function field(text) {
+  return String(text).slice(0, FIELD_MAX);
+}
+
+function link(url) {
+  return typeof url === "string" && url.startsWith("https://") && url.length <= 2000 ? { url } : {};
+}
+
+async function read(ctx, path) {
+  if (ctx.budget.left < 1) throw new Error("the request limit of one check was reached");
+  ctx.budget.left -= 1;
+  return request(ctx, "GET", path);
+}
+
+function stalled(item, status, pipeline) {
+  if (item.status !== "created" || PENDING.includes(pipeline.status)) return status;
+  return pipeline.status === "manual" ? "manual" : "skipped";
+}
+
+async function jobs(ctx, pipeline, label, allowed, out) {
+  const base = "/projects/" + pipeline.project_id + "/pipelines/" + pipeline.id;
+  const all = [];
+  for (let page = 1; ; page++) {
+    const { data, headers } = await read(ctx, base + "/jobs?include_retried=true&per_page=100&page=" + page);
+    all.push(...(data || []));
+    if (!headers.get("x-next-page")) break;
+    if (page === JOB_PAGES_MAX) {
+      out.unavailable.push(field("Not all jobs of pipeline " + pipeline.id + " were read."));
+      break;
+    }
+  }
+  const byName = new Map();
+  for (const item of all) {
+    const list = byName.get(item.name) || [];
+    list.push(item);
+    byName.set(item.name, list);
+  }
+  for (const [name, list] of byName) {
+    const latest = list.reduce((a, b) => (b.id > a.id ? b : a));
+    const optional = allowed && ["failed", "canceled", "manual"].includes(latest.status);
+    const suffix = optional || (latest.status === "failed" && latest.allow_failure) ? " (allowed to fail)" : "";
+    out.runs.push({
+      id: field(pipeline.id + ":" + name),
+      name: field(label + name + suffix),
+      attempt: list.length,
+      status: stalled(latest, runStatus(latest, allowed), pipeline),
+      ...link(latest.web_url),
+    });
+  }
+  return all.length;
+}
+
+async function walk(ctx, pipeline, label, depth, allowed, out) {
+  let count = 0;
+  try {
+    count = await jobs(ctx, pipeline, label, allowed, out);
+  } catch (error) {
+    out.unavailable.push(field("Jobs of pipeline " + pipeline.id + ": " + error.message));
+    count = -1;
+  }
+  let bridges;
+  try {
+    const { data, headers } = await read(ctx, "/projects/" + pipeline.project_id + "/pipelines/" + pipeline.id + "/bridges?per_page=100");
+    bridges = data || [];
+    if (headers.get("x-next-page")) out.unavailable.push(field("Not all downstream pipelines of pipeline " + pipeline.id + " were read."));
+  } catch (error) {
+    out.unavailable.push(field("Downstream pipelines of pipeline " + pipeline.id + ": " + error.message));
+    return;
+  }
+  if (count === 0 && bridges.length === 0) {
+    out.runs.push({ id: field(String(pipeline.id)), name: field(label + "pipeline " + pipeline.id), attempt: 1, status: runStatus(pipeline, allowed), ...link(pipeline.web_url) });
+  }
+  for (const bridge of bridges) {
+    const child = bridge.downstream_pipeline;
+    const childLabel = label + bridge.name + " / ";
+    if (!child || !Number.isInteger(child.id) || !Number.isInteger(child.project_id)) {
+      const status = stalled(bridge, runStatus(bridge, allowed), pipeline);
+      out.runs.push({ id: field(pipeline.id + ":" + bridge.name), name: field(label + bridge.name), attempt: 1, status: status === "success" ? "unknown" : status, ...link(bridge.web_url) });
+      continue;
+    }
+    if (depth >= CHILD_DEPTH_MAX) {
+      out.unavailable.push(field("Pipeline " + child.id + " is nested more than " + CHILD_DEPTH_MAX + " levels deep and was not read."));
+      continue;
+    }
+    await walk(ctx, child, childLabel, depth + 1, allowed || bridge.allow_failure === true, out);
+  }
+}
+
+function fit(runs) {
+  if (runs.length <= RUNS_MAX) return runs;
+  const rank = (run) => (run.status === "success" || run.status === "skipped" ? 1 : 0);
+  const sorted = [...runs].sort((a, b) => rank(a) - rank(b));
+  const kept = sorted.slice(0, RUNS_MAX - 1);
+  const rest = sorted.slice(RUNS_MAX - 1);
+  if (rest.some((run) => rank(run) === 0)) return null;
+  kept.push({ id: "more", name: field(rest.length + " more passed or skipped jobs"), attempt: 1, status: "success" });
+  return kept;
+}
+
+async function builtFrom(ctx, projectId, pipeline, sha) {
+  if (pipeline.sha === sha) return true;
+  if (!/^refs\\/merge-requests\\/[0-9]+\\/(?:merge|train)$/.test(String(pipeline.ref || ""))) return false;
+  const commit = (await read(ctx, "/projects/" + projectId + "/repository/commits/" + encodeURIComponent(pipeline.sha))).data;
+  return Array.isArray(commit && commit.parent_ids) && commit.parent_ids.includes(sha);
+}
+
+async function refresh(target, ctx) {
+  const match = /^([1-9][0-9]*)!([1-9][0-9]*)$/.exec(target.objectRef);
+  if (!match) return { state: "missing", head: null, verified: false, runs: [] };
+  const scoped = { ...ctx, budget: { left: FETCH_MAX } };
+  const path = mrPath(match[1], match[2]);
+  let mr;
+  try {
+    mr = (await read(scoped, path)).data;
+  } catch (error) {
+    if (error.status === 404) return { state: "missing", head: null, verified: false, runs: [] };
+    throw error;
+  }
+  const state = STATES[mr.state] || "closed";
+  const head = typeof mr.sha === "string" && mr.sha !== "" ? mr.sha : null;
+  const verified = mr.source_project_id === mr.target_project_id && mr.project_id === Number(match[1]);
+  const base = { state, head, verified, ...link(mr.web_url) };
+  if (state !== "open" || !verified || head === null) return { ...base, runs: [] };
+  const out = { runs: [], unavailable: [] };
+  let pipeline;
+  try {
+    const head = mr.head_pipeline;
+    if (head && Number.isInteger(head.id) && (await builtFrom(scoped, Number(match[1]), head, mr.sha))) pipeline = head;
+    else {
+      const list = (await read(scoped, path + "/pipelines?per_page=20")).data;
+      pipeline = (list || []).filter((item) => item && Number.isInteger(item.id) && item.sha === mr.sha).sort((a, b) => b.id - a.id)[0];
+    }
+  } catch (error) {
+    return { ...base, runs: [], unavailable: [field("Pipelines: " + error.message)] };
+  }
+  if (pipeline === undefined) return { ...base, runs: [] };
+  await walk(scoped, { ...pipeline, project_id: Number.isInteger(pipeline.project_id) ? pipeline.project_id : Number(match[1]) }, "", 1, false, out);
+  let runs = fit(out.runs);
+  if (runs === null) {
+    runs = out.runs.filter((run) => run.status !== "success" && run.status !== "skipped").slice(0, RUNS_MAX);
+    out.unavailable.push(field("More than " + RUNS_MAX + " unfinished or failed jobs; only some are listed."));
+  }
+  const unavailable = [...new Set(out.unavailable)].slice(0, 20);
+  return { ...base, runs, ...(unavailable.length === 0 ? {} : { unavailable }) };
+}`;
+
 const REF_HELP =
   "Object references look like 123!4 (GitLab project ID, then merge request IID), and 123 for a whole project.";
 
@@ -596,7 +808,7 @@ export const gitlabKind: IntegrationKind = {
   },
   signingSecret: {
     description:
-      "Signing token of the GitLab project webhook (whsec_…). Enable merge request and comment events.",
+      "Signing token of the GitLab project webhook (whsec_…). Enable merge request, comment and pipeline events.",
   },
   allowedHosts: ["gitlab.com"],
   cli: glabCli,
@@ -613,13 +825,14 @@ async function lookup(user, ctx) {
     pattern: /^[1-9][0-9]*(?:![1-9][0-9]*)?$/,
     example: "123!4 or 123",
   },
+  ci: { source: CI_REFRESH, objectRef: /^[1-9][0-9]*![1-9][0-9]*$/ },
   handlers: [
     {
       name: "events",
       type: "webhook",
       maxRequestsPerHour: WEBHOOK_RATE_MAX_PER_HOUR,
       purpose:
-        "GitLab project webhook for merge request, review and comment events",
+        "GitLab project webhook for merge request, review, comment and pipeline events",
       source: HANDLER,
     },
   ],

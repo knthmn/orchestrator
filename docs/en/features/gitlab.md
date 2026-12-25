@@ -14,7 +14,7 @@ Posts appear as the token's account. Project and group access tokens act as a bo
 
 1. Create a project, group or personal access token with the `api` scope, which also allows `git` push. Give it an expiry and the lowest role that does the work, at least Developer to approve: the token reaches every project it can, and GitLab enforces its role.
 2. In Settings > Integrations, create a GitLab connection with the access token.
-3. In each project's **Settings > Webhooks**, add a webhook with the integration's webhook address as URL, and **Merge request events** and **Comments** as triggers. Generate a signing token, and save it as the connection's webhook signing secret before the first delivery.
+3. In each project's **Settings > Webhooks**, add a webhook with the integration's webhook address as URL, and **Merge request events**, **Comments** and **Pipeline events** as triggers. Pipeline events are needed only for [CI status](#ci-status). Generate a signing token, and save it as the connection's webhook signing secret before the first delivery.
 4. Send a test event from GitLab. Until the signing secret is saved, the handler answers 401, and GitLab disables a webhook after repeated failures; re-enable it there with a test event.
 
 ## Running glab and git
@@ -36,6 +36,16 @@ Both tools have a 60-second process timeout; a write may have reached GitLab whe
 - **Object reference:** `<project ID>!<IID>`, such as `123!4`. Equal IIDs in different projects are different objects. The `parentRef` is the project ID. An event wakes the owner of the merge request, else the owner of the project, else the event agent, as described in [Integrations](integrations.md).
 - **Sender:** the external user ID is the numeric GitLab user ID, with the username as handle. An unlisted sender whose public email equals a person's sign-in email is linked by email. Otherwise link it under People, by ID or with **Link with GitLab**.
 - **Own account:** the handler reads the token's account once per token and keeps it in the integration state. Events from that account are dropped. `@username` in a text makes the event a mention.
+
+## CI status
+
+GitLab supports [CI status](integrations.md#ci-status) summaries: the direct owner of a merge request gets one message when the pipeline of its head commit settles, without polling.
+
+- **Signals:** a Pipeline Hook signals the merge request it belongs to, found from the payload, from a `refs/merge-requests/<IID>/…` ref, or, for a branch pipeline, from the open merge requests whose head is that commit (one GitLab read). A Merge Request Hook signals a pushed head (`update` with a new commit) and a reopen. Events from the token's own account also signal, because CI status does not come from a person.
+- **Check:** the server reads the merge request and its head pipeline with the connection's token, or else the newest pipeline of the head commit. A merged-result pipeline counts only when its merge commit has the head as a parent (one more read). It lists every job of the pipeline and of its child and multi-project pipelines, two levels deep, as one run per job, named `<trigger job> / <job>` for a child. A retried job keeps its run and counts the attempt, so a rerun notifies again.
+- **Status:** running and waiting jobs are pending. A manual job that blocks the pipeline is reported as waiting for manual action, never as passed, and so are the jobs that wait behind it; an optional manual job counts as skipped. A failed job that is allowed to fail counts as passed, marked `(allowed to fail)`. In a child pipeline whose trigger job is allowed to fail, a failed job counts as passed and a cancelled or manual job as skipped, with the same mark. A trigger whose downstream pipeline cannot be read is unknown. Jobs or child pipelines that cannot be read, deeper nesting and cut job lists are reported as unavailable, so the summary says incomplete.
+- **Stops:** a merged, closed or missing merge request stops tracking. So does a merge request from a fork, since the token may not see the fork's pipelines.
+- **Limits:** one check makes at most 20 GitLab requests and reads at most 300 jobs per pipeline; what does not fit is reported as unavailable.
 
 ## Claiming a project
 
