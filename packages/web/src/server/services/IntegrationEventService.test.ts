@@ -481,6 +481,38 @@ describe("IntegrationEventService", () => {
       sender: { id: "ann@example.test", displayName: "Ann" },
       agentIds: [agent.id],
     });
+    const searched = async (search: string) =>
+      (await list({ integrationId: id, search })).events.map((row) => row.id);
+    expect(await searched("ann@")).toEqual(["old"]);
+    expect(await searched("BOB@")).toEqual(["skipped"]);
+    await database.insert(gmailEventTable).values({
+      integrationId: id,
+      messageId: "no address",
+      receivedAt: new Date(START + 30),
+      senderName: "Aaron",
+      outcome: "skipped",
+      reason: "unknown sender",
+    });
+    expect(await searched("aaron")).toEqual([]);
+    const bySender = async (direction: "asc" | "desc") =>
+      (await list({ integrationId: id, sort: "sender", direction })).events.map(
+        (row) => row.id,
+      );
+    expect(await bySender("asc")).toEqual([
+      "old",
+      "skipped",
+      "no address",
+      "both",
+    ]);
+    expect(await bySender("desc")).toEqual([
+      "skipped",
+      "old",
+      "no address",
+      "both",
+    ]);
+    await database
+      .delete(gmailEventTable)
+      .where(eq(gmailEventTable.messageId, "no address"));
     expect(page.recordedSince).toBeNull();
     const recent = new Date(Date.now() - 86_400_000);
     await database
@@ -597,8 +629,58 @@ describe("IntegrationEventService", () => {
       const id = await storedEvent();
       await writePrivate({ set: [{ name: "token", value }] });
       expect(hidden(await shownAfterRestart(id))).toBe(true);
+      await writePrivate({ set: [{ name: "token", value: "another-value" }] });
+      expect(hidden(await shownAfterRestart(id))).toBe(false);
       await writePrivate({ remove: ["token"] });
       expect(hidden(await shownAfterRestart(id))).toBe(false);
+    });
+
+    it("is not found by search, count or sort once it is saved", async () => {
+      const own = "searched-sentinel";
+      const named = (handle: string, label: string) =>
+        event({
+          status: "empty",
+          inbound: {
+            externalUser: { id: handle, handle },
+            objectLabel: label,
+          },
+        });
+      const masked = await named(`zz-${own}`, `zz ${own}`);
+      const plain = await named("zz-[t", "zz [t");
+      const search = async (text: string) => {
+        const page = await list({ search: text });
+        return [page.total, page.events.map((row) => row.id)];
+      };
+      const sorted = async (sort: "sender" | "object") =>
+        (await list({ sort, direction: "asc" })).events.map((row) => row.id);
+      expect(await search(own)).toEqual([1, [masked]]);
+      expect(await sorted("sender")).toEqual([plain, masked]);
+      await writePrivate({ set: [{ name: "token", value: own }] });
+      expect(await search(own)).toEqual([0, []]);
+      expect(await search("SENTIN")).toEqual([0, []]);
+      expect(await search("[secret TOKEN]")).toEqual([1, [masked]]);
+      expect(await sorted("sender")).toEqual([masked, plain]);
+      expect(await sorted("object")).toEqual([masked, plain]);
+    });
+
+    it("pages and counts search results", async () => {
+      const ids: string[] = [];
+      for (let index = 0; index < 21; index += 1)
+        ids.unshift(
+          await event({
+            status: "empty",
+            inbound: { objectLabel: "Same title" },
+          }),
+        );
+      await event({ status: "empty", inbound: { objectLabel: "Other" } });
+      const first = await list({ search: "same" });
+      expect(first.total).toBe(21);
+      expect(first.events.map((row) => row.id)).toEqual(ids.slice(0, 20));
+      const second = await list({ search: "same", page: 2 });
+      expect(second.total).toBe(21);
+      expect(second.events.map((row) => row.id)).toEqual(ids.slice(20));
+      const past = await list({ search: "same", page: 3 });
+      expect([past.total, past.events]).toEqual([21, []]);
     });
 
     it("keeps fixed values when a secret has the same text", async () => {

@@ -49,15 +49,44 @@ type EventRow = {
   log: TriggerLogEntry[];
 };
 
+type EventTextRow = Pick<
+  EventRow,
+  | "id"
+  | "sender_id"
+  | "sender_handle"
+  | "sender_name"
+  | "person_email"
+  | "object_ref"
+  | "object_label"
+>;
+
 type EventScope = { id: string; gmail: boolean; triggerIds: string[] };
 
 const RECEIVED_AT = sql`to_char(e.received_at, 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`;
 
-const SORTS: Record<Exclude<IntegrationEventsInput["sort"], "time">, SQL> = {
-  sender: sql`lower(coalesce(e.sender_name, e.sender_handle, e.sender_id))`,
-  object: sql`lower(coalesce(e.object_label, e.object_ref))`,
-  outcome: sql`e.outcome`,
-};
+const COLLATOR = new Intl.Collator("en");
+
+function outcomeFilter(input: IntegrationEventsInput): SQL {
+  return input.outcomes.length === 0
+    ? sql`e.outcome <> 'ignored'`
+    : sql`e.outcome in ${input.outcomes}`;
+}
+
+function storedOrder(input: IntegrationEventsInput): SQL {
+  const direction = input.direction === "asc" ? sql`asc` : sql`desc`;
+  switch (input.sort) {
+    case "time":
+      return sql`e.received_at ${direction}, e.id ${direction}`;
+    case "outcome":
+      return sql`e.outcome ${direction}, e.received_at desc, e.id desc`;
+    default:
+      return sql`e.received_at desc, e.id desc`;
+  }
+}
+
+function pageOffset(input: IntegrationEventsInput): number {
+  return (input.page - 1) * INTEGRATION_EVENTS_PAGE_SIZE;
+}
 
 export class IntegrationEventService {
   constructor(private readonly deps: Deps) {}
@@ -67,41 +96,101 @@ export class IntegrationEventService {
   ): Promise<Result<IntegrationEventsPage, { type: "INTEGRATION_NOT_FOUND" }>> {
     const scope = await this.#scope(input.integrationId);
     if (scope === undefined) return err({ type: "INTEGRATION_NOT_FOUND" });
-    const pattern = `%${input.search.replaceAll(/[\\%_]/g, (char) => `\\${char}`)}%`;
-    const outcome =
-      input.outcomes.length === 0
-        ? sql`e.outcome <> 'ignored'`
-        : sql`e.outcome in ${input.outcomes}`;
-    const search =
-      input.search === ""
-        ? sql`true`
-        : sql`concat_ws(' ', e.sender_name, e.sender_handle, e.sender_id, e.person_email, e.object_label, e.object_ref) ilike ${pattern}`;
-    const where = sql`${outcome} and ${search}`;
-    const direction = input.direction === "asc" ? sql`asc` : sql`desc`;
-    const order =
-      input.sort === "time"
-        ? sql`e.received_at ${direction}, e.id ${direction}`
-        : sql`${SORTS[input.sort]} ${direction} nulls last, e.received_at desc, e.id desc`;
-    const source = eventSource(scope);
-    const [rows, count, lastRefusal, recordedSince] = await Promise.all([
-      this.deps.database.execute<EventRow>(
-        sql`select e.*, ${RECEIVED_AT} as received_iso from (${source}) e where ${where}
-          order by ${order}
-          limit ${INTEGRATION_EVENTS_PAGE_SIZE}
-          offset ${(input.page - 1) * INTEGRATION_EVENTS_PAGE_SIZE}`,
-      ),
-      this.deps.database.execute<{ total: number }>(
-        sql`select count(*)::int as total from (${source}) e where ${where}`,
-      ),
+    const [found, lastRefusal, recordedSince] = await Promise.all([
+      input.search === "" && (input.sort === "time" || input.sort === "outcome")
+        ? this.#storedPage(scope, input)
+        : this.#visiblePage(scope, input),
       this.#lastRefusal(input.integrationId),
       scope.gmail ? this.#recordedSince(scope.id) : null,
     ]);
     return ok({
-      events: rows.rows.map((row) => this.#toDto(row)),
-      total: count.rows[0]?.total ?? 0,
+      events: found.rows.map((row) => this.#toDto(row)),
+      total: found.total,
       lastRefusal,
       recordedSince,
     });
+  }
+
+  async #storedPage(
+    scope: EventScope,
+    input: IntegrationEventsInput,
+  ): Promise<{ rows: EventRow[]; total: number }> {
+    const source = eventSource(scope);
+    const where = outcomeFilter(input);
+    const [rows, count] = await Promise.all([
+      this.deps.database.execute<EventRow>(
+        sql`select e.*, ${RECEIVED_AT} as received_iso from (${source}) e where ${where}
+          order by ${storedOrder(input)}
+          limit ${INTEGRATION_EVENTS_PAGE_SIZE} offset ${pageOffset(input)}`,
+      ),
+      this.deps.database.execute<{ total: number }>(
+        sql`select count(*)::int as total from (${source}) e where ${where}`,
+      ),
+    ]);
+    return { rows: rows.rows, total: count.rows[0]?.total ?? 0 };
+  }
+
+  async #visiblePage(
+    scope: EventScope,
+    input: IntegrationEventsInput,
+  ): Promise<{ rows: EventRow[]; total: number }> {
+    const source = eventSource(scope);
+    const stored = await this.deps.database.execute<EventTextRow>(
+      sql`select e.id, e.sender_id, e.sender_handle, e.sender_name, e.person_email, e.object_ref, e.object_label
+        from (${source}) e where ${outcomeFilter(input)} order by ${storedOrder(input)}`,
+    );
+    const ids = this.#visibleIds(stored.rows, input);
+    const page = ids.slice(
+      pageOffset(input),
+      pageOffset(input) + INTEGRATION_EVENTS_PAGE_SIZE,
+    );
+    if (page.length === 0) return { rows: [], total: ids.length };
+    const { rows } = await this.deps.database.execute<EventRow>(
+      sql`select e.*, ${RECEIVED_AT} as received_iso from (${eventSource(scope, page)}) e`,
+    );
+    const byId = new Map(rows.map((row) => [row.id, row]));
+    return {
+      rows: page.flatMap((id) => byId.get(id) ?? []),
+      total: ids.length,
+    };
+  }
+
+  #visibleIds(rows: EventTextRow[], input: IntegrationEventsInput): string[] {
+    const redacted = new Map<string, string>();
+    const show = (text: string | null) => {
+      if (text === null) return null;
+      const known = redacted.get(text);
+      if (known !== undefined) return known;
+      const shown = this.deps.secrets.redactor.redact(text);
+      redacted.set(text, shown);
+      return shown;
+    };
+    const search = input.search.toLowerCase();
+    const found = rows.flatMap((row) => {
+      const sender =
+        row.sender_id === null
+          ? []
+          : [row.sender_name, row.sender_handle, row.sender_id].map(show);
+      const object = [row.object_label, row.object_ref].map(show);
+      const text = [...sender, row.person_email, ...object]
+        .filter((part) => part !== null)
+        .join(" ")
+        .toLowerCase();
+      if (!text.includes(search)) return [];
+      const [key = null] = (input.sort === "object" ? object : sender).filter(
+        (part) => part !== null,
+      );
+      return [{ id: row.id, key: key?.toLowerCase() ?? null }];
+    });
+    if (input.sort === "sender" || input.sort === "object") {
+      const direction = input.direction === "asc" ? 1 : -1;
+      found.sort((a, b) =>
+        a.key === null || b.key === null
+          ? Number(a.key === null) - Number(b.key === null)
+          : direction * COLLATOR.compare(a.key, b.key),
+      );
+    }
+    return found.map((row) => row.id);
   }
 
   async latest(
@@ -265,13 +354,15 @@ function redactLogEntry(
   ) as TriggerLogEntry;
 }
 
-function eventSource(scope: EventScope): SQL {
+function eventSource(scope: EventScope, ids?: string[]): SQL {
   return scope.gmail
-    ? gmailEvents(scope.id)
-    : webhookEvents(scope.id, scope.triggerIds);
+    ? gmailEvents(scope.id, ids)
+    : webhookEvents(scope.id, scope.triggerIds, ids);
 }
 
-function gmailEvents(integrationId: string): SQL {
+function gmailEvents(integrationId: string, ids?: string[]): SQL {
+  const chosen = (id: SQL) =>
+    ids === undefined ? sql`true` : sql`${id} in ${ids}`;
   const prefix = `gmail:${integrationId}:`;
   return sql`
     select g.message_id as id, g.received_at, g.sender_address as sender_id,
@@ -286,7 +377,7 @@ function gmailEvents(integrationId: string): SQL {
       null::text as routed_id, null::text as routed_name,
       null::jsonb as response, '[]'::jsonb as log
     from gmail_event g
-    where g.integration_id = ${integrationId}
+    where g.integration_id = ${integrationId} and ${chosen(sql`g.message_id`)}
     union all
     select m.message_id, m.sent_at, m.sender->'externalUser'->>'id',
       null, m.sender->'externalUser'->>'displayName', null, null, null,
@@ -307,7 +398,7 @@ function gmailEvents(integrationId: string): SQL {
             and accepted.request_id = to_json(convert_from(d.request_id, 'UTF8'))::text
         )
     ) m
-    where not exists (
+    where ${chosen(sql`m.message_id`)} and not exists (
       select 1 from gmail_event g
       where g.integration_id = ${integrationId} and g.message_id = m.message_id
     )`;
@@ -342,7 +433,12 @@ const LOGGED_REASON = `$[*] ? (${Object.keys(REASONS_IN_LOG)
   .map((type) => `@.type == "${type}"`)
   .join(" || ")})`;
 
-function webhookEvents(integrationId: string, triggerIds: string[]): SQL {
+function webhookEvents(
+  integrationId: string,
+  triggerIds: string[],
+  ids?: string[],
+): SQL {
+  const chosen = ids === undefined ? sql`true` : sql`q.id in ${ids}`;
   const [onlyTrigger] = triggerIds;
   const received =
     onlyTrigger === undefined
@@ -436,5 +532,5 @@ function webhookEvents(integrationId: string, triggerIds: string[]): SQL {
     left join "user" person on person.id = known.user_id
     left join integration through on through.id = coalesce(
       r.inbound->>'routedIntegrationId', r.messages->0->>'integrationId')::uuid
-    where ${received}`;
+    where ${received} and ${chosen}`;
 }
