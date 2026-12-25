@@ -20,7 +20,10 @@ import {
 import { orpc } from "@/lib/orpc";
 
 import type { LinkAccount } from "./useLinkAccount";
-import { usePeopleLabels } from "./usePeopleLabels";
+import { accountHost, usePeopleLabels } from "./usePeopleLabels";
+
+const serviceValue = (kind: string, host: string | null) =>
+  host === null ? kind : `${kind}/${host}`;
 
 export function LinkAccountDialog({
   kinds,
@@ -34,6 +37,7 @@ export function LinkAccountDialog({
   const { t, i18n } = useLingui();
   const labels = usePeopleLabels();
   const [kind, setKind] = useState(kinds[0]?.kind ?? "");
+  const [host, setHost] = useState<string | null>(null);
   const [mode, setMode] = useState<"pick" | "id">();
   const [accountId, setAccountId] = useState("");
   const [pickedLabel, setPickedLabel] = useState("");
@@ -50,7 +54,30 @@ export function LinkAccountDialog({
     ...orpc.integrations.suggestedAccounts.queryOptions({ input: { kind } }),
     enabled: kind !== "",
   });
-  const accounts = suggested.data?.accounts ?? [];
+  const connections = useQuery({
+    ...orpc.integrations.list.queryOptions(),
+    enabled: kinds.some((item) => item.kind === "gitlab"),
+  });
+  const gitlabHosts = [
+    ...new Set(
+      (connections.data?.integrations ?? []).flatMap((item) =>
+        item.kind === "gitlab" && item.serviceHost !== null
+          ? [item.serviceHost]
+          : [],
+      ),
+    ),
+  ].toSorted();
+  const services = kinds.flatMap((item) =>
+    [null, ...(item.kind === "gitlab" ? gitlabHosts : [])].map((itemHost) => ({
+      kind: item.kind,
+      host: itemHost,
+      value: serviceValue(item.kind, itemHost),
+      label: labels.service(item.kind, kinds, itemHost),
+    })),
+  );
+  const accounts = (suggested.data?.accounts ?? []).filter(
+    ({ id }) => accountHost({ kind, externalUserId: id }) === host,
+  );
   const byId = mode === undefined ? accounts.length === 0 : mode === "id";
   const start = useMutation({
     ...orpc.oauth.startIdentityLink.mutationOptions(),
@@ -88,10 +115,16 @@ export function LinkAccountDialog({
         : undefined);
   const failed = link.isError && !refused;
   const submit = () => {
-    const id = accountId.trim();
+    const entered = accountId.trim();
+    const id = byId && host !== null ? `${host}/${entered}` : entered;
     const name = handle.trim();
-    if (id === "") {
+    if (entered === "") {
       setInvalid(byId ? t`Enter the account ID.` : t`Choose an account.`);
+      document.getElementById(inputId)?.focus();
+      return;
+    }
+    if (byId && kind === "gitlab" && !/^[1-9][0-9]*$/.test(entered)) {
+      setInvalid(t`Enter the numeric user ID.`);
       document.getElementById(inputId)?.focus();
       return;
     }
@@ -186,6 +219,13 @@ export function LinkAccountDialog({
           </p>
         </>
       )}
+      {connections.isError ? (
+        <InlineError
+          message={<Trans>GitLab instances could not be loaded.</Trans>}
+          onRetry={() => void connections.refetch()}
+          isRetrying={connections.isFetching}
+        />
+      ) : null}
       <Field>
         <FieldLabel htmlFor={serviceId}>
           <Trans>Service</Trans>
@@ -196,13 +236,13 @@ export function LinkAccountDialog({
           id={serviceId}
           disabled={isBusy}
           label={t`Service`}
-          value={kind}
-          options={kinds.map((item) => ({
-            value: item.kind,
-            label: labels.service(item.kind, kinds),
-          }))}
+          value={serviceValue(kind, host)}
+          options={services.map(({ value, label }) => ({ value, label }))}
           onValueChange={(value) => {
-            setKind(value);
+            const service = services.find((item) => item.value === value);
+            if (service === undefined) return;
+            setKind(service.kind);
+            setHost(service.host);
             setMode(undefined);
             clear();
           }}

@@ -30,6 +30,7 @@ const fake = vi.hoisted(() => ({
   client: {
     integrations: {
       people: vi.fn(),
+      list: vi.fn(),
       kinds: vi.fn(),
       suggestedAccounts: vi.fn(),
       addIdentity: vi.fn(),
@@ -100,6 +101,7 @@ beforeEach(() => {
       { kind: "notion", name: "Notion" },
     ],
   });
+  fake.client.integrations.list.mockResolvedValue({ integrations: [] });
   fake.client.integrations.suggestedAccounts.mockResolvedValue({
     accounts: [],
   });
@@ -543,4 +545,131 @@ it("clears a failed removal when another action starts", async () => {
   await user.click(screen.getByRole("button", { name: "Link account" }));
   await screen.findByRole("dialog");
   expect(screen.queryByText(/could not be removed/)).toBeNull();
+});
+
+it("shows equal GitLab user IDs on two instances as separate accounts with their host", async () => {
+  fake.client.integrations.kinds.mockResolvedValue({
+    kinds: [{ kind: "gitlab", name: "GitLab" }],
+  });
+  fake.client.integrations.people.mockResolvedValue({
+    people: [
+      person("ann", "Ann", [
+        account({ kind: "gitlab", handle: "ann" }),
+        account({
+          kind: "gitlab",
+          externalUserId: "gitlab.example.com/7",
+          handle: "ann",
+        }),
+      ]),
+    ],
+  });
+  showPerson();
+  const cloud = await screen.findByRole("row", { name: /GitLab\.com/ });
+  const own = screen.getByRole("row", { name: /GitLab, gitlab\.example\.com/ });
+  expect(within(cloud).getByText("GitLab.com")).toBeVisible();
+  expect(within(own).getByText("GitLab, gitlab.example.com")).toBeVisible();
+  expect(
+    within(cloud).getByRole("button", { name: "Remove ann" }),
+  ).toBeVisible();
+  await userEvent.setup().click(
+    within(own).getByRole("button", {
+      name: "Remove ann (gitlab.example.com)",
+    }),
+  );
+  expect(
+    screen.getByRole("alertdialog", {
+      name: "Remove ann (gitlab.example.com)?",
+    }),
+  ).toBeVisible();
+});
+
+it("links a suggested account of a self-hosted GitLab instance", async () => {
+  fake.client.integrations.kinds.mockResolvedValue({
+    kinds: [{ kind: "gitlab", name: "GitLab" }],
+  });
+  fake.client.integrations.list.mockResolvedValue({
+    integrations: [{ kind: "gitlab", serviceHost: "gitlab.example.com" }],
+  });
+  fake.client.integrations.suggestedAccounts.mockResolvedValue({
+    accounts: [{ ...robin, id: "gitlab.example.com/7", label: "Own Robin" }],
+  });
+  fake.client.integrations.linkSuggestedAccount.mockReturnValue(
+    new Promise(() => {}),
+  );
+  const { user, dialog } = await openLink();
+  await user.click(within(dialog).getByRole("combobox", { name: /^Service/ }));
+  await user.click(
+    await screen.findByRole("option", { name: "GitLab, gitlab.example.com" }),
+  );
+  await user.click(
+    await within(dialog).findByRole("combobox", { name: /^Account/ }),
+  );
+  await user.click(await screen.findByRole("option", { name: /Own Robin/ }));
+  await user.click(within(dialog).getByRole("button", { name: "Link to me" }));
+  await waitFor(() => {
+    expect(
+      fake.client.integrations.linkSuggestedAccount.mock.calls[0]?.[0],
+    ).toMatchObject({
+      kind: "gitlab",
+      externalUserId: "gitlab.example.com/7",
+    });
+  });
+});
+
+it("links a GitLab account on the chosen instance", async () => {
+  fake.client.integrations.kinds.mockResolvedValue({
+    kinds: [{ kind: "gitlab", name: "GitLab" }],
+  });
+  fake.client.integrations.list.mockResolvedValue({
+    integrations: [
+      { kind: "gitlab", serviceHost: null },
+      { kind: "gitlab", serviceHost: "gitlab.example.com" },
+      { kind: "gitlab", serviceHost: "gitlab.example.com" },
+      { kind: "plane", serviceHost: "plane.example.com" },
+    ],
+  });
+  fake.client.integrations.suggestedAccounts.mockResolvedValue({
+    accounts: [
+      { ...robin, id: "7", label: "Cloud Robin" },
+      { ...robin, id: "gitlab.example.com/7", label: "Own Robin" },
+    ],
+  });
+  fake.client.integrations.addIdentity.mockReturnValue(new Promise(() => {}));
+  const { user, dialog } = await openLink();
+  const picker = () =>
+    within(dialog).findByRole("combobox", { name: /^Account/ });
+  await user.click(await picker());
+  expect(
+    (await screen.findAllByRole("option")).map((item) => item.textContent),
+  ).toEqual([expect.stringContaining("Cloud Robin")]);
+  await user.keyboard("{Escape}");
+  await user.click(within(dialog).getByRole("combobox", { name: /^Service/ }));
+  expect(
+    (await screen.findAllByRole("option")).map((item) => item.textContent),
+  ).toEqual(["GitLab.com", "GitLab, gitlab.example.com"]);
+  await user.click(
+    screen.getByRole("option", { name: "GitLab, gitlab.example.com" }),
+  );
+  await user.click(await picker());
+  expect(
+    (await screen.findAllByRole("option")).map((item) => item.textContent),
+  ).toEqual([expect.stringContaining("Own Robin")]);
+  await user.keyboard("{Escape}");
+  await user.click(
+    within(dialog).getByRole("button", { name: "Enter an ID instead" }),
+  );
+  const id = within(dialog).getByLabelText("Account ID");
+  await user.type(id, "ann");
+  await user.click(within(dialog).getByRole("button", { name: "Link to me" }));
+  expect(within(dialog).getByText("Enter the numeric user ID.")).toBeVisible();
+  expect(fake.client.integrations.addIdentity).not.toHaveBeenCalled();
+  await user.clear(id);
+  await user.type(id, "7");
+  await user.click(within(dialog).getByRole("button", { name: "Link to me" }));
+  await waitFor(() => {
+    expect(fake.client.integrations.addIdentity.mock.calls[0]?.[0]).toEqual({
+      kind: "gitlab",
+      externalUserId: "gitlab.example.com/7",
+    });
+  });
 });
