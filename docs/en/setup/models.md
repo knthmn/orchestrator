@@ -6,7 +6,7 @@ order: 3
 
 # Models and pools
 
-Agents use the connections in Settings > Models (`/settings/models`). Each connection has its own name and credentials. One supplier can have several connections, for example for several accounts.
+Agents use the connections in Settings > Models (`/settings/models`). Each connection has its own name and credentials. [Administrator agents](../features/administration.md) can manage connections and pools too, except subscription sign-ins. One supplier can have several connections, for example for several accounts.
 
 | Supplier                   | Authentication                                                          |
 | -------------------------- | ----------------------------------------------------------------------- |

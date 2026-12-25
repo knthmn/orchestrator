@@ -61,6 +61,7 @@ import { createConnectionsExtensions } from "./connectionsExtension";
 import { createDocsExtension } from "./docsExtension";
 import { createIntegrationSettingsExtension } from "./integrationSettingsExtension";
 import { createIntegrationExtensions } from "./integrationsExtension";
+import { createModelsExtension } from "./modelsExtension";
 import {
   createObjectsExtension,
   ObjectRefSchema,
@@ -89,6 +90,7 @@ export type AgentExtensions = {
   secretsAdminister: Extension;
   triggers: Extension;
   triggersAdminister: Extension;
+  modelsAdminister: Extension;
   integrations: Map<string, Extension>;
   objects: Extension;
 };
@@ -115,6 +117,7 @@ type Deps = Pick<
   | "oauth"
   | "attention"
   | "modelPools"
+  | "modelProviders"
 >;
 
 const PoolSchema = Type.String({
@@ -1059,6 +1062,7 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
   const integrationSettings = createIntegrationSettingsExtension(deps);
   const connections = createConnectionsExtensions(deps);
   const { triggers, triggersAdminister } = createTriggersExtension(deps);
+  const modelsAdminister = createModelsExtension(deps);
   const objects = createObjectsExtension(deps);
   const subagentExtension = createSubagentExtension({
     withheld: () => [
@@ -1072,6 +1076,7 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
       skills.skillsAdminister,
       triggers,
       triggersAdminister,
+      modelsAdminister,
       objects,
     ],
     withheldTools: () => [
@@ -1108,6 +1113,7 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
     subagents: subagentExtension,
     triggers,
     triggersAdminister,
+    modelsAdminister,
     integrations: createIntegrationExtensions(deps),
     objects,
     ...secrets,

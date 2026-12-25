@@ -22,6 +22,7 @@ const CONNECTION_NOT_FOUND = { status: 404 };
 const DUPLICATE_NAME = { status: 409 };
 const TOO_MANY_CONNECTIONS = { status: 400 };
 const KEY_TEST_FAILED = { status: 400 };
+const NOT_ADMINISTRATOR = { status: 403 };
 const SIGN_IN_NOT_WAITING = { status: 409 };
 const SIGN_IN_ANSWER_INVALID = { status: 400 };
 
@@ -30,6 +31,7 @@ const writeErrors = {
   DUPLICATE_NAME,
   TOO_MANY_CONNECTIONS,
   KEY_TEST_FAILED,
+  NOT_ADMINISTRATOR,
 };
 
 export const modelConnectionsRouter = {
@@ -83,7 +85,7 @@ export const modelConnectionsRouter = {
       ),
     ),
   remove: authenticatedProcedure
-    .errors({ CONNECTION_NOT_FOUND })
+    .errors({ CONNECTION_NOT_FOUND, NOT_ADMINISTRATOR })
     .input(ModelConnectionRef)
     .output(ModelConnectionListDto)
     .handler(async ({ context, input, errors }) =>

@@ -32,6 +32,7 @@ import {
   type ModelConnectionTestDto,
   type ProviderKeySaveInput,
 } from "@/definitions/modelConnection.defn";
+import type { ScopeActor } from "@/definitions/scope.defn";
 import type { Cradle } from "@/server/cradle";
 import {
   hasPostgresErrorCode,
@@ -56,13 +57,15 @@ import { fetchEndpointModelIds } from "@/server/models/endpointModelList";
 import { redact } from "@/server/models/errorText";
 import { isSameOrigin } from "@/server/models/sameOrigin";
 import type { ModelCatalogService } from "@/server/services/ModelCatalogService";
+import { hasAdministration } from "@/server/services/scopeAuthority";
 
 export type ConnectionNotFound = { type: "CONNECTION_NOT_FOUND" };
 export type ConnectionWriteError =
   | ConnectionNotFound
   | { type: "DUPLICATE_NAME" }
   | { type: "TOO_MANY_CONNECTIONS" }
-  | { type: "KEY_TEST_FAILED" };
+  | { type: "KEY_TEST_FAILED" }
+  | { type: "NOT_ADMINISTRATOR" };
 
 const DRAFT_ID: ModelConnectionId = "conn-draft0000000";
 const CLAUDE_STATUS_TTL_MS = 60_000;
@@ -244,6 +247,7 @@ export class ModelProvidersService {
 
   async saveEndpoint(
     input: EndpointSaveInput,
+    actor?: ScopeActor,
   ): Promise<Result<ModelConnectionListDto, ConnectionWriteError>> {
     const saved =
       input.id === undefined ? undefined : await this.#row(input.id);
@@ -253,7 +257,7 @@ export class ModelProvidersService {
     const id = saved?.id ?? newConnectionId();
     const credentials = this.deps.modelCredentials;
 
-    const written = await this.#write(async (tx) => {
+    const written = await this.#write(actor, async (tx) => {
       if (saved !== undefined) await credentials.lock(tx, id);
       const [current] =
         saved === undefined
@@ -312,6 +316,7 @@ export class ModelProvidersService {
 
   async saveProviderKey(
     input: ProviderKeySaveInput,
+    actor?: ScopeActor,
   ): Promise<Result<ModelConnectionListDto, ConnectionWriteError>> {
     const credentials = this.deps.modelCredentials;
     const editing = input.id;
@@ -329,7 +334,7 @@ export class ModelProvidersService {
         return err({ type: "KEY_TEST_FAILED" });
       }
     }
-    const written = await this.#write(async (tx) => {
+    const written = await this.#write(actor, async (tx) => {
       if (editing === undefined) {
         await lockKind(tx, input.kind);
       } else {
@@ -380,8 +385,9 @@ export class ModelProvidersService {
 
   async rename(
     input: ModelConnectionRenameInput,
+    actor?: ScopeActor,
   ): Promise<Result<ModelConnectionListDto, ConnectionWriteError>> {
-    const written = await this.#write(async (tx) => {
+    const written = await this.#write(actor, async (tx) => {
       if (await nameTaken(tx, input.name, input.id)) {
         return err({ type: "DUPLICATE_NAME" });
       }
@@ -407,15 +413,24 @@ export class ModelProvidersService {
 
   async remove(
     id: ModelConnectionId,
-  ): Promise<Result<ModelConnectionListDto, ConnectionNotFound>> {
+    actor?: ScopeActor,
+  ): Promise<
+    Result<
+      ModelConnectionListDto,
+      ConnectionNotFound | { type: "NOT_ADMINISTRATOR" }
+    >
+  > {
     const credentials = this.deps.modelCredentials;
     const deleted = await this.deps.database.transaction(async (tx) => {
+      if (actor !== undefined && !(await hasAdministration(tx, actor)))
+        return undefined;
       await credentials.remove(tx, id);
       return tx
         .delete(modelConnectionTable)
         .where(eq(modelConnectionTable.id, id))
         .returning({ kind: modelConnectionTable.kind });
     });
+    if (deleted === undefined) return err({ type: "NOT_ADMINISTRATOR" });
     const [removed] = deleted;
     if (removed === undefined) return err({ type: "CONNECTION_NOT_FOUND" });
     await this.reload();
@@ -584,10 +599,15 @@ export class ModelProvidersService {
   }
 
   async #write(
+    actor: ScopeActor | undefined,
     run: (tx: Transaction) => Promise<Result<void, ConnectionWriteError>>,
   ): Promise<Result<void, ConnectionWriteError>> {
     try {
-      return await this.deps.database.transaction(run);
+      return await this.deps.database.transaction(async (tx) =>
+        actor !== undefined && !(await hasAdministration(tx, actor))
+          ? err({ type: "NOT_ADMINISTRATOR" } as const)
+          : run(tx),
+      );
     } catch (error) {
       if (isUniqueViolation(error)) return err({ type: "DUPLICATE_NAME" });
       throw error;

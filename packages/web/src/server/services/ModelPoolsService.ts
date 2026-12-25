@@ -13,9 +13,14 @@ import {
   type ModelPoolSaveInput,
   type PoolEntry,
 } from "@/definitions/modelPool.defn";
+import type { ScopeActor } from "@/definitions/scope.defn";
 import type { Cradle } from "@/server/cradle";
 import { agentTable } from "@/server/database/agent.schema";
-import { violatedConstraint } from "@/server/database/database";
+import {
+  type Drizzle,
+  type Transaction,
+  violatedConstraint,
+} from "@/server/database/database";
 import {
   modelConnectionTable,
   modelConnectionActivityTable,
@@ -32,6 +37,7 @@ import {
   type PoolSet,
   withPools,
 } from "@/server/models/pools";
+import { hasAdministration } from "@/server/services/scopeAuthority";
 
 type Deps = Pick<
   Cradle,
@@ -42,12 +48,16 @@ export type ModelPoolRow = typeof modelPoolTable.$inferSelect;
 
 type PoolNotFound = { type: "POOL_NOT_FOUND" };
 
+type NotAdministrator = { type: "NOT_ADMINISTRATOR" };
+
 export type ModelPoolSaveError =
+  | NotAdministrator
   | { type: "NAME_TAKEN" }
   | { type: "MODEL_NOT_FOUND" }
   | { type: "UNSUPPORTED_THINKING_LEVEL" };
 
 export type ModelPoolRemoveError =
+  | NotAdministrator
   | PoolNotFound
   | { type: "POOL_IS_DEFAULT" }
   | { type: "POOL_IN_USE"; data: { agents: number } };
@@ -298,18 +308,29 @@ export class ModelPoolsService {
 
   async create(
     input: ModelPoolSaveInput,
+    actor?: ScopeActor,
   ): Promise<Result<ModelPoolListDto, ModelPoolSaveError>> {
     return this.deps.modelProviders.withCatalogWrite(async () => {
       const checked = await this.#check(input.entries);
       if (checked.isErr()) return err(checked.error);
       await this.defaultPoolId();
       try {
-        await this.deps.database.insert(modelPoolTable).values({
-          id: randomUUID(),
-          name: input.name,
-          isDefault: false,
-          entries: input.entries,
-        });
+        const insert = async (tx: Transaction | Drizzle) => {
+          await tx.insert(modelPoolTable).values({
+            id: randomUUID(),
+            name: input.name,
+            isDefault: false,
+            entries: input.entries,
+          });
+          return true;
+        };
+        const created =
+          actor === undefined
+            ? await insert(this.deps.database)
+            : await this.deps.database.transaction(async (tx) =>
+                (await hasAdministration(tx, actor)) ? insert(tx) : false,
+              );
+        if (!created) return err({ type: "NOT_ADMINISTRATOR" });
       } catch (error) {
         return this.#saveFailed(error);
       }
@@ -321,15 +342,17 @@ export class ModelPoolsService {
   async update(
     id: ModelPoolId,
     input: ModelPoolSaveInput,
+    actor?: ScopeActor,
   ): Promise<Result<ModelPoolListDto, ModelPoolSaveError | PoolNotFound>> {
     return this.deps.modelProviders.withCatalogWrite(() =>
-      this.#update(id, input),
+      this.#update(id, input, actor),
     );
   }
 
   async #update(
     id: ModelPoolId,
     input: ModelPoolSaveInput,
+    actor: ScopeActor | undefined,
   ): Promise<Result<ModelPoolListDto, ModelPoolSaveError | PoolNotFound>> {
     const [previous] = await this.deps.database
       .select({ entries: modelPoolTable.entries })
@@ -339,21 +362,33 @@ export class ModelPoolsService {
     const checked = await this.#check(input.entries, previous.entries);
     if (checked.isErr()) return err(checked.error);
     try {
-      const [row] = await this.deps.database
-        .update(modelPoolTable)
-        .set({
-          name: input.name,
-          entries: input.entries,
-          updatedAt: new Date(),
-        })
-        .where(
-          and(
-            eq(modelPoolTable.id, id),
-            eq(modelPoolTable.entries, previous.entries),
-          ),
-        )
-        .returning({ id: modelPoolTable.id });
-      if (row === undefined) return await this.#update(id, input);
+      const write = async (tx: Transaction | Drizzle) => {
+        const [row] = await tx
+          .update(modelPoolTable)
+          .set({
+            name: input.name,
+            entries: input.entries,
+            updatedAt: new Date(),
+          })
+          .where(
+            and(
+              eq(modelPoolTable.id, id),
+              eq(modelPoolTable.entries, previous.entries),
+            ),
+          )
+          .returning({ id: modelPoolTable.id });
+        return ok(row !== undefined);
+      };
+      const updated =
+        actor === undefined
+          ? await write(this.deps.database)
+          : await this.deps.database.transaction(async (tx) =>
+              (await hasAdministration(tx, actor))
+                ? write(tx)
+                : err({ type: "NOT_ADMINISTRATOR" } as const),
+            );
+      if (updated.isErr()) return err(updated.error);
+      if (!updated.value) return await this.#update(id, input, actor);
     } catch (error) {
       return this.#saveFailed(error);
     }
@@ -363,8 +398,11 @@ export class ModelPoolsService {
 
   async makeDefault(
     id: ModelPoolId,
-  ): Promise<Result<ModelPoolListDto, PoolNotFound>> {
+    actor?: ScopeActor,
+  ): Promise<Result<ModelPoolListDto, PoolNotFound | NotAdministrator>> {
     const found = await this.deps.database.transaction(async (tx) => {
+      if (actor !== undefined && !(await hasAdministration(tx, actor)))
+        return err({ type: "NOT_ADMINISTRATOR" } as const);
       await tx.execute(
         sql`select pg_advisory_xact_lock(hashtext('model_pool_default'))`,
       );
@@ -373,7 +411,7 @@ export class ModelPoolsService {
         .from(modelPoolTable)
         .where(eq(modelPoolTable.id, id))
         .for("update");
-      if (row === undefined) return false;
+      if (row === undefined) return err({ type: "POOL_NOT_FOUND" } as const);
       await tx
         .update(modelPoolTable)
         .set({ isDefault: false, updatedAt: new Date() })
@@ -382,18 +420,21 @@ export class ModelPoolsService {
         .update(modelPoolTable)
         .set({ isDefault: true, updatedAt: new Date() })
         .where(eq(modelPoolTable.id, id));
-      return true;
+      return ok(undefined);
     });
-    if (!found) return err({ type: "POOL_NOT_FOUND" });
+    if (found.isErr()) return err(found.error);
     return ok(await this.list());
   }
 
   async remove(
     id: ModelPoolId,
+    actor?: ScopeActor,
   ): Promise<Result<ModelPoolListDto, ModelPoolRemoveError>> {
     try {
       const removed = await this.deps.database.transaction(
         async (tx): Promise<Result<void, ModelPoolRemoveError>> => {
+          if (actor !== undefined && !(await hasAdministration(tx, actor)))
+            return err({ type: "NOT_ADMINISTRATOR" });
           await tx.execute(
             sql`select pg_advisory_xact_lock(hashtext('model_pool_default'))`,
           );

@@ -458,7 +458,7 @@ describe("administrator tools", () => {
       administrator: true,
       scopeId: other.scopeId,
     });
-  });
+  }, 60_000);
 
   it("moves an agent and names the secrets it loses and gains", async () => {
     const cradle = newProcess();

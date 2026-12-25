@@ -39,8 +39,10 @@ The tools work in every scope, the administrator's own included:
 - `list_skills`, `read_skill`, `save_skill`, `delete_skill` and `move_skill` list, read, create or change, delete and move the [skills](skills.md) of any scope, by scope slug and skill name.
 - `publish_skill` and `unpublish_skill` publish and unpublish a [skill](skills.md#global-skills) of any scope. Unpublishing and deleting name the scopes that lose the skill.
 - `enable_skill` and `disable_skill` take an optional `scope` slug, to enable or disable a global skill for any scope.
+- `list_model_connections`, `save_provider_key_connection`, `save_endpoint_connection`, `rename_model_connection`, `remove_model_connection`, `test_model_connection` and `refresh_model_catalog` list, add, change, rename, remove, test and refresh the [model connections](../setup/models.md). A provider key comes from a secret granted to the administrator, named by `key_secret`, so the key never enters the conversation; no tool shows a key. Signing in to a subscription stays with a person.
+- `list_model_pools`, `save_model_pool`, `make_default_model_pool` and `remove_model_pool` list, create or change, make default and remove [model pools](../setup/models.md#model-pools).
 
-Each scope and grant change, except renaming, recoloring and deleting a scope, appears in the scope's [History](scopes.md), or the secret's or connection's History, with the administrator as the actor. Secret values, descriptions and deletions have no History. Skill changes have no History; a skill's page shows who last saved its files.
+Each scope and grant change, except renaming, recoloring and deleting a scope, appears in the scope's [History](scopes.md), or the secret's or connection's History, with the administrator as the actor. Secret values, descriptions and deletions have no History, nor do model connection and pool changes. Skill changes have no History; a skill's page shows who last saved its files.
 
 ## Limits
 
@@ -53,6 +55,7 @@ Each scope and grant change, except renaming, recoloring and deleting a scope, a
 - **Agents of every scope:** an administrator can rewrite the instructions of any agent that is not an administrator, managers included, and archive, move or stop it. The scope's History records Manages scope lost in a move; other agent changes have no History.
 - **Webhook addresses:** `list_all_triggers` shows the address of every webhook, which includes its token, so an administrator can call any webhook.
 - **Event routing:** `set_event_agent` works on any connection, OAuth account connections included, so an administrator can route a person's inbound mail to any agent, which then reads its senders, subject and start. Event agent and object owner changes have no History.
+- **Models:** an administrator can point a connection or pool at any endpoint, so agents' requests, with their desks' content, go where it chooses. The server requests the address it gives, internal hosts included. Removing a connection or emptying a pool stops the agents that use it, the administrator included.
 - **Organization instructions:** every agent follows them, other administrators included. A change has no History.
 - **Granting itself:** an administrator can grant any secret or connection to itself and use it in commands. Treat the capability as access to every secret and connection credential. It can also replace or delete any secret's value, which can break or redirect the commands and triggers that use it, and break webhook signature checks that use it as a signing secret.
 - **Indirect influence:** a trust policy such as "follow requests from the administrator" makes a scope's agents act for it, with secrets, connections and repositories it does not hold. The system cannot prevent this. Trust an administrator as much as the most privileged scope, and grant it to few agents.
