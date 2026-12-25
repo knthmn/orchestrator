@@ -12,6 +12,7 @@ import {
   userTable,
   verificationTable,
 } from "./auth.schema";
+import { ciSummaryTable, ciWatchTable } from "./ci.schema";
 import {
   durableConversationTable,
   durableDocumentRevisionTable,
@@ -122,6 +123,8 @@ export const schema = {
   oauthLinkState: oauthLinkStateTable,
   gmailWatch: gmailWatchTable,
   gmailDelivered: gmailDeliveredTable,
+  ciWatch: ciWatchTable,
+  ciSummary: ciSummaryTable,
   webhook: webhookTable,
   webhookRequest: webhookRequestTable,
   webhookProposal: webhookProposalTable,

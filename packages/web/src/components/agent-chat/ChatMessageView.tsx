@@ -255,7 +255,7 @@ function UserMessage({
   message: Extract<ChatMessage, { role: "user" }>;
 }) {
   const senderName = useSenderName();
-  if (message.from?.type === "external") {
+  if (message.from?.type === "external" || message.from?.type === "status") {
     return (
       <ExternalMessage
         sender={senderName(message.from)}

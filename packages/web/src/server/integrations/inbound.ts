@@ -8,6 +8,7 @@ import {
 } from "@/definitions/integration.defn";
 import { SECRET_VALUE_MAX_LENGTH } from "@/definitions/secret.defn";
 import { TRIGGER_MESSAGE_MAX_LENGTH } from "@/definitions/trigger.defn";
+import { type CiSignal, parseCiSignals } from "@/server/integrations/ci";
 import {
   HandlerError,
   type HandlerResponse,
@@ -30,6 +31,7 @@ export type InboundEvent = z.infer<typeof InboundEventSchema>;
 
 export type InboundResult = {
   events: InboundEvent[];
+  ci: CiSignal[];
   routingKey: string | undefined;
   signingSecret: string | undefined;
   state: { value: unknown } | undefined;
@@ -91,6 +93,7 @@ export function parseInboundResult(value: unknown): InboundResult {
   }
   return {
     events,
+    ci: parseCiSignals("ci" in value ? value.ci : undefined),
     routingKey,
     signingSecret,
     ...parseStateAndResponse(value),

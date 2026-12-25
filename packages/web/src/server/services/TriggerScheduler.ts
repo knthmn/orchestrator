@@ -2,7 +2,7 @@ import type { Cradle } from "@/server/cradle";
 import { scheduleRunKey, type Trigger } from "@/server/services/TriggerService";
 import { RunRefused } from "@/server/services/webhookSigning";
 
-type Deps = Pick<Cradle, "triggers" | "webhooks" | "logger">;
+type Deps = Pick<Cradle, "triggers" | "webhooks" | "ciDelivery" | "logger">;
 
 const TICK_MS = 15_000;
 const CONCURRENCY = 4;
@@ -11,6 +11,7 @@ export class TriggerScheduler {
   #timer: NodeJS.Timeout | undefined;
   #running: Promise<void> | undefined;
   #started = false;
+  #ci: Promise<void> | undefined;
 
   constructor(private readonly deps: Deps) {}
 
@@ -25,6 +26,7 @@ export class TriggerScheduler {
     clearTimeout(this.#timer);
     this.#timer = undefined;
     await this.#running;
+    await this.#ci;
   }
 
   async tick(now = new Date()): Promise<void> {
@@ -41,6 +43,14 @@ export class TriggerScheduler {
       Array.from({ length: Math.min(CONCURRENCY, queue.length) }, worker),
     );
     await this.deps.webhooks.recover(now);
+    this.#ci ??= this.deps.ciDelivery
+      .tick(now)
+      .catch((error: unknown) => {
+        this.deps.logger.error({ err: error }, "CI status checks failed");
+      })
+      .finally(() => {
+        this.#ci = undefined;
+      });
   }
 
   async #fire(trigger: Trigger, now: Date, started: number): Promise<void> {
@@ -91,7 +101,13 @@ export class TriggerScheduler {
     }
     let wait = TICK_MS;
     try {
-      const nearest = await this.deps.triggers.nearestRun();
+      const runs = await Promise.all([
+        this.deps.triggers.nearestRun(),
+        this.deps.ciDelivery.nextDue(),
+      ]);
+      const nearest = runs
+        .filter((date) => date !== undefined)
+        .sort((a, b) => a.getTime() - b.getTime())[0];
       if (nearest !== undefined) {
         const until = nearest.getTime() - Date.now();
         wait = until <= 0 ? TICK_MS : Math.min(TICK_MS, until + 50);

@@ -641,7 +641,7 @@ function QueuedMessage({ item }: { item: DeskQueuedMessage }) {
       />
     );
   }
-  if (from?.type === "external") {
+  if (from?.type === "external" || from?.type === "status") {
     return (
       <ExternalMessage
         sender={senderName(from)}

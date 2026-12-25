@@ -181,6 +181,21 @@ function LogLine({ entry }: { entry: TriggerLogEntry }) {
         </span>
       );
     }
+    case "ci": {
+      if (entry.outcome === "not tracked in a test") {
+        return <Trans>A test does not track CI status changes.</Trans>;
+      }
+      const count = entry.objectRefs.length;
+      const refs = entry.objectRefs.join(", ");
+      return count === 0 ? (
+        <Trans>
+          Tracked no CI status changes: no agent owns these objects, or the
+          integration does not track them.
+        </Trans>
+      ) : (
+        <Trans>Checking CI status of {refs} after 30 quiet seconds.</Trans>
+      );
+    }
     case "signing secret": {
       if (entry.outcome === "not recorded in a test") {
         return (

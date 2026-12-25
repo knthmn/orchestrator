@@ -86,6 +86,10 @@ export function useSenderName(): (from: DeskMessageSender) => string {
         const human = from.actingFor?.name;
         return human === undefined ? agent : t`${agent} for ${human}`;
       }
+      case "status": {
+        const kind = from.kind;
+        return t`CI status via ${kind}`;
+      }
       case "external": {
         const kind = integrationName(from.kind);
         if (from.human !== undefined) {

@@ -208,6 +208,11 @@ export const TriggerLogEntry = z.discriminatedUnion("type", [
   }),
   z.object({ type: z.literal("secret left out"), key: z.string() }),
   z.object({
+    type: z.literal("ci"),
+    outcome: z.enum(["tracked", "not tracked in a test"]),
+    objectRefs: z.array(z.string()),
+  }),
+  z.object({
     type: z.literal("signing secret"),
     outcome: z.enum(["recorded", "already set", "not recorded in a test"]),
   }),
