@@ -1,7 +1,6 @@
 import { Trans, useLingui } from "@lingui/react/macro";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { CopyIcon, PauseIcon, PlayIcon } from "lucide-react";
-import { useState } from "react";
+import { PauseIcon, PlayIcon } from "lucide-react";
 
 import { InlineError } from "@/components/page/ListStates";
 import { StateIndicator } from "@/components/page/StateIndicator";
@@ -75,47 +74,6 @@ export function TriggerToggle({
           }
           onRetry={act}
           isRetrying={mutation.isPending}
-        />
-      ) : null}
-    </div>
-  );
-}
-
-export function CopyAddress({ url }: { url: string }) {
-  const { t } = useLingui();
-  const [notice, setNotice] = useState("");
-  const [failed, setFailed] = useState(false);
-  const copy = () => {
-    void navigator.clipboard.writeText(url).then(
-      () => {
-        setNotice(t`Address copied.`);
-        setFailed(false);
-      },
-      () => {
-        setFailed(true);
-      },
-    );
-  };
-  return (
-    <div className="min-w-0 space-y-2">
-      <div className="flex min-w-0 items-center gap-1">
-        <Button
-          variant="ghost"
-          size="sm"
-          aria-label={t`Copy webhook address`}
-          onClick={copy}
-        >
-          <CopyIcon aria-hidden />
-          <Trans>Copy address</Trans>
-        </Button>
-      </div>
-      <span role="status" className="sr-only">
-        {notice}
-      </span>
-      {failed ? (
-        <InlineError
-          message={t`The address could not be copied.`}
-          onRetry={copy}
         />
       ) : null}
     </div>
