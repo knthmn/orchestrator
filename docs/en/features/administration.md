@@ -29,6 +29,8 @@ The tools work in every scope, the administrator's own included:
 - `create_agent` takes an optional `scope` slug. `create_agent`, `update_agent`, `archive_agent`, `revive_agent` and `reset_machine` work on agents of every scope, managers included.
 - `move_agent` moves an agent to another scope and names the Manages scope, secrets and connections it loses and gains and connection level changes, as the move dialog does. A move to the agent's own scope is refused.
 - `stop_agent` stops an agent's current answer, or one of its subagents by name. Messages that waited for the answer are withdrawn unread; the result counts them.
+- `list_all_triggers`, `set_trigger_paused` and `delete_any_trigger` list, pause, resume and delete [triggers](triggers.md) created by agents or people. Administrators can edit and test only their own schedules. They can pause, resume and delete existing [webhooks](webhooks.md#proposals), but only people can activate, edit, approve or test them.
+- `list_any_trigger_runs` lists runs. `get_any_trigger_run` omits `newState` because a handler can save secrets in its state. If a secret is replaced or deleted, the server stops redacting its old value after a restart. Agents the trigger wakes can still read `newState` with `get_trigger_run`.
 - `list_all_grants`, `grant_secret` and `revoke_secret` list, grant and revoke [secrets](secrets.md) for any agent or scope, itself included. `list_all_grants` also lists every connection with its grants.
 - `set_secret_value`, `delete_secret_value`, `set_secret_description`, `delete_secret` and `secret_history` set or replace the value, delete the value, change the description, delete and read the grant history of any secret.
 - `grant_connection` and `revoke_connection` grant and revoke [connections](integrations.md#access) for any agent or scope, at the native tools or commands level, itself included, OAuth account connections too.
@@ -48,6 +50,7 @@ Each scope and grant change, except renaming, recoloring and deleting a scope, a
 ## Risks
 
 - **Agents of every scope:** an administrator can rewrite the instructions of any agent that is not an administrator, managers included, and archive, move or stop it. The scope's History records Manages scope lost in a move; other agent changes have no History.
+- **Webhook addresses:** `list_all_triggers` shows the address of every webhook, which includes its token, so an administrator can call any webhook.
 - **Organization instructions:** every agent follows them, other administrators included. A change has no History.
 - **Granting itself:** an administrator can grant any secret or connection to itself and use it in commands. Treat the capability as access to every secret and connection credential. It can also replace or delete any secret's value, which can break or redirect the commands and triggers that use it, and break webhook signature checks that use it as a signing secret.
 - **Indirect influence:** a trust policy such as "follow requests from the administrator" makes a scope's agents act for it, with secrets, connections and repositories it does not hold. The system cannot prevent this. Trust an administrator as much as the most privileged scope, and grant it to few agents.

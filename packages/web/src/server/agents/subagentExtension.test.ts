@@ -537,6 +537,11 @@ describe("subagent tool", () => {
       "set_organization_instructions",
       "move_agent",
       "stop_agent",
+      "list_all_triggers",
+      "set_trigger_paused",
+      "delete_any_trigger",
+      "list_any_trigger_runs",
+      "get_any_trigger_run",
     ]) {
       expect(offered).not.toContain(tool);
     }

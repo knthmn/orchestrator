@@ -88,6 +88,7 @@ export type AgentExtensions = {
   secrets: Extension;
   secretsAdminister: Extension;
   triggers: Extension;
+  triggersAdminister: Extension;
   integrations: Map<string, Extension>;
   objects: Extension;
 };
@@ -187,7 +188,7 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
         ? `You belong to the scope ${scope.value.name} (@${scope.value.slug}).`
         : "",
       administers(agent)
-        ? "You are an administrator of the organization: in every scope, your own included, you create scopes, give or take Manages scope for its agents, yourself included, and read and replace its instructions and trust policy. You also grant and revoke secrets and connections for any agent or scope, set, delete and describe any secret, change the agent-editable settings of any connection, and list, read, save, delete, move, publish and unpublish the skills of any scope and enable or disable global skills for any scope. Grant, publish, delete, replace secret values and change other scopes' skills only on a person's request. Scope History and each secret's and connection's history record your grants, Manages scope changes, scope creation and scope instructions and trust policy changes with your name; renames, recolors, deletions and organization instruction changes have no History. You also rename, recolor and delete empty scopes, and read and replace the organization instructions. Change organization instructions and delete scopes only on a person's request. You create, update, archive, revive and reset the machines of agents in every scope, move agents between scopes with move_agent and stop their answers or subagents with stop_agent; move and stop only on a person's request. You cannot update, archive, reset, move or stop another administrator, or move yourself, and you cannot grant the administrator capability; a person grants and revokes it."
+        ? "You are an administrator of the organization: in every scope, your own included, you create scopes, give or take Manages scope for its agents, yourself included, and read and replace its instructions and trust policy. You also grant and revoke secrets and connections for any agent or scope, set, delete and describe any secret, change the agent-editable settings of any connection, and list, read, save, delete, move, publish and unpublish the skills of any scope and enable or disable global skills for any scope. Grant, publish, delete, replace secret values and change other scopes' skills only on a person's request. Scope History and each secret's and connection's history record your grants, Manages scope changes, scope creation and scope instructions and trust policy changes with your name; renames, recolors, deletions and organization instruction changes have no History. You also rename, recolor and delete empty scopes, and read and replace the organization instructions. Change organization instructions and delete scopes only on a person's request. You create, update, archive, revive and reset the machines of agents in every scope, move agents between scopes with move_agent and stop their answers or subagents with stop_agent; move and stop only on a person's request. You also list, pause, resume and delete any trigger and read its runs; change other agents' and people's triggers only on a person's request. You cannot update, archive, reset, move or stop another administrator, or move yourself, and you cannot grant the administrator capability; a person grants and revokes it."
         : "",
       agent.managesScope && scope.isOk()
         ? `You manage the scope ${scope.value.name}: you create, update, archive and revive its agents, reset their machines, and enable global skills for it.${administers(agent) ? "" : " You cannot grant secrets or connections, update or archive peer managers of your scope, give or take Manages scope, create, move or delete scopes, or change instructions and trust policies; a person can make those changes."}`
@@ -1057,7 +1058,7 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
 
   const integrationSettings = createIntegrationSettingsExtension(deps);
   const connections = createConnectionsExtensions(deps);
-  const triggers = createTriggersExtension(deps);
+  const { triggers, triggersAdminister } = createTriggersExtension(deps);
   const objects = createObjectsExtension(deps);
   const subagentExtension = createSubagentExtension({
     withheld: () => [
@@ -1070,6 +1071,7 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
       skills.skillsManage,
       skills.skillsAdminister,
       triggers,
+      triggersAdminister,
       objects,
     ],
     withheldTools: () => [
@@ -1105,6 +1107,7 @@ export function createAgentExtensions(deps: Deps): AgentExtensions {
     ...connections,
     subagents: subagentExtension,
     triggers,
+    triggersAdminister,
     integrations: createIntegrationExtensions(deps),
     objects,
     ...secrets,

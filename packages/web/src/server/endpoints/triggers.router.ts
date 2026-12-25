@@ -42,6 +42,7 @@ export const triggerErrors = {
   TRIGGER_NOT_FOUND: { status: 404 },
   RUN_NOT_FOUND: { status: 404 },
   TRIGGER_DONE: { status: 409 },
+  NOT_ADMINISTRATOR: { status: 403 },
   NAME_TAKEN: { status: 409 },
   MESSAGE_OR_HANDLER: { status: 400 },
   INVALID_HANDLER: { status: 400, data: message },
