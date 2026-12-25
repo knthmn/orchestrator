@@ -23,8 +23,8 @@ vi.mock("@/lib/orpc", () => ({
 }));
 
 vi.mock("@tanstack/react-router", () => ({
-  Link: ({ children }: { children: ReactNode }) => (
-    <a href="/scopes">{children}</a>
+  Link: ({ children, to }: { children: ReactNode; to: string }) => (
+    <a href={to}>{children}</a>
   ),
 }));
 
@@ -134,5 +134,39 @@ describe("AccessList", () => {
     );
     expect(screen.queryByRole("searchbox")).toBeNull();
     expect(screen.getAllByRole("listitem")).toHaveLength(2);
+  });
+
+  it("links a trigger and a webhook to their own pages", () => {
+    const grant = (id: string, isWebhook: boolean) => ({
+      id,
+      recipient: { kind: "trigger" as const, id, name: id },
+      isWebhook,
+      agentCount: null,
+      grantedBy: null,
+      grantedAt: new Date(),
+    });
+    render(
+      <ComponentTestingProvider>
+        <QueryClientProvider client={new QueryClient()}>
+          <AccessList
+            grants={[grant("daily", false), grant("alerts", true)]}
+            agents={[]}
+            scopes={[]}
+            resourceName="npm-token"
+            emptyText="Nobody"
+            onAdd={vi.fn()}
+            onRevoke={vi.fn()}
+          />
+        </QueryClientProvider>
+      </ComponentTestingProvider>,
+    );
+    expect(screen.getByRole("link", { name: "daily" })).toHaveAttribute(
+      "href",
+      "/triggers/$triggerId",
+    );
+    expect(screen.getByRole("link", { name: "alerts" })).toHaveAttribute(
+      "href",
+      "/settings/integrations/webhooks/$triggerId",
+    );
   });
 });

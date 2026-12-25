@@ -231,7 +231,7 @@ describe("TriggerService", () => {
     ).toBeNull();
   });
 
-  it("pages runs before a timestamp and ID without crossing triggers", async () => {
+  it("lists the latest runs of one trigger in a stable order", async () => {
     const triggers = service();
     const dev = await newAgent("dev");
     const first = (
@@ -285,16 +285,13 @@ describe("TriggerService", () => {
       ]);
     const page = await triggers.runs(first.id, 2);
     expect(page.map((run) => run.id)).toEqual([ids[2], ids[1]]);
-    const next = await triggers.runs(first.id, 2, { startedAt, id: ids[1] });
-    expect(next.map((run) => run.runKey)).toEqual([ids[0], "older"]);
-    const last = next.at(-1);
-    if (last === undefined) throw new Error("No last row");
-    expect(
-      await triggers.runs(first.id, 2, {
-        startedAt: last.startedAt,
-        id: last.id,
-      }),
-    ).toEqual([]);
+    const all = await triggers.runs(first.id, 10);
+    expect(all.map((run) => run.runKey)).toEqual([
+      ids[2],
+      ids[1],
+      ids[0],
+      "older",
+    ]);
   });
 
   describe("rules", () => {

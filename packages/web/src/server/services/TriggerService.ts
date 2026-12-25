@@ -9,8 +9,6 @@ import {
   isNotNull,
   isNull,
   lte,
-  lt,
-  or,
   notInArray,
   sql,
 } from "drizzle-orm";
@@ -40,7 +38,6 @@ import {
   type TriggerLogEntry,
   type TriggerMessage,
   type TriggerRunDto,
-  type TriggerRunCursor,
   type TriggerRunStatus,
   type TriggerSchedule,
   type TriggerTestDto,
@@ -152,10 +149,13 @@ export type TriggerInput = {
   allowedHosts: string[];
   secretKeys: string[];
   privateSecrets?: PrivateSecretChanges | undefined;
+  paused?: boolean | undefined;
 };
 
 export type TriggerChanges = {
-  [K in Exclude<keyof TriggerInput, "kind">]?: TriggerInput[K] | undefined;
+  [K in Exclude<keyof TriggerInput, "kind" | "paused">]?:
+    | TriggerInput[K]
+    | undefined;
 };
 
 export type TriggerError =
@@ -317,6 +317,7 @@ export class TriggerService {
           state: null,
           createdBy,
           failing: false,
+          pausedAt: input.paused === true ? now : null,
           schedule: input.schedule,
           nextRunAt: checked.value.nextRunAt,
         });
@@ -756,34 +757,38 @@ export class TriggerService {
     return this.get(id);
   }
 
-  async runs(
-    triggerId: string,
-    limit: number,
-    before?: TriggerRunCursor,
-  ): Promise<TriggerRunRow[]> {
-    const beforeTime =
-      before === undefined
-        ? undefined
-        : sql`coalesce((select ${triggerRunTable.startedAt} from ${triggerRunTable} where ${triggerRunTable.id} = ${before.id} and ${triggerRunTable.triggerId} = ${triggerId}), ${before.startedAt.toISOString()}::timestamp)`;
+  async runs(triggerId: string, limit: number): Promise<TriggerRunRow[]> {
     return this.deps.database
       .select()
       .from(triggerRunTable)
-      .where(
-        and(
-          eq(triggerRunTable.triggerId, triggerId),
-          before === undefined || beforeTime === undefined
-            ? undefined
-            : or(
-                lt(triggerRunTable.startedAt, beforeTime),
-                and(
-                  eq(triggerRunTable.startedAt, beforeTime),
-                  lt(triggerRunTable.id, before.id),
-                ),
-              ),
-        ),
-      )
+      .where(eq(triggerRunTable.triggerId, triggerId))
       .orderBy(desc(triggerRunTable.startedAt), desc(triggerRunTable.id))
       .limit(limit);
+  }
+
+  async history(
+    triggerId: string,
+    options: {
+      results?: TriggerRunStatus[] | undefined;
+      page: number;
+      limit: number;
+    },
+  ): Promise<{ runs: TriggerRunRow[]; total: number }> {
+    const matches = and(
+      eq(triggerRunTable.triggerId, triggerId),
+      options.results === undefined || options.results.length === 0
+        ? undefined
+        : inArray(triggerRunTable.status, options.results),
+    );
+    const runs = await this.deps.database
+      .select()
+      .from(triggerRunTable)
+      .where(matches)
+      .orderBy(desc(triggerRunTable.startedAt), desc(triggerRunTable.id))
+      .limit(options.limit)
+      .offset((options.page - 1) * options.limit);
+    const total = await this.deps.database.$count(triggerRunTable, matches);
+    return { runs, total };
   }
 
   async run(runId: string): Promise<Result<TriggerRunRow, TriggerError>> {
@@ -965,6 +970,28 @@ export class TriggerService {
       ...(await this.#deliver(trigger, run)),
       response: computed.response,
     };
+  }
+
+  async draft(
+    trigger: Trigger,
+    changes: {
+      targetIds?: string[] | undefined;
+      allowedHosts?: string[] | undefined;
+    },
+  ): Promise<Result<Trigger, TriggerError>> {
+    let targets = trigger.targets;
+    if (changes.targetIds !== undefined) {
+      const found = await this.#activeAgents(changes.targetIds);
+      if (found.isErr()) return err(found.error);
+      targets = found.value;
+    }
+    let allowedHosts = trigger.allowedHosts;
+    if (changes.allowedHosts !== undefined) {
+      const hosts = checkHosts(changes.allowedHosts);
+      if (hosts.isErr()) return err(hosts.error);
+      allowedHosts = hosts.value;
+    }
+    return ok({ ...trigger, targets, allowedHosts });
   }
 
   async dryRun(
@@ -1773,25 +1800,11 @@ export class TriggerService {
       }
     }
     if (options.targetsChanged !== false) {
-      const ids = unique(input.targetIds);
-      if (ids.length === 0) return err({ type: "AGENT_NOT_FOUND" });
-      const agents = await this.deps.database
-        .select()
-        .from(agentTable)
-        .where(inArray(agentTable.id, ids));
-      if (agents.length !== ids.length) return err({ type: "AGENT_NOT_FOUND" });
-      if (agents.some((agent) => agent.archivedAt !== null)) {
-        return err({ type: "AGENT_ARCHIVED" });
-      }
+      const agents = await this.#activeAgents(input.targetIds);
+      if (agents.isErr()) return err(agents.error);
     }
-    const hosts: string[] = [];
-    for (const host of unique(input.allowedHosts)) {
-      const checkedHost = checkHost(host);
-      if (checkedHost === undefined) {
-        return err({ type: "INVALID_HOST", data: { host } });
-      }
-      hosts.push(checkedHost);
-    }
+    const hosts = checkHosts(input.allowedHosts);
+    if (hosts.isErr()) return err(hosts.error);
     const secretIds: { id: string; key: string }[] = [];
     for (const key of unique(input.secretKeys)) {
       const secret = await this.deps.secrets.find(key);
@@ -1809,7 +1822,22 @@ export class TriggerService {
       }
       secretIds.push({ id: secret.value.id, key });
     }
-    return ok({ nextRunAt, hosts: unique(hosts), secretIds });
+    return ok({ nextRunAt, hosts: hosts.value, secretIds });
+  }
+
+  async #activeAgents(
+    agentIds: string[],
+  ): Promise<Result<AgentRow[], TriggerError>> {
+    const ids = unique(agentIds);
+    if (ids.length === 0) return err({ type: "AGENT_NOT_FOUND" });
+    const agents = await this.deps.database
+      .select()
+      .from(agentTable)
+      .where(inArray(agentTable.id, ids));
+    if (agents.length !== ids.length) return err({ type: "AGENT_NOT_FOUND" });
+    if (agents.some((agent) => agent.archivedAt !== null))
+      return err({ type: "AGENT_ARCHIVED" });
+    return ok(agents);
   }
 
   async #one(
@@ -2141,6 +2169,19 @@ function redactJson(value: unknown, redact: (text: string) => string): unknown {
 
 function blankToNull(text: string | null): string | null {
   return text === null || text.trim() === "" ? null : text;
+}
+
+function checkHosts(
+  requested: string[],
+): Result<string[], { type: "INVALID_HOST"; data: { host: string } }> {
+  const hosts: string[] = [];
+  for (const host of unique(requested)) {
+    const checked = checkHost(host);
+    if (checked === undefined)
+      return err({ type: "INVALID_HOST", data: { host } });
+    hosts.push(checked);
+  }
+  return ok(unique(hosts));
 }
 
 function unique<T>(values: T[]): T[] {

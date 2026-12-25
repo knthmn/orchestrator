@@ -122,7 +122,7 @@ describe("WebhookService", () => {
     return { triggers, webhooks, trigger, dev, call };
   }
 
-  it("pages requests with timestamp ties without crossing webhooks", async () => {
+  it("lists the latest requests of one webhook in a stable order", async () => {
     const { webhooks, trigger } = await newWebhook();
     const { trigger: other } = await newWebhook({ name: "other" });
     const receivedAt = new Date("2026-01-02T00:00:00Z");
@@ -158,21 +158,7 @@ describe("WebhookService", () => {
     expect(
       (await webhooks.requests(trigger.id, 2)).map((row) => row.id),
     ).toEqual([ids[2], ids[1]]);
-    const next = await webhooks.requests(trigger.id, 2, {
-      receivedAt,
-      id: ids[1],
-    });
-    expect(next).toHaveLength(2);
-    expect(next[0]?.id).toBe(ids[0]);
-    expect(next[1]?.receivedAt).toEqual(new Date("2026-01-01T00:00:00Z"));
-    const last = next.at(-1);
-    if (last === undefined) throw new Error("No last row");
-    expect(
-      await webhooks.requests(trigger.id, 2, {
-        receivedAt: last.receivedAt,
-        id: last.id,
-      }),
-    ).toEqual([]);
+    expect(await webhooks.requests(trigger.id, 10)).toHaveLength(4);
   });
 
   it("stores a request, runs the handler and wakes the targets with an untrusted block", async () => {
@@ -349,6 +335,9 @@ describe("WebhookService", () => {
         { kind: "person", id: "u1", name: "Ann" },
       )
     )._unsafeUnwrap();
+    expect(
+      (await secrets.get(replacement.id))._unsafeUnwrap().grants,
+    ).toMatchObject([{ recipient: { id: trigger.id }, isWebhook: true }]);
     expect(
       (await triggers.get(trigger.id))._unsafeUnwrap().webhook,
     ).toMatchObject({ signingState: "missing", signingSecretDeleted: true });

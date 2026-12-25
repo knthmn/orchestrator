@@ -12,7 +12,13 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 
-export function UnsavedChangesGuard({ dirty }: { dirty: boolean }) {
+export function UnsavedChangesGuard({
+  dirty,
+  isWebhook,
+}: {
+  dirty: boolean;
+  isWebhook: boolean;
+}) {
   const blocker = useBlocker({
     shouldBlockFn: () => dirty,
     enableBeforeUnload: dirty,
@@ -32,7 +38,11 @@ export function UnsavedChangesGuard({ dirty }: { dirty: boolean }) {
             <Trans>Leave without saving?</Trans>
           </AlertDialogTitle>
           <AlertDialogDescription>
-            <Trans>Your changes to this trigger are not saved yet.</Trans>
+            {isWebhook ? (
+              <Trans>Your changes to this webhook are not saved yet.</Trans>
+            ) : (
+              <Trans>Your changes to this trigger are not saved yet.</Trans>
+            )}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>

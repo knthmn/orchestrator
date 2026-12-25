@@ -88,6 +88,7 @@ function secret(
     grants: recipients.map((recipient, index) => ({
       id: `${key}-${String(index)}`,
       recipient: { ...recipient, name: recipient.id },
+      isWebhook: false,
       agentCount: null,
       grantedBy: null,
       grantedAt: new Date(0),

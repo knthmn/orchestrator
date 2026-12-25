@@ -179,6 +179,7 @@ it("shows who can use each secret and filters by recipient", async () => {
           {
             id: "00000000-0000-4000-8000-000000000004",
             recipient: { kind: "scope", id: scope.id, name: "General" },
+            isWebhook: false,
             agentCount: 2,
             grantedBy: { kind: "person", id: "user-1", name: "Kent" },
             grantedAt: new Date(),

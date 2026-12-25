@@ -6,6 +6,7 @@ import {
   getGlobalStartContext,
 } from "@tanstack/react-start";
 
+import { NotFound } from "@/components/page/NotFound";
 import { Button } from "@/components/ui/button";
 
 import * as TanstackQuery from "./lib/queryClient";
@@ -38,7 +39,7 @@ export const getRouter = () => {
     },
     ssr: { nonce: getCspNonce() },
     defaultErrorComponent: ErrorComponent,
-    defaultNotFoundComponent: NotFoundComponent,
+    defaultNotFoundComponent: NotFound,
     // Repo convention is to use Tanstack Query to handle fetches, disabling stale time on Router so only Query controls caching.
     defaultPreloadStaleTime: 0,
   });
@@ -67,19 +68,6 @@ function ErrorComponent({
       <Button onClick={reset}>
         <Trans>Reload Page</Trans>
       </Button>
-    </div>
-  );
-}
-
-function NotFoundComponent() {
-  return (
-    <div className="flex grow flex-col items-center justify-center gap-2">
-      <h1>
-        <Trans>Page not found</Trans>
-      </h1>
-      <p>
-        <Trans>The page you are looking for does not exist.</Trans>
-      </p>
     </div>
   );
 }

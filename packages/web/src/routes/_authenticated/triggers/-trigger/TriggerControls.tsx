@@ -30,7 +30,13 @@ export function TriggerState({ trigger }: { trigger: TriggerDto }) {
   );
 }
 
-export function TriggerToggle({ trigger }: { trigger: TriggerDto }) {
+export function TriggerToggle({
+  trigger,
+  size = "sm",
+}: {
+  trigger: TriggerDto;
+  size?: "sm" | "default";
+}) {
   const { t } = useLingui();
   const client = useQueryClient();
   const onSettled = async () => {
@@ -51,7 +57,7 @@ export function TriggerToggle({ trigger }: { trigger: TriggerDto }) {
     <div className="space-y-2">
       <Button
         variant="outline"
-        size="sm"
+        size={size}
         className="pointer-coarse:h-11"
         aria-label={shouldResume ? t`Resume ${name}` : t`Pause ${name}`}
         isPending={mutation.isPending}
@@ -75,13 +81,7 @@ export function TriggerToggle({ trigger }: { trigger: TriggerDto }) {
   );
 }
 
-export function CopyAddress({
-  url,
-  showAddress = true,
-}: {
-  url: string;
-  showAddress?: boolean;
-}) {
+export function CopyAddress({ url }: { url: string }) {
   const { t } = useLingui();
   const [notice, setNotice] = useState("");
   const [failed, setFailed] = useState(false);
@@ -99,17 +99,14 @@ export function CopyAddress({
   return (
     <div className="min-w-0 space-y-2">
       <div className="flex min-w-0 items-center gap-1">
-        {showAddress ? (
-          <code className="min-w-0 text-xs break-all">{url}</code>
-        ) : null}
         <Button
           variant="ghost"
-          size={showAddress ? "icon-sm" : "sm"}
+          size="sm"
           aria-label={t`Copy webhook address`}
           onClick={copy}
         >
           <CopyIcon aria-hidden />
-          {showAddress ? null : <Trans>Copy address</Trans>}
+          <Trans>Copy address</Trans>
         </Button>
       </div>
       <span role="status" className="sr-only">

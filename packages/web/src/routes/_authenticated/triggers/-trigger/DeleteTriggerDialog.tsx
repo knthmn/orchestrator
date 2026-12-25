@@ -27,6 +27,7 @@ export function DeleteTriggerDialog({
   const { t } = useLingui();
   const queryClient = useQueryClient();
   const name = trigger.name;
+  const isWebhook = trigger.kind === "webhook";
   const remove = useMutation(
     orpc.triggers.delete.mutationOptions({
       onSuccess: async () => {
@@ -46,19 +47,35 @@ export function DeleteTriggerDialog({
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>
-            <Trans>Delete the trigger {name}?</Trans>
+            {isWebhook ? (
+              <Trans>Delete the webhook {name}?</Trans>
+            ) : (
+              <Trans>Delete the trigger {name}?</Trans>
+            )}
           </AlertDialogTitle>
           <AlertDialogDescription>
-            <Trans>
-              The trigger stops and disappears from the list, and its name
-              becomes free. Its record and runs are kept. A message it already
-              sent stays on the desk.
-            </Trans>
+            {isWebhook ? (
+              <Trans>
+                Its address stops working, its private secrets are deleted and
+                its name becomes free. Its requests and runs are kept. A message
+                it already sent stays on the desk.
+              </Trans>
+            ) : (
+              <Trans>
+                The trigger stops, its private secrets are deleted and its name
+                becomes free. Its record and runs are kept. A message it already
+                sent stays on the desk.
+              </Trans>
+            )}
           </AlertDialogDescription>
         </AlertDialogHeader>
         {remove.isError ? (
           <ErrorState
-            message={t`The trigger could not be deleted.`}
+            message={
+              isWebhook
+                ? t`The webhook could not be deleted.`
+                : t`The trigger could not be deleted.`
+            }
             onRetry={() => {
               remove.mutate({ triggerId: trigger.id });
             }}
@@ -76,7 +93,11 @@ export function DeleteTriggerDialog({
               remove.mutate({ triggerId: trigger.id });
             }}
           >
-            <Trans>Delete trigger</Trans>
+            {isWebhook ? (
+              <Trans>Delete webhook</Trans>
+            ) : (
+              <Trans>Delete trigger</Trans>
+            )}
           </Button>
         </AlertDialogFooter>
       </AlertDialogContent>

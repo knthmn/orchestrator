@@ -1,20 +1,19 @@
 import * as z from "zod";
 
 import {
+  TRIGGER_HISTORY_PAGE_SIZE,
   TriggerCreateInput,
   TriggerDto,
+  TriggerHistoryDto,
+  TriggerHistoryQuery,
   TriggerListDto,
   TriggerRef,
   TriggerRunDto,
-  TriggerRunListDto,
   TriggerRunRef,
-  TriggerRunsQuery,
   TriggerTestDto,
   TriggerTestInput,
   TriggerUpdateInput,
   WebhookRequestDto,
-  WebhookRequestListDto,
-  WebhookRequestsQuery,
 } from "@/definitions/trigger.defn";
 import type { Cradle } from "@/server/cradle";
 import {
@@ -214,38 +213,68 @@ export const triggersRouter = {
         await context.cradle.triggers.get(input.triggerId),
         errors,
       );
+      if (
+        trigger.ownerAgentId !== null &&
+        (input.handler !== undefined ||
+          input.targetIds !== undefined ||
+          input.allowedHosts !== undefined)
+      )
+        throw errors.OWNED_BY_AGENT();
+      const draft = unwrapOrThrowORPC(
+        await context.cradle.triggers.draft(trigger, input),
+        errors,
+      );
       let request: HandlerRequest | undefined;
       if (input.requestId !== undefined) {
         const stored = unwrapOrThrowORPC(
           await context.cradle.webhooks.request(input.requestId),
           errors,
         );
+        if (stored.triggerId !== trigger.id) throw errors.REQUEST_NOT_FOUND();
         request = toHandlerRequest(stored);
       }
-      return context.cradle.triggers.dryRun(trigger, {
+      return context.cradle.triggers.dryRun(draft, {
         handler: input.handler,
         request,
       });
     }),
-  runs: authenticatedProcedure
-    .input(TriggerRunsQuery)
-    .output(TriggerRunListDto)
-    .handler(async ({ context, input }) => {
-      const rows = await context.cradle.triggers.runs(
-        input.triggerId,
-        input.limit + 1,
-        input.before,
+  history: authenticatedProcedure
+    .errors(triggerErrors)
+    .input(TriggerHistoryQuery)
+    .output(TriggerHistoryDto)
+    .handler(async ({ context, input, errors }) => {
+      const { triggers, webhooks } = context.cradle;
+      const trigger = unwrapOrThrowORPC(
+        await triggers.get(input.triggerId),
+        errors,
       );
-      const runs = rows.slice(0, input.limit);
-      const last = runs.at(-1);
+      const redact = (text: string) => triggers.redact(text);
+      const options = {
+        results: input.results,
+        page: input.page,
+        limit: TRIGGER_HISTORY_PAGE_SIZE,
+      };
+      if (trigger.kind === "webhook") {
+        const { entries, total } = await webhooks.history(trigger.id, options);
+        return {
+          entries: entries.map(({ request, run }) => ({
+            id: request.id,
+            at: request.receivedAt,
+            run: run === null ? null : toTriggerRunDto(run, redact),
+            request: requestDto(context.cradle, request),
+          })),
+          total,
+        };
+      }
+      const { runs, total } = await triggers.history(trigger.id, options);
       return {
-        runs: runs.map((run) =>
-          toTriggerRunDto(run, (text) => context.cradle.triggers.redact(text)),
-        ),
-        nextCursor:
-          rows.length > input.limit && last !== undefined
-            ? { startedAt: last.startedAt, id: last.id }
-            : null,
+        entries: runs.map((run) => ({
+          id: run.id,
+          at: run.startedAt,
+          run: toTriggerRunDto(run, redact),
+          request: null,
+        })),
+        total,
       };
     }),
   run: authenticatedProcedure
@@ -261,25 +290,4 @@ export const triggersRouter = {
         (text) => context.cradle.triggers.redact(text),
       ),
     ),
-  webhookRequests: authenticatedProcedure
-    .input(WebhookRequestsQuery)
-    .output(WebhookRequestListDto)
-    .handler(async ({ context, input }) => {
-      const rows = await context.cradle.webhooks.requests(
-        input.triggerId,
-        input.limit + 1,
-        input.before,
-      );
-      const requests = rows.slice(0, input.limit);
-      const last = requests.at(-1);
-      return {
-        requests: requests.map((request) =>
-          requestDto(context.cradle, request),
-        ),
-        nextCursor:
-          rows.length > input.limit && last !== undefined
-            ? { receivedAt: last.receivedAt, id: last.id }
-            : null,
-      };
-    }),
 };
