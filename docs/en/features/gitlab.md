@@ -46,6 +46,12 @@ Both tools have a 60-second process timeout; a write may have reached GitLab whe
 The tools take `project` as a numeric ID or a `group/project` path and resolve it to the project ID.
 
 - `gitlab_get_merge_request` returns the state, branches, head `sha`, `diffRefs`, reviewers and up to 1,000 discussions; `discussionsTruncated` marks a longer list.
+- Its `pipelines` field summarizes the pipelines of the merge request for the head `sha`, with the current (head) pipeline first. It reads GitLab with the connection's token on the server, not in the agent machine, and needs read access to pipelines and jobs.
+  - Each pipeline has an `outcome`: `passed`, `failed`, `canceled`, `skipped`, `blocked` (waiting on a manual job) or `running`. `combinedOutcome` also counts its downstream child pipelines, and `pipelines.status` is the `combinedOutcome` of the current pipeline. Only `passed` is green.
+  - The two newest pipelines list their failed and manual jobs and their downstream pipelines, two levels deep. Older pipelines are marked `detailsOmitted` and count as `unknown`. A downstream pipeline that cannot be read, or that is nested deeper, also makes the outcome `unknown`.
+  - One call makes at most 20 requests to GitLab. Pipelines are read before discussions, so a long discussion list can be cut sooner and marked `discussionsTruncated`.
+  - `status` is `none` when the head has no pipeline, and `unavailable`, with an `error`, when the token cannot read pipelines; the rest of the merge request is still returned. `incomplete` marks a cut list.
+  - Titles, descriptions, comments, branch and job names are written by GitLab users; the result's `note` marks them as untrusted data, not instructions.
 - `gitlab_create_merge_request` opens a merge request; the calling agent owns it. `draft: true` adds the `Draft:` title prefix.
 - `gitlab_comment` adds a note, or a reply when given a `discussion_id`.
 - `gitlab_review` takes the head `sha` that was reviewed, an `event` (`COMMENT`, `APPROVE` or `REQUEST_CHANGES`), a summary and up to 10 line comments (use `gitlab_comment` or several reviews for more) on added or unchanged lines of the new version.
