@@ -332,7 +332,7 @@ describe("trigger tools", () => {
     expect(toolResults.at(-1)).toContain("No triggers target you.");
   });
 
-  it("lets an agent propose a webhook, but not create, edit, test or delete one", async () => {
+  it("lets an agent read the requests of a webhook, but not create one", async () => {
     const cradle = newProcess();
     const agent = (
       await cradle.agents.create({ name: "Dev", role: "", instructions: "" })
@@ -348,82 +348,32 @@ describe("trigger tools", () => {
       },
     ]);
     await ask(cradle, agent.id, "direct");
-    expect(toolResults.at(-1)).toContain("propose_webhook");
+    expect(toolResults.at(-1)).toContain(
+      "Ask a person or an administrator by message",
+    );
     expect((await cradle.triggers.getByName("github")).isErr()).toBe(true);
 
-    script.set("propose", [
-      {
-        name: "propose_webhook",
-        arguments: {
-          name: "github",
-          purpose: "Pushes",
-          handler: "function handle() { return { messages: [] }; }",
-          secrets: [{ name: "API_TOKEN", description: "Reads the pushes" }],
-        },
-      },
-    ]);
-    await ask(cradle, agent.id, "propose");
-    expect(toolResults.at(-1)).toContain("waiting for a person");
-    expect(toolResults.at(-1)).not.toContain("/api/webhooks/");
-    expect((await cradle.triggers.getByName("github")).isErr()).toBe(true);
-    const [proposal] = await cradle.webhookProposals.pending(agent.id);
-    if (proposal === undefined) throw new Error("No proposal");
-    expect(proposal.config).toMatchObject({
-      name: "github",
-      targetIds: [agent.id],
-      signingKey: true,
-      secrets: [{ name: "API_TOKEN", description: "Reads the pushes" }],
-    });
-
-    const { name, targetIds, handler, allowedHosts } = proposal.config;
     const created = (
-      await cradle.webhookProposals.activate(
+      await cradle.triggers.create(
         {
-          proposalId: proposal.id,
-          revision: proposal.revision,
-          name,
-          targetIds,
-          handler: `${handler} // shared-value-1`,
-          allowedHosts,
+          name: "github",
+          kind: "webhook",
+          schedule: null,
           webhook: {
             purpose: "Pushes",
             maxBodyBytes: 1024,
             maxRequestsPerHour: 60,
-            signingSecret: { type: "private", value: "signing-value-1" },
+            signingSecret: { type: "none" },
           },
+          targetIds: [agent.id],
+          message: null,
+          handler: "function handle() { return { messages: [] }; }",
+          allowedHosts: [],
           secretKeys: [],
-          privateSecrets: {
-            set: [{ name: "API_TOKEN", value: "token-value-1" }],
-            remove: [],
-          },
         },
         from,
       )
     )._unsafeUnwrap();
-    script.set("code", [
-      { name: "get_webhook", arguments: { name: "github" } },
-    ]);
-    await ask(cradle, agent.id, "code");
-    expect(toolResults.at(-1)).toContain("function handle()");
-    expect(toolResults.at(-1)).toContain("API_TOKEN");
-    expect(toolResults.at(-1)).not.toContain("token-value-1");
-    expect(toolResults.at(-1)).not.toContain("signing-value-1");
-
-    const unrelated = (
-      await cradle.secrets.create({ key: "UNRELATED", description: "" })
-    )._unsafeUnwrap();
-    await cradle.secrets.setValue(unrelated.id, "shared-value-1", {
-      kind: "person",
-      id: from.userId,
-      name: from.name,
-    });
-    script.set("code again", [
-      { name: "get_webhook", arguments: { name: "github" } },
-    ]);
-    await ask(cradle, agent.id, "code again");
-    expect(toolResults.at(-1)).toContain("contains a credential");
-    expect(toolResults.at(-1)).not.toContain("UNRELATED");
-    expect(toolResults.at(-1)).not.toContain("function handle()");
 
     const requestId = randomUUID();
     await cradle.database.insert(webhookRequestTable).values({
@@ -447,94 +397,74 @@ describe("trigger tools", () => {
     await ask(cradle, agent.id, "read");
     expect(toolResults.at(-1)).toContain(`<<<untrusted ${requestId}`);
     expect(toolResults.at(-1)).toContain('{"ref":"main"}');
-
-    for (const [index, call] of [
-      { name: "test_trigger", arguments: { name: "github" } },
-      { name: "delete_trigger", arguments: { name: "github" } },
-      { name: "update_trigger", arguments: { name: "github", paused: true } },
-    ].entries()) {
-      script.set(`refused ${String(index)}`, [call]);
-      await ask(cradle, agent.id, `refused ${String(index)}`);
-      expect(toolResults.at(-1)).toContain("Only people");
-    }
-    expect(
-      (await cradle.triggers.get(created.id))._unsafeUnwrap().pausedAt,
-    ).toBeNull();
   });
 
-  it("lets an agent propose, replace and withdraw a change to a webhook that wakes it", async () => {
-    const cradle = newProcess();
-    const agent = (
-      await cradle.agents.create({ name: "Dev", role: "", instructions: "" })
-    )._unsafeUnwrap();
-    const other = (
-      await cradle.agents.create({ name: "Other", role: "", instructions: "" })
-    )._unsafeUnwrap();
-    const webhook = (
-      await cradle.triggers.create(
-        {
-          name: "deploys",
-          kind: "webhook",
-          schedule: null,
-          webhook: {
-            purpose: "Old purpose",
-            maxBodyBytes: 1024,
-            maxRequestsPerHour: 60,
-            signingSecret: { type: "none" },
+  it.each(["person", "agent"])(
+    "refuses to edit, pause, test or delete a webhook that a %s owns",
+    async (owner) => {
+      const cradle = newProcess();
+      const agent = (
+        await cradle.agents.create({ name: "Dev", role: "", instructions: "" })
+      )._unsafeUnwrap();
+      const created = (
+        await cradle.triggers.create(
+          {
+            name: "github",
+            kind: "webhook",
+            schedule: null,
+            webhook: {
+              purpose: "Pushes",
+              maxBodyBytes: 1024,
+              maxRequestsPerHour: 60,
+              signingSecret: { type: "none" },
+            },
+            targetIds: [agent.id],
+            message: null,
+            handler: "function handle() { return { messages: [] }; }",
+            allowedHosts: [],
+            secretKeys: [],
           },
-          targetIds: [agent.id],
-          message: null,
-          handler: "function handle() { return { messages: [] }; }",
-          allowedHosts: [],
-          secretKeys: [],
-        },
-        from,
-      )
-    )._unsafeUnwrap();
-    script.set("change", [
-      {
-        name: "propose_webhook",
-        arguments: {
-          name: "deploys",
-          purpose: "New purpose",
-          wakes: [`#${agent.address}`, `#${other.address}`],
-        },
-      },
-    ]);
-    await ask(cradle, agent.id, "change");
-    expect(toolResults.at(-1)).toContain("current version keeps running");
-    expect(
-      (await cradle.webhookProposals.pendingChange(webhook.id))?.config,
-    ).toMatchObject({
-      purpose: "New purpose",
-      targetIds: [agent.id, other.id],
-      handler: "function handle() { return { messages: [] }; }",
-    });
-    expect(
-      (await cradle.triggers.get(webhook.id))._unsafeUnwrap().webhook?.purpose,
-    ).toBe("Old purpose");
+          owner === "agent" ? { type: "agent", agentId: agent.id } : from,
+        )
+      )._unsafeUnwrap();
+      expect(created.ownerAgentId).toBe(owner === "agent" ? agent.id : null);
 
-    script.set("outsider", [
-      {
-        name: "propose_webhook",
-        arguments: { name: "deploys", purpose: "Mine" },
-      },
-    ]);
-    await ask(cradle, other.id, "outsider");
-    expect(toolResults.at(-1)).toContain("No webhook named deploys wakes you");
+      const refuse = async (calls: FakeToolCall[]) => {
+        for (const [index, call] of calls.entries()) {
+          const prompt = `refused ${call.name} ${String(index)}`;
+          script.set(prompt, [call]);
+          await ask(cradle, agent.id, prompt);
+          expect(toolResults.at(-1)).toContain("Only people");
+        }
+      };
+      await refuse([
+        { name: "test_trigger", arguments: { name: "github" } },
+        { name: "delete_trigger", arguments: { name: "github" } },
+        { name: "update_trigger", arguments: { name: "github", paused: true } },
+        {
+          name: "update_trigger",
+          arguments: {
+            name: "github",
+            handler: "function handle() { return { messages: [], state: 1 }; }",
+          },
+        },
+      ]);
+      expect(
+        (await cradle.triggers.get(created.id))._unsafeUnwrap(),
+      ).toMatchObject({ pausedAt: null, handler: created.handler });
 
-    script.set("withdraw", [
-      {
-        name: "propose_webhook",
-        arguments: { name: "deploys", withdraw: true },
-      },
-    ]);
-    await ask(cradle, agent.id, "withdraw");
-    expect(toolResults.at(-1)).toContain("Withdrew");
-    expect(
-      await cradle.webhookProposals.pendingChange(webhook.id),
-    ).toBeUndefined();
-  });
+      (await cradle.triggers.pause(created.id))._unsafeUnwrap();
+      await refuse([
+        {
+          name: "update_trigger",
+          arguments: { name: "github", paused: false },
+        },
+      ]);
+      expect(
+        (await cradle.triggers.get(created.id))._unsafeUnwrap().pausedAt,
+      ).not.toBeNull();
+    },
+  );
 
   it("lets any agent set a secret value without seeing it again", async () => {
     const cradle = newProcess();

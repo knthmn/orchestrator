@@ -1899,6 +1899,140 @@ describe("TriggerService", () => {
       }
     });
 
+    async function newWebhook(
+      agentId: string,
+      changes: Partial<TriggerInput> = {},
+    ) {
+      return (
+        await service().create(
+          input({
+            name: "deploys",
+            kind: "webhook",
+            schedule: null,
+            message: null,
+            handler: ECHO,
+            targetIds: [agentId],
+            webhook: {
+              ...settings,
+              signingSecret: { type: "private", value: "signing-value" },
+            },
+            ...changes,
+          }),
+          user,
+        )
+      )._unsafeUnwrap();
+    }
+
+    it("takes a declared key from its agent when a person signs with it", async () => {
+      const { secrets } = getContainer().cradle;
+      const dev = await newAgent("Dev");
+      const setKey = (value: string) =>
+        secrets.setDeclaredValue({
+          agent: {
+            kind: "agent",
+            id: dev.id,
+            name: dev.name,
+            address: dev.address,
+          },
+          key: "HOOK",
+          value,
+          description: undefined,
+        });
+      (await setKey("original"))._unsafeUnwrap();
+      const webhook = await newWebhook(dev.id, {
+        webhook: {
+          ...settings,
+          signingSecret: { type: "existing", key: "HOOK" },
+        },
+      });
+      expect((await setKey("attacker"))._unsafeUnwrapErr()).toEqual({
+        type: "NOT_DECLARER",
+      });
+      expect((await secrets.resolve(dev.id, { KEY: "HOOK" })).isErr()).toBe(
+        true,
+      );
+      expect((await secrets.resolveForTrigger(webhook.id))?.signingSecret).toBe(
+        "original",
+      );
+    });
+
+    it("never gives the handler its signing key as a secret", async () => {
+      const { secrets } = getContainer().cradle;
+      const triggers = service();
+      const agent = await newAgent("Dev");
+      const hook = await sharedSecret("HOOK");
+      const webhook = await newWebhook(agent.id, { secretKeys: ["HOOK"] });
+      const signed = {
+        purpose: "",
+        maxBodyBytes: 1024,
+        maxRequestsPerHour: 60,
+        signingSecret: { type: "existing" as const, key: "HOOK" },
+      };
+      const refused = {
+        type: "SIGNING_KEY_AS_SECRET",
+        data: { key: "HOOK", trigger: "deploys" },
+      };
+      expect(
+        (
+          await triggers.update(
+            webhook.id,
+            { webhook: signed },
+            { actor: user },
+          )
+        )._unsafeUnwrapErr(),
+      ).toEqual(refused);
+      (
+        await triggers.update(
+          webhook.id,
+          { webhook: signed, secretKeys: [] },
+          { actor: user },
+        )
+      )._unsafeUnwrap();
+      expect(await secrets.resolveForTrigger(webhook.id)).toMatchObject({
+        secrets: {},
+        signingSecret: "shared-HOOK-value",
+      });
+      expect(
+        (
+          await secrets.grant(hook.id, [{ kind: "trigger", id: webhook.id }], {
+            kind: "person",
+            id: "user-1",
+            name: "Ann",
+          })
+        )._unsafeUnwrapErr(),
+      ).toEqual(refused);
+    });
+
+    it("saves webhooks that use each other's signing keys at the same time", async () => {
+      const triggers = service();
+      const agent = await newAgent("Dev");
+      await sharedSecret("AA");
+      await sharedSecret("BB");
+      const first = await newWebhook(agent.id, { name: "first" });
+      const second = await newWebhook(agent.id, { name: "second" });
+      const save = (id: string, signing: string, secret: string) =>
+        triggers.update(
+          id,
+          {
+            webhook: {
+              purpose: "",
+              maxBodyBytes: 1024,
+              maxRequestsPerHour: 60,
+              signingSecret: { type: "existing", key: signing },
+            },
+            secretKeys: [secret],
+          },
+          { actor: user },
+        );
+      for (let round = 0; round < 8; round++) {
+        const saved = await Promise.all([
+          save(first.id, "AA", "BB"),
+          save(second.id, "BB", "AA"),
+        ]);
+        expect(saved.every((result) => result.isOk())).toBe(true);
+      }
+    });
+
     it("saves nothing when a name conflicts or there are too many secrets", async () => {
       const { secrets } = getContainer().cradle;
       const shared = await sharedSecret("token");

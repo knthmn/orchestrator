@@ -90,7 +90,7 @@ A person trigger with a handler can hold private secrets: values that belong to 
 
 ## Agent tools
 
-- Agents manage their own schedule triggers with `create_trigger`, `update_trigger`, `delete_trigger` and `test_trigger`. For webhooks they use [`propose_webhook`](webhooks.md#proposals).
+- Agents manage their own schedule triggers with `create_trigger`, `update_trigger`, `delete_trigger` and `test_trigger`. They [ask by message](webhooks.md#agent-tools) for webhooks.
 - `list_triggers`, `list_trigger_runs`, `get_trigger_run` and `list_webhook_requests` also show person triggers that target the agent, read-only.
 - `test_trigger` is a dry run of a schedule trigger that delivers nothing. Agents cannot test webhooks.
 - Any agent can set the allowed hosts of its own triggers and list secrets it may use, without your approval.

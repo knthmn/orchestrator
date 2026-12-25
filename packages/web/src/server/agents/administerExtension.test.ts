@@ -672,7 +672,7 @@ describe("administrator tools", () => {
     );
   });
 
-  it("lets administrators control live webhooks but not activate, edit or test them", async () => {
+  it("lets administrators control live webhooks but not edit or test them", async () => {
     const cradle = newProcess();
     const admin = (
       await cradle.agents.create({ name: "Admin", role: "", instructions: "" })
@@ -683,29 +683,15 @@ describe("administrator tools", () => {
       await ask(cradle, admin.id, step);
       return toolResults.at(-1) ?? "";
     };
-    const name = "admin-proposal";
+    const name = "admin-webhook";
     const handler = "function handle() { return { messages: [] }; }";
-    expect(
-      await call("propose", {
-        name: "propose_webhook",
-        arguments: { name, handler },
-      }),
-    ).toContain("waiting for a person");
-    expect(
-      await call("try to activate", {
-        name: "set_trigger_paused",
-        arguments: { name, paused: false },
-      }),
-    ).toContain("No trigger is named");
-    expect((await cradle.triggers.getByName(name)).isErr()).toBe(true);
-    const [proposal] = await cradle.webhookProposals.pending(admin.id);
-    if (proposal === undefined) throw new Error("No proposal");
     const trigger = (
-      await cradle.webhookProposals.activate(
+      await cradle.triggers.create(
         {
-          proposalId: proposal.id,
-          revision: proposal.revision,
           name,
+          kind: "webhook",
+          schedule: null,
+          message: null,
           handler,
           targetIds: [admin.id],
           allowedHosts: [],
@@ -729,12 +715,6 @@ describe("administrator tools", () => {
     expect(
       await call("test", { name: "test_trigger", arguments: { name } }),
     ).toContain("Only people");
-    expect(
-      await call("change", {
-        name: "propose_webhook",
-        arguments: { name, purpose: "Proposed" },
-      }),
-    ).toContain("waiting for a person");
     for (const paused of [true, false]) {
       const result = await call(paused ? "pause" : "resume", {
         name: "set_trigger_paused",
@@ -747,15 +727,9 @@ describe("administrator tools", () => {
       (await cradle.triggers.get(trigger.id))._unsafeUnwrap().webhook?.purpose,
     ).toBe("Original");
     expect(
-      (await cradle.webhookProposals.pendingChange(trigger.id))?.config.purpose,
-    ).toBe("Proposed");
-    expect(
       await call("delete", { name: "delete_any_trigger", arguments: { name } }),
     ).toBe(`Deleted ${name}.`);
     expect((await cradle.triggers.get(trigger.id)).isErr()).toBe(true);
-    expect(
-      await cradle.webhookProposals.pendingChange(trigger.id),
-    ).toBeUndefined();
   }, 60_000);
 
   it("omits handler state from administrator run reads after secret removal and restart", async () => {

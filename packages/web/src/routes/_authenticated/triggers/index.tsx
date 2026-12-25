@@ -267,7 +267,8 @@ function TriggersPage() {
           onClose={() => {
             setDeleting(undefined);
           }}
-          onDeleted={(name) => {
+          onDeleted={async (name) => {
+            await refresh();
             setDeleting(undefined);
             setNotice(t`Deleted the trigger ${name}.`);
             requestAnimationFrame(() => {

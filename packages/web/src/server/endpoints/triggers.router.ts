@@ -38,7 +38,7 @@ import { sharedEnv } from "@/shared-env";
 
 const message = z.object({ message: z.string() });
 
-export const triggerErrors = {
+const triggerErrors = {
   TRIGGER_NOT_FOUND: { status: 404 },
   RUN_NOT_FOUND: { status: 404 },
   TRIGGER_DONE: { status: 409 },
@@ -64,15 +64,10 @@ export const triggerErrors = {
   TYPE_FIXED: { status: 409 },
   PRIVATE_SECRETS_NOT_ALLOWED: { status: 400 },
   SIGNING_CHOICE_REQUIRED: { status: 400 },
-  PROPOSAL_NOT_FOUND: { status: 404 },
-  PROPOSAL_DECIDED: { status: 409 },
-  PROPOSAL_CHANGED: { status: 409 },
-  PROPOSAL_OUTDATED: { status: 409 },
-  SECRET_VALUE_REQUIRED: { status: 400, data: z.object({ key: z.string() }) },
   ...handlerSecretsErrors,
 };
 
-export const triggerDto = (cradle: Cradle, trigger: Trigger) =>
+const triggerDto = (cradle: Cradle, trigger: Trigger) =>
   toTriggerDto(
     trigger,
     (text) => cradle.triggers.redact(text),

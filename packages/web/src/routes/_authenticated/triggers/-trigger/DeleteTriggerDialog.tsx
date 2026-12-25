@@ -1,5 +1,5 @@
 import { Trans, useLingui } from "@lingui/react/macro";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation } from "@tanstack/react-query";
 
 import { ErrorState } from "@/components/page/ListStates";
 import {
@@ -22,22 +22,14 @@ export function DeleteTriggerDialog({
 }: {
   trigger: TriggerDto;
   onClose: () => void;
-  onDeleted: (name: string) => void;
+  onDeleted: (name: string) => Promise<void>;
 }) {
   const { t } = useLingui();
-  const queryClient = useQueryClient();
   const name = trigger.name;
   const isWebhook = trigger.kind === "webhook";
   const remove = useMutation(
     orpc.triggers.delete.mutationOptions({
-      onSuccess: async () => {
-        await queryClient.invalidateQueries({ queryKey: orpc.triggers.key() });
-        if (isWebhook)
-          await queryClient.invalidateQueries({
-            queryKey: orpc.webhookProposals.key(),
-          });
-        onDeleted(name);
-      },
+      onSuccess: () => onDeleted(name),
     }),
   );
 

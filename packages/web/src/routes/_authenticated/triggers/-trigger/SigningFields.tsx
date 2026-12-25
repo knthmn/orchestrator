@@ -16,19 +16,15 @@ import type { SigningDraft, SigningMode } from "./signingDraft";
 export function SigningFields({
   id,
   trigger,
-  edited = trigger,
   value,
   onChange,
   error,
-  isRequired = false,
 }: {
   id: string;
   trigger: TriggerDto | undefined;
-  edited?: TriggerDto | undefined;
   value: SigningDraft;
   onChange: (value: SigningDraft) => void;
   error?: string | undefined;
-  isRequired?: boolean;
 }) {
   const { t } = useLingui();
   const secrets = useQuery(orpc.secrets.list.queryOptions());
@@ -43,10 +39,10 @@ export function SigningFields({
   const declarer = chosen?.declaredBy?.name;
   const hasOtherAccess = chosen?.grants.some(
     ({ recipient }) =>
-      recipient.id !== chosen.declaredBy?.id && recipient.id !== edited?.id,
+      recipient.id !== chosen.declaredBy?.id && recipient.id !== trigger?.id,
   );
   const users = chosen?.triggerNames ?? [];
-  const ownUse = users.indexOf(edited?.name ?? "");
+  const ownUse = users.indexOf(trigger?.name ?? "");
   const otherUsers = users.filter((_, index) => index !== ownUse).join(", ");
   const focusChoice = () => {
     requestAnimationFrame(() => {
@@ -212,9 +208,7 @@ export function SigningFields({
         </div>
       ),
     },
-    ...(isRequired
-      ? []
-      : [{ mode: "none" as const, label: <Trans>No signing key</Trans> }]),
+    { mode: "none", label: <Trans>No signing key</Trans> },
   ];
   return (
     <FormRow label={<Trans>Signing key</Trans>} labelId={labelId}>

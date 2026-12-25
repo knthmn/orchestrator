@@ -63,7 +63,6 @@ import {
   triggerTargetTable,
 } from "@/server/database/trigger.schema";
 import { webhookTable } from "@/server/database/webhook.schema";
-import { webhookProposalTable } from "@/server/database/webhookProposal.schema";
 import { parseInboundResult } from "@/server/integrations/inbound";
 import type { InboundHandlerSpec } from "@/server/integrations/kinds";
 import type { AgentRow } from "@/server/services/AgentService";
@@ -190,11 +189,6 @@ export type TriggerError =
   | { type: "SIGNING_CHOICE_REQUIRED" }
   | HandlerSecretsProblem;
 
-export type Decide = (
-  tx: Transaction,
-  stage: "before" | "after",
-) => Promise<void>;
-
 const SIGNING_KEY_NAME = "signing-key";
 export const WEBHOOK_TOKEN_BYTES = 32;
 
@@ -258,11 +252,11 @@ export class TriggerService {
   async create(
     requested: TriggerInput,
     createdBy: TriggerCreator,
-    options: { id?: string; now?: Date; decide?: Decide | undefined } = {},
+    options: { id?: string; now?: Date } = {},
   ): Promise<Result<Trigger, TriggerError>> {
     const input = { ...requested, handler: blankToNull(requested.handler) };
     const id = options.id ?? randomUUID();
-    if (options.id !== undefined && options.decide === undefined) {
+    if (options.id !== undefined) {
       const existing = await this.get(id);
       if (existing.isOk()) return existing;
     }
@@ -276,8 +270,16 @@ export class TriggerService {
       asksPrivateSecrets(input)
     )
       return err({ type: "PRIVATE_SECRETS_NOT_ALLOWED" });
-    if (input.kind === "webhook" && (await this.#webhooksFull()))
-      return err({ type: "TOO_MANY_WEBHOOKS" });
+    if (input.kind === "webhook") {
+      const [row] = await this.deps.database
+        .select({ total: sql<number>`count(*)::int` })
+        .from(webhookTable)
+        .innerJoin(triggerTable, eq(triggerTable.id, webhookTable.triggerId))
+        .where(isNull(triggerTable.deletedAt));
+      if ((row?.total ?? 0) >= WEBHOOKS_MAX) {
+        return err({ type: "TOO_MANY_WEBHOOKS" });
+      }
+    }
     const signing = await this.#signingSecret(
       ownerAgentId,
       input.name,
@@ -318,7 +320,6 @@ export class TriggerService {
     const secretIds = withSecret(checked.value.secretIds, signing.value);
     try {
       await this.deps.database.transaction(async (tx) => {
-        await options.decide?.(tx, "before");
         await tx.insert(triggerTable).values({
           id,
           ownerAgentId,
@@ -370,7 +371,6 @@ export class TriggerService {
           grantsChanged: true,
           actor: createdBy,
         });
-        await options.decide?.(tx, "after");
       });
     } catch (error) {
       const problem = saveProblem(error, signing.value?.key);
@@ -384,11 +384,7 @@ export class TriggerService {
   async update(
     id: string,
     changes: TriggerChanges,
-    options: {
-      now?: Date;
-      actor?: TriggerCreator;
-      decide?: Decide | undefined;
-    } = {},
+    options: { now?: Date; actor?: TriggerCreator } = {},
   ): Promise<Result<Trigger, TriggerError>> {
     const existing = await this.get(id);
     if (existing.isErr()) return existing;
@@ -520,7 +516,6 @@ export class TriggerService {
           .where(and(eq(triggerTable.id, id), isNull(triggerTable.deletedAt)))
           .for("update");
         if (locked === undefined) return false;
-        await options.decide?.(tx, "before");
         const waiting =
           locked.nextRunAt === null
             ? undefined
@@ -585,7 +580,6 @@ export class TriggerService {
           grantsChanged: changes.secretKeys !== undefined,
           actor,
         });
-        await options.decide?.(tx, "after");
         return true;
       });
       if (!saved) return err({ type: "TRIGGER_NOT_FOUND" });
@@ -595,153 +589,6 @@ export class TriggerService {
       throw error;
     }
     return this.get(id);
-  }
-
-  async takeOver(
-    id: string,
-    requested: Omit<
-      TriggerInput,
-      "kind" | "schedule" | "message" | "paused"
-    > & {
-      webhook: WebhookSettings;
-      handler: string;
-    },
-    actor: TriggerCreator & { type: "user" },
-    decide?: Decide,
-  ): Promise<Result<Trigger, TriggerError>> {
-    const existing = await this.get(id);
-    if (existing.isErr()) return existing;
-    const current = existing.value;
-    if (
-      current.webhook === null ||
-      current.integrationId !== null ||
-      current.ownerAgentId === null
-    )
-      return err({ type: "TRIGGER_NOT_FOUND" });
-    const signingChoice = requested.webhook.signingSecret;
-    if (signingChoice === undefined)
-      return err({ type: "SIGNING_CHOICE_REQUIRED" });
-    const signing = await this.#signingSecret(
-      null,
-      requested.name,
-      signingChoice,
-      undefined,
-    );
-    if (signing.isErr()) return err(signing.error);
-    const signingKey = signing.value?.key;
-    if (signingKey !== undefined && requested.secretKeys.includes(signingKey))
-      return err({
-        type: "SIGNING_KEY_AS_SECRET",
-        data: { key: signingKey, trigger: requested.name },
-      });
-    const now = new Date();
-    const checked = await this.#check(
-      null,
-      {
-        ...requested,
-        kind: "webhook",
-        schedule: null,
-        message: null,
-      },
-      now,
-      false,
-    );
-    if (checked.isErr()) return err(checked.error);
-    try {
-      const saved = await this.deps.database.transaction(async (tx) => {
-        const [taken] = await tx
-          .update(triggerTable)
-          .set({
-            ownerAgentId: null,
-            name: requested.name,
-            handler: requested.handler,
-            allowedHosts: checked.value.hosts,
-            updatedAt: now,
-          })
-          .where(
-            and(
-              eq(triggerTable.id, id),
-              isNotNull(triggerTable.ownerAgentId),
-              isNull(triggerTable.deletedAt),
-            ),
-          )
-          .returning({ id: triggerTable.id });
-        if (taken === undefined) return false;
-        await decide?.(tx, "before");
-        await tx
-          .update(webhookTable)
-          .set({
-            purpose: requested.webhook.purpose,
-            maxBodyBytes: requested.webhook.maxBodyBytes,
-            maxRequestsPerHour: requested.webhook.maxRequestsPerHour,
-            signingSecretKey: signingKey ?? null,
-            signingPrivate: signingChoice.type === "private",
-          })
-          .where(eq(webhookTable.triggerId, id));
-        await setTargets(tx, id, requested.targetIds);
-        await this.#writeSigning(tx, {
-          plan: signing.value,
-          secretIds: checked.value.secretIds,
-          ownerAgentId: null,
-          actor,
-        });
-        await this.#setSecrets(tx, {
-          triggerId: id,
-          triggerName: requested.name,
-          ownerAgentId: null,
-          secretIds: withSecret(checked.value.secretIds, signing.value),
-          signingKey,
-          actor,
-        });
-        await this.#writePrivate(tx, {
-          triggerId: id,
-          triggerName: requested.name,
-          ownerAgentId: null,
-          changes: requested.privateSecrets,
-          signingChoice,
-          grantsChanged: true,
-          actor,
-        });
-        await decide?.(tx, "after");
-        return true;
-      });
-      if (!saved) return err({ type: "TRIGGER_NOT_FOUND" });
-    } catch (error) {
-      const problem = saveProblem(error, signingKey);
-      if (problem === undefined) throw error;
-      return err(problem);
-    }
-    return this.get(id);
-  }
-
-  async checkWebhook(
-    input: Pick<TriggerInput, "name" | "targetIds" | "allowedHosts"> & {
-      webhook: WebhookSettings;
-      handler: string;
-    },
-    current: Trigger | undefined,
-  ): Promise<Result<string[], TriggerError>> {
-    const checked = await this.#check(
-      null,
-      {
-        ...input,
-        kind: "webhook",
-        schedule: null,
-        message: null,
-        secretKeys: [],
-      },
-      new Date(),
-      false,
-      { targetsChanged: !sameAgents(input.targetIds, current) },
-    );
-    if (checked.isErr()) return err(checked.error);
-    if (input.name !== current?.name) {
-      const named = await this.getByName(input.name);
-      if (named.isOk()) return err({ type: "NAME_TAKEN" });
-    }
-    if (current === undefined && (await this.#webhooksFull()))
-      return err({ type: "TOO_MANY_WEBHOOKS" });
-    return ok(checked.value.hosts);
   }
 
   async pause(
@@ -926,15 +773,6 @@ export class TriggerService {
         )
         .returning({ id: triggerTable.id, name: triggerTable.name });
       if (deleted === undefined) return err({ type: "TRIGGER_NOT_FOUND" });
-      await tx
-        .update(webhookProposalTable)
-        .set({ status: "closed", updatedAt: new Date() })
-        .where(
-          and(
-            eq(webhookProposalTable.webhookId, id),
-            eq(webhookProposalTable.status, "pending"),
-          ),
-        );
       await removeTriggerGrants(tx, deleted, actor);
       await tx
         .delete(triggerSecretTable)
@@ -1198,7 +1036,17 @@ export class TriggerService {
   ): Promise<TriggerTestDto> {
     const event: HandlerEvent =
       trigger.kind === "webhook"
-        ? webhookEvent(now, options.request)
+        ? {
+            type: "webhook",
+            time: now.toISOString(),
+            request: options.request ?? {
+              id: "test",
+              method: "POST",
+              query: "",
+              headers: [["content-type", "application/json"]],
+              body: new TextEncoder().encode("{}"),
+            },
+          }
         : {
             type: "schedule",
             time: now.toISOString(),
@@ -1208,42 +1056,6 @@ export class TriggerService {
       handler: options.handler ?? trigger.handler,
       dryRun: true,
     });
-    return this.#testResult(computed);
-  }
-
-  async testWithoutSecrets(input: {
-    name: string;
-    targetIds: string[];
-    allowedHosts: string[];
-    handler: string;
-    webhookId?: string | undefined;
-  }): Promise<Result<TriggerTestDto, TriggerError>> {
-    const current =
-      input.webhookId === undefined
-        ? undefined
-        : (await this.get(input.webhookId)).unwrapOr(undefined);
-    const targets = await this.#activeAgents(
-      input.targetIds,
-      current?.targets.map((target) => target.id),
-    );
-    if (targets.isErr()) return err(targets.error);
-    const hosts = checkHosts(input.allowedHosts);
-    if (hosts.isErr()) return err(hosts.error);
-    const computed = await this.#execute(
-      {
-        name: input.name,
-        targets: targets.value,
-        state: null,
-        allowedHosts: hosts.value,
-      },
-      webhookEvent(new Date()),
-      input.handler,
-      { secrets: {}, signingSecret: undefined, leftOut: [] },
-    );
-    return ok(this.#testResult(computed));
-  }
-
-  #testResult(computed: Computed): TriggerTestDto {
     return {
       messages: computed.messages,
       response: redactResponse(computed.response, (text) => this.redact(text)),
@@ -1290,33 +1102,16 @@ export class TriggerService {
     }
     const resolved = await this.deps.secrets.resolveForTrigger(trigger.id);
     if (resolved === undefined) throw new RunRefused("TRIGGER_DELETED");
+    const { secrets, signingSecret, signingMissing, leftOut } = resolved;
     if (
-      resolved.signingMissing &&
+      signingMissing &&
       !options.dryRun &&
       trigger.kind === "webhook" &&
       trigger.ownerAgentId === null
     )
       throw new RunRefused("SIGNING_KEY_MISSING");
-    return this.#execute(trigger, event, options.handler, resolved);
-  }
-
-  async #execute(
-    trigger: Pick<Trigger, "name" | "targets" | "state" | "allowedHosts">,
-    event: HandlerEvent,
-    handler: string,
-    {
-      secrets,
-      signingSecret,
-      leftOut,
-    }: {
-      secrets: Record<string, string>;
-      signingSecret: string | undefined;
-      leftOut: string[];
-    },
-  ): Promise<Computed> {
-    const addresses = trigger.targets.map((agent) => agent.address);
     const outcome = await runHandler(
-      handler,
+      options.handler,
       event,
       {
         name: trigger.name,
@@ -1564,7 +1359,7 @@ export class TriggerService {
   }
 
   #dropArchived(
-    trigger: Pick<Trigger, "targets">,
+    trigger: Trigger,
     messages: TriggerMessage[],
     log: TriggerLogEntry[],
   ): TriggerMessage[] {
@@ -1706,8 +1501,8 @@ export class TriggerService {
               trigger.kind === "schedule"
                 ? "Read the run with get_trigger_run, try a fix with test_trigger and save it with update_trigger."
                 : trigger.ownerAgentId === null
-                  ? "Read the run with get_trigger_run and the code with get_webhook, and propose a fix with propose_webhook."
-                  : "Read the run with get_trigger_run. A person must take this webhook over before it can change."
+                  ? "Read the run with get_trigger_run, then ask a person to fix the handler."
+                  : "Read the run with get_trigger_run. This webhook cannot be edited, so ask a person to replace it with a new one."
             }${trigger.schedule?.type === "once" ? " A one-off trigger runs again when you resume it with update_trigger (paused: false)." : ""}`,
           ].join("\n");
     const content =
@@ -2114,18 +1909,8 @@ export class TriggerService {
     return ok({ nextRunAt, hosts: hosts.value, secretIds });
   }
 
-  async #webhooksFull(): Promise<boolean> {
-    const [row] = await this.deps.database
-      .select({ total: sql<number>`count(*)::int` })
-      .from(webhookTable)
-      .innerJoin(triggerTable, eq(triggerTable.id, webhookTable.triggerId))
-      .where(isNull(triggerTable.deletedAt));
-    return (row?.total ?? 0) >= WEBHOOKS_MAX;
-  }
-
   async #activeAgents(
     agentIds: string[],
-    currentIds: string[] = [],
   ): Promise<Result<AgentRow[], TriggerError>> {
     const ids = unique(agentIds);
     if (ids.length === 0) return err({ type: "AGENT_NOT_FOUND" });
@@ -2134,11 +1919,7 @@ export class TriggerService {
       .from(agentTable)
       .where(inArray(agentTable.id, ids));
     if (agents.length !== ids.length) return err({ type: "AGENT_NOT_FOUND" });
-    if (
-      agents.some(
-        (agent) => agent.archivedAt !== null && !currentIds.includes(agent.id),
-      )
-    )
+    if (agents.some((agent) => agent.archivedAt !== null))
       return err({ type: "AGENT_ARCHIVED" });
     return ok(agents);
   }
@@ -2458,20 +2239,20 @@ function agentWebhookDto(
       };
 }
 
-export function sharedHandlerKeys(trigger: Trigger): string[] {
+function sharedHandlerKeys(trigger: Trigger): string[] {
   const { webhook } = trigger;
   return trigger.secretKeys.filter(
     (key) => key !== webhook?.signingSecretKey || webhook.signingSecretDeleted,
   );
 }
 
-export function privateHandlerNames(trigger: Trigger): string[] {
+function privateHandlerNames(trigger: Trigger): string[] {
   return trigger.privateSecrets.flatMap((secret) =>
     secret.purpose === "handler" ? [secret.name] : [],
   );
 }
 
-export function handlerSecretNames(trigger: Trigger): string[] {
+function handlerSecretNames(trigger: Trigger): string[] {
   return [
     ...sharedHandlerKeys(trigger),
     ...privateHandlerNames(trigger),
@@ -2527,20 +2308,6 @@ function redactJson(value: unknown, redact: (text: string) => string): unknown {
   }
 }
 
-function webhookEvent(now: Date, request?: HandlerRequest): HandlerEvent {
-  return {
-    type: "webhook",
-    time: now.toISOString(),
-    request: request ?? {
-      id: "test",
-      method: "POST",
-      query: "",
-      headers: [["content-type", "application/json"]],
-      body: new TextEncoder().encode("{}"),
-    },
-  };
-}
-
 function blankToNull(text: string | null): string | null {
   return text === null || text.trim() === "" ? null : text;
 }
@@ -2577,15 +2344,6 @@ function saveProblem(
     default:
       return undefined;
   }
-}
-
-export function sameAgents(
-  agentIds: string[],
-  trigger: Pick<Trigger, "targets"> | undefined,
-): boolean {
-  const current = new Set(trigger?.targets.map((agent) => agent.id));
-  const next = new Set(agentIds);
-  return next.size === current.size && [...next].every((id) => current.has(id));
 }
 
 function uniqueViolation(error: unknown): string | undefined {

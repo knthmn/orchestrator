@@ -14,15 +14,9 @@ const fake = vi.hoisted(() => ({
     agents: { list: vi.fn() },
     secrets: { list: vi.fn() },
     scopes: { list: vi.fn() },
-    webhookProposals: {
-      activate: vi.fn(),
-      approve: vi.fn(),
-      reject: vi.fn(),
-      takeOver: vi.fn(),
-      test: vi.fn(),
-    },
     triggers: {
       get: vi.fn(),
+      list: vi.fn(),
       history: vi.fn(),
       pause: vi.fn(),
       resume: vi.fn(),
@@ -57,6 +51,7 @@ vi.mock("@tanstack/react-router", () => ({
 }));
 
 const { TriggerDetails } = await import("./TriggerDetails");
+const { orpc } = await import("@/lib/orpc");
 
 const trigger = (overrides: Partial<TriggerDto>): TriggerDto => ({
   id: "00000000-0000-4000-8000-000000000010",
@@ -137,13 +132,14 @@ function renderPage(value: TriggerDto, issuedKey?: string, staleTime = 0) {
       mutations: { retry: false },
     },
   });
-  return render(
+  const view = render(
     <QueryClientProvider client={queryClient}>
       <ComponentTestingProvider>
         <TriggerDetails trigger={value} issuedKey={issuedKey} />
       </ComponentTestingProvider>
     </QueryClientProvider>,
   );
+  return { ...view, queryClient };
 }
 
 describe("Trigger page", () => {
@@ -188,10 +184,63 @@ describe("Trigger page", () => {
     },
   );
 
+  it("forgets a deleted webhook and refreshes the lists after leaving its page", async () => {
+    const user = userEvent.setup();
+    const value = trigger(webhook({}));
+    let leave = () => {};
+    fake.navigate.mockReturnValue(
+      new Promise<void>((resolve) => {
+        leave = resolve;
+      }),
+    );
+    fake.client.triggers.delete.mockResolvedValue({});
+    const { queryClient } = renderPage(value);
+    const detail = orpc.triggers.get.queryKey({
+      input: { triggerId: value.id },
+    });
+    const list = orpc.triggers.list.queryKey();
+    queryClient.setQueryData(detail, value);
+    queryClient.setQueryData(list, { triggers: [value] });
+
+    await user.click(screen.getByRole("button", { name: /actions/i }));
+    await user.click(
+      await screen.findByRole("menuitem", { name: "Delete webhook" }),
+    );
+    await user.click(
+      await screen.findByRole("button", { name: "Delete webhook" }),
+    );
+    await waitFor(() => {
+      expect(fake.navigate).toHaveBeenCalled();
+    });
+    expect(queryClient.getQueryData(detail)).toBeDefined();
+    expect(queryClient.getQueryState(list)?.isInvalidated).toBe(false);
+
+    leave();
+    await waitFor(() => {
+      expect(queryClient.getQueryState(list)?.isInvalidated).toBe(true);
+    });
+    expect(queryClient.getQueryData(detail)).toBeUndefined();
+  });
+
   it("offers no edit for a trigger that an agent owns", () => {
     renderPage(trigger({ owner: { agentId: "a", name: "Dev" } as never }));
     expect(screen.queryByRole("link", { name: "Edit" })).toBeNull();
     expect(screen.getAllByText("Belongs to")[0]).toBeVisible();
+  });
+
+  it("says that nobody can edit a webhook that an agent owns", async () => {
+    renderPage(
+      trigger({
+        ...webhook({}),
+        owner: { agentId: "a", name: "Dev" } as never,
+      }),
+    );
+    expect(screen.queryByRole("link", { name: "Edit" })).toBeNull();
+    await userEvent.click(
+      screen.getByRole("button", { name: "About Belongs to" }),
+    );
+    expect(await screen.findByText(/Nobody can edit it/)).toBeVisible();
+    expect(screen.queryByText(/Only this agent can edit/)).toBeNull();
   });
 
   it("shows a generated key once, with the address", () => {
