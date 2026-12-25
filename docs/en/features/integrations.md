@@ -29,15 +29,15 @@ Settings > Integrations (`/settings/integrations`) has two tabs. **Connections**
 
 The **Events** tab of a connection lists the events it received, newest first, with the sender, the object, the outcome and the details. Search by sender or object, and filter by **Outcome**. Open an event for the response to the service and the log.
 
-| Outcome      | Meaning                                                                                                                                                                                          |
-| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Delivered    | At least one agent got the message. The details link to the agent.                                                                                                                               |
-| Skipped      | A valid event woke nobody: an unknown sender, no event agent, no owner of the object, an archived or missing agent, no connection for the installation, or an object that can no longer be read. |
-| Rejected     | The request failed verification: an invalid or old signature, no signing secret, or an unreadable body. The sender and object are not recorded, since the content is not trusted.                |
-| Failed       | The server or a call to the service broke. The details show the error.                                                                                                                           |
-| Pending      | The event is stored but not finished, or the agent has not accepted it yet. The server tries again.                                                                                              |
-| Ignored      | There was nothing to route: an action by the connected account, a repeated delivery, an event type that wakes no agents, another workspace, or a setup request.                                  |
-| Not recorded | The event woke nobody and no reason was captured.                                                                                                                                                |
+| Outcome      | Meaning                                                                                                                                                                                                  |
+| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Delivered    | At least one agent got the message. The details link to the agent.                                                                                                                                       |
+| Skipped      | A valid event woke nobody: an unknown sender, no event agent, no owner of the object, an archived or missing agent, no connection for the installation, or an object that can no longer be read.         |
+| Rejected     | The request failed verification: an invalid or old signature, no signing secret, or an unreadable body. The sender and object are not recorded, since the content is not trusted.                        |
+| Failed       | The server or a call to the service broke. The details show the error.                                                                                                                                   |
+| Pending      | The event is stored but not finished, or the agent has not accepted it yet. The server tries again.                                                                                                      |
+| Ignored      | There was nothing to route: an action by the connected account, a repeated delivery, an event type that wakes no agents, a CI status update that is only tracked, another workspace, or a setup request. |
+| Not recorded | The event woke nobody and no reason was captured.                                                                                                                                                        |
 
 - Ignored events are hidden until you select **Ignored** under **Outcome**. Events with no recorded reason are always listed.
 - An unknown sender shows the result of the [email lookup](#routing): the service shows no email, the email matches nobody who can sign in, or the lookup failed.

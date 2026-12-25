@@ -1233,6 +1233,7 @@ describe("githubKind", () => {
       expect(result.ci).toEqual([{ objectRef: "acme/widgets#6", sha }]);
       expect(result.routingKey).toBe("42");
       expect(result.calls).toEqual([]);
+      expect(result.recorded.reason).toBe("ci status");
     });
 
     it("caps the signals of one workflow run", async () => {
@@ -1267,7 +1268,9 @@ describe("githubKind", () => {
       expect((await handle(pr("reopened"))).ci).toEqual([
         { objectRef: "acme/widgets#6", sha },
       ]);
-      expect((await handle(pr("edited"))).ci).toEqual([]);
+      const edited = await handle(pr("edited"));
+      expect(edited.ci).toEqual([]);
+      expect(edited.recorded.reason).toBe("unsupported");
       const inProgress = await handle(
         request("workflow_run", {
           action: "in_progress",

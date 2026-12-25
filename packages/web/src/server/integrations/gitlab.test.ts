@@ -392,6 +392,7 @@ describe("gitlabKind", () => {
       );
       expect(outcome.events).toEqual([]);
       expect(outcome.ci).toEqual([{ objectRef: "42!4" }]);
+      expect(outcome.recorded.reason).toBe("ci status");
     });
 
     it("signals the merge request of a child pipeline by its ref", async () => {

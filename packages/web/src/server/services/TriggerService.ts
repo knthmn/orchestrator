@@ -1252,6 +1252,7 @@ export class TriggerService {
       );
       target = found.type === "found" ? found.integration : undefined;
       if (found.type !== "found") {
+        delete inbound.reason;
         log.push({
           type: "no integration",
           routingKey: this.redact(routingKey),

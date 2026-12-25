@@ -28,6 +28,7 @@ export const IGNORED_REASONS = [
   "own action",
   "repeated",
   "unsupported",
+  "ci status",
   "other workspace",
   "setup",
 ] as const;

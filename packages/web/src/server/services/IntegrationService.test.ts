@@ -2238,6 +2238,19 @@ describe("IntegrationService", () => {
     expect(await statuses(dev.id)).toEqual([first, second]);
     expect(last?.text).toContain(`CI passed for acme/widgets#6 at ${second}`);
     expect(await statuses(lead.id)).toEqual([]);
+    const ignored = (
+      await cradle.integrationEvents.list({
+        integrationId: integration.id,
+        page: 1,
+        search: "",
+        outcomes: ["ignored"],
+        sort: "time",
+        direction: "asc",
+      })
+    )._unsafeUnwrap().events;
+    expect(ignored.map((row) => row.reason)).toEqual(
+      Array.from({ length: 4 }, () => "ci status"),
+    );
   });
 
   async function githubApp(
@@ -2479,6 +2492,42 @@ describe("IntegrationService", () => {
     const logs = JSON.stringify(await cradle.triggers.runs(triggerId, 10));
     expect(logs).not.toContain("_minted");
     expect(logs).not.toContain("PRIVATE KEY");
+  });
+
+  it("shows a CI update without a matching connection as skipped", async () => {
+    const cradle = newProcess([githubKind]);
+    const { rootIntegration } = await githubApp(cradle);
+    const dto = (await cradle.integrations.list("https://app.test")).find(
+      (item) => item.id === rootIntegration.id,
+    );
+    const sha = "a".repeat(40);
+    const body = new TextEncoder().encode(
+      JSON.stringify({
+        action: "synchronize",
+        installation: { id: 999 },
+        repository: { full_name: "Acme/Widgets" },
+        sender: ann,
+        pull_request: { number: 6, title: "Fix", head: { sha } },
+      }),
+    );
+    const mac = createHmac("sha256", "hook-secret").update(body).digest("hex");
+    await cradle.webhooks.receive({
+      token: dto?.handlers[0]?.webhookUrl?.split("/").at(-1) ?? "",
+      method: "POST",
+      query: "",
+      headers: [
+        ["content-type", "application/json"],
+        ["x-github-event", "pull_request"],
+        ["x-hub-signature-256", `sha256=${mac}`],
+      ],
+      contentLength: body.byteLength,
+      body: new Response(body).body,
+    });
+    expect(
+      (
+        await cradle.integrationEvents.latest(rootIntegration.id)
+      )._unsafeUnwrap(),
+    ).toMatchObject({ outcome: "skipped", reason: "no connection" });
   });
 
   it("stops redacting a minted token once it has expired", async () => {

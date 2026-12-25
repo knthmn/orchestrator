@@ -294,7 +294,7 @@ async function handle(event, integration) {
   const signals = ciSignals(name, body);
   const ci = signals.length === 0 ? {} : { ...routing, ci: signals };
   if (described === undefined || externalUser === undefined) {
-    integration.record({ reason: "unsupported" });
+    integration.record({ reason: signals.length === 0 ? "unsupported" : "ci status" });
     return { events: [], ...ci, response: ok };
   }
   const account = await ownAccount(integration);

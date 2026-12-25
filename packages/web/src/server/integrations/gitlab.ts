@@ -299,7 +299,7 @@ async function handle(event, integration) {
   const ci = await ciSignals(body, integration);
   const described = describe(body);
   if (described === undefined || !body.user) {
-    integration.record({ reason: "unsupported" });
+    integration.record({ reason: ci.length === 0 ? "unsupported" : "ci status" });
     return { events: [], ci, state: remember({}), response: ok };
   }
   const account = await ownAccount(integration, await fingerprint(integration.credential));
