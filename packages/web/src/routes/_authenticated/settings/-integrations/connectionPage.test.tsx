@@ -521,12 +521,15 @@ describe("connection page", () => {
           objectLabel: null,
           outcome: "not recorded",
         },
+        { ...base, id: "event-5", outcome: "ignored", reason: "ci status" },
       ]),
     );
     await showPage({}, "events");
     const table = await screen.findByRole("table", { name: "Events" });
-    const [, first, second, third, fourth] = within(table).getAllByRole("row");
-    if (!first || !second || !third || !fourth) throw new Error("Missing row");
+    const [, first, second, third, fourth, fifth] =
+      within(table).getAllByRole("row");
+    if (!first || !second || !third || !fourth || !fifth)
+      throw new Error("Missing row");
     expect(
       within(first).getAllByRole("link", { name: /Manager/ })[0],
     ).toHaveAttribute("href", "/agents/agent-1");
@@ -537,6 +540,8 @@ describe("connection page", () => {
     expect(second).toHaveTextContent("Not linked");
     expect(third).toHaveTextContent("Unknown sender. Fake shows no email.");
     expect(fourth).toHaveTextContent("No reason recorded.");
+    expect(fifth).toHaveTextContent("CI status update.");
+    expect(fifth).not.toHaveTextContent("owner");
     expect(screen.getByText(/Ignored events are hidden/)).toBeVisible();
   });
 

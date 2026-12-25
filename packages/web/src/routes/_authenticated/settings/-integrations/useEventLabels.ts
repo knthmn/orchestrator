@@ -27,7 +27,7 @@ export function useEventLabels() {
     "own action": t`Action by the connected account.`,
     repeated: t`Repeated delivery.`,
     unsupported: t`This event wakes no agents.`,
-    "ci status": t`CI status update, tracked for the owner of the object.`,
+    "ci status": t`CI status update.`,
     "other workspace": t`Event from another workspace.`,
     setup: t`Setup request.`,
     unreadable: t`The object can no longer be read.`,

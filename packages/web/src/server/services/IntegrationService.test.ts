@@ -2530,6 +2530,77 @@ describe("IntegrationService", () => {
     ).toMatchObject({ outcome: "skipped", reason: "no connection" });
   });
 
+  it("ignores a CI update for a pull request nobody owns", async () => {
+    const cradle = newProcess([githubKind]);
+    const { rootIntegration, lastLog } = await githubApp(cradle);
+    const dto = (await cradle.integrations.list("https://app.test")).find(
+      (item) => item.id === rootIntegration.id,
+    );
+    const sha = "a".repeat(40);
+    const body = new TextEncoder().encode(
+      JSON.stringify({
+        action: "synchronize",
+        installation: { id: 111 },
+        repository: { full_name: "Acme/Widgets" },
+        sender: ann,
+        pull_request: { number: 6, title: "Fix", head: { sha } },
+      }),
+    );
+    const mac = createHmac("sha256", "hook-secret").update(body).digest("hex");
+    await cradle.webhooks.receive({
+      token: dto?.handlers[0]?.webhookUrl?.split("/").at(-1) ?? "",
+      method: "POST",
+      query: "",
+      headers: [
+        ["content-type", "application/json"],
+        ["x-github-event", "pull_request"],
+        ["x-hub-signature-256", `sha256=${mac}`],
+      ],
+      contentLength: body.byteLength,
+      body: new Response(body).body,
+    });
+    const [event] = (
+      await cradle.integrationEvents.list({
+        integrationId: rootIntegration.id,
+        page: 1,
+        search: "",
+        outcomes: ["ignored"],
+        sort: "time",
+        direction: "desc",
+      })
+    )._unsafeUnwrap().events;
+    const [watch] = await cradle.database.select().from(ciWatchTable);
+    expect({
+      reason: event?.reason,
+      ci: (await lastLog()).filter((entry) => entry.type === "ci"),
+      watched: watch !== undefined,
+    }).toEqual({
+      reason: "ci status",
+      ci: [{ type: "ci", outcome: "tracked", objectRefs: [] }],
+      watched: false,
+    });
+  });
+
+  it("rejects events of a connection without a signing secret", async () => {
+    const cradle = newProcess([githubKind]);
+    const { rootIntegration, triggerId, send } = await githubApp(cradle);
+    (
+      await cradle.integrations.resetSigningSecret(rootIntegration.id)
+    )._unsafeUnwrap();
+    const trigger = (await cradle.triggers.get(triggerId))._unsafeUnwrap();
+    const result = await send(111, ann);
+    expect({
+      result: result.isOk() ? result.value?.status : result.error.type,
+      event: (
+        await cradle.integrationEvents.latest(rootIntegration.id)
+      )._unsafeUnwrap(),
+    }).toMatchObject({
+      result: 401,
+      event: { outcome: "rejected", reason: "no signing secret" },
+    });
+    expect(trigger.webhook?.signingState).not.toBe("missing");
+  });
+
   it("stops redacting a minted token once it has expired", async () => {
     const cradle = newProcess([githubKind]);
     const { dev, teamIntegration } = await githubApp(cradle);
