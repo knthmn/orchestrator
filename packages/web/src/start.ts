@@ -109,6 +109,7 @@ let shutdownHookAdded = false;
 let secretsChecked: Promise<void> | undefined;
 let skillsStarted: Promise<void> | undefined;
 let docsStarted: Promise<void> | undefined;
+let accountsRead: Promise<void> | undefined;
 
 const containerInjectionMiddleware = createMiddleware().server(
   async ({ next }) => {
@@ -159,6 +160,14 @@ const containerInjectionMiddleware = createMiddleware().server(
         throw error;
       });
     await secretsChecked;
+    accountsRead ??= container.cradle.integrations
+      .readMissingAccounts()
+      .catch((error: unknown) => {
+        container.cradle.logger.error(
+          error,
+          "The accounts of the connections could not be read",
+        );
+      });
     skillsStarted ??= container.cradle.skills
       .start()
       .catch((error: unknown) => {

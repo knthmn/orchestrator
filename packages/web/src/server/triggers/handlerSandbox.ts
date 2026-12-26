@@ -417,6 +417,22 @@ export function callCiRefresh<T>(
   );
 }
 
+export function callAccount(
+  source: string,
+  context: Omit<ToolContext, "sender">,
+  options: HandlerOptions,
+): Promise<CallOutcome<{ result: unknown; owned: string[] }>> {
+  return callGuest(
+    source,
+    "account",
+    "account(input, ctx)",
+    "__toolCall",
+    (vm) => [vm.null, vm.hostToHandle({ ...context, sender: { name: "" } })],
+    options,
+    parseToolResult,
+  );
+}
+
 function parseToolResult(value: unknown): {
   result: unknown;
   owned: string[];

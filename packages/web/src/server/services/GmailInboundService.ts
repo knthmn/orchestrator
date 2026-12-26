@@ -252,7 +252,11 @@ export class GmailInboundService {
       .onConflictDoNothing()
       .returning();
     if (inserted !== undefined)
-      await this.deps.integrations.setAllowUnknownSenders(integrationId, true);
+      await this.deps.integrations.setAllowUnknownSenders(
+        integrationId,
+        true,
+        userId,
+      );
     await this.rewatch(integrationId);
     return ok(undefined);
   }

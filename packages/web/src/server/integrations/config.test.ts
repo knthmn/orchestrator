@@ -6,6 +6,7 @@ import {
   connectionHosts,
   parseConfigInput,
   parseResolvedConfig,
+  selfHostedHost,
   settingHost,
   storedConfig,
 } from "./config";
@@ -56,6 +57,19 @@ const hosted = {
 const row = { values: { a: "1", b: "2" }, labels: { a: "One", b: "Two" } };
 
 describe("integration config", () => {
+  it("names the host of a self-hosted service but not of its cloud", () => {
+    const cloud = {
+      ...hosted,
+      hostSetting: { ...hosted.hostSetting, cloudHost: "api.fake.example" },
+    };
+    const at = (url: string) => ({ service: [{ url }] });
+    expect(selfHostedHost(cloud, at("https://fake.example.com"))).toBe(
+      "fake.example.com",
+    );
+    expect(selfHostedHost(cloud, at("https://api.fake.example"))).toBeNull();
+    expect(selfHostedHost(cloud, {})).toBeNull();
+    expect(selfHostedHost(kind, {})).toBeNull();
+  });
   it("parses entries and names the field, row and column of a missing cell", () => {
     expect(
       parseConfigInput(kind, { rules: [{ a: "1", b: "2" }] })._unsafeUnwrap(),

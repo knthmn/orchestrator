@@ -362,6 +362,13 @@ export const planeKind: IntegrationKind = {
       "Secret key of the Plane workspace webhook, shown when the webhook is created in Workspace settings > Webhooks. Enable work item and work item comment events.",
   },
   allowedHosts: [],
+  accountSource: String.raw`${API}
+async function account(_input, ctx) {
+  const me = await request(ctx.credential, workspace(ctx).url, "GET", "v1/users/me/");
+  if (!me.ok) throw failure(me);
+  return me.data?.display_name || me.data?.email;
+}
+`,
   emailSource: String.raw`${API}
 async function lookup(user, ctx) {
   const members = await api(ctx, "GET", "members/");
@@ -372,7 +379,11 @@ async function lookup(user, ctx) {
   return typeof email === "string" && email !== "" ? email : null;
 }
 `,
-  hostSetting: { field: "workspace", column: "url" },
+  hostSetting: {
+    field: "workspace",
+    column: "url",
+    cloudHost: "api.plane.so",
+  },
   config: {
     fields: [
       {

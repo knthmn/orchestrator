@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import {
   githubAppMinted,
   mintGithubCommandToken,
+  readGithubAppAccount,
   validateGithubAppCredential,
 } from "@/server/integrations/githubApp";
 
@@ -116,6 +117,27 @@ describe("githubAppMinted", () => {
     response.repositories.push({ full_name: "example/other" });
     expect((await mint()).isErr()).toBe(true);
     expect(calls.filter((c) => c.method === "POST")).toHaveLength(3);
+  });
+
+  it("reads the account the app is installed on, not its bot", async () => {
+    const account = async (body: unknown) =>
+      readGithubAppAccount(
+        credential(),
+        fakeGitHub({
+          "GET /app/installations/456": () => Response.json({ account: body }),
+        }).fetch,
+      );
+    expect((await account({ login: "example-shop" }))._unsafeUnwrap()).toBe(
+      "example-shop",
+    );
+    expect(
+      (await account({ name: "Example Inc", slug: "ex" }))._unsafeUnwrap(),
+    ).toBe("Example Inc");
+    for (const name of [null, "Example Shop Inc"])
+      expect(
+        (await account({ login: "example-shop", name }))._unsafeUnwrap(),
+      ).toBe("example-shop");
+    expect((await account(null)).isErr()).toBe(true);
   });
 
   it("mints an installation token and reads the bot account", async () => {

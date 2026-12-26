@@ -37,7 +37,7 @@ export function IntegrationConfigHistory({
   const headingId = useId();
   return (
     <Collapsible className="space-y-1">
-      <h4 id={headingId} className="text-sm font-medium">
+      <h3 id={headingId} className="text-sm font-medium">
         <CollapsibleTrigger className="group flex min-h-6 cursor-pointer items-center gap-1 rounded-sm focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none pointer-coarse:min-h-11">
           <ChevronRightIcon
             className="size-4 group-aria-expanded:rotate-90"
@@ -45,7 +45,7 @@ export function IntegrationConfigHistory({
           />
           <Trans>Settings changes</Trans>
         </CollapsibleTrigger>
-      </h4>
+      </h3>
       <CollapsibleContent>
         <ConfigHistoryQuery
           integrationId={integrationId}

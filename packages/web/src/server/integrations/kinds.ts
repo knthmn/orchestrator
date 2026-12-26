@@ -57,7 +57,9 @@ export type IntegrationKind = {
   credential: { description: string; minted?: string | undefined };
   signingSecret?: { description: string } | undefined;
   allowedHosts: string[];
-  hostSetting?: { field: string; column: string } | undefined;
+  hostSetting?:
+    | { field: string; column: string; cloudHost?: string }
+    | undefined;
   handlers: InboundHandlerSpec[];
   tools: OutboundToolSpec[];
   commandSource?: string | undefined;
@@ -65,6 +67,7 @@ export type IntegrationKind = {
   ci?: { source: string; objectRef?: RegExp } | undefined;
   objectRef?: { pattern: RegExp; example: string };
   emailSource?: string | undefined;
+  accountSource?: string | undefined;
 };
 
 const NAME = /^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$/;

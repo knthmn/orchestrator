@@ -12,6 +12,7 @@ import type { AgentDto, AgentMachineDto } from "@/definitions/agent.defn";
 import type { SubagentUsageDto } from "@/definitions/subagent.defn";
 import { orpc } from "@/lib/orpc";
 
+import { AgentConnections } from "./AgentConnections";
 import { GIB } from "./agentRows";
 import { type MachineMetric, MachineSpark } from "./MachineSpark";
 
@@ -126,6 +127,7 @@ export function AgentDetails({
         <SubagentUsageSummary usage={usage} />
         {usageStatus}
       </Section>
+      <AgentConnections agent={agent} />
       <dl className="divide-y border-t">
         <Row label={t`Kind`}>{kindLabel}</Row>
         <Row label={t`Tags`}>

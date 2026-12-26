@@ -4,6 +4,7 @@ import { Link } from "@tanstack/react-router";
 
 import { orpc } from "@/lib/orpc";
 
+import { oauthAppAttention } from "../-oauth/oauthAppAttention";
 import { connectionAttention } from "./connectionAttention";
 
 export function IntegrationTabs() {
@@ -24,7 +25,9 @@ export function IntegrationTabs() {
       to: "/settings/integrations/oauth-apps",
       label: t`OAuth apps`,
       count: apps.data?.apps.length,
-      attention: false,
+      attention:
+        apps.data?.apps.some((app) => oauthAppAttention(app).length > 0) ??
+        false,
     },
   ] as const;
   return (

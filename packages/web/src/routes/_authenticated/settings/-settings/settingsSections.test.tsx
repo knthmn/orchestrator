@@ -32,7 +32,9 @@ beforeEach(() => {
     .mockReset()
     .mockResolvedValue({ secrets: [{ valueSetAt: null }] });
   fake.client.integrations.list.mockReset().mockResolvedValue({
-    integrations: [{ account: null, credential: { valueSet: false } }],
+    integrations: [
+      { account: null, credential: { valueSet: false }, handlers: [] },
+    ],
   });
 });
 
@@ -107,7 +109,9 @@ it("warns for an unavailable default pool and keeps normal sections quiet", asyn
     secrets: [{ valueSetAt: new Date() }],
   });
   fake.client.integrations.list.mockResolvedValue({
-    integrations: [{ account: null, credential: { valueSet: true } }],
+    integrations: [
+      { account: null, credential: { valueSet: true }, handlers: [] },
+    ],
   });
   show();
   expect(await screen.findByText("Default pool unavailable")).toBeVisible();

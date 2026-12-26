@@ -10,7 +10,7 @@ An account connection lets agents act as one account at an OAuth 2.0 provider. I
 
 ## OAuth apps
 
-Settings > Integrations > OAuth apps (`/settings/integrations/oauth-apps`) holds the apps registered at providers. Any signed-in person can add, edit or delete one. **New OAuth app** offers **Google** (see [Google](#google)), **GitHub** and **GitLab** (see [Sign-in apps](#sign-in-apps)) and **Custom OAuth provider**. The kind is fixed when the app is created.
+Settings > Integrations > OAuth apps (`/settings/integrations/oauth-apps`) holds the apps registered at providers. Any signed-in person can add, edit or delete one. **New OAuth app** offers **Google** (see [Google](#google)), **GitHub** and **GitLab** (see [Sign-in apps](#sign-in-apps)) and **Custom OAuth provider**. The kind is fixed when the app is created. The list shows what uses each app, and a **Problem** when the provider rejected its credentials or Gmail pushes are rejected.
 
 For a custom provider:
 
@@ -78,7 +78,7 @@ The account ID is GitHub's numeric user ID from `/user`, or GitLab's `sub` claim
 
 ## The connection page
 
-The detail page of an account connection shows the auth mode, the OAuth app, the account, the owner, the event agent, when it was linked, the last refresh and the granted scopes.
+The page of an account connection shows the account, owner and event agent under **Overview**. **Configuration** shows the OAuth app, when it was linked, the last refresh, inbound mail and the granted scopes.
 
 For a Google connection, **Google permissions** replaces the granted scopes with two tabs, each with search and a state filter:
 
@@ -178,12 +178,12 @@ The server accepts a push only with a Google-signed token for that audience and 
 
 ### Turn it on
 
-On the connection page, **Inbound mail** shows the state. Only the account's owner can change it.
+Under **Configuration** on the connection page, **Inbound mail** shows the state. Only the account's owner can change it.
 
-- **Turn on** needs Gmail push on the app and the **View your email messages and settings** permission (`gmail.readonly`, or `gmail.modify`). It also turns on **Allow unknown senders** for the connection, since most mail comes from people not in Settings > People.
+- **Turn on** needs Gmail push on the app and the **View your email messages and settings** permission (`gmail.readonly`, or `gmail.modify`). It also turns on **Wake the event agent for unknown senders** for the connection, since most mail comes from people not in Settings > People.
 - The server watches the inbox and renews the watch well before Google's 7-day expiry. Every hour it also checks for mail a missed notification left behind. **Turn off** and **Unlink** stop it.
 - **Last notification** shows when Gmail last notified about this account. Without one for 3 days, the section warns.
-- When Gmail refuses the watch, for example because the topic is missing or Gmail cannot publish to it, the section shows **Inbound stopped** with the reason, and Settings > Integrations shows **Inbound mail stopped**. **Retry** watches again. While the previous watch has not expired, new mail still wakes agents.
+- When Gmail refuses the watch, for example because the topic is missing or Gmail cannot publish to it, the section shows **Inbound stopped** with the reason, and the connection list and Overview show **Inbound mail stopped**. **Retry** watches again. While the previous watch has not expired, new mail still wakes agents.
 - While the connection needs reconnecting, inbound mail is paused. After reconnecting, mail received meanwhile does not wake agents; the section shows **Mail skipped** with the period. Agents can still find it with `gmail_search`. The same happens when Gmail's history has expired.
 
 ### Events

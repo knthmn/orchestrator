@@ -37,6 +37,7 @@ export const integrationTable = snakeCase.table(
       enum: ["token", "github_app", "oauth_account"],
     }).notNull(),
     credentialCiphertext: text(),
+    connectedAccount: text(),
     signingCiphertext: text(),
     signingSecretIgnoredAt: timestamp(),
     signingSecretRecordedAt: timestamp(),

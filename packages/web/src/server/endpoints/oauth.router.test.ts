@@ -141,7 +141,7 @@ describe("oauth router", () => {
     return { appId, integrationId: completed.integrationId, root };
   }
 
-  it("lets only the owner rename, grant, set the event agent or unlink, and unlink revokes at the provider", async () => {
+  it("lets only the owner rename, grant, change routing or unlink, and unlink revokes at the provider", async () => {
     const { cradle } = getContainer();
     const { integrationId, root } = await linked();
     await expect(
@@ -199,6 +199,20 @@ describe("oauth router", () => {
       .from(integrationTable)
       .where(eq(integrationTable.id, integrationId));
     expect(row).toMatchObject({ name: "Renamed", eventAgentId: helper.id });
+    const allow = { integrationId, allow: true };
+    await expect(
+      call(integrationsRouter.setAllowUnknownSenders, allow, context(other)),
+    ).rejects.toMatchObject({ code: "NOT_ACCOUNT_OWNER" });
+    const allowed = async () =>
+      (await cradle.integrations.get(integrationId))._unsafeUnwrap()
+        .allowUnknownSenders;
+    expect(await allowed()).toBe(false);
+    await call(
+      integrationsRouter.setAllowUnknownSenders,
+      allow,
+      context(owner),
+    );
+    expect(await allowed()).toBe(true);
     const [granted] = await grants();
     await expect(
       call(

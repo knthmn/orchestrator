@@ -442,6 +442,12 @@ export const notionKind: IntegrationKind = {
   },
   allowedHosts: ["api.notion.com"],
   cli: ntnCli,
+  accountSource: String.raw`${HELPERS}
+async function account(_input, ctx) {
+  const me = await api(ctx.credential, "GET", "/users/me");
+  return me?.bot?.workspace_name || me?.name;
+}
+`,
   emailSource: String.raw`${HELPERS}
 async function lookup(user, ctx) {
   const data = await api(ctx.credential, "GET", "/users/" + notionId(user.id, "user"));

@@ -83,7 +83,11 @@ export function InboundMail({
       </Trans>
     );
   const appLink = (
-    <Link to="/settings/integrations/oauth-apps" className={linkClass()}>
+    <Link
+      to="/settings/integrations/oauth-apps"
+      search={{ app: account.appId }}
+      className={linkClass()}
+    >
       {appName}
     </Link>
   );

@@ -15,12 +15,9 @@ import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { RelativeTime } from "@/components/ui/relative-time";
 import type { IntegrationDto } from "@/definitions/integration.defn";
 import type { OAuthAccountDto } from "@/definitions/oauth.defn";
-import type { ScopeDto } from "@/definitions/scope.defn";
 import { authClient } from "@/lib/authClient";
 import { orpc } from "@/lib/orpc";
 
-import { ConnectionIdFact } from "./ConnectionIdFact";
-import { EventAgentFact } from "./EventAgent";
 import { GoogleAccess } from "./GooglePermissions";
 
 type Action = "rename" | "unlink";
@@ -62,13 +59,6 @@ export function AccountConnectionHeader({
     <>
       <PageHeader
         title={integration.name}
-        status={
-          account.reconnectRequiredAt === null ? undefined : (
-            <StateIndicator state="attention">
-              <Trans>Reconnect required</Trans>
-            </StateIndicator>
-          )
-        }
         actions={
           owner && account.reconnectRequiredAt !== null ? (
             <Button isPending={reconnect.isPending} onClick={start}>
@@ -108,15 +98,6 @@ export function AccountConnectionHeader({
           <Trans>Sign-in could not start. Try again.</Trans>
         </p>
       ) : null}
-      {account.reconnectRequiredAt === null ? null : (
-        <p className="max-w-prose text-sm text-muted-foreground">
-          <Trans>
-            The provider rejected this connection{" "}
-            <RelativeTime date={account.reconnectRequiredAt} />. Agent commands
-            with this account fail until {ownerName} reconnects it.
-          </Trans>
-        </p>
-      )}
       {owner || session.isPending ? null : (
         <p className="text-sm text-muted-foreground">
           {t`Only ${ownerName} can change this account.`}
@@ -137,14 +118,12 @@ export function AccountConnectionHeader({
   );
 }
 
-export function AccountConnectionFacts({
+export function AccountConfiguration({
   integration,
   account,
-  scopes,
 }: {
   integration: IntegrationDto;
   account: OAuthAccountDto;
-  scopes: ScopeDto[];
 }) {
   const reconnect = useStartLink(integration.id);
   const session = authClient.useSession();
@@ -169,63 +148,41 @@ export function AccountConnectionFacts({
   ) : null;
   return (
     <>
-      <Facts>
-        <Fact label={<Trans>Auth mode</Trans>}>
-          {account.provider === "google" ? (
-            <Trans>Google account</Trans>
-          ) : (
-            <Trans>OAuth account</Trans>
-          )}
-        </Fact>
-        <Fact
-          label={
-            account.provider === "google" ? (
-              <Trans>Google app</Trans>
-            ) : (
-              <Trans>OAuth app</Trans>
-            )
-          }
-        >
-          <Link
-            to="/settings/integrations/oauth-apps"
-            className="underline underline-offset-2"
+      <Section title={<Trans>Sign-in</Trans>}>
+        <Facts>
+          <Fact
+            label={
+              account.provider === "google" ? (
+                <Trans>Google app</Trans>
+              ) : (
+                <Trans>OAuth app</Trans>
+              )
+            }
           >
-            {account.appName}
-          </Link>
-        </Fact>
-        <Fact label={<Trans>Account</Trans>}>
-          {account.verified ? (
-            account.accountLabel
-          ) : (
-            <StateIndicator state="quiet">
-              <Trans>Account not verified</Trans>
-            </StateIndicator>
-          )}
-        </Fact>
-        <Fact label={<Trans>Owner</Trans>}>{account.owner.name}</Fact>
-        <ConnectionIdFact id={integration.id} />
-        <Fact label={<Trans>Event agent</Trans>}>
-          <EventAgentFact
-            integration={integration}
-            scopes={scopes}
-            editable={isOwner}
-          />
-        </Fact>
-        <Fact label={<Trans>Linked</Trans>}>
-          <RelativeTime date={account.linkedAt} />
-        </Fact>
-        <Fact label={<Trans>Last refresh</Trans>}>
-          {account.reconnectRequiredAt !== null ? (
-            <StateIndicator state="failed">
-              <Trans>Rejected</Trans>
-            </StateIndicator>
-          ) : account.refreshedAt === null ? (
-            <Trans>Never</Trans>
-          ) : (
-            <RelativeTime date={account.refreshedAt} />
-          )}
-        </Fact>
-      </Facts>
+            <Link
+              to="/settings/integrations/oauth-apps"
+              search={{ app: account.appId }}
+              className="underline underline-offset-2"
+            >
+              {account.appName}
+            </Link>
+          </Fact>
+          <Fact label={<Trans>Linked</Trans>}>
+            <RelativeTime date={account.linkedAt} />
+          </Fact>
+          <Fact label={<Trans>Last refresh</Trans>}>
+            {account.reconnectRequiredAt !== null ? (
+              <StateIndicator state="failed">
+                <Trans>Rejected</Trans>
+              </StateIndicator>
+            ) : account.refreshedAt === null ? (
+              <Trans>Never</Trans>
+            ) : (
+              <RelativeTime date={account.refreshedAt} />
+            )}
+          </Fact>
+        </Facts>
+      </Section>
       <Section
         title={
           account.provider === "google" ? (

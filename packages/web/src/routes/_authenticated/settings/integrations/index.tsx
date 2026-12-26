@@ -26,6 +26,10 @@ import { Button } from "@/components/ui/button";
 import { MultiSelect } from "@/components/ui/searchable-select";
 import { orpc } from "@/lib/orpc";
 
+import {
+  CONNECTION_ATTENTION,
+  connectionAttention,
+} from "../-integrations/connectionAttention";
 import { CustomWebhooks } from "../-integrations/CustomWebhooks";
 import { IntegrationDialog } from "../-integrations/IntegrationDialog";
 import {
@@ -33,12 +37,18 @@ import {
   IntegrationList,
 } from "../-integrations/IntegrationList";
 import { IntegrationTabs } from "../-integrations/IntegrationTabs";
+import {
+  connectionService,
+  useConnectionLabels,
+} from "../-integrations/useConnectionLabels";
 
 export const Route = createFileRoute("/_authenticated/settings/integrations/")({
   component: IntegrationsPage,
   validateSearch: listSearchSchema(integrationSortKeys).extend({
     scope: scopeFilterSearch,
     agent: scopeFilterSearch,
+    service: scopeFilterSearch,
+    problem: scopeFilterSearch,
   }),
 });
 
@@ -85,6 +95,15 @@ function IntegrationsPage() {
       granted: "",
     },
   })(new Set());
+  const labels = useConnectionLabels();
+  const rows = integrations.data?.integrations ?? [];
+  const services = new Map(
+    rows.map((item) => [connectionService(item), labels.service(item)]),
+  );
+  const problems = CONNECTION_ATTENTION.filter((key) =>
+    search.problem?.includes(key),
+  );
+  const present = new Set(rows.flatMap(connectionAttention));
   const queries = [integrations, scopes, agents, kinds];
   const initialReadFailed = queries.some(
     (query) => query.isError && query.data === undefined,
@@ -121,7 +140,7 @@ function IntegrationsPage() {
       <div className="mt-6">
         <IntegrationTabs />
       </div>
-      <div className="mt-4 space-y-4">
+      <div className="mt-6 space-y-3">
         <p role="status" className="sr-only">
           {notice}
         </p>
@@ -159,6 +178,39 @@ function IntegrationsPage() {
               });
             }}
           />
+          <MultiSelect
+            label={t`Service`}
+            options={[...services]
+              .map(([value, label]) => ({ value, label }))
+              .toSorted((a, b) => a.label.localeCompare(b.label))}
+            unknownLabel={t`Service without connections`}
+            value={search.service ?? []}
+            onValueChange={(values) =>
+              void navigate({
+                search: {
+                  ...search,
+                  page: undefined,
+                  service: values.length === 0 ? undefined : values,
+                },
+              })
+            }
+          />
+          <MultiSelect
+            label={t`Problem`}
+            options={CONNECTION_ATTENTION.filter(
+              (key) => present.has(key) || problems.includes(key),
+            ).map((value) => ({ value, label: labels.attention[value] }))}
+            value={problems}
+            onValueChange={(values) =>
+              void navigate({
+                search: {
+                  ...search,
+                  page: undefined,
+                  problem: values.length === 0 ? undefined : values,
+                },
+              })
+            }
+          />
         </ListToolbar>
         {queries.some((query) => query.isError) ? (
           <ReadError
@@ -183,6 +235,8 @@ function IntegrationsPage() {
             integrations={integrations.data.integrations}
             scopeIds={scopeIds}
             agentIds={agentIds}
+            services={search.service}
+            problems={problems}
             scopes={scopes.data.scopes}
             query={search.q}
             sort={readListSort(search)}

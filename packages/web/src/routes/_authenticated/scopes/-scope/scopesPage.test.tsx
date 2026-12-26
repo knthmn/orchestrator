@@ -150,6 +150,8 @@ const notion: IntegrationDto = {
   signingSecret: null,
   signingSecretDescription: null,
   signingSecretIgnoredAt: null,
+  connectedAccount: null,
+  serviceHost: null,
   allowUnknownSenders: false,
   configFields: [],
   configRevision: "",

@@ -10,11 +10,10 @@ import {
   type OAuthAppDto,
 } from "@/definitions/oauth.defn";
 
+import { pushesRejected } from "./oauthAppAttention";
+
 function PushStatus({ push }: { push: NonNullable<OAuthAppDto["push"]> }) {
-  if (
-    push.rejectedAt !== null &&
-    (push.lastPushAt === null || push.rejectedAt > push.lastPushAt)
-  ) {
+  if (push.rejectedAt !== null && pushesRejected(push)) {
     const count = push.rejectedLastHour;
     return (
       <div className="space-y-1 text-sm">

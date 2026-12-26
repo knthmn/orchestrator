@@ -1,12 +1,16 @@
 import type { IntegrationDto } from "@/definitions/integration.defn";
 import type { OAuthAccountDto } from "@/definitions/oauth.defn";
 
-export type ConnectionAttention =
-  | "inbound-stopped"
-  | "reconnect"
-  | "credential"
-  | "signing-secret"
-  | "signing-secret-ignored";
+export const CONNECTION_ATTENTION = [
+  "credential",
+  "reconnect",
+  "signing-secret",
+  "signing-secret-ignored",
+  "inbound-stopped",
+  "events-paused",
+  "event-failed",
+] as const;
+export type ConnectionAttention = (typeof CONNECTION_ATTENTION)[number];
 
 function inboundStopped(account: OAuthAccountDto): boolean {
   return (
@@ -34,5 +38,9 @@ export function connectionAttention(
     attention.push("signing-secret");
   if (connection.signingSecretIgnoredAt !== null)
     attention.push("signing-secret-ignored");
+  if (connection.handlers.some((handler) => handler.paused))
+    attention.push("events-paused");
+  if (connection.handlers.some((handler) => handler.lastRunStatus === "failed"))
+    attention.push("event-failed");
   return attention;
 }
