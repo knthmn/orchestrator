@@ -23,6 +23,7 @@ import {
   type ReminderTimeError,
 } from "@/server/services/ReminderService";
 
+import { atParameter, INVALID_AT } from "./atParameter";
 import { sessionAgent } from "./sessionAgent";
 import { failure, json, text } from "./toolResults";
 
@@ -46,12 +47,7 @@ export function createRemindersExtension(deps: Deps): Extension {
         description:
           "What to do then, as a complete instruction to your later self.",
       }),
-      at: Type.Optional(
-        Type.String({
-          description:
-            "The time as an ISO date-time with Z or a UTC offset, such as 2027-03-14T17:00:00+11:00.",
-        }),
-      ),
+      at: atParameter,
       in_minutes: Type.Optional(
         Type.Number({
           minimum: 1,
@@ -149,7 +145,7 @@ function timeProblem(error: ReminderTimeError, now: Date): string {
     case "ONE_TIME_REQUIRED":
       return "Give exactly one of at and in_minutes.";
     case "INVALID_TIME":
-      return "at must be an existing date and time in ISO format with Z or a UTC offset, such as 2027-03-14T17:00:00+11:00.";
+      return INVALID_AT;
     case "TIME_IN_PAST":
       return `The time is in the past. It is now ${now.toISOString()}. Give a later time.`;
     case "TIME_TOO_FAR":
