@@ -11,23 +11,18 @@ import {
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
+const WEEK = 7 * DAY;
 
-export function formatRelativeTime(
-  locale: string,
-  date: Date,
-  now: Date,
-  justNow: string,
-): string {
+function formatDistance(locale: string, date: Date, now: Date): string {
   const delta = date.getTime() - now.getTime();
   const abs = Math.abs(delta);
   const format = new Intl.RelativeTimeFormat(locale, {
     numeric: "auto",
     style: "narrow",
   });
-  if (abs < MINUTE) return justNow;
   if (abs < HOUR) return format.format(Math.round(delta / MINUTE), "minute");
   if (abs < DAY) return format.format(Math.round(delta / HOUR), "hour");
-  if (abs < 7 * DAY) return format.format(Math.round(delta / DAY), "day");
+  if (abs < WEEK) return format.format(Math.round(delta / DAY), "day");
   return new Intl.DateTimeFormat(locale, {
     month: "short",
     day: "numeric",
@@ -48,28 +43,47 @@ export function formatExactTime(locale: string, date: Date): string {
   }).format(date);
 }
 
-export function refreshDelay(date: Date, now: Date): number | null {
-  const delta = date.getTime() - now.getTime();
-  const abs = Math.abs(delta);
-  if (abs < MINUTE) return 10_000;
-  if (abs < 7 * DAY) return MINUTE;
-  if (delta >= 7 * DAY) return Math.min(delta - 7 * DAY + 1, 2_147_483_647);
-  return null;
+function refreshDelay(delta: number): number | null {
+  if (delta <= -WEEK) return null;
+  if (delta <= -MINUTE) return Math.min(MINUTE, WEEK + delta);
+  if (delta <= 0) return MINUTE + delta;
+  if (delta < MINUTE) return delta;
+  if (delta < WEEK) return Math.min(MINUTE, delta - MINUTE + 1);
+  return Math.min(delta - WEEK + 1, 2_147_483_647);
 }
 
-function useNow(date: Date): Date {
+function TimeLabel({ date }: { date: Date }) {
+  const { i18n, t } = useLingui();
   const [now, setNow] = useState(() => new Date());
-  const delay = refreshDelay(date, now);
+  const delta = date.getTime() - now.getTime();
+  const delay = refreshDelay(delta);
   useEffect(() => {
     if (delay === null) return undefined;
-    const timer = window.setTimeout(() => {
-      setNow(new Date());
-    }, delay);
+    const timer = window.setTimeout(
+      () => {
+        setNow(new Date());
+      },
+      now.getTime() + delay - Date.now(),
+    );
     return () => {
       window.clearTimeout(timer);
     };
   }, [delay, now]);
-  return now;
+
+  const imminent = delta > 0 && delta < MINUTE;
+  return (
+    <time
+      dateTime={date.toISOString()}
+      aria-label={imminent ? t`in less than a minute` : undefined}
+      suppressHydrationWarning
+    >
+      {imminent
+        ? t`in <1m`
+        : Math.abs(delta) < MINUTE
+          ? t`just now`
+          : formatDistance(i18n.locale, date, now)}
+    </time>
+  );
 }
 
 export function RelativeTime({
@@ -79,8 +93,7 @@ export function RelativeTime({
   date: Date;
   className?: string | undefined;
 }) {
-  const { i18n, t } = useLingui();
-  const now = useNow(date);
+  const { i18n } = useLingui();
   const exact = formatExactTime(i18n.locale, date);
   return (
     <Tooltip>
@@ -91,9 +104,7 @@ export function RelativeTime({
           className,
         )}
       >
-        <time dateTime={date.toISOString()} suppressHydrationWarning>
-          {formatRelativeTime(i18n.locale, date, now, t`just now`)}
-        </time>
+        <TimeLabel key={date.getTime()} date={date} />
       </TooltipTrigger>
       <TooltipContent>{exact}</TooltipContent>
     </Tooltip>
