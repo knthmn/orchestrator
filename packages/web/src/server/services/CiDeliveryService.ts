@@ -314,16 +314,6 @@ export class CiDeliveryService {
         dueAt: null,
         ...(head === undefined ? {} : { head }),
       });
-      await this.deps.database
-        .update(ciSummaryTable)
-        .set({ status: "undelivered" })
-        .where(
-          and(
-            eq(ciSummaryTable.integrationId, watch.integrationId),
-            eq(ciSummaryTable.objectRef, watch.objectRef),
-            eq(ciSummaryTable.status, "sending"),
-          ),
-        );
       return { type: "stopped", reason: "retries used" };
     }
     const at = new Date(now.getTime() + delay);
@@ -367,6 +357,17 @@ export class CiDeliveryService {
         .update(ciWatchTable)
         .set({ leaseUntil: null })
         .where(key);
+    } else if (change.dueAt === null) {
+      await this.deps.database
+        .update(ciSummaryTable)
+        .set({ status: "undelivered" })
+        .where(
+          and(
+            eq(ciSummaryTable.integrationId, watch.integrationId),
+            eq(ciSummaryTable.objectRef, watch.objectRef),
+            eq(ciSummaryTable.status, "sending"),
+          ),
+        );
     }
   }
 

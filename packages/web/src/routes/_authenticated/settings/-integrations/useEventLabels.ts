@@ -39,6 +39,7 @@ export function useEventLabels() {
     "agent missing": t`The agent no longer exists.`,
     "no connection": t`No connection matches the installation.`,
     "no app credential": t`The connection has no app credential.`,
+    "ci limit": t`The hourly limit of CI summaries for this commit was reached.`,
   };
   const refusals: Record<WebhookRefusalReason, string> = {
     paused: t`events are paused`,
@@ -67,15 +68,21 @@ export function useEventLabels() {
         ? lookup(event.lookup, service)
         : reasons[event.reason];
     },
-    sender: ({ sender }: IntegrationEventDto): string | null =>
+    sender: ({ sender, ciCommit }: IntegrationEventDto): string | null =>
       sender === null
-        ? null
+        ? ciCommit === null
+          ? null
+          : t`CI summary`
         : (sender.displayName ?? sender.handle ?? sender.id),
     senderDetail: ({
       sender,
       personEmail,
+      ciCommit,
     }: IntegrationEventDto): string | null => {
-      if (sender === null) return null;
+      if (sender === null) {
+        const commit = ciCommit?.slice(0, 7);
+        return commit === undefined ? null : t`Commit ${commit}`;
+      }
       if (personEmail !== null) return personEmail;
       const name = sender.displayName ?? sender.handle ?? sender.id;
       return sender.id.includes("@")

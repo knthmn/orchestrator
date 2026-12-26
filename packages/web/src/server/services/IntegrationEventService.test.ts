@@ -14,6 +14,7 @@ import type {
 } from "@/definitions/trigger.defn";
 import { agentTable } from "@/server/database/agent.schema";
 import { userTable } from "@/server/database/auth.schema";
+import { ciSummaryTable } from "@/server/database/ci.schema";
 import {
   durableSessionTable,
   durableSubmissionTable,
@@ -334,6 +335,93 @@ describe("IntegrationEventService", () => {
     const second = await list({ page: 2 });
     expect(second.total).toBe(22);
     expect(second.events.map((row) => row.id)).toEqual([percent, ann]);
+  });
+
+  it("lists CI summaries with what happened to each", async () => {
+    const { database, integrationEvents, secrets } = getContainer().cradle;
+    const other = await connection("Other");
+    const rejected = await event({
+      status: "empty",
+      response: "Invalid signature",
+    });
+    const summary = async (
+      status: (typeof ciSummaryTable.$inferInsert)["status"],
+      agentId: string | null,
+      values: Partial<typeof ciSummaryTable.$inferInsert> = {},
+    ) => {
+      const id = randomUUID();
+      received += 1;
+      await database.insert(ciSummaryTable).values({
+        id,
+        integrationId,
+        objectRef: "acme/web#8",
+        sha: `${String(received)}abcdef0123`,
+        fingerprint: id,
+        agentId,
+        status,
+        runs: [],
+        text: "CI passed for acme/web#8.",
+        createdAt: new Date(START + received * 1000),
+        ...values,
+      });
+      return id;
+    };
+    const sent = await summary("sent", agent.id);
+    const deleted = await summary("sent", null);
+    const limited = await summary("limited", null);
+    const undelivered = await summary("undelivered", null);
+    const sending = await summary("sending", null);
+    await summary("sent", agent.id, { integrationId: other.integrationId });
+
+    const page = await list({ direction: "asc" });
+    expect(page.total).toBe(6);
+    expect(
+      page.events.map((row) => [row.id, row.outcome, row.reason, row.agentIds]),
+    ).toEqual([
+      [rejected, "rejected", "invalid signature", []],
+      [sent, "delivered", null, [agent.id]],
+      [deleted, "delivered", "agent missing", []],
+      [limited, "skipped", "ci limit", []],
+      [undelivered, "not recorded", null, []],
+      [sending, "pending", null, []],
+    ]);
+    expect(
+      (await list({ outcomes: ["skipped"] })).events.map((row) => row.id),
+    ).toEqual([limited]);
+    expect((await list({ search: "2abcdef" })).events[0]?.id).toBe(sent);
+    expect((await list({ search: "commit 2abcdef" })).total).toBe(1);
+    expect((await list({ search: "ci summary" })).total).toBe(5);
+    const named = await event({
+      status: "delivered",
+      messages: [message()],
+    });
+    const bySender = async (direction: "asc" | "desc") =>
+      (await list({ sort: "sender", direction })).events.map((row) => row.id);
+    expect((await bySender("asc"))[0]).toBe(named);
+    expect((await bySender("desc")).slice(-2)).toEqual([named, rejected]);
+    await database
+      .delete(webhookRequestTable)
+      .where(eq(webhookRequestTable.id, named));
+    expect(
+      (await integrationEvents.latest(integrationId))._unsafeUnwrap()?.id,
+    ).toBe(rejected);
+
+    const secret = "EXAMPLE-ci-secret-value";
+    const hidden = await summary("sent", agent.id, {
+      objectRef: `acme/${secret}#9`,
+      sha: secret,
+      text: `CI passed. ${secret}`,
+    });
+    secrets.redactor.add("example", secret);
+    expect(await list({ search: secret })).toMatchObject({
+      events: [],
+      total: 0,
+    });
+    const details = (
+      await integrationEvents.get(integrationId, hidden)
+    )._unsafeUnwrap();
+    expect(details.ciSummary).toContain("CI passed.");
+    expect(JSON.stringify(details)).not.toContain(secret);
   });
 
   it("keeps connections apart and names the one that routed", async () => {

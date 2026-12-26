@@ -38,6 +38,8 @@ type EventRow = {
   person_email: string | null;
   object_ref: string | null;
   object_label: string | null;
+  ci_commit: string | null;
+  ci_summary: string | null;
   outcome: IntegrationEventOutcome;
   reason: IntegrationEventReason | null;
   lookup: IntegrationEventLookup | null;
@@ -58,6 +60,7 @@ type EventTextRow = Pick<
   | "person_email"
   | "object_ref"
   | "object_label"
+  | "ci_commit"
 >;
 
 type EventScope = { id: string; gmail: boolean; triggerIds: string[] };
@@ -136,7 +139,7 @@ export class IntegrationEventService {
   ): Promise<{ rows: EventRow[]; total: number }> {
     const source = eventSource(scope);
     const stored = await this.deps.database.execute<EventTextRow>(
-      sql`select e.id, e.sender_id, e.sender_handle, e.sender_name, e.person_email, e.object_ref, e.object_label
+      sql`select e.id, e.sender_id, e.sender_handle, e.sender_name, e.person_email, e.object_ref, e.object_label, e.ci_commit
         from (${source}) e where ${outcomeFilter(input)} order by ${storedOrder(input)}`,
     );
     const ids = this.#visibleIds(stored.rows, input);
@@ -167,9 +170,12 @@ export class IntegrationEventService {
     };
     const search = input.search.toLowerCase();
     const found = rows.flatMap((row) => {
+      const commit = show(row.ci_commit);
       const sender =
         row.sender_id === null
-          ? []
+          ? commit === null
+            ? []
+            : ["CI summary", `Commit ${commit}`]
           : [row.sender_name, row.sender_handle, row.sender_id].map(show);
       const object = [row.object_label, row.object_ref].map(show);
       const text = [...sender, row.person_email, ...object]
@@ -202,7 +208,7 @@ export class IntegrationEventService {
     if (scope === undefined) return err({ type: "INTEGRATION_NOT_FOUND" });
     const { rows } = await this.deps.database.execute<EventRow>(
       sql`select e.*, ${RECEIVED_AT} as received_iso from (${eventSource(scope)}) e
-        where e.outcome <> 'ignored'
+        where e.outcome <> 'ignored' and e.ci_commit is null
         order by e.received_at desc, e.id desc limit 1`,
     );
     return ok(rows[0] === undefined ? null : this.#toDto(rows[0]));
@@ -239,6 +245,7 @@ export class IntegrationEventService {
               body: redact(row.response.body),
             },
       log: row.log.map((entry) => redactLogEntry(entry, redact)),
+      ciSummary: row.ci_summary === null ? null : redact(row.ci_summary),
     });
   }
 
@@ -301,6 +308,7 @@ export class IntegrationEventService {
       personEmail: row.person_email,
       objectRef: redactNullable(row.object_ref),
       objectLabel: redactNullable(row.object_label),
+      ciCommit: redactNullable(row.ci_commit),
       outcome: row.outcome,
       reason: row.reason,
       lookup: row.lookup,
@@ -357,7 +365,7 @@ function redactLogEntry(
 function eventSource(scope: EventScope, ids?: string[]): SQL {
   return scope.gmail
     ? gmailEvents(scope.id, ids)
-    : webhookEvents(scope.id, scope.triggerIds, ids);
+    : sql`${webhookEvents(scope.id, scope.triggerIds, ids)} union all ${ciEvents(scope.id, ids)}`;
 }
 
 function gmailEvents(integrationId: string, ids?: string[]): SQL {
@@ -375,14 +383,15 @@ function gmailEvents(integrationId: string, ids?: string[]): SQL {
       case when g.agent_id is null or g.outcome <> 'delivered' then '[]'::jsonb
         else jsonb_build_array(g.agent_id) end as agent_ids,
       null::text as routed_id, null::text as routed_name,
-      null::jsonb as response, '[]'::jsonb as log
+      null::jsonb as response, '[]'::jsonb as log,
+      null::text as ci_commit, null::text as ci_summary
     from gmail_event g
     where g.integration_id = ${integrationId} and ${chosen(sql`g.message_id`)}
     union all
     select m.message_id, m.sent_at, m.sender->'externalUser'->>'id',
       null, m.sender->'externalUser'->>'displayName', null, null, null,
       'delivered', null, null, null, jsonb_build_array(m.recipient_agent_id),
-      null, null, null, '[]'::jsonb
+      null, null, null, '[]'::jsonb, null, null
     from (
       select d.sent_at, d.sender, d.recipient_agent_id,
         convert_from(substring(d.request_id from ${prefix.length + 1}::int), 'UTF8') as message_id
@@ -402,6 +411,22 @@ function gmailEvents(integrationId: string, ids?: string[]): SQL {
       select 1 from gmail_event g
       where g.integration_id = ${integrationId} and g.message_id = m.message_id
     )`;
+}
+
+function ciEvents(integrationId: string, ids?: string[]): SQL {
+  const chosen = ids === undefined ? sql`true` : sql`c.id in ${ids}`;
+  return sql`
+    select c.id::text, c.created_at, null, null, null, null, c.object_ref, null,
+      case c.status when 'sent' then 'delivered' when 'limited' then 'skipped'
+        when 'sending' then 'pending' else 'not recorded' end,
+      case when c.status = 'limited' then 'ci limit'
+        when c.status = 'sent' and c.agent_id is null then 'agent missing' end,
+      null, null,
+      case when c.status = 'sent' and c.agent_id is not null
+        then jsonb_build_array(c.agent_id) else '[]'::jsonb end,
+      null, null, null, '[]'::jsonb, c.sha, c.text
+    from ci_summary c
+    where c.integration_id = ${integrationId} and ${chosen}`;
 }
 
 const REASONS_IN_LOG = {
@@ -459,7 +484,8 @@ function webhookEvents(
         when 'skipped' then l.entry->>'error' end as error,
       case when o.outcome = 'delivered' then d.agent_ids else '[]'::jsonb end as agent_ids,
       through.id::text as routed_id, through.name as routed_name,
-      r.response, coalesce(r.log, '[]'::jsonb) as log
+      r.response, coalesce(r.log, '[]'::jsonb) as log,
+      null::text as ci_commit, null::text as ci_summary
     from webhook_request q
     join integration i on i.id = ${integrationId}
     left join trigger_run r
