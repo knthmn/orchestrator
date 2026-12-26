@@ -8,6 +8,7 @@ import {
   describe,
   expect,
   it,
+  vi,
 } from "vite-plus/test";
 
 import type { Cradle } from "@/server/cradle";
@@ -152,6 +153,107 @@ describe("trigger tools", () => {
     expect((await cradle.triggers.getByName("check-ci")).isErr()).toBe(true);
   });
 
+  describe("one-off times", () => {
+    const now = new Date("2027-03-01T00:00:00Z");
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    async function setup() {
+      vi.useFakeTimers({ now, toFake: ["Date"] });
+      const cradle = newProcess();
+      const agent = (
+        await cradle.agents.create({
+          name: "Planner",
+          role: "",
+          instructions: "",
+        })
+      )._unsafeUnwrap();
+      async function call(name: string, args: Record<string, unknown>) {
+        const request = `${name}-${String(script.size)}`;
+        script.set(request, [{ name, arguments: args }]);
+        await ask(cradle, agent.id, request);
+        return toolResults.pop();
+      }
+      return { cradle, call };
+    }
+
+    it.each(["2027-03-14T17:00+11:00", "2027-03-14T06:00:00Z"])(
+      "schedules %s at the same instant on all three tools",
+      async (at) => {
+        const { call } = await setup();
+        const name = "standup";
+        const message = "Prepare notes";
+        const expected = "2027-03-14T06:00:00.000Z";
+        expect(
+          await call("create_trigger", {
+            name,
+            message,
+            at,
+            time_zone: "America/New_York",
+          }),
+        ).toContain(expected);
+        expect(
+          await call("update_trigger", { name, in_minutes: 30 }),
+        ).toContain("2027-03-01T00:30:00.000Z");
+        expect(
+          await call("update_trigger", {
+            name,
+            at,
+            time_zone: "Australia/Sydney",
+          }),
+        ).toContain(expected);
+        expect(await call("remind_me", { message, at })).toContain(expected);
+      },
+    );
+
+    it.each([
+      "2027-03-14",
+      "2027-03-14T17:00",
+      "2027-03-14T17:00:00",
+      "2027-02-30T10:00:00Z",
+    ])("rejects %s before creating or editing a trigger", async (at) => {
+      const { cradle, call } = await setup();
+      const name = "standup";
+      await call("create_trigger", {
+        name,
+        message: "Original",
+        in_minutes: 30,
+      });
+      const original = (await cradle.triggers.getByName(name))._unsafeUnwrap();
+      const input = {
+        at,
+        time_zone: "Australia/Sydney",
+        message: "Replacement",
+      };
+      const example = "Z or a UTC offset, such as 2027-03-14T17:00:00+11:00";
+      expect(
+        await call("create_trigger", { name: "other", ...input }),
+      ).toContain(example);
+      expect((await cradle.triggers.getByName("other")).isErr()).toBe(true);
+      expect(await call("update_trigger", { name, ...input })).toContain(
+        example,
+      );
+      expect((await cradle.triggers.getByName(name))._unsafeUnwrap()).toEqual(
+        original,
+      );
+    });
+
+    it("keeps the 366-day cap specific to reminders", async () => {
+      const { cradle, call } = await setup();
+      const at = new Date(now.getTime() + 367 * 86_400_000).toISOString();
+      const message = "Review the roadmap";
+      await call("create_trigger", { name: "roadmap", at, message });
+      expect(
+        (await cradle.triggers.getByName("roadmap"))._unsafeUnwrap().nextRunAt,
+      ).toEqual(new Date(at));
+      expect(await call("remind_me", { message, at })).toContain(
+        "more than 366 days",
+      );
+    });
+  });
+
   it("lets an agent schedule a done one-off trigger again, and explains a name clash", async () => {
     const cradle = newProcess();
     const agent = (
@@ -187,6 +289,20 @@ describe("trigger tools", () => {
     script.set("list", [{ name: "list_triggers", arguments: {} }]);
     await ask(cradle, agent.id, "list");
     expect(toolResults.at(-1)).toContain('"done": true');
+
+    script.set("edit", [
+      {
+        name: "update_trigger",
+        arguments: { name: "check-ci", message: "Check CI again" },
+      },
+    ]);
+    await ask(cradle, agent.id, "edit");
+    expect(toolResults.at(-1)).toContain('"done": true');
+    const edited = (
+      await cradle.triggers.getByName("check-ci")
+    )._unsafeUnwrap();
+    expect(edited.message).toBe("Check CI again");
+    expect(edited.nextRunAt).toBeNull();
 
     script.set("hold", [
       {
